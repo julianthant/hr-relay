@@ -89,7 +89,7 @@ function readActiveRuns(connection: Pick<ActivityReadConnection, "prepare">): Ru
   }
 }
 
-export function readApplicationActivity(
+function readApplicationActivity(
   connection: Pick<ActivityReadConnection, "assertOpen" | "readSnapshot" | "prepare" | "parseNativeRow" | "listPendingArtifacts">,
   runScope: "all" | "non-terminal" | "non-terminal-runs" = "all",
 ): ApplicationActivity | RunRecord[] {
@@ -283,4 +283,13 @@ export function readActivityEvidence(
       titles,
     };
   });
+}
+
+export function bindApplicationActivity(connection: Parameters<typeof readApplicationActivity>[0]) {
+  function read(runScope: "non-terminal-runs"): RunRecord[];
+  function read(runScope?: "all" | "non-terminal"): ApplicationActivity;
+  function read(runScope: "all" | "non-terminal" | "non-terminal-runs" = "all") {
+    return readApplicationActivity(connection, runScope);
+  }
+  return read;
 }

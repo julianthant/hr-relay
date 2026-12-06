@@ -79,7 +79,7 @@ it("refuses a missing genuine permanent successful start audit on nonmatching re
       return { name, rows: raw.prepare(`SELECT * FROM ${name} ORDER BY ${inventoryRowOrder(name)}`).all() };
     });
     const before = inventory();
-    assert.throws(() => AuthorityDatabase.inspectExistingReadOnly(h.authorityPath), /run-search-retained-actor-source-missing/u);
+    assert.throws(() => AuthorityDatabase.stopped.inspectExistingReadOnly(h.authorityPath), /run-search-retained-actor-source-missing/u);
     for (const openMode of ["current-runtime", "storage-doctor-read-only-no-migrate"] as const) {
       assert.throws(() => {
         const unexpected = AuthorityDatabase.open({ path: h.authorityPath, busyTimeoutMs: 250,

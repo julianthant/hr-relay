@@ -113,10 +113,10 @@ describe("slow storage operations", () => {
       fiscalYear: (at?: Date) => base.fiscalYear(at),
     };
     const authority = open(operation => { seen.push(operation); }, clock);
-    authority.registerRunSearchDeclarations([]);
+    authority.dashboard.registerRunSearchDeclarations([]);
     assert.equal(seen.length, 0);
     armed.on = true;
-    authority.registerRunSearchDeclarations([]);
+    authority.dashboard.registerRunSearchDeclarations([]);
     const [event] = seen;
     assert.ok(event);
     assert.equal(event.name, "projection-transaction");

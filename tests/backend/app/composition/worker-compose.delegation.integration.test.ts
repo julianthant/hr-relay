@@ -167,7 +167,7 @@ it("executes two real children and a nested child with one actual home process a
 
   const retained = open();
   try {
-    const custody = retained.readProfileResourceCustody();
+    const custody = retained.custody.readProfileResourceCustody();
     assert.equal(custody.slots.length, 1);
     assert.equal(custody.slots[0]?.workflow, childExecutionRoot.descriptor.id);
     assert.equal(custody.slots[0]?.workerId, report.workerId);

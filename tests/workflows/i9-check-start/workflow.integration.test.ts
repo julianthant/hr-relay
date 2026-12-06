@@ -208,7 +208,7 @@ describe("one I-9 PDF Start through admitted children", () => {
     expect(f.publishCalls).toHaveLength(1);
     expect(f.projections).toHaveLength(1);
     expect(f.plan?.planned[0]?.outputs).toHaveLength(1);
-    expect(f.database.readProfileResourceCustody().writeIntents).toHaveLength(0);
+    expect(f.database.custody.readProfileResourceCustody().writeIntents).toHaveLength(0);
     const people = f.database.authority.runs.listChildren(f.run.envelope.runId).filter(child => child.envelope.workflow === "i9-check");
     expect(people).toHaveLength(2);
     expect(people.map(child => I9CheckCanonicalInput.parse(child.input.parsed.value).roster.rows.map(row => row.eid))).toEqual([["10000001"], ["10000002"]]);

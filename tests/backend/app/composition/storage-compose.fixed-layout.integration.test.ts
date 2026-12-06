@@ -74,7 +74,7 @@ async function predecessor(explicitBrowserRoot = false, sourceVersion: 10 | 11 |
       .parse(readAuthenticatedCredentialFixture(profile.machine.stateRoot, binding.profileId)).record.lastApplied.commandId;
     assert.throws(() => stoppedProfileOwnsCredentialCommand(profile.admission, "layout", protectedCommandId), /fixed-layout-admission-required/u);
     assert.throws(() => stoppedProfileOwnsCredentialCommand(profile.admission, "startup-recovery", protectedCommandId), /startup-recovery-admission-required/u);
-    const before = { binding, protectedCommandId, meta: database.getMeta(), registry: profile.machine.readProfileRegistry(), snapshots: database.readProfileResourceCustody().configSnapshots,
+    const before = { binding, protectedCommandId, meta: database.getMeta(), registry: profile.machine.readProfileRegistry(), snapshots: database.custody.readProfileResourceCustody().configSnapshots,
       settings: readSettings(database.authority), config: currentSnapshot.config };
     database.close();
     mkdirSync(join(profile.stateRoot, "files", "downloads"), { recursive: true, mode: 0o700 });
@@ -106,8 +106,8 @@ async function predecessor(explicitBrowserRoot = false, sourceVersion: 10 | 11 |
 it.each([[false, CURRENT_AUTHORITY_SCHEMA_VERSION], [true, CURRENT_AUTHORITY_SCHEMA_VERSION], [false, 11], [true, 11], [false, 10], [false, 12], [false, 13], [true, 13], [false, 14], [true, 14], [false, 15], [false, 16]] as const)("converts the stopped default layout, retains identities/settings/key inodes, and keeps one listener (saved browser: %s, schema: %s)", async (explicitBrowser, sourceVersion) => {
   const f = await predecessor(explicitBrowser, sourceVersion), target = realpathSync(mkdtempSync(join(tmpdir(), "relay-fixed-target-")));
   const lifetime = await RuntimeLifetimeLock.acquire(0), port = lifetime.port;
-  const activate = AuthorityDatabase.publishFixedLayoutActivation.bind(AuthorityDatabase);
-  const publication = vi.spyOn(AuthorityDatabase, "publishFixedLayoutActivation").mockImplementation(admission => {
+  const activate = AuthorityDatabase.stopped.publishFixedLayoutActivation.bind(AuthorityDatabase);
+  const publication = vi.spyOn(AuthorityDatabase.stopped, "publishFixedLayoutActivation").mockImplementation(admission => {
     assert.throws(() => admission.assertWritable(), /fixed-layout-runtime-refused/u);
     assert.throws(() => admission.checks.assertCredentialRead(), /fixed-layout-credential-read-refused/u);
     assert.throws(() => admission.checks.assertArtifactRoot(admission.artifactRoot), /fixed-layout-artifact-mutation-refused/u);
@@ -190,7 +190,7 @@ it.each([[false, CURRENT_AUTHORITY_SCHEMA_VERSION], [true, CURRENT_AUTHORITY_SCH
 it("resumes configuring at the next startup using the recorded backup and transaction identity", async () => {
   const f = await predecessor(true), target = realpathSync(mkdtempSync(join(tmpdir(), "relay-fixed-replay-")));
   let lifetime = await RuntimeLifetimeLock.acquire(0);
-  const publish = vi.spyOn(AuthorityDatabase, "publishFixedLayoutActivation").mockImplementationOnce(() => { throw new Error("injected-before-layout-sql"); });
+  const publish = vi.spyOn(AuthorityDatabase.stopped, "publishFixedLayoutActivation").mockImplementationOnce(() => { throw new Error("injected-before-layout-sql"); });
   try {
     await assert.rejects(prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, hostFacts), /injected-before-layout-sql/u);
     publish.mockRestore();
@@ -228,8 +228,8 @@ it("moves an unfinished sign-up with no settings activation, preserving its oper
   const target = realpathSync(mkdtempSync(join(tmpdir(), "fixed-layout-pending-signup-")));
   let machine: RuntimeAdmission | undefined, runtime: ReturnType<typeof composeProfileRuntime> | undefined;
   let observedLayoutOwner = false;
-  const openSource = AuthorityDatabase.openFixedLayoutSource.bind(AuthorityDatabase);
-  const layout = vi.spyOn(AuthorityDatabase, "openFixedLayoutSource").mockImplementation((owner, admission, clock) => {
+  const openSource = AuthorityDatabase.stopped.openFixedLayoutSource.bind(AuthorityDatabase);
+  const layout = vi.spyOn(AuthorityDatabase.stopped, "openFixedLayoutSource").mockImplementation((owner, admission, clock) => {
     assert.equal(admission.browserRegistry.hasCurrentBrowserRegistry(), true);
     const binding = admission.browserRegistry.captureBrowserRegistryContext();
     const row = createBrowserRoots(admission).inventory().roots.find(value => value.owner.kind === "signup" && value.owner.operationId === operation.operationId);

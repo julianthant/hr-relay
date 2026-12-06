@@ -16,7 +16,7 @@ export function assertDelegationWriteRecoveryRefusals(native: typeof admitDelega
       ...(status === "attempting" ? {} : { parkedCode: "unknown", message: "Synthetic UNKNOWN",
         authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "probe", "synthetic") }) });
     const observed = new Proxy(database, { get(target, key) {
-      if (key === "evidenceSchemaHash") return target.evidenceSchemaHash.bind(target);
+      if (key === "evidenceSchemaHash") return target.runLifecycle.evidenceSchemaHash.bind(target);
       if (key === "withAuthorityTransaction") return <Result>(work: (repositories: AuthorityRepositories) => Result) =>
         target.withAuthorityTransaction(repositories => work({ ...repositories, writeIntents: { ...repositories.writeIntents,
           listAttemptingByItem: query => {

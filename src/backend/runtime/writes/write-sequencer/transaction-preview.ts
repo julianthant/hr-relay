@@ -159,7 +159,7 @@ async function previewFromDurable(
 ): Promise<TransactionDryRunPreview> {
   const { context, node, commitContract, commitInput, proofSchemaHash, outputSchemaHash } = state;
   const stored = durable.status === "committed" ? durable.completionProof : durable.observedProof;
-  if ((deps.authority.evidenceSchemaHash?.({ kind: "write-proof", id: durable.writeIntentId, generation: durable.generation }, durable, stored.schemaHash, proofSchemaHash) ?? stored.schemaHash) !== proofSchemaHash) {
+  if ((deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "write-proof", id: durable.writeIntentId, generation: durable.generation }, durable, stored.schemaHash, proofSchemaHash) ?? stored.schemaHash) !== proofSchemaHash) {
     throw new Error(
       `preview of "${node.id}": write intent ${durable.writeIntentId} retains proof bound to schema `
       + `${stored.schemaHash.slice(0, 12)}…, and ${commitContract.id} currently requires `

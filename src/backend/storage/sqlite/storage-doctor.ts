@@ -1,5 +1,5 @@
-import { fileModified, fileChanged, fileStatus, privateFileNumber } from "../file-identity.js";
 import { createHash } from "node:crypto";
+import { fileModified, fileChanged, fileStatus, privateFileNumber } from "../file-identity.js";
 import {
 existsSync,
 readdirSync,
@@ -7,15 +7,11 @@ statSync,
 type Stats,
 type BigIntStats,
 } from "node:fs";
-import { constants as systemConstants } from "node:os";
-import { basename,isAbsolute,join,relative,resolve,sep } from "node:path";
+import { basename,join,relative,resolve } from "node:path";
 import { z } from "zod";
 import type { CredentialStore } from "../../../models/config/credential-store.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
-import {
-type RunQueuedWire,
-type SpanEventWire,
-} from "../../../models/events/types.js";
+import type { RunQueuedWire, SpanEventWire } from "../../../models/events/types.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { systemClock } from "../../../rules/time/clock.js";
 import { NodeIdSchema, PositiveIntSchema } from "../../../rules/identity/ids.js";
@@ -24,11 +20,12 @@ import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { type RuntimeAdmission } from "../admission/admission.js";
 import { withOperationProof } from "../configuration/credential-safe-file.js";
 import { observeCredentialPresence } from "../configuration/credential-store.js";
-import { hasUnprovedSourceClosure,retainUnprovedSourceOwners } from "../source-closure.js";
+import { hasUnprovedSourceClosure,retainAuthoritySourceClosure,retainUnprovedSourceOwners } from "../source-closure.js";
 import { AuthorityDatabase } from "./authority-database.js";
+import { capturePreservedImages, errnoCode, fingerprintForInspectedImage, isDirectPreservedFile, readPreservedRecoveryEvidence, readTimelineAuthoritySnapshot, SafeSpanCorpusError, sameDirectoryIdentity, samePreservedFile, withPreservedAuthorityDirectory, withStateRootWorkingDirectory } from "./authority-doctor-reads.js";
 import type { EarlierRunEvents } from "./authority-repositories.js";
 import { verifyBackupManifestAtPath } from "./backup-service.js";
-import { isAuthoritySourceChanged, withActiveAuthorityObservation, type AuthorityImageOwner } from "./readonly-authority-snapshot.js";
+import { createReadonlyAuthoritySnapshot, isAuthoritySourceChanged, withActiveAuthorityObservation, withReadonlyAuthoritySnapshot, type AuthorityImageOwner } from "./readonly-authority-snapshot.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import {
 ProtectedSettingsInspectionSchema,RestoreCandidateSchema,
@@ -51,6 +48,9 @@ import { TimelineRecordError } from "./timeline-repository.js";
 import { inspectAuthorityUpgradeStatus } from "./upgrade-status.js";
 import { bindErrorOrigin } from "../../../models/failures/error-origins.js";
 import { visitTimelineLogSpans } from "./profile-local-databases.js";
+import { inspectDoctorOffThread, type AuthorityIdentityRead, type AuthorityReadIdentity, type ReadinessSnapshotRequest } from "./storage-doctor-worker.js";
+import { withAdmittedChangePosition } from "./admitted-change-position.js";
+import { inspectAuthorityReadIdentityReadOnly, inspectExistingDatabaseReadOnly, inspectSpanRunAuthorityReadOnly, withDirectReaderAdmission } from "./authority-stopped-reads.js";
 
 export const StorageDoctorOptionsSchema = z.strictObject({
   stateRootTrustAnchor: z.string().min(1),
@@ -60,7 +60,6 @@ export const StorageDoctorOptionsSchema = z.strictObject({
   busyTimeoutMs: z.number().int().positive(),
 });
 
-/** Tested in order against the one-line message: the first match names the cause, and no match is `authority-unavailable`. */
 export const STORAGE_HEALTH_CAUSE_RULES = deepFreeze([
   { pattern: /empty|missing/i, code: "authority-empty" },
   { pattern: /not a database|file is not a database|not the HR authority store/i, code: "authority-not-sqlite" },
@@ -80,122 +79,7 @@ export function storageHealthCauseOf(error: unknown): StorageHealthCause {
   return StorageHealthCauseSchema.parse({ code, summary });
 }
 
-function errnoCode(error: unknown): string {
-  if (typeof error !== "object" || error === null) return "unknown-error";
-  const code: unknown = Reflect.get(error, "code");
-  return typeof code === "string" && Object.hasOwn(systemConstants.errno, code) ? code : "unknown-error";
-}
-
-/** Only internally authored, value-free/basename-only corpus diagnostics cross the wire verbatim. */
-class SafeSpanCorpusError extends Error {}
-
-type DirectoryIdentity = Readonly<{
-  device: number | bigint;
-  inode: number | bigint;
-}>;
-
-const MISSING_DIRECTORY = Symbol("missing-directory");
-
-function inspectNoFollowDirectory(
-  path: string,
-  label: string,
-  allowMissing = false,
-): Stats | BigIntStats | typeof MISSING_DIRECTORY {
-  let before: Stats | BigIntStats;
-  try {
-    before = fileStatus(path);
-  } catch (error) {
-    if (allowMissing && errnoCode(error) === "ENOENT") return MISSING_DIRECTORY;
-    throw new SafeSpanCorpusError(`${label} could not be inspected (${errnoCode(error)})`, { cause: error });
-  }
-  if (!before.isDirectory() || before.isSymbolicLink()) {
-    throw new SafeSpanCorpusError(`${label} is not a regular no-follow directory`);
-  }
-  return before;
-}
-
-function directoryIdentity(stat: Stats | BigIntStats): DirectoryIdentity {
-  return { device: stat.dev, inode: stat.ino };
-}
-
-function sameDirectoryIdentity(stat: Stats | BigIntStats, expected: DirectoryIdentity): boolean {
-  return stat.isDirectory() && stat.dev === expected.device && stat.ino === expected.inode;
-}
-
-function withNoFollowRelativeDirectory<T>(
-  name: string,
-  label: string,
-  allowMissing: boolean,
-  work: (identity: DirectoryIdentity) => T,
-): T | undefined {
-  if (name === "" || name === "." || name === ".." || name.includes(sep)) {
-    throw new SafeSpanCorpusError(`${label} is not one path component`);
-  }
-  const before = inspectNoFollowDirectory(name, label, allowMissing);
-  if (before === MISSING_DIRECTORY) return undefined;
-  const expected = directoryIdentity(before);
-  try {
-    process.chdir(name);
-  } catch (error) {
-    throw new SafeSpanCorpusError(`${label} could not be entered relative to its held parent (${errnoCode(error)})`, { cause: error });
-  }
-  try {
-    const opened = process.platform === "win32" ? statSync(".", { bigint: true }) : statSync(".");
-    if (!sameDirectoryIdentity(opened, expected)) {
-      throw new SafeSpanCorpusError(`${label} changed identity before enumeration`);
-    }
-    return work(expected);
-  } finally {
-    process.chdir("..");
-  }
-}
-
-function withStateRootWorkingDirectory<T>(
-  trustAnchor: string,
-  stateRoot: string,
-  work: () => T,
-): T {
-  const relativeStateRoot = relative(trustAnchor, stateRoot);
-  if (isAbsolute(relativeStateRoot)
-    || relativeStateRoot === ".."
-    || relativeStateRoot.startsWith(`..${sep}`)) {
-    throw new SafeSpanCorpusError("span corpus state root is outside its configured trust anchor");
-  }
-  const components = relativeStateRoot === "" ? [] : relativeStateRoot.split(sep);
-  const originalWorkingDirectory = process.cwd();
-  const anchorBefore = inspectNoFollowDirectory(
-    trustAnchor,
-    `span corpus trust anchor ${basename(trustAnchor)}`,
-  );
-  if (anchorBefore === MISSING_DIRECTORY) throw new SafeSpanCorpusError("span corpus trust anchor unexpectedly disappeared");
-  try {
-    process.chdir(trustAnchor);
-    if (!sameDirectoryIdentity(process.platform === "win32" ? statSync(".", { bigint: true }) : statSync("."), directoryIdentity(anchorBefore))) {
-      throw new SafeSpanCorpusError(`span corpus trust anchor ${basename(trustAnchor)} changed identity before traversal`);
-    }
-    const descend = (index: number): T => {
-      const component = components[index];
-      if (component === undefined) return work();
-      const label = index === components.length - 1
-        ? `span corpus parent ${component}`
-        : `span corpus path component ${String(index + 1)}`;
-      const result = withNoFollowRelativeDirectory(
-        component,
-        label,
-        false,
-        () => descend(index + 1),
-      );
-      if (result === undefined) throw new SafeSpanCorpusError(`${label} unexpectedly disappeared`);
-      return result;
-    };
-    return descend(0);
-  } finally {
-    process.chdir(originalWorkingDirectory);
-  }
-}
-
 function spanFileLabel(fileName: string): string {
-  // A schema-shaped filename can contain private data; report its digest instead.
   return `sha256:${createHash("sha256").update(fileName).digest("hex").replace(/(.{4})(?=.)/gu, "$1-")}`;
 }
 
@@ -251,7 +135,6 @@ function validateRunEventAgainstRoot(
   root.priorFailedRunEnd = undefined;
   const taskPath = failedEnd !== undefined && key !== undefined && event.spanPath.startsWith(rootPrefix)
     ? /^([^/#]+)#([1-9]\d*)\.([1-9]\d*)$/u.exec(event.spanPath.slice(rootPrefix.length)) : null;
-  // A matching late task end must fit immediately before the failed run end.
   const lateFailedTaskEnd = native
     && failedEnd !== undefined
     && key !== undefined
@@ -346,7 +229,6 @@ function spanAuthorityFold(sidecar = false) {
   const roots: MutableSpanAuthorityRoot[] = [];
   const firstRoot = new Map<string, MutableSpanAuthorityRoot>();
   const attempts = new Map<string, number>();
-  // Last cursor of each run's events seen before its root; the events themselves are re-read from the snapshot.
   const pending = new Map<string, number>();
   const validate = (root: MutableSpanAuthorityRoot, row: TimelineEventRecord): void => {
     if (row.payload.kind !== "span" || row.payload.event.t === "run.queued") return;
@@ -403,12 +285,18 @@ function spanAuthorityFold(sidecar = false) {
   return { visit, roots: () => roots.map(immutableSpanRoot) };
 }
 
+function assertDirectAuthorityName(name: string) {
+  if (name !== basename(name) || name === "." || name === "..") {
+    throw new SafeSpanCorpusError("timeline authority must be a direct state-root file");
+  }
+}
+
 function timelineAuthorityCorpus(admission: RuntimeAdmission, authorityPath: string, busyTimeoutMs: number,
   { includeRecoveryEvidence, includeLogDiagnostics }: Readonly<{ includeRecoveryEvidence: boolean; includeLogDiagnostics: boolean }>) {
   const file = fileStatus(authorityPath);
   if (!file.isFile() || file.isSymbolicLink()) throw new SafeSpanCorpusError("timeline authority is not a regular no-follow file");
   const authority = spanAuthorityFold();
-  const snapshot = AuthorityDatabase.inspectTimelineReadOnly(admission, authorityPath, authority.visit, busyTimeoutMs, includeRecoveryEvidence);
+  const snapshot = AuthorityDatabase.stopped.inspectTimelineReadOnly(admission, authorityPath, authority.visit, busyTimeoutMs, includeRecoveryEvidence);
   const after = fileStatus(authorityPath);
   if (file.dev !== after.dev || file.ino !== after.ino) throw new SafeSpanCorpusError("timeline authority file changed identity during inspection");
   let roots = authority.roots();
@@ -427,134 +315,117 @@ function timelineAuthorityCorpus(admission: RuntimeAdmission, authorityPath: str
   return { roots, ...snapshot, databaseBytes: privateFileNumber(file.size) };
 }
 
-/** Quarantined SQLite is diagnostic recovery evidence only; it never feeds a current view. */
-function displacedAuthorityProblems(admission: RuntimeAdmission, current: ReturnType<typeof timelineAuthorityCorpus>, busyTimeoutMs: number) {
-  return withNoFollowRelativeDirectory("backups", "backup directory", true, () =>
-    withNoFollowRelativeDirectory("suspects", "preserved authority directory", true, (directory) => {
-    const names = readdirSync(".").sort();
-    if (names.length > 384) throw new SafeSpanCorpusError("preserved authority file count exceeds the inspection limit");
-    const databases = names.filter((name) => /^suspect-\d{17}-[0-9a-f-]{36}\.sqlite$/u.test(name));
-    if (databases.length > 128) throw new SafeSpanCorpusError("preserved authority database count exceeds the inspection limit");
-    const accepted = new Set(databases.flatMap((name) => [name, `${name}-wal`, `${name}-shm`]));
-    if (names.some((name) => !accepted.has(name))) throw new SafeSpanCorpusError("preserved authority directory contains an unexpected entry");
-    // Allow three current-size images with room for their SQLite companions.
-    const maxBytes = Math.max(256 * 1024 * 1024, 4 * current.databaseBytes);
-    let bytes = 0;
-    const observed = new Map<string, Stats | BigIntStats>();
-    for (const name of names) {
-      const file = fileStatus(name);
-      if (!file.isFile() || file.isSymbolicLink() || privateFileNumber(file.nlink) !== 1) {
-        throw new SafeSpanCorpusError("preserved authority is not a direct regular file");
-      }
-      bytes += privateFileNumber(file.size);
-      if (bytes > maxBytes) throw new SafeSpanCorpusError("preserved authority bytes exceed the inspection limit");
-      observed.set(name, file);
-    }
-    const currentEvidence = current.recoveryEvidence;
-    if (currentEvidence === undefined) throw new SafeSpanCorpusError("current recovery evidence was not inspected");
-    const retained = new Map(currentEvidence.runs.map((run) => [run.runId, run]));
-    const deleted = new Map(currentEvidence.deleted.map((run) => [run.runId, run]));
-    const findings = new Map<string, { state: "missing" | "restore-loss"; runId: string; possibleExternalWrite?: true }>();
-    for (const name of databases) {
-      const source = AuthorityDatabase.inspectPreservedRecoveryEvidenceReadOnly(admission, name, busyTimeoutMs);
-      for (const run of source.runs) {
-        const tombstone = deleted.get(run.runId);
-        if (tombstone !== undefined) {
-          if (tombstone.workflow !== run.workflow || tombstone.traceId !== run.traceId) {
-            throw new SafeSpanCorpusError("preserved authority conflicts with a current deletion identity");
-          }
-          continue;
-        }
-        const owner = retained.get(run.runId);
-        if (owner !== undefined && (owner.workflow !== run.workflow || owner.traceId !== run.traceId)) {
-          throw new SafeSpanCorpusError("preserved authority conflicts with a current run identity");
-        }
-        if (owner !== undefined && owner.version >= run.version
-          && run.attemptIds.every((id) => owner.attemptIds.includes(id))
-          && run.confirmations.every((digest) => owner.confirmations.includes(digest))) continue;
-        const prior = findings.get(run.runId);
-        findings.set(run.runId, { state: owner === undefined ? "missing" : "restore-loss", runId: run.runId,
-          ...(run.possibleExternalWrite || prior?.possibleExternalWrite === true ? { possibleExternalWrite: true as const } : {}) });
-      }
-    }
-    const afterNames = readdirSync(".").sort();
-    if (!sameDirectoryIdentity(process.platform === "win32" ? statSync(".", { bigint: true }) : statSync("."), directory)
-      || names.some((name) => !afterNames.includes(name))) {
-      throw new SafeSpanCorpusError("preserved authority directory changed during inspection");
-    }
-    // A read-only SQLite connection may initialize an empty WAL and shared-memory
-    // cache for a checkpointed copy. Neither carries a new authority transaction.
-    for (const name of afterNames.filter((name) => !observed.has(name))) {
-      const file = fileStatus(name);
-      const cache = accepted.has(name) && (name.endsWith("-shm") || (name.endsWith("-wal") && privateFileNumber(file.size) === 0));
-      if (!cache || !file.isFile() || file.isSymbolicLink() || privateFileNumber(file.nlink) !== 1 || file.size > 64 * 1024) {
-        throw new SafeSpanCorpusError("preserved authority directory changed during inspection");
-      }
-    }
-    for (const [name, before] of observed) {
-      const after = fileStatus(name);
-      // SQLite read locks may update the shared-memory cache. The database and
-      // WAL carry authority bytes; their identities and timestamps stay fixed.
-      if (before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size
-        || (!name.endsWith("-shm") && (fileModified(before) !== fileModified(after) || fileChanged(before) !== fileChanged(after)))) {
-        throw new SafeSpanCorpusError("preserved authority file changed during inspection");
-      }
-    }
-    return [...findings.values()];
-  })) ?? [];
+function inspectPreservedDirectory<T>(databaseBytes: number, inspect: (names: readonly string[]) => T) {
+  return withPreservedAuthorityDirectory(directory => {
+    const inventory = observePreservedDirectory(databaseBytes);
+    const value = inspect(inventory.databases);
+    const revision = verifyPreservedDirectory(directory, inventory);
+    return { value, revision };
+  });
 }
 
+function observePreservedDirectory(databaseBytes: number) {
+  const names = readdirSync(".").sort();
+  if (names.length > 384) throw new SafeSpanCorpusError("preserved authority file count exceeds the inspection limit");
+  const databases = names.filter((name) => /^suspect-\d{17}-[0-9a-f-]{36}\.sqlite$/u.test(name));
+  if (databases.length > 128) throw new SafeSpanCorpusError("preserved authority database count exceeds the inspection limit");
+  const accepted = new Set(databases.flatMap((name) => [name, `${name}-wal`, `${name}-shm`]));
+  if (names.some((name) => !accepted.has(name))) throw new SafeSpanCorpusError("preserved authority directory contains an unexpected entry");
+  const maxBytes = Math.max(256 * 1024 * 1024, 4 * databaseBytes);
+  let bytes = 0;
+  const observed = new Map<string, Stats | BigIntStats>();
+  for (const name of names) {
+    const file = fileStatus(name);
+    if (!isDirectPreservedFile(file)) {
+      throw new SafeSpanCorpusError("preserved authority is not a direct regular file");
+    }
+    bytes += privateFileNumber(file.size);
+    if (bytes > maxBytes) throw new SafeSpanCorpusError("preserved authority bytes exceed the inspection limit");
+    observed.set(name, file);
+  }
+  return { accepted, databases, names, observed };
+}
+
+function verifyPreservedDirectory(directory: Parameters<typeof sameDirectoryIdentity>[1],
+  { accepted, names, observed }: ReturnType<typeof observePreservedDirectory>) {
+  const afterNames = readdirSync(".").sort();
+  if (!sameDirectoryIdentity(process.platform === "win32" ? statSync(".", { bigint: true }) : statSync("."), directory)
+    || names.some((name) => !afterNames.includes(name))) {
+    throw new SafeSpanCorpusError("preserved authority directory changed during inspection");
+  }
+  // A read-only SQLite open can create WAL and shared-memory companions.
+  for (const name of afterNames.filter((name) => !observed.has(name))) {
+    const file = fileStatus(name);
+    const cache = accepted.has(name) && (name.endsWith("-shm") || (name.endsWith("-wal") && privateFileNumber(file.size) === 0));
+    if (!cache || !isDirectPreservedFile(file) || file.size > 64 * 1024) {
+      throw new SafeSpanCorpusError("preserved authority directory changed during inspection");
+    }
+  }
+  for (const [name, before] of observed) {
+    const after = fileStatus(name);
+    if (!samePreservedFile(name, before, after)) {
+      throw new SafeSpanCorpusError("preserved authority file changed during inspection");
+    }
+  }
+  return JSON.stringify([String(directory.device), String(directory.inode), ...Array.from(observed, ([name, file]) =>
+    [name, String(file.dev), String(file.ino), String(file.size), ...(name.endsWith("-shm") ? [] : [String(fileModified(file)), String(fileChanged(file))])])]);
+}
+
+function displacedAuthorityProblems(currentEvidence: TimelineRecoveryEvidence, paths: readonly string[],
+  read: (path: string) => PreservedRecoveryEvidence) {
+  if (currentEvidence === undefined) throw new SafeSpanCorpusError("current recovery evidence was not inspected");
+  const retained = new Map(currentEvidence.runs.map((run) => [run.runId, run]));
+  const deleted = new Map(currentEvidence.deleted.map((run) => [run.runId, run]));
+  const findings = new Map<string, { state: "missing" | "restore-loss"; runId: string; possibleExternalWrite?: true }>();
+  for (const path of paths) {
+    for (const run of read(path).runs) {
+      const tombstone = deleted.get(run.runId);
+      if (tombstone !== undefined) {
+        if (tombstone.workflow !== run.workflow || tombstone.traceId !== run.traceId) {
+          throw new SafeSpanCorpusError("preserved authority conflicts with a current deletion identity");
+        }
+        continue;
+      }
+      const owner = retained.get(run.runId);
+      if (owner !== undefined && (owner.workflow !== run.workflow || owner.traceId !== run.traceId)) {
+        throw new SafeSpanCorpusError("preserved authority conflicts with a current run identity");
+      }
+      if (owner !== undefined && owner.version >= run.version
+        && run.attemptIds.every((id) => owner.attemptIds.includes(id))
+        && run.confirmations.every((digest) => owner.confirmations.includes(digest))) continue;
+      const prior = findings.get(run.runId);
+      findings.set(run.runId, { state: owner === undefined ? "missing" : "restore-loss", runId: run.runId,
+        ...(run.possibleExternalWrite || prior?.possibleExternalWrite === true ? { possibleExternalWrite: true as const } : {}) });
+    }
+  }
+  return [...findings.values()];
+}
+
+type TimelineRecoveryEvidence = ReturnType<typeof readTimelineAuthoritySnapshot>["recoveryEvidence"];
+type PreservedRecoveryEvidence = ReturnType<typeof readPreservedRecoveryEvidence>;
+type SpanCorpus = Pick<ReturnType<typeof timelineAuthorityCorpus>, "roots" | "authorityContentFingerprint" | "authorityGeneration">;
+
 function reconcileSpanAuthority(
-  admission: RuntimeAdmission,
-  stateRootTrustAnchor: string,
-  stateRoot: string,
   authorityPath: string,
-  busyTimeoutMs: number,
-  includeLogDiagnostics: boolean,
+  readCorpus: () => { corpus: SpanCorpus; displaced: ReturnType<typeof displacedAuthorityProblems> },
+  readRuns: (roots: readonly SpanAuthorityRunRoot[]) => SpanAuthorityReadSnapshot,
 ): Readonly<{
   reconciliation: z.infer<typeof SpanAuthorityReconciliationSchema>;
   tombstoneOrdinalFindings?: SpanAuthorityReadSnapshot["tombstoneOrdinalFindings"];
   authorityIdentity?: Readonly<{ authorityGeneration: number; authorityContentFingerprint: string }>;
 }> {
-  let corpus: ReturnType<typeof timelineAuthorityCorpus>;
-  let displaced: ReturnType<typeof displacedAuthorityProblems> | undefined;
+  let corpus: SpanCorpus, displaced: ReturnType<typeof displacedAuthorityProblems>;
   try {
-    const authorityName = relative(resolve(stateRoot), resolve(authorityPath));
-    corpus = withStateRootWorkingDirectory(stateRootTrustAnchor, stateRoot, () => {
-      if (authorityName !== basename(authorityName) || authorityName === "." || authorityName === "..") {
-        throw new SafeSpanCorpusError("timeline authority must be a direct state-root file");
-      }
-      const includeRecoveryEvidence = existsSync(join("backups", "suspects"));
-      const current = timelineAuthorityCorpus(admission, authorityName, busyTimeoutMs, { includeRecoveryEvidence, includeLogDiagnostics });
-      displaced = displacedAuthorityProblems(admission, current, busyTimeoutMs);
-      return current;
-    });
+    ({ corpus, displaced } = readCorpus());
   } catch (error) {
-    if (isAuthoritySourceChanged(error) || storageHealthCauseOf(error).code === "authority-locked") throw new StorageDoctorObservationChangedError({ cause: error });
-    return {
-      reconciliation: SpanAuthorityReconciliationSchema.parse({
-        state: "unavailable",
-        cause: {
-          code: "span-stream-invalid",
-          summary: error instanceof SafeSpanCorpusError || error instanceof TimelineRecordError
-            ? error.message
-            : `span corpus spans could not be safely inspected (${errnoCode(error)})`,
-        },
-      }),
-    };
+    return { reconciliation: spanSourceFailure(error) };
   }
 
-  if (displaced === undefined) throw new Error("restore-evidence-inspection-missing");
-  let snapshot: ReturnType<typeof AuthorityDatabase.inspectSpanRunAuthorityReadOnly>;
+  let snapshot: ReturnType<typeof AuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly>;
   try {
-    snapshot = AuthorityDatabase.inspectSpanRunAuthorityReadOnly(
-      admission,
-      authorityPath,
-      corpus.roots,
-      busyTimeoutMs,
-    );
+    snapshot = readRuns(corpus.roots);
   } catch (error) {
-    if (isAuthoritySourceChanged(error) || storageHealthCauseOf(error).code === "authority-locked") throw new StorageDoctorObservationChangedError({ cause: error });
+    foldedCause(error);
     return {
       reconciliation: SpanAuthorityReconciliationSchema.parse({
         state: "unavailable",
@@ -611,11 +482,6 @@ function reconcileSpanAuthority(
   };
 }
 
-type AuthorityReadIdentity = Readonly<{
-  authorityGeneration: number;
-  authorityContentFingerprint: string;
-}>;
-
 function authorityIdentityOf(input: AuthorityReadIdentity): AuthorityReadIdentity {
   return {
     authorityGeneration: input.authorityGeneration,
@@ -628,27 +494,10 @@ function sameAuthorityIdentity(left: AuthorityReadIdentity, right: AuthorityRead
     && left.authorityContentFingerprint === right.authorityContentFingerprint;
 }
 
-type AuthorityIdentityRead = Readonly<
-  | { state: "available"; identity: AuthorityReadIdentity }
-  | { state: "unavailable"; cause: StorageHealthCause }
->;
-
-function inspectAuthorityIdentity(
-  admission: RuntimeAdmission,
-  authorityPath: string,
-  busyTimeoutMs: number,
-): AuthorityIdentityRead {
+function inspectAuthorityIdentity(read: () => AuthorityReadIdentity): AuthorityIdentityRead {
   try {
-    return {
-      state: "available",
-      identity: authorityIdentityOf(
-        AuthorityDatabase.inspectAuthorityReadIdentityReadOnly(admission, authorityPath, busyTimeoutMs),
-      ),
-    };
-  } catch (error) {
-    if (isAuthoritySourceChanged(error)) throw new StorageDoctorObservationChangedError({ cause: error });
-    return { state: "unavailable", cause: storageHealthCauseOf(error) };
-  }
+    return { state: "available", identity: authorityIdentityOf(read()) };
+  } catch (error) { return { state: "unavailable", cause: foldedCause(error, false) }; }
 }
 
 function authorityIdentityState(read: AuthorityIdentityRead): string {
@@ -681,13 +530,27 @@ function authorityIdentityChanged(
   );
 }
 
+function sameDoctorObservation(initial: AuthorityIdentityRead, final: AuthorityIdentityRead): boolean {
+  if (initial.state === "available" && final.state === "available") return sameAuthorityIdentity(initial.identity, final.identity);
+  return initial.state === "unavailable" && final.state === "unavailable"
+    && initial.cause.code === final.cause.code && initial.cause.summary === final.cause.summary;
+}
+
+function assertDoctorIdentity(initial: AuthorityIdentityRead, final: AuthorityIdentityRead, spanIdentity?: AuthorityReadIdentity) {
+  if (!sameDoctorObservation(initial, final)) throw authorityIdentityChanged(initial, final);
+  if (spanIdentity === undefined) return;
+  if (initial.state === "unavailable") throw new Error("span authority became identifiable after the storage doctor's initial authority read");
+  if (!sameAuthorityIdentity(initial.identity, spanIdentity)) {
+    throw new Error("span authority snapshot does not match the storage doctor's initial authority identity");
+  }
+}
+
 export const SpanAuthorityHealthSummarySchema = z.strictObject({
   state: z.enum(["healthy", "degraded"]),
   summary: z.string().min(1),
 });
 export type SpanAuthorityHealthSummary = z.infer<typeof SpanAuthorityHealthSummarySchema>;
 
-/** One health judgment consumed by preflight and the CLI; deleted evidence is accounted evidence. */
 export function summarizeSpanAuthorityReconciliation(input: unknown): SpanAuthorityHealthSummary {
   const reconciliation = SpanAuthorityReconciliationSchema.parse(input);
   if (reconciliation.state === "reconciled") {
@@ -710,7 +573,6 @@ export function summarizeSpanAuthorityReconciliation(input: unknown): SpanAuthor
   });
 }
 
-/** One verified candidate's eligibility, decided only while the admission that inspected it is live. */
 export function candidateRestoreEligibility(admission: RuntimeAdmission, facts: RestoreEligibilityFacts): RestoreEligibility {
   admission.assertLive();
   return restoreEligibilityOf(facts);
@@ -789,7 +651,6 @@ async function inspectCandidates(
   return candidates.sort((left, right) => right.modifiedMs - left.modifiedMs);
 }
 
-/** No credential value or value-bearing error may escape this presence observer. */
 function inspectCredentialPresence(admission: RuntimeAdmission, stateRoot: string, credentials: CredentialStore | undefined) {
   try {
     if (credentials === undefined) throw new Error("credential-presence-owner-required");
@@ -806,23 +667,146 @@ function inspectCredentialPresence(admission: RuntimeAdmission, stateRoot: strin
 const StorageReadinessReportSchema = StorageDoctorReportSchema.pick({ authority: true, spanAuthority: true, protectedSettings: true, authorityUpgrades: true });
 export type StorageReadinessReport = z.infer<typeof StorageReadinessReportSchema>;
 
-/** A readiness pass skips backup verification and workbook payload decode; it reports only what it inspected. */
+function foldedCause(error: unknown, lockedChangesObservation = true) {
+  if (hasUnprovedSourceClosure(error)) throw error;
+  const cause = storageHealthCauseOf(error);
+  if (isAuthoritySourceChanged(error) || (lockedChangesObservation && cause.code === "authority-locked")) throw new StorageDoctorObservationChangedError({ cause: error });
+  return cause;
+}
+
+function probeDoctorAuthority(read: () => AuthorityCopyInspection) {
+  try { return { authorityInspection: read(), authorityCause: undefined }; }
+  catch (error) { return { authorityInspection: undefined, authorityCause: foldedCause(error) }; }
+}
+
+function readIsolatedSpanCorpus({ path, preserved, busyTimeoutMs }: ReadinessSnapshotRequest, fingerprint?: ReturnType<typeof fingerprintForInspectedImage>) {
+  const fold = spanAuthorityFold();
+  const timeline = readTimelineAuthoritySnapshot(path, fold.visit, { busyTimeoutMs, includeRecoveryEvidence: preserved !== undefined, ...(fingerprint === undefined ? {} : { fingerprint }) });
+  const displaced = preserved === undefined ? [] : displacedAuthorityProblems(timeline.recoveryEvidence, preserved,
+    candidate => withReadonlyAuthoritySnapshot(candidate, readPreservedRecoveryEvidence, busyTimeoutMs));
+  return { corpus: { ...timeline, roots: fold.roots() }, displaced };
+}
+
+export function inspectReadinessSnapshot({ path, preserved, busyTimeoutMs, admitted }: ReadinessSnapshotRequest) {
+  return withOperationProof(() => {
+    let inspectedImage: string | undefined;
+    const { authorityInspection, authorityCause } = probeDoctorAuthority(() => withAdmittedChangePosition(admitted,
+      inspectExistingDatabaseReadOnly, path, busyTimeoutMs, false, location => { inspectedImage = location; }));
+    const fingerprint = authorityInspection === undefined ? undefined : fingerprintForInspectedImage(inspectedImage, authorityInspection.authorityContentFingerprint);
+    const readIdentity = () => inspectAuthorityIdentity(() => inspectAuthorityReadIdentityReadOnly(path, busyTimeoutMs, undefined, fingerprint));
+    const initial: AuthorityIdentityRead = authorityInspection === undefined ? readIdentity() : { state: "available", identity: authorityIdentityOf(authorityInspection) };
+    const span = reconcileSpanAuthority("state.db", () => readIsolatedSpanCorpus({ path, preserved, busyTimeoutMs }, fingerprint),
+      roots => inspectSpanRunAuthorityReadOnly(path, roots, busyTimeoutMs, fingerprint));
+    const authority = authorityInspection === undefined ? { state: "degraded", cause: authorityCause } : { state: "healthy", inspection: authorityInspection };
+    return { initial, final: readIdentity(), authority, spanAuthority: span.reconciliation, spanIdentity: span.authorityIdentity };
+  });
+}
+
+function spanSourceFailure(error: unknown) {
+  foldedCause(error);
+  return SpanAuthorityReconciliationSchema.parse({ state: "unavailable", cause: { code: "span-stream-invalid",
+    summary: error instanceof SafeSpanCorpusError || error instanceof TimelineRecordError ? error.message : `span corpus spans could not be safely inspected (${errnoCode(error)})` } });
+}
+
+function observePreservedImages(options: z.infer<typeof StorageDoctorOptionsSchema>) {
+  return withStateRootWorkingDirectory(options.stateRootTrustAnchor, options.stateRoot, () => {
+    const authorityName = relative(options.stateRoot, options.authorityPath);
+    assertDirectAuthorityName(authorityName);
+    const file = fileStatus(authorityName);
+    if (!file.isFile() || file.isSymbolicLink()) throw new SafeSpanCorpusError("timeline authority is not a regular no-follow file");
+    return { preserved: inspectPreservedDirectory(privateFileNumber(file.size), names => names) };
+  }).preserved;
+}
+
+async function inspectLiveReadiness(admission: RuntimeAdmission, options: z.infer<typeof StorageDoctorOptionsSchema>,
+  context: Readonly<{ clock: Clock; credentials: CredentialStore | undefined; signal?: AbortSignal }>) {
+  const { authorityPath, stateRoot, busyTimeoutMs } = options;
+  const readImage = () => probeReadinessImage(() => {
+    admission.checks.assertReadOnlyAuthorityDatabase(authorityPath);
+    if (!existsSync(authorityPath) || statSync(authorityPath).size === 0) throw new Error("authority database state.db is missing or empty");
+    return createReadonlyAuthoritySnapshot(authorityPath);
+  });
+  const source = readImage();
+  let preservedImages: Awaited<ReturnType<typeof capturePreservedImages>>, spanFailure: ReturnType<typeof spanSourceFailure> | undefined;
+  try { preservedImages = await capturePreservedImages(admission, options, observePreservedImages(options), context.signal); }
+  catch (error) {
+    if (hasUnprovedSourceClosure(error)) throw error;
+    context.signal?.throwIfAborted();
+    spanFailure = spanSourceFailure(error);
+  }
+  const report = source.state === "available" ? await readReadinessWorker(admission, {
+    path: source.image.path, busyTimeoutMs, preserved: preservedImages?.value.map(image => image.path), admitted: source.image.admitted,
+  }, context.signal) : undefined;
+  const protectedSettings = inspectCredentialPresence(admission, stateRoot, context.credentials), authorityUpgrades = inspectAuthorityUpgradeStatus(admission, authorityPath, busyTimeoutMs, context.clock);
+  requireRuntimeAdmission(admission);
+  if (source.state === "available") { admission.checks.assertReadOnlyAuthorityDatabase(authorityPath); source.image.assertUnchanged(); }
+  else assertSameUnavailableImage(source.cause, readImage());
+  preservedImages?.value.forEach(image => image.assertUnchanged());
+  if (spanFailure === undefined) assertSamePreservedDirectory(options, preservedImages?.revision);
+  if (report !== undefined) assertDoctorIdentity(report.initial, report.final, report.spanIdentity);
+  return StorageReadinessReportSchema.parse({ ...liveReadinessFindings(source, report, spanFailure), protectedSettings, authorityUpgrades });
+}
+
+function assertSameUnavailableImage(initial: z.infer<typeof StorageHealthCauseSchema>, final: ReturnType<typeof probeReadinessImage>) {
+  if (final.state === "available" || final.cause.code !== initial.code || final.cause.summary !== initial.summary)
+    throw new StorageDoctorObservationChangedError({ cause: new Error("authority database availability changed during inspection") });
+}
+
+function assertSamePreservedDirectory(options: z.infer<typeof StorageDoctorOptionsSchema>, revision: string | undefined) {
+  try { if (observePreservedImages(options)?.revision === revision) return; }
+  catch (error) { if (hasUnprovedSourceClosure(error)) throw error; throw new StorageDoctorObservationChangedError({ cause: error }); }
+  throw new StorageDoctorObservationChangedError({ cause: new Error("preserved authority directory changed during inspection") });
+}
+
+const liveReadinessFindings = (source: ReturnType<typeof probeReadinessImage>, report: Awaited<ReturnType<typeof readReadinessWorker>> | undefined,
+  spanFailure: ReturnType<typeof spanSourceFailure> | undefined) => ({
+  authority: report?.authority ?? (source.state === "unavailable" ? { state: "degraded" as const, cause: source.cause } : undefined),
+  spanAuthority: spanFailure ?? report?.spanAuthority ?? spanSourceFailure(new Error("authority-image-unavailable")),
+});
+
+function probeReadinessImage(read: () => ReturnType<typeof createReadonlyAuthoritySnapshot>) {
+  try { return { state: "available" as const, image: read() }; }
+  catch (error) { return { state: "unavailable" as const, cause: foldedCause(error) }; }
+}
+
+async function readReadinessWorker(admission: RuntimeAdmission, request: ReadinessSnapshotRequest, signal?: AbortSignal) {
+  const reply = await inspectDoctorOffThread(request, signal);
+  if (reply.kind === "result") return reply.evidence;
+  if (reply.kind === "changed") throw new StorageDoctorObservationChangedError({ cause: new Error("storage-doctor-worker-observation-changed") });
+  throw retainAuthoritySourceClosure([new Error("storage-doctor-worker-closure-unproved")], { admission });
+}
+
 export async function doctorAuthorityStorage(admission: RuntimeAdmission, input: unknown, clock?: Clock, credentials?: CredentialStore, owner?: AuthorityImageOwner, readiness?: false): Promise<StorageDoctorReport>;
-export async function doctorAuthorityStorage(admission: RuntimeAdmission, input: unknown, clock: Clock | undefined, credentials: CredentialStore | undefined, owner: AuthorityImageOwner | undefined, readiness: true): Promise<StorageReadinessReport>;
-export async function doctorAuthorityStorage(admission: RuntimeAdmission, input: unknown, clock: Clock = systemClock, credentials?: CredentialStore, owner?: AuthorityImageOwner, readiness = false): Promise<StorageDoctorReport | StorageReadinessReport> {
+export async function doctorAuthorityStorage(admission: RuntimeAdmission, input: unknown, clock: Clock | undefined, credentials: CredentialStore | undefined, owner: AuthorityImageOwner | undefined, readiness: true, signal?: AbortSignal): Promise<StorageReadinessReport>;
+export async function doctorAuthorityStorage(admission: RuntimeAdmission, input: unknown, clock: Clock = systemClock, credentials?: CredentialStore, owner?: AuthorityImageOwner, readiness = false, signal?: AbortSignal): Promise<StorageDoctorReport | StorageReadinessReport> {
   try {
     const authorityPath = resolve(StorageDoctorOptionsSchema.parse(input).authorityPath);
-    // The process holding the authority open reads one image of it per pass, so concurrent writers such as peer heartbeats cannot invalidate the pass.
-    return await withActiveAuthorityObservation(authorityPath, owner, () => inspectAuthorityStorage(admission, input, clock, credentials, readiness));
+    return await withActiveAuthorityObservation(authorityPath, owner, () => inspectAuthorityStorage(admission, input, clock, { credentials, readiness, ...(readiness && owner !== undefined ? { offThread: { signal } } : {}) }));
   }
   catch (error) {
-    // A live write during any snapshot copy or read is a changed observation; real damage still reports unhealthy.
     if (isAuthoritySourceChanged(error)) throw new StorageDoctorObservationChangedError({ cause: error });
     throw error;
   }
 }
 
-async function inspectAuthorityStorage(admission: RuntimeAdmission, input: unknown, clock: Clock, credentials: CredentialStore | undefined, readiness: boolean): Promise<StorageDoctorReport | StorageReadinessReport> {
+function readStoppedSpanCorpus(admission: RuntimeAdmission, authorityName: string, busyTimeoutMs: number, includeLogDiagnostics: boolean) {
+  assertDirectAuthorityName(authorityName);
+  const corpus = timelineAuthorityCorpus(admission, authorityName, busyTimeoutMs, { includeRecoveryEvidence: existsSync(join("backups", "suspects")), includeLogDiagnostics });
+  const displaced = inspectPreservedDirectory(corpus.databaseBytes, names => displacedAuthorityProblems(corpus.recoveryEvidence, names,
+    name => AuthorityDatabase.stopped.inspectPreservedRecoveryEvidenceReadOnly(admission, name, busyTimeoutMs)))?.value ?? [];
+  return { corpus, displaced };
+}
+
+function readStoppedSpanAuthority(admission: RuntimeAdmission, options: z.infer<typeof StorageDoctorOptionsSchema>, includeLogDiagnostics: boolean) {
+  const { authorityPath, stateRoot, stateRootTrustAnchor, busyTimeoutMs } = options;
+  return reconcileSpanAuthority(authorityPath, () => withStateRootWorkingDirectory(stateRootTrustAnchor, stateRoot,
+    () => readStoppedSpanCorpus(admission, relative(stateRoot, authorityPath), busyTimeoutMs, includeLogDiagnostics)),
+  roots => AuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly(admission, authorityPath, roots, busyTimeoutMs));
+}
+
+async function inspectAuthorityStorage(admission: RuntimeAdmission, input: unknown, clock: Clock,
+  { credentials, readiness, offThread }: Readonly<{ credentials: CredentialStore | undefined; readiness: boolean; offThread?: { signal: AbortSignal | undefined } }>,
+): Promise<StorageDoctorReport | StorageReadinessReport> {
   return withOperationProof(async () => {
     requireRuntimeAdmission(admission);
     const options = StorageDoctorOptionsSchema.parse(input);
@@ -834,21 +818,15 @@ async function inspectAuthorityStorage(admission: RuntimeAdmission, input: unkno
       || backupDirectory !== join(stateRoot, "backups", "authority")) {
       throw new Error("runtime-admission: storage doctor roots differ from active locator");
     }
-    const sourceDatabaseIdentity = AuthorityDatabase.sourceDatabaseIdentity(admission.authorityBackupExpectedSource());
-    let authorityInspection: AuthorityCopyInspection | undefined;
-    let authorityCause: StorageHealthCause | undefined;
-    try {
-      authorityInspection = AuthorityDatabase.inspectExistingReadOnly(admission, authorityPath, options.busyTimeoutMs, !readiness);
-    } catch (error) {
-      authorityCause = storageHealthCauseOf(error);
-      if (isAuthoritySourceChanged(error) || authorityCause.code === "authority-locked") throw new StorageDoctorObservationChangedError({ cause: error });
-    }
+    if (offThread !== undefined) return inspectLiveReadiness(admission, { ...options, authorityPath, stateRoot, stateRootTrustAnchor },
+      { clock, credentials, ...(offThread.signal === undefined ? {} : { signal: offThread.signal }) }).catch((error: unknown) => withDirectReaderAdmission(admission, () => { throw error; }));
+    const sourceDatabaseIdentity = AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.authorityBackupExpectedSource());
+    const readIdentity = () => inspectAuthorityIdentity(() => AuthorityDatabase.stopped.inspectAuthorityReadIdentityReadOnly(admission, authorityPath, options.busyTimeoutMs));
+    const { authorityInspection, authorityCause } = probeDoctorAuthority(() =>
+      AuthorityDatabase.stopped.inspectExistingReadOnly(admission, authorityPath, options.busyTimeoutMs, !readiness));
     const initialAuthorityRead: AuthorityIdentityRead = authorityInspection === undefined
-      ? inspectAuthorityIdentity(admission, authorityPath, options.busyTimeoutMs)
+      ? readIdentity()
       : { state: "available", identity: authorityIdentityOf(authorityInspection) };
-    const initialAuthorityIdentity = initialAuthorityRead.state === "available"
-      ? initialAuthorityRead.identity
-      : undefined;
 
     const initialRecovery = inspectStorageRecovery(admission, sourceDatabaseIdentity);
     let candidates: readonly CandidateWithMtime[] = [];
@@ -866,44 +844,12 @@ async function inspectAuthorityStorage(admission: RuntimeAdmission, input: unkno
     const backup = backupHealthOf({ inspectionFailed: candidateInspectionFailed, newest: first?.candidate,
       latestVerified: latestVerified?.candidate, manifestCount: candidates.length, directoryName: basename(backupDirectory) });
 
-    if (authorityInspection === undefined && authorityCause === undefined) {
-      throw new Error("authority doctor produced neither an inspection nor a failure cause");
-    }
-    const spanAuthorityRead = reconcileSpanAuthority(
-      admission,
-      stateRootTrustAnchor,
-      stateRoot,
-      authorityPath,
-      options.busyTimeoutMs,
-      !readiness,
-    );
+    const spanAuthorityRead = readStoppedSpanAuthority(admission, { ...options, authorityPath, stateRoot, stateRootTrustAnchor }, !readiness);
     const spanAuthority = spanAuthorityRead.reconciliation;
-    const spanAuthorityBecameIdentifiable = initialAuthorityIdentity === undefined
-      && spanAuthorityRead.authorityIdentity !== undefined;
-    const spanAuthorityIdentityMismatch = initialAuthorityIdentity !== undefined
-      && spanAuthorityRead.authorityIdentity !== undefined
-      && !sameAuthorityIdentity(initialAuthorityIdentity, spanAuthorityRead.authorityIdentity);
     const protectedSettings = inspectCredentialPresence(admission, stateRoot, credentials);
     const authorityUpgrades = inspectAuthorityUpgradeStatus(admission, authorityPath, options.busyTimeoutMs, clock);
-    const finalAuthorityRead = inspectAuthorityIdentity(admission, authorityPath, options.busyTimeoutMs);
-    if (initialAuthorityRead.state !== finalAuthorityRead.state) {
-      throw authorityIdentityChanged(initialAuthorityRead, finalAuthorityRead);
-    }
-    if (initialAuthorityRead.state === "available" && finalAuthorityRead.state === "available"
-      && !sameAuthorityIdentity(initialAuthorityRead.identity, finalAuthorityRead.identity)) {
-      throw authorityIdentityChanged(initialAuthorityRead, finalAuthorityRead);
-    }
-    if (initialAuthorityRead.state === "unavailable" && finalAuthorityRead.state === "unavailable"
-      && (initialAuthorityRead.cause.code !== finalAuthorityRead.cause.code
-        || initialAuthorityRead.cause.summary !== finalAuthorityRead.cause.summary)) {
-      throw authorityIdentityChanged(initialAuthorityRead, finalAuthorityRead);
-    }
-    if (spanAuthorityBecameIdentifiable) {
-      throw new Error("span authority became identifiable after the storage doctor's initial authority read");
-    }
-    if (spanAuthorityIdentityMismatch) {
-      throw new Error("span authority snapshot does not match the storage doctor's initial authority identity");
-    }
+    const finalAuthorityRead = readIdentity();
+    assertDoctorIdentity(initialAuthorityRead, finalAuthorityRead, spanAuthorityRead.authorityIdentity);
     const authority = authorityInspection === undefined
       ? { state: "degraded" as const, cause: authorityCause }
       : { state: "healthy" as const, inspection: authorityInspection };

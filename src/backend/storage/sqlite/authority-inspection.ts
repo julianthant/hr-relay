@@ -29,6 +29,7 @@ import { AuthorityFormatUnsupportedError, authorityIntegrityError, inspectStored
 import { inspectionRunReader } from "./authority-run-evidence.js";
 import { nativeTableKey, validateAuthorityRecordSchemas, assertRunReferences, invariantViolations } from "./authority-stored-rows.js";
 import { readStartupFile, type StartupFile } from "./startup-file-proof.js";
+import { rowsAdmittedAt, validateUnloggedRows } from "./admitted-change-position.js";
 
 export const QuickCheckRowSchema = z.strictObject({ quick_check: z.literal("ok") });
 
@@ -243,16 +244,15 @@ function checkNativeAuthority(database: DatabaseSync, expectedSchemaVersion: num
     throw authorityIntegrityError(`authority database tables do not match registry: actual=${names.join(",")} expected=${expected.join(",")}`);
   }
   const meta = inspectStoredData(() => readMetaRow(database));
-  if (meta.schema_version !== schemaVersion) {
-    throw authorityIntegrityError(`authority schema metadata ${String(meta.schema_version)} disagrees with user_version ${String(schemaVersion)}`);
-  }
-  inspectStoredData(() => validateAuthorityRecordSchemas(database, !missingRunSearch, expectedSchemaVersion, workbookPayloads, fingerprint));
+  if (meta.schema_version !== schemaVersion) throw authorityIntegrityError(`authority schema metadata ${String(meta.schema_version)} disagrees with user_version ${String(schemaVersion)}`);
+  const admitted = rowsAdmittedAt(database, expectedSchemaVersion) && !missingRunSearch;
+  inspectStoredData(() => admitted ? validateUnloggedRows(database, expectedSchemaVersion) : validateAuthorityRecordSchemas(database, !missingRunSearch, expectedSchemaVersion, workbookPayloads, fingerprint));
   if (schemaVersion >= CHANGE_LOG_SCHEMA_VERSION) assertRunReferences(database);
   inspectStoredData(() => validateNotificationMetadata(database));
   const violations = invariantViolations(database);
   if (violations.length > 0) throw authorityIntegrityError(`authority database invariant validation failed: ${violations.join("; ")}`);
   if (!missingRunSearch) inspectStoredData(() => {
-    createRunSearchIndex(database, predecessorRunSearchSources(database, expectedSchemaVersion)).validateCoverage(inspectionRunReader(expectedSchemaVersion));
+    if (!admitted) createRunSearchIndex(database, predecessorRunSearchSources(database, expectedSchemaVersion)).validateCoverage(inspectionRunReader(expectedSchemaVersion));
     if (schemaVersion >= RUN_SEARCH_FTS_SCHEMA_VERSION) assertRunSearchFts(database);
   });
   checkInspectionPragmas(database, requireOperationalPragmas);
@@ -267,7 +267,7 @@ export function assertReadLaneDatabase(database: DatabaseSync): void {
 function verifyNativeAuthority(database: DatabaseSync, expectedSchemaVersion: number = CURRENT_AUTHORITY_SCHEMA_VERSION, requireOperationalPragmas = false,
   missingRunSearch = false, workbookPayloads = true) {
   const fingerprint = database.isTransaction && expectedSchemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION && !missingRunSearch
-    ? createAuthorityFingerprint() : undefined;
+    && !rowsAdmittedAt(database, expectedSchemaVersion) ? createAuthorityFingerprint() : undefined;
   const { applicationId, schemaVersion, meta, names } = checkNativeAuthority(database, expectedSchemaVersion, requireOperationalPragmas,
     missingRunSearch, workbookPayloads, fingerprint);
   const currentTables = AuthorityCopyInspectionSchema.shape.tables;

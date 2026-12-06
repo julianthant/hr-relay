@@ -116,7 +116,7 @@ describe("canonical activity person", () => {
     ] as const;
 
     for(const fixture of cases) {
-      if(fixture.run===undefined)continue; // Missing IDs are proved through the real database below.
+      if(fixture.run===undefined)continue;
       if(fixture.reason==="run-result-identity-mismatch")assert.throws(()=>deriveCanonicalPerson(fixture.run,fixture.result??null),/summary-result-identity-mismatch/u);
       else assert.deepEqual(deriveCanonicalPerson(fixture.run,fixture.result??null),{state:"unavailable",reason:"canonical-result-unavailable"},fixture.name);
     }
@@ -124,7 +124,7 @@ describe("canonical activity person", () => {
   it("returns unavailable for an absent canonical run without minting identity rows",async ()=>{
     const opened=await openBoundDatabaseFixture("canonical-person",manualClock(new Date(COMPOSITION_NOW)));
     const db=opened.database;
-    try {const before=db.getMeta();assert.deepEqual(db.canonicalPerson(TERMINAL_RUN.envelope.runId),{state:"unavailable",reason:"canonical-live-run-unavailable"});assert.deepEqual(db.getMeta(),before);}
+    try {const before=db.getMeta();assert.deepEqual(db.custody.canonicalPerson(TERMINAL_RUN.envelope.runId),{state:"unavailable",reason:"canonical-live-run-unavailable"});assert.deepEqual(db.getMeta(),before);}
     finally{await opened.close();}
   });
   it("reads the exact approved subject repeatedly without a generation key or write",async ()=>{
@@ -133,7 +133,7 @@ describe("canonical activity person", () => {
     try {
       db.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
       seedTerminalSeparationsResult(db,opened.path);const before=db.getMeta();
-      for(let n=0;n<3;n++)assert.deepEqual(db.canonicalPerson(TERMINAL_SEPARATIONS_RUN.envelope.runId),{state:"available",identity:CURRENT_SEPARATIONS_RESULT.approved.emplId});
+      for(let n=0;n<3;n++)assert.deepEqual(db.custody.canonicalPerson(TERMINAL_SEPARATIONS_RUN.envelope.runId),{state:"available",identity:CURRENT_SEPARATIONS_RESULT.approved.emplId});
       assert.deepEqual(db.getMeta(),before);
       const raw=new DatabaseSync(opened.path,{readOnly:true});try {assert.deepEqual(raw.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'activity_person_pseudonym%'").all(),[]);}finally{raw.close();}
     }finally{await opened.close();}

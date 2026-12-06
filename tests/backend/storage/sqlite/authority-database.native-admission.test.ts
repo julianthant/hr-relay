@@ -42,7 +42,7 @@ afterEach(_afterEachFixture0);
   it("creates the current native schema and reopens with genuine baseline evidence",async()=>{
     const f=await fixture();const authority=f.open();
     expect(authority.getMeta()).toMatchObject({schemaVersion:CURRENT_AUTHORITY_SCHEMA_VERSION,authorityGeneration:0});
-    expect(authority.readUpgradePhases()).toMatchObject({state:"available",phases:[{phase:"baseline",fromSchemaVersion:0,toSchemaVersion:CURRENT_AUTHORITY_SCHEMA_VERSION}]});
+    expect(authority.backup.readUpgradePhases()).toMatchObject({state:"available",phases:[{phase:"baseline",fromSchemaVersion:0,toSchemaVersion:CURRENT_AUTHORITY_SCHEMA_VERSION}]});
     authority.close();
     const reopened=f.open();expect(reopened.getMeta().schemaVersion).toBe(CURRENT_AUTHORITY_SCHEMA_VERSION);reopened.close();
     const db=new DatabaseSync(f.path,{readOnly:true});
@@ -91,7 +91,6 @@ afterEach(_afterEachFixture0);
       throw new Error("transaction did not unwind");
     };
     const recovery=createBrowserSourceRecovery();
-    // Reads the closure the admission holds, then proves it so the fixture's lifetime can close.
     const takeCustody=async(primary:Error):Promise<void>=>{
       let held:unknown;
       try{f.admission.browserRegistry.assertBrowserRegistryCustody();}catch(error){held=error;}
@@ -201,7 +200,7 @@ afterEach(_afterEachFixture0);
         .run(app.initialization.commandId,app.initialization.auditId,app.initialization.commandId,app.initialization.auditId);
     }finally{raw.close();}
     effects.credentials=0;
-    expect(()=>AuthorityDatabase.inspectExistingReadOnly(f.admission,f.path,250)).toThrow(/settings.*failed native record validation/u);
+    expect(()=>AuthorityDatabase.stopped.inspectExistingReadOnly(f.admission,f.path,250)).toThrow(/settings.*failed native record validation/u);
     expect(()=>AuthorityDatabase.open(f.admission,f.options,f.clock,undefined,undefined,undefined,f.credentials)).toThrow(/settings.*failed native record validation/u);
     expect(effects.credentials).toBe(0);
   });

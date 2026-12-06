@@ -163,7 +163,7 @@ async function surface(parserFor?: (artifacts: Surface["artifacts"]) => Prepared
       getRunBatch: (id) => database.authority.runSessions.get(id),
       getFailure: (failureId: string) => database.authority.failures.get(failureId),
       getReceipt: (runId: string) => database.authority.evidenceReceipts.findByRun(runId),
-      canonicalPerson: (runId: string) => database.canonicalPerson(runId),
+      canonicalPerson: (runId: string) => database.custody.canonicalPerson(runId),
       latestCheckpoint: (workflowId: string, itemId: string, nodeId: string) =>
         database.authority.runCheckpoints.latest(workflowId, itemId, nodeId),
     },
@@ -200,7 +200,6 @@ async function surface(parserFor?: (artifacts: Surface["artifacts"]) => Prepared
         target: { intakeSessionId, expectedVersion },
         ...(payload === undefined ? {} : { payload }),
       };
-      // Exactly what the `/api/v1/commands` route does before dispatching.
       await intake.prepare(command);
       return commands.execute(command);
     },
@@ -257,7 +256,6 @@ describe("intake upload route", () => {
 
     const stored = database.authority.intakeSessions.get(wire.intakeSessionId);
     assert.notEqual(stored, undefined);
-    // The durable row retains DECISIONS and the source identity only.
     assert.deepEqual(JSON.parse(JSON.stringify(stored?.bindings)), []);
     assert.equal(stored?.artifact.sha256, wire.artifact.sha256);
   });
@@ -297,8 +295,6 @@ describe("intake upload route", () => {
     });
     assert.equal(outcome.state, "refused");
     assert.equal(outcome.state === "refused" ? outcome.code : "", "empty-sheet");
-    // The bytes are published (content-addressed and harmless); the SESSION is
-    // what must not exist over a file nobody can read.
     assert.equal(database.authority.intakeSessions.findActiveBySource(sha256Hex(blank)).length, 0);
   });
 
@@ -423,7 +419,6 @@ describe("intake session wire", () => {
 });
 
 describe("rerun diff recognizes these exact previously submitted bytes", () => {
-  /** Map, validate and enqueue the roster; returns the enqueued session id. */
   async function runTheRoster(
     harness: Surface,
     existingUpload?: Awaited<ReturnType<typeof uploadRoster>>,
@@ -671,7 +666,6 @@ describe("rerun diff recognizes these exact previously submitted bytes", () => {
     const first = await runTheRoster(harness);
     assert.equal((await harness.intake.read(first)).state, "enqueued");
 
-    // The enqueued session is closed, so the same file uploads into a NEW one.
     const second = await uploadRoster(harness.intake);
     assert.equal(second.state, "created");
     const fresh = second.session;

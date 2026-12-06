@@ -138,7 +138,7 @@ describe("canonical notification producers", () => {
       const read = () => readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock });
       expect((await read()).backupFailed).toBe(false); expect((await read()).integrityFailed).toBe(false);
       const directory = join(f.root, "backups", "authority"); mkdirSync(directory, { recursive: true });
-      const backup = new AuthorityBackupService(f.db, { directory }, f.clock);
+      const backup = new AuthorityBackupService(f.db.backup, { directory }, f.clock);
       await backup.request({ trigger: "schema-migration", requiredGeneration: f.db.getMeta().authorityGeneration });
       const files = readdirSync(directory);
       f.db.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false, occurrence: 0, observedAt: f.clock.now().toISOString(), createdAt: f.clock.now().toISOString(), samples: [] }));
@@ -305,10 +305,6 @@ describe("canonical notification producers", () => {
   });
 });
 
-/**
- * Holds each off-thread backup inspection until the test settles it; the stand-in verdict is the synchronous full inspection.
- * The store inspection before it gets the same synchronous stand-in, so a pass reaches the backups without waiting on a worker start.
- */
 function holdBackupInspections() {
   const store = vi.spyOn(authorityInspection, "inspectAuthorityOffThread").mockImplementation(async (_admission, path) =>
     withReadonlyAuthoritySnapshot(path, database => backupInspection.inspectOpenDatabase(database)));
@@ -325,7 +321,7 @@ function holdBackupInspections() {
 }
 async function withOneBackup(f: Awaited<ReturnType<typeof fixture>>) {
   const directory = join(f.root, "backups", "authority"); mkdirSync(directory, { recursive: true });
-  await new AuthorityBackupService(f.db, { directory }, f.clock).request({ trigger: "schema-migration", requiredGeneration: f.db.getMeta().authorityGeneration });
+  await new AuthorityBackupService(f.db.backup, { directory }, f.clock).request({ trigger: "schema-migration", requiredGeneration: f.db.getMeta().authorityGeneration });
 }
 const settledYet = (promise: Promise<unknown>) => { let settled = false; void promise.then(() => { settled = true; }, () => { settled = true; }); return () => settled; };
 

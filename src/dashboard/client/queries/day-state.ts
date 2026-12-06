@@ -1,13 +1,23 @@
-/** Applies one replacement or removal and any authoritative counts carried with it. */
 import { z } from "zod";
 import type { DashboardDayWire } from "../../../models/dashboard/projection.js";
+import { advanceQueueRevision } from "../../../models/dashboard/queue-revision.js";
 import { DashboardDayPatchSchema } from "../../../models/dashboard/subscription.js";
 import { protocolError } from "../errors.js";
 
 export type DashboardDayPatch = z.infer<typeof DashboardDayPatchSchema>;
 
+function advanceRevision(day: DashboardDayWire, patch: Extract<DashboardDayPatch, { operation: "advance-queue-revision" }>): DashboardDayWire {
+  const index = day.queueSurfaces.findIndex((surface) => surface.runId === patch.target.runId);
+  const held = day.queueSurfaces[index];
+  if (held === undefined || held.rowRevision >= patch.target.rowRevision) return day;
+  const queueSurfaces = [...day.queueSurfaces];
+  queueSurfaces[index] = advanceQueueRevision(held, { rowRevision: patch.target.rowRevision, updatedAt: patch.updatedAt });
+  return { ...day, queueSurfaces };
+}
+
 export function applyDashboardDayPatch(day: DashboardDayWire, patch: DashboardDayPatch): DashboardDayWire {
   const parsed = DashboardDayPatchSchema.parse(patch);
+  if (parsed.operation === "advance-queue-revision") return advanceRevision(day, parsed);
   const index = day.queueSurfaces.findIndex((surface) => surface.runId === parsed.target.runId);
 
   if (parsed.operation !== "replace-queue-surface") {
@@ -26,7 +36,6 @@ export function applyDashboardDayPatch(day: DashboardDayWire, patch: DashboardDa
   }
   const existing = day.queueSurfaces[index];
   if (parsed.replacement.rowRevision < existing.rowRevision) {
-    // Return the held day by reference for stale revisions; unchanged data needs no rerender.
     return day;
   }
   const queueSurfaces = [...day.queueSurfaces];

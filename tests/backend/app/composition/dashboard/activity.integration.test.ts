@@ -122,14 +122,13 @@ async function fixture(options:{dynamicVolumeSeries?:boolean;rangeAware?:boolean
       displayName:PRIVATE_ACTIVITY_LABEL,
     }));
   }
-  const descriptors={resolve:()=>undefined},ledger=createTransactionHistory(database.authority),sourceIdentity=database.getSourceDatabaseIdentity();
+  const descriptors={resolve:()=>undefined},ledger=createTransactionHistory(database.authority),sourceIdentity=database.backup.getSourceDatabaseIdentity();
   let shiftVolumeSeries=false;
   const readSummary=(from:string,to:string,generatedAt:string)=>{
     const report=queryActivitySummaries(database,{from,to,generatedAt},{descriptors,ledger});
     return shiftVolumeSeries?shiftActivityVolumeSeries(report):report;
   };
   const lanes=options.lanes?createComposedDashboardReadHost({admission:profile.admission,database,clock}):undefined;
-  // Registered after the store's own cleanup, so the lanes close before the store they read.
   if(lanes!==undefined)cleanup.unshift(()=>lanes.close());
   const { activityPopulation, activity: composedActivity } = composeActivity({database,clock,descriptors,ledger});
   const activity=options.dynamicVolumeSeries
@@ -143,7 +142,6 @@ async function fixture(options:{dynamicVolumeSeries?:boolean;rangeAware?:boolean
   const withSearchSnapshot = <Result>(read: () => Result) => database.withAuthorityReadSnapshot(read);
   const xlsx=createOperatorXlsxExportService({clock,ids:{uuid:randomUUID},sourceIdentity,artifacts,authority:database.authority.operatorXlsxExports,
     search,withSearchSnapshot,
-    // On a lane the whole document is collected there; main is never handed the selected report.
     ...(laneServed===undefined?{activityReport:(from:string,to:string,token:string)=>activity.readSelected(from,to,token)}:{readActivityDocument:laneServed.readActivityDocument})});
   const app:DashboardApp=new Hono();app.onError((_error,c)=>c.json({error:"selection refused"},409));
   app.use("*",(c,next)=>{c.set("requestActorId",ActorIdSchema.parse("synthetic-operator"));return next();});

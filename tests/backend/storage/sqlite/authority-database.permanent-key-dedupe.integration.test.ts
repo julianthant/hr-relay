@@ -91,7 +91,7 @@ describe("permanent system-scoped write keys", () => {
       attempt: WRITE_ATTEMPT,
     }).state, "fenced");
     seedAtomicWriteOwner(database, ATOMIC_WRITE_COMMIT, path);
-    database.commitWriteAttempt(ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT));
+    database.writes.commitWriteAttempt(ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT));
     const generationAfterCommit = database.getMeta().authorityGeneration;
 
     const replay = fenceWriteFixture(database, competingFence());
@@ -126,7 +126,7 @@ describe("permanent system-scoped write keys", () => {
     const first = database.authority.writeIntents.recordObservedPresent(observed);
     assert.equal(first.state, "recorded-observed-present");
     const generation = database.getMeta().authorityGeneration;
-    const inspection = AuthorityDatabase.inspectExistingReadOnly(path);
+    const inspection = AuthorityDatabase.stopped.inspectExistingReadOnly(path);
     assert.equal(inspection.counts.unresolvedWriteIntents, 0);
     assert.equal("durableOutbox" in inspection.counts, false);
     assert.equal(database.authority.writeAttempts.get(UUID_4), undefined);

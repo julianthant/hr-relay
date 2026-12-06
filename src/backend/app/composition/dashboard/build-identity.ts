@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -16,6 +17,7 @@ import { join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { digestFiles, filesUnder } from "../../../runtime/source-digest.js";
 import { systemClock } from "../../../../rules/time/clock.js";
+import { DashboardBuildStampSchema, type DashboardBuildStamp } from "../../../../models/dashboard/environment.js";
 
 export const DASHBOARD_BUILD_IDENTITY_FILE = "dashboard-build-identity.json";
 export const DASHBOARD_BUILD_COMMAND = "npm run web:build";
@@ -148,4 +150,18 @@ export function assertDashboardBuildCurrent(input: Readonly<{ distDir: string; r
   const result = dashboardBuildState(input);
   if (result.state === "current") return result.identity;
   throw new Error(`dashboard bundle refused: ${result.reason}; run \`${DASHBOARD_BUILD_COMMAND}\``);
+}
+
+function gitLine(repoRoot: string, args: readonly string[]): string | undefined {
+  const result = spawnSync("git", args, { cwd: repoRoot, encoding: "utf8" });
+  if (result.error !== undefined || result.status !== 0) return undefined;
+  const line = result.stdout.trim();
+  return line === "" ? undefined : line;
+}
+
+export function readDashboardBuildStamp(repoRoot: string, ref: string | undefined): DashboardBuildStamp {
+  const commit = gitLine(repoRoot, ["rev-parse", "--short", "HEAD"]);
+  const head = gitLine(repoRoot, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  const branch = ref ?? (head === "HEAD" ? undefined : head);
+  return DashboardBuildStampSchema.parse({ ...(commit === undefined ? {} : { commit }), ...(branch === undefined ? {} : { branch }) });
 }

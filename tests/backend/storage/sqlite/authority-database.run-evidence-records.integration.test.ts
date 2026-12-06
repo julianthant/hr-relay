@@ -89,7 +89,7 @@ describe("run evidence records reached through authority and withAuthorityTransa
     assert.equal(database.authority.runResults.getInitialSettlement(RUN_ID), undefined);
     assert.throws(() => database.authority.runResults.refreshedSettlementVersion(OTHER_RUN_ID), /receipt-current-settlement-unavailable/u);
     const terminal = terminalSuccessRequest(database, run);
-    const report = database.terminalizeSuccess(terminal.request, terminal.factoryAuthorization);
+    const report = database.runLifecycle.terminalizeSuccess(terminal.request, terminal.factoryAuthorization);
     const version = report.authorization.expectedVersion + 1;
     const result = database.authority.runResults.get(RUN_ID);
     assert.ok(result);
@@ -118,7 +118,8 @@ describe("run evidence records reached through authority and withAuthorityTransa
     const changed = database.authority.runStateFacts.changes(unknown.position);
     assert.ok(changed.position > unknown.position);
     assert.deepEqual(changed.runIds, [RUN_ID]);
-    assert.deepEqual(database.authority.runStateFacts.changes(changed.position), { position: changed.position, runIds: [] });
+    assert.deepEqual(changed.evidenceRunIds, [RUN_ID]);
+    assert.deepEqual(database.authority.runStateFacts.changes(changed.position), { position: changed.position, runIds: [], evidenceRunIds: [] });
     assert.deepEqual(database.withAuthorityTransaction(repositories => repositories.runStateFacts.list(RUN_ID)), facts);
     assert.throws(() => database.authority.runStateFacts.admit(OTHER_RUN_ID, { kind: "admitted", at: NOW } as never),
       /run-state-fact-owner-missing/u);

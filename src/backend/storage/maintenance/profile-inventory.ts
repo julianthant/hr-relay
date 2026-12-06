@@ -31,7 +31,7 @@ import { assertCredentialCopyResourcesClosed,configuredBrowserRoots,retainedBrow
 
 const CredentialLockRecordSchema = z.strictObject({ schemaVersion: z.literal(1), kind: z.enum(["writer", "reaper"]), pid: PositiveIntSchema, processIdentity: ProcessStartIdentitySchema, acquisitionId: z.uuid() });
 
-type CredentialMembershipCustody = Pick<ReturnType<AuthorityDatabase["readProfileResourceCustody"]>, "slots" | "configSnapshots" | "artifactReferences" | "upgrades">;
+type CredentialMembershipCustody = Pick<ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>, "slots" | "configSnapshots" | "artifactReferences" | "upgrades">;
 
 
 export interface ProfileBrowserClosure {
@@ -67,8 +67,8 @@ export async function probeFlatBrowserInventoryClosed(owner: InstallationLease, 
 
 function stoppedBrowserFacts(admission: RuntimeAdmission, clock: Clock, processLockRoot?: string) {
   admission.assertLive();
-  const custody = processLockRoot === undefined ? AuthorityDatabase.readProfileMaintenanceInventory(admission)
-    : AuthorityDatabase.readStoppedBrowserInventory(admission,processLockRoot,clock);
+  const custody = processLockRoot === undefined ? AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission)
+    : AuthorityDatabase.stopped.readStoppedBrowserInventory(admission,processLockRoot,clock);
   const settings = custody.settingsAuthority.state === "never-initialized" ? initialSettingsFileRecord().settings
     : custody.settingsAuthority.record.saved?.settings ?? custody.settingsAuthority.record.initialization.settings.settings;
   const config = resolveConfigWithProvenance(settings,{primaryDisplay:null},clock,
@@ -98,7 +98,6 @@ function captureBrowserMembership(admission: RuntimeAdmission): BrowserRegistryM
   return { machineRoot: binding.machineRoot, profileId: binding.profileId, roots: inventoryBrowserRoots(admission).inventory().roots };
 }
 
-/** A setup root belongs to a sign-up or a Duo re-enrolment draft, bound by operation, profile, account and generation. */
 export function assertSetupRootDraft(value: unknown, root: Readonly<{ profileId: string; owner: Readonly<{ operationId: string; accountId: string; providerGeneration: number }> }>): void {
   const operation = ProfileOperationSchema.parse(value);
   const draft = operation.kind === "sign-up" ? operation.onboarding : operation.kind === "duo-reenrol" ? operation.draft : undefined;
@@ -148,7 +147,7 @@ export function flatBackupBrowserCensus(root: string, operation: OfflineMaintena
   assertOfflineMaintenanceForProcessRoot(operation, join(workspace, rebuildRuntimeIsolation.processLockRoot));
   const profileRoot = join(root, "browsers");
   if (timing === undefined) {
-    const { settings } = AuthorityDatabase.readFlatArchiveInventory(join(root, "state.db"), operation);
+    const { settings } = AuthorityDatabase.stopped.readFlatArchiveInventory(join(root, "state.db"), operation);
     const config = resolveConfigWithProvenance(settings, { primaryDisplay: null }, clock, { stateRoot: root, artifactRoot: join(root, "artifacts") }).config;
     if (config.paths.browserProfileRoot !== profileRoot) throw new StorageBackupClosureUnprovedError();
     timing = { launchTimeoutMs: config.timeouts.sessionAcquireMs, closeProofMs: config.browser.closeProofMs };
@@ -280,8 +279,8 @@ export async function probeRestoreProfileBrowsersClosed(admission: RuntimeAdmiss
   admission = owner.forStoppedMaintenance(restore);
   let retain = false;
   try {
-    let custody: ReturnType<typeof AuthorityDatabase.readProfileRestoreBrowserInventory>;
-    try { custody = AuthorityDatabase.readProfileRestoreBrowserInventory(admission, processLockRoot, restore); }
+    let custody: ReturnType<typeof AuthorityDatabase.stopped.readProfileRestoreBrowserInventory>;
+    try { custody = AuthorityDatabase.stopped.readProfileRestoreBrowserInventory(admission, processLockRoot, restore); }
     catch (error) {
       if (!unreadableRestoreSqlite(error)) throw error;
       await probeUnreadableRestoreBrowsersClosed(admission, processLockRoot, restore, clock, browserClosure);
@@ -413,7 +412,7 @@ export function inventoryFileIdentity(path: string) {
     mode: privateFileNumber(info.mode), modified: "mtimeNs" in info ? info.mtimeNs.toString() : info.mtimeMs, changed: "ctimeNs" in info ? info.ctimeNs.toString() : info.ctimeMs };
 }
 
-// Chrome leaves `RunningChromeVersion -> <version>` in each profile it opened, including the closure probe's own launches; Relay never reads it.
+// Chromium on macOS stores the running version in this app shim symlink.
 function staleChromeVersionLink(path: string, profileDirectories: ReadonlySet<string>): boolean {
   if (basename(path) !== "RunningChromeVersion" || !profileDirectories.has(dirname(path))) return false;
   const info = fileStatus(path);
@@ -451,7 +450,7 @@ function enumerateCredentialMembership<Custody extends CredentialMembershipCusto
     const identities: ReturnType<typeof inventoryFileIdentity>[] = [], copies: string[] = [], loginDataPaths: string[] = [], unsupported: string[] = [];
     const backupPaths: string[] = [], manifests: string[] = [];
     const browserRoots = new Set(profiles.map(profile => profile.profileDirectory));
-    const visit = (path: string): void => {
+    const visit = (path: string, insideBrowserProfile = false): void => {
       assertPath(path);
       if (staleChromeVersionLink(path, browserRoots)) return;
       const entry = inventoryFileIdentity(path);
@@ -474,14 +473,15 @@ function enumerateCredentialMembership<Custody extends CredentialMembershipCusto
         throw new Error("profile-inventory-unowned-entry");
       }
       if (entry.directory) {
-        if (configuredBrowserRoot !== undefined) {
+        if (configuredBrowserRoot !== undefined && !insideBrowserProfile && !browserRoots.has(path)) {
           const browserParts = relative(configuredBrowserRoot, path).split(sep).filter(Boolean);
-          if (browserParts.length === 1 && !(browserParts[0] === 'commands' && browserRoots.has(join(configuredBrowserRoot, 'commands', 'sharepoint'))) && !custody.slots.some(slot => `w${slot.ordinal}` === browserParts[0])) throw new Error("profile-inventory-browser-membership-unavailable");
-          if (browserParts.length === 2 && !browserRoots.has(path)) throw new Error("profile-inventory-browser-membership-unavailable");
+          if (browserParts.length === 1 && !(browserParts[0] === "commands" && browserRoots.has(join(configuredBrowserRoot, "commands", "sharepoint")))
+            && !custody.slots.some(slot => `w${slot.ordinal}` === browserParts[0])) throw new Error("profile-inventory-browser-membership-unavailable");
+          if (browserParts.length === 2) throw new Error("profile-inventory-browser-membership-unavailable");
         }
         if (top === "backups" && parts.length === 2 && !["authority", "suspects"].includes(parts[1] ?? "")) throw new Error("profile-inventory-backup-unowned");
         if (top === "credentials" && parts.length !== 1 || top === "artifacts" && parts.length !== 1 || top === "logs" && parts.length !== 1) throw new Error("profile-inventory-unowned-entry");
-        for (const name of readdirSync(path).sort()) visit(join(path, name));
+        for (const name of readdirSync(path).sort()) visit(join(path, name), insideBrowserProfile || browserRoots.has(path));
         return;
       }
       if (top.startsWith("state.db")) { if (parts.length !== 1) throw new Error("profile-inventory-unowned-entry"); return; }
@@ -513,8 +513,7 @@ function enumerateCredentialMembership<Custody extends CredentialMembershipCusto
       }
       if (configuredBrowserRoot !== undefined || top === "browsers") {
         if (configuredBrowserRoot === undefined) throw new Error("profile-inventory-browser-root-unowned");
-        const browserParts = relative(configuredBrowserRoot, path).split(sep);
-        if (browserParts.length < 3 || !browserRoots.has(join(configuredBrowserRoot, ...browserParts.slice(0, 2)))) throw new Error("profile-inventory-browser-membership-unavailable");
+        if (!insideBrowserProfile) throw new Error("profile-inventory-browser-membership-unavailable");
         if (basename(path) === "Login Data") loginDataPaths.push(path);
         else if (!["Local State", "Preferences", "Secure Preferences"].includes(basename(path))) unsupported.push(path);
         copies.push(path);
@@ -554,7 +553,7 @@ function readStoppedProfileInventory(input: Parameters<typeof readStoppedProfile
   const context = machine.readInstallationContext();
   if (context === undefined) throw new Error("profile-stopped-upgrade-installation-required");
   assertOfflineMaintenanceForProcessRoot(operation, resolve(context.workspace, rebuildRuntimeIsolation.processLockRoot));
-  const facts = AuthorityDatabase.readProfileMaintenanceInventory(admission);
+  const facts = AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission);
   if (purpose === "manual") assertCredentialCopyResourcesClosed(facts);
   if (facts.settingsAuthority.state !== "initialized" && purpose === "manual") throw new Error("profile-stopped-upgrade-settings-required");
   const settings = facts.settingsAuthority.state === "never-initialized" ? initialSettingsFileRecord().settings

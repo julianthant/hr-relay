@@ -14,8 +14,8 @@ const DASHBOARD_LOG_COMPOSITION = "src/backend/app/composition/dashboard/runtime
 const SIDECAR_WRITERS: Readonly<Record<string, readonly string[]>> = {
   openLogDatabases: ["src/backend/storage/events/log-writer-thread.ts", "src/backend/storage/sqlite/log-database-maintenance.ts"],
   openSidecar: ["src/backend/storage/sqlite/log-database-maintenance.ts"],
-  initializeLogDatabases: ["src/backend/storage/sqlite/authority-database.ts"],
-  applyStoppedLogAppends: ["src/backend/storage/sqlite/authority-database.ts"],
+  initializeLogDatabases: ["src/backend/storage/sqlite/authority-database/stopped-profile-open.ts"],
+  applyStoppedLogAppends: ["src/backend/storage/sqlite/authority-database/stopped-profile-open.ts"],
   copyStoppedSpanRoot: ["src/backend/runs/recovery/span-root-repair.ts"],
 };
 
@@ -105,7 +105,6 @@ function publicSqliteLeaks(file: string): readonly string[] {
         if (mapped?.type !== undefined && rawType(checker.getTypeFromTypeNode(mapped.type), mapped.type, seen, activeSymbols)) return true;
       }
     }
-    // Check each concrete payload, then visit the generic declaration instead of fluent wrapper permutations.
     if (((type as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference) !== 0) {
       const reference = type as ts.TypeReference;
       if (checker.getTypeArguments(reference).some(argument => rawType(argument, location, seen, activeSymbols))) return true;

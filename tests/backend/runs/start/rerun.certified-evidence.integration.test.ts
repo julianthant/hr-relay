@@ -16,7 +16,6 @@ it("reads retained predecessor Separations values, warnings and fresh plans with
     const { repeatEvidenceDigest } = await import("../../../../src/models/run/rerun.js");
     const { admissions, retirements } = collectEvidenceSchemaAdmissions({ descriptors: [descriptor], runs: [f.run], writes: f.writes,
       checkpoints: f.checkpoints, results: [f.result], gates: [] });
-    // The pre-initials Separations input is retired history, so its sealed retirement answers with the stored hash, as production does.
     assert.ok(retirements.some(entry => entry.owner.id === f.run.envelope.runId));
     const schemaReader: import("../../../../src/models/storage/evidence-schema-admission.js").EvidenceSchemaReader = (owner, source, oldHash, currentHash) => {
       if (oldHash === currentHash) return oldHash;
@@ -47,10 +46,10 @@ it("reads retained predecessor Separations values, warnings and fresh plans with
         return currentHash;
       };
       invalidReaders.push(invalidReader);
-      assert.deepEqual(readRerunValues({ database: { ...database, evidenceSchemaHash: invalidReader }, reader, descriptors }, request),
+      assert.deepEqual(readRerunValues({ database: { ...database, runLifecycle: { evidenceSchemaHash: invalidReader } }, reader, descriptors }, request),
         { state: "refused", code: "source-invalid" }, defect);
     }
-    const certified = { ...database, evidenceSchemaHash: schemaReader };
+    const certified = { ...database, runLifecycle: { evidenceSchemaHash: schemaReader } };
     const values = readRerunValues({ database: certified, reader, descriptors }, request);
     assert.equal(values.state, "available"); if (values.state !== "available") throw new Error("certified-rerun-values-refused");
     const settled = f.writes.find(intent => intent.status === "committed"); assert.ok(settled);
@@ -58,7 +57,7 @@ it("reads retained predecessor Separations values, warnings and fresh plans with
     assert.ok(values.snapshot.transactions.some(transaction => transaction.writeIntentId === settled.writeIntentId && transaction.evidenceDigest === digest));
     const active = f.database.authority.runtimeConfig.get(); assert.ok(active);
     const service = (certify: boolean, certificateReader = schemaReader, repositories = f.database.authority) => createStartPlanService({ authority: { withAuthorityTransaction: work => f.database.withAuthorityTransaction(() => work(repositories)) },
-      authorityRead: { authority: repositories, ...(certify ? { evidenceSchemaHash: certificateReader } : {}) }, descriptors,
+      authorityRead: { authority: repositories, ...(certify ? { runLifecycle: { evidenceSchemaHash: certificateReader } } : {}) }, descriptors,
       clock: f.clock, ids: sequentialIdFactory("b"), planTtlMs: 600_000, configFingerprint: active.configFingerprint,
       configSnapshotId: active.configSnapshotId, plannedBy: "local-operator", protectedSecrets: protectedSecretSource({ profileName: "Current Admitted Full Name" }) });
     const source = { ...request, intent: "rerun", selectedStepKeys: descriptor.timeline.map(step => step.key) };

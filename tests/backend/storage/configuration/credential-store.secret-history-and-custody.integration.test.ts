@@ -25,7 +25,7 @@ function request(patch: Partial<z.input<typeof ProtectedSettingsApplyInputSchema
 async function freshProfile() {
   const profile = await createBoundProfileFixture({ pending: "storage" });
   try {
-    AuthorityDatabase.initializeProfile(profile.admission);
+    AuthorityDatabase.stopped.initializeProfile(profile.admission);
     const directory = join(profile.machine.stateRoot, "machine", "operations"), names = readdirSync(directory);
     assert.equal(names.length, 1); const name = names[0]; assert.ok(name);
     const operation = SignUpOperationSchema.parse(JSON.parse(readFileSync(join(directory, name), "utf8"))), document = initialDocument();

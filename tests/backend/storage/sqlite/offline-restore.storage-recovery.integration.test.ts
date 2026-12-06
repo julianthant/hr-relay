@@ -37,7 +37,7 @@ function inspectFencedAuthority(path: string) {
   assert.throws(() => admissionFor(path).assertProfileRuntime(), OfflineMaintenanceOperationUnavailableError);
   const copy = fixtureFor(path).machine.verifiedReadOnlyCopy(path, createHash("sha256").update(readFileSync(path)).digest("hex"));
   try {
-    const inspection = AuthorityDatabase.inspectExistingReadOnly(copy, path);
+    const inspection = AuthorityDatabase.stopped.inspectExistingReadOnly(copy, path);
     assert.equal(inspection.schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
     return inspection;
   } finally { copy.release(); }
@@ -114,7 +114,7 @@ describe("offline exact-backup restore", () => {
 
     const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, admissionFor(root), restoreOptions(root, authorityPath, suspects), async (stagedPath, restoreAdmission) => {
       const stagedAdmission = admissionFor(stagedPath).stoppedRestoreProjection(stagedPath, restoreAdmission);
-      const staged = AuthorityDatabase.openStoppedRestoreProjection(stagedAdmission, databaseOptions(stagedPath), CLOCK);
+      const staged = AuthorityDatabase.stopped.openStoppedRestoreProjection(stagedAdmission, databaseOptions(stagedPath), CLOCK);
       assert.equal("projections" in staged,false);
       assert.deepEqual(staged.authority.commands.get(UUID_1),COMMAND_FIXTURES[0]);
       staged.close();
@@ -172,7 +172,7 @@ describe("offline exact-backup restore", () => {
     assert.deepEqual(readFileSync(authorityPath), before);
     assert.equal(existsSync(journal), false);
     assert.equal(existsSync(suspects), false);
-    assert.equal(AuthorityDatabase.inspectExistingReadOnly(admissionFor(authorityPath), authorityPath).authorityGeneration, baselineGeneration(root) + 0);
+    assert.equal(AuthorityDatabase.stopped.inspectExistingReadOnly(admissionFor(authorityPath), authorityPath).authorityGeneration, baselineGeneration(root) + 0);
   });
 
   it("refuses released old-build singleton evidence without interpreting its generations", async () => {
@@ -217,7 +217,7 @@ describe("offline exact-backup restore", () => {
     }, CLOCK, undefined, boundProfileCredentials(admissionFor(root)));
     await assert.rejects(restore.restore({ manifestPath }, proof), /synthetic-root-exclusion-confirmed/u);
     assert.equal(exclusions, 1);
-    assert.equal(AuthorityDatabase.inspectExistingReadOnly(admissionFor(authorityPath), authorityPath).authorityGeneration, baselineGeneration(root) + 0);
+    assert.equal(AuthorityDatabase.stopped.inspectExistingReadOnly(admissionFor(authorityPath), authorityPath).authorityGeneration, baselineGeneration(root) + 0);
   });
 
   it("does not fall back when the exact newest manifest is bad", async () => {
@@ -236,7 +236,7 @@ describe("offline exact-backup restore", () => {
     );
     assert.equal(manifestPaths(directory).length, 2);
     assert.equal(existsSync(suspects), false);
-    assert.equal(AuthorityDatabase.inspectExistingReadOnly(admissionFor(authorityPath), authorityPath).authorityGeneration, baselineGeneration(root) + 0);
+    assert.equal(AuthorityDatabase.stopped.inspectExistingReadOnly(admissionFor(authorityPath), authorityPath).authorityGeneration, baselineGeneration(root) + 0);
   });
 
   it("keeps live and suspect recoverable when projection rebuild fails", async () => {
@@ -249,7 +249,7 @@ describe("offline exact-backup restore", () => {
     const { manifestPath } = await createBackup(database, directory);
     database.authority.notifications.create(NOTIFICATION);
     database.close();
-    const liveGeneration = AuthorityDatabase.inspectExistingReadOnly(admissionFor(authorityPath), authorityPath).authorityGeneration;
+    const liveGeneration = AuthorityDatabase.stopped.inspectExistingReadOnly(admissionFor(authorityPath), authorityPath).authorityGeneration;
     writeFileSync(`${authorityPath}-wal`, "live wal bytes", { mode: 0o644 });
     writeFileSync(`${authorityPath}-shm`, "live shm bytes", { mode: 0o644 });
     const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, admissionFor(root), restoreOptions(root, authorityPath, suspects), () => Promise.reject(new Error("injected projection rebuild failure")), CLOCK, undefined, boundProfileCredentials(admissionFor(root)));
@@ -257,7 +257,7 @@ describe("offline exact-backup restore", () => {
       restore.restore({ manifestPath }, maintenanceOperation(root)),
       /injected projection rebuild failure/,
     );
-    assert.equal(AuthorityDatabase.inspectExistingReadOnly(admissionFor(authorityPath), authorityPath).authorityGeneration, liveGeneration);
+    assert.equal(AuthorityDatabase.stopped.inspectExistingReadOnly(admissionFor(authorityPath), authorityPath).authorityGeneration, liveGeneration);
     assert.equal(readdirSync(suspects).length > 0, true);
     assert.equal(readdirSync(root).some((name) => name.startsWith(".restore-")), false);
   });
@@ -272,7 +272,7 @@ describe("offline exact-backup restore", () => {
     const { manifestPath } = await createBackup(database, directory);
     database.authority.notifications.create(NOTIFICATION);
     database.close();
-    const liveGeneration = AuthorityDatabase.inspectExistingReadOnly(admissionFor(authorityPath), authorityPath).authorityGeneration;
+    const liveGeneration = AuthorityDatabase.stopped.inspectExistingReadOnly(admissionFor(authorityPath), authorityPath).authorityGeneration;
     writeFileSync(`${authorityPath}-wal`, "live wal bytes", { mode: 0o644 });
     writeFileSync(`${authorityPath}-shm`, "live shm bytes", { mode: 0o644 });
     const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, admissionFor(root), restoreOptions(root, authorityPath, suspects), async () => undefined, CLOCK, {

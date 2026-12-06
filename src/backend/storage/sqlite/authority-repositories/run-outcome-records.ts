@@ -31,7 +31,8 @@ type RunOutcomeRepositories = Pick<AuthorityRepositories, "configSnapshots" | "c
 type RunFactClaim = Parameters<AuthorityRepositories["runStateFacts"]["step"]>[1];
 type TransactionSelection = Parameters<AuthorityRepositories["confirmedTransactionSources"]["select"]>[0];
 
-const RUN_CHANGE_TABLES = ["runs", "run_state_facts", "run_checkpoints", "gate_results", "run_failures", "run_receipts", "deleted_runs"];
+const RUN_CHANGE_TABLES = ["runs", "run_state_facts", "run_checkpoints", "gate_results", "run_failures", "run_receipts", "deleted_runs",
+  "ocr_review_revisions", "ocr_approved_snapshots"];
 
 function appendRunFact(connection: OutcomeConnection, runId: string, fact: RunAdmissionFact | RunStepFact, claim?: RunFactClaim): void {
   connection.authorityWrite("run_state_facts", () => {
@@ -54,16 +55,20 @@ function appendRunFact(connection: OutcomeConnection, runId: string, fact: RunAd
 function runChanges(connection: OutcomeConnection, after: number | undefined) {
   return connection.withReadSnapshot(() => {
     const position = connection.nativeOperations.changeLogHighWater();
-    if (after === undefined || after > position || position - after > 512) return { position, runIds: null };
-    if (after === position) return { position, runIds: [] };
+    if (after === undefined || after > position || position - after > 512) return { position, runIds: null, evidenceRunIds: [] };
+    if (after === position) return { position, runIds: [], evidenceRunIds: [] };
     const changes = connection.nativeOperations.readAuthorityChanges(after, position - after);
-    if (changes.length !== position - after) return { position, runIds: null };
-    const runIds = new Set<string>();
+    if (changes.length !== position - after) return { position, runIds: null, evidenceRunIds: [] };
+    const runIds = new Set<string>(), evidenceRunIds = new Set<string>();
     for (const change of changes) {
       if (!RUN_CHANGE_TABLES.includes(change.table)) continue;
-      for (const key of change.keys) if (key.startsWith("run:")) runIds.add(key.slice(4));
+      for (const key of change.keys) {
+        if (!key.startsWith("run:")) continue;
+        runIds.add(key.slice(4));
+        if (change.table !== "runs") evidenceRunIds.add(key.slice(4));
+      }
     }
-    return { position, runIds: [...runIds] };
+    return { position, runIds: [...runIds], evidenceRunIds: [...evidenceRunIds] };
   });
 }
 

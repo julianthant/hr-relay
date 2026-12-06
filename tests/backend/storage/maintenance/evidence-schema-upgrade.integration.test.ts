@@ -9,13 +9,11 @@ import { predecessorSeparationsRerun } from "../../../support/helpers/backend/pr
 import type { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import type { EvidenceSchemaAdmission } from "../../../../src/models/storage/evidence-schema-admission.js";
 
-// Catch any fixture composition that accidentally falls back to elapsed system time.
 vi.mock("../../../../src/rules/time/clock.js", async importOriginal => {
   const actual = await importOriginal<typeof import("../../../../src/rules/time/clock.js")>();
   let elapsedMs = 0;
   return { ...actual, systemClock: { ...actual.systemClock, monotonicMs: () => elapsedMs += 51 } };
 });
-// Sign-up and sign-in verify at one cheaper scrypt cost; this file proves the evidence upgrade, not the password hash.
 vi.mock("node:crypto", async importOriginal => {
   const actual = await importOriginal<typeof import("node:crypto")>();
   return { ...actual, scryptSync: (...[password, salt, length, options]: Parameters<typeof actual.scryptSync>) => actual.scryptSync(password, salt, length, { ...options, N: 2 ** 10 }) };
@@ -81,8 +79,8 @@ for (const interrupted of [false, true]) it(`upgrades real retained predecessor 
       assert.equal(conversions(f.path).length, 0); return;
     }
     if (interrupted) {
-      const convert = AuthorityDatabase.convertEvidenceSchemas.bind(AuthorityDatabase);
-      const fault = vi.spyOn(AuthorityDatabase, "convertEvidenceSchemas").mockImplementation((...args) => {
+      const convert = AuthorityDatabase.stopped.convertEvidenceSchemas.bind(AuthorityDatabase);
+      const fault = vi.spyOn(AuthorityDatabase.stopped, "convertEvidenceSchemas").mockImplementation((...args) => {
         convert(...args); throw new Error("synthetic-interruption-after-closed-evidence-conversion");
       });
       restoreFault = () => fault.mockRestore();
@@ -91,7 +89,6 @@ for (const interrupted of [false, true]) it(`upgrades real retained predecessor 
       assert.deepEqual(readFileSync(protectedPath), oldCredentials); assert.deepEqual(frozenRows(f.path), before);
     }
     const checks = await countFullVerifications(startup);
-    // Each of the three authority images and its independently produced backup gets one check.
     if (!interrupted) assert.equal(checks, 6);
     assert.equal(conversions(f.path).length, 1); assert.deepEqual(frozenRows(f.path), before);
     const credentials = readFileSync(protectedPath), journal = conversions(f.path), backups = readdirSync(join(f.stateRoot, "backups", "authority")).sort();
@@ -127,10 +124,10 @@ for (const interrupted of [false, true]) it(`upgrades real retained predecessor 
         assert.deepEqual(frozenRows(f.path), before);
         const owner = { kind: "run-input" as const, id: f.run.envelope.runId };
         const current = deriveSchemaHash(descriptor.canonicalInput, "output"), old = f.run.input.parsed.schemaHash;
-        assert.notEqual(old, current); assert.equal(database.evidenceSchemaHash(owner, f.run.input, old, current), old);
-        assert.throws(() => database.evidenceSchemaHash(owner, { ...f.run.input, parsed: { ...f.run.input.parsed, protectedBindings: [] } }, old, current), /source-changed/u);
-        assert.equal(database.evidenceSchemaHash(owner, f.run.input, old, "f".repeat(64)), old);
-        assert.throws(() => database.evidenceSchemaHash(owner, f.run.input, "e".repeat(64), current), /source-changed/u);
+        assert.notEqual(old, current); assert.equal(database.runLifecycle.evidenceSchemaHash(owner, f.run.input, old, current), old);
+        assert.throws(() => database.runLifecycle.evidenceSchemaHash(owner, { ...f.run.input, parsed: { ...f.run.input.parsed, protectedBindings: [] } }, old, current), /source-changed/u);
+        assert.equal(database.runLifecycle.evidenceSchemaHash(owner, f.run.input, old, "f".repeat(64)), old);
+        assert.throws(() => database.runLifecycle.evidenceSchemaHash(owner, f.run.input, "e".repeat(64), current), /source-changed/u);
         const { AuthorityEvidenceSchemaUpgradeRecordSchema } = await import("../../../../src/models/config/authority.js");
         const record = AuthorityEvidenceSchemaUpgradeRecordSchema.parse(JSON.parse(String(journal[0]?.payload_json)));
         assert.throws(() => admission.assertEvidenceSchemaConversion({ ...record, evidenceSchemaMac: "0".repeat(64) }), /seal-invalid/u);
@@ -141,7 +138,7 @@ for (const interrupted of [false, true]) it(`upgrades real retained predecessor 
           if (intent.status !== "committed") throw new Error("fixture-completion-proof-required");
           const certificate: EvidenceSchemaAdmission | undefined = certified.admissions.find(entry => entry.owner.kind === "write-proof" && entry.owner.id === intent.writeIntentId);
           assert.ok(certificate);
-          assert.throws(() => database.evidenceSchemaHash(certificate.owner, { ...intent, bindingProofDigest: "f".repeat(64) }, certificate.sourceSchemaHash, certificate.currentSchemaHash), /source-changed/u);
+          assert.throws(() => database.runLifecycle.evidenceSchemaHash(certificate.owner, { ...intent, bindingProofDigest: "f".repeat(64) }, certificate.sourceSchemaHash, certificate.currentSchemaHash), /source-changed/u);
         }
       } finally { database.close(); admission.release(); }
     } finally { await runtime.logout.close(); machine.release(); }
@@ -180,7 +177,6 @@ it("opens certified predecessor Separations Rerun after backed startup and deriv
     try {
       const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: CLOCK.now().toISOString() });
       assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("converted-rerun-sign-in-refused");
-      // The account enters initials of its own, so a plan that derived letters from the name would be caught.
       assert.equal(runtime.storage.session.changeDetails(active.token, { timekeeperInitials: "QZ" }).state, "changed");
       const admission = machine.profiles.admitProfile(active.profileId), credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
       const database = AuthorityDatabase.open(admission, { path: f.path, migrationOwner: "certified-rerun-readback", busyTimeoutMs: 250 }, CLOCK,

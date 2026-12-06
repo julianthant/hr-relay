@@ -83,7 +83,7 @@ it("authenticates a historical certificate after a forward upgrade and verifies 
       const database = AuthorityDatabase.open(admission, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "certificate-readback" },
         systemClock, undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: fixture.stateRoot }));
       try {
-        const hash = (source: unknown) => database.evidenceSchemaHash(run.owner, source, run.retained.input.parsed.schemaHash, "e".repeat(64));
+        const hash = (source: unknown) => database.runLifecycle.evidenceSchemaHash(run.owner, source, run.retained.input.parsed.schemaHash, "e".repeat(64));
         assert.equal(hash(run.retained.input), "e".repeat(64));
         assert.throws(() => hash({}), /source-changed/u);
       } finally { database.close(); }
@@ -126,10 +126,10 @@ it("repairs a missing search projection for a populated stopped predecessor befo
     try {
       const owner = f.machine.profiles.admitStoppedProfileRepair(f.claim, operation);
       try {
-        assert.equal(AuthorityDatabase.classifyStartupFailure(f.machine, f.claim).kind, "missing-run-search-projection");
-        AuthorityDatabase.repairMissingRunSearchProjection(owner, operation, systemClock);
+        assert.equal(AuthorityDatabase.stopped.classifyStartupFailure(f.machine, f.claim).kind, "missing-run-search-projection");
+        AuthorityDatabase.stopped.repairMissingRunSearchProjection(owner, operation, systemClock);
       } finally { owner.release(); }
-      const inspection = AuthorityDatabase.inspectRegisteredPersonAtStartup(f.machine, f.claim);
+      const inspection = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(f.machine, f.claim);
       assert.equal(inspection.schemaVersion, 12);
       assert.equal(inspection.authorityGeneration, generation);
       const repaired = new DatabaseSync(f.path, { readOnly: true });

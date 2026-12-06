@@ -1,0 +1,55 @@
+// @vitest-environment jsdom
+import assert from "node:assert/strict";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, it } from "vitest";
+import { EnvironmentLabel } from "../../../src/dashboard/app/environment-label.js";
+import { createDashboardClient } from "../../../src/dashboard/client/index.js";
+import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
+import { DASHBOARD_BUILD_STAMP_META } from "../../../src/models/dashboard/environment.js";
+
+Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
+
+afterEach(() => { document.head.replaceChildren(); document.body.replaceChildren(); });
+
+function stamp(content: object | undefined): void {
+  if (content === undefined) return;
+  const meta = document.createElement("meta");
+  meta.name = DASHBOARD_BUILD_STAMP_META;
+  meta.content = JSON.stringify(content);
+  document.head.append(meta);
+}
+
+async function renderLabel(served: () => Response): Promise<HTMLElement> {
+  const client = createDashboardClient({ baseUrl: "http://localhost:3938", fetchImpl: async url => {
+    assert.equal(new URL(url).pathname, "/api/v1/environment");
+    return served();
+  } });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  await act(async () => root.render(createElement(DashboardClientProvider, { client, children: createElement(EnvironmentLabel) })));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  return host;
+}
+
+it.each([
+  ["a preview", { kind: "preview", scenario: "everyday" }, { branch: "task/review", commit: "3bd36f7" }, "task/review · 3bd36f7 · Seeded · everyday"],
+  ["production", { kind: "installed", profile: "production" }, { branch: "main", commit: "3bd36f7" }, "Production · 3bd36f7"],
+  ["a staging copy", { kind: "installed", profile: "staging" }, { commit: "3bd36f7" }, "Staging · 3bd36f7"],
+  ["a development copy", { kind: "installed", profile: "development" }, { branch: "development", commit: "3bd36f7" }, "Development · 3bd36f7"],
+  ["a preview without a stamped branch", { kind: "preview", scenario: "empty" }, { commit: "3bd36f7" }, "Unknown environment"],
+  ["a build without a stamp", { kind: "installed", profile: "production" }, undefined, "Unknown environment"],
+] as const)("labels %s from the served environment and the build stamp", async (_title, environment, build, text) => {
+  stamp(build);
+  const host = await renderLabel(() => Response.json(environment));
+  assert.equal(host.querySelector('[aria-label="Runtime profile"]')?.textContent, text);
+  assert.ok(host.querySelector('[role="alert"]') === null);
+});
+
+it("shows the failure notice rather than a guessed label when the environment read fails", async () => {
+  stamp({ branch: "main", commit: "3bd36f7" });
+  const host = await renderLabel(() => new Response("unavailable", { status: 500 }));
+  assert.ok(host.querySelector('[aria-label="Runtime profile"]') === null);
+  assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /Couldn't read which environment is open\./u);
+});

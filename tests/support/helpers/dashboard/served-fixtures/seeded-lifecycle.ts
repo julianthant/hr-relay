@@ -34,7 +34,6 @@ import { personLookupDescriptor } from "../../registered-workflows.js";
 import { CONFIG_FINGERPRINT,CONFIG_SNAPSHOT_ID,CONTRACT_FINGERPRINT,FAILURE_FINGERPRINT,INGRESS_SCHEMA_HASH,SEEDED_AT,SEEDED_NOW,WORKFLOW_ID } from "./seeded-identity.js";
 
 
-/* ── deterministic identities ────────────────────────────────────────────── */
 
 export function uuidOf(seed: number): string {
   const digits = String(seed).padStart(12, "0");
@@ -56,22 +55,18 @@ interface SeedSpec {
   readonly title: string;
   readonly shape?: Shape;
   readonly parentSeed?: number;
-  /** The run is already queued; start it instead of enqueueing another. */
   readonly enqueued?: boolean;
 }
 
 
-/* ── the seeded world ────────────────────────────────────────────────────── */
 
 export interface SeedWorld {
   readonly database: AuthorityDatabase;
   readonly authorityPath: string;
   readonly clock: Clock;
-  /** Seeded pool members by worker id, with the activity each last reported. */
   readonly workers: Map<string, WorkerActivity>;
   readonly spans: ReturnType<typeof createTimelineEmitter>;
   readonly notes: ReturnType<typeof createNoteTimelineWriter>;
-  /** Leaves out the rows that stay queued, so a scripted Person Lookup run is the oldest queued one a worker claims. */
   readonly leaveQueueEmpty?: boolean;
 }
 
@@ -108,7 +103,6 @@ function enqueueRun(world: SeedWorld, spec: SeedSpec): RunRecord {
         raw: { emplId: "10873698" },
         parsed: {
           schemaHash: deriveSchemaHash(PersonLookupCanonicalInput, "output"),
-          // Synthetic ordinary caller input, carrying the production admission source marker.
           protectedBindings: [],
           value: { mode: "search", crmCheck: true, emplId: "10873698", keepNonHdh: false, includeCrmDates: false },
         },
@@ -152,7 +146,6 @@ function enqueueRun(world: SeedWorld, spec: SeedSpec): RunRecord {
 }
 
 
-/** Enqueue → claim → validating → running, through production transitions only. */
 function startRunning(world: SeedWorld, spec: SeedSpec, poolIndex: number, nodeId: string): RunRecord {
   if (!world.database.authority.workerSlots.list(WORKFLOW_ID).some(member => member.poolIndex === poolIndex && member.retiredAt === null)) {
     const slot = world.database.withAuthorityTransaction(repositories => admitFixtureSlot(repositories, WORKFLOW_ID, poolIndex, SEEDED_NOW));
@@ -344,7 +337,7 @@ function fenceAndParkWrite(world: SeedWorld, run: RunRecord): void {
 
 function terminalizeFailed(world: SeedWorld, run: RunRecord, failureId: string): void {
   const summary = "CRM onboarding dates were unavailable";
-  world.database.terminalizeFailure(personLookupDescriptor, {
+  world.database.runLifecycle.terminalizeFailure(personLookupDescriptor, {
     failure: {
       failureId,
       fingerprint: FAILURE_FINGERPRINT,
@@ -419,7 +412,7 @@ function terminalizeDone(world: SeedWorld, run: RunRecord, _outboxId: string): v
     manualClock(SEEDED_AT),
   );
   const result = built.record;
-  world.database.terminalizeSuccess({
+  world.database.runLifecycle.terminalizeSuccess({
     result,
     authorization: {
       kind: "done",
@@ -437,7 +430,6 @@ function terminalizeDone(world: SeedWorld, run: RunRecord, _outboxId: string): v
 }
 
 
-// claimNext chooses the oldest queued row, so seed order controls which run is claimed.
 export function seed(world: SeedWorld): Record<string, string> {
 
   const workerSpan = workerSpanPath(
@@ -470,7 +462,6 @@ export function seed(world: SeedWorld): Record<string, string> {
     system: "ucpath",
   });
 
-  // failed — real atomic failure terminalization off a running node.
   const failed = startRunning(world, { seed: 4, title: "EID 10873698" }, 1, "crm-dates");
   taskSpan(world, failed, "searching", "done");
   taskSpan(world, failed, "cross-verify", "done");
@@ -482,7 +473,6 @@ export function seed(world: SeedWorld): Record<string, string> {
   terminalizeFailed(world, failed, failureId);
   reportWorker(world, claimOf(failed).workerId);
 
-  // done — real atomic success terminalization with a factory-sealed result.
   const done = startRunning(world, { seed: 3, title: "Sampleworker, Casefixture" }, 2, "active-status");
   taskSpan(world, done, "searching", "done");
   taskSpan(world, done, "cross-verify", "done");
@@ -490,13 +480,11 @@ export function seed(world: SeedWorld): Record<string, string> {
   terminalizeDone(world, done, uuidOf(903));
   reportWorker(world, claimOf(done).workerId);
 
-  // running — claimed, executing, one task span still open.
   const running = startRunning(world, { seed: 2, title: "Morrow, Bea" }, 1, "searching");
   taskSpan(world, running, "searching");
   note(world, running, "step", "opened UCPath person search");
   note(world, running, "warn", "two candidates matched; narrowing by department");
 
-  // awaiting-approval — canonical parking plus the matching gate evidence.
   const gated = startRunning(world, { seed: 5, title: "EID 10101010" }, 3, "cross-verify");
   taskSpan(world, gated, "searching", "done");
   world.spans.emit({
@@ -538,7 +526,6 @@ export function seed(world: SeedWorld): Record<string, string> {
   if (parkedTransition.state !== "applied") throw new Error("parked-write transition was refused");
   reportWorker(world, claimOf(parked).workerId);
 
-  // cancelled — the operator requests cancellation and the claim holder settles it.
   const cancelled = startRunning(world, { seed: 7, title: "EID 10222333" }, 5, "searching");
   const lifecycle = testRunService(world.database, world.clock);
   const requested = lifecycle.transition({
@@ -556,8 +543,6 @@ export function seed(world: SeedWorld): Record<string, string> {
   reportWorker(world, claimOf(cancelled).workerId);
 
   if (world.leaveQueueEmpty !== true) {
-    // The group and its members, then the row that must stay queued — enqueued
-    // last so no claimNext above could have taken them.
     enqueueRun(world, { seed: 30, title: "Onboarding packet — 3 people", shape: "operation" });
     const memberSeeds = [31, 32, 33];
     for (const memberSeed of memberSeeds) {
@@ -586,7 +571,6 @@ export function seed(world: SeedWorld): Record<string, string> {
 }
 
 
-/* ── drive: one event at a time on the seeded world, through the seed's own transitions ── */
 
 const QUEUED_SEED = 1;
 const RUNNING_SEED = 2;
@@ -599,12 +583,10 @@ function seededRun(world: SeedWorld, seedNumber: number): RunRecord {
   return run;
 }
 
-/** Run starting: the seeded queued run is claimed and moved to running. Among rows queued at one instant claimNext takes the lowest id, which is this run. */
 export function startQueuedRun(world: SeedWorld): string {
   return startRunning(world, { seed: QUEUED_SEED, title: "EID 10873698 — queued", enqueued: true }, DRIVE_POOL_INDEX, "searching").envelope.runId;
 }
 
-/** Step finishing: the running run's open task span ends. */
 export function finishRunningStep(world: SeedWorld): string {
   const run = seededRun(world, RUNNING_SEED);
   const { runId, attempt, traceId } = run.envelope;
@@ -619,8 +601,6 @@ export function finishRunningStep(world: SeedWorld): string {
   return run.envelope.runId;
 }
 
-/** The seed's own park: the running Person Lookup run takes the `parked-gate` lifecycle at its task node `cross-verify`.
- * Person Lookup declares no gate; the scripted executor parks a Work-Study run at the gate its workflow declares. */
 export function parkRunningRunAtGate(world: SeedWorld): string {
   const run = seededRun(world, RUNNING_SEED);
   world.spans.emit({
@@ -637,14 +617,12 @@ export function parkRunningRunAtGate(world: SeedWorld): string {
   return run.envelope.runId;
 }
 
-/** A note-only commit: the running run gets a note and no span event, so no queue row moves. */
 export function addRunningNote(world: SeedWorld, message: string): string {
   const run = seededRun(world, RUNNING_SEED);
   note(world, run, "step", message);
   return run.envelope.runId;
 }
 
-/** The notification event a publication drive sends: the seeded done run, verified. */
 export function seededDoneNotificationEvent(sibling = false): { kind: "verified-done"; runId: string; workflowId: string } {
   return { kind: "verified-done", runId: uuidOf(sibling ? RUNNING_SEED : DONE_SEED), workflowId: WORKFLOW_ID };
 }

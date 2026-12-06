@@ -51,7 +51,7 @@ describe("corruption → degraded → automatic restore → rebuild", () => {
       const expected = { row: inbox.get(report.notification.notificationId), sources: db.authority.notificationPublications.list(), health: db.authority.notificationHealth.get("disk-space") };
       db.close();
       const backupDb = open();
-      const backup = await new AuthorityBackupService(admission, backupDb, { directory: join(root, "backups", "authority") }, clock)
+      const backup = await new AuthorityBackupService(admission, backupDb.backup, { directory: join(root, "backups", "authority") }, clock)
         .request({ trigger: "schema-migration", requiredGeneration: backupDb.getMeta().authorityGeneration });
       backupDb.close();
       db = open(); db.authority.notifications.updateState({ notificationId: report.notification.notificationId, expectedVersion: 2, status: "unread", snooze: { state: "not-snoozed" }, updatedAt: f.clock.now().toISOString() }); db.close();
@@ -62,7 +62,7 @@ describe("corruption → degraded → automatic restore → rebuild", () => {
       assert.ok(manifest.manifestVersion === 4 && manifest.logFiles !== undefined);
       const backupLogs = backupLogPaths(join(f.root, "backups", "authority", manifest.backupFileName));
       let tamperDuringStaging = false;
-      const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, admission, { authorityPath: f.path, suspectDirectory: join(f.root, "backups", "suspects"), busyTimeoutMs: 250, processLockRoot: f.input.processLockRoot}, async (stagedPath, restoreAdmission) => { const stagedAdmission = admission.stoppedRestoreProjection(stagedPath, restoreAdmission); try { const staged = AuthorityDatabase.openStoppedRestoreProjection(stagedAdmission, { path: stagedPath, busyTimeoutMs: 250, migrationOwner: "notification-projection-proof" }, f.clock); staged.close(); } finally { stagedAdmission.release(); } }, f.clock, {
+      const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, admission, { authorityPath: f.path, suspectDirectory: join(f.root, "backups", "suspects"), busyTimeoutMs: 250, processLockRoot: f.input.processLockRoot}, async (stagedPath, restoreAdmission) => { const stagedAdmission = admission.stoppedRestoreProjection(stagedPath, restoreAdmission); try { const staged = AuthorityDatabase.stopped.openStoppedRestoreProjection(stagedAdmission, { path: stagedPath, busyTimeoutMs: 250, migrationOwner: "notification-projection-proof" }, f.clock); staged.close(); } finally { stagedAdmission.release(); } }, f.clock, {
         copyFile(source, target) {
           copyFileSync(source, target);
           if (tamperDuringStaging && target.endsWith(".sqlite.tmp")) writeFileSync(backupLogs[0], "damaged during staging");
@@ -128,7 +128,6 @@ describe("assistant history through backup and restore", () => {
       const open = () => AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "assistant-history-restore" }, clock,
         undefined, undefined, undefined, boundProfileCredentials(profile.admission));
       open().close();
-      // Seed the prepared owner before legacy messages enter its profile-wide budget.
       const phaseOneChat = (() => {
         using raw = new DatabaseSync(profile.path);
         const conversationId = seedAssistantPhaseOne(raw, admission.profileBinding.profileId, now);
@@ -155,7 +154,7 @@ describe("assistant history through backup and restore", () => {
       assert.deepEqual(Object.values(expectedRows).map(rows => rows.length), [3, 1, 1, 1, 1, 1]);
       const backupDb = open();
       const expectedList = backupDb.authority.assistantHistory.list(now);
-      const backup = await new AuthorityBackupService(admission, backupDb, { directory: join(root, "backups", "authority") }, clock)
+      const backup = await new AuthorityBackupService(admission, backupDb.backup, { directory: join(root, "backups", "authority") }, clock)
         .request({ trigger: "schema-migration", requiredGeneration: backupDb.getMeta().authorityGeneration });
       backupDb.close();
       db = open(); assert.equal(db.authority.assistantHistory.apply({ operation: "clear", conversationId: id, expectedRevision: expected.conversation?.revision ?? 0 }, now).state, "cleared"); db.close();
@@ -173,7 +172,7 @@ describe("assistant history through backup and restore", () => {
       const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, admission, { authorityPath: profile.path, suspectDirectory: join(root, "backups", "suspects"), busyTimeoutMs: 250,
         processLockRoot: join(profile.workspace, rebuildRuntimeIsolation.processLockRoot) }, async (stagedPath, restoreAdmission) => {
         const stagedAdmission = admission.stoppedRestoreProjection(stagedPath, restoreAdmission);
-        try { AuthorityDatabase.openStoppedRestoreProjection(stagedAdmission, { path: stagedPath, busyTimeoutMs: 250, migrationOwner: "assistant-history-projection-proof" }, clock).close(); }
+        try { AuthorityDatabase.stopped.openStoppedRestoreProjection(stagedAdmission, { path: stagedPath, busyTimeoutMs: 250, migrationOwner: "assistant-history-projection-proof" }, clock).close(); }
         finally { stagedAdmission.release(); }
       }, clock, undefined, boundProfileCredentials(admission));
       if (kind === "explicit") await restore.restore({ manifestPath }, operation);

@@ -51,14 +51,14 @@ async function fixture(phase: "admitted" | "cancelling" | "incomplete" = "cancel
     activity: { hasUnquiescedWork: () => true },
     prepareLogout: () => {
       assert.ok(database);
-      return { source: database.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error; } };
+      return { source: database.logout.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error; } };
     } });
   const active = session.signIn(fields);
   assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("fixture activation refused");
   const owner = f.machine.profiles.admitProfile(active.profileId);
   const database = AuthorityDatabase.open(owner, { path: f.path, openMode: "read-write", migrationOwner: "cold-logout", busyTimeoutMs: 250 }, clock, undefined, undefined, undefined,
     createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }));
-  const binding = database.getMeta(), source = database.capturePendingLogoutSource();
+  const binding = database.getMeta(), source = database.logout.capturePendingLogoutSource();
   const paths = [join(f.stateRoot, "credentials", "protected.json"), join(f.stateRoot, "credentials", "chatgpt-account.json"),
     join(f.machine.stateRoot, "machine", "duo-credentials", `${active.profileId}.json`),
     join(f.machine.stateRoot, "machine", "credential-keys", `${active.profileId}.json`)];
@@ -172,7 +172,7 @@ it("settles cold logout after restart and serves authenticated Dashboard reads a
 
 it("closes shared runtime after an ordinary failed cold job while preserving unfinished logout evidence", async () => {
   const f = await fixture(), stopped = await f.restart("shared"), primary = new Error("synthetic pre-open failure");
-  const failure = vi.spyOn(AuthorityDatabase, "resumePendingLogout").mockRejectedValueOnce(primary);
+  const failure = vi.spyOn(AuthorityDatabase.stopped, "resumePendingLogout").mockRejectedValueOnce(primary);
   try {
     const authorized = stopped.runtime.storage.session.authorizeLogoutContinuation(fields);
     assert.equal(authorized.state, "authorized");
@@ -186,7 +186,7 @@ it("closes shared runtime after an ordinary failed cold job while preserving unf
 
 it("reports an ordinary pre-open cold job failure, permits a fresh login continuation and stops cleanly", async () => {
   const f = await fixture(), stopped = await f.restart("shared"), primary = new Error("synthetic pre-open refusal");
-  const failure = vi.spyOn(AuthorityDatabase, "resumePendingLogout").mockRejectedValueOnce(primary);
+  const failure = vi.spyOn(AuthorityDatabase.stopped, "resumePendingLogout").mockRejectedValueOnce(primary);
   try {
     const begin = () => {
       const authorized = stopped.runtime.storage.session.authorizeLogoutContinuation(fields);
@@ -318,7 +318,7 @@ for (const phase of ["admitted", "cancelling", "incomplete"] as const) it(`finis
 
 it("refuses a second composition under the same live controller before a stopped database open", async () => {
   const f = await fixture(), runtime = composeProfileRuntime({ admission: f.f.machine, clock: f.clock, hostFacts: { primaryDisplay: null } });
-  const resume = vi.spyOn(AuthorityDatabase, "resumePendingLogout");
+  const resume = vi.spyOn(AuthorityDatabase.stopped, "resumePendingLogout");
   try {
     const before = readFileSync(f.f.path), operation = readFileSync(f.operationPath);
     const authorized = runtime.storage.session.authorizeLogoutContinuation(fields);
@@ -360,7 +360,7 @@ it("keeps the actual old database open while revoking its ordinary source-captur
   try {
     assert.equal(f.database.getMeta().profileId, f.active.profileId);
     const operation = readFileSync(f.operationPath), bytes = readFileSync(f.f.path);
-    assert.throws(() => f.database.capturePendingLogoutSource());
+    assert.throws(() => f.database.logout.capturePendingLogoutSource());
     assert.deepEqual(readFileSync(f.operationPath), operation); assert.deepEqual(readFileSync(f.f.path), bytes); f.assertRetained();
     const registry = f.f.machine.readProfileRegistry();
     assert.equal(registry.sessionGeneration, f.operation.sessionGeneration + 1); assert.equal(registry.activeProfileId, null);

@@ -59,7 +59,7 @@ export async function capturePredecessorRestoreFixture(replaced: boolean) {
     assert.equal(database.authority.runs.transition({ runId: run.envelope.runId, expectedVersion: run.version,
       claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration }, lifecycle: { state: "parked-write", writeIntentId: WRITE_INTENT_ATTEMPTING.writeIntentId,
         intentGeneration: 1, parkedAt: now, code: "unknown", message: "synthetic-unresolved-submit" }, now }).state, "applied");
-    manifest = (await new AuthorityBackupService(f.admission, database, { directory: join(f.stateRoot, "backups", "authority") })
+    manifest = (await new AuthorityBackupService(f.admission, database.backup, { directory: join(f.stateRoot, "backups", "authority") })
       .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration })).manifests[0];
     assert.ok(manifest);
   } finally { database.close(); }

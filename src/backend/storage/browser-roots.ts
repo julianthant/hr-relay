@@ -244,7 +244,6 @@ function createBrowserRootRegistry(input: RuntimeAdmission, recovery = false) {
   function current(input: BrowserRootLaunchInput, cleanup = false): BrowserRootOwner {
     if (input.owner.kind === 'command' && commandCapabilities.get(input.owner.capability)?.profileRoot !== input.profileRoot) throw new BrowserRootUnavailableError();
     const owner = ownerOf(input.owner, input.profileId, input.profileDirectory, cleanup), captured = admission.browserRegistry.captureBrowserRegistryContext();
-    // A setup browser belongs to its sign-up or Duo operation, which ownerOf proves current; sign-in and resume advance the session meanwhile.
     const expected = owner.kind === "signup" ? { ...binding, sessionGeneration: captured.sessionGeneration } : binding;
     if (!(cleanup && (owner.kind === "signup" || owner.kind === "command")) && !same(captured, expected)) throw new BrowserRootUnavailableError();
     return owner;
@@ -342,7 +341,6 @@ function createBrowserRootRegistry(input: RuntimeAdmission, recovery = false) {
       if (stoppedProcess === undefined) throw new BrowserRootUnavailableError();
       const context = admission.readInstallationContext();
       if (context === undefined || !(lifetime instanceof RuntimeLifetimeLock)) throw new BrowserRootUnavailableError();
-      // Scoped to the exact closed child: the row is pinned to its worker, so live peers (other rows) never block it.
       lifetime.assertWorkspace(context.workspace); lifetime.assertOwnedChildClosed(stoppedProcess);
     };
     const signupOperation = owner?.owner.kind === "signup" ? admission.browserRegistry.assertBrowserRegistryCleanup(owner.profileId, owner.owner) : undefined;
@@ -486,7 +484,7 @@ export function planStoppedBrowserRoots(admission: RuntimeAdmission, claim: Stop
   const source = admission.readStoppedControlCredentialInventorySource(claim);
   if (source !== requireStoppedControlProfileInventory(claim)) throw new BrowserRootUnavailableError();
   source.assertHeld(); source.lifetime.assertSourceCustody();
-  const custody = AuthorityDatabase.readProfileMaintenanceInventory(admission);
+  const custody = AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission);
   assertCredentialCopyResourcesClosed(custody);
   const settings = custody.settingsAuthority.state === "never-initialized" ? initialSettingsFileRecord().settings
     : custody.settingsAuthority.record.saved?.settings ?? custody.settingsAuthority.record.initialization.settings.settings;
@@ -511,7 +509,6 @@ export function planStoppedBrowserRoots(admission: RuntimeAdmission, claim: Stop
     const file = fileStatus(profile.profileDirectory, true);
     if (file === undefined) { if (!profile.cleanupCompleted) throw new BrowserRootUnavailableError(); continue; }
     if (!file.isDirectory() || file.isSymbolicLink() || privatePathRejects(profile.profileDirectory, file, "private")) throw new BrowserRootUnavailableError();
-    // Stopped maintenance holds the lifetime, so no worker runs; the sign-in identity is unknown, so the first launch resets the profile.
     const slot = custody.slots.find(row => profile.profileDirectory.startsWith(join(profile.profileRoot, `w${String(row.ordinal)}`) + sep));
     if (slot === undefined) throw new BrowserRootUnavailableError();
     const launch = Launch.parse({ launchId: randomUUID(), generation: nextGeneration++, state: "unknown" });

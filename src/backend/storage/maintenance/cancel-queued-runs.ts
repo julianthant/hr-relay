@@ -41,7 +41,7 @@ async function capture(workspace: string, operation: OfflineMaintenanceOperation
     }
     return { path: filePath, ...fileIdentityObservation(file.identity), digest: createHash("sha256").update(file.bytes).digest("hex") };
   });
-  const inventory = await AuthorityDatabase.readFlatQueuedRunCancellation(path);
+  const inventory = await AuthorityDatabase.stopped.readFlatQueuedRunCancellation(path);
   const witnesses = [...installation.witnesses, ...files];
   const metadata = witnesses.map(file => {
     const stat = lstatSync(file.path, { throwIfNoEntry: false });
@@ -80,7 +80,7 @@ export async function runOfflineQueuedRunCancellation(browserClosure: ProfileBro
     lease = acquireInstallation(workspace, "exclusive", lifetime, { offlineOperation: restore });
     proveProfileRootsUnused([...planned.installation.roots.slice(0, 2).map(root => root.path), join(workspace, "data")]);
     if ((await capture(workspace, restore)).captureDigest !== planned.captureDigest) throw new Error("queued-run-cancellation-capture-changed");
-    await AuthorityDatabase.cancelQueuedRunsNative6(browserClosure, lease, restore, planned.inventory.digest, clock);
+    await AuthorityDatabase.stopped.cancelQueuedRunsNative6(browserClosure, lease, restore, planned.inventory.digest, clock);
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) throw retainAuthoritySourceClosure([error], { admission: lease, restore });
     try { release(); } catch (cleanup) { throw retainAuthoritySourceClosure([error, cleanup], { admission: lease, restore }); }

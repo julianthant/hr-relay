@@ -173,7 +173,7 @@ it("keeps JSON, CSV and XLSX write evidence through restart and terminal run del
     const commit = ledgerCommitFixture(78, { runId: run.envelope.runId, workflowId: run.envelope.workflow,
       itemId: run.envelope.itemId, traceId: run.envelope.traceId, configFingerprint: run.envelope.configFingerprint, confirmedAt: NOW });
     assert.equal(fenceWriteFixture(database, { intent: commit.intent, attempt: commit.attempt }, f.path).state, "fenced");
-    database.commitWriteAttempt(commit.commit, { ...atomicWriteCheckpoint(commit.commit),
+    database.writes.commitWriteAttempt(commit.commit, { ...atomicWriteCheckpoint(commit.commit),
       descriptorVersion: run.envelope.descriptorVersion, contractFingerprint: run.envelope.contractFingerprint });
     const read = () => {
       const db = database;
@@ -226,7 +226,7 @@ it("keeps JSON, CSV and XLSX write evidence through restart and terminal run del
       const csv = activityReportCsv(report);
       const workbook = await composeOperatorXlsxWorkbook({ selection: { kind: "activity", snapshot: {
         from: report.from, to: report.to, generatedAt: report.generatedAt,
-        sourceIdentity: database.getSourceDatabaseIdentity(), totalRuns: report.totalRuns,
+        sourceIdentity: database.backup.getSourceDatabaseIdentity(), totalRuns: report.totalRuns,
         authorityGeneration, reportDigest: sha256Hex(canonicalJsonStringify(report)),
       } }, report });
       const sheets = await readXlsxFile(workbook.bytes);
@@ -254,7 +254,6 @@ it("keeps deterministic cursor ties, day/status/workflow/system membership and c
     const selected = f.projection.buildDashboardDayWire("2026-09-09");
     assert.deepEqual(selected.queueSurfaces.map(row => row.runId), ids.slice(0, 3));
     assert.equal(selected.monthCounts.find(day => day.day === "2026-09-08")?.count, 1);
-    // The summary fixture registers no workflow, so rows serve the neutral ID while summary seeks keep the stored one.
     assert.equal(selected.workflowCounts.find(row => row.workflowId === "unavailable-workflow")?.count, 3);
     assert.equal(selected.queueSurfaces.filter(row => row.status === "queued" && row.workflowId === "unavailable-workflow"
       && row.resolvedInstances.some(instance => instance.system === "ucpath")).length, 3);
@@ -286,24 +285,24 @@ it("keeps deterministic cursor ties, day/status/workflow/system membership and c
 it("reads current heartbeats and publishes creation and presentation atomically",async ()=>{
   const f=await foundationFixture({ profileFixture: profileFixtures.create });try {
     testAdmittedWorker(f.db, f.clock, { path: f.path, workflow: "person-lookup", poolIndex: 2, browserSystems: workflowProjections(personLookupDescriptor).systems });
-    const before=f.db.readRunSummaries();
+    const before=f.db.dashboard.readRunSummaries();
     if(f.run.lifecycle.state!=="running")throw new Error("fixture-state");
     const renewed=f.db.authority.runs.renewClaim({runId:f.run.envelope.runId,claim:{workerId:f.run.lifecycle.workerId,claimGeneration:f.run.claimGeneration},now:"2026-09-09T12:00:01.000Z"});
-    assert.equal(renewed.state,"renewed");assert.deepEqual(f.db.readRunSummaries(),before.map(row=>({...row,
+    assert.equal(renewed.state,"renewed");assert.deepEqual(f.db.dashboard.readRunSummaries(),before.map(row=>({...row,
       sourceGeneration:row.sourceGeneration+1,updatedAt:"2026-09-09T12:00:01.000Z",
       lifecycle:{...row.lifecycle,heartbeatAt:"2026-09-09T12:00:01.000Z"}})));
     f.db.withAuthorityTransaction(()=>{
       assert.throws(()=>f.db.withAuthorityTransaction(()=>{f.createRun(id(2001));throw new Error("nested");}),/nested/);
       f.createRun(id(2002));
     });
-    assert.equal(f.db.readRunSummaries().length,2);
+    assert.equal(f.db.dashboard.readRunSummaries().length,2);
     assert.equal(f.db.authority.runs.get(id(2001)),undefined);
     const current=f.db.authority.runs.get(f.run.envelope.runId);assert.ok(current);
     const changed=f.db.authority.runs.updatePresentation({runId:current.envelope.runId,expectedVersion:current.version,displayName:"Synthetic renamed",now:NOW});
-    assert.equal(changed.state,"applied");assert.equal(f.db.readRunSummaries().find(row=>row.runId===current.envelope.runId)?.title,"Synthetic renamed");
-    const stable=f.db.readRunSummaries();
+    assert.equal(changed.state,"applied");assert.equal(f.db.dashboard.readRunSummaries().find(row=>row.runId===current.envelope.runId)?.title,"Synthetic renamed");
+    const stable=f.db.dashboard.readRunSummaries();
     assert.throws(()=>f.db.withAuthorityTransaction(()=>{f.db.authority.runs.updatePresentation({runId:current.envelope.runId,expectedVersion:current.version+1,displayName:"Rolled back",now:NOW});throw new Error("outer");}),/outer/);
-    assert.deepEqual(f.db.readRunSummaries(),stable);
+    assert.deepEqual(f.db.dashboard.readRunSummaries(),stable);
   }finally{await f.dispose();}
 });
 it("maintains parent rollups and dependencies while batch grouping stays a bounded current relation", async () => {
@@ -328,7 +327,7 @@ it("maintains parent rollups and dependencies while batch grouping stays a bound
     const [child, sibling] = children;
     assert.ok(child && sibling && children.length === 2);
     const childIds = children.map(run => run.envelope.runId);
-    const row = () => database.readRunSummaries().find(row => row.runId === parent.envelope.runId);
+    const row = () => database.dashboard.readRunSummaries().find(row => row.runId === parent.envelope.runId);
     assert.deepEqual(row()?.children, childIds.map(runId => ({ runId, state: "queued", outcome: null })));
     assert.deepEqual(row()?.dependencyRunIds.toSorted(), childIds.toSorted());
     assert.equal(execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "cancel", source: "dashboard", requestedBy: "local-operator",
@@ -367,7 +366,7 @@ it("maintains parent rollups and dependencies while batch grouping stays a bound
       };
       return memo;
     });
-    const sharedSummaries = vi.spyOn(database, "queryRunSummaries").mockImplementation(() => { throw new Error("activity-used-shared-run-summaries"); });
+    const sharedSummaries = vi.spyOn(database.dashboard, "queryRunSummaries").mockImplementation(() => { throw new Error("activity-used-shared-run-summaries"); });
     try {
       waitState.mockClear();
       await readPopulation();
@@ -389,11 +388,11 @@ it("consumes relevant run-state facts transactionally and a repeated admission d
     const admit=(runId:string)=>f.db.authority.runStateFacts.admit(runId,{kind:"admitted",actorId:ActorIdSchema.parse("local-operator"),title:"Admitted title",subtitle:null});
     const runId=id(5100);
     enqueue(runId);admit(runId);
-    const before=f.db.readRunSummaries(),row=before.find(summary=>summary.runId===runId);
+    const before=f.db.dashboard.readRunSummaries(),row=before.find(summary=>summary.runId===runId);
     assert.equal(row?.title,"Admitted title");assert.ok((row?.sourceCursor??0)>0);
-    assert.throws(()=>admit(runId),/UNIQUE constraint failed/u);assert.deepEqual(f.db.readRunSummaries(),before);
+    assert.throws(()=>admit(runId),/UNIQUE constraint failed/u);assert.deepEqual(f.db.dashboard.readRunSummaries(),before);
     assert.throws(()=>f.db.withAuthorityTransaction(()=>{enqueue(id(5101));admit(id(5101));throw new Error("state-rollback");}),/state-rollback/);
-    assert.deepEqual(f.db.readRunSummaries(),before);
+    assert.deepEqual(f.db.dashboard.readRunSummaries(),before);
   }finally{await f.dispose();}
 });
 it("updates receipt facts exactly once and cancellation filtering uses the same current snapshot",async ()=>{
@@ -403,8 +402,8 @@ it("updates receipt facts exactly once and cancellation filtering uses the same 
     assert.equal(terminalizeFixtureFailure(f,run,failed).state,"applied");
     const receipt={...receiptWithWarningsOf({seed:640,summaries:["Synthetic warning"]}),runId:run.envelope.runId,traceId:run.envelope.traceId,attempt:run.envelope.attempt,workflowId:run.envelope.workflow,descriptorFingerprint:run.envelope.contractFingerprint,configFingerprint:run.envelope.configFingerprint,result:"failed",failure:{state:"present",value:failed.failureId}};
     f.db.authority.evidenceReceipts.insert(receipt);
-    assert.equal(f.db.readRunSummaries()[0].warningCount,1);
-    const before=f.db.readRunSummaries();f.db.authority.evidenceReceipts.insert(receipt);assert.deepEqual(f.db.readRunSummaries(),before);
+    assert.equal(f.db.dashboard.readRunSummaries()[0].warningCount,1);
+    const before=f.db.dashboard.readRunSummaries();f.db.authority.evidenceReceipts.insert(receipt);assert.deepEqual(f.db.dashboard.readRunSummaries(),before);
     const active=f.createRun(id(641));
     const changed=f.db.authority.runs.requestCancellation({runId:active.envelope.runId,expectedVersion:active.version,now:NOW});assert.equal(changed.state,"applied");
     assert.equal(queryQueueSummaries(f.db,{limit:10,status:"running"}).items.length,0);
@@ -419,7 +418,7 @@ it("pages stable ties over real summary partitions, without whole-source reads",
   const f=await foundationFixture({ profileFixture: profileFixtures.create });try {
     f.db.withAuthorityTransaction(()=>{for(let n=0;n<12;n++)f.db.authority.runs.enqueue(RunRecordSchema.parse({...f.run,
       envelope:{...f.run.envelope,runId:id(3000+n),itemId:id(3000+n)},lifecycle:{state:"queued"},version:1,claimGeneration:0}));});
-    f.db.readRunSummaries=()=>{throw new Error("whole-reader-forbidden");};
+    Object.assign(f.db.dashboard, { readRunSummaries: ()=>{throw new Error("whole-reader-forbidden");} });
     const seen:string[]=[];let after:{localDay:string;runId:string}|undefined;
     do{const page=queryQueueSummaries(f.db,{limit:3,...(after===undefined?{}:{after})});seen.push(...page.items.map(row=>row.runId));after=page.next??undefined;}while(after!==undefined);
     assert.equal(seen.length,13);assert.equal(new Set(seen).size,13);assert.deepEqual(seen,[...seen].sort());
@@ -444,7 +443,7 @@ it("agrees with independent expected totals and the retained Activity projector 
     const terminal=f.db.authority.runs.get(id(3100));assert.ok(terminal);
     f.db.authority.runs.transition({runId:terminal.envelope.runId,expectedVersion:terminal.version,lifecycle:{state:"terminal",outcome:"cancelled",endedAt:"2026-09-09T12:00:05.000Z"},now:"2026-09-09T12:00:05.000Z"});
 
-    for(const row of f.db.readRunSummaries()) {const run=f.db.authority.runs.get(row.runId);assert.ok(run);world.authority.put(run);}
+    for(const row of f.db.dashboard.readRunSummaries()) {const run=f.db.authority.runs.get(row.runId);assert.ok(run);world.authority.put(run);}
     const expected=world.projection.buildActivityReportWire("2026-09-09","2026-09-09");
     const actual=queryActivitySummaries(f.db,{from:"2026-09-09",to:"2026-09-09",generatedAt:expected.generatedAt},{descriptors:{resolve:()=>undefined},ledger:{foldActivityRange:()=>expected.ledger}});
     assert.equal(actual.totalRuns,3);assert.equal(actual.terminalRuns,1);assert.equal(actual.durations.totalMs,5000);
@@ -490,7 +489,7 @@ it("puts the summary day and Analytics buckets on the Pacific day when the machi
     f.db.authority.runs.enqueue(RunRecordSchema.parse({...f.run,
       envelope:{...f.run.envelope,runId:id(3250),itemId:id(3250),enqueuedAt},
       lifecycle:{state:"queued"},version:1,claimGeneration:0,createdAt:enqueuedAt,updatedAt:enqueuedAt}));
-    assert.equal(f.db.readRunSummaries().find(row=>row.runId===id(3250))?.localDay,"2026-09-08");
+    assert.equal(f.db.dashboard.readRunSummaries().find(row=>row.runId===id(3250))?.localDay,"2026-09-08");
     const report=queryActivitySummaries(f.db,{from:"2026-09-08",to:"2026-09-08",generatedAt:NOW},
       {descriptors:{resolve:()=>undefined},ledger:{foldActivityRange:()=>({systems:[]})}});
     assert.equal(report.totalRuns,1);
@@ -571,24 +570,24 @@ it("keeps the minimum supported date inside its indexed candidate range",async (
 
 {
 
-const semanticRows=(rows:ReturnType<AuthorityDatabase["readRunSummaries"]>)=>rows.map(({sourceGeneration,...row})=>{void sourceGeneration;return row;});
+const semanticRows=(rows:ReturnType<AuthorityDatabase["dashboard"]["readRunSummaries"]>)=>rows.map(({sourceGeneration,...row})=>{void sourceGeneration;return row;});
 
 describe("native summary snapshots and transaction hooks", () => {
   it("derives new runs atomically and rolls failed mutations back", async () => {
     const fixture = await foundationFixture({ profileFixture: profileFixtures.create });
     try {
       testAdmittedWorker(fixture.db, fixture.clock, { path: fixture.path, workflow: "person-lookup", poolIndex: 2, browserSystems: workflowProjections(personLookupDescriptor).systems });
-      assert.equal(fixture.db.readRunSummaries().length,1);
-      const before = fixture.db.readRunSummaries();
+      assert.equal(fixture.db.dashboard.readRunSummaries().length,1);
+      const before = fixture.db.dashboard.readRunSummaries();
       const generation=fixture.db.getMeta().authorityGeneration;
       assert.throws(() => fixture.db.withAuthorityTransaction(() => {
         fixture.createRun(id(601));
         throw new Error("injected-lifecycle-rollback");
       }), /injected-lifecycle-rollback/u);
-      assert.deepEqual(fixture.db.readRunSummaries(), before);
+      assert.deepEqual(fixture.db.dashboard.readRunSummaries(), before);
       assert.equal(fixture.db.getMeta().authorityGeneration,generation);
       fixture.createRun(id(602));
-      const after = fixture.db.readRunSummaries();
+      const after = fixture.db.dashboard.readRunSummaries();
       assert.equal(after.length, 2);
       assert.deepEqual(semanticRows(after.filter(row=>row.runId===before[0].runId)),semanticRows(before));
       assert.ok(after.every(row=>row.sourceGeneration===fixture.db.getMeta().authorityGeneration));
@@ -603,10 +602,10 @@ describe("native summary snapshots and transaction hooks", () => {
       const record = failure_m3();terminalizeFixtureFailure(f,f.run,record);
       const before=f.db.authority.failures.get(record.failureId);
       assert.ok(before);
-      const beforeSummary=f.db.readRunSummaries()[0];assert.ok(beforeSummary);
+      const beforeSummary=f.db.dashboard.readRunSummaries()[0];assert.ok(beforeSummary);
       f.db.authority.failureResolution.update({ runId:record.runId,failureId:record.failureId,expectedVersion:1,
         resolution:{status:"resolved",version:2,by:"local-operator",at:NOW} });
-      const afterSummary=f.db.readRunSummaries()[0];assert.ok(afterSummary);
+      const afterSummary=f.db.dashboard.readRunSummaries()[0];assert.ok(afterSummary);
       assert.equal(afterSummary.resolution?.status,"resolved");
       assert.notEqual(afterSummary.sourceDigest,beforeSummary.sourceDigest);
       assert.deepEqual(f.db.authority.failures.get(record.failureId),before);
@@ -619,14 +618,14 @@ it("reads a consistent admitted snapshot across an independent writer and refuse
   const f=await foundationFixture({ profileFixture: profileFixtures.create });let peer:AuthorityDatabase|undefined;
   try{
     peer=AuthorityDatabase.open({path:f.path,busyTimeoutMs:500,migrationOwner:"summary-peer"},f.clock);
-    const before=f.db.readRunSummaries();
+    const before=f.db.dashboard.readRunSummaries();
     f.db.withAuthorityReadSnapshot(()=>{
-      assert.deepEqual(f.db.readRunSummaries(),before);
+      assert.deepEqual(f.db.dashboard.readRunSummaries(),before);
       peer?.authority.runs.updatePresentation({runId:f.run.envelope.runId,expectedVersion:f.run.version,displayName:"Concurrent title",now:NOW});
-      assert.deepEqual(f.db.readRunSummaries(),before);
+      assert.deepEqual(f.db.dashboard.readRunSummaries(),before);
     });
-    assert.equal(f.db.readRunSummaries()[0].title,"Concurrent title");
-    assert.ok(f.db.readRunSummaries()[0].sourceGeneration>before[0].sourceGeneration);
+    assert.equal(f.db.dashboard.readRunSummaries()[0].title,"Concurrent title");
+    assert.ok(f.db.dashboard.readRunSummaries()[0].sourceGeneration>before[0].sourceGeneration);
     peer.close();peer=undefined;
     const original = f.db.authority.runs.get(f.run.envelope.runId); assert.ok(original);
     {
@@ -642,11 +641,11 @@ it("keeps unrelated source facts unchanged, rolls nested mutations back and page
   const f=await foundationFixture({ profileFixture: profileFixtures.create });
   try {
     testAdmittedWorker(f.db, f.clock, { path: f.path, workflow: "person-lookup", poolIndex: 2, browserSystems: workflowProjections(personLookupDescriptor).systems });
-    const before=f.db.readRunSummaries(),pool=f.db.authority.workerPools.get("person-lookup");assert.ok(pool);
+    const before=f.db.dashboard.readRunSummaries(),pool=f.db.authority.workerPools.get("person-lookup");assert.ok(pool);
     const beforeGeneration=f.db.getMeta().authorityGeneration;
     const planned=f.db.authority.workerPools.plan({workflow:"person-lookup",expectedVersion:pool.version,desiredWorkers:pool.desiredWorkers,requestedBy:"local-operator",now:NOW});
     assert.equal(planned.state,"applied");
-    const afterPlan=f.db.readRunSummaries(),afterGeneration=f.db.getMeta().authorityGeneration;
+    const afterPlan=f.db.dashboard.readRunSummaries(),afterGeneration=f.db.getMeta().authorityGeneration;
     assert.ok(afterGeneration>beforeGeneration);
     assert.ok(afterPlan.every(row=>row.sourceGeneration===afterGeneration));
     assert.deepEqual(semanticRows(afterPlan),semanticRows(before));
@@ -655,24 +654,24 @@ it("keeps unrelated source facts unchanged, rolls nested mutations back and page
       f.createRun(id(811));
     });
     assert.equal(f.db.authority.runs.get(id(810)),undefined);
-    assert.deepEqual(semanticRows(f.db.readRunSummaries().filter(row=>row.runId===before[0].runId)),semanticRows(before));
-    const read=f.db.readRunSummaries.bind(f.db);f.db.readRunSummaries=()=>{throw new Error("whole-reader-forbidden");};
+    assert.deepEqual(semanticRows(f.db.dashboard.readRunSummaries().filter(row=>row.runId===before[0].runId)),semanticRows(before));
+    const read=f.db.dashboard.readRunSummaries;Object.assign(f.db.dashboard, { readRunSummaries: ()=>{throw new Error("whole-reader-forbidden");} });
     try {
       const query = { workflow: "person-lookup", limit: 1 };
-      const first=f.db.queryRunSummaries(query);
+      const first=f.db.dashboard.queryRunSummaries(query);
       assert.equal(first.items.length,1);assert.ok(first.next);
       const nextQuery = { ...query, after: first.next };
-      const second=f.db.queryRunSummaries(nextQuery);
+      const second=f.db.dashboard.queryRunSummaries(nextQuery);
       assert.equal(second.items.length,1);assert.equal(second.next,null);
       assert.notEqual(first.items[0].runId,second.items[0].runId);
       const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
       try {
-        assert.deepEqual(f.db.queryRunSummaries(query), first);
-        assert.deepEqual(f.db.queryRunSummaries(nextQuery), second);
+        assert.deepEqual(f.db.dashboard.queryRunSummaries(query), first);
+        assert.deepEqual(f.db.dashboard.queryRunSummaries(nextQuery), second);
         assert.ok(prepare.mock.calls.every(([sql]) => !sql.includes("runs_workflow_day_idx")));
       } finally { prepare.mockRestore(); }
-      assert.deepEqual(f.db.summaryWorkflows(),["person-lookup"]);
-    }finally{f.db.readRunSummaries=read;}
+      assert.deepEqual(f.db.dashboard.summaryWorkflows(),["person-lookup"]);
+    }finally{Object.assign(f.db.dashboard,{readRunSummaries:read});}
   }finally{await f.dispose();}
 });
 }

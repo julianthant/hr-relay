@@ -5,6 +5,7 @@ import { describe,it } from "vitest";
 import { DashboardClientError } from "../../../../src/dashboard/client/errors.js";
 import { applyDashboardDayPatch,type DashboardDayPatch } from "../../../../src/dashboard/client/queries/day-state.js";
 import { DashboardDayWireSchema, QueueSurfaceWireSchema,type DashboardDayWire } from "../../../../src/models/dashboard/projection.js";
+import { DashboardDayPatchSchema } from "../../../../src/models/dashboard/subscription.js";
 
 const DAY = "2026-08-03";
 const HASH_D = "d".repeat(64);
@@ -61,7 +62,6 @@ function countDayWireParses<Result>(work: () => Result): { readonly value: Resul
   }
 }
 
-/** The spy's own negative control: it must see a parse it knows happened. */
 function assertSpyObserves(day: DashboardDayWire): void {
   const probe = countDayWireParses(() => DashboardDayWireSchema.parse(day));
   assert.equal(probe.parses, 1, "the day-wire parse spy is not installed; a zero below would prove nothing");
@@ -87,8 +87,6 @@ describe("applyDashboardDayPatch splices one row", () => {
     assert.equal(next.queueSurfaces[1].rowRevision, 4, "the target row carries the patch's revision");
     assert.equal(String(next.queueSurfaces[1].runId), RUN_IDS[1]);
 
-    // The whole point of dropping the parse: untouched rows keep their identity,
-    // so a `memo`'d row component below can actually skip.
     assert.equal(next.queueSurfaces[0], day.queueSurfaces[0]);
     assert.equal(next.queueSurfaces[2], day.queueSurfaces[2]);
     assert.equal(next.monthCounts, day.monthCounts);
@@ -188,4 +186,26 @@ it("keeps selected-day metadata synchronized when a run ends or leaves the queue
   assert.equal(next.attemptHistory?.[0], held.attemptHistory?.[1]);
   assert.equal(DashboardDayWireSchema.safeParse({ ...held, attemptHistory: [] }).success, false);
   assert.equal(DashboardDayWireSchema.safeParse({ ...held, attemptHistory: [{ ...held.attemptHistory?.[0], startedAt: "2026-07-31T18:00:00.000Z" }, ...held.attemptHistory?.slice(1) ?? []] }).success, false);
+});
+
+describe("a revision patch", () => {
+  const revision = (runId: string, rowRevision: number): DashboardDayPatch => DashboardDayPatchSchema.parse({ operation: "advance-queue-revision",
+    target: { runId, rowRevision }, updatedAt: "2026-08-03T18:00:05.000Z" });
+
+  it("advances only a held row below its revision", () => {
+    const day = threeRowDay();
+    const next = applyDashboardDayPatch(day, revision(RUN_IDS[1], 2));
+    assert.equal(next.queueSurfaces[0], day.queueSurfaces[0]);
+    assert.equal(next.queueSurfaces[1]?.rowRevision, 2);
+    assert.equal(next.queueSurfaces[1]?.updatedAt, "2026-08-03T18:00:05.000Z");
+    assert.deepEqual({ ...next.queueSurfaces[1], rowRevision: 1, updatedAt: day.queueSurfaces[1]?.updatedAt }, day.queueSurfaces[1]);
+  });
+
+  it.each([
+    ["a row this day does not hold", "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d", 2],
+    ["a revision the day already holds", RUN_IDS[1], 1],
+  ])("returns the day by reference for %s", (_name, runId, rowRevision) => {
+    const day = threeRowDay();
+    assert.equal(applyDashboardDayPatch(day, revision(runId, rowRevision)), day);
+  });
 });

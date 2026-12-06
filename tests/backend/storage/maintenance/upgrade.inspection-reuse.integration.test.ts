@@ -34,10 +34,10 @@ it("invalidates registered-person verification on replacement of the main file o
   const fixture = await readyBoundEight();
   const operation = fixture.acquireRestore();
   const sql = vi.spyOn(DatabaseSync.prototype, "prepare");
-  const inspect = () => AuthorityDatabase.inspectRegisteredPersonAtStartup(fixture.machine, fixture.claim);
+  const inspect = () => AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(fixture.machine, fixture.claim);
   const checks = () => sql.mock.calls.filter(([query]) => query === "PRAGMA quick_check(1)").length;
   try {
-    await AuthorityDatabase.withUpgradeInspections(async () => {
+    await AuthorityDatabase.stopped.withUpgradeInspections(async () => {
       const first = inspect();
       assert.deepEqual(inspect(), first);
       assert.equal(checks(), 1);
@@ -98,12 +98,12 @@ it("records the startup stages and reads back the migrated authority", async () 
 
 it("announces inspection before checking current-schema registration twice with one full inspection", async () => {
   const fixture = await createBoundProfileFixture();
-  const inspect = AuthorityDatabase.inspectRegisteredPersonAtStartup.bind(AuthorityDatabase);
+  const inspect = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup.bind(AuthorityDatabase);
   const sql = vi.spyOn(DatabaseSync.prototype, "prepare");
   const count = () => sql.mock.calls.filter(([query]) => query === "PRAGMA quick_check(1)").length;
   const checks: number[] = [];
   const stagesAtInspection: ReturnType<typeof startupStages>[] = [];
-  const registration = vi.spyOn(AuthorityDatabase, "inspectRegisteredPersonAtStartup").mockImplementation((machine, profileId) => {
+  const registration = vi.spyOn(AuthorityDatabase.stopped, "inspectRegisteredPersonAtStartup").mockImplementation((machine, profileId) => {
     stagesAtInspection.push(startupStages(fixture.workspace));
     const before = count();
     const result = inspect(machine, profileId);
@@ -132,7 +132,7 @@ it("shares full inspection across backup publication while verifying the manifes
       const sql = vi.spyOn(DatabaseSync.prototype, "prepare");
       const checks = () => sql.mock.calls.filter(([query]) => query === "PRAGMA quick_check(1)").length;
       try {
-        await AuthorityDatabase.withUpgradeInspections(async () => {
+        await AuthorityDatabase.stopped.withUpgradeInspections(async () => {
           const backup = await backupStoppedAuthority(closure, owner, fixture.stateRoot, systemClock, fixture.processLockRoot, operation, "schema-migration");
           const manifest = backup.manifests[0];
           assert.ok(manifest);

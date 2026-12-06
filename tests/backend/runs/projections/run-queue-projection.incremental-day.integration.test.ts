@@ -214,7 +214,7 @@ it("reads one workflow page for changed runs separated by an independent workflo
   assert.equal(rename().state, "applied");
   assert.equal(w.database.authority.runs.updatePresentation({ runId: second.runId, expectedVersion: 1,
     displayName: "Also renamed", now: target.ts }).state, "applied");
-  const queries = vi.spyOn(w.database, "queryRunSummaries");
+  const queries = vi.spyOn(w.database.dashboard, "queryRunSummaries");
   const patched = warm.buildDashboardDayWire(DAY);
   const workflows = queries.mock.calls.map(([query]) => query.workflow);
   queries.mockRestore();
@@ -235,7 +235,6 @@ it("shares the parent's review lookup with its member links within each rebuilt 
   const memberRow = patched.queueSurfaces.find(row => row.runId === member.runId);
   assert.ok(parentRow && memberRow?.parent);
   assert.equal(memberRow.parent.panelKind, parentRow.panelKind);
-  // One read supplies the row and one admits the current review evidence.
   assert.equal(warmReads.filter(id => id === target.runId).length, 2);
 });
 

@@ -231,7 +231,6 @@ afterEach(_afterEachFixture0);
     const generation = f.database.getMeta().authorityGeneration;
     const settings = createSettingsApplicationExecutor((value) => {
       const resolved = resolveConfigWithProvenance(value, hostConfigFacts({}), f.clock);
-      // Inject a malformed collaborator result without making the collaborator throw.
       Reflect.deleteProperty(resolved, "fingerprint");
       return resolved;
     }, f.store);
@@ -468,7 +467,7 @@ afterEach(_afterEachFixture0);
     assert.deepEqual(storageTree(f.root), before);
     const applied = await f.profile.run();
     assert.equal(applied.credentials, "unchanged");
-    withStoppedProfileMaintenanceSync(f.profile.admission, stopped => NativeAuthorityDatabase.inspectStoppedUpgrade(stopped, f.profile.path, f.input.processLockRoot, clock));
+    withStoppedProfileMaintenanceSync(f.profile.admission, stopped => NativeAuthorityDatabase.stopped.inspectStoppedUpgrade(stopped, f.profile.path, f.input.processLockRoot, clock));
     const database = new DatabaseSync(f.profile.path, { readOnly: true });
     try { assert.deepEqual(database.prepare("SELECT * FROM settings").all(), []); } finally { database.close(); }
     assert.equal(readFileSync(f.environmentFile, "utf8"), body);

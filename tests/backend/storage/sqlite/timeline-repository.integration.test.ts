@@ -30,7 +30,6 @@ function fixture(path = ":memory:") {
     mutate: work => { const nested = database.isTransaction; database.exec(nested ? "SAVEPOINT logging_fixture" : "BEGIN IMMEDIATE"); try { const result = work(); database.exec(nested ? "RELEASE logging_fixture" : "COMMIT"); return result.result; } catch (error) { database.exec(nested ? "ROLLBACK TO logging_fixture; RELEASE logging_fixture" : "ROLLBACK"); throw error; } } });
   return { database, repository, logged, pruned };
 }
-/** A run span that `state.db` keeps as run evidence. */
 function gateAppend(eventId = randomUUID_m0(), gate = "approval") {
   const ts = AT.toISOString();
   return { schemaVersion: 1, eventId, workflow: "person-lookup", scope: { kind: "run", runId: RUN_ID }, occurredAt: ts, recordedAt: ts,
@@ -127,8 +126,8 @@ describe("native logging authority", () => {
     try {
       const run = f.create(830);
       const logs = captureLogs(f.database);
-      const timeline = f.database.trackAuthorityTables(["run_evidence"]);
-      const runs = f.database.trackAuthorityTables(["runs", "run_results", "run_failures"]);
+      const timeline = f.database.changes.trackAuthorityTables(["run_evidence"]);
+      const runs = f.database.changes.trackAuthorityTables(["runs", "run_results", "run_failures"]);
       const before = { timeline: timeline(), runs: runs(), cursor: f.database.authority.timelineEvents.highWaterMark() };
       createDebugEventWriter({ repository: f.database.authority.timelineEvents, clock: f.world.clock, build: "test" })
         .emit({ category: "worker", phase: "failed", correlationId: "run-scoped" }, { kind: "run", runId: run.envelope.runId }, run.envelope.workflow);
@@ -234,7 +233,7 @@ const probe = String.raw`
   try {
     f.clock.setWall(new Date(instant));
     assert.equal(localDatePart(f.clock.now()), localDay, 'timezone control');
-    AuthorityDatabase.inspectExistingReadOnly(f.path);
+    AuthorityDatabase.stopped.inspectExistingReadOnly(f.path);
     const command = resolutionCommand({ requestedAt: instant });
     assert.equal(f.kernel.execute(command).state, 'applied');
     const resolution = f.db.authority.timelineEvents.page({}).find(row => row.payload.kind === 'failure-resolution');
@@ -261,7 +260,7 @@ const probe = String.raw`
     assert.equal(f.kernel.execute(command).state, 'already-applied');
     assert.equal(state(), afterPrune, 'replay changes no authority after a prune');
     assert.equal(f.db.authority.failureResolution.read(f.record.runId, f.record.failureId)?.resolution.status, 'resolved');
-    AuthorityDatabase.inspectExistingReadOnly(f.path);
+    AuthorityDatabase.stopped.inspectExistingReadOnly(f.path);
     const other = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: 'retention-reopen' }, f.clock);
     try { assert.deepEqual(other.authority.timelineEvents.page({}), f.db.authority.timelineEvents.page({})); }
     finally { other.close(); }
