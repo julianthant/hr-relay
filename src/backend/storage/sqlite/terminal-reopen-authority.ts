@@ -2,10 +2,10 @@ import type { RunQueuedWire, SpanEventWire } from "../../../models/events/types.
 import type { readDelegationRefreshCommands } from "./authority-run-evidence.js";
 import { DelegationRefreshRequestSchema } from "./delegation-contracts.js";
 
-export type TerminalReopen = Readonly<{ recordedAtMs: number; claimGeneration: number }>;
+type TerminalReopen = Readonly<{ recordedAtMs: number; claimGeneration: number }>;
 export type TerminalReopens = ReadonlyMap<string, readonly TerminalReopen[]>;
 
-export function terminalReopensOf(commands: ReturnType<typeof readDelegationRefreshCommands>): TerminalReopen[] {
+function terminalReopensOf(commands: ReturnType<typeof readDelegationRefreshCommands>): TerminalReopen[] {
   return commands.flatMap((command) => {
     const request = DelegationRefreshRequestSchema.parse(command.request);
     return request.phase === "admit" && request.previous.kind === "terminal"
