@@ -53,9 +53,8 @@ const compatibility = projectWorkbookCompatibility([descriptor], [{ libraryId: e
     mappings: (sheet.columnBindings ?? []).map((binding, column) => ({ fieldId: binding.fieldId!, column, basis: 'manual' as const })) })) }]);
 const libraryReads = { workbookList: async () => [], workbookCatalog: async () => [entry], workbookCompatibility: async () => compatibility,
   workbookTypes: async () => [entry.type], workbookOpen: async () => currentWorkbook };
-const checkboxRows = () => [...document.querySelectorAll<HTMLButtonElement>('table[aria-label="Saved spreadsheet rows"] button[role="checkbox"]')];
+const savedRows = () => [...document.querySelectorAll<HTMLTableRowElement>('table[aria-label="Saved spreadsheet rows"] tbody tr')];
 async function mode(value: string) { const radio = document.querySelector<HTMLInputElement>(`input[type="radio"][value="${value}"]`); assert.ok(radio); await act(async () => radio.click()); }
-async function select(index: number) { const checkbox = checkboxRows()[index]; assert.ok(checkbox); await act(async () => checkbox.click()); }
 async function chooseCurrent() { await h.chooseReference('Roster', 'First'); }
 function proposal(request: StartPlanRequest, partial = false) {
   return StartPlanWireSchema.parse({ ...h.planResponse("5a000000-0000-4000-8000-000000000001"), workflowId: descriptorId, priority: request.priority,
@@ -95,7 +94,7 @@ it.each(["late catalog", "sidebar workflow", "restored route"])("shows and previ
   }
   await act(async () => root.render(createElement(Harness)));
   if (path !== "restored route") await act(async () => openOnboarding());
-  await h.settle(); await chooseCurrent(); await select(0);
+  await h.settle(); await chooseCurrent();
   assert.equal(document.querySelector<HTMLInputElement>('input[value="new-hire"]')?.checked, true, `New hire is selected on the ${path} without a click`);
   await mode("new-hire");
   const press = async (name: string) => {
@@ -116,7 +115,7 @@ it("reads catalog and compatibility without the workbook list while the launcher
     workbookCatalog: async () => { reads.workbookCatalog += 1; return libraryReads.workbookCatalog(); },
     workbookCompatibility: async () => { reads.workbookCompatibility += 1; return libraryReads.workbookCompatibility(); } };
   const dialog = await h.openDialog(h.stubClient({ ...counted }), { workflows: [workflow], panelWorkflowId: descriptor.id });
-  await h.settle(); await chooseCurrent(); await select(0); await mode("rehire");
+  await h.settle(); await chooseCurrent(); await mode("rehire");
   await dialog.press("Next"); await h.settle();
   assert.equal(reads.workbookList, 0, "Start run never lists whole workbooks");
   assert.deepEqual([reads.workbookCatalog, reads.workbookCompatibility], [1, 1], "the opening loads the reference catalog once");
@@ -128,8 +127,8 @@ it("uses saved rows only, requires a common explicit mode and preserves duplicat
   await h.settle(); await chooseCurrent();
   assert.equal(document.querySelector("textarea") === null, true);
   assert.equal(document.querySelectorAll('input[type="radio"]:checked').length, 1, "the first mode is preselected");
-  assert.equal(checkboxRows().length, 2); assert.equal(dialog.disabled("Next"), true);
-  await select(1); await select(0); assert.equal(dialog.disabled("Next"), false, "the preselected first mode applies to both rows");
+  assert.equal(savedRows().length, 2); assert.equal(document.querySelector('table[aria-label="Saved spreadsheet rows"] [role="checkbox"]') === null, true, "rows are not individually selectable");
+  assert.match(dialog.text(), /2 people from First/u); assert.equal(dialog.disabled("Next"), false, "the preselected first mode applies to every row");
   await mode("rehire"); await dialog.press("Next");
   assert.equal(dialog.text().includes("Reference spreadsheet"), false, "row-source reference controls are only in Input");
   await dialog.press("Start live run"); assert.ok(planned);
@@ -146,25 +145,25 @@ it("retains the original issued envelope after an unknown result and later mode 
   const dialog = await h.openDialog(h.stubClient({ ...libraryReads, submitStartPlan: async input => proposal(StartPlanRequestSchema.parse(input)),
     executeCommand: async input => { commands.push(input); throw new Error("Reply lost after dispatch"); },
   }), { workflows: [workflow], panelWorkflowId: descriptor.id });
-  await h.settle(); await chooseCurrent(); await select(0); await mode("new-hire"); await dialog.press("Next"); await dialog.press("Start live run");
+  await h.settle(); await chooseCurrent(); await mode("new-hire"); await dialog.press("Next"); await dialog.press("Start live run");
   const retained = window.sessionStorage.getItem(window.sessionStorage.key(0) ?? ""); assert.ok(retained);
   await dialog.press("1 Input"); await mode("rehire");
   assert.equal(window.sessionStorage.getItem(window.sessionStorage.key(0) ?? ""), retained);
   assert.equal(commands.length, 1); assert.equal(dialog.disabled("Next"), true);
 });
 
-it("lists both selected sheets' saved rows and pins the picked row only on its own sheet", async () => {
+it("runs every row of both selected sheets and pins each row to its own sheet", async () => {
   let planned: StartPlanRequest | undefined;
   const dialog = await h.openDialog(h.stubClient({ ...libraryReads, submitStartPlan: async input => {
     planned = StartPlanRequestSchema.parse(input); return proposal(planned);
   } }), { workflows: [workflow], panelWorkflowId: descriptor.id });
   await h.settle(); await chooseCurrent();
   await h.chooseWorksheets(["First", "Second"]);
-  const second = checkboxRows().findIndex(checkbox => checkbox.closest("tr")?.textContent?.includes("Second · Row 2"));
-  assert.equal(checkboxRows().length, 4);
-  await select(second); await dialog.press("Next"); await dialog.press("Start live run");
-  assert.deepEqual(planned?.workbookReferences?.map(({ sheetId, selectedRow }) => [sheetId, selectedRow]),
-    [["first", undefined], ["second", { sheetId: "second", rowId: "same-row" }]]);
+  assert.equal(savedRows().length, 4);
+  await dialog.press("Next"); await dialog.press("Start live run");
+  assert.deepEqual(planned?.workbookReferences?.map(({ sheetId, selectedRow }) => [sheetId, selectedRow]), [
+    ["first", { sheetId: "first", rowId: "same-row" }], ["second", undefined], ["first", { sheetId: "first", rowId: "next-row" }], ["second", undefined],
+    ["first", undefined], ["second", { sheetId: "second", rowId: "same-row" }], ["first", undefined], ["second", { sheetId: "second", rowId: "next-row" }]]);
 });
 
 function rerunSnapshot(several = false) {
@@ -184,7 +183,7 @@ it("reruns the original person and mode with both saved worksheets at the curren
     submitStartPlan: async input => { planned = StartPlanRequestSchema.parse(input); return proposal(planned); },
   }), { workflows: [workflow], panelWorkflowId: descriptor.id, rerunSource: source });
   await h.settle();
-  assert.equal(checkboxRows().length, 0); assert.equal(document.querySelector(".launch-dialog textarea") === null, true);
+  assert.equal(savedRows().length, 0); assert.equal(document.querySelector(".launch-dialog textarea") === null, true);
   assert.equal(h.buttons().some(button => ["Change spreadsheet", "Roster version", "Remove Roster"].includes(h.buttonName(button))), false);
   const picker = h.buttons().find(button => h.buttonName(button) === "Roster worksheets, 2 worksheets"); assert.ok(picker);
   await act(async () => picker.click());
@@ -218,35 +217,16 @@ it("preselects the historical worksheet and plans the revised content only on co
   assert.deepEqual(plans[0]?.workbookReferences, [{ entry: 1, libraryId: entry.libraryId, sheetId: "first", expectedVersion: 2 }]);
 });
 
-it("keeps earlier selected rows visible and disabled after changing spreadsheets until explicitly cleared", async () => {
-  const alternative = WorkbookLibraryEntrySchema.parse({ ...entry, libraryId: "alternate", name: "Alternate",
-    state: { ...entry.state, libraryId: "alternate" } });
-  const workbookCompatibility = projectWorkbookCompatibility([descriptor], compatibility.libraries.flatMap(source =>
-    [source.libraryId, alternative.libraryId].map(libraryId => ({ libraryId, version: source.version,
-      origin: { kind: "local" as const }, removed: false,
-      sheets: source.sheets.map(sheet => ({ id: sheet.sheetId, name: sheet.sheetName, mappings: sheet.mappings })) }))));
-  const dialog = await h.openDialog(h.stubClient({ ...libraryReads, workbookCatalog: async () => [entry, alternative],
-    workbookCompatibility: async () => workbookCompatibility, workbookOpen: async libraryId =>
-      SavedWorkbookSchema.parse({ ...currentWorkbook, libraryId, workbook: { ...currentWorkbook.workbook, libraryId } }),
-  }), { workflows: [workflow], panelWorkflowId: descriptor.id });
-  await h.settle(); await chooseCurrent(); await select(0); await mode("new-hire");
-  await dialog.press("Remove Roster");
-  await h.chooseReference("Alternate");
-  assert.match(dialog.text(), /Previous row selection/u); assert.match(dialog.text(), /First · Row 2/u);
-  assert.equal(checkboxRows().every(checkbox => checkbox.disabled), true); assert.equal(dialog.disabled("Next"), true);
-  await dialog.press("Clear previous row selection");
-  assert.equal(checkboxRows().some(checkbox => checkbox.getAttribute("aria-checked") === "true"), false);
-  await select(0); assert.equal(dialog.disabled("Next"), false);
-});
-
-it("keeps the row selection silently when the dialog is reopened for the same spreadsheet and version", async () => {
-  const host = document.createElement("div"); document.body.append(host); reopenRoot = createRoot(host);
-  const client = h.stubClient({ ...libraryReads });
-  const render = (open: boolean) => act(async () => reopenRoot?.render(createElement(ToastProvider, { children: createElement(DashboardClientProvider, { client,
-    children: createElement(FixtureCommandBinding, { actorId: h.ACTOR_ID, children: createElement(RunStartDialog, { open, onOpenChange() {}, panelWorkflowId: descriptor.id, actorId: h.ACTOR_ID, onApplied() {}, onOpenIntake() {},
-      catalog: buildWorkflowCatalog([workflow], servedFixtureSources([workflow])) }) }) }) })));
-  await render(true); await h.settle(); await chooseCurrent(); await select(0);
-  await render(false); await h.settle(); await render(true); await h.settle();
-  assert.equal(document.body.textContent?.includes("Previous row selection"), false);
-  assert.equal(checkboxRows().filter(checkbox => checkbox.getAttribute("aria-checked") === "true").length, 1);
+it("lists a row without a lookup key as skipped and runs the rest", async () => {
+  let planned: StartPlanRequest | undefined;
+  const blank = SavedWorkbookSchema.parse({ ...currentWorkbook, workbook: { ...currentWorkbook.workbook, sheets: currentWorkbook.workbook.sheets.map(sheet => ({ ...sheet,
+    rows: sheet.rows.map(row => row.id === "next-row" ? { ...row, cells: row.cells.map(() => ({ value: "" })) } : row) })) } });
+  const dialog = await h.openDialog(h.stubClient({ ...libraryReads, workbookOpen: async () => blank, submitStartPlan: async input => {
+    planned = StartPlanRequestSchema.parse(input); return proposal(planned);
+  } }), { workflows: [workflow], panelWorkflowId: descriptor.id });
+  await h.settle(); await chooseCurrent();
+  assert.match(dialog.text(), /1 person from First, 1 skipped/u); assert.match(dialog.text(), /Skipped: The lookup key is blank\./u);
+  await dialog.press("Next"); await dialog.press("Start live run");
+  assert.equal(planned?.submissions.length, 1);
+  assert.deepEqual(planned?.workbookReferences?.map(reference => reference.selectedRow), [{ sheetId: "first", rowId: "same-row" }]);
 });

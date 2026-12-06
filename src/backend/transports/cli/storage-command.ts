@@ -185,7 +185,7 @@ async function repairSpanRootCommand(
       exitCode: 2,
     };
   }
-  if (rest.includes("--person") && (person === undefined || !admission.isInstallation())) {
+  if (rest.includes("--person") && (person === undefined || !admission.checks.isInstallation())) {
     return {
       output: `storage repair-span-root --person names one person of an installation: --person <profile-id>\n${STORAGE_USAGE}`,
       exitCode: 2,
@@ -200,7 +200,7 @@ async function repairSpanRootCommand(
   });
   // Each person keeps their own store under the machine root, so the machine admission repairs under the admission of the person who holds the run.
   let holder: string | undefined;
-  if (admission.isInstallation()) {
+  if (admission.checks.isInstallation()) {
     try { holder = findRunHolder(admission, runId, person); }
     catch (error) {
       if (hasUnprovedSourceClosure(error)) throw error;
@@ -317,7 +317,7 @@ export async function composeStorageCommand(
     && report.recovery.state === "clear"
     && report.spanAuthority.state === "reconciled"
     && report.protectedSettings.state === "available";
-  if (!admission.isInstallation()) {
+  if (!admission.checks.isInstallation()) {
     const report = await doctor(admission, credentials);
     return { output: json ? JSON.stringify(report, null, 2) : formatReport(report), exitCode: healthy(report) ? 0 : 1 };
   }

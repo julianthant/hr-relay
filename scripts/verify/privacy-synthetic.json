@@ -353,7 +353,7 @@
       "rule": "subject-name",
       "sha256": "f748fd620e80414def5f9ce4ac3686727b3697e4930c48203425414824735b6c",
       "paths": [
-        "scripts/profiles/demo-store.ts",
+        "scripts/seeds/everyday.ts",
         "tests/scripts/profiles/generated-demo-history.txt"
       ]
     },
@@ -1238,8 +1238,7 @@
         "tests/backend/transports/http/routes/workbooks.integration.test.ts",
         "tests/backend/transports/http/routes/workbooks.sync-status.integration.test.ts",
         "tests/backend/workbooks/workbook-library-service.catalog.integration.test.ts",
-        "tests/backend/workbooks/workbook-library-service.import.integration.test.ts",
-        "tests/support/helpers/dashboard/mock-world/status-mock/status-mock-sheets.ts"
+        "tests/backend/workbooks/workbook-library-service.import.integration.test.ts"
       ]
     },
     {

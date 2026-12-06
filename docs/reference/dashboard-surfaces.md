@@ -392,11 +392,13 @@ The mounted inbox reads the canonical notification snapshot and resolves targets
 `SessionPanel` mounts `SessionsView` with the served day and `createSessionPreviewPort`; a harness may replace both through `sessionsHarness`.
 Catalog IDs resolve worker labels. Unknown worker workflows throw. Loading, unavailable, ready
 with no workers, and ready workers are distinct states. The open panel holds one row of
-worker cards, one per worker, that scrolls sideways and is as tall as one card; Add workers is a dialog from the sidebar footer.
+worker cards that scrolls sideways and is as tall as one card. Ended workers without a current
+run are collapsed under a single Show ended control and excluded from the header counts.
+Add workers is a dialog from the sidebar footer.
 The console docks under the queue and the log and is toggled by the sidebar footer's console icon. Opening it from the icon moves
 focus into the console, × returns focus to the icon, and the top border resizes it by drag or the arrow keys.
 
-Cards show workflow/state, subject, browser systems and availability, and footer controls. Running offers Pause, paused offers Resume, failed offers Retry,
+Cards show workflow/state, subject, browser systems and availability, and footer controls. Running offers Pause, paused offers Resume, failed and stopped workers offer Restart,
 non-idle offers Stop, and idle offers Remove worker. Pending operations lock duplicate
 commands; Relay reads an unsettled result back itself and no card shows a check control. Removing a card returns focus to the strip toggle.
 
@@ -422,8 +424,8 @@ Declared requirements stay visible when the open-session list is empty.
 
 ## Assistant
 
-The served assistant starts closed and opens through its launcher; the mock harness opens it through
-the `assistantOpen` URL switch.
+The assistant starts closed and opens through its launcher. The launcher counts unread priority
+notifications and open Assistant proposals.
 
 The HUB shell mounts the assistant with a controller per chat and the selected profile's served history. Account or profile authority changes invalidate in-flight work. Replies use structured parts for actions, run links and server-owned results.
 
@@ -661,7 +663,7 @@ The mounted component set and the approved mock define presentation. Wiring chan
 view-model inputs, ports, hooks, and callbacks while keeping the rendered mock case identical.
 [The wiring contract](frontend-backend-integration.md#current-frontend-wiring-checklist) names each
 surface's required identity, persistence, transitions, and acceptance checks. Shared
-[design rules](../../DESIGN.md) and [mock scene runner](../../src/dashboard/MOCKS.md)
+[design rules](../../DESIGN.md) and [state gallery](../../src/dashboard/MOCKS.md)
 own composition and visual checks.
 
 Command results remain `applied`, `already-applied`, `confirmation-required`, `conflict`, or `rejected`

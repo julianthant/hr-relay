@@ -1,5 +1,7 @@
 import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
+test.use({ scenario: "live-lifecycle" });
+
 test("every Settings section opens from its navigation link", async ({ dashboard, page }) => {
   await dashboard.open();
 

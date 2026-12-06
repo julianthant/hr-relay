@@ -16,6 +16,7 @@ Proves a change the way the operator uses it: sign in, Run, read Logs, check the
 - `dryRun` stays checked. No UCPath submit, no Kuali finalization, no gate approval, no real-write retry, no `Finish` in sign-up. Anything that would cross a write boundary: stop, screenshot, report.
 - One instance per machine: state lives in `~/Library/Application Support/Relay`, ports 3938/5174 are fixed. Never run beside another checkout's dashboard or against a store you do not own. A busy port or live lock means stop and ask.
 - Use only subject labels from `config/test-data.json`. Never print private values from `config/test-data.local.json`.
+- Read the main checkout's `tests/data/<workflow-id>/` by absolute path before asking the operator what to run. Keep private inputs and filenames out of public reports.
 - Close only browser sessions and processes you started.
 
 ## Launch

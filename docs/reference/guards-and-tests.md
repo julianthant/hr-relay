@@ -137,6 +137,9 @@ affected integration shards (at most eight). Browser-facing Task pushes also sel
 The `development` result verifies the plan and fails for failed or cancelled dependencies.
 `PR metadata` checks names and the workflow allowlist on all development PRs and the closing
 line on Task PRs. Task PRs use the `development` result from the push at the head SHA.
+The preview seeding integration test runs in the ordinary integration job. It seeds each registered
+scenario into a fresh temporary store and reads it through the dashboard backend. A PR that changes
+stored data must update its affected scenarios in the same PR.
 Edits and label changes rerun only metadata, independently of any in-progress fast checks.
 `full.yml` (`Full`) runs on each push to `staging` and on operator dispatch from `staging`, and calls
 `checks.yml` with kind `full`.
@@ -339,7 +342,7 @@ loads cached JavaScript while retaining source URLs, direct-execution checks, IP
 checkout resolution. Each module is keyed by its TypeScript/TSX loader and source bytes; changed
 or test-created sources are compiled on first use. A new run rebuilds the cache with the current
 compiler and configuration. Product launch commands and the explicit tsx serialization test keep
-tsx. The mock scene runner's global setup shares the same preparation and cleanup.
+tsx.
 
 On macOS, `scripts/test/ram-tmp.sh <mebibytes>` formats an APFS RAM disk with `newfs_apfs` as
 the current user, enables volume ownership with `sudo -n /usr/sbin/diskutil enableOwnership`,
@@ -352,10 +355,6 @@ printed directory). CI macOS test jobs mount 2048 MiB and export `TMPDIR` before
 The mount logs physical memory, CPU count and requested disk size. Test jobs use 7 GB Apple Silicon
 runners. Keep room for Node and Chromium;
 raise the disk size only after a measured peak no longer fits.
-
-The mock scene runner launches Playwright directly. After 180 seconds without output it kills that child and
-its descendants, and only then releases the command lock. It does not take a suite lock. The
-command lock remains the private file under `.tracker/data/locks`.
 
 `scripts/test/artifact-policy.ts` and its architecture owner keep generated coverage/test output
 untracked and ignored, checking ignore rules independently of index membership. Correcting the
@@ -432,6 +431,12 @@ executable enforcement.
 
 `smoke-config` keeps `test:smoke` on the seeded Playwright config, limits it to the gallery and smoke
 projects under `tests/smoke`, and rejects live dashboard ports and direct workflow starts in smoke sources.
+
+Each smoke spec names its data with `test.use({ scenario })`. `empty`, `everyday` and `needs-you` seed the
+preview scenario in a child process and serve the built dashboard from the real backend over that store
+(`scenario-host.ts`). `live-lifecycle` is the hand-built world whose runs the `drive` helpers move; its
+`seed(world)` and synthetic runtime configuration stay while specs need live run rows. A failed spec saves
+its last frame under `tests/smoke/.output/states/`, the folder CI uploads.
 
 The SQLite authority boundary requires the dashboard runtime and boot import to hand debug
 appends to the log writer thread. The BFF repository refuses direct debug appends once bound.
@@ -543,7 +548,7 @@ helpers or imports outside the span can still change meaning and need ordinary c
 `tests/architecture/runtime/gate-coverage.test.ts` pins the exact `typecheck`, `lint`, `test`,
 `test:coverage`, and `test:perf` scripts and rejects inert wrappers. It checks the single TypeScript
 program and compares Oxlint's file listing with the authored `src`, `tests`, and `scripts` roots
-and the root configs `vitest.config.ts`, `vite.dashboard.config.ts`, and `vite.mocks.config.ts`.
+and the root configs `vitest.config.ts` and `vite.dashboard.config.ts`.
 
 Root lint uses Oxlint with its type-aware sidecar. `.oxlintrc.json` scopes typed rules to TypeScript
 and React hooks rules to the dashboard. It sets separate unused-binding rules for source and tests. Warnings,

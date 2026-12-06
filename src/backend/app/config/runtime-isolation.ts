@@ -1,10 +1,10 @@
 import { lstatSync, realpathSync, statSync } from "node:fs";
-import { userInfo } from "node:os";
-import { dirname, isAbsolute, join, posix, relative, sep, win32 } from "node:path";
-import { readDisposableProfileWorkspace, readRuntimeProfile, windowsLocalApplicationData } from "../../../models/config/secrets.js";
-import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-import { defineRuntimeIsolation, runtimeProfiles, type RuntimeProfile } from "../../../models/config/define-runtime-isolation.js";
+import { dirname, isAbsolute, join } from "node:path";
+import { readDisposableProfileWorkspace, readRuntimeProfile } from "../../../models/config/secrets.js";
+import { defineRuntimeIsolation, type RuntimeProfile } from "../../../models/config/define-runtime-isolation.js";
 import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../storage/configuration/duo-signing.js";
+
+import { currentApplicationDataHostFacts, installedApplicationDataWorkspace, within, type ApplicationDataHostFacts } from "./launch-workspace.js";
 
 export const runtimeProfile = readRuntimeProfile();
 
@@ -18,25 +18,6 @@ export const rebuildRuntimeIsolation = defineRuntimeIsolation({
   browserProfileRoot: ".tracker/data/browsers",
   browserSessionNamespace: "hrauto-rebuild",
 }, runtimeProfile);
-
-export type ApplicationDataHostFacts =
-  | { readonly platform: "win32"; readonly localAppData: string | undefined }
-  | { readonly platform: Exclude<NodeJS.Platform, "win32">; readonly homeDirectory: string };
-
-export class ApplicationDataWorkspaceRefusedError extends Error {
-  readonly code = "APPLICATION_DATA_WORKSPACE_REFUSED";
-  constructor(readonly reason: "missing-local-appdata" | "invalid-local-appdata") {
-    super(ERROR_CATALOG.APPLICATION_DATA_WORKSPACE_REFUSED.text);
-    this.name = "ApplicationDataWorkspaceRefusedError";
-  }
-}
-
-function currentApplicationDataHostFacts(): ApplicationDataHostFacts {
-  const platform = process.platform;
-  return platform === "win32"
-    ? { platform, localAppData: windowsLocalApplicationData() }
-    : { platform, homeDirectory: userInfo().homedir };
-}
 
 let fixtureWorkspace: string | undefined;
 
@@ -55,29 +36,6 @@ export function applicationDataWorkspace(host?: ApplicationDataHostFacts, profil
     if (workspace !== undefined) return workspace;
   }
   return installedApplicationDataWorkspace(host ?? currentApplicationDataHostFacts(), profile);
-}
-
-function installedApplicationDataWorkspace(host: ApplicationDataHostFacts, profile: RuntimeProfile): string {
-  const { namespace } = runtimeProfiles[profile];
-  if (host.platform !== "win32") {
-    if (!posix.isAbsolute(host.homeDirectory) || posix.resolve(host.homeDirectory) !== host.homeDirectory) throw new Error("application-data-home-invalid");
-    return posix.join(host.homeDirectory, "Library", "Application Support", namespace);
-  }
-  const local = host.localAppData;
-  if (local === undefined) throw new ApplicationDataWorkspaceRefusedError("missing-local-appdata");
-  const parts = local.slice(3).split("\\");
-  if (!/^[a-z]:\\/iu.test(local) || win32.resolve(local) !== local || parts.some(part => {
-    const base = part.split(".")[0].replace(/ +$/u, "");
-    return part === "" || part.startsWith(" ") || /[. ]$/u.test(part) || /[<>:"/|?*]/u.test(part)
-      || [...part].some(character => character.charCodeAt(0) < 32)
-      || /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])$/iu.test(base);
-  })) throw new ApplicationDataWorkspaceRefusedError("invalid-local-appdata");
-  return win32.join(local, namespace);
-}
-
-function within(parent: string, path: string): boolean {
-  const fromParent = relative(parent, path);
-  return !isAbsolute(fromParent) && fromParent !== ".." && !fromParent.startsWith(`..${sep}`);
 }
 
 function validateDisposableProfileWorkspace(workspace: string): string {

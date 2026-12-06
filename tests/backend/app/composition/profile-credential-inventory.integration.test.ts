@@ -142,7 +142,7 @@ for (const version of [7, 8] as const) it(`qualifies a genuine bound SQL${versio
     assert.equal(verified.manifest.schemaVersion, version); assert.equal(verified.manifest.profileId, f.profileId);
     assert.equal(verified.manifest.installationId, f.source.profileBinding.installationId);
     const inventory = f.inspect(); f.revalidate(inventory);
-    assert.throws(() => f.source.assertCredentialRead(), /profile-control-upgrade-credential-read-refused/u);
+    assert.throws(() => f.source.checks.assertCredentialRead(), /profile-control-upgrade-credential-read-refused/u);
     assert.deepEqual(paths.map(path => readFileSync(path)), before);
   } finally { await f.cleanup(); }
 });

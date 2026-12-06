@@ -3,7 +3,6 @@
   "entry": [
     "electron/main.ts",
     "src/cli.ts",
-    "tests/support/helpers/dashboard/mock-world/app-entry.tsx",
     "tests/smoke/gallery/gallery-entry.tsx",
     "tests/types/*.typecheck.ts",
     "tests/support/types/*.d.ts",
@@ -32,7 +31,7 @@
   "includeEntryExports": true,
   "ignoreDependencies": ["graceful-fs"],
   "vite": {
-    "config": ["vite.dashboard.config.ts", "vite.mocks.config.ts", "tests/perf/frontend/vite.config.ts"]
+    "config": ["vite.dashboard.config.ts", "tests/perf/frontend/vite.config.ts"]
   },
   "playwright": {
     "config": ["playwright.smoke.config.ts"]

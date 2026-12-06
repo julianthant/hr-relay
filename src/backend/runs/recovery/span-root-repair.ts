@@ -77,7 +77,7 @@ export class OfflineSpanRootRepairService {
   ) {
     this.#browserClosure = browserClosure;
     this.#runtimeAdmission = requireRuntimeAdmission(runtimeAdmission);
-    this.#runtimeAdmission.assertExclusive();
+    this.#runtimeAdmission.checks.assertExclusive();
     const options = OfflineSpanRootRepairOptionsSchema.parse(input);
     this.#authorityPath = resolve(options.authorityPath);
     this.#processLockRoot = resolve(options.processLockRoot);
