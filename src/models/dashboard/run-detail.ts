@@ -53,6 +53,7 @@ import {
 } from "./primitives.js";
 import { QueueStatusSchema } from "./projection.js";
 import { CaptureListSchema, RunCaptureAvailabilityWireSchema } from "./run-detail/captures.js";
+import { FilingAttemptsSchema, refineChildRetryAndFiling } from "./run-detail/filing-attempts.js";
 import { IdentityGateDetailWireSchema } from "./run-detail/identity-gate.js";
 import { NotePageSchema, ObservedLogRowWireSchema } from "./run-detail/logs.js";
 import { ParkedWriteDetailWireSchema } from "./run-detail/parked-write.js";
@@ -155,6 +156,7 @@ export const RunDetailWireSchema = z.strictObject({
     key: z.literal("retry-child"), label: z.literal("Retry"), kind: z.literal("command"), command: z.literal("retry"),
     expectedVersion: RowRevisionSchema, intent: z.literal("neutral"), icon: z.literal("retry"), placement: z.array(z.literal("banner")).length(1),
   }).optional(),
+  filingAttempts: FilingAttemptsSchema.optional(),
   /** When the pause was recorded; the Paused card is stamped with it. */
   pausedAt: IsoInstantSchema.optional(),
   /** A run paused before its first claim has no action rows; its recorded instants stand in for them. */
@@ -179,10 +181,7 @@ export const RunDetailWireSchema = z.strictObject({
     context.addIssue({ code: "custom", path: ["cancellation"], message: "cancellation requires the cancelled run's recorded time and requester" });
   }
   refineDecisionActions(detail.decision, detail.childRetry === undefined ? [] : [detail.childRetry], context, ["decision"]);
-  if (detail.childRetry !== undefined && (detail.header.parentRunId === undefined || detail.header.status !== "failed"
-    || detail.childRetry.expectedVersion !== detail.rowRevision)) {
-    context.addIssue({ code: "custom", path: ["childRetry"], message: "child retry requires the exact failed run revision" });
-  }
+  refineChildRetryAndFiling(detail, context);
   if (detail.runId !== detail.header.runId) {
     context.addIssue({ code: "custom", path: ["header", "runId"], message: "run detail and header identities must match" });
   }

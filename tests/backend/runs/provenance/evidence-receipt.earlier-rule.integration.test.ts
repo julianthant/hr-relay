@@ -27,7 +27,7 @@ import { LedgerEntryPayloadSchema } from "../../../../src/rules/runs/ledger.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { deriveRunEvidenceReceipt, ensureRunEvidenceReceipt, type EvidenceReceiptStore } from "../../../../src/backend/runs/provenance/evidence-receipt.js";
 import { RunEvidenceReceiptSchema } from "../../../../src/models/trust/evidence.js";
-import { kualiReceiptEvidence } from "../../../support/fixtures/receipt-run-fixtures.js";
+import { kualiReceiptEvidence } from "../../../support/fixtures/kuali-receipt-fixture.js";
 import { finalizationPreviewDependencies } from "../../../support/helpers/kuali-finalization-fixtures.js";
 import { personLookupDescriptor, separationsKualiFinalizationDescriptor as finalization } from "../../../support/helpers/registered-workflows.js";
 import { workflowPreviewDependencyIds } from "../../../../src/workflow-kit/workflow.js";

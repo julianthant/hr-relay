@@ -15,7 +15,7 @@ import { ArtifactRefSchema, type ArtifactRef } from "../../../../src/models/arti
 it("creates artifact folders only at put and leaves ready and failed open without disk effects", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "artifact-lazy-")));
   const artifactRoot = join(root, "artifacts");
-  const admission = RuntimeAdmission.syntheticRoots(join(root, "state"), artifactRoot);
+  const admission = RuntimeAdmission.issue.syntheticRoots(join(root, "state"), artifactRoot);
   try {
     const bytes = Buffer.from("current safe artifact");
     const writer = createContentAddressedArtifactWriter({ admission });
@@ -39,7 +39,7 @@ it("creates artifact folders only at put and leaves ready and failed open withou
 it("refuses a root replaced by a symlink before ready or put", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "artifact-lazy-safety-")));
   const artifactRoot = join(root, "artifacts");
-  const admission = RuntimeAdmission.syntheticRoots(join(root, "state"), artifactRoot);
+  const admission = RuntimeAdmission.issue.syntheticRoots(join(root, "state"), artifactRoot);
   try {
     const writer = createContentAddressedArtifactWriter({ admission });
     symlinkSync(root, artifactRoot);
@@ -122,7 +122,7 @@ function replacePayloadText(stored: Buffer, offset: number, text: string): Buffe
 
 it("proves a deletion file from one streamed hash without parsing its payload and keeps every Base64, digest and reference check", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "artifact-deletion-proof-")));
-  const admission = RuntimeAdmission.syntheticRoots(join(root, "state"), join(root, "artifacts"));
+  const admission = RuntimeAdmission.issue.syntheticRoots(join(root, "state"), join(root, "artifacts"));
   try {
     const writer = createContentAddressedArtifactWriter({ admission });
     const ref = await writer.put(Buffer.alloc(3 * 1024 * 1024 + 1, 7), { mediaType: "application/pdf" });
@@ -156,7 +156,7 @@ it("proves a deletion file from one streamed hash without parsing its payload an
 
 it("keeps the stored envelope grammar: padding only at the payload's end, large writer refs and reordered envelopes", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "artifact-deletion-grammar-")));
-  const admission = RuntimeAdmission.syntheticRoots(join(root, "state"), join(root, "artifacts"));
+  const admission = RuntimeAdmission.issue.syntheticRoots(join(root, "state"), join(root, "artifacts"));
   try {
     const writer = createContentAddressedArtifactWriter({ admission });
     const proof = (ref: ArtifactRef, bytes: Buffer) => ({ ref, storedSha256: createHash("sha256").update(bytes).digest("hex"), storedBytes: bytes.byteLength });

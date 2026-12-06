@@ -193,14 +193,14 @@ type SyntheticAuthorityStatic = Omit<typeof RealAuthorityDatabase, "open" | "sto
 const stopped = new Proxy(RealAuthorityDatabase.stopped, {
   get(target, property, receiver) {
     if (property === "inspectExistingReadOnly") return (path: string, timeout?: number) =>
-      target.inspectExistingReadOnly((findProfileFixtureAdmission(dirname(path)) ?? RuntimeAdmission.syntheticFixture(path)), path, timeout);
+      target.inspectExistingReadOnly((findProfileFixtureAdmission(dirname(path)) ?? RuntimeAdmission.issue.syntheticFixture(path)), path, timeout);
     if (property === "inspectAuthorityReadIdentityReadOnly") return (path: string, timeout?: number) =>
-      target.inspectAuthorityReadIdentityReadOnly((findProfileFixtureAdmission(dirname(path)) ?? RuntimeAdmission.syntheticFixture(path)), path, timeout);
+      target.inspectAuthorityReadIdentityReadOnly((findProfileFixtureAdmission(dirname(path)) ?? RuntimeAdmission.issue.syntheticFixture(path)), path, timeout);
     if (property === "inspectSpanRunAuthorityReadOnly") return (path: string,
       roots: Parameters<typeof RealAuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly>[2], timeout?: number) =>
-      target.inspectSpanRunAuthorityReadOnly((findProfileFixtureAdmission(dirname(path)) ?? RuntimeAdmission.syntheticFixture(path)), path, roots, timeout);
+      target.inspectSpanRunAuthorityReadOnly((findProfileFixtureAdmission(dirname(path)) ?? RuntimeAdmission.issue.syntheticFixture(path)), path, roots, timeout);
     if (property === "inspectTimelineReadOnly") return (path: string, visit: Parameters<typeof RealAuthorityDatabase.stopped.inspectTimelineReadOnly>[2], timeout?: number, recovery?: boolean) =>
-      target.inspectTimelineReadOnly((findProfileFixtureAdmission(dirname(path)) ?? RuntimeAdmission.syntheticFixture(path)), path, visit, timeout, recovery);
+      target.inspectTimelineReadOnly((findProfileFixtureAdmission(dirname(path)) ?? RuntimeAdmission.issue.syntheticFixture(path)), path, visit, timeout, recovery);
     return Reflect.get(target, property, receiver) as unknown;
   },
 });

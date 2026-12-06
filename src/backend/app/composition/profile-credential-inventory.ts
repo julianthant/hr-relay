@@ -259,7 +259,7 @@ class ProfileBrowserClosureUnprovedError extends Error {
 }
 
 export function composeStoppedControlCredentialInventory(input: Readonly<{ claim: StoppedControlProfileInventory; hostFacts: HostConfigFacts; clock: Clock }>) {
-  const admission = RuntimeAdmission.forStoppedControlInventory(input.claim);
+  const admission = RuntimeAdmission.issue.forStoppedControlInventory(input.claim);
   try {
     const source = admission.stopped.readStoppedControlCredentialInventorySource(input.claim);
     const assess = (copies: StoppedCredentialCopyInspection) => {

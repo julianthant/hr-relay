@@ -188,7 +188,7 @@ async function serve() {
   };
   const lifetime = await receiveRuntimeLifetimeLock(port, close);
   if (fixture) useCopySigninFixtureWorkspace(lifetime.workspace);
-  const machine = RuntimeAdmission.acquireWorker(lifetime.workspace, lifetime);
+  const machine = RuntimeAdmission.issue.acquireWorker(lifetime.workspace, lifetime);
   const { captureSelectedProfileStorage } = await import("../../../profiles/profile-runtime.js");
   const selected = captureSelectedProfileStorage(machine);
   if (selected.profileId !== profileId || selected.epoch !== epoch) throw unavailable();

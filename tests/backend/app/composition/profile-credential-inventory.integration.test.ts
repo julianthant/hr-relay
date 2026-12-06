@@ -110,9 +110,9 @@ async function stoppedFixture(archivedAuthorityVersion?: 6 | 7 | 8 | typeof CURR
   const f = await createHistoricalIncompleteProfileFixture({ ...(archivedAuthorityVersion === undefined ? {} : { archivedAuthorityVersion }),
     ...(archivedAuthorityCopy === undefined ? {} : { archivedAuthorityCopy }) }), clock = manualClock(new Date("2026-11-01T12:00:00.000Z"));
   const held: { f: typeof f; owners: unknown[] } = { f, owners: [] }; heldStoppedInventories.add(held);
-  const maintenance = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime); held.owners.push(maintenance);
+  const maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime); held.owners.push(maintenance);
   const control = maintenance.machine.beginStoppedMachineControlUpgrade(maintenance.machine.maintenanceOperation()), claim = control.profileInventory(f.profileId);
-  const source = RuntimeAdmission.forStoppedControlInventory(claim), inventories: ReturnType<typeof composeStoppedControlCredentialInventory>[] = [];
+  const source = RuntimeAdmission.issue.forStoppedControlInventory(claim), inventories: ReturnType<typeof composeStoppedControlCredentialInventory>[] = [];
   held.owners.push(control, source, inventories);
   let uncertain: unknown;
   const guarded = <T>(read: () => T): T => {

@@ -12,7 +12,7 @@ import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.
 
 export async function withStoppedMachineStorage<Result>(workspace: string, lifetime: RuntimeLifetimeLock,
   work: (machine: RuntimeAdmission, owned: RuntimeAdmission[]) => Promise<Result>): Promise<Result> {
-  const machine = StorageAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime), owned: RuntimeAdmission[] = [];
+  const machine = StorageAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime), owned: RuntimeAdmission[] = [];
   let outcome: { value: Result } | undefined, primary: { error: unknown } | undefined;
   try {
     await machine.stopped.upgradeBrowserRoots(createNativeBrowserProbe, systemClock);
