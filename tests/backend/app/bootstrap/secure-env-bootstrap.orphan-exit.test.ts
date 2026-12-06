@@ -77,6 +77,25 @@ it("retains the root lock and admission on failed exit settlement when no child 
   assert.equal(closed.mock.calls.length, 0);
 });
 
+it("ends the dashboard process with a named shutdown refusal when its worker settlement failed", async () => {
+  const failure = new RuntimeCustodyUncertainError([new WorkerPoolError("WORKER_EXIT_SETTLEMENT_FAILED")]);
+  const close = vi.fn(async () => undefined);
+  const lock = { assertHeld: () => undefined, close, abandonUnexitedChildren: async () => [] } as unknown as RuntimeLifetimeLock;
+  const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+  const exit = vi.fn((_status: number): never => undefined as never);
+  try {
+    await runSecureEnvironmentBootstrap(["cli", "dashboard"], {
+      installCrashHandlers: () => undefined,
+      acquireLifetimeLock: async () => lock,
+      acquireAdmission: () => ({ release: () => undefined }) as unknown as RuntimeAdmission,
+      assertEnvironment: () => undefined, runCli: async () => { throw failure; }, exit,
+    });
+    assert.deepEqual(exit.mock.calls, [[1]]);
+    assert.ok(stderr.mock.calls.some(([line]) => String(line).includes("RUNTIME_CUSTODY_UNCERTAIN")));
+    assert.deepEqual(close.mock.calls, []);
+  } finally { stderr.mockRestore(); }
+});
+
 it("prints a failed worker exit as the codes and class names of its nested causes only", async () => {
   const exits: number[] = [];
   const failure = new RuntimeCustodyUncertainError([new Error("nested-cause-message-text"), new WorkerPoolError("WORKER_EXITED")]);

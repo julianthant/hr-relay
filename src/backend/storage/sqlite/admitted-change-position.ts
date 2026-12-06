@@ -15,7 +15,7 @@ export type AdmittedChangePosition = z.infer<typeof AdmittedChangePositionSchema
 
 const admittedImage = new AsyncLocalStorage<AdmittedChangePosition>();
 
-type AdmittingConnection = Readonly<{ state: Readonly<{ reader?: ChangeLogReader }>; validateChanges(): void; highWater(): number; schemaCookie(): number }>;
+export type AdmittingConnection = Readonly<{ state: Readonly<{ reader?: ChangeLogReader }>; validateChanges(): void; highWater(): number; schemaCookie(): number }>;
 
 export function admittedChangePosition(connection: AdmittingConnection): AdmittedChangePosition | undefined {
   let refusal: unknown;

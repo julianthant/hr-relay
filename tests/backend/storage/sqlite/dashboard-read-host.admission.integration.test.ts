@@ -166,7 +166,7 @@ it("refuses a read-write open and every assertion a read lane does not answer", 
       const value: unknown = descriptor.value;
       return typeof value === "object" && value !== null ? [{ name, facet: value }] : [];
     });
-    assert.deepEqual(facets.map(entry => entry.name).sort(), ["browserRegistry", "checks", "machine"]);
+    assert.deepEqual(facets.map(entry => entry.name).sort(), ["browserRegistry", "checks", "logout", "machine", "profiles", "restore"]);
     const members: readonly { owner: object; member: string }[] = [...classMembers.map(member => ({ owner: admission, member })),
       ...facets.flatMap(({ facet }) => Object.getOwnPropertyNames(facet).map(member => ({ owner: facet, member })))];
     for (const member of READ_MEMBERS) {
@@ -362,7 +362,7 @@ it("attaches a profile copy's history archive in the lane with the host's logica
 
   const machine = acquireEntrypointAdmission(destination.workspace, "exclusive", lock);
   cleanups.push(() => { machine.release(); });
-  const admission = machine.admitProfile(binding.profileId);
+  const admission = machine.profiles.admitProfile(binding.profileId);
   cleanups.push(() => { admission.release(); });
   const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
   const database = AuthorityDatabase.open(admission, { path: destination.path, busyTimeoutMs: 250, migrationOwner: "read-lane-history" },

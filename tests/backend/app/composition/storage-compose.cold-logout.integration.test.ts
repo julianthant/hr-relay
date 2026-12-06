@@ -55,7 +55,7 @@ async function fixture(phase: "admitted" | "cancelling" | "incomplete" = "cancel
     } });
   const active = session.signIn(fields);
   assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("fixture activation refused");
-  const owner = f.machine.admitProfile(active.profileId);
+  const owner = f.machine.profiles.admitProfile(active.profileId);
   const database = AuthorityDatabase.open(owner, { path: f.path, openMode: "read-write", migrationOwner: "cold-logout", busyTimeoutMs: 250 }, clock, undefined, undefined, undefined,
     createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }));
   const binding = database.getMeta(), source = database.capturePendingLogoutSource();
@@ -172,7 +172,7 @@ it("settles cold logout after restart and serves authenticated Dashboard reads a
 
 it("closes shared runtime after an ordinary failed cold job while preserving unfinished logout evidence", async () => {
   const f = await fixture(), stopped = await f.restart("shared"), primary = new Error("synthetic pre-open failure");
-  const failure = vi.spyOn(AuthorityDatabase, "resumePendingLogout").mockRejectedValueOnce(primary);
+  const failure = vi.spyOn(AuthorityDatabase.stopped, "resumePendingLogout").mockRejectedValueOnce(primary);
   try {
     const authorized = stopped.runtime.storage.session.authorizeLogoutContinuation(fields);
     assert.equal(authorized.state, "authorized");
@@ -186,7 +186,7 @@ it("closes shared runtime after an ordinary failed cold job while preserving unf
 
 it("reports an ordinary pre-open cold job failure, permits a fresh login continuation and stops cleanly", async () => {
   const f = await fixture(), stopped = await f.restart("shared"), primary = new Error("synthetic pre-open refusal");
-  const failure = vi.spyOn(AuthorityDatabase, "resumePendingLogout").mockRejectedValueOnce(primary);
+  const failure = vi.spyOn(AuthorityDatabase.stopped, "resumePendingLogout").mockRejectedValueOnce(primary);
   try {
     const begin = () => {
       const authorized = stopped.runtime.storage.session.authorizeLogoutContinuation(fields);
@@ -318,7 +318,7 @@ for (const phase of ["admitted", "cancelling", "incomplete"] as const) it(`finis
 
 it("refuses a second composition under the same live controller before a stopped database open", async () => {
   const f = await fixture(), runtime = composeProfileRuntime({ admission: f.f.machine, clock: f.clock, hostFacts: { primaryDisplay: null } });
-  const resume = vi.spyOn(AuthorityDatabase, "resumePendingLogout");
+  const resume = vi.spyOn(AuthorityDatabase.stopped, "resumePendingLogout");
   try {
     const before = readFileSync(f.f.path), operation = readFileSync(f.operationPath);
     const authorized = runtime.storage.session.authorizeLogoutContinuation(fields);

@@ -84,7 +84,7 @@ it("refuses profile preparation and a later driver lease after native close fail
   assert.deepEqual(events.flatMap(event => event.type === "browser-session:close" ? [event.reason] : []), ["worker-stop"]);
 });
 
-it("holds one Duo ceremony through the fresh-profile retry and releases it after a second refusal", async () => {
+it("holds the parent login lock and Duo ceremony through the fresh-profile retry and releases both after a second refusal", async () => {
   const world = createWorkerSessionManagerTestWorld();
   const harness = world.sessionFactory();
   const clock = manualClock(new Date("2026-08-02T18:00:00.000Z"));
@@ -113,7 +113,13 @@ it("holds one Duo ceremony through the fresh-profile retry and releases it after
         assert.equal(input.duoCeremony, gate);
         trace.push("open browser");
         const resource = await harness.factory.open(input);
-        return { ...resource, authentication: { authenticate: async () => { throw refusal; } } };
+        return { ...resource, authentication: {
+          async acquireLogin() {
+            trace.push("take parent login lock");
+            return async () => { trace.push("release parent login lock"); };
+          },
+          authenticate: async () => { trace.push("attempt login"); throw refusal; },
+        } };
       },
       async discardProfile() {
         assert.equal(harness.closes(), 1);
@@ -128,7 +134,8 @@ it("holds one Duo ceremony through the fresh-profile retry and releases it after
       sessions.withDriver(NEED, "prod", new AbortController().signal, async () => assert.fail("Duo refused both logins")),
       error => error instanceof Error && error.cause === refusal && /refused .* AGAIN/u.test(error.message),
     );
-    assert.deepEqual(trace, ["open ceremony", "open browser", "discard profile", "open browser", "release ceremony"]);
+    assert.deepEqual(trace, ["open ceremony", "open browser", "take parent login lock", "attempt login",
+      "discard profile", "open browser", "attempt login", "release ceremony", "release parent login lock"]);
   } finally {
     await sessions.closeAll("worker-stop");
   }

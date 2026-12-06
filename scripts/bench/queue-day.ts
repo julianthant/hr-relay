@@ -94,7 +94,7 @@ async function measure(workspace: string, lockPort: number, requestedDay: string
     try {
       const { activeProfileId } = machine.readProfileRegistry();
       if (activeProfileId === null) throw new Error("queue-day-bench-sign-in-required: sign in to the copy and quit without signing out");
-      const admission = machine.admitProfile(activeProfileId);
+      const admission = machine.profiles.admitProfile(activeProfileId);
       try {
         const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
         const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000,

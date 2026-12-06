@@ -1,4 +1,3 @@
-// A shared URL is not authentication proof; require application evidence and absence of sign-in controls.
 import type { Frame, Page, Request } from "playwright";
 import { systemClock } from "../../../rules/time/clock.js";
 import { PINNED_SSO_ORIGIN } from "./ucsd-sso-guard.js";
@@ -34,16 +33,11 @@ const SETTLE_STEP_MS = 250;
 type NavigationChain = Readonly<{ hops: string[]; admitted: ReadonlySet<string> }>;
 const navigationChains = new WeakMap<Page, NavigationChain>();
 
-/** The origins of every route configured for the system: the applications a login may be redirected from. */
 function configuredOrigins(config: Config, system: BrowserSystemId): ReadonlySet<string> {
   const routes: Readonly<Record<string, string>> = config.urls[system === "new-kronos" ? "newKronos" : system === "old-kronos" ? "oldKronos" : system].prod;
   return new Set(Object.values(routes).flatMap(route => URL.parse(route)?.origin ?? []));
 }
 
-/**
- * Records every main-frame navigation the login makes, HTTP redirect hops included (each is its own navigation request),
- * so a Duo landing can be traced to the document that sent it.
- */
 function watchNavigationChain(page: Page, admitted: ReadonlySet<string>): () => void {
   const chain: NavigationChain = { hops: [], admitted: new Set([...admitted, PINNED_SSO_ORIGIN]) };
   const request = (value: Request) => {
@@ -60,7 +54,6 @@ function watchNavigationChain(page: Page, admitted: ReadonlySet<string>): () => 
   };
 }
 
-// Duo is admitted only when the last non-Duo hop before it is a configured application of the login's system or the pinned UCSD SSO.
 export function isAdmittedDuoLanding(page: Page): boolean {
   if (!isDuoOrigin(URL.parse(page.url()))) return false;
   const chain = navigationChains.get(page);
@@ -68,8 +61,6 @@ export function isAdmittedDuoLanding(page: Page): boolean {
   return predecessor?.protocol === "https:" && chain?.admitted.has(predecessor.origin) === true;
 }
 
-// Observe, without driving, an admitted top-frame arrival on Duo. Race it beside a primary wait: it can only win,
-// so it never settles otherwise and never delays or replaces the primary wait's own failure.
 export function waitForDuoTopFrame(page: Page, timeout: number): Promise<void> {
   if (isAdmittedDuoLanding(page)) return Promise.resolve();
   return Promise.resolve().then(() => page.waitForEvent("framenavigated", {
@@ -78,16 +69,12 @@ export function waitForDuoTopFrame(page: Page, timeout: number): Promise<void> {
   })).then(() => undefined, async () => await new Promise<never>(() => undefined));
 }
 
-/**
- * Runs a signing scope and reports the page's first admitted Duo landing through `admit`. The broker signs nothing before
- * that report, so a Duo page reached any other way is never answered.
- */
 export async function withDuoAdmission<Result>(page: Page, admit: () => Promise<void>, run: () => Promise<Result>): Promise<Result> {
   let admitting: Promise<void> | undefined;
   const observe = (frame: Frame): void => {
     if (admitting !== undefined || frame !== page.mainFrame() || !isAdmittedDuoLanding(page)) return;
     admitting = admit();
-    void admitting.then(undefined, () => { /* Surfaces below once the scope's own work has settled. */ });
+    void admitting.then(undefined, () => undefined);
   };
   page.on("framenavigated", observe);
   try {
@@ -102,7 +89,6 @@ function describeCause(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-// Require a nonempty session cookie on the exact expected domain without logging its value.
 export async function probeSessionCookie(page: Page, input: Readonly<{
   assertCurrent: () => void;
   name: string;
@@ -140,7 +126,6 @@ export async function probeSessionCookie(page: Page, input: Readonly<{
   };
 }
 
-// A failed absence probe is not proof that the sign-in form is absent.
 export async function probeAbsentControl(page: Page, input: Readonly<{
   assertCurrent: () => void;
   selector: string;
@@ -198,7 +183,6 @@ async function signInFormVisible(page: Page): Promise<boolean> {
   return await page.locator('#ssopassword:visible, input[type="password"]:visible').count() > 0;
 }
 
-// Resolves on the next main-frame commit or after `ms`, whichever comes first; neither outcome is a proof.
 function nextMainFrameCommit(page: Page, ms: number): Promise<void> {
   return new Promise(resolve => {
     const done = () => { clearTimeout(timer); page.off("framenavigated", wake); resolve(); };
@@ -208,8 +192,6 @@ function nextMainFrameCommit(page: Page, ms: number): Promise<void> {
   });
 }
 
-// Waits within the navigation budget for a proved landing: the authenticated application, an admitted Duo prompt or a
-// visible sign-in form. An idle page proves none of them; reaching the budget proves nothing and the ceremony decides.
 async function settleNavigation(page: Page, timeout: number, probe: () => Promise<AuthenticationProbe>): Promise<AuthenticationProbe> {
   const deadline = systemClock.monotonicMs() + timeout;
   for (;;) {
@@ -239,18 +221,24 @@ export function defineVerifiedLoginRecipe(input: Readonly<{
       return LoginResultSchema.parse("already-authenticated");
     }
     context.assertCurrent();
-    const stopWatching = watchNavigationChain(context.page, configuredOrigins(context.config, input.system));
-    try {
-      return await signIn(context, input, probe);
-    } finally { stopWatching(); }
+    const run = () => navigateAndSignIn(context, input, probe);
+    return await (context.withLogin === undefined ? run() : context.withLogin(run));
   };
+}
+
+async function navigateAndSignIn(context: SystemLoginContext, input: Parameters<typeof defineVerifiedLoginRecipe>[0],
+  probe: () => Promise<AuthenticationProbe>): Promise<LoginResult> {
+  context.assertCurrent();
+  const stopWatching = watchNavigationChain(context.page, configuredOrigins(context.config, input.system));
+  try {
+    return await signIn(context, input, probe);
+  } finally { stopWatching(); }
 }
 
 async function signIn(context: SystemLoginContext, input: Parameters<typeof defineVerifiedLoginRecipe>[0],
   probe: () => Promise<AuthenticationProbe>): Promise<LoginResult> {
   await input.navigate(context);
   context.assertCurrent();
-  // A shared SSO session can still be redirecting into the app; only a positive probe skips the ceremony.
   const landed = await settleNavigation(context.page, context.config.timeouts.navigationMs, probe);
   if (landed.authenticated) {
     await assertAuthenticatedApplication(input.system, context, input.verify);

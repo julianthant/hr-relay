@@ -39,7 +39,7 @@ for (const entry of ['service', 'command'] as const) it(`retains actual stopped 
 
 for (const entry of ['service', 'command'] as const) it(`releases proved upgrade owners after an ordinary ${entry} snapshot creation refusal`, async () => {
   const f = await createBoundProfileFixture({ pending: "storage" });
-  AuthorityDatabase.initializeProfile(f.admission, systemClock);
+  AuthorityDatabase.stopped.initializeProfile(f.admission, systemClock);
   const root = join(f.workspace, rebuildRuntimeIsolation.processLockRoot), before = fs.readFileSync(f.path);
   const actualCreate = fs.mkdtempSync, injected = new Error('upgrade-source-create-unavailable');
   const snapshotPrefix = join(fs.realpathSync(tmpdir()), `relay-readonly-authority-pid${String(process.pid)}-`);

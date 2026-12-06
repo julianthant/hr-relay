@@ -118,9 +118,9 @@ describe("storage doctor span/authority reconciliation", () => {
   it("withholds mixed-snapshot reconciliation after a concurrent authority commit", async () => {
     const f = await fixture();
     f.emit(rootEvent());
-    const inspect = ProductionAuthorityDatabase.inspectSpanRunAuthorityReadOnly.bind(ProductionAuthorityDatabase);
+    const inspect = ProductionAuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly.bind(ProductionAuthorityDatabase);
     let committed = false;
-    const spy = vi.spyOn(ProductionAuthorityDatabase, "inspectSpanRunAuthorityReadOnly").mockImplementation((...args) => {
+    const spy = vi.spyOn(ProductionAuthorityDatabase.stopped, "inspectSpanRunAuthorityReadOnly").mockImplementation((...args) => {
       if (!committed) {
         committed = true;
         const writer = AuthorityDatabase.open({ path: f.authorityPath, busyTimeoutMs: 500, migrationOwner: "timeline-doctor-peer" }, clock);
@@ -140,8 +140,8 @@ describe("storage doctor span/authority reconciliation", () => {
   it("withholds a transient history replacement even when its generation and final bytes are unchanged", async () => {
     const f = await fixture();
     f.emit(rootEvent());
-    const inspect = ProductionAuthorityDatabase.inspectSpanRunAuthorityReadOnly.bind(ProductionAuthorityDatabase);
-    const spy = vi.spyOn(ProductionAuthorityDatabase, "inspectSpanRunAuthorityReadOnly").mockImplementation((...args) => {
+    const inspect = ProductionAuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly.bind(ProductionAuthorityDatabase);
+    const spy = vi.spyOn(ProductionAuthorityDatabase.stopped, "inspectSpanRunAuthorityReadOnly").mockImplementation((...args) => {
       const raw = new DatabaseSync(f.authorityPath);
       const row = raw.prepare("SELECT cursor,payload_json FROM run_evidence WHERE kind='run.queued'").get();
       assert.ok(row);

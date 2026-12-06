@@ -56,14 +56,13 @@ async function assertRetained(admission: RuntimeAdmissionType, machine: RuntimeA
   for (let attempt = 0; attempt < 2; attempt++) {
     assert.equal(hasUnprovedSourceClosure(caught(() => admission.release())), true);
     assert.equal(hasUnprovedSourceClosure(caught(() => machine.release())), true);
-    // The worker lifetime has no close: the OS releases it at process exit.
     if (owner.close !== undefined) await assert.rejects(owner.close(), error => hasUnprovedSourceClosure(error) && contains(error, source));
   }
   owner.assertHeld(); assert.throws(() => owner.assertRuntimeAvailable(), error => hasUnprovedSourceClosure(error));
   assert.equal(fs.existsSync(stateRoot), true);
 }
 async function runCurrent() {
-  const machine = acquireSharedRuntimeAdmission(workspace, lifetime), admission = machine.admitProfile(profileId);
+  const machine = acquireSharedRuntimeAdmission(workspace, lifetime), admission = machine.profiles.admitProfile(profileId);
   const owner = createCanonicalCredentials(admission), path = join(admission.stateRoot, "credentials", "protected.json");
   if (scenario === "protected-crash-before" || scenario === "protected-crash-after") {
     const nonce = z.uuid().parse(crashNonce);
@@ -230,7 +229,7 @@ async function runStoppedHead() {
   const f = await createBoundProfileFixture({ workspace: ownedWorkspace });
   const path = join(f.machine.stateRoot, "machine", "credential-keys", `${f.admission.profileBinding.profileId}.json`), before = fs.readFileSync(path), target = fs.lstatSync(path);
   const id = f.admission.profileBinding.profileId; f.admission.release();
-  const operation = f.machine.machine.beginOfflineMaintenance(), stopped = f.machine.admitStoppedProfile(id, operation);
+  const operation = f.machine.machine.beginOfflineMaintenance(), stopped = f.machine.profiles.admitStoppedProfile(id, operation);
   const close = fs.closeSync, stat = fs.fstatSync, source = new Error("synthetic stopped head close refusal"); let descriptor: number | undefined;
   fs.closeSync = value => { const opened = stat(value); if (descriptor === undefined && opened.dev === target.dev && opened.ino === target.ino) { descriptor = value; throw source; } close(value); };
   syncBuiltinESMExports();
@@ -384,7 +383,6 @@ async function runLogout(): Promise<void> {
     process.send?.({ scenario, assertionsComplete: true });
     await new Promise<never>(() => { setInterval(() => {}, 1000); });
   }
-  // The parent's released ephemeral port can already belong to another fixture.
   const controller = await RuntimeLifetimeLock.acquire(0);
   let machine = acquireEntrypointAdmission(workspace, "exclusive", controller);
   const wall = manualClock(new Date("2026-10-21T12:01:00.000Z"));
@@ -410,7 +408,7 @@ async function runLogout(): Promise<void> {
       } });
     const active = session.signIn(fields);
     assert.ok(active.state === "active", "source child sign-in refused");
-    const admission = machine.admitProfile(profileId); registerBoundProfile(admission, machine);
+    const admission = machine.profiles.admitProfile(profileId); registerBoundProfile(admission, machine);
     const context = composeSelectedProfileStorage({ machineAdmission: machine, admission,
       credentials: createCredentialStore({ admission, stateRoot: admission.stateRoot }), clock: wall, hostFacts: { primaryDisplay: null } });
     const database = context.database;
@@ -611,7 +609,7 @@ async function runLogout(): Promise<void> {
     const fresh = runtime.storage.session.signIn(fields);
     assert.equal(fresh.state, "active"); if (fresh.state !== "active") throw new Error("completed logout readback sign-in refused");
     assert.equal(fresh.profileId, profileId); assert.equal(fresh.epoch, source.epoch + 2);
-    const admission = machine.admitProfile(fresh.profileId);
+    const admission = machine.profiles.admitProfile(fresh.profileId);
     const database = AuthorityDatabase.open(admission, { path, openMode: "storage-doctor-read-only-no-migrate", busyTimeoutMs: 250, migrationOwner: "logout-readback" }, wall,
       undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: admission.stateRoot }));
     try {
@@ -765,7 +763,7 @@ async function runLogout(): Promise<void> {
       probes++; assert.deepEqual(profiles, []); assert.ok(owner instanceof RuntimeAdmission);
       assert.equal(owner.stateRoot, join(root, "profiles", profileId));
       assert.equal(owner.lifetime, controller);
-      assert.deepEqual(owner.assertPendingLogoutSettlementDatabase(join(owner.stateRoot, "state.db")), readOperation());
+      assert.deepEqual(owner.logout.assertPendingLogoutSettlementDatabase(join(owner.stateRoot, "state.db")), readOperation());
       throw refusal;
     };
     await startLogout();
@@ -916,13 +914,13 @@ async function runLogout(): Promise<void> {
     const source = z.object({ nonce: z.uuid(), runId: z.uuid(), workerId: z.string(), processId: z.number().int(), intent: z.unknown() })
       .parse(JSON.parse(fs.readFileSync(join(workspace, `.logout-source-${nonce}.json`), "utf8")));
     assert.equal(source.nonce, nonce); assert.ok(source.intent);
-    const owner = machine.admitProfileSettlement(operation.operationId);
-    const facts = AuthorityDatabase.readProfileMaintenanceInventory(owner);
+    const owner = machine.profiles.admitProfileSettlement(operation.operationId);
+    const facts = AuthorityDatabase.stopped.readProfileMaintenanceInventory(owner);
     assert.deepEqual(facts.writeIntents.find(intent => "runId" in intent && intent.runId === source.runId), source.intent);
     assert.equal(facts.runs.find(run => run.envelope.runId === source.runId)?.lifecycle.state, "parked-write");
     const operationBytes = fs.readFileSync(operationPath());
     assert.equal(runtime.storage.session.resumeLogout(operation.operationId).state, "cancelling");
-    assert.deepEqual(AuthorityDatabase.readProfileMaintenanceInventory(owner), facts);
+    assert.deepEqual(AuthorityDatabase.stopped.readProfileMaintenanceInventory(owner), facts);
     assert.deepEqual(fs.readFileSync(operationPath()), operationBytes);
     assert.equal(retainedRegistry().profiles.find(row => row.profileId === profileId)?.lifecycle, "cancelling");
     owner.release(); process.send?.({ scenario, assertionsComplete: true }); return;

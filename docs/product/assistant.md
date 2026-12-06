@@ -6,7 +6,9 @@ The Assistant answers questions about runs, people, notifications and spreadshee
 work. It is a tool-calling agent over the same ChatGPT account that reads scanned forms. It reads
 through the same query owners the dashboard uses.
 
-![The Assistant panel open over the dashboard on the demo profile. A saved chat first answers who on the Work Study roster is pending review, with a link to the workbook. It then proposes a Separations dry run for one made-up person, says it stops before the commit and waits for my yes. The message box shows the permission mode, Ask before every action, and the model.](../images/screen-assistant.png)
+![The Assistant panel open over the dashboard with the everyday seed scenario. A saved chat first answers who on the Work Study roster is pending review, with a link to the workbook. It then proposes a Separations dry run for one made-up person, says it stops before the commit and waits for my yes. The message box shows the permission mode, Ask before every action, and the model.](../images/screen-assistant.png)
+
+The example uses sample data from `npm run preview -- --scenario everyday`.
 
 ## How a turn flows
 

@@ -265,9 +265,9 @@ async function openCopyDashboard(profile: CopyProfile, fixtureWorkspace: string 
 const entryPath = process.argv[1];
 if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
   delete process.env.DEBUG;
+  const args = process.argv.slice(2);
+  const child = args[0] === "--owned-backend" && (args.length === 2 || args.length === 3);
   try {
-    const args = process.argv.slice(2);
-    const child = args[0] === "--owned-backend" && (args.length === 2 || args.length === 3);
     const fixture = !child && args.length === 3 && args[1] === "--fixture-workspace";
     const profile = CopyProfileSchema.safeParse(args.length === 1 || fixture ? args[0] : child ? args[1] : undefined);
     if (!profile.success) throw new CopySigninError("Usage: tsx scripts/profiles/copy-signin.ts <staging|development>");
@@ -275,6 +275,7 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
     else await openCopyDashboard(profile.data, fixture ? args[2] : undefined);
   } catch (error) {
     process.stderr.write(`${error instanceof CopySigninError ? error.message : "copy-signin-failed"}\n`);
+    if (child) process.exit(1);
     process.exitCode = 1;
   }
 }

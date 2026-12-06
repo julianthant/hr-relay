@@ -34,8 +34,8 @@ import { assertChildFrameCaptureMasks } from "../../../support/helpers/browser/f
 const SSO = "https://a5.ucsd.edu/tritON/profile/SAML2/Redirect/SSO";
 const FORM = `<!doctype html><form action="${SSO}" method="post"><label for="ssousername">Username</label><input id="ssousername" name="username"><label for="ssopassword">Password</label><input id="ssopassword" name="password" type="password"><button name="_eventId_proceed">Sign in</button></form>`;
 
-const onboardingDebug = (machine: { admitProfile(profileId: string): RuntimeAdmission }, profileId: string) => {
-  const admission = machine.admitProfile(profileId);
+const onboardingDebug = (machine: Pick<RuntimeAdmission, "profiles">, profileId: string) => {
+  const admission = machine.profiles.admitProfile(profileId);
   try {
     const reader = openDashboardLogReader(admission.stateRoot, admission.profileBinding, 500);
     try { return reader.page({ after: 0, limit: 500 }); } finally { reader.close(); }
@@ -370,7 +370,7 @@ for (const scenario of ["software", "abort", "timeout"] as const) it(`real enrol
       assert.equal(active.profileId, draft.profileId);
       assert.deepEqual(profile.storage.session.readDuoKeys(active.token).keys.map(key => key.name), ["Relay Work Key (Laptop)"]);
       assert.equal(machine.readProfileRegistry().profiles.filter(row => row.profileId === draft.profileId).length, 1);
-      const owner = machine.admitProfile(draft.profileId);
+      const owner = machine.profiles.admitProfile(draft.profileId);
       let stored: unknown;
       try { stored = createCanonicalCredentials(owner).readRecord("duo")?.value; } finally { owner.release(); }
       const rows = z.strictObject({ credentials: z.array(z.looseObject({ state: z.string(), authenticator: z.looseObject({ transport: z.string() }).optional() })) })

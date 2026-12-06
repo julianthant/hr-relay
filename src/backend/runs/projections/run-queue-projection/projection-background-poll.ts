@@ -1,12 +1,11 @@
 import type { DashboardBackgroundReadRequest, DashboardBackgroundReadResult } from "../../../storage/sqlite/dashboard-background-read-worker.js";
 import { PROJECTION_SPAN_TYPES, type QueueLogs, type QueueLogsPoll } from "./projection-logs.js";
-import type { BackgroundWorkerFacts, QueueWorkerAuthority } from "./projection-worker-authority.js";
+import type { BackgroundWorkerFacts, LiveRunFacts, QueueWorkerAuthority } from "./projection-worker-authority.js";
 
 const BACKGROUND_PAGE_SIZE = 32;
 
 type WorkerPage = DashboardBackgroundReadResult["workers"];
 
-/** The worker facts of one poll, gathered across its pages. */
 class WorkerFactsPages {
   readonly workers: BackgroundWorkerFacts;
   readonly batches = new Map<string, number>();
@@ -36,14 +35,13 @@ interface QueueBackgroundPoll {
   readonly workerRevisionState?: () => { readUnchanged: boolean; startupUnchanged: boolean };
   readonly logs: QueueLogs;
   readonly workers: QueueWorkerAuthority;
-  /** Publishes the worker authority the poll settled. */
+  readonly currentRunFacts: () => LiveRunFacts | undefined;
   readonly reconcile: () => void;
 }
 
 type Observation = ReturnType<QueueWorkerAuthority["observeBackground"]>;
 type PageRun = Pick<QueueBackgroundPoll, "read" | "nowMs" | "workers"> & { readonly replay: QueueLogsPoll; readonly observation: Observation };
 
-/** Reads every page through the first page's bound, in page order; undefined once a newer read overtook this one. */
 async function readPages({ read, nowMs, workers, replay, observation }: PageRun): Promise<{ through: number; facts: WorkerFactsPages } | undefined> {
   const request = { limit: BACKGROUND_PAGE_SIZE, nowMs, ...(replay.rebuilding ? { spanTypes: PROJECTION_SPAN_TYPES } : {}) };
   let page = await read({ ...request, after: replay.after });
@@ -53,7 +51,6 @@ async function readPages({ read, nowMs, workers, replay, observation }: PageRun)
     if (!replay.current()) return undefined;
     if (facts.more) {
       facts.add(page.workers);
-      // A timeline snapshot carries worker state too. Capture its admitted fingerprint before publishing it.
       if (!facts.more && !replay.rebuilding && observation.current()) workers.admitBackground(facts.workers);
     }
     replay.take(page);
@@ -63,23 +60,18 @@ async function readPages({ read, nowMs, workers, replay, observation }: PageRun)
   }
 }
 
-/**
- * One paged background read: worker facts reach the worker authority and log pages reach the Logs, in page order.
- * Resolves to the earliest held Duo lease expiry, or undefined when a newer read overtook this one.
- */
-export async function pollQueueBackground({ read, nowMs, workerRevisionState, logs, workers, reconcile }: QueueBackgroundPoll): Promise<number | undefined> {
+export async function pollQueueBackground({ read, nowMs, workerRevisionState, logs, workers, currentRunFacts, reconcile }: QueueBackgroundPoll): Promise<number | undefined> {
   const replay = logs.openPoll();
   const observation = workers.observeBackground(() => workerRevisionState?.().readUnchanged !== false);
   const pages = await readPages({ read, nowMs, workers, replay, observation });
   if (pages === undefined || !await replay.finish(BACKGROUND_PAGE_SIZE)) return undefined;
-  // Fold the timeline even when a concurrent commit requires a fresh read of worker authority.
   if (!replay.rebuilding && !observation.current()) return undefined;
   workers.publishBatches(pages.facts.batches);
   if (replay.rebuilding) {
     workers.admitBackground(pages.facts.workers);
     replay.adopt(pages.through);
   } else {
-    workers.settleBackground(observation.first, () => workerRevisionState?.().startupUnchanged === true);
+    workers.settleBackground(observation.first, () => workerRevisionState?.().startupUnchanged === true, currentRunFacts);
   }
   reconcile();
   return pages.facts.expiry;

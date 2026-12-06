@@ -1,6 +1,5 @@
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { join } from "node:path";
-import { lstatSync, realpathSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { SpanEventWireSchema, type SpanEventWire } from "../../../models/events/types.js";
@@ -25,23 +24,15 @@ import { backfillRunSearchOcrSubjects, copySeedSearchColumns } from "./run-searc
 import { RUN_SEARCH_FTS_MIGRATION } from "./run-search-fts.js";
 import { convertSettingsRecordRow } from "./settings-record-conversion.js";
 import { isRunEvidence, RUN_EVIDENCE_SQL, runEvidenceTable, timelineEventColumns } from "./timeline-repository.js";
-import { privatePathRejects } from "../private-path.js";
 import { changeLogHighWater, readAuthorityChanges } from "./authority-change-admission.js";
 import { readIntPragma } from "./authority-connection.js";
 import type { RunAdmissionFact, RunStateFact } from "./run-state-facts.js";
 import { checkHistoryIdentities } from "./isolated-history-identities.js";
+import { archiveFormat, ArchiveHeaderSchema, assertArchiveFile, readArchiveVersion } from "./history-archive-admission.js";
 
-export function historyArchivePath(stateRoot: string): string {
-  const directory = join(stateRoot, "files");
-  const stat = lstatSync(directory, { throwIfNoEntry: false });
-  if (stat !== undefined && (!stat.isDirectory() || realpathSync(directory) !== directory || privatePathRejects(directory, stat, "group-write"))) {
-    throw new Error("isolated-history-directory-unsafe");
-  }
-  return join(directory, "imported-history.sqlite");
-}
+export { historyArchivePath, readPreviewArchive } from "./history-archive-admission.js";
 
 const commandFamilies = "family IN ('run-lifecycle','run','start','bulk-parent','bulk-child','failure-resolution','ocr-review','gate','workflow-batch') OR (family='worker-browser' AND json_extract(request_json,'$.type')='check-parked-write')";
-const archiveFormat = 2;
 const dashboardEvidenceTables = {
   run_requests: " WHERE id IN (SELECT json_extract(payload_json,'$.origin.startPlanId') FROM run_batches WHERE id IN (SELECT session_id FROM runs))",
   settings_snapshots: " WHERE id IN (SELECT settings_snapshot_id FROM runs)",
@@ -60,8 +51,6 @@ const historyTables = {
   ...dashboardEvidenceTables,
 } as const;
 const tables = Object.entries(historyTables);
-const headers = z.strictObject({ format: z.literal(archiveFormat), schema_version: z.literal(CURRENT_AUTHORITY_SCHEMA_VERSION),
-  installation_id: z.uuid(), profile_id: z.uuid() });
 const Column = z.string().regex(/^[a-z_][a-z0-9_]*$/u);
 type HistoryValidation = Readonly<{ version: number; schemaCookie: number; through: number }>;
 const historyValidation = new WeakMap<DatabaseSync, HistoryValidation | undefined>();
@@ -365,11 +354,6 @@ export function checkStagedHistory(localPath: string, archivePath: string, bindi
   } finally { local.close(); }
 }
 
-function assertArchiveFile(path: string) {
-  const stat = lstatSync(path);
-  if (!stat.isFile() || stat.nlink !== 1 || privatePathRejects(path, stat, "private")) throw new Error("isolated-history-unsafe");
-}
-
 /** `upgrade` lifts a stale archive in place; `validate` refuses it and opens the archive read-only only. */
 type ArchiveAttach = "upgrade" | "validate";
 
@@ -380,7 +364,7 @@ function attach(database: DatabaseSync, path: string, binding: ProfileDatabaseBi
   const url = pathToFileURL(path);
   url.search = "mode=ro&immutable=1";
   database.prepare("ATTACH DATABASE ? AS history").run(url.href);
-  const header = headers.parse(database.prepare("SELECT * FROM history.history_header").get());
+  const header = ArchiveHeaderSchema.parse(database.prepare("SELECT * FROM history.history_header").get());
   if (header.installation_id !== binding.installationId || header.profile_id !== binding.profileId) throw new Error("isolated-history-binding-mismatch");
 }
 
@@ -435,15 +419,6 @@ export const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, f
   57: () => undefined, // Reused write checkpoint links add no archive tables.
   58: () => undefined, // Workbook snapshots and history lived in the person database.
 };
-const ArchiveVersion = z.strictObject({ format: z.literal([1, archiveFormat]), schema_version: z.number().int(), installation_id: z.uuid(), profile_id: z.uuid() });
-
-function readArchiveVersion(archive: DatabaseSync, binding: ProfileDatabaseBinding) {
-  const header = ArchiveVersion.parse(archive.prepare("SELECT format,schema_version,installation_id,profile_id FROM history_header").get());
-  if (header.installation_id !== binding.installationId || header.profile_id !== binding.profileId) throw new Error("isolated-history-binding-mismatch");
-  if (header.schema_version > CURRENT_AUTHORITY_SCHEMA_VERSION) throw new Error("isolated-history-schema-unsupported");
-  return header;
-}
-
 /** Whether an archive is at the current schema and format with every native index, read through a read-only probe. */
 function archiveIsCurrent(native: DatabaseSync, path: string, binding: ProfileDatabaseBinding): boolean {
   const probe = new DatabaseSync(path, { readOnly: true });

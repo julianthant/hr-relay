@@ -38,13 +38,11 @@ it.each(["absent", "empty", "empty with -shm"] as const)("keeps a stopped store 
   } finally { await f.close(); }
 });
 
-/** The fixture's runtime admission reads through the WAL and leaves an empty -wal and a -shm; a closed store has neither. */
 function dropSettledCompanions(path: string): void {
   assert.equal(lstatSync(`${path}-wal`, { throwIfNoEntry: false })?.size ?? 0, 0);
   rmSync(`${path}-wal`, { force: true }); rmSync(`${path}-shm`, { force: true });
 }
 
-/** The -shm a connection leaves after a truncating checkpoint: the preserved refused store's companion state. */
 function closedShm(path: string): Buffer {
   const database = new DatabaseSync(path);
   try {
@@ -60,7 +58,7 @@ it("preserves the exact stopped-backup source witness after pending profile init
     const input = (args: readonly string[]) => composeStorageCommand(rebuildRuntimeIsolation, args, clock, f.workspace, f.admission);
     assert.equal((await input(["upgrade", "--plan", "--json"])).exitCode, 0);
     assert.equal((await input(["upgrade", "--json"])).exitCode, 0);
-    withStoppedProfileMaintenanceSync(f.admission, stopped => AuthorityDatabase.inspectStoppedUpgrade(stopped, f.path, join(f.workspace, rebuildRuntimeIsolation.processLockRoot), clock));
+    withStoppedProfileMaintenanceSync(f.admission, stopped => AuthorityDatabase.stopped.inspectStoppedUpgrade(stopped, f.path, join(f.workspace, rebuildRuntimeIsolation.processLockRoot), clock));
     const database = new DatabaseSync(f.path, { readOnly: true });
     try { assert.deepEqual(database.prepare("SELECT * FROM settings").all(), []); }
     finally { database.close(); }
@@ -156,7 +154,7 @@ it("admits the same genuine profile across a real peer's committed WAL change", 
       baseline = generation;
     } finally { baselineDatabase.close(); }
     const before = lstatSync(`${f.path}-wal`, { bigint: true });
-    const child = f.machine.admitProfile(f.admission.profileBinding.profileId);
+    const child = f.machine.profiles.admitProfile(f.admission.profileBinding.profileId);
     try { child.assertProfileRuntime(); assert.deepEqual(child.profileBinding, f.admission.profileBinding); }
     finally { child.release(); }
     assert.equal(crossed, true);
@@ -190,7 +188,6 @@ it("keeps a caller's actual SQLite writer lock held across live binding observat
 it("reads through the WAL without stopped custody, across an open write transaction over an empty WAL", async () => {
   const f = await createBoundProfileFixture();
   try {
-    // The WAL-aware open is the only one that creates companions, so their appearance proves which read ran.
     dropSettledCompanions(f.path);
     assertLiveProfileDatabaseBinding(f.path, f.admission.profileBinding);
     assert.equal(existsSync(`${f.path}-shm`), true);
@@ -289,9 +286,9 @@ it.each(["symlink", "hardlink", "public", "journal"] as const)("refuses unsafe l
 it("does not issue runtime children from released machines or malformed selectors", async () => {
   const f = await createBoundProfileFixture(), claim = f.admission.profileBinding.profileId;
   try {
-    assert.throws(() => Reflect.apply(f.machine.admitProfile.bind(f.machine), f.machine, [{ profileId: claim, phase: "runtime" }]), /Invalid input: expected string/u);
+    assert.throws(() => Reflect.apply(f.machine.profiles.admitProfile.bind(f.machine), f.machine, [{ profileId: claim, phase: "runtime" }]), /Invalid input: expected string/u);
     f.admission.release(); f.machine.release();
-    assert.throws(() => f.machine.admitProfile(claim), /runtime-admission: missing or released admission/u);
+    assert.throws(() => f.machine.profiles.admitProfile(claim), /runtime-admission: missing or released admission/u);
   } finally { await f.close(); }
 });
 

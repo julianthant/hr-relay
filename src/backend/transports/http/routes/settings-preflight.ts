@@ -1,9 +1,10 @@
-import { PreflightSelectionSchema, PreflightRerunCommandRequestSchema } from "../../../../models/preflight/preflight-contract.js";
+import { PreflightRerunCommandRequestSchema } from "../../../../models/preflight/preflight-contract.js";
 import { PreflightRerunRefusedError } from "../../../runtime/preflight/report-service.js";
 import { assertRequestActor } from "../request-identity.js";
 import type { DashboardApp } from "./api-types.js";
 import { wireError } from "./failure-status.js";
 import { preflightRerunIngressGuard } from "./operator-mutation-ingress.js";
+import { registerPreflightReadRoutes } from "./preflight-reads.js";
 import type { SettingsPreflightRouteDeps } from "./settings-preflight-types.js";
 
 const PREFLIGHT_RERUN_BODY_MAX_BYTES = 4096;
@@ -69,11 +70,7 @@ async function readPreflightBody(request: Request): Promise<PreflightBodyRead> {
 }
 
 export function registerSettingsPreflightRoutes(app: DashboardApp, deps: SettingsPreflightRouteDeps): void {
-  app.get("/api/v1/preflight", c => {
-    const raw = c.req.query("selection");
-    const selection = raw === undefined ? undefined : PreflightSelectionSchema.parse(JSON.parse(raw) as unknown);
-    return c.json(deps.preflight.read?.(selection) ?? { state: "unavailable", code: "PREFLIGHT_READ_FAILED", reason: "Preflight report reader is unavailable." });
-  });
+  registerPreflightReadRoutes(app, deps);
   app.use("/api/v1/preflight/rerun", preflightRerunIngressGuard);
   app.post("/api/v1/preflight/rerun", async (c) => {
     const body = await readPreflightBody(c.req.raw);

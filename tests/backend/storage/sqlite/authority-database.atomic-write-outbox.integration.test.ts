@@ -125,6 +125,23 @@ describe("atomic write authority commit", () => {
       ["checkpoint-recorded", "operation-confirmed"]);
   });
 
+  it("selects and counts a committed write through confirmed transaction sources", async () => {
+    const database = open(await databasePath());
+    fence(database);
+    const sources = database.authority.confirmedTransactionSources;
+    const { system, runId, instance } = currentAtomicWriteFixture(ATOMIC_WRITE_COMMIT).transaction;
+    const range = { from: "0001-01-01", to: "9999-12-31" };
+    const selection = { ...range, system, runId };
+    assert.deepEqual(sources.countActivityConfirmations(range.from, range.to), []);
+    assert.deepEqual(sources.select(selection), { events: [], eventIds: [] });
+
+    commitHistory(database, ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT));
+    const confirmed = database.authority.timelineEvents.page({}).find(event => event.payload.kind === "operation-confirmed");
+    assert.ok(confirmed);
+    assert.deepEqual(sources.countActivityConfirmations(range.from, range.to), [{ system, instance, count: 1 }]);
+    assert.deepEqual(sources.select(selection), { events: [confirmed], eventIds: [confirmed.eventId] });
+  });
+
   for (const failedStep of AtomicWriteCommitStorageStepSchema.options) {
     it(`rolls back every authority row and generation after ${failedStep} failure`, async () => {
       const hooks: AuthorityWriteCommitHooks = {
@@ -150,7 +167,7 @@ describe("atomic write authority commit", () => {
       const checkpoint = atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT);
       assert.equal(database.authority.runCheckpoints.get(checkpoint.workflowId, checkpoint.itemId,
         checkpoint.nodeId, checkpoint.attempt, checkpoint.claimGeneration), undefined);
-      assert.equal(AuthorityDatabase.inspectExistingReadOnly(path).invariants.state, "valid");
+      assert.equal(AuthorityDatabase.stopped.inspectExistingReadOnly(path).invariants.state, "valid");
     });
   }
 

@@ -132,12 +132,12 @@ it("replays a held READY saved person's pending backup once the profile becomes 
       stateRoot,
       machine: { maintenanceOperation: () => ({ consume() {} }) },
       readProfileRegistry: () => ({ profiles: [A, B].map(profileId => ({ profileId, lifecycle: "ready", credentialState: "saved" })) }),
-      admitStoppedProfileBackup: (profileId: string) => {
+      profiles: { admitStoppedProfileBackup: (profileId: string) => {
         admitted.push(profileId);
         return { stateRoot: join(stateRoot, "profiles", profileId) };
-      },
+      } },
     };
-    vi.spyOn(AuthorityDatabase, "readProfileMaintenanceInventory").mockReturnValue({
+    vi.spyOn(AuthorityDatabase.stopped, "readProfileMaintenanceInventory").mockReturnValue({
       authorityGeneration: 0, settingsAuthority: { state: "never-initialized" }, configSnapshots: [], slots: [],
       runs: [], writeIntents: [], duoLeases: [], exclusiveSessionLeases: [], pendingArtifacts: [], upgrades: [], artifactReferences: [],
     });

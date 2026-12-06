@@ -80,7 +80,6 @@ export function storageHealthCauseOf(error: unknown): StorageHealthCause {
 }
 
 function spanFileLabel(fileName: string): string {
-  // A schema-shaped filename can contain private data; report its digest instead.
   return `sha256:${createHash("sha256").update(fileName).digest("hex").replace(/(.{4})(?=.)/gu, "$1-")}`;
 }
 
@@ -297,7 +296,7 @@ function timelineAuthorityCorpus(admission: RuntimeAdmission, authorityPath: str
   const file = fileStatus(authorityPath);
   if (!file.isFile() || file.isSymbolicLink()) throw new SafeSpanCorpusError("timeline authority is not a regular no-follow file");
   const authority = spanAuthorityFold();
-  const snapshot = AuthorityDatabase.inspectTimelineReadOnly(admission, authorityPath, authority.visit, busyTimeoutMs, includeRecoveryEvidence);
+  const snapshot = AuthorityDatabase.stopped.inspectTimelineReadOnly(admission, authorityPath, authority.visit, busyTimeoutMs, includeRecoveryEvidence);
   const after = fileStatus(authorityPath);
   if (file.dev !== after.dev || file.ino !== after.ino) throw new SafeSpanCorpusError("timeline authority file changed identity during inspection");
   let roots = authority.roots();
@@ -316,7 +315,6 @@ function timelineAuthorityCorpus(admission: RuntimeAdmission, authorityPath: str
   return { roots, ...snapshot, databaseBytes: privateFileNumber(file.size) };
 }
 
-/** Quarantined SQLite is diagnostic recovery evidence only; it never feeds a current view. */
 function inspectPreservedDirectory<T>(databaseBytes: number, inspect: (names: readonly string[]) => T) {
   return withPreservedAuthorityDirectory(directory => {
     const inventory = observePreservedDirectory(databaseBytes);
@@ -355,7 +353,7 @@ function verifyPreservedDirectory(directory: Parameters<typeof sameDirectoryIden
     || names.some((name) => !afterNames.includes(name))) {
     throw new SafeSpanCorpusError("preserved authority directory changed during inspection");
   }
-  // A read-only SQLite connection may initialize an empty WAL and shared-memory cache for a checkpointed copy; neither carries a new authority transaction.
+  // A read-only SQLite open can create WAL and shared-memory companions.
   for (const name of afterNames.filter((name) => !observed.has(name))) {
     const file = fileStatus(name);
     const cache = accepted.has(name) && (name.endsWith("-shm") || (name.endsWith("-wal") && privateFileNumber(file.size) === 0));
@@ -365,8 +363,6 @@ function verifyPreservedDirectory(directory: Parameters<typeof sameDirectoryIden
   }
   for (const [name, before] of observed) {
     const after = fileStatus(name);
-    // SQLite read locks may update the shared-memory cache. The database and
-    // WAL carry authority bytes; their identities and timestamps stay fixed.
     if (!samePreservedFile(name, before, after)) {
       throw new SafeSpanCorpusError("preserved authority file changed during inspection");
     }
@@ -425,7 +421,7 @@ function reconcileSpanAuthority(
     return { reconciliation: spanSourceFailure(error) };
   }
 
-  let snapshot: ReturnType<typeof AuthorityDatabase.inspectSpanRunAuthorityReadOnly>;
+  let snapshot: ReturnType<typeof AuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly>;
   try {
     snapshot = readRuns(corpus.roots);
   } catch (error) {
@@ -655,7 +651,6 @@ async function inspectCandidates(
   return candidates.sort((left, right) => right.modifiedMs - left.modifiedMs);
 }
 
-/** No credential value or value-bearing error may escape this presence observer. */
 function inspectCredentialPresence(admission: RuntimeAdmission, stateRoot: string, credentials: CredentialStore | undefined) {
   try {
     if (credentials === undefined) throw new Error("credential-presence-owner-required");
@@ -692,7 +687,6 @@ function readIsolatedSpanCorpus({ path, preserved, busyTimeoutMs }: ReadinessSna
   return { corpus: { ...timeline, roots: fold.roots() }, displaced };
 }
 
-/** Worker entry: paths refer only to private copies the caller retains until the worker replies or exits. */
 export function inspectReadinessSnapshot({ path, preserved, busyTimeoutMs, admitted }: ReadinessSnapshotRequest) {
   return withOperationProof(() => {
     let inspectedImage: string | undefined;
@@ -799,7 +793,7 @@ function readStoppedSpanCorpus(admission: RuntimeAdmission, authorityName: strin
   assertDirectAuthorityName(authorityName);
   const corpus = timelineAuthorityCorpus(admission, authorityName, busyTimeoutMs, { includeRecoveryEvidence: existsSync(join("backups", "suspects")), includeLogDiagnostics });
   const displaced = inspectPreservedDirectory(corpus.databaseBytes, names => displacedAuthorityProblems(corpus.recoveryEvidence, names,
-    name => AuthorityDatabase.inspectPreservedRecoveryEvidenceReadOnly(admission, name, busyTimeoutMs)))?.value ?? [];
+    name => AuthorityDatabase.stopped.inspectPreservedRecoveryEvidenceReadOnly(admission, name, busyTimeoutMs)))?.value ?? [];
   return { corpus, displaced };
 }
 
@@ -807,7 +801,7 @@ function readStoppedSpanAuthority(admission: RuntimeAdmission, options: z.infer<
   const { authorityPath, stateRoot, stateRootTrustAnchor, busyTimeoutMs } = options;
   return reconcileSpanAuthority(authorityPath, () => withStateRootWorkingDirectory(stateRootTrustAnchor, stateRoot,
     () => readStoppedSpanCorpus(admission, relative(stateRoot, authorityPath), busyTimeoutMs, includeLogDiagnostics)),
-  roots => AuthorityDatabase.inspectSpanRunAuthorityReadOnly(admission, authorityPath, roots, busyTimeoutMs));
+  roots => AuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly(admission, authorityPath, roots, busyTimeoutMs));
 }
 
 async function inspectAuthorityStorage(admission: RuntimeAdmission, input: unknown, clock: Clock,
@@ -826,10 +820,10 @@ async function inspectAuthorityStorage(admission: RuntimeAdmission, input: unkno
     }
     if (offThread !== undefined) return inspectLiveReadiness(admission, { ...options, authorityPath, stateRoot, stateRootTrustAnchor },
       { clock, credentials, ...(offThread.signal === undefined ? {} : { signal: offThread.signal }) }).catch((error: unknown) => withDirectReaderAdmission(admission, () => { throw error; }));
-    const sourceDatabaseIdentity = AuthorityDatabase.sourceDatabaseIdentity(admission.authorityBackupExpectedSource());
-    const readIdentity = () => inspectAuthorityIdentity(() => AuthorityDatabase.inspectAuthorityReadIdentityReadOnly(admission, authorityPath, options.busyTimeoutMs));
+    const sourceDatabaseIdentity = AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.authorityBackupExpectedSource());
+    const readIdentity = () => inspectAuthorityIdentity(() => AuthorityDatabase.stopped.inspectAuthorityReadIdentityReadOnly(admission, authorityPath, options.busyTimeoutMs));
     const { authorityInspection, authorityCause } = probeDoctorAuthority(() =>
-      AuthorityDatabase.inspectExistingReadOnly(admission, authorityPath, options.busyTimeoutMs, !readiness));
+      AuthorityDatabase.stopped.inspectExistingReadOnly(admission, authorityPath, options.busyTimeoutMs, !readiness));
     const initialAuthorityRead: AuthorityIdentityRead = authorityInspection === undefined
       ? readIdentity()
       : { state: "available", identity: authorityIdentityOf(authorityInspection) };

@@ -30,7 +30,7 @@ async function pending() {
   const actualEntry: unknown = Entry; assert.equal(actualEntry, FakeKeyringEntry);
   const f = await createBoundProfileFixture({ pending: "storage" });
   try {
-    AuthorityDatabase.initializeProfile(f.admission);
+    AuthorityDatabase.stopped.initializeProfile(f.admission);
     const directory = join(f.machine.stateRoot, "machine", "operations"), names = readdirSync(directory);
     assert.equal(names.length, 1); const name = names[0]; assert.ok(name);
     const operation = SignUpOperationSchema.parse(JSON.parse(readFileSync(join(directory, name), "utf8")));
@@ -178,7 +178,7 @@ it("converts a complete supported inline-key predecessor only through stopped co
     const maintenance = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     try {
       unchanged(before); assert.equal(entry.getPassword(), null);
-      assert.throws(() => maintenance.admitProfile(f.profileId));
+      assert.throws(() => maintenance.profiles.admitProfile(f.profileId));
       const report = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts: { primaryDisplay: null } }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe);
       assert.equal(report.state, "upgraded"); assert.equal(report.runtimeAccess, "onboarding-incomplete");
       const child = maintenance.forStoppedIncompleteProfileInventory(f.profileId);

@@ -25,7 +25,7 @@ describe("native SQLite authority schema", () => {
   it("creates a fresh authority at the current schema with one baseline journal row", async () => {
     const profile = await createBoundProfileFixture({ pending: "storage" });
     heldProfiles.push(profile);
-    NativeAuthorityDatabase.initializeProfile(profile.admission, CLOCK);
+    NativeAuthorityDatabase.stopped.initializeProfile(profile.admission, CLOCK);
     const path = profile.path;
 
     const raw = new DatabaseSync(path, { readOnly: true });
