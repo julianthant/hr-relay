@@ -7,7 +7,7 @@ import { canonicalJsonStringify as canonicalJsonStringify_m1 } from "../../../sr
 import { evaluateNegativeSettlement as evaluateNegativeSettlement_m1, NegativeSettlementEvaluationInputSchema as NegativeSettlementEvaluationInputSchema_m1, RecoveryProbeVerdictSchema as RecoveryProbeVerdictSchema_m1 } from "../../../src/rules/write-safety/negative-settlement.js";
 import { deriveIdempotencyKeyDigest as deriveIdempotencyKeyDigest_m0, deriveIdempotencyKeyDigest as deriveIdempotencyKeyDigest_m1, deriveWriteBindingProofDigest as deriveWriteBindingProofDigest_m1, SubjectProofSchema as SubjectProofSchema_m1, UnscopedBindingProofSchema as UnscopedBindingProofSchema_m1, WriteAttemptRecordSchema as WriteAttemptRecordSchema_m1, WriteBindingProofSchema as WriteBindingProofSchema_m1, WriteIntentRecordSchema as WriteIntentRecordSchema_m1 } from "../../../src/rules/write-safety/write-safety.js";
 import { ABSENCE_1 as ABSENCE_1_m1, ABSENCE_2 as ABSENCE_2_m1, HASH_A as HASH_A_m1, HASH_B as HASH_B_m1, LATER as LATER_m1, NOW as NOW_m1, SUBJECT_PROOF as SUBJECT_PROOF_m1, UNSCOPED_PROOF as UNSCOPED_PROOF_m1, UUID_1 as UUID_1_m1, WRITE_ATTEMPT as WRITE_ATTEMPT_m1, WRITE_INTENT_ATTEMPTING as WRITE_INTENT_ATTEMPTING_m1 } from "../../support/fixtures/phase1c-contract-fixtures.js";
-import { KUALI_IDEMPOTENCY_KEY as KUALI_IDEMPOTENCY_KEY_m0, kualiReceiptEvidence as kualiReceiptEvidence_m0 } from "../../support/fixtures/receipt-run-fixtures.js";
+import { KUALI_IDEMPOTENCY_KEY as KUALI_IDEMPOTENCY_KEY_m0, kualiReceiptEvidence as kualiReceiptEvidence_m0 } from "../../support/fixtures/kuali-receipt-fixture.js";
 import { separationsKualiFinalizationDescriptor as separationsKualiFinalizationDescriptor_m0 } from "../../support/helpers/registered-workflows.js";
 
 {

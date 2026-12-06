@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
-import { doctorAuthorityStorage, StorageDoctorObservationChangedError } from "../../../../src/backend/storage/sqlite/storage-doctor.js";
+import { AuthoritySourceChangedError, createReadonlyAuthoritySnapshot } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
+import { doctorAuthorityStorage, inspectReadinessSnapshot, StorageDoctorObservationChangedError } from "../../../../src/backend/storage/sqlite/storage-doctor.js";
 import { AuthorityHealthPreflightRunner } from "../../../../src/backend/storage/sqlite/authority-health-runner.js";
 import { PreflightObservationChangedError } from "../../../../src/rules/preflight/preflight-admission.js";
 import { createCredentialDoctorFixtures } from "../../../support/helpers/credential-doctor-fixtures.js";
@@ -16,6 +17,27 @@ const { fixture } = createCredentialDoctorFixtures(cleanups);
 afterEach(async () => { vi.restoreAllMocks(); for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 const context = { signal: new AbortController().signal, timeoutMs: 10_000, deadlineMonotonicMs: 10_000, redaction: "presence-only" as const };
 const SNAPSHOT_DIRECTORY = /relay-readonly-authority-/u;
+
+it.each([
+  ["timeline", 2], ["span resolutions", 3], ["final identity", 4],
+] as const)("refuses to reuse a fingerprint when the %s scan opens a different image", async (_scan, mismatch) => {
+  const f = await fixture();
+  const snapshot = createReadonlyAuthoritySnapshot(f.options.authorityPath);
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- Invoke the original lookup with the connection under inspection.
+  const location = DatabaseSync.prototype.location;
+  let reads = 0;
+  const probe = vi.spyOn(DatabaseSync.prototype, "location").mockImplementation(function (this: DatabaseSync) {
+    reads += 1;
+    return reads === mismatch ? join(f.root, "other-image.db") : location.call(this);
+  });
+  try {
+    assert.throws(() => inspectReadinessSnapshot({ path: snapshot.path, busyTimeoutMs: 100 }),
+      (error: unknown) => error instanceof StorageDoctorObservationChangedError && error.cause instanceof AuthoritySourceChangedError);
+  } finally {
+    probe.mockRestore();
+    snapshot.dispose();
+  }
+});
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
@@ -36,12 +58,10 @@ function changeSnapshotSource(f: Fixture, applicationId: unknown): void {
   }
 }
 
-/** Changes the source of snapshot `raceAt` during inspection. A state WAL checkpoint changes file proofs without advancing authority. */
 function checkpointDuringSnapshotRead(f: Fixture, raceAt?: number) {
   const seen = new WeakSet<DatabaseSync>();
   const state = { snapshots: 0, raced: false };
-  // Captured before the prototype probe and invoked below with its original connection.
-  // eslint-disable-next-line @typescript-eslint/unbound-method
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- Invoke the original prepare with the probed connection.
   const prepare = DatabaseSync.prototype.prepare;
   vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function prepareDuringRace(this: DatabaseSync, ...args: Parameters<DatabaseSync["prepare"]>) {
     if (!seen.has(this) && SNAPSHOT_DIRECTORY.test(this.location() ?? "")) {
