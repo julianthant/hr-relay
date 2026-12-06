@@ -45,13 +45,17 @@ const HOST = `
   import { DEFAULT_BROWSER_LAUNCHER } from "./src/backend/runtime/browser/native-browser.ts";
   let owned, shared;
   const directory = process.argv.at(-1);
+  process.send({ kind: "stage", stage: "imported" });
   const host = await DEFAULT_BROWSER_LAUNCHER.launch({ profileDirectory: directory, headless: true, nativeOnly: true, extensionDirectory: "",
     acceptDownloads: false, downloadsPath: directory, viewport: null, timeoutMs: 10000, ownedProcess: value => { owned = value; }, sharedPipe: value => { shared = value; } });
+  process.send({ kind: "stage", stage: "launched" });
   const [tab, other] = [await host.newPage(), await host.newPage()];
+  process.send({ kind: "stage", stage: "pages" });
   await other.evaluate(() => { document.title = "Other system"; });
   const probe = await host.newCDPSession(tab);
   const { targetInfo } = await probe.send("Target.getTargetInfo").finally(() => probe.detach());
   const attachment = randomUUID();
+  process.send({ kind: "stage", stage: "target" });
   const connection = await shared.attach({ targetId: targetInfo.targetId, cookieHost: () => URL.parse(tab.url())?.hostname ?? "",
     deliver: message => { process.send({ kind: "workflow-browser-message", attachment, message }); }, disconnected: () => undefined });
   process.on("message", async frame => {
@@ -129,7 +133,7 @@ it("submits the guarded login across the production host and worker bootstraps w
   const host = child(HOST, { ...requested, PWDEBUG: undefined }, profileDirectory), worker = child(WORKER, workerEnvironment);
   let ipcCarriedPassword = false, result: z.infer<typeof Frame> | undefined, title: unknown, attachment: unknown, listening = false;
   const failures: unknown[] = [], seen: string[] = [];
-  const tail = (output: string[]) => output.join("").slice(-1500);
+  const tail = (output: string[]) => output.join("").split("\n").filter(line => !/^(NET|STREAM|CHILD_PROCESS) /u.test(line)).join("\n").slice(-3000);
   // A hang otherwise ends at the test timeout with no evidence of the stalled side.
   const deadline = setTimeout(() => {
     failures.push(["deadline", seen.slice(-12), { host: tail(host.output), worker: tail(worker.output) }]);
@@ -140,7 +144,8 @@ it("submits the guarded login across the production host and worker bootstraps w
   try {
     host.process.on("message", (value: unknown) => {
       const frame = Frame.parse(value);
-      seen.push(`host:${frame.kind}`);
+      seen.push(`host:${frame.kind === "stage" ? String(frame["stage"]) : frame.kind}`);
+      if (frame.kind === "stage") return;
       if (frame.kind === "failed") { failures.push(["host", frame["error"]]); worker.process.kill("SIGKILL"); }
       else if (frame.kind === "ready") { attachment = frame["attachment"]; start(); }
       else if (frame.kind === "finished") title = frame["title"];
