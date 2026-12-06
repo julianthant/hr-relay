@@ -319,7 +319,7 @@
     "tests/backend/storage/admission/admission.diagnostic-bundle-readback.integration.test.ts": 747,
     "tests/backend/storage/admission/admission.profile-storage.integration.test.ts": 725,
     "tests/backend/storage/artifacts/server-verified-artifact-reader.integration.test.ts": 737,
-    "tests/backend/storage/configuration/canonical-credential-store.stopped-conversion.integration.test.ts": 604,
+    "tests/backend/storage/configuration/canonical-credential-store.stopped-conversion.integration.test.ts": 603,
     "tests/backend/storage/configuration/credential-safe-file.test.ts": 483,
     "tests/backend/storage/maintenance/custody-availability.integration.test.ts": 682,
     "tests/backend/storage/maintenance/existing-data-backup-files.test.ts": 407,
