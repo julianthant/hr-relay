@@ -1008,8 +1008,8 @@
         "src/backend/systems/new-kronos/session.ts",
         "src/models/config/schema.ts",
         "src/models/trust/failure.ts",
+        "tests/backend/systems/browser-shared/authenticated-application.integration.test.ts",
         "tests/backend/systems/browser-shared/authenticated-application.test.ts",
-        "tests/backend/systems/browser-shared/ucsd-sso.integration.test.ts",
         "tests/backend/systems/new-kronos/driver/interpreter.test.ts",
         "tests/support/fixtures/assistant-populated-schema7.json",
         "tests/support/fixtures/dashboard/settings-story-document.json"
@@ -1059,7 +1059,7 @@
         "src/backend/runtime/browser/onboarding-duo-provider.ts",
         "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts",
         "tests/backend/runtime/browser/onboarding-duo-provider.test.ts",
-        "tests/backend/systems/browser-shared/ucsd-sso.integration.test.ts"
+        "tests/backend/systems/browser-shared/ucsd-sso.discovery.integration.test.ts"
       ]
     },
     {
@@ -1195,8 +1195,10 @@
         "tests/backend/runtime/browser/onboarding-duo-provider.test.ts",
         "tests/backend/runtime/execution/run-failure.test.ts",
         "tests/backend/storage/events/note-timeline-writer.run-executor.integration.test.ts",
+        "tests/backend/systems/browser-shared/authenticated-application.integration.test.ts",
         "tests/backend/systems/browser-shared/login-contract.test.ts",
         "tests/backend/systems/browser-shared/ucsd-sso.current.test.ts",
+        "tests/backend/systems/browser-shared/ucsd-sso.discovery.integration.test.ts",
         "tests/backend/systems/browser-shared/ucsd-sso.integration.test.ts",
         "tests/backend/systems/browser-shared/ucsd-sso.test.ts",
         "tests/backend/systems/sharepoint/driver/interpreter.test.ts",
@@ -1256,14 +1258,14 @@
       "rule": "institution-tenant",
       "sha256": "d16591b41df119484d31ead2ce47f89e072972aa645428b27db2233ac19c2cf6",
       "paths": [
-        "tests/backend/systems/browser-shared/ucsd-sso.integration.test.ts"
+        "tests/backend/systems/browser-shared/authenticated-application.integration.test.ts"
       ]
     },
     {
       "rule": "institution-tenant",
       "sha256": "41a3412f3f4bee607ea7426fc6c0b944b453a3741cfbeb2b9599fac3c329bbe9",
       "paths": [
-        "tests/backend/systems/browser-shared/ucsd-sso.integration.test.ts"
+        "tests/backend/systems/browser-shared/authenticated-application.integration.test.ts"
       ]
     },
     {
