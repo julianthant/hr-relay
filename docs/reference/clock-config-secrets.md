@@ -194,6 +194,9 @@ changed browser and Duo paths, and checks the 1,048,576-byte ordinary document b
 new snapshot and activates it. `settings-command.ts` journals the command and audit and advances saved
 settings before the same transaction commits. Failure rolls back ordinary activation and journal
 changes. An ordinary success returns `restartRequired: false`.
+If SQLite cannot acquire the writer before the Settings transaction starts, the command returns
+`DATABASE_WRITER_UNAVAILABLE` with HTTP 422. The operator can retry the same command after the
+writer becomes available.
 
 `authenticateSavedSettings` binds the whole command and audit to the saved revision and fingerprint,
 including result, affected target, version change, and commit time. A settings save is not proven by
