@@ -22,31 +22,41 @@ import { ScriptedWorkerChild } from "../../../../support/helpers/backend/fake-wo
 import { AssistantTransportRequestSchema, clientDoor, send, withServedAssistant, type ServedAssistantFixture } from "../../../../support/helpers/backend/served-assistant.js";
 
 type ComposeOptions = Parameters<typeof assistantModule.composeAssistant>[0];
-const probe = vi.hoisted(() => ({ events: [] as string[], options: undefined as ComposeOptions | undefined, onMount: undefined as (() => void) | undefined }));
+const probe = vi.hoisted(() => {
+  const state = { events: [] as string[], options: undefined as ComposeOptions | undefined, onMount: undefined as (() => void) | undefined,
+    watchTimers: () => 0, seenWatchTimers: 0 };
+  const mark = (event: string) => {
+    for (const total = state.watchTimers(); state.seenWatchTimers < total; state.seenWatchTimers++) state.events.push("watch-timer");
+    state.events.push(event);
+  };
+  return Object.assign(state, { mark });
+});
 
 vi.mock("../../../../../src/backend/app/composition/dashboard/assistant.js", async importOriginal => {
   const actual = await importOriginal<typeof assistantModule>();
   return { ...actual,
     startAssistantHistoryCleanup: (...args: Parameters<typeof actual.startAssistantHistoryCleanup>) => {
-      probe.events.push("history-timer");
+      probe.mark("history-timer");
       return actual.startAssistantHistoryCleanup(...args);
     },
     composeAssistant: (options: ComposeOptions) => {
       probe.options = options;
       const composed = actual.composeAssistant(options), { assistant, chains, watcher } = composed;
       return Object.freeze({ ...composed,
-        assistant: Object.freeze({ ...assistant, resumeQueuedTurns: () => { probe.events.push("resume"); assistant.resumeQueuedTurns(); } }),
-        chains: chains === undefined ? undefined : Object.freeze({ ...chains, settleInterrupted: () => { probe.events.push("chains-settled"); chains.settleInterrupted(); } }),
-        watcher: watcher === undefined ? undefined : Object.freeze({ ...watcher, reconcile: () => { probe.events.push("watch-reconcile"); watcher.reconcile(); } }) });
+        assistant: Object.freeze({ ...assistant, resumeQueuedTurns: () => { probe.mark("resume"); assistant.resumeQueuedTurns(); } }),
+        chains: chains === undefined ? undefined : Object.freeze({ ...chains, settleInterrupted: () => { probe.mark("chains-settled"); chains.settleInterrupted(); } }),
+        watcher: watcher === undefined ? undefined : Object.freeze({ ...watcher, reconcile: () => { probe.mark("watch-reconcile"); watcher.reconcile(); } }) });
     } };
 });
 
 vi.mock("../../../../../src/backend/transports/http/http-server.js", async importOriginal => {
   const actual = await importOriginal<typeof httpServerModule>();
-  return { ...actual, startDashboardHttpServer: (deps: Parameters<typeof actual.startDashboardHttpServer>[0]) => {
-    probe.events.push("mount");
+  return { ...actual, startDashboardHttpServer: async (deps: Parameters<typeof actual.startDashboardHttpServer>[0]) => {
+    probe.mark("mount");
     probe.onMount?.();
-    return actual.startDashboardHttpServer(deps);
+    const server = await actual.startDashboardHttpServer(deps);
+    probe.mark("mounted");
+    return server;
   } };
 });
 
@@ -54,6 +64,8 @@ function resetProbe() {
   probe.events.length = 0;
   probe.options = undefined;
   probe.onMount = undefined;
+  probe.watchTimers = () => 0;
+  probe.seenWatchTimers = 0;
 }
 
 function composedOptions(): ComposeOptions {
@@ -114,10 +126,13 @@ it("serves exactly the served workflows and pins their facts after the first goo
 it("sends the selected model and effort, records the profile epoch and refuses a preference for another epoch", async () => {
   resetProbe();
   await withServedAssistant(async ({ context, transport, clock, origin, originalFetch, post }) => {
+    transport.setModels({ models: [{ slug: "gpt-6.1-sol", display_name: "GPT-6.1 Sol", visibility: "list" },
+      { slug: "gpt-6.1-terra", display_name: "GPT-6.1 Terra", visibility: "list" }] });
     const read = async () => AssistantModelPreferenceViewSchema.parse(await (await originalFetch(`${origin}/api/v1/assistant/model-preference`)).json());
     const view = await read();
     assert.deepEqual({ profileId: view.profileId, epoch: view.epoch }, { profileId: context.admission.profileBinding.profileId, epoch: context.profileEpoch });
-    const preference = { ...view.preference, effort: view.preference.effort === "high" ? "light" as const : "high" as const };
+    assert.notEqual(view.preference.slug, "gpt-6.1-terra");
+    const preference = { slug: "gpt-6.1-terra", effort: view.preference.effort === "high" ? "light" as const : "high" as const };
     const command = { commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID,
       source: "dashboard-assistant-model-preference", family: "assistant-model-preference", type: "set-assistant-model-preference",
       target: { profileId: view.profileId, epoch: view.epoch, expectedRevision: view.revision }, payload: preference };
@@ -130,7 +145,7 @@ it("sends the selected model and effort, records the profile epoch and refuses a
     await client.assistantRespond({ conversationId, expectedRevision: 1, messageId: randomUUID(), message: "Hello" });
     assert.equal(requests.length, 1);
     assert.deepEqual({ model: requests[0]?.model, effort: requests[0]?.reasoning.effort },
-      { model: preference.slug, effort: ASSISTANT_PROVIDER_EFFORTS[preference.effort] });
+      { model: "gpt-6.1-terra", effort: ASSISTANT_PROVIDER_EFFORTS[preference.effort] });
     const messages = context.database.authority.assistantHistory.conversation(conversationId, clock.now().toISOString())?.messages ?? [];
     const accepted = messages.map(message => message.payload.recording).find(recording => recording.kind === "accepted-turn");
     assert.ok(accepted?.kind === "accepted-turn", JSON.stringify(messages));
@@ -147,52 +162,69 @@ it("sends the selected model and effort, records the profile epoch and refuses a
   });
 });
 
+async function startPlannedRun(origin: string, post: ServedAssistantFixture["post"], clock: ServedAssistantFixture["clock"], emplId: string) {
+  const workflowId = "person-lookup";
+  const plan = await createDashboardClient({ baseUrl: origin }).submitStartPlan({ workflowId, submissions: [{ emplId }], dryRun: false,
+    browserMode: "headless", captureBrowserScreenshots: false });
+  assert.deepEqual({ planned: plan.planned.length, refused: plan.refused }, { planned: 1, refused: [] });
+  const commandId = randomUUID();
+  const started = CommandResultSchema.parse(await post("commands", { family: "start", type: "start-run", commandId, requestedAt: clock.now().toISOString(),
+    requestedBy: LOCAL_OPERATOR_ACTOR_ID, source: "dashboard", target: { workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion },
+    payload: plan.fingerprints }));
+  assert.ok(started.state === "applied", JSON.stringify(started));
+  const runIds = started.affectedTargets.flatMap(target => target.family === "run" ? [target.runId] : []);
+  assert.equal(runIds.length, 1);
+  return { commandId, startPlanId: plan.startPlanId, runIds };
+}
+
+let lastPid = 7002;
+const nextPid = () => { lastPid += 1; return lastPid; };
+
 it("excludes a start's own runs from the duplicate guard only for the command that consumed its plan", async () => {
   resetProbe();
   await withServedAssistant(async ({ clock, origin, post }) => {
     const { guard } = composedOptions().starts, workflowId = "person-lookup";
-    const plan = await createDashboardClient({ baseUrl: origin }).submitStartPlan({ workflowId, submissions: [{ emplId: EXECUTOR_EID }], dryRun: false,
-      browserMode: "headless", captureBrowserScreenshots: false });
-    assert.deepEqual({ planned: plan.planned.length, refused: plan.refused }, { planned: 1, refused: [] });
-    const commandId = randomUUID();
-    const started = CommandResultSchema.parse(await post("commands", { family: "start", type: "start-run", commandId, requestedAt: clock.now().toISOString(),
-      requestedBy: LOCAL_OPERATOR_ACTOR_ID, source: "dashboard", target: { workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion },
-      payload: plan.fingerprints }));
-    assert.ok(started.state === "applied", JSON.stringify(started));
-    const runIds = started.affectedTargets.flatMap(target => target.family === "run" ? [target.runId] : []);
-    assert.equal(runIds.length, 1);
-    const listed = (applying?: { commandId: string; startPlanId: string }) => guard.runs(workflowId, applying).map(row => row.envelope.runId);
-    assert.deepEqual(listed().filter(id => runIds.includes(id)), runIds);
-    assert.deepEqual(listed({ commandId: randomUUID(), startPlanId: plan.startPlanId }).filter(id => runIds.includes(id)), runIds);
-    assert.deepEqual(listed({ commandId, startPlanId: plan.startPlanId }).filter(id => runIds.includes(id)), []);
-  }, { spawn: request => new ScriptedWorkerChild(7003, request, { ready: false, exitOnStop: true, reply: () => ({ state: "done", result: null }) }) });
+    const own = await startPlannedRun(origin, post, clock, EXECUTOR_EID);
+    const other = await startPlannedRun(origin, post, clock, "10873699");
+    const both = [...own.runIds, ...other.runIds].sort();
+    const listed = (applying?: { commandId: string; startPlanId: string }) => guard.runs(workflowId, applying)
+      .map(row => row.envelope.runId).filter(id => both.includes(id)).sort();
+    assert.deepEqual(listed(), both);
+    assert.deepEqual(listed({ commandId: randomUUID(), startPlanId: own.startPlanId }), both);
+    assert.deepEqual(listed({ commandId: own.commandId, startPlanId: other.startPlanId }), both);
+    assert.deepEqual(listed({ commandId: own.commandId, startPlanId: own.startPlanId }), other.runIds);
+  }, { spawn: request => new ScriptedWorkerChild(nextPid(), request, { ready: false, exitOnStop: true, reply: () => ({ state: "done", result: null }) }) });
 });
 
-it("settles interrupted sends and reclaims expired chats before mount, then starts timers, resumes queued turns and polls watches", async () => {
+it("settles interrupted sends and reclaims expired chats before mount, starts both timers after mount completes, then resumes queued turns and polls watches", async () => {
   resetProbe();
+  const intervals = vi.spyOn(globalThis, "setInterval");
+  probe.watchTimers = () => intervals.mock.calls.filter(([callback, ms]) => ms === 1000 && callback.toString().includes("reconcileWatches")).length;
   const interrupted = randomUUID(), expired = randomUUID();
   const atMount: { delivery?: string; expiredPresent?: boolean; events?: string[] } = {};
-  await withServedAssistant(async ({ context, origin }) => {
-    assert.deepEqual(atMount, { delivery: "delivery-unknown", expiredPresent: false, events: ["chains-settled", "watch-reconcile", "mount"] });
-    assert.deepEqual(probe.events.slice(0, 5), ["chains-settled", "watch-reconcile", "mount", "history-timer", "resume"]);
-    const reconciled = () => probe.events.filter(event => event === "watch-reconcile").length, before = reconciled();
-    await createDashboardClient({ baseUrl: origin }).assistantHistoryWrite?.({ operation: "create", conversationId: randomUUID(), title: "Chat" });
-    await vi.waitFor(() => assert.ok(reconciled() > before), { timeout: 5_000, interval: 50 });
-    assert.equal(conversationStored(context, expired), false);
-  }, undefined, undefined, (context, clock) => {
-    context.database.bindAssistantEpoch(() => context.profileEpoch);
-    const history = context.database.authority.assistantHistory, now = clock.now().toISOString();
-    assert.equal(history.apply({ operation: "create", conversationId: interrupted, title: "Chat" }, now).state, "saved");
-    assert.equal(history.accept({ conversationId: interrupted, expectedRevision: 1, messageId: randomUUID(), text: "Explain", modelText: "Explain",
-      subjectRef: null, attachments: [], proposalAnswer: null, now }).state, "accepted");
-    const old = new Date(clock.now().getTime() - ASSISTANT_CHAT_TTL_MS - 60_000).toISOString();
-    assert.equal(history.apply({ operation: "create", conversationId: expired, title: "Old" }, old).state, "saved");
-    assert.equal(conversationStored(context, expired), true);
-    probe.onMount = () => {
-      const at = clock.now().toISOString();
-      atMount.delivery = history.conversation(interrupted, at)?.messages[0]?.delivery;
-      atMount.expiredPresent = conversationStored(context, expired);
-      atMount.events = [...probe.events];
-    };
-  });
+  try {
+    await withServedAssistant(async ({ context, origin }) => {
+      assert.deepEqual(atMount, { delivery: "delivery-unknown", expiredPresent: false, events: ["chains-settled", "watch-reconcile", "mount"] });
+      assert.deepEqual(probe.events.slice(0, 7), ["chains-settled", "watch-reconcile", "mount", "mounted", "history-timer", "watch-timer", "resume"]);
+      const reconciled = () => probe.events.filter(event => event === "watch-reconcile").length, before = reconciled();
+      await createDashboardClient({ baseUrl: origin }).assistantHistoryWrite?.({ operation: "create", conversationId: randomUUID(), title: "Chat" });
+      await vi.waitFor(() => assert.ok(reconciled() > before), { timeout: 5_000, interval: 50 });
+      assert.equal(conversationStored(context, expired), false);
+    }, undefined, undefined, (context, clock) => {
+      context.database.bindAssistantEpoch(() => context.profileEpoch);
+      const history = context.database.authority.assistantHistory, now = clock.now().toISOString();
+      assert.equal(history.apply({ operation: "create", conversationId: interrupted, title: "Chat" }, now).state, "saved");
+      assert.equal(history.accept({ conversationId: interrupted, expectedRevision: 1, messageId: randomUUID(), text: "Explain", modelText: "Explain",
+        subjectRef: null, attachments: [], proposalAnswer: null, now }).state, "accepted");
+      const old = new Date(clock.now().getTime() - ASSISTANT_CHAT_TTL_MS - 60_000).toISOString();
+      assert.equal(history.apply({ operation: "create", conversationId: expired, title: "Old" }, old).state, "saved");
+      assert.equal(conversationStored(context, expired), true);
+      probe.onMount = () => {
+        const at = clock.now().toISOString();
+        atMount.delivery = history.conversation(interrupted, at)?.messages[0]?.delivery;
+        atMount.expiredPresent = conversationStored(context, expired);
+        atMount.events = [...probe.events];
+      };
+    });
+  } finally { intervals.mockRestore(); }
 });
