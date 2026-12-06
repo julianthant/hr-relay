@@ -643,6 +643,9 @@
       "privateImporters": [
         "src/backend/storage/sqlite/authority-database.ts",
         "src/backend/storage/sqlite/authority-repositories/command-journal.ts",
+        "src/backend/storage/sqlite/authority-repositories/delegation-dependencies.ts",
+        "src/backend/storage/sqlite/authority-repositories/delegation-operations.ts",
+        "src/backend/storage/sqlite/authority-repositories/delegation-read-memo.ts",
         "src/backend/storage/sqlite/authority-repositories/diagnostic-bundles.ts",
         "src/backend/storage/sqlite/authority-repositories/duo-ceremony-leases.ts",
         "src/backend/storage/sqlite/authority-repositories/evidence-receipts.ts",
@@ -650,10 +653,15 @@
         "src/backend/storage/sqlite/authority-repositories/lifecycle-journal.ts",
         "src/backend/storage/sqlite/authority-repositories/native-reads.ts",
         "src/backend/storage/sqlite/authority-repositories/notifications.ts",
+        "src/backend/storage/sqlite/authority-repositories/run-admission.ts",
+        "src/backend/storage/sqlite/authority-repositories/run-claims.ts",
         "src/backend/storage/sqlite/authority-repositories/run-outcome-records.ts",
+        "src/backend/storage/sqlite/authority-repositories/run-rows.ts",
         "src/backend/storage/sqlite/authority-repositories/run-sessions.ts",
         "src/backend/storage/sqlite/authority-repositories/start-plans.ts",
-        "src/backend/storage/sqlite/authority-repositories/worker-pools.ts"
+        "src/backend/storage/sqlite/authority-repositories/worker-pools.ts",
+        "src/backend/storage/sqlite/authority-repositories/write-intent-rows.ts",
+        "src/backend/storage/sqlite/authority-repositories/write-intents.ts"
       ],
       "frozenImports": []
     },
