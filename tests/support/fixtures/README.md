@@ -71,6 +71,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/explorer-seams.ts` | explorer seams |
 | `fixtures/image-geometry.ts` | image geometry |
 | `fixtures/intake-kernel-seams.ts` | intake kernel seams |
+| `fixtures/intake-roster-fixture.ts` | synthetic roster CSV bytes for intake upload suites |
 | `fixtures/intake-workflow-fixture.ts` | intake workflow fixture |
 | `fixtures/integration/separations-run-fixtures.ts` | canonical Separations run fixtures |
 | `fixtures/integration/settings-runtime-corruption-fixtures.ts` | settings runtime corruption fixtures |
@@ -214,6 +215,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `processes/worker-stub-cli.ts` | worker stub cli |
 | `helpers/browser/session-factory-fixtures.ts` | fresh browser factory and worker session runtime |
 | `helpers/workflow/flow-task-fixtures.ts` | flow, graph and scenario task contracts |
+| `helpers/backend/intake-service-surface.ts` | deferred intake service, command kernel and queue projection over an isolated authority; registers the caller's cleanup hooks |
 | `helpers/intake/work-study-fixtures.ts` | WorkStudy projection and manifest input |
 | `helpers/dashboard/activity-report-fixtures.ts` | empty and populated Activity report input |
 

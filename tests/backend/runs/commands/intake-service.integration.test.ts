@@ -7,10 +7,10 @@ import { z } from "zod";
 import { createIntakeParser, type PreparedIntakeParser } from "../../../../src/backend/processing/spreadsheet/intake-parser.js";
 import { INTAKE_UPLOAD_MAX_BYTES } from "../../../../src/backend/runs/commands/intake-service.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
+import { ROSTER_CSV } from "../../../support/fixtures/intake-roster-fixture.js";
 import { INTAKE_FIXTURE_WORKFLOW_ID } from "../../../support/fixtures/intake-workflow-fixture.js";
 import { CONFIG_SNAPSHOT, NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import {
-  ROSTER_CSV,
   commandId,
   intakeSurfaces,
   uploadRoster,

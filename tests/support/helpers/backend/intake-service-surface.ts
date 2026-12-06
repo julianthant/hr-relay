@@ -22,21 +22,13 @@ import {
   intakeFixtureDescriptor,
   intakeFixtureProjection,
 } from "../../fixtures/intake-workflow-fixture.js";
+import { ROSTER_CSV } from "../../fixtures/intake-roster-fixture.js";
 import { CONFIG_SNAPSHOT, NOW, UUID_1 } from "../../fixtures/phase1c-contract-fixtures.js";
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
 import { createProfileFixtureSet, type BoundProfileStorageFixture } from "../admission-fixture.js";
 import { sqliteRunReader } from "../canonical-run-reader.js";
 import { AuthorityDatabase } from "../synthetic-storage-admission.js";
 import { unusedWorkerPool } from "./unused-worker-pool.js";
-
-export const ROSTER_CSV = [
-  "Work-study roster,,",
-  "Employee ID#,Effective Date,Dept",
-  "10456712,07/01/2026,Housing Dining Hospitality",
-  "10-4567,07/01/2026,Housing Dining Hospitality",
-  "10998801,07/01/2026,Student Affairs",
-  "",
-].join("\n");
 
 let commandSequence = 0;
 export function commandId(): string {
