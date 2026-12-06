@@ -174,8 +174,10 @@ describe("control-command-single-path", () => {
   });
 
   it("refuses prohibited audit authority in the same-person restore candidate", () => {
-    const source = readFileSync(join(REPO_ROOT, "src/backend/storage/sqlite/same-person-restore-candidate.ts"), "utf8");
-    assert.ok(!source.includes("commandAudits"));
+    const path = "src/backend/storage/sqlite/same-person-restore-candidate.ts";
+    const source = readFileSync(join(REPO_ROOT, path), "utf8");
+    const commandSources = readCommandScopeSources();
+    assert.deepEqual(commandAuthorityViolations(path, source, commandSources), []);
     const additions = [
       'function probe(repo: any) { repo.commandAudits.insert({}); }',
       'function probe(repo: any) { return repo.commandAudits.findByCommand("other"); }',
@@ -186,11 +188,12 @@ describe("control-command-single-path", () => {
       'function probe(repo: any) { const audit = repo.commandAudits; return audit; }',
       'export function probe(repo: any) { return repo.commandAudits.get("other"); }',
     ];
-    for (const addition of additions) {
-      const bad = `${source}\n${addition}`;
-      assert.notEqual(bad, source);
-      assert.ok(bad.includes("commandAudits"), "unrelated audit authority must remain visible");
-    }
+    const refusals = additions.map(addition => {
+      const candidate = `${source}\n${addition}`;
+      assert.notEqual(candidate, source);
+      return commandAuthorityViolations(path, candidate, commandSources);
+    });
+    assert.deepEqual(refusals, additions.map(() => [`${path} reaches commandAudits outside the command kernel`]));
   });
 
   it("keeps the command journal, audit, and start-plan consumption on exactly one executing path", () => {
