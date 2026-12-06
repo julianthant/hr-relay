@@ -3,10 +3,13 @@ import { randomUUID } from "node:crypto";
 import { afterEach, it, vi } from "vitest";
 import { createOperatorProjection, queueDaySnapshotRun } from "../../../../src/backend/app/composition/dashboard/queue.js";
 import * as recordMemberReads from "../../../../src/backend/runs/queries/ocr-record-members.js";
+import * as delegationAuthority from "../../../../src/backend/storage/sqlite/delegation-authority.js";
 import * as changeAdmission from "../../../../src/backend/storage/sqlite/authority-change-admission.js";
 import * as nativeRunRows from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../../src/backend/systems/ucpath/driver/fake.js";
+import { applyDashboardDayPatch } from "../../../../src/dashboard/client/index.js";
+import { advanceQueueRevision } from "../../../../src/models/dashboard/queue-revision.js";
 import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { instantOffsetOf, makeWorld, runRecordOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
@@ -18,6 +21,8 @@ import type { RunRecord } from "../../../../src/models/run/record.js";
 import type { RunQueueProjectionChange } from "../../../../src/backend/runs/projections/run-queue-projection.js";
 
 const ocrWorld = createOcrReviewWorld();
+const familyReadSpies = () => [vi.spyOn(delegationAuthority, "readQueueParents"), vi.spyOn(delegationAuthority, "readDelegationWaitState"),
+  vi.spyOn(recordMemberReads, "offeredOcrReview"), vi.spyOn(recordMemberReads, "hostedOcrRun"), vi.spyOn(recordMemberReads, "readQueueRecordMembers")];
 afterEach(ocrWorld.cleanup);
 
 async function closureValidations(work: () => void | Promise<unknown>): Promise<number> {
@@ -32,7 +37,7 @@ async function closureValidations(work: () => void | Promise<unknown>): Promise<
 async function authorityFoldWorld() {
   let position = 0;
   const world = await makeWorld({ runStateFacts: {
-    list: () => [], lastClaim: () => undefined, changes: () => ({ position, runIds: [] }),
+    list: () => [], lastClaim: () => undefined, changes: () => ({ position, runIds: [], evidenceRunIds: [] }),
   } });
   return {
     projection: world.projection,
@@ -85,7 +90,7 @@ it("folds lookup changes in a 122-run batch without rebuilding siblings or unrel
   let position = 0;
   const world = await makeWorld({ runStateFacts: {
     list: () => [], lastClaim: () => undefined,
-    changes: after => ({ position, runIds: after === position ? [] : [target.envelope.runId] }),
+    changes: after => ({ position, runIds: after === position ? [] : [target.envelope.runId], evidenceRunIds: [] }),
   } });
   try {
     const { authority, projection, runReader } = world;
@@ -204,11 +209,11 @@ it("publishes peer OCR lookups without validating the change closure or material
   }
 });
 
-it("restamps served heartbeat rows without family reads, sibling decodes or closure validation on main", async () => {
+it("advances served heartbeat rows by revision without family reads, sibling decodes or closure validation on main", async () => {
   const f = await pausedLookupFixture(["Example, Avery", "Example, Robin"]);
   using database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-observer" }, f.clock);
   using laneDatabase = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-lane" }, f.clock);
-  const { projection, day, surfaces, members } = coldOperatorProjections(f, database, laneDatabase);
+  const { projection, surfaces, members } = coldOperatorProjections(f, database, laneDatabase);
   const ocrId = f.run.envelope.runId;
   const lookup = await f.canonical.step(f.run, new AbortController().signal);
   assert.equal(lookup.outcome.state, "done");
@@ -223,17 +228,15 @@ it("restamps served heartbeat rows without family reads, sibling decodes or clos
   assert.equal(claimed.run.envelope.parent?.runId, ocrId);
   projection.ingestAuthority();
   const published = JSON.stringify(members());
-  const served = surfaces();
-  assert.ok(served.some(surface => surface.runId === claimedId));
-  projection.recordPublishedDay(day, served.map(surface => ({ runId: surface.runId, status: surface.status, startedAt: surface.startedAt,
-    row: JSON.stringify(surface) })));
 
   let claimGeneration = claimed.run.claimGeneration;
   for (const offset of [5_000, 10_000]) {
+    const before = surfaces().find(surface => surface.runId === claimedId);
+    assert.ok(before);
     const changes: RunQueueProjectionChange[] = [];
     const stop = projection.onChange(change => changes.push(change));
     const decode = vi.spyOn(nativeRunRows, "runRecordFromRow");
-    const recordMembers = vi.spyOn(recordMemberReads, "readQueueRecordMembers");
+    const family = familyReadSpies();
     try {
       const renewed = f.database.authority.runs.renewClaim({ runId: claimedId, claim: { workerId, claimGeneration },
         now: new Date(f.clock.nowMs() + offset).toISOString() });
@@ -243,18 +246,18 @@ it("restamps served heartbeat rows without family reads, sibling decodes or clos
       const familyIds = new Set([claimedId, ocrId, f.parentRun.envelope.runId]);
       assert.deepEqual(decode.mock.results.flatMap(result =>
         result.type === "return" && !familyIds.has(result.value.envelope.runId) ? [result.value.envelope.runId] : []), []);
-      assert.equal(recordMembers.mock.calls.length, 0);
+      assert.deepEqual(family.map(spy => spy.mock.calls.length), family.map(() => 0));
       assert.deepEqual(changes.map(change => change.kind), ["patch"]);
       const [change] = changes;
-      assert.ok(change?.kind === "patch" && change.patch.operation === "replace-queue-surface");
-      assert.equal(change.patch.target.runId, claimedId);
-      assert.equal(change.patch.replacement.rowRevision, renewed.run.version);
-      const commands = change.patch.replacement.actions.filter(action => action.kind === "command");
-      assert.ok(commands.length > 0);
-      for (const action of commands) assert.equal(action.expectedVersion, renewed.run.version);
-      assert.deepEqual(change.patch.replacement, JSON.parse(JSON.stringify(surfaces().find(surface => surface.runId === claimedId))));
+      assert.ok(change?.kind === "patch" && change.patch.operation === "advance-queue-revision");
+      assert.deepEqual(change.patch, { operation: "advance-queue-revision", target: { runId: claimedId, rowRevision: renewed.run.version },
+        updatedAt: renewed.run.updatedAt });
+      const after = surfaces().find(surface => surface.runId === claimedId);
+      assert.ok(after?.actions.some(action => action.kind === "command"));
+      assert.deepEqual(JSON.parse(JSON.stringify(advanceQueueRevision(before, { rowRevision: renewed.run.version, updatedAt: renewed.run.updatedAt }))),
+        JSON.parse(JSON.stringify(after)));
       assert.equal(projection.health().state, "live");
-    } finally { decode.mockRestore(); recordMembers.mockRestore(); stop(); }
+    } finally { decode.mockRestore(); for (const spy of family) spy.mockRestore(); stop(); }
   }
   assert.equal(JSON.stringify(members()), published);
 });
@@ -263,10 +266,8 @@ it("publishes a peer OCR review edit through the day read", async () => {
   const f = await ocrWorld.fixture({ record: true, release: true });
   using database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-observer" }, f.clock);
   using laneDatabase = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-lane" }, f.clock);
-  const { projection, day, surfaces } = coldOperatorProjections(f, database, laneDatabase);
-  const served = surfaces();
-  projection.recordPublishedDay(day, served.map(surface => ({ runId: surface.runId, status: surface.status, startedAt: surface.startedAt,
-    row: JSON.stringify(surface) })));
+  const { projection, surfaces } = coldOperatorProjections(f, database, laneDatabase);
+  surfaces();
   assert.equal(f.canonical.kernel.execute(f.command("correct-ocr-record", 1)).state, "applied");
   const kinds: string[] = [];
   const stop = projection.onChange(change => kinds.push(change.kind));
@@ -282,7 +283,7 @@ it("reads assistant attribution for fold patches without validating command fact
   const target = runRecordOf({ seed: 2 });
   const world = await makeWorld({ runStateFacts: {
     list: () => [], lastClaim: () => undefined,
-    changes: after => ({ position, runIds: after === position ? [] : [target.envelope.runId] }),
+    changes: after => ({ position, runIds: after === position ? [] : [target.envelope.runId], evidenceRunIds: [] }),
   } });
   try {
     const { authority, projection } = world;
@@ -303,7 +304,7 @@ it("settles a background poll after an unrelated heartbeat without listing the l
   let runId = uuidOf(1);
   const world = await makeWorld({ runStateFacts: {
     list: () => [], lastClaim: () => undefined,
-    changes: after => ({ position, runIds: after === position ? [] : [runId] }),
+    changes: after => ({ position, runIds: after === position ? [] : [runId], evidenceRunIds: [] }),
   } });
   try {
     const { authority, projection, runReader, clock, changes } = world;
@@ -353,14 +354,14 @@ it("publishes repeated non-OCR fan-out commits through the day read without fami
   let changed = uuidOf(2);
   const world = await makeWorld({ runStateFacts: {
     list: () => [], lastClaim: () => undefined,
-    changes: after => ({ position, runIds: after === position ? [] : [changed] }),
+    changes: after => ({ position, runIds: after === position ? [] : [changed], evidenceRunIds: [] }),
   } });
   try {
     const { authority, projection, runReader } = world;
     authority.put(runRecordOf({ seed: 1, shape: "operation" }));
     for (let seed = 2; seed < 32; seed += 1) authority.put(runRecordOf({ seed, parentSeed: 1, shape: "operation-member" }));
     const ports = Object.fromEntries(FAMILY_PORTS.map(name => [name, vi.fn(() => undefined)]));
-    Object.assign(authority, { requiresDaySnapshot: queueDaySnapshotRun, runEvidenceRevision: () => 1, ...ports });
+    Object.assign(authority, { requiresDaySnapshot: queueDaySnapshotRun, ...ports });
     projection.rebuildFromAuthority();
     const list = vi.spyOn(runReader, "list");
     const read = vi.spyOn(runReader, "read");
@@ -385,42 +386,45 @@ it("publishes repeated non-OCR fan-out commits through the day read without fami
   }
 });
 
-it("publishes a heartbeat through the day read when the member sits on another day than its holder", async () => {
+it("advances inline and linked members on another day than their holder without a day read", async () => {
   let position = 0;
   const world = await makeWorld({ runStateFacts: {
     list: () => [], lastClaim: () => undefined,
-    changes: after => ({ position, runIds: after === position ? [] : [uuidOf(2), uuidOf(3)] }),
+    changes: after => ({ position, runIds: after === position ? [] : [uuidOf(2), uuidOf(3)], evidenceRunIds: [] }),
   } });
   try {
     const { authority, projection } = world;
-    const running = (day: number, elapsedMs: number) => ({ state: "running", workerId: "person-lookup-worker-1", currentNodeId: "lookup",
-      claimedAt: instantOffsetOf(day), heartbeatAt: instantOffsetOf(day, elapsedMs) });
-    const member = (seed: number, day: number, version: number, elapsedMs: number) => runRecordOf({ seed, parentSeed: 1,
-      shape: "operation-member", enqueuedAt: instantOffsetOf(day), claimGeneration: 1, version, lifecycle: running(day, elapsedMs) });
+    const running = (elapsedMs: number) => ({ state: "running", workerId: "person-lookup-worker-1", currentNodeId: "lookup",
+      claimedAt: instantOffsetOf(1), heartbeatAt: instantOffsetOf(1, elapsedMs) });
+    const member = (seed: number, shape: "operation-member" | "single", version: number) => runRecordOf({ seed, parentSeed: 1, shape,
+      enqueuedAt: instantOffsetOf(1), claimGeneration: 1, version, lifecycle: running(version * 5_000) });
     authority.put(runRecordOf({ seed: 1, shape: "operation" }));
-    authority.put(member(2, 0, 1, 0));
-    authority.put(member(3, 1, 1, 0));
-    Object.assign(authority, { requiresDaySnapshot: queueDaySnapshotRun, runEvidenceRevision: () => 1 });
+    authority.put(member(2, "operation-member", 1));
+    authority.put(member(3, "single", 1));
+    Object.assign(authority, { requiresDaySnapshot: queueDaySnapshotRun });
     projection.rebuildFromAuthority();
-    const heartbeat = (version: number) => {
-      for (const day of [0, 1].map(offset => searchPartitionDay(new Date(instantOffsetOf(offset))))) {
-        projection.recordPublishedDay(day, projection.buildDashboardDayWire(day).queueSurfaces.map(surface => ({ runId: surface.runId,
-          status: surface.status, startedAt: surface.startedAt, row: JSON.stringify(surface) })));
-      }
-      authority.put(member(2, 0, version, version * 5_000));
-      authority.put(member(3, 1, version, version * 5_000));
+    const days = [0, 1].map(offset => searchPartitionDay(new Date(instantOffsetOf(offset))));
+    let held = days.map(day => projection.buildDashboardDayWire(day));
+    for (const version of [2, 3]) {
+      authority.put(member(2, "operation-member", version));
+      authority.put(member(3, "single", version));
       position += 1;
       const changes: RunQueueProjectionChange[] = [];
       const stop = projection.onChange(change => changes.push(change));
       try { projection.ingestAuthority(); } finally { stop(); }
-      return changes;
-    };
-    heartbeat(2);
-    const changes = heartbeat(3);
-    assert.deepEqual(changes.map(change => change.kind), ["patch", "snapshot"]);
-    const [patch] = changes;
-    assert.ok(patch?.kind === "patch" && patch.patch.operation === "replace-queue-surface");
-    assert.equal(patch.patch.target.runId, uuidOf(2));
-    assert.equal(patch.patch.replacement.rowRevision, 3);
+      assert.deepEqual(changes.map(change => change.kind === "patch" ? change.patch.operation : change.kind),
+        ["advance-queue-revision", "advance-queue-revision"]);
+      held = held.map(day => changes.reduce((current, change) => change.kind === "patch" ? applyDashboardDayPatch(current, change.patch) : current, day));
+      held.forEach((day, index) => {
+        const rebuilt = projection.buildDashboardDayWire(days[index] ?? "");
+        assert.deepEqual(JSON.parse(JSON.stringify(day.queueSurfaces)), JSON.parse(JSON.stringify(rebuilt.queueSurfaces)));
+      });
+    }
+    const inline = held.flatMap(day => day.queueSurfaces).filter(surface => surface.runId === uuidOf(2));
+    assert.ok(inline.length > 0);
+    for (const surface of inline) {
+      assert.equal(surface.rowRevision, 3);
+      for (const action of surface.actions) if (action.kind === "command") assert.equal(action.expectedVersion, 3);
+    }
   } finally { await world.dispose(); }
 });
