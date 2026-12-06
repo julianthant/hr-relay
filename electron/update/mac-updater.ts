@@ -78,9 +78,9 @@ export class MacUpdater {
     if (process.arch !== "arm64" && process.arch !== "x64") return;
     const { executable, version, resources } = this.#host;
     const { signal } = this.#cancel;
-    const releaseUrl = macReleaseUrl({ argv: process.argv, loopbackFeed: await carriesLoopbackFeedMarker(resources) });
     const bundle = await installedMacBundle(executable, version, signal);
     const installedIdentity = await macBundleIdentity(bundle);
+    const releaseUrl = macReleaseUrl({ argv: process.argv, loopbackFeed: await carriesLoopbackFeedMarker(resources) });
     const publicKey = createPublicKey(await readFile(join(resources, "release-signing-ed25519.pub.pem")));
     const update = await prepareMacUpdate({ installedBundle: bundle, installedVersion: this.#pending?.update.version ?? version,
       arch: process.arch, publicKey, releaseUrl, signal });
