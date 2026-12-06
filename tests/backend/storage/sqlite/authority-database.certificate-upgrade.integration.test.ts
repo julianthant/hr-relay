@@ -39,7 +39,7 @@ it("authenticates a historical certificate after a forward upgrade and verifies 
     const operation = fixture.acquireRestore();
     const backup = await (async () => {
       try {
-        const owner = await fixture.machine.forStoppedProfileUpgrade(profileBrowserClosure, fixture.claim, operation, systemClock, hostFacts);
+        const owner = await fixture.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, fixture.claim, operation, systemClock, hostFacts);
         try {
           const closure = await prepareStoppedBackupClosure(profileBrowserClosure, owner, operation, systemClock, fixture.processLockRoot);
           const backed = await backupStoppedAuthority(closure, owner, fixture.stateRoot, systemClock, fixture.processLockRoot, operation, "schema-migration");

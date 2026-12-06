@@ -49,7 +49,7 @@ function openStoppedStartupRecovery(access: StoppedOpenAccess, admission: Runtim
 
 function openFixedLayoutSource(access: StoppedOpenAccess, ...args: [machine: RuntimeAdmission, admission: RuntimeAdmission, clock: Clock, slowOperation?: SlowOperationHook]): AuthorityDatabase {
   const [machine, admission, clock, slowOperation] = args;
-  admission.assertReadyStoppedProfileLayoutOwner(machine);
+  admission.upgrade.assertReadyStoppedProfileLayoutOwner(machine);
   return access.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 250,
     migrationOwner: "fixed-layout-source", openMode: "storage-doctor-read-only-no-migrate" }, { clock, purpose: "stopped-layout-source", slowOperation });
 }

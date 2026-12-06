@@ -38,7 +38,7 @@ function assertConversionBackup({ admission, backup, verifyBackup, expectedFinge
 
 export function convertEvidenceSchemas(input: ConversionInput): void {
   const { admission, descriptors, processLockRoot, clock, expectedFingerprint, backup } = input;
-  admission.assertStoppedProtectedSettingsUpgrade();
+  admission.upgrade.assertStoppedProtectedSettingsUpgrade();
   const path = join(admission.stateRoot, "state.db");
   requireStoppedUpgradeSource(admission, path, processLockRoot, clock);
   const plan = input.inspect(admission, descriptors);
@@ -52,7 +52,7 @@ export function convertEvidenceSchemas(input: ConversionInput): void {
     planDigest: evidenceSchemaPlanDigest(expectedFingerprint, conversion),
     evidenceSchemas: conversion, backup: { manifestPath: `backups/authority/${backup.manifest.backupFileName}.manifest.json`, sha256: backup.manifest.sha256, authorityGeneration: plan.inspection.authorityGeneration },
     by: LOCAL_OPERATOR_ACTOR_ID, recordedAt: clock.now().toISOString() });
-  const record = AuthorityEvidenceSchemaUpgradeRecordSchema.parse({ ...statement, evidenceSchemaMac: admission.sealStoppedEvidenceSchemaConversion(statement) });
+  const record = AuthorityEvidenceSchemaUpgradeRecordSchema.parse({ ...statement, evidenceSchemaMac: admission.upgrade.sealStoppedEvidenceSchemaConversion(statement) });
   const database = new DatabaseSync(existingDatabaseLocation(path), { enableForeignKeyConstraints: true, timeout: 250 });
   let primary: { error: unknown } | undefined;
   try {
@@ -71,14 +71,14 @@ type ConversionCommit = Pick<ConversionInput, "admission" | "expectedFingerprint
 function commitEvidenceSchemaConversion(database: DatabaseSync, { admission, path, expectedFingerprint, backup, record }: ConversionCommit): void {
   database.exec("BEGIN EXCLUSIVE");
   try {
-    admission.assertStoppedProtectedSettingsUpgrade();
+    admission.upgrade.assertStoppedProtectedSettingsUpgrade();
     if (inspectStoppedTransaction(database, path, CURRENT_AUTHORITY_SCHEMA_VERSION).authorityContentFingerprint !== expectedFingerprint)
       throw new Error("evidence-schema-conversion-source-changed");
     assertAuthorityUpgradeAppend(database, { type: "convert-evidence", id: record.evidenceSchemas.id }, record.phase);
     database.prepare("INSERT INTO database_upgrades(id,upgrade_id,phase,backup_digest,payload_json,created_at) VALUES(?,?,?,?,?,?)")
       .run(record.recordKey, record.upgradeId, record.phase, backup.manifest.sha256, canonicalJsonStringify(record), record.recordedAt);
     const inspection = inspectNativeAuthority(database);
-    admission.assertStoppedProtectedSettingsUpgrade();
+    admission.upgrade.assertStoppedProtectedSettingsUpgrade();
     commitVerifiedUpgrade(database, path, inspection);
   } catch (error) {
     try { database.exec("ROLLBACK"); }

@@ -196,7 +196,7 @@ export function verifiedEvidenceSchemaRecords(database: DatabaseSync, admission:
   const records = new Map<EvidenceSchemaConversion["id"], AuthorityEvidenceSchemaUpgradeRecord>();
   const journal = readAuthorityUpgradeJournal(database);
   for (const stored of journal.journal === "settled" ? journal.evidence : []) {
-    admission.assertEvidenceSchemaConversion(stored);
+    admission.upgrade.assertEvidenceSchemaConversion(stored);
     const record = AuthorityEvidenceSchemaUpgradeRecordSchema.parse(stored), conversion = record.evidenceSchemas;
     if (records.has(conversion.id)) throw new Error("evidence-schema-conversion-duplicate");
     if (record.toSchemaVersion > readIntPragma(database, "user_version")
@@ -227,17 +227,17 @@ export function migrateStoppedAuthority(database: DatabaseSync, clock: Clock, ad
   requireRuntimeAdmission(admission);
   const version = readIntPragma(database, "user_version");
   if (version === CURRENT_AUTHORITY_SCHEMA_VERSION) return inspectNormalAuthority(database);
-  const purpose = admission.assertProfileMigration(path, version);
+  const purpose = admission.upgrade.assertProfileMigration(path, version);
   const binding = admission.profileBinding;
   if (!isSupportedStoppedAuthoritySchemaVersion(version)) throw new AuthoritySchemaVersionError(version);
   database.exec("BEGIN EXCLUSIVE");
   try {
-    admission.assertProfileMigration(path, version);
+    admission.upgrade.assertProfileMigration(path, version);
     if (readIntPragma(database, "application_id") !== AUTHORITY_APPLICATION_ID) throw new Error("authority-application-mismatch");
     const fingerprint = inspectStoppedTransaction(database, path, version).authorityContentFingerprint;
     const meta = readMetaRow(database);
     if (meta.schema_version !== version) throw new Error("authority-schema-metadata-mismatch");
-    admission.assertProfileMigration(path, version, fingerprint);
+    admission.upgrade.assertProfileMigration(path, version, fingerprint);
     if (expectedFingerprint !== undefined && fingerprint !== expectedFingerprint) throw new Error("source-changed: re-plan upgrade");
     if (backup === undefined || expectedFingerprint === undefined) throw new Error("upgrade-verified-backup-required");
     if (purpose === "ready") {
@@ -249,7 +249,7 @@ export function migrateStoppedAuthority(database: DatabaseSync, clock: Clock, ad
     if (backup.manifest.schemaVersion !== version || backup.manifest.authorityContentFingerprint !== fingerprint
       || backup.manifest.authorityGeneration !== meta.authority_generation) throw new Error("source-changed: upgrade backup differs from source");
     const planDigest = deriveAuthorityUpgradePlanDigest(version, fingerprint);
-    const logout = admission.stoppedUpgradeLogout();
+    const logout = admission.upgrade.stoppedUpgradeLogout();
     if (logout?.settlement !== undefined && fingerprint !== logout.settlement.before && fingerprint !== logout.settlement.after) throw new Error("profile-startup-logout-source-changed");
     applyAuthorityMigrationsAfter(database, version, { now: clock.now().toISOString(), binding, captureFile: ref => inspectArtifactDeletionFile(admission, ref),
       logRoot: dirname(path) });
