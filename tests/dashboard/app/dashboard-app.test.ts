@@ -884,10 +884,14 @@ describe_m2('real mounted dashboard through the typed mock transport', () => {
   for (const stored of [false, true]) it_m2(`settles an ordinary save whose reply was lost from its read-back (${stored ? "stored" : "not stored"})`, async () => {
     const commands: unknown[] = [];
     const authority = await syntheticSettingsAuthority(); disposers.push(authority.close);
+    let readbackStarted = false;
     const readback = Promise.withResolvers<void>(); disposers.push(() => readback.resolve());
     const h = await mount({ search: "settings=performance", settingsRead: async () => {
       const document = authority.read();
-      if (stored && commands.length > 0) await readback.promise;
+      if (commands.length > 0) {
+        readbackStarted = true;
+        await readback.promise;
+      }
       return document;
     }, command: body => {
       commands.push(body);
@@ -907,16 +911,19 @@ describe_m2('real mounted dashboard through the typed mock transport', () => {
       descriptor.set.call(input, "240");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await act_m2(async () => input.blur()); await settle();
+    await act_m2(async () => input.blur());
+    await vi_m1.waitFor(() => assert_m2.equal(readbackStarted, true), { timeout: 3000 });
     assert_m2.equal(liveToasts().length, 0, "nothing is shown while the save is read back");
+    const row = input.closest("[data-settings-path]");
     if (stored) {
-      const row = input.closest("[data-settings-path]");
       assert_m2.ok(row);
       assert_m2.ok(row.querySelector('[role="status"][aria-label="Saving"]'));
-      await act_m2(async () => readback.resolve());
+    }
+    await act_m2(async () => readback.resolve());
+    if (stored) {
       await vi_m1.waitFor(async () => {
-        await settle();
-        assert_m2.equal(row.querySelector('[role="status"][aria-label="Saving"]') === null, true);
+        await act_m2(async () => {});
+        assert_m2.equal(row?.querySelector('[role="status"][aria-label="Saving"]') === null, true);
       }, { timeout: 3000 });
     } else await settledToast(/Settings weren't saved/u);
     const toasts = liveToasts();
@@ -926,7 +933,7 @@ describe_m2('real mounted dashboard through the typed mock transport', () => {
     assert_m2.equal([...document.querySelectorAll("button")].some(candidate => candidate.textContent === "Retry exact attempt"), false);
     assert_m2.equal(input.value, stored ? "240" : original);
     assert_m2.equal(input.disabled, false, "the field works again without a reload");
-    await settle(); assert_m2.equal(commands.length, 1, "a lost reply is read back, never resent");
+    assert_m2.equal(commands.length, 1, "a lost reply is read back, never resent");
   });
 
   for (const settlement of ["confirmed", "conflict", "refused"] as const) it_m2(`settles an ordinary Settings save on a ${settlement} reply with one toast`, async () => {
@@ -998,10 +1005,14 @@ describe_m2('real mounted dashboard through the typed mock transport', () => {
   for (const landed of [true, false]) it_m2(`reads a lost credentials save back without resending it (${landed ? "landed" : "not landed"}) and the next save reaches Relay`, async () => {
     const commands: unknown[] = [];
     const authority = await syntheticSettingsAuthority(); disposers.push(authority.close);
+    let readbackStarted = false;
     const readback = Promise.withResolvers<void>(); disposers.push(() => readback.resolve());
     const h = await mount({ accountless: true, search: "settings=credentials", settingsRead: async () => {
       const document = authority.read();
-      if (landed && commands.length > 0) await readback.promise;
+      if (commands.length > 0) {
+        readbackStarted = true;
+        await readback.promise;
+      }
       return document;
     }, command: body => {
       commands.push(body);
@@ -1031,16 +1042,17 @@ describe_m2('real mounted dashboard through the typed mock transport', () => {
         descriptor.set.call(input, value);
         input.dispatchEvent(new Event("input", { bubbles: true }));
       });
-      await act_m2(async () => input.blur()); await settle();
+      await act_m2(async () => input.blur());
       return input;
     };
     const input = await type("private-credential-sentinel");
+    await vi_m1.waitFor(() => assert_m2.equal(readbackStarted, true), { timeout: 3000 });
     assert_m2.equal(liveToasts().length, 0, "nothing is shown while the save is read back");
+    if (landed) assert_m2.equal(input.disabled, true, "the credential stays locked during read-back");
+    await act_m2(async () => readback.resolve());
     if (landed) {
-      assert_m2.equal(input.disabled, true, "the credential stays locked during read-back");
-      await act_m2(async () => readback.resolve());
       await vi_m1.waitFor(async () => {
-        await settle();
+        await act_m2(async () => {});
         assert_m2.equal(input.disabled, false, "the credential unlocks after read-back");
       }, { timeout: 3000 });
     } else await settledToast(/Credentials weren't saved/u);
