@@ -250,7 +250,6 @@ export function fakeLoginPage(script: FakePageScript): FakePageHarness {
     url: () => current,
     mainFrame: () => mainFrame,
     frames: () => [mainFrame],
-    // Only main-frame commits are scripted; network events such as "request" never fire on this page.
     on: (event: string, listener: (frame: typeof mainFrame) => void) => { if (event === "framenavigated") frameObservers.add(listener); },
     off: (event: string, listener: (frame: typeof mainFrame) => void) => { if (event === "framenavigated") frameObservers.delete(listener); },
     waitForNavigation: (options: { timeout: number; signal: AbortSignal }) => new Promise((resolve, reject) => {
