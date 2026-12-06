@@ -283,6 +283,21 @@ describe("production UCPath contact driver on a synthetic browser page", () => {
       assert.deepEqual(await events(h.page), { saves: 0, actions: [] });
     } finally { await h.browser.close(); }
   });
+
+  it("dispatches no Search when ownership is revoked while the tab is being activated", async () => {
+    const h = await browserFixture();
+    try {
+      const bringToFront = h.page.bringToFront.bind(h.page);
+      Reflect.set(h.page, "bringToFront", async () => {
+        h.revoke();
+        await bringToFront();
+      });
+      await assert.rejects(h.driver.readEmergencyContacts(input), /owner-revoked/u);
+      const searches = await h.page.evaluate(() => (Reflect.get(window, "contactFixtureState") as { searches: string[] }).searches);
+      assert.deepEqual(searches, []);
+      assert.deepEqual(await events(h.page), { saves: 0, actions: [] });
+    } finally { await h.browser.close(); }
+  });
 });
 
 const capability = () => mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => 30_000);
