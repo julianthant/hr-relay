@@ -14,7 +14,12 @@ import { UCPATH_UI_REGISTRY } from "../../../src/backend/systems/ucpath/driver/u
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const OPERATION_PATH = resolve(REPO_ROOT, "src/backend/systems/ucpath/driver/person-org-operation.ts");
+const PAGE_PATH = resolve(REPO_ROOT, "src/backend/systems/ucpath/driver/person-org-page.ts");
 const DETAIL_PATH = resolve(REPO_ROOT, "src/backend/systems/ucpath/driver/person-org-detail.ts");
+
+function personOrgSource(): string {
+  return [OPERATION_PATH, PAGE_PATH].map(path => readFileSync(path, "utf8")).join("\n");
+}
 
 export function auditStrictPersonOrgSource(source: string, detailSource = ""): readonly string[] {
   const issues: string[] = [];
@@ -54,7 +59,7 @@ export function auditStrictPersonOrgSource(source: string, detailSource = ""): r
 
 describe("strict UCPath Person Org operation", () => {
   it("preserves fail-loud outcomes and both subject checks", () => {
-    assert.deepEqual(auditStrictPersonOrgSource(readFileSync(OPERATION_PATH, "utf8"), readFileSync(DETAIL_PATH, "utf8")), []);
+    assert.deepEqual(auditStrictPersonOrgSource(personOrgSource(), readFileSync(DETAIL_PATH, "utf8")), []);
   });
 
   it("keeps every raw operation locator behind an exact semantic registry element", () => {
@@ -131,7 +136,7 @@ describe("strict UCPath Person Org operation", () => {
   });
 
   it("catches pagination extraction that omits either required expansion boundary", () => {
-    const withoutExpansion = readFileSync(OPERATION_PATH, "utf8")
+    const withoutExpansion = personOrgSource()
       .replaceAll("await ensureResultsExpanded(assertCurrent, page);", "")
       .replace("await ensureEmploymentInstancesExpanded(assertCurrent, page);", "");
     const issues = auditStrictPersonOrgSource(withoutExpansion).join("\n");

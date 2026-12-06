@@ -69,7 +69,7 @@ export interface PersonOrgPagePort {
   readonly returnToResults: () => Promise<readonly PersonOrgResultGridRow[]>;
 }
 
-export interface PersonOrgNameSearchAttempt {
+interface PersonOrgNameSearchAttempt {
   readonly lastName: string;
   readonly name: string;
 }
