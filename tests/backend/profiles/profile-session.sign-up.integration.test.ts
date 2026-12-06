@@ -1,0 +1,52 @@
+import assert from "node:assert/strict";
+import { it, onTestFinished } from "vitest";
+import { BOUND_FIXTURE_SIGN_IN, readyProfileOnboarding, syntheticOnboardingDuo, withFixtureUcpath } from "../../support/helpers/admission-fixture.js";
+import { createProfileSessionWorld } from "../../support/helpers/backend/profile-session-world.js";
+
+it.each(["Finish", "Cancel"] as const)("keeps sign-up unpublished and preserves its draft while %s waits for browser closure", async action => {
+  const world = await createProfileSessionWorld();
+  onTestFinished(() => world.close());
+  const closing = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const session = world.open({ onboardingDuo: {
+    ...syntheticOnboardingDuo(),
+    async closeBrowser() {
+      closing.resolve();
+      await release.promise;
+      return { state: "closed" };
+    },
+  } });
+  const at = "2026-11-01T12:00:00.000Z";
+  const draft = session.signUp(withFixtureUcpath({ ...BOUND_FIXTURE_SIGN_IN, firstName: "Fixture", lastName: "Operator", createdAt: at }));
+  assert.equal(draft.state, "onboarding");
+  const { token, operationId, profileId } = draft;
+  const ready = await readyProfileOnboarding(session, draft);
+  assert.equal(ready.state, "onboarding");
+  assert.equal(ready.step, "ready");
+  await session.showOnboardingBrowser(token, operationId);
+  const selection = world.machine.readProfileRegistry();
+  const credentials = world.credentialBytes(profileId);
+  const operation = action === "Finish" ? session.completeOnboarding(token, operationId) : session.cancelOnboarding(token, operationId);
+  try {
+    await Promise.race([closing.promise, operation.then(() => { throw new Error("sign-up settled before the setup browser closed"); })]);
+    assert.equal(selection.activeProfileId, null);
+    assert.deepEqual(world.machine.readProfileRegistry(), selection);
+    assert.deepEqual(world.credentialBytes(profileId), credentials);
+    assert.equal(session.readOnboarding(token, operationId).profileId, profileId);
+    assert.equal(session.signIn({ ...BOUND_FIXTURE_SIGN_IN, at }).state, "refused");
+    assert.equal(session.resumeSignedInProfile({ at }).state, "refused");
+  } finally {
+    release.resolve();
+    await operation;
+  }
+  const result = await operation;
+  if (action === "Finish") {
+    assert.equal(result.state, "active");
+    assert.equal(result.profileId, profileId);
+    assert.equal(world.machine.readProfileRegistry().activeProfileId, profileId);
+    assert.deepEqual(await session.completeOnboarding(token, operationId), result);
+  } else {
+    assert.deepEqual(result, { state: "signed-out" });
+    assert.throws(() => session.readOnboarding(token, operationId), { code: "PROFILE_SESSION_STALE" });
+    assert.deepEqual(world.machine.readProfileRegistry().profiles, []);
+  }
+});
