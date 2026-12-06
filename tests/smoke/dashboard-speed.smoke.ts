@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { MOCK_DIST_DIR } from "../support/helpers/dashboard/served-fixtures/bundle.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
+test.use({ scenario: "live-lifecycle" });
+
 /** Bytes before compression. Raise a budget only with the reason in the same change; split the bundle instead where possible. */
 const SCRIPT_BUDGET_BYTES = 2_925_000;
 const STYLE_BUDGET_BYTES = 767_000;

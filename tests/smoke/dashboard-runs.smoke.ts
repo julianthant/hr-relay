@@ -2,6 +2,8 @@
 import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
+test.use({ scenario: "live-lifecycle" });
+
 const OPENABLE_RUNS = ["queuedRun", "runningRun", "doneRun", "cancelledRun"] as const;
 /** Seeded runs whose logs the dashboard refuses today; each should open like the others. */
 const REFUSED_RUNS = ["failedRun", "openGateRun", "parkedRun"] as const;

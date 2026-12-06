@@ -5,14 +5,14 @@ import { RunDetailWireSchema } from "../../src/models/dashboard/run-detail.js";
 import { DashboardStreamEnvelopeSchema, type DashboardStreamEnvelope, type StreamRow } from "../../src/models/dashboard/subscription.js";
 import { CommandResultSchema } from "../../src/rules/commands/commands.js";
 import type { DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
-import type { SeededServer } from "../support/helpers/dashboard/served-fixtures/seeded-bff.js";
-import { SEEDED_DAY, SEEDED_NOW } from "../support/helpers/dashboard/served-fixtures/seeded-bff.js";
+import { SEEDED_DAY, SEEDED_NOW, startSeededServer, type SeededServer } from "../support/helpers/dashboard/served-fixtures/seeded-bff.js";
 import { seededRequestOver, startScriptedRun } from "../support/helpers/dashboard/served-fixtures/seeded-scripted-executor.js";
 import { test as scriptedTest } from "../support/helpers/dashboard/smoke/scripted-run-fixtures.js";
 import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 import { MOCK_DIST_DIR } from "../support/helpers/dashboard/served-fixtures/bundle.js";
-import { startSeededServer } from "../support/helpers/dashboard/served-fixtures/seeded-bff.js";
 import { SETTINGS_SCHEMA_HASH, deriveSettingsPatchFingerprint } from "../../src/models/config/settings.js";
+
+test.use({ scenario: "live-lifecycle" });
 
 /** The once-a-second lifecycle poll is not caused by an event and is counted apart. */
 const LIFECYCLE_POLL = "/api/v1/application-lifecycle";

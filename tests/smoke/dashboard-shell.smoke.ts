@@ -3,6 +3,8 @@ import { test as browserTest, type Page, type Request } from "@playwright/test";
 import { DATA_PAGE_LABELS, DESKTOP_VIEWPORTS, WORKFLOW_LABELS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, SEEDED_PREFERENCE_WRITE, test, watchPageDiagnostics } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
+test.use({ scenario: "live-lifecycle" });
+
 browserTest("navigating away from a pending read produces no page diagnostic", async ({ page }) => {
   const seen = watchPageDiagnostics(page);
   const origin = "http://smoke.test";

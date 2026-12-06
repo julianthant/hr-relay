@@ -1,6 +1,6 @@
 import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
-test.use({ actionTimeout: 10_000 });
+test.use({ actionTimeout: 10_000, scenario: "live-lifecycle" });
 
 test("imports both CSV sizes, opens their saved rows, and picks both as run references", async ({ dashboard, page, failures }) => {
   failures.allow(SEEDED_PREFERENCE_WRITE, "The seeded server does not implement the selected workflow preference.");

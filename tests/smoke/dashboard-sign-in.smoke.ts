@@ -1,6 +1,8 @@
 import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 import { FIXTURE_LOGIN, startSignedOut } from "../support/helpers/dashboard/served-fixtures/seeded-signed-out.js";
 
+test.use({ scenario: "live-lifecycle" });
+
 test("wrong password clears on Sign up and a successful login reveals the complete dashboard", async ({ dashboard, page, seeded }, testInfo) => {
   const signIn = Promise.withResolvers<void>();
   const boot = Promise.withResolvers<void>();
