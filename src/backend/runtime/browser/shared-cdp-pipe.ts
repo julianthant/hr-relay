@@ -47,6 +47,10 @@ interface RoutedCommand {
 }
 
 const MAX_BROWSER_SESSIONS = 4;
+// Network cookie and cache commands act on the whole browser context; only the page-scoped cookie read is kept, and filtered.
+const CONTEXT_WIDE_NETWORK = new Set(["Network.clearBrowserCache", "Network.clearBrowserCookies", "Network.deleteCookies",
+  "Network.getAllCookies", "Network.setCookie", "Network.setCookies"]);
+const COOKIE_READS = new Set(["Storage.getCookies", "Network.getCookies"]);
 const Cookies = z.array(z.record(z.string(), JsonValueSchema));
 
 function ownsTarget(scope: Scope, target: unknown): boolean {
@@ -90,6 +94,7 @@ function scopedCommand(scope: Scope, command: Command): RoutedCommand {
   if (!/^(Accessibility|Audits|CSS|DOM|DOMDebugger|DOMSnapshot|Debugger|Emulation|Fetch|Input|Inspector|Log|Network|Overlay|Page|Performance|Runtime)\./u.test(command.method)) {
     throw new Error("Shared browser refused a browser-wide CDP command");
   }
+  if (CONTEXT_WIDE_NETWORK.has(command.method)) throw new Error("Shared browser refused a browser-wide CDP command");
   return command;
 }
 
@@ -208,7 +213,7 @@ class SharedCdpPipe {
     try {
       const response = command.sessionId === undefined && command.method === "Target.attachToBrowserTarget"
         ? await this.#openBrowserSession(scope) : await this.#request(scopedCommand(scope, command));
-      if (command.method === "Storage.getCookies" && response.result !== undefined) {
+      if (COOKIE_READS.has(command.method) && response.result !== undefined) {
         response.result = { cookies: visibleCookies(scope.cookieHost(), response.result.cookies) };
       }
       const { sessionId: _nativeSession, ...reply } = response;
