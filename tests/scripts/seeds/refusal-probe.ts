@@ -7,6 +7,7 @@ import { signUpSeedProfile } from "../../../scripts/seeds/seed-profile.js";
 import { isDirectExecution } from "../../../scripts/test/scope-files.js";
 import { PREVIEW_FOLDER_MARKERS } from "../../../src/backend/app/config/launch-workspace.js";
 import { useCopySigninFixtureWorkspace } from "../../../src/backend/app/config/runtime-isolation.js";
+import type { RuntimeAdmission } from "../../../src/backend/storage/admission/admission.js";
 import { acquireEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
 import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { withOperationProof } from "../../../src/backend/storage/configuration/credential-safe-file.js";
@@ -32,21 +33,27 @@ function prepare(refusal: RefusalCase) {
   return { directory, workspace: other };
 }
 
+async function refusalName(admission: RuntimeAdmission, workspace: string, profileId: string): Promise<string> {
+  try {
+    await withOperationProof(() => seedPreviewHistory(admission, workspace, everydayHistory(now, profileId)));
+    return "no-refusal";
+  } catch (error) { return error instanceof Error ? error.name : "unknown"; }
+}
+
+async function attemptWith(machine: RuntimeAdmission, refusal: RefusalCase, workspace: string): Promise<string> {
+  if (refusal === "shared-admission") return refusalName(machine, workspace, "shared");
+  const profileId = await signUpSeedProfile(machine, now.toISOString());
+  const admission = machine.admitProfile(profileId);
+  try { return await refusalName(admission, workspace, profileId); } finally { admission.release(); }
+}
+
 async function attempt(refusal: RefusalCase): Promise<string> {
   const { directory, workspace } = prepare(refusal);
   useCopySigninFixtureWorkspace(directory);
   const lifetime = await acquireRuntimeLifetimeLock(0);
   try {
     const machine = acquireEntrypointAdmission(directory, refusal === "shared-admission" ? "shared" : "exclusive", lifetime);
-    try {
-      const profileId = refusal === "shared-admission" ? "shared" : await signUpSeedProfile(machine, now.toISOString());
-      const admission = refusal === "shared-admission" ? machine : machine.admitProfile(profileId);
-      try {
-        await withOperationProof(() => seedPreviewHistory(admission, workspace, everydayHistory(now, profileId)));
-        return "no-refusal";
-      } catch (error) { return `${directory} ${error instanceof Error ? error.name : "unknown"}`; }
-      finally { if (admission !== machine) admission.release(); }
-    } finally { machine.release(); }
+    try { return `${directory} ${await attemptWith(machine, refusal, workspace)}`; } finally { machine.release(); }
   } finally { await lifetime.close(); }
 }
 
