@@ -1,26 +1,20 @@
-import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery } from "../../../../src/backend/storage/source-closure.js";
-import { composeDashboardApplication } from "../../../../src/backend/app/composition/dashboard/compose.js";
-import { PublicProfileStateSchema } from "../../../../src/models/profiles/public-profile.js";
 import { createDuoBrowserFocus } from "../../../../src/backend/runtime/browser/native-browser-focus.js";
 import { stageFastDuoExtension } from "../../../../src/backend/runtime/browser/fast-duo-extension.js";
 import { PROFILE_ENROLLMENT_EXTENSION_MODE } from "../../../../src/models/config/duo-credential-store.js";
 import { createBrowserRoots } from "../../../../src/backend/storage/browser-roots.js";
 import { DEFAULT_BROWSER_LAUNCHER, type OwnedBrowserProcess } from "../../../../src/backend/runtime/browser/native-browser.js";
-import { captureFullPage, FullPageCaptureRefusedError } from "../../../../src/backend/runtime/browser/full-page-capture.js";
-import { holdNativeViewport } from "../../../../src/backend/runtime/browser/native-viewport.js";
 import { runtimeLifetimeLock } from "../../../support/helpers/backend/runtime-lifetime.js";
 import { withFixtureUcpath } from "../../../support/helpers/admission-fixture.js";
 import { createCanonicalCredentials } from "../../../../src/backend/storage/configuration/canonical-credential-store.js";
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
 import { chromium, type BrowserContext } from "playwright";
-import { PNG } from "pngjs";
 import { beforeAll, it } from "vitest";
 import { z } from "zod";
-import { createProfileOnboardingDuoProvider, duoScreenSnapshot, ProfileOnboardingDuoProviderError } from "../../../../src/backend/runtime/browser/onboarding-duo-provider.js";
+import { createProfileOnboardingDuoProvider, duoScreenSnapshot } from "../../../../src/backend/runtime/browser/onboarding-duo-provider.js";
 import type { DraftDuoBrowserOwner } from "../../../../src/backend/profiles/onboarding-duo.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
@@ -30,7 +24,8 @@ import { openDashboardLogReader } from "../../../../src/backend/storage/sqlite/p
 import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { SignUpOperationSchema } from "../../../../src/models/profiles/profile.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
-import { assertChildFrameCaptureMasks } from "../../../support/helpers/browser/full-page-capture.js";
+import { warmOnboardingChromium } from "../../../support/helpers/browser/onboarding-chromium.js";
+
 const SSO = "https://a5.ucsd.edu/tritON/profile/SAML2/Redirect/SSO";
 const FORM = `<!doctype html><form action="${SSO}" method="post"><label for="ssousername">Username</label><input id="ssousername" name="username"><label for="ssopassword">Password</label><input id="ssopassword" name="password" type="password"><button name="_eventId_proceed">Sign in</button></form>`;
 
@@ -42,27 +37,7 @@ const onboardingDebug = (machine: Pick<RuntimeAdmission, "profiles">, profileId:
   } finally { admission.release(); }
 };
 
-// Warm the owned Chromium launch path before the provider's 5 s launch window.
-beforeAll(async () => {
-  const profileDirectory = realpathSync(mkdtempSync(join(tmpdir(), "onboarding-warm-")));
-  const extensionDirectory = join(profileDirectory, "relay-extension");
-  let owned: OwnedBrowserProcess | undefined;
-  let context: BrowserContext | undefined;
-  try {
-    stageFastDuoExtension(realpathSync("fast-duo"), extensionDirectory, PROFILE_ENROLLMENT_EXTENSION_MODE);
-    context = await DEFAULT_BROWSER_LAUNCHER.launch({
-      profileDirectory, extensionDirectory, headless: true, acceptDownloads: false,
-      downloadsPath: profileDirectory, viewport: null, timeoutMs: 15_000, ownedProcess: process => { owned = process; },
-    });
-    assert.ok(owned);
-    const worker = context.serviceWorkers().find(worker => worker.url().endsWith("/src/relay-background.js"))
-      ?? await context.waitForEvent("serviceworker", { predicate: worker => worker.url().endsWith("/src/relay-background.js"), timeout: 5000 });
-    assert.ok(worker);
-  } finally {
-    await owned?.stop(5000, context === undefined ? undefined : true);
-    rmSync(profileDirectory, { recursive: true, force: true });
-  }
-});
+beforeAll(warmOnboardingChromium);
 
 for (const pendingClose of [false, true]) it(pendingClose
   ? "real synthetic MV3 pending software-key attempt retains UNKNOWN across whole-window closure and reopen"
@@ -86,7 +61,6 @@ for (const pendingClose of [false, true]) it(pendingClose
         return probe;
       }
       launches++; assert.equal(input.headless, false);
-      // Full Chromium exercises the synthetic extension UI without a desktop session.
       context = await DEFAULT_BROWSER_LAUNCHER.launch({ ...input, headless: true });
       await context.route("https://**/*", async route => {
         const request = route.request();
@@ -472,7 +446,6 @@ it("measures, centers and clamps the exact native setup normal window and execut
   const root = realpathSync(mkdtempSync(join(tmpdir(), "duo-popup-bounds-"))), extensionDirectory = join(root, "extension");
   stageFastDuoExtension(realpathSync("fast-duo"), extensionDirectory, PROFILE_ENROLLMENT_EXTENSION_MODE);
   const focus = createDuoBrowserFocus(5000);
-  // Relay's own window is frontmost when it opens setup; a headed stand-in owned by this test plays that window on any desktop.
   const relayBrowser = await chromium.launch({ headless: false });
   let process: OwnedBrowserProcess | undefined;
   try {
@@ -519,287 +492,6 @@ it("measures, centers and clamps the exact native setup normal window and execut
     await focus.show(context, page);
   } finally { assert.ok(process); await process.stop(5000, true); assert.equal(process.exited(), true); }
   } finally { await relayBrowser.close(); }
-});
-
-it("keeps headed evidence independent of native window size and gives resizing back after capture", async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "relay-headed-capture-")));
-  const context = await DEFAULT_BROWSER_LAUNCHER.launch({ profileDirectory: root, extensionDirectory: "", nativeOnly: true,
-    headless: false, acceptDownloads: false, downloadsPath: root, viewport: null });
-  try {
-    const page = context.pages()[0]; assert.ok(page);
-    assert.equal(page.viewportSize(), null);
-    await page.setContent(`<style>body{margin:0}main{height:2400px;background:#123456}
-      @media(min-width:1100px) and (min-height:1000px){main{background:linear-gradient(#fedcba 0 50%,#123456 50%)}}</style>
-      <main><div data-mask style="position:absolute;top:40px;left:0;width:70px;height:30px;background:#000"></div></main>`);
-    const cdp = await context.newCDPSession(page);
-    const { windowId } = await cdp.send("Browser.getWindowForTarget");
-    const dimensions = () => page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
-    const resize = (width: number, height: number) => cdp.send("Browser.setWindowBounds", { windowId, bounds: { width, height } });
-    const capture = (sampleLabels?: readonly string[]) => captureFullPage(page, {
-      assertCurrent: () => {}, assertSafe: async () => {}, secretControls: 'input[type="password"]',
-      ...(sampleLabels === undefined ? {} : { sampleLabels }),
-      mask: frame => [frame.locator("[data-mask]")], afterCapture: async () => {},
-    });
-    const opening = await page.evaluate(() => ({ width: window.outerWidth, height: window.outerHeight,
-      workWidth: screen.availWidth, workHeight: screen.availHeight }));
-    assert.ok(opening.width <= opening.workWidth && opening.height <= opening.workHeight);
-    await resize(650, 500);
-    await expect.poll(async () => (await dimensions()).width).toBeLessThan(700);
-    const small = await dimensions();
-    const baseline = await capture();
-    const pixels = PNG.sync.read(Buffer.from(baseline.bytes));
-    const pixel = (y: number) => {
-      const offset = (y * pixels.width + 20) * 4;
-      return [...pixels.data.subarray(offset, offset + 3)];
-    };
-    assert.deepEqual(pixel(20), [254, 220, 186]);
-    assert.deepEqual(pixel(50), [255, 0, 255]);
-    assert.deepEqual(pixel(pixels.height - 20), [18, 52, 86]);
-    assert.equal(await page.locator("[data-mask]").evaluate(element => getComputedStyle(element).opacity), "1");
-    const matchesBaseline = async () => {
-      const image = await capture();
-      assert.deepEqual([image.width, image.height], [baseline.width, baseline.height]);
-      assert.equal(Buffer.compare(image.bytes, baseline.bytes), 0);
-    };
-    assert.equal(page.viewportSize(), null);
-    await expect.poll(dimensions).toEqual(small);
-    await resize(850, 650);
-    await expect.poll(async () => (await dimensions()).width).toBeGreaterThan(small.width);
-    const large = await dimensions();
-    await matchesBaseline();
-    await expect.poll(dimensions).toEqual(large);
-    const connect = context.newCDPSession.bind(context);
-    let resized = false, disturbMask = false;
-    context.newCDPSession = async target => {
-      const session = await connect(target), send = session.send.bind(session);
-      session.send = async (method, params) => {
-        if (method === "Page.captureScreenshot" && !resized) {
-          await resize(650, 500);
-          await expect.poll(async () => (await cdp.send("Browser.getWindowBounds", { windowId })).bounds.width).toBeLessThan(700);
-          assert.deepEqual(await dimensions(), { width: 1280, height: 1200 });
-          resized = true;
-        }
-        if (method === "Page.captureScreenshot" && disturbMask) {
-          await page.locator("[data-mask]").evaluate(element => {
-            element.style.setProperty("opacity", "1", "important");
-            element.style.setProperty("opacity", "0", "important");
-          });
-        }
-        return send(method, params);
-      };
-      return session;
-    };
-    await matchesBaseline();
-    assert.equal(resized, true);
-    assert.equal(page.viewportSize(), null);
-    await expect.poll(dimensions).toEqual(small);
-
-    const readHeldViewport = holdNativeViewport(page, () => {}, async () => {
-      await resize(850, 650);
-      await expect.poll(async () => (await cdp.send("Browser.getWindowBounds", { windowId })).bounds.width).toBeGreaterThan(800);
-      return dimensions();
-    });
-    assert.deepEqual(await readHeldViewport(), small);
-    await expect.poll(dimensions).toEqual(large);
-    const labelled = await capture(["Synthetic evidence"]);
-    assert.equal(labelled.width, baseline.width);
-    assert.ok(labelled.height > baseline.height);
-    disturbMask = true;
-    await assert.rejects(() => capture(), FullPageCaptureRefusedError);
-    assert.equal(await page.locator("[data-mask]").evaluate(element => getComputedStyle(element).opacity), "1");
-    await cdp.detach();
-  } finally { await context.close(); }
-});
-
-it("masks same-origin and cross-origin child frame pixels in headed evidence", async () => {
-  const browser = await chromium.launch({ headless: false });
-  try {
-    const context = await browser.newContext({ viewport: null });
-    try { await assertChildFrameCaptureMasks(await context.newPage()); }
-    finally { await context.close(); }
-  } finally { await browser.close(); }
-});
-
-for (const expire of [false, true]) it(`real public Reopen proves owned stop, native retry and exact request custody (expired=${expire})`, async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "duo-public-reopen-")));
-  for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(root, name));
-  const lifetime = await runtimeLifetimeLock(), machine = acquireEntrypointAdmission(root, "exclusive", lifetime);
-  const browserRoot = join(machine.stateRoot, "browsers", "onboarding"); mkdirSync(browserRoot, { recursive: true, mode: 0o700 });
-  mkdirSync(join(root, rebuildRuntimeIsolation.processLockRoot), { recursive: true, mode: 0o700 });
-  const roots = createBrowserRoots(machine), processes: { process: OwnedBrowserProcess; native: boolean }[] = [];
-  let stopRefused = false, nativeCloseRefused = false, holdNative = false, mainLaunches = 0, nativeLaunches = 0;
-  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
-  let lateDone: ReturnType<typeof Promise.withResolvers<void>> | undefined;
-  const provider = createProfileOnboardingDuoProvider({ browserRoots: { ...roots, async withUnused(directory, probe, body, owner) {
-    try { return await roots.withUnused(directory, probe, body, owner); } finally { lateDone?.resolve(); }
-  } }, browserRoot, extensionDirectory: realpathSync("fast-duo"), clock: systemClock, closeProofMs: 5000,
-    focus: { async captureRelay() { return undefined; }, async show() {}, async returnToRelay() { throw new Error("unexpected native return"); } },
-    launcher: { async launch(input) {
-      const native = input.nativeOnly === true;
-      const context = await DEFAULT_BROWSER_LAUNCHER.launch({ ...input, headless: true, ownedProcess: process => {
-        processes.push({ process, native });
-        input.ownedProcess?.({ exited: () => process.exited(), onExit: callback => process.onExit(callback), async stop(timeout, graceful) {
-          if (!native && stopRefused || native && nativeCloseRefused && graceful) throw new Error("synthetic owned stop refused");
-          await process.stop(timeout, graceful);
-        } });
-      } });
-      if (native) { nativeLaunches++; if (holdNative) { entered.resolve(); await release.promise; } }
-      else { mainLaunches++; await context.route("https://**/*", route => route.abort()); }
-      return context;
-    } },
-  });
-  const runtime = await composeDashboardApplication({ admission: machine, lifetimeLock: lifetime, isolation: rebuildRuntimeIsolation,
-    backendPortOverride: 0, frontendPortOverride: 0, env: {}, onboardingDuo: provider });
-  const base = `http://127.0.0.1:${runtime.port}`;
-  let credential: string | undefined, failure: unknown;
-  const post = (path: string, body: unknown, session = credential) => fetch(`${base}/api/v1/profile/${path}`, { method: "POST", headers: {
-    origin: base, "content-type": "application/json", ...(session === undefined ? {} : { "x-relay-session": session }) }, body: JSON.stringify(body) });
-  try {
-    const signup = await post("sign-up", withFixtureUcpath({ firstName: "Synthetic", lastName: "Reopen", email: "synthetic-reopen@ucsd.edu", password: "synthetic-reopen-password" }));
-    const draft = PublicProfileStateSchema.parse(await signup.json()); assert.equal(draft.state, "onboarding"); if (draft.state !== "onboarding") throw new Error("draft required");
-    credential = signup.headers.get("x-relay-session") ?? undefined; assert.ok(credential);
-    const shown = PublicProfileStateSchema.parse(await (await post("onboarding/duo/browser", { operationId: draft.operationId })).json());
-    assert.equal(shown.state, "onboarding"); if (shown.state !== "onboarding") throw new Error("open draft required");
-    const request = { operationId: draft.operationId, generation: shown.browser.generation };
-    const operationPath = join(machine.stateRoot, "machine", "operations", `${draft.operationId}.json`), before = readFileSync(operationPath);
-    const reopen = () => post("onboarding/duo/reopen", request);
-    assert.equal((await post("onboarding/duo/reopen", { ...request, generation: request.generation - 1 })).status, 409);
-    assert.equal(mainLaunches, 1); assert.equal(nativeLaunches, 0);
-    stopRefused = true;
-    const stopped = await reopen(); assert.equal(stopped.status, 409); assert.deepEqual(await stopped.json(), { state: "refused", code: "DUO_SETUP_STOP_FAILED" });
-    assert.equal(processes[0]?.process.exited(), false);
-    for (const action of ["duo/browser", "duo/portal", "duo/start", "cancel", "complete"]) {
-      const refused = await post(`onboarding/${action}`, { operationId: draft.operationId, ...(action === "duo/start" ? { method: "key" } : {}) });
-      assert.equal(refused.status, 409); assert.deepEqual(await refused.json(), { state: "refused", code: "BROWSER_CLOSURE_UNPROVED" });
-    }
-    assert.deepEqual(readFileSync(operationPath), before); assert.equal(mainLaunches, 1); assert.equal(nativeLaunches, 0);
-    stopRefused = false; nativeCloseRefused = true;
-    const files = await reopen(); assert.equal(files.status, 409); assert.deepEqual(await files.json(), { state: "refused", code: "DUO_SETUP_FILES_BUSY" });
-    assert.equal(processes[0]?.process.exited(), true); assert.equal(processes[1]?.process.exited(), false);
-    assert.equal(mainLaunches, 1); assert.equal(nativeLaunches, 1);
-    assert.equal((await post("onboarding/duo/reopen", request, "relay-profile-onboarding=foreign")).status, 409);
-    assert.equal(processes[1]?.process.exited(), false, "a foreign request cannot stop the retained probe");
-    nativeCloseRefused = false;
-    if (expire) {
-      holdNative = true; lateDone = Promise.withResolvers<void>();
-      const first = reopen(), duplicate = reopen(); await entered.promise;
-      const directory = roots.signupRoot({ profileId: draft.profileId, profileRoot: browserRoot, credentialFingerprint: null,
-        owner: { kind: "signup", operationId: draft.operationId, accountId: SignUpOperationSchema.parse(JSON.parse(before.toString())).onboarding!.accountId, providerGeneration: 1 } })?.profileDirectory;
-      assert.ok(directory);
-      for (const response of await Promise.all([first, duplicate])) { assert.equal(response.status, 409); assert.deepEqual(await response.json(), { state: "refused", code: "DUO_SETUP_FILES_BUSY" }); }
-      assert.equal(mainLaunches, 1); assert.equal(nativeLaunches, 2); assert.deepEqual(readFileSync(operationPath), before);
-      holdNative = false; release.resolve(); await lateDone.promise;
-      assert.equal(realpathSync(directory), directory, "late native closure cannot remove the old profile after its request expired");
-      assert.deepEqual(readFileSync(operationPath), before);
-    }
-    const [first, duplicate] = await Promise.all([reopen(), reopen()]);
-    assert.equal(first.status, 200); assert.equal(duplicate.status, 200);
-    const fresh = PublicProfileStateSchema.parse(await first.json()); assert.equal(fresh.state, "onboarding"); if (fresh.state !== "onboarding") throw new Error("fresh draft required");
-    assert.equal(fresh.browser.generation, request.generation + 1); assert.equal(mainLaunches, 2);
-    assert.equal((await reopen()).status, 409, "stale generation cannot stop the fresh child");
-    assert.equal(processes.filter(entry => !entry.native).at(-1)?.process.exited(), false);
-    const cancelled = await post("onboarding/cancel", { operationId: draft.operationId }); assert.equal(cancelled.status, 200);
-    assert.deepEqual(await cancelled.json(), { state: "signed-out" }); assert.ok(processes.every(entry => entry.process.exited()));
-    assert.deepEqual(machine.readProfileRegistry().profiles, []);
-  } catch (error) { failure = error; }
-  finally {
-    release.resolve();
-    for (const entry of processes) try { await entry.process.stop(5000); } catch (error) { failure = failure === undefined ? error : new AggregateError([failure, error]); }
-    try { await runtime.stop(); machine.release(); } catch (error) { failure = failure === undefined ? error : new AggregateError([failure, error]); }
-  }
-  if (failure !== undefined) throw failure instanceof Error ? failure : new Error("native-public-reopen-failed", { cause: failure });
-});
-
-for (const phase of ["prelaunch", "clean-setup", "unproved-setup", "foreign"] as const) it(`real public Cancel after old Unknown recovery and failed replacement: ${phase}`, async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "duo-failed-replacement-")));
-  for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(root, name));
-  const lifetime = await runtimeLifetimeLock(), machine = acquireEntrypointAdmission(root, "exclusive", lifetime);
-  const browserRoot = join(machine.stateRoot, "browsers", "onboarding"); mkdirSync(browserRoot, { recursive: true, mode: 0o700 });
-  mkdirSync(join(root, rebuildRuntimeIsolation.processLockRoot), { recursive: true, mode: 0o700 });
-  const processes: { process: OwnedBrowserProcess; native: boolean }[] = [], foreign = new AuthoritySourceClosureUnprovedError([new Error("controlled foreign source")]);
-  const foreignProof = createBrowserSourceRecovery(); foreignProof.retain(foreign);
-  let failReplacement = false, failCapture = false, nativeCloseRefused = false, mainLaunches = 0, nativeLaunches = 0;
-  const original = new Error("controlled replacement target observation failure");
-  const provider = createProfileOnboardingDuoProvider({ browserRoots: createBrowserRoots(machine), browserRoot,
-    extensionDirectory: realpathSync("fast-duo"), clock: systemClock, closeProofMs: 5000,
-    focus: { async captureRelay() { if (failCapture) throw original; return undefined; }, async show() {}, async returnToRelay() { throw new Error("unexpected Return"); } },
-    launcher: { async launch(input) {
-      const native = input.nativeOnly === true;
-      const context = await DEFAULT_BROWSER_LAUNCHER.launch({ ...input, headless: true, ownedProcess: process => {
-        processes.push({ process, native });
-        input.ownedProcess?.({ exited: () => process.exited(), onExit: callback => process.onExit(callback), async stop(timeout, graceful) {
-          if (native && nativeCloseRefused && graceful) throw new Error("controlled replacement native stop refused");
-          await process.stop(timeout, graceful);
-        } });
-      } });
-      if (native) nativeLaunches++;
-      else {
-        mainLaunches++; await context.route("https://**/*", route => route.abort());
-        if (failReplacement) {
-          nativeCloseRefused = phase === "unproved-setup";
-          const worker = context.serviceWorkers().find(worker => worker.url().endsWith("/src/relay-background.js"))
-            ?? await context.waitForEvent("serviceworker", { predicate: worker => worker.url().endsWith("/src/relay-background.js"), timeout: 5000 });
-          await worker.evaluate(() => {
-            const owner: unknown = Reflect.get(globalThis, "relayOnboarding");
-            if (typeof owner !== "object" || owner === null) throw new Error("fixture broker required");
-            Reflect.set(globalThis, "relayOnboarding", { ...owner, browserInstall() { throw new Error("controlled replacement setup failure"); } });
-          });
-        }
-      }
-      return context;
-    } },
-  });
-  const runtime = await composeDashboardApplication({ admission: machine, lifetimeLock: lifetime, isolation: rebuildRuntimeIsolation,
-    backendPortOverride: 0, frontendPortOverride: 0, env: {}, onboardingDuo: { ...provider,
-      async start(_attempt, _bind, report) { await report(new ProfileOnboardingDuoProviderError("unknown", "worker", phase === "foreign" ? foreign : undefined)); },
-    } });
-  const base = `http://127.0.0.1:${runtime.port}`;
-  let credential: string | undefined, failure: unknown;
-  const post = (path: string, body: unknown, session = credential) => fetch(`${base}/api/v1/profile/${path}`, { method: "POST", headers: {
-    origin: base, "content-type": "application/json", ...(session === undefined ? {} : { "x-relay-session": session }) }, body: JSON.stringify(body) });
-  try {
-    const signup = await post("sign-up", withFixtureUcpath({ firstName: "Synthetic", lastName: "Recovery", email: "synthetic-recovery@ucsd.edu", password: "synthetic-recovery-password" }));
-    const draft = PublicProfileStateSchema.parse(await signup.json()); assert.equal(draft.state, "onboarding"); if (draft.state !== "onboarding") throw new Error("draft required");
-    credential = signup.headers.get("x-relay-session") ?? undefined; assert.ok(credential);
-    const call = (action: string, extra = {}) => post(`onboarding/${action}`, { operationId: draft.operationId, ...extra });
-    assert.equal((await call("duo/start", { method: "key" })).status, 200);
-    const operationPath = join(machine.stateRoot, "machine", "operations", `${draft.operationId}.json`);
-    const readOperation = () => SignUpOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8")));
-    const old = readOperation().onboarding?.attempts[0]; assert.ok(old); assert.equal(old.state, "unknown");
-    const state = PublicProfileStateSchema.parse(await (await fetch(`${base}/api/v1/profile/state`, { headers: { "x-relay-session": credential } })).json());
-    assert.equal(state.state, "onboarding"); if (state.state !== "onboarding") throw new Error("current draft required");
-    const request = { operationId: draft.operationId, generation: state.browser.generation };
-    failCapture = phase === "prelaunch" || phase === "foreign"; failReplacement = !failCapture;
-    const reopened = await post("onboarding/duo/reopen", request); assert.equal(reopened.status, 409);
-    assert.deepEqual(await reopened.json(), { state: "refused", code: phase === "unproved-setup" ? "BROWSER_CLOSURE_UNPROVED" : "DUO_SETUP_OPEN_FAILED" });
-    assert.ok(processes[0]?.process.exited()); assert.ok(nativeLaunches >= 1);
-    const retained = readOperation().onboarding?.attempts[0]; assert.ok(retained);
-    assert.equal(retained.attemptId, old.attemptId); assert.equal(retained.state, "unknown"); assert.deepEqual(retained.failure, old.failure);
-    assert.equal(readOperation().onboarding?.abort, undefined); assert.equal(readOperation().onboarding?.finish, undefined);
-    if (phase === "unproved-setup" || phase === "foreign") {
-      const held = readFileSync(operationPath);
-      const refused = await call("cancel"); assert.equal(refused.status, 409); assert.deepEqual(await refused.json(), { state: "refused", code: "BROWSER_CLOSURE_UNPROVED" });
-      assert.equal((await call("complete")).status, 409); assert.deepEqual(readFileSync(operationPath), held);
-      assert.deepEqual(machine.readProfileRegistry().profiles, []);
-      if (phase === "foreign") await foreignProof.prove(async () => {});
-      else {
-        nativeCloseRefused = false; failReplacement = false; failCapture = true;
-        const current = provider.browserState?.(draft.operationId); assert.ok(current);
-        const failedOpen = await post("onboarding/duo/reopen", { ...request, generation: current.generation });
-        assert.equal(failedOpen.status, 409); assert.deepEqual(await failedOpen.json(), { state: "refused", code: "DUO_SETUP_OPEN_FAILED" });
-      }
-    }
-    const launches = mainLaunches;
-    const cancelled = await call("cancel"); assert.equal(cancelled.status, 200); assert.deepEqual(await cancelled.json(), { state: "signed-out" });
-    assert.ok(retained.providerClosedAt, "old closure was recorded before Cancel, independently of replacement opening");
-    assert.equal(mainLaunches, launches); assert.equal(mainLaunches, phase === "prelaunch" || phase === "foreign" ? 1 : 2);
-    assert.ok(processes.every(entry => entry.process.exited())); assert.deepEqual(machine.readProfileRegistry().profiles, []);
-  } catch (error) { failure = error; }
-  finally {
-    for (const entry of processes) try { await entry.process.stop(5000); } catch (error) { failure = failure === undefined ? error : new AggregateError([failure, error]); }
-    try { await runtime.stop(); machine.release(); } catch (error) { failure = failure === undefined ? error : new AggregateError([failure, error]); }
-  }
-  if (failure !== undefined) throw failure instanceof Error ? failure : new Error("native-failed-replacement-control", { cause: failure });
 });
 
 const SNAPSHOT_SECRET = "value-sentinel";
