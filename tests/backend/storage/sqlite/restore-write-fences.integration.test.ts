@@ -217,7 +217,7 @@ it("matches a schema-56 backup's evidence in timeline_events across the log cuto
     try {
       seedAtomicWriteOwner(database, commit, profile.path);
       fenceWriteFixture(database, { intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT });
-      database.commitWriteAttempt(commit, atomicWriteCheckpoint(commit));
+      database.writes.commitWriteAttempt(commit, atomicWriteCheckpoint(commit));
     } finally { detachBoundFixtureWorkers(database); database.close(); }
     const backupPath = join(profile.stateRoot, "predecessor-backup.sqlite");
     {

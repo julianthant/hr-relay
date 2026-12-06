@@ -53,7 +53,7 @@ it("SQLite backup, stopped upgrade and restore leave the current token authority
     const database = AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "account-maintenance" },
       clock, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
     try {
-      const backup = await new AuthorityBackupService(profile.admission, database, { directory: backupDirectory }, clock).request({
+      const backup = await new AuthorityBackupService(profile.admission, database.backup, { directory: backupDirectory }, clock).request({
         trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
       const latest = backup.manifests.at(-1); assert.ok(latest);
       const name = latest.backupFileName;

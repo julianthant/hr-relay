@@ -571,7 +571,7 @@ describe("cross-date search service", () => {
       const signer = new Uint8Array(32).fill(0x41);
       const service = measuredSearchService(database, {
         clock,
-        sourceIdentity: database.getSourceDatabaseIdentity(),
+        sourceIdentity: database.backup.getSourceDatabaseIdentity(),
         cursorSigningKey: signer,
         descriptors: { resolve: resolveMeasuredSearchDescriptor },
       });
@@ -592,7 +592,7 @@ describe("cross-date search service", () => {
 
       const restarted = measuredSearchService(database, {
         clock,
-        sourceIdentity: database.getSourceDatabaseIdentity(),
+        sourceIdentity: database.backup.getSourceDatabaseIdentity(),
         cursorSigningKey: new Uint8Array(32).fill(0x42),
         descriptors: { resolve: resolveMeasuredSearchDescriptor },
       });
@@ -643,7 +643,7 @@ describe("cross-date search service", () => {
       );
       const search = measuredSearchService(database, {
         clock,
-        sourceIdentity: database.getSourceDatabaseIdentity(),
+        sourceIdentity: database.backup.getSourceDatabaseIdentity(),
         cursorSigningKey: TEST_CURSOR_SIGNING_KEY,
         descriptors: { resolve: resolveMeasuredSearchDescriptor },
       });
@@ -704,7 +704,7 @@ describe("cross-date search service", () => {
       });
       const search = measuredSearchService(database, {
         clock,
-        sourceIdentity: database.getSourceDatabaseIdentity(),
+        sourceIdentity: database.backup.getSourceDatabaseIdentity(),
         cursorSigningKey: TEST_CURSOR_SIGNING_KEY,
         descriptors: {
           resolve: (workflowId) => workflowId === separationsDescriptor.id ? separationsDescriptor : undefined,

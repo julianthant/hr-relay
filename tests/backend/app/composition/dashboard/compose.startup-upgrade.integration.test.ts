@@ -486,7 +486,7 @@ for (const [phase, move] of [["prepared", false], ["commit-intent", false], ["do
     let source: AuthorityDatabase | undefined, sourceAdmission: RuntimeAdmission | undefined;
     const session = createProfileSession({ machineRoot: f.machine.stateRoot, admission: f.machine, clock: systemClock,
       activity: { hasUnquiescedWork: () => true }, prepareLogout: () => {
-        assert.ok(source); return { source: source.capturePendingLogoutSource(), intentFailed(error) { throw error; } };
+        assert.ok(source); return { source: source.logout.capturePendingLogoutSource(), intentFailed(error) { throw error; } };
       } });
     let machine: RuntimeAdmission | undefined;
     let runtime: ReturnType<typeof composeProfileRuntime> | undefined;

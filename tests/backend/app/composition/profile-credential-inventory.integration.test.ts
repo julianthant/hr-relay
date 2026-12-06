@@ -251,7 +251,7 @@ it.each(["dashboard.db", "timeline.db-journal"])("refuses a credential copy in l
 for (const mutation of ["forged-source-version", "missing-source-table", "extra-source-table"] as const) it(`rejects ${mutation} before accepting a backup into credential inventory`, async () => {
   const f = await fixture();
   try {
-    const report = await new AuthorityBackupService(f.admission, f.context.database,
+    const report = await new AuthorityBackupService(f.admission, f.context.database.backup,
       { directory: join(f.stateRoot, "backups", "authority") }, f.clock).request({ trigger: "schema-migration", requiredGeneration: f.context.database.getMeta().authorityGeneration });
     const manifest = report.manifests[0]; assert.ok(manifest);
     const path = join(f.stateRoot, "backups", "authority", manifest.backupFileName);

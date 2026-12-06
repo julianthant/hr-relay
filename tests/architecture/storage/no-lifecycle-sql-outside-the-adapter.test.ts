@@ -9,6 +9,7 @@ import { sha256Hex } from "../../../src/rules/validation/sha256.js";
 
 const AUTHORITY_DATABASE = "src/backend/storage/sqlite/authority-database.ts";
 const AUTHORITY_REPOSITORIES = "src/backend/storage/sqlite/authority-repositories.ts";
+const EXECUTION_BINDING = "src/backend/storage/sqlite/authority-database/execution-binding.ts";
 const ALLOWLIST = [AUTHORITY_DATABASE, "src/backend/runs/lifecycle/run-record-service.ts"];
 const RUN_MUTATORS = new Set(["enqueue", "claimNext", "claimEligible", "renewClaim", "transition", "resume", "requeue",
   "requestCancellation", "advanceRevision", "bumpPriority", "updatePresentation", "injectCheckpointPatches",
@@ -22,15 +23,24 @@ function owner(node: ts.Node, name: string): boolean {
   }
   return false;
 }
+function executionBindingMutator(declaration: ts.Declaration): boolean {
+  const property = ts.isPropertyAssignment(declaration) ? declaration
+    : ts.isArrowFunction(declaration) && ts.isPropertyAssignment(declaration.parent) ? declaration.parent : undefined;
+  if (property === undefined || !["terminalizeFailure", "terminalizeSuccess"].includes(property.name.getText())) return false;
+  for (let current: ts.Node | undefined = property; current !== undefined; current = current.parent) {
+    if (ts.isFunctionDeclaration(current) && current.name?.text === "bindRunLifecycle") return true;
+  }
+  return false;
+}
 function mutator(declaration: ts.Declaration | undefined, owners: ReadonlySet<ts.SourceFile>): boolean {
-  if (declaration === undefined || !(ts.isMethodSignature(declaration) || ts.isMethodDeclaration(declaration))) return false;
-  if (!owners.has(declaration.getSourceFile())) return false;
+  if (declaration === undefined || !owners.has(declaration.getSourceFile())) return false;
   const file = repoRelative(declaration.getSourceFile().fileName);
+  if (file === EXECUTION_BINDING) return executionBindingMutator(declaration);
+  if (!(ts.isMethodSignature(declaration) || ts.isMethodDeclaration(declaration))) return false;
   const name = declaration.name.getText();
   return file === AUTHORITY_REPOSITORIES && (owner(declaration, "RunRepository") && RUN_MUTATORS.has(name)
     || owner(declaration, "DiagnosticBundleRepository") && name === "purge")
-    || file === AUTHORITY_DATABASE && (owner(declaration, "AuthorityDatabase") && ["terminalizeFailure", "terminalizeSuccess"].includes(name)
-      || owner(declaration, "ArchivedRunRepository") && name === "insert");
+    || file === AUTHORITY_DATABASE && owner(declaration, "ArchivedRunRepository") && name === "insert";
 }
 
 const ARCHIVE_SECTION_SQL = "UPDATE archived_runs SET transactions_json=?, transactions_digest=? WHERE record_key=? AND transactions_json IS NULL";
@@ -170,7 +180,7 @@ function collectAudit(): readonly string[] {
   host.jsDocParsingMode = ts.JSDocParsingMode.ParseForTypeErrors;
   const program = ts.createProgram(files, options, host);
   const checker = program.getTypeChecker();
-  const owners = new Set([AUTHORITY_DATABASE, AUTHORITY_REPOSITORIES].map(file => {
+  const owners = new Set([AUTHORITY_DATABASE, AUTHORITY_REPOSITORIES, EXECUTION_BINDING].map(file => {
     const source = program.getSourceFile(resolve(REPO_ROOT, file));
     assert.ok(source, file);
     return source;

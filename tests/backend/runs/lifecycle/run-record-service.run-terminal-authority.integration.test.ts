@@ -41,7 +41,7 @@ describe("atomic failure terminal authority", () => {
     const database = await openDatabase();
     const running = startRunning(database);
     const record = { ...failure(running), diagnosticSafetyVersion: 1 as const };
-    const applied = database.terminalizeFailure(personLookupDescriptor, {
+    const applied = database.runLifecycle.terminalizeFailure(personLookupDescriptor, {
       failure: record,
       authorization: failureAuthorization(running),
     });
@@ -59,19 +59,19 @@ describe("atomic failure terminal authority", () => {
     const database = await openDatabase();
     const running = startRunning(database);
     const record = failure(running);
-    assert.throws(() => database.terminalizeFailure(personLookupDescriptor, {
+    assert.throws(() => database.runLifecycle.terminalizeFailure(personLookupDescriptor, {
       failure: { ...record, traceId: "pl-170001-1111" },
       authorization: failureAuthorization(running),
     }), /identity does not match/);
-    assert.throws(() => database.terminalizeFailure(personLookupDescriptor, {
+    assert.throws(() => database.runLifecycle.terminalizeFailure(personLookupDescriptor, {
       failure: { ...record, taskId: "ucpath/search-person-org" },
       authorization: failureAuthorization(running),
     }), /does not match descriptor node/);
-    assert.throws(() => database.terminalizeFailure(personLookupDescriptor, {
+    assert.throws(() => database.runLifecycle.terminalizeFailure(personLookupDescriptor, {
       failure: record,
       authorization: { ...failureAuthorization(running), expectedVersion: running.version - 1 },
     }), /not/);
-    assert.throws(() => database.terminalizeFailure(personLookupDescriptor, {
+    assert.throws(() => database.runLifecycle.terminalizeFailure(personLookupDescriptor, {
       failure: record,
       authorization: {
         ...failureAuthorization(running),
@@ -98,7 +98,7 @@ describe("atomic failure terminal authority", () => {
       const running = startRunning(database);
       const record = failure(running);
       const generation = database.getMeta().authorityGeneration;
-      assert.throws(() => database.terminalizeFailure(personLookupDescriptor, {
+      assert.throws(() => database.runLifecycle.terminalizeFailure(personLookupDescriptor, {
         failure: record,
         authorization: failureAuthorization(running),
       }), /injected/);
@@ -116,8 +116,6 @@ describe("atomic success terminal authority", () => {
     const database = await openDatabase();
     const running = startRunning(database);
     const { result, authorization, factoryAuthorization } = resultRequest(database, running);
-    // A second connection corrupts the exact checkpoint while this authority
-    // remains open: terminal settlement must independently reject the absence.
     const path = syntheticDatabasePath(database);
     assert.equal(path, join(roots.at(-1) ?? "", "state.db"));
     const raw = new DatabaseSync(path);
@@ -130,10 +128,9 @@ describe("atomic success terminal authority", () => {
       raw.exec(guard.sql); raw.exec("COMMIT");
     } finally { raw.close(); }
     assert.throws(
-      () => database.terminalizeSuccess({ result, authorization }, factoryAuthorization),
+      () => database.runLifecycle.terminalizeSuccess({ result, authorization }, factoryAuthorization),
       /has no exact stored checkpoint|timeline-checkpoint-reference-mismatch/,
     );
-    // Reopening also refuses the now-dangling durable checkpoint event.
     assert.throws(() => AuthorityDatabase.open(
       { path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, CLOCK,
     ), /timeline-checkpoint-reference-mismatch/);
@@ -157,7 +154,7 @@ describe("atomic success terminal authority", () => {
       const running = startRunning(database);
       const { result, authorization, factoryAuthorization } = resultRequest(database, running);
       const generation = database.getMeta().authorityGeneration;
-      assert.throws(() => database.terminalizeSuccess({
+      assert.throws(() => database.runLifecycle.terminalizeSuccess({
         result,
           authorization,
       }, factoryAuthorization), /injected/);
@@ -199,7 +196,6 @@ describe("public settlement write boundaries", () => {
           raw.exec("DROP TRIGGER injected_completion");
           assert.equal(service.terminalize(request, personLookupDescriptor, built?.factoryAuthorization).state, "applied");
           const settled = database.authority.runs.get(RUN_ID); assert.ok(settled?.completion);
-          // Discard the acknowledgement and replay through an independently opened connection.
           const reopened = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "c-replay" }, CLOCK);
           try {
             const replay = new RunRecordService({ database: reopened, clock: CLOCK, publishQueued: () => { throw new Error("unexpected queue publication"); }, ids: { uuid: () => UUID_7 } });

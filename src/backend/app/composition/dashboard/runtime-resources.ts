@@ -307,7 +307,7 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     admission,
     credentials: context.credentials,
     backupDirectory,
-    authorityOwner: database,
+    authorityOwner: database.backup,
     configFingerprint: resolved.fingerprint,
     descriptorFingerprint: setHash,
   });

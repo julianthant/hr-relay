@@ -86,7 +86,7 @@ export function stopSyntheticDatabaseWorkers(input: Pick<Parameters<typeof regis
 export function registerBoundFixtureWorker(input: FixtureWorker & Readonly<{ path: string }>): void {
   const admission = boundProfileAdmission(input.path);
   const entry = boundProfiles.get(admission.stateRoot);
-  if (entry?.admission !== admission || input.database.getSourceDatabaseIdentity() !== RealAuthorityDatabase.stopped.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource())) {
+  if (entry?.admission !== admission || input.database.backup.getSourceDatabaseIdentity() !== RealAuthorityDatabase.stopped.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource())) {
     throw new Error("fixture-worker-database-owner-mismatch");
   }
   fixturePaths.set(input.database, input.path);
@@ -117,7 +117,7 @@ export function registerBoundFixtureWorker(input: FixtureWorker & Readonly<{ pat
 
 export function boundFixtureWorker(database: RealAuthorityDatabase, path: string, workerId: string): boolean {
   const admission = boundProfileAdmission(path), entry = boundProfiles.get(admission.stateRoot);
-  if (entry?.admission !== admission || database.getSourceDatabaseIdentity() !== RealAuthorityDatabase.stopped.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource())) return false;
+  if (entry?.admission !== admission || database.backup.getSourceDatabaseIdentity() !== RealAuthorityDatabase.stopped.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource())) return false;
   const owner = [...entry.workers].find(worker => worker.database === database && worker.workerId === workerId);
   if (owner === undefined) return false;
   return database.authority.workerSlots.get(workerId)?.retiredAt === null;

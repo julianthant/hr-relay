@@ -28,7 +28,7 @@ import {
 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 
 function commitHistory(database: AuthorityDatabase, input: unknown, checkpoint: unknown) {
-  return database.commitWriteAttempt(currentAtomicWriteFixture(input), checkpoint);
+  return database.writes.commitWriteAttempt(currentAtomicWriteFixture(input), checkpoint);
 }
 
 const CLOCK = manualClock(new Date(NOW));

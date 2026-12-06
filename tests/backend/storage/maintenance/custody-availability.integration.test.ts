@@ -111,7 +111,7 @@ it("refuses a Windows backup before publishing or capturing source data", async 
   try {
     const unknown = parkedUnknown(database, f.path, f.stateRoot);
     const before = files(f.stateRoot), directory = join(f.stateRoot, "backups", "authority");
-    const request = new AuthorityBackupService(f.admission, database, { directory }, clock);
+    const request = new AuthorityBackupService(f.admission, database.backup, { directory }, clock);
     let failure: unknown;
     try { await request.request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration }); }
     catch (error) { failure = error; }
@@ -130,7 +130,7 @@ for (const platform of ["darwin", "linux"]) it(`preserves successful backup beha
     undefined, undefined, undefined, boundProfileCredentials(f.admission));
   try {
     const directory = join(f.stateRoot, "backups", "authority");
-    const result = await new AuthorityBackupService(f.admission, database, { directory }, clock)
+    const result = await new AuthorityBackupService(f.admission, database.backup, { directory }, clock)
       .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
     assert.equal(result.manifests.length, 1);
     assert.ok(result.manifests[0]);
@@ -147,7 +147,7 @@ it("refuses a readable Windows restore before retaining suspect copies or changi
   try {
     const unknown = parkedUnknown(database, f.path, f.stateRoot);
     const directory = join(f.stateRoot, "backups", "authority");
-    const backup = await new AuthorityBackupService(f.admission, database, { directory }, clock)
+    const backup = await new AuthorityBackupService(f.admission, database.backup, { directory }, clock)
       .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
     database.close();
     const manifest = backup.manifests[0]; assert.ok(manifest);
@@ -185,7 +185,7 @@ it("preserves a pending Windows backup retirement before any backup is unlinked"
     undefined, undefined, undefined, boundProfileCredentials(f.admission));
   try {
     const directory = join(f.stateRoot, "backups", "authority");
-    const service = new AuthorityBackupService(f.admission, database, { directory, purpose: "clean-shutdown" }, clock);
+    const service = new AuthorityBackupService(f.admission, database.backup, { directory, purpose: "clean-shutdown" }, clock);
     for (let index = 0; index < 4; index++) {
       clock.advanceWall(1000);
       await service.request({ trigger: "graceful-drain", requiredGeneration: database.getMeta().authorityGeneration });
@@ -476,7 +476,7 @@ it("refuses direct Windows backup source opening and native export before source
     let source: ReturnType<typeof openAuthorityBackupSourceReadOnly> | undefined, sourceFailure: unknown, exportFailure: unknown;
     try { source = openAuthorityBackupSourceReadOnly(f.admission, f.path); } catch (error) { sourceFailure = error; }
     source?.close();
-    try { await database.onlineBackupTo(join(f.stateRoot, "direct-backup.sqlite")); } catch (error) { exportFailure = error; }
+    try { await database.backup.onlineBackupTo(join(f.stateRoot, "direct-backup.sqlite")); } catch (error) { exportFailure = error; }
     assert.equal(sourceCaptures, 0, "direct backup source opening must refuse before isolated source capture");
     assert.equal(sourceOpens, 0, "direct backup APIs must refuse before opening source bytes");
     observed.mockRestore(); childCapture.mockRestore(); syncBuiltinESMExports();
@@ -492,7 +492,7 @@ it("refuses startup Windows backup retirement before repair admission captures p
   const directory = join(f.stateRoot, "backups", "authority");
   const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "startup-retirement-refusal" }, clock,
     undefined, undefined, undefined, boundProfileCredentials(f.admission));
-  const service = new AuthorityBackupService(f.admission, database, { directory, purpose: "clean-shutdown" }, clock);
+  const service = new AuthorityBackupService(f.admission, database.backup, { directory, purpose: "clean-shutdown" }, clock);
   try {
     for (let index = 0; index < 4; index++) {
       clock.advanceWall(1000); await service.request({ trigger: "graceful-drain", requiredGeneration: database.getMeta().authorityGeneration });
@@ -537,7 +537,7 @@ it("keeps the POSIX startup refusal for an unowned backup retirement marker", as
   const directory = join(f.stateRoot, "backups", "authority");
   const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "startup-unowned-retirement" }, clock,
     undefined, undefined, undefined, boundProfileCredentials(f.admission));
-  const service = new AuthorityBackupService(f.admission, database, { directory, purpose: "clean-shutdown" }, clock);
+  const service = new AuthorityBackupService(f.admission, database.backup, { directory, purpose: "clean-shutdown" }, clock);
   try { clock.advanceWall(1000); await service.request({ trigger: "graceful-drain", requiredGeneration: database.getMeta().authorityGeneration }); }
   finally { database.close(); }
   writeFileSync(join(directory, "foreign.manifest.json.retiring"), "{}", { mode: 0o600 });
@@ -619,7 +619,7 @@ for (const kind of ["newest restore", "stopped backup"] as const) it(`refuses Wi
   const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "early-derived-owner" }, clock,
     undefined, undefined, undefined, boundProfileCredentials(f.admission));
   try {
-    await new AuthorityBackupService(f.admission, database, { directory: join(f.stateRoot, "backups", "authority") }, clock)
+    await new AuthorityBackupService(f.admission, database.backup, { directory: join(f.stateRoot, "backups", "authority") }, clock)
       .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
   } finally { database.close(); }
   const operation = f.admission.machine.acquireOfflineMaintenance();

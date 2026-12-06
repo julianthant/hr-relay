@@ -32,9 +32,8 @@ import { serveRunProjection, type ServedRunProjection } from "../projections/ser
 
 export interface RerunValuesDependencies {
   readonly reader: { read(runId: string): RunExistence };
-  readonly database: Pick<AuthorityDatabase, "authority" | "withAuthorityReadSnapshot"> & Partial<Pick<AuthorityDatabase, "evidenceSchemaHash">>;
+  readonly database: Pick<AuthorityDatabase, "authority" | "withAuthorityReadSnapshot"> & { readonly runLifecycle?: Pick<AuthorityDatabase["runLifecycle"], "evidenceSchemaHash"> };
   readonly descriptors: { resolve(workflow: string): AnyWorkflowDescriptor | undefined };
-  /** Source-owned task spans and opened gates; never the fold's run lifecycle. */
   readonly executions?: (runId: string) => readonly Readonly<{
     nodeId: string; attempt: number; startedAt?: string; endedAt?: string;
     outcome?: "done" | "failed" | "cancelled" | "discarded" | "skipped" | "interrupted" | "superseded";
@@ -63,7 +62,6 @@ function validateCheckpoint(checkpoint: RunCheckpointRecord, node: RuntimeFlowNo
   if (schema === undefined || (schemaReader?.({ kind: "task-output", id: checkpointRecordKey(checkpoint) }, checkpoint, checkpoint.output.schemaHash, deriveSchemaHash(schema, "output")) ?? checkpoint.output.schemaHash) !== deriveSchemaHash(schema, "output")
     || !schema.safeParse(checkpoint.output.value).success) refuse("source-invalid");
   if (node.kind === "transaction") {
-    // This authenticates both nested schemas, not merely the JSON wrapper.
     try { projectTransactionOutcome(node.commit.uses, checkpoint.output.value, "Rerun source", { checkpoint, schemaReader }); }
     catch { refuse("source-invalid"); }
   }
@@ -78,7 +76,6 @@ function containsProtected(value: JsonValue, privateValues: readonly string[]): 
 type NodeFact = RerunValuesSnapshot["steps"][number]["nodes"][number];
 type StepFact = RerunValuesSnapshot["steps"][number];
 const ADVANCE = { unfinished: 0, failed: 1, completed: 2 } as const;
-/** A manual omission keeps its badge when other members completed, but cannot hide unfinished or failed work. */
 function advance(fact: NodeFact): number {
   if (fact.reason === "step-omitted" || fact.reason === "operator-asserted") return 1.5;
   return fact.reason === "condition-skipped" ? 0.5 : ADVANCE[fact.state];
@@ -95,7 +92,6 @@ function childWorkflows(descriptor: AnyWorkflowDescriptor): readonly string[] {
   return [...new Set(descriptor.startRows.flatMap(({ members }) => members.flatMap(({ workflow }) => workflow === undefined ? [] : [workflow])))];
 }
 
-/** Whether a child-run node's delegation settled: invoked, every member terminal, and the join satisfied (a dry-run preview counts). Not invoked, a member still running, or an unsatisfied join is simply not settled; any other failure means the retained delegation does not authenticate, which refuses the source. */
 function delegationSettled(repositories: AuthorityDatabase["authority"], runId: string, node: RuntimeFlowNode): boolean {
   if (node.kind !== "child-run") return false;
   try {
@@ -109,7 +105,6 @@ function delegationSettled(repositories: AuthorityDatabase["authority"], runId: 
   } catch { refuse("source-invalid"); }
 }
 
-/** An unsatisfied join is a fact of the retained evidence; any other resolution failure propagates. */
 function delegationJoin(...args: Parameters<typeof resolveDelegationEvidenceOutput>): "satisfied" | "unsatisfied" {
   try {
     resolveDelegationEvidenceOutput(...args);
@@ -120,7 +115,6 @@ function delegationJoin(...args: Parameters<typeof resolveDelegationEvidenceOutp
   }
 }
 
-/** Transaction nodes whose prepare step finished done in this run; the run's step facts keep it even when execution refused before the fence. */
 function preparedBySpan(repositories: AuthorityDatabase["authority"], run: RunRecord, nodes: readonly RuntimeFlowNode[]): ReadonlySet<string> {
   const prefixes = new Map(nodes.flatMap((node) => node.kind === "transaction" ? [[`${run.envelope.traceId}/${String(node.id)}/prepare#`, String(node.id)] as const] : []));
   const prepared = new Set<string>();
@@ -134,10 +128,8 @@ function preparedBySpan(repositories: AuthorityDatabase["authority"], run: RunRe
 
 function unitKey(nodeId: string, phase?: "prepare" | "commit"): string { return phase === undefined ? nodeId : `${nodeId}#${phase}`; }
 
-/** One child run's states per node, and per phase of a transaction node, from what it recorded; display only, so nothing here refuses the source. */
 function childUnitFacts(repositories: AuthorityDatabase["authority"], descriptor: AnyWorkflowDescriptor, run: RunRecord,
   executions: ReturnType<NonNullable<RerunValuesDependencies["executions"]>>): ReadonlyMap<string, NodeFact> {
-  // A child run of an older descriptor reports every current step unfinished, as an older source does.
   if (run.envelope.descriptorVersion !== descriptor.version || run.envelope.contractFingerprint !== descriptor.contractFingerprint) return new Map();
   const runId = run.envelope.runId;
   const checkpoints = new Map(repositories.runCheckpoints.listByItem(descriptor.id, run.envelope.itemId)
@@ -192,7 +184,6 @@ function childUnitFacts(repositories: AuthorityDatabase["authority"], descriptor
   return facts;
 }
 
-/** Each step from its units (a node, or a transaction node's phase), each as the least advanced child run left it; with no child run, nothing is recorded. */
 function leastAdvancedSteps(descriptor: AnyWorkflowDescriptor, runs: readonly ReadonlyMap<string, NodeFact>[]): readonly StepFact[] {
   const kinds = new Map(descriptorRuntimeNodes(descriptor).map((node) => [String(node.id), node.kind]));
   return descriptor.timeline.map((step) => {
@@ -211,7 +202,6 @@ function acceptsExactly(schema: z.ZodType, value: JsonValue): boolean {
   return parsed.success && canonicalJsonStringify(parsed.data) === canonicalJsonStringify(value);
 }
 
-/** The browser mode the run used: recorded, or for a run from before it was, the headless setting of the exact configuration it ran under. Undefined when that configuration is gone. */
 export function sourceBrowserMode(repositories: AuthorityDatabase["authority"], { envelope }: RunRecord): BrowserPresentationMode | undefined {
   if (envelope.browserMode !== undefined) return envelope.browserMode;
   const settings = repositories.configSnapshots.get(envelope.configSnapshotId);
@@ -219,12 +209,11 @@ export function sourceBrowserMode(repositories: AuthorityDatabase["authority"], 
   return settings.config.browser.headless ? "headless" : "headed";
 }
 
-/** One snapshot, only reads. This response carries no plan or repeat authorization. */
 export function readRerunValues(deps: RerunValuesDependencies, input: unknown): Extract<RerunValuesResponse, { state: "refused" }>
   | { state: "available"; snapshot: ServedRunProjection<RerunValuesSnapshot> } {
   const request = RerunValuesRequestSchema.parse(input);
   try {
-    const schemaReader = rerunEvidenceReader(deps.database.evidenceSchemaHash?.bind(deps.database));
+    const schemaReader = rerunEvidenceReader(deps.database.runLifecycle?.evidenceSchemaHash.bind(deps.database.runLifecycle));
     return deps.database.withAuthorityReadSnapshot(() => {
       const existence = RunExistenceSchema.parse(deps.reader.read(request.runId));
       if (existence.state === "deleted") refuse("target-deleted");
@@ -330,8 +319,6 @@ export function readRerunValues(deps: RerunValuesDependencies, input: unknown): 
         const fact = facts.get(node.id);
         if (fact?.state === "unfinished" && fact.reason === "not-recorded") facts.set(node.id, { nodeId: node.id, state: "completed", reason: "settled-transaction" });
       }
-      // An observed-present intent has no runId by design. Authenticate its
-      // source relationship through the exact checkpoint and natural business key.
       for (const node of nodes) {
         const checkpoint = checkpoints.get(node.id);
         if (node.kind !== "transaction" || checkpoint === undefined || checkpoint.assertion !== undefined) continue;
@@ -392,7 +379,6 @@ export function readRerunValues(deps: RerunValuesDependencies, input: unknown): 
         }
         return { workflow, steps: leastAdvancedSteps(child, older ? [] : [...latest.values()].map((member) => childUnitFacts(repositories, child, member, deps.executions?.(member.envelope.runId) ?? []))) };
       });
-      // The source's typed facts refill a step it had typed, its own or a child's a row targets; they stay typed by hand.
       const typed = (run.envelope.stepOmissions ?? []).filter((entry) => {
         if (entry.workflow !== undefined && !descriptor.startRows.some(({ target }) => target?.workflow === entry.workflow && target?.step === entry.step)) return false;
         const owner = entry.workflow === undefined ? descriptor : workflowDelegatedDescriptor(descriptor, entry.workflow);
@@ -448,7 +434,6 @@ export function readRerunValues(deps: RerunValuesDependencies, input: unknown): 
             sourceInput = { state: "available", value: JsonValueSchema.parse(binding.sourceToIngress(canonical.data)) };
         }
       }
-      // A PDF run's input is resubmitted whole, so it must be exactly what the current workflow accepts.
       if (sourceInput.state === "available" && descriptor.surfaces.uploadRun?.pdfInput !== undefined
         && !(acceptsExactly(descriptor.canonicalInput, run.input.parsed.value) && acceptsExactly(descriptor.input, sourceInput.value)))
         sourceInput = { state: "unavailable", reason: "incompatible" };

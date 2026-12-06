@@ -73,7 +73,7 @@ function createProfileSession(input: Omit<Parameters<typeof realCreateProfileSes
           undefined, undefined, undefined, createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }));
         databases.set(profileId, database);
       }
-      return { source: database.capturePendingLogoutSource(), intentFailed(error): never { throw error; } };
+      return { source: database.logout.capturePendingLogoutSource(), intentFailed(error): never { throw error; } };
     },
     prepareLogoutContinuation() {},
     completedLogout: operationId => completed.get(operationId),
@@ -85,7 +85,7 @@ function createProfileSession(input: Omit<Parameters<typeof realCreateProfileSes
     if (input.activity?.hasUnquiescedWork(operation.profileId)) return;
     const database = databases.get(operation.profileId);
     if (database === undefined) throw new Error("fixture logout native source missing");
-    const stopped = await database.settlePendingLogout(admission, operation, { browserClosure: profileBrowserClosure, recover: reconcileStoppedLogout });
+    const stopped = await database.logout.settlePendingLogout(admission, operation, { browserClosure: profileBrowserClosure, recover: reconcileStoppedLogout });
     await stopped.complete();
     completed.set(operationId, { profileId: operation.profileId, epoch: operation.sessionGeneration + 1 });
     stopped.dispose();
@@ -560,8 +560,8 @@ describe("profile session", () => {
     const machine = machineAdmissions.get(root); assert.ok(machine);
     const originalEpoch = machine.readProfileRegistry().sessionGeneration, owner = machine.profiles.admitProfile(alex.profileId);
     const database = AuthorityDatabase.open(owner, { path: join(owner.stateRoot, "state.db"), busyTimeoutMs: 1000, migrationOwner: "profile-session-test" });
-    let originalSource: ReturnType<typeof database.capturePendingLogoutSource>;
-    try { originalSource = database.capturePendingLogoutSource(); } finally { database.close(); owner.release(); }
+    let originalSource: ReturnType<typeof database.logout.capturePendingLogoutSource>;
+    try { originalSource = database.logout.capturePendingLogoutSource(); } finally { database.close(); owner.release(); }
     assert.equal((await settleLogout(session, session.logOut(alex.token, { at: "2026-09-06T12:01:00.000Z" }))).state, "signed-out");
     const sam = await finishProfileOnboarding(session, session.signUp(withFixtureUcpath({
       firstName: "Sam", lastName: "Rivera", email: "sam@ucsd.edu", password: "secret-two", createdAt: "2026-09-06T12:01:00.000Z",

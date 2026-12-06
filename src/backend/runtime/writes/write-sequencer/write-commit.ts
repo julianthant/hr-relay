@@ -48,7 +48,6 @@ function requireRecoveryIdentity(intent:WriteIntentRecord|undefined) {
   return intent;
 }
 
-// Bundle settlement commits the intent, checkpoint, outboxes and run transition atomically or leaves all unsettled.
 export function executeSequencedWriteCommit(
   authority: WriteSequencerAuthority,
   input: unknown,
@@ -124,13 +123,13 @@ export function executeSequencedWriteCommit(
       throw new Error("resume-queued settlement requires the exact parked write intent and generation");
     }
     const report = intent?.status === "parked" && intent.recheck !== undefined && transition.kind === "advance-running"
-      ? authority.commitRecheckedParkedWrite({ commit: parsed.commit, checkpoint: parsed.checkpoint,
+      ? authority.writes.commitRecheckedParkedWrite({ commit: parsed.commit, checkpoint: parsed.checkpoint,
           expectedIntentVersion: intent.version, claim: transition.claim,
           resolution: ParkedWriteResolutionBindingSchema.parse({ commandId: intent.recheck.commandId, auditId: intent.recheck.auditId, expectedRunVersion: intent.recheck.expectedRunVersion,
             writeIntentId: intent.writeIntentId, writeAttemptId: intent.currentAttemptId, generation: intent.generation,
             bindingProofDigest: intent.bindingProofDigest, idempotencyKeyDigest: intent.idempotencyKeyDigest,
             runId: intent.runId, runAttempt: intent.runAttempt, decision: "present", resolvedAt: parsed.commit.confirmedAt }) })
-      : authority.commitWriteAttempt(parsed.commit, parsed.checkpoint);
+      : authority.writes.commitWriteAttempt(parsed.commit, parsed.checkpoint);
     hooks?.afterSequencedStep?.("commit-write-attempt");
     repositories.runCheckpoints.insert(parsed.checkpoint);
     hooks?.afterSequencedStep?.("transaction-checkpoint");
@@ -140,7 +139,6 @@ export function executeSequencedWriteCommit(
   });
 }
 
-/* ── outbox / checkpoint builders (shared with recovery + resolution) ────── */
 
 export interface CommitSettlementIdentity {
   readonly descriptor: AnyWorkflowDescriptor;

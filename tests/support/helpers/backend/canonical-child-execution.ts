@@ -89,7 +89,7 @@ export function canonicalChildExecution(deps: RunExecutorDependencies, database:
     assert.equal(owner.member.poolIndex, poolIndex);
     assert.equal(owner.member.retiredAt, null);
     assert.equal(realpathSync(path), home.path);
-    assert.equal(database.getSourceDatabaseIdentity(), AuthorityDatabase.stopped.sourceDatabaseIdentity(boundProfileAdmission(home.path).upgrade.authorityBackupExpectedSource()));
+    assert.equal(database.backup.getSourceDatabaseIdentity(), AuthorityDatabase.stopped.sourceDatabaseIdentity(boundProfileAdmission(home.path).upgrade.authorityBackupExpectedSource()));
     stage = "claim";
     const next = lifecycle.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId: owner.workerId,
       runtimeConfig: { generation: runtime.generation,

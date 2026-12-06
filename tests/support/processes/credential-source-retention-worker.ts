@@ -404,7 +404,7 @@ async function runLogout(): Promise<void> {
     const { LOCAL_OPERATOR_ACTOR_ID } = await import("../../../src/rules/identity/ids.js");
     const session = createProfileSession({ machineRoot: machine.stateRoot, admission: machine, clock: wall,
       activity: { hasUnquiescedWork: () => true }, prepareLogout: () => {
-        assert.ok(database); return { source: database.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error; } };
+        assert.ok(database); return { source: database.logout.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error; } };
       } });
     const active = session.signIn(fields);
     assert.ok(active.state === "active", "source child sign-in refused");

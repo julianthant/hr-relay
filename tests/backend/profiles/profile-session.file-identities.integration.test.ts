@@ -26,10 +26,10 @@ for (const [inode, expected] of [[17n, 17], [high, "21110623253370482"]] as cons
           undefined, undefined, undefined, createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }));
         database = opened;
         databaseBytes = readFileSync(f.path);
-        const source = opened.capturePendingLogoutSource();
+        const source = opened.logout.capturePendingLogoutSource();
         assert.deepEqual(source, { database: { device: 4, inode: expected } });
         substituted = true;
-        assert.throws(() => opened.capturePendingLogoutSource(), /profile-logout-native-source-changed/u);
+        assert.throws(() => opened.logout.capturePendingLogoutSource(), /profile-logout-native-source-changed/u);
         substituted = false;
         return { source, intentFailed(error): never { throw error; } };
       } });
