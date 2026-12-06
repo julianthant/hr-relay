@@ -1,6 +1,19 @@
 const STOPPED = "src/backend/storage/sqlite/authority-database/";
 
 export const STOPPED_AUTHORITY_SQL = {
+  [`${STOPPED}diagnostic-retention.ts`]: {
+    reason: "Sweeps diagnosed artifact files and records their retention state.",
+    tables: { diagnostic_files: 1, diagnostic_snapshots: 3 },
+  },
+  [`${STOPPED}profile-custody.ts`]: {
+    reason: "Reads admitted profile custody and its run, worker, and assistant evidence.",
+    tables: { auth_leases: 2, commands: 1, exclusive_session_leases: 1, settings_snapshots: 1 },
+  },
+  [`${STOPPED}run-deletion-files.ts`]: {
+    reason: "Proves, resumes, and settles file deletion against committed run deletion records.",
+    tables: { command_audits: 1, commands: 1, deleted_runs: 3 },
+    dynamic: "fd8781170233672d033cec99fe4a62de637345f9fbb66f787d4db77e7ed42fba",
+  },
   [`${STOPPED}activity-reads.ts`]: {
     reason: "Reads admitted activity, failure-pattern inputs, and current run evidence.",
     tables: { auth_leases: 1, command_audits: 1, run_failures: 1, run_receipts: 2, run_results: 2, run_search: 1, run_state_facts: 1, runs: 7, write_intents: 1 },
