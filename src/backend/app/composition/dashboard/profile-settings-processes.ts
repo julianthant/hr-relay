@@ -11,7 +11,7 @@ import { createSettingsApplicationExecutor } from "../../../runs/commands/settin
 import { executeSettingsCommand } from "../../../runs/commands/settings-command.js";
 import type { ProtectedSettingsEditorFacts } from "../../../runs/queries/settings-editor.js";
 import { createProtectedSettingsRuntimeReader } from "../../../runtime/settings/settings-runtime.js";
-import { WORKER_IDLE_TIMEOUT_MS } from "../../../runtime/workers/worker-pool.js";
+import { WORKER_IDLE_TIMEOUT_MS, WORKER_READY_TIMEOUT_MS } from "../../../runtime/workers/worker-pool.js";
 import { RuntimeAdmission } from "../../../storage/admission/admission.js";
 import { receiveRuntimeLifetimeLock, type RuntimeLifetimeLock } from "../../../storage/admission/lifetime-lock.js";
 import { createCredentialStore } from "../../../storage/configuration/credential-store.js";
@@ -28,7 +28,6 @@ const STOP_TIMEOUT_MS = 10_000;
 const SAVE_REPLY_TIMEOUT_MS = 10_000;
 const unavailable = () => new Error("profile-settings-worker-unavailable");
 const commandClosureUnproved = () => new Error("settings-command-worker-close-unproved");
-/** Separate profile-bound processes read editor facts and apply ordinary commands. */
 export function createProfileSettingsProcesses(admission: Pick<RuntimeAdmission, "profileBinding">, lifetime: ProcessLifetime, profileEpoch: number, hostFacts: HostConfigFacts, assertCurrent: () => void) {
   const { profileId } = admission.profileBinding;
   const editor = profileSettingsProcess(profileId, lifetime, profileEpoch, "editor");
@@ -42,7 +41,6 @@ export function createProfileSettingsProcesses(admission: Pick<RuntimeAdmission,
     },
     execute(command: z.infer<typeof SettingsCommandRequestSchema>, onSettled?: (result: CommandResult) => void) {
       const caller = Promise.withResolvers<CommandResult>();
-      // The caller deadline leaves the admitted save in the queue until IPC settles.
       const settled = commandTail.then(async () => {
         const reply = await commands.request({ kind: "apply", command, hostFacts },
           () => caller.reject(new Error("settings-save-reply-unsettled")));
@@ -61,6 +59,7 @@ export function createProfileSettingsProcesses(admission: Pick<RuntimeAdmission,
 
 function profileSettingsProcess(profileId: string, lifetime: ProcessLifetime, profileEpoch: number, role: SettingsProcessRole, assertCurrent?: () => void) {
   const fixture = copySigninFixtureWorkspace() !== undefined;
+  const readyTimeoutMs = role === "ordinary-command" ? WORKER_READY_TIMEOUT_MS : STOP_TIMEOUT_MS;
   let worker: ReturnType<typeof spawn> | undefined;
   let closing: Promise<void> | undefined;
   let stopping: Promise<void> | undefined;
@@ -72,9 +71,8 @@ function profileSettingsProcess(profileId: string, lifetime: ProcessLifetime, pr
       execArgv: workerExecArgv(), env: workerBootstrapEnvironment(), stdio: ["ignore", "ignore", "ignore", "ipc"],
     });
     const ready = Promise.withResolvers<void>();
-    // A failure can arrive even when no read is currently waiting for the child.
     void ready.promise.catch(() => {});
-    const startup = setTimeout(() => { failed(); child.kill("SIGKILL"); }, STOP_TIMEOUT_MS);
+    const startup = setTimeout(() => { failed(); child.kill("SIGKILL"); }, readyTimeoutMs);
     const pending = new Map<string, ReturnType<typeof Promise.withResolvers<WorkerReply>>>();
     const failed = () => {
       clearTimeout(startup);
@@ -128,7 +126,6 @@ function profileSettingsProcess(profileId: string, lifetime: ProcessLifetime, pr
         }
       },
       async close() {
-        // The child installs its stop handler before reporting ready.
         const stopped = ready.promise.then(() => {
           if (child.connected) child.send({ kind: "stop" }, error => { if (error !== null && child.connected) child.disconnect(); });
           return exited;
@@ -170,7 +167,6 @@ function profileSettingsProcess(profileId: string, lifetime: ProcessLifetime, pr
       } finally {
         activeRequests -= 1;
         if (activeRequests === 0 && closing === undefined && worker !== undefined && closureFailure === undefined) {
-          // A failed idle close stays on this supervisor and refuses both restart and shutdown.
           idleTimer = setTimeout(() => { void stop().catch(() => {}); }, WORKER_IDLE_TIMEOUT_MS);
           idleTimer.unref();
         }

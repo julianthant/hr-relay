@@ -627,6 +627,8 @@ A run waiting on a join or held by Pause does not keep a worker warm. The pool r
 and keeps one worker warm per workflow for up to five minutes after its last run. Retirement uses
 the ordinary stop and exit settlement path. The settings editor and ordinary command process also
 close after five idle minutes, and a new request waits for the prior process to close before restarting it.
+The ordinary Settings command process uses the worker readiness deadline for native authority admission.
+The save reply deadline starts when the supervisor sends the admitted command.
 
 A scale-down plan stops excess members before applying the new count. `composeWorkerPool`
 settles browser profiles on removal, and `worker-pool-commands.ts` applies the updated roster
