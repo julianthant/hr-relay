@@ -61,7 +61,6 @@ function assertEnabledViewToggleHref(href: string | null, label: string): void {
   }
 }
 
-// View All completeness requires the enabled control to become View N; row presence alone is insufficient.
 export async function ensurePersonOrgViewAllExpanded(
   port: PersonOrgViewTogglePort,
   label: string,
@@ -163,15 +162,23 @@ function playwrightViewTogglePort(assertCurrent: () => void, page: Page, id: Ele
   };
 }
 
-async function ensureResultsExpanded(assertCurrent: () => void, page: Page): Promise<void> {
+async function readExpandedResults(
+  assertCurrent: () => void,
+  page: Page,
+  resultsGrid: Locator,
+): Promise<readonly PersonOrgResultGridRow[]> {
   assertCurrent();
   await ensurePersonOrgViewAllExpanded(
     playwrightViewTogglePort(assertCurrent, page, UCPATH_PERSON_ORG_RESULTS_VIEW_TOGGLE, "Person Org search results"),
     "Person Org search results",
   );
   assertCurrent();
+  const cellsByRow = await resultsGrid.locator("tr").evaluateAll((elements) => elements.map((row) =>
+    Array.from((row as HTMLTableRowElement).cells).map((cell) => cell.textContent?.trim() ?? "")
+  ));
+  assertCurrent();
+  return parsePersonOrgGridRows(cellsByRow);
 }
-
 
 async function ensureEmploymentInstancesExpanded(
   assertCurrent: () => void,
@@ -238,8 +245,6 @@ export function createPlaywrightPersonOrgPage(
     const navigation = resolveUcpathElement(page, UCPATH_PERSON_ORG_NAVIGATION_LINK);
     assertCurrent();
     await navigation.waitFor({ state: "visible", timeout: OUTCOME_TIMEOUT_MS });
-    // The step control routes through the nav collection's content frame, so
-    // clicking before that frame holds a document is silently dropped.
     assertCurrent();
     await waitForUcpathContentFrameDocument(assertCurrent, page, OUTCOME_TIMEOUT_MS);
     assertCurrent();
@@ -294,7 +299,6 @@ export function createPlaywrightPersonOrgPage(
       const criteriaBanner = resolveUcpathElement(page, UCPATH_PERSON_ORG_NO_RESULTS_STATUS);
       const displayedEid = resolveUcpathElement(page, UCPATH_PERSON_ORG_EID_DISPLAY);
       const resultsGrid = resolveUcpathElement(page, UCPATH_PERSON_ORG_RESULTS_GRID);
-      // Playwright or locators form a union; first permits waiting when several readiness signals coexist.
       assertCurrent();
       await criteriaBanner.or(displayedEid).or(resultsGrid).first().waitFor({
         state: "visible",
@@ -323,14 +327,9 @@ export function createPlaywrightPersonOrgPage(
         assertCurrent();
         return { kind: "detail", detail };
       }
+      const rows = await readExpandedResults(assertCurrent, page, resultsGrid);
       assertCurrent();
-      await ensureResultsExpanded(assertCurrent, page);
-      assertCurrent();
-      const cellsByRow = await resultsGrid.locator("tr").evaluateAll((elements) => elements.map((row) =>
-        Array.from((row as HTMLTableRowElement).cells).map((cell) => cell.textContent?.trim() ?? "")
-      ));
-      assertCurrent();
-      return { kind: "grid", rows: parsePersonOrgGridRows(cellsByRow) };
+      return { kind: "grid", rows };
     },
     async drill(rowIndex) {
       assertCurrent();
@@ -347,18 +346,14 @@ export function createPlaywrightPersonOrgPage(
       assertCurrent();
       recordBrowserAction("clicked", UCPATH_PERSON_ORG_RETURN_TO_SEARCH);
       assertCurrent();
-      await resolveUcpathElement(page, UCPATH_PERSON_ORG_RESULTS_GRID).waitFor({
+      const resultsGrid = resolveUcpathElement(page, UCPATH_PERSON_ORG_RESULTS_GRID);
+      await resultsGrid.waitFor({
         state: "visible",
         timeout: OUTCOME_TIMEOUT_MS,
       });
+      const rows = await readExpandedResults(assertCurrent, page, resultsGrid);
       assertCurrent();
-      await ensureResultsExpanded(assertCurrent, page);
-      assertCurrent();
-      const cellsByRow = await resolveUcpathElement(page, UCPATH_PERSON_ORG_RESULTS_GRID).locator("tr").evaluateAll((elements) => elements.map((row) =>
-        Array.from((row as HTMLTableRowElement).cells).map((cell) => cell.textContent?.trim() ?? "")
-      ));
-      assertCurrent();
-      return parsePersonOrgGridRows(cellsByRow);
+      return rows;
     },
   };
 }

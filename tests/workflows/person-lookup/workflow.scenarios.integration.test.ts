@@ -18,7 +18,8 @@ import { BrowserLoginError, DuoTerminalRefusalError } from "../../../src/backend
 import { RunRecordService } from "../../../src/backend/runs/lifecycle/run-record-service.js";
 import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { ReadOnboardingDatesOutputSchema } from "../../../src/models/systems/crm/read-onboarding-dates.js";
-import { searchPersonOrgWithPagePort, assignmentDetailsToCells } from "../../../src/backend/systems/ucpath/driver/person-org-operation.js";
+import { searchPersonOrgWithPagePort } from "../../../src/backend/systems/ucpath/driver/person-org-operation.js";
+import { assignmentDetailsToCells } from "../../support/fixtures/ucpath-person-org.js";
 import type { PersonOrgDetail } from "../../../src/backend/systems/ucpath/driver/person-org-detail.js";
 import { searchPersonMatchWithPort } from "../../../src/backend/systems/ucpath/driver/person-match-operation.js";
 import { PersonLookupResultSchema } from "../../../src/models/workflows/person-lookup/result.js";
@@ -77,7 +78,6 @@ const cases: readonly Case[] = [
   { id: "S16", input: { emplId: candidate.emplId, includeCrmDates: true }, state: "active", dates: true },
   { id: "M1", input: matchInput, matches: { hits: [hit], confirmed: [hit], dropped: [] }, state: "found", crm: "Not checked" },
   { id: "M1b", input: matchWithoutSsn, matches: { hits: [hit], confirmed: [], dropped: [{ ...hit, reason: "Person Org name does not match" }] }, state: "not-found-in-ucpath", crm: "Not checked" },
-  // Name, DOB and SSN with one exact-name hit is that person, even where Person Org shows another name.
   { id: "M1c", input: matchInput, matches: { hits: [hit], confirmed: [], dropped: [{ ...hit, reason: "Person Org name does not match" }] }, state: "found", crm: "Not checked" },
   { id: "M2", input: matchInput, matches: { hits: [], confirmed: [], dropped: [] }, state: "not-found-in-ucpath", crm: "Not checked" },
   { id: "M3", input: matchInput, matches: { hits: [hit, { ...hit, emplId: other.emplId }], confirmed: [hit, { ...hit, emplId: other.emplId }], dropped: [] }, state: "multiple-matches", code: "PERSON_LOOKUP_MATCH_MULTIPLE_MATCHES" },

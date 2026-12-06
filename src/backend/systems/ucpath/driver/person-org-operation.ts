@@ -241,17 +241,6 @@ function comparePreferredAssignment(
   return 0;
 }
 
-
-export function assignmentDetailsToCells(
-  details: PersonOrgAssignmentDetails,
-): readonly string[] {
-  return [
-    details.emplRecord, details.effectiveDate, details.hrStatus, details.businessUnit,
-    details.positionNumber, details.deptId, details.department, details.jobCode,
-    details.jobCodeDescription, details.expectedJobEndDate, details.fte, details.emplClass,
-  ];
-}
-
 export function selectPreferredAssignmentDetails<Assignment extends PersonOrgAssignmentDetails>(
   assignments: readonly Assignment[],
 ): Assignment {
@@ -502,7 +491,6 @@ export async function searchPersonOrgWithPagePort(
   return output;
 }
 
-// PeopleSoft criteria banners render on every list page; their presence is not a no-results signal.
 type PersonOrgSearchOutcomeKind =
   | Readonly<{ kind: "not-found"; marker: string }>
   | Readonly<{ kind: "detail" }>

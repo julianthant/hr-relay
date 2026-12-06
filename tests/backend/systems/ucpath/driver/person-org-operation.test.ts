@@ -10,7 +10,6 @@ PersonOrgViewTogglePort,
 } from "../../../../../src/backend/systems/ucpath/driver/person-org-operation.js";
 import type { PersonOrgDetail } from "../../../../../src/backend/systems/ucpath/driver/person-org-detail.js";
 import {
-assignmentDetailsToCells,
 buildLastFirstSearchNames,
 buildPersonOrgNameSearchAttempts,
 classifyPersonOrgSearchOutcome,
@@ -20,6 +19,7 @@ parsePersonOrgGridRows,
 searchPersonOrgWithPagePort,
 selectPreferredAssignmentDetails,
 } from "../../../../../src/backend/systems/ucpath/driver/person-org-operation.js";
+import { assignmentDetailsToCells } from "../../../../support/fixtures/ucpath-person-org.js";
 import type { Eid } from "../../../../../src/rules/identity/ids.js";
 import { EidSchema } from "../../../../../src/rules/identity/ids.js";
 import { directIdentifierDisplay } from "../../../../../src/rules/redaction/redaction.js";
@@ -596,14 +596,12 @@ describe("strict UCPath Person Org operation", () => {
       }),
       { kind: "grid" },
     );
-    // A grid with no banner is still a grid; the banner is not load-bearing here.
     assert.deepEqual(
       classifyPersonOrgSearchOutcome({
         bannerVisible: false, detailVisible: false, gridVisible: true, bannerText: undefined,
       }),
       { kind: "grid" },
     );
-    // The one and only not-found: the banner alone, carrying PeopleSoft's text.
     assert.deepEqual(
       classifyPersonOrgSearchOutcome({
         bannerVisible: true,
@@ -613,7 +611,6 @@ describe("strict UCPath Person Org operation", () => {
       }),
       { kind: "not-found", marker: "No matching values were found" },
     );
-    // The single-match page UCPath auto-drills to.
     assert.deepEqual(
       classifyPersonOrgSearchOutcome({
         bannerVisible: false, detailVisible: true, gridVisible: false, bannerText: undefined,
@@ -630,21 +627,18 @@ describe("strict UCPath Person Org operation", () => {
       }),
       /only "No matching values were found" means nobody matched/,
     );
-    // Genuinely contradictory: one page cannot be a detail AND a list.
     assert.throws(
       () => classifyPersonOrgSearchOutcome({
         bannerVisible: false, detailVisible: true, gridVisible: true, bannerText: undefined,
       }),
       /cannot be both/,
     );
-    // Nothing settled at all.
     assert.throws(
       () => classifyPersonOrgSearchOutcome({
         bannerVisible: false, detailVisible: false, gridVisible: false, bannerText: undefined,
       }),
       /cannot say what the page is/,
     );
-    // A visible banner that rendered no text is an unreadable page, not an empty one.
     assert.throws(
       () => classifyPersonOrgSearchOutcome({
         bannerVisible: true, detailVisible: false, gridVisible: false, bannerText: undefined,
