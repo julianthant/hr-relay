@@ -1,6 +1,13 @@
 {
   "modules": [
     {
+      "folder": "src",
+      "interfaces": ["src/workflows/onboarding/steps/hire-review/step.ts"],
+      "private": ["src/rules/onboarding/hire-result.ts"],
+      "privateImporters": ["src/workflows/onboarding/steps/hire-review/step.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/storage/admission",
       "interfaces": ["src/backend/storage/admission/installation.ts"],
       "private": ["src/backend/storage/admission/flat-worker-custody.ts"],

@@ -241,7 +241,7 @@
     "src/workflow-kit/workflow-definition.ts": 1620,
     "src/workflow-kit/workflow-projections.ts": 482,
     "src/workflow-kit/workflow.ts": 1246,
-    "src/workflows/onboarding/steps/hire-review/step.ts": 809,
+    "src/workflows/onboarding/steps/hire-review/step.ts": 780,
     "src/workflows/separations/steps/identity-check/step.ts": 751,
     "src/workflows/separations/steps/kronos-timecard/step.ts": 475,
     "src/workflows/separations/steps/kuali-extraction/step.ts": 392,
