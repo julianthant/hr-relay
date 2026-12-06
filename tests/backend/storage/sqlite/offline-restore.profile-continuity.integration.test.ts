@@ -603,14 +603,14 @@ describe("profile restore continuity", () => {
       const barrier = `writeFileSync(ready,'ready',{mode:0o600});const deadline=Date.now()+10000;while(!existsSync(release)){if(Date.now()>deadline)throw new Error('barrier-timeout');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);}`;
       const logout = `const lifetime=await RuntimeLifetimeLock.acquire(port);const machine=acquireEntrypointAdmission(workspace,'exclusive',lifetime);let source,session;try {
         session=createProfileSession({admission:machine,machineRoot:machine.stateRoot,activity:{hasUnquiescedWork:()=>false},
-          prepareLogout(id,owner){source=AuthorityDatabase.open(owner,{path:join(owner.stateRoot,'state.db'),busyTimeoutMs:250,migrationOwner:'restore-continuity-child-logout'});return {source:source.capturePendingLogoutSource(),intentFailed(error){throw error;}};},
+          prepareLogout(id,owner){source=AuthorityDatabase.open(owner,{path:join(owner.stateRoot,'state.db'),busyTimeoutMs:250,migrationOwner:'restore-continuity-child-logout'});return {source:source.logout.capturePendingLogoutSource(),intentFailed(error){throw error;}};},
           closeStorage(){source?.close();},prepareLogoutContinuation(operation){if(operation.profileId!==profileId)throw new Error('logout-profile-changed');}});
         const active=session.signIn({email:'fixture@ucsd.edu',password:'disposable-fixture-password',at:'2026-10-21T12:00:00.000Z'});
         if(active.state!=='active')throw new Error('activation-refused');
         const result=session.logOut(active.token,{at:'2026-10-21T12:01:00.000Z'});if(result.state!=='cancelling'||!source)throw new Error('logout-not-cancelling');
         ${barrier}
         const operation=LogoutOperationSchema.parse(JSON.parse(readFileSync(join(machine.stateRoot,'machine','operations',result.operationId+'.json'),'utf8')));
-        const stopped=await source.settlePendingLogout(machine,operation,{browserClosure:profileBrowserClosure,recover:reconcileStoppedLogout});await stopped.complete();stopped.dispose();
+        const stopped=await source.logout.settlePendingLogout(machine,operation,{browserClosure:profileBrowserClosure,recover:reconcileStoppedLogout});await stopped.complete();stopped.dispose();
       }finally{await session?.closeOnboarding();session?.close();source?.close();machine.release();await lifetime.close();}process.stdout.write('OWNER_DONE');`;
       const restore = `const lifetime=await RuntimeLifetimeLock.acquire(port);const machine=acquireEntrypointAdmission(workspace,'exclusive',lifetime);try {
         const child=machine.profiles.admitProfile(profileId);const root=child.stateRoot,path=join(root,'state.db');

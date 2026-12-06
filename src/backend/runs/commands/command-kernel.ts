@@ -39,7 +39,7 @@ import type { z } from "zod";
 import "./command-arms.js";
 
 export interface CommandAuthority {
-  readonly evidenceSchemaHash?: EvidenceSchemaReader;
+  readonly runLifecycle?: Readonly<{ evidenceSchemaHash: EvidenceSchemaReader }>;
   withAuthorityTransaction<Result>(work: (repositories: AuthorityRepositories) => Result): Result;
   /** Runs `publish` after the enclosing authority transaction commits; a rollback drops it. */
   afterAuthorityCommit?(publish: () => void): void;

@@ -68,7 +68,7 @@ it("keeps a normal report when a live checkpoint or write hits every active-auth
   }
 });
 
-async function backupChangedDuringRead(f: Fixture, owner: Fixture["database"] | undefined) {
+async function backupChangedDuringRead(f: Fixture, owner: Fixture["database"]["backup"] | undefined) {
   const service = new AuthorityBackupService(f.admission, f.database.backup, { directory: f.options.backupDirectory }, systemClock);
   const taken = await service.request({ trigger: "schema-migration", requiredGeneration: f.database.getMeta().authorityGeneration });
   const manifest = taken.manifests.at(-1);

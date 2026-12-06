@@ -41,7 +41,7 @@ export type ProfileCustodyConnection = Readonly<{
   readResult: AuthorityRepositories["runResults"]["get"];
 }>;
 
-export function readProfileResourceCustody(connection: Pick<ProfileCustodyConnection,
+function readProfileResourceCustody(connection: Pick<ProfileCustodyConnection,
   "assertOpen" | "readSnapshot" | "readActivity" | "failedReadBackAttempts" | "authorityGeneration" | "readUpgrades" | "listSlots" | "prepare" | "readManagedReferences" | "parseConfigSnapshot">) {
   connection.assertOpen();
   return connection.readSnapshot(() => {
@@ -61,7 +61,7 @@ export function readProfileResourceCustody(connection: Pick<ProfileCustodyConnec
   });
 }
 
-export function readManagedArtifactReferences(
+function readManagedArtifactReferences(
   connection: Pick<ProfileCustodyConnection, "assertOpen" | "readSnapshot" | "readArtifactReferences">, candidate?: ArtifactRef,
 ): readonly ArtifactRef[] {
   connection.assertOpen();
@@ -84,7 +84,7 @@ export function browserWorkerOwner(
   return Object.freeze({ kind: "worker" as const, workerId: slot.workerId, workflowId: slot.workflow, ordinal: slot.ordinal });
 }
 
-export function canonicalPerson(
+function canonicalPerson(
   connection: Pick<ProfileCustodyConnection, "authorityReadSnapshot" | "readRun" | "readResult">, runId: string,
 ) {
   return connection.authorityReadSnapshot(() => {
@@ -94,14 +94,14 @@ export function canonicalPerson(
   });
 }
 
-export function assistantStartedRunIds(connection: Pick<ProfileCustodyConnection, "readSnapshot" | "prepare">): ReadonlySet<string> {
+function assistantStartedRunIds(connection: Pick<ProfileCustodyConnection, "readSnapshot" | "prepare">): ReadonlySet<string> {
   return connection.readSnapshot(() => new Set(connection.prepare(`SELECT DISTINCT json_extract(target.value,'$.runId') AS run_id FROM commands command,
       json_each(command.outcome_json,'$.result.affectedTargets') target WHERE command.family='start' AND json_extract(command.request_json,'$.source')='assistant'
       AND json_extract(command.outcome_json,'$.result.state') IN ('applied','already-applied') AND json_extract(target.value,'$.family')='run'`)
     .all().map(row => z.string().parse(row.run_id))));
 }
 
-export function heldDuoLeases(
+function heldDuoLeases(
   connection: Pick<ProfileCustodyConnection, "authorityReadSnapshot" | "prepare" | "parseDuoLease" | "nowMs">, workerId: string,
 ) {
   return connection.authorityReadSnapshot(() => connection.prepare("SELECT * FROM auth_leases WHERE holder_worker_id=? AND state='held'").all(workerId)
@@ -109,7 +109,7 @@ export function heldDuoLeases(
     .filter(lease => isDuoCeremonyLeaseLive(lease, connection.nowMs())).map(lease => ({ system: lease.holder.system, since: lease.acquiredAt })));
 }
 
-export function nextDuoLeaseExpiry(
+function nextDuoLeaseExpiry(
   connection: Pick<ProfileCustodyConnection, "readSnapshot" | "prepare" | "parseDuoLease">, nowMs: number,
 ): number {
   return connection.readSnapshot(() => {

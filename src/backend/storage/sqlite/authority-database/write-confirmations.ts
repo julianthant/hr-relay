@@ -88,7 +88,7 @@ function publishCommittedWrite(
   connection.assertPublication(history.payload.kind === "operation-confirmed" ? history.payload.facts.writeIntentId : "");
 }
 
-export function commitWriteAttempt(connection: WriteConfirmationConnection, input: unknown, checkpointInput: unknown): AtomicWriteCommitReport {
+function commitWriteAttempt(connection: WriteConfirmationConnection, input: unknown, checkpointInput: unknown): AtomicWriteCommitReport {
   const parsed = AtomicWriteCommitInputSchema.parse(input);
   const checkpoint = RunCheckpointRecordSchema.parse(checkpointInput);
   if (checkpoint.writtenAt !== parsed.confirmedAt
@@ -133,7 +133,7 @@ export function commitWriteAttempt(connection: WriteConfirmationConnection, inpu
   });
 }
 
-export function commitRecheckedParkedWrite(connection: WriteConfirmationConnection, input: unknown): AtomicWriteCommitReport {
+function commitRecheckedParkedWrite(connection: WriteConfirmationConnection, input: unknown): AtomicWriteCommitReport {
   const request = ResolvedParkedWriteCommitInputSchema.parse(input);
   const {commit,checkpoint,resolution} = request;
   return connection.transaction(()=>{
@@ -168,7 +168,7 @@ export function commitRecheckedParkedWrite(connection: WriteConfirmationConnecti
   });
 }
 
-export function settleResolvedParkedAbsence(connection: WriteConfirmationConnection, input: unknown): WriteIntentRecord {
+function settleResolvedParkedAbsence(connection: WriteConfirmationConnection, input: unknown): WriteIntentRecord {
   const request = ResolvedParkedWriteAbsenceInputSchema.parse(input);
   return connection.transaction(()=>{
     const next = connection.rows.transitionWrite(request.writeIntentId,{generation:request.generation,version:request.expectedIntentVersion},{type:"resolve-absent",resolution:request.resolution});

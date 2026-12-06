@@ -158,7 +158,7 @@ function assertCommittedFixedLayout(connection: ActivationConnection, layout: Co
     || after.authority_generation !== before.authority_generation + 1 || after.updated_at !== intent.snapshot.capturedAt) throw new Error("fixed-layout-activation-state-mismatch");
 }
 
-export function classifyFixedLayoutActivation(connection: ActivationConnection, intent: FixedLayoutActivation, verifiedBackupPath: string,
+function classifyFixedLayoutActivation(connection: ActivationConnection, intent: FixedLayoutActivation, verifiedBackupPath: string,
   startup: boolean): ActivationResult {
   const { admission, path, database, readSnapshot } = connection;
   if (startup) admission.checks.assertReadOnlyAuthorityDatabase(path); else admission.assertFixedLayoutDatabase(path);

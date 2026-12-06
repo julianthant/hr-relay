@@ -59,9 +59,9 @@ const writer = `
       clock, undefined, undefined, undefined, credentials);
     const source = {
       getMeta: () => database.getMeta(),
-      getSourceDatabaseIdentity: () => database.getSourceDatabaseIdentity(),
+      getSourceDatabaseIdentity: () => database.backup.getSourceDatabaseIdentity(),
       async onlineBackupTo(destination) {
-        const pages = await database.onlineBackupTo(destination);
+        const pages = await database.backup.onlineBackupTo(destination);
         if (crash === "backup stage") kill();
         return pages;
       },

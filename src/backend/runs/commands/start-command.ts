@@ -96,7 +96,7 @@ export function readStartPlan(
     let current;
     try {
       current = buildRerunPlan(repositories, descriptor, plan.rerun.source, plan.planned, plan.rerun.acknowledgment, plan.stepOmissions,
-        dependencies.authority.evidenceSchemaHash?.bind(dependencies.authority));
+        dependencies.authority.runLifecycle?.evidenceSchemaHash);
     } catch (error) {
       if (error instanceof RunContinuationRefusedError) reject(request, "RUN_CONTINUATION_REFUSED", ERROR_CATALOG.RUN_CONTINUATION_REFUSED.text);
       if (!(error instanceof RerunRefusedError)) throw error;

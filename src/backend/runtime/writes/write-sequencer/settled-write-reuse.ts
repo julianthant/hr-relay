@@ -47,7 +47,7 @@ async function reuseDurableIntent(deps: ReuseDeps, services: ReuseServices, inpu
   if (stored === undefined) {
     throw new Error(`write intent ${durable.writeIntentId} is ${durable.status}; there is no proof to reuse`);
   }
-  if ((deps.authority.evidenceSchemaHash?.({ kind: "write-proof", id: durable.writeIntentId, generation: durable.generation }, durable, stored.schemaHash, proofSchemaHash) ?? stored.schemaHash) !== proofSchemaHash) {
+  if ((deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "write-proof", id: durable.writeIntentId, generation: durable.generation }, durable, stored.schemaHash, proofSchemaHash) ?? stored.schemaHash) !== proofSchemaHash) {
     throw new Error(
       `write intent ${durable.writeIntentId} retains proof bound to schema ${stored.schemaHash.slice(0, 12)}…, `
       + `but ${commitContract.id} currently requires ${proofSchemaHash.slice(0, 12)}…; refusing to reuse drifted proof`,
@@ -97,8 +97,8 @@ function intentMatchingCheckpoint(deps: ReuseDeps, input: CheckpointReplayInput)
     );
   }
   const expectedProofHash = deriveSchemaHash(commitContract.writeSafety.completion.proofSchema, "output");
-  const durableHash = deps.authority.evidenceSchemaHash?.({ kind: "write-proof", id: durable.writeIntentId, generation: durable.generation }, durable, durableProof.schemaHash, expectedProofHash) ?? durableProof.schemaHash;
-  const outcomeHash = deps.authority.evidenceSchemaHash?.({ kind: "checkpoint-proof", id: checkpointRecordKey(stored) }, stored, outcome.proof.schemaHash, expectedProofHash) ?? outcome.proof.schemaHash;
+  const durableHash = deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "write-proof", id: durable.writeIntentId, generation: durable.generation }, durable, durableProof.schemaHash, expectedProofHash) ?? durableProof.schemaHash;
+  const outcomeHash = deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "checkpoint-proof", id: checkpointRecordKey(stored) }, stored, outcome.proof.schemaHash, expectedProofHash) ?? outcome.proof.schemaHash;
   if (durableHash !== expectedProofHash || outcomeHash !== expectedProofHash
     || canonicalJsonStringify({ ...durableProof, schemaHash: durableHash }) !== canonicalJsonStringify({ ...outcome.proof, schemaHash: outcomeHash })) {
     throw new Error(
@@ -138,12 +138,12 @@ function replayCheckpoint(
   const outcome = TransactionOutcomeSchema.parse(stored.output.value);
   const completion = commitContract.writeSafety.completion;
   const proofSchemaHash = deriveSchemaHash(completion.proofSchema, "output");
-  if ((deps.authority.evidenceSchemaHash?.({ kind: "checkpoint-proof", id: checkpointRecordKey(stored) }, stored, outcome.proof.schemaHash, proofSchemaHash) ?? outcome.proof.schemaHash) !== proofSchemaHash) {
+  if ((deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "checkpoint-proof", id: checkpointRecordKey(stored) }, stored, outcome.proof.schemaHash, proofSchemaHash) ?? outcome.proof.schemaHash) !== proofSchemaHash) {
     throw new Error(
       `transaction node "${context.node.id}" stored proof is bound to a different proof schema; refusing to replay`,
     );
   }
-  if ((deps.authority.evidenceSchemaHash?.({ kind: "checkpoint-output", id: checkpointRecordKey(stored) }, stored, outcome.output.schemaHash, deriveSchemaHash(commitContract.output, "output")) ?? outcome.output.schemaHash) !== deriveSchemaHash(commitContract.output, "output")) {
+  if ((deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "checkpoint-output", id: checkpointRecordKey(stored) }, stored, outcome.output.schemaHash, deriveSchemaHash(commitContract.output, "output")) ?? outcome.output.schemaHash) !== deriveSchemaHash(commitContract.output, "output")) {
     throw new Error(`transaction node "${context.node.id}" stored output is bound to a different output schema; refusing to replay`);
   }
   const proof = completion.proofSchema.parse(outcome.proof.value);

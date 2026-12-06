@@ -276,7 +276,7 @@ describe("Rerun of a retained pre-initials Separations run with a completed Kual
       throw new Error(`unexpected lifecycle access: ${String(key)}`);
     } });
     const unexpected = (): never => { throw new Error("unexpected external effect"); };
-    const kernel = createCommandKernel({ authority: { withAuthorityTransaction: work => work(startRepositories), evidenceSchemaHash: reader },
+    const kernel = createCommandKernel({ authority: { withAuthorityTransaction: work => work(startRepositories), runLifecycle: { evidenceSchemaHash: reader } },
       lifecycle, clock: manualClock(new Date(NOW)), ids: sequentialIdFactory("f"), appVersion: "0.1.0", descriptors: { resolve: () => descriptor },
       configIdentity: { configFingerprint: plan.configFingerprint, configSnapshotId: plan.configSnapshotId },
       intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,

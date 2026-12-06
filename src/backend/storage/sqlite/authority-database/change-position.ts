@@ -91,12 +91,12 @@ export function changeKey(connection: Pick<ChangePositionConnection, "assertOpen
   return Object.freeze({ ...key, totalChanges: key.totalChanges - connection.temporaryProjectionChanges() });
 }
 
-export function capturedChangeKey(connection: Pick<ChangePositionConnection, "assertOpen" | "highWater" | "schemaCookie">): CapturedChangeKey {
+function capturedChangeKey(connection: Pick<ChangePositionConnection, "assertOpen" | "highWater" | "schemaCookie">): CapturedChangeKey {
   connection.assertOpen();
   return Object.freeze({ changeLogSeq: connection.highWater(), schemaCookie: connection.schemaCookie() });
 }
 
-export function pollCapturedChangeKey(connection: Pick<ChangePositionConnection,
+function pollCapturedChangeKey(connection: Pick<ChangePositionConnection,
   "state" | "assertOpen" | "nativeOpen" | "inTransaction" | "capturedKey" | "dataVersion" | "highWater" | "schemaCookie">): CapturedChangeKey {
   if (!connection.nativeOpen()) throw new Error("authority database is closed");
   if (connection.inTransaction()) return connection.capturedKey();
@@ -115,7 +115,7 @@ export function pollCapturedChangeKey(connection: Pick<ChangePositionConnection,
   return key;
 }
 
-export function readChangeInterval(
+function readChangeInterval(
   connection: Pick<ChangePositionConnection, "assertOpen" | "mode" | "prepare" | "highWater" | "readChanges">,
   since: number, tables: readonly AuthorityTableName[], ignoreSettingsCommands: boolean,
 ): Readonly<{ through: number; clear: boolean }> {
@@ -133,7 +133,7 @@ export function readChangeInterval(
   return Object.freeze({ through, clear });
 }
 
-export function trackAuthorityTables(
+function trackAuthorityTables(
   connection: Pick<ChangePositionConnection, "mode" | "pollCapturedKey" | "readSnapshot" | "validateChanges" | "highWater" | "schemaCookie" | "prepare">,
   tables: readonly AuthorityTableName[], mode: "validated" | "poll-hint",
 ): () => number | undefined {
@@ -185,7 +185,7 @@ function expireRunRevisions(input: Readonly<{
   }
 }
 
-export function trackAuthorityRuns(
+function trackAuthorityRuns(
   connection: Pick<ChangePositionConnection, "mode" | "readSnapshot" | "validateChanges" | "capturedKey" | "readChanges">,
   tables: readonly AuthorityTableName[],
 ): () => ((id: string) => number) | undefined {

@@ -207,7 +207,7 @@ export function createTaskExecution(
     for (const dependency of node.dependsOn) if (skippedReasons.get(String(dependency)) === "condition-false") gatherCondition(String(dependency));
     const collector = createTaskProvenanceCollector({
       descriptor,
-      schemaReader: deps.authority.evidenceSchemaHash?.bind(deps.authority),
+      schemaReader: deps.authority.runLifecycle?.evidenceSchemaHash,
       ...(continuationAuthority === undefined ? {} : { continuation: continuationAuthority }),
       canonicalInput, references: runWorkbookReferenceTypeIds(getRun().input.workbookReferences),
       execution: {

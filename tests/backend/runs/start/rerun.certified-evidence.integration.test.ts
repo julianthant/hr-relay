@@ -57,7 +57,7 @@ it("reads retained predecessor Separations values, warnings and fresh plans with
     assert.ok(values.snapshot.transactions.some(transaction => transaction.writeIntentId === settled.writeIntentId && transaction.evidenceDigest === digest));
     const active = f.database.authority.runtimeConfig.get(); assert.ok(active);
     const service = (certify: boolean, certificateReader = schemaReader, repositories = f.database.authority) => createStartPlanService({ authority: { withAuthorityTransaction: work => f.database.withAuthorityTransaction(() => work(repositories)) },
-      authorityRead: { authority: repositories, ...(certify ? { evidenceSchemaHash: certificateReader } : {}) }, descriptors,
+      authorityRead: { authority: repositories, ...(certify ? { runLifecycle: { evidenceSchemaHash: certificateReader } } : {}) }, descriptors,
       clock: f.clock, ids: sequentialIdFactory("b"), planTtlMs: 600_000, configFingerprint: active.configFingerprint,
       configSnapshotId: active.configSnapshotId, plannedBy: "local-operator", protectedSecrets: protectedSecretSource({ profileName: "Current Admitted Full Name" }) });
     const source = { ...request, intent: "rerun", selectedStepKeys: descriptor.timeline.map(step => step.key) };

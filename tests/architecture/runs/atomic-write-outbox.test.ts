@@ -66,7 +66,7 @@ describe("atomic write authority commit", () => {
     assert.match(adapter, /this\.writes = facets\.writes;/u);
     assert.match(confirmations, /commitWriteAttempt: \(input: unknown, checkpointInput: unknown\): AtomicWriteCommitReport => commitWriteAttempt\(session\(\)\.writeConfirmationConnection, input, checkpointInput\)/u);
     assert.match(confirmations, /transaction: work => session\(\)\.withAuthorityTransaction\(work\),/u);
-    const commit = confirmations.split(/^export function /mu).find(section => section.startsWith("commitWriteAttempt("));
+    const commit = confirmations.split(/^(?:export )?function /mu).find(section => section.startsWith("commitWriteAttempt("));
     assert.ok(commit);
     assert.match(commit, /return connection\.transaction\(\(\) => \{/u);
     assert.equal([...commit.matchAll(/\bconnection\.transaction\(/gu)].length, 1);

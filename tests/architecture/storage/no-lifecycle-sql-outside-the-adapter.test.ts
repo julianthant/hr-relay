@@ -23,18 +23,19 @@ function owner(node: ts.Node, name: string): boolean {
   }
   return false;
 }
+function executionBindingMutator(declaration: ts.Declaration): boolean {
+  const property = ts.isPropertyAssignment(declaration) ? declaration
+    : ts.isArrowFunction(declaration) && ts.isPropertyAssignment(declaration.parent) ? declaration.parent : undefined;
+  if (property === undefined || !["terminalizeFailure", "terminalizeSuccess"].includes(property.name.getText())) return false;
+  for (let current: ts.Node | undefined = property; current !== undefined; current = current.parent) {
+    if (ts.isFunctionDeclaration(current) && current.name?.text === "bindRunLifecycle") return true;
+  }
+  return false;
+}
 function mutator(declaration: ts.Declaration | undefined, owners: ReadonlySet<ts.SourceFile>): boolean {
   if (declaration === undefined || !owners.has(declaration.getSourceFile())) return false;
   const file = repoRelative(declaration.getSourceFile().fileName);
-  if (file === EXECUTION_BINDING) {
-    const property = ts.isPropertyAssignment(declaration) ? declaration
-      : ts.isArrowFunction(declaration) && ts.isPropertyAssignment(declaration.parent) ? declaration.parent : undefined;
-    if (property === undefined || !["terminalizeFailure", "terminalizeSuccess"].includes(property.name.getText())) return false;
-    for (let current: ts.Node | undefined = property; current !== undefined; current = current.parent) {
-      if (ts.isFunctionDeclaration(current) && current.name?.text === "bindRunLifecycle") return true;
-    }
-    return false;
-  }
+  if (file === EXECUTION_BINDING) return executionBindingMutator(declaration);
   if (!(ts.isMethodSignature(declaration) || ts.isMethodDeclaration(declaration))) return false;
   const name = declaration.name.getText();
   return file === AUTHORITY_REPOSITORIES && (owner(declaration, "RunRepository") && RUN_MUTATORS.has(name)

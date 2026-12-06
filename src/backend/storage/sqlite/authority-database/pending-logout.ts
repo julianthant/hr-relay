@@ -231,7 +231,7 @@ function finishLogoutSettlement(
   return createLogoutContext(source, admission, restore, profileBrowserClosure);
 }
 
-export async function settlePendingLogout(source: LogoutSource, request: LogoutRequest): Promise<LogoutContext> {
+async function settlePendingLogout(source: LogoutSource, request: LogoutRequest): Promise<LogoutContext> {
   const { machine, input, services } = request;
   const operation = LogoutOperationSchema.parse(input), lifetime = machine.lifetime, cold = source.custody.cold;
   const profileBrowserClosure = services.browserClosure;

@@ -217,7 +217,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     assistantFactsSha256: () => factsSha256,
     failureResolution: composeFailureResolution(database.authority).commands,
     lifecycle,
-    authority: { evidenceSchemaHash: database.runLifecycle.evidenceSchemaHash.bind(database.runLifecycle), withAuthorityTransaction: (work) => database.withAuthorityTransaction(repositories => { assertCurrent(); const result = work(repositories); assertCurrent(); return result; }),
+    authority: { runLifecycle: database.runLifecycle, withAuthorityTransaction: (work) => database.withAuthorityTransaction(repositories => { assertCurrent(); const result = work(repositories); assertCurrent(); return result; }),
       afterAuthorityCommit: publish => database.afterAuthorityCommit(publish) },
     clock,
     ids,

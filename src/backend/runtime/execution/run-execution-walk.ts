@@ -317,7 +317,7 @@ export async function walkRunPlan(
       }
       terminalGateDependencyRecord(node.id, stored);
       const expectedHash = deriveSchemaHash(node.result, "output");
-      if ((deps.authority.evidenceSchemaHash?.({ kind: "gate-result", id: canonicalJsonStringify([stored.runId, stored.gateId]) }, stored, stored.result.schemaHash, expectedHash) ?? stored.result.schemaHash) !== expectedHash) {
+      if ((deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "gate-result", id: canonicalJsonStringify([stored.runId, stored.gateId]) }, stored, stored.result.schemaHash, expectedHash) ?? stored.result.schemaHash) !== expectedHash) {
         throw new Error(
           `gate "${node.id}" stored result is bound to schema ${stored.result.schemaHash}, `
           + `and this descriptor's gate schema is ${expectedHash}`,
@@ -737,7 +737,7 @@ export async function walkRunPlan(
           let raw: unknown;
           if (sourceEvidence !== undefined) {
             const resolution = deps.authority.withAuthorityTransaction?.(repositories => resolveExecutableChildOutput(sourceEvidence, node.target.result,
-              repositories.failures, envelope.parent?.edgeId, deps.authority.evidenceSchemaHash?.bind(deps.authority)));
+              repositories.failures, envelope.parent?.edgeId, deps.authority.runLifecycle?.evidenceSchemaHash));
             if (resolution === undefined) throw new Error("delegation-outcome-authority-unavailable");
             raw = resolution.output;
           }
@@ -787,7 +787,7 @@ export async function walkRunPlan(
             const evidence = sourceEvidence ?? repositories.dependencies.evidence(runId, node.id);
             if (entry.mode === "replay-child" && canonicalJsonStringify(evidence) !== canonicalJsonStringify(entry.evidence))
               throw new RunContinuationRefusedError("run-gate-resume-child-authority-changed");
-            const resolution = resolveDelegationEvidenceOutput(evidence, node.target.result, deps.authority.evidenceSchemaHash?.bind(deps.authority));
+            const resolution = resolveDelegationEvidenceOutput(evidence, node.target.result, deps.authority.runLifecycle?.evidenceSchemaHash);
             if (canonicalJsonStringify(raw) !== canonicalJsonStringify(resolution.output)) throw new Error("delegation-outcome-value-mismatch");
             return { evidence, resolution };
           });
@@ -827,7 +827,7 @@ export async function walkRunPlan(
     if (support.state === "supported") {
       const steps = AnyRunPreviewStepSchema.array().parse(nodes.map(node => dryRunSteps.get(String(node.id))));
       return settleSuccess(getRun(), buildRunPreviewResult(descriptor, getRun(), steps,
-        dependencyEvidenceFor(workflowPreviewDependencyIds(descriptor, steps), "dry-run preview"), clock, deps.authority.evidenceSchemaHash?.bind(deps.authority)));
+        dependencyEvidenceFor(workflowPreviewDependencyIds(descriptor, steps), "dry-run preview"), clock, deps.authority.runLifecycle?.evidenceSchemaHash));
     }
     if (envelope.parent === undefined || support.reason !== "no-transaction-node") throw new Error("dry-run preview has no supported preparation boundary");
   }
@@ -838,6 +838,6 @@ export async function walkRunPlan(
     current,
     [...dependencyEvidenceFor(terminal.dependsOn, "terminal"), ...[...childResultEvidence.values()].filter(entry => !terminal.dependsOn.includes(entry.nodeId))],
     clock,
-    deps.authority.evidenceSchemaHash?.bind(deps.authority),
+    deps.authority.runLifecycle?.evidenceSchemaHash,
   ));
 }

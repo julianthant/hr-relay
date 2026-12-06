@@ -83,12 +83,12 @@ export function assertNativeAdmissionLive(connection: Pick<NativeClosure, "state
   connection.admission().assertLive();
 }
 
-export function getSourceDatabaseIdentity(connection: Pick<NativeClosure, "assertOpen" | "admission">): string {
+function getSourceDatabaseIdentity(connection: Pick<NativeClosure, "assertOpen" | "admission">): string {
   connection.assertOpen();
   return authoritySourceDatabaseIdentity(connection.admission().authorityBackupExpectedSource());
 }
 
-export function serializeCommittedImage(connection: Pick<NativeClosure, "assertOpen" | "database" | "fileIdentity">):
+function serializeCommittedImage(connection: Pick<NativeClosure, "assertOpen" | "database" | "fileIdentity">):
   { readonly identity: DirectoryIdentity; readonly image: Uint8Array } | undefined {
   connection.assertOpen();
   const database = connection.database();
@@ -99,7 +99,7 @@ export function serializeCommittedImage(connection: Pick<NativeClosure, "assertO
   return Object.freeze({ identity, image: database.serialize() });
 }
 
-export async function onlineBackupTo(connection: Pick<NativeClosure, "assertOpen" | "database">, destinationPath: string): Promise<number> {
+async function onlineBackupTo(connection: Pick<NativeClosure, "assertOpen" | "database">, destinationPath: string): Promise<number> {
   connection.assertOpen();
   assertMaintenanceCustodyAvailable("backup");
   const destination = z.string().min(1).parse(destinationPath);

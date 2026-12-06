@@ -84,7 +84,7 @@ export function prepareRunPlan(
       if (checkpoint !== undefined) {
         if (checkpoint.assertion !== undefined) asserted.push(String(dependency));
         values[String(dependency)] = dependencyNode?.kind === "transaction"
-          ? JsonValueSchema.parse(projectTransactionOutcome(dependencyNode.commit.uses, checkpoint.output.value, "Continuation source scope", { checkpoint, schemaReader: deps.authority.evidenceSchemaHash?.bind(deps.authority) })) : checkpoint.output.value;
+          ? JsonValueSchema.parse(projectTransactionOutcome(dependencyNode.commit.uses, checkpoint.output.value, "Continuation source scope", { checkpoint, schemaReader: deps.authority.runLifecycle?.evidenceSchemaHash })) : checkpoint.output.value;
       }
       else if (gate !== undefined) values[String(dependency)] = gate.result.value;
       // A step done by hand left no checkpoint; a reader that only waits on it binds nothing from it.
@@ -93,7 +93,7 @@ export function prepareRunPlan(
         if (dependencyNode?.kind === "child-run") {
           const child = deps.authority.withAuthorityTransaction?.(repositories => AuthenticatedRunContinuation.authenticate(repositories, source.envelope)
             .dependency(String(dependency), String(dependencyNode.edgeId), true));
-          if (child !== undefined) { values[String(dependency)] = JsonValueSchema.parse(delegationEvidenceOutput(child, dependencyNode.target.result, deps.authority.evidenceSchemaHash?.bind(deps.authority))); continue; }
+          if (child !== undefined) { values[String(dependency)] = JsonValueSchema.parse(delegationEvidenceOutput(child, dependencyNode.target.result, deps.authority.runLifecycle?.evidenceSchemaHash)); continue; }
         }
         throw new RunContinuationRefusedError("run-continuation-input-context-unavailable");
       }
@@ -174,12 +174,12 @@ export function prepareRunPlan(
     if (evidence === undefined || evidence.parentRunId !== runId || evidence.nodeId !== node.id || evidence.edgeId !== node.edgeId
       || node.await !== "terminal" || evidence.manifest.cardinality !== node.cardinality || evidence.manifest.join !== node.join
       || canonicalJsonStringify(evidence.manifest.policy) !== canonicalJsonStringify(node.policy)
-      || (deps.authority.evidenceSchemaHash?.({ kind: "delegation-input", id: evidence.manifest.manifestId }, evidence.manifest, evidence.manifest.inputSchemaHash, deriveSchemaHash(node.target.input, "input")) ?? evidence.manifest.inputSchemaHash) !== deriveSchemaHash(node.target.input, "input")
-      || (deps.authority.evidenceSchemaHash?.({ kind: "delegation-result", id: evidence.manifest.manifestId }, evidence.manifest, evidence.manifest.resultSchemaHash, deriveSchemaHash(node.target.result, "output")) ?? evidence.manifest.resultSchemaHash) !== deriveSchemaHash(node.target.result, "output")
+      || (deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "delegation-input", id: evidence.manifest.manifestId }, evidence.manifest, evidence.manifest.inputSchemaHash, deriveSchemaHash(node.target.input, "input")) ?? evidence.manifest.inputSchemaHash) !== deriveSchemaHash(node.target.input, "input")
+      || (deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "delegation-result", id: evidence.manifest.manifestId }, evidence.manifest, evidence.manifest.resultSchemaHash, deriveSchemaHash(node.target.result, "output")) ?? evidence.manifest.resultSchemaHash) !== deriveSchemaHash(node.target.result, "output")
       || evidence.children.some(child => child.run.envelope.workflow !== node.target.id || child.run.envelope.dryRun !== envelope.dryRun)) {
       throw new RunContinuationRefusedError("run-gate-resume-child-authority-unavailable");
     }
-    resolveDelegationEvidenceOutput(evidence, node.target.result, deps.authority.evidenceSchemaHash?.bind(deps.authority));
+    resolveDelegationEvidenceOutput(evidence, node.target.result, deps.authority.runLifecycle?.evidenceSchemaHash);
     return evidence;
   };
 
@@ -424,7 +424,7 @@ export function prepareRunPlan(
       }
       const stored = readContinuationGate(deps.authority.authority, envelope, String(node.id));
       if (stored !== undefined) {
-        if ((stored.runId !== runId && !envelope.continuation?.gates.some(row => row.runId === stored.runId && row.nodeId === node.id)) || String(stored.nodeId) !== String(node.id) || (deps.authority.evidenceSchemaHash?.({ kind: "gate-result", id: canonicalJsonStringify([stored.runId, stored.gateId]) }, stored, stored.result.schemaHash, deriveSchemaHash(node.result, "output")) ?? stored.result.schemaHash) !== deriveSchemaHash(node.result, "output")) throw new Error(`gate "${node.id}" stored result binding changed`);
+        if ((stored.runId !== runId && !envelope.continuation?.gates.some(row => row.runId === stored.runId && row.nodeId === node.id)) || String(stored.nodeId) !== String(node.id) || (deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "gate-result", id: canonicalJsonStringify([stored.runId, stored.gateId]) }, stored, stored.result.schemaHash, deriveSchemaHash(node.result, "output")) ?? stored.result.schemaHash) !== deriveSchemaHash(node.result, "output")) throw new Error(`gate "${node.id}" stored result binding changed`);
         if (stored.runId !== runId) {
           const source = continuationSources.find(row => row.envelope.runId === stored.runId);
           if (source === undefined || canonicalJsonStringify(source.input.parsed) !== canonicalJsonStringify(initial.input.parsed)) {
@@ -463,7 +463,7 @@ export function prepareRunPlan(
     if (explicit && ownGateResume && node.kind === "child-run" && node.await === "terminal") {
       const evidence = completedOwnDelegation(node);
       if (postWriteReview !== undefined) outputs[String(node.id)] = JsonValueSchema.parse(delegationEvidenceOutput(
-        evidence, node.target.result, deps.authority.evidenceSchemaHash?.bind(deps.authority)));
+        evidence, node.target.result, deps.authority.runLifecycle?.evidenceSchemaHash));
       plan.set(String(node.id), { mode: "replay-child", evidence });
       continue;
     }
@@ -479,7 +479,7 @@ export function prepareRunPlan(
       }
       const record = requireStoredCheckpoint(checkpoint, String(node.id));
       outputs[String(node.id)] = JsonValueSchema.parse(projectTransactionOutcome(node.commit.uses, loaded.output, "Reference review resume",
-        { checkpoint: record, schemaReader: deps.authority.evidenceSchemaHash?.bind(deps.authority) }));
+        { checkpoint: record, schemaReader: deps.authority.runLifecycle?.evidenceSchemaHash }));
       checkpointRecords.set(String(node.id), record);
       plan.set(String(node.id), { mode: "replay", record });
       continue;

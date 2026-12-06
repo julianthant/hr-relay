@@ -18,12 +18,14 @@ export type WriteSequencerRepositories = Omit<AuthorityRepositories, "runs"> & {
 };
 
 export interface WriteSequencerAuthority {
-  readonly evidenceSchemaHash?: EvidenceSchemaReader;
+  readonly runLifecycle?: Readonly<{ evidenceSchemaHash: EvidenceSchemaReader }>;
   readonly authority: WriteSequencerRepositories;
   withAuthorityTransaction<Result>(work: (repositories: WriteSequencerRepositories) => Result): Result;
-  commitWriteAttempt(input: unknown, checkpoint: unknown): AtomicWriteCommitReport;
-  commitRecheckedParkedWrite(input: unknown): AtomicWriteCommitReport;
-  settleResolvedParkedAbsence(input: unknown): WriteIntentRecord;
+  readonly writes: Readonly<{
+    commitWriteAttempt(input: unknown, checkpoint: unknown): AtomicWriteCommitReport;
+    commitRecheckedParkedWrite(input: unknown): AtomicWriteCommitReport;
+    settleResolvedParkedAbsence(input: unknown): WriteIntentRecord;
+  }>;
 }
 
 export type TransactionDriverOperation<Result> = (
