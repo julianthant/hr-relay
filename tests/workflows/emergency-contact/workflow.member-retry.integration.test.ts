@@ -38,14 +38,11 @@ afterEach(async () => {
 afterAll(world.releaseTemplates);
 type Fixture = Awaited<ReturnType<typeof world.fixture>>;
 let fixture: Fixture;
-beforeEach(async context => {
-  const started = performance.now(), name = context.task.name;
-  const failedBeforeCheckpoint = name === "retries a member whose first approved-record read failed before a checkpoint";
-  const options = { failApprovedRecordOnce: failedBeforeCheckpoint, failures: failedBeforeCheckpoint ? 0 : 1,
-    rosterSheets: name.startsWith("retries a settled done") ? "conflicting" as const : undefined };
-  const template = await world.prepareTemplate(options), reopenStarted = performance.now();
-  fixture = await world.reopenTemplate(template, options);
-  if (name.startsWith("retries a settled") || name.endsWith("old accounting in a continuation") || name.endsWith("at typed refusal failure admission")) fixture.control.failuresRemaining += 1;
+type RetryOptions = Parameters<typeof world.prepareTemplate>[0];
+beforeEach<{ retryOptions?: RetryOptions }>(async ({ retryOptions = {} }) => {
+  const started = performance.now();
+  const template = await world.prepareTemplate(retryOptions), reopenStarted = performance.now();
+  fixture = await world.reopenTemplate(template, retryOptions);
   console.info("EC member Retry fixture", { captureMs: Math.round(reopenStarted - started), reopenMs: Math.round(performance.now() - reopenStarted) });
   executionStarted = performance.now();
 });
@@ -129,8 +126,17 @@ function assertAccounting(f: Fixture, expectedIds: readonly string[], previousGe
   return { result, accounting };
 }
 
-for (const parentFailure of [false, true]) it(`retries a settled ${parentFailure ? "failed" : "done"} parent through manual Resume with immutable receipts, retained choices and fresh accounting`, async () => {
+for (const [outcome, parentFailure, retryOptions] of [
+  ["done", false, { rosterSheets: "conflicting" }],
+  ["failed", true, {}],
+] as const) {
+  it.extend("retryOptions", retryOptions)(`retries a settled ${outcome} parent through manual Resume with immutable receipts, retained choices and fresh accounting`,
+    () => retrySettledParent(parentFailure));
+}
+
+async function retrySettledParent(parentFailure: boolean) {
   const f = fixture, logs = captureLogs(fixture.database);
+  f.control.failuresRemaining += 1;
   f.control.failAccounting = parentFailure;
   await f.canonical.execute(f.parentRun, signal());
   const original = f.current(), originalChoices = f.database.authority.gateResults.listByRun(original.envelope.runId); assert.ok(original.completion);
@@ -231,7 +237,7 @@ for (const parentFailure of [false, true]) it(`retries a settled ${parentFailure
   for (const before of middleRows.results) assert.deepEqual(finalRows.results.find(row => row.id === before.id), before);
   for (const before of middleRows.receipts) assert.deepEqual(finalRows.receipts.find(row => row.id === before.id), before);
   assert.deepEqual(finalRows.receipts.find(row => row.id === nextReceiptRow.id), nextReceiptRow);
-});
+}
 
 function observeRefusedStep(f: Fixture, runId: string, nodeId: string) {
   const native = f.canonical.lifecycle.terminalize.bind(f.canonical.lifecycle);
@@ -371,7 +377,7 @@ it.each(["pause", "cancel"] as const)("settles a pending %s at a Retry accountin
   assert.equal(runStatePresentation(f.current(), f.database.authority.runStateFacts).steps.find(step => step.spanPath === execution)?.outcome, "cancelled");
 });
 
-it("retries a member whose first approved-record read failed before a checkpoint", async () => {
+it.extend("retryOptions", { failures: 0, failApprovedRecordOnce: true })("retries a member whose first approved-record read failed before a checkpoint", async () => {
   const f = fixture;
   await f.canonical.execute(f.parentRun, signal());
   const original = f.current(); assert.ok(original.completion);
@@ -561,6 +567,7 @@ it(`retries a member while its parent is ${boundary}`, async () => {
   }
   const typedRefusal = boundary === "at typed refusal failure admission";
   if (typedRefusal) {
+    f.control.failuresRemaining += 1;
     await f.canonical.execute(f.parentRun, signal());
     await replaceAndResume(f);
     f.control.changeApprovedSnapshot = true;
@@ -788,6 +795,7 @@ it(`retries a member while its parent is ${boundary}`, async () => {
 for (const existing of [false, true]) it(`recomputes accounting after Retry wins at publication with ${existing ? "old accounting in a continuation" : "no continuation"}`, async () => {
   const f = fixture;
   if (existing) {
+    f.control.failuresRemaining += 1;
     let paused = false;
     f.hooks.onSpan = event => {
       if (!paused && event.t === "span.ended" && event.kind === "task" && event.outcome === "done"
