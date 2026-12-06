@@ -12,6 +12,7 @@ import { correctedOcrRecord } from "../../../../src/dashboard/surfaces/run-detai
 import { QueueSurfaceWireSchema, type QueueSurfaceWire } from "../../../../src/models/dashboard/projection.js";
 import { ReviewPageSchema, RunDetailWireSchema, type ReviewPage } from "../../../../src/models/dashboard/run-detail.js";
 import { OcrReviewRevisionSchema, OcrApprovedSnapshotSchema, ocrReviewDigest } from "../../../../src/models/ocr/review.js";
+import { LocalDateSchema } from "../../../../src/rules/identity/ids.js";
 import { CommandRequestSchema, CommandResultSchema, type CommandRequest, type CommandResult } from "../../../../src/rules/commands/commands.js";
 import { FIXTURE_BOOTSTRAP } from "../../fixtures/dashboard/fixture-bootstrap.js";
 import { FIXTURE_DAY_WIRE } from "../../fixtures/dashboard/fixture-queue.js";
@@ -184,7 +185,7 @@ export function editorWorld(unknownOnce = false, delegated = true, hosted?: Host
   return { client, binding, commands: state.commands, Harness: worldHarness(state, client, binding), dayRefreshes: () => state.dayRefreshes,
     page: () => state.page, pauseRefresh: () => { state.refreshPaused = true; }, recordedLookup: (mode: RecordedLookup) => { state.lookup = mode; },
     showParent: (value: boolean) => { state.onParent = value; }, holdReplies: () => holdReplies(state), resumeRefresh: () => { state.refreshPaused = false; deliverDay(state); }, churnBinding: () => state.churn(),
-    resetStream: () => state.queueRows.invalidate(), switchDay: () => { state.queueRows.invalidate(); state.queueRows.deliver({ ...FIXTURE_DAY_WIRE, day: "2026-11-19" }); },
+    resetStream: () => state.queueRows.invalidate(), switchDay: () => { state.queueRows.invalidate(); state.queueRows.deliver({ ...FIXTURE_DAY_WIRE, day: LocalDateSchema.parse("2026-11-19") }); },
     externalChange: (values: Readonly<Record<string, string>> = {}) => externalChange(state, values) };
 }
 

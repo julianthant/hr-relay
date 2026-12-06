@@ -82,8 +82,7 @@ export function useDashboardDay(day: string | undefined, authorityEpoch?: object
         if (!active) return;
         if (next.day !== day) {
           const error = protocolError("day-request-identity-mismatch");
-          value = { request, stream, day: failed(error), connection: { state: "stopped", error }, rows, refresh, subscribePublications, ...queueRows.read };
-          queueRows.invalidate();
+          value = { request, stream, day: failed(error), connection: { state: "stopped", error }, rows, refresh, subscribePublications, ...queueRows.read }; queueRows.invalidate();
         } else {
           opened = true;
           if (owns()) {
@@ -102,8 +101,7 @@ export function useDashboardDay(day: string | undefined, authorityEpoch?: object
           opened = false;
           shown = undefined;
           stream = {};
-          if (owns()) dropKeptResults(client);
-          queueRows.invalidate();
+          queueRows.invalidate(); if (owns()) dropKeptResults(client);
         }
         if (connection.state !== "connecting" && connection.state !== "stopped") opened = true;
         value = { request, stream, day: connection.state === "stopped" && connection.error !== undefined
