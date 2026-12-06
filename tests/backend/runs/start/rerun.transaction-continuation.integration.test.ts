@@ -9,7 +9,7 @@ import { afterEach, it } from "vitest";
 import { z } from "zod";
 import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
 import { defineCanonicalInput } from "../../../../src/models/workflow/canonical-input.js";
-import { defineWorkflowDescriptor, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
+import { defineWorkflowDescriptor, descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { flow } from "../../../../src/workflow-kit/flow.js";
 import { defineServiceStore, defineTaskStoreRegistry } from "../../../../src/workflow-kit/task-registry.js";
 import { defineTask } from "../../../../src/workflow-kit/task.js";
@@ -131,6 +131,16 @@ function effects(h: Fixture) {
     intents: h.database.authority.writeIntents.listByBusinessKey("ucpath", WRITE_FIXTURE_KEY_DIGEST),
     checkpoints: h.database.authority.runCheckpoints.listByItem(descriptor.id, h.failed.envelope.itemId).filter(row => row.nodeId === WRITE_FIXTURE_NODE_ID),
     confirmations: h.database.authority.timelineEvents.page({}).filter(row => row.payload.kind === "operation-confirmed") };
+}
+
+function runOwnedTransactionEffects(h: Fixture, { envelope }: Fixture["failed"]) {
+  const { writeIntents, runCheckpoints } = h.database.authority;
+  const nodes = descriptorRuntimeNodes(h.descriptor);
+  return {
+    intents: writeIntents.listByRun(envelope.runId),
+    checkpoints: runCheckpoints.listByItem(envelope.workflow, envelope.itemId, envelope.runId)
+      .filter(row => nodes.some(node => node.kind === "transaction" && node.id === row.nodeId)),
+  };
 }
 
 function interruptPaused(h: Fixture) {
@@ -324,19 +334,24 @@ it("uses the explicit operator recovery planner and executor for a completed nat
 
 it("refuses a same-natural-key prepare correction before planning any transaction effects", async () => {
   const h = await fixture(), before = effects(h);
+  const sourceEffects = runOwnedTransactionEffects(h, h.failed);
   assert.throws(() => validateCompletedTransactionContinuations(h.database.authority, h.descriptor, h.failed, { eid: WRITE_FIXTURE_EID, memo: "10899999" }),
     error => error instanceof RerunRefusedError && error.code === "invalid-value" && /mapped input changed/u.test(error.message));
   assert.deepEqual(effects(h), before);
+  assert.deepEqual(runOwnedTransactionEffects(h, h.failed), sourceEffects);
 });
 
 it("refuses a commit-only non-key correction with unchanged prepare input and natural key", async () => {
   const h = await fixture([1], commitMemoDescriptor), before = effects(h);
+  const sourceEffects = runOwnedTransactionEffects(h, h.failed);
   assert.throws(() => validateCompletedTransactionContinuations(h.database.authority, h.descriptor, h.failed, { eid: WRITE_FIXTURE_EID, memo: "changed commit memo" }),
     error => error instanceof RerunRefusedError && /mapped input changed/u.test(error.message));
   const next = correctedContinuation(h, { eid: WRITE_FIXTURE_EID, memo: "changed commit memo" });
   assert.equal((await h.execute(next)).state, "failed");
   assert.equal(h.database.authority.failures.listByRun(next.envelope.runId)[0]?.code, "RUN_CONTINUATION_REFUSED");
   assert.deepEqual(effects(h), before);
+  assert.deepEqual(runOwnedTransactionEffects(h, h.failed), sourceEffects);
+  assert.deepEqual(runOwnedTransactionEffects(h, next), { intents: [], checkpoints: [] });
 });
 
 it("refuses stale source selection before creating a continuation", async () => {
@@ -350,11 +365,14 @@ it("refuses stale source selection before creating a continuation", async () => 
 
 it("executor refuses changed prepare mapping under the same natural key before entering the sequencer", async () => {
   const h = await fixture(), before = effects(h);
+  const sourceEffects = runOwnedTransactionEffects(h, h.failed);
   const corrected = { eid: WRITE_FIXTURE_EID, memo: "10899999" };
   const next = correctedContinuation(h, corrected);
   assert.equal((await h.execute(next)).state, "failed");
   assert.equal(h.database.authority.failures.listByRun(next.envelope.runId)[0]?.code, "RUN_CONTINUATION_REFUSED");
   assert.deepEqual(effects(h), before);
+  assert.deepEqual(runOwnedTransactionEffects(h, h.failed), sourceEffects);
+  assert.deepEqual(runOwnedTransactionEffects(h, next), { intents: [], checkpoints: [] });
 });
 
 for (const missing of ["checkpoint", "permanent-proof"] as const) it(`refuses missing retained ${missing} during admission with no transaction effects`, async () => {
