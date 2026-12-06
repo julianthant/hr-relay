@@ -1,12 +1,13 @@
 import { spawn } from "node:child_process";
 import { createPublicKey, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { appendFile, copyFile, open, readFile, rm } from "node:fs/promises";
+import { appendFile, copyFile, open, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
+import { net } from "electron";
 import { workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { macBundleIdentity, MacUpdateLaunchSchema } from "./mac-installer.js";
-import { installedMacBundle, MacUpdateLocationError, prepareMacUpdate, ReleaseUnavailableError, type StagedMacUpdate } from "./mac-release.js";
+import { installedMacBundle, MacUpdateLocationError, prepareMacUpdate, ReleaseUnavailableError, removeMacStage, type StagedMacUpdate } from "./mac-release.js";
 import { clearMacUpdateMarker, writeMacUpdateMarker } from "./mac-update-marker.js";
 
 export { reportMacUpdateReady, UPDATE_READY_SWITCH, UPDATE_ROLLBACK_SWITCH } from "./mac-installer.js";
@@ -28,6 +29,10 @@ interface MacUpdaterHost {
   requestRestart(): Promise<void>;
   authorizeIdleQuit(): Promise<boolean>;
   defer: boolean;
+}
+
+function releaseAsset(url: URL, { signal }: { signal: AbortSignal }): Promise<Response> {
+  return net.fetch(url.href, { signal, cache: "no-store" });
 }
 
 interface PendingUpdate {
@@ -83,14 +88,14 @@ export class MacUpdater {
     const installedIdentity = await macBundleIdentity(bundle);
     const publicKey = createPublicKey(await readFile(join(resources, "release-signing-ed25519.pub.pem")));
     const update = await prepareMacUpdate({ installedBundle: bundle, installedVersion: this.#pending?.update.version ?? version,
-      arch: process.arch, publicKey, releaseUrl: new URL(RELEASE_URL), signal });
+      arch: process.arch, publicKey, releaseUrl: new URL(RELEASE_URL), fetchAsset: releaseAsset, signal });
     if (signal.aborted || this.#admission !== undefined) {
-      await rm(update.directory, { recursive: true, force: true });
+      removeMacStage(update.directory);
       return;
     }
     const previous = this.#pending;
     this.#pending = { update, installedIdentity };
-    if (previous !== undefined) await rm(previous.update.directory, { recursive: true, force: true });
+    if (previous !== undefined) removeMacStage(previous.update.directory);
   }
 
   check(): void {
@@ -152,6 +157,6 @@ export class MacUpdater {
       try { await this.#handOff(this.#pending); return; }
       catch (error) { await this.report(error); }
     }
-    await rm(this.#pending.update.directory, { recursive: true, force: true });
+    removeMacStage(this.#pending.update.directory);
   }
 }
