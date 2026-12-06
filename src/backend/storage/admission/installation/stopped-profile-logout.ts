@@ -22,7 +22,7 @@ import { assertNativeLogoutSource, profileObservation } from "./registry-file-wi
 import { prepareProfileRegistryPublication } from "./registry-publication.js";
 import { CONTROL } from "./root-ownership.js";
 
-type LogoutLease = Parameters<RuntimeAdmission["assertPendingLogoutCompletionOwner"]>[0];
+type LogoutLease = Parameters<RuntimeAdmission["logout"]["assertPendingLogoutCompletionOwner"]>[0];
 type LogoutOperation = z.infer<typeof LogoutOperationSchema>;
 type LocatorReader = (control: string, workspace: string) => InstallationLocator;
 type LogoutMutation = Readonly<{ admission: RuntimeAdmission; input: LogoutOperation; restore: OfflineMaintenanceOperation; source: AuthorityDatabase }>;
@@ -142,7 +142,7 @@ class StoppedProfileLogout {
     mutate(() => {
       assertStoppedLogoutMaintenance(owner, restore, readLocator);
       const operation = LogoutOperationSchema.parse(input);
-      admission.assertPendingLogoutCompletionOwner(owner, operation, restore);
+      admission.logout.assertPendingLogoutCompletionOwner(owner, operation, restore);
       if (!(source instanceof AuthorityDatabase)) fail("profile-logout-native-completion-required");
       const operationPath = join(locator.stateRoot, "machine", "operations", `${operation.operationId}.json`), publicationPath = join(control, "profile-publication.json");
       let removed = lstatMaybe(operationPath) === undefined;
@@ -182,7 +182,7 @@ class StoppedProfileLogout {
       const scope = openProfilePublicationRead({ control, resolvedLocator: locator, operationId: expected.operationId, held, assertLease: assertHeld, assertCurrentLocator });
       try {
         assertStoppedLogoutMaintenance(owner, restore, readLocator);
-        requireRuntimeAdmission(admission, scope).assertPendingLogoutPublicationOwner(owner, restore, scope);
+        requireRuntimeAdmission(admission, scope).logout.assertPendingLogoutPublicationOwner(owner, restore, scope);
         if (!(source instanceof AuthorityDatabase)) fail("profile-logout-native-publication-owner-required");
         const next = LogoutOperationSchema.parse(input);
         if (Buffer.byteLength(JSON.stringify(next)) > 1_048_576) fail("profile-logout-settlement-evidence-too-large");

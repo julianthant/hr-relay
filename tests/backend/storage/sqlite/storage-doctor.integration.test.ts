@@ -71,7 +71,7 @@ it("captures a stopped logout inspection snapshot above 512 MiB", async () => {
     try {
       const restore = f.machine.machine.beginOfflineMaintenance();
       try {
-        const stopped = f.machine.forStoppedLogoutSettlement(owner, operation, restore);
+        const stopped = f.machine.logout.forStoppedLogoutSettlement(owner, operation, restore);
         try {
           const open = fs.openSync;
           let linkedDuringOpen = false;
@@ -85,11 +85,11 @@ it("captures a stopped logout inspection snapshot above 512 MiB", async () => {
           });
           syncBuiltinESMExports();
           try {
-            assert.throws(() => stopped.capturePendingLogoutSnapshot().dispose(), /inspected copy changed during open/u);
+            assert.throws(() => stopped.logout.capturePendingLogoutSnapshot().dispose(), /inspected copy changed during open/u);
             assert.ok(linkedDuringOpen);
           } finally { openWithLink.mockRestore(); syncBuiltinESMExports(); }
 
-          const { admission, snapshot, dispose } = stopped.capturePendingLogoutSnapshot();
+          const { admission, snapshot, dispose } = stopped.logout.capturePendingLogoutSnapshot();
           try {
             const row = withAuthorityDatabaseReadOnly(admission, snapshot.path,
               database => database.prepare("SELECT profile_id FROM database_states WHERE id=1").get());

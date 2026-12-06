@@ -243,9 +243,9 @@ export function composeProfileClosureInventory(input: Readonly<{ admission: Runt
     prepare: () => prepareCurrent("logout"),
     prepareShutdown: () => prepareCurrent("shutdown"),
     async prepareStopped(admission: RuntimeAdmission): Promise<void> {
-      admission.assertPendingLogoutSettlementDatabase(join(admission.stateRoot, "state.db"));
+      admission.logout.assertPendingLogoutSettlementDatabase(join(admission.stateRoot, "state.db"));
       await prepare(admission, AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission), "logout");
-      admission.assertPendingLogoutSettlementDatabase(join(admission.stateRoot, "state.db"));
+      admission.logout.assertPendingLogoutSettlementDatabase(join(admission.stateRoot, "state.db"));
     },
   });
 }
