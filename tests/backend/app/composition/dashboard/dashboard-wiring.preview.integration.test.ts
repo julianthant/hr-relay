@@ -33,6 +33,8 @@ import { AuthorityDatabase, createBoundProfileFixture } from "../../../../suppor
 import { runRecordOf, uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 
+const inspectSeed = vi.hoisted(() => ({ enabled: false }));
+
 vi.mock("node:child_process", async importOriginal => {
   const child = await importOriginal<typeof import("node:child_process")>();
   const probe = `
@@ -43,6 +45,7 @@ vi.mock("node:child_process", async importOriginal => {
     import { fileURLToPath } from "node:url";
     const tracked = new Set(["state.db", "timeline.db", "imported-history.sqlite"]);
     const opened = new Set();
+    let attached = false;
     sqlite.DatabaseSync = new Proxy(sqlite.DatabaseSync, { construct(database, args) {
       const [source, options] = args;
       const name = basename(source instanceof URL ? fileURLToPath(source) : source);
@@ -56,14 +59,22 @@ vi.mock("node:child_process", async importOriginal => {
     sqlite.StatementSync.prototype.run = function (...args) {
       if (/^ATTACH DATABASE/iu.test(this.sourceSQL) && String(args[0]).includes("imported-history.sqlite")) {
         assert.equal(new URL(args[0]).searchParams.get("mode"), "ro");
+        attached = true;
       }
       return run.apply(this, args);
     };
     syncBuiltinESMExports();
-    process.once("exit", code => { if (code === 0) assert.deepEqual(opened, tracked); });`;
+    const send = process.send;
+    process.send = (...args) => {
+      if (args[0]?.type === "hrauto-dashboard-ready") {
+        assert.deepEqual(opened, tracked);
+        assert.equal(attached, true);
+      }
+      return Reflect.apply(send, process, args);
+    };`;
   const url = `data:text/javascript,${encodeURIComponent(probe)}`;
   return { ...child, spawn(command: string, args: readonly string[], options?: SpawnOptions) {
-    const launch = args.at(-1)?.endsWith("preview-dashboard.ts") === true ? ["--import", url, ...args] : args;
+    const launch = inspectSeed.enabled && args.at(-1)?.endsWith("preview-dashboard.ts") === true ? ["--import", url, ...args] : args;
     return options === undefined ? child.spawn(command, launch) : child.spawn(command, launch, options);
   } };
 });
@@ -159,8 +170,11 @@ it("serves seeded profile, queue, run detail, shell and notices without making S
     await fixture.closeController();
     const before = storeFiles(fixture.stateRoot);
     const ports = await previewPorts();
-    stopped = runDevDashboard({ preview: { storeDirectory: fixture.workspace, ...ports }, signals,
-      webArgs: ["-e", "setInterval(() => {}, 60_000)"] });
+    inspectSeed.enabled = true;
+    try {
+      stopped = runDevDashboard({ preview: { storeDirectory: fixture.workspace, ...ports }, signals,
+        webArgs: ["-e", "setInterval(() => {}, 60_000)"] });
+    } finally { inspectSeed.enabled = false; }
     const base = `http://127.0.0.1:${ports.backendPort}/api/v1`;
     const read = async (path: string) => {
       const response = await fetch(base + path);
