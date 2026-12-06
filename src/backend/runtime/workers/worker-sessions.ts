@@ -1043,46 +1043,45 @@ export class WorkerSessionManager {
     const gateInput = { workerId: this.#workerId, system: need.system, signal,
       envelopeDeadlineMonotonicMs: envelope.deadlineMonotonicMs, cancelCeremony: envelope.cancel };
     const firstGate = this.#duoCeremony.openGate(gateInput);
-    let gate: DuoCeremonyGateHandle | undefined = firstGate;
+    const initial = await this.#openAndLoginOnce(need, instance, configFingerprint, browserMode, signal, firstGate, loginEnvelope)
+      .then(value => ({ state: "returned", value } as const), (error: unknown) => ({ state: "threw", error } as const));
+    if (initial.state === "returned") return await login.settle(firstGate, initial);
 
+    const { error } = initial;
+    let gate: DuoCeremonyGateHandle | undefined = firstGate;
     let settled: Readonly<{ state: "returned"; value: WorkerBrowserResource }> | Readonly<{ state: "threw"; error: unknown }>;
     try {
-      let value: WorkerBrowserResource;
+      if (this.#controlInFlight || !(error instanceof DuoTerminalRefusalError) || !firstGate.retainedForRecovery()) throw error;
+      this.#apply(need.system, { type: "launch" });
+      const discardProfile = this.#factory.discardProfile;
+      if (discardProfile === undefined) {
+        throw new Error(
+          `${need.system}: Duo refused the WebAuthn assertion and this session factory cannot discard the burned `
+          + "browser profile (no discardProfile), so the fresh-profile-once recovery (ref execution-and-sessions §10.5) "
+          + "is unavailable; the ceremony lease is released and this login fails",
+          { cause: error },
+        );
+      }
+      const { profileDirectory } = await discardProfile.call(this.#factory, { workerId: this.#workerId, system: need.system,
+        ...(instance === undefined ? {} : { instance }), configFingerprint, browserMode });
+      gate = undefined;
+      firstGate.dispose(error);
+      await login.yield(error);
       try {
-        value = await this.#openAndLoginOnce(need, instance, configFingerprint, browserMode, signal, firstGate, loginEnvelope);
-      } catch (error) {
-        if (this.#controlInFlight || !(error instanceof DuoTerminalRefusalError) || !firstGate.retainedForRecovery()) throw error;
-        this.#apply(need.system, { type: "launch" });
-        const discardProfile = this.#factory.discardProfile;
-        if (discardProfile === undefined) {
+        gate = this.#duoCeremony.openGate(gateInput);
+        const value = await this.#openAndLoginOnce(need, instance, configFingerprint, browserMode, signal, gate, loginEnvelope);
+        settled = { state: "returned", value };
+      } catch (retryError) {
+        if (retryError instanceof DuoTerminalRefusalError) {
           throw new Error(
-            `${need.system}: Duo refused the WebAuthn assertion and this session factory cannot discard the burned `
-            + "browser profile (no discardProfile), so the fresh-profile-once recovery (ref execution-and-sessions §10.5) "
-            + "is unavailable; the ceremony lease is released and this login fails",
-            { cause: error },
+            `${need.system}: Duo refused the WebAuthn assertion AGAIN on a freshly created profile at `
+            + `${profileDirectory}; the directory is not deleted a third time. The credential's counter needs a human `
+            + "(ref execution-and-sessions §10.5; §4.2 names the cause)",
+            { cause: retryError },
           );
         }
-        const { profileDirectory } = await discardProfile.call(this.#factory, { workerId: this.#workerId, system: need.system,
-          ...(instance === undefined ? {} : { instance }), configFingerprint, browserMode });
-        gate = undefined;
-        firstGate.dispose(error);
-        await login.yield(error);
-        try {
-          gate = this.#duoCeremony.openGate(gateInput);
-          value = await this.#openAndLoginOnce(need, instance, configFingerprint, browserMode, signal, gate, loginEnvelope);
-        } catch (retryError) {
-          if (retryError instanceof DuoTerminalRefusalError) {
-            throw new Error(
-              `${need.system}: Duo refused the WebAuthn assertion AGAIN on a freshly created profile at `
-              + `${profileDirectory}; the directory is not deleted a third time. The credential's counter needs a human `
-              + "(ref execution-and-sessions §10.5; §4.2 names the cause)",
-              { cause: retryError },
-            );
-          }
-          throw retryError;
-        }
+        throw retryError;
       }
-      settled = { state: "returned", value };
     } catch (error) {
       settled = { state: "threw", error };
     }
