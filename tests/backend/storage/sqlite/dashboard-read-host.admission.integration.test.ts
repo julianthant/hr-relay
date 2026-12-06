@@ -374,8 +374,8 @@ it("attaches a profile copy's history archive in the lane with the host's logica
   createTimelineEmitter({ repository: database.authority.timelineEvents, clock: systemClock }).emit(
     runQueuedSpanEvent({ run: nativeRun, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Native after copy" }));
 
-  const history = database.dashboardHistory();
-  const offset = history.timelineCursorOffset();
+  const history = database.history.dashboardHistory();
+  const offset = history.history.timelineCursorOffset();
   assert.ok(offset > 0);
   const expected = { highWater: history.authority.timelineEvents.highWaterMark(), offset,
     records: history.authority.timelineEvents.page({ after: 0, limit: 1000 }) };
@@ -430,14 +430,12 @@ it("attaches a profile copy's history archive in the lane with the host's logica
 
 it("joins an already started lane before a partial start failure lets the store close", async () => {
   const fixture = await openBoundDatabaseFixture("read-lane-partial-start");
-  const retain: unknown = Reflect.get(AuthorityDatabase.prototype, "retainDashboardReadSource");
-  if (typeof retain !== "function") throw new Error("fixture retainDashboardReadSource missing");
+  const { history } = fixture.database;
+  const retain = history.retainDashboardReadSource;
   let calls = 0;
-  const spy = vi.spyOn(AuthorityDatabase.prototype, "retainDashboardReadSource").mockImplementation(function (this: AuthorityDatabase, ...args) {
+  const spy = vi.spyOn(history, "retainDashboardReadSource").mockImplementation((...args) => {
     if (++calls === 2) throw new Error("injected-second-lane-failure");
-    const release: unknown = Reflect.apply(retain, this, args);
-    if (typeof release !== "function") throw new Error("fixture lane source release missing");
-    return () => { Reflect.apply(release, undefined, []); };
+    return retain(...args);
   });
   let failure: unknown;
   try {

@@ -427,7 +427,7 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
         configFingerprint,
         signInFingerprint,
         browserMode,
-        profileDirectory,
+        profileDirectory: hosted?.profileDirectory ?? profileDirectory,
         profileRevision: hosted?.revision ?? profileRevision,
         acceptDownloads: input.acceptDownloads,
         exclusive: input.exclusive,
@@ -650,8 +650,7 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
     const { config } = this.#options;
     this.#options.assertCurrent(input.workerId);
     if (this.#options.host !== undefined) {
-      const profileDirectory = join(config.paths.browserProfileRoot, WORKFLOW_BROWSER_DIRECTORY);
-      await this.#options.host.discard(profileDirectory);
+      const profileDirectory = await this.#options.host.discard(join(config.paths.browserProfileRoot, WORKFLOW_BROWSER_DIRECTORY), input.system);
       return Object.freeze({ profileDirectory });
     }
     const browserMode = browserModeFor(input.browserMode, config.browser.headless);

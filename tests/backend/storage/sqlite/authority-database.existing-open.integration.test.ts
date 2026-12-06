@@ -161,7 +161,7 @@ it("keeps existing writable WAL and canonical binding at a URI-sensitive filesys
     try {
       database.authority.commands.insert(COMMAND_FIXTURES[0]);
       assert.equal(database.getMeta().authorityGeneration, generation + 1);
-      assert.equal(database.inspectSchema().pragmas.journalMode, "wal");
+      assert.equal(database.dashboard.inspectSchema().pragmas.journalMode, "wal");
       assert.equal(existsSync(`${f.path}-wal`), true);
       const second = open(f);
       try {

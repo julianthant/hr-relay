@@ -31,7 +31,7 @@ it("reads continuation issuance for several runs without rescanning the journal 
       cases.push({ runId: run.envelope.runId, commandId, version: run.version });
     }
   }
-  h.database.summaryWorkflows();
+  h.database.dashboard.summaryWorkflows();
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
   const original = DatabaseSync.prototype.prepare;
   const scans: string[] = [];
@@ -45,7 +45,7 @@ it("reads continuation issuance for several runs without rescanning the journal 
   });
   try {
     h.database.withAuthorityReadSnapshot(() => {
-      h.database.summaryWorkflows();
+      h.database.dashboard.summaryWorkflows();
       for (const entry of cases) {
         const audit = h.database.authority.lifecycleJournal.findContinuationIssue(entry.runId, entry.version);
         assert.equal(audit?.request.commandId, entry.commandId);
@@ -100,7 +100,7 @@ it("shares one command batch while preserving retry and delegation lookup rows a
     invocations: manifests.map(manifest => journal.findDelegationInvocation(manifest.manifestId)),
   });
   const expected = read();
-  f.database.summaryWorkflows();
+  f.database.dashboard.summaryWorkflows();
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
   const prepare = DatabaseSync.prototype.prepare;
   let commandReads = 0;
@@ -110,7 +110,7 @@ it("shares one command batch while preserving retry and delegation lookup rows a
   });
   try {
     f.database.withAuthorityReadSnapshot(() => {
-      f.database.summaryWorkflows();
+      f.database.dashboard.summaryWorkflows();
       const actual = read();
       assert.deepEqual(actual, expected);
       const command = actual.invocations[0]; assert.ok(command);
@@ -145,7 +145,7 @@ it("keeps recovery issuance on the new run and respects exact resume versions", 
   const resumeId = h.ids.uuid();
   run = requireLifecycleApplied(h.lifecycle.resumePaused({ commandId: resumeId, runId: id, expectedVersion: run.version }));
   h.database.withAuthorityReadSnapshot(() => {
-    h.database.summaryWorkflows();
+    h.database.dashboard.summaryWorkflows();
     const retained = journal.findContinuationIssue(id, 1); assert.deepEqual(retained, creation); assert.ok(retained);
     assert.deepEqual(journal.findRunOrigin(id), creation.request);
     assert.equal(journal.findRunOrigin(source.envelope.runId)?.operation, "create");
@@ -170,19 +170,19 @@ it("retains a command snapshot and refuses a peer's changed physical command in 
   run = requireLifecycleApplied(h.lifecycle.resumePaused({ commandId, runId: run.envelope.runId, expectedVersion: run.version }));
   const journal = h.database.authority.lifecycleJournal, expected = journal.findContinuationIssue(run.envelope.runId, run.version);
   assert.ok(expected);
-  h.database.summaryWorkflows();
+  h.database.dashboard.summaryWorkflows();
   const peer = new DatabaseSync(h.authorityPath);
   const row = peer.prepare("SELECT actor_id FROM commands WHERE id=?").get(commandId);
   assert.ok(typeof row?.actor_id === "string");
   const actorId = row.actor_id;
   try {
     h.database.withAuthorityReadSnapshot(() => {
-      h.database.summaryWorkflows();
+      h.database.dashboard.summaryWorkflows();
       assert.deepEqual(journal.findContinuationIssue(run.envelope.runId, run.version), expected);
       peer.prepare("UPDATE commands SET actor_id=? WHERE id=?").run("changed-physical-actor", commandId);
       assert.deepEqual(journal.findContinuationIssue(run.envelope.runId, run.version), expected);
     });
-    assert.throws(() => h.database.summaryWorkflows(), /run-search-index-rebuild-required/u);
+    assert.throws(() => h.database.dashboard.summaryWorkflows(), /run-search-index-rebuild-required/u);
     assert.throws(() => journal.findContinuationIssue(run.envelope.runId, run.version), /command-row-identity-mismatch/u);
   } finally {
     peer.prepare("UPDATE commands SET actor_id=? WHERE id=?").run(actorId, commandId);
@@ -200,7 +200,7 @@ it("preserves parked gate rows, version bounds and invalid input refusals", asyn
   assert.ok(expected);
   assert.equal(expected.operation, "worker-transition");
   h.database.withAuthorityReadSnapshot(() => {
-    h.database.summaryWorkflows();
+    h.database.dashboard.summaryWorkflows();
     assert.deepEqual(journal.findGatePark(run.envelope.runId, "approval", run.version), expected);
     assert.equal(journal.findGatePark(run.envelope.runId, "approval", run.version - 1), undefined);
     assert.equal(journal.findGatePark(run.envelope.runId, "other-gate", run.version), undefined);
@@ -226,7 +226,7 @@ it("preserves the propagated child cancellation source", async () => {
   assert.ok(expected);
   assert.equal(expected.operation, "transition");
   f.database.withAuthorityReadSnapshot(() => {
-    f.database.summaryWorkflows();
+    f.database.dashboard.summaryWorkflows();
     assert.deepEqual(journal.findCancellation(child.envelope.runId), expected);
     assert.equal(journal.findCancellation(randomUUID()), undefined);
   });
@@ -325,7 +325,7 @@ it("reads admission once without journal scans and preserves quit release and la
   const counts: { reads: number; scans: number }[] = [];
   const check = () => {
     const expected = runs.admission();
-    h.database.summaryWorkflows();
+    h.database.dashboard.summaryWorkflows();
     // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
     const prepare = DatabaseSync.prototype.prepare;
     let reads = 0;
@@ -340,7 +340,7 @@ it("reads admission once without journal scans and preserves quit release and la
     });
     try {
       h.database.withAuthorityReadSnapshot(() => {
-        h.database.summaryWorkflows();
+        h.database.dashboard.summaryWorkflows();
         const first = runs.admission();
         assert.deepEqual(first, expected);
         if (first.state === "draining") assert.equal(Reflect.set(first, "hold", "shutdown"), true);

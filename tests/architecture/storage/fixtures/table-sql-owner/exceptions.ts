@@ -3,7 +3,7 @@ import { STOPPED_AUTHORITY_SQL } from "./stopped-authority-exceptions.js";
 const SQLITE = "src/backend/storage/sqlite/";
 
 export const SQLITE_BOUNDARY_PATHS = Object.freeze([
-  "assistant-applied-edits.ts", "assistant-chains.ts", "assistant-attachments.ts", "assistant-authorization.ts",
+  "admitted-change-position.ts", "assistant-applied-edits.ts", "assistant-chains.ts", "assistant-attachments.ts", "assistant-authorization.ts",
   "assistant-effort-migration.ts", "assistant-grant-retirement.ts", "assistant-history.ts", "assistant-model-preference.ts",
   "assistant-proposals.ts", "assistant-run-watches.ts", "authority-change-admission.ts", "authority-connection.ts",
   "authority-dashboard-snapshot.ts", "authority-database.ts", "authority-database/activity-reads.ts", "authority-database/change-position.ts", "authority-database/crash-recovery.ts", "authority-database/diagnostic-retention.ts", "authority-database/flat-archive-inventory.ts",
@@ -11,7 +11,7 @@ export const SQLITE_BOUNDARY_PATHS = Object.freeze([
   "authority-database/evidence-schema-conversion.ts", "authority-database/fixed-layout-activation.ts", "authority-database/history-lanes.ts", "authority-database/assistant-repository-binding.ts",
   "authority-database/native-closure.ts", "authority-database/native-open.ts", "authority-database/native-rows.ts", "authority-database/native-schema.ts",
   "authority-database/startup-checkpoints.ts", "authority-database/native-repository-binding.ts", "authority-database/repository-binding.ts", "authority-database/profile-custody.ts", "authority-database/queue-day-reads.ts", "authority-database/registered-person-startup.ts",
-  "authority-database/read-only-inspections.ts", "authority-database/read-snapshots.ts", "authority-database/recovery-evidence-inspections.ts", "authority-database/run-deletion-files.ts", "authority-database/stopped-profile-open.ts", "authority-database/stopped-upgrades.ts", "authority-database/stored-terminal-dependencies.ts", "authority-database/terminal-evidence-checks.ts", "authority-database/terminal-result-rows.ts", "authority-database/transaction-scope.ts", "authority-database/stopped-inventories.ts", "authority-inspection.ts", "authority-repositories/native-operations.ts",
+  "authority-database/read-only-inspections.ts", "authority-database/read-snapshots.ts", "authority-database/run-deletion-files.ts", "authority-database/stopped-profile-open.ts", "authority-database/stopped-upgrades.ts", "authority-database/stored-terminal-dependencies.ts", "authority-database/terminal-evidence-checks.ts", "authority-database/terminal-result-rows.ts", "authority-database/transaction-scope.ts", "authority-database/stopped-inventories.ts", "authority-doctor-reads.ts", "authority-inspection.ts", "authority-repositories/native-operations.ts",
   "authority-run-evidence.ts", "authority-stopped-reads.ts", "authority-stored-rows.ts", "authority-upgrades.ts", "backup-inspection.ts",
   "command-record-row.ts", "dashboard-read-host.ts", "exclusive-session-leases.ts", "failure-note-removal-migration.ts",
   "failure-resolution.ts", "generated-artifacts.ts", "history-archive-admission.ts", "imported-artifacts.ts", "isolated-history-identities.ts",
@@ -26,15 +26,13 @@ export const SQLITE_BOUNDARY_PATHS = Object.freeze([
 export const EXTRA_SQL = {
   "src/backend/app/composition/profile-credential-inventory.ts": {
     reason: "Reads every registered predecessor or native table to assess protected credential retirement.",
-    dynamic: "71aa30d99ebbd385545cac5e7a26ad5f836bfa4447a36ee036ca1a67405e394c",
-  },
+    dynamic: "71aa30d99ebbd385545cac5e7a26ad5f836bfa4447a36ee036ca1a67405e394c" },
   [`${SQLITE}assistant-attachments.ts`]: { reason: "Checks conversation ownership and links retained attachment rows to their messages.",
     tables: { assistant_conversations: 3, assistant_messages: 1 } },
   [`${SQLITE}assistant-authorization.ts`]: {
     reason: "Validates action and chat authority against the bound profile and transactional command audit.",
     tables: { assistant_actions: 4, assistant_chats: 2, command_audits: 1, database_states: 2 },
-    dynamic: "4042ecafccb91a7d5af78bf77f46e47539d248003ea0715554cc13513b097718",
-  },
+    dynamic: "4042ecafccb91a7d5af78bf77f46e47539d248003ea0715554cc13513b097718" },
   [`${SQLITE}assistant-chains.ts`]: { reason: "Resolves the active conversation, proposal, and claim before advancing a chain step.",
     tables: { assistant_conversations: 5, assistant_proposals: 2, assistant_session_claims: 2 } },
   [`${SQLITE}assistant-effort-migration.ts`]: {
@@ -87,6 +85,8 @@ export const EXTRA_SQL = {
     dynamic: "641afb7a84076ed43a68a9135890abe9bc134d092ad9e3f81cb39574dd8a42ee",
   },
   ...STOPPED_AUTHORITY_SQL,
+  [`${SQLITE}admitted-change-position.ts`]: { reason: "Validates the one authority row the change log does not capture when readiness skips the row scan.", tables: { database_states: 1 } },
+  [`${SQLITE}authority-doctor-reads.ts`]: { reason: "Reads current and preserved authority evidence for read-only storage diagnosis.", tables: { deleted_runs: 1, run_evidence: 3, runs: 1, write_attempts: 2 }, dynamic: "8cf373ecda349fd23e6c4ced9e18ca7a195b07f0316cf9c2f1a0bb884fb07294" },
   [`${SQLITE}authority-inspection.ts`]: {
     reason: "Attests native storage shape, indexed projections, and row fingerprints during inspection.",
     tables: {

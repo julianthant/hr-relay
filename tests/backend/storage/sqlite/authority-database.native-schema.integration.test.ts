@@ -43,7 +43,7 @@ describe("native SQLite authority schema", () => {
 
   it("creates every registered table with its exact authority classification and required pragmas", async () => {
     const database = await openDatabase();
-    const inspection = database.inspectSchema();
+    const inspection = database.dashboard.inspectSchema();
     assert.deepEqual(inspection.tables, [...AUTHORITY_TABLE_REGISTRY]
       .sort((left, right) => left.name.localeCompare(right.name))
       .map(({ name, classification }) => ({ name, classification })));

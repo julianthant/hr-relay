@@ -7,8 +7,7 @@ import { calendarChangeIntervalClear, capturedChangeKey, changeKey, getMeta, pol
   trackAuthorityRuns, trackAuthorityTables, type ChangePositionConnection, type ChangePositionState } from "./authority-database/change-position.js";
 import { assertOpenedByExclusive, autoCheckpointPages, createReadLaneTimelineQuery, dashboardHistory, holdCheckpointCustody, readLaneHistory,
   retainDashboardReadSource, timelineCursorOffset, type HistoryLaneConnection, type HistoryLaneState, type ReadLaneArchive } from "./authority-database/history-lanes.js";
-import { activityRunWorkflows, failedReadBackWriteAttempts, readActivityEvidence, readActivityRuns, readApplicationActivity, readFailurePatternPage,
-  type ActivityEvidenceSelection, type ActivityPage, type ActivityReadConnection, type ActivityReadState, type ApplicationActivity } from "./authority-database/activity-reads.js";
+import { activityRunWorkflows, bindApplicationActivity, failedReadBackWriteAttempts, readActivityEvidence, readActivityRuns, readFailurePatternPage, type ActivityEvidenceSelection, type ActivityPage, type ActivityReadConnection, type ActivityReadState } from "./authority-database/activity-reads.js";
 import { checkQueueDaySources, listItemAttemptHistorySources, listQueueItemAttempts, readQueueDayCounts, withDashboardQueueRead,
   type QueueDayObservation, type QueueDayReadConnection } from "./authority-database/queue-day-reads.js";
 import { getRunSummaries, inspectSchema, queryRunCalendar, queryRunSummaries, readRunSummaries, rebuildRunSearchIndex, registerRunSearchDeclarations,
@@ -188,12 +187,12 @@ export class AuthorityDatabase implements Disposable {
     highWater: () => changeLogHighWater(this.#database),
     readSettings: () => readAppSettings(this.#database),
     calendarIntervalClear: (from, through) => calendarChangeIntervalClear(this.#changePositionConnection.readChanges, from, through),
-    readCounts: (from, to) => this.readQueueDayCounts(from, to),
+    readCounts: (from, to) => this.dashboard.readQueueDayCounts(from, to),
     runDayIndex: () => runIndex(this.#database, "runs_day_idx"),
     readParents: envelopes => this.authority.dependencies.parents(envelopes),
     snapshotMemo: () => this.#delegationReads.snapshotMemo(),
     changeReaderAvailable: () => this.#changePosition.reader !== undefined,
-    capturedPosition: () => this.capturedChangeKey(),
+    capturedPosition: () => this.changes.capturedChangeKey(),
   };
   readonly #runSummaryConnection: RunSummaryReadConnection = {
     state: {},
@@ -203,7 +202,7 @@ export class AuthorityDatabase implements Disposable {
     getMeta: () => this.getMeta(),
     mode: () => this.#transactionState.mode,
     searchState: () => readSingletonImage(this.#database).search_state,
-    capturedPosition: () => this.capturedChangeKey(),
+    capturedPosition: () => this.changes.capturedChangeKey(),
     changeReaderAvailable: () => this.#changePosition.reader !== undefined,
     calendarIntervalClear: (from, through) => calendarChangeIntervalClear(this.#changePositionConnection.readChanges, from, through),
     project: (run, searchValidation) => withTransaction(this.#transactionConnection, "projection", run, searchValidation),
@@ -229,8 +228,8 @@ export class AuthorityDatabase implements Disposable {
     readMetaRow: () => readMetaRow(this.#database),
     readSnapshot: read => withReadSnapshot(this.#readSnapshotConnection, read),
     validateChanges: () => validateExternalQuerySources(this.#readSnapshotConnection),
-    capturedKey: () => this.capturedChangeKey(),
-    pollCapturedKey: () => this.pollCapturedChangeKey(),
+    capturedKey: () => this.changes.capturedChangeKey(),
+    pollCapturedKey: () => this.changes.pollCapturedChangeKey(),
     temporaryProjectionChanges: () => this.#readSnapshotState.temporaryProjectionChanges,
   };
   readonly #rowAccess: Pick<AuthorityConnection, "authorityWrite" | "parseNativeRow" | "prepare" | "readRecord" | "transactionMode" | "withAuthorityTransaction"> = {
@@ -302,7 +301,7 @@ export class AuthorityDatabase implements Disposable {
     this.#openMode = opened.options.openMode;
     this.#database = opened.database;
     this.#nativeRows = createNativeRows(this.#database, (table, operation) => authorityWrite(this.#transactionConnection, table, operation));
-    const proof = completeNativeOpen(opened, { clock, laneImage, holdCheckpointCustody: () => { this.holdCheckpointCustody(); } });
+    const proof = completeNativeOpen(opened, { clock, laneImage, holdCheckpointCustody: () => { this.history.holdCheckpointCustody(); } });
     this.#openedFileIdentity = proof.fileIdentity;
     this.#historyLanes.readLaneImageDigest = proof.readLaneDigest;
     this.#changePosition.reader = proof.reader;
@@ -397,8 +396,8 @@ export class AuthorityDatabase implements Disposable {
 
   getSourceDatabaseIdentity(): string { return getSourceDatabaseIdentity(this.#nativeClosure); }
 
-  serializeCommittedImage(): { readonly identity: DirectoryIdentity; readonly image: Uint8Array } | undefined {
-    return serializeCommittedImage(this.#nativeClosure);
+  serializeCommittedImage(): ReturnType<typeof serializeCommittedImage> {
+    return serializeCommittedImage(this.#nativeClosure, this.#changePositionConnection);
   }
 
   async onlineBackupTo(destinationPath: string): Promise<number> { return onlineBackupTo(this.#nativeClosure, destinationPath); }
@@ -454,32 +453,6 @@ export class AuthorityDatabase implements Disposable {
     })),
   };
 
-  dashboardHistory(): AuthorityDatabase { return dashboardHistory(this.#historyLaneConnection); }
-
-  readLaneHistory(archive: ReadLaneArchive | undefined): AuthorityDatabase { return readLaneHistory(this.#historyLaneConnection, archive); }
-
-  createReadLaneTimelineQuery(): ReturnType<typeof createDashboardSnapshotQuery> {
-    return createReadLaneTimelineQuery(this.#historyLaneConnection);
-  }
-
-  readChangeInterval(since: number, tables: readonly AuthorityTableName[], ignoreSettingsCommands = false): Readonly<{ through: number; clear: boolean }> {
-    return readChangeInterval(this.#changePositionConnection, since, tables, ignoreSettingsCommands);
-  }
-
-  holdCheckpointCustody(): () => void { return holdCheckpointCustody(this.#historyLaneConnection); }
-
-  autoCheckpointPages(): number { return autoCheckpointPages(this.#historyLaneConnection); }
-
-  hasOpenTransaction(): boolean {
-    return this.#database.isOpen && this.#database.isTransaction;
-  }
-
-  timelineCursorOffset(): number { return timelineCursorOffset(this.#historyLaneConnection); }
-
-  assertOpenedByExclusive(admission: RuntimeAdmission): void {
-    assertOpenedByExclusive(this.#historyLaneConnection, admission);
-  }
-
   browserWorkerOwner(admission: RuntimeAdmission, workerId: string, stoppedProcess?: ChildProcess) {
     return browserWorkerOwner(this.#profileCustodyConnection, admission, workerId, stoppedProcess);
   }
@@ -487,10 +460,6 @@ export class AuthorityDatabase implements Disposable {
   capturePendingLogoutSource() {
     this.#assertOpen();
     return capturePendingLogoutSource(this.#admission, this.#path, this.#openedFileIdentity);
-  }
-
-  retainDashboardReadSource(admission: RuntimeAdmission, identity: Readonly<z.infer<typeof FileIdentitySchema>>): () => void {
-    return retainDashboardReadSource(this.#historyLaneConnection, admission, identity);
   }
 
   close(): void { closeNativeAuthority(this.#nativeClosure); }
@@ -505,31 +474,7 @@ export class AuthorityDatabase implements Disposable {
     return changeKey(this.#changePositionConnection);
   }
 
-  capturedChangeKey(): Readonly<{ changeLogSeq: number; schemaCookie: number }> {
-    return capturedChangeKey(this.#changePositionConnection);
-  }
 
-  pollCapturedChangeKey(): ReturnType<AuthorityDatabase["capturedChangeKey"]> {
-    return pollCapturedChangeKey(this.#changePositionConnection);
-  }
-
-  trackAuthorityTables(tables: readonly AuthorityTableName[], mode: "validated" | "poll-hint" = "validated"): () => number | undefined {
-    return trackAuthorityTables(this.#changePositionConnection, tables, mode);
-  }
-
-  trackAuthorityRuns(tables: readonly AuthorityTableName[]): () => ((id: string) => number) | undefined {
-    return trackAuthorityRuns(this.#changePositionConnection, tables);
-  }
-
-  checkQueueDaySources(day: string, previous?: number | QueueDayObservation) {
-    return checkQueueDaySources(this.#queueReadConnection, day, previous);
-  }
-
-  readApplicationActivity(runScope: "non-terminal-runs"): RunRecord[];
-  readApplicationActivity(runScope?: "all" | "non-terminal"): ApplicationActivity;
-  readApplicationActivity(runScope: "all" | "non-terminal" | "non-terminal-runs" = "all") {
-    return readApplicationActivity(this.#activityReadConnection, runScope);
-  }
 
   readonly #profileCustodyConnection: ProfileCustodyConnection = {
     ownsAdmission: admission => this.#admission === admission,
@@ -538,38 +483,19 @@ export class AuthorityDatabase implements Disposable {
     assertOpen: () => this.#assertOpen(),
     readSnapshot: read => withReadSnapshot(this.#readSnapshotConnection, read),
     authorityReadSnapshot: read => this.withAuthorityReadSnapshot(read),
-    readActivity: () => this.readApplicationActivity(),
+    readActivity: () => this.dashboard.readApplicationActivity(),
     failedReadBackAttempts: activity => failedReadBackWriteAttempts(this.#activityReadConnection, activity),
     authorityGeneration: () => this.getMeta().authorityGeneration,
     readUpgrades: () => readAuthorityUpgradeRecords(this.#database),
     listSlots: () => this.authority.workerSlots.list(),
     readSlot: id => this.authority.workerSlots.get(id),
-    readManagedReferences: () => this.readManagedArtifactReferences(),
+    readManagedReferences: () => this.custody.readManagedArtifactReferences(),
     readArtifactReferences: candidate => readManagedArtifactReferencesFromDatabase(this.#database, this.#admission.artifactRoot, candidate),
     parseConfigSnapshot: row => this.#nativeRows.parseNativeRow("settings_snapshots", row, ConfigSnapshotRecordSchema),
     parseDuoLease: row => this.#nativeRows.parseNativeRow("auth_leases", row, DuoCeremonyLeaseRecordSchema),
     readRun: id => this.authority.runs.get(id),
     readResult: id => this.authority.runResults.get(id),
   };
-
-  readProfileResourceCustody() { return readProfileResourceCustody(this.#profileCustodyConnection); }
-
-  readManagedArtifactReferences(candidate?: ArtifactRef): readonly ArtifactRef[] {
-    return readManagedArtifactReferences(this.#profileCustodyConnection, candidate);
-  }
-
-  sweepOrdinaryDiagnostics(now: string): Readonly<{ purged: readonly string[]; retainedBytes: number }> {
-    return sweepOrdinaryDiagnostics({
-      admission: this.#admission,
-      prepare: sql => this.#database.prepare(sql),
-      readRun: id => this.authority.runs.get(id),
-      listWriteIntents: runId => this.authority.writeIntents.listByRun(runId),
-      readManagedReferences: ref => this.readManagedArtifactReferences(ref),
-      readBundle: bundleId => this.#nativeRows.readRecord("diagnostic_snapshots", bundleId, DiagnosticBundleSchema),
-      parseBundle: row => this.#nativeRows.parseNativeRow("diagnostic_snapshots", row, DiagnosticBundleSchema),
-      write: work => authorityWrite(this.#transactionConnection, "diagnostic_snapshots", work),
-    }, now);
-  }
 
   private classifyFixedLayoutActivation(intent: FixedLayoutActivation, verifiedBackupPath: string, startup = false): "prestate" | "committed" {
     this.#assertOpen();
@@ -580,53 +506,7 @@ export class AuthorityDatabase implements Disposable {
     }, intent, verifiedBackupPath, startup);
   }
 
-  inspectSchema(): z.infer<typeof AuthoritySchemaInspectionSchema> { return inspectSchema(this.#runSummaryConnection); }
-
-  listQueueItemAttempts(day: string, input: unknown): readonly RunRecord[] {
-    return listQueueItemAttempts(this.#queueReadConnection, day, input);
-  }
-
-  readQueueDayCounts(fromDay: string, toDay: string) { return readQueueDayCounts(this.#queueReadConnection, fromDay, toDay); }
-
-  listItemAttemptHistorySources(input: unknown) { return listItemAttemptHistorySources(this.#queueReadConnection, input); }
-
   #getRunSummaries() { return getRunSummaries(this.#runSummaryConnection); }
-
-  summaryWorkflows() { return summaryWorkflows(this.#runSummaryConnection); }
-
-  queryRunSummaries(query: Parameters<ReturnType<typeof createRunSummaries>["query"]>[1]) {
-    return queryRunSummaries(this.#runSummaryConnection, query);
-  }
-
-  readFailurePatternPage(through: string, after?: Parameters<typeof readNativeFailurePatternPage>[3]) {
-    return readFailurePatternPage(this.#activityReadConnection, through, after);
-  }
-
-  activityRunWorkflows() { return activityRunWorkflows(this.#activityReadConnection); }
-
-  readActivityRuns(from: string, to: string, page?: ActivityPage) {
-    return readActivityRuns(this.#activityReadConnection, from, to, page);
-  }
-
-  readActivityEvidence(input: ActivityEvidenceSelection, paged = false) {
-    return readActivityEvidence(this.#activityReadConnection, input, paged);
-  }
-
-  runSummaryReadPosition() { return runSummaryReadPosition(this.#runSummaryConnection); }
-
-  queryRunCalendar(query: Parameters<ReturnType<typeof createRunSummaries>["calendar"]>[1]) {
-    return queryRunCalendar(this.#runSummaryConnection, query);
-  }
-
-  withDashboardQueueRead<Result>(read: () => Result): Result {
-    return withDashboardQueueRead(this.#queueReadConnection, read);
-  }
-
-  readRunSummaries() { return readRunSummaries(this.#runSummaryConnection); }
-
-  registerRunSearchDeclarations(input: unknown): void { registerRunSearchDeclarations(this.#runSummaryConnection, input); }
-
-  rebuildRunSearchIndex(input: unknown) { return rebuildRunSearchIndex(this.#runSummaryConnection, input); }
 
   withAuthorityTransaction<Result>(work: (repositories: AuthorityRepositories) => Result): Result {
     return withTransaction(this.#transactionConnection, "authority", () => work(this.authority));
@@ -637,14 +517,6 @@ export class AuthorityDatabase implements Disposable {
   bindLogPublisher(publish: (mutation: LogMutation) => void, debugAppends?: "writer-thread"): () => void {
     return bindLogPublisher(this.#transactionConnection, publish, debugAppends);
   }
-
-  canonicalPerson(runId: string) { return canonicalPerson(this.#profileCustodyConnection, runId); }
-
-  assistantStartedRunIds(): ReadonlySet<string> { return assistantStartedRunIds(this.#profileCustodyConnection); }
-
-  heldDuoLeases(workerId: string) { return heldDuoLeases(this.#profileCustodyConnection, workerId); }
-
-  nextDuoLeaseExpiry(nowMs: number): number { return nextDuoLeaseExpiry(this.#profileCustodyConnection, nowMs); }
 
   withAuthorityReadSnapshot<Result>(read: () => Result): Result {
     return withReadSnapshot(this.#readSnapshotConnection, read);
@@ -866,4 +738,63 @@ export class AuthorityDatabase implements Disposable {
 
   bindAssistantEpoch(epoch: () => number): void { this.#assistantEpoch = epoch; }
 
+  readonly history = {
+    dashboardHistory: (): AuthorityDatabase => dashboardHistory(this.#historyLaneConnection),
+    readLaneHistory: (archive: ReadLaneArchive | undefined): AuthorityDatabase => readLaneHistory(this.#historyLaneConnection, archive),
+    createReadLaneTimelineQuery: (): ReturnType<typeof createDashboardSnapshotQuery> => createReadLaneTimelineQuery(this.#historyLaneConnection),
+    holdCheckpointCustody: (): () => void => holdCheckpointCustody(this.#historyLaneConnection),
+    autoCheckpointPages: (): number => autoCheckpointPages(this.#historyLaneConnection),
+    hasOpenTransaction: (): boolean => this.#database.isOpen && this.#database.isTransaction,
+    timelineCursorOffset: (): number => timelineCursorOffset(this.#historyLaneConnection),
+    assertOpenedByExclusive: (admission: RuntimeAdmission): void => assertOpenedByExclusive(this.#historyLaneConnection, admission),
+    retainDashboardReadSource: (admission: RuntimeAdmission, identity: Readonly<z.infer<typeof FileIdentitySchema>>): () => void => retainDashboardReadSource(this.#historyLaneConnection, admission, identity),
+  } as const;
+
+  readonly changes = {
+    readChangeInterval: (since: number, tables: readonly AuthorityTableName[], ignoreSettingsCommands = false): Readonly<{ through: number; clear: boolean }> => readChangeInterval(this.#changePositionConnection, since, tables, ignoreSettingsCommands),
+    capturedChangeKey: (): Readonly<{ changeLogSeq: number; schemaCookie: number }> => capturedChangeKey(this.#changePositionConnection),
+    pollCapturedChangeKey: (): ReturnType<typeof capturedChangeKey> => pollCapturedChangeKey(this.#changePositionConnection),
+    trackAuthorityTables: (tables: readonly AuthorityTableName[], mode: "validated" | "poll-hint" = "validated"): () => number | undefined => trackAuthorityTables(this.#changePositionConnection, tables, mode),
+    trackAuthorityRuns: (tables: readonly AuthorityTableName[]): () => ((id: string) => number) | undefined => trackAuthorityRuns(this.#changePositionConnection, tables),
+  } as const;
+
+  readonly dashboard = {
+    checkQueueDaySources: (day: string, previous?: number | QueueDayObservation) => checkQueueDaySources(this.#queueReadConnection, day, previous),
+    readApplicationActivity: bindApplicationActivity(this.#activityReadConnection),
+    inspectSchema: (): z.infer<typeof AuthoritySchemaInspectionSchema> => inspectSchema(this.#runSummaryConnection),
+    listQueueItemAttempts: (day: string, input: unknown): readonly RunRecord[] => listQueueItemAttempts(this.#queueReadConnection, day, input),
+    readQueueDayCounts: (fromDay: string, toDay: string) => readQueueDayCounts(this.#queueReadConnection, fromDay, toDay),
+    listItemAttemptHistorySources: (input: unknown) => listItemAttemptHistorySources(this.#queueReadConnection, input),
+    summaryWorkflows: () => summaryWorkflows(this.#runSummaryConnection),
+    queryRunSummaries: (query: Parameters<ReturnType<typeof createRunSummaries>["query"]>[1]) => queryRunSummaries(this.#runSummaryConnection, query),
+    readFailurePatternPage: (through: string, after?: Parameters<typeof readNativeFailurePatternPage>[3]) => readFailurePatternPage(this.#activityReadConnection, through, after),
+    activityRunWorkflows: () => activityRunWorkflows(this.#activityReadConnection),
+    readActivityRuns: (from: string, to: string, page?: ActivityPage) => readActivityRuns(this.#activityReadConnection, from, to, page),
+    readActivityEvidence: (input: ActivityEvidenceSelection, paged = false) => readActivityEvidence(this.#activityReadConnection, input, paged),
+    runSummaryReadPosition: () => runSummaryReadPosition(this.#runSummaryConnection),
+    queryRunCalendar: (query: Parameters<ReturnType<typeof createRunSummaries>["calendar"]>[1]) => queryRunCalendar(this.#runSummaryConnection, query),
+    withDashboardQueueRead: <Result>(read: () => Result): Result => withDashboardQueueRead(this.#queueReadConnection, read),
+    readRunSummaries: () => readRunSummaries(this.#runSummaryConnection),
+    registerRunSearchDeclarations: (input: unknown): void => { registerRunSearchDeclarations(this.#runSummaryConnection, input); },
+    rebuildRunSearchIndex: (input: unknown) => rebuildRunSearchIndex(this.#runSummaryConnection, input),
+  } as const;
+
+  readonly custody = {
+    readProfileResourceCustody: () => readProfileResourceCustody(this.#profileCustodyConnection),
+    readManagedArtifactReferences: (candidate?: ArtifactRef): readonly ArtifactRef[] => readManagedArtifactReferences(this.#profileCustodyConnection, candidate),
+    sweepOrdinaryDiagnostics: (now: string): Readonly<{ purged: readonly string[]; retainedBytes: number }> => sweepOrdinaryDiagnostics({
+      admission: this.#admission,
+      prepare: sql => this.#database.prepare(sql),
+      readRun: id => this.authority.runs.get(id),
+      listWriteIntents: runId => this.authority.writeIntents.listByRun(runId),
+      readManagedReferences: ref => this.custody.readManagedArtifactReferences(ref),
+      readBundle: bundleId => this.#nativeRows.readRecord("diagnostic_snapshots", bundleId, DiagnosticBundleSchema),
+      parseBundle: row => this.#nativeRows.parseNativeRow("diagnostic_snapshots", row, DiagnosticBundleSchema),
+      write: work => authorityWrite(this.#transactionConnection, "diagnostic_snapshots", work),
+    }, now),
+    canonicalPerson: (runId: string) => canonicalPerson(this.#profileCustodyConnection, runId),
+    assistantStartedRunIds: (): ReadonlySet<string> => assistantStartedRunIds(this.#profileCustodyConnection),
+    heldDuoLeases: (workerId: string) => heldDuoLeases(this.#profileCustodyConnection, workerId),
+    nextDuoLeaseExpiry: (nowMs: number): number => nextDuoLeaseExpiry(this.#profileCustodyConnection, nowMs),
+  } as const;
 }

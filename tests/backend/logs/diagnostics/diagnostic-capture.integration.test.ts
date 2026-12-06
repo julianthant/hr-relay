@@ -20,11 +20,11 @@ describe("ordinary diagnostic authority", () => {
         ...(pin ? { retention: { kind: "pinned", reason: "write-recovery" } } : {}) });
       const activeBundle = await capture(active.envelope.runId), ordinary = await capture(settled.envelope.runId), pinned = await capture(settled.envelope.runId, true);
       const later = new Date(w.world.clock.nowMs() + 2 * 86_400_000).toISOString();
-      assert.deepEqual(w.database.sweepOrdinaryDiagnostics(later).purged, [ordinary.bundleId]);
+      assert.deepEqual(w.database.custody.sweepOrdinaryDiagnostics(later).purged, [ordinary.bundleId]);
       assert.equal(w.database.authority.diagnosticBundles.get(ordinary.bundleId)?.availability?.state, "purged");
       assert.equal(w.database.authority.diagnosticBundles.get(activeBundle.bundleId)?.availability, undefined);
       assert.equal(w.database.authority.diagnosticBundles.get(pinned.bundleId)?.availability, undefined);
-      assert.deepEqual(w.database.readManagedArtifactReferences(), []);
+      assert.deepEqual(w.database.custody.readManagedArtifactReferences(), []);
     } finally { await w.dispose(); }
   });
 });

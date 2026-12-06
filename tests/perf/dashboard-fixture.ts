@@ -29,21 +29,14 @@ import { SeparationsCanonicalInput, SeparationsInput } from "../../src/workflows
 import { PersonLookupCanonicalInput } from "../../src/workflows/person-lookup/workflow.js";
 import { separationsDescriptor, personLookupDescriptor } from "../support/helpers/registered-workflows.js";
 
-/* ── the declared shape ──────────────────────────────────────────────────── */
 
 
 export const PERF_FIXTURE_PROFILE = Object.freeze({
-  /** The day every measurement is taken over. */
   day: "2026-08-12",
-  /** Days seeded either side of it, so `buildDashboardDayWire`'s filter has work to do. */
   neighbouringDays: Object.freeze(["2026-08-10", "2026-08-11", "2026-08-13"] as const),
-  /** Rows the day wire must serve for `day` — the §7.4 number. */
   dayRunCount: 1240,
-  /** Rows seeded on EACH neighbouring day. */
   neighbouringDayRunCount: 120,
-  /** Members of the one operation on `day` — the §7.4 number. */
   operationMemberCount: 108,
-  /** The single-run split on `day`. Members and their group are counted separately. */
   daySingles: Object.freeze({
     done: 700,
     failed: 180,
@@ -57,13 +50,11 @@ export const PERF_FIXTURE_PROFILE = Object.freeze({
 
   notesPerRun: 13,
   noteBearingRunCount: 1600,
-  /** The floor the corpus must clear; the seeder's own arithmetic must beat it. */
   minimumNoteLines: 20_000,
 } as const);
 
 export const PERF_FIXTURE_WORKFLOW = personLookupDescriptor.id;
 
-/* ── deterministic identities ────────────────────────────────────────────── */
 
 const CONTRACT_FINGERPRINT = personLookupDescriptor.contractFingerprint;
 const CONFIG_FINGERPRINT = CONFIG_SNAPSHOT.fingerprint;
@@ -75,7 +66,6 @@ const FAILURE_FINGERPRINT = "c".repeat(64);
 const CONFIG_SNAPSHOT_ID = CONFIG_SNAPSHOT.configSnapshotId;
 const APP_VERSION = "0.1.0";
 
-/** Namespaced id spaces, so a run id can never collide with an item or outbox id. */
 const ID_SPACE = Object.freeze({
   run: 0,
   item: 100_000_000,
@@ -88,7 +78,6 @@ function uuidOf(seed: number): string {
   return `${digits.slice(0, 8)}-${digits.slice(8, 12)}-4000-8000-${digits}`;
 }
 
-/** `<code>-<HHMMSS>-<hex4>` — `TraceIdSchema`'s exact shape, unique per seed. */
 function traceOf(seed: number): string {
   const seconds = seed % 86_400;
   const hh = String(Math.floor(seconds / 3600)).padStart(2, "0");
@@ -97,7 +86,6 @@ function traceOf(seed: number): string {
   return `pl-${hh}${mm}${ss}-${(seed % 65_536).toString(16).padStart(4, "0")}`;
 }
 
-/* ── the seeded world ────────────────────────────────────────────────────── */
 
 export interface PerfFixture {
   readonly root: string;
@@ -106,18 +94,12 @@ export interface PerfFixture {
   readonly database: AuthorityDatabase;
   readonly projection: RunQueueProjection;
   readonly runDetail: RunDetailQueryDeps;
-  /** The identities a measurement addresses, chosen once so every run is comparable. */
   readonly runIds: Readonly<{
-    /** A settled `done` run WITH a derived receipt and a note trail — the logs/archive subject. */
     measuredRun: string;
-    /** The 108-member operation — the `#memberPreview` subject. */
     operationRun: string;
-    /** A plain single row, the control `queueSurface` cost is measured against. */
     singleRun: string;
   }>;
-  /** Runs, in day-wire order, that a per-run measurement may sample. */
   readonly sampleRunIds: readonly string[];
-  /** What the seeder actually produced, for the shape smoke test. */
   readonly seeded: Readonly<{
     dayRunCount: number;
     neighbouringRunCount: number;
@@ -146,7 +128,6 @@ export interface RunSpec {
   readonly parentSeed?: number;
 }
 
-/** Noon local on the given day, offset by the seed so rows sort stably. */
 function instantOf(day: string, seed: number): Date {
   const at = new Date(`${day}T09:00:00.000-07:00`);
   return new Date(at.getTime() + (seed % 20_000) * 1000);
@@ -162,7 +143,6 @@ export function enqueueRun(context: SeedContext, spec: RunSpec): RunRecord {
   const shape = spec.shape ?? "single";
   const at = instantOf(spec.day, spec.seed);
   const now = at.toISOString();
-  // Use the same instant for file partitioning and queue bucketing so fixture rows land on the measured day.
   context.clock.setWall(at);
   const parent = spec.parentSeed === undefined
     ? undefined
@@ -235,7 +215,6 @@ export function enqueueRun(context: SeedContext, spec: RunSpec): RunRecord {
   return inserted.record;
 }
 
-/** Enqueue → claim → validating → running, through production transitions only. */
 export function startRunning(context: SeedContext, spec: RunSpec, workerLabel: string, nodeId: string): RunRecord {
   const descriptor = spec.separations === true ? separationsDescriptor : personLookupDescriptor;
   const workerId = fixtureWorker(context, descriptor, workerLabel);
@@ -243,7 +222,6 @@ export function startRunning(context: SeedContext, spec: RunSpec, workerLabel: s
   return claimRunning(context, descriptor, workerId, nodeId, enqueued.envelope.enqueuedAt, enqueued.envelope.runId);
 }
 
-/** The worker slot a label names, admitted on first use. */
 export function fixtureWorker(context: SeedContext, descriptor: typeof personLookupDescriptor | typeof separationsDescriptor, workerLabel: string): string {
   const ordinals = context.database.authority.workerSlots.list(descriptor.id);
   const previous = ordinals.find(slot => slot.workerId === context.workers.get(workerLabel) && slot.retiredAt === null);
@@ -254,7 +232,6 @@ export function fixtureWorker(context: SeedContext, descriptor: typeof personLoo
   return slot.workerId;
 }
 
-/** Claims the next queued run of the workflow for the worker and moves it to running; `expectedRunId` names the run it must be. */
 export function claimRunning(context: SeedContext, descriptor: typeof personLookupDescriptor | typeof separationsDescriptor, workerId: string, nodeId: string,
   now: string, expectedRunId?: string): RunRecord {
   const claimMember1 = context.database.authority.workerSlots.get(workerId);
@@ -444,9 +421,7 @@ function cancel(context: SeedContext, run: RunRecord): void {
   if (applied.state !== "applied") throw new Error(`the perf seed's cancel transition answered ${applied.state}`);
 }
 
-/* ── the seed ────────────────────────────────────────────────────────────── */
 
-/** Seed number ranges, one per status class, so an id says what it is. */
 const SEEDS = Object.freeze({
   done: 1_000,
   failed: 2_000,
@@ -459,7 +434,6 @@ const SEEDS = Object.freeze({
   neighbouring: 10_000,
 });
 
-/** Workers a terminal run may reuse: the run settles, so the id frees itself. */
 const TERMINAL_WORKERS = Object.freeze(["perf-worker-1", "perf-worker-2", "perf-worker-3"] as const);
 
 interface SeededRun {
@@ -570,7 +544,6 @@ function seedClaimedRuns(context: SeedContext, tally: SeedTally): void {
       remember(tally, run, neighbouringDay);
     }
   }
-  // In-flight rows hold their worker for good, so each gets its own id.
   for (let index = 0; index < daySingles.running; index += 1) {
     const seed = SEEDS.running + index;
     const run = startRunning(
@@ -584,7 +557,6 @@ function seedClaimedRuns(context: SeedContext, tally: SeedTally): void {
   }
 }
 
-/** Pass B — every row that stays QUEUED, including the operation and its members. */
 function seedQueuedRuns(context: SeedContext, tally: SeedTally): void {
   const { day, neighbouringDays, daySingles, operationMemberCount } = PERF_FIXTURE_PROFILE;
   for (let index = 0; index < daySingles.queued; index += 1) {
@@ -629,7 +601,6 @@ function seedQueuedRuns(context: SeedContext, tally: SeedTally): void {
 
 const NOTE_LEVELS = Object.freeze(["step", "step", "step", "warn", "step", "step", "error"] as const);
 
-/** Every seeded run gets the same shaped note trail, on its own day's file. */
 function seedNotes(context: SeedContext, tally: SeedTally): number {
   const { notesPerRun, noteBearingRunCount } = PERF_FIXTURE_PROFILE;
   let lines = 0;
@@ -653,7 +624,6 @@ function seedNotes(context: SeedContext, tally: SeedTally): number {
   return lines;
 }
 
-/* ── composition ─────────────────────────────────────────────────────────── */
 
 
 export async function seedDashboardPerfFixture(): Promise<PerfFixture> {
@@ -715,7 +685,7 @@ export async function seedDashboardPerfFixture(): Promise<PerfFixture> {
       getRunBatch: (id) => database.authority.runSessions.get(id),
       getFailure: (failureId: string) => database.authority.failures.get(failureId),
       getReceipt: (runId: string) => database.authority.evidenceReceipts.findByRun(runId),
-      canonicalPerson: (runId: string) => database.canonicalPerson(runId),
+      canonicalPerson: (runId: string) => database.custody.canonicalPerson(runId),
       latestCheckpoint: (workflowId: string, itemId: string, nodeId: string) =>
         database.authority.runCheckpoints.latest(workflowId, itemId, nodeId),
     },
@@ -723,7 +693,6 @@ export async function seedDashboardPerfFixture(): Promise<PerfFixture> {
   });
 
   projection.rebuildFromTimeline();
-  // Prime the benchmark subject so its next refresh emits a count-neutral patch.
   projection.refreshRun(uuidOf(ID_SPACE.run + SEEDS.done));
 
   const runDetail: RunDetailQueryDeps = { timeline, runReader: sqliteRunReader(database, clock),

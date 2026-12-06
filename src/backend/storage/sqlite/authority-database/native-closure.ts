@@ -4,6 +4,7 @@ import type { RuntimeAdmission } from "../../admission/admission.js";
 import { fileStatus, sameDirectory, type DirectoryIdentity } from "../../file-identity.js";
 import { assertMaintenanceCustodyAvailable } from "../../maintenance/custody-availability.js";
 import { retainAuthoritySourceClosure } from "../../source-closure.js";
+import { admittedChangePosition, type AdmittedChangePosition, type AdmittingConnection } from "../admitted-change-position.js";
 import type { ChangeLogReader } from "../authority-change-admission.js";
 import { optimizeAuthorityPlanner } from "../authority-connection.js";
 import { authoritySourceDatabaseIdentity } from "../database-identity.js";
@@ -85,15 +86,16 @@ export function getSourceDatabaseIdentity(connection: Pick<NativeClosure, "asser
   return authoritySourceDatabaseIdentity(connection.admission().upgrade.authorityBackupExpectedSource());
 }
 
-export function serializeCommittedImage(connection: Pick<NativeClosure, "assertOpen" | "database" | "fileIdentity">):
-  { readonly identity: DirectoryIdentity; readonly image: Uint8Array } | undefined {
+export function serializeCommittedImage(connection: Pick<NativeClosure, "assertOpen" | "database" | "fileIdentity">, position: AdmittingConnection):
+  { readonly identity: DirectoryIdentity; readonly image: Uint8Array; readonly admitted: AdmittedChangePosition | undefined } | undefined {
   connection.assertOpen();
   const database = connection.database();
   if (database.isTransaction) throw new Error("authority-image-inside-transaction");
   const identity = connection.fileIdentity();
   if (identity === undefined) return undefined;
+  const admitted = admittedChangePosition(position);
   database.exec("PRAGMA shrink_memory");
-  return Object.freeze({ identity, image: database.serialize() });
+  return Object.freeze({ identity, image: database.serialize(), admitted });
 }
 
 export async function onlineBackupTo(connection: Pick<NativeClosure, "assertOpen" | "database">, destinationPath: string): Promise<number> {

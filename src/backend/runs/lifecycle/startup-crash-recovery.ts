@@ -42,7 +42,6 @@ export function reconcileStoppedLogout(database: AuthorityDatabase, operation: L
     publishQueued: () => { throw new Error("profile-logout-cannot-enqueue"); } });
   for (const request of settlement.requests) {
     const run = requireLifecycleApplied(lifecycle.recoverCrash(request, lifetime));
-    // A crash-ended run is announced once by the canonical failure publisher, not here.
     if (run.lifecycle.state === "parked-write") appendRecoveryNotification(database.authority, "RUN_CRASH_WRITE_UNRESOLVED",
       { runId: request.runId, version: request.expectedVersion }, settlement.stoppedAt, request.runId);
   }
@@ -62,7 +61,6 @@ export function reconcileStoppedStartupCrash(input: RecoveryInput): void {
   reconcileInterruptedRuns(input, input.lock, undefined, true);
 }
 
-/** Settles one exited worker process: its claimed runs park or fail, and the Duo and exclusive-session leases it held are released. */
 export function reconcileExitedWorker(input: RecoveryInput & { workerId: string }): void {
   reconcileInterruptedRuns(input, input.lock, input.workerId);
 }
@@ -79,8 +77,7 @@ function reconcileInterruptedRuns(input: RecoveryInput, lock: RuntimeLifetimeLoc
     lock.assertHeld();
     if (machine.lifetime !== lock || admission.lifetime !== lock) throw new Error("crash-recovery-controller-mismatch");
     database.withAuthorityTransaction(() => {
-      // A worker exit reads only that worker's claims; a boot scans every run for stale queues too.
-      const runs = workerId === undefined ? database.readProfileResourceCustody().runs : database.authority.runs.listByWorker(workerId);
+      const runs = workerId === undefined ? database.custody.readProfileResourceCustody().runs : database.authority.runs.listByWorker(workerId);
       for (const run of runs) {
         const claim = runClaim(run);
         if (claim !== undefined) {
@@ -98,7 +95,6 @@ function reconcileInterruptedRuns(input: RecoveryInput, lock: RuntimeLifetimeLoc
           notify("RUN_STALE_QUEUE_CANCELLED", run.envelope.runId, run.envelope.runId);
         }
       }
-      // Holding the port proves no earlier holder lives, so a boot releases every held lease.
       const released = workerId === undefined ? database.releaseHeldSessionLeases(lock, clock.now().toISOString())
         : database.settleInterruptedWorker(lock, workerId, clock.now().toISOString());
       for (const lease of released) notify("RUN_CRASH_RESOURCES_RELEASED", lease);

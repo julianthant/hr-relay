@@ -92,7 +92,7 @@ for (const binding of ["unbound-source", "source-bound"] as const) {
       const shared = await capture(sourceBytes), unrelated = await capture(Buffer.from("unreferenced OCR diagnostic"));
       assert.equal(shared.attachments[0]?.digest, image.sha256);
       if (cleanup === "expiry") {
-        const result = w.database.sweepOrdinaryDiagnostics(new Date(w.world.clock.nowMs() + 2 * 86_400_000).toISOString());
+        const result = w.database.custody.sweepOrdinaryDiagnostics(new Date(w.world.clock.nowMs() + 2 * 86_400_000).toISOString());
         assert.deepEqual([...result.purged].sort(), [shared.bundleId, unrelated.bundleId].sort());
         assert.equal(result.retainedBytes, sourceBytes.length);
       } else {
