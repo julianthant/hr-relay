@@ -42,7 +42,7 @@ async function pending() {
     const entry = new FakeKeyringEntry("Relay", f.admission.profileBinding.installationId + ":" + f.admission.profileBinding.profileId);
     return { f, operation, record, keyPath, planPath, paths, entry,
       initialize: () => initializeCanonicalCredentials(f.machine, f.admission, operation, record),
-      ready: () => f.machine.publishProfileOperation({ ...operation, credentials: { ...operation.credentials, phase: "ready", protectedRevision: document.record.revision } }) };
+      ready: () => f.machine.machine.publishProfileOperation({ ...operation, credentials: { ...operation.credentials, phase: "ready", protectedRevision: document.record.revision } }) };
   } catch (error) { await f.close(); throw error; }
 }
 

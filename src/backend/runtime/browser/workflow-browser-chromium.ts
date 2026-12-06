@@ -59,7 +59,7 @@ class WorkflowChromium {
     admission.assertProfileRuntime();
     assertFastDuoReady(config, duo);
     const fingerprint = this.signIn(config);
-    const machineRoot = admission.captureBrowserRegistryContext().machineRoot;
+    const machineRoot = admission.browserRegistry.captureBrowserRegistryContext().machineRoot;
     const known = roots.inventory().roots.find(row => join(machineRoot, row.directory) === this.profileDirectory);
     if (known !== undefined && known.credentialFingerprint !== fingerprint) await this.discard();
     if (profileReservations.has(this.profileDirectory)) throw new Error("Shared browser profile is reserved");

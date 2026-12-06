@@ -211,7 +211,7 @@ export function composeProfileClosureInventory(input: Readonly<{ admission: Runt
       { stateRoot: admission.stateRoot, artifactRoot: admission.artifactRoot }).config;
     if (admission === input.admission) {
       admission.assertProfileRuntime();
-      const binding = admission.captureBrowserRegistryContext(), document = createBrowserRoots(admission).inventory();
+      const binding = admission.browserRegistry.captureBrowserRegistryContext(), document = createBrowserRoots(admission).inventory();
       const retained = retainedBrowserProfiles(admission.stateRoot, custody, config.paths.browserProfileRoot, profileBrowserClosure, { machineRoot: binding.machineRoot, profileId: admission.profileBinding.profileId, roots: document.roots })
         .filter(row => {
           if (lstatSync(row.profileDirectory, { throwIfNoEntry: false }) !== undefined) return true;

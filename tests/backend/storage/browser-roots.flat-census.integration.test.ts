@@ -15,7 +15,7 @@ it("rechecks the operation's flat browser census on both sides of the native pro
   try {
     const admission = await acquireFlatArchiveFixture(f.workspace, f.lifetime);
     try {
-      const operation = admission.maintenanceOperation();
+      const operation = admission.machine.maintenanceOperation();
       for (const replace of [false, true]) {
         const snapshots: string[] = [];
         const nativeProbe = vi.fn(async (_root: string, directory: string) => {

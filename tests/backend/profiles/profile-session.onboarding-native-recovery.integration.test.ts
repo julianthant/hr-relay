@@ -651,7 +651,7 @@ it.each([false, true])("removes an uninitialized sign-up only after native key a
   const f = await privateDraftFixture();
   const original = SignUpOperationSchema.parse(JSON.parse(readFileSync(join(f.machine.stateRoot, "machine", "operations", `${f.draft.operationId}.json`), "utf8")));
   await f.profile.storage.session.cancelOnboarding(f.draft.token, f.draft.operationId);
-  const draft = f.machine.beginProfileSignUp({ emailKey: original.emailKey, firstName: original.firstName, lastName: original.lastName,
+  const draft = f.machine.machine.beginProfileSignUp({ emailKey: original.emailKey, firstName: original.firstName, lastName: original.lastName,
     createdAt: original.createdAt, commandFingerprint: original.commandFingerprint });
   assert.equal(existsSync(join(f.machine.stateRoot, "profiles", draft.profileId)), false);
   retainDraftBrowserDirectory(f, draft.operationId);

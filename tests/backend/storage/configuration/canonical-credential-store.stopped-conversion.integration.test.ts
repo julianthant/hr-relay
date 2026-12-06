@@ -91,7 +91,7 @@ async function legacyFixture() {
     writeStoppedProfileControlPredecessor(f, 1);
     const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     try {
-      const control = machine.beginStoppedMachineControlUpgrade(machine.maintenanceOperation());
+      const control = machine.machine.beginStoppedMachineControlUpgrade(machine.machine.maintenanceOperation());
       try {
         const claim = control.profileInventory(f.profileId), admission = RuntimeAdmission.forStoppedControlInventory(claim);
         const source = admission.readStoppedControlCredentialInventorySource(claim);
@@ -426,7 +426,7 @@ async function stoppedProfileFixture() {
   const f = await createBoundProfileFixture(), binding = f.admission.profileBinding;
   try {
     f.admission.release();
-    const operation = f.machine.beginOfflineMaintenance();
+    const operation = f.machine.machine.beginOfflineMaintenance();
     try {
       const restore = f.machine.admitStoppedProfile(binding.profileId, operation);
       const recovery = f.machine.admitStoppedProfileRepair(binding.profileId, operation);

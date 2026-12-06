@@ -55,7 +55,7 @@ function beginAbort(f: Awaited<ReturnType<typeof createBoundProfileFixture>>) {
   const original = currentOperation(f); assert.ok(original.onboarding);
   const operation = SignUpOperationSchema.parse({ ...original, onboarding: { ...original.onboarding,
     generation: original.onboarding.generation + 1, abort: { operationId: randomUUID(), generation: original.credentials.generation + 1 } } });
-  f.machine.publishProfileOperation(operation); return operation;
+  f.machine.machine.publishProfileOperation(operation); return operation;
 }
 
 it("publishes pending material durably and reserves only its exact confirmed scope", async () => {
