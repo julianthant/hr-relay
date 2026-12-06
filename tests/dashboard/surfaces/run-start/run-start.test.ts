@@ -6,7 +6,7 @@ import { StartPlanRequestSchema as StartPlanSubmissionSchema, type StartPlanWire
 import { type CommandResult } from "../../../../src/rules/commands/commands.js";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 
-const { cleanup, openDialog, stubClient, WORKFLOW_ID, TYPED, WORKFLOWS, APPLIED, CONFLICT, planResponse, planIsDrawn, reachResult, closed, intakeHandoffs, settle, buttons } = createRunStartDialogHarness();
+const { cleanup, openDialog, stubClient, WORKFLOW_ID, TYPED, WORKFLOWS, APPLIED, CONFLICT, planResponse, planIsDrawn, reachResult, closed, intakeHandoffs, settle, buttons, buttonName } = createRunStartDialogHarness();
 
 it("reveals the launched workflow after an applied start", async () => {
   onTestFinished(cleanup);
