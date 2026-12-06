@@ -1,4 +1,6 @@
-import { join } from "node:path";
+import { constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 import { TimelinePageRequestSchema, type TimelineEventRecord } from "../../../models/events/timeline.js";
 import { PositiveIntSchema } from "../../../rules/identity/ids.js";
@@ -62,12 +64,28 @@ export function prepareReadLaneStart(admission: RuntimeAdmission, database: Auth
       identity: { device: String(archive.dev), inode: String(archive.ino) } } }) });
 }
 
-/** A stopped seed has no writer holding WAL companions or a checkpoint connection. */
-function preparePreviewReadLane(admission: RuntimeAdmission) {
+type Retain = (resource: Readonly<{ close(): void }>) => void;
+
+// A read-only SQLite connection still creates WAL companions beside its file (sqlite.org/wal.html), so the preview reads private copies.
+function copyStoppedDatabases(stateRoot: string, retain: Retain): string {
+  const copy = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-state-")));
+  retain({ close: () => { rmSync(copy, { recursive: true, force: true }); } });
+  for (const file of ["state.db", "timeline.db", "dashboard.db", join("files", "imported-history.sqlite")]) {
+    for (const name of [file, `${file}-wal`]) {
+      if (lstatSync(join(stateRoot, name), { throwIfNoEntry: false }) === undefined) continue;
+      mkdirSync(dirname(join(copy, name)), { recursive: true, mode: 0o700 });
+      copyFileSync(join(stateRoot, name), join(copy, name), constants.COPYFILE_EXCL);
+    }
+  }
+  return copy;
+}
+
+function preparePreviewReadLane(admission: RuntimeAdmission, retain: Retain) {
   const owner = requireRuntimeAdmission(admission);
-  const { stateRoot, profileBinding: binding } = owner;
+  const { profileBinding: binding } = owner;
+  owner.checks.assertReadOnlyAuthorityDatabase(join(owner.stateRoot, "state.db"));
+  const stateRoot = copyStoppedDatabases(owner.stateRoot, retain);
   const path = join(stateRoot, "state.db");
-  owner.checks.assertReadOnlyAuthorityDatabase(path);
   const identity = readLaneSourceIdentity(path);
   const archivePath = historyArchivePath(stateRoot);
   const file = fileStatus(archivePath, true);
@@ -222,6 +240,12 @@ function mergePreviewTimeline(native: Timeline, events: readonly TimelineEventRe
     stepNoteKeys: runId => archived.has(runId)
       ? archiveNotes(runId).map(row => ({ id: row.eventId, cursor: row.cursor }))
       : native.stepNoteKeys(runId).map(row => ({ ...row, cursor: row.cursor + offset })),
+    runTimingRows(runIds) {
+      const selected = new Set(runIds);
+      const timing = events.filter(({ scope, payload }) => scope.kind === "run" && selected.has(scope.runId) && payload.kind === "span"
+        && (payload.event.t === "run.queued" || (payload.event.t === "span.ended" && payload.event.kind === "run")));
+      return [...timing, ...native.runTimingRows(runIds.filter(runId => !archived.has(runId))).map(row => moveCursor(row, offset))];
+    },
     searchStepNotes(query, runId) {
       const matches = native.searchStepNotes(query, runId).filter(owns).map(row => moveCursor(row, offset));
       const needle = query.trim().toLocaleLowerCase("en");
@@ -230,8 +254,8 @@ function mergePreviewTimeline(native: Timeline, events: readonly TimelineEventRe
   };
 }
 
-export function openPreviewReadLane(admission: RuntimeAdmission, retain: (resource: Readonly<{ close(): void }>) => void) {
-  const { lane, archiveEvents } = preparePreviewReadLane(admission);
+export function openPreviewReadLane(admission: RuntimeAdmission, retain: Retain) {
+  const { lane, archiveEvents } = preparePreviewReadLane(admission, retain);
   const { native, history } = openReadLane(lane, 500);
   retain(native);
   const logSources = readLaneLogSources(lane.start, 500, retain);

@@ -244,6 +244,17 @@ function reach(modules: ReadonlyMap<string, ModuleFacts>, reached: Set<string>, 
   else facts.reexports.forEach(next => { reach(modules, reached, [next, name], seen); });
 }
 
+// The names an imported binding carries through renamed re-exports to its declaring module.
+function exportNames(modules: ReadonlyMap<string, ModuleFacts>, target: readonly [string, string], seen = new Set<string>()): string[] {
+  const [path, name] = target;
+  const facts = modules.get(path);
+  if (facts === undefined || seen.has(path) || facts.blocks.has(name)) return [name];
+  seen.add(path);
+  const renamed = facts.renamed.get(name);
+  if (renamed === undefined) return [name, ...facts.reexports.flatMap(next => exportNames(modules, [next, name], seen))];
+  return [name, ...(renamed[0] === path ? [renamed[1]] : exportNames(modules, renamed, seen))];
+}
+
 interface Walk { readonly modules: Map<string, ModuleFacts>; readonly reached: Set<string>; readonly globals: Set<string>; readonly violations: Set<string> }
 
 // A bare call reaches the declaring or exporting module; a package import meets only the constructor check; an undeclared global matches everywhere.
@@ -253,7 +264,7 @@ function follow(walk: Walk, path: string, facts: ModuleFacts, call: string): voi
   const name = member ? call.slice(MEMBER.length) : call;
   const imported = member ? undefined : facts.imports.get(name);
   // The violation is the constructing call itself, under its own or an imported alias name; its body is not followed.
-  const constructed = [name, imported?.[1]].find(candidate => candidate !== undefined && CONSTRUCTORS.has(candidate));
+  const constructed = [name, ...(imported === undefined ? [] : exportNames(walk.modules, imported))].find(candidate => CONSTRUCTORS.has(candidate));
   if (constructed !== undefined) { walk.violations.add(`${path}: ${constructed}`); return; }
   if (imported !== undefined) reach(walk.modules, walk.reached, imported);
   else if (facts.blocks.has(name)) walk.reached.add(`${path}#${name}`);

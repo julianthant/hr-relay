@@ -40,7 +40,7 @@ function rebuildPreviewProjection(projection: ReturnType<typeof composeDashboard
 
 /** Mounts the installed dashboard's read routes over the seed store; no write, worker or credential owner is composed. */
 export function mountPreviewReads(app: DashboardApp, store: PreviewStore, cleanups: StartupCleanup[]): void {
-  const { database, history, admission, account, presentationTimeline } = store;
+  const { database, history, admission, account, presentationTimeline, logs } = store;
   const { stateRoot, artifactRoot, profileBinding: binding } = admission;
   const { authority } = history;
   const clock = systemClock;
@@ -51,10 +51,11 @@ export function mountPreviewReads(app: DashboardApp, store: PreviewStore, cleanu
   const ledger = createTransactionHistory(authority);
   // The read-only connection cannot report its backup source, so every signed read uses the admitted profile's identity.
   const sourceIdentity = authoritySourceDatabaseIdentity({ kind: "profile", binding });
-  const activityPopulation = createActivityPopulationService({ database: history, clock, descriptors, ledger, sourceIdentity });
+  const activityInput = { database: history, timing: logs.timeline(), clock, descriptors, ledger, sourceIdentity };
+  const activityPopulation = createActivityPopulationService(activityInput);
   const { reports } = activityPopulation;
   const { projection, workerMembers, notificationReads } = composeDashboardReads({ database, history, reader, ledger, reports,
-    clock, stateRoot, appVersion, setHash, binding, timeline: presentationTimeline });
+    clock, stateRoot: store.lane.start.stateRoot, appVersion, setHash, binding, timeline: presentationTimeline });
   rebuildPreviewProjection(projection);
   const actorLabel = () => account.name;
   const runDetail = createOperatorRunDetail({ stateRoot, projection, database: history, workerMembers, operatorName: () => account.timekeeper,

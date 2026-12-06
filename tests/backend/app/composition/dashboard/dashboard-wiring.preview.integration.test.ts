@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import type { SpawnOptions } from "node:child_process";
+import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { readFileSync, writeFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { it, vi } from "vitest";
 import { z } from "zod";
@@ -11,7 +12,6 @@ import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admissio
 import { withOperationProof } from "../../../../../src/backend/storage/configuration/credential-safe-file.js";
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import { seedPreviewHistory } from "../../../../../src/backend/storage/maintenance/isolated-history-import.js";
-import { historyArchivePath } from "../../../../../src/backend/storage/sqlite/isolated-history-store.js";
 import { openLogDatabases } from "../../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { ActivityPopulationSelectionSchema, ActivityReportSelectionSchema } from "../../../../../src/models/dashboard/activity.js";
 import { FrontendBootstrapWireSchema } from "../../../../../src/models/dashboard/bootstrap.js";
@@ -67,6 +67,13 @@ vi.mock("node:child_process", async importOriginal => {
   } };
 });
 
+function storeFiles(root: string): Record<string, string> {
+  return Object.fromEntries(readdirSync(root, { recursive: true }).map(String).sort().map(name => {
+    const path = join(root, name);
+    return [name, lstatSync(path).isFile() ? createHash("sha256").update(readFileSync(path)).digest("hex") : "directory"];
+  }));
+}
+
 async function previewPorts() {
   const locks: RuntimeLifetimeLock[] = [];
   try {
@@ -120,17 +127,18 @@ it("serves seeded profile, queue, run detail, shell and notices without making S
     const scenario = everydayHistory(earlier, profileId);
     const archiveNoticeId = NotificationIdSchema.parse(uuidOf(4281));
     const plan = scenario.build([]);
-    const sample = plan.runs.find(({ run }) => run.envelope.workflow === "person-lookup" && run.lifecycle.state === "terminal"
+    const [sample, untimed] = plan.runs.filter(({ run }) => run.envelope.workflow === "person-lookup" && run.lifecycle.state === "terminal"
       && run.lifecycle.outcome === "done" && run.sessionId === undefined);
-    assert.ok(sample);
+    assert.ok(sample && untimed);
+    const unmeasured = { ...untimed, events: untimed.events.filter(event => event.t !== "run.queued" && (event.t !== "span.ended" || event.kind !== "run")) };
     await withOperationProof(() => seedPreviewHistory(fixture.admission, fixture.workspace, { fromDay: scenario.fromDay,
-      build: () => ({ runs: [sample], batches: [], sessions: [], notifications: [{ ...fixtureNotice,
+      build: () => ({ runs: [sample, unmeasured], batches: [], sessions: [], notifications: [{ ...fixtureNotice,
         notificationId: archiveNoticeId, title: "Synthetic preview notice", dedupeFingerprint: FingerprintSchema.parse("f".repeat(64)) }] }) }));
     const archiveId = sample.run.envelope.runId;
     const archiveDay = searchPartitionDay(new Date(sample.run.envelope.enqueuedAt));
     await fixture.closeController();
-    const paths = [fixture.path, join(fixture.stateRoot, "timeline.db"), historyArchivePath(fixture.stateRoot)];
-    const before = paths.map(path => readFileSync(path));
+    const before = storeFiles(fixture.stateRoot);
+    assert.ok(!Object.keys(before).some(name => /-(?:wal|shm|journal)$/u.test(name)), "the seed stops without SQLite companions");
     const ports = await previewPorts();
     stopped = runDevDashboard({ preview: { storeDirectory: fixture.workspace, ...ports }, signals,
       webArgs: ["-e", "setInterval(() => {}, 60_000)"] });
@@ -171,7 +179,11 @@ it("serves seeded profile, queue, run detail, shell and notices without making S
     ActivityReportSelectionSchema.parse(await read(`/reports/activity?from=${day}&to=${day}`));
     ActivityPopulationSelectionSchema.parse(await read(`/reports/activity/population?from=${day}&to=${day}`));
     const population = ActivityPopulationSelectionSchema.parse(await read(`/reports/activity/population?from=${archiveDay}&to=${archiveDay}`));
-    assert.ok(population.population.some(row => row.runId === archiveId));
+    assert.notEqual(population.population.find(row => row.runId === archiveId)?.durationMs ?? null, null, "retained timing measures the archived run");
+    const untimedDay = searchPartitionDay(new Date(untimed.run.envelope.enqueuedAt));
+    const untimedPopulation = ActivityPopulationSelectionSchema.parse(await read(`/reports/activity/population?from=${untimedDay}&to=${untimedDay}`));
+    assert.equal(untimedPopulation.population.find(row => row.runId === untimed.run.envelope.runId)?.durationMs, null,
+      "a terminal run without retained timing stays unmeasured");
     const notifications = z.array(NotificationWireSchema).parse(await read("/notifications"));
     assert.deepEqual(new Set(notifications.map(notice => notice.notificationId)), new Set([archiveNoticeId, notificationId]));
     const selection = encodeURIComponent(JSON.stringify({ workflowId: "person-lookup" }));
@@ -181,9 +193,10 @@ it("serves seeded profile, queue, run detail, shell and notices without making S
     for (const path of ["/start-plans", "/commands", "/preflight/rerun", "/profile/sign-in"]) {
       assert.equal((await fetch(base + path, { method: "POST" })).status, 404, path);
     }
+    assert.deepEqual(storeFiles(fixture.stateRoot), before);
     signals.emit("SIGTERM");
     assert.equal(await stopped, 0);
-    assert.deepEqual(paths.map(path => readFileSync(path)), before);
+    assert.deepEqual(storeFiles(fixture.stateRoot), before);
   } finally {
     signals.emit("SIGTERM");
     await stopped;

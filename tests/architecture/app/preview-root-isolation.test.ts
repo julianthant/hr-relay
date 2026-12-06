@@ -140,6 +140,12 @@ describe("preview root isolation", () => {
     { title: "allows importing a renamed re-export without invoking it",
       suffix: 'import { build } from "./planted-barrel.js";\nexport const kept = build;', expected: [], modules: {
         [at("planted-barrel")]: 'export { make as build } from "./planted-owner.js";', [at("planted-owner")]: "export function make() { return createCredentialStore({}); }" } },
+    { title: "rejects a constructor invoked through a renamed re-export",
+      suffix: 'import { startPool } from "./planted-barrel.js";\nstartPool();', expected: [`${PREVIEW_ROOT}: createWorkerPool`], modules: {
+        [at("planted-barrel")]: 'export { createWorkerPool as startPool } from "./planted-pool.js";', [at("planted-pool")]: "export function createWorkerPool() { return 1; }" } },
+    { title: "allows importing a renamed re-export of a constructor without invoking it",
+      suffix: 'import { startPool } from "./planted-barrel.js";\nexport const kept = startPool;', expected: [], modules: {
+        [at("planted-barrel")]: 'export { createWorkerPool as startPool } from "./planted-pool.js";', [at("planted-pool")]: "export function createWorkerPool() { return 1; }" } },
   ])("$title", ({ suffix, modules, expected }) => { assert.deepEqual(previewStartupViolations(planted(suffix, modules)), expected); });
 
   it("keeps the preview launch readers out of every other source module", () => {
