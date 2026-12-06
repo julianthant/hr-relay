@@ -111,6 +111,12 @@ function remainingDraft(draft: ReviewDraft, captured: ReviewCapture | undefined,
   const includes = Object.fromEntries(Object.entries(draft.includes).filter(([id, value]) => captured?.includes[id] !== value));
   return Object.keys(fields).length > 0 || Object.keys(includes).length > 0 ? { revision, fields, includes } : undefined;
 }
+function watchConfirmedRow(client: DashboardClient, memory: ReviewMemory, actedOn: number | undefined): void {
+  const dayState = memory.binding?.authority.dayState;
+  if (actedOn === undefined || dayState === undefined) return;
+  watchReviewRow(memory, dayState, () => resumeReviewSave(client, memory));
+  oweRowRefresh(memory, actedOn);
+}
 type ReviewSend = { client: DashboardClient; memory: ReviewMemory; request: CommandRequest; captured?: ReviewCapture; check?: boolean };
 async function sendReviewCommand({ client, memory, request, captured, check = false }: ReviewSend): Promise<void> {
   const start = memory.binding;
@@ -139,10 +145,7 @@ async function sendReviewCommand({ client, memory, request, captured, check = fa
     }
   }
   if (outcome.kind !== "confirmed") memory.attempt = { actedOn, request, captured, state: reviewAttemptState(outcome), text: outcome.feedback.text };
-  if (confirmed && actedOn !== undefined) {
-    watchReviewRow(memory, start.authority.dayState, () => resumeReviewSave(client, memory));
-    oweRowRefresh(memory, actedOn);
-  }
+  if (confirmed) watchConfirmedRow(client, memory, actedOn);
   publishReview(memory);
   if (memory.listeners.size > 0) memory.binding?.feedback(outcome);
   resumeReviewSave(client, memory);
@@ -209,6 +212,7 @@ export function useOcrReviewEditor(client: DashboardClient, selection: LogSelect
   const loadedPage = resource.state === "loaded" ? page : undefined;
   useEffect(() => {
     memory.binding = binding;
+    if (binding !== undefined && hasReviewDraft(memory.draft)) watchReviewRow(memory, binding.authority.dayState, () => resumeReviewSave(client, memory));
     if (loadedPage?.ocr !== undefined && loadedPage.runId === memory.runId && (memory.page?.ocr?.revision.revision ?? -1) <= loadedPage.ocr.revision.revision) memory.page = loadedPage;
     resumeReviewSave(client, memory);
   }, [client, memory, binding, loadedPage, runRevision, fresh]);

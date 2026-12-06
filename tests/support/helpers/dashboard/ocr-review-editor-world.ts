@@ -66,6 +66,10 @@ function dayFrame(state: WorldState, day: string) {
 
 function deliverDay(state: WorldState) {
   state.deliveredVersion = state.runVersion;
+  serveFrames(state);
+}
+
+function serveFrames(state: WorldState) {
   for (const stream of state.streams) if (!stream.closed) stream.input.onDay(dayFrame(state, stream.input.day));
   state.show();
 }
@@ -210,7 +214,7 @@ export function editorWorld(unknownOnce = false, delegated = true, hosted?: Host
   return { client, executor, commands: state.commands, dayRefreshes: () => state.dayRefreshes, page: () => state.page,
     Harness: () => createElement(DashboardClientProvider, { client, children: createElement(DayHost) }),
     pauseRefresh: () => { state.refreshPaused = true; }, recordedLookup: (mode: RecordedLookup) => { state.lookup = mode; },
-    holdReplies: () => holdReplies(state), resumeRefresh: () => { state.refreshPaused = false; deliverDay(state); }, churnBinding: () => state.churn(),
+    holdReplies: () => holdReplies(state), resumeRefresh: () => { state.refreshPaused = false; deliverDay(state); }, serveStaleDay: () => serveFrames(state), churnBinding: () => state.churn(),
     showParent: (value: boolean) => reshow(state, world => { world.onParent = value; }),
     openRecords: (open: boolean) => reshow(state, world => { world.open = open; }),
     switchDay: (day: LocalDate) => reshow(state, world => { world.day = day; }),

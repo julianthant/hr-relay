@@ -156,3 +156,43 @@ it.each(["reset", "failed"] as const)("holds a closed review's debounced save wh
   assert.equal(h.commands.length, 1);
   assert.match(JSON.stringify(h.commands[0]), /Held Edit/u);
 });
+
+it("finishes footer Discard after a fallback refresh while Records is open and Records closes before the refreshed row", async () => {
+  const h = hostedWorld(), shown = await mountEditor(h);
+  h.pauseRefresh();
+  await act(async () => button(shown, "Discard").click());
+  await saveEdits();
+  assert.equal(h.commands.length, 1);
+  await passDeadline();
+  assert.equal(h.dayRefreshes(), 1);
+  await records(h, false);
+  await act(async () => h.resumeRefresh());
+  await saveEdits();
+  await passDeadline();
+  assert.deepEqual(h.commands.map(request => request.type), ["discard-ocr-record", "discard-ocr-record"]);
+  assert.equal(discardedRecords(h), 2);
+  assert.equal(h.dayRefreshes(), 1);
+});
+
+it.each(["connecting", "stale"] as const)("settles a footer Discard reply under the binding reopened across a day round trip while it is %s", async reopened => {
+  const h = hostedWorld(), shown = await mountEditor(h);
+  const release = h.holdReplies();
+  h.pauseRefresh();
+  await act(async () => button(shown, "Discard").click());
+  await saveEdits();
+  await records(h, false);
+  await act(async () => h.switchDay(OTHER_DAY));
+  await act(async () => h.switchDay(FIXTURE_DAY_WIRE.day));
+  await records(h, true);
+  if (reopened === "stale") await act(async () => h.serveStaleDay());
+  await act(async () => release());
+  await saveEdits();
+  if (reopened === "stale") await passDeadline();
+  await records(h, false);
+  await act(async () => h.resumeRefresh());
+  await saveEdits();
+  await passDeadline();
+  assert.deepEqual(h.commands.map(request => request.type), ["discard-ocr-record", "discard-ocr-record"]);
+  assert.equal(discardedRecords(h), 2);
+  assert.equal(h.dayRefreshes(), reopened === "stale" ? 1 : 0);
+});
