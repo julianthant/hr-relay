@@ -1,6 +1,37 @@
-import type { LogEntry } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
+import type { LogEntry, LogScreenshot } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 
-/** Approved fictional examples; no command or transport authority. */
+const failureBrowserScreenshots = [
+  {
+    "src": "/logs-preview/ucpath-failure.svg",
+    "alt": "Failed action",
+    "time": "09:32:39",
+    "width": 850,
+    "height": 1050,
+    "label": "Failed action",
+    "kind": "browser",
+    "system": "UCPath"
+  },
+  {
+    "src": "/logs-preview/kuali-request.svg",
+    "alt": "Last browser view",
+    "time": "09:32:39",
+    "width": 850,
+    "height": 300,
+    "label": "Last browser view",
+    "kind": "browser",
+    "system": "Kuali"
+  },
+  {
+    "src": "/logs-preview/kronos-timecard.svg",
+    "alt": "Last browser view",
+    "time": "09:32:39",
+    "width": 850,
+    "height": 300,
+    "label": "Last browser view",
+    "kind": "browser",
+    "system": "Kronos"
+  }
+] as const satisfies readonly LogScreenshot[];
 export const logDecisionExamples = [
   {
     "id": "parked",
@@ -467,38 +498,7 @@ export const logDecisionExamples = [
           "value": "09/25/2026",
           "outcome": "Not entered"
         },
-        "screenshots": [
-          {
-            "src": "/logs-preview/ucpath-failure.svg",
-            "alt": "Failed action",
-            "time": "09:32:39",
-            "width": 850,
-            "height": 1050,
-            "label": "Failed action",
-            "kind": "browser",
-            "system": "UCPath"
-          },
-          {
-            "src": "/logs-preview/kuali-request.svg",
-            "alt": "Last browser view",
-            "time": "09:32:39",
-            "width": 850,
-            "height": 300,
-            "label": "Last browser view",
-            "kind": "browser",
-            "system": "Kuali"
-          },
-          {
-            "src": "/logs-preview/kronos-timecard.svg",
-            "alt": "Last browser view",
-            "time": "09:32:39",
-            "width": 850,
-            "height": 300,
-            "label": "Last browser view",
-            "kind": "browser",
-            "system": "Kronos"
-          }
-        ],
+        "screenshots": failureBrowserScreenshots,
         "footer": "Not submitted",
         "served": {
           "type": "failed-retryable",
@@ -537,38 +537,7 @@ export const logDecisionExamples = [
         "message": "UCPath disconnected before returning a result.",
         "attemptedAction": "click Save and Submit",
         "lastCompleted": "Required fields filled",
-        "screenshots": [
-          {
-            "src": "/logs-preview/ucpath-failure.svg",
-            "alt": "Failed action",
-            "time": "09:32:39",
-            "width": 850,
-            "height": 1050,
-            "label": "Failed action",
-            "kind": "browser",
-            "system": "UCPath"
-          },
-          {
-            "src": "/logs-preview/kuali-request.svg",
-            "alt": "Last browser view",
-            "time": "09:32:39",
-            "width": 850,
-            "height": 300,
-            "label": "Last browser view",
-            "kind": "browser",
-            "system": "Kuali"
-          },
-          {
-            "src": "/logs-preview/kronos-timecard.svg",
-            "alt": "Last browser view",
-            "time": "09:32:39",
-            "width": 850,
-            "height": 300,
-            "label": "Last browser view",
-            "kind": "browser",
-            "system": "Kronos"
-          }
-        ],
+        "screenshots": failureBrowserScreenshots,
         "footer": "Result unknown · do not submit again",
         "served": {
           "type": "failed-retryable",
@@ -593,38 +562,7 @@ export const logDecisionExamples = [
         "state": "failed",
         "message": "The transaction page could not be opened.",
         "attemptedAction": "read submitted transaction SIM-042",
-        "screenshots": [
-          {
-            "src": "/logs-preview/ucpath-failure.svg",
-            "alt": "Failed action",
-            "time": "09:32:39",
-            "width": 850,
-            "height": 1050,
-            "label": "Failed action",
-            "kind": "browser",
-            "system": "UCPath"
-          },
-          {
-            "src": "/logs-preview/kuali-request.svg",
-            "alt": "Last browser view",
-            "time": "09:32:39",
-            "width": 850,
-            "height": 300,
-            "label": "Last browser view",
-            "kind": "browser",
-            "system": "Kuali"
-          },
-          {
-            "src": "/logs-preview/kronos-timecard.svg",
-            "alt": "Last browser view",
-            "time": "09:32:39",
-            "width": 850,
-            "height": 300,
-            "label": "Last browser view",
-            "kind": "browser",
-            "system": "Kronos"
-          }
-        ],
+        "screenshots": failureBrowserScreenshots,
         "footer": "Submitted · do not submit again",
         "served": {
           "type": "failed-after-write",
@@ -728,38 +666,7 @@ export const logDecisionExamples = [
         "state": "failed",
         "message": "No reliable submission result is available.",
         "attemptedAction": "read transaction state",
-        "screenshots": [
-          {
-            "src": "/logs-preview/ucpath-failure.svg",
-            "alt": "Failed action",
-            "time": "09:32:39",
-            "width": 850,
-            "height": 1050,
-            "label": "Failed action",
-            "kind": "browser",
-            "system": "UCPath"
-          },
-          {
-            "src": "/logs-preview/kuali-request.svg",
-            "alt": "Last browser view",
-            "time": "09:32:39",
-            "width": 850,
-            "height": 300,
-            "label": "Last browser view",
-            "kind": "browser",
-            "system": "Kuali"
-          },
-          {
-            "src": "/logs-preview/kronos-timecard.svg",
-            "alt": "Last browser view",
-            "time": "09:32:39",
-            "width": 850,
-            "height": 300,
-            "label": "Last browser view",
-            "kind": "browser",
-            "system": "Kronos"
-          }
-        ],
+        "screenshots": failureBrowserScreenshots,
         "footer": "Result unknown · do not submit again",
         "served": {
           "type": "failed-retryable",
@@ -784,38 +691,7 @@ export const logDecisionExamples = [
         "state": "failed",
         "message": "Expected DEMO-1042. The browser showed DEMO-2088.",
         "attemptedAction": "read employee ID",
-        "screenshots": [
-          {
-            "src": "/logs-preview/ucpath-failure.svg",
-            "alt": "Failed action",
-            "time": "09:32:39",
-            "width": 850,
-            "height": 1050,
-            "label": "Failed action",
-            "kind": "browser",
-            "system": "UCPath"
-          },
-          {
-            "src": "/logs-preview/kuali-request.svg",
-            "alt": "Last browser view",
-            "time": "09:32:39",
-            "width": 850,
-            "height": 300,
-            "label": "Last browser view",
-            "kind": "browser",
-            "system": "Kuali"
-          },
-          {
-            "src": "/logs-preview/kronos-timecard.svg",
-            "alt": "Last browser view",
-            "time": "09:32:39",
-            "width": 850,
-            "height": 300,
-            "label": "Last browser view",
-            "kind": "browser",
-            "system": "Kronos"
-          }
-        ],
+        "screenshots": failureBrowserScreenshots,
         "footer": "No write attempted",
         "served": {
           "type": "pick-person",
@@ -929,38 +805,7 @@ export const logDecisionExamples = [
         "message": "The Submit button was disabled.",
         "attemptedAction": "click Save and Submit",
         "lastCompleted": "Required fields filled",
-        "screenshots": [
-          {
-            "src": "/logs-preview/ucpath-failure.svg",
-            "alt": "Failed action",
-            "time": "09:32:39",
-            "width": 850,
-            "height": 1050,
-            "label": "Failed action",
-            "kind": "browser",
-            "system": "UCPath"
-          },
-          {
-            "src": "/logs-preview/kuali-request.svg",
-            "alt": "Last browser view",
-            "time": "09:32:39",
-            "width": 850,
-            "height": 300,
-            "label": "Last browser view",
-            "kind": "browser",
-            "system": "Kuali"
-          },
-          {
-            "src": "/logs-preview/kronos-timecard.svg",
-            "alt": "Last browser view",
-            "time": "09:32:39",
-            "width": 850,
-            "height": 300,
-            "label": "Last browser view",
-            "kind": "browser",
-            "system": "Kronos"
-          }
-        ],
+        "screenshots": failureBrowserScreenshots,
         "footer": "Not submitted",
         "served": {
           "type": "failed-retryable",
