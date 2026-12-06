@@ -178,8 +178,10 @@ export function composeDashboardTimeline(input: { database: AuthorityDatabase; c
   const timelineTimer = setInterval(check, TIMELINE_POLL_MS);
   timelineTimer.unref();
   const settled = async () => {
-    if (scheduledCheck !== undefined) check();
-    while (pending !== undefined) await pending;
+    while (scheduledCheck !== undefined || pending !== undefined) {
+      if (scheduledCheck !== undefined) check();
+      if (pending !== undefined) await pending;
+    }
   };
   const stopTimeline = async () => {
     stopped = true;

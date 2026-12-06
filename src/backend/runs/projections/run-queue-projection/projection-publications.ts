@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
+import { QueueSurfaceWireSchema, type QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
 import { isQueueTopLevel } from "../../../../models/dashboard/queue-parent.js";
 import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
 import { DashboardDayPatchSchema } from "../../../../models/dashboard/subscription.js";
@@ -21,6 +21,7 @@ interface PublicationRead {
   readonly children: ReadonlyMap<string, readonly RunRecord[]>;
   readonly read: QueueRowRead;
   readonly affected: ReadonlySet<string>;
+  readonly fold?: true;
 }
 
 type RunReader = QueueProjectionReadDeps["reader"];
@@ -74,7 +75,11 @@ class PublicationRunIndex {
       const run = current.state === "present" && current.disposition === "live" ? current.run : undefined;
       const former = this.runs.get(id);
       if (heartbeatFreeRow(former) !== heartbeatFreeRow(run)) moved = true;
-      else if (run !== undefined && former?.version !== run.version) heartbeats.push(id);
+      else if (run !== undefined && former !== undefined && former.version !== run.version) {
+        // Only a held claim heartbeats; an unclaimed revision such as an OCR review edit is substantive.
+        if (runClaim(former) !== undefined && runClaim(run) !== undefined) heartbeats.push(id);
+        else moved = true;
+      }
       this.#replace(id, run);
       addAncestors(affected, id, this.runs);
     }
@@ -186,7 +191,19 @@ function scopedPublicationRead(deps: QueueProjectionReadDeps, index: Publication
   }
   const runs = [...nearby.values()];
   const read = openQueueRowRead(deps, { runs, parents: index.parentsOf(runs, deps.authority), cacheReview: true });
-  return { byId: index.runs, children, read, affected };
+  return { byId: index.runs, children, read, affected, fold: true };
+}
+
+/** The served row at the run's new revision, or undefined when the row carries a revision a restamp cannot move. */
+function restampedRow(held: string, run: RunRecord): object | undefined {
+  const row = QueueSurfaceWireSchema.parse(JSON.parse(held));
+  // A parked-write check names the run version it was projected at.
+  if (row.actions.some(action => action.kind === "command" && action.checkTarget !== undefined)) return undefined;
+  const expectedVersion = run.version;
+  return { ...row, rowRevision: expectedVersion, updatedAt: run.updatedAt,
+    ...(row.pauseControl === undefined ? {} : { pauseControl: { ...row.pauseControl, expectedVersion } }),
+    actions: row.actions.map(action => action.kind === "command" ? { ...action, expectedVersion }
+      : action.navigate.kind === "rerun" ? { ...action, navigate: { ...action.navigate, expectedVersion } } : action) };
 }
 
 /** A holder's change can move its unrefreshed children's links and actions; the day read serves them together. */
@@ -230,6 +247,7 @@ export class QueuePublications {
 
   clear(): void {
     this.#rows.clear();
+    this.#evidence = undefined;
   }
 
   rebaseline(): LiveRunFacts {
@@ -244,13 +262,10 @@ export class QueuePublications {
     return undefined;
   }
 
-  /** Worker authority can publish a run's new status before its spans arrive. */
+  /** The rows a day read served, as the subscriber now holds them; worker authority can publish a status before its spans arrive. */
   recordDay(day: string, surfaces: readonly PublishedSurface[]): void {
-    for (const { runId, status, startedAt } of surfaces) {
-      const previous = this.#rows.get(runId);
-      if (previous?.status !== status && searchPartitionDay(new Date(startedAt)) === day) {
-        this.#rows.set(runId, { status });
-      }
+    for (const { runId, status, startedAt, row } of surfaces) {
+      if (searchPartitionDay(new Date(startedAt)) === day) this.#rows.set(runId, { status, surface: row });
     }
   }
 
@@ -283,7 +298,7 @@ export class QueuePublications {
       if (served) {
         for (const id of affected) this.#rows.delete(id);
         pass.snapshotNeeded = true;
-      } else this.#refreshHeartbeats(pass, index, heartbeats);
+      } else this.#restampHeartbeats(pass, index, heartbeats);
     } else {
       const scope = scopedPublicationRead(this.#deps, index, affected);
       for (const id of affected) this.#refresh(pass, id, scope);
@@ -291,11 +306,21 @@ export class QueuePublications {
     return this.#publish(pass, () => index.facts(), false);
   }
 
-  #refreshHeartbeats(pass: PublicationPass, index: PublicationRunIndex, heartbeats: readonly string[]): void {
-    if (heartbeats.length === 0) return;
+  /** A heartbeat moves only revisions, so the served row is restamped without reading the run's family; an unserved row takes the day read. */
+  #restampHeartbeats(pass: PublicationPass, index: PublicationRunIndex, heartbeats: readonly string[]): void {
     pass.heartbeat = true;
-    const scope = scopedPublicationRead(this.#deps, index, new Set(heartbeats));
-    for (const id of heartbeats) this.#refresh(pass, id, scope);
+    for (const id of heartbeats) {
+      const run = index.runs.get(id), held = this.#rows.get(id);
+      const replacement = run === undefined || held?.surface === undefined ? undefined : restampedRow(held.surface, run);
+      if (run === undefined || held === undefined || replacement === undefined) {
+        this.#rows.delete(id);
+        pass.snapshotNeeded = true;
+        continue;
+      }
+      const patch = DashboardDayPatchSchema.parse({ operation: "replace-queue-surface", target: { runId: id, rowRevision: run.version }, replacement });
+      this.#rows.set(id, { status: held.status, surface: JSON.stringify(replacement) });
+      pass.patches.push({ day: searchPartitionDay(new Date(run.envelope.enqueuedAt)), patch });
+    }
   }
 
   #refresh(pass: PublicationPass, runId: string, scope: PublicationRead): void {
@@ -307,7 +332,7 @@ export class QueuePublications {
     const previous = this.#rows.get(runId);
     const day = searchPartitionDay(new Date(run.envelope.enqueuedAt));
     const children = scope.children.get(runId) ?? [];
-    const replacement = projectQueueRow({ run, children, read: scope.read, deps: this.#deps }).surface;
+    const replacement = projectQueueRow({ run, children, read: scope.read, deps: this.#deps, ...(scope.fold === true ? { fold: true as const } : {}) }).surface;
     if (this.#batchMoved(replacement)) {
       // A row refresh can beat the poll. Its batch facts must move together
       // for all members, never leak a new revision through one row patch.

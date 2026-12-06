@@ -75,8 +75,8 @@ export interface QueueProjectionReadDeps {
     getReceipt(runId: string): RunEvidenceReceipt | undefined;
 
     canonicalPerson?(runId: string): RunSummary["person"];
-    /** Whether an assistant start command created this run. */
-    startedByAssistant?(runId: string): boolean;
+    /** Whether an assistant start command created this run; a fold patch reads the command facts without validating them. */
+    startedByAssistant?(runId: string, read?: "served" | "fold"): boolean;
 
     latestCheckpoint(
       workflowId: string,

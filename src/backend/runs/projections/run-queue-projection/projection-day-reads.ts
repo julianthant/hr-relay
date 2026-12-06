@@ -7,8 +7,8 @@ import { IsoInstantSchema, LocalDateSchema, ProjectionCursorSchema, RunIdSchema,
 import { ProjectionDegradedError } from "../../commands/refusals.js";
 import type { FoldCursor, RunQueueProjectionHealth } from "./projection-types.js";
 
-/** A served row's identity and status: what main records as published from a day it did not build itself. */
-const PublishedSurfaceSchema = z.strictObject({ runId: RunIdSchema, status: QueueStatusSchema, startedAt: IsoInstantSchema });
+/** A served row's identity, status and JSON: what main records as published from a day it did not build itself. */
+const PublishedSurfaceSchema = z.strictObject({ runId: RunIdSchema, status: QueueStatusSchema, startedAt: IsoInstantSchema, row: z.string().min(2) });
 export type PublishedSurface = z.infer<typeof PublishedSurfaceSchema>;
 
 const QueueRowBasisSchema = z.strictObject({ runId: RunIdSchema, status: QueueStatusSchema,
@@ -168,7 +168,7 @@ export class QueueDayReads {
     const wire = this.projection.buildDay(day);
     const built = this.projection.buildCount() > builds;
     const body = laneDayBody(wire, { position: this.projection.baseline().position, built,
-      surfaces: wire.queueSurfaces.map(({ runId, status, startedAt }) => ({ runId, status, startedAt })) });
+      surfaces: wire.queueSurfaces.map(surface => ({ runId: surface.runId, status: surface.status, startedAt: surface.startedAt, row: JSON.stringify(surface) })) });
     return { wire, body };
   }
 }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, it, vi } from "vitest";
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
+import * as recordMemberReads from "../../../../src/backend/runs/queries/ocr-record-members.js";
 import * as changeAdmission from "../../../../src/backend/storage/sqlite/authority-change-admission.js";
 import * as nativeRunRows from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
@@ -141,6 +142,19 @@ it("folds lookup changes in a 122-run batch without rebuilding siblings or unrel
   }
 });
 
+/** Main's projection never builds a day, as under read lanes; a second connection's projection serves the day reads. */
+function coldOperatorProjections(f: Awaited<ReturnType<typeof ocrWorld.fixture>>, main: AuthorityDatabase, lane: AuthorityDatabase) {
+  const open = (database: AuthorityDatabase) => createOperatorProjection({ database, reader: testRunService(database, f.clock),
+    stateRoot: f.admission.stateRoot, clock: f.clock, appVersion: "0.1.0", descriptorSetHash: f.run.envelope.contractFingerprint,
+    ledger: createTransactionHistory(database.authority), descriptors: { resolve: f.resolve } });
+  const projection = open(main), served = open(lane);
+  projection.rebuildFromAuthority();
+  served.rebuildFromAuthority();
+  const day = searchPartitionDay(new Date(f.run.envelope.enqueuedAt));
+  const surfaces = () => { served.ingestAuthority(); return served.buildDashboardDayWire(day).queueSurfaces; };
+  return { projection, day, surfaces };
+}
+
 it("publishes peer OCR lookups without validating the change closure or materializing siblings", async () => {
   const person = { emplId: EXECUTOR_EID, name: "Example, Avery", department: "Housing Dining Hospitality", jobTitle: "Fixture employee",
     employeeStatus: "active" as const, hdh: true, hrStatus: "Active", startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "" };
@@ -149,18 +163,15 @@ it("publishes peer OCR lookups without validating the change closure or material
   const lookupNames = ["Example, Avery", "Example, Robin", "Example, Morgan"];
   const f = await ocrWorld.fixture({ record: true, release: true, pageCount: lookupNames.length, lookupNames, pauseAtLookup: true, sessions });
   using database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-observer" }, f.clock);
-  const projection = createOperatorProjection({ database, reader: testRunService(database, f.clock),
-    stateRoot: f.admission.stateRoot, clock: f.clock, appVersion: "0.1.0", descriptorSetHash: f.run.envelope.contractFingerprint,
-    ledger: createTransactionHistory(database.authority), descriptors: { resolve: f.resolve } });
+  using laneDatabase = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-lane" }, f.clock);
+  const { projection, day, surfaces } = coldOperatorProjections(f, database, laneDatabase);
   const ocrId = f.run.envelope.runId;
-  const day = searchPartitionDay(new Date(f.run.envelope.enqueuedAt));
   const members = () => {
-    const row = projection.buildDashboardDayWire(day).queueSurfaces.find(surface => surface.runId === ocrId);
+    const row = surfaces().find(surface => surface.runId === ocrId);
     const recordMembers = row?.surfaceKind === "operation" ? row.recordMembers : undefined;
     assert.ok(recordMembers);
     return recordMembers.members;
   };
-  projection.rebuildFromAuthority();
   const poll = (fingerprint: string) => projection.pollBackground(async ({ after }) => ({
     through: after, cursor: after, records: [],
     workers: { fingerprint: FingerprintSchema.parse(fingerprint.repeat(64)), next: null, slotWorkflows: [], batchVersions: [], heldDuoLeases: [] },
@@ -204,29 +215,80 @@ it("publishes peer OCR lookups without validating the change closure or material
   assert.equal(claimed.run.envelope.parent?.runId, ocrId);
   projection.ingestAuthority();
   const published = JSON.stringify(members());
-  const served = projection.buildDashboardDayWire(day).queueSurfaces;
+  const served = surfaces();
   assert.ok(served.some(surface => surface.runId === claimedId));
-  projection.recordPublishedDay(day, served);
+  projection.recordPublishedDay(day, served.map(surface => ({ runId: surface.runId, status: surface.status, startedAt: surface.startedAt,
+    row: JSON.stringify(surface) })));
 
-  const changes: RunQueueProjectionChange[] = [];
-  const stop = projection.onChange(change => changes.push(change));
+  // The first and a later heartbeat restamp the served row: no family read, sibling decode or closure validation on main.
+  let claimGeneration = claimed.run.claimGeneration;
+  for (const offset of [5_000, 10_000]) {
+    const changes: RunQueueProjectionChange[] = [];
+    const stop = projection.onChange(change => changes.push(change));
+    const decode = vi.spyOn(nativeRunRows, "runRecordFromRow");
+    const recordMembers = vi.spyOn(recordMemberReads, "readQueueRecordMembers");
+    try {
+      const renewed = f.database.authority.runs.renewClaim({ runId: claimedId, claim: { workerId, claimGeneration },
+        now: new Date(f.clock.nowMs() + offset).toISOString() });
+      assert.ok(renewed.state === "renewed");
+      claimGeneration = renewed.run.claimGeneration;
+      assert.equal(await closureValidations(() => projection.ingestAuthority()), 0);
+      const familyIds = new Set([claimedId, ocrId, f.parentRun.envelope.runId]);
+      assert.deepEqual(decode.mock.results.flatMap(result =>
+        result.type === "return" && !familyIds.has(result.value.envelope.runId) ? [result.value.envelope.runId] : []), []);
+      assert.equal(recordMembers.mock.calls.length, 0);
+      assert.deepEqual(changes.map(change => change.kind), ["patch"]);
+      const [change] = changes;
+      assert.ok(change?.kind === "patch" && change.patch.operation === "replace-queue-surface");
+      assert.equal(change.patch.target.runId, claimedId);
+      assert.equal(change.patch.replacement.rowRevision, renewed.run.version);
+      const commands = change.patch.replacement.actions.filter(action => action.kind === "command");
+      assert.ok(commands.length > 0);
+      for (const action of commands) assert.equal(action.expectedVersion, renewed.run.version);
+      assert.deepEqual(change.patch.replacement, surfaces().find(surface => surface.runId === claimedId));
+      assert.equal(projection.health().state, "live");
+    } finally { decode.mockRestore(); recordMembers.mockRestore(); stop(); }
+  }
+  assert.equal(JSON.stringify(members()), published);
+});
+
+it("publishes a peer OCR review edit through the day read", async () => {
+  const f = await ocrWorld.fixture({ record: true, release: true });
+  using database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-observer" }, f.clock);
+  using laneDatabase = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-lane" }, f.clock);
+  const { projection, day, surfaces } = coldOperatorProjections(f, database, laneDatabase);
+  const served = surfaces();
+  projection.recordPublishedDay(day, served.map(surface => ({ runId: surface.runId, status: surface.status, startedAt: surface.startedAt,
+    row: JSON.stringify(surface) })));
+  assert.equal(f.canonical.kernel.execute(f.command("correct-ocr-record", 1)).state, "applied");
+  const kinds: string[] = [];
+  const stop = projection.onChange(change => kinds.push(change.kind));
   try {
-    const renewed = f.database.authority.runs.renewClaim({ runId: claimedId, claim: { workerId, claimGeneration: claimed.run.claimGeneration },
-      now: new Date(f.clock.nowMs() + 5_000).toISOString() });
-    assert.ok(renewed.state === "renewed");
     assert.equal(await closureValidations(() => projection.ingestAuthority()), 0);
-    assert.deepEqual(changes.map(change => change.kind), ["patch"]);
-    const [change] = changes;
-    assert.ok(change?.kind === "patch" && change.patch.operation === "replace-queue-surface");
-    assert.equal(change.patch.target.runId, claimedId);
-    assert.equal(change.patch.replacement.rowRevision, renewed.run.version);
-    const commands = change.patch.replacement.actions.filter(action => action.kind === "command");
-    assert.ok(commands.length > 0);
-    for (const action of commands) assert.equal(action.expectedVersion, renewed.run.version);
-    assert.deepEqual(change.patch.replacement, projection.buildDashboardDayWire(day).queueSurfaces.find(surface => surface.runId === claimedId));
+    assert.deepEqual(kinds, ["snapshot"]);
     assert.equal(projection.health().state, "live");
   } finally { stop(); }
-  assert.equal(JSON.stringify(members()), published);
+});
+
+it("reads assistant attribution for fold patches without validating command facts", async () => {
+  let position = 0;
+  const target = runRecordOf({ seed: 2 });
+  const world = await makeWorld({ runStateFacts: {
+    list: () => [], lastClaim: () => undefined,
+    changes: after => ({ position, runIds: after === position ? [] : [target.envelope.runId] }),
+  } });
+  try {
+    const { authority, projection } = world;
+    authority.put(runRecordOf({ seed: 1 }));
+    authority.put(target);
+    projection.rebuildFromAuthority();
+    const startedByAssistant = vi.fn((_runId: string, _read?: "served" | "fold") => false);
+    Object.assign(authority, { startedByAssistant });
+    authority.put(runRecordOf({ seed: 2, version: 2, displayName: "Renamed run" }));
+    position += 1;
+    projection.ingestAuthority();
+    assert.deepEqual(startedByAssistant.mock.calls, [[target.envelope.runId, "fold"]]);
+  } finally { await world.dispose(); }
 });
 
 it("settles a background poll after an unrelated heartbeat without listing the live store again", async () => {

@@ -32,13 +32,23 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
   const changeKey = database.trackAuthorityTables(["runs", "run_batches", "worker_pools"], "poll-hint");
   const commandsHint = database.trackAuthorityTables(["commands"], "poll-hint");
   const validateCommands = database.trackAuthorityTables(["commands"]);
-  const runEvidenceRevision = database.trackAuthorityTables(["run_state_facts", "run_checkpoints", "gate_results", "run_failures", "run_receipts", "deleted_runs"], "poll-hint");
-  let assistantRuns: { revision: number; ids: ReadonlySet<string> } | undefined;
+  const runEvidenceRevision = database.trackAuthorityTables(["run_state_facts", "run_checkpoints", "gate_results", "run_failures", "run_receipts", "deleted_runs",
+    "ocr_review_revisions", "ocr_approved_snapshots"], "poll-hint");
+  let assistantRuns: { revision: number; ids: ReadonlySet<string>; validated: boolean } | undefined;
+  // Peer heartbeats leave the command facts read last current; only a served read validates them.
+  const assistantStarted = (runId: string, validate: boolean): boolean => {
+    const revision = commandsHint();
+    if (revision !== undefined && assistantRuns?.revision === revision && (assistantRuns.validated || !validate)) return assistantRuns.ids.has(runId);
+    if (validate) validateCommands();
+    const ids = database.assistantStartedRunIds();
+    if (revision !== undefined) assistantRuns = { revision, ids, validated: validate };
+    return ids.has(runId);
+  };
   return {
     batchMemberRetryAvailable: run => batchMemberRetryAvailable(database.authority, run, descriptors.resolve(run.envelope.workflow), workflowQueueCapabilities(run.envelope.workflow)),
     aggregateMemberRetryAvailable: run => aggregateMemberRetryAvailable(database.authority, input.reader, run, id => descriptors.resolve(id)),
     queueParents: envelopes => database.authority.dependencies.parents(envelopes),
-    requiresDaySnapshot: run => run.envelope.workflow === "ocr",
+    requiresDaySnapshot: run => run.envelope.workflow === "ocr" || run.envelope.continuation !== undefined,
     runEvidenceRevision,
     recordMembers: (run, children) => database.withAuthorityReadSnapshot(() => readQueueRecordMembers(database.authority, input.reader,
       run, children, id => descriptors.resolve(id))),
@@ -70,17 +80,7 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
     delegationWait: runId => database.authority.dependencies.waitState(runId),
     getReceipt: (runId) => database.authority.evidenceReceipts.findByRun(runId),
     canonicalPerson: (runId) => database.canonicalPerson(runId),
-    startedByAssistant: runId => {
-      // Peer heartbeats leave the previously validated command facts current.
-      const revision = commandsHint();
-      if (revision === undefined || assistantRuns?.revision !== revision) {
-        validateCommands();
-        const ids = database.assistantStartedRunIds();
-        if (revision === undefined) return ids.has(runId);
-        assistantRuns = { revision, ids };
-      }
-      return assistantRuns.ids.has(runId);
-    },
+    startedByAssistant: (runId, read = "served") => assistantStarted(runId, read === "served"),
     latestCheckpoint: (workflowId, itemId, nodeId, runId) =>
       database.authority.runCheckpoints.latest(workflowId, itemId, nodeId, runId),
   };
