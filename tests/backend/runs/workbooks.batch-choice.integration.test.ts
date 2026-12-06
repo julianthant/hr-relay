@@ -5,6 +5,7 @@ import { createReceiptService } from "../../../src/backend/runs/trust/receipt-se
 import { buildRunWorkbookSection } from "../../../src/backend/runs/workbooks.js";
 import type { AuthorityRepositories } from "../../../src/backend/storage/sqlite/authority-repositories.js";
 import { WORKSHEET_ROW_CHOICE_GATE } from "../../../src/models/processing/workbooks/reference-choice.js";
+import { I9CheckStartResultSchema } from "../../../src/models/workflows/i9-check/batch.js";
 import { lifecycleCommandId } from "../../../src/rules/identity/identifiers.js";
 import { createI9CheckStartWorld } from "../../support/helpers/backend/i9-check-start-world.js";
 import { replaceOcrAuditRead, replaceOcrCommandRead } from "../../support/helpers/backend/ocr-proof-reads.js";
@@ -49,8 +50,9 @@ it("settles a continued worksheet choice and refuses its receipt if the source c
   const settled = await canonical.execute(continued.rerun, signal);
   assert.ok(settled.run?.lifecycle.state === "terminal" && settled.run.lifecycle.outcome === "done");
   const result = database.authority.runResults.get(runId);
-  assert.ok(result?.dependencies.some(dependency => dependency.state === "gate-resolved"
-    && dependency.nodeId === WORKSHEET_ROW_CHOICE_GATE && dependency.gate.runId === parked.envelope.runId));
+  assert.ok(result);
+  const output = I9CheckStartResultSchema.parse(result.result.value);
+  assert.deepEqual(output.tracker.rows.map(person => person.ppsEid), ["000067890", "000012345"]);
   assertContinuedWorksheetReceipt(f, root.descriptor, continued);
 
   const receipts = createReceiptService({ database, runReader: canonical.lifecycle, descriptors: [root.descriptor] });
