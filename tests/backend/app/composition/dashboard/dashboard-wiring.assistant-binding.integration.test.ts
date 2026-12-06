@@ -12,12 +12,12 @@ import { ASSISTANT_WORKFLOW_FACTS_PATH, assistantWorkflowFacts } from "../../../
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../../../src/models/config/dashboard-workflow-sources.js";
 import { ASSISTANT_PROVIDER_EFFORTS } from "../../../../../src/models/config/assistant-model-preference.js";
-import { ASSISTANT_CHAT_TTL_MS } from "../../../../../src/models/dashboard/assistant/messages.js";
-import { ASSISTANT_FAILURES, AssistantModelPreferenceViewSchema } from "../../../../../src/models/dashboard/assistant.js";
+import { ASSISTANT_CHAT_TTL_MS, ASSISTANT_FAILURES, AssistantModelPreferenceViewSchema } from "../../../../../src/models/dashboard/assistant.js";
 import { openReadOnlyDatabase } from "../../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import { CommandResultSchema } from "../../../../../src/rules/commands/commands.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.js";
 import { completedResponseStream } from "../../../../support/helpers/chatgpt-response-stream.js";
+import { EXECUTOR_EID } from "../../../../support/helpers/phase1f-executor-harness.js";
 import { ScriptedWorkerChild } from "../../../../support/helpers/backend/fake-worker-port.js";
 import { AssistantTransportRequestSchema, clientDoor, send, withServedAssistant, type ServedAssistantFixture } from "../../../../support/helpers/backend/served-assistant.js";
 
@@ -63,7 +63,7 @@ function composedOptions(): ComposeOptions {
 
 const servedIds = () => {
   const sources = WorkflowSourcePolicySchema.parse(configuredSources);
-  return DESCRIPTORS.filter(descriptor => servesWorkflowRuns(sources[descriptor.id])).map(descriptor => descriptor.id);
+  return DESCRIPTORS.filter(descriptor => servesWorkflowRuns(sources[descriptor.id])).map(descriptor => descriptor.id).sort();
 };
 
 function answerWith(transport: ServedAssistantFixture["transport"], requests: z.infer<typeof AssistantTransportRequestSchema>[]) {
@@ -87,7 +87,7 @@ function promptedWorkflows(request: z.infer<typeof AssistantTransportRequestSche
   const developer = request.input.find(item => "role" in item && item.role === "developer");
   assert.ok(developer && "content" in developer && typeof developer.content === "string", "the turn carries a developer prompt");
   const [, list = ""] = developer.content.split("Served workflows (use describe_workflow for details):\n");
-  return [...list.matchAll(/^- ([a-z0-9-]+): /gmu)].map(match => match[1] ?? "");
+  return [...list.matchAll(/^- ([a-z0-9-]+): /gmu)].map(match => match[1] ?? "").sort();
 }
 
 it("serves exactly the served workflows and pins their facts after the first good read", async () => {
@@ -151,9 +151,9 @@ it("excludes a start's own runs from the duplicate guard only for the command th
   resetProbe();
   await withServedAssistant(async ({ clock, origin, post }) => {
     const { guard } = composedOptions().starts, workflowId = "person-lookup";
-    const plan = await createDashboardClient({ baseUrl: origin }).submitStartPlan({ workflowId, submissions: [{ emplId: "10800000" }], dryRun: true,
+    const plan = await createDashboardClient({ baseUrl: origin }).submitStartPlan({ workflowId, submissions: [{ emplId: EXECUTOR_EID }], dryRun: false,
       browserMode: "headless", captureBrowserScreenshots: false });
-    assert.equal(plan.planned.length, 1);
+    assert.deepEqual({ planned: plan.planned.length, refused: plan.refused }, { planned: 1, refused: [] });
     const commandId = randomUUID();
     const started = CommandResultSchema.parse(await post("commands", { family: "start", type: "start-run", commandId, requestedAt: clock.now().toISOString(),
       requestedBy: LOCAL_OPERATOR_ACTOR_ID, source: "dashboard", target: { workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion },
