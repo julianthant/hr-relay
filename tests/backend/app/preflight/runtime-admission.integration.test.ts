@@ -63,7 +63,6 @@ const SERVED_CATALOG = buildServedCatalog(SERVED_FIXTURE, servedFixtureSources(S
 import { AuthorityBackupService, AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { AuthorityDatabase as StoreDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 
-/** A blocked claim refusal names each failing check with its value-free detector summary. */
 function assertBlockedRefusal(result: unknown, runId: string): void {
   assert.ok(typeof result === "object" && result !== null && "summary" in result && typeof result.summary === "string", JSON.stringify(result));
   const { summary, ...refusal } = result;
@@ -205,7 +204,6 @@ for (const fault of ["unhealthy", "throw", "missing", "timeout"] as const) it(`S
     });
     await h.plans.prepare?.(h.ingress, signal()); const plan = h.plans.plan(h.ingress), command = h.command(plan);
     armed = true; if (fault === "unhealthy") h.faults.add("endpoint.ucpath.prod");
-    // Keep Preview evidence intact while Start preparation sees the missing detector.
     const admission = fault === "missing" ? h.freshPreflight().admission : h.preflight.admission;
     const service = h.serviceWithKernel(h.kernelWithDependencies({ preflight: { ...h.preflight.admission, async prepare(scope, operationSignal) {
       try { return await admission.prepare(scope, operationSignal); } catch (error) { prepareError = error; throw error; }
@@ -563,7 +561,6 @@ async function twoQueuedRuns() {
   const claim = (workerId: (typeof workers)[number]) => (admit: (run: RunRecord) => void) => h.lifecycle.claimNext({ commandId: randomUUID(),
     workflow: plan.workflowId, workerId, runtimeConfig: selectRunRuntime(h.database.authority) }, admit);
   const candidateCurrent = (run: RunRecord) => h.database.authority.runs.get(run.envelope.runId)?.version === run.version;
-  // Mirrors admitOcrRunResources: the captured candidate must still be the stored run.
   const strictPrepare = (run: RunRecord) => {
     if (h.database.authority.runs.get(run.envelope.runId)?.claimGeneration !== run.claimGeneration) throw new OcrPublicationRefusedError();
   };
@@ -992,9 +989,8 @@ it("opens CRM during authority writes while the full doctor still rejects mixed 
     assert.equal(await openOutcome, reachedBrowser);
     assert.equal(opens, 2);
     gateSession = false;
-    // The readiness pass reads no backup and has no await, so the write lands between its span snapshot and final identity reads.
-    const readSpans = StoreDatabase.inspectSpanRunAuthorityReadOnly.bind(StoreDatabase);
-    const spans = vi.spyOn(StoreDatabase, "inspectSpanRunAuthorityReadOnly").mockImplementationOnce((...args) => {
+    const readSpans = StoreDatabase.stopped.inspectSpanRunAuthorityReadOnly.bind(StoreDatabase);
+    const spans = vi.spyOn(StoreDatabase.stopped, "inspectSpanRunAuthorityReadOnly").mockImplementationOnce((...args) => {
       const snapshot = readSpans(...args);
       h.database.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "wal-growth", active: false, occurrence: 1, observedAt: at, createdAt: at, samples: [] }));
       return snapshot;
@@ -1123,7 +1119,6 @@ try {
   assert.equal(view.state, "ready");
   assert.deepEqual(view.state === "ready" ? view.workers.map(worker => [worker.id, worker.state]) : [], [[peer.workerId, "idle"], [added.workerId, "failed"]]);
 
-  // The card's own fence, exactly as the Sessions Retry sends it.
   const retry = (commandId: string) => CommandRequestSchema.parse({ ...envelope(commandId), type: "retry-worker",
     target: { workerId: added.workerId, workflowId: added.workflowId, lifetimeId: null, expectedVersion: 0 } });
   assert.equal((await kernel.executeWorkerPool(retry("55555555-5555-4555-8555-555555555551"))).state, "rejected", "Retry preflights again");

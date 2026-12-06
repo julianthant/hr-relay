@@ -322,7 +322,7 @@ it.each(["logout", "login before settlement", "login after settlement", "login d
     const interruption = entry === "login during deletion" ? await first.deleteProfileAccount(confirmation) : await first.logOutProfile();
     assert.equal(interruption.state, "error");
     const journalOpen = entry === "login before settlement";
-    assert.deepEqual(fixture.machine.readPendingLogoutProfileIds(), journalOpen ? [active.profileId] : []);
+    assert.deepEqual(fixture.machine.profiles.readPendingLogoutProfileIds(), journalOpen ? [active.profileId] : []);
     const settlementsBeforeLogin = journalOpen ? 0 : 1;
     assert.equal(settlement.mock.calls.length, settlementsBeforeLogin);
     assert.equal(fixture.machine.readProfileRegistry().activeProfileId, null);

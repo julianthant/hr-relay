@@ -101,7 +101,6 @@ type CommandAuditRepository = Readonly<{
   get(auditId: string): z.infer<typeof CommandAuditRecordSchema> | undefined;
   findByCommand(commandId: string): z.infer<typeof CommandAuditRecordSchema> | undefined;
   findSettingsHistory(commandId: string): z.infer<typeof CommandAuditRecordSchema> | undefined;
-  /** Parked-write check audits for one run, oldest first. */
   parkedWriteChecks(runId: string): readonly z.infer<typeof CommandAuditRecordSchema>[];
   parkedWriteSelections(runId: string, writeAttemptId: string): readonly z.infer<typeof CommandAuditRecordSchema>[];
 }>;
@@ -147,7 +146,6 @@ type SettingsCurrentRepository = Readonly<{
 
 type DependencyRepository = Readonly<{
   authenticateGroup(manifest: DelegationManifest): ReturnType<typeof authenticateDelegationGroup>;
-  /** The open read snapshot's authentications, for the database's own repositories only; undefined in a write transaction and outside a snapshot. */
   snapshotMemo(repositories: AuthorityRepositories): DelegationAuthenticationMemo | undefined;
   parents(envelopes: readonly RunRecord["envelope"][]): ReturnType<typeof readQueueParents>;
   insert(input: unknown): ImmutableInsertResult<z.infer<typeof DependencyRecordSchema>>;
@@ -182,15 +180,11 @@ type WriteIntentRepository = Readonly<{
   refenceRetryable(input: unknown): PermanentWriteResolution;
   requestRecheck(input: unknown): WriteIntentRecord;
   parkRecheck(input: unknown): WriteIntentRecord;
-  /** Ref write-safety §4 arm 3: CAS `attempting` → `parked` on intent AND current attempt. */
   parkAttempt(input: unknown): z.infer<typeof WriteIntentRecordSchema>;
-  /** Stabilized negative evidence settles only an attempting callback. */
   settleRetryable(input: unknown): z.infer<typeof WriteIntentRecordSchema>;
   get(writeIntentId: string): z.infer<typeof WriteIntentRecordSchema> | undefined;
   findByPermanentKey(system: unknown, idempotencyKey: unknown): z.infer<typeof WriteIntentRecordSchema> | undefined;
-  // Intents outlive runs; join exact write authority through its binding proof, never assumed run columns.
   listByRun(runId: string): readonly z.infer<typeof WriteIntentRecordSchema>[];
-  // Dry-run attempt and outbox evidence join through the run's intent rows because they have no run ID.
   countDryRunEvidenceByRun(runId: string): z.infer<typeof DryRunWriteSafetyCountsSchema>;
 }>;
 
@@ -218,16 +212,13 @@ export interface AuthorityLifecycleHooks {
   }>): void;
 }
 
-/** Called after an outermost write or read snapshot settles, and only when it took more than 50 ms. */
 export type SlowOperationHook = (operation: Readonly<{ name: string; durationMs: number }>) => void;
 
 
 type RunCheckpointRepository = Readonly<{
   insert(input: unknown): ImmutableInsertResult<RunCheckpointRecord>;
   get(...key: [workflowId: string, itemId: string, nodeId: string, attempt: number, claimGeneration: number, runId?: string]): RunCheckpointRecord | undefined;
-  /** The LATEST EXECUTION — highest attempt, then highest claim generation. */
   latest(workflowId: string, itemId: string, nodeId: string, runId?: string): RunCheckpointRecord | undefined;
-  /** Every execution of one node inside one attempt, in the order they ran. */
   listByAttempt(
     workflowId: string,
     itemId: string,
@@ -235,7 +226,6 @@ type RunCheckpointRepository = Readonly<{
     attempt: number,
   ): readonly RunCheckpointRecord[];
   listByRunAttempt(workflowId: string, itemId: string, runId: string, attempt: number): readonly RunCheckpointRecord[];
-  /** Ref operator-trust §2.3: a receipt explains one logical item across every attempt. */
   listByItem(workflowId: string, itemId: string, runId?: string): readonly RunCheckpointRecord[];
 }>;
 
@@ -252,7 +242,6 @@ export type RunRepository = Readonly<{
   holdAdmission(input: unknown): void;
   releaseQuitAdmission(input: unknown): void;
   admission(): RunAdmission;
-  /** The current runtime's unreleased Pause all and quit, whether or not an earlier hold also closes admission. */
   quitAdmission(): string | undefined;
 
   enqueue(input: unknown): ImmutableInsertResult<RunRecord>;
@@ -260,7 +249,6 @@ export type RunRepository = Readonly<{
   assertDeletionAllowed(input: unknown): void;
   delete(input: unknown): DeletedRunRecord;
   get(runId: string): RunRecord | undefined;
-  /** A bounded, keyset-ordered read over exact non-archived run authority. */
   search(input: unknown): RunSearchAuthorityPage;
   listByItem(input: unknown): readonly RunRecord[];
 
@@ -303,7 +291,6 @@ export type RunRepository = Readonly<{
   injectCheckpointPatches(input: unknown): RunUpdateOutcome;
 }>;
 
-// Failure fingerprint is a class join key, never inferred message text.
 type FailureRepository = Readonly<{
   get(failureId: string): FailureRecord | undefined;
   listByRun(runId: string): readonly FailureRecord[];
@@ -325,23 +312,19 @@ type DiagnosticBundleRepository = Readonly<{
   purge(bundleId: string, now: string): z.infer<typeof DiagnosticPurgeDispositionSchema>;
 }>;
 
-/** Ref operator-trust §2.3. One terminal run, one server-derived receipt. */
 type EvidenceReceiptRepository = Readonly<{
   insert(input: unknown): ImmutableInsertResult<RunEvidenceReceipt>;
   get(receiptId: string): RunEvidenceReceipt | undefined;
   findByRun(runId: string): RunEvidenceReceipt | undefined;
-  /** Cardinality-preserving exact-run read for diagnostics and repository checks. */
   listByRun(runId: string): readonly RunEvidenceReceipt[];
 }>;
 
-/** Ref guards-and-tests §10.6. Citable scenario evidence is insert-only. */
 type DryRunScenarioResultRepository = Readonly<{
   insert(input: unknown): ImmutableInsertResult<DryRunScenarioResult>;
   get(resultId: string): DryRunScenarioResult | undefined;
   list(): readonly DryRunScenarioResult[];
 }>;
 
-/** insert-only proof binding one selection to exact stored workbook bytes and headers. */
 export type OperatorXlsxExportRepository = ReturnType<typeof createGeneratedArtifactRepository>["exports"];
 
 
@@ -401,7 +384,6 @@ type ArtifactOutboxRepository = Readonly<{
   }>;
 }>;
 
-// Commit sink head and acknowledgement together; acknowledged data must name its recorded workbook hash.
 type ArtifactSinkHeadRepository = Readonly<{
   get(sinkId: string): ArtifactSinkHeadRecord | undefined;
   record(input: unknown): ArtifactSinkHeadRecord;
@@ -456,7 +438,7 @@ export type AuthorityRepositories = Readonly<{
   assistantAppliedEdits: import("./assistant-applied-edits.js").AssistantAppliedEditRepository;
   timelineEvents: TimelineRepository;
   runStateFacts: ReturnType<typeof createRunStateFacts> & {
-    changes(after?: number): { position: number; runIds: readonly string[] | null };
+    changes(after?: number): { position: number; runIds: readonly string[] | null; evidenceRunIds: readonly string[] };
     admit(runId: string, fact: RunAdmissionFact): void;
     step(runId: string, claim: RunClaimToken, fact: RunStepFact): void;
   };

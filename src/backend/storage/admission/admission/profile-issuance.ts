@@ -13,6 +13,7 @@ import { recordOf, type AdmissionAuthority, type IssueAdmission } from "./admiss
 import { readLaneFacet } from "./liveness-scope.js";
 import { assertMachineRuntime, exclusiveInstallationLease } from "./machine-lease.js";
 import { captureProfileAccess, captureSettlementAccess, type ProfileAccess } from "./profile-access.js";
+import { registrationMembers } from "./profile-registration.js";
 import { profileRestoreCustody } from "./profile-restore.js";
 
 type ProfileIssueOptions = Readonly<{
@@ -212,6 +213,7 @@ export function createProfiles(self: RuntimeAdmission, issue: IssueAdmission) {
     admitProfileSettlement: (operationId: string) => admitProfile(self, issue, captureSettlementAccess(self, operationId)),
     admitStoppedProfileRepair: (profileId: string, operation: OfflineMaintenanceOperation) => admitStoppedProfileRepair(self, issue, profileId, operation),
     assertStoppedStartupRecoveryDatabase: (path: string) => assertStoppedStartupRecoveryDatabase(self, path),
+    ...registrationMembers(self),
   };
   return Object.freeze(recordOf(self).scope === "read-lane" ? readLaneFacet(profiles) : profiles);
 }

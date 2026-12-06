@@ -62,7 +62,7 @@ export function createProfileRegistry(admission: RuntimeAdmission) {
         if (file === undefined) throw new ProfileRegistryAuthorityError();
         const pending = SignUpOperationSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes)));
         if (canonicalJsonStringify(pending) !== canonicalJsonStringify(operation)) throw new Error("profile-signup-intent-mismatch");
-        admission.publishProfileRegistration(profile, pending, proof);
+        admission.profiles.publishProfileRegistration(profile, pending, proof);
         const row = read().profiles.find(entry => entry.profileId === pending.profileId);
         if (row === undefined) throw new ProfileRegistryAuthorityError();
         return row;

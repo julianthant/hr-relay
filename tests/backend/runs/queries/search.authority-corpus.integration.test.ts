@@ -278,7 +278,7 @@ describe("cross-date search authority read", () => {
         assert.throws(() => on.authority.runs.get(second.envelope.runId), rowError);
       }
       assert.equal(z.object({ version: z.number() }).parse(raw.prepare("SELECT version FROM runs WHERE id=?").get(second.envelope.runId)).version, corrupted.version);
-      assert.throws(() => AuthorityDatabase.inspectExistingReadOnly(path), rowError);
+      assert.throws(() => AuthorityDatabase.stopped.inspectExistingReadOnly(path), rowError);
       const ownBefore = database.getMeta();
       raw.exec("UPDATE database_states SET authority_generation=authority_generation+1,search_generation=search_generation+1");
       assert.throws(() => database.authority.runs.search({ q: "NONMATCH", scope: "run", facets: { workflow: "separations" }, limit: 1 }), /run-search-index-rebuild-required/);

@@ -23,13 +23,11 @@ const statementDigests = [
 
 it("preserves the ordered workbook migration SQL and conversion IDs", () => {
   const workbookMigrations = SQLITE_MIGRATIONS.filter(({ version }) => statementDigests.some(([pinned]) => version === pinned));
-  // Conversion IDs are SELECT markers in the plan. The upgrade journal stores the plan digest.
   assert.deepEqual(workbookMigrations.flatMap(({ version, statements }) => statements
     .filter(statement => statement.startsWith("SELECT 'workbook-")).map(statement => [version, statement])), [
     [38, "SELECT 'workbook-payload-forward-conversion:v1'"],
     [48, "SELECT 'workbook-version-names:v1'"],
   ]);
-  // The persisted schema cannot expose transient guard statements or their execution order.
   assert.deepEqual(workbookMigrations.map(({ version, statements }) => [
     version,
     sha256Hex(JSON.stringify(statements.filter(statement =>
@@ -60,7 +58,7 @@ function assertWorkbookSchema(path: string): void {
 it("creates the workbook tables and triggers when initializing an empty profile", async () => {
   const profile = await createBoundProfileFixture({ pending: "storage" });
   try {
-    AuthorityDatabase.initializeProfile(profile.admission, systemClock);
+    AuthorityDatabase.stopped.initializeProfile(profile.admission, systemClock);
     assertWorkbookSchema(profile.path);
   } finally { await profile.close(); }
 });

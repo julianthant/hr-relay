@@ -1,11 +1,3 @@
-/**
- * From the repository root, with a stopped private workspace under the system temp directory:
- * RELAY_RUNTIME_PROFILE=development node --import tsx tests/backend/app/composition/profile-store-startup.ts WORKSPACE
- * Set RELAY_RUNTIME_PROFILE to the copy's profile. The copy's workspace and active settings must already be rebound.
- * Use --seed with an empty workspace for synthetic data, or --boot-only with a copy that has no retained selection.
- * Booting the synthetic fixture exercises a retained browser root and requires the installed Chromium runtime.
- * Use a fresh copy of the same source for every run. Each run changes its own copy.
- */
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { registerHooks } from "node:module";
@@ -93,7 +85,6 @@ async function seed(workspace: string): Promise<void> {
           }
         }
       });
-      // The real source's legacy timeline combined diagnostics with workflow events. Schema 42 keeps diagnostics separately.
       const timeline = database.authority.timelineEvents;
       const at = clock.now().toISOString();
       const retentionDate = at.slice(0, 10);
@@ -165,19 +156,21 @@ async function measure(workspace: string, bootOnly: boolean): Promise<void> {
   const { readPendingShutdownBackup, removePendingShutdownBackup, writePendingShutdownBackup } =
     await import("../../../../src/backend/storage/maintenance/shutdown-backup-launch.js");
   const { systemClock } = await import("../../../../src/rules/time/clock.js");
-  const inspect = AuthorityDatabase.inspectRegisteredPersonAtStartup.bind(AuthorityDatabase);
-  const recoverOpen = AuthorityDatabase.openStoppedStartupRecovery.bind(AuthorityDatabase);
-  const inspectEvidence = AuthorityDatabase.inspectEvidenceSchemaUpgrade.bind(AuthorityDatabase);
+  const { stopped } = AuthorityDatabase;
+  const { inspectRegisteredPersonAtStartup: inspect, openStoppedStartupRecovery: recoverOpen, inspectEvidenceSchemaUpgrade: inspectEvidence } = stopped;
   const open = AuthorityDatabase.open.bind(AuthorityDatabase);
   const probeBrowsers = profileBrowserClosure.probeClosed.bind(profileBrowserClosure);
   let recoveryOpens = 0;
-  AuthorityDatabase.inspectRegisteredPersonAtStartup = (...args) => timed("registered inspection", () => inspect(...args));
-  AuthorityDatabase.inspectEvidenceSchemaUpgrade = (...args) => timed("evidence upgrade inspection", () => inspectEvidence(...args));
-  AuthorityDatabase.openStoppedStartupRecovery = (...args) => timed("recovery authority open", () => {
-    const database = recoverOpen(...args);
-    recoveryOpens++;
-    return database;
-  });
+  const observers: Pick<typeof stopped, "inspectRegisteredPersonAtStartup" | "inspectEvidenceSchemaUpgrade" | "openStoppedStartupRecovery"> = {
+    inspectRegisteredPersonAtStartup: (...args) => timed("registered inspection", () => inspect(...args)),
+    inspectEvidenceSchemaUpgrade: (...args) => timed("evidence upgrade inspection", () => inspectEvidence(...args)),
+    openStoppedStartupRecovery: (...args) => timed("recovery authority open", () => {
+      const database = recoverOpen(...args);
+      recoveryOpens++;
+      return database;
+    }),
+  };
+  Object.assign(stopped, observers);
   profileBrowserClosure.probeClosed = (...args) => timedAsync("retained browser closure", () => probeBrowsers(...args));
   AuthorityDatabase.open = (...args) => {
     const database = timed("profile authority open", () => open(...args));
