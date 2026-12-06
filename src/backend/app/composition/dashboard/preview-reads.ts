@@ -40,7 +40,7 @@ function rebuildPreviewProjection(projection: ReturnType<typeof composeDashboard
 
 /** Mounts the installed dashboard's read routes over the seed store; no write, worker or credential owner is composed. */
 export function mountPreviewReads(app: DashboardApp, store: PreviewStore, cleanups: StartupCleanup[]): void {
-  const { database, history, admission, account, logs } = store;
+  const { database, history, admission, account, presentationTimeline } = store;
   const { stateRoot, artifactRoot, profileBinding: binding } = admission;
   const { authority } = history;
   const clock = systemClock;
@@ -53,14 +53,12 @@ export function mountPreviewReads(app: DashboardApp, store: PreviewStore, cleanu
   const sourceIdentity = authoritySourceDatabaseIdentity({ kind: "profile", binding });
   const activityPopulation = createActivityPopulationService({ database: history, clock, descriptors, ledger, sourceIdentity });
   const { reports } = activityPopulation;
-  const log = logs.timeline();
-  const timeline = { ...authority.timelineEvents, page: log.page, highWaterMark: log.highWaterMark, withReadSnapshot: log.withReadSnapshot };
   const { projection, workerMembers, notificationReads } = composeDashboardReads({ database, history, reader, ledger, reports,
-    clock, stateRoot, appVersion, setHash, binding, timeline });
+    clock, stateRoot, appVersion, setHash, binding, timeline: presentationTimeline });
   rebuildPreviewProjection(projection);
   const actorLabel = () => account.name;
   const runDetail = createOperatorRunDetail({ stateRoot, projection, database: history, workerMembers, operatorName: () => account.timekeeper,
-    timeline, runReader: reader, canonical: { reader, database: history, descriptors: detailDescriptors }, trust: retainedPreviewTrust(authority) });
+    timeline: presentationTimeline, runReader: reader, canonical: { reader, database: history, descriptors: detailDescriptors }, trust: retainedPreviewTrust(authority) });
   bindPreviewRunRead(runDetail, store);
   const notifications = composeNotificationRoutes({ database: history, clock, lifecycle: reader, descriptors: notificationDescriptors,
     assertCurrent: () => admission.assertProfileRuntime(), notificationReads,

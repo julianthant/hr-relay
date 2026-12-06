@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
+import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import type { ProfileDatabaseBinding } from "../../../models/profiles/profile.js";
 import { privatePathRejects } from "../private-path.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "./migrations.js";
@@ -34,6 +35,21 @@ export function readArchiveVersion(archive: DatabaseSync, binding: ProfileDataba
   return header;
 }
 
+function readArchiveTimeline(archive: DatabaseSync): readonly TimelineEventRecord[] {
+  const page = archive.prepare(`SELECT rowid AS source_rowid,* FROM timeline_events WHERE rowid > ?
+    AND kind NOT IN ('operation-confirmed','debug') ORDER BY rowid LIMIT 500`);
+  const events: TimelineEventRecord[] = [];
+  let after = 0;
+  for (;;) {
+    const rows = page.all(after);
+    if (rows.length === 0) return events.sort((left, right) => left.cursor - right.cursor);
+    for (const { source_rowid, ...raw } of rows) {
+      events.push(timelineEventFromRow(raw));
+      after = z.number().int().positive().parse(source_rowid);
+    }
+  }
+}
+
 /** A seed's history is published before the preview starts, with its archived events still in this file. */
 export function readPreviewArchive(path: string, binding: ProfileDatabaseBinding) {
   assertArchiveFile(path);
@@ -43,7 +59,5 @@ export function readPreviewArchive(path: string, binding: ProfileDatabaseBinding
   ArchiveHeaderSchema.parse(readArchiveVersion(archive, binding));
   const { offset } = z.strictObject({ offset: z.number().int().nonnegative() }).parse(
     archive.prepare("SELECT coalesce(max(cursor),0) AS offset FROM run_evidence").get());
-  const events = archive.prepare("SELECT * FROM timeline_events WHERE kind NOT IN ('operation-confirmed','debug') ORDER BY cursor")
-    .all().map(timelineEventFromRow);
-  return { offset, events };
+  return { offset, events: readArchiveTimeline(archive) };
 }

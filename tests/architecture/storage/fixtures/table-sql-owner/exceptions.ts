@@ -200,8 +200,7 @@ export const EXTRA_SQL = {
     tables: { artifacts: 5 },
   },
   [`${SQLITE}history-archive-admission.ts`]: {
-    reason: "Admits the preview's read-only history archive and reads its retained timeline and cursor.",
-    tables: { history_header: 1, run_evidence: 1, timeline_events: 1 },
+    reason: "Admits the preview archive and reads its timeline and cursor.", tables: { history_header: 1, run_evidence: 1, timeline_events: 1 },
   },
   [`${SQLITE}isolated-history-identities.ts`]: {
     reason: "Checks attached history ids against the copy's own rows and admits only source-local checkpoint owners.",
@@ -210,11 +209,8 @@ export const EXTRA_SQL = {
   },
   [`${SQLITE}isolated-history-store.ts`]: {
     reason: "Materializes and upgrades the isolated historical projection of retained authority rows.",
-    tables: {
-      commands: 3, delegation_dependencies: 2, notifications: 2, run_batches: 4,
-      run_evidence: 5, run_results: 1, run_search: 1, run_state_facts: 4, runs: 9, settings_snapshots: 2,
-      timeline_events: 9,
-    },
+    tables: { commands: 3, delegation_dependencies: 2, notifications: 2, run_batches: 4, run_evidence: 5, run_results: 1,
+      run_search: 1, run_state_facts: 4, runs: 9, settings_snapshots: 2, timeline_events: 9 },
     dynamic: "597242274b32e33caa4d383ede9663d903ff847b3f11c0bbcfd656f4d4d49898",
   },
   [`${SQLITE}log-database-maintenance.ts`]: {
