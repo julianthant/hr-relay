@@ -1,8 +1,11 @@
 import { PROFILE_ENROLLMENT_EXTENSION_MODE } from "../../../models/config/duo-credential-store.js";
+import { AbsolutePathSchema } from "../../../models/config/schema.js";
+import { assertPrivateProfilePath, ProfileCustodyUnavailableError, profileReservations } from "../../storage/browser-roots.js";
+import { fileStatus, privateFileNumber } from "../../storage/file-identity.js";
 import { privatePathRejects } from "../../storage/private-path.js";
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, openSync, readFileSync, lstatSync, mkdirSync, realpathSync, writeFileSync, type Stats, type BigIntStats } from "node:fs";
-import { join, resolve } from "node:path";
+import { closeSync, constants, fstatSync, openSync, readFileSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync, type Stats, type BigIntStats } from "node:fs";
+import { join, resolve, sep } from "node:path";
 
 declare const RELAY_PACKAGED_FAST_DUO_DIGESTS: Readonly<Partial<Record<string, string>>> | undefined;
 
@@ -60,4 +63,24 @@ export function stageFastDuoExtension(sourceRoot: string, destination: string, m
       writeFileSync(join(destination, name.endsWith("-manifest.json") ? "manifest.json" : name), bytes, { flag: "wx", mode: 0o600 });
     } finally { closeSync(descriptor); }
   }
+}
+
+export function deleteOwnedExtension(profileRoot: string, profileDirectory: string): void {
+  const root = AbsolutePathSchema.parse(profileRoot), directory = AbsolutePathSchema.parse(profileDirectory);
+  if (!directory.endsWith(`${sep}relay-extension`)) throw new ProfileCustodyUnavailableError();
+  assertPrivateProfilePath(root, directory);
+  if ([...profileReservations].some(path => path === directory || path.startsWith(`${directory}${sep}`))) throw new ProfileCustodyUnavailableError();
+  const verify = (path: string): void => {
+    const metadata = fileStatus(path, true);
+    if (metadata === undefined) return;
+    if (metadata.isSymbolicLink() || privatePathRejects(path, metadata, "group-write")
+      || !(metadata.isDirectory() || metadata.isFile()) || metadata.isFile() && privateFileNumber(metadata.nlink) !== 1) throw new ProfileCustodyUnavailableError();
+    if (metadata.isDirectory()) for (const name of readdirSync(path)) {
+      if (["SingletonLock", "SingletonSocket", "SingletonCookie"].includes(name)) throw new ProfileCustodyUnavailableError();
+      verify(join(path, name));
+    }
+  };
+  verify(directory);
+  rmSync(directory, { recursive: true, force: true });
+  if (lstatSync(directory, { throwIfNoEntry: false }) !== undefined) throw new ProfileCustodyUnavailableError();
 }

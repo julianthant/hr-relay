@@ -2,7 +2,7 @@
 
 const EMPLOYEE_ID = "10456712";
 const ENCODED_EMPLOYEE_ID = "%31%30%34%35%36%37%31%32";
-const LISTED_SSO = "https://a5.ucsd.edu/tritON/profile/SAML2/Redirect/SSO";
+export const LISTED_SSO = "https://a5.ucsd.edu/tritON/profile/SAML2/Redirect/SSO";
 const PEOPLESOFT = "https://ucphrprdpub.universityofcalifornia.edu";
 const PEOPLESOFT_PREFIX = "/psc/ucphrprd/EMPLOYEE/HRMS/";
 

@@ -18,12 +18,17 @@ import type { IdleRefreshCadence, LoginResult } from "../models/sessions/session
 import type { BrowserDriver } from "./task.js";
 
 // Unproved page/context closure poisons the retained resource.
-export interface BrowserSessionCloseProof {
+export type BrowserSessionCloseProof = Readonly<{
   readonly sessionId: BrowserSessionId;
   readonly system: BrowserSystemId;
-  readonly pagesClosed: true;
-  readonly contextClosed: true;
   readonly exclusiveLeaseReleased?: true;
+}> & (Readonly<{ pagesClosed: true; contextClosed: true; tabReleased?: never }>
+  | Readonly<{ tabReleased: true; pagesClosed?: true; contextClosed?: never }>);
+
+/** A shared-host tab proves release, and page closure when the session is identity-exclusive. */
+export function closeProofComplete(proof: BrowserSessionCloseProof, shared: boolean, exclusive: boolean): boolean {
+  if (!shared) return proof.pagesClosed === true && proof.contextClosed === true;
+  return proof.tabReleased === true && (!exclusive || proof.pagesClosed === true);
 }
 
 export type BrowserSessionCloseReason =
@@ -84,6 +89,7 @@ export class BrowserSessionClosureUnprovedError extends AggregateError {
 
 /** The one concrete browser-creation port: the worker session manager is its only caller; implementations own launch, profile isolation, auth dispatch and provable teardown. */
 export interface WorkerBrowserSessionFactory {
+  readonly sharedBrowserHost?: boolean;
   readonly probeProfile: (input: Readonly<{ workerId: WorkerId; system: BrowserSystemId; instance?: string; browserMode?: BrowserPresentationMode; signal: AbortSignal }>) => Promise<void>;
   readonly open: (input: Readonly<{
     workerId: WorkerId;
