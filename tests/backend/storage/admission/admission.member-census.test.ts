@@ -8,16 +8,12 @@ const ACCESSORS = [
   "artifactRoot", "lifetime", "locator", "profileBinding", "stateRoot",
 ];
 const METHODS = [
-  "assertFixedLayoutDatabase", "assertLive", "assertProfileRestoreOwner",
-  "assertProfileRuntime", "assertReadable", "assertReleasedProfileInitialization",
-  "assertStoppedIncompleteProfileInventory", "assertStoppedProfile", "assertStoppedRestoreProjection",
-  "assertWritable", "fixedLayoutActivation", "forStoppedFlatBackup",
-  "forStoppedIncompleteProfileInventory", "forStoppedMaintenance", "observeDashboardReadCustody",
+  "assertLive", "assertProfileRuntime", "assertReadable",
+  "assertReleasedProfileInitialization", "assertStoppedIncompleteProfileInventory", "assertWritable",
+  "forStoppedFlatBackup", "forStoppedIncompleteProfileInventory", "observeDashboardReadCustody",
   "readIncompleteProfileRegistration", "readInstallationContext", "readProfileRegistry",
-  "readStoppedControlCredentialInventorySource", "reclassifyIncompleteProfileAsDraft", "release",
-  "retainSourceClosure", "startCleanFlatStore", "stoppedRestoreProjection",
-  "stoppedStagedAuthority", "upgradeBrowserRoots", "verifiedReadOnlyCopy",
-  "verifiedReadOnlyCopyAsync",
+  "reclassifyIncompleteProfileAsDraft", "release", "retainSourceClosure",
+  "startCleanFlatStore", "upgradeBrowserRoots",
 ];
 const FACETS = {
   checks: [
@@ -68,6 +64,14 @@ const FACETS = {
     "assertAuthorityRestoreCurrent", "beginAuthorityRestore", "captureProfileRestore",
     "hasCapturedAuthorityRestore", "readAuthorityRestore", "resumeProfileAuthorityRestore",
     "settleAuthorityRestore",
+  ],
+  stopped: [
+    "assertFixedLayoutDatabase", "assertProfileRestoreOwner", "assertStoppedProfile",
+    "assertStoppedRestoreProjection", "fixedLayoutActivation", "forStoppedMaintenance",
+    "readStoppedControlCredentialInventorySource", "stoppedRestoreProjection", "stoppedStagedAuthority",
+  ],
+  copies: [
+    "verifiedReadOnlyCopy", "verifiedReadOnlyCopyAsync",
   ],
 };
 const STATICS = [

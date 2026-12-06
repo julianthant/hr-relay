@@ -180,7 +180,7 @@ function assessProfileCredentialCopies(admission: RuntimeAdmission, before: Retu
         if (backup !== undefined && reused === undefined || suspect !== undefined && !suspect.companion) {
           const digest = backup?.manifest.sha256 ?? suspect?.sha256;
           if (digest === undefined) throw new Error("profile-inventory-copy-custody-unproved");
-          const copyAdmission = admission.verifiedReadOnlyCopy(path, digest);
+          const copyAdmission = admission.copies.verifiedReadOnlyCopy(path, digest);
           try {
             const schemaVersion = backup?.manifest.schemaVersion ?? AuthorityDatabase.stopped.inspectExistingReadOnly(copyAdmission, path).schemaVersion;
             containsSecret ||= withAuthorityDatabaseReadOnly(copyAdmission, path, scanRows(fields, migrationTableNames(schemaVersion)));
@@ -261,7 +261,7 @@ class ProfileBrowserClosureUnprovedError extends Error {
 export function composeStoppedControlCredentialInventory(input: Readonly<{ claim: StoppedControlProfileInventory; hostFacts: HostConfigFacts; clock: Clock }>) {
   const admission = RuntimeAdmission.forStoppedControlInventory(input.claim);
   try {
-    const source = admission.readStoppedControlCredentialInventorySource(input.claim);
+    const source = admission.stopped.readStoppedControlCredentialInventorySource(input.claim);
     const assess = (copies: StoppedCredentialCopyInspection) => {
       const backupScans: BackupCredentialScans = new Map();
       const observe = () => {

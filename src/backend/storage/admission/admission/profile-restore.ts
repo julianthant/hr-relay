@@ -54,12 +54,12 @@ export function profileRestoreCustody(machine: RuntimeAdmission, profileId: stri
 }
 
 function captureProfileRestore(self: RuntimeAdmission, operation: OfflineMaintenanceOperation) {
-  self.assertStoppedProfile(operation);
+  self.stopped.assertStoppedProfile(operation);
   assertMaintenanceCustodyAvailable("restore");
   const r = recordOf(self);
   if (r.authority.captureRestoreContext === undefined) throw new Error("profile-restore-authority-required");
   const credentials = captureStoppedCanonicalCredentialHead(self, operation);
-  self.assertStoppedProfile(operation);
+  self.stopped.assertStoppedProfile(operation);
   return r.authority.captureRestoreContext(credentials);
 }
 
