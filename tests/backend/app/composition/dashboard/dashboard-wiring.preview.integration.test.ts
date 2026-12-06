@@ -26,7 +26,7 @@ import { NotificationRecordSchema } from "../../../../../src/models/notification
 import { PreflightReadinessWireSchema } from "../../../../../src/models/preflight/preflight-contract.js";
 import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { capturedInstantClock } from "../../../../../src/rules/time/clock.js";
-import { NotificationIdSchema } from "../../../../../src/rules/identity/ids.js";
+import { FingerprintSchema, NotificationIdSchema } from "../../../../../src/rules/identity/ids.js";
 import { CONFIG_SNAPSHOT } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { AuthorityDatabase, createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 import { runRecordOf, uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
@@ -62,7 +62,8 @@ vi.mock("node:child_process", async importOriginal => {
     process.once("exit", code => { if (code === 0) assert.deepEqual(opened, tracked); });`;
   const url = `data:text/javascript,${encodeURIComponent(probe)}`;
   return { ...child, spawn(command: string, args: readonly string[], options?: SpawnOptions) {
-    return child.spawn(command, args.at(-1)?.endsWith("preview-dashboard.ts") === true ? ["--import", url, ...args] : args, options);
+    const launch = args.at(-1)?.endsWith("preview-dashboard.ts") === true ? ["--import", url, ...args] : args;
+    return options === undefined ? child.spawn(command, launch) : child.spawn(command, launch, options);
   } };
 });
 
@@ -124,7 +125,7 @@ it("serves seeded profile, queue, run detail, shell and notices without making S
     assert.ok(sample);
     await withOperationProof(() => seedPreviewHistory(fixture.admission, fixture.workspace, { fromDay: scenario.fromDay,
       build: () => ({ runs: [sample], batches: [], sessions: [], notifications: [{ ...fixtureNotice,
-        notificationId: archiveNoticeId, title: "Synthetic preview notice", dedupeFingerprint: "f".repeat(64) }] }) }));
+        notificationId: archiveNoticeId, title: "Synthetic preview notice", dedupeFingerprint: FingerprintSchema.parse("f".repeat(64)) }] }) }));
     const archiveId = sample.run.envelope.runId;
     const archiveDay = searchPartitionDay(new Date(sample.run.envelope.enqueuedAt));
     await fixture.closeController();
