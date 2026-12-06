@@ -69,7 +69,7 @@ try {
   const f = await fixture();
   const source = inspectAuthorityBackupReadOnly(f.admission, f.path), bytes = readFileSync(f.path);
   const held = f.admission.machine.acquireOfflineMaintenance();
-  const stopped = f.admission.forStoppedMaintenance(held);
+  const stopped = f.admission.stopped.forStoppedMaintenance(held);
   try {
     held.assertHeld();
     assert.throws(() => f.admission.machine.beginOfflineMaintenance(), /offline-maintenance-busy/u);
@@ -118,7 +118,7 @@ it.each(["notifications", "notification_states"])("does not hide a missing curre
     const database = new DatabaseSync(f.path);
     try { database.exec(`DROP TABLE ${table}`); } finally { database.close(); }
     const bytes = readFileSync(f.path);
-    const inspection = f.machine.verifiedReadOnlyCopy(f.path, createHash("sha256").update(bytes).digest("hex"));
+    const inspection = f.machine.copies.verifiedReadOnlyCopy(f.path, createHash("sha256").update(bytes).digest("hex"));
     assert.throws(() => inspection.assertProfileRuntime(), /profile-bound-authority-required/);
     try { assert.throws(() => inspectAuthorityBackupReadOnly(inspection, f.path), /authority|schema|table/u); } finally { inspection.release(); }
   } finally { await _afterEachFixture0(); }
@@ -134,7 +134,7 @@ it("rechecks the actual native schema after priming its immutable expected ident
       try { raw.exec("CREATE TABLE forged_schema (value TEXT) STRICT"); } finally { raw.close(); }
       const before = readFileSync(f.path);
       const bytes = readFileSync(f.path);
-      const inspection = f.machine.verifiedReadOnlyCopy(f.path, createHash("sha256").update(bytes).digest("hex"));
+      const inspection = f.machine.copies.verifiedReadOnlyCopy(f.path, createHash("sha256").update(bytes).digest("hex"));
       assert.throws(() => inspection.assertProfileRuntime(), /profile-bound-authority-required/);
     try { assert.throws(() => inspectAuthorityBackupReadOnly(inspection, f.path), /schema.*match|match.*schema/u); } finally { inspection.release(); }
       assert.deepEqual(readFileSync(f.path), before);

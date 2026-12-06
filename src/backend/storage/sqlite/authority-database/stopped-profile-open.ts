@@ -49,7 +49,7 @@ function openStoppedStartupRecovery(access: StoppedOpenAccess, admission: Runtim
 
 function openFixedLayoutSource(access: StoppedOpenAccess, ...args: [machine: RuntimeAdmission, admission: RuntimeAdmission, clock: Clock, slowOperation?: SlowOperationHook]): AuthorityDatabase {
   const [machine, admission, clock, slowOperation] = args;
-  admission.assertReadyStoppedProfileLayoutOwner(machine);
+  admission.upgrade.assertReadyStoppedProfileLayoutOwner(machine);
   return access.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 250,
     migrationOwner: "fixed-layout-source", openMode: "storage-doctor-read-only-no-migrate" }, { clock, purpose: "stopped-layout-source", slowOperation });
 }
@@ -67,17 +67,17 @@ function stoppedPublishFixedLayoutActivation(access: StoppedOpenAccess, admissio
 function openStoppedRestoreProjection(access: StoppedOpenAccess, ...args: [admission: RuntimeAdmission, input: unknown, clock?: Clock, slowOperation?: SlowOperationHook]): AuthorityDatabase {
   const [admission, input, clock = systemClock, slowOperation] = args;
   const options = AuthorityDatabaseOptionsSchema.parse(input);
-  admission.assertStoppedRestoreProjection(options.path);
+  admission.stopped.assertStoppedRestoreProjection(options.path);
   if (options.openMode !== "read-write") throw new Error("profile-restore-projection-mode-refused");
   const inspection = withDirectReaderAdmission(admission, () => inspectExistingDatabaseReadOnly(options.path, options.busyTimeoutMs));
   if (inspection.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) throw new Error("profile-restore-projection-schema-refused");
-  admission.assertStoppedRestoreProjection(options.path);
+  admission.stopped.assertStoppedRestoreProjection(options.path);
   return access.open(admission, options, { clock, purpose: "stopped-restore-projection", slowOperation });
 }
 
 function openStoppedSpanRootRepair(access: StoppedOpenAccess, ...args: [admission: RuntimeAdmission, input: unknown, operation: OfflineMaintenanceOperation, clock?: Clock]): AuthorityDatabase {
   const [admission, input, operation, clock = systemClock] = args;
-  admission.assertStoppedProfile(operation);
+  admission.stopped.assertStoppedProfile(operation);
   const options = AuthorityDatabaseOptionsSchema.parse(input);
   if (options.path !== join(admission.stateRoot, "state.db") || options.openMode !== "read-write") throw new Error("profile-span-root-repair-path-refused");
   return access.open(admission, options, { clock, purpose: "stopped-span-root-repair" });

@@ -820,7 +820,7 @@ async function inspectAuthorityStorage(admission: RuntimeAdmission, input: unkno
     }
     if (offThread !== undefined) return inspectLiveReadiness(admission, { ...options, authorityPath, stateRoot, stateRootTrustAnchor },
       { clock, credentials, ...(offThread.signal === undefined ? {} : { signal: offThread.signal }) }).catch((error: unknown) => withDirectReaderAdmission(admission, () => { throw error; }));
-    const sourceDatabaseIdentity = AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.authorityBackupExpectedSource());
+    const sourceDatabaseIdentity = AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource());
     const readIdentity = () => inspectAuthorityIdentity(() => AuthorityDatabase.stopped.inspectAuthorityReadIdentityReadOnly(admission, authorityPath, options.busyTimeoutMs));
     const { authorityInspection, authorityCause } = probeDoctorAuthority(() =>
       AuthorityDatabase.stopped.inspectExistingReadOnly(admission, authorityPath, options.busyTimeoutMs, !readiness));

@@ -559,7 +559,7 @@ async function prepareApplicationDataWorkspace(dependencies: StartupPersonStoreD
         const sources: Array<{ admission: RuntimeAdmission; closure: StoppedBackupClosure }> = [], profiles: FixedLayoutActivation[] = [];
         const operation = machine.machine.maintenanceOperation();
         for (const profileId of machine.machine.readStartupProfileIds()) {
-          const admission = await machine.forStoppedProfileLayout(profileBrowserClosure, profileId, operation, clock, hostFacts);
+          const admission = await machine.upgrade.forStoppedProfileLayout(profileBrowserClosure, profileId, operation, clock, hostFacts);
           owned.push(admission);
           const processLockRoot = join(sourceWorkspace, rebuildRuntimeIsolation.processLockRoot);
           const closure = await prepareStoppedBackupClosure(profileBrowserClosure, admission, operation, clock, processLockRoot);
@@ -590,7 +590,7 @@ async function prepareApplicationDataWorkspace(dependencies: StartupPersonStoreD
               preAuthorityGeneration: manifest.authorityGeneration, preAuthorityContentFingerprint: manifest.authorityContentFingerprint,
               settingsRevision: saved.revision, settingsFingerprint: saved.settingsFingerprint, priorActive: priorActive ?? null,
               ...(priorActive === undefined ? { settingsInitialization: { commandId: randomUUID(), auditId: randomUUID() } } : {}),
-              ...(admission.stoppedUpgradeLogout() === undefined ? {} : { logout: admission.stoppedUpgradeLogout() }),
+              ...(admission.upgrade.stoppedUpgradeLogout() === undefined ? {} : { logout: admission.upgrade.stoppedUpgradeLogout() }),
               ...(settingsUpdate === undefined ? {} : { settingsUpdate }),
               snapshot });
           } catch (error) { primary = { error }; }

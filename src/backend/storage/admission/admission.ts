@@ -1,13 +1,11 @@
-import { AuthorityEvidenceSchemaUpgradeRecordSchema } from "../../../models/config/authority.js";
-import { fileModified, fileChanged, fileStatus } from "../file-identity.js";
+import { fileStatus } from "../file-identity.js";
 import { assertMaintenanceCustodyAvailable } from "../maintenance/custody-availability.js";
-import { createHmac,timingSafeEqual,randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { existsSync,realpathSync,type Stats,type BigIntStats } from "node:fs";
-import { basename,dirname,isAbsolute,join,resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
-import type { HostConfigFacts } from "../../../models/config/host-display.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-import { ProfileVerifierDocumentSchema,SignUpOperationSchema,type LogoutOperation,type ProfileDatabaseBinding,type ProfileRegistryDocument,type SignUpOperation } from "../../../models/profiles/profile.js";
+import { ProfileVerifierDocumentSchema, SignUpOperationSchema, type ProfileDatabaseBinding, type ProfileRegistryDocument, type SignUpOperation } from "../../../models/profiles/profile.js";
 import { systemClock,type Clock } from "../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
@@ -17,29 +15,25 @@ import { authenticateDocument } from "../configuration/credential-store.js";
 import { emailKey,passwordMatches } from "../configuration/synthetic-verifier.js";
 import { PROFILE_LOG_FILES } from "../events/log-mutations.js";
 import { profileAuthorityFileWitnesses } from "../maintenance/existing-data-backup-files.js";
-import { requireFixedLayoutProfileClaim,type FixedLayoutActivation,type FixedLayoutProfileClaim } from "../maintenance/fixed-layout.js";
-import type { ProfileBrowserClosure,StoppedBackupClosure } from "../maintenance/profile-inventory.js";
+import { requireFixedLayoutProfileClaim,type FixedLayoutProfileClaim } from "../maintenance/fixed-layout.js";
+import type { ProfileBrowserClosure } from "../maintenance/profile-inventory.js";
 import { privatePathRejects } from "../private-path.js";
 import { assertSourceClosuresProved,AuthoritySourceClosureUnprovedError,hasUnprovedSourceClosure,rememberUnprovedSourceClosure,retainAuthoritySourceClosure,retainUnprovedSourceOwners } from "../source-closure.js";
-import { inspectAuthorityBackupReadOnly } from "../sqlite/backup-inspection.js";
-import type { AuthorityBackupExpectedSource } from "../sqlite/database-identity.js";
-import { CURRENT_AUTHORITY_SCHEMA_VERSION, isOpenableAuthoritySchemaVersion, isUpgradeableAuthoritySchemaVersion, type MaintenanceAuthoritySchemaVersion } from "../../../models/config/authority-schema-versions.js";
-import { assertCanonicalProfileBinding,assertExistingLogPair,assertProfileRestoreDatabaseBinding,readProfileDatabaseBinding } from "../sqlite/profile-local-databases.js";
-import { createReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
+import { assertCanonicalProfileBinding, assertExistingLogPair } from "../sqlite/profile-local-databases.js";
 import { registerRuntimeAdmission,requireRuntimeAdmission } from "./admission-identity.js";
 import { assertCurrentProfileAccess,READ_LANE_MEMBERS,ReadLaneWriteRefusedError } from "./admission/liveness-scope.js";
-import { assertSyntheticDirectory, createChecks, stoppedControlBackupPath, type AdmissionChecks } from "./admission/path-checks.js";
-import { AuthorityBackupWriteName,bindRecord,within,type AdmissionAuthority,type AdmissionRecord,type AdmissionScope,type IssueAdmissionInput,type ReadyProfileUpgrade } from "./admission/admission-record.js";
+import { assertSyntheticDirectory, createChecks, type AdmissionChecks } from "./admission/path-checks.js";
+import { bindRecord, type AdmissionAuthority, type AdmissionRecord, type AdmissionScope, type IssueAdmissionInput, type ReadyProfileUpgrade } from "./admission/admission-record.js";
 import { createBrowserRegistry, type AdmissionBrowserRegistry } from "./admission/browser-registry.js";
-import { createMachine, exclusiveInstallationLease, stoppedMachineMaintenance, stoppedMaintenanceRestores, type AdmissionMachine } from "./admission/machine-lease.js";
+import { createMachine, stoppedMachineMaintenance, stoppedMaintenanceRestores, type AdmissionMachine } from "./admission/machine-lease.js";
 import { createLogout, type AdmissionLogout } from "./admission/pending-logout.js";
-import { captureProfileAccess } from "./admission/profile-access.js";
 import { createProfiles, type AdmissionProfiles } from "./admission/profile-issuance.js";
 import { createRestore, type AdmissionRestore } from "./admission/profile-restore.js";
-import { prepareVerifiedReadOnlyCopy } from "./copy-verifier.js";
+import { createUpgrade, type AdmissionUpgrade } from "./admission/ready-upgrade.js";
+import { createStopped, type AdmissionStopped } from "./admission/derived-admissions.js";
+import { createCopies, verifiedCopy, type AdmissionCopies } from "./admission/verified-copy.js";
 import { acquireInstallation,assertInstallationLease,assertStoppedMachineMaintenance,requireStoppedControlProfileInventory,type AuthorityRestoreInput,type ExistingAuthorityEvidence,type FreshInitializationWitness,type InstallationLease,type ProfilePublicationRead,type RuntimeLocator,type RuntimePair,type StoppedControlProfileInventory } from "./installation.js";
 import { RuntimeLifetimeLock,WorkerRuntimeLifetimeLock,type OfflineMaintenanceOperation } from "./lifetime-lock.js";
-import { assertOfflineMaintenanceForProcessRoot } from "./process-root.js";
 
 export { ReadLaneWriteRefusedError } from "./admission/liveness-scope.js";
 export type { StartupRegistrationProof } from "./admission/profile-registration.js";
@@ -59,6 +53,9 @@ export class RuntimeAdmission {
   declare readonly profiles: AdmissionProfiles;
   declare readonly logout: AdmissionLogout;
   declare readonly restore: AdmissionRestore;
+  declare readonly upgrade: AdmissionUpgrade;
+  declare readonly stopped: AdmissionStopped;
+  declare readonly copies: AdmissionCopies;
 
   private constructor(token: typeof issuanceToken, authority: AdmissionAuthority, stateRoot: string, artifactRoot: string,
     authorityDatabasePaths: readonly string[],
@@ -77,7 +74,10 @@ export class RuntimeAdmission {
     Object.defineProperty(this, "browserRegistry", { value: createBrowserRegistry(this) });
     Object.defineProperty(this, "profiles", { value: createProfiles(this, RuntimeAdmission.#issue) });
     Object.defineProperty(this, "restore", { value: createRestore(this, RuntimeAdmission.#issue) });
-    Object.defineProperty(this, "logout", { value: createLogout(this, RuntimeAdmission.#issue, snapshot => this.#verifiedReadOnlyCopy(snapshot.path, undefined, snapshot)) });
+    Object.defineProperty(this, "upgrade", { value: createUpgrade(this, RuntimeAdmission.#issue) });
+    Object.defineProperty(this, "logout", { value: createLogout(this, RuntimeAdmission.#issue, snapshot => verifiedCopy(this, RuntimeAdmission.#issue, { path: snapshot.path, expectedSha256: undefined, snapshot })) });
+    Object.defineProperty(this, "stopped", { value: createStopped(this, RuntimeAdmission.#issue) });
+    Object.defineProperty(this, "copies", { value: createCopies(this, RuntimeAdmission.#issue) });
     if (scope === "read-lane") {
       for (const [member, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(RuntimeAdmission.prototype))) {
         if (member === "constructor" || READ_LANE_MEMBERS.has(member)) continue;
@@ -110,17 +110,6 @@ export class RuntimeAdmission {
     admission.#r.layoutClaim = claim;
     return admission;
   }
-  fixedLayoutActivation(): FixedLayoutActivation {
-    this.assertLive();
-    if (this.#r.scope !== "profile-layout" || this.#r.layoutClaim === undefined || this.#r.profileParent === undefined) throw new Error("fixed-layout-admission-required");
-    return requireFixedLayoutProfileClaim(this.#r.layoutClaim, this.#r.profileParent).activation;
-  }
-  assertFixedLayoutDatabase(path: string): void {
-    this.assertLive();
-    if (this.#r.scope !== "profile-layout" || this.#r.layoutClaim === undefined || this.#r.profileParent === undefined) throw new Error("fixed-layout-admission-required");
-    const source = requireFixedLayoutProfileClaim(this.#r.layoutClaim, this.#r.profileParent);
-    if (path !== join(source.stateRoot, "state.db") || this.#r.stateRoot !== source.stateRoot) throw new Error("fixed-layout-database-path-refused");
-  }
 
   get locator(): RuntimeLocator {
     this.assertLive();
@@ -130,265 +119,6 @@ export class RuntimeAdmission {
   assertReleasedProfileInitialization(machine: RuntimeAdmission): void {
     machine.assertWritable();
     if (!this.#r.released || this.#r.scope !== "profile-initialization" || this.#r.profileParent !== machine) throw new Error("profile-draft-closure-unproved");
-  }
-  forStoppedProfileUpgrade(): RuntimeAdmission;
-  forStoppedProfileUpgrade(browserClosure: ProfileBrowserClosure, profileId: string, restore: OfflineMaintenanceOperation, clock: Clock, hostFacts: HostConfigFacts): Promise<RuntimeAdmission>;
-  forStoppedProfileUpgrade(...args: [] | [ProfileBrowserClosure, string, OfflineMaintenanceOperation, Clock, HostConfigFacts]): RuntimeAdmission | Promise<RuntimeAdmission> {
-    if (args.length !== 0) return this.#readyStoppedProfileUpgrade(...args);
-    this.checks.assertExclusive();
-    if (this.#r.scope !== "profile-initialization" && this.#r.scope !== "profile-upgrade") throw new Error("profile-initialization-authority-required");
-    const operation = this.machine.maintenanceOperation();
-    const stopped = this.forStoppedMaintenance(operation);
-    try {
-      stopped.assertReadable();
-      if (readProfileDatabaseBinding(join(this.#r.stateRoot, "state.db")).state !== "unbound") throw new Error("profile-stopped-conversion-not-required");
-      return stopped;
-    } catch (error) { if (stopped !== this) stopped.release(); throw error; }
-  }
-  forStoppedProfileLayout(browserClosure: ProfileBrowserClosure, profileId: string, restore: OfflineMaintenanceOperation, clock: Clock, hostFacts: HostConfigFacts): Promise<RuntimeAdmission> {
-    return this.#readyStoppedProfileUpgrade(browserClosure, profileId, restore, clock, hostFacts, "layout");
-  }
-  forStartupProfileUpgrade(browserClosure: ProfileBrowserClosure, profileId: string, restore: OfflineMaintenanceOperation, clock: Clock, hostFacts: HostConfigFacts): Promise<RuntimeAdmission> {
-    return this.#readyStoppedProfileUpgrade(browserClosure, profileId, restore, clock, hostFacts, "startup");
-  }
-  async #readyStoppedProfileUpgrade(browserClosure: ProfileBrowserClosure, profileId: string | undefined, restore: OfflineMaintenanceOperation | undefined,
-    clock: Clock | undefined, hostFacts: HostConfigFacts | undefined, purpose: "manual" | "startup" | "layout" = "manual"): Promise<RuntimeAdmission> {
-    const lease = exclusiveInstallationLease(this);
-    if (profileId === undefined || restore === undefined || clock === undefined || hostFacts === undefined) throw new Error("profile-stopped-upgrade-runtime-claim-required");
-    const id = z.uuid().parse(profileId);
-    const claim = purpose === "manual" ? captureProfileAccess(this, id) : undefined;
-    if (claim !== undefined && claim.phase !== "runtime") throw new Error("profile-stopped-upgrade-runtime-claim-required");
-    claim?.verify("issue");
-    const context = lease.readInstallationContext();
-    const processLockRoot = resolve(context.workspace, rebuildRuntimeIsolation.processLockRoot);
-    lease.assertFixedProcessLockRoot(context.workspace, processLockRoot);
-    lease.assertOfflineMaintenance(restore);
-    assertOfflineMaintenanceForProcessRoot(restore, processLockRoot);
-    if (purpose === "layout") assertMaintenanceCustodyAvailable("layout-migration");
-    const root = join(this.#r.stateRoot, "profiles", id), artifacts = join(root, "artifacts");
-    const path = join(root, "state.db");
-    const binding = { installationId: this.locator.installationId, profileId: id };
-    const observed = readProfileDatabaseBinding(path);
-    if (observed.state !== "bound" || !isOpenableAuthoritySchemaVersion(observed.schemaVersion)) throw new Error("profile-stopped-upgrade-bound-required");
-    if (purpose === "layout" && observed.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) throw new Error("fixed-layout-current-schema-required");
-    assertCanonicalProfileBinding(path, binding);
-    if (observed.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) assertMaintenanceCustodyAvailable("schema-upgrade");
-    const ancestry = new Map<string, DirectoryIdentity>();
-    noSymlinkAncestry(root, ancestry);
-    noSymlinkAncestry(artifacts, ancestry);
-    const physical = fileStatus(path);
-    const capture = lease.captureStoppedProfileUpgrade(id, purpose);
-    const qualification: ReadyProfileUpgrade["qualification"] = { current: { kind: "inspection" } };
-    const assertHeld = () => {
-      if (qualification.current.kind === "revoked") throw new Error("profile-stopped-upgrade-source-changed");
-      try {
-        this.assertLive();
-        lease.assertFixedProcessLockRoot(context.workspace, processLockRoot);
-        assertOfflineMaintenanceForProcessRoot(restore, processLockRoot);
-        claim?.verify("issue");
-        capture.assertHeld();
-        if (!noSymlinkAncestry(root, ancestry) || !noSymlinkAncestry(artifacts, ancestry)) throw new Error("profile-stopped-upgrade-root-changed");
-        const current = fileStatus(path, true);
-        if (current === undefined || !current.isFile() || current.isSymbolicLink() || (current.nlink !== 1 && current.nlink !== 1n)
-          || current.dev !== physical.dev || current.ino !== physical.ino || current.uid !== physical.uid || current.mode !== physical.mode) throw new Error("profile-stopped-upgrade-source-changed");
-      } catch (error) { qualification.current = { kind: "revoked" }; throw error; }
-    };
-    assertHeld();
-    const admission = new RuntimeAdmission(issuanceToken, { assertHeld, readInstallationContext: () => this.readInstallationContext(), release() {} },
-      root, artifacts, [path], "profile-ready-upgrade", "exclusive", this.#r.locator, binding, this, undefined,
-      { purpose, sourcePath: path, processLockRoot, sourceSchemaVersion: observed.schemaVersion, qualification, capture });
-    const assertUnpublishedSource = () => {
-      assertHeld();
-      const current = fileStatus(path);
-      if (current.size !== physical.size || fileModified(current) !== fileModified(physical) || fileChanged(current) !== fileChanged(physical)) throw new Error("profile-stopped-upgrade-source-changed");
-    };
-    try {
-      const { AuthorityDatabase } = await import("../sqlite/authority-database.js");
-      assertUnpublishedSource();
-      const before = AuthorityDatabase.stopped.inspectStoppedUpgrade(admission, path, processLockRoot, clock, "reader");
-      const { readStoppedProfileUpgradeInventory, readStoppedProfileLayoutInventory, probeStoppedProfileBrowsersClosed } = await import("../maintenance/profile-inventory.js");
-      assertUnpublishedSource();
-      await probeStoppedProfileBrowsersClosed(admission, clock, browserClosure);
-      (purpose === "layout" ? readStoppedProfileLayoutInventory : readStoppedProfileUpgradeInventory)({ machine: this, admission, clock, hostFacts, browserClosure });
-      const after = AuthorityDatabase.stopped.inspectStoppedUpgrade(admission, path, processLockRoot, clock);
-      if (before.schemaVersion !== observed.schemaVersion || before.authorityGeneration !== after.authorityGeneration
-        || before.authorityContentFingerprint !== after.authorityContentFingerprint) throw new Error("profile-stopped-upgrade-source-changed");
-      qualification.current = { kind: "qualified", sourceFingerprint: before.authorityContentFingerprint };
-      assertHeld();
-      return admission;
-    } catch (error) {
-      if (hasUnprovedSourceClosure(error)) {
-        admission.retainSourceClosure(error);
-        throw retainAuthoritySourceClosure([error], { admission, restore });
-      }
-      try { admission.release(); }
-      catch (cleanup) { throw retainAuthoritySourceClosure([error, cleanup], { admission, restore }); }
-      throw error;
-    }
-  }
-  assertStoppedAuthorityBackup(path: string, processLockRoot: string): void {
-    if (this.#r.scope === "profile") {
-      this.assertStoppedProfile(this.machine.maintenanceOperation());
-      if (resolve(path) !== join(this.#r.stateRoot, "state.db")) throw new Error("profile-maintenance-source-refused");
-      const context = this.readInstallationContext();
-      if (context === undefined) throw new Error("profile-parent-context-unavailable");
-      this.machine.assertFixedProcessLockRoot(context.workspace, processLockRoot);
-      return;
-    }
-    if (this.#r.flatBackup === undefined) { this.assertStoppedProfileUpgrade(path, processLockRoot); return; }
-    this.assertLive();
-    if (path !== this.#r.flatBackup.sourcePath || processLockRoot !== this.#r.flatBackup.processLockRoot) throw new Error("flat-backup-source-refused");
-  }
-  flatBackupTiming() {
-    this.assertLive();
-    const parent = this.#r.profileParent;
-    if (!this.checks.isFlatBackup() || parent === undefined || parent.#r.scope !== "installation") throw new Error("flat-backup-authority-required");
-    return (parent.#r.authority as InstallationLease).readFlatStartCleanIntent()?.timing;
-  }
-  assertStoppedProfileUpgrade(path: string, processLockRoot: string): void {
-    if (this.#r.scope === "profile-maintenance") {
-      this.checks.assertReadOnlyAuthorityDatabase(path);
-      const context = this.readInstallationContext();
-      if (context === undefined) throw new Error("profile-parent-context-unavailable");
-      this.machine.assertFixedProcessLockRoot(context.workspace, processLockRoot);
-      return;
-    }
-    if (this.#r.flatBackup !== undefined) throw new Error("flat-backup-upgrade-refused");
-    if (this.#r.readyUpgrade !== undefined) {
-      this.assertLive();
-      if (this.#r.readyUpgrade.copyPath !== undefined || path !== this.#r.readyUpgrade.sourcePath
-        || processLockRoot !== this.#r.readyUpgrade.processLockRoot) throw new Error("profile-stopped-upgrade-source-refused");
-      return;
-    }
-    this.checks.assertExclusive();
-    this.checks.assertAuthorityDatabase(path);
-  }
-  assertReadyStoppedProfileUpgradeOwner(machine: RuntimeAdmission): "manual" | "startup" {
-    const purpose = this.#r.readyUpgrade?.purpose;
-    if (purpose !== "manual" && purpose !== "startup") throw new Error("profile-stopped-upgrade-owner-required");
-    this.#assertReadyStoppedProfileOwner(machine, purpose);
-    return purpose;
-  }
-  assertReadyStoppedProfileLayoutOwner(machine: RuntimeAdmission): void {
-    this.#assertReadyStoppedProfileOwner(machine, "layout");
-  }
-  #assertReadyStoppedProfileOwner(machine: RuntimeAdmission, purpose: "manual" | "startup" | "layout"): void {
-    this.assertLive();
-    if (this.#r.readyUpgrade === undefined || this.#r.readyUpgrade.copyPath !== undefined || this.#r.profileParent !== machine
-      || this.#r.readyUpgrade.purpose !== purpose) throw new Error("profile-stopped-upgrade-owner-required");
-    this.assertStoppedProfileUpgrade(this.#r.readyUpgrade.sourcePath, this.#r.readyUpgrade.processLockRoot);
-  }
-  preservesUnfinishedProfileState(): boolean {
-    this.assertLive();
-    return this.#r.readyUpgrade?.purpose === "startup" || this.#r.readyUpgrade?.purpose === "layout";
-  }
-  stoppedUpgradeLogout(): LogoutOperation | undefined {
-    this.assertLive();
-    return this.#r.readyUpgrade !== undefined && this.#r.readyUpgrade.purpose !== "manual" && this.#r.readyUpgrade.copyPath === undefined ? this.#r.readyUpgrade.capture.logout : undefined;
-  }
-  assertStartupUpgradeLease(lease: InstallationLease): void {
-    this.assertLive();
-    if (this.#r.readyUpgrade?.purpose !== "startup" || this.#r.readyUpgrade.copyPath !== undefined
-      || this.#r.profileParent === undefined || this.#r.profileParent.#r.authority !== lease) throw new Error("profile-startup-upgrade-lease-required");
-  }
-  async completeStartupUpgradeLogout(): Promise<void> {
-    const operation = this.stoppedUpgradeLogout(), upgrade = this.#r.readyUpgrade;
-    if (operation?.settlement === undefined || upgrade?.purpose !== "startup") return;
-    assertMaintenanceCustodyAvailable("schema-upgrade");
-    const { AuthorityDatabase } = await import("../sqlite/authority-database.js");
-    const conversion = await AuthorityDatabase.stopped.prepareStartupLogoutConversion(this, operation);
-    if (conversion !== undefined) upgrade.capture.settleLogout(conversion);
-  }
-  assertProfileMigration(path: string, sourceVersion: number, sourceFingerprint?: string): "ready" | "setup" {
-    if (this.#r.readyUpgrade !== undefined) {
-      if (this.#r.readyUpgrade.purpose === "layout") throw new Error("fixed-layout-schema-mutation-refused");
-      this.assertStoppedProfileUpgrade(path, this.#r.readyUpgrade.processLockRoot);
-      if (!isUpgradeableAuthoritySchemaVersion(this.#r.readyUpgrade.sourceSchemaVersion) || sourceVersion !== this.#r.readyUpgrade.sourceSchemaVersion) throw new Error("profile-stopped-upgrade-version-refused");
-      const proof = this.#r.readyUpgrade.qualification.current;
-      if (proof.kind !== "qualified" || sourceFingerprint !== undefined && sourceFingerprint !== proof.sourceFingerprint) {
-        this.#r.readyUpgrade.qualification.current = { kind: "revoked" };
-        throw new Error("profile-stopped-upgrade-source-changed");
-      }
-      return "ready";
-    }
-    this.checks.assertProfileInitialization();
-    return "setup";
-  }
-  assertAuthorityBackupWrite(path: string): void {
-    if (this.#r.scope === "stopped-control-inventory") {
-      this.assertLive();
-      if (!stoppedControlBackupPath(this, path)) throw new Error("profile-control-upgrade-backup-path-refused");
-      return;
-    }
-    if (this.#r.scope === "profile-maintenance" || (this.#r.scope === "profile-upgrade" && this.#r.readyUpgrade === undefined)) {
-      this.assertLive();
-      const directory = join(this.#r.stateRoot, "backups", "authority");
-      if (!isAbsolute(path) || resolve(path) !== path || path !== directory && (dirname(path) !== directory
-        || !AuthorityBackupWriteName.test(basename(path)))) throw new Error("profile-maintenance-backup-path-refused");
-      this.checks.assertStateRoot(path);
-      return;
-    }
-    if (this.#r.flatBackup !== undefined) throw new Error("flat-backup-archive-only");
-    const backup = this.#r.readyUpgrade;
-    if (backup !== undefined) {
-      this.assertLive();
-      const directory = join(this.#r.stateRoot, "backups", "authority");
-      if (backup.copyPath !== undefined || backup.qualification.current.kind !== "qualified"
-        || !isAbsolute(path) || resolve(path) !== path || path !== directory && (dirname(path) !== directory
-          || !AuthorityBackupWriteName.test(basename(path)))) throw new Error("profile-stopped-upgrade-backup-refused");
-      this.checks.assertStateRoot(path);
-      return;
-    }
-    this.assertWritable();
-  }
-  assertAuthorityBackupSource(path: string, sourceFingerprint: string): void {
-    if (this.#r.flatBackup !== undefined) throw new Error("flat-backup-archive-only");
-    const backup = this.#r.readyUpgrade;
-    this.checks.assertReadOnlyAuthorityDatabase(path);
-    if (backup !== undefined) {
-      const proof = backup.qualification.current;
-      if (backup.copyPath !== undefined || path !== backup.sourcePath || proof.kind !== "qualified"
-        || proof.sourceFingerprint !== sourceFingerprint) {
-        backup.qualification.current = { kind: "revoked" };
-        throw new Error("profile-stopped-upgrade-source-changed");
-      }
-    }
-  }
-  authorityBackupExpectedSource(): AuthorityBackupExpectedSource {
-    this.assertLive();
-    const path = join(this.#r.stateRoot, "state.db");
-    if (this.#r.flatBackup !== undefined) throw new Error("flat-backup-archive-only");
-    if (this.#r.scope === "profile-upgrade") {
-      this.checks.assertReadOnlyAuthorityDatabase(path);
-      this.machine.assertOfflineMaintenance(this.machine.maintenanceOperation());
-      const observed = readProfileDatabaseBinding(path);
-      if (observed.state === "unbound") {
-        const inspection = inspectAuthorityBackupReadOnly(this, path, observed.schemaVersion);
-        this.assertReadable();
-        return Object.freeze({ kind: "unbound-predecessor", schemaVersion: observed.schemaVersion,
-          authorityContentFingerprint: inspection.authorityContentFingerprint });
-      }
-      if (this.#r.profileBinding === undefined || observed.binding.installationId !== this.#r.profileBinding.installationId
-        || observed.binding.profileId !== this.#r.profileBinding.profileId) throw new Error("authority-backup-profile-binding-mismatch");
-    }
-    if (this.#r.profileBinding === undefined) throw new Error("authority-backup-profile-binding-required");
-    return Object.freeze({ kind: "profile", binding: this.#r.profileBinding });
-  }
-  profileMaintenanceSchemaVersion(): MaintenanceAuthoritySchemaVersion {
-    if (this.#r.repairSchemaVersion !== undefined) { this.assertLive(); return this.#r.repairSchemaVersion; }
-    this.assertLive();
-    if (this.#r.flatBackup !== undefined) return 6;
-    const backup = this.#r.readyUpgrade;
-    if (this.#r.scope === "stopped-control-inventory" && this.#r.stoppedControlInventory !== undefined) return requireStoppedControlProfileInventory(this.#r.stoppedControlInventory.claim).schemaVersion;
-    if (backup === undefined) return CURRENT_AUTHORITY_SCHEMA_VERSION;
-    const observed = readProfileDatabaseBinding(backup.copyPath ?? backup.sourcePath);
-    if (backup.sourceSchemaVersion === 6) {
-      if (observed.state !== "unbound" || observed.schemaVersion !== 6) throw new Error("existing-data-owner-source-changed");
-      return 6;
-    }
-    if (observed.state !== "bound" || !isOpenableAuthoritySchemaVersion(observed.schemaVersion) || observed.binding.installationId !== this.profileBinding.installationId
-      || observed.binding.profileId !== this.profileBinding.profileId) throw new Error("profile-stopped-upgrade-binding-changed");
-    return observed.schemaVersion;
   }
   assertProfileRuntime(): void {
     this.assertLive();
@@ -419,36 +149,6 @@ export class RuntimeAdmission {
     if (this.#r.scope === "profile" || this.#r.scope === "profile-initialization") assertCurrentProfileAccess(this);
     if (this.#r.scope === "profile-upgrade") this.machine.assertOfflineMaintenance(this.machine.maintenanceOperation());
   }
-  assertProfileRestoreOwner(path: string): void {
-    this.checks.assertExclusive();
-    if (this.#r.scope !== "profile" && this.#r.scope !== "profile-maintenance") throw new Error("profile-bound-authority-required");
-    if (resolve(path) !== join(this.#r.stateRoot, "state.db")) throw new Error("profile-restore-authority-path-refused");
-    this.checks.assertStateRoot(path);
-  }
-  assertStoppedProfile(operation: OfflineMaintenanceOperation): void {
-    this.checks.assertExclusive();
-    if (this.#r.scope !== "profile" && this.#r.scope !== "profile-maintenance") throw new Error("profile-bound-authority-required");
-    this.machine.assertOfflineMaintenance(operation);
-    if (this.#r.authority.assertProfileRuntime === undefined) throw new Error("profile-runtime-authority-unavailable");
-    this.#r.authority.assertProfileRuntime();
-  }
-  forStoppedMaintenance(operation: OfflineMaintenanceOperation): RuntimeAdmission {
-    this.machine.assertOfflineMaintenance(operation);
-    if (this.#r.scope === "profile-maintenance" || this.#r.scope === "profile-upgrade"
-      || this.#r.readyUpgrade !== undefined || this.#r.flatBackup !== undefined) return this;
-    this.checks.assertExclusive();
-    if (this.#r.scope === "profile-initialization") {
-      if (this.#r.authority.assertProfileRuntime === undefined) throw new Error("profile-runtime-authority-unavailable");
-      this.#r.authority.assertProfileRuntime();
-    } else this.assertStoppedProfile(operation);
-    return new RuntimeAdmission(issuanceToken, { ...this.#r.authority,
-      assertHeld: () => {
-        this.assertLive(); this.machine.assertOfflineMaintenance(operation);
-        if (this.#r.scope === "profile-initialization") this.#r.authority.assertProfileRuntime?.();
-      }, release() {} },
-      this.#r.stateRoot, this.#r.artifactRoot, [join(this.#r.stateRoot, "state.db")], this.#r.scope === "profile-initialization" ? "profile-upgrade" : "profile-maintenance", "exclusive",
-      this.#r.locator, this.profileBinding, this.#r.profileParent);
-  }
   get profileBinding(): ProfileDatabaseBinding {
     this.assertLive();
     if (this.#r.profileBinding === undefined) throw new Error("profile-bound-authority-required");
@@ -461,64 +161,6 @@ export class RuntimeAdmission {
       throw new Error("profile-machine-authority-required");
     }
     return (this.#r.authority as InstallationLease).readProfileRegistry();
-  }
-  assertStoppedProtectedSettingsUpgrade(): void {
-    this.assertLive();
-    if (this.#r.scope !== "profile-maintenance" || this.#r.mode !== "exclusive" || this.#r.profileParent === undefined
-      || this.#r.protectedSettingsUpgrade === undefined || this.#r.protectedSettingsUpgrade.kind === "revoked") throw new Error("protected-settings-upgrade-stopped-owner-required");
-    this.#r.profileParent.checks.assertExclusive();
-    this.machine.assertOfflineMaintenance(this.machine.maintenanceOperation());
-  }
-  async qualifyStoppedProtectedSettingsUpgrade(input: Readonly<{ closure: StoppedBackupClosure; backupManifestPath: string;
-    operation: OfflineMaintenanceOperation; clock: Clock; processLockRoot: string }>): Promise<void> {
-    this.assertStoppedProtectedSettingsUpgrade();
-    const { closure, backupManifestPath, operation, clock, processLockRoot } = input;
-    const { assertStoppedBackupClosure } = await import("../maintenance/profile-inventory.js");
-    const { verifyStoppedBackupManifestAtPath } = await import("../sqlite/backup-service.js");
-    const { AuthorityDatabase } = await import("../sqlite/authority-database.js");
-    const assertCurrent = () => {
-      this.assertStoppedProtectedSettingsUpgrade();
-      this.machine.assertOfflineMaintenance(operation);
-      assertStoppedBackupClosure(closure, this, operation);
-      const backup = verifyStoppedBackupManifestAtPath(this, backupManifestPath).manifest;
-      const source = AuthorityDatabase.stopped.inspectStoppedUpgrade(this, join(this.#r.stateRoot, "state.db"), processLockRoot, clock);
-      if (backup.schemaVersion !== source.schemaVersion || backup.authorityGeneration !== source.authorityGeneration
-        || backup.authorityContentFingerprint !== source.authorityContentFingerprint) throw new Error("protected-settings-upgrade-backup-mismatch");
-      return { sourceFingerprint: source.authorityContentFingerprint, backupSha256: backup.sha256 };
-    };
-    assertCurrent();
-    this.#r.protectedSettingsUpgrade = { kind: "backed", assertCurrent };
-  }
-  assertStoppedProtectedSettingsWrite(): Readonly<{ sourceFingerprint: string; backupSha256: string }> {
-    this.assertStoppedProtectedSettingsUpgrade();
-    const qualified = this.#r.protectedSettingsUpgrade;
-    if (qualified?.kind !== "backed") throw new Error("protected-settings-upgrade-verified-backup-required");
-    try { return qualified.assertCurrent(); }
-    catch (error) { this.#r.protectedSettingsUpgrade = { kind: "revoked" }; throw error; }
-  }
-  #evidenceSchemaMac(statement: Omit<z.infer<typeof AuthorityEvidenceSchemaUpgradeRecordSchema>, "evidenceSchemaMac">): Buffer {
-    this.assertReadable();
-    if (statement.fromSchemaVersion !== statement.toSchemaVersion) throw new Error("evidence-schema-upgrade-version-mismatch");
-    if (statement.evidenceSchemas.installationId !== this.profileBinding.installationId
-      || statement.evidenceSchemas.profileId !== this.profileBinding.profileId) throw new Error("evidence-schema-conversion-foreign");
-    let root = this.#r.profileParent;
-    if (root === undefined) throw new Error("evidence-schema-conversion-installation-required");
-    while (root.#r.profileParent !== undefined) root = root.#r.profileParent;
-    if (root.#r.scope !== "installation") throw new Error("evidence-schema-conversion-machine-required");
-    const pepper = readPrivateFile(join(root.#r.stateRoot, "machine", "profile-pepper"), { label: "lock", maxBytes: 32 });
-    if (pepper === undefined || pepper.bytes.length !== 32) throw new Error("evidence-schema-conversion-key-required");
-    return createHmac("sha256", pepper.bytes).update(`relay:evidence-schema-conversion-seal:v1\0${canonicalJsonStringify(statement)}`).digest();
-  }
-  sealStoppedEvidenceSchemaConversion(input: unknown): string {
-    const qualified = this.assertStoppedProtectedSettingsWrite();
-    const statement = AuthorityEvidenceSchemaUpgradeRecordSchema.omit({ evidenceSchemaMac: true }).parse(input);
-    if (statement.upgradeId !== qualified.sourceFingerprint || statement.backup.sha256 !== qualified.backupSha256)
-      throw new Error("evidence-schema-conversion-backup-changed");
-    return this.#evidenceSchemaMac(statement).toString("hex");
-  }
-  assertEvidenceSchemaConversion(input: unknown): void {
-    const record = AuthorityEvidenceSchemaUpgradeRecordSchema.parse(input), { evidenceSchemaMac, ...statement } = record;
-    if (!timingSafeEqual(Buffer.from(evidenceSchemaMac, "hex"), this.#evidenceSchemaMac(statement))) throw new Error("evidence-schema-conversion-seal-invalid");
   }
   get stateRoot(): string { this.assertLive(); return this.#r.stateRoot; }
   get artifactRoot(): string { this.assertLive(); return this.#r.artifactRoot; }
@@ -590,101 +232,12 @@ export class RuntimeAdmission {
     this.#r.released = true;
     if (restore !== undefined) stoppedMaintenanceRestores.delete(this.#r.authority as InstallationLease);
   }
-  stoppedRestoreProjection(path: string, restore: OfflineMaintenanceOperation): RuntimeAdmission {
-    this.assertStoppedProfile(restore);
-    if (!isAbsolute(path) || resolve(path) !== path || dirname(path) !== this.#r.stateRoot
-      || !/^\.restore-[0-9a-f-]{36}\.sqlite\.tmp$/u.test(path.slice(this.#r.stateRoot.length + 1))) throw new Error("profile-restore-projection-path-refused");
-    const context = this.readInstallationContext();
-    if (context === undefined) throw new Error("profile-restore-projection-parent-required");
-    const assertHeld = () => {
-      this.assertLive();
-      assertOfflineMaintenanceForProcessRoot(restore, resolve(context.workspace, rebuildRuntimeIsolation.processLockRoot));
-      assertProfileRestoreDatabaseBinding(path, this.profileBinding);
-    };
-    assertHeld();
-    return new RuntimeAdmission(issuanceToken, { assertHeld, readInstallationContext: () => this.readInstallationContext(), release() {} },
-      this.#r.stateRoot, this.#r.artifactRoot, [path], "stopped-projection", "exclusive", this.#r.locator, this.profileBinding);
-  }
-  assertStoppedRestoreProjection(path: string): void {
-    this.assertLive();
-    if (this.#r.scope !== "stopped-projection" || resolve(path) !== path || this.#r.authorityDatabasePaths.size !== 1 || !this.#r.authorityDatabasePaths.has(path)) throw new Error("profile-restore-projection-capability-required");
-    this.checks.assertAuthorityDatabase(path);
-    assertProfileRestoreDatabaseBinding(path, this.profileBinding);
-  }
-
-  stoppedStagedAuthority(path: string): RuntimeAdmission {
-    this.checks.assertExclusive();
-    if ((this.#r.scope !== "profile-maintenance" && this.#r.scope !== "profile" && this.#r.scope !== "synthetic") || dirname(resolve(path)) !== this.#r.stateRoot
-      || !/^\.restore-[0-9a-f-]{36}\.sqlite\.tmp$/u.test(resolve(path).slice(this.#r.stateRoot.length + 1))) {
-      throw new Error("runtime-admission: staged authority path is not an owned restore copy");
-    }
-    return new RuntimeAdmission(issuanceToken, { assertHeld: () => this.assertLive(), readInstallationContext: () => this.readInstallationContext(), release() {} },
-      this.#r.stateRoot, this.#r.artifactRoot, [resolve(path)], this.#r.scope === "synthetic" ? "synthetic-stopped-staged" : "stopped-staged", "exclusive", this.#r.locator, this.#r.profileBinding);
-  }
-  verifiedReadOnlyCopy(path: string, expectedSha256: string): RuntimeAdmission {
-    if (this.#r.pendingLogout !== undefined) throw new Error("profile-pending-logout-copy-delegation-refused");
-    return this.#verifiedReadOnlyCopy(path, expectedSha256);
-  }
-  async verifiedReadOnlyCopyAsync(path: string, expectedSha256: string): Promise<RuntimeAdmission> {
-    if (this.#r.pendingLogout !== undefined) throw new Error("profile-pending-logout-copy-delegation-refused");
-    const copy = await this.machine.withDashboardReadProof(() => this.#prepareCopyAdmission(path, expectedSha256));
-    const assertHeld = await this.machine.withDashboardReadProof(copy.verifyAsync);
-    return this.machine.withDashboardReadProof(() => copy.issue(assertHeld));
-  }
-  #verifiedReadOnlyCopy(path: string, expectedSha256: string | undefined, snapshot?: ReturnType<typeof createReadonlyAuthoritySnapshot>): RuntimeAdmission {
-    const copy = this.#prepareCopyAdmission(path, expectedSha256, snapshot);
-    return copy.issue(copy.verifySync);
-  }
-  #prepareCopyAdmission(path: string, expectedSha256: string | undefined, snapshot?: ReturnType<typeof createReadonlyAuthoritySnapshot>) {
-    this.assertReadable();
-    if (snapshot !== undefined) {
-      this.logout.assertPendingLogoutSettlementDatabase(join(this.#r.stateRoot, "state.db"));
-      if (snapshot.path !== path) throw new Error("profile-logout-inspection-copy-refused");
-      snapshot.assertUnchanged();
-    }
-    if (this.#r.readyUpgrade !== undefined && (this.#r.readyUpgrade.copyPath !== undefined
-      || !isAbsolute(path) || resolve(path) !== path
-      || dirname(resolve(path)) !== join(this.#r.stateRoot, "backups", "authority")
-      || !/^(?:\.authority-[0-9a-f-]{36}\.sqlite\.tmp|authority-g\d+-\d+-[0-9a-f-]{36}(?:\.shutdown|\.session)?\.sqlite)$/u.test(resolve(path).slice(dirname(resolve(path)).length + 1)))) throw new Error("profile-stopped-upgrade-copy-refused");
-    if (this.#r.pendingLogout?.copyPath !== undefined) throw new Error("profile-pending-logout-copy-delegation-refused");
-    if (this.#r.scope === "adoption-initialization") throw new Error("runtime-admission: fresh initialization cannot delegate copy authority");
-    if (expectedSha256 === undefined ? snapshot === undefined : !/^[0-9a-f]{64}$/u.test(expectedSha256)) {
-      throw new Error("runtime-admission: invalid copy digest");
-    }
-    const checked = resolve(path);
-    if (this.#r.scope === "stopped-control-inventory" && !within(this.#r.stateRoot, checked) && !stoppedControlBackupPath(this, checked)) throw new Error("profile-control-upgrade-copy-path-refused");
-    if (snapshot === undefined && !within(this.#r.stateRoot, checked) && !stoppedControlBackupPath(this, checked)) this.checks.assertExclusive();
-    const verification = prepareVerifiedReadOnlyCopy(checked, expectedSha256, () => this.assertReadable(),
-      snapshot === undefined ? undefined : () => snapshot.assertUnchanged(), within);
-    const issue = (assertHeld: () => void) => {
-      assertHeld();
-      if (this.#r.scope === "stopped-control-inventory") return new RuntimeAdmission(issuanceToken,
-        { assertHeld, readInstallationContext: () => this.readInstallationContext(), release() {} },
-        this.#r.stateRoot, this.#r.artifactRoot, [checked], "stopped-control-inventory", this.#r.mode, this.#r.locator, this.profileBinding);
-      return new RuntimeAdmission(issuanceToken, { assertHeld, release() {} },
-        this.#r.stateRoot, this.#r.artifactRoot, [checked],
-        this.#r.readyUpgrade !== undefined ? "profile-ready-upgrade" : this.#r.scope === "profile-pending-logout-inventory" ? "profile-pending-logout-inventory"
-          : this.#r.scope === "synthetic" || this.#r.scope === "synthetic-verified-copy" ? "synthetic-verified-copy" : "verified-copy", this.#r.mode,
-        this.#r.pendingLogout === undefined && this.#r.readyUpgrade === undefined ? undefined : this.#r.locator,
-        this.#r.pendingLogout === undefined && this.#r.readyUpgrade === undefined ? undefined : this.#r.profileBinding,
-        this.#r.pendingLogout === undefined && this.#r.readyUpgrade === undefined ? undefined : this.#r.profileParent,
-        this.#r.pendingLogout === undefined ? undefined : { ...this.#r.pendingLogout, copyPath: checked },
-        this.#r.readyUpgrade === undefined ? undefined : { ...this.#r.readyUpgrade, copyPath: checked });
-    };
-    return { ...verification, issue };
-  }
-
   static forStoppedControlInventory(value: StoppedControlProfileInventory): RuntimeAdmission {
     const issued = requireStoppedControlProfileInventory(value);
     const admission = new RuntimeAdmission(issuanceToken, { assertHeld: issued.assertHeld, readInstallationContext: issued.readInstallationContext, retainSourceClosure: issued.retainSourceClosure, release() {} },
       issued.stateRoot, issued.artifactRoot, [join(issued.stateRoot, "state.db")], "stopped-control-inventory", "exclusive", issued.locator, issued.binding);
     admission.#r.stoppedControlInventory = { claim: value, source: issued };
     return admission;
-  }
-  readStoppedControlCredentialInventorySource(claim: StoppedControlProfileInventory): ReturnType<typeof requireStoppedControlProfileInventory> {
-    requireRuntimeAdmission(this);
-    if (this.#r.scope !== "stopped-control-inventory" || this.#r.stoppedControlInventory?.claim !== claim) throw new Error("stopped-control-inventory-unissued");
-    return this.#r.stoppedControlInventory.source;
   }
   static fromInstallationLease(lease: InstallationLease): RuntimeAdmission {
     assertInstallationLease(lease);

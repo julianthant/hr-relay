@@ -205,7 +205,7 @@ describe("fail-closed degraded boot and read-only doctor", () => {
     const baseline = AuthorityDatabase.stopped.inspectExistingReadOnly(admissionFor(authorityPath), authorityPath);
     // eslint-disable-next-line @typescript-eslint/unbound-method
     const nativePrepare = DatabaseSync.prototype.prepare;
-    const observation = fixtureFor(root).machine.verifiedReadOnlyCopy(authorityPath, createHash("sha256").update(readFileSync(authorityPath)).digest("hex"));
+    const observation = fixtureFor(root).machine.copies.verifiedReadOnlyCopy(authorityPath, createHash("sha256").update(readFileSync(authorityPath)).digest("hex"));
     const createSnapshot = readonlySnapshots.createReadonlyAuthoritySnapshot;
     let targetSnapshotPath: string | undefined;
     const snapshotProbe = vi.spyOn(readonlySnapshots, "createReadonlyAuthoritySnapshot").mockImplementation(path => {

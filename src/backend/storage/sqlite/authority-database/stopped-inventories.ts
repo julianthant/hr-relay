@@ -98,7 +98,7 @@ export function readProfileMaintenanceInventory(admission: RuntimeAdmission) {
   const owner = requireRuntimeAdmission(admission), path = join(owner.stateRoot, "state.db");
   owner.assertLive();
   return withAuthorityDatabaseReadOnly(owner, path, database => {
-    const inspection = inspectNativeAuthority(database, owner.profileMaintenanceSchemaVersion());
+    const inspection = inspectNativeAuthority(database, owner.upgrade.profileMaintenanceSchemaVersion());
     const binding = inspection.schemaVersion === 6 ? undefined : owner.profileBinding;
     if (inspection.schemaVersion === 6
       ? inspection.installationId !== undefined || inspection.profileId !== undefined
@@ -111,7 +111,7 @@ export function readProfileMaintenanceInventory(admission: RuntimeAdmission) {
 export function readProfileRestoreBrowserInventory(admission: RuntimeAdmission, processLockRoot: string, restore: OfflineMaintenanceOperation) {
   const owner = requireRuntimeAdmission(admission), path = join(owner.stateRoot, "state.db");
   const assertHeld = () => {
-    owner.assertStoppedProfile(restore);
+    owner.stopped.assertStoppedProfile(restore);
     const context = owner.readInstallationContext();
     if (context === undefined) throw new Error("profile-restore-context-required");
     owner.machine.assertFixedProcessLockRoot(context.workspace, processLockRoot);
@@ -121,7 +121,7 @@ export function readProfileRestoreBrowserInventory(admission: RuntimeAdmission, 
   return withAuthorityDatabaseReadOnly(owner, path, database => {
     const version = readIntPragma(database, "user_version"), meta = readMetaRow(database), binding = owner.profileBinding;
     if (readIntPragma(database, "application_id") !== AUTHORITY_APPLICATION_ID
-      || version !== owner.profileMaintenanceSchemaVersion() || meta.schema_version !== version
+      || version !== owner.upgrade.profileMaintenanceSchemaVersion() || meta.schema_version !== version
       || meta.installation_id !== binding.installationId || meta.profile_id !== binding.profileId) {
       throw new Error("profile-maintenance-binding-mismatch");
     }
@@ -133,13 +133,13 @@ export function readProfileRestoreBrowserInventory(admission: RuntimeAdmission, 
 
 /** A restore candidate copy's browser custody, bound to the stopped owner profile. */
 export function readRestoreCandidateInventory(owner: RuntimeAdmission, copy: RuntimeAdmission, path: string, operation: OfflineMaintenanceOperation) {
-  owner.assertStoppedProfile(operation); copy.checks.assertReadOnlyAuthorityDatabase(path);
+  owner.stopped.assertStoppedProfile(operation); copy.checks.assertReadOnlyAuthorityDatabase(path);
   return withAuthorityDatabaseReadOnly(copy, path, database => {
     const version = readIntPragma(database, "user_version"), meta = readMetaRow(database), binding = owner.profileBinding;
     if (readIntPragma(database, "application_id") !== AUTHORITY_APPLICATION_ID || !OPENABLE_AUTHORITY_SCHEMA_VERSIONS.includes(version)
       || meta.schema_version !== version || meta.installation_id !== binding.installationId || meta.profile_id !== binding.profileId) throw new Error("restore-candidate-binding-mismatch");
     const facts = Object.freeze(browserProfileInventory(database, version));
-    owner.assertStoppedProfile(operation); return facts;
+    owner.stopped.assertStoppedProfile(operation); return facts;
   });
 }
 

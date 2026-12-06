@@ -304,7 +304,7 @@ export class OfflineAuthorityRestoreService {
     this.#browserClosure = browserClosure;
     const options = OfflineRestoreOptionsSchema.parse(input);
     this.#runtimeAdmission = requireRuntimeAdmission(runtimeAdmissionInput);
-    this.#runtimeAdmission.assertProfileRestoreOwner(resolve(options.authorityPath));
+    this.#runtimeAdmission.stopped.assertProfileRestoreOwner(resolve(options.authorityPath));
     if (credentialStore === undefined) throw new Error("profile-restore-credential-owner-required");
     assertCredentialStoreOwner(credentialStore, this.#runtimeAdmission);
     this.#runtimeAdmission.checks.assertStateRoot(resolve(options.suspectDirectory));
@@ -320,7 +320,7 @@ export class OfflineAuthorityRestoreService {
 
   async restoreNewest(operation: OfflineMaintenanceOperation): Promise<OfflineRestoreReport> {
     this.#runtimeAdmission.machine.assertOfflineMaintenance(operation);
-    const admission = this.#runtimeAdmission.forStoppedMaintenance(operation);
+    const admission = this.#runtimeAdmission.stopped.forStoppedMaintenance(operation);
     let primary: { error: unknown } | undefined, report: OfflineRestoreReport | undefined;
     try {
       assertMaintenanceCustodyAvailable("restore");
@@ -340,7 +340,7 @@ export class OfflineAuthorityRestoreService {
             }
             const verified = await verifyBackupManifestAtPath(admission, path);
             withReadonlyAuthoritySnapshot(verified.backupPath, sourceFences.assertPreservedBy);
-            const copy = admission.verifiedReadOnlyCopy(verified.backupPath, verified.manifest.sha256);
+            const copy = admission.copies.verifiedReadOnlyCopy(verified.backupPath, verified.manifest.sha256);
             let candidateFailure: { error: unknown } | undefined;
             try { restoreCandidateConfig(admission, AuthorityDatabase.stopped.readRestoreCandidateInventory(admission, copy, verified.backupPath, operation), this.#clock); }
             catch (error) { candidateFailure = { error }; }
@@ -377,7 +377,7 @@ export class OfflineAuthorityRestoreService {
     let stopped: RuntimeAdmission | undefined;
     try {
       assertMaintenanceCustodyAvailable("restore");
-      stopped = this.#runtimeAdmission.forStoppedMaintenance(operation);
+      stopped = this.#runtimeAdmission.stopped.forStoppedMaintenance(operation);
       const admission = stopped;
       report = await withFenceProofCustody(proofs => this.#restoreHeld(input, operation, admission, proofs));
     }
@@ -407,7 +407,7 @@ export class OfflineAuthorityRestoreService {
     const request = OfflineRestoreRequestSchema.parse(input);
     const profile = admission.restore.captureProfileRestore(restoreAdmission);
     assertProfileRestoreDatabaseBinding(this.#authorityPath, profile.binding);
-    const sourceDatabaseIdentity = AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.authorityBackupExpectedSource());
+    const sourceDatabaseIdentity = AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource());
     const sourceFences = proofs.use(captureSnapshotWriteFences(this.#authorityPath));
     if (!existsSync(this.#authorityPath) || statSync(this.#authorityPath).size === 0) {
       throw new Error(`suspect authority database ${this.#authorityPath} is missing or empty`);
@@ -454,7 +454,7 @@ export class OfflineAuthorityRestoreService {
             `staged restore ${basename(stagedPath)}`,
           );
           restoreLogs = await stageRestoreLogs(verified, admission.stateRoot, token);
-          stagedAdmission = admission.stoppedStagedAuthority(stagedPath);
+          stagedAdmission = admission.stopped.stoppedStagedAuthority(stagedPath);
           const beforeProjection = inspectAuthorityBackupReadOnly(
             stagedAdmission,
             stagedPath,

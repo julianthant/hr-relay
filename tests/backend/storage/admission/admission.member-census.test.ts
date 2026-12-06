@@ -8,23 +8,12 @@ const ACCESSORS = [
   "artifactRoot", "lifetime", "locator", "profileBinding", "stateRoot",
 ];
 const METHODS = [
-  "assertAuthorityBackupSource", "assertAuthorityBackupWrite", "assertEvidenceSchemaConversion",
-  "assertFixedLayoutDatabase", "assertLive", "assertProfileMigration",
-  "assertProfileRestoreOwner", "assertProfileRuntime", "assertReadable",
-  "assertReadyStoppedProfileLayoutOwner", "assertReadyStoppedProfileUpgradeOwner", "assertReleasedProfileInitialization",
-  "assertStartupUpgradeLease", "assertStoppedAuthorityBackup", "assertStoppedIncompleteProfileInventory",
-  "assertStoppedProfile", "assertStoppedProfileUpgrade", "assertStoppedProtectedSettingsUpgrade",
-  "assertStoppedProtectedSettingsWrite", "assertStoppedRestoreProjection", "assertWritable",
-  "authorityBackupExpectedSource", "completeStartupUpgradeLogout", "fixedLayoutActivation",
-  "flatBackupTiming", "forStartupProfileUpgrade", "forStoppedFlatBackup",
-  "forStoppedIncompleteProfileInventory", "forStoppedMaintenance", "forStoppedProfileLayout",
-  "forStoppedProfileUpgrade", "observeDashboardReadCustody", "preservesUnfinishedProfileState",
-  "profileMaintenanceSchemaVersion", "qualifyStoppedProtectedSettingsUpgrade", "readIncompleteProfileRegistration",
-  "readInstallationContext", "readProfileRegistry", "readStoppedControlCredentialInventorySource",
+  "assertLive", "assertProfileRuntime", "assertReadable",
+  "assertReleasedProfileInitialization", "assertStoppedIncompleteProfileInventory", "assertWritable",
+  "forStoppedFlatBackup", "forStoppedIncompleteProfileInventory", "observeDashboardReadCustody",
+  "readIncompleteProfileRegistration", "readInstallationContext", "readProfileRegistry",
   "reclassifyIncompleteProfileAsDraft", "release", "retainSourceClosure",
-  "sealStoppedEvidenceSchemaConversion", "startCleanFlatStore", "stoppedRestoreProjection",
-  "stoppedStagedAuthority", "stoppedUpgradeLogout", "upgradeBrowserRoots",
-  "verifiedReadOnlyCopy", "verifiedReadOnlyCopyAsync",
+  "startCleanFlatStore", "upgradeBrowserRoots",
 ];
 const FACETS = {
   checks: [
@@ -61,10 +50,28 @@ const FACETS = {
     "assertPendingLogoutPublicationOwner", "assertPendingLogoutSettlementDatabase", "capturePendingLogoutSnapshot",
     "commitPendingLogoutSettlement", "completePendingLogout", "forStoppedLogoutSettlement",
   ],
+  upgrade: [
+    "assertAuthorityBackupSource", "assertAuthorityBackupWrite", "assertEvidenceSchemaConversion",
+    "assertProfileMigration", "assertReadyStoppedProfileLayoutOwner", "assertReadyStoppedProfileUpgradeOwner",
+    "assertStartupUpgradeLease", "assertStoppedAuthorityBackup", "assertStoppedProfileUpgrade",
+    "assertStoppedProtectedSettingsUpgrade", "assertStoppedProtectedSettingsWrite", "authorityBackupExpectedSource",
+    "completeStartupUpgradeLogout", "flatBackupTiming", "forStartupProfileUpgrade",
+    "forStoppedProfileLayout", "forStoppedProfileUpgrade", "preservesUnfinishedProfileState",
+    "profileMaintenanceSchemaVersion", "qualifyStoppedProtectedSettingsUpgrade", "sealStoppedEvidenceSchemaConversion",
+    "stoppedUpgradeLogout",
+  ],
   restore: [
     "assertAuthorityRestoreCurrent", "beginAuthorityRestore", "captureProfileRestore",
     "hasCapturedAuthorityRestore", "readAuthorityRestore", "resumeProfileAuthorityRestore",
     "settleAuthorityRestore",
+  ],
+  stopped: [
+    "assertFixedLayoutDatabase", "assertProfileRestoreOwner", "assertStoppedProfile",
+    "assertStoppedRestoreProjection", "fixedLayoutActivation", "forStoppedMaintenance",
+    "readStoppedControlCredentialInventorySource", "stoppedRestoreProjection", "stoppedStagedAuthority",
+  ],
+  copies: [
+    "verifiedReadOnlyCopy", "verifiedReadOnlyCopyAsync",
   ],
 };
 const STATICS = [

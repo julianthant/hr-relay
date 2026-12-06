@@ -481,7 +481,7 @@ export function createAutomaticRestoreBrowserRoots(input: RuntimeAdmission) {
 
 export type BrowserRoots = ReturnType<typeof createBrowserRoots>;
 export function planStoppedBrowserRoots(admission: RuntimeAdmission, claim: StoppedControlProfileInventory, nextGeneration: number, nextHandle: number, clock: Clock): BrowserRootsDocument {
-  const source = admission.readStoppedControlCredentialInventorySource(claim);
+  const source = admission.stopped.readStoppedControlCredentialInventorySource(claim);
   if (source !== requireStoppedControlProfileInventory(claim)) throw new BrowserRootUnavailableError();
   source.assertHeld(); source.lifetime.assertSourceCustody();
   const custody = AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission);
@@ -524,7 +524,7 @@ export function planStoppedBrowserRoots(admission: RuntimeAdmission, claim: Stop
 }
 
 export async function probeStoppedControlBrowserRoots(admission: RuntimeAdmission, claim: StoppedControlProfileInventory, options: BrowserProfileProbeOptions): Promise<void> {
-  const source = admission.readStoppedControlCredentialInventorySource(claim);
+  const source = admission.stopped.readStoppedControlCredentialInventorySource(claim);
   if (source !== requireStoppedControlProfileInventory(claim)) throw new BrowserRootUnavailableError();
   const current = () => { source.assertHeld(); source.revalidateSource(); source.lifetime.assertSourceCustody(); };
   try {

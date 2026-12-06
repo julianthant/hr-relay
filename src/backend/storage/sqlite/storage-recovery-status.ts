@@ -29,20 +29,20 @@ export function recoveryInspectionOf(facts: Readonly<{ inspection: "inspected" |
   return StorageRecoveryInspectionSchema.parse(facts.findings.length > 0 ? { state: "interrupted", findings: facts.findings } : { state: "clear" });
 }
 
-export function inspectStorageRecovery(admission: Readonly<Pick<RuntimeAdmission, "stateRoot" | "assertLive" | "authorityBackupExpectedSource"> & Partial<Pick<RuntimeAdmission, "readInstallationContext">>>, sourceIdentity: string) {
+export function inspectStorageRecovery(admission: Readonly<Pick<RuntimeAdmission, "stateRoot" | "assertLive"> & { upgrade: Pick<RuntimeAdmission["upgrade"], "authorityBackupExpectedSource"> } & Partial<Pick<RuntimeAdmission, "readInstallationContext">>>, sourceIdentity: string) {
   admission.assertLive();
   const stateRoot=admission.stateRoot;
   const findings: RecoveryFinding[]=[];
   const identities:string[]=[sourceIdentity];
   try {
     requireDatabaseSourcePath(join(stateRoot,"state.db"));
-    if(sourceIdentity !== AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.authorityBackupExpectedSource()))throw new Error("recovery-source-identity-mismatch");
+    if(sourceIdentity !== AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource()))throw new Error("recovery-source-identity-mismatch");
     const context = admission.readInstallationContext?.(), journalPath = context === undefined ? undefined : join(context.workspace, ".tracker", "control", "journal.json");
     const journalFile = journalPath === undefined ? undefined : readPrivateFile(journalPath, { label: "lock", maxBytes: 16 * 1024 * 1024 });
     const pending = journalFile === undefined ? undefined : AuthorityRestoreJournalSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(journalFile.bytes)));
     const owned = new Set<string>();
     if (pending !== undefined) {
-      const expected = admission.authorityBackupExpectedSource();
+      const expected = admission.upgrade.authorityBackupExpectedSource();
       if (expected.kind !== "profile" || context === undefined || pending.installationId !== expected.binding.installationId
         || canonicalJsonStringify(pending.source) !== canonicalJsonStringify(context.locator)
         || canonicalJsonStringify(pending.restore.profile.binding) !== canonicalJsonStringify(expected.binding)
