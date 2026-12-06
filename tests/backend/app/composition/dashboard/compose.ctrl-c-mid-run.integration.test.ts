@@ -11,11 +11,12 @@ import { executeSettingsCommand } from "../../../../../src/backend/runs/commands
 import { createSettingsApplicationExecutor } from "../../../../../src/backend/runs/commands/settings-service.js";
 import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
 import { StoppedAuthorityBackupManifestSchema } from "../../../../../src/backend/storage/sqlite/recovery-contracts.js";
-import { createQueueQueries } from "../../../../../src/dashboard/client/queries/queue-queries.js";
+import { subscribeDashboardDay } from "../../../../../src/dashboard/client/subscriptions/subscription.js";
 import { createDashboardTransport } from "../../../../../src/dashboard/client/transport.js";
 import { hostConfigFacts } from "../../../../../src/models/config/host-display.js";
 import { deriveSettingsPatchFingerprint, SETTINGS_SCHEMA_HASH } from "../../../../../src/models/config/settings.js";
 import { ApplicationLifecycleSchema } from "../../../../../src/models/dashboard/application-lifecycle.js";
+import type { DashboardDayWire } from "../../../../../src/models/dashboard/projection.js";
 import { StartPlanWireSchema } from "../../../../../src/models/dashboard/start-plan.js";
 import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { CommandResultSchema } from "../../../../../src/rules/commands/commands.js";
@@ -245,11 +246,25 @@ it("an idle Person Lookup worker claims and starts a task within two seconds of 
   const { f, barrier, child, exited, post, origin, credential, diagnostics } = await startDashboard(false, "queue-day-get-overtaken");
   const headers = { "x-relay-session": credential };
   const day = localDatePart(systemClock.now());
-  const stream = await fetch(`${origin}/events/v1?topics=dashboard-day:${day}`, { headers });
+  const connected = Promise.withResolvers<number>();
+  let queue: DashboardDayWire | undefined;
+  let streamFailure: Error | undefined;
+  const fail = (error: Error) => { streamFailure = error; connected.reject(error); };
+  const transport = createDashboardTransport({ baseUrl: origin, profileHeaders: () => headers, async fetchImpl(url, init) {
+    const response = await fetch(url, init);
+    connected.resolve(response.status);
+    return response;
+  } });
+  const stream = subscribeDashboardDay({
+    day, transport,
+    onDay: value => { queue = value; },
+    onState: state => { if (state.state === "stopped" && state.error !== undefined) fail(state.error); },
+    schedule: () => { fail(new Error("Queue day stream requested a reconnect")); return () => undefined; },
+  });
   try {
+    assert.equal(await connected.promise, 200);
     using dashboard = new DatabaseSync(join(f.stateRoot, "dashboard.db"), { readOnly: true });
     using timeline = new DatabaseSync(join(f.stateRoot, "timeline.db"), { readOnly: true });
-    assert.equal(stream.status, 200);
     const plan = StartPlanWireSchema.parse(await (await post("start-plans", {
       workflowId: "person-lookup", submissions: [{ emplId: EXECUTOR_EID }], dryRun: false,
     }, credential)).json());
@@ -273,7 +288,11 @@ it("an idle Person Lookup worker claims and starts a task within two seconds of 
       const instant = milestone.get(run.runId, kind, kind)?.instant;
       return typeof instant === "string" ? instant : undefined;
     };
-    const firstTask = await until(() => at("span.started"), "the first task span", diagnostics, 40_000);
+    const status = () => queue?.queueSurfaces.find(row => row.runId === run.runId)?.status;
+    const firstTask = await until(() => {
+      if (streamFailure !== undefined) throw streamFailure;
+      return status() === "running" ? at("span.started") : undefined;
+    }, "the first task span and running Queue row", diagnostics, 40_000);
     const queued = at("run.queued"), claimed = at("run.claimed");
     assert.ok(queued !== undefined && claimed !== undefined);
     const claimMs = Date.parse(claimed) - Date.parse(queued);
@@ -281,12 +300,10 @@ it("an idle Person Lookup worker claims and starts a task within two seconds of 
     const timing = JSON.stringify({ queued, claimed, firstTask, claimMs, firstTaskMs });
     assert.ok(0 <= claimMs && claimMs <= firstTaskMs && firstTaskMs <= 2_000, timing);
 
-    const queueQueries = createQueueQueries(createDashboardTransport({ baseUrl: origin, profileHeaders: () => headers }));
-    const queue = await queueQueries.dashboardDay(localDatePart(new Date(queued)));
-    assert.equal(queue.queueSurfaces.find(row => row.runId === run.runId)?.status, "running", timing);
+    assert.equal(status(), "running", timing);
     process.stdout.write(`Person Lookup startup ${timing}\n`);
   } finally {
-    await stream.body?.cancel();
+    stream.close();
     writeFileSync(join(barrier, "release"), "");
     child.kill("SIGINT");
     assert.deepEqual(await exited, { code: 0, signal: null }, diagnostics());
