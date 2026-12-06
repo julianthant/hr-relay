@@ -14,7 +14,7 @@ import { extractedArtifactFromRow } from "../extracted-artifact-row.js";
 import { CURRENT_RUN_SETTLEMENT_SQL, runSettlementContext } from "../run-settlement-row.js";
 import type { AuthorityConnection, AuthorityNativeReads } from "./connection.js";
 
-type EvidenceConnection = Pick<AuthorityConnection, "authorityWrite" | "now" | "parseNativeRow" | "prepare" | "readRecord" | "repositories"> & Readonly<{
+type EvidenceConnection = Pick<AuthorityConnection, "appendTimelineEvent" | "authorityWrite" | "now" | "parseNativeRow" | "prepare" | "readRecord"> & Readonly<{
   nativeReads: Pick<AuthorityNativeReads, "assertRefreshedReceiptSettlement" | "readRunSettlementRow" | "runCheckpoints">;
 }>;
 type EvidenceReceiptRepositories = Pick<AuthorityRepositories, "evidenceReceipts" | "ocrExtractions" | "runCheckpoints">;
@@ -105,7 +105,7 @@ function insertRunCheckpoint(connection: EvidenceConnection, input: unknown) {
       record.attempt, claimGeneration, record.runId, deriveCheckpointOutputDigest(record.output), json, record.writtenAt,
     );
     const now = connection.now();
-    connection.repositories().timelineEvents.append({ schemaVersion: 1,
+    connection.appendTimelineEvent({ schemaVersion: 1,
       eventId: deriveStableUuid("timeline-checkpoint-recorded", recordKey),
       workflow: record.workflowId, scope: { kind: "run", runId: record.runId },
       occurredAt: record.writtenAt, recordedAt: now.toISOString(), retentionDate: localDatePart(now),

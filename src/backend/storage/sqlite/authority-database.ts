@@ -498,7 +498,7 @@ export class AuthorityDatabase implements Disposable {
       authorityWrite: (table, operation) => this.#authorityWrite(table, operation),
       withAuthorityTransaction: (work) => this.withAuthorityTransaction(work),
       afterAuthorityCommit: (publish) => this.afterAuthorityCommit(publish),
-      repositories: () => this.authority,
+      repositories: () => this.authority, appendTimelineEvent: (event) => this.authority.timelineEvents.append(event),
       mintCeremonyToken: (lease) => mintDuoCeremonyLeaseToken(lease),
       retireCeremonyToken: (token) => retireDuoCeremonyLeaseToken(token),
     };

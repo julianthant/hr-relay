@@ -62,7 +62,9 @@ export interface AuthorityConnection {
   /** Reads one settlement through the projection snapshot's row memo when one is open. */
   readProjectedSettlement(key: string, read: () => RunSettlement | undefined): RunSettlement | undefined;
   afterAuthorityCommit(publish: () => void): void;
-  repositories(): Pick<AuthorityRepositories, "notifications" | "timelineEvents" | "workerSlots">;
+  repositories(): Pick<AuthorityRepositories, "notifications" | "workerSlots">;
+  /** The coordinator's timeline append, so a repository that records an event holds no other timeline operation. */
+  appendTimelineEvent: AuthorityRepositories["timelineEvents"]["append"];
   mintCeremonyToken(lease: Pick<DuoCeremonyLeaseRecord, "credentialKey" | "generation" | "holder" | "expiresAt">): DuoCeremonyLeaseToken;
   retireCeremonyToken(token: DuoCeremonyLeaseToken): void;
 }
