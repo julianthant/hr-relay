@@ -10,7 +10,7 @@ import { installedMacBundle, MacUpdateLocationError } from "../../../electron/up
 import { MacUpdater } from "../../../electron/update/mac-updater.js";
 
 const asar = vi.hoisted(() => ({ electron: false }));
-vi.mock(import("electron"), () => ({ net: { fetch: vi.fn() } }));
+vi.mock("electron", () => ({ net: { fetch: vi.fn() } }));
 vi.mock(import("node:fs"), async importOriginal => {
   const fs = await importOriginal();
   const refuseAsar = (path: unknown) => {
@@ -121,7 +121,7 @@ it("offers a verified update after the release download closes its body", async 
   const root = await mkdtemp(join(tmpdir(), "relay-mac-closed-download-"));
   try {
     const { archive, updater, answer, response } = await stagedRelease(root);
-    vi.mocked(net.fetch).mockImplementation(async url => response(String(url)));
+    vi.mocked(net).fetch.mockImplementation(async input => response(typeof input === "string" ? input : input.url));
     vi.stubGlobal("fetch", async (url: URL) => basename(url.pathname) === archive
       ? new Response(new ReadableStream({ start(controller) { controller.error(new Error("undici Parser.finish: !this.paused")); } }))
       : response(url));
@@ -141,7 +141,7 @@ it("removes the entire uninstalled stage on shutdown when it contains app.asar",
   try {
     const { updater, answer, response } = await stagedRelease(root);
     vi.stubGlobal("fetch", async (url: URL) => response(url));
-    vi.mocked(net.fetch).mockImplementation(async url => response(String(url)));
+    vi.mocked(net).fetch.mockImplementation(async input => response(typeof input === "string" ? input : input.url));
     asar.electron = true;
     try {
       updater.check();
