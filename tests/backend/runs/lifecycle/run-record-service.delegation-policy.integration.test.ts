@@ -680,7 +680,6 @@ for (const policy of ["cascade", "independent"] as const) {
     assert.deepEqual(f.database.authority.runResults.get(f.child().envelope.runId), childResult);
     assert.equal(f.database.authority.runs.listChildren(f.root.envelope.runId).length, 1);
     assert.equal(f.database.authority.writeIntents.listByRun(f.root.envelope.runId).length, 0);
-    assert.deepEqual(f.database.authority.runResults.get(f.child().envelope.runId), childResult);
   });
 }
 
