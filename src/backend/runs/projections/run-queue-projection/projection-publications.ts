@@ -182,6 +182,16 @@ function scopedPublicationRead(deps: QueueProjectionReadDeps, index: Publication
   return { byId: index.runs, children, read, affected, fold: true };
 }
 
+function ancestorOnOtherDay(run: RunRecord, runs: ReadonlyMap<string, RunRecord>): boolean {
+  const day = searchPartitionDay(new Date(run.envelope.enqueuedAt));
+  for (let holder = run; holder.envelope.parent !== undefined;) {
+    const parent = runs.get(holder.envelope.parent.runId);
+    if (parent === undefined || searchPartitionDay(new Date(parent.envelope.enqueuedAt)) !== day) return true;
+    holder = parent;
+  }
+  return false;
+}
+
 function restampedRow(held: string, run: RunRecord): object | undefined {
   const row = QueueSurfaceWireSchema.parse(JSON.parse(held));
   if (row.actions.some(action => action.kind === "command" && action.checkTarget !== undefined)) return undefined;
@@ -291,7 +301,7 @@ export class QueuePublications {
     pass.heartbeat = true;
     for (const id of heartbeats) {
       const run = index.runs.get(id), held = this.#rows.get(id);
-      const replacement = run === undefined || held?.surface === undefined ? undefined : restampedRow(held.surface, run);
+      const replacement = run === undefined || held?.surface === undefined || ancestorOnOtherDay(run, index.runs) ? undefined : restampedRow(held.surface, run);
       if (run === undefined || held === undefined || replacement === undefined) {
         this.#rows.delete(id);
         pass.snapshotNeeded = true;

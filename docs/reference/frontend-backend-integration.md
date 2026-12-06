@@ -357,14 +357,14 @@ position the projection had folded. A `change` names `after`, the cursor of the 
 or `change` sent on that connection, and may carry one queue-row replacement or removal as `day`.
 The backend combines timeline commit notifications from the same event-loop turn. The Queue fold
 updates changed runs and their ancestors from one admitted storage snapshot. When linked rows or
-batch presentation have to move together, the fold publishes a day snapshot. For OCR families,
-the navigation lane authenticates the record group and builds that snapshot. An OCR family is every
-run under a holder that has a direct OCR child, so its non-OCR members publish the same way and stay
-linked. Only a claimed run heartbeats; any other revision is a substantive change. An OCR-family
-heartbeat restamps the row the last day read served with the new row revision, action revisions and
-update time, and publishes it as a patch. Until a day read serves the row, the heartbeat publishes a
-day snapshot. A background worker poll compares its result with the Queue's
-live-run facts at the admitted storage position.
+batch presentation have to move together, the fold publishes a day snapshot. A family is a
+delegating run with its children, an OCR run, or a continued run. For a family, the navigation lane
+reads the family's facts and builds that snapshot, so the backend's main thread reads no siblings.
+Only a claimed run heartbeats; any other revision is a substantive change. A family heartbeat
+restamps the row the last day read served with the new row revision, action revisions and update
+time, and publishes it as a patch. Until a day read serves the row, or when an ancestor of the run
+sits on another day, the heartbeat publishes a day snapshot instead of a patch. A background
+worker poll compares its result with the Queue's live-run facts at the admitted storage position.
 A change at or below the held cursor is ignored. A change whose `after` is above the held cursor is
 a gap. Missing baseline, gaps, and invalid row application trigger a resnapshot. A reconnect is
 resumable while every retained change above the presented cursor is still held; the server then

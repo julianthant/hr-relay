@@ -22,7 +22,7 @@ import { composeQueueSummaries } from "./queue-summaries.js";
 
 type ProjectionInput = Parameters<typeof createRunQueueProjection>[0];
 type ProjectionAuthority = ProjectionInput["authority"];
-
+export const queueDaySnapshotRun: NonNullable<ProjectionAuthority["requiresDaySnapshot"]> = run => run.envelope.workflow === "ocr" || run.envelope.continuation !== undefined || run.envelope.parent !== undefined;
 function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader: Pick<RunRecordService, "read" | "list" | "withRunTreeSnapshot">;
   descriptors: ProjectionInput["descriptors"];
   workerMembers?: () => readonly WorkerMemberView[]; workerStartupPending?: (workflowId: string) => boolean;
@@ -46,7 +46,7 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
     batchMemberRetryAvailable: run => batchMemberRetryAvailable(database.authority, run, descriptors.resolve(run.envelope.workflow), workflowQueueCapabilities(run.envelope.workflow)),
     aggregateMemberRetryAvailable: run => aggregateMemberRetryAvailable(database.authority, input.reader, run, id => descriptors.resolve(id)),
     queueParents: envelopes => database.authority.dependencies.parents(envelopes),
-    requiresDaySnapshot: run => run.envelope.workflow === "ocr" || run.envelope.continuation !== undefined,
+    requiresDaySnapshot: queueDaySnapshotRun,
     runEvidenceRevision,
     recordMembers: (run, children) => database.withAuthorityReadSnapshot(() => readQueueRecordMembers(database.authority, input.reader,
       run, children, id => descriptors.resolve(id))),

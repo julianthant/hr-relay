@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, it, vi } from "vitest";
-import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
+import { createOperatorProjection, queueDaySnapshotRun } from "../../../../src/backend/app/composition/dashboard/queue.js";
 import * as recordMemberReads from "../../../../src/backend/runs/queries/ocr-record-members.js";
 import * as changeAdmission from "../../../../src/backend/storage/sqlite/authority-change-admission.js";
 import * as nativeRunRows from "../../../../src/backend/storage/sqlite/run-record-row.js";
@@ -343,5 +343,84 @@ it("settles a background poll after an unrelated heartbeat without listing the l
       assert.deepEqual(changes, []);
       assert.equal(list.mock.calls.length, 0);
     } finally { list.mockRestore(); }
+  } finally { await world.dispose(); }
+});
+
+const FAMILY_PORTS = ["delegationWait", "reviewAvailable", "recordMembers", "queueParents", "startedByAssistant"] as const;
+
+it("publishes repeated non-OCR fan-out commits through the day read without family reads on main", async () => {
+  let position = 0;
+  let changed = uuidOf(2);
+  const world = await makeWorld({ runStateFacts: {
+    list: () => [], lastClaim: () => undefined,
+    changes: after => ({ position, runIds: after === position ? [] : [changed] }),
+  } });
+  try {
+    const { authority, projection, runReader } = world;
+    authority.put(runRecordOf({ seed: 1, shape: "operation" }));
+    for (let seed = 2; seed < 32; seed += 1) authority.put(runRecordOf({ seed, parentSeed: 1, shape: "operation-member" }));
+    const ports = Object.fromEntries(FAMILY_PORTS.map(name => [name, vi.fn(() => undefined)]));
+    Object.assign(authority, { requiresDaySnapshot: queueDaySnapshotRun, runEvidenceRevision: () => 1, ...ports });
+    projection.rebuildFromAuthority();
+    const list = vi.spyOn(runReader, "list");
+    const read = vi.spyOn(runReader, "read");
+    for (const seed of [2, 3, 4]) {
+      changed = uuidOf(seed);
+      authority.put(runRecordOf({ seed, parentSeed: 1, shape: "operation-member", version: 2, displayName: `Renamed ${String(seed)}` }));
+      position += 1;
+      list.mockClear();
+      read.mockClear();
+      const kinds: string[] = [];
+      const stop = projection.onChange(change => kinds.push(change.kind));
+      try { projection.ingestAuthority(); } finally { stop(); }
+      assert.deepEqual(kinds, ["snapshot"]);
+      assert.equal(list.mock.calls.length, 0);
+      assert.deepEqual(read.mock.calls.map(([id]) => id).sort(), [uuidOf(1), changed].sort());
+    }
+    assert.deepEqual(FAMILY_PORTS.map(name => ports[name]?.mock.calls.length), FAMILY_PORTS.map(() => 0));
+    assert.equal(projection.health().state, "live");
+  } finally {
+    vi.restoreAllMocks();
+    await world.dispose();
+  }
+});
+
+it("publishes a heartbeat through the day read when the member sits on another day than its holder", async () => {
+  let position = 0;
+  const world = await makeWorld({ runStateFacts: {
+    list: () => [], lastClaim: () => undefined,
+    changes: after => ({ position, runIds: after === position ? [] : [uuidOf(2), uuidOf(3)] }),
+  } });
+  try {
+    const { authority, projection } = world;
+    const running = (day: number, elapsedMs: number) => ({ state: "running", workerId: "person-lookup-worker-1", currentNodeId: "lookup",
+      claimedAt: instantOffsetOf(day), heartbeatAt: instantOffsetOf(day, elapsedMs) });
+    const member = (seed: number, day: number, version: number, elapsedMs: number) => runRecordOf({ seed, parentSeed: 1,
+      shape: "operation-member", enqueuedAt: instantOffsetOf(day), claimGeneration: 1, version, lifecycle: running(day, elapsedMs) });
+    authority.put(runRecordOf({ seed: 1, shape: "operation" }));
+    authority.put(member(2, 0, 1, 0));
+    authority.put(member(3, 1, 1, 0));
+    Object.assign(authority, { requiresDaySnapshot: queueDaySnapshotRun, runEvidenceRevision: () => 1 });
+    projection.rebuildFromAuthority();
+    const heartbeat = (version: number) => {
+      for (const day of [0, 1].map(offset => searchPartitionDay(new Date(instantOffsetOf(offset))))) {
+        projection.recordPublishedDay(day, projection.buildDashboardDayWire(day).queueSurfaces.map(surface => ({ runId: surface.runId,
+          status: surface.status, startedAt: surface.startedAt, row: JSON.stringify(surface) })));
+      }
+      authority.put(member(2, 0, version, version * 5_000));
+      authority.put(member(3, 1, version, version * 5_000));
+      position += 1;
+      const changes: RunQueueProjectionChange[] = [];
+      const stop = projection.onChange(change => changes.push(change));
+      try { projection.ingestAuthority(); } finally { stop(); }
+      return changes;
+    };
+    heartbeat(2);
+    const changes = heartbeat(3);
+    assert.deepEqual(changes.map(change => change.kind), ["patch", "snapshot"]);
+    const [patch] = changes;
+    assert.ok(patch?.kind === "patch" && patch.patch.operation === "replace-queue-surface");
+    assert.equal(patch.patch.target.runId, uuidOf(2));
+    assert.equal(patch.patch.replacement.rowRevision, 3);
   } finally { await world.dispose(); }
 });
