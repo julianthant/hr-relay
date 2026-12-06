@@ -1,5 +1,8 @@
 import { inspectAuthorityIdentityReadOnly, inspectExistingReadOnly, inspectSpanRunsReadOnly, inspectTimelinePageReadOnly } from "./authority-database/read-only-inspections.js";
 import { inspectPreservedRecoveryEvidenceReadOnly, inspectTimelineReadOnly } from "./authority-database/recovery-evidence-inspections.js";
+import { resumePendingLogout, settlePendingLogout } from "./authority-database/pending-logout.js";
+import { assertLogoutBatchPreimage, assertPendingLogoutCompletion, assertPendingLogoutPublication, capturePendingLogoutSource, publishLogoutBatchPostimage,
+  type LogoutContext, type LogoutCustody } from "./authority-database/pending-logout-custody.js";
 import { convertEvidenceSchemas, readEvidenceSchemaHash } from "./authority-database/evidence-schema-conversion.js";
 import { inspectEvidenceSchemaUpgrade } from "./authority-database/evidence-schema-inspection.js";
 import { classifyFixedLayoutActivation, publishFixedLayoutActivation } from "./authority-database/fixed-layout-activation.js";
@@ -57,7 +60,6 @@ import { ArtifactRefSchema,type ArtifactRef } from "../../../models/artifacts/ar
 import { CHANGE_LOG_SCHEMA_VERSION, singletonChangeKeys, type ChangeEntry } from "./authority-change-log.js";
 import { AuthorityTableNameSchema, CHANGE_LOG_TABLE, RUN_REFERENCES_TABLE, AuthorityUpgradeRecordSchema, type AuthorityTableName, type TableName } from "../../../models/config/authority.js";
 import type { CredentialStore } from "../../../models/config/credential-store.js";
-import { initialSettingsFileRecord } from "../../../models/config/settings.js";
 import { ConfigSnapshotRecordSchema } from "../../../models/config/snapshot.js";
 import { RunSearchRebuildRequestSchema } from "../../../models/dashboard/search-index.js";
 import { CalendarStoreQuerySchema, CalendarWireSchema, type CalendarWire } from "../../../models/dashboard/calendar.js";
@@ -66,7 +68,7 @@ import { RunEnvelopeSchema } from "../../../models/run/envelope.js";
 import { ConfirmationPublicationSchema,confirmedOperationTimeline,reconstructConfirmedOperation } from "../../../models/events/confirmed-operation.js";
 import type { TimelineEventRecord, TimelineRepository } from "../../../models/events/timeline.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-import { LogoutOperationSchema,ProfileDatabaseBindingSchema,type LogoutOperation } from "../../../models/profiles/profile.js";
+import { ProfileDatabaseBindingSchema,type LogoutOperation } from "../../../models/profiles/profile.js";
 import { completionFromAuthorization } from "../../../models/run/completion.js";
 import { RunRecordSchema, runClaim, runTransitionViolation, type PredecessorRunRecord, type RunRecord } from "../../../models/run/record.js";
 import { RunResultRecordSchema, readRunPreviewResult, createRunTerminalEvidenceResult, deriveCheckpointOutputDigest, deriveCheckpointProvenanceDigest, deriveTerminalFailureDigest, terminalDelegationDependencyRecord, terminalGateDependencyRecord, terminalEvidenceResult, type RunResultRecord } from "../../../models/run/result.js";
@@ -77,7 +79,6 @@ import { DiagnosticBundleSchema,type DiagnosticBundle } from "../../../models/tr
 import { AuthorityCommandAuditRecordSchema, AuthorityCommandRecordSchema, CommandAuditRecordSchema, CommandRequestSchema, RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema } from "../../../rules/commands/commands.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { deriveCanonicalPerson } from "../../../rules/runs/summary-derivation.js";
-import { capturedInstantClock } from "../../../rules/time/clock.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { DelegationManifestSchema, delegationJoinDisposition, type DelegationManifest } from "../../../rules/workflow/dependencies.js";
 import { isFailedReadBack } from "../../../rules/write-safety/write-authority-reason.js";
@@ -87,15 +88,14 @@ import { type RuntimeAdmission } from "../admission/admission.js";
 import { type InstallationLease } from "../admission/installation.js";
 import { RuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
 import { inspectArtifactDeletionFile, pendingDiagnosticArtifacts, removeArtifactDeletionFile } from "../artifacts/content-addressed-artifact-writer.js";
-import { fileIdentityObservation, sameDirectory, type DirectoryIdentity, clearOperationProofSlots, outermostOperationProof, revalidateOperationProof, withOperationProof } from "../configuration/credential-safe-file.js";
+import { sameDirectory, type DirectoryIdentity, clearOperationProofSlots, outermostOperationProof, revalidateOperationProof, withOperationProof } from "../configuration/credential-safe-file.js";
 import { assertCredentialStoreOwner } from "../configuration/credential-store.js";
-import { stoppedLogoutAuthorityFileWitnesses } from "../maintenance/existing-data-backup-files.js";
 import type { FixedLayoutActivation } from "../maintenance/fixed-layout.js";
 import type { ProfileBrowserClosure } from "../maintenance/profile-inventory.js";
 import { runtimeProfiles } from "../../../models/config/define-runtime-isolation.js";
 import { historyArchivePath, attachHistoryArchive, validateHistoryRead, runIndex } from "./isolated-history-store.js";
 import { privatePathRejects } from "../private-path.js";
-import { hasUnprovedSourceClosure,retainAuthoritySourceClosure,retainUnprovedSourceOwners } from "../source-closure.js";
+import { retainAuthoritySourceClosure } from "../source-closure.js";
 import { createAssistantAppliedEditRepository } from "./assistant-applied-edits.js";
 import { createAssistantAuthorizationRepository } from "./assistant-authorization.js";
 import { createAssistantModelPreferenceRepository } from "./assistant-model-preference.js";
@@ -110,7 +110,6 @@ import { createImportedArtifactRepositories,importedArtifactFromRow } from "./im
 import { initialFailureColumns, isNativeOrdinaryTable, nativeOrdinaryRecordFromRow, type NativeOrdinaryTable } from "./native-record-row.js";
 import { deletionArtifactValues } from "./native-run-deletion.js";
 import { createNotificationMetadataRepositories,validateNotificationMetadata } from "./notification-publications.js";
-import { type createReadonlyAuthoritySnapshot, withAuthorityDatabaseReadOnly, withReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { execMigrationStatement } from "./worker-custody-migration.js";
 import { withNativeRecordReadScope, runRecordFromRow, updateRunRecord } from "./run-record-row.js";
@@ -134,7 +133,6 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import { mintDuoCeremonyLeaseToken, retireDuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
 import { assertWorkflowRunResultAuthorization, descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import { assertLogoutResourcesClosed } from "../maintenance/profile-custody.js";
 import type { VerifiedBackup } from "./backup-service.js";
 import { authenticateDelegationRefresh } from "./delegation-refresh.js";
 import { type DelegationAuthenticationMemo, currentDelegationManifests, authenticateDescendantHome, delegationEdgeForChild, readDelegationInvocationEvidence, retainedDelegationManifests } from "./delegation-authority.js";
@@ -177,7 +175,6 @@ type StartupCheckpoint = {
 };
 
 const HISTORY_SNAPSHOT_ATTEMPTS = 5;
-// A different validator module or runtime lifetime always starts with a full inspection.
 const startupCheckpoints = new WeakMap<RuntimeAdmission["lifetime"], Map<string, StartupCheckpoint>>();
 
 function checkpointsFor(admission: RuntimeAdmission) {
@@ -206,13 +203,11 @@ function checkStartupChanges(database: DatabaseSync, from: StartupPosition): "pr
   return "proved";
 }
 
-/** (cursor, through] is retained whole, runs forward, and names none of the selected tables; a reversed or pruned interval is unproved. */
 function changeLogIntervalClear(database: DatabaseSync, cursor: number, through: number, selected: string): boolean {
   if (cursor === through) return true;
   const first = z.strictObject({ seq: z.number().int().positive().nullable() }).parse(
     database.prepare(`SELECT min(seq) AS seq FROM ${CHANGE_LOG_TABLE}`).get()).seq;
   if (through <= cursor || (first ?? through + 1) > cursor + 1) return false;
-  // Every seq in (cursor, through] must still be present: an interior gap may have held a selected table's change.
   const present = z.strictObject({ n: z.number().int().nonnegative() }).parse(
     database.prepare(`SELECT count(*) AS n FROM ${CHANGE_LOG_TABLE} WHERE seq > ? AND seq <= ?`).get(cursor, through)).n;
   return present === through - cursor
@@ -227,7 +222,6 @@ function isSettingsCommandChange(change: ReturnType<typeof readAuthorityChanges>
     : change.table === "commands" && change.op === "update" && settingsImages === 2;
 }
 
-/** Calendar proves run ancestry and delegation evidence. Settings and notification-health writes cannot change that proof. */
 function calendarChangeIntervalClear(database: DatabaseSync, from: number, through: number): boolean {
   const count = through - from;
   if (count === 0) return true;
@@ -254,7 +248,6 @@ export class AuthorityDatabase implements Disposable {
   readonly #admission: RuntimeAdmission;
   readonly #admitMutation: () => void;
   #database: DatabaseSync;
-  /** The selected account session epoch the assistant stamps on accepted turns; composition binds it. */
   #assistantEpoch: () => number = () => { throw new Error("assistant-epoch-unbound"); };
   #clock: Clock;
   #path: string;
@@ -275,20 +268,14 @@ export class AuthorityDatabase implements Disposable {
   readonly #tableReadStatements = new Map<TableName, StatementSync>();
   #runSummaries?: ReturnType<typeof createRunSummaries>;
   #openedFileIdentity: DirectoryIdentity | undefined;
-  #coldLogout: Readonly<{ machine: RuntimeAdmission; operationId: string; admission: RuntimeAdmission; restore: OfflineMaintenanceOperation;
-    sourcePath: string; owner: RuntimeAdmission; inspection: ReturnType<RuntimeAdmission["capturePendingLogoutSnapshot"]> }> | undefined;
-  #logoutCompletion: Readonly<{ admission: RuntimeAdmission; operation: LogoutOperation; path: string; binding: Readonly<{ installationId: string; profileId: string }> }> | undefined;
-  #logoutPublication: Readonly<{ admission: RuntimeAdmission; operation: LogoutOperation }> | undefined;
-  #logoutBatch: Readonly<{ admission: RuntimeAdmission }> | undefined;
+  readonly #logoutCustody: LogoutCustody = { publication: undefined, batch: undefined };
   #validatedExternalDataVersion: number | undefined;
   #snapshotExternalDataVersion: number | undefined;
   readonly #lifecycleLookups = createLifecycleCommandLookups({ prepare: sql => this.#database.prepare(sql),
-    // An Activity page uses the journal's indexed lookups for its own run IDs.
     projectionOrder: () => this.#activityRunPage || this.#transactionMode !== "read" || this.#changeReader === undefined || this.#snapshotExternalDataVersion === undefined
       || this.#validatedExternalDataVersion !== this.#snapshotExternalDataVersion ? undefined : this.#historyOwner === undefined ? "commands" : "history" });
   #activityRunPage = false;
   #projectionRowReads: ProjectionRowReads | undefined;
-  /** Absent below schema 31, whose readers run the whole-store check after every peer commit. */
   #changeReader: ChangeLogReader | undefined;
   #polledChange: Readonly<{ dataVersion: number; key: ReturnType<AuthorityDatabase["capturedChangeKey"]> }> | undefined;
   #startupOwner?: { checkpoints: Map<string, StartupCheckpoint>; file: StartupFile;
@@ -298,7 +285,6 @@ export class AuthorityDatabase implements Disposable {
   #transactionDepth = 0;
   #savepointSequence = 0;
   #transactionMode: "authority" | "projection" | "read" | undefined;
-  /** The row and transaction bindings every repository connection shares. */
   readonly #rowAccess: Pick<AuthorityConnection, "authorityWrite" | "parseNativeRow" | "prepare" | "readRecord" | "transactionMode" | "withAuthorityTransaction"> = {
     prepare: sql => this.#database.prepare(sql),
     readRecord: (table, key, schema) => this.#readRecord(table, key, schema),
@@ -343,7 +329,6 @@ export class AuthorityDatabase implements Disposable {
   #debugAppendsOwnedByLogWriter = false;
   #lifecycleHooks: AuthorityLifecycleHooks | undefined;
   #slowOperation: SlowOperationHook | undefined;
-  /** Nonzero while an outermost operation is being timed, and again while its hook runs. */
   #slowOperationDepth = 0;
 
   readonly #repositoryConnection: AuthorityConnection;
@@ -426,7 +411,6 @@ export class AuthorityDatabase implements Disposable {
       allowUnknownNamedParameters: false,
       defensive: true,
     });
-    // The fixed record lookups for runs and commands.
     this.#statements = this.#database.createTagStore(2);
 
     const admittedDataVersion = readIntPragma(this.#database, "data_version");
@@ -455,7 +439,6 @@ export class AuthorityDatabase implements Disposable {
         const observed = expected === undefined ? undefined : startupImageDigest(this.#database);
         if (observed?.state !== "observed" || observed.digest !== expected) this.#validateReadOnlyNoMigrateDatabase(existingVersion);
         else checkInspectionPragmas(this.#database, false);
-        // Capture only in the transaction that passed the full inspection and only when a copy has a history reader.
         if (laneImage === "capture") {
           const inspected = startupImageDigest(this.#database);
           if (inspected.state === "observed") this.#readLaneImageDigest = inspected.digest;
@@ -730,18 +713,11 @@ export class AuthorityDatabase implements Disposable {
     return inspectTimelinePageReadOnly(admission, path, input, pageCount);
   }
 
-  /**
-   * Visits, in cursor order, every timeline record except notes, with the
-   * complete authority identity of the same read-only snapshot. Records are read a page at a time,
-   * so the inspection holds no more than one page however long ordinary retention lets the timeline grow.
-   * `earlier` re-reads, from the same snapshot, one run's run-scoped events before a cursor.
-   */
   static inspectTimelineReadOnly(admission: RuntimeAdmission, path: string, visit: (record: TimelineEventRecord, earlier: EarlierRunEvents) => void,
     busyTimeoutMs = 250, includeRecoveryEvidence = false) {
     return inspectTimelineReadOnly({ admission, path, visit, busyTimeoutMs, includeRecoveryEvidence });
   }
 
-  /** Recovery evidence of a preserved suspect at any openable schema, from columns every such schema has. */
   static inspectPreservedRecoveryEvidenceReadOnly(admission: RuntimeAdmission, path: string, busyTimeoutMs = 250) {
     return inspectPreservedRecoveryEvidenceReadOnly(admission, path, busyTimeoutMs);
   }
@@ -751,15 +727,11 @@ export class AuthorityDatabase implements Disposable {
     return AuthorityDatabase.sourceDatabaseIdentity(this.#admission.authorityBackupExpectedSource());
   }
 
-  /** This connection's committed state for its own doctor pass, bound to the file identity it opened; no other connection's commit can fail or change it. */
   serializeCommittedImage(): { readonly identity: DirectoryIdentity; readonly image: Uint8Array } | undefined {
     this.#assertOpen();
-    // Inside a transaction serialize() would include uncommitted writes.
     if (this.#database.isTransaction) throw new Error("authority-image-inside-transaction");
     if (this.#openedFileIdentity === undefined) return undefined;
-    // Drop cached pages so the image is read from the files and shows damage written beneath this connection.
     this.#database.exec("PRAGMA shrink_memory");
-    // shortcut: holds the whole image in memory once; move to a chunked owner backup if state.db reaches hundreds of MB.
     return Object.freeze({ identity: this.#openedFileIdentity, image: this.#database.serialize() });
   }
 
@@ -771,205 +743,44 @@ export class AuthorityDatabase implements Disposable {
   }
 
   assertPendingLogoutCompletion(admission: RuntimeAdmission, operation: LogoutOperation): void {
-    const state = this.#logoutCompletion;
-    if (!this.#closed || state?.admission !== admission || canonicalJsonStringify(state.operation) !== canonicalJsonStringify(operation)) throw new Error("profile-logout-native-completion-required");
-    const file = fileStatus(state.path);
-    if (!file.isFile() || (file.nlink !== 1 && file.nlink !== 1n) || privatePathRejects(state.path, file, "owner")
-      || !sameDirectory({ device: file.dev, inode: file.ino }, operation.source.database)) throw new Error("profile-logout-completion-source-changed");
-    const observed = withReadonlyAuthoritySnapshot(state.path, native => inspectNativeAuthority(native, CURRENT_AUTHORITY_SCHEMA_VERSION));
-    if (observed.installationId !== state.binding.installationId || observed.profileId !== state.binding.profileId
-      || observed.authorityContentFingerprint !== operation.settlement?.after) throw new Error("profile-logout-completion-source-changed");
-  }
-
-  async #completePendingLogout(admission: RuntimeAdmission, profileBrowserClosure: ProfileBrowserClosure): Promise<void> {
-    try {
-      if (this.#logoutCompletion === undefined) {
-        const path = join(admission.stateRoot, "state.db"), operation = admission.assertPendingLogoutSettlementDatabase(path);
-        if (operation.settlement?.phase !== "done") throw new Error("profile-logout-settlement-incomplete");
-        const { probeStoppedProfileBrowsersClosed, enumerateProfileCredentialMembership } = await import("../maintenance/profile-inventory.js");
-        assertLogoutResourcesClosed(AuthorityDatabase.readProfileMaintenanceInventory(admission));
-        await probeStoppedProfileBrowsersClosed(admission, this.#clock, profileBrowserClosure);
-        const facts = AuthorityDatabase.readProfileMaintenanceInventory(admission);
-        assertLogoutResourcesClosed(facts);
-        const settings = facts.settingsAuthority.state === "never-initialized" ? initialSettingsFileRecord().settings
-          : facts.settingsAuthority.record.saved?.settings ?? facts.settingsAuthority.record.initialization.settings.settings;
-        const { resolveConfigWithProvenance } = await import("../../app/config/resolve.js");
-        const config = resolveConfigWithProvenance(settings, { primaryDisplay: null }, this.#clock,
-          { stateRoot: admission.stateRoot, artifactRoot: admission.artifactRoot }).config;
-        enumerateProfileCredentialMembership(admission, facts, config.paths.browserProfileRoot, profileBrowserClosure);
-        this.#logoutCompletion = { admission, operation, path, binding: { ...admission.profileBinding } };
-      }
-      this.assertPendingLogoutCompletion(admission, this.#logoutCompletion.operation);
-      admission.completePendingLogout(this);
-    } catch (error) {
-      const failure = hasUnprovedSourceClosure(error) ? error : retainAuthoritySourceClosure([error], { database: this, admission });
-      admission.retainSourceClosure(failure); retainUnprovedSourceOwners(failure, { database: this, admission });
-      throw failure;
-    }
-  }
-
-  #logoutContext(admission: RuntimeAdmission, restore: OfflineMaintenanceOperation, profileBrowserClosure: ProfileBrowserClosure) {
-    let disposed = false;
-    return Object.freeze({ admission, restore, facts: AuthorityDatabase.readProfileMaintenanceInventory(admission),
-      complete: async (): Promise<void> => {
-        if (disposed) throw new Error("profile-logout-context-released");
-        await this.#completePendingLogout(admission, profileBrowserClosure);
-      },
-      dispose: (): void => {
-        if (disposed) return;
-        try {
-          admission.release(); this.#coldLogout?.owner.release(); restore.release(); disposed = true;
-        } catch (error) {
-          const failure = hasUnprovedSourceClosure(error) ? error : retainAuthoritySourceClosure([error], { database: this, admission, restore });
-          admission.retainSourceClosure(failure); retainUnprovedSourceOwners(failure, { database: this, admission, restore }); throw failure;
-        }
-      },
-    });
+    assertPendingLogoutCompletion(this.#logoutCustody.completion, this.#closed, admission, operation);
   }
 
   assertPendingLogoutPublication(admission: RuntimeAdmission, input: LogoutOperation): void {
-    if (this.#logoutPublication?.admission !== admission || canonicalJsonStringify(this.#logoutPublication.operation) !== canonicalJsonStringify(input)) throw new Error("profile-logout-native-publication-required");
+    assertPendingLogoutPublication(this.#logoutCustody.publication, admission, input);
   }
 
-  #publishPendingLogout(admission: RuntimeAdmission, operation: LogoutOperation): void {
-    this.#logoutPublication = { admission, operation };
-    try { admission.commitPendingLogoutSettlement(operation, this); }
-    finally { this.#logoutPublication = undefined; }
+  static #openLogoutInspection(admission: RuntimeAdmission, path: string, clock: Clock) {
+    const database = new AuthorityDatabase(admission, { path, busyTimeoutMs: 250, migrationOwner: "profile-logout-inspection", openMode: "storage-doctor-read-only-no-migrate" }, clock,
+      undefined, undefined, undefined, undefined, "stopped-logout-inspection");
+    return { database, custody: database.#logoutCustody,
+      inspect: () => inspectNativeAuthority(database.#database, CURRENT_AUTHORITY_SCHEMA_VERSION) };
   }
 
-  static async resumePendingLogout(machine: RuntimeAdmission, input: LogoutOperation, services: PendingLogoutServices, clock: Clock = systemClock) {
-    const operation = LogoutOperationSchema.parse(input), lifetime = machine.lifetime;
-    machine.assertColdPendingLogout(operation);
-    if (!(lifetime instanceof RuntimeLifetimeLock)) throw new Error("profile-logout-cold-controller-required");
-    await lifetime.awaitOwnedChildrenClosed(); machine.assertColdPendingLogout(operation);
-    const context = machine.readInstallationContext();
-    if (context === undefined) throw new Error("profile-logout-cold-controller-required");
-    const restore = lifetime.beginOfflineMaintenance(context.workspace);
-    let owner: RuntimeAdmission | undefined, admission: RuntimeAdmission | undefined, copy: RuntimeAdmission | undefined, database: AuthorityDatabase | undefined;
-    let snapshot: ReturnType<typeof createReadonlyAuthoritySnapshot> | undefined;
-    let inspection: ReturnType<RuntimeAdmission["capturePendingLogoutSnapshot"]> | undefined;
-    try {
-      machine.assertColdPendingLogout(operation);
-      owner = machine.admitProfileSettlement(operation.operationId);
-      admission = machine.forStoppedLogoutSettlement(owner, operation, restore);
-      const path = join(admission.stateRoot, "state.db");
-      inspection = admission.capturePendingLogoutSnapshot(); snapshot = inspection.snapshot; copy = inspection.admission;
-      database = new AuthorityDatabase(copy, { path: snapshot.path, busyTimeoutMs: 250, migrationOwner: "profile-logout-inspection", openMode: "storage-doctor-read-only-no-migrate" }, clock,
-        undefined, undefined, undefined, undefined, "stopped-logout-inspection");
-      database.#coldLogout = { machine, operationId: operation.operationId, admission, restore, sourcePath: path, owner, inspection };
-      const stopped = await database.settlePendingLogout(machine, operation, services);
-      return stopped;
-    } catch (error) {
-      const failure = hasUnprovedSourceClosure(error) ? error : retainAuthoritySourceClosure([error], { admission: { machine, owner, admission, copy }, database, snapshot, restore });
-      machine.retainSourceClosure(failure); retainUnprovedSourceOwners(failure, { admission: { machine, owner, admission, copy }, database, snapshot, restore });
-      throw failure;
-    }
+  static #openLogoutSettlement(admission: RuntimeAdmission, path: string, clock: Clock) {
+    const database = new AuthorityDatabase(admission, { path, busyTimeoutMs: 250, migrationOwner: "profile-logout-settlement", openMode: "read-write" }, clock,
+      undefined, undefined, undefined, undefined, "stopped-logout-settlement");
+    return { database, custody: database.#logoutCustody };
   }
 
-  async settlePendingLogout(machine: RuntimeAdmission, input: LogoutOperation, services: PendingLogoutServices) {
-    const operation = LogoutOperationSchema.parse(input), lifetime = machine.lifetime, cold = this.#coldLogout;
-    const profileBrowserClosure = services.browserClosure;
-    const path = cold?.sourcePath ?? this.#path;
-    if (!(lifetime instanceof RuntimeLifetimeLock)) throw new Error("profile-logout-controller-required");
-    await lifetime.awaitOwnedChildrenClosed();
-    try {
-      if (cold === undefined) this.#admission.assertPendingLogoutNativeClose(machine, operation);
-      else if (cold.machine !== machine || cold.operationId !== operation.operationId) throw new Error("profile-logout-cold-owner-changed");
-      else machine.assertColdPendingLogout(operation);
-    }
-    catch (error) {
-      if (hasUnprovedSourceClosure(error)) { this.#admission.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission: this.#admission, database: this }); }
-      throw error;
-    }
-    if (cold === undefined && (this.#openedFileIdentity === undefined || !sameDirectory(this.#openedFileIdentity, operation.source.database))) throw new Error("profile-logout-native-source-changed");
-    let restore: OfflineMaintenanceOperation | undefined, admission: RuntimeAdmission | undefined, copyAdmission: RuntimeAdmission | undefined, database: AuthorityDatabase | undefined;
-    let snapshot: ReturnType<typeof createReadonlyAuthoritySnapshot> | undefined;
-    let inspection: ReturnType<RuntimeAdmission["capturePendingLogoutSnapshot"]> | undefined;
-    try {
-      if (this.#closed || !this.#database.isOpen) throw new Error("profile-logout-native-source-unavailable");
-      const observed = inspectNativeAuthority(this.#database, CURRENT_AUTHORITY_SCHEMA_VERSION);
-      const source = fileStatus(path);
-      if (!sameDirectory({ device: source.dev, inode: source.ino }, operation.source.database)) throw new Error("profile-logout-native-source-changed");
-      this.close();
-      if (cold === undefined) {
-        const context = machine.readInstallationContext();
-        if (context === undefined) throw new Error("profile-logout-controller-required");
-        restore = lifetime.beginOfflineMaintenance(context.workspace);
-        admission = machine.forStoppedLogoutSettlement(this.#admission, operation, restore);
-      } else {
-        cold.inspection.snapshot.assertUnchanged(); cold.inspection.dispose();
-        restore = cold.restore; admission = cold.admission;
-      }
-      const afterClose = stoppedLogoutAuthorityFileWitnesses(admission.stateRoot);
-      const closedSource = fileStatus(path);
-      if (!sameDirectory({ device: closedSource.dev, inode: closedSource.ino }, operation.source.database)) throw new Error("profile-logout-native-source-changed");
-      const copied = withAuthorityDatabaseReadOnly(admission, path, native => inspectNativeAuthority(native, CURRENT_AUTHORITY_SCHEMA_VERSION));
-      if (copied.installationId !== observed.installationId || copied.profileId !== observed.profileId || copied.schemaVersion !== observed.schemaVersion
-        || copied.authorityGeneration !== observed.authorityGeneration || copied.authorityContentFingerprint !== observed.authorityContentFingerprint
-        || canonicalJsonStringify(stoppedLogoutAuthorityFileWitnesses(admission.stateRoot)) !== canonicalJsonStringify(afterClose)) throw new Error("profile-logout-native-source-changed");
-      inspection = admission.capturePendingLogoutSnapshot(); snapshot = inspection.snapshot; copyAdmission = inspection.admission;
-      database = new AuthorityDatabase(copyAdmission, { path: snapshot.path, busyTimeoutMs: 250, migrationOwner: "profile-logout-inspection", openMode: "storage-doctor-read-only-no-migrate" }, this.#clock,
-        undefined, undefined, undefined, undefined, "stopped-logout-inspection");
-      const { probeStoppedProfileBrowsersClosed } = await import("../maintenance/profile-inventory.js");
-      await probeStoppedProfileBrowsersClosed(admission, this.#clock, profileBrowserClosure);
-      admission.assertPendingLogoutSettlementDatabase(path);
-      if (inspectNativeAuthority(database.#database, CURRENT_AUTHORITY_SCHEMA_VERSION).authorityContentFingerprint !== copied.authorityContentFingerprint
-        || canonicalJsonStringify(stoppedLogoutAuthorityFileWitnesses(admission.stateRoot)) !== canonicalJsonStringify(afterClose)) throw new Error("profile-logout-native-source-changed");
-      if (operation.settlement === undefined) {
-        const facts = database.readProfileResourceCustody();
-        const stoppedAt = this.#clock.now().toISOString();
-        const requests = facts.runs.flatMap(run => {
-          const claim = runClaim(run);
-          return claim === undefined ? [] : [CanonicalCrashRecoveryRequestSchema.parse({ commandId: lifecycleCommandId("logout-crash", { operationId: operation.operationId,
-            runId: run.envelope.runId, version: run.version }), runId: run.envelope.runId, expectedVersion: run.version,
-            claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration }, now: stoppedAt })];
-        });
-        snapshot.assertUnchanged();
-        this.#publishPendingLogout(admission, LogoutOperationSchema.parse({ ...operation, settlement: { phase: "prepared", stoppedAt,
-          processId: process.pid, before: copied.authorityContentFingerprint, requests } }));
-      }
-      if (operation.settlement?.after === copied.authorityContentFingerprint) {
-        for (const request of operation.settlement.requests) {
-          const command = database.authority.lifecycleJournal.getCommand(request.commandId), audit = database.authority.lifecycleJournal.findAuditByCommand(request.commandId);
-          const run = database.authority.runs.get(request.runId);
-          if (command === undefined || !("kind" in command) || command.kind !== "run-lifecycle" || command.operation !== "recover-crash"
-            || canonicalJsonStringify(command.request) !== canonicalJsonStringify(request) || audit === undefined || !("kind" in audit) || audit.kind !== "run-lifecycle"
-            || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command) || audit.result.kind !== "run" || audit.result.runId !== request.runId
-            || run === undefined || run.version < audit.result.appliedVersion) throw new Error("profile-logout-recovery-receipt-unproved");
-        }
-      }
-      database.close(); database = undefined;
-      snapshot.assertUnchanged(); inspection.dispose(); inspection = undefined; copyAdmission = undefined; snapshot = undefined;
-      const prepared = admission.assertPendingLogoutSettlementDatabase(path), settlement = prepared.settlement;
-      if (settlement === undefined) throw new Error("profile-logout-settlement-unprepared");
-      if (copied.authorityContentFingerprint !== settlement.before && copied.authorityContentFingerprint !== settlement.after) throw new Error("profile-logout-settlement-source-changed");
-      if (settlement.phase === "done") {
-        if (copied.authorityContentFingerprint !== settlement.after) throw new Error("profile-logout-settlement-source-changed");
-        return this.#logoutContext(admission, restore, profileBrowserClosure);
-      }
-      const clock = capturedInstantClock(settlement.stoppedAt);
-      database = new AuthorityDatabase(admission, { path, busyTimeoutMs: 250, migrationOwner: "profile-logout-settlement", openMode: "read-write" }, clock,
-        undefined, undefined, undefined, undefined, "stopped-logout-settlement");
-      database.#logoutBatch = { admission };
-      const sourceDatabase = database;
-      database.withAuthorityTransaction(() => services.recover(sourceDatabase, prepared, lifetime));
-      database.#logoutBatch = undefined;
-      database.close();
-      const committed = admission.assertPendingLogoutSettlementDatabase(path), expected = committed.settlement;
-      const readback = withAuthorityDatabaseReadOnly(admission, path, native => inspectNativeAuthority(native, CURRENT_AUTHORITY_SCHEMA_VERSION));
-      if (expected?.phase !== "commit-intent" || expected.after !== readback.authorityContentFingerprint) throw new Error("profile-logout-settlement-readback-failed");
-      database.#publishPendingLogout(admission, LogoutOperationSchema.parse({ ...committed, settlement: { ...expected, phase: "done" } }));
-      database = undefined;
-      return this.#logoutContext(admission, restore, profileBrowserClosure);
-    } catch (error) {
-      const failure = hasUnprovedSourceClosure(error) ? error : retainAuthoritySourceClosure([error], { database: { original: this, temporary: database }, admission: { admission, copyAdmission }, snapshot, restore });
-      this.#admission.retainSourceClosure(failure); admission?.retainSourceClosure(failure);
-      retainUnprovedSourceOwners(failure, { database: { original: this, temporary: database }, admission: { admission, copyAdmission }, snapshot, restore });
-      throw failure;
-    }
+  static async resumePendingLogout(machine: RuntimeAdmission, input: LogoutOperation, services: PendingLogoutServices, clock: Clock = systemClock): Promise<LogoutContext> {
+    return resumePendingLogout({ machine, input, services }, clock, AuthorityDatabase.#openLogoutInspection);
   }
 
-  /** The dashboard can read both histories. Workers and command handlers retain this operational store. */
+  async settlePendingLogout(machine: RuntimeAdmission, input: LogoutOperation, services: PendingLogoutServices): Promise<LogoutContext> {
+    return settlePendingLogout({
+      admission: this.#admission, clock: this.#clock, custody: this.#logoutCustody, database: this,
+      fileIdentity: this.#openedFileIdentity, path: this.#path,
+      inspectOpen: () => {
+        if (this.#closed || !this.#database.isOpen) throw new Error("profile-logout-native-source-unavailable");
+        return inspectNativeAuthority(this.#database, CURRENT_AUTHORITY_SCHEMA_VERSION);
+      },
+      openInspection: AuthorityDatabase.#openLogoutInspection,
+      openSettlement: AuthorityDatabase.#openLogoutSettlement,
+      readInventory: admission => AuthorityDatabase.readProfileMaintenanceInventory(admission),
+    }, { machine, input, services });
+  }
+
   dashboardHistory(): AuthorityDatabase {
     const owner = this.#admission;
     owner.assertProfileRuntime();
@@ -980,7 +791,6 @@ export class AuthorityDatabase implements Disposable {
     const reader = new AuthorityDatabase(owner, { path: this.#path, busyTimeoutMs: this.#busyTimeoutMs,
       migrationOwner: "isolated-dashboard-history", openMode: "storage-doctor-read-only-no-migrate" }, this.#clock);
     try {
-      // The native connection opened read-only. Allow TEMP views and paging tables on this connection alone.
       reader.#database.exec("PRAGMA query_only=OFF; PRAGMA trusted_schema=OFF");
       reader.#historyCursorOffset = attachHistoryArchive(reader.#database, path, owner.profileBinding);
       reader.#historyOwner = this;
@@ -989,10 +799,6 @@ export class AuthorityDatabase implements Disposable {
     } catch (error) { reader.close(); throw error; }
   }
 
-  /**
-   * The read lane's counterpart of dashboardHistory(): the archive its host admitted, attached on a second read-only
-   * connection whose validation runs on this one. The archive file and its logical cursor offset must match the host's.
-   */
   readLaneHistory(archive: Readonly<{ path: string; identity: Readonly<z.infer<typeof FileIdentitySchema>>; cursorOffset: number }> | undefined): AuthorityDatabase {
     this.#assertOpen();
     const owner = this.#admission;
@@ -1007,13 +813,11 @@ export class AuthorityDatabase implements Disposable {
         || !sameDirectory({ device: String(status.dev), inode: String(status.ino) }, archive.identity)) throw new Error("read-lane-history-source-changed");
     };
     admitArchive();
-    // Only a byte-identical snapshot reuses the native inspection. A changed or unprovable image is checked in full.
     const digest = this.#readLaneImageDigest;
     const reader = new AuthorityDatabase(owner, { path: this.#path, busyTimeoutMs: this.#busyTimeoutMs,
       migrationOwner: "dashboard-read-lane-history", openMode: "dashboard-read-worker-read-only-no-migrate" }, this.#clock,
       undefined, undefined, undefined, undefined, "ordinary", undefined, digest === undefined ? undefined : { digest });
     try {
-      // A lane never writes the archive: one that is stale or missing an index is refused, not upgraded.
       reader.#historyCursorOffset = attachHistoryArchive(reader.#database, archive.path, owner.profileBinding, "validate");
       reader.#database.exec("PRAGMA history.cache_size=-2000; PRAGMA history.mmap_size=0");
       admitArchive();
@@ -1032,10 +836,6 @@ export class AuthorityDatabase implements Disposable {
     }));
   }
 
-  /**
-   * Inside a read snapshot: the change log's high water, and whether (since, high water] is proved to touch none of tables.
-   * The same interval test trackAuthorityTables runs.
-   */
   readChangeInterval(since: number, tables: readonly AuthorityTableName[], ignoreSettingsCommands = false): Readonly<{ through: number; clear: boolean }> {
     this.#assertOpen();
     if (this.#transactionMode !== "read") throw new Error("change-interval-read-snapshot-required");
@@ -1051,10 +851,6 @@ export class AuthorityDatabase implements Disposable {
     return Object.freeze({ through, clear });
   }
 
-  /**
-   * A dashboard read host's checkpoint lane takes WAL checkpoints from this writer: its commits stop checkpointing
-   * automatically until the returned release restores SQLite's default.
-   */
   holdCheckpointCustody(): () => void {
     this.#assertOpen();
     if (this.#checkpointCustodians++ === 0) this.#database.exec("PRAGMA wal_autocheckpoint=0");
@@ -1068,13 +864,11 @@ export class AuthorityDatabase implements Disposable {
     };
   }
 
-  /** The writer's automatic checkpoint interval in pages; 0 while a read host holds checkpoint custody. */
   autoCheckpointPages(): number {
     this.#assertOpen();
     return z.strictObject({ wal_autocheckpoint: z.number().int() }).parse(this.#database.prepare("PRAGMA wal_autocheckpoint").get()).wal_autocheckpoint;
   }
 
-  /** A read lane exits rather than read again from a connection a failed rollback left inside a transaction. */
   hasOpenTransaction(): boolean {
     return this.#database.isOpen && this.#database.isTransaction;
   }
@@ -1084,7 +878,6 @@ export class AuthorityDatabase implements Disposable {
     return this.#historyCursorOffset;
   }
 
-  /** Proves this open store is the person's own state.db, opened by exactly this live, exclusive admission. */
   assertOpenedByExclusive(admission: RuntimeAdmission): void {
     if (this.#admission !== admission) throw new Error("authority-database-owner-mismatch");
     this.#assertOpen(); admission.checks.assertExclusive(); admission.checks.assertAuthorityDatabase(this.#path);
@@ -1106,19 +899,13 @@ export class AuthorityDatabase implements Disposable {
 
 
   capturePendingLogoutSource() {
-    this.#assertOpen(); this.#admission.assertProfileRuntime();
-    if (this.#openedFileIdentity === undefined) throw new Error("profile-logout-native-source-required");
-    const identity = fileStatus(this.#path);
-    if (!identity.isFile() || (identity.nlink !== 1 && identity.nlink !== 1n) || privatePathRejects(this.#path, identity, "owner")
-      || identity.dev !== this.#openedFileIdentity.device || identity.ino !== this.#openedFileIdentity.inode) throw new Error("profile-logout-native-source-changed");
-    this.#admission.assertProfileRuntime();
-    return Object.freeze({ database: fileIdentityObservation(this.#openedFileIdentity, { preserveSafeNumbers: true }) });
+    this.#assertOpen();
+    return capturePendingLogoutSource(this.#admission, this.#path, this.#openedFileIdentity);
   }
 
   #failNativeClosure(errors: readonly unknown[]): never {
     const failure = retainAuthoritySourceClosure(errors, { database: this.#database, admission: this.#admission });
     this.#admission.retainSourceClosure(failure);
-    // The failed closure stays in custody; a lost owner's refusal still goes on unchanged.
     if (isWorkerExecutionLost(errors[0])) throw errors[0];
     throw failure;
   }
@@ -1129,7 +916,6 @@ export class AuthorityDatabase implements Disposable {
     return owner;
   }
 
-  /** Keep the writable WAL connection open until the background reader's native connection has exited. */
   retainDashboardReadSource(admission: RuntimeAdmission, identity: Readonly<z.infer<typeof FileIdentitySchema>>): () => void {
     this.#assertOpen();
     admission.assertProfileRuntime();
@@ -1160,7 +946,6 @@ export class AuthorityDatabase implements Disposable {
       if (admitted) {
         try { optimizeAuthorityPlanner(this.#database); }
         catch (error) {
-          // Another writer can hold the WAL lock during optional shutdown maintenance.
           if (!(error instanceof Error && "errcode" in error && error.errcode === 5)) plannerFailure = { error };
         }
       }
@@ -1199,7 +984,6 @@ export class AuthorityDatabase implements Disposable {
     this.#tableReadStatements.clear();
     this.#runSummaries = undefined;
     if (owner !== undefined && checkpoint !== undefined) {
-      // The last SQLite close can checkpoint the WAL into the main file.
       const observation = readStartupFile(this.#path);
       const file = observation.state === "observed" ? observation.file : undefined;
       if (file !== undefined && file.identity === checkpoint.file.identity &&
@@ -1226,25 +1010,21 @@ export class AuthorityDatabase implements Disposable {
     });
   }
 
-  /** Generation, other connections' commits, and this connection's commits excluding temporary projections. */
   changeKey(): Readonly<{ authorityGeneration: number; dataVersion: number; totalChanges: number }> {
     this.#assertOpen();
     const key = this.#rawChangeKey();
     return Object.freeze({ ...key, totalChanges: key.totalChanges - this.#temporaryProjectionChanges });
   }
 
-  /** What `trackAuthorityTables` revisions read: change-log high water and schema cookie, both still across debug-only commits. */
   capturedChangeKey(): Readonly<{ changeLogSeq: number; schemaCookie: number }> {
     this.#assertOpen();
     return Object.freeze({ changeLogSeq: changeLogHighWater(this.#database), schemaCookie: readIntPragma(this.#database, "schema_version") });
   }
 
-  /** Idle hint only. Read and write paths still admit their own authority access. */
   pollCapturedChangeKey(): ReturnType<AuthorityDatabase["capturedChangeKey"]> {
     if (this.#closed || !this.#database.isOpen) throw new Error("authority database is closed");
     if (this.#database.isTransaction) return this.capturedChangeKey();
 
-    // data_version covers peer commits, and the log and cookie also observe this connection's changes.
     const dataVersion = readIntPragma(this.#database, "data_version");
     const changeLogSeq = changeLogHighWater(this.#database);
     const schemaCookie = readIntPragma(this.#database, "schema_version");
@@ -1259,7 +1039,6 @@ export class AuthorityDatabase implements Disposable {
     return key;
   }
 
-  /** An independent revision for a reader's authority sources, backed by the retained change log. */
   trackAuthorityTables(tables: readonly AuthorityTableName[], mode: "validated" | "poll-hint" = "validated"): () => number | undefined {
     const selected = JSON.stringify(z.array(AuthorityTableNameSchema).min(1).parse(tables));
     let cursor: number | undefined;
@@ -1276,7 +1055,6 @@ export class AuthorityDatabase implements Disposable {
         const through = changeLogHighWater(this.#database);
         if (mode === "poll-hint") {
           const cookie = readIntPragma(this.#database, "schema_version");
-          // Schema changes and large tails wake the observer without scanning the full log here.
           const uncertain = cursor !== undefined && (cookie !== schemaCookie || through < cursor || through - cursor > 256);
           schemaCookie = cookie;
           if (uncertain) { cursor = through; return ++revision; }
@@ -1289,7 +1067,6 @@ export class AuthorityDatabase implements Disposable {
     };
   }
 
-  /** Revisions for reads scoped to one run, on tables whose change keys name their owning run. */
   trackAuthorityRuns(tables: readonly AuthorityTableName[]): () => ((id: string) => number) | undefined {
     const selected = new Set<string>(tables);
     const revisions = new Map<string, number>();
@@ -1355,7 +1132,6 @@ export class AuthorityDatabase implements Disposable {
       if (typeof previous === "number") return through === previous ? { through, kind: "unchanged" }
         : { through, kind: "full", retryConfigFingerprint: undefined };
       if (through === previous.through) return { through, kind: "unchanged" };
-      // Ordinary preferences can advance Settings and append a snapshot while leaving Retry eligibility unchanged.
       const settingsChange = this.#database.prepare(`SELECT op, table_name FROM ${CHANGE_LOG_TABLE}
         WHERE seq > ? AND table_name IN ('settings','settings_snapshots')
         ORDER BY (table_name = 'settings_snapshots' AND op <> 'insert') DESC LIMIT 1`).get(previous.through);
@@ -1425,8 +1201,6 @@ export class AuthorityDatabase implements Disposable {
       const changedRuns = this.#database.prepare(`SELECT 1 FROM ${CHANGE_LOG_TABLE}
         WHERE seq > ? AND table_name = 'runs' LIMIT 1`).get(previous.through);
       if (changedRuns === undefined) return { through, kind: "unchanged" };
-      // Old observations catch deletions. Current rows also catch arrivals on the day, new descendants,
-      // and other attempts whose eligibility is visible on a cached row.
       const relationships = JSON.stringify(previous.relationships);
       const relatedChange = this.#database.prepare(`WITH RECURSIVE changed(id) AS (
           SELECT DISTINCT json_extract(row_key, '$[0]') FROM ${CHANGE_LOG_TABLE} WHERE seq > ? AND table_name = 'runs'
@@ -1447,8 +1221,6 @@ export class AuthorityDatabase implements Disposable {
         if (current.size === counts.length && counts.every(entry => current.get(entry.day) === entry.count)) return { through, kind: "unchanged" };
       }
 
-      // A removed or moved row can still affect its former parent or other attempts of its item.
-      // Without the old relationship or an insertion in this interval, only a full read is proven.
       const unknown = this.#database.prepare(`SELECT 1 FROM ${CHANGE_LOG_TABLE}
         WHERE seq > ? AND table_name = 'runs' GROUP BY row_key
         HAVING min(CASE op WHEN 'insert' THEN seq END) IS NOT min(seq)
@@ -1474,7 +1246,6 @@ export class AuthorityDatabase implements Disposable {
         ) SELECT affected.id, runs.local_day, affected.id IN (SELECT id FROM family) AS count_family
           FROM affected LEFT JOIN runs ON runs.id=affected.id`).all(relationships, previous.through);
       const affected = z.array(z.strictObject({ id: RunIdSchema, local_day: z.iso.date().nullable(), count_family: z.union([z.literal(0), z.literal(1)]) })).parse(rows);
-      // Only changed physical families can change the calendar. Item peers affect row actions.
       const family = new Set<string>(affected.filter(row => row.count_family === 1).map(row => row.id));
       const countDays = new Set(previous.relationships.filter(row => family.has(row.runId)).map(row => row.day));
       for (const row of affected) if (row.local_day !== null && family.has(row.id)) countDays.add(row.local_day);
@@ -1491,7 +1262,6 @@ export class AuthorityDatabase implements Disposable {
     const pageSize = 500;
     const bounds = this.#database.prepare(`SELECT max(id) AS last, count(*) AS count FROM (
       SELECT id FROM runs WHERE id >= ? ORDER BY id LIMIT ?)`);
-    // Only omit a terminal row when a single stored lifecycle state confirms it.
     const active = this.#database.prepare(`SELECT * FROM runs WHERE id BETWEEN ? AND ? AND (
       state <> 'terminal' OR (
         SELECT count(*) = 1 AND min(CASE lifecycle.type WHEN 'object' THEN (
@@ -1607,7 +1377,6 @@ export class AuthorityDatabase implements Disposable {
     const due = this.#database.prepare("SELECT * FROM diagnostic_snapshots WHERE retention_kind='ordinary' AND purge_after<=? ORDER BY purge_after,id").all(instant);
     const purged: string[] = [];
     let retainedBytes = 0;
-    // Active executions and external-write recovery cannot lose evidence; read under each lock that acts on it.
     const evidenceSettled = (runId: string) => {
       const run = this.authority.runs.get(runId);
       if (run === undefined) throw new Error("diagnostic-retention-run-missing");
@@ -1622,7 +1391,6 @@ export class AuthorityDatabase implements Disposable {
     };
     const write = (record: DiagnosticBundle) => sqliteChanges(this.#database.prepare("UPDATE diagnostic_snapshots SET payload_json=? WHERE id=?")
       .run(canonicalJsonStringify(DiagnosticBundleSchema.parse(record)), record.bundleId).changes);
-    // Bytes a purged bundle shares stay while that bundle's run is active again.
     const heldByActivePurge = (ref: ArtifactRef, bundleId: string) => this.#database.prepare(`SELECT DISTINCT s.run_id AS runId
       FROM diagnostic_files f JOIN diagnostic_snapshots s ON s.id=f.snapshot_id
       WHERE f.digest=? AND s.id<>? AND json_extract(s.payload_json,'$.availability.state')='purged'`).all(ref.sha256, bundleId)
@@ -1636,10 +1404,8 @@ export class AuthorityDatabase implements Disposable {
         return { result: "now" as const, changes: write({ ...current, availability: { state: "purged", at: instant, reason: "retention" } }) };
       });
       if (marked === undefined) continue;
-      // One lock owns every byte removal of the bundle, so a requeue cannot fall between two attachments.
       const removed = this.#authorityWrite("diagnostic_snapshots", () => {
         if (!evidenceSettled(bundle.runId)) {
-          // Only a mark this sweep made is withdrawn; nothing was removed under it. An earlier purge stays refused.
           if (marked === "earlier") return { result: false, changes: 0 };
           const { availability: _marker, ...current } = readOwned(bundle.bundleId);
           return { result: false, changes: write(current) };
@@ -1651,7 +1417,6 @@ export class AuthorityDatabase implements Disposable {
             retainedBytes += ref.bytes;
             continue;
           }
-          // An explicit unavailable association survives failed or interrupted byte removal.
           try { removeArtifactDeletionFile(this.#admission, inspectArtifactDeletionFile(this.#admission, ref)); }
           catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error; }
         }
@@ -1807,7 +1572,6 @@ export class AuthorityDatabase implements Disposable {
           if (binding.traceId !== parent.tracePrefix) throw new Error("activity-run-parent-trace-mismatch");
           const edge = binding.manifests.filter(manifest => manifest.edgeId === parent.edgeId);
           const admitted = edge.some(manifest => manifest.children.some(child => child.childRunId === envelope.runId && child.childItemId === envelope.itemId));
-          // Every retained policy for this directly admitted member agrees it belongs under its parent.
           return admitted && edge.every(manifest => manifest.policy.visibility !== "linked") ? [] : [envelope];
         });
         const parents = this.authority.dependencies.parents(unresolved);
@@ -1856,7 +1620,6 @@ export class AuthorityDatabase implements Disposable {
       const titles = new Map<string, string>();
       if (input.untitled.length > 0) {
         if (readSingletonImage(this.#database).search_state !== "ready") throw new Error("run-search-index-rebuild-required");
-        // An indexed run's queue title is its admitted run-state fact.
         const rows = this.#database.prepare(`SELECT fact.* FROM json_each(?) selected
           CROSS JOIN run_search source ON source.run_id=selected.value
           CROSS JOIN run_state_facts fact ON fact.run_id=source.run_id AND fact.kind='admitted'
@@ -1875,7 +1638,6 @@ export class AuthorityDatabase implements Disposable {
     });
   }
 
-  /** A retained summary read still admits the current source, and never serves from a write transaction. */
   runSummaryReadPosition() {
     if (this.#transactionMode !== "read") return undefined;
     this.#validateExternalQuerySources();
@@ -1908,7 +1670,6 @@ export class AuthorityDatabase implements Disposable {
     });
   }
 
-  /** Calendar and Queue use the same proved parent facts on their read lane. */
   withDashboardQueueRead<Result>(read: () => Result): Result {
     return this.withAuthorityReadSnapshot(() => {
       this.#validateExternalQuerySources();
@@ -1960,7 +1721,6 @@ export class AuthorityDatabase implements Disposable {
     return () => { if (this.#logPublisher === publish) this.#logPublisher = undefined; };
   }
 
-  /** Inside an authority transaction the log row waits for the commit; anywhere else it goes to the writer now. */
   #publishLogAfterCommit(mutation: LogMutation, required = false): void {
     const publish = this.#logPublisher;
     if (publish === undefined) { if (required) throw new Error("log-publisher-unavailable"); return; }
@@ -1975,7 +1735,6 @@ export class AuthorityDatabase implements Disposable {
     });
   }
 
-  /** Runs an assistant start command created: the commands table is the only record, so one read of its applied outcomes. */
   assistantStartedRunIds(): ReadonlySet<string> {
     return this.#withReadSnapshot(() => new Set(this.#database.prepare(`SELECT DISTINCT json_extract(target.value,'$.runId') AS run_id FROM commands command,
       json_each(command.outcome_json,'$.result.affectedTargets') target WHERE command.family='start' AND json_extract(command.request_json,'$.source')='assistant'
@@ -1983,7 +1742,6 @@ export class AuthorityDatabase implements Disposable {
       .all().map(row => z.string().parse(row.run_id))));
   }
 
-  /** Live Duo ceremony leases this worker holds, with their original acquisition times. */
   heldDuoLeases(workerId: string) {
     return this.withAuthorityReadSnapshot(() => this.#database.prepare("SELECT * FROM auth_leases WHERE holder_worker_id=? AND state='held'").all(workerId)
       .map(row => this.#parseNativeRow("auth_leases", row, DuoCeremonyLeaseRecordSchema))
@@ -2013,12 +1771,10 @@ export class AuthorityDatabase implements Disposable {
       || this.#database.prepare("SELECT 1 FROM run_checkpoints WHERE run_id=? LIMIT 1").get(runId) !== undefined) throw new Error("startup-stale-queue-custody-unproved");
     authenticateFinishedEmergencyContactFilingRetry(this.authority, run);
   }
-  /** Releases the Duo and exclusive-session leases one exited worker held. */
   settleInterruptedWorker(lock: RuntimeLifetimeLock, workerId: string, now: string) {
     return this.#releaseSessionLeases(lock, WorkerIdSchema.parse(workerId), now);
   }
 
-  /** Releases every held lease; only a root holding the port, which proves no holder lives, may call it. */
   releaseHeldSessionLeases(lock: RuntimeLifetimeLock, now: string) {
     return this.#releaseSessionLeases(lock, undefined, now);
   }
@@ -2815,7 +2571,6 @@ export class AuthorityDatabase implements Disposable {
     this.#database.exec("PRAGMA foreign_keys = ON");
     this.#database.exec("PRAGMA query_only = ON");
     this.#database.exec(`PRAGMA busy_timeout = ${String(this.#busyTimeoutMs)}`);
-    // A read lane pages through TEMP tables and views. Its connection opened read-only, so main and any attachment still refuse writes.
     if (this.#openMode === "dashboard-read-worker-read-only-no-migrate") {
       this.#database.exec("PRAGMA query_only=OFF; PRAGMA trusted_schema=OFF; PRAGMA main.cache_size=-2000; PRAGMA main.mmap_size=0");
     }
@@ -2881,7 +2636,6 @@ export class AuthorityDatabase implements Disposable {
     } else inspection = AuthorityCopyInspectionSchema.parse(inspectStoppedTransaction(db, this.#path, CURRENT_AUTHORITY_SCHEMA_VERSION, true));
     if (file !== undefined && digest !== undefined) {
       this.#changeReader = changeLogBaseline(db);
-      // The live reader advances past own writes; attestation needs the position that was actually inspected.
       this.#startupOwner = { checkpoints, file,
         digest, inspection, position: { ...this.#changeReader }, dataVersion };
     }
@@ -2907,11 +2661,6 @@ export class AuthorityDatabase implements Disposable {
     return this.#clock.now().toISOString();
   }
 
-  /**
-   * Admits what other connections committed since this connection last validated, before a read or a projection write:
-   * the closure of the logged changes from schema 31, the whole-store check below it or after a schema move or log gap.
-   * Nothing here runs under the write lock.
-   */
   #validateExternalQuerySources(errorMode: "search-rebuild" | "original" = "search-rebuild", searchValidation: "all" | "progress" | "none" = "all"): void {
     if (this.#transactionMode === "authority" || this.#transactionMode === "projection") return;
     const owner = this.#historyOwner;
@@ -2937,10 +2686,6 @@ export class AuthorityDatabase implements Disposable {
     if (stable && (reader === undefined ? searchValidation !== "none" : searchValidation === "all")) this.#validatedExternalDataVersion = observed;
   }
 
-  /**
-   * Inside this connection's write, before COMMIT: when no peer committed since the reader was current, every entry above
-   * its cursor is this connection's own, so the cursor can follow its commit. Also prunes the log at most once a minute.
-   */
   #prepareChangeLogCommit(mode: "authority" | "projection", searchValidation: "all" | "progress" | "none", insideDataVersion: number): (() => void) | undefined {
     const reader = this.#changeReader;
     if (reader === undefined) return undefined;
@@ -2954,7 +2699,6 @@ export class AuthorityDatabase implements Disposable {
       : insideDataVersion === restart.dataVersion;
     const high = changeLogHighWater(this.#database), singleton = readSingletonImage(this.#database);
     return () => {
-      // A restart rebuild replaced the whole projection, so it settles a projection-only failure at the position validated before the lock.
       if (restart !== undefined) Object.assign(reader, { cursor: restart.cursor, failed: undefined, wholeStore: false, settled: undefined });
       if (current) Object.assign(reader, { cursor: high, singleton });
       if (restart !== undefined && current) this.#validatedExternalDataVersion = insideDataVersion;
@@ -3009,10 +2753,9 @@ export class AuthorityDatabase implements Disposable {
           const search = createRunSearchIndex(this.#database);
           const priorSearch = search.publication();
           const insideDataVersion = readIntPragma(this.#database, "data_version");
-          if (this.#logoutBatch !== undefined) {
-            const operation = this.#logoutBatch.admission.assertPendingLogoutSettlementDatabase(this.#path), settlement = operation.settlement;
-            const before = inspectNativeAuthority(this.#database, CURRENT_AUTHORITY_SCHEMA_VERSION).authorityContentFingerprint;
-            if (settlement === undefined || (before !== settlement.before && !(settlement.phase === "commit-intent" && before === settlement.after))) throw new Error("profile-logout-settlement-source-changed");
+          if (this.#logoutCustody.batch !== undefined) {
+            assertLogoutBatchPreimage(this.#logoutCustody.batch, this.#path,
+              () => inspectNativeAuthority(this.#database, CURRENT_AUTHORITY_SCHEMA_VERSION).authorityContentFingerprint);
           }
           result = withNativeRecordReadScope(work);
           if (this.#authorityDirty) {
@@ -3023,12 +2766,9 @@ export class AuthorityDatabase implements Disposable {
           revalidateOperationProof(witnesses);
           this.#admitMutation();
           this.#assertOpen();
-          if (this.#logoutBatch !== undefined) {
-            const admission = this.#logoutBatch.admission, operation = admission.assertPendingLogoutSettlementDatabase(this.#path), settlement = operation.settlement;
-            if (settlement === undefined) throw new Error("profile-logout-settlement-unprepared");
-            const after = inspectNativeAuthority(this.#database, CURRENT_AUTHORITY_SCHEMA_VERSION).authorityContentFingerprint;
-            if (settlement.phase === "prepared") this.#publishPendingLogout(admission, LogoutOperationSchema.parse({ ...operation, settlement: { ...settlement, phase: "commit-intent", after } }));
-            else if (settlement.phase !== "commit-intent" || settlement.after !== after) throw new Error("profile-logout-settlement-postimage-changed");
+          if (this.#logoutCustody.batch !== undefined) {
+            publishLogoutBatchPostimage({ custody: this.#logoutCustody, database: this, path: this.#path }, this.#logoutCustody.batch,
+              () => inspectNativeAuthority(this.#database, CURRENT_AUTHORITY_SCHEMA_VERSION).authorityContentFingerprint);
             this.#assertOpen();
           }
           const settleChangeLog = this.#prepareChangeLogCommit(mode, searchValidation, insideDataVersion);
@@ -3056,17 +2796,11 @@ export class AuthorityDatabase implements Disposable {
         ownerLost = isWorkerExecutionLost(error);
         throw error;
       } finally {
-        // A lost owner writes nothing more, not even a slow-operation debug event.
         if (ownerLost) slow.settled(); else slow.finish();
       }
     });
   }
 
-  /**
-   * Times one outermost operation. Nested work does not report on its own.
-   * The clock stops when the transaction settles, before commit callbacks. The hook runs only after those callbacks,
-   * so a hook transaction cannot take them or swallow their errors, and work the hook starts does not report.
-   */
   #beginSlowOperation(name: string): { settled(): void; finish(): void } {
     if (this.#slowOperation === undefined || this.#slowOperationDepth > 0) return { settled() {}, finish() {} };
     const startedMs = this.#clock.monotonicMs();
@@ -3094,7 +2828,6 @@ export class AuthorityDatabase implements Disposable {
         try {
           this.#slowOperation?.({ name, durationMs });
         } catch {
-          // A hook failure never replaces the transaction result or its error.
         } finally {
           this.#slowOperationDepth -= 1;
         }
@@ -3115,7 +2848,6 @@ export class AuthorityDatabase implements Disposable {
   #withReadSnapshot<Result>(read: () => Result): Result {
     const owner = this.#historyOwner;
     if (owner === undefined || this.#transactionDepth > 0 || owner.#transactionDepth > 0) return this.#withOwnReadSnapshot(read);
-    // Pin the native store first, then read history only at that same commit; a worker commit in between starts over.
     for (let attempt = 0; attempt < HISTORY_SNAPSHOT_ATTEMPTS; attempt += 1) {
       const paired = owner.#withOwnReadSnapshot(() => {
         const { authorityGeneration } = owner.getMeta();
@@ -3172,7 +2904,6 @@ export class AuthorityDatabase implements Disposable {
           slow.settled();
         }
       } finally {
-        // A lost owner writes nothing more, not even a slow-operation debug event.
         if (!ownerLost) slow.finish();
       }
     });
@@ -3290,7 +3021,6 @@ export class AuthorityDatabase implements Disposable {
     const assistantPorts = { database: this.#database, read: <T>(work: () => T) => this.#withReadSnapshot(work),
       mutate: <T>(table: AuthorityTableName, work: () => Readonly<{ result: T; changes: number }>) => this.#authorityWrite(table, work),
       profileId: () => z.object({ profile_id: z.uuid() }).parse(this.#database.prepare("SELECT profile_id FROM database_states WHERE id=1").get()).profile_id };
-    // Built on first use: the profile row exists only after the store is bound.
     let history: AssistantM1HistoryRepository | undefined, proposals: AssistantProposalRepository | undefined;
     const assistantAppliedEdits = createAssistantAppliedEditRepository(assistantPorts);
     const assistantHistory = () => history ??= createAssistantM1HistoryRepository({ ...assistantPorts, epoch: () => this.#assistantEpoch(),
