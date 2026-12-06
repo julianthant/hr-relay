@@ -20,7 +20,6 @@ import type { RunQueueProjectionChange } from "../../../../src/backend/runs/proj
 const ocrWorld = createOcrReviewWorld();
 afterEach(ocrWorld.cleanup);
 
-/** Counts change-closure and whole-store validation on the projection's connection while `work` runs. */
 async function closureValidations(work: () => void | Promise<unknown>): Promise<number> {
   const closure = vi.spyOn(changeAdmission, "admitChanges");
   const store = vi.spyOn(changeAdmission, "validateAuthorityStore");
@@ -101,7 +100,6 @@ it("folds lookup changes in a 122-run batch without rebuilding siblings or unrel
     const list = vi.spyOn(runReader, "list");
     const read = vi.spyOn(runReader, "read");
     const projected = vi.fn(() => undefined);
-    // The production parent port reads every sibling row of each parent it is asked about.
     const familyRead = authority.queueParents;
     let parentRows = 0;
     Object.assign(authority, { recordMembers: projected, queueParents: (envelopes: Parameters<typeof familyRead>[0]) => {
@@ -127,7 +125,6 @@ it("folds lookup changes in a 122-run batch without rebuilding siblings or unrel
         unrelatedSerialized: serialized.some(text => text.includes(uuidOf(250))) } };
     };
 
-    // The first fold authenticates the batch family once; later folds reuse those parent facts.
     assert.deepEqual(fold(runRecordOf({ seed: 63, parentSeed: 1, version: 2, displayName: "Renamed lookup" })).work,
       { decoded: 2, projected: 2, parentRows: 61, unrelatedSerialized: false });
     const finished = fold(runRecordOf({ seed: 63, parentSeed: 1, version: 3, displayName: "Renamed lookup",
@@ -142,7 +139,6 @@ it("folds lookup changes in a 122-run batch without rebuilding siblings or unrel
   }
 });
 
-/** Main's projection never builds a day, as under read lanes; a second connection's projection serves the day reads. */
 function coldOperatorProjections(f: Awaited<ReturnType<typeof ocrWorld.fixture>>, main: AuthorityDatabase, lane: AuthorityDatabase) {
   const open = (database: AuthorityDatabase) => createOperatorProjection({ database, reader: testRunService(database, f.clock),
     stateRoot: f.admission.stateRoot, clock: f.clock, appVersion: "0.1.0", descriptorSetHash: f.run.envelope.contractFingerprint,
@@ -220,7 +216,6 @@ it("publishes peer OCR lookups without validating the change closure or material
   projection.recordPublishedDay(day, served.map(surface => ({ runId: surface.runId, status: surface.status, startedAt: surface.startedAt,
     row: JSON.stringify(surface) })));
 
-  // The first and a later heartbeat restamp the served row: no family read, sibling decode or closure validation on main.
   let claimGeneration = claimed.run.claimGeneration;
   for (const offset of [5_000, 10_000]) {
     const changes: RunQueueProjectionChange[] = [];
@@ -245,7 +240,6 @@ it("publishes peer OCR lookups without validating the change closure or material
       const commands = change.patch.replacement.actions.filter(action => action.kind === "command");
       assert.ok(commands.length > 0);
       for (const action of commands) assert.equal(action.expectedVersion, renewed.run.version);
-      // The served row is JSON, which drops undefined members.
       assert.deepEqual(change.patch.replacement, JSON.parse(JSON.stringify(surfaces().find(surface => surface.runId === claimedId))));
       assert.equal(projection.health().state, "live");
     } finally { decode.mockRestore(); recordMembers.mockRestore(); stop(); }

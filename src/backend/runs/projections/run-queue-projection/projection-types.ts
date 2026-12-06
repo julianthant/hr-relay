@@ -19,7 +19,6 @@ import type { AuthorityDatabase } from "../../../storage/sqlite/authority-databa
 import type { AuthorityRepositories } from "../../../storage/sqlite/authority-repositories.js";
 import type { RunRecordService } from "../../lifecycle/run-record-service.js";
 
-// Production summaries share the authority snapshot; fixture readers may omit this port.
 export interface ServedSummaryQueries {
   withSnapshot<T>(read: () => T): T;
   dayCounts(fromDay: string, toDay: string): ReadonlyMap<string, number>;
@@ -35,14 +34,11 @@ type CheckQueueDaySources = AuthorityDatabase["checkQueueDaySources"];
 
 export interface QueueProjectionReadDeps {
   readonly reader: Pick<RunRecordService, "read" | "list" | "withRunTreeSnapshot"> & { readonly summaries?: ServedSummaryQueries };
-  /** Narrow authority read view; the projection never mutates authority. */
   readonly authority: {
     batchMemberRetryAvailable?(run: RunRecord): boolean;
     aggregateMemberRetryAvailable?(run: RunRecord): boolean;
     queueParents(envelopes: readonly RunRecord["envelope"][]): ReadonlyMap<string, QueueParent | null>;
-    /** Record-group presentation must publish through the day read. */
     readonly requiresDaySnapshot?: (run: RunRecord) => boolean;
-    /** Moves when any run's stored facts outside its own row change; undefined when it cannot be read. */
     readonly runEvidenceRevision?: () => number | undefined;
     delegationWait?(runId: string): DelegationWaitState | null;
     reviewAvailable?(runId: string): boolean;
@@ -52,17 +48,12 @@ export interface QueueProjectionReadDeps {
     runStateFacts: Pick<AuthorityRepositories["runStateFacts"], "list" | "lastClaim" | "changes">;
 
     listWorkerSlots?(): readonly WorkerSlotRecord[];
-    /** A copy's sample cards: served on Sessions, never pool members, so Add and readback count only real slots. */
     listSampleWorkerSlots?(): readonly WorkerSlotRecord[];
     listWorkerRuns?(workerId: string): readonly RunRecord[];
-    /** The profile runtime's worker pool members; absent where no pool runs (then no worker card is served). */
     workerMembers?(): readonly WorkerMemberView[];
-    /** Whether a capacity step for the workflow is still starting its members. */
     workerStartupPending?(workflowId: string): boolean;
     heldDuoLeases?(workerId: string): readonly { system: BrowserSystemId; since: IsoInstant }[];
-    /** Whether the run holds an `attempting` (fenced, unsettled) write intent. */
     writeInFlight?(runId: string): boolean;
-    /** An unchanged key skips the live-run read. */
     changeKey?(): number | undefined;
     checkDaySources?: CheckQueueDaySources;
     nextDuoLeaseExpiry?(nowMs: number): number;
@@ -75,7 +66,6 @@ export interface QueueProjectionReadDeps {
     getReceipt(runId: string): RunEvidenceReceipt | undefined;
 
     canonicalPerson?(runId: string): RunSummary["person"];
-    /** Whether an assistant start command created this run; a fold patch reads the command facts without validating them. */
     startedByAssistant?(runId: string, read?: "served" | "fold"): boolean;
 
     latestCheckpoint(
@@ -105,10 +95,8 @@ export type RunQueueProjectionChange =
   | { readonly kind: "snapshot"; readonly cursor: ProjectionCursor; readonly position: number;
       readonly statusCandidate?: { readonly day: string; readonly replacement: QueueSurfaceWire } }
   | { readonly kind: "generation"; readonly cursor: ProjectionCursor }
-  /** Runs whose timeline records an ingest folded, notes included, that no patch or snapshot of that ingest carried. */
   | { readonly kind: "runs"; readonly runIds: readonly RunId[]; readonly position: number };
 
-/** Where main's fold stood when the lane's position was reached. */
 export type FoldCursor = { readonly state: "at"; readonly cursor: number } | { readonly state: "ahead" | "evicted" };
 
 export interface CachedQueueDay {

@@ -15,7 +15,6 @@ import { liveRunDigest, liveRunFactsOf, type LiveRunFacts, type QueueWorkerAutho
 
 type DayPatch = { day: string; patch: z.infer<typeof DashboardDayPatchSchema> };
 
-/** One snapshot's runs, the row read over them and the runs a refresh reaches. */
 interface PublicationRead {
   readonly byId: ReadonlyMap<string, RunRecord>;
   readonly children: ReadonlyMap<string, readonly RunRecord[]>;
@@ -38,7 +37,6 @@ function addAncestors(ids: Set<string>, runId: string, runs: ReadonlyMap<string,
   }
 }
 
-/** A run row without the fields a heartbeat rewrites. */
 function heartbeatFreeRow(run: RunRecord | undefined): string | undefined {
   return run === undefined ? undefined : JSON.stringify({ ...run, version: 0, updatedAt: "", lifecycle: { ...run.lifecycle, heartbeatAt: undefined } });
 }
@@ -49,26 +47,22 @@ function queueRunOrder(left: RunRecord, right: RunRecord): number {
     || left.envelope.runId.localeCompare(right.envelope.runId);
 }
 
-/** Canonical membership at the last admitted Queue journal position. */
 class PublicationRunIndex {
   readonly runs = new Map<string, RunRecord>();
   readonly #children = new Map<string, Map<string, RunRecord>>();
   readonly #digests = new Map<string, bigint>();
   readonly #claimed = new Set<string>();
   #sum = 0n;
-  // A child's parent link and visibility are fixed at creation, so authenticated facts stay valid while it keeps its parent.
   readonly #parents = new Map<string, QueueParent>();
 
   constructor(runs: readonly RunRecord[]) {
     for (const run of runs) this.#replace(run.envelope.runId, run);
   }
 
-  /** Refreshed runs and ancestors, substantive changes, and revisions that moved only on a heartbeat. */
   refresh(runIds: readonly string[], reader: RunReader): { affected: Set<string>; moved: boolean; heartbeats: string[] } {
     const affected = new Set(runIds);
     const heartbeats: string[] = [];
     let moved = false;
-    // A removed row no longer tells us which ancestor used to include it.
     for (const id of runIds) addAncestors(affected, id, this.runs);
     for (const id of affected) {
       const current = reader.read(id);
@@ -76,7 +70,6 @@ class PublicationRunIndex {
       const former = this.runs.get(id);
       if (heartbeatFreeRow(former) !== heartbeatFreeRow(run)) moved = true;
       else if (run !== undefined && former !== undefined && former.version !== run.version) {
-        // Only a held claim heartbeats; an unclaimed revision such as an OCR review edit is substantive.
         if (runClaim(former) !== undefined && runClaim(run) !== undefined) heartbeats.push(id);
         else moved = true;
       }
@@ -102,7 +95,6 @@ class PublicationRunIndex {
     return false;
   }
 
-  /** Parent facts for these runs; only a run the index has not authenticated yet reaches the authority's family read. */
   parentsOf(runs: readonly RunRecord[], authority: QueueProjectionReadDeps["authority"]): Map<string, QueueParent | null> {
     const missing = runs.flatMap(run => run.envelope.parent === undefined || this.#parents.has(run.envelope.runId) ? [] : [run.envelope]);
     if (missing.length > 0) {
@@ -121,7 +113,6 @@ class PublicationRunIndex {
     return [...(this.#children.get(id)?.values() ?? [])].sort(queueRunOrder);
   }
 
-  /** Replaces this run's fingerprint term, claim and authenticated parent fact. */
   #account(id: string, run: RunRecord | undefined): void {
     const former = this.runs.get(id)?.envelope.parent, next = run?.envelope.parent;
     if (run === undefined || former?.runId !== next?.runId || former?.edgeId !== next?.edgeId) this.#parents.delete(id);
@@ -153,13 +144,11 @@ class PublicationRunIndex {
   }
 }
 
-/** What one refresh decided to publish. */
 class PublicationPass {
   snapshotNeeded: boolean;
   batchChanged = false;
   dependentRowsChanged = false;
   crossDay = false;
-  // A claim's revision belongs to its own row and actions.
   heartbeat = false;
   statusCandidate?: { day: string; replacement: QueueSurfaceWire };
   readonly patches: DayPatch[] = [];
@@ -169,7 +158,6 @@ class PublicationPass {
   }
 }
 
-/** The refreshed runs with their ancestors and their direct children. */
 function affectedRuns(runIds: readonly string[], byId: ReadonlyMap<string, RunRecord>,
   children: ReadonlyMap<string, readonly RunRecord[]>): Set<string> {
   const affected = new Set(runIds);
@@ -194,10 +182,8 @@ function scopedPublicationRead(deps: QueueProjectionReadDeps, index: Publication
   return { byId: index.runs, children, read, affected, fold: true };
 }
 
-/** The served row at the run's new revision, or undefined when the row carries a revision a restamp cannot move. */
 function restampedRow(held: string, run: RunRecord): object | undefined {
   const row = QueueSurfaceWireSchema.parse(JSON.parse(held));
-  // A parked-write check names the run version it was projected at.
   if (row.actions.some(action => action.kind === "command" && action.checkTarget !== undefined)) return undefined;
   const expectedVersion = run.version;
   return { ...row, rowRevision: expectedVersion, updatedAt: run.updatedAt,
@@ -206,12 +192,10 @@ function restampedRow(held: string, run: RunRecord): object | undefined {
       : action.navigate.kind === "rerun" ? { ...action, navigate: { ...action.navigate, expectedVersion } } : action) };
 }
 
-/** A holder's change can move its unrefreshed children's links and actions; the day read serves them together. */
 function markDependentRows(pass: PublicationPass, children: readonly RunRecord[], affected: ReadonlySet<string>): void {
   if (children.some(child => !affected.has(child.envelope.runId))) pass.dependentRowsChanged = true;
 }
 
-/** Whether a holder above the run, up to its linked parent, sits on another day. */
 function crossesDay(run: RunRecord, day: string, { byId, read }: PublicationRead): boolean {
   let crosses = false;
   let holder = run;
@@ -230,7 +214,6 @@ interface QueuePublicationPorts {
   position(): number;
 }
 
-/** The rows the Queue last published and the patches or snapshot a refresh publishes next. */
 export class QueuePublications {
   readonly #rows = new Map<string, { status: QueueSurfaceWire["status"]; surface?: string }>();
   #index?: PublicationRunIndex;
@@ -262,7 +245,6 @@ export class QueuePublications {
     return undefined;
   }
 
-  /** The rows a day read served, as the subscriber now holds them; worker authority can publish a status before its spans arrive. */
   recordDay(day: string, surfaces: readonly PublishedSurface[]): void {
     for (const { runId, status, startedAt, row } of surfaces) {
       if (searchPartitionDay(new Date(startedAt)) !== day) continue;
@@ -271,7 +253,6 @@ export class QueuePublications {
     }
   }
 
-  /** The day changes a refresh publishes, each with its own cursor in emission order. A snapshot carries every run. */
   changes(runIds: readonly string[], workerChanged: boolean): RunQueueProjectionChange[] {
     return this.#deps.reader.withRunTreeSnapshot([], () => {
       const runs = listCanonicalRuns(this.#deps.reader, "live");
@@ -292,11 +273,9 @@ export class QueuePublications {
     const { affected, moved, heartbeats } = index.refresh(runIds, this.#deps.reader);
     const pass = new PublicationPass(false);
     if (hadDaySnapshot || index.someRunOrChild(affected, requiresDaySnapshot)) {
-      // Read whenever this branch runs, so an unchanged revision covers every commit since its last fold.
       const evidence = this.#deps.authority.runEvidenceRevision?.();
       const served = moved || evidence === undefined || evidence !== this.#evidence;
       this.#evidence = evidence;
-      // The day read authenticates the record group and publishes its linked rows at one cursor.
       if (served) {
         for (const id of affected) this.#rows.delete(id);
         pass.snapshotNeeded = true;
@@ -308,7 +287,6 @@ export class QueuePublications {
     return this.#publish(pass, () => index.facts(), false);
   }
 
-  /** A heartbeat moves only revisions, so the served row is restamped without reading the run's family; an unserved row takes the day read. */
   #restampHeartbeats(pass: PublicationPass, index: PublicationRunIndex, heartbeats: readonly string[]): void {
     pass.heartbeat = true;
     for (const id of heartbeats) {
@@ -336,8 +314,6 @@ export class QueuePublications {
     const children = scope.children.get(runId) ?? [];
     const replacement = projectQueueRow({ run, children, read: scope.read, deps: this.#deps, ...(scope.fold === true ? { fold: true as const } : {}) }).surface;
     if (this.#batchMoved(replacement)) {
-      // A row refresh can beat the poll. Its batch facts must move together
-      // for all members, never leak a new revision through one row patch.
       pass.batchChanged = true;
       pass.snapshotNeeded = true;
     }
@@ -375,7 +351,6 @@ export class QueuePublications {
     const snapshotOnly = pass.batchChanged || pass.dependentRowsChanged || pass.crossDay || (pass.patches.length > 1 && !pass.heartbeat);
     if (snapshotOnly) pass.snapshotNeeded = true;
     if (pass.snapshotNeeded) this.#workers.recordSnapshot(runs());
-    // Each emitted change takes its own cursor, in emission order.
     const position = this.#ports.position();
     const changes: RunQueueProjectionChange[] = snapshotOnly ? []
       : pass.patches.map(patch => ({ kind: "patch" as const, cursor: this.#ports.takeCursor(), position, ...patch }));

@@ -42,16 +42,12 @@ interface RunQueueProjectionDeps extends QueueActivityDeps {
   readonly timeline: TimelineRepository;
   readonly stateRoot: string;
   readonly appVersion: string;
-  /** One fingerprint over the registered descriptor set — ref workflow-model's skew tripwire. */
   readonly descriptorSetHash: Fingerprint;
   readonly scheduleRebuild?: (rebuild: () => void) => void;
-  /** Builds the day on the navigation lane; without it the day is built here. */
   readonly dayLane?: DashboardDayLane;
-  /** A lane's replica serves days and publishes nothing: an ingest only invalidates its cached days. */
   readonly replica?: true;
 }
 
-/** The Queue and Logs projection: it wires its private owners together and serves their reads and changes. */
 export class RunQueueProjection {
   readonly #deps: RunQueueProjectionDeps;
   readonly #listeners = new Set<(change: RunQueueProjectionChange) => void>();
@@ -119,12 +115,10 @@ export class RunQueueProjection {
     return this.#fold.cursor();
   }
 
-  /** Advance the sequence for one envelope and name its cursor. */
   takeCursor(): ProjectionCursor {
     return this.#fold.takeCursor();
   }
 
-  /** The authority change position published by the Queue observer. */
   position(): number {
     return this.#fold.position();
   }
@@ -166,7 +160,6 @@ export class RunQueueProjection {
     this.reconcileWorkerAuthority();
   }
 
-  // Reconcile live leases independently of span ingestion; lifecycle changes need not emit spans.
   reconcileWorkerAuthority(): void {
     if (this.#fold.health().state === "degraded") return;
     try {
@@ -182,12 +175,10 @@ export class RunQueueProjection {
     }
   }
 
-  /** Worker authority can publish a run's new status before its spans arrive. */
   recordPublishedDay(day: string, surfaces: readonly PublishedSurface[]): void {
     this.#publications.recordDay(day, surfaces);
   }
 
-  /** Rebuild log presentation from its own retained events. */
   rebuildFromTimeline(): void {
     this.#logs.rebuild();
   }
@@ -200,7 +191,6 @@ export class RunQueueProjection {
     this.#notify({ runIds: [runId], workerChanged: false });
   }
 
-  /** Who started the run and the title it was queued under, from its admission fact. */
   admission(run: RunRecord): ReturnType<typeof runStatePresentation>["admission"] {
     return runStatePresentation(run, this.#deps.authority.runStateFacts).admission;
   }
@@ -228,7 +218,6 @@ export class RunQueueProjection {
     for (const listener of this.#listeners) listener(change);
   }
 
-  /** Publishes day changes and reports which runs they carried. A snapshot carries every run. */
   #notify(affected: { runIds: readonly string[]; workerChanged: boolean }): void {
     if (affected.workerChanged) this.#dayCache.clear();
     else this.#dayCache.invalidate(affected.runIds);
@@ -244,15 +233,10 @@ export class RunQueueProjection {
     return this.#dayCache.read(day);
   }
 
-  /**
-   * The cursor that names main's fold at the lane's position `T`. A batched fold that passed `T` names the cursor before
-   * that batch, so its envelopes replay above the baseline. `ahead` until main folds `T`; `evicted` once its marks are gone.
-   */
   foldCursor(position: number): FoldCursor {
     return this.#fold.foldCursor(position);
   }
 
-  /** Settles once main's fold has reached `position`; a rebuild that moves past it also settles it. */
   whenFolded(position: number, signal?: AbortSignal): Promise<void> {
     return this.#fold.whenFolded(position, signal);
   }
@@ -261,7 +245,6 @@ export class RunQueueProjection {
     return this.#dayReads.buildLaneDay(day);
   }
 
-  /** A lane replica's days were built with the process facts main sent before; none of them is served again. */
   processFactsChanged(): void {
     this.#dayCache.clear();
   }

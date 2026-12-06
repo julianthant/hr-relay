@@ -7,7 +7,6 @@ import { IsoInstantSchema, LocalDateSchema, ProjectionCursorSchema, RunIdSchema,
 import { ProjectionDegradedError } from "../../commands/refusals.js";
 import type { FoldCursor, RunQueueProjectionHealth } from "./projection-types.js";
 
-/** A served row's identity, status and JSON: what main records as published from a day it did not build itself. */
 const PublishedSurfaceSchema = z.strictObject({ runId: RunIdSchema, status: QueueStatusSchema, startedAt: IsoInstantSchema, row: z.string().min(2).optional() });
 export type PublishedSurface = z.infer<typeof PublishedSurfaceSchema>;
 
@@ -29,31 +28,25 @@ export function queueRowBasis(row: QueueSurfaceWire): z.infer<typeof QueueRowBas
 }
 
 const LaneDayFactsSchema = z.strictObject({
-  /** The timeline position the day's fold reached, in the snapshot its rows were read in. */
   position: z.number().int().nonnegative(),
   surfaces: z.array(PublishedSurfaceSchema),
-  /** Whether this read built the day, rather than reusing one it had cached. */
   built: z.boolean(),
   patchBasis: QueuePatchBasisSchema.optional(),
 });
 type LaneDayFacts = z.infer<typeof LaneDayFactsSchema>;
-/** The day without main's envelope stamp. The lane never names a projection cursor or generation. */
 type UnstampedDayWire = Omit<DashboardDayWire, "projectionGeneration" | "snapshotCursor">;
 
-/** The lane body: `{"d":<unstamped day>,"f":<facts>}`, serialized once where it was built. */
 function laneDayBody(day: DashboardDayWire, facts: Omit<LaneDayFacts, "patchBasis">): { d: UnstampedDayWire; f: LaneDayFacts } {
   const { projectionGeneration: _generation, snapshotCursor: _cursor, ...unstamped } = day;
   const { queueSurfaces, attemptHistory, monthCounts, workflowCounts, statusCounts, ...shared } = unstamped;
   return { d: unstamped, f: { ...facts,
     patchBasis: { counts: { monthCounts, workflowCounts, statusCounts }, rows: queueSurfaces.map(queueRowBasis),
-      // Attempt times are validated against each row. Their membership and order are independent facts.
       shared: queueFingerprint([shared, monthCounts, attemptHistory?.map(entry => entry.runId)]) } } };
 }
 
 const LANE_DAY_HEAD = "{\"d\":";
 const LANE_DAY_FACTS = ",\"f\":";
 
-/** Splits a lane body without parsing the day: the facts are the body's last member, and no key inside them is `f`. */
 export function decodeLaneDay(body: string): { dayJson: string; facts: LaneDayFacts } {
   const split = body.lastIndexOf(LANE_DAY_FACTS);
   if (!body.startsWith(LANE_DAY_HEAD) || !body.endsWith("}") || split <= LANE_DAY_HEAD.length) throw new Error("queue-day-lane-body-unverified: frame");
@@ -61,36 +54,25 @@ export function decodeLaneDay(body: string): { dayJson: string; facts: LaneDayFa
   return { dayJson: body.slice(LANE_DAY_HEAD.length, split), facts };
 }
 
-/**
- * Main's stamp, spliced into the lane's day after its two leading members, in the wire's own key order. A body whose
- * leading members are not exactly this day and descriptor set is refused, never re-serialized.
- */
 function stampDashboardDay(dayJson: string, stamp: Readonly<{ day: string; descriptorHash: string; generation: number; cursor: DashboardDayWire["snapshotCursor"] }>): string {
   const head = `{"day":${JSON.stringify(stamp.day)},"descriptorHash":${JSON.stringify(stamp.descriptorHash)},`;
   if (!dayJson.startsWith(head) || !dayJson.endsWith("}")) throw new Error("queue-day-lane-body-unverified: head");
   return `${head}"projectionGeneration":${JSON.stringify(stamp.generation)},"snapshotCursor":${JSON.stringify(stamp.cursor)},${dayJson.slice(head.length)}`;
 }
 
-/** The navigation lane's day read, as the projection calls it. */
 export type DashboardDayReadOptions = Readonly<{ slot?: Readonly<{ subscriberId: string; slot: string }>; signal?: AbortSignal; initialSnapshot?: true }>;
 export interface DashboardDayLane {
   read(day: string, request: DashboardDayReadOptions): Promise<Readonly<{ body: string; processRevision: number | null }>>;
-  /** The current process-facts revision; a reply built at another revision is discarded. */
   processRevision(): number;
 }
 
-/** A day read at a dispatch: its body, the generation and cursor main held when it asked, and whether it still holds. */
 export interface DashboardDayRead {
   readonly dayJson: string;
   readonly facts: LaneDayFacts;
   readonly generation: number;
-  /** The cursor main held when it asked; everything main published at or below it is in the day. */
   readonly dispatchCursor: number;
-  /** Built from main's own fold in the dispatching turn, so it is framed at its dispatch cursor with no fold mapping. */
   readonly foldedHere: boolean;
-  /** The day as built here, stamped at the dispatch cursor; a lane read carries none. */
   readonly wire: DashboardDayWire | undefined;
-  /** False once the projection generation or the process facts moved past the read. */
   current(): boolean;
 }
 
@@ -112,12 +94,10 @@ export class QueueDayReads {
     private readonly projection: QueueDayReadProjection,
   ) {}
 
-  /** The replica calls this inside the navigation lane's read snapshot. */
   buildLaneDay(day: string): { d: UnstampedDayWire; f: LaneDayFacts } {
     return this.#localDay(day).body;
   }
 
-  /** Without a lane the day is built here in the dispatching turn. */
   requestDashboardDay(day: string, request: DashboardDayReadOptions): DashboardDayRead | Promise<DashboardDayRead> {
     const health = this.projection.health();
     if (health.state === "degraded") {
@@ -148,7 +128,6 @@ export class QueueDayReads {
       cursor: ProjectionCursorSchema.parse(`pc:${String(cursor)}`) });
   }
 
-  /** A read overtaken by generation or process facts gets at most three attempts. */
   async servedDashboardDay(day: string, request: Omit<DashboardDayReadOptions, "initialSnapshot">): Promise<string> {
     const parsedDay = LocalDateSchema.parse(day);
     for (let attempt = 1; ; attempt++) {

@@ -23,7 +23,6 @@ import { composeQueueSummaries } from "./queue-summaries.js";
 type ProjectionInput = Parameters<typeof createRunQueueProjection>[0];
 type ProjectionAuthority = ProjectionInput["authority"];
 
-/** The store reads and process facts a queue projection reads, over one connection. */
 function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader: Pick<RunRecordService, "read" | "list" | "withRunTreeSnapshot">;
   descriptors: ProjectionInput["descriptors"];
   workerMembers?: () => readonly WorkerMemberView[]; workerStartupPending?: (workflowId: string) => boolean;
@@ -35,7 +34,6 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
   const runEvidenceRevision = database.trackAuthorityTables(["run_state_facts", "run_checkpoints", "gate_results", "run_failures", "run_receipts", "deleted_runs",
     "ocr_review_revisions", "ocr_approved_snapshots"], "poll-hint");
   let assistantRuns: { revision: number; ids: ReadonlySet<string>; validated: boolean } | undefined;
-  // Peer heartbeats leave the command facts read last current; only a served read validates them.
   const assistantStarted = (runId: string, validate: boolean): boolean => {
     const revision = commandsHint();
     if (revision !== undefined && assistantRuns?.revision === revision && (assistantRuns.validated || !validate)) return assistantRuns.ids.has(runId);
@@ -89,7 +87,6 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
 const readableDescriptors: ProjectionInput["descriptors"] = { resolve: id => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor };
 const WORKFLOW_IDS = Object.freeze(READABLE_WORKFLOW_MODULES.map(module => module.descriptor.id));
 
-/* ── process facts ───────────────────────────────────────────────────────── */
 
 const exitBase = { code: z.number().int().nullable(), signal: z.string().nullable(), at: z.string().min(1), settlement: z.enum(["settled", "failed"]) };
 const WorkerExitFactSchema = z.discriminatedUnion("outcome", [
@@ -112,7 +109,6 @@ const WorkerMemberViewSchema = z.strictObject({
   exit: WorkerExitFactSchema.optional(),
   held: z.enum(["exit-unobserved", "kill-undelivered"]).optional(),
 });
-/** What main alone knows: its worker pool's members and which workflows are still starting them. */
 const ProcessFactsSchema = z.strictObject({ workers: z.array(WorkerMemberViewSchema), startupPending: z.array(WorkflowIdSchema),
   sampleSessions: z.array(z.strictObject({ slot: WorkerSlotRecordSchema,
     leases: z.array(z.strictObject({ system: BrowserSystemIdSchema, since: IsoInstantSchema })) })).optional() });
@@ -129,7 +125,6 @@ function exitOf(exit: z.infer<typeof WorkerExitFactSchema> | undefined): WorkerM
   }
 }
 
-/** The facts main sent, admitted back into the views the projection reads. */
 function admitProcessFacts(input: unknown): ProcessFacts {
   const parsed = ProcessFactsSchema.parse(input);
   const workers = parsed.workers.map((view): WorkerMemberView => ({ member: view.member, lifetimeId: view.lifetimeId, version: view.version,
@@ -139,9 +134,7 @@ function admitProcessFacts(input: unknown): ProcessFacts {
     ...(parsed.sampleSessions === undefined ? {} : { sampleSessions: parsed.sampleSessions }) };
 }
 
-/* ── the lane's replica ──────────────────────────────────────────────────── */
 
-/** The package version the replica reports; read in the lane, where this module is loaded from the file system. */
 const laneAppVersion = (): string => z.object({ version: z.string().min(1) })
   .parse(JSON.parse(readFileSync(new URL("../../../../../package.json", import.meta.url), "utf8"))).version;
 const LANE_DESCRIPTOR_SET_HASH = descriptorSetHash(DESCRIPTORS.map(descriptor => descriptor.contractFingerprint));
@@ -149,16 +142,13 @@ const LANE_DESCRIPTOR_SET_HASH = descriptorSetHash(DESCRIPTORS.map(descriptor =>
 interface LaneReplica {
   readonly projection: RunQueueProjection;
   readonly state: {
-    /** The read's instant: the replica folds and builds at main's dispatch time. */
     at: Clock;
     facts: ProcessFacts;
-    /** The facts as main sent them, for the days the replica cached; undefined until a read sends them. */
     factsKey: string | undefined;
   };
 }
 const replicas = new WeakMap<AuthorityDatabase, LaneReplica>();
 
-/** One state projection per lane connection. */
 function laneReplica(context: LaneWarmContext): LaneReplica {
   const held = replicas.get(context.history);
   if (held !== undefined) return held;
@@ -194,7 +184,6 @@ const QueueDayArgsSchema = z.strictObject({
   day: LocalDateSchema,
 });
 
-/** Queue and Sessions build the replica from authority inside the day's snapshot. */
 export const queueDayRead = defineLaneRead(import.meta.url, "dashboard-queue-day", {
   lane: "navigation", priority: "interactive", processFacts: true, args: QueueDayArgsSchema, sourceProof: "per-read",
   run(context, { day }) {
@@ -215,7 +204,6 @@ export const queueDayRead = defineLaneRead(import.meta.url, "dashboard-queue-day
   },
 });
 
-/** Main's side of the lane day: the process facts it sends, under a revision that moves whenever they change. */
 function createDayLane(lanes: DashboardReadLanes, workerMembers: () => readonly WorkerMemberView[],
   workerStartupPending: (workflowId: string) => boolean, samples?: Pick<CopySamples, "dayFacts">): DashboardDayLane {
   let revision = 0, held: string | undefined;
@@ -238,9 +226,7 @@ function createDayLane(lanes: DashboardReadLanes, workerMembers: () => readonly 
 export function createOperatorProjection(input: Omit<ProjectionInput, "authority" | "timeline" | "assistantUsage" | "dayLane" | "replica"> & { database: AuthorityDatabase; workerMembers?: () => readonly WorkerMemberView[];
   timeline?: ProjectionInput["timeline"];
   workerStartupPending?: (workflowId: string) => boolean; reader: Pick<RunRecordService, "read" | "list" | "withRunTreeSnapshot">;
-  /** With lanes, the day is built on the navigation lane from its replica; the pool's members are then required. */
   readLanes?: DashboardReadLanes;
-  /** A copy's sample Sessions cards, served beside the durable worker slots. */
   samples?: Pick<CopySamples, "slots" | "leases" | "dayFacts"> }) {
   const { stateRoot, clock, appVersion, descriptorSetHash: setHash, ledger, database, descriptors } = input;
   let dayLane: DashboardDayLane | undefined;
