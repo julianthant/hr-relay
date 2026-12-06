@@ -9,7 +9,7 @@ import type { ClearRunHistoryRequest } from "../../../../models/dashboard/run-hi
 import { parseDashboardWorkflowSources, servesWorkflowRuns } from "../../../../models/config/dashboard-workflow-sources.js";
 import { createOcrStartReadiness } from "../../../runs/start/ocr-readiness.js";
 import { WorkerPoolMemberSchema } from "../../../../models/run/worker-slot.js";
-import { requireStoppedPool, WorkerPoolError, WorkerSetupRefusedError, type WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
+import { WorkerPoolError, WorkerSetupRefusedError, type WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import { LOCAL_OPERATOR_ACTOR_ID, WorkerIdSchema } from "../../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { createCopyAssistantAccess } from "../../../accounts/assistant-api-key-account.js";
@@ -74,6 +74,8 @@ import { composeDashboardTimeline } from "./timeline.js";
 import { foldOnlyTimeline, openMainThreadTimelineLog } from "./timeline-log-views.js";
 import { createCanaryStartAdmission } from "./canary-start.js";
 import { composeWorkerPool,productionWorkerLaunch,realWorkerProcessSpawner } from "./worker-process.js";
+import { closingSharedBrowser, createWorkflowBrowserServer } from "../../../runtime/browser/workflow-browser-server.js";
+import { authorizeWorkflowBrowser, createBrowserControlAdmissions } from "./workflow-browser-scope.js";
 import { composeWriteSafety,prepareWriteSafety } from "./write-safety.js";
 import { readCommittedRunNotes, readRunPanel } from "../../../runs/queries/run-detail.js";
 import { failureStatus } from "../../../transports/http/routes/failure-status.js";
@@ -84,7 +86,6 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const staticBundle = frontend === "built-bundle"
     ? await openStaticBundle(join(repoRoot, "dist", "dashboard"), repoRoot)
     : undefined;
-
   let wakeForWork: (workflowId: string) => void = () => undefined;
   const resources = prepareDashboardRuntime(input, startupCleanups, custody, environment, staticBundle, workflowId => wakeForWork(workflowId));
   const { settingsProcesses, logWriter, stopLogWriter } = resources;
@@ -113,10 +114,8 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     context.assertCurrent();
     return { commandId: request.commandId };
   };
-
   const { noteWriter, stopTimeline, diagnosticRetentionTimer } = composeDashboardTimeline({ database, clock, loggingRepository, projection,
     startupCleanups, admission, readLanes, logs: logWriter, lifecycle, debugEvents });
-
   const reportSupervisorFault = (error: Error, origin?: Readonly<{ workerId: string; pid?: number }>): void => {
     if (error instanceof RunWorkerStartupError && error.cause instanceof WorkerSetupRefusedError) return;
     if (error instanceof WorkerSetupRefusedError) {
@@ -139,15 +138,19 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const assertAssistantEffect = (commandId: string): void => { composedAssistant.assertEffect(commandId); };
   profile.runtime.activity.beginSupervisorConstruction(profile.token);
   const nominatim = createNominatimGeocodeAdapter({clock});
-  const spawnWorker = realWorkerProcessSpawner(input.lifetimeLock, nominatim, logWriter,
-    assistantAccess === undefined ? undefined : () => assistantAccess.read().mode);
+  const workerScheduler = input.workerProcess?.scheduler ?? createTimeoutDeadlineScheduler(clock), browserControls = createBrowserControlAdmissions();
+  const browser = createWorkflowBrowserServer({ admission, clock, scheduler: workerScheduler, config: resolved.config, secrets: protectedSecrets,
+    duo: createDuoCredentialStore(admission, clock), leases: database.authority.duoCeremonyLeases, authorize: authorizeWorkflowBrowser({ snapshot: () => workers.pool.snapshot(), controlAdmitted: browserControls.admitted, database, resolve: id => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor }),
+    onFault: error => reportSupervisorFault(error instanceof Error ? error : new Error("Shared browser host failed", { cause: error })) });
+  const spawnWorker = realWorkerProcessSpawner(input.lifetimeLock, nominatim, logWriter, { browser,
+    ...(assistantAccess === undefined ? {} : { readOcrMode: () => assistantAccess.read().mode }) });
   const workers = composeWorkerPool({
     admission,
     sessionGeneration: context.profileEpoch,
     profileRoot: resolved.config.paths.browserProfileRoot,
     database,
     clock,
-    scheduler: input.workerProcess?.scheduler ?? createTimeoutDeadlineScheduler(clock),
+    scheduler: workerScheduler,
     maxWorkers: resolved.config.concurrency.defaultWorkers,
     ids,
     launch: input.workerProcess?.launch ?? productionWorkerLaunch(repoRoot, env, frontend === "vite-dev"),
@@ -158,14 +161,14 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     onStopChannelClosed: error => { void debugEvents.emit({ category: "worker", phase: "settled", correlationId: randomUUID(), area: "supervisor",
       reason: "stop-channel-closed", code: (error as NodeJS.ErrnoException).code }); },
     preflight: runtimePreflight,
-    assertAssistantEffect,
+    assertAssistantEffect, browserControl: browserControls.during,
   });
   snapshotWorkers = () => workers.pool.snapshot();
   wakeForWork = workers.pool.wakeForWork;
-  profile.runtime.activity.bindSupervisor(profile.token, workers.pool);
+  profile.runtime.activity.bindSupervisor(profile.token, closingSharedBrowser(workers.pool, browser));
   const stopWorkerControl = requiredClosure(async () => {
     try {
-      requireStoppedPool(await workers.pool.stopAll("shutdown"));
+      await closingSharedBrowser(workers.pool, browser).stopAll("shutdown");
       await nominatim.stop();
     } finally { await stopLogWriter(); }
   });
@@ -178,7 +181,6 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   await artifactReader.ready;
   const { intakeParser, intakeProjections, trustReads, runDetailDeps } = composeWriteSafety({ database, lifecycle, history, reader, stateRoot, projection, workerMembers, artifacts, artifactReader, readLanes, waitForLogBatch: logWriter.waitForPending, timeline: openMainThreadTimelineLog(history.authority.timelineEvents, stateRoot, admission.profileBinding, close => startupCleanups.push(requiredClosure(close))),
     operatorName: () => { assertCurrent(); return readAdmittedProfileIdentity(machineAdmission, admission).displayName; } });
-
   const explorerBoundary = composeExplorer({ clock, descriptorSetHash: setHash });
 
   const assistantDescriptors = DESCRIPTORS.filter(descriptor => servesWorkflowRuns(workflowSources[descriptor.id]));
@@ -412,7 +414,6 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     "workbook_library", "workbook_library_state", "workbook_payloads",
     "workbook_types", "workflow_workbook_selections",
   ]);
-
   const shell = composeShell({ workbookCompatibility: workflows => workbookLibrary.compatibility(workflows), database, readLanes, projection, activity: reports, readActivityDocument, clock, ids, artifacts, descriptors,
     actorLabel: () => {
       assertCurrent();

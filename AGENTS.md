@@ -6,10 +6,11 @@ Relay runs HR workflows for internal staff from one local dashboard. Follow the 
 the [codebase map](docs/reference/codebase-structure.md) and every rule in this file and the nearest folder `AGENTS.md`.
 Read the [README](README.md) and the [terminology reference](docs/reference/terminology.md) for the product and its words.
 
-- Work only on the "HR Relay Roadmap" issue named in your spec. Report progress, commits, check results,
-  unrun obligations and open decisions to the coordinator for the project item.
-- Keep per-task evidence in the main checkout's ignored `.work/`. Use absolute paths from worktrees. Never commit
-  scratch files. Delete evidence at merge. Read `.work/operations.md` for machine roles, slots and ports.
+- Work only on the "HR Relay Roadmap" issue named in your spec. Report progress, commits, check results, unrun obligations and open decisions to the coordinator for the project item.
+- Keep task material in the main checkout's ignored `.work/`. Use absolute paths from worktrees. Never commit scratch files. Read `.work/operations.md` for machine roles, slots and ports.
+  - `.work/` holds only `operations.md` (kept current), `specs/<feature>.md` (removed when the feature's last ticket merges), `evidence/<feature>/<lane>/` (removed when the ticket merges or closes), `handoffs/` (orchestrator; keep the latest), `research/<topic>.md` (removed when its decision lands in docs or a ticket) and `verify/` (removed when its run's ticket closes). Nothing sits loose at the top of `.work/`.
+  - Progress and coder handoffs live in `roadmap/tickets/<n>/`. PR bodies, review scratch and temp copies go in the session's temp folder.
+  - Evidence holds masked captures only. Delete an evidence folder on sight when its issue is closed.
 - Keep instructions in `AGENTS.md` only. The root `CLAUDE.md` only imports this file; add no rules there.
 
 ## Setup commands
@@ -36,6 +37,7 @@ Read the [README](README.md) and the [terminology reference](docs/reference/term
   `console.*` in `src/`. Add failure codes and display text together in
   `src/models/failures/error-catalog.ts`.
 - Generate derived files through their source, never by hand.
+- Write no comments. When you touch a file, delete the comments in it. Keep a one-line comment only for a verified fact the code cannot show (an external system's contract, a vendor or platform quirk, or a required ordering), and name where you verified it in the PR body. Before deleting a comment that states required behaviour, enforce that behaviour with a test, type or lint rule in the same PR. Tool directives (lint and type suppressions with their reason, shebangs) are not comments. Reviewers flag every added or kept comment that is not one of these exceptions.
 
 ### Code shape
 
@@ -124,13 +126,11 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
 | Worktree | `~/orca/workspaces/hr-relay/<area>.<slug>` (Orca) |
 | PR title | `<Area>: <what the operator gets>` |
 | Spec | `.work/specs/<feature>.md` |
-| Evidence | `.work/evidence/<feature>/<lane>/`, deleted when the ticket merges |
+| Evidence | `.work/evidence/<feature>/<lane>/`, masked captures only, deleted when the ticket merges or closes |
 
-- Use only the branch prefixes above. Keep the main checkout clean for verified release tags. Work in
-  task worktrees. Keep a ticket on one machine and transfer it only by pushing its branch. Commit before handoff.
+- Use only the branch prefixes above. Keep the main checkout clean for verified release tags. Work in task worktrees. Keep a ticket on one machine and transfer it only by pushing its branch. Commit before handoff.
 - Workers push their own `task/**` and `feasibility/**` branches without asking.
-- Fetch and merge `origin/development` just before the final Task push. Open the Task PR after the reviewer
-  clears the green SHA. Remove the worktree and branch after merge.
+- Fetch and merge `origin/development` just before the final Task push. Open the Task PR after the reviewer clears the green SHA. Remove the worktree and branch after merge.
 - After merging `development`, run `git range-diff` on the reviewed and new ranges against their development bases.
   Check the merge resolution. Carry the PUSH verdict forward only if the diff is identical except for conflict resolution in
   `source-size-ceilings.json`, `module-interfaces.json` or `codebase-structure.md`. Post the summary on the issue and land on green CI at the new head.
