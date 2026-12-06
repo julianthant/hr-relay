@@ -1,6 +1,6 @@
-import { constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { constants, copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { z } from "zod";
 import { TimelinePageRequestSchema, type TimelineEventRecord } from "../../../models/events/timeline.js";
 import { PositiveIntSchema } from "../../../rules/identity/ids.js";
@@ -8,7 +8,7 @@ import { ProfileDatabaseBindingSchema } from "../../../models/profiles/profile.j
 import { FileIdentitySchema } from "../../../models/storage/file-identity.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { RuntimeAdmission } from "../admission/admission.js";
-import { fileStatus, sameDirectory } from "../file-identity.js";
+import { fileChanged, fileStatus, sameDirectory } from "../file-identity.js";
 import { privatePathRejects } from "../private-path.js";
 import { AuthorityDatabase } from "./authority-database.js";
 import { historyArchivePath, readPreviewArchive } from "./isolated-history-store.js";
@@ -29,12 +29,10 @@ export const ReadLaneStartSchema = z.strictObject({
   identity: FileIdentitySchema,
   historyArchive: z.strictObject({ path: z.string().min(1), identity: FileIdentitySchema }).optional(),
   cursorOffset: z.number().int().nonnegative(),
-  /** The navigation lane, and only it, owns the checkpoint-only connection. */
   checkpoint: z.boolean(),
 });
 export type ReadLaneStart = z.infer<typeof ReadLaneStartSchema>;
 
-/** The store and its WAL companions are private single-link files; requireWal holds the worker to an open WAL source. */
 export function readLaneSourceIdentity(path: string, requireWal = false): z.infer<typeof FileIdentitySchema> {
   requireDatabaseSourcePath(path);
   const source = fileStatus(path);
@@ -48,7 +46,6 @@ export function readLaneSourceIdentity(path: string, requireWal = false): z.infe
   return { device: String(source.dev), inode: String(source.ino) };
 }
 
-/** Main thread, at lane start: the record a lane worker admits itself from. */
 export function prepareReadLaneStart(admission: RuntimeAdmission, database: AuthorityDatabase, lane: ReadLaneName): ReadLaneStart {
   const owner = requireRuntimeAdmission(admission);
   owner.assertProfileRuntime();
@@ -68,13 +65,27 @@ type Retain = (resource: Readonly<{ close(): void }>) => void;
 
 // A read-only SQLite connection still creates WAL companions beside its file (sqlite.org/wal.html), so the preview reads private copies.
 function copyStoppedDatabases(stateRoot: string, retain: Retain): string {
+  const archive = relative(stateRoot, historyArchivePath(stateRoot));
   const copy = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-state-")));
   retain({ close: () => { rmSync(copy, { recursive: true, force: true }); } });
-  for (const file of ["state.db", "timeline.db", "dashboard.db", join("files", "imported-history.sqlite")]) {
-    for (const name of [file, `${file}-wal`]) {
-      if (lstatSync(join(stateRoot, name), { throwIfNoEntry: false }) === undefined) continue;
-      mkdirSync(dirname(join(copy, name)), { recursive: true, mode: 0o700 });
-      copyFileSync(join(stateRoot, name), join(copy, name), constants.COPYFILE_EXCL);
+  for (const file of ["state.db", "timeline.db", "dashboard.db", archive]) {
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+      const name = file + suffix, source = join(stateRoot, name);
+      const state = fileStatus(source, true);
+      if (state === undefined) continue;
+      if (!state.isFile() || BigInt(state.nlink) !== 1n || privatePathRejects(source, state, file === archive ? "private" : "group-write")) {
+        throw new Error(`preview-seed-file-unsafe: ${name}`);
+      }
+      if (suffix === "-journal" && BigInt(state.size) !== 0n) throw new Error(`preview-seed-journal-unsettled: ${name}`);
+      if (suffix === "-shm" || suffix === "-journal") continue;
+      const destination = join(copy, name);
+      mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
+      copyFileSync(source, destination, constants.COPYFILE_EXCL);
+      const after = fileStatus(source);
+      if (!sameDirectory({ device: state.dev, inode: state.ino }, { device: after.dev, inode: after.ino })
+        || state.size !== after.size || fileChanged(state) !== fileChanged(after)) {
+        throw new Error(`preview-seed-file-changed: ${name}`);
+      }
     }
   }
   return copy;
@@ -114,7 +125,6 @@ function preparePreviewReadLane(admission: RuntimeAdmission, retain: Retain) {
   return { lane, archiveEvents: archive?.events ?? [] };
 }
 
-/** Worker thread: validates the start record, re-checks its source and issues this isolate's read-lane admission. */
 export function admitReadLane(input: unknown): Readonly<{ start: ReadLaneStart; admission: RuntimeAdmission; assertSource: () => void;
   withProvedSource: <T>(read: () => T) => T }> {
   if (!z.object({ protocol: z.literal(READ_LANE_PROTOCOL) }).safeParse(input).success) throw new Error("read-lane-protocol-mismatch");
@@ -128,10 +138,6 @@ export function admitReadLane(input: unknown): Readonly<{ start: ReadLaneStart; 
   let proving = false;
   const admission = RuntimeAdmission.forReadLane({ stateRoot: start.stateRoot, path: start.path, binding: start.binding,
     assertSource: () => { if (!proving) assertSource(); }, checkpoint: start.checkpoint });
-  /**
-   * One read snapshot, with the source proved when it begins and again before its result is returned, instead of on every
-   * statement: a store replaced during the read still refuses that read's result.
-   */
   const withProvedSource = <T>(read: () => T): T => {
     if (proving) throw new Error("read-lane-source-proof-nested");
     assertSource();
@@ -144,10 +150,6 @@ export function admitReadLane(input: unknown): Readonly<{ start: ReadLaneStart; 
   return Object.freeze({ start, admission, assertSource, withProvedSource });
 }
 
-/**
- * Opens the lane's native read-only connection and, when the host admitted one, the history reader over both histories.
- * The stored binding must equal the start record's, and the source must still be the admitted file after the open.
- */
 export function openReadLane(lane: ReturnType<typeof admitReadLane>, busyTimeoutMs: number): Readonly<{ native: AuthorityDatabase; history: AuthorityDatabase }> {
   const { start, admission, assertSource } = lane;
   const native = AuthorityDatabase.openReadLaneNative(admission, start.path, busyTimeoutMs, start.historyArchive !== undefined);

@@ -496,8 +496,9 @@ The launcher refuses the port and store options unless the profile is `preview`.
 
 A preview backend is its own composition root, `src/backend/app/bootstrap/preview-dashboard.ts`.
 It holds the lifetime lock and serves on loopback. An empty store serves the signed-out profile
-state. A seeded store is admitted and opened read-only, with no migration. Queue, Run Detail,
-Notifications, Search, Calendar and Activity include the bound history archive when present.
+state. For an admitted stopped seed, the backend copies the databases and their WAL files into a
+private temporary directory. It opens the copies read-only and removes them on orderly shutdown.
+Queue, Run Detail, Notifications, Search, Calendar and Activity include the bound history archive when present.
 The preview folds archived spans and retained timeline rows, and serves log search in its own
 process. It also serves profile state, shell bootstrap, the event stream and Preflight. It
 mounts no write route, so it cannot write the store, read a credential, start a browser or start a

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterAll, afterEach, describe, it, vi } from "vitest";
 import { BackfillGapObservationSchema } from "../../../../../src/backend/runs/notifications/backfill-gap.js";
-import { SectionUnavailableError } from "../../../../../src/backend/runs/commands/refusals.js";
+import { SectionUnavailableError, TargetNotFoundError } from "../../../../../src/backend/runs/commands/refusals.js";
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import { readCommittedRunNotes } from "../../../../../src/backend/runs/queries/run-detail.js";
 import {
@@ -43,7 +43,6 @@ afterEach(async () => {
 
 type AvailablePanel = Extract<RunPanel, { state: "available" }>;
 
-/** A whole panel whose detail revision names the store state it was read at. */
 function panelOf(runId: string, rowRevision: number): AvailablePanel {
   const detail = RunDetailWireSchema.parse({
     runId, rowRevision, panelKind: "run",
@@ -63,7 +62,6 @@ interface HeldRead {
   reject(error: unknown): void;
 }
 
-/** A panel reader the test holds open: every read waits until the test settles it. */
 function heldReader() {
   const reads: HeldRead[] = [];
   return {
@@ -76,7 +74,6 @@ function heldReader() {
   };
 }
 
-/** The hub's timers, run only when the test says so. */
 function manualTimers() {
   const timers: { delayMs: number; task: () => void; cancelled: boolean }[] = [];
   return {
@@ -86,13 +83,11 @@ function manualTimers() {
       timers.push(timer);
       return () => { timer.cancelled = true; };
     },
-    /** Runs every live timer scheduled so far, once. */
     fire(): number {
       const due = timers.splice(0).filter(timer => !timer.cancelled);
       for (const timer of due) timer.task();
       return due.length;
     },
-    /** Runs only the oldest live timer. */
     fireOldest(): void {
       const index = timers.findIndex(timer => !timer.cancelled);
       const [timer] = index === -1 ? [] : timers.splice(index, 1);
@@ -142,7 +137,6 @@ async function harness(options: Readonly<{ maxPending?: number; reader?: ReturnT
 const Q = RunIdSchema.parse(uuidOf(1));
 const R = RunIdSchema.parse(uuidOf(2));
 
-/** Two claimed runs on the day: Q and R. */
 function seedTwoRuns(w: DashboardWorld): void {
   queuedEventOf(w, { seed: 1 });
   queuedEventOf(w, { seed: 2 });
@@ -168,7 +162,6 @@ function panelRevisions(rows: readonly StreamRow[]): (number | string)[] {
   return rows.flatMap(row => row.model !== "run-panel" ? [] : [row.value.state === "available" ? row.value.detail.rowRevision : row.value.error.code]);
 }
 
-/** Resolves when `next()` hands something out; `undefined` means the envelope has not been handed out yet. */
 async function settledWithin(promise: Promise<DashboardStreamEnvelope | undefined>): Promise<DashboardStreamEnvelope | "waiting" | undefined> {
   return Promise.race([promise, new Promise<"waiting">(resolve => setTimeout(() => resolve("waiting"), 20))]);
 }
@@ -188,7 +181,7 @@ function rowOf(day: DashboardDayWire | undefined, runId: string) {
 }
 
 describe("dashboard stream run panel rows", () => {
-  it("delivers registered note fields and neutral retained notes on their own stream topics", async () => {
+  it.each([false, true])("delivers registered fields and handles a retained note (owner deleted: %s)", async deleted => {
     const { w, hub, reader, commitNotes } = await harness();
     queuedEventOf(w, { seed: 1 });
     queuedEventOf(w, { seed: 2, workflow: "retired-workflow" });
@@ -207,13 +200,20 @@ describe("dashboard stream run panel rows", () => {
     }
     const registeredNext = registered.next();
     const retainedNext = retained.next();
+    if (deleted) w.authority.records.delete(R);
     commitNotes([Q, R].flatMap(runId => w.timeline.page({ runId }).filter(record => record.payload.kind === "note")));
+    if (deleted) reader.reads[2]?.reject(new TargetNotFoundError("retained run deleted after the note committed"));
     const full = await settledWithin(registeredNext);
     const neutral = await settledWithin(retainedNext);
     assert.ok(typeof full === "object" && full.type === "run-notes");
-    assert.ok(typeof neutral === "object" && neutral.type === "run-notes");
     assert.deepEqual(full.notes.map(({ message, fields }) => ({ message, fields })),
       [{ message, fields: [{ key: field.key, kind: "text", value: field.value }] }]);
+    if (deleted) {
+      assert.ok(typeof neutral === "object" && neutral.type === "change");
+      assert.deepEqual(panelRevisions(neutral.rows), ["TARGET_NOT_FOUND"]);
+      return;
+    }
+    assert.ok(typeof neutral === "object" && neutral.type === "run-notes");
     assert.deepEqual(neutral.notes.map(({ message, fields }) => ({ message, fields })), [{ message: "Unavailable workflow", fields: undefined }]);
   });
 
@@ -280,7 +280,7 @@ describe("dashboard stream run panel rows", () => {
     const first = await hub.connect({ day: DAY });
     const held = snapshotOf(first.initial[1]).cursor;
     first.close();
-    taskEventsOf(w, 1, "searching"); // pc:held+1, a retained row patch for Q
+    taskEventsOf(w, 1, "searching");
 
     const resumed = await hub.connect({ day: DAY, run: R, lastEventId: held, lastProjectionGeneration: w.projection.generation() });
     assert.deepEqual(resumed.initial.map(({ type }) => type), ["hello", "health", "change"], "a resume is live before its replay");
@@ -290,8 +290,6 @@ describe("dashboard stream run panel rows", () => {
     assert.equal(replayed.after, held);
     assert.deepEqual(replayed.rows, [], "row values are never replayed");
 
-    // A live change to R is published while R's handoff panel is being read:
-    // its span's log notice, then the row patch from its step fact.
     taskEventsOf(w, 2, "searching");
     assert.equal(reader.reads.length, 1, "R's live reads wait behind its handoff read");
     reader.reads[0]?.resolve(3);
@@ -320,7 +318,7 @@ describe("dashboard stream run panel rows", () => {
     const first = await hub.connect({ day: DAY });
     const held = snapshotOf(first.initial[1]).cursor;
     first.close();
-    queuedEventOf(w, { seed: 3 }); // a count change: a retained whole-day snapshot marker
+    queuedEventOf(w, { seed: 3 });
 
     const resumed = await hub.connect({ day: DAY, run: R, lastEventId: held, lastProjectionGeneration: w.projection.generation() });
     assert.deepEqual(resumed.initial.map(({ type }) => type), ["hello"]);
@@ -342,11 +340,10 @@ describe("dashboard stream run panel rows", () => {
     const { w, hub, reader } = await harness();
     seedTwoRuns(w);
     const connection = await hub.connect({ day: DAY, run: R });
-    taskEventsOf(w, 2, "a"); // H+1: R moves to revision 3
-    taskEventsOf(w, 2, "b"); // H+2: R moves to revision 4
+    taskEventsOf(w, 2, "a");
+    taskEventsOf(w, 2, "b");
     assert.equal(reader.reads.length, 1, "H+1's read has not started while H's is open");
 
-    // Every read now sees the store at revision 4; none ran early enough to see 3 after 4.
     reader.reads[0]?.resolve(4);
     await vi.waitFor(() => assert.equal(reader.reads.length, 2));
     assert.equal(reader.reads[1]?.signal.aborted, false);
@@ -379,10 +376,10 @@ describe("dashboard stream run panel rows", () => {
     await vi.waitFor(() => assert.equal(reader.reads.length, 1));
     const before = rowOf(w.projection.buildDashboardDayWire(DAY), R);
 
-    taskEventsOf(w, 2, "searching"); // H+1 R's log notice, H+2 replaces R's row
+    taskEventsOf(w, 2, "searching");
     const replaced = rowOf(w.projection.buildDashboardDayWire(DAY), R);
     w.authority.records.delete(R);
-    w.projection.refreshRun(R); // H+3: the whole day, R gone
+    w.projection.refreshRun(R);
     assert.equal(days.length, 0, "nothing reaches the client while the handoff read is held");
 
     for (let index = 0; index < 4; index += 1) {
@@ -437,7 +434,7 @@ describe("dashboard stream run panel rows", () => {
     assert.deepEqual({ code: refused.error.code, retryable: refused.error.retryable }, { code: "DASHBOARD_READ_FAILED", retryable: true });
     assert.equal(health?.type, "health");
     assert.equal(changeOf(queued).day?.target.runId, Q);
-    reader.reads[0]?.resolve(9); // the late result is discarded
+    reader.reads[0]?.resolve(9);
 
     assert.equal(timers.live(), 1, "a retry is scheduled while the key is owed");
     timers.fire();
@@ -462,7 +459,7 @@ describe("dashboard stream run panel rows", () => {
     assert.deepEqual({ code: refused.error.code, retryable: refused.error.retryable }, { code: "SECTION_UNAVAILABLE", retryable: false });
     assert.equal(timers.live(), 0, "a refusal the read returned is not retried");
 
-    taskEventsOf(w, 2, "a"); // the span's log notice reads first, then the row patch
+    taskEventsOf(w, 2, "a");
     await vi.waitFor(() => assert.equal(reader.reads.length, 2));
     reader.reads[1]?.resolve(1);
     await vi.waitFor(() => assert.equal(reader.reads.length, 3));
@@ -537,14 +534,14 @@ describe("dashboard stream run panel rows", () => {
       const { w, hub, reader, timers } = await harness();
       seedTwoRuns(w);
       const owed = await hub.connect({ day: DAY, run: R });
-      timers.fireOldest(); // the handoff read's deadline
+      timers.fireOldest();
       const [snapshot] = await take(owed, 2);
       assert.equal(snapshotOf(snapshot).rows[0]?.value.state, "refused");
       reader.reads[0]?.resolve(9);
 
       const other = await hub.connect({ day: DAY, run: R });
       assert.equal(reader.reads.length, 2, "the new connection's private handoff read");
-      timers.fireOldest(); // the retry, while that read is active
+      timers.fireOldest();
       if (ending === "aborts") other.close();
       else reader.reads[1]?.resolve(5);
 
@@ -592,12 +589,12 @@ describe("dashboard stream run panel rows", () => {
     const { w, hub, reader, timers } = await harness();
     seedTwoRuns(w);
     const owed = await hub.connect({ day: DAY, run: R });
-    timers.fireOldest(); // the handoff read's deadline
+    timers.fireOldest();
     await take(owed, 2);
     reader.reads[0]?.resolve(9);
 
     const first = await hub.connect({ day: DAY, run: R });
-    timers.fireOldest(); // the retry, while the first private handoff is active
+    timers.fireOldest();
     const second = await hub.connect({ day: DAY, run: R });
     reader.reads[1]?.resolve(5);
     await vi.waitFor(() => assert.equal(reader.reads.length, 3));
