@@ -13,6 +13,7 @@ import { runQueuedSpanEvent } from "../../runs/commands/run-queued-span.js";
 import { WorkerSessionClosureUnprovedError, withBoundRunConfigFingerprint } from "../../runtime/workers/worker-sessions.js";
 import { createIpcRouter, type IpcRouter } from "../../runtime/workers/worker-ipc-router.js";
 import { createWorkerChildChannel, createWorkerLogChannel, type WorkerChildChannel } from "../../runtime/workers/worker-child-channel.js";
+import { WorkerPoolError } from "../../runtime/workers/worker-pool.js";
 import { WORKER_LOG_PREFIX, WORKER_MESSAGE_PREFIX, WorkerLogEnableSchema, type WorkerActivity, type WorkerChildMessage } from "../../runtime/workers/worker-messages.js";
 import { sanitizeDebugText } from "../../../rules/redaction/redaction.js";
 import { readFileSync as readBuildFile } from "node:fs";
@@ -42,11 +43,11 @@ import { type RuntimeAdmission } from "../../storage/admission/admission.js";
 import { requireRuntimeAdmission } from "../../storage/admission/admission-identity.js";
 import { hostConfigFacts } from "../../../models/config/host-display.js";
 import { RunRecordService, workerRunLifecyclePort, requireLifecycleApplied } from "../../runs/lifecycle/run-record-service.js";
+import { OcrPublicationRefusedError } from "../../runs/lifecycle/ocr-checkpoint-publication.js";
 import { dirname, join } from "node:path";
 import type { TaskLogger } from "../../../workflow-kit/task.js";
 import { workflowProjections } from "../../../workflow-kit/workflow.js";
 import type { RuntimeIsolation } from "../../../models/config/define-runtime-isolation.js";
-
 import { createWorkerExecution, workerDescriptors, type WorkerExecutionRegistry } from "./worker/execution-registry.js";
 import { runWorkerLoop, WorkerLoopReportSchema, type WorkerLoopReport } from "../../runtime/workers/worker-loop.js";
 import type { DuoCeremonyGateFactory } from "../../runtime/gates/duo-ceremony-gate.js";
@@ -502,7 +503,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
         + "under this worker id",
       );
     }
-
     const paused = (): boolean => database.authority.workerSlots.get(workerId)?.paused === true;
     let stopRequested = false;
     let boundSessions: WorkerSessionManager | undefined;
@@ -751,7 +751,8 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   }
   if (runtimeError !== undefined) {
     if (setupRefusal !== undefined && launch !== undefined) await sendWorkerExitMessage({ kind: "worker-setup-refused", code: setupRefusal.code });
-    else if (runtimeError instanceof WorkerLogChannelError && process.connected)
+    else if ((runtimeError instanceof WorkerLogChannelError || runtimeError instanceof OcrPublicationRefusedError
+      || runtimeError instanceof WorkerPoolError && runtimeError.code === "RUN_READ_UNAVAILABLE") && process.connected)
       await sendWorkerExitMessage({ kind: "worker-failed", code: runtimeError.code }, runtimeError);
     if (runtimeError instanceof Error) throw runtimeError;
     throw new Error(`worker ${workerId} failed with a non-Error value`, { cause: runtimeError });
@@ -759,8 +760,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   if (runtimeReport === undefined) throw new Error(`worker ${workerId} produced no report`);
   return runtimeReport;
 }
-
-async function sendWorkerExitMessage(message: WorkerChildMessage, logFailure?: WorkerLogChannelError): Promise<void> {
+async function sendWorkerExitMessage(message: WorkerChildMessage, failure?: Error): Promise<void> {
   const send = process.send?.bind(process);
   try {
     if (send === undefined || !process.connected) throw new Error("runtime-parent-channel-required");
@@ -768,7 +768,7 @@ async function sendWorkerExitMessage(message: WorkerChildMessage, logFailure?: W
       send(message, undefined, undefined, error => { if (error === null) resolve(); else reject(error); });
     });
   } catch (error) {
-    if (logFailure === undefined) throw error;
-    throw new WorkerLogChannelError(new AggregateError([logFailure, error], "worker-failure-report-undelivered"));
+    if (failure === undefined) throw error;
+    throw new WorkerLogChannelError(new AggregateError([failure, error], "worker-failure-report-undelivered"));
   }
 }

@@ -20,6 +20,12 @@ export function openWorkerSlots(maxWorkers: number, views: readonly WorkerMember
   return maxWorkers - views.filter(view => view.state !== "exited" || view.exit === undefined).length;
 }
 
+export function claimFailure(view: WorkerMemberView | undefined): "RUN_READ_UNAVAILABLE" | "OCR_PUBLICATION_REFUSED" | undefined {
+  const exit = view?.exit;
+  if (exit?.outcome !== "crashed") return undefined;
+  return exit.failureCode === "RUN_READ_UNAVAILABLE" || exit.failureCode === "OCR_PUBLICATION_REFUSED" ? exit.failureCode : undefined;
+}
+
 function isRunnable(authority: AuthorityDatabase["authority"], run: RunRecord, workflowId: string): boolean {
   return run.lifecycle.state === "queued" && run.pause === undefined
     && authenticateDescendantHome(authority, run, workflowId)

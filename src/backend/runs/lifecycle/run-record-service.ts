@@ -73,7 +73,7 @@ import { delegatedCandidateEligible,runRuntimeMatches } from "./run-claim-admiss
 import { journalRun, refused, requireLifecycleApplied, RunLifecycleRefusedError } from "./run-lifecycle-outcome.js";
 import { approvalBuildId, parentRefreshAuthorization, recordAdmission, recover as recoverRun, requeue as requeueRun, retry as retryRun } from "./run-recovery.js";
 import { cancelClaim, terminalDependencyRefusal, terminalize as terminalizeRun } from "./run-terminalization.js";
-
+import { settleQueuedCancellation } from "./queued-cancellation.js";
 const TERMINAL_SELF_EDGE_REFUSAL = "terminal has no self-edge; a settled outcome is settled";
 
 /** Identity and counters are minted inside the service's create transaction. */
@@ -400,8 +400,7 @@ export class RunRecordService {
   }
 
   claimNext(input: unknown, admit?: (run: RunRecord) => void): RunMutationOutcome {
-    const raw = z.record(z.string(), z.unknown()).parse(input);
-    if (raw.runtimeConfig === undefined) return refused({ reason: "runtime-stale" });
+    if (z.record(z.string(), z.unknown()).parse(input).runtimeConfig === undefined) return refused({ reason: "runtime-stale" });
     const request = CanonicalClaimNextRequestSchema.parse(input);
     const { workflow, workerId, runtimeConfig } = request;
     return this.dependencies.database.withAuthorityTransaction((repositories): RunMutationOutcome => {
@@ -418,10 +417,11 @@ export class RunRecordService {
       }
       const held = repositories.runs.listByWorker(workerId).find((run) => runClaim(run) !== undefined);
       if (held !== undefined) return refused({ reason: "worker-busy", runId: held.envelope.runId });
-      const outcome = repositories.runs.claimEligible({
-        workflow, workerId, runtimeConfig, configFingerprint: runtimeConfig.configFingerprint,
-        now: this.dependencies.clock.now().toISOString(),
-      }, admit, run => delegatedCandidateEligible(repositories, run, workflow, this.dependencies.resolveDescriptor));
+      const claim = { workflow, workerId, runtimeConfig, configFingerprint: runtimeConfig.configFingerprint, now: this.dependencies.clock.now().toISOString() };
+      const prepare = (run: RunRecord): void => run.cancelRequested === true
+        ? settleQueuedCancellation(this, repositories, run, claim.now) : admit?.(run);
+      const outcome = repositories.runs.claimEligible(claim, prepare,
+        run => delegatedCandidateEligible(repositories, run, workflow, this.dependencies.resolveDescriptor));
       if (outcome.state === "refused") return outcome;
       if (outcome.state === "idle") return refused({ reason: "none-eligible" });
       if (outcome.state === "deferred") return refused({ reason: "none-eligible", notBefore: outcome.nextEligibleAt });

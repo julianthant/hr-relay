@@ -12,6 +12,8 @@ it("settles the current claim after a closed work notification channel and obser
   assert.equal(w.settled.length, 0);
 
   port.exit(1);
-  requireStoppedPool(await w.pool.stopAll("shutdown"));
+  const views = await w.pool.stopAll("shutdown");
+  requireStoppedPool(views);
+  assert.equal(views[0]?.exit?.outcome, "crashed");
   assert.equal(w.settled.length, 1);
 });

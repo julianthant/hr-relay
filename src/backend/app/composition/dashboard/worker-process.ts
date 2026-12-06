@@ -1,5 +1,4 @@
-import type { ChildProcess } from "node:child_process";
-import { spawn as spawnChildProcess } from "node:child_process";
+import { spawn as spawnChildProcess, type ChildProcess } from "node:child_process";
 import { lstatSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,7 +26,7 @@ import { RuntimeLifetimeLock } from "../../../storage/admission/lifetime-lock.js
 import { assertPrivateProfilePath, createBrowserRoots } from "../../../storage/browser-roots.js";
 import { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { attachWorkerOcrMode } from "../worker/ocr-access.js";
-import { createWorkerDemand, openWorkerSlots } from "./worker-process-capacity.js";
+import { claimFailure, createWorkerDemand, openWorkerSlots } from "./worker-process-capacity.js";
 
 /** Refresh, reopen, parked-write checks and close-for-removal each get this long to reply. */
 export const WORKER_REQUEST_DEADLINE_MS = 120_000;
@@ -118,7 +117,7 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
     const { workflowId } = view.member;
     if (reason === "idle" && view.directive === "run" && queuedWork(workflowId)) waiting.add(workflowId);
     if (["operator", "remove", "setup-refused", "crashed"].includes(reason ?? "")) waiting.delete(workflowId);
-    if (reason === "crashed") respawn(view);
+    if (reason === "crashed" && claimFailure(view) === undefined) respawn(view);
     // Reset retains its capacity for the replacement started by the command.
     if (reason !== "reset") serviceWaiting();
   };
@@ -149,6 +148,7 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
   const ensure = async (member: WorkerPoolMember): Promise<void> => {
     const view = viewOf(member.workerId);
     if (view !== undefined && view.state !== "exited") return;
+    const failure = claimFailure(view); if (failure !== undefined) throw new WorkerPoolError(failure);
     assertStartsOpen();
     respawned.delete(member.workerId);
     await pool.start(member);

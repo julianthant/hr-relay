@@ -85,6 +85,7 @@ it("ends the dashboard process with a named shutdown refusal when its worker set
   const exit = vi.fn((_status: number): never => undefined as never);
   try {
     await runSecureEnvironmentBootstrap(["cli", "dashboard"], {
+      installCrashHandlers: () => undefined,
       acquireLifetimeLock: async () => lock,
       acquireAdmission: () => ({ release: () => undefined }) as unknown as RuntimeAdmission,
       assertEnvironment: () => undefined, runCli: async () => { throw failure; }, exit,

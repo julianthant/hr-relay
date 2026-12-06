@@ -1,7 +1,6 @@
 export { WorkerPoolMemberSchema, type WorkerPoolMember } from "../../../models/run/worker-slot.js";
 import type { WorkerBrowserObservation } from "../../../models/run/worker-control.js";
 import type { RunRecord } from "../../../models/run/record.js";
-
 import { z } from "zod";
 import { WorkerPreflightRefusalSchema, WorkerRefusalStandingSchema, type WorkerPreflightRefusal, type WorkerRefusalStanding } from "../../../models/preflight/preflight-contract.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
@@ -11,12 +10,7 @@ import type { TaskStoreRegistry } from "../../../workflow-kit/task-registry.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import type { IdFactory } from "../../../rules/identity/identifiers.js";
-import {
-  FingerprintSchema,
-  WorkerIdSchema,
-  WorkflowIdSchema,
-} from "../../../rules/identity/ids.js";
-import type { WorkerId, WorkflowId } from "../../../rules/identity/ids.js";
+import { FingerprintSchema, WorkerIdSchema, WorkflowIdSchema, type WorkerId, type WorkflowId } from "../../../rules/identity/ids.js";
 import type { BrowserPresentationMode } from "../../../models/run/envelope.js";
 import type { ContentAddressedArtifactWriter } from "../../../workflow-kit/artifacts.js";
 import type { RunDiagnosticCapture } from "../../../workflow-kit/diagnostics.js";
@@ -54,7 +48,7 @@ import {
 } from "./worker-sessions.js";
 import type { DuoCeremonyGateFactory } from "../gates/duo-ceremony-gate.js";
 import { decideIdleClaim } from "../policies/idle-claim.js";
-
+import { WorkerPoolError } from "./worker-pool.js";
 import { lifecycleCommandId, requireLifecycleApplied, type WorkerRunLifecyclePort, type RunMutationOutcome } from "../../runs/lifecycle/run-record-service.js";
 
 type WorkerClaimRequest = Readonly<{
@@ -76,6 +70,12 @@ export interface WorkerRunResources {
 }
 const PREFLIGHT_RETRY_CAP_MS = 60_000;
 const WORKER_REPORT_OUTCOME_LIMIT = 32;
+
+function readClaimedRun(authority: RunExecutionAuthority, runId: RunRecord["envelope"]["runId"]): RunRecord {
+  const current = authority.authority.runs.get(runId);
+  if (current === undefined) throw new WorkerPoolError("RUN_READ_UNAVAILABLE", { detail: { field: "claimed-run" } });
+  return current;
+}
 
 export interface WorkerLoopDependencies {
   readonly flushDiagnostics?: () => Promise<void>;
@@ -409,13 +409,13 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
 
       clearRefusal();
       const run = requireLifecycleApplied(claimed);
+      const current = readClaimedRun(deps.authority, run.envelope.runId);
       if (idle) recordTransition("worker-active");
       idle = false;
       const claim = {
         workerId,
         claimGeneration: run.claimGeneration,
       };
-
 
       const runController = new AbortController();
       const onStop = (): void => {
@@ -425,18 +425,18 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
       let workPoll = { cancel: (): void => undefined };
       let workPolling = true;
       // A pause request or a cancellation (row Cancel, or Stop's reset Cancel) cancels the current step; a fenced write finishes first.
-      const observeWork = (): void => {
+      const observeWork = (observed?: RunRecord): void => {
         if (!workPolling) return;
         try {
-          const current = deps.authority.authority.runs.get(run.envelope.runId);
-          if (current?.pause?.state === "requested" || current?.cancelRequested === true) {
+          const live = observed ?? deps.authority.authority.runs.get(run.envelope.runId);
+          if (live?.pause?.state === "requested" || live?.cancelRequested === true) {
             runController.abort(new RunControlAbortError());
             return;
           }
         } catch (error) { runController.abort(error); return; }
         workPoll = deps.scheduler.schedule(clock.monotonicMs() + WORK_CONTROL_POLL_MS, observeWork);
       };
-      observeWork();
+      observeWork(current);
       const heartbeat = startHeartbeat({
         lifecycle: deps.lifecycle,
         ids: deps.ids,
@@ -462,7 +462,7 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
           || execution.descriptor.contractFingerprint !== run.envelope.contractFingerprint) throw new Error("worker-execution-descriptor-unavailable");
         await sessions.parkForExecution(run.envelope.workflow, execution.stores);
         sessions.configureExecution(run.envelope.workflow, execution.stores);
-        const resources = deps.resourcesForRun?.(run);
+        const resources = current.cancelRequested === true ? undefined : deps.resourcesForRun?.(run);
         if (resources !== undefined) sessions.configureRunResources(resources);
         const taskDeadlineMs = resources?.taskDeadlineMs ?? deps.taskDeadlineMs;
         const providers = resources === undefined ? deps.providers : resources.providers;
