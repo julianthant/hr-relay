@@ -23,6 +23,7 @@ import { assertStoredTerminalDependencies, type StoredTerminalDependencyConnecti
 import { assertCurrentExecution, assertFailureMatchesRun, assertFailureWasCurrentExecution, assertResultMatchesRun, assertTerminalAuthorizationConsequence,
   assertTerminalAuthorizationMatchesRun, assertTerminalClaim, type ExecutionProofConnection } from "./authority-database/terminal-evidence-checks.js";
 import { insertFailure, insertRunResult, type TerminalResultWriter } from "./authority-database/terminal-result-rows.js";
+import { commitRecheckedParkedWrite, commitWriteAttempt, settleResolvedParkedAbsence, type WriteConfirmationConnection } from "./authority-database/write-confirmations.js";
 import { convertEvidenceSchemas, readEvidenceSchemaHash } from "./authority-database/evidence-schema-conversion.js";
 import { inspectEvidenceSchemaUpgrade } from "./authority-database/evidence-schema-inspection.js";
 import { classifyFixedLayoutActivation, publishFixedLayoutActivation } from "./authority-database/fixed-layout-activation.js";
@@ -80,14 +81,13 @@ import { CHANGE_LOG_SCHEMA_VERSION, singletonChangeKeys, type ChangeEntry } from
 import { CHANGE_LOG_TABLE, AuthorityUpgradeRecordSchema, type AuthorityTableName, type TableName } from "../../../models/config/authority.js";
 import type { CredentialStore } from "../../../models/config/credential-store.js";
 import { ConfigSnapshotRecordSchema } from "../../../models/config/snapshot.js";
-import { ConfirmationPublicationSchema,confirmedOperationTimeline,reconstructConfirmedOperation } from "../../../models/events/confirmed-operation.js";
+import { reconstructConfirmedOperation } from "../../../models/events/confirmed-operation.js";
 import type { TimelineEventRecord, TimelineRepository } from "../../../models/events/timeline.js";
 import { ProfileDatabaseBindingSchema,type LogoutOperation } from "../../../models/profiles/profile.js";
 import { RunRecordSchema, type RunRecord } from "../../../models/run/record.js";
 import { DiagnosticBundleSchema } from "../../../models/trust/diagnostic.js";
 import { AuthorityCommandAuditRecordSchema, AuthorityCommandRecordSchema, CommandAuditRecordSchema, CommandRequestSchema, RunLifecycleCommandAuditRecordSchema } from "../../../rules/commands/commands.js";
 import { DelegationManifestSchema } from "../../../rules/workflow/dependencies.js";
-import { authenticateParkedWriteRecheck } from "../../../rules/write-safety/parked-resolution.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { type RuntimeAdmission } from "../admission/admission.js";
 import { type InstallationLease } from "../admission/installation.js";
@@ -132,7 +132,7 @@ import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { DuoCeremonyLeaseRecordSchema } from "../../../rules/sessions/duo-ceremony-lease.js";
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
+import { type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import { mintDuoCeremonyLeaseToken, retireDuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
 import { type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { VerifiedBackup } from "./backup-service.js";
@@ -147,7 +147,7 @@ import { createAssistantRunWatchRepository } from "./assistant-run-watches.js";
 import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS, auditMigrationTableCoverage, isCurrentAuthoritySchemaVersion } from "./migrations.js";
 import { AuthorityCopyInspectionSchema, type AuthorityCopyInspection, type SpanAuthorityReadSnapshot, type SpanAuthorityRunRoot } from "./recovery-contracts.js";
 import { type FailureTerminalizationReport, type SuccessTerminalizationReport } from "./run-terminal-contracts.js";
-import { AtomicWriteCommitInputSchema, AtomicWriteCommitReportSchema, ResolvedParkedWriteAbsenceInputSchema, ResolvedParkedWriteCommitInputSchema, WriteFenceRecordsSchema, type AtomicWriteCommitReport } from "./write-commit-contracts.js";
+import { type AtomicWriteCommitReport } from "./write-commit-contracts.js";
 import { type ChangeLogReader, changeLogHighWater, CHANGE_LOG_RETAINED_ENTRIES, readAuthorityChanges, validateAuthorityChanges, readSingletonImage, changeLogBaseline, validateAuthorityStore, admitChanges, CHANGE_LOG_PRUNE_INTERVAL_MS } from "./authority-change-admission.js";
 import { readIntPragma, AuthorityDatabaseOptionsSchema, type AuthorityDatabaseOpenModeSchema, existingDatabaseLocation, errorMessage, readMetaRow, readTextPragma, optimizeAuthorityPlanner, AUTHORITY_WAL_SIZE_LIMIT_BYTES, type AuthorityMetaSchema, sqliteChanges, AuthoritySchemaInspectionSchema, configureWritableConnection, tableNames, type MetaRowSchema } from "./authority-connection.js";
 import { inspectStoredData, CredentialContextRequiredError, AuthoritySchemaVersionError, AuthorityFormatUnsupportedError, type StartupFailureClassification, AuthorityWriterBusyError, AuthoritySnapshotChangedError } from "./authority-errors.js";
@@ -1258,141 +1258,32 @@ export class AuthorityDatabase implements Disposable {
     return settleRunDeletionFiles(this.#runDeletionFileConnection, input);
   }
 
+  readonly #writeConfirmationConnection: WriteConfirmationConnection = {
+    rows: this.#writeRows,
+    now: () => this.#clock.now().toISOString(),
+    transaction: work => this.withAuthorityTransaction(work),
+    readRun: runId => this.#runRows.read(runId),
+    readCommand: id => this.authority.commands.get(id),
+    readAudit: id => this.authority.commandAudits.get(id),
+    assertCurrentExecution: (id, claim) => assertCurrentExecution(this.#executionProofConnection, id, claim),
+    afterStorageStep: step => { this.#writeCommitHooks?.afterStorageStep(step); },
+    insertCheckpoint: input => this.authority.runCheckpoints.insert(input),
+    reconstruct: history => reconstructConfirmedOperation(timelineEvidenceRepositories(this.#database), history),
+    appendTimeline: record => this.authority.timelineEvents.append(record),
+    assertPublication: id => assertConfirmationPublication(this.#database, id),
+    authenticateStoredResolution: intent => authenticateStoredWriteResolution(this.#database, intent),
+  };
+
   commitWriteAttempt(input: unknown, checkpointInput: unknown): AtomicWriteCommitReport {
-    const parsed = AtomicWriteCommitInputSchema.parse(input);
-    const checkpoint = RunCheckpointRecordSchema.parse(checkpointInput);
-    if (checkpoint.writtenAt !== parsed.confirmedAt
-      || canonicalJsonStringify(checkpoint.output.value) !== canonicalJsonStringify(parsed.outcome)) {
-      throw new Error("confirmed-history-checkpoint-outcome-mismatch");
-    }
-    return this.withAuthorityTransaction(() => {
-      const next = this.#writeRows.transitionWrite(parsed.writeIntentId, { generation: parsed.generation }, { type: "commit" });
-      const { intent: currentIntent, attempt: currentAttempt } = next;
-      WriteFenceRecordsSchema.parse({ intent: currentIntent, attempt: currentAttempt });
-      this.#assertAtomicCommitMatchesIntent(parsed, currentIntent);
-      const run=this.#runRows.read(currentIntent.runId);
-      if(run===undefined || checkpoint.runId!==currentIntent.runId || checkpoint.workflowId!==currentIntent.workflowId
-        || checkpoint.itemId!==currentIntent.itemId || checkpoint.attempt!==currentIntent.runAttempt
-        || run.envelope.workflow!==checkpoint.workflowId || run.envelope.itemId!==checkpoint.itemId
-        || run.envelope.attempt!==checkpoint.attempt || Number(run.claimGeneration)!==Number(checkpoint.claimGeneration)
-        || run.envelope.descriptorVersion!==checkpoint.descriptorVersion || run.envelope.contractFingerprint!==checkpoint.contractFingerprint
-        || run.envelope.traceId!==parsed.transaction.traceId)throw new Error("confirmed-history-checkpoint-owner-mismatch");
-
-      const committedIntent = WriteIntentRecordSchema.parse({
-        ...currentIntent,
-        status: next.status,
-        completionProof: parsed.completionProof,
-        confirmedAt: parsed.confirmedAt,
-        version: currentIntent.version + 1,
-        updatedAt: parsed.confirmedAt,
-      });
-      const committedAttempt = WriteAttemptRecordSchema.parse({
-        ...currentAttempt,
-        outcome: {
-          state: next.outcome,
-          completionProof: parsed.completionProof,
-          confirmedAt: parsed.confirmedAt,
-        },
-        recordedAt: parsed.confirmedAt,
-      });
-
-      const history = confirmedOperationTimeline({ ledger: parsed.transaction,
-        span: parsed.committedSpan, checkpoint, writeAttemptId: committedAttempt.writeAttemptId,
-        recordedAt: this.#clock.now().toISOString() });
-      const publication = ConfirmationPublicationSchema.parse({format:1,ledger:parsed.transaction,span:parsed.committedSpan,checkpoint,timeline:history});
-      this.#writeRows.replaceIntent(committedIntent,publication);
-      this.#writeCommitHooks?.afterStorageStep("intent-state");
-      this.#writeRows.replaceAttempt(committedAttempt);
-      this.#writeCommitHooks?.afterStorageStep("attempt-state");
-      this.authority.runCheckpoints.insert(checkpoint);
-      this.#writeCommitHooks?.afterStorageStep("transaction-checkpoint");
-      const reconstructed = reconstructConfirmedOperation(timelineEvidenceRepositories(this.#database), history);
-      if (canonicalJsonStringify(reconstructed.ledger) !== canonicalJsonStringify(parsed.transaction)
-        || canonicalJsonStringify(reconstructed.span) !== canonicalJsonStringify(parsed.committedSpan)) {
-        throw new Error("confirmed-history-lossless-reconstruction-failed");
-      }
-      this.authority.timelineEvents.append(history);
-      this.#writeCommitHooks?.afterStorageStep("timeline-event");
-      assertConfirmationPublication(this.#database,history.payload.kind === "operation-confirmed" ? history.payload.facts.writeIntentId : "");
-
-      return AtomicWriteCommitReportSchema.parse({
-        state: "committed",
-        intent: committedIntent,
-        attempt: committedAttempt,
-        transaction: parsed.transaction,
-        committedSpan: parsed.committedSpan,
-      });
-    });
+    return commitWriteAttempt(this.#writeConfirmationConnection, input, checkpointInput);
   }
 
   commitRecheckedParkedWrite(input: unknown): AtomicWriteCommitReport {
-    const request = ResolvedParkedWriteCommitInputSchema.parse(input);
-    const {commit,checkpoint,resolution} = request;
-    return this.withAuthorityTransaction(()=>{
-      const next = this.#writeRows.transitionWrite(commit.writeIntentId,{generation:commit.generation,version:request.expectedIntentVersion},{type:"resolve-present",resolution});
-      const {intent:current,attempt} = next;
-      const run = this.#runRows.read(current.runId);
-      if (current.status !== "parked" || run === undefined || run.lifecycle.state !== "running" || current.recheck?.commandId !== resolution.commandId
-        || run.envelope.attempt !== current.runAttempt || commit.outcome.proofSource !== "recovery-probe") throw new Error("parked-write-recheck-run-mismatch");
-      assertCurrentExecution(this.#executionProofConnection, current.runId, request.claim);
-      authenticateParkedWriteRecheck(current, attempt, this.authority.commands.get(resolution.commandId), this.authority.commandAudits.get(resolution.auditId));
-      this.#assertAtomicCommitMatchesIntent(commit,current);
-      if (checkpoint.writtenAt !== commit.confirmedAt || checkpoint.runId !== current.runId
-        || checkpoint.workflowId !== current.workflowId || checkpoint.itemId !== current.itemId
-        || checkpoint.attempt !== current.runAttempt || Number(checkpoint.claimGeneration) !== Number(run.claimGeneration)
-        || checkpoint.nodeId !== current.recheck.nodeId || checkpoint.descriptorVersion !== run.envelope.descriptorVersion
-        || checkpoint.contractFingerprint !== run.envelope.contractFingerprint || commit.transaction.traceId !== run.envelope.traceId
-        || canonicalJsonStringify(checkpoint.output.value) !== canonicalJsonStringify(commit.outcome)) throw new Error("parked-write-resolution-checkpoint-mismatch");
-      const {parkedCode:_code,message:_message,authorityReason:_reason,status:_status,recheck:_recheck,...base} = current;
-      const intent = WriteIntentRecordSchema.parse({...base,status:next.status,completionProof:commit.completionProof,
-        confirmedAt:commit.confirmedAt,version:current.version+1,updatedAt:commit.confirmedAt,resolution});
-      authenticateStoredWriteResolution(this.#database,intent);
-      const history = confirmedOperationTimeline({ledger:commit.transaction,span:commit.committedSpan,checkpoint,
-        writeAttemptId:attempt.writeAttemptId,recordedAt:this.#clock.now().toISOString()});
-      const publication = ConfirmationPublicationSchema.parse({format:1,ledger:commit.transaction,span:commit.committedSpan,checkpoint,timeline:history});
-      this.#writeRows.replaceIntent(intent,publication);
-      this.#writeCommitHooks?.afterStorageStep("intent-state");
-      this.authority.runCheckpoints.insert(checkpoint);
-      this.#writeCommitHooks?.afterStorageStep("transaction-checkpoint");
-      const restored = reconstructConfirmedOperation(timelineEvidenceRepositories(this.#database),history);
-      if (canonicalJsonStringify(restored.ledger) !== canonicalJsonStringify(commit.transaction)
-        || canonicalJsonStringify(restored.span) !== canonicalJsonStringify(commit.committedSpan)) throw new Error("parked-write-resolution-history-mismatch");
-      this.authority.timelineEvents.append(history);
-      this.#writeCommitHooks?.afterStorageStep("timeline-event");
-      assertConfirmationPublication(this.#database,history.payload.kind === "operation-confirmed" ? history.payload.facts.writeIntentId : "");
-      if (canonicalJsonStringify(this.#writeRows.requireAttempt(attempt.writeAttemptId)) !== canonicalJsonStringify(attempt)) throw new Error("parked-write-resolution-original-attempt-changed");
-      return AtomicWriteCommitReportSchema.parse({state:"committed",intent,attempt,transaction:commit.transaction,committedSpan:commit.committedSpan});
-    });
+    return commitRecheckedParkedWrite(this.#writeConfirmationConnection, input);
   }
 
   settleResolvedParkedAbsence(input: unknown): WriteIntentRecord {
-    const request = ResolvedParkedWriteAbsenceInputSchema.parse(input);
-    return this.withAuthorityTransaction(()=>{
-      const next = this.#writeRows.transitionWrite(request.writeIntentId,{generation:request.generation,version:request.expectedIntentVersion},{type:"resolve-absent",resolution:request.resolution});
-      const {intent:current,attempt} = next;
-      const run = this.#runRows.read(current.runId);
-      if (current.status !== "parked" || run?.lifecycle.state !== "running" || run.cancelRequested === true || run.envelope.dryRun
-        || run.envelope.attempt !== current.runAttempt || current.recheck?.commandId !== request.resolution.commandId
-        || current.recheck.auditId !== request.resolution.auditId || current.recheck.nodeId !== run.envelope.startAt
-        || current.recheck.nodeId !== run.lifecycle.currentNodeId) {
-        throw new Error("parked-write-resolution-run-cas-mismatch");
-      }
-      assertCurrentExecution(this.#executionProofConnection, current.runId, request.claim);
-      const checked = authenticateParkedWriteRecheck(current, attempt, this.authority.commands.get(current.recheck.commandId),
-        this.authority.commandAudits.get(current.recheck.auditId));
-      if (checked.command.type !== "resolve-write-absent") throw new Error("parked-write-absence-request-required");
-      if (Date.parse(request.settlement.evidence.observedAt) < Date.parse(run.lifecycle.claimedAt)) {
-        throw new Error("parked-write-resolution-absence-proof-mismatch");
-      }
-      const {parkedCode:_code,message:_message,authorityReason:_reason,status:_status,recheck:_recheck,...base} = current;
-      const intent = WriteIntentRecordSchema.parse({...base,status:next.status,settlement:request.settlement,
-        resolvedAt:request.resolution.resolvedAt,version:current.version+1,updatedAt:request.resolution.resolvedAt,resolution:request.resolution});
-      authenticateStoredWriteResolution(this.#database,intent);
-      this.#writeRows.replaceIntent(intent);
-      this.#writeCommitHooks?.afterStorageStep("intent-state");
-      if (canonicalJsonStringify(this.#writeRows.requireAttempt(attempt.writeAttemptId)) !== canonicalJsonStringify(attempt)) throw new Error("parked-write-resolution-original-attempt-changed");
-      return intent;
-    });
+    return settleResolvedParkedAbsence(this.#writeConfirmationConnection, input);
   }
 
   assertCurrentExecution(input: unknown): void {
@@ -1945,55 +1836,6 @@ export class AuthorityDatabase implements Disposable {
       ...createRunClaimRepository(this.#repositoryConnection),
       ...createRunMutationRepository(this.#repositoryConnection),
     });
-  }
-
-  #assertAtomicCommitMatchesIntent(
-    input: z.infer<typeof AtomicWriteCommitInputSchema>,
-    intent: Exclude<WriteIntentRecord, { status: "observed-present" }>,
-  ): void {
-    const ledger = { kind: "ledger-entry", entry: input.transaction };
-    const span = input.committedSpan;
-    if (ledger.kind !== "ledger-entry" || span.kind !== "write-committed-span" || input.outcome.disposition !== "committed") {
-      throw new Error("atomic write commit payload arms were not narrowed after strict parsing");
-    }
-    const expected = {
-      writeIntentId: intent.writeIntentId,
-      intentGeneration: intent.generation,
-      workflowId: intent.workflowId,
-      itemId: intent.itemId,
-      system: intent.system,
-      idempotencyKey: intent.idempotencyKey,
-      idempotencyKeyDigest: intent.idempotencyKeyDigest,
-      bindingProofDigest: intent.bindingProofDigest,
-      runId: intent.runId,
-      attempt: intent.runAttempt,
-    };
-    for (const [field, value] of Object.entries(expected)) {
-      const ledgerValue = ledger.entry[field as keyof typeof ledger.entry];
-      const spanValue = span[field as keyof typeof span];
-      if (ledgerValue !== value || spanValue !== value) {
-        throw new Error(`atomic confirmed facts ${field} do not match intent ${intent.writeIntentId}`);
-      }
-    }
-    if (ledger.entry.fencedAt !== intent.fencedAt
-      || ledger.entry.confirmedAt !== input.confirmedAt
-      || ledger.entry.proofSource !== input.outcome.proofSource
-      || span.occurredAt !== input.confirmedAt
-      || canonicalJsonStringify(ledger.entry.proof) !== canonicalJsonStringify(input.completionProof)) {
-      throw new Error(`atomic confirmed facts do not match proof/timing for intent ${intent.writeIntentId}`);
-    }
-    if (ledger.entry.traceId !== span.traceId) {
-      throw new Error(`atomic confirmed facts do not share trace identity for intent ${intent.writeIntentId}`);
-    }
-    if (intent.bindingProof.kind === "subject-match") {
-      if (ledger.entry.subject.state !== "present"
-        || canonicalJsonStringify(ledger.entry.subject.value) !== canonicalJsonStringify(intent.bindingProof.expected)) {
-        throw new Error(`ledger subject does not match the fenced binding proof for intent ${intent.writeIntentId}`);
-      }
-    } else if (ledger.entry.subject.state !== "absent") {
-      throw new Error(`ledger subject must be absent for unscoped binding proof on intent ${intent.writeIntentId}`);
-    }
-
   }
 
 }
