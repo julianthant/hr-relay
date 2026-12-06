@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { copyFileSync, readFileSync, readdirSync } from "node:fs";
+import { copyFileSync } from "node:fs";
 import { join } from "node:path";
 import { it, vi } from "vitest";
 import { composeDashboardRuntime } from "../../../../src/backend/app/composition/dashboard/compose.js";
@@ -192,12 +192,7 @@ async function openComposedDashboard() {
       preflight: createdPreflights[0],
       blockedChecks, observedChecks,
       async close() {
-        const root = context.admission.artifactRoot;
-        const referenced = context.database.readProfileResourceCustody().artifactReferences.map(ref => ref.sha256);
-        const files = () => readdirSync(root).map(name => `${name}:${readFileSync(join(root, name)).subarray(0, 8).toString("hex")}`);
-        const before = files();
         try { if (dashboard === undefined) await runtime.logout.close(); else await dashboard.stop(); }
-        catch (error) { throw new Error(`shutdown-artifacts ${JSON.stringify({ referenced, before, after: files() })}`, { cause: error }); }
         finally { registerBoundProfile(profile.admission, profile.machine); await profile.close(); }
       },
     };
@@ -228,7 +223,10 @@ async function seedFinishedEmergencyContactBatch(env: Awaited<ReturnType<typeof 
   const upload = await sources.upload({ actorId: "local-operator", fileName: "source.pdf", mediaType: "application/pdf", bytes: filing.bytes });
   const image = await artifacts.put(PAGE_PNG, { mediaType: "image/png" });
   const rendered: z.output<typeof ExtractPdfPagesOutputSchema> = { pageCount: 2, pages: [{ sourcePage: 1, image }, { sourcePage: 2, image }] };
-  const render = defineTask(ExtractPdfPages, { sessions: [], async run() { return rendered; } });
+  const render = defineTask(ExtractPdfPages, { sessions: [], async run({ ctx }) {
+    ctx.recordData(Object.entries(rendered).map(([field, value]) => ({ direction: "read" as const, field, value })));
+    return rendered;
+  } });
   const entries: readonly RegisteredTaskStore[] = [...taskStoreRegistry.stores.filter(store => store.namespace !== "extraction"), defineServiceStore("extraction", { render })];
   const tasks = entries.flatMap(store => Object.values(store.tasks));
   const stores = defineTaskStoreRegistry(entries, { scenarioIds: [...new Set(tasks.flatMap(task => task.contract.scenarios))], tasks: tasks.map(task => ({ id: task.contract.id, effect: task.contract.effect })) });
@@ -265,18 +263,14 @@ async function seedFinishedEmergencyContactBatch(env: Awaited<ReturnType<typeof 
     const parentRun = canonical.start(emergencyContactModule.descriptor, submission, { dryRun: false, workbookReferences });
     const signal = new AbortController().signal;
     await canonical.execute(parentRun, signal);
-    trace.push(`executed:${artifactTrace(env.context)}`);
     const ocrRun = database.authority.runs.listChildren(parentRun.envelope.runId).find(child => child.envelope.workflow === "ocr");
     assert.ok(ocrRun);
-    assert.equal(ocrRun.lifecycle.state, "parked-gate", JSON.stringify({ ocr: ocrRun.lifecycle, failures: database.authority.failures.listByRun(ocrRun.envelope.runId),
-      root: database.authority.runs.get(parentRun.envelope.runId)?.lifecycle, rootFailures: database.authority.failures.listByRun(parentRun.envelope.runId),
-      children: database.authority.runs.listChildren(ocrRun.envelope.runId).map(child => ({ workflow: child.envelope.workflow, lifecycle: child.lifecycle, failures: database.authority.failures.listByRun(child.envelope.runId) })) }));
+    assert.equal(ocrRun.lifecycle.state, "parked-gate");
     approveOcrReview(env, ocrRun, readings);
     for (let step = 0; database.authority.runs.get(parentRun.envelope.runId)?.lifecycle.state !== "terminal"; step += 1) {
       assert.ok(step < 20, "batch must settle");
       await canonical.step(parentRun, signal);
     }
-    trace.push(`settled:${artifactTrace(env.context)}`);
     const settledRoot = database.authority.runs.get(parentRun.envelope.runId);
     assert.ok(settledRoot);
     if (settledRoot.lifecycle.state !== "terminal") throw new Error(`expected terminal root, got ${settledRoot.lifecycle.state}`);
@@ -372,13 +366,6 @@ async function assertRetriedChildClaimPreflight(env: Awaited<ReturnType<typeof o
   return claimed.run;
 }
 
-const trace: string[] = [];
-function artifactTrace(context: Awaited<ReturnType<typeof openComposedDashboard>>["context"]) {
-  const referenced = new Set(context.database.readProfileResourceCustody().artifactReferences.map(ref => `${ref.sha256.slice(0, 8)}:${ref.mediaType}`));
-  const files = readdirSync(context.admission.artifactRoot).filter(name => name !== ".runtime-owner.json").map(name => name.slice(0, 8));
-  return JSON.stringify({ referenced: [...referenced], files });
-}
-
 function releaseClaimedRuns(lifecycle: CommandKernelDependencies["lifecycle"], claimedRuns: RunRecord[]) {
   for (const held of claimedRuns.splice(0)) {
     const claim = runClaim(held);
@@ -392,11 +379,9 @@ function releaseClaimedRuns(lifecycle: CommandKernelDependencies["lifecycle"], c
 it("admits child-only Retry through the composed dashboard while keeping direct starts refused and worker preflight enforced", async () => {
   const env = await openComposedDashboard();
   const claimedRuns: RunRecord[] = [];
-  let bodyError: unknown;
   try {
     const { root, doneMember, failedMember, failedFiling } = await seedFinishedEmergencyContactBatch(env);
     const { context, clock, kernel, kernelDeps, preflight } = env;
-    trace.push(`seeded:${artifactTrace(context)}`);
     const { database } = context;
     await assertChildStartsRefused(env);
 
@@ -409,7 +394,6 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
     assert.equal(retriedMember.envelope.workflow, "emergency-contact-member");
     assert.equal(retriedMember.lifecycle.state, "queued");
     claimedRuns.push(await assertRetriedChildClaimPreflight(env, retriedMember, 1));
-    trace.push(`member:${artifactTrace(context)}`);
 
     const latestFiling = database.authority.runs.get(failedFiling.envelope.runId); assert.ok(latestFiling);
     const filingRetry = retryCommand(latestFiling, clock);
@@ -421,7 +405,6 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
     assert.equal(retriedFiling.envelope.workflow, "onbase");
     assert.equal(retriedFiling.lifecycle.state, "queued");
     claimedRuns.push(await assertRetriedChildClaimPreflight(env, retriedFiling, 2));
-    trace.push(`filing:${artifactTrace(context)}`);
 
     clock.advanceWall(61_000);
     clock.advanceMonotonic(61_000);
@@ -431,16 +414,10 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
     await preflight.admission.prepare(preflight.currentScope("emergency-contact"), new AbortController().signal);
     const rootWithPreflight = kernel.execute(retryCommand(latestRoot, clock));
     assert.equal(rootWithPreflight.state, "applied", JSON.stringify(rootWithPreflight));
-    trace.push(`root:${artifactTrace(context)}`);
 
     releaseClaimedRuns(kernelDeps.lifecycle, claimedRuns);
-    trace.push(`end:${artifactTrace(context)}`);
-  } catch (error) {
-    bodyError = error;
+  } finally {
+    releaseClaimedRuns(env.kernelDeps.lifecycle, claimedRuns);
+    await env.close();
   }
-  releaseClaimedRuns(env.kernelDeps.lifecycle, claimedRuns);
-  let closeError: unknown;
-  try { await env.close(); } catch (error) { closeError = error; }
-  if (closeError !== undefined) throw new Error(`close-failed ${trace.join(" | ")} body=${bodyError instanceof AggregateError ? bodyError.errors.map((inner: unknown) => inner instanceof Error ? inner.stack ?? inner.message : String(inner)).join(" || ") : String(bodyError)}`, { cause: closeError });
-  if (bodyError !== undefined) throw new Error(`body-failed ${trace.join(" | ")}`, { cause: bodyError });
 });
