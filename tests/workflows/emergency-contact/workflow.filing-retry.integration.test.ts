@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, it } from "vitest";
 import { readQueueRecordMembers } from "../../../src/backend/runs/queries/ocr-record-members.js";
 import { aggregateMemberRetryAvailable } from "../../../src/backend/runs/queries/run-retry.js";
@@ -261,7 +262,6 @@ describe("retained block-parent filing", () => {
     assert.equal(retry(f, filing).state, "applied");
     const stop = () => f.canonical.kernel.execute({ ...f.runCommand("retry", f.current()), type: "cancel" });
     let running: RunRecord | undefined;
-    // The OnBase session opens inside the claimed filing, before its Import is fenced.
     f.filing.next.onOpen = () => { running = people(f).filing; assert.equal(stop().state, "applied"); };
     const stepped = await f.raw.step(f.parentRun, signal());
     assert.ok(running);
@@ -273,9 +273,16 @@ describe("retained block-parent filing", () => {
     assert.equal(stopped.filing.envelope.runId, running.envelope.runId, "no further filing is admitted");
     assert.ok(stopped.filing.lifecycle.state === "terminal" && stopped.filing.lifecycle.outcome === "cancelled");
     assert.deepEqual(f.database.authority.writeIntents.listByRun(running.envelope.runId), []);
-    // The person and the run carry the same Stop and settle cancelled without a second one.
     assert.deepEqual([stopped.waiting, f.current()].map(run => [run.lifecycle.state, run.cancelRequested]), [["queued", true], ["queued", true]]);
-    for (let steps = 0; f.current().lifecycle.state !== "terminal"; steps++) { assert.ok(steps < 4, "the run must settle"); await f.raw.step(f.parentRun, signal()); }
+    const active = f.database.authority.runtimeConfig.get();
+    assert.ok(active);
+    const { generation, settingsRevision, settingsFingerprint, configFingerprint } = active;
+    for (let steps = 0; f.current().lifecycle.state !== "terminal"; steps++) {
+      assert.ok(steps < 4, "the run must settle");
+      const next = f.canonical.lifecycle.claimNext({ commandId: randomUUID(), workflow: f.parentRun.envelope.workflow,
+        workerId: stepped.claim.workerId, runtimeConfig: { generation, settingsRevision, settingsFingerprint, configFingerprint } });
+      assert.deepEqual(next, { state: "refused", refusal: { reason: "none-eligible", cancellationSettled: true } });
+    }
     for (const run of [people(f).waiting, f.current()]) assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled", `${run.envelope.workflow} ${JSON.stringify(run.lifecycle)}`);
     assert.equal(served(f, people(f).filing), true);
     assert.equal(f.filing.imports(), 0);
