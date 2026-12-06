@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import childProcesses from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -105,6 +105,25 @@ describe("storage doctor over a preserved suspect at a historical schema", () =>
 
     changeSuspect(`PRAGMA user_version=${version}; DROP TABLE run_search`);
     assert.throws(inspect, new TimelineRecordError(`preserved authority tables do not match schema ${version}`));
+  });
+
+  it("reports authored corpus diagnostics and withholds path-bearing error messages", async () => {
+    const f = await fixture();
+    const { directory, path } = migrateSuspect(f, CURRENT_AUTHORITY_SCHEMA_VERSION - 1);
+    const read = vi.spyOn(AuthorityDatabase.stopped, "inspectPreservedRecoveryEvidenceReadOnly");
+    try {
+      read.mockImplementationOnce(() => { throw new TimelineRecordError("preserved authority is not the HR authority store"); });
+      read.mockImplementationOnce(() => { throw Object.assign(new Error(`read failed for ${path}`), { code: "EACCES" }); });
+      for (const summary of ["preserved authority is not the HR authority store", "span corpus spans could not be safely inspected (EACCES)"]) {
+        const report = await doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore);
+        assert.deepEqual(report.spanAuthority, { state: "unavailable", cause: { code: "span-stream-invalid", summary } });
+      }
+    } finally { read.mockRestore(); }
+    writeFileSync(join(directory, "synthetic-private-filename"), "");
+    const report = await doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore);
+    assert.deepEqual(report.spanAuthority, { state: "unavailable", cause: {
+      code: "span-stream-invalid", summary: "preserved authority directory contains an unexpected entry",
+    } });
   });
 
   it.each([20, 21] as const)("reconciles span authority and keeps authority.health healthy for a schema-%i suspect", async (schema) => {
