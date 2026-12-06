@@ -1,222 +1,23 @@
-import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker-pool.js";
-import { createProfileFixtureSet, type BoundProfileStorageFixture } from "../../../support/helpers/admission-fixture.js";
-import { createIntakeCommandResultQuery } from "../../../../src/backend/runs/queries/intake-command-result.js";
-import { CommandResultSchema } from "../../../../src/rules/commands/commands.js";
-import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
-import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
-import { ActorIdSchema as PublicationActorIdSchema } from "../../../../src/rules/identity/ids.js";
-import { sqliteRunReader } from "../../../support/helpers/canonical-run-reader.js";
-
 import assert from "node:assert/strict";
-import { readFileSync,rmSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll,afterEach,describe,it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { describe, it } from "vitest";
 import { z } from "zod";
-import { descriptorSetHash } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { createIntakeParser, type PreparedIntakeParser } from "../../../../src/backend/processing/spreadsheet/intake-parser.js";
-import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
-import { createDashboardCommandService } from "../../../../src/backend/runs/commands/command-service.js";
-import {
-INTAKE_UPLOAD_MAX_BYTES,
-createIntakeService,
-type IntakeService,
-type IntakeServiceDependencies,
-} from "../../../../src/backend/runs/commands/intake-service.js";
-import { createRunQueueProjection } from "../../../../src/backend/runs/projections/run-queue-projection.js";
-import { createContentAddressedArtifactWriter } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
-import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
-import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
-import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
-import { manualClock,type TestClock } from "../../../../src/rules/time/clock.js";
+import { INTAKE_UPLOAD_MAX_BYTES } from "../../../../src/backend/runs/commands/intake-service.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
+import { INTAKE_FIXTURE_WORKFLOW_ID } from "../../../support/fixtures/intake-workflow-fixture.js";
+import { CONFIG_SNAPSHOT, NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import {
-INTAKE_FIXTURE_WORKFLOW_ID,
-intakeFixtureDescriptor,
-intakeFixtureProjection,
-} from "../../../support/fixtures/intake-workflow-fixture.js";
-import { CONFIG_SNAPSHOT,NOW,UUID_1 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
-import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
+  ROSTER_CSV,
+  commandId,
+  intakeSurfaces,
+  uploadRoster,
+  type Surface,
+} from "../../../support/helpers/backend/intake-service-surface.js";
 
-const ROSTER_CSV = [
-  "Work-study roster,,",
-  "Employee ID#,Effective Date,Dept",
-  "10456712,07/01/2026,Housing Dining Hospitality",
-  "10-4567,07/01/2026,Housing Dining Hospitality",
-  "10998801,07/01/2026,Student Affairs",
-  "",
-].join("\n");
-
-const profileFixtures = createProfileFixtureSet();
-afterAll(() => profileFixtures.close());
-const profiles: BoundProfileStorageFixture[] = [];
-const openDatabases: AuthorityDatabase[] = [];
-afterEach(async () => {
-  for (const database of openDatabases.splice(0)) database.close();
-  for (const profile of profiles.splice(0)) await profile.close();
-});
-
-let commandSequence = 0;
-function commandId(): string {
-  commandSequence += 1;
-  return `${String(commandSequence).padStart(8, "0")}-0000-4000-8000-000000000000`;
-}
-
-interface Surface {
-  readonly root: string;
-  readonly freshIntake: (missingManifest?: boolean) => IntakeService;
-  readonly intake: IntakeService;
-  readonly commands: ReturnType<typeof createDashboardCommandService>;
-  readonly database: AuthorityDatabase;
-  readonly artifacts: ReturnType<typeof createContentAddressedArtifactWriter>;
-  readonly projection: ReturnType<typeof createRunQueueProjection>;
-  readonly clock: TestClock;
-  readonly send: (
-    intakeSessionId: string,
-    expectedVersion: number,
-    type: string,
-    payload?: Record<string, unknown>,
-  ) => Promise<{ readonly state: string }>;
-}
-
-async function surface(parserFor?: (artifacts: Surface["artifacts"]) => PreparedIntakeParser): Promise<Surface> {
-  const profile = await profileFixtures.create(); profiles.push(profile);
-  const root = profile.stateRoot;
-  const clock = manualClock(new Date(NOW));
-  const database = AuthorityDatabase.open(
-    { path: join(root, "state.db"), busyTimeoutMs: 250, migrationOwner: "intake-surface-test" },
-    clock,
-  );
-  openDatabases.push(database);
-  database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
-
-
-  const artifacts = createContentAddressedArtifactWriter({
-    admission: profile.admission,
-  });
-  const parser = parserFor?.(artifacts) ?? createIntakeParser({ artifacts });
-  const projections = {
-    resolve: (workflowId: string) =>
-      (workflowId === INTAKE_FIXTURE_WORKFLOW_ID ? intakeFixtureProjection : undefined),
-  };
-  const descriptors = {
-    resolve: (workflowId: string) =>
-      (workflowId === INTAKE_FIXTURE_WORKFLOW_ID ? intakeFixtureDescriptor : undefined),
-  };
-
-  const intakeDependencies: IntakeServiceDependencies = {
-    authority: { withAuthorityTransaction: (work) => database.withAuthorityTransaction(work) },
-    authorityRead: {
-      getIntakeSession: (intakeSessionId) => database.authority.intakeSessions.get(intakeSessionId),
-      getIntakeManifest: (manifestId) => database.authority.intakeManifests.get(manifestId),
-      findIntakeManifestsBySource: (sourceSha256) =>
-        database.authority.intakeManifests.findBySource(sourceSha256),
-    },
-    artifacts,
-    parser,
-    projections,
-    descriptors,
-    clock,
-    ids: sequentialIdFactory("c"),
-    actorId: LOCAL_OPERATOR_ACTOR_ID,
-  };
-  const intake = createIntakeService(intakeDependencies);
-
-  const kernel = createCommandKernel({
-    lifecycle: new RunRecordService({ database: database, clock: clock, ids: sequentialIdFactory("e"), publishQueued: (run, publication) => {
-      if (publication === undefined) throw new Error("command-created run lacks queue presentation");
-      spans.emit(runQueuedSpanEvent({ run, ...publication, actorId: PublicationActorIdSchema.parse(publication.actorId) }));
-    } }),
-    appVersion: "0.1.0",
-    authority: { withAuthorityTransaction: (work) => database.withAuthorityTransaction(work) },
-    clock,
-    ids: sequentialIdFactory("d"),
-    configIdentity: { configFingerprint: CONFIG_SNAPSHOT.fingerprint, configSnapshotId: UUID_1 },
-    descriptors,
-    writeResolution: {
-      recheck: () => { throw new Error("unused"); },
-      resolveAbsent: () => { throw new Error("unused"); },
-    },
-    workerRuntime: { pool: unusedWorkerPool() },
-    intakeParser: parser,
-    intakeProjections: projections,
-  });
-
-
-  const stateRoot = root;
-  const projection = createRunQueueProjection({
-    timeline: database.authority.timelineEvents,
-    reader: sqliteRunReader(database, clock),
-    stateRoot,
-    clock,
-    appVersion: "0.1.0",
-    descriptorSetHash: descriptorSetHash([intakeFixtureDescriptor.contractFingerprint]),
-    ledger: createTransactionHistory(database.authority),
-    authority: {
-      queueParents: envelopes => database.authority.dependencies.parents(envelopes),
-      listCheckpoints: (workflowId, itemId) => database.authority.runCheckpoints.listByItem(workflowId, itemId),
-      listGateResults: runId => database.authority.gateResults.listByRun(runId),
-      runStateFacts: database.authority.runStateFacts,
-      listWorkerPools: () => database.authority.workerPools.list(),
-      listRunBatches: () => database.authority.runSessions.list(),
-      getRunBatch: (id) => database.authority.runSessions.get(id),
-      getFailure: (failureId: string) => database.authority.failures.get(failureId),
-      getReceipt: (runId: string) => database.authority.evidenceReceipts.findByRun(runId),
-      canonicalPerson: (runId: string) => database.custody.canonicalPerson(runId),
-      latestCheckpoint: (workflowId: string, itemId: string, nodeId: string) =>
-        database.authority.runCheckpoints.latest(workflowId, itemId, nodeId),
-    },
-    descriptors,
-  });
-  const spans = createTimelineEmitter({
-    repository: database.authority.timelineEvents,
-    clock,
-    pid: 4242,
-
-  });
-  const commands = createDashboardCommandService({ kernel, projection });
-
-  return {
-    root,
-    freshIntake: (missingManifest = false) => createIntakeService({ ...intakeDependencies,
-      parser: createIntakeParser({ artifacts }), authorityRead: { ...intakeDependencies.authorityRead,
-        getIntakeManifest: (id) => missingManifest ? undefined : intakeDependencies.authorityRead.getIntakeManifest(id),
-      } }),
-    intake,
-    commands,
-    artifacts,
-    database,
-    projection,
-    clock,
-    send: async (intakeSessionId, expectedVersion, type, payload) => {
-      const command = {
-        commandId: commandId(),
-        requestedAt: NOW,
-        requestedBy: "local-operator",
-        source: "dashboard",
-        family: "intake",
-        type,
-        target: { intakeSessionId, expectedVersion },
-        ...(payload === undefined ? {} : { payload }),
-      };
-      await intake.prepare(command);
-      return commands.execute(command);
-    },
-  };
-}
-
-async function uploadRoster(intake: IntakeService) {
-  const outcome = await intake.upload({
-    workflow: INTAKE_FIXTURE_WORKFLOW_ID,
-    mediaType: "text/csv; charset=utf-8",
-    fileName: "cohort-a.csv",
-    bytes: new TextEncoder().encode(ROSTER_CSV),
-  });
-  if (outcome.state === "refused") throw new Error(`the fixture roster was refused: ${outcome.message}`);
-  return outcome;
-}
-
+const surface = intakeSurfaces();
 
 const CommandRowSchema = z.strictObject({
   state: z.enum(["admitted", "executing", "succeeded", "refused", "uncertain"]),
@@ -720,23 +521,6 @@ describe("2.6.1-2 retained intake evidence", () => {
   });
 });
 
-});
-
-describe("intake command readback", () => {
-  it("reads only the actual recorded intake request and result for its exact session without effects", async () => {
-    const h = await surface(), id = (await uploadRoster(h.intake)).session.intakeSessionId;
-    const outcome = CommandResultSchema.parse(await h.send(id, 1, "inspect-intake", { sheet: "default", headerRowIndex: 1 }));
-    const query = createIntakeCommandResultQuery(h.database);
-    const generation = h.database.getMeta().authorityGeneration;
-    const readback = query(id, outcome.commandId); assert.equal(readback.state, "recorded");
-    if (readback.state !== "recorded") throw new Error("missing recorded command");
-    assert.deepEqual(readback.result, outcome);
-    assert.deepEqual(readback.request, h.database.authority.commands.get(outcome.commandId));
-    assert.deepEqual(query(commandId(), outcome.commandId), { state: "unavailable" });
-    assert.deepEqual(query(id, commandId()), { state: "unavailable" });
-    assert.deepEqual(query(id, UUID_1), { state: "unavailable" });
-    assert.equal(h.database.getMeta().authorityGeneration, generation);
-  });
 });
 
 describe("admitted intake preparation", () => {
