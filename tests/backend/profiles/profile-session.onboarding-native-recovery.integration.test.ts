@@ -54,7 +54,7 @@ it("refuses a canonical Chromium orphan after owner SIGKILL before erasure, then
   await runtimeLifetimeLock();
   const f=await createHistoricalIncompleteProfileFixture();
   await convertHistoricalIncompleteProfileFixture(f);
-  const maintenance=RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+  const maintenance=RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
   await maintenance.stopped.reclassifyIncompleteProfileAsDraft(f.profileId);maintenance.release();
   const machine=acquireEntrypointAdmission(f.workspace,"exclusive", f.lifetime);
   const profile=composeProfileRuntime({admission:machine,hostFacts:{primaryDisplay:null},clock:systemClock});

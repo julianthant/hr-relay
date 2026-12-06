@@ -31,7 +31,7 @@ export type CommandAction = Extract<ActionDescriptorWire, { kind: "command" }>;
 
 export function childRetrySourceMatches(detail: RunDetailWire, target: ActionTarget): boolean {
   return detail.runId === target.runId && detail.rowRevision.valueOf() === target.expectedVersion.valueOf()
-    && detail.header.status === "failed" && detail.header.parentRunId !== undefined;
+    && (detail.header.status === "failed" || detail.header.status === "cancelled" && detail.filingAttempts !== undefined) && detail.header.parentRunId !== undefined;
 }
 
 export function batchMemberRetrySourceMatches(row: QueueSurfaceWire, target: ActionTarget): boolean {

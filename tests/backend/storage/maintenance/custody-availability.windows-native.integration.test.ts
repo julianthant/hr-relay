@@ -248,7 +248,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
       reads.assertUnread(); reads.close(); reads = undefined;
       assert.deepEqual(workspaceSnapshot(f.workspace), before);
       assert.equal(existsSync(join(f.stateRoot, "backups", "authority")), false);
-      const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, lifetime);
+      const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, lifetime);
       try { machine.assertLive(); } finally { machine.release(); }
       lifetime.assertHeld();
     } finally { reads?.close(); await f.close(); await lifetime.close(); }

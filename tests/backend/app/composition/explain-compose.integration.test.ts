@@ -473,7 +473,7 @@ describe("explain run", () => {
     appendEmergencyFault({ stateRoot: root, build: "fixture", code: "DATABASE_UNAVAILABLE", now: new Date("2026-08-04T00:11:13.500Z"),
       area: "worker-startup", reason: "database-unavailable", cause });
     const path = join(root, "logs", "boot.jsonl"); const before = readFileSync(path);
-    const output = composeExplainRuntime({ admission: RuntimeAdmission.syntheticFixture(join(root, "state.db")), isolation: rebuildRuntimeIsolation,
+    const output = composeExplainRuntime({ admission: RuntimeAdmission.issue.syntheticFixture(join(root, "state.db")), isolation: rebuildRuntimeIsolation,
       args: ["diagnostics", "--boot", "--json"] });
     assert.match(output, /DATABASE_UNAVAILABLE/u); assert.equal(output.includes("SECRET"), false);
     assert.match(output, /"level": "error"/u);

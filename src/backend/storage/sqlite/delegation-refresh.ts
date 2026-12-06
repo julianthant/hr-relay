@@ -131,13 +131,18 @@ export function delegationAccountingGateScopeAvailable(repositories: AuthorityRe
   if (gates.length !== 1 || gate?.nodeId !== WORKSHEET_ROW_CHOICE_GATE || !("commandId" in gate)
     || parent.envelope.startAt === undefined || repositories.commands.get(gate.commandId)?.type !== "resolve-workbook-reference-row") return false;
   schemaBoundValueSchema(WorksheetRowChoiceSchema, deriveSchemaHash(WorksheetRowChoiceSchema, "output")).parse(gate.result);
-  // Root authority authenticates the resolution and binds the cursor to the original gate park.
   authenticateRootRun(repositories, parent);
   return true;
 }
 
 export function assertDelegationRefreshEligible(repositories: AuthorityRepositories, parent: RunRecord, authorization: object | undefined, retryNodeId?: string) {
   if (!delegationRefreshEligible(repositories, parent, authorization, retryNodeId)) throw new RunContinuationRefusedError("delegation-refresh-owner-ineligible");
+}
+
+function filingRetryInFlight(repositories: AuthorityRepositories, parent: RunRecord): boolean {
+  return repositories.runs.listChildren(parent.envelope.runId).filter(member => member.envelope.parent?.edgeId === "approved-records")
+    .some(member => repositories.runs.listChildren(member.envelope.runId).some(filing => filing.envelope.parent?.edgeId === "onbase-filing"
+      && filing.envelope.retryOf !== undefined && filing.lifecycle.state !== "terminal"));
 }
 
 export function delegationRefreshEligible(repositories: AuthorityRepositories, parent: RunRecord, authorization: object | undefined, retryNodeId?: string): boolean {
@@ -147,6 +152,7 @@ export function delegationRefreshEligible(repositories: AuthorityRepositories, p
   authenticateDelegationRefresh(repositories, parent);
   if (repositories.ocrReviews.snapshots(parent.envelope.runId).length !== 0 || parent.cancelRequested === true
     || repositories.writeIntents.listByRun(parent.envelope.runId).length !== 0
+    || filingRetryInFlight(repositories, parent)
     || (retryAccounting === undefined ? repositories.gateResults.listByRun(parent.envelope.runId).length !== 0
       : !delegationAccountingGateScopeAvailable(repositories, parent, retryAccounting))) return false;
   if (parent.lifecycle.state === "queued" && parent.delegationRefresh !== undefined) return true;
@@ -228,7 +234,6 @@ export function settleDelegationRefresh(repositories: AuthorityRepositories, par
     delegationRefresh: { ...refresh, phase: "settled" } }), write);
 }
 
-/** Whether a run's stored result is its current one. A delegation refresh requeues a finished parent, so its earlier result stops being current until the parent settles again; any terminal state it then reaches, cancellation included, writes its own settlement. */
 export function runResultCurrent<Run extends Readonly<{ lifecycle: RunLifecycle }>>(run: Run): run is Run & Readonly<{ lifecycle: Extract<RunLifecycle, { state: "terminal" }> }> {
   return run.lifecycle.state === "terminal";
 }

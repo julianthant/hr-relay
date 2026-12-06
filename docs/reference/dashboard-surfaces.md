@@ -384,6 +384,20 @@ Served OCR Logs expose failed-child Retry in the header. When changed record evi
 earlier corrections or review choices, the existing warning banner names the source page and revision.
 The Records toggle opens the shared editor in the existing Logs body.
 
+### Emergency Contact filing
+
+A finished Emergency Contact batch with an unresolved OnBase filing shows **Done with a filing
+exception** in Queue. Each affected person has the Save result and a link to their current filing
+attempt in the same row. The filing's Logs show its failure or decision and link to earlier and
+current attempts, including attempts started on another day. An attempt opened on another day keeps
+its batch's workflow as the Queue scope.
+
+For the current filing, Logs show Retry when Relay can prove a committed Save and an eligible
+pre-Import failure after the batch settles. Legacy held joins retain in-flight Retry and their
+running Pause and Stop controls. An eligible queued or running post-finish retry has its own Stop
+in Logs. Review and uncertain Import open the filing's own decision. The batch keeps its recorded
+completion time and receipt.
+
 ## Notifications
 
 The bell names loading, unavailable, or unread count. Opening the inbox replaces the workflow list.
