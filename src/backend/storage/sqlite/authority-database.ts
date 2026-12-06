@@ -1,5 +1,8 @@
 import type { AuthorityConnection } from "./authority-repositories/connection.js";
 import { createEvidenceReceiptRepositories } from "./authority-repositories/evidence-receipts.js";
+import { assertCommandIdentity, createCommandJournalRepositories } from "./authority-repositories/command-journal.js";
+import { createLifecycleCommandLookups } from "./authority-repositories/lifecycle-command-lookups.js";
+import { createLifecycleJournalRepository } from "./authority-repositories/lifecycle-journal.js";
 import { bindNativeReads } from "./authority-repositories/native-reads.js";
 import { createRunOutcomeRepositories } from "./authority-repositories/run-outcome-records.js";
 import { createDiagnosticBundleRepository } from "./authority-repositories/diagnostic-bundles.js";
@@ -55,10 +58,7 @@ import { FailureTerminalAuthorizationRecordSchema,TerminalAuthorizationRecordSch
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import { CanonicalCrashRecoveryRequestSchema,RunClaimTokenSchema } from "../../../models/run/worker.js";
 import { DiagnosticBundleSchema,type DiagnosticBundle } from "../../../models/trust/diagnostic.js";
-import { deriveBulkChildCommand,deriveBulkChildCommandId } from "../../../rules/commands/command-groups.js";
-import { CommandRowStateSchema } from "../../../rules/commands/command-lifecycle.js";
-import { AuthorityCommandAuditRecordSchema, AuthorityCommandRecordSchema, BulkParentCommandRecordSchema, BulkRunCommandAcceptanceRecordSchema, CommandAuditRecordSchema, CommandIdentityConflictError, CommandIdReusedError, CommandRequestSchema, RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema, type StoredAuthorityCommandRecordSchema } from "../../../rules/commands/commands.js";
-import { parseCommand } from "../../../rules/commands/parse-command.js";
+import { AuthorityCommandAuditRecordSchema, AuthorityCommandRecordSchema, CommandAuditRecordSchema, CommandRequestSchema, RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema } from "../../../rules/commands/commands.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { deriveCanonicalPerson } from "../../../rules/runs/summary-derivation.js";
 import { interruptTransition } from "../../../rules/runs/run-interrupt.js";
@@ -104,7 +104,7 @@ import { withNativeRecordReadScope, runRecordColumns, runRecordFromRow, transiti
 import { createRunSearchIndex, readFailurePatternPage } from "./run-search-index.js";
 import { appendRunStateFact, runStateFactFromRow } from "./run-state-facts.js";
 import { predecessorRunSearchSources } from "./authority-inspection.js";
-import { ApplicationAdmissionHoldSchema, ApplicationAdmissionReleaseSchema, type ApplicationAdmissionRequestSchema, CanonicalPauseRequestSchema, RunClaimOutcomeSchema, RunClaimRequestSchema, RunHeartbeatOutcomeSchema, RunHeartbeatRequestSchema, RunInjectPatchesRequestSchema, RunItemQuerySchema, RunPresentationRequestSchema, RunPriorityBumpRequestSchema, RunRequeueRequestSchema, RunResumeRequestSchema, RunTransitionRequestSchema, RunUpdateOutcomeSchema, type RunClaimOutcome, type RunUpdateOutcome, type RunAdmission } from "./run-store-contracts.js";
+import { ApplicationAdmissionHoldSchema, ApplicationAdmissionReleaseSchema, type ApplicationAdmissionRequestSchema, RunClaimOutcomeSchema, RunClaimRequestSchema, RunHeartbeatOutcomeSchema, RunHeartbeatRequestSchema, RunInjectPatchesRequestSchema, RunItemQuerySchema, RunPresentationRequestSchema, RunPriorityBumpRequestSchema, RunRequeueRequestSchema, RunResumeRequestSchema, RunTransitionRequestSchema, RunUpdateOutcomeSchema, type RunClaimOutcome, type RunUpdateOutcome, type RunAdmission } from "./run-store-contracts.js";
 import { createRunSummaries } from "./run-summaries.js";
 import { createSettingsActivationRepositories } from "./settings-activation.js";
 import { readAppSettings } from "./settings-storage.js";
@@ -119,7 +119,7 @@ import { RunEvidenceReceiptSchema } from "../../../models/trust/evidence.js";
 import { FailureRecordSchema,failureCauseNames,settledWriteState,type FailureRecord } from "../../../models/trust/failure.js";
 import { RunCheckpointRecordSchema, checkpointLookupKey } from "../../../models/workflow/checkpoint.js";
 import { GateResultRecordSchema } from "../../../models/workflow/gates.js";
-import { BrowserSystemIdSchema, CommandIdSchema, FingerprintSchema, GateIdSchema, IsoInstantSchema, ItemIdSchema, LOCAL_OPERATOR_ACTOR_ID, PositiveIntSchema, RunIdSchema, RunSessionIdSchema, TraceIdSchema, WorkerIdSchema, WorkflowIdSchema, WriteAttemptIdSchema, WriteIntentIdSchema } from "../../../rules/identity/ids.js";
+import { BrowserSystemIdSchema, CommandIdSchema, FingerprintSchema, IsoInstantSchema, ItemIdSchema, LOCAL_OPERATOR_ACTOR_ID, RunIdSchema, RunSessionIdSchema, TraceIdSchema, WorkerIdSchema, WorkflowIdSchema, WriteIntentIdSchema } from "../../../rules/identity/ids.js";
 import { DuoCeremonyLeaseRecordSchema, isDuoCeremonyLeaseLive, type DuoCeremonyLeaseRecord } from "../../../rules/sessions/duo-ceremony-lease.js";
 import { localDatePart,systemClock,type Clock } from "../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -149,9 +149,9 @@ import { readIntPragma, AuthorityDatabaseOptionsSchema, type AuthorityDatabaseOp
 import { inspectStoredData, CredentialContextRequiredError, AuthoritySchemaVersionError, AuthorityFormatUnsupportedError, type StartupFailureClassification, isSqliteDamage, AuthorityWriterBusyError, AuthoritySnapshotChangedError } from "./authority-errors.js";
 import { assertNativeSchema, checkSqliteIntegrity, assertReadLaneDatabase, upgradeInspections, type VerifiedUpgradeImage, type NativeInspection, inspectNativeAuthority, QuickCheckRowSchema, assertPublishedAssistantNumbering, normalizedNativeSchema, expectedNativeSchema, nonProjectionFingerprint, runSearchDefinitions, startupImageDigest, authorityContentFingerprint, inspectStoppedTransaction, commitVerifiedUpgrade, inspectNormalAuthority, inspectOpenDatabase, checkInspectionPragmas, observeReadonlyStartupFile, sameStartupFile } from "./authority-inspection.js";
 import type { AuthorityRepositories, AuthorityWriteCommitHooks, AuthorityTerminalizationHooks, AuthorityLifecycleHooks, SlowOperationHook, EarlierRunEvents, PendingLogoutServices, ImmutableInsertResult, CanonicalRunClaimOutcome, RunRepository } from "./authority-repositories.js";
-import { inspectionRunReader, readTimelineRun, assertTimelineOwner, INSPECTED_TIMELINE_KINDS, readRunPages, JsonRowSchema, assertTerminalEvidenceOwner, timelineEvidenceRepositories, assertConfirmationPublication, authenticateStoredWriteResolution, assertRefreshedReceiptSettlement, authenticateStoredResolutionAudit, readConfirmationPublication, authenticatedPublicationDeletion, readDelegationRefreshCommands } from "./authority-run-evidence.js";
+import { inspectionRunReader, readTimelineRun, assertTimelineOwner, INSPECTED_TIMELINE_KINDS, readRunPages, assertTerminalEvidenceOwner, timelineEvidenceRepositories, assertConfirmationPublication, authenticateStoredWriteResolution, assertRefreshedReceiptSettlement, authenticateStoredResolutionAudit, readConfirmationPublication, authenticatedPublicationDeletion } from "./authority-run-evidence.js";
 import { readManagedArtifactReferencesFromDatabase, maintenanceInventory, browserProfileInventory, requireStoppedUpgradeSource, flatQueuedRunCancellationInventory, withDirectReaderAdmission, inspectExistingDatabaseReadOnly, type AuthorityReadIdentitySnapshot, inspectAuthorityReadIdentityReadOnly, inspectSpanRunAuthorityReadOnly } from "./authority-stopped-reads.js";
-import { type StoredRow, validateAuthorityRecordSchemas, invariantQueries, unreleasedQuitHoldSql } from "./authority-stored-rows.js";
+import { validateAuthorityRecordSchemas, invariantQueries, unreleasedQuitHoldSql } from "./authority-stored-rows.js";
 import { fixedLayoutAppSettings, readAuthorityUpgradeJournal, type StartupLogoutConversion, startupLogoutConversionBrand, startupLogoutConversions, convertedLogoutOperation, verifiedEvidenceSchemaRecords, evidenceSchemaPlanDigest, assertAuthorityUpgradeAppend, migrateStoppedAuthority, readAuthorityUpgradeRecords, fixedLayoutSettingsSnapshots, assertFixedLayoutPublications, fixedLayoutUnchangedAuthorityFingerprint, fixedLayoutChangedAuthorityTables, FixedLayoutSettingsSnapshotRowSchema } from "./authority-upgrades.js";
 /** Delegation reads one locked operation reuses: group proofs and invocation commands. */
 type DelegationOperationReads = {
@@ -159,17 +159,6 @@ type DelegationOperationReads = {
   invocations: Map<string, readonly z.infer<typeof RunLifecycleCommandRecordSchema>[]>;
 };
 
-const LifecycleLookupSchema = z.strictObject({
-  commandId: z.string(), operation: z.string(), targetId: z.string().nullable(),
-  requestRunId: z.string().nullable(), resultRunId: z.string().nullable(), resultKind: z.string().nullable(),
-  version: PositiveIntSchema.nullable(), continuationKind: z.string().nullable(),
-  sourceCommandId: z.string().nullable(), continuationOwnerRunId: z.string().nullable(),
-  manifestId: z.string().nullable(), cancellationKind: z.string().nullable(),
-  lifecycleState: z.string().nullable(), gateId: z.string().nullable(), currentNodeKind: z.string().nullable(),
-  claimGeneration: PositiveIntSchema.nullable(), expectedVersion: z.number().int().nonnegative().nullable(),
-});
-type LifecycleLookupRow = z.infer<typeof LifecycleLookupSchema> & { row: StoredRow };
-type LifecycleCommandBatch = { byRun: Map<string, LifecycleLookupRow[]>; byManifest: Map<string, LifecycleLookupRow[]> };
 type ProjectionRowReads = {
   admissions: Map<number, RunAdmission>;
   runs: Map<string, RunRecord>;
@@ -177,18 +166,6 @@ type ProjectionRowReads = {
   audits: Map<string, z.infer<typeof AuthorityCommandAuditRecordSchema>>;
   settlements: Map<string, NonNullable<ReturnType<AuthorityRepositories["runResults"]["getSettlement"]>>>;
 };
-function lifecycleCommandOrder(left: LifecycleLookupRow, right: LifecycleLookupRow): number {
-  return left.commandId < right.commandId ? -1 : left.commandId > right.commandId ? 1 : 0;
-}
-function lifecycleVersionOrder(left: LifecycleLookupRow, right: LifecycleLookupRow): number {
-  return (right.version ?? 0) - (left.version ?? 0);
-}
-
-const RecordKeyRowSchema = z.strictObject({ id: z.string() });
-const ProtectedSettingsWriteIdLookupSchema = z.strictObject({
-  writeId: z.uuid(),
-  excludingCommandId: CommandIdSchema,
-});
 
 const HeldRunRowSchema = z.strictObject({ run_id: z.string().nullable() });
 
@@ -315,7 +292,10 @@ export class AuthorityDatabase implements Disposable {
   #logoutBatch: Readonly<{ admission: RuntimeAdmission }> | undefined;
   #validatedExternalDataVersion: number | undefined;
   #snapshotExternalDataVersion: number | undefined;
-  #lifecycleCommandReadSnapshot: LifecycleCommandBatch | undefined;
+  readonly #lifecycleLookups = createLifecycleCommandLookups({ prepare: sql => this.#database.prepare(sql),
+    // An Activity page uses the journal's indexed lookups for its own run IDs.
+    projectionOrder: () => this.#activityRunPage || this.#transactionMode !== "read" || this.#changeReader === undefined || this.#snapshotExternalDataVersion === undefined
+      || this.#validatedExternalDataVersion !== this.#snapshotExternalDataVersion ? undefined : this.#historyOwner === undefined ? "commands" : "history" });
   #activityRunPage = false;
   #projectionRowReads: ProjectionRowReads | undefined;
   /** Absent below schema 31, whose readers run the whole-store check after every peer commit. */
@@ -497,8 +477,17 @@ export class AuthorityDatabase implements Disposable {
       parseNativeRow: (table, row, schema) => this.#parseNativeRow(table, row, schema),
       authorityWrite: (table, operation) => this.#authorityWrite(table, operation),
       withAuthorityTransaction: (work) => this.withAuthorityTransaction(work),
+      readProjectedCommand: (key, read) => this.#readProjectionRecord(this.#projectionRowReads?.commands, key, read),
+      readProjectedAudit: (key, read) => this.#readProjectionRecord(this.#projectionRowReads?.audits, key, read),
+      projectedLifecycleRows: (key, index) => this.#lifecycleLookups.rows(key, index),
+      readDelegationInvocations: (key, read) => this.#readDelegationInvocations(key, read),
+      transactionMode: () => this.#transactionDepth === 0 ? undefined : this.#transactionMode,
+      readCommandRow: (commandId) => this.#readCommandRow(commandId),
+      ownsCredentialCommandId: (commandId) => this.#credentialCommandIds(commandId),
+      assertCommandIdentity: (record, parentCommandId) => { assertCommandIdentity(this.#repositoryConnection, record, parentCommandId); },
       afterAuthorityCommit: (publish) => this.afterAuthorityCommit(publish),
-      repositories: () => this.authority, appendTimelineEvent: (event) => this.authority.timelineEvents.append(event),
+      repositories: () => this.authority,
+      appendTimelineEvent: (event) => this.authority.timelineEvents.append(event),
       mintCeremonyToken: (lease) => mintDuoCeremonyLeaseToken(lease),
       retireCeremonyToken: (token) => retireDuoCeremonyLeaseToken(token),
     };
@@ -2646,43 +2635,6 @@ export class AuthorityDatabase implements Disposable {
     return this.#withTransaction("authority", () => work(this.authority));
   }
 
-  #assertCommandIdentity(record: z.infer<typeof StoredAuthorityCommandRecordSchema>, parentCommandId?: string): void {
-    if (this.#transactionDepth === 0 || this.#transactionMode !== "authority") {
-      throw new Error("command identity admission requires an authority transaction");
-    }
-    const parent = "kind" in record && record.kind === "bulk-parent";
-    if (parentCommandId !== undefined) {
-      const acceptance = this.authority.commands.getBulk(parentCommandId);
-      if (acceptance === undefined || !("family" in record) || record.family !== "run"
-        || !acceptance.request.targets.some((target) => canonicalJsonStringify(deriveBulkChildCommand(acceptance.request, target)) === canonicalJsonStringify(record))) {
-        throw new CommandIdentityConflictError("command-group invalid parent membership");
-      }
-    }
-    const existingParentId = this.authority.commands.parentId(record.commandId);
-    if (existingParentId !== undefined && existingParentId !== (parentCommandId ?? null)) throw new CommandIdentityConflictError("command-group different-parent replay");
-    // A reserved derived child cannot enter through the standalone door, even before journaling.
-    for (const row of this.#database.prepare("SELECT request_json AS payload_json FROM commands WHERE family = 'bulk-parent'").all()) {
-      const accepted = BulkParentCommandRecordSchema.parse(JSON.parse(JsonRowSchema.parse(row).payload_json)).acceptance;
-      if (accepted.request.targets.some((target) => deriveBulkChildCommandId(accepted.bulkCommandId, target.runId) === record.commandId)
-        && parentCommandId !== accepted.bulkCommandId) throw new CommandIdentityConflictError("command-group child identity requires its parent");
-    }
-    if (parent && this.authority.commands.parentId(record.commandId) === undefined) {
-      for (const target of record.acceptance.request.targets) {
-        const childId = deriveBulkChildCommandId(record.commandId, target.runId);
-        if (childId === record.commandId || this.#credentialCommandIds(childId)
-          || this.authority.commands.parentId(childId) !== undefined) throw new CommandIdentityConflictError("command-group parent reserves an existing command identity");
-      }
-    }
-    const protectedCommand = "family" in record && record.family === "settings" && record.type === "apply-protected-settings";
-    if (!protectedCommand && this.#credentialCommandIds(record.commandId)) throw new CommandIdentityConflictError();
-    const row = this.#database.prepare("SELECT request_json AS payload_json FROM commands WHERE id = ?").get(record.commandId);
-    if (row !== undefined && canonicalJsonStringify(JSON.parse(JsonRowSchema.parse(row).payload_json) as unknown) !== canonicalJsonStringify(record)) {
-      if ("family" in record && (record.family === "settings" || record.family === "failure-resolution" || record.family === 'assistant-model-preference' || record.family === "ocr-review")) throw new CommandIdentityConflictError();
-      throw new CommandIdReusedError(record.commandId);
-    }
-  }
-
-
   afterAuthorityCommit(publish: () => void): void {
     if (this.#transactionDepth === 0) {
       publish();
@@ -3879,52 +3831,6 @@ export class AuthorityDatabase implements Disposable {
     return commands;
   }
 
-  #projectionLifecycleRows(key: string, index: "run" | "manifest" = "run"): readonly LifecycleLookupRow[] | undefined {
-    // An Activity page uses the journal's indexed lookups for its own run IDs.
-    if (this.#activityRunPage || this.#transactionMode !== "read" || this.#changeReader === undefined || this.#snapshotExternalDataVersion === undefined
-      || this.#validatedExternalDataVersion !== this.#snapshotExternalDataVersion) return undefined;
-    if (this.#lifecycleCommandReadSnapshot === undefined) {
-      const batch: LifecycleCommandBatch = { byRun: new Map(), byManifest: new Map() };
-      const historyOrder = this.#historyOwner === undefined ? "" : " JOIN history_command_order position ON position.command_id=commands.id";
-      const commandOrder = this.#historyOwner === undefined ? "commands.rowid" : "position.source,position.ordinal";
-      const rows = this.#database.prepare(`SELECT commands.*, json_object(
-        'commandId', id, 'operation', json_extract(request_json,'$.operation'), 'targetId', target_id,
-        'requestRunId', json_extract(request_json,'$.request.runId'),
-        'resultRunId', json_extract(outcome_json,'$.result.runId'), 'resultKind', json_extract(outcome_json,'$.result.kind'),
-        'version', json_extract(outcome_json,'$.result.appliedVersion'), 'continuationKind', json_type(outcome_json,'$.result.continuation'),
-        'sourceCommandId', json_extract(request_json,'$.request.sourceCommandId'),
-        'continuationOwnerRunId', json_extract(request_json,'$.request.continuationOwner.runId'),
-        'manifestId', json_extract(request_json,'$.request.manifestId'),
-        'cancellationKind', json_type(request_json,'$.request.cancellationSource'),
-        'lifecycleState', json_extract(request_json,'$.request.lifecycle.state'),
-        'gateId', json_extract(request_json,'$.request.lifecycle.gateId'),
-        'currentNodeKind', json_type(request_json,'$.request.lifecycle.currentNodeId'),
-        'claimGeneration', json_extract(request_json,'$.request.claim.claimGeneration'),
-        'expectedVersion', json_extract(request_json,'$.request.expectedVersion')) AS lookup_json
-        FROM commands${historyOrder} WHERE id IN (SELECT json_extract(row_key,'$[0]') FROM ${RUN_REFERENCES_TABLE} WHERE table_name='commands')
-        AND family='run-lifecycle' AND json_extract(request_json,'$.operation') IN (
-          'create','retry','recover','resume','delegation-retry','worker-transition','transition','terminalize',
-          'delegation-refresh','delegation-invocation','delegation-admission') ORDER BY ${commandOrder}`).all();
-      for (const { lookup_json, ...row } of rows) {
-        const fields = LifecycleLookupSchema.parse(JSON.parse(z.string().parse(lookup_json)));
-        const entry = { ...fields, row };
-        for (const id of new Set([fields.requestRunId, fields.resultRunId, fields.continuationOwnerRunId, fields.targetId])) {
-          if (id === null) continue;
-          const group = batch.byRun.get(id) ?? [];
-          group.push(entry);
-          batch.byRun.set(id, group);
-        }
-        if (fields.manifestId !== null) {
-          const group = batch.byManifest.get(fields.manifestId) ?? [];
-          group.push(entry);
-          batch.byManifest.set(fields.manifestId, group);
-        }
-      }
-      this.#lifecycleCommandReadSnapshot = batch;
-    }
-    return (index === "run" ? this.#lifecycleCommandReadSnapshot.byRun : this.#lifecycleCommandReadSnapshot.byManifest).get(key) ?? [];
-  }
-
   #readProjectionRecord<Key, Value>(memo: Map<Key, Value> | undefined, key: Key, read: () => Value): Value {
     if (memo === undefined) return read();
     this.#assertOpen();
@@ -3988,7 +3894,7 @@ export class AuthorityDatabase implements Disposable {
           this.#transactionDepth = 0;
           this.#transactionMode = undefined;
           this.#delegationReadSnapshot = undefined;
-          this.#lifecycleCommandReadSnapshot = undefined;
+          this.#lifecycleLookups.reset();
           this.#projectionRowReads = undefined;
           this.#snapshotExternalDataVersion = undefined;
           this.#authorityDirty = false;
@@ -4166,351 +4072,8 @@ export class AuthorityDatabase implements Disposable {
       workerPools: createWorkerPoolRepository(this.#repositoryConnection),
       workerSlots: createWorkerSlotRepository({ database: this.#database, mutate: work => this.#authorityWrite("worker_slots", work) }),
       runSessions: createRunSessionRepository(this.#repositoryConnection),
-      commands: Object.freeze({
-        listRunResumes: (runId: string, expectedVersion: number) => this.#database.prepare(`SELECT * FROM commands WHERE family='run'
-          AND json_extract(request_json,'$.type')='resume' AND json_extract(request_json,'$.target.runId')=?
-          AND json_extract(request_json,'$.target.expectedVersion')=? ORDER BY id`).all(RunIdSchema.parse(runId), expectedVersion)
-          .map(row => parseCommand(commandFromRow(row))),
-        listRunBumpCommands: (runId: string) => this.#database.prepare(`SELECT * FROM commands WHERE family='run'
-          AND json_extract(request_json,'$.type')='bump' AND json_extract(request_json,'$.target.runId')=? ORDER BY id`)
-          .all(RunIdSchema.parse(runId)).map(row => parseCommand(commandFromRow(row))),
-
-        assertIdentity: (input: unknown, parentCommandId?: string) => this.#assertCommandIdentity(AuthorityCommandRecordSchema.parse(input), parentCommandId),
-        insert: (input: unknown, parentCommandId?: string) => {
-          const record = parseCommand(input);
-          const json = canonicalJsonStringify(record);
-          return this.#authorityWrite("commands", () => {
-            this.#assertCommandIdentity(record, parentCommandId);
-            const existing = this.#readRecord("commands", record.commandId, CommandRequestSchema);
-            if (existing !== undefined) {
-              if (canonicalJsonStringify(existing) !== json) throw new CommandIdReusedError(record.commandId);
-              return { result: Object.freeze({ state: "existing" as const, record: existing }), changes: 0 };
-            }
-            const result = { changes: insertNativeCommand(this.#database, record, parentCommandId) };
-            return { result: Object.freeze({ state: "inserted" as const, record }), changes: sqliteChanges(result.changes) };
-          });
-        },
-        get: (commandId: string) => {
-          const record = this.#readRecord("commands", commandId, z.union([CommandRequestSchema, BulkParentCommandRecordSchema]));
-          if (record !== undefined && "kind" in record) throw new CommandIdentityConflictError();
-          return record;
-        },
-        getSettingsHistory: (commandId: string) => this.#readRecord("commands", commandId, CommandRequestSchema),
-        findProtectedSettingsCommandIdByWriteId: (input: unknown) => {
-          const { writeId, excludingCommandId } = ProtectedSettingsWriteIdLookupSchema.parse(input);
-          const row = this.#database.prepare(`
-            SELECT id FROM commands
-            WHERE family = 'settings'
-              AND id <> ?
-              AND json_extract(request_json, '$.type') = 'apply-protected-settings'
-              AND json_extract(request_json, '$.payload.writeId') = ?
-            ORDER BY id
-            LIMIT 1
-          `).get(excludingCommandId, writeId);
-          return row === undefined
-            ? undefined
-            : CommandIdSchema.parse(RecordKeyRowSchema.parse(row).id);
-        },
-        parentId: (commandId: string) => {
-          const row = this.#database.prepare("SELECT parent_id AS parent_id FROM commands WHERE id = ?").get(commandId);
-          return row === undefined ? undefined : z.strictObject({ parent_id: z.string().nullable() }).parse(row).parent_id;
-        },
-        acceptBulk: (input: unknown) => {
-          const acceptance = BulkRunCommandAcceptanceRecordSchema.parse(input);
-          const parent = BulkParentCommandRecordSchema.parse({ kind: "bulk-parent", commandId: acceptance.bulkCommandId, acceptance });
-          return this.#authorityWrite("commands", () => {
-            this.#assertCommandIdentity(parent);
-            const existing = this.authority.commands.getBulk(parent.commandId);
-            if (existing !== undefined) return { result: Object.freeze({ state: "existing" as const, record: existing }), changes: 0 };
-            const result = { changes: insertNativeCommand(this.#database, parent) };
-            return { result: Object.freeze({ state: "inserted" as const, record: acceptance }), changes: sqliteChanges(result.changes) };
-          });
-        },
-        getBulk: (commandId: string) => {
-          const row = this.#readCommandRow(commandId);
-          if (row === undefined) return undefined;
-          const stored=commandFromRow(row);
-          if (!("kind" in stored) || stored.kind !== "bulk-parent") throw new CommandIdentityConflictError();
-          return BulkParentCommandRecordSchema.parse(stored).acceptance;
-        },
-        readForNotice: (commandId: string) => {
-          const row = this.#readCommandRow(CommandIdSchema.parse(commandId));
-          if (row === undefined) return undefined;
-          const stored = commandFromRow(row);
-          if (!("family" in stored)) return undefined;
-          const request = parseCommand(stored);
-          const state = CommandRowStateSchema.parse(z.object({ state: z.string() }).parse(row).state);
-          const audit = this.authority.commandAudits.findByCommand(request.commandId);
-          return audit === undefined ? { request, state } : { request, state, result: audit.result };
-        },
-        listBulkChildren: (bulkCommandId: string) => this.#database.prepare("SELECT id FROM commands WHERE parent_id = ? ORDER BY id").all(CommandIdSchema.parse(bulkCommandId)).map(row => {
-          const child = this.authority.commands.readForNotice(RecordKeyRowSchema.parse(row).id);
-          if (child === undefined) throw new Error("bulk-child-notice-missing");
-          return child;
-        }),
-      }),
-      commandAudits: Object.freeze({
-        insert: (input: unknown) => {
-          const record = CommandAuditRecordSchema.parse(input);
-          const json = canonicalJsonStringify(record);
-          return this.#authorityWrite("command_audits", () => {
-            const existing = this.#readRecord("command_audits", record.auditId, CommandAuditRecordSchema);
-            if (existing !== undefined) {
-              if (canonicalJsonStringify(existing) !== json) throw new Error(`command audit ${record.auditId} already exists with different content`);
-              return { result: Object.freeze({ state: "existing" as const, record: existing }), changes: 0 };
-            }
-            const result = this.#database.prepare(`
-              INSERT INTO command_audits (id, command_id, code, payload_json, created_at) VALUES (?, ?, ?, ?, ?)
-            `).run(record.auditId, record.request.commandId, "code" in record.result ? record.result.code : null, json, record.completedAt);
-            settleNativeCommand(this.#database, record);
-            return { result: Object.freeze({ state: "inserted" as const, record }), changes: sqliteChanges(result.changes) };
-          });
-        },
-        get: (auditId: string) => this.#readRecord("command_audits", auditId, CommandAuditRecordSchema),
-        parkedWriteChecks: (runId: string) => this.#database.prepare(`SELECT * FROM command_audits WHERE json_extract(payload_json,'$.request.type')='check-parked-write'
-          AND json_extract(payload_json,'$.request.target.runId')=? ORDER BY created_at, id`).all(RunIdSchema.parse(runId))
-          .map(row => this.#parseNativeRow("command_audits", row, CommandAuditRecordSchema)),
-        parkedWriteSelections: (runId: string, writeAttemptId: string) => this.#database.prepare(`SELECT * FROM command_audits
-          WHERE json_extract(payload_json,'$.request.type')='recheck-write' AND json_extract(payload_json,'$.request.source')='run-detail'
-            AND json_extract(payload_json,'$.result.state')='applied' AND json_type(payload_json,'$.request.payload.transactionId')='text'
-            AND json_extract(payload_json,'$.request.target.runId')=? AND json_extract(payload_json,'$.request.target.writeAttemptId')=? ORDER BY id`)
-          .all(RunIdSchema.parse(runId), WriteAttemptIdSchema.parse(writeAttemptId)).map(row => this.#parseNativeRow("command_audits", row, CommandAuditRecordSchema)),
-        ...(() => {
-          const read = (commandId: string, duplicateMessage: (count: number) => string) => {
-            const rows = this.#database.prepare("SELECT * FROM command_audits WHERE command_id=? ORDER BY id").all(commandId);
-            if (rows.length > 1) throw new Error(duplicateMessage(rows.length));
-            return rows[0] === undefined ? undefined : this.#parseNativeRow("command_audits", rows[0], CommandAuditRecordSchema);
-          };
-          return {
-            findSettingsHistory: (id: string) => read(id, () => "historical settings command has ambiguous audits"),
-            findByCommand: (id: string) => read(id, count => `command ${id} has ${String(count)} recorded audits; exactly one outcome may exist`),
-          };
-        })(),
-      }),
-      lifecycleJournal: Object.freeze({
-        findRunResume: (runId: string, throughVersion?: number) => {
-          const id = RunIdSchema.parse(runId), projected = this.#projectionLifecycleRows(id);
-          const rows = projected === undefined ? this.#database.prepare(`SELECT * FROM commands WHERE family='run-lifecycle'
-            AND json_extract(request_json,'$.operation')='resume'
-            AND json_extract(outcome_json,'$.result.kind')='run'
-            AND json_extract(outcome_json,'$.result.runId')=?
-            AND json_extract(outcome_json,'$.result.appliedVersion')<=?
-            ORDER BY CAST(json_extract(outcome_json,'$.result.appliedVersion') AS INTEGER) DESC LIMIT 2`)
-            .all(id, throughVersion ?? Number.MAX_SAFE_INTEGER)
-            : projected.filter(entry => entry.operation === "resume" && entry.resultKind === "run" && entry.resultRunId === id
-              && entry.version !== null && entry.version <= (throughVersion ?? Number.MAX_SAFE_INTEGER))
-              .sort(lifecycleVersionOrder).slice(0, 2).map(entry => entry.row);
-          const row = rows[0];
-          if (row === undefined) return undefined;
-          const command = RunLifecycleCommandRecordSchema.parse(commandFromRow(row));
-          const audit = this.authority.lifecycleJournal.findAuditByCommand(command.commandId);
-          if (audit === undefined || !("kind" in audit) || audit.kind !== "run-lifecycle"
-            || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)
-            || z.object({ outcome_json: z.string() }).parse(row).outcome_json !== canonicalJsonStringify(audit)) throw new Error("run-resume-audit-unavailable");
-          if (rows[1] !== undefined) {
-            const previous = RunLifecycleCommandRecordSchema.parse(commandFromRow(rows[1]));
-            const other = this.authority.lifecycleJournal.findAuditByCommand(previous.commandId);
-            if (other !== undefined && "kind" in other && other.kind === "run-lifecycle" && other.result.kind === "run" && audit.result.kind === "run"
-              && other.result.appliedVersion === audit.result.appliedVersion) throw new Error("run-resume-audit-ambiguous");
-          }
-          return audit;
-        },
-        findContinuationIssue: (runId: string, appliedVersion?: number) => {
-          const version = z.number().int().positive().optional().parse(appliedVersion) ?? null;
-          const id = RunIdSchema.parse(runId), projected = this.#projectionLifecycleRows(id);
-          const row = projected === undefined ? this.#database.prepare(`SELECT * FROM commands WHERE family='run-lifecycle'
-            AND json_extract(request_json,'$.operation') IN ('create','retry','resume','recover')
-            AND json_extract(outcome_json,'$.result.kind')='run'
-            AND json_extract(outcome_json,'$.result.runId')=?
-            AND json_type(outcome_json,'$.result.continuation')='object'
-            AND (? IS NULL OR json_extract(outcome_json,'$.result.appliedVersion')=?)
-            ORDER BY CAST(json_extract(outcome_json,'$.result.appliedVersion') AS INTEGER) DESC LIMIT 1`).get(id, version, version)
-            : projected.filter(entry => ["create", "retry", "resume", "recover"].includes(entry.operation)
-              && entry.resultKind === "run" && entry.resultRunId === id && entry.continuationKind === "object"
-              && (version === null || entry.version === version)).sort(lifecycleVersionOrder)[0]?.row;
-          if (row === undefined) return undefined;
-          const command = RunLifecycleCommandRecordSchema.parse(commandFromRow(row));
-          const audit = this.authority.lifecycleJournal.findAuditByCommand(command.commandId);
-          if (audit === undefined || !("kind" in audit) || audit.kind !== "run-lifecycle"
-            || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)) throw new Error("run-continuation-issue-unavailable");
-          return audit;
-        },
-        findDelegationParentHold: (runId: string, sourceCommandId: string, appliedVersion: number) => {
-          const projected = this.#projectionLifecycleRows(runId);
-          const retries = projected === undefined ? this.#database.prepare(`SELECT * FROM commands WHERE family='run-lifecycle'
-            AND json_extract(request_json,'$.operation')='delegation-retry'
-            AND json_extract(request_json,'$.request.sourceCommandId')=?
-            AND json_extract(request_json,'$.request.continuationOwner.runId')=?`).all(sourceCommandId,runId)
-            : projected.filter(entry => entry.operation === "delegation-retry" && entry.sourceCommandId === sourceCommandId
-              && entry.continuationOwnerRunId === runId).map(entry => entry.row);
-          for (const row of retries) {
-            const retry = RunLifecycleCommandRecordSchema.parse(commandFromRow(row));
-            const command = this.authority.lifecycleJournal.getCommand(lifecycleCommandId("delegation-manual-pause",retry.commandId));
-            if (command === undefined || !("kind" in command) || command.kind !== "run-lifecycle" || command.operation !== "pause") continue;
-            const request = CanonicalPauseRequestSchema.parse(command.request);
-            const audit = this.authority.lifecycleJournal.findAuditByCommand(command.commandId);
-            if (request.runId === runId && request.expectedVersion + 1 === appliedVersion && audit !== undefined && "kind" in audit
-              && audit.kind === "run-lifecycle" && audit.result.kind === "run" && audit.result.runId === runId && audit.result.appliedVersion === appliedVersion
-              && canonicalJsonStringify(audit.request) === canonicalJsonStringify(command)) return command;
-          }
-          return undefined;
-        },
-        findRunOrigin: (runId: string) => {
-          const id = RunIdSchema.parse(runId), projected = this.#projectionLifecycleRows(id);
-          const rows = projected === undefined ? this.#database.prepare(`SELECT * FROM commands WHERE family='run-lifecycle'
-            AND json_extract(request_json,'$.operation') IN ('create','retry','recover')
-            AND json_extract(outcome_json,'$.result.kind')='run'
-            AND json_extract(outcome_json,'$.result.runId')=? ORDER BY id`).all(id)
-            : projected.filter(entry => ["create", "retry", "recover"].includes(entry.operation) && entry.resultKind === "run"
-              && entry.resultRunId === id).sort(lifecycleCommandOrder).map(entry => entry.row);
-          if (rows.length > 1) throw new Error("delegation-root-origin-ambiguous");
-          return rows[0] === undefined ? undefined : RunLifecycleCommandRecordSchema.parse(commandFromRow(rows[0]));
-        },
-        findGatePark: (runId: string, gateId: string, throughVersion: number) => {
-          const id = RunIdSchema.parse(runId), gate = GateIdSchema.parse(gateId), version = PositiveIntSchema.parse(throughVersion);
-          const projected = this.#projectionLifecycleRows(id);
-          const rows = projected === undefined ? this.#database.prepare(`SELECT * FROM commands WHERE family='run-lifecycle'
-            AND json_extract(request_json,'$.operation')='worker-transition'
-            AND json_extract(request_json,'$.request.runId')=?
-            AND json_extract(request_json,'$.request.lifecycle.state')='parked-gate'
-            AND json_extract(request_json,'$.request.lifecycle.gateId')=?
-            AND json_extract(outcome_json,'$.result.kind')='run'
-            AND json_extract(outcome_json,'$.result.runId')=?
-            AND CAST(json_extract(outcome_json,'$.result.appliedVersion') AS INTEGER)<=? ORDER BY id`)
-            .all(id, gate, id, version)
-            : projected.filter(entry => entry.operation === "worker-transition" && entry.requestRunId === id
-              && entry.lifecycleState === "parked-gate" && entry.gateId === gate && entry.resultKind === "run"
-              && entry.resultRunId === id && entry.version !== null && entry.version <= version)
-              .sort(lifecycleCommandOrder).map(entry => entry.row);
-          if (rows.length > 1) throw new Error("delegation-gate-park-ambiguous");
-          return rows[0] === undefined ? undefined : RunLifecycleCommandRecordSchema.parse(commandFromRow(rows[0]));
-        },
-        findCancellation: (runId: string) => {
-          const projected = this.#projectionLifecycleRows(runId);
-          const rows = projected === undefined ? this.#database.prepare(`SELECT * FROM commands WHERE family='run-lifecycle'
-            AND json_extract(request_json,'$.operation') IN ('transition','terminalize')
-            AND json_extract(request_json,'$.request.runId')=?
-            AND json_type(request_json,'$.request.cancellationSource')='object' ORDER BY id`).all(runId)
-            : projected.filter(entry => ["transition", "terminalize"].includes(entry.operation) && entry.requestRunId === runId
-              && entry.cancellationKind === "object").sort(lifecycleCommandOrder).map(entry => entry.row);
-          if (rows.length > 1) throw new Error("delegation-cancellation-source-ambiguous");
-          return rows[0] === undefined ? undefined : RunLifecycleCommandRecordSchema.parse(commandFromRow(rows[0]));
-        },
-        listDelegationRefreshes: (runId: string) => {
-          const id = RunIdSchema.parse(runId), projected = this.#projectionLifecycleRows(id);
-          return projected === undefined ? readDelegationRefreshCommands(this.#database, id)
-            : projected.filter(entry => entry.operation === "delegation-refresh" && entry.requestRunId === id)
-              .sort(lifecycleCommandOrder).map(entry => RunLifecycleCommandRecordSchema.parse(commandFromRow(entry.row)));
-        },
-        listDelegationInvocations: (parentRunId: string) => this.#readDelegationInvocations(`parent:${parentRunId}`, () => {
-          const projected = this.#projectionLifecycleRows(parentRunId);
-          const rows = projected === undefined ? this.#database.prepare(`SELECT * FROM commands WHERE family='run-lifecycle'
-            AND json_extract(request_json,'$.operation')='delegation-invocation'
-            AND json_extract(request_json,'$.request.runId')=? ORDER BY id`).all(parentRunId)
-            : projected.filter(entry => entry.operation === "delegation-invocation" && entry.requestRunId === parentRunId)
-              .sort(lifecycleCommandOrder).map(entry => entry.row);
-          return rows.map(row => RunLifecycleCommandRecordSchema.parse(commandFromRow(row)));
-        }),
-        findDelegationInvocation: (manifestId: string) => this.#readDelegationInvocations(`manifest:${manifestId}`, () => {
-          const projected = this.#projectionLifecycleRows(manifestId, "manifest");
-          const rows = projected === undefined ? this.#database.prepare(`SELECT * FROM commands WHERE family='run-lifecycle'
-            AND json_extract(request_json,'$.operation')='delegation-invocation'
-            AND json_extract(request_json,'$.request.manifestId')=? ORDER BY id`).all(manifestId)
-            : projected.filter(entry => entry.operation === "delegation-invocation" && entry.manifestId === manifestId)
-              .sort(lifecycleCommandOrder).map(entry => entry.row);
-          if (rows.length > 1) throw new Error("delegation-invocation-ambiguous");
-          return rows[0] === undefined ? [] : [RunLifecycleCommandRecordSchema.parse(commandFromRow(rows[0]))];
-        })[0],
-        listDelegationAdmissions: (runId: string, claimGeneration: number) => {
-          const projected = this.#projectionLifecycleRows(runId);
-          const rows = projected === undefined ? this.#database.prepare(`SELECT * FROM commands WHERE family='run-lifecycle' AND target_id=?
-            AND json_extract(request_json,'$.operation')='delegation-admission'
-            AND json_extract(request_json,'$.request.claim.claimGeneration')=?
-            ORDER BY json_extract(request_json,'$.request.expectedVersion') DESC,id`).all(runId, claimGeneration)
-            : projected.filter(entry => entry.operation === "delegation-admission" && entry.targetId === runId
-              && entry.claimGeneration === claimGeneration)
-              .sort((left, right) => (right.expectedVersion ?? 0) - (left.expectedVersion ?? 0) || lifecycleCommandOrder(left, right))
-              .map(entry => entry.row);
-          return rows.map(row => RunLifecycleCommandRecordSchema.parse(commandFromRow(row)));
-        },
-        findDelegationOwner: (runId: string, claimGeneration: number, throughVersion: number) => {
-          const projected = this.#projectionLifecycleRows(runId);
-          const row = projected === undefined ? this.#database.prepare(`SELECT * FROM commands WHERE family='run-lifecycle' AND target_id=?
-            AND json_extract(request_json,'$.operation')='worker-transition'
-            AND json_extract(request_json,'$.request.claim.claimGeneration')=?
-            AND json_extract(request_json,'$.request.lifecycle.state')='running'
-            AND json_type(request_json,'$.request.lifecycle.currentNodeId')='text'
-            AND json_extract(outcome_json,'$.result.appliedVersion')<=?
-            ORDER BY json_extract(outcome_json,'$.result.appliedVersion') DESC LIMIT 1`).get(runId, claimGeneration, throughVersion)
-            : projected.filter(entry => entry.operation === "worker-transition" && entry.targetId === runId
-              && entry.claimGeneration === claimGeneration && entry.lifecycleState === "running" && entry.currentNodeKind === "text"
-              && entry.version !== null && entry.version <= throughVersion).sort(lifecycleVersionOrder)[0]?.row;
-          return row === undefined ? undefined : RunLifecycleCommandRecordSchema.parse(commandFromRow(row));
-        },
-        insertCommand: (input: unknown) => {
-          const record = RunLifecycleCommandRecordSchema.parse(input);
-          const json = canonicalJsonStringify(record);
-          return this.#authorityWrite("commands", () => {
-            this.#assertCommandIdentity(record);
-            const existing = this.#readRecord("commands", record.commandId, AuthorityCommandRecordSchema);
-            if (existing !== undefined) {
-              if (canonicalJsonStringify(existing) !== json) {
-                throw new CommandIdReusedError(record.commandId);
-              }
-              return {
-                result: Object.freeze({ state: "existing" as const, record }),
-                changes: 0,
-              };
-            }
-            const result = { changes: insertNativeCommand(this.#database, record) };
-            return {
-              result: Object.freeze({ state: "inserted" as const, record }),
-              changes: sqliteChanges(result.changes),
-            };
-          });
-        },
-        getCommand: (commandId: string) => this.#readProjectionRecord(this.#projectionRowReads?.commands, commandId,
-          () => this.#readRecord("commands", commandId, AuthorityCommandRecordSchema)),
-        insertAudit: (input: unknown) => {
-          const record = RunLifecycleCommandAuditRecordSchema.parse(input);
-          const json = canonicalJsonStringify(record);
-          return this.#authorityWrite("command_audits", () => {
-            const existing = this.#readRecord(
-              "command_audits",
-              record.auditId,
-              AuthorityCommandAuditRecordSchema,
-            );
-            if (existing !== undefined) {
-              if (canonicalJsonStringify(existing) !== json) {
-                throw new Error(`command audit ${record.auditId} already exists with different content`);
-              }
-              return {
-                result: Object.freeze({ state: "existing" as const, record }),
-                changes: 0,
-              };
-            }
-            const result = this.#database.prepare(`
-              INSERT INTO command_audits (id, command_id, code, payload_json, created_at) VALUES (?, ?, ?, ?, ?)
-            `).run(record.auditId, record.request.commandId, null, json, record.completedAt);
-            settleNativeCommand(this.#database, record);
-            return {
-              result: Object.freeze({ state: "inserted" as const, record }),
-              changes: sqliteChanges(result.changes),
-            };
-          });
-        },
-        findAuditByCommand: (commandId: string) => this.#readProjectionRecord(this.#projectionRowReads?.audits, commandId, () => {
-          const rows = this.#database.prepare(`
-            SELECT * FROM command_audits WHERE command_id = ? ORDER BY id
-          `).all(commandId);
-          if (rows.length > 1) {
-            throw new Error(`command ${commandId} has ${String(rows.length)} recorded audits; exactly one outcome may exist`);
-          }
-          const row = rows[0];
-          if (row === undefined) return undefined;
-          return this.#parseNativeRow("command_audits",row,AuthorityCommandAuditRecordSchema);
-        }),
-      }),
+      ...createCommandJournalRepositories(this.#repositoryConnection),
+      lifecycleJournal: createLifecycleJournalRepository(this.#repositoryConnection),
       dependencies: Object.freeze({
         authenticateGroup: (manifest: DelegationManifest) => this.#readDelegationGroup(manifest),
         snapshotMemo: (repositories: AuthorityRepositories) =>
