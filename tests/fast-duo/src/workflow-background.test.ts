@@ -27,13 +27,14 @@ function world() {
   let topUrl = sender.url;
   let afterObservation: (() => void) | undefined;
   const reloads: number[] = [];
+  let reloadFailure: Error | undefined;
   const worker = createWorkflowWorker({ runtime: { id: "owned" },
     get storage() { throw new Error("Workflow must never touch storage"); },
     tabs: { get: async (id: number) => ({ id, url: topUrl }), sendMessage: async () => { const value = structuredClone(observation); afterObservation?.(); return value; },
-      reload: async (id: number) => { reloads.push(id); } },
+      reload: async (id: number) => { reloads.push(id); if (reloadFailure !== undefined) throw reloadFailure; } },
     webNavigation: { getFrame: async () => ({ ...nativeFrame }) },
   });
-  return { worker, observation, nativeFrame, reloads, top: (url: string) => { topUrl = url; },
+  return { worker, observation, nativeFrame, reloads, failReload: (error?: Error) => { reloadFailure = error; }, top: (url: string) => { topUrl = url; },
     onObservation: (change: () => void) => { afterObservation = change; } };
 }
 
@@ -69,6 +70,33 @@ describe("credential-free workflow broker", () => {
     await assert.rejects(w.worker.receive(sign(), { ...sender, tab: { id: 9 } }));
     await w.worker.install(sender.tab.id);
     assert.deepEqual(w.reloads, []);
+    w.worker.stop();
+  });
+
+  it("keeps a second system's early request while the first holds the ceremony and retries it in its own scope", async () => {
+    const w = world(), second = { ...sender, tab: { id: 9 } };
+    await w.worker.install(sender.tab.id);
+    await assert.rejects(w.worker.receive(sign(), second), /DUO_SESSION_UNAVAILABLE/u);
+    w.worker.stop();
+    assert.deepEqual(w.reloads, []);
+    await w.worker.install(second.tab.id);
+    assert.deepEqual(w.reloads, [second.tab.id], "only the second system's tab retries, inside its own ceremony");
+    const retried = w.worker.receive(sign(), second);
+    const request = await w.worker.next(); assert.ok(request);
+    await w.worker.reply(request.id, { ok: true, value: { ok: true, signature: "second" } });
+    assert.deepEqual(await retried, { ok: true, signature: "second" });
+    w.worker.stop();
+  });
+
+  it("revokes a ceremony whose retry fails during installation and keeps the retry for the next one", async () => {
+    const w = world();
+    await assert.rejects(w.worker.receive(sign(), sender), /DUO_SESSION_UNAVAILABLE/u);
+    w.failReload(new Error("tab gone"));
+    await assert.rejects(w.worker.install(sender.tab.id), /tab gone/u);
+    await assert.rejects(w.worker.receive({ type: "DUO_SETTINGS" }, sender), /DUO_SESSION_UNAVAILABLE/u, "the failed ceremony is revoked");
+    w.failReload();
+    await w.worker.install(sender.tab.id);
+    assert.deepEqual(w.reloads, [sender.tab.id, sender.tab.id], "the next ceremony retries the same tab");
     w.worker.stop();
   });
 
@@ -127,7 +155,7 @@ describe("credential-free workflow broker", () => {
     const w = world(), otherTab = { ...sender, tab: { id: 8 } };
     await w.worker.install(sender.tab.id);
     await assert.rejects(w.worker.receive({ type: "DUO_SETTINGS" }, otherTab), /DUO_REQUEST_REFUSED/u);
-    await assert.rejects(w.worker.receive(sign(), otherTab), /DUO_REQUEST_REFUSED/u);
+    await assert.rejects(w.worker.receive(sign(), otherTab), /DUO_SESSION_UNAVAILABLE/u, "another tab's sign request waits for its own ceremony");
     assert.deepEqual(await w.worker.receive({ type: "DUO_SETTINGS" }, sender), { enabled: true, trustClick: true, toast: true });
     w.worker.stop();
   });
@@ -142,7 +170,7 @@ describe("credential-free workflow broker", () => {
 
     await w.worker.install(otherTab.tab.id);
     await assert.rejects(w.worker.reply(first.id, { ok: true, value: { signature: "late" } }), /DUO_REQUEST_REVOKED/u);
-    await assert.rejects(w.worker.receive(previous, sender), /DUO_REQUEST_REFUSED/u);
+    await assert.rejects(w.worker.receive(previous, sender), /DUO_SESSION_UNAVAILABLE/u);
     const next = sign(), result = w.worker.receive(next, otherTab);
     const second = await w.worker.next(); assert.ok(second);
     assert.notEqual(first.id, second.id);

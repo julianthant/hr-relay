@@ -53,18 +53,29 @@ export function createWorkflowWorker(api) {
     const entry = pending.get(id);
     if (entry) { pending.delete(id); entry.reject(new Error('DUO_REQUEST_REVOKED')); }
   }
+  function revoke() {
+    active = undefined;
+    for (const id of pending.keys()) reject(id);
+    if (waiter) { waiter(null); waiter = undefined; }
+  }
   return Object.freeze({
     install(tabId) {
       if (active || (tabId === undefined && installed)) throw new Error('DUO_SESSION_ALREADY_INSTALLED');
       if (tabId !== undefined && (!Number.isInteger(tabId) || tabId < 0)) throw new Error('DUO_REQUEST_REFUSED');
-      active = { tabId };
+      const ceremony = active = { tabId };
       installed = true;
       const retry = [...early].filter(id => tabId === undefined || id === tabId);
-      early.clear();
-      return Promise.all(retry.map(id => api.tabs.reload(id))).then(() => undefined);
+      for (const id of retry) early.delete(id);
+      // A failed retry revokes the ceremony before installation rejects, so no broker stays occupied without a stop handle.
+      return Promise.all(retry.map(id => api.tabs.reload(id))).then(() => undefined, error => {
+        if (active === ceremony) revoke();
+        for (const id of retry) early.add(id);
+        throw error;
+      });
     },
     async receive(message, sender) {
-      if (!active && message?.type === 'DUO_AUTOPILOT_SIGN') {
+      // A tab outside the open ceremony keeps its own retry record for the ceremony that will be scoped to it.
+      if (message?.type === 'DUO_AUTOPILOT_SIGN' && (!active || (active.tabId !== undefined && sender?.tab?.id !== active.tabId))) {
         requireDuoSender(sender, undefined);
         if (early.size < 20) early.add(sender.tab.id);
         throw new Error('DUO_SESSION_UNAVAILABLE');
@@ -120,11 +131,8 @@ export function createWorkflowWorker(api) {
       } catch (error) { reject(id); throw error; }
     },
     stop() {
-      active = undefined;
       installed = true;
-      early.clear();
-      for (const id of pending.keys()) reject(id);
-      if (waiter) { waiter(null); waiter = undefined; }
+      revoke();
     },
   });
 }
