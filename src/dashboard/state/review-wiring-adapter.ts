@@ -100,13 +100,11 @@ type ReviewDraft = { revision: number; fields: ReviewDraftFields; includes: Reco
 type ReviewAttempt = { actedOn?: number; request?: CommandRequest; captured?: Pick<ReviewDraft, "fields" | "includes">;
   state: "pending" | "uncertain" | "conflict" | "refused"; text: string };
 interface ReviewMemory {
-  draft?: ReviewDraft;
-  attempt?: ReviewAttempt;
-  confirmed?: { revision: number; approved: boolean };
-  discardedRecords?: readonly string[];
+  draft?: ReviewDraft; attempt?: ReviewAttempt;
+  confirmed?: { revision: number; approved: boolean }; discardedRecords?: readonly string[];
   binding?: DashboardCommandBinding;
   rowWait?: ReturnType<typeof createRowWait>;
-  heldRevision?: number; awaitedRevision?: number;
+  heldRevision?: number; awaited?: { revision: number; scope: object };
   version: number; listeners: Set<() => void>;
   readonly subscribe: (notify: () => void) => () => void;
   readonly prune: () => void;
@@ -116,11 +114,10 @@ function hasReviewDraft(draft: ReviewDraft | undefined): draft is ReviewDraft {
 }
 const reviewMemories = new WeakMap<DashboardClient, WeakMap<object, Map<string, ReviewMemory>>>();
 function reviewMemory(client: DashboardClient, runId: string, epoch: object | undefined, actor: string | undefined, day: string | undefined): ReviewMemory {
-  const owner = epoch ?? client;
   let clients = reviewMemories.get(client);
   if (clients === undefined) { clients = new WeakMap(); reviewMemories.set(client, clients); }
-  let memories = clients.get(owner);
-  if (memories === undefined) { memories = new Map(); clients.set(owner, memories); }
+  let memories = clients.get(epoch ?? client);
+  if (memories === undefined) { memories = new Map(); clients.set(epoch ?? client, memories); }
   const key = JSON.stringify([actor, day, runId]), held = memories.get(key);
   if (held !== undefined) return held;
   const memory: ReviewMemory = {
@@ -137,8 +134,7 @@ function reviewMemory(client: DashboardClient, runId: string, epoch: object | un
     prune: () => {
       if (memory.listeners.size > 0) return;
       memory.binding = undefined;
-      const waiting = memory.awaitedRevision !== undefined && (memory.heldRevision ?? memory.awaitedRevision) <= memory.awaitedRevision;
-      if (!waiting && !hasReviewDraft(memory.draft) && memory.attempt?.state !== "pending" && memory.attempt?.state !== "uncertain"
+      if (memory.awaited === undefined && !hasReviewDraft(memory.draft) && memory.attempt?.state !== "pending" && memory.attempt?.state !== "uncertain"
         && memories.get(key) === memory) memories.delete(key);
     },
   };
@@ -148,6 +144,16 @@ function publishReview(memory: ReviewMemory): void {
   memory.version++;
   for (const notify of memory.listeners) notify();
   memory.prune();
+}
+function armRowWait(memory: ReviewMemory): void {
+  const awaited = memory.awaited, held = memory.heldRevision;
+  if (awaited === undefined || held !== undefined && held > awaited.revision) { memory.awaited = undefined; return; }
+  (memory.rowWait ??= createRowWait()).wait(awaited.revision, held ?? awaited.revision, () => {
+    if (memory.binding === undefined || memory.awaited !== awaited) return;
+    memory.awaited = undefined;
+    if (memory.binding.scope === awaited.scope) memory.binding.authority.dayState.refresh();
+    memory.prune();
+  });
 }
 
 export function reviewAttemptState(outcome: CommandOutcome): "uncertain" | "conflict" | "refused" {
@@ -167,7 +173,7 @@ export function useOcrReviewEditor(client: DashboardClient, selection: LogSelect
   const { attempt, draft } = memory, page = resource.page, review = page?.ocr, day = binding?.authority.dayState.day;
   const runRevision = page === undefined || page.runId === selection.row.runId ? selection.row.rowRevision : day?.state === "loaded"
     ? day.value.queueSurfaces.find(surface => surface.runId === page.runId && surface.parent?.runId === selection.row.runId)?.rowRevision : undefined;
-  useEffect(() => { memory.binding = binding; memory.heldRevision = runRevision; if (runRevision !== undefined) memory.rowWait?.observe(runRevision); }, [memory, binding, runRevision]);
+  useEffect(() => { memory.binding = binding; memory.heldRevision = runRevision; if (runRevision !== undefined) memory.rowWait?.observe(runRevision); armRowWait(memory); }, [memory, binding, runRevision]);
   const fresh = resource.state === "loaded" && binding?.scope.client === client && day?.state === "loaded"
     && review?.editing?.state === "available" && runRevision !== undefined && review.editing.runVersion === runRevision
     && (memory.confirmed === undefined || !memory.confirmed.approved && review.revision.revision >= memory.confirmed.revision);
@@ -208,17 +214,11 @@ export function useOcrReviewEditor(client: DashboardClient, selection: LogSelect
       }
     }
     if (outcome.kind !== "confirmed") memory.attempt = { actedOn, request, captured, state: reviewAttemptState(outcome), text: outcome.feedback.text };
+    if (confirmed && actedOn !== undefined) memory.awaited = { revision: actedOn, scope: start.scope };
     publishReview(memory);
     if (memory.listeners.size > 0) {
       memory.binding?.feedback(outcome);
-      if (confirmed && actedOn !== undefined) {
-        memory.awaitedRevision = actedOn;
-        (memory.rowWait ??= createRowWait()).wait(actedOn, memory.heldRevision ?? actedOn, () => {
-          memory.awaitedRevision = undefined;
-          if (memory.binding?.scope === start.scope) start.authority.dayState.refresh();
-          memory.prune();
-        });
-      }
+      armRowWait(memory);
     }
   }, [client, memory]);
   const save = useCallback(() => {
