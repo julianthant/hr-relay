@@ -396,8 +396,8 @@ export class AuthorityDatabase implements Disposable {
 
   getSourceDatabaseIdentity(): string { return getSourceDatabaseIdentity(this.#nativeClosure); }
 
-  serializeCommittedImage(): { readonly identity: DirectoryIdentity; readonly image: Uint8Array } | undefined {
-    return serializeCommittedImage(this.#nativeClosure);
+  serializeCommittedImage(): ReturnType<typeof serializeCommittedImage> {
+    return serializeCommittedImage(this.#nativeClosure, this.#changePositionConnection);
   }
 
   async onlineBackupTo(destinationPath: string): Promise<number> { return onlineBackupTo(this.#nativeClosure, destinationPath); }
