@@ -179,7 +179,7 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     databaseClosed = true;
   });
   const statePath = join(stateRoot, "state.db");
-  admission.assertAuthorityDatabase(statePath);
+  admission.checks.assertAuthorityDatabase(statePath);
   database.dashboardHistory();
   const logWriter = startLogWriter({ statePath, root: stateRoot, onFault: () => {
     try { appendEmergencyFault({ stateRoot, build: appVersion, now: clock.now(),

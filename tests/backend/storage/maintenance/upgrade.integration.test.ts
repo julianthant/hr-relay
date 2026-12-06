@@ -655,13 +655,13 @@ it("binds legacy conversion issuance and expiry to the same actual maintenance o
   assert.throws(()=>f.admission.forStoppedProfileUpgrade(), /offline-maintenance/u);
   const first=f.admission.acquireOfflineMaintenance(),stopped=f.admission.forStoppedProfileUpgrade();
   try {
-    stopped.assertReadOnlyAuthorityDatabase(f.path);
+    stopped.checks.assertReadOnlyAuthorityDatabase(f.path);
     first.release();
     const second=f.admission.acquireOfflineMaintenance();
     try {
-      assert.throws(()=>stopped.assertReadOnlyAuthorityDatabase(f.path), /offline-maintenance-unissued/u);
+      assert.throws(()=>stopped.checks.assertReadOnlyAuthorityDatabase(f.path), /offline-maintenance-unissued/u);
       const current=f.admission.forStoppedProfileUpgrade();
-      try { current.assertReadOnlyAuthorityDatabase(f.path); } finally { current.release(); }
+      try { current.checks.assertReadOnlyAuthorityDatabase(f.path); } finally { current.release(); }
     } finally { second.release(); }
   } finally { stopped.release(); first.release(); }
 });

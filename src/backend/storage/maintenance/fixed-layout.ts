@@ -332,7 +332,7 @@ export function requireFixedLayoutProfileClaim(claim: FixedLayoutProfileClaim, m
 
 function issueFixedLayoutProfile(machine: RuntimeAdmission, operation: OfflineMaintenanceOperation,
   activation: FixedLayoutActivation): FixedLayoutProfileClaim {
-  machine.assertExclusive(); machine.assertOfflineMaintenance(operation);
+  machine.checks.assertExclusive(); machine.assertOfflineMaintenance(operation);
   const context = machine.readInstallationContext();
   if (context === undefined) throw new Error("fixed-layout-installation-required");
   const registry = machine.readProfileRegistry();
@@ -349,7 +349,7 @@ function issueFixedLayoutProfile(machine: RuntimeAdmission, operation: OfflineMa
   const physical = fileStatus(plan.authorityPath);
   const ancestry = new Map<string, DirectoryIdentity>();
   const assertHeld = () => {
-    machine.assertExclusive(); machine.assertOfflineMaintenance(operation);
+    machine.checks.assertExclusive(); machine.assertOfflineMaintenance(operation);
     const current = readFixedLayoutIntent(context.workspace);
     if (current?.phase !== "configuring" || canonicalJsonStringify(current) !== journalIdentity || current.installationId !== binding.installationId
       || canonicalJsonStringify(current.profiles.find(profile => profile.profileId === binding.profileId)) !== canonicalJsonStringify(plan)
@@ -366,7 +366,7 @@ function issueFixedLayoutProfile(machine: RuntimeAdmission, operation: OfflineMa
 }
 
 export async function activateFixedLayoutProfiles(machine: RuntimeAdmission): Promise<void> {
-  machine.assertExclusive();
+  machine.checks.assertExclusive();
   assertMaintenanceCustodyAvailable("layout-migration");
   const context = machine.readInstallationContext(), operation = machine.maintenanceOperation();
   if (context === undefined) throw new Error("fixed-layout-installation-required");

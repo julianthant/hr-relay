@@ -13,7 +13,7 @@ import { UnboundPredecessorBackupManifestSchema } from "../sqlite/recovery-contr
 import type { Clock } from "../../../rules/time/clock.js";
 
 export async function backupFlatStorage(closure: StoppedBackupClosure, admission: RuntimeAdmission, _clock: Clock) {
-  if (!admission.isFlatBackup()) throw new Error("flat-backup-authority-required");
+  if (!admission.checks.isFlatBackup()) throw new Error("flat-backup-authority-required");
   const revalidateClosure = () => { assertStoppedBackupClosure(closure, admission, admission.maintenanceOperation()); };
   revalidateClosure();
   const context = admission.readInstallationContext();

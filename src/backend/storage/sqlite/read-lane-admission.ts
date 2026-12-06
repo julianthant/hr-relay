@@ -49,7 +49,7 @@ export function prepareReadLaneStart(admission: RuntimeAdmission, database: Auth
   const owner = requireRuntimeAdmission(admission);
   owner.assertProfileRuntime();
   const path = join(owner.stateRoot, "state.db");
-  owner.assertReadOnlyAuthorityDatabase(path);
+  owner.checks.assertReadOnlyAuthorityDatabase(path);
   const history = database.dashboardHistory();
   const cursorOffset = history.timelineCursorOffset();
   const archivePath = history === database ? undefined : historyArchivePath(owner.stateRoot);

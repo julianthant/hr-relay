@@ -83,7 +83,7 @@ export function composeExplainRuntime(input: ExplainComposeInput): string {
   if (subject === "diagnostics") {
     const options = parseDiagnosticArgs(input.args.slice(1));
     if (options.boot) {
-      admission.assertExclusive();
+      admission.checks.assertExclusive();
       const stored = readLocalDebugLog(admission.stateRoot);
       const report = stored.state === "present" ? { ...stored, records: stored.records.map(debugRecordView) } : stored;
       return options.json ? JSON.stringify(report, null, 2) : report.state === "absent" ? `boot diagnostics: absent (${report.reason})`

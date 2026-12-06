@@ -961,7 +961,7 @@ it("keeps idle claims off same-home terminal history after warming and a journal
 });
 
 it("reuses native group authentication only within a current execution observation and refuses fresh mutation or tampering", async () => {
-  const f = await fixture("cascade");
+  const authenticate = vi.spyOn(delegationAuthority, "authenticateDelegationGroup"), f = await fixture("cascade");
   assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "yielded-delegation");
   const child = f.child(), owner = testWorkerLifetime(f.database, f.root.envelope.workflow, 1);
   const runtime = f.database.authority.runtimeConfig.get(); assert.ok(runtime);
@@ -971,7 +971,7 @@ it("reuses native group authentication only within a current execution observati
   assert.ok(claimed.state === "applied" && "run" in claimed);
   assert.equal(claimed.run.envelope.runId, child.envelope.runId);
   const request = { runId: child.envelope.runId, claim: { workerId: owner.workerId, claimGeneration: claimed.run.claimGeneration } };
-  const authenticate = vi.spyOn(delegationAuthority, "authenticateDelegationGroup");
+  authenticate.mockClear();
   try {
     f.database.withAuthorityTransaction(() => {
       f.database.assertCurrentExecution(request);

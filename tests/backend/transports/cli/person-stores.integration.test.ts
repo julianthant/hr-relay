@@ -354,7 +354,7 @@ describe("signed-in person storage reports", () => {
 describe("storage repair-span-root on a store that is not an installation", () => {
   it("repairs that store under the admission it was given and prints the bare report", async () => {
     const world = await installation(["second"]);
-    assert.equal(world.person.isInstallation(), false);
+    assert.equal(world.person.checks.isInstallation(), false);
     const run = (args: readonly string[]) => composeStorageCommand(rebuildRuntimeIsolation, ["repair-span-root", ...args], clock, "/unused", world.person);
     const outcome = await run(["--run", world.runId, "--json"]);
     assert.equal(outcome.exitCode, 0, outcome.output);
