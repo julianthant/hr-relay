@@ -390,7 +390,6 @@ Shared fixtures, fresh-authority builders, and child-process entrypoints live un
 In `tests/backend/systems/browser-shared/`, `ucsd-sso.integration.test.ts` covers form submission
 and system login recipes, `ucsd-sso.discovery.integration.test.ts` covers sign-in stage discovery,
 and `authenticated-application.integration.test.ts` covers final application proof.
-They share Chromium custody through `tests/support/helpers/backend/ucsd-sso-chromium.ts`.
 
 - `tests/support/duo-ceremony-setup.ts` registers the shared Duo fixture cleanup for every Vitest project; the fixture owner stays process-safe.
 

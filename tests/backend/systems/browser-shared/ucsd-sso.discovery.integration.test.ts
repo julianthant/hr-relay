@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import type { BrowserContext } from "playwright";
-import { it } from "vitest";
+import { chromium, type Browser, type BrowserContext } from "playwright";
+import { afterAll, beforeAll, it } from "vitest";
 import { installNativeSsoGuard } from "../../../../src/backend/systems/browser-shared/ucsd-sso-guard.js";
 import { submitPinnedUcsdSsoCredentials, waitForUcsdDuoSignIn } from "../../../../src/backend/systems/browser-shared/ucsd-sso.js";
-import { useSsoChromium } from "../../../support/helpers/backend/ucsd-sso-chromium.js";
 
-const browser = useSsoChromium();
+let browser: Browser;
+beforeAll(async () => { browser = await chromium.launch({ channel: "chromium", headless: true }); });
+afterAll(async () => { await browser?.close(); });
+
 const SSO = "https://a5.ucsd.edu/tritON/profile/SAML2/Redirect/SSO";
 const form = () => `<form action="${SSO}" method="post"><input id="ssousername" name="username"><input id="ssopassword" type="password" name="password"><button name="_eventId_proceed">Sign in</button></form>`;
 

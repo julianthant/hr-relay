@@ -1,14 +1,24 @@
 import assert from "node:assert/strict";
-import { it, vi } from "vitest";
+import { chromium, type Browser } from "playwright";
+import { afterAll, beforeAll, it, vi } from "vitest";
 import { assertAuthenticatedApplication, probeSessionCookie } from "../../../../src/backend/systems/browser-shared/authenticated-application.js";
 import { BrowserLoginError } from "../../../../src/backend/systems/browser-shared/login-contract.js";
+import { installNativeSsoGuard } from "../../../../src/backend/systems/browser-shared/ucsd-sso-guard.js";
 import { verifyUcsdAuthenticatedApplication } from "../../../../src/backend/systems/browser-shared/ucsd-sso.js";
 import { verifyNewKronosAuthenticatedApplication } from "../../../../src/backend/systems/new-kronos/session.js";
 import { createSystemSessionTestWorld } from "../../../support/helpers/backend/system-session-world.js";
-import { useSsoChromium } from "../../../support/helpers/backend/ucsd-sso-chromium.js";
 
 const { contextFor } = createSystemSessionTestWorld();
-const { guardedContext } = useSsoChromium();
+
+let browser: Browser;
+beforeAll(async () => { browser = await chromium.launch({ channel: "chromium", headless: true }); });
+afterAll(async () => { await browser?.close(); });
+
+async function guardedContext() {
+  const context = await browser.newContext();
+  await installNativeSsoGuard(context);
+  return context;
+}
 
 const kronosSso = "https://a5.ucsd.edu/tritON/profile/SAML2/POST/SSO";
 const kronosForm = `<form action="${kronosSso}" method="post"><input id="ssousername" name="username"><input id="ssopassword" type="password" name="password"><button name="_eventId_proceed">Sign in</button></form>`;

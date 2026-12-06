@@ -5,8 +5,8 @@ import { createServer as createSecureServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
-import { chromium } from "playwright";
-import { it, vi } from "vitest";
+import { chromium, type Browser } from "playwright";
+import { afterAll, beforeAll, it, vi } from "vitest";
 import { installNativeSsoGuard, withPinnedSsoPost } from "../../../../src/backend/systems/browser-shared/ucsd-sso-guard.js";
 import { submitPinnedUcsdSsoCredentials, submitSsoForm, waitForAuthenticatedLanding } from "../../../../src/backend/systems/browser-shared/ucsd-sso.js";
 import { BrowserLandingStallError, BrowserLoginError, DuoTerminalRefusalError } from "../../../../src/backend/systems/browser-shared/login-contract.js";
@@ -18,14 +18,20 @@ import { onbaseLoginRecipe } from "../../../../src/backend/systems/onbase/login.
 import { ucpathLoginRecipe } from "../../../../src/backend/systems/ucpath/session.js";
 import { resolveSystemLoginUrl } from "../../../../src/models/config/instance.js";
 import { createSystemSessionTestWorld } from "../../../support/helpers/backend/system-session-world.js";
-import { useSsoChromium } from "../../../support/helpers/backend/ucsd-sso-chromium.js";
 
 const { contextFor } = createSystemSessionTestWorld();
 const SSO = "https://a5.ucsd.edu/tritON/profile/SAML2/Redirect/SSO";
 const form = (action = SSO) => `<form action="${action}" method="post"><input id="ssousername" name="username"><input id="ssopassword" type="password" name="password"><button name="_eventId_proceed">Sign in</button></form>`;
 
-const browser = useSsoChromium();
-const { guardedContext } = browser;
+let browser: Browser;
+beforeAll(async () => { browser = await chromium.launch({ channel: "chromium", headless: true }); });
+afterAll(async () => { await browser?.close(); });
+
+async function guardedContext() {
+  const context = await browser.newContext();
+  await installNativeSsoGuard(context);
+  return context;
+}
 
 const kronosSso = "https://a5.ucsd.edu/tritON/profile/SAML2/POST/SSO";
 
