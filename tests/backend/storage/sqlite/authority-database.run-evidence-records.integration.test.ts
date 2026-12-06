@@ -118,7 +118,8 @@ describe("run evidence records reached through authority and withAuthorityTransa
     const changed = database.authority.runStateFacts.changes(unknown.position);
     assert.ok(changed.position > unknown.position);
     assert.deepEqual(changed.runIds, [RUN_ID]);
-    assert.deepEqual(database.authority.runStateFacts.changes(changed.position), { position: changed.position, runIds: [] });
+    assert.deepEqual(changed.evidenceRunIds, [RUN_ID]);
+    assert.deepEqual(database.authority.runStateFacts.changes(changed.position), { position: changed.position, runIds: [], evidenceRunIds: [] });
     assert.deepEqual(database.withAuthorityTransaction(repositories => repositories.runStateFacts.list(RUN_ID)), facts);
     assert.throws(() => database.authority.runStateFacts.admit(OTHER_RUN_ID, { kind: "admitted", at: NOW } as never),
       /run-state-fact-owner-missing/u);

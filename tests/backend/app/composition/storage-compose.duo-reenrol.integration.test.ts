@@ -188,7 +188,7 @@ it("boot rolls a recorded commit forward under stopped custody before any sessio
   const machine = acquireEntrypointAdmission(f.workspace, "exclusive", f.lifetime);
   const runtime = composeProfileRuntime({ onboardingDuo: syntheticOnboardingDuo(), admission: machine, clock: f.clock, hostFacts: { primaryDisplay: null } });
   try {
-    assert.deepEqual(machine.readDuoReenrolCommitProfileIds(), []);
+    assert.deepEqual(machine.profiles.readDuoReenrolCommitProfileIds(), []);
     const resumed = runtime.storage.session.resumeSignedInProfile({ at: AT });
     assert.equal(resumed.state, "active");
     if (resumed.state === "active") assert.equal(runtime.storage.session.prepareCurrentStorage(resumed.token).state, "available");
@@ -215,7 +215,7 @@ it("boot holds only that person when the recorded commit cannot be proved", asyn
   const machine = acquireEntrypointAdmission(f.workspace, "exclusive", f.lifetime);
   const runtime = composeProfileRuntime({ onboardingDuo: syntheticOnboardingDuo(), admission: machine, clock: f.clock, hostFacts: { primaryDisplay: null } });
   try {
-    assert.deepEqual(machine.readDuoReenrolCommitProfileIds(), [f.active.profileId]);
+    assert.deepEqual(machine.profiles.readDuoReenrolCommitProfileIds(), [f.active.profileId]);
     assert.equal(machine.readProfileRegistry().activeProfileId, null);
     assert.throws(() => runtime.storage.session.signIn({ email: "fence@ucsd.edu", password: "synthetic-fence-password", at: AT }), { code: "PROFILE_DUO_REENROL_UNCERTAIN" });
   } finally { await runtime.logout.close("shutdown"); machine.release(); }

@@ -1,6 +1,9 @@
 const STOPPED = "src/backend/storage/sqlite/authority-database/";
 
 export const STOPPED_AUTHORITY_SQL = {
+  [`${STOPPED}assistant-repository-binding.ts`]: { reason: "Reads the admitted profile identity for assistant repositories.", tables: { database_states: 1 } },
+  [`${STOPPED}native-open.ts`]: { reason: "Proves the opened authority binding.", tables: { database_states: 2 } },
+  [`${STOPPED}native-schema.ts`]: { reason: "Initializes authority metadata and seals the migration journal.", tables: { database_states: 1, database_upgrades: 1 } },
   [`${STOPPED}native-rows.ts`]: {
     reason: "Decodes and writes native records through the statement cache.",
     tables: { commands: 1, runs: 1 },

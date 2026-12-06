@@ -539,12 +539,12 @@ export function captureCanonicalCredentialStartupLocks(lifetime: RuntimeLifetime
 export function captureCanonicalCredentialPublication(machine: RuntimeAdmission, profile: RuntimeAdmission,
   operation: SignUpOperation, publication: ProfilePublicationRead) {
   requireRuntimeAdmission(machine); requireRuntimeAdmission(profile, publication);
-  const assertCurrent = () => machine.assertCanonicalCredentialCreation(profile, operation, publication);
+  const assertCurrent = () => machine.profiles.assertCanonicalCredentialCreation(profile, operation, publication);
   return captureCredentialPublication(machine, profile, assertCurrent);
 }
 
 export function captureStoppedStartupCredentialPublication(machine: RuntimeAdmission, operation: SignUpOperation) {
-  return captureCredentialPublication(machine, machine, () => machine.assertStoppedStartupRegistrationInspection(operation));
+  return captureCredentialPublication(machine, machine, () => machine.profiles.assertStoppedStartupRegistrationInspection(operation));
 }
 
 function captureCredentialPublication(machine: RuntimeAdmission, profile: RuntimeAdmission,
@@ -655,7 +655,7 @@ export function readStoppedProtectedRecord(admissionInput: RuntimeAdmission, pur
   const current = () => {
     if (purpose === "layout") admission.assertFixedLayoutDatabase(path);
     else if (purpose === "startup-recovery") admission.profiles.assertStoppedStartupRecoveryDatabase(path);
-    else admission.assertPendingLogoutSettlementDatabase(path);
+    else admission.logout.assertPendingLogoutSettlementDatabase(path);
   };
   current();
   const paths = canonicalPaths(admission);
@@ -873,7 +873,7 @@ export function initializeCanonicalCredentials(machine: RuntimeAdmission, profil
   requireRuntimeAdmission(machine);
   const admission = requireRuntimeAdmission(profile), paths = canonicalPaths(admission), ancestry = new Map<string, DirectoryIdentity>();
   const assertCurrent = () => {
-    machine.assertCanonicalCredentialCreation(admission, input);
+    machine.profiles.assertCanonicalCredentialCreation(admission, input);
     if (!noSymlinkAncestry(admission.stateRoot, ancestry)) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
   };
   try {
@@ -944,7 +944,7 @@ export function initializeCanonicalCredentials(machine: RuntimeAdmission, profil
 
 export function captureCanonicalDraftErasure(machine: RuntimeAdmission, profile: RuntimeAdmission, operation: SignUpOperation) {
   try {
-    machine.assertCanonicalCredentialErasure(profile, operation);
+    machine.profiles.assertCanonicalCredentialErasure(profile, operation);
     const paths = canonicalPaths(profile), abort = operation.onboarding?.abort;
     if (abort === undefined) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
     const file = readPrivateFile(paths.headPath, { label: "lock", maxBytes });
@@ -959,7 +959,7 @@ export function captureCanonicalDraftErasure(machine: RuntimeAdmission, profile:
       || head.generation !== abort.generation) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
     if (readPrivateFile(paths.operationPath, { label: "lock", maxBytes: 100 * 1024 * 1024 }) !== undefined
       || Object.values(paths.records).some(path => readPrivateFile(path, { label: "protected.json", maxBytes }) !== undefined)) throw new CredentialMaintenanceHold("CREDENTIAL_OPERATION_PENDING");
-    machine.assertCanonicalCredentialErasure(profile, operation);
+    machine.profiles.assertCanonicalCredentialErasure(profile, operation);
     return { ...fileIdentityObservation(file.identity, { preserveSafeNumbers: true }), digest: digest(file.bytes) };
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) {
@@ -972,7 +972,7 @@ export function captureCanonicalDraftErasure(machine: RuntimeAdmission, profile:
 
 export function eraseCanonicalDraftCredentials(machine: RuntimeAdmission, profile: RuntimeAdmission, input: SignUpOperation): void {
   requireRuntimeAdmission(machine); requireRuntimeAdmission(profile);
-  const assertCurrent = () => machine.assertCanonicalCredentialErasure(profile, input);
+  const assertCurrent = () => machine.profiles.assertCanonicalCredentialErasure(profile, input);
   assertCurrent();
   const paths = canonicalPaths(profile), abort = input.onboarding?.abort;
   if (abort === undefined || input.onboarding?.attempts.some(attempt => attempt.providerClosedAt === undefined)) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");

@@ -8,7 +8,6 @@ import type {
   RunQueueProjectionHealth,
 } from "./projection-types.js";
 
-/** One ingest of main's fold: the timeline position it reached and the cursor before and after its envelopes. */
 interface FoldMark { readonly position: number; readonly before: number; after: number }
 const FOLD_MARK_LIMIT = 1024;
 
@@ -21,14 +20,10 @@ interface QueueAuthorityFoldDeps {
 }
 
 interface QueueAuthorityFoldPorts {
-  /** Publishes the runs one ingest changed. */
-  changed(runIds: readonly string[]): void;
-  /** Rebaselines worker authority inside the rebuild's snapshot. */
+  changed(runIds: readonly string[], evidenceRunIds: readonly string[]): void;
   rebaseline(): void;
-  /** Drops the previous generation's cached days and published rows. */
   reset(): void;
   clearForeground(): void;
-  /** A minted cursor changes no row; cached days at the previous cursor move to the next. */
   restamp(previous: ProjectionCursor, next: ProjectionCursor): void;
   emit(change: RunQueueProjectionChange): void;
 }
@@ -37,12 +32,10 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** The Queue authority journal: its position, cursor, generation, health, rebuilds and the fold marks reads wait on. */
 export class QueueAuthorityFold {
   readonly #deps: QueueAuthorityFoldDeps;
   readonly #ports: QueueAuthorityFoldPorts;
   #position = 0;
-  /** One step per emitted envelope; the projection is the only owner of the sequence. */
   #cursor = 1;
   #generation: number;
   #health: RunQueueProjectionHealth = { state: "live" };
@@ -73,12 +66,10 @@ export class QueueAuthorityFold {
     return ProjectionCursorSchema.parse(`pc:${String(this.#cursor)}`);
   }
 
-  /** The generation, cursor and position a day read is framed against. */
   baseline(): { generation: number; cursor: number; position: number } {
     return { generation: this.#generation, cursor: this.#cursor, position: this.#position };
   }
 
-  /** Advance the sequence for one envelope and name its cursor. */
   takeCursor(): ProjectionCursor {
     const previous = this.cursor();
     this.#cursor += 1;
@@ -102,7 +93,7 @@ export class QueueAuthorityFold {
           return;
         }
         this.#position = change.position;
-        if (change.runIds.length > 0 && this.#deps.replica !== true) this.#ports.changed(change.runIds);
+        if (change.runIds.length > 0 && this.#deps.replica !== true) this.#ports.changed(change.runIds, change.evidenceRunIds);
       });
       this.#markFold(before);
     } catch (error) {
@@ -128,7 +119,6 @@ export class QueueAuthorityFold {
     this.#health = { state: "live" };
     this.#ports.clearForeground();
     this.#ports.emit({ kind: "generation", cursor: this.cursor() });
-    // Every read waiting on the old generation's fold settles; its reader sees the generation moved.
     for (const waiter of this.#waiters) waiter.resolve();
     this.#waiters.clear();
   }
@@ -138,10 +128,6 @@ export class QueueAuthorityFold {
     this.#scheduleRebuild();
   }
 
-  /**
-   * The cursor that names main's fold at the lane's position `T`. A batched fold that passed `T` names the cursor before
-   * that batch, so its envelopes replay above the baseline. `ahead` until main folds `T`; `evicted` once its marks are gone.
-   */
   foldCursor(position: number): FoldCursor {
     const index = this.#marks.findIndex(mark => mark.position >= position);
     const mark = this.#marks[index];
@@ -151,7 +137,6 @@ export class QueueAuthorityFold {
     return { state: "at", cursor: mark.before };
   }
 
-  /** Settles once main's fold has reached `position`; a rebuild that moves past it also settles it. */
   whenFolded(position: number, signal?: AbortSignal): Promise<void> {
     if (this.#position >= position) return Promise.resolve();
     const { promise, resolve, reject } = Promise.withResolvers<void>();
@@ -163,10 +148,8 @@ export class QueueAuthorityFold {
     return promise;
   }
 
-  /** Records where this ingest left the fold, and wakes the reads waiting for it. */
   #markFold(before: number): void {
     const last = this.#marks.at(-1);
-    // A later ingest at the same position mints above the mark: those envelopes are not part of reaching it.
     if (last === undefined || last.position < this.#position) {
       this.#marks.push({ position: this.#position, before, after: this.#cursor });
       if (this.#marks.length > FOLD_MARK_LIMIT) { this.#marks.shift(); this.#marksEvicted = true; }

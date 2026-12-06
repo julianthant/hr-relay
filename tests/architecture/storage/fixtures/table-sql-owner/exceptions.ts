@@ -8,7 +8,9 @@ export const SQLITE_BOUNDARY_PATHS = Object.freeze([
   "assistant-proposals.ts", "assistant-run-watches.ts", "authority-change-admission.ts", "authority-connection.ts",
   "authority-dashboard-snapshot.ts", "authority-database.ts", "authority-database/activity-reads.ts", "authority-database/change-position.ts", "authority-database/crash-recovery.ts", "authority-database/diagnostic-retention.ts", "authority-database/flat-archive-inventory.ts",
   "authority-database/flat-queued-run-cancellation.ts", "authority-database/flat-queued-run-settlement.ts",
-  "authority-database/evidence-schema-conversion.ts", "authority-database/fixed-layout-activation.ts", "authority-database/history-lanes.ts", "authority-database/native-rows.ts", "authority-database/profile-custody.ts", "authority-database/queue-day-reads.ts", "authority-database/registered-person-startup.ts",
+  "authority-database/evidence-schema-conversion.ts", "authority-database/fixed-layout-activation.ts", "authority-database/history-lanes.ts", "authority-database/assistant-repository-binding.ts",
+  "authority-database/native-closure.ts", "authority-database/native-open.ts", "authority-database/native-rows.ts", "authority-database/native-schema.ts",
+  "authority-database/startup-checkpoints.ts", "authority-database/native-repository-binding.ts", "authority-database/repository-binding.ts", "authority-database/profile-custody.ts", "authority-database/queue-day-reads.ts", "authority-database/registered-person-startup.ts",
   "authority-database/read-only-inspections.ts", "authority-database/read-snapshots.ts", "authority-database/recovery-evidence-inspections.ts", "authority-database/run-deletion-files.ts", "authority-database/stopped-upgrades.ts", "authority-database/stored-terminal-dependencies.ts", "authority-database/terminal-evidence-checks.ts", "authority-database/terminal-result-rows.ts", "authority-database/transaction-scope.ts", "authority-database/stopped-inventories.ts", "authority-inspection.ts", "authority-repositories/native-operations.ts",
   "authority-run-evidence.ts", "authority-stopped-reads.ts", "authority-stored-rows.ts", "authority-upgrades.ts", "backup-inspection.ts",
   "command-record-row.ts", "dashboard-read-host.ts", "exclusive-session-leases.ts", "failure-note-removal-migration.ts",
@@ -83,12 +85,6 @@ export const EXTRA_SQL = {
     reason: "Pins dashboard worker and parked-write facts to an admitted read snapshot.",
     tables: { write_intents: 1 },
     dynamic: "641afb7a84076ed43a68a9135890abe9bc134d092ad9e3f81cb39574dd8a42ee",
-  },
-  [`${SQLITE}authority-database.ts`]: {
-    reason: "Hosts existing cross-table authority repositories, atomic lifecycle transitions, and peer admission.",
-    tables: {
-      database_states: 4, database_upgrades: 1,
-    },
   },
   ...STOPPED_AUTHORITY_SQL,
   [`${SQLITE}authority-inspection.ts`]: {

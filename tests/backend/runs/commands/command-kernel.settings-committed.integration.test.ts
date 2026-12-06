@@ -4,13 +4,13 @@ import { afterEach, it } from "vitest";
 import { executeSettingsCommand, type SettingsCommitted } from "../../../../src/backend/runs/commands/settings-command.js";
 import type { CommandAuthority } from "../../../../src/backend/runs/commands/command-kernel.js";
 import { readSettings } from "../../../../src/backend/runtime/settings/settings-runtime.js";
+import { AuthorityWriterBusyError } from "../../../../src/backend/storage/sqlite/authority-errors.js";
 import { PROTECTED_SETTINGS_SCHEMA_HASH } from "../../../../src/models/config/protected-settings.js";
 import { settingsFixture } from "../../../support/helpers/backend/settings-activation-fixture.js";
 
 const fixtures: Awaited<ReturnType<typeof settingsFixture>>[] = [];
 afterEach(async () => { for (const fixture of fixtures.splice(0)) await fixture.close(); });
 
-/** The production settings route with a recorder on the commit signal, and what the store held when each signal ran. */
 async function setup() {
   const f = await settingsFixture(); fixtures.push(f);
   const emitted: { revision: number; settingsFingerprint: string; storedRevision: number }[] = [];
@@ -73,4 +73,17 @@ it("refuses to commit a signalled settings change through an authority that cann
     /settings-commit-publication-unavailable/u);
   assert.equal(readSettings(f.database.authority).revision, before, "the change rolled back");
   assert.deepEqual(emitted, []);
+});
+
+it("propagates a busy writer error from publication after the settings commit", async () => {
+  const { f, committing, execute } = await setup();
+  const before = readSettings(f.database.authority).revision;
+  const busy = new AuthorityWriterBusyError({});
+  const authority: CommandAuthority = { ...committing, afterAuthorityCommit: () => {
+    f.database.afterAuthorityCommit(() => { throw busy; });
+  } };
+  const command = f.command(HEADED);
+  assert.throws(() => execute(command, authority), error => error === busy);
+  assert.equal(readSettings(f.database.authority).revision, before + 1);
+  assert.equal(execute(command).state, "already-applied");
 });

@@ -16,7 +16,7 @@ import { inspectNativeAuthority } from "../authority-inspection.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../migrations.js";
 import { withReadonlyAuthoritySnapshot } from "../readonly-authority-snapshot.js";
 
-export type LogoutInspection = ReturnType<RuntimeAdmission["capturePendingLogoutSnapshot"]>;
+export type LogoutInspection = ReturnType<RuntimeAdmission["logout"]["capturePendingLogoutSnapshot"]>;
 
 export type LogoutCustody = {
   cold?: Readonly<{
@@ -85,7 +85,7 @@ async function completePendingLogout(
   const { custody, database, readInventory, clock } = source;
   try {
     if (custody.completion === undefined) {
-      const path = join(admission.stateRoot, "state.db"), operation = admission.assertPendingLogoutSettlementDatabase(path);
+      const path = join(admission.stateRoot, "state.db"), operation = admission.logout.assertPendingLogoutSettlementDatabase(path);
       if (operation.settlement?.phase !== "done") throw new Error("profile-logout-settlement-incomplete");
       const { probeStoppedProfileBrowsersClosed, enumerateProfileCredentialMembership } = await import("../../maintenance/profile-inventory.js");
       assertLogoutResourcesClosed(readInventory(admission));
@@ -101,7 +101,7 @@ async function completePendingLogout(
       custody.completion = { admission, operation, path, binding: { ...admission.profileBinding } };
     }
     database.assertPendingLogoutCompletion(admission, custody.completion.operation);
-    admission.completePendingLogout(database);
+    admission.logout.completePendingLogout(database);
   } catch (error) {
     const failure = hasUnprovedSourceClosure(error) ? error : retainAuthoritySourceClosure([error], { database, admission });
     admission.retainSourceClosure(failure); retainUnprovedSourceOwners(failure, { database, admission });
@@ -139,12 +139,12 @@ export function assertPendingLogoutPublication(
 
 export function publishPendingLogout(custody: Pick<LogoutCustody, "publication">, database: AuthorityDatabase, admission: RuntimeAdmission, operation: LogoutOperation): void {
   custody.publication = { admission, operation };
-  try { admission.commitPendingLogoutSettlement(operation, database); }
+  try { admission.logout.commitPendingLogoutSettlement(operation, database); }
   finally { custody.publication = undefined; }
 }
 
 export function assertLogoutBatchPreimage(batch: NonNullable<LogoutCustody["batch"]>, path: string, fingerprint: () => string): void {
-  const operation = batch.admission.assertPendingLogoutSettlementDatabase(path), settlement = operation.settlement;
+  const operation = batch.admission.logout.assertPendingLogoutSettlementDatabase(path), settlement = operation.settlement;
   const before = fingerprint();
   if (settlement === undefined || (before !== settlement.before && !(settlement.phase === "commit-intent" && before === settlement.after))) throw new Error("profile-logout-settlement-source-changed");
 }
@@ -154,7 +154,7 @@ export function publishLogoutBatchPostimage(
   batch: NonNullable<LogoutCustody["batch"]>,
   fingerprint: () => string,
 ): void {
-  const { admission } = batch, operation = admission.assertPendingLogoutSettlementDatabase(source.path), settlement = operation.settlement;
+  const { admission } = batch, operation = admission.logout.assertPendingLogoutSettlementDatabase(source.path), settlement = operation.settlement;
   if (settlement === undefined) throw new Error("profile-logout-settlement-unprepared");
   const after = fingerprint();
   if (settlement.phase === "prepared") publishPendingLogout(source.custody, source.database, admission, LogoutOperationSchema.parse({ ...operation, settlement: { ...settlement, phase: "commit-intent", after } }));

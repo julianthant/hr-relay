@@ -31,6 +31,7 @@ type QueueRowInput = Readonly<{
   children: readonly RunRecord[];
   read: QueueRowRead;
   deps: Pick<QueueProjectionReadDeps, "descriptors" | "queueCapabilities"> & Readonly<{ authority: RowAuthority }>;
+  fold?: true;
 }>;
 type RowStatus = QueueSurfaceWire["status"];
 const MEMBER_PREVIEW_LIMIT = 3;
@@ -47,7 +48,6 @@ function endedAt(run: RunRecord, status: RowStatus): QueueSurfaceWire["endedAt"]
     : { state: "absent", reason: `run is ${status} and has not ended` };
 }
 
-// Measure waiting from the gate record, never the last task span.
 function gateOpenedAt(run: RunRecord, status: RowStatus): QueueSurfaceWire["gateOpenedAt"] {
   if (status !== "awaiting-approval") return { state: "absent", reason: `run is ${status} and is not waiting on a gate` };
   if (run.lifecycle.state === "parked-gate") return { state: "present", value: run.lifecycle.parkedAt };
@@ -186,7 +186,7 @@ function prepareRow(input: QueueRowInput) {
 
 type PreparedRow = ReturnType<typeof prepareRow>;
 
-function rowIdentity({ run, read, deps }: QueueRowInput, { descriptor, state }: PreparedRow) {
+function rowIdentity({ run, read, deps, fold }: QueueRowInput, { descriptor, state }: PreparedRow) {
   const queued = run.envelope;
   const { admission } = state;
   return {
@@ -197,8 +197,7 @@ function rowIdentity({ run, read, deps }: QueueRowInput, { descriptor, state }: 
     attempt: queued.attempt,
     parent: parentWire(read, run),
     ...(admission === undefined ? {} : { actorId: admission.actorId }),
-    ...(deps.authority.startedByAssistant?.(queued.runId) !== true ? {} : { startedBy: { kind: "assistant" as const, readOnly: queued.dryRun || descriptorIsReadOnly(descriptor) } }),
-    // Use the enqueued app build; the serving build cannot describe when this run began.
+    ...(deps.authority.startedByAssistant?.(queued.runId, fold === true ? "fold" : "served") !== true ? {} : { startedBy: { kind: "assistant" as const, readOnly: queued.dryRun || descriptorIsReadOnly(descriptor) } }),
     appVersion: run.appVersion === undefined ? { state: "absent", reason: "app build was not recorded at enqueue" } : { state: "present", value: run.appVersion },
     descriptorVersion: queued.descriptorVersion,
     descriptorHash: queued.contractFingerprint,

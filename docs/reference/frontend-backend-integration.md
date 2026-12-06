@@ -354,7 +354,19 @@ The client holds projection generation and `pc:<number>` cursor. A generation ch
 snapshot and cursor. A snapshot behind the held cursor is stale; a same-cursor snapshot replaces
 the day. Every `snapshot` and `change` has its own cursor and names `position`, the timeline
 position the projection had folded. A `change` names `after`, the cursor of the previous `snapshot`
-or `change` sent on that connection, and may carry one queue-row replacement or removal as `day`.
+or `change` sent on that connection, and may carry one queue-row replacement, removal or revision as `day`.
+The backend combines timeline commit notifications from the same event-loop turn. The Queue fold
+updates changed runs and their ancestors from one admitted storage snapshot. When linked rows or
+batch presentation have to move together, the fold publishes a day snapshot. A family is a
+delegating run with its children, an OCR run, or a continued run. For a family, the navigation lane
+reads the family's facts and builds that snapshot, so the backend's main thread reads no siblings.
+A heartbeat is a claimed run whose heartbeat time moved and whose storage changes touched only its
+run row; any other revision is a substantive change. A family heartbeat publishes an
+`advance-queue-revision` patch that carries the run, its new row revision and update time, and no
+row. The stream sends it to every connected day. A client that holds the row at a lower revision
+applies the revision to the row's revision, update time, pause control and action versions; a day
+without the row, or with an equal or higher revision, ignores it. A background
+worker poll compares its result with the Queue's live-run facts at the admitted storage position.
 A change at or below the held cursor is ignored. A change whose `after` is above the held cursor is
 a gap. Missing baseline, gaps, and invalid row application trigger a resnapshot. A reconnect is
 resumable while every retained change above the presented cursor is still held; the server then
