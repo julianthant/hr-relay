@@ -16,6 +16,10 @@ import { UCPATH_PENDING_CONTACT_RECIPES as recipes } from "../../../../../src/ba
 const input = UcpathEmergencyContactInputSchema.parse(fixture.input);
 assert.ok(input.contact.address.kind === "explicit");
 input.contact.address.fields.country = null;
+const backgroundStyle = `<style id="fixture-background">
+  @keyframes fixture-background { to { transform: translateX(600px); } }
+  button, a, input[type=checkbox] { animation: fixture-background 10s linear infinite; }
+</style>`;
 const template = readFileSync(new URL("../../../../support/fixtures/ui/ucpath/emergency-contact.html", import.meta.url), "utf8");
 
 async function browserFixture(options: {
@@ -23,7 +27,7 @@ async function browserFixture(options: {
   address?: boolean; disabledViewAll?: boolean; totalRows?: number; saveResponse?: "persist" | "ignore";
   backgroundOnSave?: boolean; savePost?: "different-action" | "http-error";
   otherPhones?: readonly (readonly { type: string; number: string; extension: string | null }[])[];
-  incompletePhones?: boolean; otherPhoneEid?: string; backgroundTab?: boolean;
+  incompletePhones?: boolean; otherPhoneEid?: string; backgroundTab?: boolean; backgroundOnSearchFill?: boolean;
 } = {}) {
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();
@@ -34,10 +38,14 @@ async function browserFixture(options: {
   if (options.address) data.page.rows[0].address = structuredClone(data.savedRow.address);
   if ((options.otherPhones?.length ?? 0) > 1) data.page.rows[1] = UcpathContactPageSnapshotSchema.shape.rows.element.parse(data.savedRow);
   const body = template.replace("__FIXTURE__", JSON.stringify({ ...data, ...options }));
-  const unstableSearch = body.replace("<body>", `<style>
-    @keyframes unstable-search { to { transform: translateX(600px); } }
-    #PTS_CFG_CL_WRK_PTS_SRCH_BTN { animation: unstable-search 10s linear infinite; }
-  </style><body>`);
+  const backgrounded = body.replace("<body>", `<body>${backgroundStyle}`);
+  const hiddenOnFill = body.replace("<body>", `<body><script>
+    document.addEventListener("input", (event) => {
+      if (event.target instanceof HTMLElement && event.target.matches(${JSON.stringify(recipes.searchEid)})) {
+        document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(backgroundStyle)});
+      }
+    });
+  </script>`);
   const navigations: string[] = [];
   const backgroundRequests: string[] = [];
   await page.route("**/*", route => {
@@ -54,7 +62,8 @@ async function browserFixture(options: {
       return route.fulfill({ contentType: "text/html", body: reply, status: options.savePost === "http-error" ? 503 : 200 });
     }
     navigations.push(pathname);
-    return route.fulfill({ contentType: "text/html", body: tab.isBackgrounded() ? unstableSearch : body });
+    const served = tab.isBackgrounded() ? backgrounded : options.backgroundOnSearchFill ? hiddenOnFill : body;
+    return route.fulfill({ contentType: "text/html", body: served });
   });
   await page.goto("https://ucphrprdpub.universityofcalifornia.edu/");
   let active = true;
@@ -66,13 +75,12 @@ async function browserFixture(options: {
 
 function backgroundTab(page: Page, hidden: boolean) {
   let backgrounded = hidden;
-  if (hidden) {
-    const bringToFront = page.bringToFront.bind(page);
-    Reflect.set(page, "bringToFront", async () => {
-      await bringToFront();
-      backgrounded = false;
-    });
-  }
+  const bringToFront = page.bringToFront.bind(page);
+  Reflect.set(page, "bringToFront", async () => {
+    await bringToFront();
+    backgrounded = false;
+    await page.evaluate(() => { document.getElementById("fixture-background")?.remove(); });
+  });
   return {
     isBackgrounded: () => backgrounded,
     sendToBack: () => { backgrounded = true; },
@@ -134,6 +142,17 @@ describe("production UCPath contact driver on a synthetic browser page", () => {
       h.tab.sendToBack();
       const staged = await h.driver.stageEmergencyContact(input, planEmergencyContact(before, contactEffect(input)));
       assert.equal(staged.observation, "staged");
+      assert.equal((await events(h.page)).saves, 0);
+    } finally { await h.browser.close(); }
+  });
+
+  it("reads contacts when another tab takes the foreground after entry and before Search", async () => {
+    const h = await browserFixture({ backgroundOnSearchFill: true });
+    try {
+      h.page.setDefaultTimeout(3_000);
+      const read = await h.driver.readContactsWithOtherPhones(input);
+      assert.equal(read.observation, "persisted");
+      assert.equal(await h.page.locator("#fixture-background").count(), 0);
       assert.equal((await events(h.page)).saves, 0);
     } finally { await h.browser.close(); }
   });
