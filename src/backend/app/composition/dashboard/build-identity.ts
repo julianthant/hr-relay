@@ -152,8 +152,6 @@ export function assertDashboardBuildCurrent(input: Readonly<{ distDir: string; r
   throw new Error(`dashboard bundle refused: ${result.reason}; run \`${DASHBOARD_BUILD_COMMAND}\``);
 }
 
-export const DASHBOARD_BUILD_REF_ENV = "RELAY_DASHBOARD_BUILD_REF";
-
 function gitLine(repoRoot: string, args: readonly string[]): string | undefined {
   const result = spawnSync("git", args, { cwd: repoRoot, encoding: "utf8" });
   if (result.error !== undefined || result.status !== 0) return undefined;
@@ -161,7 +159,7 @@ function gitLine(repoRoot: string, args: readonly string[]): string | undefined 
   return line === "" ? undefined : line;
 }
 
-export function readDashboardBuildStamp(repoRoot: string, ref = process.env[DASHBOARD_BUILD_REF_ENV]): DashboardBuildStamp {
+export function readDashboardBuildStamp(repoRoot: string, ref: string | undefined): DashboardBuildStamp {
   const commit = gitLine(repoRoot, ["rev-parse", "--short", "HEAD"]);
   const head = gitLine(repoRoot, ["rev-parse", "--abbrev-ref", "HEAD"]);
   const branch = ref ?? (head === "HEAD" ? undefined : head);

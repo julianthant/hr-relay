@@ -29,8 +29,8 @@ const ownerNonce = ownerNonceInput === undefined
 if (previewRuntime !== undefined && ownerNonce === undefined) throw new PreviewRuntimeRefusedError("launch", "requires a dashboard launch nonce");
 const previewCache = previewRuntime !== undefined && ownerNonce !== undefined ? previewViteCacheDirectory(ownerNonce) : undefined;
 
-export function dashboardConfig(outDir = resolve(import.meta.dirname, "dist/dashboard")) {
-const buildStamp = readDashboardBuildStamp(import.meta.dirname);
+export function dashboardConfig(outDir = resolve(import.meta.dirname, "dist/dashboard"), ref?: string) {
+const buildStamp = readDashboardBuildStamp(import.meta.dirname, ref);
 return defineConfig({
   root: "src/dashboard",
   ...(previewCache === undefined ? {} : { envDir: false, cacheDir: previewCache }),

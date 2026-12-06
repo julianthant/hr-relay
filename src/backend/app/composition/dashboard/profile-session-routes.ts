@@ -182,7 +182,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   };
   const selectedPath = (request: Request): boolean => {
     const path = new URL(request.url).pathname;
-    return (path.startsWith("/api/") && !path.startsWith("/api/v1/profile/")) || path.startsWith("/events") || path.startsWith("/artifacts");
+    return (path.startsWith("/api/") && !path.startsWith("/api/v1/profile/") && path !== "/api/v1/environment") || path.startsWith("/events") || path.startsWith("/artifacts");
   };
   const pendingState = (request: Request): { state: ProfilePendingState; profileId: string } | undefined => {
     if (selection !== undefined && carries(request, selection.sessionId)) {
@@ -276,7 +276,14 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   };
   app.get("/api/v1/profile/state", c => readState(c));
   app.get("/api/v1/environment", c => { c.header("Cache-Control", "no-store"); return c.json(DashboardEnvironmentSchema.parse({ kind: "installed", profile: runtimeProfile })); });
-  for (const path of ["sign-in", "resume", "sign-up", "logout", "delete-account", "onboarding/*", "account/*", "duo/reenrol/*"]) app.use(`/api/v1/profile/${path}`, operatorMutationIngressGuard);
+  app.use("/api/v1/profile/sign-in", operatorMutationIngressGuard);
+  app.use("/api/v1/profile/resume", operatorMutationIngressGuard);
+  app.use("/api/v1/profile/sign-up", operatorMutationIngressGuard);
+  app.use("/api/v1/profile/logout", operatorMutationIngressGuard);
+  app.use("/api/v1/profile/delete-account", operatorMutationIngressGuard);
+  app.use("/api/v1/profile/onboarding/*", operatorMutationIngressGuard);
+  app.use("/api/v1/profile/account/*", operatorMutationIngressGuard);
+  app.use("/api/v1/profile/duo/reenrol/*", operatorMutationIngressGuard);
   const activeState = (profileId: string, epoch: number, registry = machine.readProfileRegistry()) => {
     const row = registry.profiles.find(value => value.profileId === profileId);
     if (row === undefined) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");

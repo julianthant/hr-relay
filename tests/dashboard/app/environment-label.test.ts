@@ -44,12 +44,12 @@ it.each([
   stamp(build);
   const host = await renderLabel(() => Response.json(environment));
   assert.equal(host.querySelector('[aria-label="Runtime profile"]')?.textContent, text);
-  assert.equal(host.querySelector('[role="alert"]'), null);
+  assert.ok(host.querySelector('[role="alert"]') === null);
 });
 
 it("shows the failure notice rather than a guessed label when the environment read fails", async () => {
   stamp({ branch: "main", commit: "3bd36f7" });
   const host = await renderLabel(() => new Response("unavailable", { status: 500 }));
-  assert.equal(host.querySelector('[aria-label="Runtime profile"]'), null);
+  assert.ok(host.querySelector('[aria-label="Runtime profile"]') === null);
   assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /Couldn't read which environment is open\./u);
 });
