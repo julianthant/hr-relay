@@ -6,8 +6,6 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { TimelineEventRecordSchema, timelineAppendContent, type TimelineEventRecord } from "../../../models/events/timeline.js";
-import type { DeletedRunRecord } from "../../../models/run/deleted-run.js";
-import type { RunRecord } from "../../../models/run/record.js";
 import { RunIdSchema } from "../../../rules/identity/ids.js";
 import { WriteAttemptRecordSchema, type WriteAttemptRecord } from "../../../rules/write-safety/write-safety.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
@@ -32,14 +30,12 @@ export function fingerprintForInspectedImage(location: string | undefined, finge
 }
 
 export function readTimelineAuthoritySnapshot(path: string, visit: (record: TimelineEventRecord, earlier: EarlierRunEvents) => void,
-  { busyTimeoutMs, includeRecoveryEvidence, fingerprint }: Readonly<{ busyTimeoutMs: number; includeRecoveryEvidence: boolean; fingerprint?: (database: DatabaseSync) => string }>) {
+  { busyTimeoutMs, includeRecoveryEvidence, fingerprint, prepare }: Readonly<{ busyTimeoutMs: number; includeRecoveryEvidence: boolean;
+    fingerprint?: (database: DatabaseSync) => string; prepare?: (database: DatabaseSync) => void }>) {
   let visited = false;
-  let recoveryEvidence: Readonly<{
-    runs: readonly Readonly<{ runId: RunRecord["envelope"]["runId"]; workflow: string; traceId: string; version: number;
-      possibleExternalWrite: boolean; attemptIds: readonly string[]; confirmations: readonly string[] }>[];
-    deleted: readonly DeletedRunRecord[];
-  }> | undefined;
+  let recoveryEvidence: ReturnType<typeof readTimelineRecovery> | undefined;
   const identity = inspectAuthorityReadIdentityReadOnly(path, busyTimeoutMs, (database) => {
+    prepare?.(database);
     const writeEvidence = visitStoredTimeline(database, visit);
     visited = true;
     if (includeRecoveryEvidence) recoveryEvidence = readTimelineRecovery(database, writeEvidence);

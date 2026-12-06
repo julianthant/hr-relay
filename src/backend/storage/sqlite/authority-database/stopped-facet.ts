@@ -10,6 +10,7 @@ import { cancelQueuedRunsNative6, readFlatQueuedRunCancellation } from "./flat-q
 import { readIncompleteOnboardingInventory, readProfileMaintenanceInventory, readProfileRestoreBrowserInventory,
   readRestoreCandidateInventory, readStoppedBrowserInventory,
 } from "./stopped-inventories.js";
+import type { DatabaseSync } from "node:sqlite";
 import type { TimelineEventRecord } from "../../../../models/events/timeline.js";
 import { type LogoutOperation } from "../../../../models/profiles/profile.js";
 import { type RuntimeAdmission } from "../../admission/admission.js";
@@ -137,9 +138,9 @@ function stoppedInspectTimelinePageReadOnly(admission: RuntimeAdmission, path: s
   return inspectTimelinePageReadOnly(admission, path, input, pageCount);
 }
 
-function stoppedInspectTimelineReadOnly(...args: [admission: RuntimeAdmission, path: string, visit: (record: TimelineEventRecord, earlier: EarlierRunEvents) => void, busyTimeoutMs?: number, includeRecoveryEvidence?: boolean]) {
-  const [admission, path, visit, busyTimeoutMs = 250, includeRecoveryEvidence = false] = args;
-  return inspectTimelineReadOnly({ admission, path, visit, busyTimeoutMs, includeRecoveryEvidence });
+function stoppedInspectTimelineReadOnly(...args: [admission: RuntimeAdmission, path: string, visit: (record: TimelineEventRecord, earlier: EarlierRunEvents) => void, busyTimeoutMs?: number, includeRecoveryEvidence?: boolean, prepare?: (database: DatabaseSync) => void]) {
+  const [admission, path, visit, busyTimeoutMs = 250, includeRecoveryEvidence = false, prepare] = args;
+  return inspectTimelineReadOnly({ admission, path, visit, busyTimeoutMs, includeRecoveryEvidence, prepare });
 }
 
 function stoppedInspectPreservedRecoveryEvidenceReadOnly(admission: RuntimeAdmission, path: string, busyTimeoutMs = 250) {

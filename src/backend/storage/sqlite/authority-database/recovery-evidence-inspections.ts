@@ -1,3 +1,4 @@
+import type { DatabaseSync } from "node:sqlite";
 import type { TimelineEventRecord } from "../../../../models/events/timeline.js";
 import { requireRuntimeAdmission } from "../../admission/admission-identity.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
@@ -12,12 +13,13 @@ type TimelineInspection = Readonly<{
   visit: (record: TimelineEventRecord, earlier: EarlierRunEvents) => void;
   busyTimeoutMs: number;
   includeRecoveryEvidence: boolean;
+  prepare?: (database: DatabaseSync) => void;
 }>;
 
-export function inspectTimelineReadOnly({ admission, path, visit, busyTimeoutMs, includeRecoveryEvidence }: TimelineInspection) {
+export function inspectTimelineReadOnly({ admission, path, visit, busyTimeoutMs, includeRecoveryEvidence, prepare }: TimelineInspection) {
   requireRuntimeAdmission(admission).checks.assertReadOnlyAuthorityDatabase(path);
   return withDirectReaderAdmission(admission, () =>
-    readTimelineAuthoritySnapshot(path, visit, { busyTimeoutMs, includeRecoveryEvidence }));
+    readTimelineAuthoritySnapshot(path, visit, { busyTimeoutMs, includeRecoveryEvidence, prepare }));
 }
 
 export function inspectPreservedRecoveryEvidenceReadOnly(admission: RuntimeAdmission, path: string, busyTimeoutMs: number) {

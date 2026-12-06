@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { fileModified, fileChanged, fileStatus, privateFileNumber } from "../file-identity.js";
 import { existsSync, readdirSync, statSync, type Stats, type BigIntStats } from "node:fs";
 import { basename,join,relative,resolve } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import type { CredentialStore } from "../../../models/config/credential-store.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
@@ -36,6 +37,7 @@ import { visitTimelineLogSpans } from "./profile-local-databases.js";
 import { inspectDoctorOffThread, type AuthorityIdentityRead, type AuthorityReadIdentity, type ReadinessSnapshotRequest } from "./storage-doctor-worker.js";
 import { withAdmittedChangePosition } from "./admitted-change-position.js";
 import { inspectAuthorityReadIdentityReadOnly, inspectExistingDatabaseReadOnly, inspectSpanRunAuthorityReadOnly, withDirectReaderAdmission } from "./authority-stopped-reads.js";
+import { consumeTerminalReopen, readTerminalReopens, type TerminalReopens } from "./terminal-reopen-authority.js";
 
 export const StorageDoctorOptionsSchema = z.strictObject({
   stateRootTrustAnchor: z.string().min(1),
@@ -81,21 +83,14 @@ type MutableSpanAuthorityRoot = {
   readonly streamIssues: string[];
   lastTimestampMs: number;
   terminal: boolean;
-  terminalClaimGeneration: number | undefined;
+  terminalAtMs: number;
+  readonly pendingReopens: Parameters<typeof consumeTerminalReopen>[0];
   priorFailedRunEnd: PriorFailedRunEnd | undefined;
   readonly taskSpans: Map<string, number>;
 };
 
 function addStreamIssue(root: MutableSpanAuthorityRoot, issue: string): void {
   if (!root.streamIssues.includes(issue)) root.streamIssues.push(issue);
-}
-
-function reopensTerminalRun(root: MutableSpanAuthorityRoot, event: Exclude<SpanEventWire, RunQueuedWire>, rootPrefix: string): boolean {
-  const ended = root.terminalClaimGeneration;
-  if (ended === undefined || ((event.t === "span.started" || event.t === "span.ended") && event.kind === "task")) return false;
-  if (event.t === "run.claimed" || (event.t === "span.ended" && event.kind === "run")) return (event.claimGeneration ?? 0) > ended;
-  const taskPath = "spanPath" in event && event.spanPath.startsWith(rootPrefix) ? event.spanPath.slice(rootPrefix.length) : "";
-  return Number(/^[^/#]+#([1-9]\d*)\.[1-9]\d*(?:\/|$)/u.exec(taskPath)?.[1] ?? 0) > ended;
 }
 
 function isRootLevelRunEvent(event: SpanEventWire): boolean {
@@ -137,7 +132,8 @@ function validateRunEventAgainstRoot(
     && taskPath?.[2] === String(failedEnd.claimGeneration) && NodeIdSchema.safeParse(taskPath[1]).success
     && PositiveIntSchema.safeParse(Number(taskPath[3])).success
     && timestampMs >= failedEnd.priorTimestampMs && timestampMs <= root.lastTimestampMs;
-  if (native && (event.t === "run.requeued" || (root.terminal && reopensTerminalRun(root, event, rootPrefix)))) root.terminal = false;
+  if (native && (event.t === "run.requeued" || (root.terminal
+    && consumeTerminalReopen(root.pendingReopens, { endedAtMs: root.terminalAtMs, eventAtMs: timestampMs }, event, rootPrefix)))) root.terminal = false;
   if (root.terminal && !lateFailedTaskEnd) issue("appears after its terminal run span");
   if (!lateFailedTaskEnd && timestampMs < root.lastTimestampMs) issue("precedes the prior run event timestamp");
   if (key !== undefined && event.t === "span.started") {
@@ -149,7 +145,7 @@ function validateRunEventAgainstRoot(
   }
   if (event.t === "span.ended" && event.kind === "run") {
     root.terminal = true;
-    root.terminalClaimGeneration = native ? event.claimGeneration : undefined;
+    root.terminalAtMs = timestampMs;
     if (native && event.outcome === "failed" && event.failureId !== undefined && event.claimGeneration !== undefined) {
       root.priorFailedRunEnd = {
         pid: event.pid,
@@ -220,7 +216,8 @@ function immutableSpanRoot(root: MutableSpanAuthorityRoot): SpanAuthorityRunRoot
   });
 }
 
-function spanAuthorityFold(sidecar = false) {
+function spanAuthorityFold(sidecar = false, known?: TerminalReopens) {
+  let reopens: TerminalReopens = known ?? new Map();
   const roots: MutableSpanAuthorityRoot[] = [];
   const firstRoot = new Map<string, MutableSpanAuthorityRoot>();
   const attempts = new Map<string, number>();
@@ -246,7 +243,8 @@ function spanAuthorityFold(sidecar = false) {
       streamIssues: [],
       lastTimestampMs: Date.parse(event.ts),
       terminal: false,
-      terminalClaimGeneration: undefined,
+      terminalAtMs: Number.NaN,
+      pendingReopens: [...reopens.get(event.runId) ?? []],
       priorFailedRunEnd: undefined,
       taskSpans: new Map(),
     };
@@ -278,7 +276,8 @@ function spanAuthorityFold(sidecar = false) {
       } else addStreamIssue(root, "run.queued appears after prior run event(s) without authority-reconstruction repair");
     }
   };
-  return { visit, roots: () => roots.map(immutableSpanRoot) };
+  return { visit, roots: () => roots.map(immutableSpanRoot), reopens: () => reopens,
+    prepare: (database: DatabaseSync) => { reopens = readTerminalReopens(database); } };
 }
 
 function assertDirectAuthorityName(name: string) {
@@ -292,12 +291,12 @@ function timelineAuthorityCorpus(admission: RuntimeAdmission, authorityPath: str
   const file = fileStatus(authorityPath);
   if (!file.isFile() || file.isSymbolicLink()) throw new SafeSpanCorpusError("timeline authority is not a regular no-follow file");
   const authority = spanAuthorityFold();
-  const snapshot = AuthorityDatabase.stopped.inspectTimelineReadOnly(admission, authorityPath, authority.visit, busyTimeoutMs, includeRecoveryEvidence);
+  const snapshot = AuthorityDatabase.stopped.inspectTimelineReadOnly(admission, authorityPath, authority.visit, busyTimeoutMs, includeRecoveryEvidence, authority.prepare);
   const after = fileStatus(authorityPath);
   if (file.dev !== after.dev || file.ino !== after.ino) throw new SafeSpanCorpusError("timeline authority file changed identity during inspection");
   let roots = authority.roots();
   if (includeLogDiagnostics) {
-    const diagnostics = spanAuthorityFold(true);
+    const diagnostics = spanAuthorityFold(true, authority.reopens());
     visitTimelineLogSpans(".", admission.profileBinding, busyTimeoutMs, diagnostics.visit);
     const byRun = new Map(diagnostics.roots().map(root => [root.runId, root]));
     roots = roots.map(root => {
@@ -677,7 +676,7 @@ function probeDoctorAuthority(read: () => AuthorityCopyInspection) {
 
 function readIsolatedSpanCorpus({ path, preserved, busyTimeoutMs }: ReadinessSnapshotRequest, fingerprint?: ReturnType<typeof fingerprintForInspectedImage>) {
   const fold = spanAuthorityFold();
-  const timeline = readTimelineAuthoritySnapshot(path, fold.visit, { busyTimeoutMs, includeRecoveryEvidence: preserved !== undefined, ...(fingerprint === undefined ? {} : { fingerprint }) });
+  const timeline = readTimelineAuthoritySnapshot(path, fold.visit, { busyTimeoutMs, prepare: fold.prepare, includeRecoveryEvidence: preserved !== undefined, ...(fingerprint === undefined ? {} : { fingerprint }) });
   const displaced = preserved === undefined ? [] : displacedAuthorityProblems(timeline.recoveryEvidence, preserved,
     candidate => withReadonlyAuthoritySnapshot(candidate, readPreservedRecoveryEvidence, busyTimeoutMs));
   return { corpus: { ...timeline, roots: fold.roots() }, displaced };
