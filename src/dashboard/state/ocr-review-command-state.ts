@@ -1,5 +1,6 @@
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { DashboardClient } from "../client/index.js";
+import type { DashboardDayState } from "./use-dashboard-day.js";
 import type { ReviewPage } from "../../models/dashboard/run-detail.js";
 import type { CommandRequest } from "../../rules/commands/commands.js";
 import { createRowWait } from "./run-wiring-adapter.js";
@@ -8,13 +9,14 @@ export type ReviewDraft = { revision: number; fields: Record<string, Record<stri
 export type ReviewCapture = Pick<ReviewDraft, "fields" | "includes">;
 type ReviewAttempt = { actedOn?: number; request?: CommandRequest; captured?: ReviewCapture;
   state: "pending" | "uncertain" | "conflict" | "refused"; text: string };
-type OwedRefresh = { readonly stop: () => void };
+type RowWatch = { readonly dayState: DashboardDayState; readonly resume: () => void; readonly stop: () => void;
+  owed?: { readonly revision: number; readonly stop: () => void } };
 export interface ReviewMemory {
   readonly runId: string;
   draft?: ReviewDraft; attempt?: ReviewAttempt;
   confirmed?: { revision: number; approved: boolean }; discardedRecords?: readonly string[];
-  binding?: DashboardCommandBinding; page?: ReviewPage; heldRevision?: number;
-  owed?: OwedRefresh; saveTimer?: ReturnType<typeof setTimeout>;
+  binding?: DashboardCommandBinding; page?: ReviewPage;
+  watch?: RowWatch; saveTimer?: ReturnType<typeof setTimeout>;
   version: number; listeners: Set<() => void>;
   readonly subscribe: (notify: () => void) => () => void;
   readonly prune: () => void;
@@ -26,7 +28,7 @@ export const hasReviewDraft = (draft: ReviewDraft | undefined): draft is ReviewD
 const reviewMemories = new WeakMap<DashboardClient, WeakMap<object, Map<string, ReviewMemory>>>();
 
 function retained(memory: ReviewMemory): boolean {
-  return memory.listeners.size > 0 || memory.owed !== undefined || memory.saveTimer !== undefined || hasReviewDraft(memory.draft)
+  return memory.listeners.size > 0 || memory.watch !== undefined || memory.saveTimer !== undefined || hasReviewDraft(memory.draft)
     || memory.attempt?.state === "pending" || memory.attempt?.state === "uncertain";
 }
 
@@ -63,24 +65,50 @@ export function publishReview(memory: ReviewMemory): void {
   memory.prune();
 }
 
-function settleOwed(memory: ReviewMemory, owed: OwedRefresh): void {
-  owed.stop();
-  if (memory.owed !== owed) return;
-  memory.owed = undefined;
+function releaseIdleWatch(memory: ReviewMemory): void {
+  const watch = memory.watch;
+  if (watch === undefined || watch.owed !== undefined || hasReviewDraft(memory.draft)) return;
+  watch.stop();
+  memory.watch = undefined;
   memory.prune();
 }
 
-export function oweRowRefresh(memory: ReviewMemory, revision: number, confirming: DashboardCommandBinding): void {
-  if (memory.owed !== undefined) settleOwed(memory, memory.owed);
-  const dayState = confirming.authority.dayState;
-  const advanced = (): boolean => { const served = dayState.queueRowRevision(memory.runId); return served !== undefined && served > revision; };
-  if (advanced()) return;
-  const wait = createRowWait(), stops = [wait.stop];
-  const owed: OwedRefresh = { stop: () => { for (const stop of stops) stop(); } };
-  stops.push(dayState.subscribeQueueRows(() => { if (advanced()) settleOwed(memory, owed); }));
+function settleOwed(watch: RowWatch): void {
+  watch.owed?.stop();
+  watch.owed = undefined;
+}
+
+function observeRow(memory: ReviewMemory, watch: RowWatch): void {
+  const served = watch.dayState.queueRowRevision(memory.runId), owed = watch.owed;
+  if (owed !== undefined && (served === undefined || served > owed.revision)) settleOwed(watch);
+  watch.resume();
+  releaseIdleWatch(memory);
+}
+
+export function watchReviewRow(memory: ReviewMemory, dayState: DashboardDayState, resume: () => void): void {
+  if (memory.watch?.dayState.subscribeQueueRows === dayState.subscribeQueueRows) return;
+  memory.watch?.stop();
+  memory.watch?.owed?.stop();
+  const stops: (() => void)[] = [];
+  const watch: RowWatch = { dayState, resume, stop: () => { for (const stop of stops) stop(); } };
+  memory.watch = watch;
+  stops.push(dayState.subscribeQueueRows(() => observeRow(memory, watch)));
+}
+
+export function oweRowRefresh(memory: ReviewMemory, revision: number): void {
+  const watch = memory.watch;
+  if (watch === undefined) return;
+  settleOwed(watch);
+  const served = watch.dayState.queueRowRevision(memory.runId);
+  if (served === undefined || served > revision) { releaseIdleWatch(memory); return; }
+  const wait = createRowWait();
+  const owed = { revision, stop: wait.stop };
+  watch.owed = owed;
   wait.wait(revision, revision, () => {
-    if (!advanced() && memory.binding?.scope === confirming.scope) memory.binding.authority.dayState.refresh();
-    settleOwed(memory, owed);
+    if (watch.owed !== owed) return;
+    watch.owed = undefined;
+    const current = watch.dayState.queueRowRevision(memory.runId);
+    if (current !== undefined && current <= revision) watch.dayState.refresh();
+    releaseIdleWatch(memory);
   });
-  memory.owed = owed;
 }

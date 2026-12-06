@@ -184,6 +184,7 @@ export function editorWorld(unknownOnce = false, delegated = true, hosted?: Host
   return { client, binding, commands: state.commands, Harness: worldHarness(state, client, binding), dayRefreshes: () => state.dayRefreshes,
     page: () => state.page, pauseRefresh: () => { state.refreshPaused = true; }, recordedLookup: (mode: RecordedLookup) => { state.lookup = mode; },
     showParent: (value: boolean) => { state.onParent = value; }, holdReplies: () => holdReplies(state), resumeRefresh: () => { state.refreshPaused = false; deliverDay(state); }, churnBinding: () => state.churn(),
+    resetStream: () => state.queueRows.invalidate(), switchDay: () => { state.queueRows.invalidate(); state.queueRows.deliver({ ...FIXTURE_DAY_WIRE, day: "2026-11-19" }); },
     externalChange: (values: Readonly<Record<string, string>> = {}) => externalChange(state, values) };
 }
 

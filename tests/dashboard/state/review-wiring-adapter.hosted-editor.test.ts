@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, it, vi } from "vitest";
 import { ROW_REVISION_WAIT_MS } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { SOURCE_RUN_ID } from "../../support/fixtures/ocr/source-pages.js";
-import { changeInput, editorWorld, mountEditorHost, parentRow, saveEdits, stubEditorGlobals } from "../../support/helpers/dashboard/ocr-review-editor-world.js";
+import { button, changeInput, editorWorld, mountEditorHost, parentRow, saveEdits, stubEditorGlobals } from "../../support/helpers/dashboard/ocr-review-editor-world.js";
 
 let root: Root | undefined;
 beforeEach(stubEditorGlobals);
@@ -88,4 +88,51 @@ it.each(["closed", "switched"] as const)("dispatches one save when Records is %s
   await passDeadline();
   assert.deepEqual(h.commands.map(request => request.family === "ocr-review" ? request.target.runId : request.family), [SOURCE_RUN_ID]);
   assert.match(JSON.stringify(h.commands[0]), /Debounced Edit/u);
+});
+
+it.each(["reply-first", "advance-first"] as const)("finishes footer Discard for every record after Records closes when the %s arrives", async order => {
+  const h = editorWorld(false, true, { parent: parentRow(40), lag: 0 }), shown = await mountEditor(h);
+  const release = h.holdReplies();
+  h.pauseRefresh();
+  await act(async () => button(shown, "Discard").click());
+  await saveEdits();
+  await closeEditor(shown);
+  if (order === "advance-first") await act(async () => h.resumeRefresh());
+  await act(async () => release());
+  await saveEdits();
+  if (order === "reply-first") await act(async () => h.resumeRefresh());
+  await saveEdits();
+  await passDeadline();
+  assert.deepEqual(h.commands.map(request => request.type), ["discard-ocr-record", "discard-ocr-record"]);
+  assert.equal(new Set(h.commands.map(request => request.family === "ocr-review" && "recordId" in request.payload ? request.payload.recordId : "")).size, 2);
+  assert.ok(h.page().ocr?.revision.records.every(record => record.discarded));
+  assert.equal(h.dayRefreshes(), 0);
+});
+
+it("releases a closed review's row refresh when the dashboard switches day before the deadline", async () => {
+  const h = editorWorld(false, true, { parent: parentRow(40), lag: 0 }), shown = await mountEditor(h);
+  h.pauseRefresh();
+  await act(async () => changeInput(shown, "contact.name", "Day A Edit"));
+  await saveEdits();
+  assert.equal(h.commands.length, 1);
+  await closeEditor(shown);
+  await act(async () => h.switchDay());
+  await passDeadline();
+  assert.equal(h.dayRefreshes(), 0);
+});
+
+it("holds a closed review's debounced save across a stream reset until matching authority is served", async () => {
+  const h = editorWorld(false, true, { parent: parentRow(40), lag: 0 });
+  h.showParent(true);
+  const shown = await mountEditor(h);
+  await act(async () => changeInput(shown, "contact.name", "Reset Edit"));
+  await closeEditor(shown);
+  await act(async () => h.resetStream());
+  await saveEdits();
+  await passDeadline();
+  assert.equal(h.commands.length, 0);
+  await act(async () => h.resumeRefresh());
+  await saveEdits();
+  assert.equal(h.commands.length, 1);
+  assert.match(JSON.stringify(h.commands[0]), /Reset Edit/u);
 });

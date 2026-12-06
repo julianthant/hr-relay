@@ -138,7 +138,7 @@
     "src/dashboard/kit/sections/forms.tsx": 326,
     "src/dashboard/kit/sections/overlays.tsx": 346,
     "src/dashboard/state/inbox-wiring-adapter.ts": 392,
-    "src/dashboard/state/review-wiring-adapter.ts": 250,
+    "src/dashboard/state/review-wiring-adapter.ts": 260,
     "src/dashboard/state/run-log-adapter.ts": 540,
     "src/dashboard/state/run-wiring-adapter.ts": 548,
     "src/dashboard/state/spreadsheet-wiring-adapter.ts": 363,

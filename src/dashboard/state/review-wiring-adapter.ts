@@ -13,7 +13,7 @@ import { OcrApprovalReferenceSchema } from "../../models/workflows/ocr/result.js
 import { deriveSchemaHash } from "../../models/validation/schema-bound-value.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { correctedOcrRecord } from "../surfaces/run-detail/review/review-model.js";
-import { hasReviewDraft, oweRowRefresh, publishReview, reviewMemory, type ReviewCapture, type ReviewDraft, type ReviewMemory } from "./ocr-review-command-state.js";
+import { hasReviewDraft, oweRowRefresh, publishReview, reviewMemory, watchReviewRow, type ReviewCapture, type ReviewDraft, type ReviewMemory } from "./ocr-review-command-state.js";
 import { checkedCommandResult } from "../client/commands/shared-commands.js";
 
 type ReviewState = Readonly<{ state: "loading" | "loaded" | "failed"; page?: ReviewPage; error?: string }>;
@@ -115,7 +115,7 @@ type ReviewSend = { client: DashboardClient; memory: ReviewMemory; request: Comm
 async function sendReviewCommand({ client, memory, request, captured, check = false }: ReviewSend): Promise<void> {
   const start = memory.binding;
   if (start === undefined || start.scope.client !== client || memory.attempt?.state === "pending") return;
-  const actedOn = check ? memory.attempt?.actedOn ?? memory.heldRevision : memory.heldRevision;
+  const served = start.authority.dayState.queueRowRevision(memory.runId), actedOn = check ? memory.attempt?.actedOn ?? served : served;
   memory.attempt = { actedOn, request, captured, state: "pending", text: "Pending" };
   publishReview(memory);
   const options = { scope: start.scope, readback: (input: DashboardCommandRequest) => verifyOcrReviewEffect(client, input) };
@@ -134,13 +134,18 @@ async function sendReviewCommand({ client, memory, request, captured, check = fa
       outcome = { ...outcome, kind: "conflict", feedback: formatErrorCatalogFailure(createErrorCatalogFailure("COMMAND_CONFLICT", {})) };
     } else {
       if (memory.draft !== undefined) memory.draft = remainingDraft(memory.draft, captured, saved.ocr.revision.revision);
+      if (saved.runId === memory.runId) memory.page = saved;
       memory.attempt = undefined;
     }
   }
   if (outcome.kind !== "confirmed") memory.attempt = { actedOn, request, captured, state: reviewAttemptState(outcome), text: outcome.feedback.text };
-  if (confirmed && actedOn !== undefined) oweRowRefresh(memory, actedOn, start);
+  if (confirmed && actedOn !== undefined) {
+    watchReviewRow(memory, start.authority.dayState, () => resumeReviewSave(client, memory));
+    oweRowRefresh(memory, actedOn);
+  }
   publishReview(memory);
   if (memory.listeners.size > 0) memory.binding?.feedback(outcome);
+  resumeReviewSave(client, memory);
 }
 type ReviewFreshness = { page: ReviewPage | undefined; runRevision: number | undefined; confirmed: ReviewMemory["confirmed"] };
 function reviewFresh({ page, runRevision, confirmed }: ReviewFreshness): boolean {
@@ -151,9 +156,9 @@ function reviewFresh({ page, runRevision, confirmed }: ReviewFreshness): boolean
 function sendableDraft(client: DashboardClient, memory: ReviewMemory) {
   const { binding, page, draft } = memory, review = page?.ocr;
   if (binding === undefined || binding.scope.client !== client || page === undefined || review === undefined || !hasReviewDraft(draft) || memory.attempt !== undefined) return undefined;
-  const served = binding.authority.dayState.queueRowRevision(memory.runId);
-  if (served !== undefined && served !== memory.heldRevision || draft.revision !== review.revision.revision) return undefined;
-  return reviewFresh({ page, runRevision: memory.heldRevision, confirmed: memory.confirmed }) ? { binding, page, draft, revision: review.revision.revision } : undefined;
+  if (draft.revision !== review.revision.revision) return undefined;
+  const runRevision = binding.authority.dayState.queueRowRevision(memory.runId);
+  return reviewFresh({ page, runRevision, confirmed: memory.confirmed }) ? { binding, page, draft, revision: review.revision.revision } : undefined;
 }
 function saveReviewDraft(client: DashboardClient, memory: ReviewMemory): void {
   const sendable = sendableDraft(client, memory);
@@ -179,8 +184,12 @@ function flushReviewSave(client: DashboardClient, memory: ReviewMemory): void {
   saveReviewDraft(client, memory);
   memory.prune();
 }
+function resumeReviewSave(client: DashboardClient, memory: ReviewMemory): void {
+  if (memory.saveTimer === undefined && sendableDraft(client, memory) !== undefined) scheduleReviewSave(client, memory);
+}
 function scheduleReviewSave(client: DashboardClient, memory: ReviewMemory): void {
   clearTimeout(memory.saveTimer);
+  if (memory.binding !== undefined) watchReviewRow(memory, memory.binding.authority.dayState, () => resumeReviewSave(client, memory));
   const delay = memory.draft !== undefined && Object.keys(memory.draft.fields).length > 0 ? 400 : 0;
   memory.saveTimer = setTimeout(() => flushReviewSave(client, memory), delay);
 }
@@ -199,9 +208,10 @@ export function useOcrReviewEditor(client: DashboardClient, selection: LogSelect
     && attempt?.state !== "pending" && attempt?.state !== "uncertain";
   const loadedPage = resource.state === "loaded" ? page : undefined;
   useEffect(() => {
-    memory.binding = binding; memory.heldRevision = runRevision; memory.page = loadedPage;
-    if (fresh && dirty && !conflict && memory.attempt === undefined && memory.saveTimer === undefined) scheduleReviewSave(client, memory);
-  }, [client, memory, binding, runRevision, loadedPage, fresh, dirty, conflict]);
+    memory.binding = binding;
+    if (loadedPage?.ocr !== undefined && loadedPage.runId === memory.runId && (memory.page?.ocr?.revision.revision ?? -1) <= loadedPage.ocr.revision.revision) memory.page = loadedPage;
+    resumeReviewSave(client, memory);
+  }, [client, memory, binding, loadedPage, runRevision, fresh]);
   const send = useCallback((request: CommandRequest, captured?: ReviewCapture, check = false) => sendReviewCommand({ client, memory, request, captured, check }), [client, memory]);
   const edit = (recordId: string, key: string, value: string) => {
     if (!fresh || conflict || attempt?.state === "uncertain" || attempt?.state === "conflict" || review === undefined) return;

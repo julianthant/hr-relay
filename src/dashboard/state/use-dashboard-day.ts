@@ -22,8 +22,10 @@ export interface DashboardDayState {
 export function createQueueRowRevisions() {
   let latest: DashboardDayWire | undefined;
   const listeners = new Set<() => void>();
+  const publish = (frame: DashboardDayWire | undefined): void => { latest = frame; for (const listener of listeners) listener(); };
   return {
-    deliver: (frame: DashboardDayWire): void => { latest = frame; for (const listener of listeners) listener(); },
+    deliver: (frame: DashboardDayWire): void => publish(frame),
+    invalidate: (): void => publish(undefined),
     read: {
       queueRowRevision: (runId: string): number | undefined => latest?.queueSurfaces.find(surface => surface.runId === runId)?.rowRevision,
       subscribeQueueRows: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
@@ -81,6 +83,7 @@ export function useDashboardDay(day: string | undefined, authorityEpoch?: object
         if (next.day !== day) {
           const error = protocolError("day-request-identity-mismatch");
           value = { request, stream, day: failed(error), connection: { state: "stopped", error }, rows, refresh, subscribePublications, ...queueRows.read };
+          queueRows.invalidate();
         } else {
           opened = true;
           if (owns()) {
@@ -100,6 +103,7 @@ export function useDashboardDay(day: string | undefined, authorityEpoch?: object
           shown = undefined;
           stream = {};
           if (owns()) dropKeptResults(client);
+          queueRows.invalidate();
         }
         if (connection.state !== "connecting" && connection.state !== "stopped") opened = true;
         value = { request, stream, day: connection.state === "stopped" && connection.error !== undefined
@@ -107,7 +111,7 @@ export function useDashboardDay(day: string | undefined, authorityEpoch?: object
         publish();
       },
     }); });
-    return () => { active = false; subscription?.close(); subscriptionRef.current = undefined; };
+    return () => { active = false; subscription?.close(); subscriptionRef.current = undefined; queueRows.invalidate(); };
   }, [client, day, actorId, authorityEpoch, request, refresh, subscribePublications, rows, queueRows]);
   useEffect(() => { subscriptionRef.current?.select(run); }, [run]);
   const current = result?.request === request ? result.value : { request, day: loadingWith(request.kept), connection: { state: "connecting" as const }, rows, refresh, subscribePublications, ...queueRows.read };
