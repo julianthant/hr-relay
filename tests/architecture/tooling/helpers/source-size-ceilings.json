@@ -48,7 +48,7 @@
     "src/backend/runs/start/rerun-values.ts": 466,
     "src/backend/runs/start/step-selection.ts": 507,
     "src/backend/runs/workbooks.ts": 894,
-    "src/backend/runtime/browser/browser-session-factory.ts": 860,
+    "src/backend/runtime/browser/browser-session-factory.ts": 859,
     "src/backend/runtime/browser/full-page-capture.ts": 547,
     "src/backend/runtime/browser/onboarding-duo-provider.ts": 1074,
     "src/backend/runtime/execution/run-execution-plan.ts": 540,

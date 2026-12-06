@@ -1,6 +1,6 @@
 import { fileStatus } from "../file-identity.js";
 import { PROFILE_LOG_FILES } from "../events/log-mutations.js";
-import { WORKFLOW_BROWSER_DIRECTORY, type StoppedBrowserRoot } from "../browser-root-contract.js";
+import { WORKFLOW_BROWSER_DIRECTORIES, type StoppedBrowserRoot } from "../browser-root-contract.js";
 import { dirname,isAbsolute,join,relative,resolve,sep } from "node:path";
 import { ProfileBrowserRootRefusalError,requireRuntimeAdmission } from "../admission/admission-identity.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
@@ -35,9 +35,9 @@ export function retainedBrowserProfiles(root: string, custody: BrowserProfileCus
   if (registry !== undefined) for (const row of registry.roots) {
     if (row.profileId !== registry.profileId || (row.owner.kind !== "command" && row.owner.kind !== "workflow-host")) continue;
     const profileRoot = join(registry.machineRoot, row.profileRoot), profileDirectory = join(registry.machineRoot, row.directory);
-    const leaf = row.owner.kind === "command" ? join("commands", "sharepoint") : WORKFLOW_BROWSER_DIRECTORY;
+    const leaves = row.owner.kind === "command" ? [join("commands", "sharepoint")] : WORKFLOW_BROWSER_DIRECTORIES;
     assertBrowserRoot(root, profileRoot);
-    if (!configuredBrowserRoots(root, custody, savedBrowserRoot).includes(profileRoot) || profileDirectory !== join(profileRoot, leaf)
+    if (!configuredBrowserRoots(root, custody, savedBrowserRoot).includes(profileRoot) || !leaves.some(leaf => profileDirectory === join(profileRoot, leaf))
       || profiles.has(profileDirectory)) throw new Error('profile-inventory-browser-membership-unavailable');
     profiles.set(profileDirectory, { profileRoot, profileDirectory, cleanupCompleted: row.launch.state === 'closed' && row.native === undefined });
   }
