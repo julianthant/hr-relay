@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
+import { lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { applicationDataWorkspace, rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
+import { PREVIEW_FOLDER_MARKERS, validatePreviewStoreDirectory } from "../../app/config/launch-workspace.js";
 import { runtimeProfiles } from "../../../models/config/define-runtime-isolation.js";
 import type { IsoInstant } from "../../../rules/identity/ids.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
@@ -58,6 +59,26 @@ export async function seedIsolatedHistory(admission: RuntimeAdmission, profile: 
     throw new Error("copy-seed-destination-refused");
   }
   lifetime.assertWorkspace(workspace);
+  return publishSeedHistory(admission, seed);
+}
+
+/** Preview runs stay in the same read-only archive as copy samples, outside worker authority. */
+export async function seedPreviewHistory(admission: RuntimeAdmission, workspace: string, seed: CopyHistorySeed) {
+  validatePreviewStoreDirectory(workspace);
+  admission.assertExclusive();
+  admission.assertProfileRuntime();
+  const lifetime = admission.lifetime;
+  if (!(lifetime instanceof RuntimeLifetimeLock)
+    || lstatSync(join(workspace, PREVIEW_FOLDER_MARKERS.store), { throwIfNoEntry: false })?.isFile() !== true
+    || admission.readInstallationContext()?.workspace !== workspace
+    || admission.stateRoot !== join(workspace, rebuildRuntimeIsolation.stateRoot, "profiles", admission.profileBinding.profileId)) {
+    throw new Error("preview-seed-destination-refused");
+  }
+  lifetime.assertWorkspace(workspace);
+  return publishSeedHistory(admission, seed);
+}
+
+async function publishSeedHistory(admission: RuntimeAdmission, seed: CopyHistorySeed) {
   const staging = stageHistory(admission);
   try {
     const cloned = await cloneHistoryArchive(staging.path, staging.stage);
