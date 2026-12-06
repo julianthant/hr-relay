@@ -3,7 +3,7 @@ import { type RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-st
 import { parseWorkflows } from "../../../../src/dashboard/surfaces/shell/shell-model.js";
 import { FIXTURE_START_PICKER_BOOTSTRAP } from "../../helpers/dashboard/mock-world/fixture-day.js";
 
-const SEPARATIONS_WORKFLOWS: readonly RunStartWorkflow[] = parseWorkflows(
+export const SEPARATIONS_WORKFLOWS: readonly RunStartWorkflow[] = parseWorkflows(
   FIXTURE_START_PICKER_BOOTSTRAP.workflows,
 ).map((entry): RunStartWorkflow => {
   const start = entry.start;
