@@ -2,6 +2,8 @@
 import { DESKTOP_VIEWPORTS, WORKFLOW_LABELS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
+test.use({ scenario: "empty" });
+
 for (const viewport of DESKTOP_VIEWPORTS) {
   test.describe(`run dialog at ${viewport.width}x${viewport.height}`, () => {
     test.use({ viewport });

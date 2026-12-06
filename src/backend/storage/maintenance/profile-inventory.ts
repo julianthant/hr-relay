@@ -196,7 +196,7 @@ export function flatBackupBrowserCensus(root: string, operation: OfflineMaintena
 
 function stoppedBackupBrowserCensus(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation, clock: Clock, processLockRoot: string,
   layout: Pick<ProfileBrowserClosure, "workerDirectory">) {
-  if (admission.isFlatBackup()) return flatBackupBrowserCensus(admission.stateRoot, operation, clock, admission.flatBackupTiming());
+  if (admission.checks.isFlatBackup()) return flatBackupBrowserCensus(admission.stateRoot, operation, clock, admission.flatBackupTiming());
   const owner = admission;
   admission = owner.forStoppedMaintenance(operation);
   let retain = false;
@@ -234,12 +234,12 @@ export async function prepareStoppedBackupClosure(browserClosure: ProfileBrowser
     assertMaintenanceCustodyAvailable("backup");
     const capture = () => withOperationProof(() => stoppedBackupBrowserCensus(admission, operation, clock, processLockRoot, layout));
     const before = capture();
-    const flatSource = admission.isFlatBackup() ? { operation, capture } : undefined;
+    const flatSource = admission.checks.isFlatBackup() ? { operation, capture } : undefined;
     await browserClosure.probeClosed(before.profiles, before.timing, clock, new AbortController().signal, admission, flatSource);
     held();
     const after = capture();
     if (before.identity !== after.identity) throw new StorageBackupClosureUnprovedError();
-    if (admission.isFlatBackup()) proveStoppedBackupSourceUnused(admission);
+    if (admission.checks.isFlatBackup()) proveStoppedBackupSourceUnused(admission);
     held();
     const issued: StoppedBackupClosure = { [stoppedBackupClosureBrand]: true };
     stoppedBackupClosures.set(issued, { admission, operation, processLockRoot, clock, census: after, layout });
@@ -265,11 +265,11 @@ function revalidateStoppedBackupClosure(closure: StoppedBackupClosure, admission
   const census = stoppedBackupBrowserCensus(admission, operation, issued.clock, issued.processLockRoot, issued.layout);
   if (census.identity !== issued.census.identity) {
     const original = issued.census;
-    if (!admission.isFlatBackup() || admission.flatBackupTiming() === undefined || !("identities" in census) || !("identities" in original)
+    if (!admission.checks.isFlatBackup() || admission.flatBackupTiming() === undefined || !("identities" in census) || !("identities" in original)
       || census.identities.some(row => !original.identities.some(prior => canonicalJsonStringify(row) === canonicalJsonStringify(prior)))
       || census.profiles.some(row => !original.profiles.some(prior => canonicalJsonStringify(row) === canonicalJsonStringify(prior)))) throw new StorageBackupClosureUnprovedError();
   }
-  if (admission.isFlatBackup()) proveStoppedBackupSourceUnused(admission);
+  if (admission.checks.isFlatBackup()) proveStoppedBackupSourceUnused(admission);
   admission.assertOfflineMaintenance(operation);
   return issued.layout;
 }
@@ -385,7 +385,7 @@ async function probeUnreadableRestoreBrowsersClosed(admission: RuntimeAdmission,
   const operation = restore;
   let primary: { error: unknown } | undefined;
   const assertHeld = () => {
-    admission.assertExclusive(); admission.assertOfflineMaintenance(operation);
+    admission.checks.assertExclusive(); admission.assertOfflineMaintenance(operation);
     const context = admission.readInstallationContext();
     if (context === undefined) throw new ProfileRestoreBrowserCustodyUnprovedError();
     admission.assertFixedProcessLockRoot(context.workspace, processLockRoot);
@@ -431,7 +431,7 @@ export function enumerateProfileCredentialMembership<Custody extends CredentialM
     return { path, sha256: createHash("sha256").update(readFileSync(path)).digest("hex"), companion: /-(?:wal|shm)$/u.test(name) };
   });
   const registry = registryMembership(admission);
-  return admission.withStatePaths(assertPath => enumerateCredentialMembership(root, flat, custody, savedBrowserRoot, assertPath, suspects, browserClosure, ownedWriter, ownedCredentialStages, registry));
+  return admission.checks.withStatePaths(assertPath => enumerateCredentialMembership(root, flat, custody, savedBrowserRoot, assertPath, suspects, browserClosure, ownedWriter, ownedCredentialStages, registry));
 }
 
 export function enumerateFlatBackupRecoveryMembership<Custody extends CredentialMembershipCustody>(root: string, custody: Custody, browserClosure: ProfileBrowserClosure) {

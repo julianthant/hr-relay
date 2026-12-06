@@ -570,7 +570,7 @@ export function createProfileBrowserClosure(createProbe: BrowserProfileProbeFact
     workerDirectory: workerProfileDirectory,
     async probeClosed(profiles, timing, clock, signal, owner, flatSource) {
       const options = createProbe({ ...timing, clock, signal });
-      if ("assertLive" in owner && !owner.isFlatBackup()) {
+      if ("assertLive" in owner && !owner.checks.isFlatBackup()) {
         const admission = requireRuntimeAdmission(owner);
         const recovery = admission.hasCapturedAuthorityRestore() ? createAutomaticRestoreBrowserRoots(admission) : undefined;
         const roots = recovery === undefined ? createBrowserRoots(admission) : undefined;
@@ -590,7 +590,7 @@ export function createProfileBrowserClosure(createProbe: BrowserProfileProbeFact
       const { operation: heldOperation } = flatSource;
       if (admission !== undefined && heldOperation !== admission.maintenanceOperation()) throw new BrowserRootUnavailableError();
       const held = () => {
-        if (admission !== undefined) { admission.assertOfflineMaintenance(heldOperation); if (!admission.isFlatBackup()) throw new BrowserRootUnavailableError(); }
+        if (admission !== undefined) { admission.assertOfflineMaintenance(heldOperation); if (!admission.checks.isFlatBackup()) throw new BrowserRootUnavailableError(); }
         else { if (lease === undefined) throw new BrowserRootUnavailableError(); assertInstallationLease(lease); lease.assertOfflineMaintenance(heldOperation); }
       };
       held();

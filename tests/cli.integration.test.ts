@@ -102,11 +102,13 @@ function createScratchRepoRoot(backendPort: number = rebuildRuntimeIsolation.bac
   const isolationSource = readFileSync(isolationPath, "utf8");
   assert.ok(isolationSource.includes(`backendPort: ${String(rebuildRuntimeIsolation.backendPort)}`));
   assert.ok(isolationSource.includes(`lockPort: ${String(rebuildRuntimeIsolation.lockPort)}`));
-  assert.ok(isolationSource.includes("homeDirectory: userInfo().homedir"));
   writeFileSync(isolationPath, isolationSource
     .replace(`backendPort: ${String(rebuildRuntimeIsolation.backendPort)}`, `backendPort: ${String(backendPort)}`)
-    .replace(`lockPort: ${String(rebuildRuntimeIsolation.lockPort)}`, `lockPort: ${String(lockPort)}`)
-    .replace("homeDirectory: userInfo().homedir", `homeDirectory: ${JSON.stringify(join(root, "app-data-home"))}`));
+    .replace(`lockPort: ${String(rebuildRuntimeIsolation.lockPort)}`, `lockPort: ${String(lockPort)}`));
+  const workspacePath = join(root, "src", "backend", "app", "config", "launch-workspace.ts");
+  const workspaceSource = readFileSync(workspacePath, "utf8");
+  assert.ok(workspaceSource.includes("homeDirectory: userInfo().homedir"));
+  writeFileSync(workspacePath, workspaceSource.replace("homeDirectory: userInfo().homedir", `homeDirectory: ${JSON.stringify(join(root, "app-data-home"))}`));
   const isolationSchemaPath = join(root, "src", "models", "config", "define-runtime-isolation.ts");
   const isolationSchemaSource = readFileSync(isolationSchemaPath, "utf8");
   assert.ok(isolationSchemaSource.includes(`backendPort: z.literal(${String(rebuildRuntimeIsolation.backendPort)})`));
@@ -381,7 +383,7 @@ describe("the `storage transactions` CLI command", () => {
       .flatMap(result => result.type === "return" ? [result.value] : []));
     const fixture = fixtures.find(candidate => candidate.stateRoot === personRoot);
     assert.ok(fixture, "the history world was built on a bound profile fixture");
-    assert.equal(fixture.machine.isInstallation(), true);
+    assert.equal(fixture.machine.checks.isInstallation(), true);
     return fixture.machine;
   }
 
@@ -435,7 +437,7 @@ describe("the `storage transactions` CLI command", () => {
     try {
       const committed = w.commit(903);
       const person = findProfileFixtureAdmission(w.root);
-      assert.ok(person); assert.equal(person.isInstallation(), false);
+      assert.ok(person); assert.equal(person.checks.isInstallation(), false);
       const output = join(w.root, "report.json");
       const reported = z.strictObject({ output: z.string(), sourceDigest: z.string(), transactions: z.number() })
         .parse(JSON.parse(await runTransactions(person, ["--from", range.from, "--to", range.to, "--output", output])));

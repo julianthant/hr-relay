@@ -432,6 +432,12 @@ executable enforcement.
 `smoke-config` keeps `test:smoke` on the seeded Playwright config, limits it to the gallery and smoke
 projects under `tests/smoke`, and rejects live dashboard ports and direct workflow starts in smoke sources.
 
+Each smoke spec names its data with `test.use({ scenario })`. `empty`, `everyday` and `needs-you` seed the
+preview scenario in a child process and serve the built dashboard from the real backend over that store
+(`scenario-host.ts`). `live-lifecycle` is the hand-built world whose runs the `drive` helpers move; its
+`seed(world)` and synthetic runtime configuration stay while specs need live run rows. A failed spec saves
+its last frame under `tests/smoke/.output/states/`, the folder CI uploads.
+
 The SQLite authority boundary requires the dashboard runtime and boot import to hand debug
 appends to the log writer thread. The BFF repository refuses direct debug appends once bound.
 

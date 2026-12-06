@@ -18,11 +18,11 @@ import { runRecordFromRow } from "../run-record-row.js";
 import { runSettlementContext } from "../run-settlement-row.js";
 import type { RunAdmissionFact, RunStepFact } from "../run-state-facts.js";
 import { timelineEventFromRow } from "../timeline-repository.js";
-import type { AuthorityConnection, AuthorityNativeReads } from "./connection.js";
+import type { AuthorityConnection, AuthorityNativeOperations } from "./connection.js";
 
 type OutcomeConnection = Pick<AuthorityConnection, "authorityWrite" | "insertSimpleRecord" | "parseNativeRow" | "prepare"
   | "readProjectedSettlement" | "readRecord" | "validateExternalQuerySources" | "withReadSnapshot"> & Readonly<{
-  nativeReads: Pick<AuthorityNativeReads, "appendRunStateFact" | "assertTerminalEvidenceOwner" | "authenticatedPublicationDeletion"
+  nativeOperations: Pick<AuthorityNativeOperations, "appendRunStateFact" | "assertTerminalEvidenceOwner" | "authenticatedPublicationDeletion"
     | "changeLogHighWater" | "countActivityConfirmations" | "readAuthorityChanges" | "readConfirmationPublication" | "readRunSettlementRow"
     | "readTimelineRun" | "runStateFacts" | "selectTransactions">;
 }>;
@@ -47,16 +47,16 @@ function appendRunFact(connection: OutcomeConnection, runId: string, fact: RunAd
       || claim?.workerId !== owner.workerId || claim.claimGeneration !== owner.claimGeneration)) {
       throw new WorkerControlRefusal("worker-execution-lost");
     }
-    return { result: undefined, changes: connection.nativeReads.appendRunStateFact(runId, fact) };
+    return { result: undefined, changes: connection.nativeOperations.appendRunStateFact(runId, fact) };
   });
 }
 
 function runChanges(connection: OutcomeConnection, after: number | undefined) {
   return connection.withReadSnapshot(() => {
-    const position = connection.nativeReads.changeLogHighWater();
+    const position = connection.nativeOperations.changeLogHighWater();
     if (after === undefined || after > position || position - after > 512) return { position, runIds: null };
     if (after === position) return { position, runIds: [] };
-    const changes = connection.nativeReads.readAuthorityChanges(after, position - after);
+    const changes = connection.nativeOperations.readAuthorityChanges(after, position - after);
     if (changes.length !== position - after) return { position, runIds: null };
     const runIds = new Set<string>();
     for (const change of changes) {
@@ -68,7 +68,7 @@ function runChanges(connection: OutcomeConnection, after: number | undefined) {
 }
 
 function createRunStateFactRepository(connection: OutcomeConnection): AuthorityRepositories["runStateFacts"] {
-  const { runStateFacts } = connection.nativeReads;
+  const { runStateFacts } = connection.nativeOperations;
   return {
     list: runId => connection.withReadSnapshot(() => runStateFacts.list(runId)),
     admission: runId => connection.withReadSnapshot(() => runStateFacts.admission(runId)),
@@ -166,7 +166,7 @@ function createDryRunScenarioResultRepository(connection: OutcomeConnection): Au
 function selectConfirmedTransactions(connection: OutcomeConnection, input: TransactionSelection) {
   return connection.withReadSnapshot(() => {
     connection.validateExternalQuerySources();
-    const native = connection.nativeReads;
+    const native = connection.nativeOperations;
     const selected = native.selectTransactions(input);
     const events = selected.map(record => {
       const raw = connection.prepare("SELECT * FROM run_evidence WHERE id=?").get(record.eventId);
@@ -186,11 +186,11 @@ function selectConfirmedTransactions(connection: OutcomeConnection, input: Trans
 function getSettlement(connection: OutcomeConnection, runId: string, appliedVersion: number) {
   const id = RunIdSchema.parse(runId), version = PositiveIntSchema.parse(appliedVersion);
   return connection.readProjectedSettlement(`${id}:${String(version)}`, () => {
-    const row = connection.nativeReads.readRunSettlementRow(id,version);
+    const row = connection.nativeOperations.readRunSettlementRow(id,version);
     if (row === undefined) return undefined;
     const result = RunResultRecordSchema.parse(nativeOrdinaryRecordFromRow("run_results",row));
     const run = runSettlementContext(row);
-    connection.nativeReads.assertTerminalEvidenceOwner(result,CURRENT_READERS,run);
+    connection.nativeOperations.assertTerminalEvidenceOwner(result,CURRENT_READERS,run);
     return { run, result };
   });
 }
@@ -202,17 +202,17 @@ function createRunResultRepository(connection: OutcomeConnection): AuthorityRepo
       return row === undefined ? undefined : getSettlement(connection,runId,z.object({ settlement_version: PositiveIntSchema }).parse(row).settlement_version);
     },
     refreshedSettlementVersion: (runId: string) => {
-      const row = connection.nativeReads.readRunSettlementRow(RunIdSchema.parse(runId));
+      const row = connection.nativeOperations.readRunSettlementRow(RunIdSchema.parse(runId));
       if (row === undefined) throw new Error("receipt-current-settlement-unavailable");
       const run = runSettlementContext(row);
       const prior = connection.prepare("SELECT 1 FROM run_results WHERE run_id=? AND settlement_version<? LIMIT 1").get(runId,run.version);
       return prior === undefined ? undefined : run.version;
     },
     get: (runId: string) => {
-      const row = connection.nativeReads.readRunSettlementRow(RunIdSchema.parse(runId));
+      const row = connection.nativeOperations.readRunSettlementRow(RunIdSchema.parse(runId));
       if (row === undefined) return undefined;
       const record = RunResultRecordSchema.parse(nativeOrdinaryRecordFromRow("run_results",row));
-      connection.nativeReads.assertTerminalEvidenceOwner(record,CURRENT_READERS,runSettlementContext(row));
+      connection.nativeOperations.assertTerminalEvidenceOwner(record,CURRENT_READERS,runSettlementContext(row));
       return record;
     },
     getSettlement: (runId: string, appliedVersion: number) => getSettlement(connection, runId, appliedVersion),
@@ -263,7 +263,7 @@ export function createRunOutcomeRepositories(connection: OutcomeConnection): Run
     confirmedTransactionSources: {
       countActivityConfirmations: (from, to) => connection.withReadSnapshot(() => {
         connection.validateExternalQuerySources();
-        return connection.nativeReads.countActivityConfirmations(from, to);
+        return connection.nativeOperations.countActivityConfirmations(from, to);
       }),
       select: input => selectConfirmedTransactions(connection, input),
     },

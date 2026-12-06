@@ -1083,7 +1083,7 @@ export function eraseCanonicalDraftCredentials(machine: RuntimeAdmission, profil
 
 export function createCanonicalCredentials(admission: RuntimeAdmission,
   options: Readonly<{ afterReplace?: (target: CanonicalCredentialKind | "head") => void; clock?: Clock }> = {}) {
-  return canonicalCredentialOwner(admission, options, () => admission.assertCredentialRead(), options.clock ?? systemClock);
+  return canonicalCredentialOwner(admission, options, () => admission.checks.assertCredentialRead(), options.clock ?? systemClock);
 }
 
 export function createStoppedProtectedSettingsStore(admission: RuntimeAdmission) {

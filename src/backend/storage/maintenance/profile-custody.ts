@@ -49,7 +49,7 @@ export function retainedBrowserProfiles(root: string, custody: BrowserProfileCus
 export function assertRetainedProfileBrowserRoot(admissionInput: RuntimeAdmission, path: string): void {
   const admission = requireRuntimeAdmission(admissionInput), root = admission.stateRoot;
   assertBrowserRoot(root, path);
-  admission.assertStateRoot(path);
+  admission.checks.assertStateRoot(path);
 }
 
 function assertBrowserRoot(root: string, path: string): void {

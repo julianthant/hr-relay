@@ -75,7 +75,7 @@ async function rejectSymlink(path: string, label: string): Promise<void> {
 async function initializeArtifactRoot(admission: RuntimeAdmission): Promise<string> {
   admission.assertWritable();
   const root = admission.artifactRoot;
-  admission.assertArtifactRoot(root);
+  admission.checks.assertArtifactRoot(root);
   await rejectSymlink(root, "rebuild artifact root");
   admission.assertReadable();
   await mkdir(root, { recursive: true, mode: 0o700 });
@@ -179,7 +179,7 @@ function decodeWholeStoredArtifact(handle: number, size: number, digest: string)
 function inspectDeletionFile(admission: RuntimeAdmission, input: ArtifactRef) {
   requireRuntimeAdmission(admission).assertLive();
   const ref = ArtifactRefSchema.parse(input);
-  admission.assertArtifactRoot(admission.artifactRoot);
+  admission.checks.assertArtifactRoot(admission.artifactRoot);
   const path = join(admission.artifactRoot, `${ref.sha256}.artifact`);
   const handle = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
@@ -316,7 +316,7 @@ function deadArtifactTemp(name: string) {
 
 export function reclaimStartupArtifactStages(machine: RuntimeAdmission, profileId: string, operation: OfflineMaintenanceOperation): number {
   const root = join(machine.stateRoot, "profiles", z.uuid().parse(profileId), "artifacts");
-  const assertHeld = () => { machine.assertOfflineMaintenance(operation); machine.assertStateRoot(root); };
+  const assertHeld = () => { machine.assertOfflineMaintenance(operation); machine.checks.assertStateRoot(root); };
   assertHeld();
   const ancestry = new Map<string, DirectoryIdentity>();
   if (!noSymlinkAncestry(root, ancestry)) return 0;
@@ -360,7 +360,7 @@ function syncArtifactDirectory(root: string): void {
 const MAX_DIAGNOSTIC_ENVELOPE_BYTES = Math.ceil(10 * 1024 * 1024 / 3) * 4 + 4096;
 
 function inspectStoredFile(admission: RuntimeAdmission, path: string, digest: string) {
-  admission.assertArtifactRoot(path);
+  admission.checks.assertArtifactRoot(path);
   return inspectOwnedStoredFile(path, digest);
 }
 
@@ -403,7 +403,7 @@ function assertDiagnosticStage(admission: RuntimeAdmission, captured: ReturnType
 
 export function pendingDiagnosticArtifacts(admission: RuntimeAdmission, ordinaryOnly = false): readonly ArtifactRef[] {
   admission.assertReadable();
-  admission.assertArtifactRoot(admission.artifactRoot);
+  admission.checks.assertArtifactRoot(admission.artifactRoot);
   let names: string[];
   try { names = readdirSync(admission.artifactRoot); }
   catch (error) { if (error instanceof Error && "code" in error && error.code === "ENOENT") return []; throw error; }
@@ -418,7 +418,7 @@ export function pendingDiagnosticArtifacts(admission: RuntimeAdmission, ordinary
 
 export function reclaimDiagnosticStages(admission: RuntimeAdmission, referenced: (ref: ArtifactRef) => boolean, operation?: OfflineMaintenanceOperation): number {
   const assertOwner = () => {
-    admission.assertExclusive();
+    admission.checks.assertExclusive();
     if (operation === undefined) admission.assertWritable();
     else admission.assertOfflineMaintenance(operation);
   };
@@ -470,7 +470,7 @@ export function createContentAddressedArtifactWriter(
   const admission = requireRuntimeAdmission(options.admission);
   admission.assertWritable();
   const inspectRoot = async () => {
-    admission.assertArtifactRoot(admission.artifactRoot);
+    admission.checks.assertArtifactRoot(admission.artifactRoot);
     await rejectSymlink(admission.artifactRoot, "rebuild artifact root");
     admission.assertReadable();
     return admission.artifactRoot;
@@ -578,7 +578,7 @@ export function createContentAddressedArtifactWriter(
       const root = await initializeArtifactRoot(admission);
       admission.assertReadable();
       const finalPath = join(root, `${sha256}.artifact`);
-      admission.assertArtifactRoot(finalPath);
+      admission.checks.assertArtifactRoot(finalPath);
       await reclaimDeadOwnerTemps(admission, root, sha256);
       admission.assertReadable();
       const existing = await readIfPresent(admission, finalPath, sha256);
@@ -647,7 +647,7 @@ export function createContentAddressedArtifactWriter(
       const root = await inspectRoot();
       admission.assertReadable();
       const path = join(root, `${ref.sha256}.artifact`);
-      admission.assertArtifactRoot(path);
+      admission.checks.assertArtifactRoot(path);
       const stored = await readStoredArtifact(admission, path, ref.sha256);
       admission.assertReadable();
       if (stored.ref.id !== ref.id || stored.ref.bytes !== ref.bytes

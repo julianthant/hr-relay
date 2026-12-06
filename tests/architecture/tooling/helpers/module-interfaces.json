@@ -616,6 +616,31 @@
       "frozenImports": []
     },
     {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/**"],
+      "privateImporters": [
+        "src/backend/storage/admission/admission.ts",
+        "src/backend/storage/admission/admission/liveness-scope.ts",
+        "src/backend/storage/admission/admission/path-checks.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/liveness-scope.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission.ts", "src/backend/storage/admission/admission/path-checks.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/path-checks.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
       "private": ["src/backend/storage/sqlite/authority-repositories/{!(connection.ts),*/**}"],
@@ -625,8 +650,40 @@
     {
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": [
+        "src/backend/storage/sqlite/authority-database/evidence-schema-conversion.ts",
+        "src/backend/storage/sqlite/authority-database/fixed-layout-activation.ts",
+        "src/backend/storage/sqlite/authority-database/flat-archive-inventory.ts",
+        "src/backend/storage/sqlite/authority-database/flat-queued-run-cancellation.ts",
+        "src/backend/storage/sqlite/authority-database/registered-person-startup.ts",
+        "src/backend/storage/sqlite/authority-database/stopped-inventories.ts",
+        "src/backend/storage/sqlite/authority-database/stopped-upgrades.ts"
+      ],
+      "privateImporters": ["src/backend/storage/sqlite/authority-database.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/evidence-schema-inspection.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database.ts",
+        "src/backend/storage/sqlite/authority-database/evidence-schema-conversion.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/flat-queued-run-settlement.ts"],
+      "privateImporters": ["src/backend/storage/sqlite/authority-database/flat-queued-run-cancellation.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
       "private": ["src/backend/storage/sqlite/run-checkpoint-reads.ts"],
-      "privateImporters": ["src/backend/storage/sqlite/authority-repositories/native-reads.ts"],
+      "privateImporters": ["src/backend/storage/sqlite/authority-repositories/native-operations.ts"],
       "frozenImports": []
     },
     {
@@ -651,11 +708,13 @@
         "src/backend/storage/sqlite/authority-repositories/evidence-receipts.ts",
         "src/backend/storage/sqlite/authority-repositories/lifecycle-command-lookups.ts",
         "src/backend/storage/sqlite/authority-repositories/lifecycle-journal.ts",
-        "src/backend/storage/sqlite/authority-repositories/native-reads.ts",
+        "src/backend/storage/sqlite/authority-repositories/native-operations.ts",
         "src/backend/storage/sqlite/authority-repositories/notifications.ts",
         "src/backend/storage/sqlite/authority-repositories/run-admission.ts",
         "src/backend/storage/sqlite/authority-repositories/run-claims.ts",
+        "src/backend/storage/sqlite/authority-repositories/run-mutations.ts",
         "src/backend/storage/sqlite/authority-repositories/run-outcome-records.ts",
+        "src/backend/storage/sqlite/authority-repositories/run-queries.ts",
         "src/backend/storage/sqlite/authority-repositories/run-rows.ts",
         "src/backend/storage/sqlite/authority-repositories/run-sessions.ts",
         "src/backend/storage/sqlite/authority-repositories/start-plans.ts",

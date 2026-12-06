@@ -12,11 +12,11 @@ import { sqliteChanges } from "../authority-connection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import { JsonRowSchema } from "../authority-run-evidence.js";
 import { commandFromRow } from "../command-record-row.js";
-import type { AuthorityConnection, AuthorityNativeReads } from "./connection.js";
+import type { AuthorityConnection, AuthorityNativeOperations } from "./connection.js";
 
 type IdentityConnection = Pick<AuthorityConnection, "ownsCredentialCommandId" | "prepare" | "readCommandRow" | "transactionMode">;
 type CommandConnection = IdentityConnection & Pick<AuthorityConnection, "authorityWrite" | "parseNativeRow" | "readRecord"> & Readonly<{
-  nativeReads: Pick<AuthorityNativeReads, "insertNativeCommand" | "settleNativeCommand">;
+  nativeOperations: Pick<AuthorityNativeOperations, "insertNativeCommand" | "settleNativeCommand">;
 }>;
 type CommandJournalRepositories = Pick<AuthorityRepositories, "commandAudits" | "commands">;
 type StoredCommand = z.infer<typeof StoredAuthorityCommandRecordSchema>;
@@ -111,7 +111,7 @@ function insertCommand(connection: CommandConnection, input: unknown, parentComm
       if (canonicalJsonStringify(existing) !== json) throw new CommandIdReusedError(record.commandId);
       return { result: Object.freeze({ state: "existing" as const, record: existing }), changes: 0 };
     }
-    const result = { changes: connection.nativeReads.insertNativeCommand(record, parentCommandId) };
+    const result = { changes: connection.nativeOperations.insertNativeCommand(record, parentCommandId) };
     return { result: Object.freeze({ state: "inserted" as const, record }), changes: sqliteChanges(result.changes) };
   });
 }
@@ -145,7 +145,7 @@ function acceptBulk(connection: CommandConnection, input: unknown) {
     assertCommandIdentity(connection, parent);
     const existing = getBulk(connection, parent.commandId);
     if (existing !== undefined) return { result: Object.freeze({ state: "existing" as const, record: existing }), changes: 0 };
-    const result = { changes: connection.nativeReads.insertNativeCommand(parent) };
+    const result = { changes: connection.nativeOperations.insertNativeCommand(parent) };
     return { result: Object.freeze({ state: "inserted" as const, record: acceptance }), changes: sqliteChanges(result.changes) };
   });
 }
@@ -191,7 +191,7 @@ function insertAudit(connection: CommandConnection, input: unknown) {
     const result = connection.prepare(`
               INSERT INTO command_audits (id, command_id, code, payload_json, created_at) VALUES (?, ?, ?, ?, ?)
             `).run(record.auditId, record.request.commandId, "code" in record.result ? record.result.code : null, json, record.completedAt);
-    connection.nativeReads.settleNativeCommand(record);
+    connection.nativeOperations.settleNativeCommand(record);
     return { result: Object.freeze({ state: "inserted" as const, record }), changes: sqliteChanges(result.changes) };
   });
 }
