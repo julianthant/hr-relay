@@ -24,6 +24,6 @@ it("rejects a private path through a symlink, a writable directory or a lexical 
 it("identifies synthetic fixture custody as having no current installation browser registry", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "browser-registry-synthetic-")));
   const admission = RuntimeAdmission.syntheticRoots(root, join(root, "artifacts"));
-  try { assert.equal(admission.hasCurrentBrowserRegistry(), false); }
+  try { assert.equal(admission.browserRegistry.hasCurrentBrowserRegistry(), false); }
   finally { admission.release(); rmSync(root, { recursive: true }); }
 });

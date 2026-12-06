@@ -165,7 +165,7 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
     if (retained.length !== 0 && (stoppedProcess === undefined || !(lifetime instanceof RuntimeLifetimeLock))) throw new WorkerPoolError("WORKER_REMOVAL_CHILD_CLOSE_UNPROVED");
     if (stoppedProcess !== undefined && lifetime instanceof RuntimeLifetimeLock) await lifetime.awaitOwnedChildClosed(stoppedProcess);
     for (const row of retained) {
-      const profileDirectory = join(input.admission.captureBrowserRegistryContext().machineRoot, row.directory);
+      const profileDirectory = join(input.admission.browserRegistry.captureBrowserRegistryContext().machineRoot, row.directory);
       await roots.withUnused(profileDirectory, createNativeBrowserProbe({ clock: input.clock, scheduler: input.scheduler,
         closeProofMs: ConfigSchema.shape.browser.parse(undefined).closeProofMs, launchTimeoutMs: ConfigSchema.shape.timeouts.parse(undefined).sessionAcquireMs,
         signal: new AbortController().signal }), async ({ remove }) => { if (mode === "remove") remove(); },

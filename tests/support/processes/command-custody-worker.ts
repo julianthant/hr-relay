@@ -50,7 +50,7 @@ try {
   assert.equal(document.roots[0]?.owner.kind, "command");
   assert.equal(document.roots[0]?.launch.state, scenario !== "stale-release" ? "unknown" : "closed");
   assert.equal(profileReservations.has(commandProfileDirectory(config.paths.browserProfileRoot)), scenario !== "stale-release");
-  assert.throws(() => f.admission.assertBrowserRegistryCustody());
+  assert.throws(() => f.admission.browserRegistry.assertBrowserRegistryCustody());
   if (scenario === "stale-release") {
     const read = new DatabaseSync(f.path, { readOnly: true });
     try {

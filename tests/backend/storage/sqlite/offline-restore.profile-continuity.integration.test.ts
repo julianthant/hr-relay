@@ -106,7 +106,7 @@ async function world(clock: Clock = systemClock) {
       return join(fixture.stateRoot, "backups", "authority", manifest.backupFileName + ".manifest.json");
     } finally { database.close(); }
   };
-  const operation = () => admission.acquireOfflineMaintenance();
+  const operation = () => admission.machine.acquireOfflineMaintenance();
   const restore = (projection: (path: string) => Promise<void> = async () => {}, replace = renameSync) => new OfflineAuthorityRestoreService(profileBrowserClosure, admission,
     { authorityPath: fixture.path, suspectDirectory: join(fixture.stateRoot, "backups", "suspects"), busyTimeoutMs: 250, processLockRoot},
     projection, clock, { copyFile: copyFileSync, atomicReplace: replace }, store());
@@ -568,7 +568,7 @@ describe("profile restore continuity", () => {
           && error.authorityState === "replaced" && error.message.includes("release failed"));
       assert.equal(isOfflineMaintenanceOperationActive(operation), true);
       await assert.rejects(RuntimeLifetimeLock.acquire(f.lifetime.port), RuntimeAlreadyRunningError);
-      assert.throws(() => f.machine.beginOfflineMaintenance(), /offline-maintenance-busy/u);
+      assert.throws(() => f.machine.machine.beginOfflineMaintenance(), /offline-maintenance-busy/u);
       assert.throws(() => f.current().assertProfileRuntime());
     } finally { failedRelease.mockRestore(); operation.release(); await f.close(); }
   });
@@ -617,7 +617,7 @@ describe("profile restore continuity", () => {
         const child=machine.admitProfile(profileId);const root=child.stateRoot,path=join(root,'state.db');
         const store=createCredentialStore({admission:child,stateRoot:root,});
 
-        const proof=child.acquireOfflineMaintenance();
+        const proof=child.machine.acquireOfflineMaintenance();
         const service=new OfflineAuthorityRestoreService(profileBrowserClosure, child,{authorityPath:path,suspectDirectory:join(root,'backups','suspects'),busyTimeoutMs:250,processLockRoot},async()=>{${barrier}},undefined,undefined,store);
         await service.restore({ manifestPath }, proof);
       }finally{machine.release();await lifetime.close();}process.stdout.write('OWNER_DONE');`;

@@ -54,7 +54,7 @@ for (const malformed of ["slot", "config"] as const) it(`refuses malformed curre
     } finally { raw.close(); }
 
 
-    const operation = fixture.admission.acquireOfflineMaintenance();
+    const operation = fixture.admission.machine.acquireOfflineMaintenance();
     const before = storageTree(fixture.workspace), entries = readdirSync(fixture.workspace, { recursive: true, encoding: "utf8" }).sort();
     const stat = lstatSync(fixture.path);
     const retainedFiles = Object.fromEntries(Object.keys(before).map(path => [path, {
@@ -106,7 +106,7 @@ for (const changed of [false, true]) it(`probes every physical browser directory
   let restore: OfflineMaintenanceOperation | undefined;
   let primary: { error: unknown } | undefined;
   try {
-    restore = fixture.admission.acquireOfflineMaintenance();
+    restore = fixture.admission.machine.acquireOfflineMaintenance();
     for (const path of paths) mkdirSync(path, { recursive: true, mode: 0o700 });
     const corrupted = readFileSync(fixture.path);
     corrupted.fill(0x5a, 4096, Math.min(corrupted.length, 40_960)); writeFileSync(fixture.path, corrupted);
@@ -119,9 +119,9 @@ for (const changed of [false, true]) it(`probes every physical browser directory
     assert.deepEqual(readFileSync(fixture.path), source); assert.deepEqual(fileIdentity(fixture.path), before);
     assert.equal(existsSync(join(fixture.stateRoot, "backups", "suspects")), false);
     fixture.lifetime.assertHeld();
-    assert.throws(() => fixture.machine.beginOfflineMaintenance(), /offline-maintenance-busy/u);
+    assert.throws(() => fixture.machine.machine.beginOfflineMaintenance(), /offline-maintenance-busy/u);
     restore.release();
-    const successor = fixture.machine.beginOfflineMaintenance(); successor.release();
+    const successor = fixture.machine.machine.beginOfflineMaintenance(); successor.release();
   } catch (error) { primary = { error }; }
   native.mockRestore();
   if (primary?.error instanceof AuthoritySourceClosureUnprovedError) throw primary.error;
@@ -138,7 +138,7 @@ for (const unsafe of ["unknown-directory", "noncanonical-root", "symlink", "unsu
   let restore: OfflineMaintenanceOperation | undefined;
   let primary: { error: unknown } | undefined;
   try {
-    restore = fixture.admission.acquireOfflineMaintenance();
+    restore = fixture.admission.machine.acquireOfflineMaintenance();
     mkdirSync(profileRoot, { recursive: true, mode: 0o700 });
     if (unsafe === "unknown-directory") mkdirSync(join(profileRoot, "foreign"), { mode: 0o700 });
     if (unsafe === "symlink") symlinkSync(fixture.stateRoot, join(profileRoot, "w17"));
