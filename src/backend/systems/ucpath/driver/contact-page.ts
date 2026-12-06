@@ -27,10 +27,8 @@ function contactPageAccess(assertCurrent: () => void, page: Page) {
     }
   }
   async function press(action: () => Promise<void>): Promise<void> {
-    await current(async () => {
-      await page.bringToFront();
-      await action();
-    });
+    await current(() => page.bringToFront());
+    await current(action);
   }
   async function settle(): Promise<void> {
     await current(() => page.locator(recipes.busy).waitFor({ state: "hidden", timeout: 10_000 }));
