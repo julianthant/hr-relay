@@ -40,7 +40,7 @@ import type { BrowserPresentationMode } from "../../../models/run/envelope.js";
 import { LoginResultSchema, SessionNeedSchema } from "../../../models/sessions/session.js";
 import type { LoginResult, SessionNeed } from "../../../models/sessions/session.js";
 import type { RegisteredTaskStore, TaskStoreRegistry } from "../../../workflow-kit/task-registry.js";
-import { createWorkerLoginScope, WorkerLoginReleaseError } from "./worker-login-scope.js";
+import { createWorkerLoginScope, retireRetainedGate, WorkerLoginReleaseError } from "./worker-login-scope.js";
 import { transitionWorkerSession, workerSessionHealth, workerSessionStateKey } from "./worker-session-state.js";
 import type { WorkerSessionBrowser, WorkerSessionState, WorkerSessionEvent as SessionTransition } from "./worker-session-state.js";
 
@@ -1071,15 +1071,13 @@ export class WorkerSessionManager {
       gate = retryGate;
       const retried = await this.#openAndLoginOnce(need, instance, configFingerprint, browserMode, signal, retryGate, loginEnvelope)
         .then(value => ({ state: "returned", value } as const), (retryError: unknown) => ({ state: "threw", error: retryError } as const));
-      if (retried.state === "threw" && !(retried.error instanceof DuoTerminalRefusalError)) throw retried.error;
       if (retried.state === "threw") {
-        const refusedAgain = new Error(
+        const failure = retried.error instanceof DuoTerminalRefusalError ? new Error(
           `${need.system}: Duo refused the WebAuthn assertion AGAIN on a freshly created profile at `
           + `${profileDirectory}; the directory is not deleted a third time. The credential's counter needs a human `
-          + "(ref execution-and-sessions §10.5; §4.2 names the cause)", { cause: retried.error });
-        retryGate.dispose(refusedAgain);
-        gate = undefined;
-        throw refusedAgain;
+          + "(ref execution-and-sessions §10.5; §4.2 names the cause)", { cause: retried.error }) : retried.error;
+        gate = retireRetainedGate(retryGate, failure);
+        throw failure;
       }
       settled = retried;
     } catch (error) {

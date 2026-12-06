@@ -30,6 +30,7 @@ import { syntheticDatabasePath } from "../../../support/helpers/synthetic-databa
 
 const UCPATH_NEED = { system: "ucpath", access: "read", session: "reuse-worker" } as const;
 const RUN_FINGERPRINT = FingerprintSchema.parse("ab".repeat(32));
+const CLOSE_FAILURE = new Error("fixture browser close failure");
 
 function fakeTab() {
   let closed = false;
@@ -50,29 +51,37 @@ async function sharedUcpathBrowser(clock: TestClock, leasesOver = (leases: DuoCe
       close: async () => undefined, onDisconnect: () => undefined }) });
   const mutex = createParentLoginMutex(), base = sessionFactoryHarness({ ucpath: () => healthyUcpathDriver() });
   const served = new Map<string, BrowserHostProfile[]>(), pinned = new Map<string, BrowserHostProfile>();
-  const factoryFor = (authenticate: (gate: DuoCeremonyGate) => Promise<"logged-in">): WorkerBrowserSessionFactory => ({
-    probeProfile: async () => undefined,
-    discardProfile: async input => {
-      const profile = served.get(input.workerId)?.at(-1);
-      assert.ok(profile);
-      pinned.set(input.workerId, profile);
-      await host.discard(async () => undefined, profile);
-      return { profileDirectory: `/fixture/${profile}` };
-    },
-    open: async input => {
-      const profile = pinned.get(input.workerId);
-      const lease = await host.acquire({ system: input.system, fingerprint: "sign-in", signIn: "sign-in",
-        acquireMs: FIXTURE_SESSION_ACQUIRE_MS, owner: input.workerId, browserMode: "headless", signal: input.signal,
-        config: { features: { duoWebAuthn: true }, paths: { duoExtensionDir: "/fixture/duo" } },
-        ...(profile === undefined ? {} : { profile }), ...(input.extendAcquisition === undefined ? {} : { waiting: input.extendAcquisition }) });
-      served.set(input.workerId, [...(served.get(input.workerId) ?? []), lease.profile]);
-      const resource = await base.factory.open(input);
-      return { ...resource,
-        authentication: { authenticate: () => authenticate(input.duoCeremony),
-          acquireLogin: async signal => { const release = await mutex(signal); return async () => { release(); }; } },
-        close: async closeInput => { await lease.release({ closeTab: true }); return await resource.close(closeInput); } };
-    },
-  });
+  const factoryFor = (authenticate: (gate: DuoCeremonyGate) => Promise<"logged-in">, closeFailure?: Readonly<{ onClose: number; error: Error }>): WorkerBrowserSessionFactory => {
+    let closes = 0;
+    return {
+      probeProfile: async () => undefined,
+      discardProfile: async input => {
+        const profile = served.get(input.workerId)?.at(-1);
+        assert.ok(profile);
+        pinned.set(input.workerId, profile);
+        await host.discard(async () => undefined, profile);
+        return { profileDirectory: `/fixture/${profile}` };
+      },
+      open: async input => {
+        const profile = pinned.get(input.workerId);
+        const lease = await host.acquire({ system: input.system, fingerprint: "sign-in", signIn: "sign-in",
+          acquireMs: FIXTURE_SESSION_ACQUIRE_MS, owner: input.workerId, browserMode: "headless", signal: input.signal,
+          config: { features: { duoWebAuthn: true }, paths: { duoExtensionDir: "/fixture/duo" } },
+          ...(profile === undefined ? {} : { profile }), ...(input.extendAcquisition === undefined ? {} : { waiting: input.extendAcquisition }) });
+        served.set(input.workerId, [...(served.get(input.workerId) ?? []), lease.profile]);
+        const resource = await base.factory.open(input);
+        return { ...resource,
+          authentication: { authenticate: () => authenticate(input.duoCeremony),
+            acquireLogin: async signal => { const release = await mutex(signal); return async () => { release(); }; } },
+          close: async closeInput => {
+            closes += 1;
+            if (closes === closeFailure?.onClose) throw closeFailure.error;
+            await lease.release({ closeTab: true });
+            return await resource.close(closeInput);
+          } };
+      },
+    };
+  };
   return { factoryFor, served, scheduler, duoCeremony };
 }
 
@@ -186,7 +195,11 @@ describe("single-flight login", () => {
       unwound: (cause: unknown) => cause instanceof DuoTerminalRefusalError },
     { path: "the pinned retry's refusal", failOnCall: 2, releases: 3, waiterGeneration: 3,
       unwound: (cause: unknown) => cause instanceof Error && /AGAIN on a freshly created profile/.test(cause.message) },
-  ])("retries a one-time Duo lease release failure in $path so a waiting credential owner signs in", async ({ failOnCall, releases, waiterGeneration, unwound }) => {
+    { path: "the pinned retry's refusal with a failed browser close", failOnCall: 2, releases: 3, waiterGeneration: 3,
+      closeFailure: { onClose: 2, error: CLOSE_FAILURE },
+      unwound: (cause: unknown) => cause instanceof AggregateError && cause.errors[0] instanceof DuoTerminalRefusalError
+        && cause.errors[1] === CLOSE_FAILURE },
+  ])("retries a one-time Duo lease release failure in $path so a waiting credential owner signs in", async ({ failOnCall, releases, waiterGeneration, unwound, closeFailure }) => {
     const clock = manualClock(new Date("2026-08-03T09:00:00.000Z"));
     const release = failingRelease(failOnCall);
     const browser = await sharedUcpathBrowser(clock, release.leasesOver);
@@ -195,7 +208,7 @@ describe("single-flight login", () => {
     const recovering = manager(clock, 1, browser.factoryFor(gate => gate.withCeremony<"logged-in">(async () => {
       await refusing.promise;
       throw new DuoTerminalRefusalError("ucpath", "fixture refusal", "https://duosecurity.com/");
-    })), browser);
+    }), closeFailure), browser);
     const recovered = recovering.withDriver(UCPATH_NEED, "prod", signal, async () => "recovered");
     await settledWithin(recovered, 5);
     const envelopeDeadline = clock.monotonicMs() + FIXTURE_SESSION_ACQUIRE_MS;

@@ -586,10 +586,11 @@ On the first `DuoTerminalRefusalError`, the gate retains its lease. Outside oper
 controls, the session manager proves closure and calls the factory's `discardProfile` for the
 admitted profile. After discard, it releases the Duo lease, then the parent login mutex. The
 pinned reopen takes a new turn on the mutex and uses a new Duo gate for one authentication attempt
-within the same acquisition deadline. A second refusal releases that gate's lease and fails with
-the profile named. If either release fails, the lease stays held, recovery stops and settlement
-retries the release once. A factory without `discardProfile` refuses recovery. Disposal releases
-any retained lease and preserves cleanup errors.
+within the same acquisition deadline. A second refusal fails with the profile named. The new gate
+releases its retained lease as soon as that attempt fails, even when closing the browser also
+fails. If either release fails, the lease stays held, recovery stops and settlement retries the
+release once. A factory without `discardProfile` refuses recovery. Disposal releases any retained
+lease and preserves cleanup errors.
 
 For a hosted UCPath session, `discardProfile` selects the workflow profile that served the recovering
 claim, and that claim's next UCPath open returns to the same profile. A hosted profile is deleted

@@ -9,6 +9,12 @@ export class WorkerLoginReleaseError extends BrowserSessionClosureUnprovedError 
   }
 }
 
+export function retireRetainedGate(gate: DuoCeremonyGateHandle, failure: unknown): DuoCeremonyGateHandle | undefined {
+  if (!gate.retainedForRecovery()) return gate;
+  gate.dispose(failure);
+  return undefined;
+}
+
 export function createWorkerLoginScope(signal: AbortSignal) {
   let release: (() => Promise<void>) | undefined;
   return {

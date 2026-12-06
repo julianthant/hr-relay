@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { createWorkerLoginScope, WorkerLoginReleaseError } from "../../../../src/backend/runtime/workers/worker-login-scope.js";
+import { createWorkerLoginScope, retireRetainedGate, WorkerLoginReleaseError } from "../../../../src/backend/runtime/workers/worker-login-scope.js";
 
 function countingLock(failRelease = false) {
   const counts = { acquired: 0, released: 0 };
@@ -42,5 +42,23 @@ describe("worker login scope", () => {
     await login.acquire(lock.authentication);
     await assert.rejects(login.settle(undefined, { state: "threw", error: failure }), error => error === failure);
     assert.deepEqual(lock.counts, { acquired: 1, released: 1 });
+  });
+
+  it.each([
+    { custody: "retained", retained: true, disposals: 1, left: false },
+    { custody: "already released", retained: false, disposals: 0, left: true },
+  ])("retires a $custody gate only when it still holds the lease", ({ retained, disposals, left }) => {
+    const disposed: unknown[] = [], failure = new Error("refused");
+    const gate = { retainedForRecovery: () => retained, dispose: (error?: unknown) => { disposed.push(error); },
+      withCeremony: async () => assert.fail("no ceremony") };
+    assert.equal(retireRetainedGate(gate, failure), left ? gate : undefined);
+    assert.deepEqual(disposed, Array.from({ length: disposals }, () => failure));
+  });
+
+  it("keeps a gate whose retirement release fails for a later retry", () => {
+    const releaseFailure = new Error("release failed");
+    const gate = { retainedForRecovery: () => true, dispose: () => { throw releaseFailure; },
+      withCeremony: async () => assert.fail("no ceremony") };
+    assert.throws(() => retireRetainedGate(gate, new Error("refused")), releaseFailure);
   });
 });
