@@ -19,33 +19,34 @@ type InitializeFresh = (pair: RuntimePair, initialization: RuntimeAdmission) => 
 type ReadLaneInput = Readonly<{ stateRoot: string; path: string; binding: ProfileDatabaseBinding; assertSource: () => void; checkpoint: boolean }>;
 
 export interface AdmissionIssuers {
-  fromInstallationLease(lease: InstallationLease): RuntimeAdmission;
-  forReadLane(input: ReadLaneInput): RuntimeAdmission;
-  forFixedLayoutProfile(machine: RuntimeAdmission, claim: FixedLayoutProfileClaim): RuntimeAdmission;
-  forStoppedControlInventory(value: StoppedControlProfileInventory): RuntimeAdmission;
-  acquireStoppedMachineControlMaintenance(workspace: string, lifetime: RuntimeLifetimeLock): RuntimeAdmission;
-  acquireDashboard(workspace: string, mode: "shared" | "exclusive", lifetime: RuntimeLifetimeLock): RuntimeAdmission;
-  acquireWorker(workspace: string, lifetime: WorkerRuntimeLifetimeLock): RuntimeAdmission;
-  acquireMachine(workspace: string, mode: "shared" | "exclusive", lifetime: RuntimeLifetimeLock): RuntimeAdmission;
-  acquireInitial(workspace: string, lifetime: RuntimeLifetimeLock, verifyExisting: VerifyExisting, initializeFresh: InitializeFresh): RuntimeAdmission;
-  syntheticFixture(databasePath: string): RuntimeAdmission;
-  syntheticRoots(stateRoot: string, artifactRoot: string): RuntimeAdmission;
+  fromInstallationLease: (lease: InstallationLease) => RuntimeAdmission;
+  forReadLane: (input: ReadLaneInput) => RuntimeAdmission;
+  forFixedLayoutProfile: (machine: RuntimeAdmission, claim: FixedLayoutProfileClaim) => RuntimeAdmission;
+  forStoppedControlInventory: (value: StoppedControlProfileInventory) => RuntimeAdmission;
+  acquireStoppedMachineControlMaintenance: (workspace: string, lifetime: RuntimeLifetimeLock) => RuntimeAdmission;
+  acquireDashboard: (workspace: string, mode: "shared" | "exclusive", lifetime: RuntimeLifetimeLock) => RuntimeAdmission;
+  acquireWorker: (workspace: string, lifetime: WorkerRuntimeLifetimeLock) => RuntimeAdmission;
+  acquireMachine: (workspace: string, mode: "shared" | "exclusive", lifetime: RuntimeLifetimeLock) => RuntimeAdmission;
+  acquireInitial: (workspace: string, lifetime: RuntimeLifetimeLock, verifyExisting: VerifyExisting, initializeFresh: InitializeFresh) => RuntimeAdmission;
+  syntheticFixture: (databasePath: string) => RuntimeAdmission;
+  syntheticRoots: (stateRoot: string, artifactRoot: string) => RuntimeAdmission;
 }
 
 export function createIssuers(issue: IssueAdmission): AdmissionIssuers {
-  return {
+  const issuers: AdmissionIssuers = {
     fromInstallationLease: lease => fromInstallationLease(issue, lease),
     forReadLane: input => forReadLane(issue, input),
     forFixedLayoutProfile: (machine, claim) => forFixedLayoutProfile(issue, machine, claim),
     forStoppedControlInventory: value => forStoppedControlInventory(issue, value),
-    acquireStoppedMachineControlMaintenance: (workspace, lifetime) => acquireStoppedMachineControlMaintenance(issue, workspace, lifetime),
-    acquireDashboard: (workspace, mode, lifetime) => acquireDashboard(issue, { workspace, mode, lifetime }),
-    acquireWorker: (workspace, lifetime) => acquireWorker(issue, workspace, lifetime),
-    acquireMachine: (workspace, mode, lifetime) => acquireMachine(issue, { workspace, mode, lifetime }),
-    acquireInitial: (workspace, lifetime, verifyExisting, initializeFresh) => acquireInitial(issue, { workspace, lifetime, verifyExisting, initializeFresh }),
+    acquireStoppedMachineControlMaintenance: (workspace, lifetime) => acquireStoppedMachineControlMaintenance(issuers, workspace, lifetime),
+    acquireDashboard: (workspace, mode, lifetime) => acquireDashboard(issuers, { workspace, mode, lifetime }),
+    acquireWorker: (workspace, lifetime) => acquireWorker(issuers, workspace, lifetime),
+    acquireMachine: (workspace, mode, lifetime) => acquireMachine(issuers, { workspace, mode, lifetime }),
+    acquireInitial: (workspace, lifetime, verifyExisting, initializeFresh) => acquireInitial(issue, issuers, { workspace, lifetime, verifyExisting, initializeFresh }),
     syntheticFixture: databasePath => syntheticFixture(issue, databasePath),
     syntheticRoots: (stateRoot, artifactRoot) => syntheticRoots(issue, stateRoot, artifactRoot),
   };
+  return issuers;
 }
 
 function fromInstallationLease(issue: IssueAdmission, lease: InstallationLease): RuntimeAdmission {
@@ -87,7 +88,7 @@ function heldCanonical(lifetime: RuntimeLifetimeLock | WorkerRuntimeLifetimeLock
   return realpathSync(workspace);
 }
 
-function acquireStoppedMachineControlMaintenance(issue: IssueAdmission, workspace: string, lifetime: RuntimeLifetimeLock): RuntimeAdmission {
+function acquireStoppedMachineControlMaintenance(issuers: AdmissionIssuers, workspace: string, lifetime: RuntimeLifetimeLock): RuntimeAdmission {
   const canonical = heldCanonical(lifetime, workspace, RuntimeLifetimeLock);
   lifetime.assertExclusiveWorkspaceTarget(canonical);
   const restore = lifetime.beginOfflineMaintenance(canonical);
@@ -104,17 +105,17 @@ function acquireStoppedMachineControlMaintenance(issue: IssueAdmission, workspac
     throw error;
   }
   stoppedMaintenanceRestores.set(lease, restore);
-  return fromInstallationLease(issue, lease);
+  return issuers.fromInstallationLease(lease);
 }
 
 type AcquireInput = Readonly<{ workspace: string; mode: "shared" | "exclusive"; lifetime: RuntimeLifetimeLock }>;
 
-function acquireDashboard(issue: IssueAdmission, input: AcquireInput): RuntimeAdmission {
+function acquireDashboard(issuers: AdmissionIssuers, input: AcquireInput): RuntimeAdmission {
   const { mode, lifetime } = input;
   const canonical = heldCanonical(lifetime, input.workspace, RuntimeLifetimeLock);
-  if (!existsSync(join(canonical, ".tracker", "control", "installation.json"))) return acquireMachine(issue, { workspace: canonical, mode, lifetime });
+  if (!existsSync(join(canonical, ".tracker", "control", "installation.json"))) return issuers.acquireMachine(canonical, mode, lifetime);
   const lease = mode === "exclusive" ? acquireInstallation(canonical, "exclusive", lifetime) : acquireInstallation(canonical, "shared", lifetime);
-  try { lease.requiresFlatStoreMigration(); return fromInstallationLease(issue, lease); }
+  try { lease.requiresFlatStoreMigration(); return issuers.fromInstallationLease(lease); }
   catch (error) {
     if (error instanceof AuthoritySourceClosureUnprovedError) throw retainAuthoritySourceClosure([error], { admission: lease });
     try { lease.release(); }
@@ -123,12 +124,12 @@ function acquireDashboard(issue: IssueAdmission, input: AcquireInput): RuntimeAd
   }
 }
 
-function acquireWorker(issue: IssueAdmission, workspace: string, lifetime: WorkerRuntimeLifetimeLock): RuntimeAdmission {
+function acquireWorker(issuers: AdmissionIssuers, workspace: string, lifetime: WorkerRuntimeLifetimeLock): RuntimeAdmission {
   const canonical = heldCanonical(lifetime, workspace, WorkerRuntimeLifetimeLock);
-  return fromInstallationLease(issue, acquireInstallation(canonical, "shared", lifetime, { machine: true, readonlyControl: true }));
+  return issuers.fromInstallationLease(acquireInstallation(canonical, "shared", lifetime, { machine: true, readonlyControl: true }));
 }
 
-function acquireMachine(issue: IssueAdmission, input: AcquireInput): RuntimeAdmission {
+function acquireMachine(issuers: AdmissionIssuers, input: AcquireInput): RuntimeAdmission {
   const { mode, lifetime } = input;
   const canonical = heldCanonical(lifetime, input.workspace, RuntimeLifetimeLock);
   const control = join(canonical, ".tracker/control/installation.json");
@@ -136,17 +137,17 @@ function acquireMachine(issue: IssueAdmission, input: AcquireInput): RuntimeAdmi
     const lease = acquireInstallation(canonical, "exclusive", lifetime, { machine: true, defaultPair: {
       stateRoot: resolve(canonical, rebuildRuntimeIsolation.stateRoot), artifactRoot: resolve(canonical, rebuildRuntimeIsolation.artifactRoot),
     } });
-    if (mode === "exclusive") return fromInstallationLease(issue, lease);
+    if (mode === "exclusive") return issuers.fromInstallationLease(lease);
     lease.release();
   }
   const lease = mode === "exclusive" ? acquireInstallation(canonical, "exclusive", lifetime, { machine: true })
     : acquireInstallation(canonical, "shared", lifetime, { machine: true });
-  return fromInstallationLease(issue, lease);
+  return issuers.fromInstallationLease(lease);
 }
 
 type InitialInput = Readonly<{ workspace: string; lifetime: RuntimeLifetimeLock; verifyExisting: VerifyExisting; initializeFresh: InitializeFresh }>;
 
-function acquireInitial(issue: IssueAdmission, input: InitialInput): RuntimeAdmission {
+function acquireInitial(issue: IssueAdmission, issuers: AdmissionIssuers, input: InitialInput): RuntimeAdmission {
   const { lifetime } = input;
   const canonical = heldCanonical(lifetime, input.workspace, RuntimeLifetimeLock);
   const defaults = Object.freeze({
@@ -163,7 +164,7 @@ function acquireInitial(issue: IssueAdmission, input: InitialInput): RuntimeAdmi
     },
     initializeFresh: (witness: FreshInitializationWitness) => { initializeFreshPair(issue, witness, input.initializeFresh); },
   });
-  return fromInstallationLease(issue, lease);
+  return issuers.fromInstallationLease(lease);
 }
 
 function initializeFreshPair(issue: IssueAdmission, witness: FreshInitializationWitness, initializeFresh: InitializeFresh): void {
