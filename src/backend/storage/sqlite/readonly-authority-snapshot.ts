@@ -103,7 +103,6 @@ function borrowSnapshot(copy: ReusableSnapshot): ReadonlySnapshot {
 }
 
 export async function withActiveAuthorityObservation<T>(statePath: string, owner: AuthorityImageOwner | undefined, body: () => Promise<T>): Promise<T> {
-  // A scope without an owner still hides an enclosing pass's image.
   const scope: ActiveObservation = { statePath: existsSync(statePath) ? realpathSync(statePath) : resolve(statePath), owner };
   let result: T;
   try { result = await activeObservation.run(scope, body); }
@@ -117,7 +116,6 @@ export async function withActiveAuthorityObservation<T>(statePath: string, owner
 }
 
 function releaseObservation(scope: ActiveObservation): void {
-  // A reader whose close is unproved still has the image open; it stays with that retained owner.
   if (scope.view !== undefined && isRetainedSnapshot(scope.view)) return;
   scope.snapshot?.dispose();
 }
@@ -181,7 +179,6 @@ export function createReadonlyAuthoritySnapshot(sourcePath: string): ReadonlySna
   return Object.freeze({ ...snapshot, dispose() { if (!proof.active) snapshot.dispose(); } });
 }
 
-// The "pid" marker keeps a legacy UUID name (leading digits, then a hyphen) from reading as an owner.
 export const readonlyAuthorityCopyPrefix = runtimeProfile === "production" ? "relay-readonly-authority-pid" : `relay-${runtimeProfile}-readonly-authority-pid`;
 
 export function sweepLeakedReadonlyAuthorityCopies(root = realpathSync(tmpdir())): void {
@@ -190,7 +187,7 @@ export function sweepLeakedReadonlyAuthorityCopies(root = realpathSync(tmpdir())
     const pid = Number(/^(\d+)-/u.exec(name.slice(readonlyAuthorityCopyPrefix.length))?.[1]);
     if (!Number.isInteger(pid) || pid === process.pid || pidAlive(pid)) continue;
     try { rmSync(join(root, name), { recursive: true }); }
-    catch { /* A stuck copy must not stop BFF start. */ }
+    catch { continue; }
   }
 }
 
@@ -239,7 +236,6 @@ function prepareSnapshot(sourcePath: string) {
   const assertUnchanged = () => {
     if (disposalFailure !== undefined) throw disposalFailure;
     if (disposed) throw new Error("authority-readonly-snapshot-closed");
-    // An owner image is one point in time: only a different file at the path makes it stale.
     if (ownerImage !== undefined) {
       if (!existsSync(sourcePath) || !sameDirectory(fileIdentity(), ownerImage)) throw new AuthoritySourceChangedError();
       for (const suffix of ["", "-wal", "-shm", "-journal"]) {
@@ -447,7 +443,6 @@ export function createRestoreFenceIndex() {
     let sealed = false;
     return Object.freeze({
       append(tableId: number, rowKey: string | number, canonical: string) {
-        // Index UTF-16 code units in JavaScript sort order to preserve the restore journal digest.
         insert.run(tableId, Buffer.from(canonical, "utf16le").swap16(), rowKey);
       },
       seal() {
