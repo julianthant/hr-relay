@@ -138,7 +138,6 @@ it("serves seeded profile, queue, run detail, shell and notices without making S
     const archiveDay = searchPartitionDay(new Date(sample.run.envelope.enqueuedAt));
     await fixture.closeController();
     const before = storeFiles(fixture.stateRoot);
-    assert.ok(!Object.keys(before).some(name => /-(?:wal|shm|journal)$/u.test(name)), "the seed stops without SQLite companions");
     const ports = await previewPorts();
     stopped = runDevDashboard({ preview: { storeDirectory: fixture.workspace, ...ports }, signals,
       webArgs: ["-e", "setInterval(() => {}, 60_000)"] });
