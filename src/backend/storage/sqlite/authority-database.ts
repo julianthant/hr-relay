@@ -3,6 +3,10 @@ import { inspectPreservedRecoveryEvidenceReadOnly, inspectTimelineReadOnly } fro
 import { resumePendingLogout, settlePendingLogout } from "./authority-database/pending-logout.js";
 import { assertLogoutBatchPreimage, assertPendingLogoutCompletion, assertPendingLogoutPublication, capturePendingLogoutSource, publishLogoutBatchPostimage,
   type LogoutContext, type LogoutCustody } from "./authority-database/pending-logout-custody.js";
+import { calendarChangeIntervalClear, capturedChangeKey, changeKey, getMeta, pollCapturedChangeKey, rawChangeKey, readChangeInterval,
+  trackAuthorityRuns, trackAuthorityTables, type ChangePositionConnection, type ChangePositionState } from "./authority-database/change-position.js";
+import { assertOpenedByExclusive, autoCheckpointPages, createReadLaneTimelineQuery, dashboardHistory, holdCheckpointCustody, readLaneHistory,
+  retainDashboardReadSource, timelineCursorOffset, type HistoryLaneConnection, type HistoryLaneState, type ReadLaneArchive } from "./authority-database/history-lanes.js";
 import { convertEvidenceSchemas, readEvidenceSchemaHash } from "./authority-database/evidence-schema-conversion.js";
 import { inspectEvidenceSchemaUpgrade } from "./authority-database/evidence-schema-inspection.js";
 import { classifyFixedLayoutActivation, publishFixedLayoutActivation } from "./authority-database/fixed-layout-activation.js";
@@ -53,7 +57,7 @@ import { AuthenticatedRunContinuation } from "./run-continuation-delegation.js";
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync,statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { DatabaseSync, backup as sqliteBackup, type SQLTagStore, type StatementSync } from "node:sqlite";
 import { z } from "zod";
 import { ArtifactRefSchema,type ArtifactRef } from "../../../models/artifacts/artifacts.js";
@@ -92,8 +96,7 @@ import { sameDirectory, type DirectoryIdentity, clearOperationProofSlots, outerm
 import { assertCredentialStoreOwner } from "../configuration/credential-store.js";
 import type { FixedLayoutActivation } from "../maintenance/fixed-layout.js";
 import type { ProfileBrowserClosure } from "../maintenance/profile-inventory.js";
-import { runtimeProfiles } from "../../../models/config/define-runtime-isolation.js";
-import { historyArchivePath, attachHistoryArchive, validateHistoryRead, runIndex } from "./isolated-history-store.js";
+import { attachHistoryArchive, validateHistoryRead, runIndex } from "./isolated-history-store.js";
 import { privatePathRejects } from "../private-path.js";
 import { retainAuthoritySourceClosure } from "../source-closure.js";
 import { createAssistantAppliedEditRepository } from "./assistant-applied-edits.js";
@@ -148,7 +151,7 @@ import { FailureTerminalizationReportSchema, FailureTerminalizationRequestSchema
 import type { ArtifactOutboxStorageRecord } from "./storage-records.js";
 import { AtomicWriteCommitInputSchema, AtomicWriteCommitReportSchema, ResolvedParkedWriteAbsenceInputSchema, ResolvedParkedWriteCommitInputSchema, WriteFenceRecordsSchema, type AtomicWriteCommitReport } from "./write-commit-contracts.js";
 import { type ChangeLogReader, changeLogHighWater, CHANGE_LOG_RETAINED_ENTRIES, readAuthorityChanges, validateAuthorityChanges, readSingletonImage, changeLogBaseline, validateAuthorityStore, admitChanges, CHANGE_LOG_PRUNE_INTERVAL_MS } from "./authority-change-admission.js";
-import { readIntPragma, AuthorityDatabaseOptionsSchema, type AuthorityDatabaseOpenModeSchema, existingDatabaseLocation, errorMessage, readMetaRow, readTextPragma, optimizeAuthorityPlanner, AUTHORITY_WAL_SIZE_LIMIT_BYTES, AuthorityMetaSchema, sqliteChanges, AuthoritySchemaInspectionSchema, CountRowSchema, configureWritableConnection, tableNames, type MetaRowSchema } from "./authority-connection.js";
+import { readIntPragma, AuthorityDatabaseOptionsSchema, type AuthorityDatabaseOpenModeSchema, existingDatabaseLocation, errorMessage, readMetaRow, readTextPragma, optimizeAuthorityPlanner, AUTHORITY_WAL_SIZE_LIMIT_BYTES, type AuthorityMetaSchema, sqliteChanges, AuthoritySchemaInspectionSchema, CountRowSchema, configureWritableConnection, tableNames, type MetaRowSchema } from "./authority-connection.js";
 import { inspectStoredData, CredentialContextRequiredError, AuthoritySchemaVersionError, AuthorityFormatUnsupportedError, type StartupFailureClassification, AuthorityWriterBusyError, AuthoritySnapshotChangedError } from "./authority-errors.js";
 import { assertNativeSchema, checkSqliteIntegrity, assertReadLaneDatabase, upgradeInspections, type VerifiedUpgradeImage, type NativeInspection, inspectNativeAuthority, assertPublishedAssistantNumbering, startupImageDigest, inspectStoppedTransaction, inspectOpenDatabase, checkInspectionPragmas } from "./authority-inspection.js";
 import type { AuthorityRepositories, AuthorityWriteCommitHooks, AuthorityTerminalizationHooks, AuthorityLifecycleHooks, SlowOperationHook, EarlierRunEvents, PendingLogoutServices, ImmutableInsertResult, RunRepository } from "./authority-repositories.js";
@@ -203,40 +206,6 @@ function checkStartupChanges(database: DatabaseSync, from: StartupPosition): "pr
   return "proved";
 }
 
-function changeLogIntervalClear(database: DatabaseSync, cursor: number, through: number, selected: string): boolean {
-  if (cursor === through) return true;
-  const first = z.strictObject({ seq: z.number().int().positive().nullable() }).parse(
-    database.prepare(`SELECT min(seq) AS seq FROM ${CHANGE_LOG_TABLE}`).get()).seq;
-  if (through <= cursor || (first ?? through + 1) > cursor + 1) return false;
-  const present = z.strictObject({ n: z.number().int().nonnegative() }).parse(
-    database.prepare(`SELECT count(*) AS n FROM ${CHANGE_LOG_TABLE} WHERE seq > ? AND seq <= ?`).get(cursor, through)).n;
-  return present === through - cursor
-    && database.prepare(`SELECT 1 FROM ${CHANGE_LOG_TABLE} WHERE seq > ? AND table_name IN (SELECT value FROM json_each(?)) LIMIT 1`).get(cursor, selected) === undefined;
-}
-
-function isSettingsCommandChange(change: ReturnType<typeof readAuthorityChanges>[number]): boolean {
-  if (change.table !== "commands" && change.table !== "command_audits") return false;
-  const settingsImages = change.keys.filter(key => key === "family:settings").length;
-  if (change.keys.some(key => key.startsWith("run:"))) return false;
-  return change.op === "insert" ? settingsImages === 1
-    : change.table === "commands" && change.op === "update" && settingsImages === 2;
-}
-
-function calendarChangeIntervalClear(database: DatabaseSync, from: number, through: number): boolean {
-  const count = through - from;
-  if (count === 0) return true;
-  if (count < 0 || count > 256) return false;
-  const changes = readAuthorityChanges(database, from, count);
-  return changes.length === count && changes.every((change, index) => {
-    if (change.seq !== from + index + 1) return false;
-    if (change.table === "settings" || change.table === "notification_states") return change.op === "update";
-    if (change.table === "settings_snapshots") return change.op === "insert";
-    return isSettingsCommandChange(change);
-  });
-}
-
-const SQLITE_DEFAULT_AUTOCHECKPOINT_PAGES = 1000;
-
 export class AuthorityDatabase implements Disposable {
   static async withUpgradeInspections<T>(work: () => Promise<T>): Promise<T> {
     if (upgradeInspections.getStore()?.active) return work();
@@ -256,14 +225,9 @@ export class AuthorityDatabase implements Disposable {
   #credentialCommandIds: (commandId: string) => boolean;
   #optimizeOnClose: boolean;
   #closed = false;
-  #historyReader?: AuthorityDatabase;
-  #readLaneImageDigest?: string;
-  #checkpointCustodians = 0;
-  #historyOwner?: AuthorityDatabase;
-  #historyCursorOffset = 0;
+  readonly #historyLanes: HistoryLaneState = { cursorOffset: 0, checkpointCustodians: 0, readSources: new Set() };
   #calendarCache?: { position: ReturnType<AuthorityDatabase["capturedChangeKey"]>; entries: Map<string, CalendarWire> };
   #dashboardParentCache?: { position: ReturnType<AuthorityDatabase["capturedChangeKey"]>; parents: DelegationAuthenticationMemo["parents"] };
-  readonly #dashboardReadSources = new Set<symbol>();
   readonly #statements: SQLTagStore;
   readonly #tableReadStatements = new Map<TableName, StatementSync>();
   #runSummaries?: ReturnType<typeof createRunSummaries>;
@@ -272,12 +236,29 @@ export class AuthorityDatabase implements Disposable {
   #validatedExternalDataVersion: number | undefined;
   #snapshotExternalDataVersion: number | undefined;
   readonly #lifecycleLookups = createLifecycleCommandLookups({ prepare: sql => this.#database.prepare(sql),
-    projectionOrder: () => this.#activityRunPage || this.#transactionMode !== "read" || this.#changeReader === undefined || this.#snapshotExternalDataVersion === undefined
-      || this.#validatedExternalDataVersion !== this.#snapshotExternalDataVersion ? undefined : this.#historyOwner === undefined ? "commands" : "history" });
+    projectionOrder: () => this.#activityRunPage || this.#transactionMode !== "read" || this.#changePosition.reader === undefined || this.#snapshotExternalDataVersion === undefined
+      || this.#validatedExternalDataVersion !== this.#snapshotExternalDataVersion ? undefined : this.#historyLanes.owner === undefined ? "commands" : "history" });
   #activityRunPage = false;
   #projectionRowReads: ProjectionRowReads | undefined;
-  #changeReader: ChangeLogReader | undefined;
-  #polledChange: Readonly<{ dataVersion: number; key: ReturnType<AuthorityDatabase["capturedChangeKey"]> }> | undefined;
+  readonly #changePosition: ChangePositionState = {};
+  readonly #changePositionConnection: ChangePositionConnection = {
+    state: this.#changePosition,
+    assertOpen: () => this.#assertOpen(),
+    nativeOpen: () => !this.#closed && this.#database.isOpen,
+    inTransaction: () => this.#database.isTransaction,
+    mode: () => this.#transactionMode,
+    highWater: () => changeLogHighWater(this.#database),
+    schemaCookie: () => readIntPragma(this.#database, "schema_version"),
+    dataVersion: () => readIntPragma(this.#database, "data_version"),
+    prepare: sql => this.#database.prepare(sql),
+    readChanges: (after, limit) => readAuthorityChanges(this.#database, after, limit),
+    readMetaRow: () => this.#readMetaRow(),
+    readSnapshot: read => this.#withReadSnapshot(read),
+    validateChanges: () => this.#validateExternalQuerySources(),
+    capturedKey: () => this.capturedChangeKey(),
+    pollCapturedKey: () => this.pollCapturedChangeKey(),
+    temporaryProjectionChanges: () => this.#temporaryProjectionChanges,
+  };
   #startupOwner?: { checkpoints: Map<string, StartupCheckpoint>; file: StartupFile;
     digest: string; position: StartupPosition; dataVersion: number; inspection?: AuthorityCopyInspection };
   #lastChangePruneMs: number | undefined;
@@ -307,10 +288,10 @@ export class AuthorityDatabase implements Disposable {
     dependencyReadiness: (runId, intent) => this.authority.dependencies.readiness(runId, intent),
     afterClaimSelection: () => { this.#lifecycleHooks?.afterClaimSelection?.(); },
     withTemporaryChanges: work => {
-      const before = this.#rawChangeKey().totalChanges;
-      try { return work(); } finally { this.#temporaryProjectionChanges += this.#rawChangeKey().totalChanges - before; }
+      const before = rawChangeKey(this.#changePositionConnection).totalChanges;
+      try { return work(); } finally { this.#temporaryProjectionChanges += rawChangeKey(this.#changePositionConnection).totalChanges - before; }
     },
-    changeReaderSchemaCookie: () => this.#changeReader?.schemaCookie,
+    changeReaderSchemaCookie: () => this.#changePosition.reader?.schemaCookie,
   };
   readonly #writeReads: AuthorityWriteReads = {
     readRun: runId => this.#runRows.read(runId), workerSlot: workerId => this.authority.workerSlots.get(workerId),
@@ -441,11 +422,11 @@ export class AuthorityDatabase implements Disposable {
         else checkInspectionPragmas(this.#database, false);
         if (laneImage === "capture") {
           const inspected = startupImageDigest(this.#database);
-          if (inspected.state === "observed") this.#readLaneImageDigest = inspected.digest;
+          if (inspected.state === "observed") this.#historyLanes.readLaneImageDigest = inspected.digest;
         }
       } else this.#validateDatabase(existed && (purpose === "ordinary" || purpose === "stopped-startup-recovery"), admittedDataVersion);
       readAppSettings(this.#database);
-      if (readIntPragma(this.#database, "user_version") >= CHANGE_LOG_SCHEMA_VERSION) this.#changeReader ??= changeLogBaseline(this.#database);
+      if (readIntPragma(this.#database, "user_version") >= CHANGE_LOG_SCHEMA_VERSION) this.#changePosition.reader ??= changeLogBaseline(this.#database);
       this.#database.exec("COMMIT");
       this.#credentialCommandIds = commandId => {
         if (purpose === "stopped-startup-recovery") return stoppedProfileOwnsCredentialCommand(this.#admission, "startup-recovery", commandId);
@@ -487,10 +468,10 @@ export class AuthorityDatabase implements Disposable {
       writeReads: this.#writeReads, writeRows: this.#writeRows, runRows: this.#runRows, claims: this.#claims,
       runQueries: {
         authorityGeneration: () => this.getMeta().authorityGeneration,
-        historyOwned: () => this.#historyOwner !== undefined,
+        historyOwned: () => this.#historyLanes.owner !== undefined,
         runSummaryWorkflows: () => this.#getRunSummaries().workflows(),
         assertOpen: () => { this.#assertOpen(); },
-        rawChangeKey: () => this.#rawChangeKey(),
+        rawChangeKey: () => rawChangeKey(this.#changePositionConnection),
         countTemporaryChanges: changes => { this.#temporaryProjectionChanges += changes; },
         afterDeleteStep: (runId, step) => this.#lifecycleHooks?.afterDeleteStep?.({ runId, step }),
         purgeRunLogs: runId => { this.#publishLogAfterCommit({ kind: "purge-runs", runIds: [runId] }); },
@@ -498,7 +479,7 @@ export class AuthorityDatabase implements Disposable {
       exec: (sql) => { this.#database.exec(sql); },
       runtimeConfigGeneration: () => this.authority.runtimeConfig.get()?.generation,
       readProjectedAdmission: (generation, read) => this.#readProjectionRecord(this.#projectionRowReads?.admissions, generation, read),
-      admissionHoldsIndexed: () => this.#transactionMode === "read" && this.#changeReader !== undefined && this.#snapshotExternalDataVersion !== undefined
+      admissionHoldsIndexed: () => this.#transactionMode === "read" && this.#changePosition.reader !== undefined && this.#snapshotExternalDataVersion !== undefined
         && this.#validatedExternalDataVersion === this.#snapshotExternalDataVersion,
       updateRunRow: (run) => { this.#runRows.write(run, "update"); },
       readCommandRow: (commandId) => this.#readCommandRow(commandId),
@@ -781,107 +762,59 @@ export class AuthorityDatabase implements Disposable {
     }, { machine, input, services });
   }
 
-  dashboardHistory(): AuthorityDatabase {
-    const owner = this.#admission;
-    owner.assertProfileRuntime();
-    if (this.#historyReader !== undefined) return this.#historyReader;
-    if (!(owner.lifetime instanceof RuntimeLifetimeLock) || owner.lifetime.port === runtimeProfiles.production.lockPort) return this;
-    const path = historyArchivePath(owner.stateRoot);
-    if (fileStatus(path, true) === undefined) return this;
-    const reader = new AuthorityDatabase(owner, { path: this.#path, busyTimeoutMs: this.#busyTimeoutMs,
-      migrationOwner: "isolated-dashboard-history", openMode: "storage-doctor-read-only-no-migrate" }, this.#clock);
-    try {
-      reader.#database.exec("PRAGMA query_only=OFF; PRAGMA trusted_schema=OFF");
-      reader.#historyCursorOffset = attachHistoryArchive(reader.#database, path, owner.profileBinding);
-      reader.#historyOwner = this;
-      this.#historyReader = reader;
-      return reader;
-    } catch (error) { reader.close(); throw error; }
-  }
-
-  readLaneHistory(archive: Readonly<{ path: string; identity: Readonly<z.infer<typeof FileIdentitySchema>>; cursorOffset: number }> | undefined): AuthorityDatabase {
-    this.#assertOpen();
-    const owner = this.#admission;
-    owner.assertProfileRuntime();
-    if (this.#openMode !== "dashboard-read-worker-read-only-no-migrate" || this.#historyOwner !== undefined) throw new Error("read-lane-history-owner-required");
-    if (archive === undefined) return this;
-    if (this.#historyReader !== undefined) throw new Error("read-lane-history-already-attached");
-    if (archive.path !== historyArchivePath(owner.stateRoot)) throw new Error("read-lane-history-path-refused");
-    const admitArchive = () => {
-      const status = fileStatus(archive.path);
-      if (!status.isFile() || BigInt(status.nlink) !== 1n || privatePathRejects(archive.path, status, "group-write")
-        || !sameDirectory({ device: String(status.dev), inode: String(status.ino) }, archive.identity)) throw new Error("read-lane-history-source-changed");
-    };
-    admitArchive();
-    const digest = this.#readLaneImageDigest;
-    const reader = new AuthorityDatabase(owner, { path: this.#path, busyTimeoutMs: this.#busyTimeoutMs,
-      migrationOwner: "dashboard-read-lane-history", openMode: "dashboard-read-worker-read-only-no-migrate" }, this.#clock,
-      undefined, undefined, undefined, undefined, "ordinary", undefined, digest === undefined ? undefined : { digest });
-    try {
-      reader.#historyCursorOffset = attachHistoryArchive(reader.#database, archive.path, owner.profileBinding, "validate");
-      reader.#database.exec("PRAGMA history.cache_size=-2000; PRAGMA history.mmap_size=0");
-      admitArchive();
-      if (reader.#historyCursorOffset !== archive.cursorOffset) throw new Error("read-lane-history-cursor-mismatch");
-      reader.#historyOwner = this;
-      this.#historyReader = reader;
-      return reader;
-    } catch (error) { reader.close(); throw error; }
-  }
-
-  createReadLaneTimelineQuery(): ReturnType<typeof createDashboardSnapshotQuery> {
-    if (this.#openMode !== "dashboard-read-worker-read-only-no-migrate" || this.#historyOwner !== undefined) throw new Error("read-lane-native-owner-required");
-    return createDashboardSnapshotQuery(this.#database, this.#admission.profileBinding, read => this.#withOwnReadSnapshot(() => {
+  readonly #historyLaneConnection: HistoryLaneConnection = {
+    state: this.#historyLanes,
+    database: this,
+    admission: () => this.#admission,
+    path: () => this.#path,
+    fileIdentity: () => this.#openedFileIdentity,
+    openMode: () => this.#openMode,
+    assertOpen: () => this.#assertOpen(),
+    openReader: mode => {
+      const owner = this.#admission;
+      const base = { path: this.#path, busyTimeoutMs: this.#busyTimeoutMs };
+      const digest = this.#historyLanes.readLaneImageDigest;
+      const reader = mode === "dashboard-history"
+        ? new AuthorityDatabase(owner, { ...base, migrationOwner: "isolated-dashboard-history", openMode: "storage-doctor-read-only-no-migrate" }, this.#clock)
+        : new AuthorityDatabase(owner, { ...base, migrationOwner: "dashboard-read-lane-history", openMode: "dashboard-read-worker-read-only-no-migrate" }, this.#clock,
+          undefined, undefined, undefined, undefined, "ordinary", undefined, digest === undefined ? undefined : { digest });
+      return { database: reader, state: reader.#historyLanes, exec: sql => reader.#database.exec(sql),
+        attach: (path, mode) => attachHistoryArchive(reader.#database, path, owner.profileBinding, mode) };
+    },
+    exec: sql => this.#database.exec(sql),
+    prepare: sql => this.#database.prepare(sql),
+    nativeOpen: () => this.#database.isOpen,
+    writableWal: () => readIntPragma(this.#database, "query_only") === 0 && readTextPragma(this.#database, "journal_mode") === "wal",
+    createTimelineQuery: () => createDashboardSnapshotQuery(this.#database, this.#admission.profileBinding, read => this.#withOwnReadSnapshot(() => {
       this.#validateExternalQuerySources("original");
       return read();
-    }));
+    })),
+  };
+
+  dashboardHistory(): AuthorityDatabase { return dashboardHistory(this.#historyLaneConnection); }
+
+  readLaneHistory(archive: ReadLaneArchive | undefined): AuthorityDatabase { return readLaneHistory(this.#historyLaneConnection, archive); }
+
+  createReadLaneTimelineQuery(): ReturnType<typeof createDashboardSnapshotQuery> {
+    return createReadLaneTimelineQuery(this.#historyLaneConnection);
   }
 
   readChangeInterval(since: number, tables: readonly AuthorityTableName[], ignoreSettingsCommands = false): Readonly<{ through: number; clear: boolean }> {
-    this.#assertOpen();
-    if (this.#transactionMode !== "read") throw new Error("change-interval-read-snapshot-required");
-    const through = changeLogHighWater(this.#database);
-    const selected = z.array(AuthorityTableNameSchema).min(1).parse(tables);
-    let clear = changeLogIntervalClear(this.#database, since, through, JSON.stringify(selected));
-    if (!clear && ignoreSettingsCommands && through > since && through - since <= 256) {
-      const changes = readAuthorityChanges(this.#database, since, through - since);
-      const relevant = new Set<string>(selected);
-      clear = changes.length === through - since && changes.every((change, index) =>
-        change.seq === since + index + 1 && (!relevant.has(change.table) || isSettingsCommandChange(change)));
-    }
-    return Object.freeze({ through, clear });
+    return readChangeInterval(this.#changePositionConnection, since, tables, ignoreSettingsCommands);
   }
 
-  holdCheckpointCustody(): () => void {
-    this.#assertOpen();
-    if (this.#checkpointCustodians++ === 0) this.#database.exec("PRAGMA wal_autocheckpoint=0");
-    let held = true;
-    return () => {
-      if (!held) return;
-      held = false;
-      if (--this.#checkpointCustodians === 0 && this.#database.isOpen) {
-        this.#database.exec(`PRAGMA wal_autocheckpoint=${String(SQLITE_DEFAULT_AUTOCHECKPOINT_PAGES)}`);
-      }
-    };
-  }
+  holdCheckpointCustody(): () => void { return holdCheckpointCustody(this.#historyLaneConnection); }
 
-  autoCheckpointPages(): number {
-    this.#assertOpen();
-    return z.strictObject({ wal_autocheckpoint: z.number().int() }).parse(this.#database.prepare("PRAGMA wal_autocheckpoint").get()).wal_autocheckpoint;
-  }
+  autoCheckpointPages(): number { return autoCheckpointPages(this.#historyLaneConnection); }
 
   hasOpenTransaction(): boolean {
     return this.#database.isOpen && this.#database.isTransaction;
   }
 
-  timelineCursorOffset(): number {
-    this.#assertOpen();
-    return this.#historyCursorOffset;
-  }
+  timelineCursorOffset(): number { return timelineCursorOffset(this.#historyLaneConnection); }
 
   assertOpenedByExclusive(admission: RuntimeAdmission): void {
-    if (this.#admission !== admission) throw new Error("authority-database-owner-mismatch");
-    this.#assertOpen(); admission.checks.assertExclusive(); admission.checks.assertAuthorityDatabase(this.#path);
-    if (resolve(this.#path) !== join(admission.stateRoot, "state.db")) throw new Error("authority-database-owner-mismatch");
+    assertOpenedByExclusive(this.#historyLaneConnection, admission);
   }
 
   browserWorkerOwner(admission: RuntimeAdmission, workerId: string, stoppedProcess?: ChildProcess) {
@@ -917,22 +850,13 @@ export class AuthorityDatabase implements Disposable {
   }
 
   retainDashboardReadSource(admission: RuntimeAdmission, identity: Readonly<z.infer<typeof FileIdentitySchema>>): () => void {
-    this.#assertOpen();
-    admission.assertProfileRuntime();
-    if (admission !== this.#admission || resolve(this.#path) !== join(admission.stateRoot, "state.db")
-      || this.#openedFileIdentity === undefined || !sameDirectory(this.#openedFileIdentity, identity)
-      || readIntPragma(this.#database, "query_only") !== 0 || readTextPragma(this.#database, "journal_mode") !== "wal") {
-      throw new Error("dashboard-background-source-mismatch");
-    }
-    const reader = Symbol();
-    this.#dashboardReadSources.add(reader);
-    return () => { this.#dashboardReadSources.delete(reader); };
+    return retainDashboardReadSource(this.#historyLaneConnection, admission, identity);
   }
 
   close(): void {
     if (this.#closed) return;
-    this.#historyReader?.close();
-    if (this.#dashboardReadSources.size > 0) throw new Error("dashboard-background-reader-open");
+    this.#historyLanes.reader?.close();
+    if (this.#historyLanes.readSources.size > 0) throw new Error("dashboard-background-reader-open");
     if (this.#transactionDepth !== 0) throw new Error("cannot close authority database during a transaction");
     let plannerFailure: { error: unknown } | undefined;
     if (this.#optimizeOnClose && !this.#database.isTransaction) {
@@ -967,8 +891,8 @@ export class AuthorityDatabase implements Disposable {
             const digest = image.state === "observed" ? image.digest : undefined;
             if (digest === owner.digest && file.wal === owner.file.wal) candidate = { file, digest, inspection: owner.inspection };
             else if (digest !== undefined && owner.file.wal === null && file.wal !== null
-              && this.#changeReader !== undefined && this.#changeReader.failed === undefined && this.#changeReader.cursor === changeLogHighWater(db)
-              && this.#changeReader.cursor > owner.position.cursor) {
+              && this.#changePosition.reader !== undefined && this.#changePosition.reader.failed === undefined && this.#changePosition.reader.cursor === changeLogHighWater(db)
+              && this.#changePosition.reader.cursor > owner.position.cursor) {
               candidate = { file, digest, pending: owner.position };
             }
           }
@@ -998,113 +922,26 @@ export class AuthorityDatabase implements Disposable {
     this.close();
   }
 
-  getMeta(): z.infer<typeof AuthorityMetaSchema> {
-    this.#assertOpen();
-    const row = this.#readMetaRow();
-    return AuthorityMetaSchema.parse({
-      schemaVersion: row.schema_version,
-      installationId: row.installation_id,
-      profileId: row.profile_id,
-      authorityGeneration: row.authority_generation,
-      updatedAt: row.updated_at,
-    });
-  }
+  getMeta(): z.infer<typeof AuthorityMetaSchema> { return getMeta(this.#changePositionConnection); }
 
   changeKey(): Readonly<{ authorityGeneration: number; dataVersion: number; totalChanges: number }> {
-    this.#assertOpen();
-    const key = this.#rawChangeKey();
-    return Object.freeze({ ...key, totalChanges: key.totalChanges - this.#temporaryProjectionChanges });
+    return changeKey(this.#changePositionConnection);
   }
 
   capturedChangeKey(): Readonly<{ changeLogSeq: number; schemaCookie: number }> {
-    this.#assertOpen();
-    return Object.freeze({ changeLogSeq: changeLogHighWater(this.#database), schemaCookie: readIntPragma(this.#database, "schema_version") });
+    return capturedChangeKey(this.#changePositionConnection);
   }
 
   pollCapturedChangeKey(): ReturnType<AuthorityDatabase["capturedChangeKey"]> {
-    if (this.#closed || !this.#database.isOpen) throw new Error("authority database is closed");
-    if (this.#database.isTransaction) return this.capturedChangeKey();
-
-    const dataVersion = readIntPragma(this.#database, "data_version");
-    const changeLogSeq = changeLogHighWater(this.#database);
-    const schemaCookie = readIntPragma(this.#database, "schema_version");
-    const previous = this.#polledChange;
-    if (previous?.dataVersion === dataVersion && previous.key.changeLogSeq === changeLogSeq && previous.key.schemaCookie === schemaCookie) {
-      return previous.key;
-    }
-    this.#polledChange = undefined;
-    this.#assertOpen();
-    const key = Object.freeze({ changeLogSeq, schemaCookie });
-    this.#polledChange = { dataVersion, key };
-    return key;
+    return pollCapturedChangeKey(this.#changePositionConnection);
   }
 
   trackAuthorityTables(tables: readonly AuthorityTableName[], mode: "validated" | "poll-hint" = "validated"): () => number | undefined {
-    const selected = JSON.stringify(z.array(AuthorityTableNameSchema).min(1).parse(tables));
-    let cursor: number | undefined;
-    let revision = 0;
-    let schemaCookie: number | undefined;
-    return () => {
-      if (this.#transactionMode === "authority" || this.#transactionMode === "projection") return undefined;
-      if (mode === "poll-hint") {
-        const key = this.pollCapturedChangeKey();
-        if (cursor === key.changeLogSeq && schemaCookie === key.schemaCookie) return revision;
-      }
-      return this.#withReadSnapshot(() => {
-        if (mode === "validated") this.#validateExternalQuerySources();
-        const through = changeLogHighWater(this.#database);
-        if (mode === "poll-hint") {
-          const cookie = readIntPragma(this.#database, "schema_version");
-          const uncertain = cursor !== undefined && (cookie !== schemaCookie || through < cursor || through - cursor > 256);
-          schemaCookie = cookie;
-          if (uncertain) { cursor = through; return ++revision; }
-        }
-        if (cursor === through) return revision;
-        if (cursor !== undefined && !changeLogIntervalClear(this.#database, cursor, through, selected)) revision += 1;
-        cursor = through;
-        return revision;
-      });
-    };
+    return trackAuthorityTables(this.#changePositionConnection, tables, mode);
   }
 
   trackAuthorityRuns(tables: readonly AuthorityTableName[]): () => ((id: string) => number) | undefined {
-    const selected = new Set<string>(tables);
-    const revisions = new Map<string, number>();
-    let previous: ReturnType<AuthorityDatabase["capturedChangeKey"]> | undefined;
-    let revision = 0;
-    const runRevision = (id: string): number => {
-      const held = revisions.get(id);
-      if (held !== undefined) return held;
-      if (revisions.size >= 1024) {
-        const oldest = revisions.keys().next().value;
-        if (oldest !== undefined) revisions.delete(oldest);
-      }
-      revisions.set(id, ++revision);
-      return revision;
-    };
-    return () => {
-      if (this.#transactionMode === "authority" || this.#transactionMode === "projection") return undefined;
-      return this.#withReadSnapshot(() => {
-        this.#validateExternalQuerySources();
-        const current = this.capturedChangeKey();
-        if (previous !== undefined) {
-          const count = current.changeLogSeq - previous.changeLogSeq;
-          if (current.schemaCookie !== previous.schemaCookie || count < 0 || count > CHANGE_LOG_RETAINED_ENTRIES) revisions.clear();
-          else if (count > 0) {
-            const changes = readAuthorityChanges(this.#database, previous.changeLogSeq, count);
-            if (changes.length !== count) revisions.clear();
-            else for (const change of changes) {
-              if (!selected.has(change.table)) continue;
-              for (const key of change.keys) {
-                if (key.startsWith("run:")) revisions.delete(key.slice(4));
-              }
-            }
-          }
-        }
-        previous = current;
-        return runRevision;
-      });
-    };
+    return trackAuthorityRuns(this.#changePositionConnection, tables);
   }
 
   checkQueueDaySources(day: string, previous?: number | Readonly<{
@@ -1141,7 +978,7 @@ export class AuthorityDatabase implements Disposable {
           || settingsChange.table_name === "settings_snapshots" && settingsChange.op !== "insert") {
           return { through, kind: "full", retryConfigFingerprint: fingerprint };
         }
-        if (calendarChangeIntervalClear(this.#database, previous.through, through)) return { through, kind: "unchanged" };
+        if (calendarChangeIntervalClear(this.#changePositionConnection.readChanges, previous.through, through)) return { through, kind: "unchanged" };
       }
       const retained = z.object({ count: z.number().int().nonnegative() }).parse(
         this.#database.prepare(`SELECT count(*) AS count FROM ${CHANGE_LOG_TABLE} WHERE seq > ?`).get(previous.through));
@@ -1251,11 +1088,6 @@ export class AuthorityDatabase implements Disposable {
       for (const row of affected) if (row.local_day !== null && family.has(row.id)) countDays.add(row.local_day);
       return { through, kind: "runs", countDays: [...countDays], runIds: affected.map(row => row.id), dayRunIds: affected.filter(row => row.local_day === day).map(row => row.id) };
     });
-  }
-
-  #rawChangeKey(): Readonly<{ authorityGeneration: number; dataVersion: number; totalChanges: number }> {
-    const totalChanges = z.strictObject({ count: z.number().int().nonnegative() }).parse(this.#database.prepare("SELECT total_changes() AS count").get()).count;
-    return { authorityGeneration: this.#readMetaRow().authority_generation, dataVersion: readIntPragma(this.#database, "data_version"), totalChanges };
   }
 
   #readActiveRuns(): RunRecord[] {
@@ -1533,7 +1365,7 @@ export class AuthorityDatabase implements Disposable {
     return this.withAuthorityReadSnapshot(() => {
       this.#validateExternalQuerySources();
       if (readSingletonImage(this.#database).search_state !== "ready") throw new Error("run-search-index-rebuild-required");
-      return readFailurePatternPage(this.#database, this.#historyOwner !== undefined, through, after);
+      return readFailurePatternPage(this.#database, this.#historyLanes.owner !== undefined, through, after);
     });
   }
 
@@ -1649,13 +1481,13 @@ export class AuthorityDatabase implements Disposable {
       this.#validateExternalQuerySources();
       const authorityGeneration = this.getMeta().authorityGeneration;
       const read = () => this.#getRunSummaries().calendar(authorityGeneration, query);
-      if (this.#transactionMode !== "read" || this.#changeReader === undefined) return read();
+      if (this.#transactionMode !== "read" || this.#changePosition.reader === undefined) return read();
       const { month, day, today } = CalendarStoreQuerySchema.parse(query);
       const key = `${month}|${day}|${today}`;
       const position = this.capturedChangeKey();
       const previous = this.#calendarCache;
       const entries = previous !== undefined && previous.position.schemaCookie === position.schemaCookie
-        && calendarChangeIntervalClear(this.#database, previous.position.changeLogSeq, position.changeLogSeq)
+        && calendarChangeIntervalClear(this.#changePositionConnection.readChanges, previous.position.changeLogSeq, position.changeLogSeq)
         ? previous.entries : new Map<string, CalendarWire>();
       this.#calendarCache = { position, entries };
       const cached = entries.get(key);
@@ -1674,10 +1506,10 @@ export class AuthorityDatabase implements Disposable {
     return this.withAuthorityReadSnapshot(() => {
       this.#validateExternalQuerySources();
       const memo = this.#delegationReads.snapshotMemo();
-      if (memo === undefined || this.#changeReader === undefined) return read();
+      if (memo === undefined || this.#changePosition.reader === undefined) return read();
       const position = this.capturedChangeKey(), previous = this.#dashboardParentCache;
       if (previous?.position.schemaCookie === position.schemaCookie
-        && calendarChangeIntervalClear(this.#database, previous.position.changeLogSeq, position.changeLogSeq)) memo.parents = previous.parents;
+        && calendarChangeIntervalClear(this.#changePositionConnection.readChanges, previous.position.changeLogSeq, position.changeLogSeq)) memo.parents = previous.parents;
       const result = read();
       this.#dashboardParentCache = { position, parents: memo.parents };
       return result;
@@ -2635,9 +2467,9 @@ export class AuthorityDatabase implements Disposable {
       inspection = prior.inspection;
     } else inspection = AuthorityCopyInspectionSchema.parse(inspectStoppedTransaction(db, this.#path, CURRENT_AUTHORITY_SCHEMA_VERSION, true));
     if (file !== undefined && digest !== undefined) {
-      this.#changeReader = changeLogBaseline(db);
+      this.#changePosition.reader = changeLogBaseline(db);
       this.#startupOwner = { checkpoints, file,
-        digest, inspection, position: { ...this.#changeReader }, dataVersion };
+        digest, inspection, position: { ...this.#changePosition.reader }, dataVersion };
     }
   }
 
@@ -2663,7 +2495,7 @@ export class AuthorityDatabase implements Disposable {
 
   #validateExternalQuerySources(errorMode: "search-rebuild" | "original" = "search-rebuild", searchValidation: "all" | "progress" | "none" = "all"): void {
     if (this.#transactionMode === "authority" || this.#transactionMode === "projection") return;
-    const owner = this.#historyOwner;
+    const owner = this.#historyLanes.owner;
     if (owner !== undefined) {
       owner.withAuthorityReadSnapshot(() => {
         owner.#validateExternalQuerySources(errorMode, searchValidation);
@@ -2672,7 +2504,7 @@ export class AuthorityDatabase implements Disposable {
       return;
     }
     const observed = readIntPragma(this.#database, "data_version");
-    const reader = this.#changeReader;
+    const reader = this.#changePosition.reader;
     if (observed === this.#validatedExternalDataVersion && observed === this.#snapshotExternalDataVersion && reader?.failed === undefined) return;
     this.#validatedExternalDataVersion = undefined;
     try {
@@ -2687,7 +2519,7 @@ export class AuthorityDatabase implements Disposable {
   }
 
   #prepareChangeLogCommit(mode: "authority" | "projection", searchValidation: "all" | "progress" | "none", insideDataVersion: number): (() => void) | undefined {
-    const reader = this.#changeReader;
+    const reader = this.#changePosition.reader;
     if (reader === undefined) return undefined;
     const nowMs = this.#clock.now().getTime();
     if (mode === "authority" && this.#authorityDirty && (this.#lastChangePruneMs === undefined || nowMs - this.#lastChangePruneMs >= CHANGE_LOG_PRUNE_INTERVAL_MS)) {
@@ -2706,7 +2538,7 @@ export class AuthorityDatabase implements Disposable {
   }
 
   #withTransaction<Result>(mode: "authority" | "projection", work: () => Result, searchValidation: "all" | "progress" | "none" = "all"): Result {
-    if (this.#historyOwner !== undefined) throw new Error("isolated-history-read-only");
+    if (this.#historyLanes.owner !== undefined) throw new Error("isolated-history-read-only");
     return withOperationProof(() => {
       if (this.#transactionDepth === 0) clearOperationProofSlots();
       this.#assertOpen();
@@ -2773,7 +2605,7 @@ export class AuthorityDatabase implements Disposable {
           }
           const settleChangeLog = this.#prepareChangeLogCommit(mode, searchValidation, insideDataVersion);
           this.#database.exec("COMMIT");
-          if (searchValidation === "none" && this.#changeReader === undefined) this.#validatedExternalDataVersion = this.#snapshotExternalDataVersion;
+          if (searchValidation === "none" && this.#changePosition.reader === undefined) this.#validatedExternalDataVersion = this.#snapshotExternalDataVersion;
           settleChangeLog?.();
         } catch (error) {
           try { this.#database.exec("ROLLBACK"); }
@@ -2845,7 +2677,7 @@ export class AuthorityDatabase implements Disposable {
   }
 
   #withReadSnapshot<Result>(read: () => Result): Result {
-    const owner = this.#historyOwner;
+    const owner = this.#historyLanes.owner;
     if (owner === undefined || this.#transactionDepth > 0 || owner.#transactionDepth > 0) return this.#withOwnReadSnapshot(read);
     for (let attempt = 0; attempt < HISTORY_SNAPSHOT_ATTEMPTS; attempt += 1) {
       const paired = owner.#withOwnReadSnapshot(() => {
@@ -2880,7 +2712,7 @@ export class AuthorityDatabase implements Disposable {
         this.#authorityDirty = false;
         try {
           this.#assertOpen();
-          if (this.#historyOwner !== undefined) validateHistoryRead(this.#database, readIntPragma(this.#database, "data_version"));
+          if (this.#historyLanes.owner !== undefined) validateHistoryRead(this.#database, readIntPragma(this.#database, "data_version"));
           const result = withNativeRecordReadScope(read);
           revalidateOperationProof(witnesses);
           this.#assertOpen();
@@ -3043,7 +2875,7 @@ export class AuthorityDatabase implements Disposable {
         mutate: work => this.#authorityWrite("workbook_library", work),
         read: work => this.#withReadSnapshot(work) }),
       timelineEvents: createTimelineRepository({
-        cursorOffset: () => this.#historyCursorOffset,
+        cursorOffset: () => this.#historyLanes.cursorOffset,
         database: this.#database,
         read: (work) => this.#withReadSnapshot(work),
         mutate: (work) => this.#authorityWrite("run_evidence", work),
