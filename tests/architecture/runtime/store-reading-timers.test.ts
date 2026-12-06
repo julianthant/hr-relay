@@ -51,9 +51,7 @@ const reviewed = new Map([
 
 type TimerKind = "setInterval" | "setTimeout";
 
-function timerName(name: string | undefined): TimerKind | undefined {
-  return name === "setInterval" || name === "setTimeout" ? name : undefined;
-}
+function timerName(name: string | undefined): TimerKind | undefined { return name === "setInterval" || name === "setTimeout" ? name : undefined; }
 
 function timersModule(node: ts.Expression): boolean {
   return ts.isStringLiteral(node) && /^(?:node:)?timers(?:\/promises)?$/u.test(node.text);
