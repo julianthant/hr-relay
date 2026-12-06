@@ -138,6 +138,20 @@ describe("dashboard launcher", () => {
     assert.equal(await done, signal === "SIGINT" ? 0 : 1);
   });
 
+  it.each([
+    { title: "no profile", args: ["--store-directory", "/preview-store"] },
+    { title: "no profile and every preview switch", args: ["--store-directory", "/preview-store", "--backend-port", "4101", "--lock-port", "4102", "--frontend-port", "4103"] },
+    { title: "the production profile", args: ["--profile", "production", "--backend-port", "4101"] },
+    { title: "the development profile", args: ["--profile=development", "--frontend-port=4103"] },
+  ])("refuses preview-only switches with $title before starting a child", async ({ args }) => {
+    vi.resetModules();
+    mocks.spawn.mockReset();
+    const module = await import("../../../scripts/dev/dashboard.js");
+    assert.throws(() => module.runDevDashboard(module.launchOptionsFromArguments(args)),
+      { name: "PreviewRuntimeRefusedError", message: /requires --profile preview/u });
+    assert.equal(mocks.spawn.mock.calls.length, 0);
+  });
+
   it("reports a spawn failure and waits for the owned backend", async () => {
     const { children, done, output } = await launch();
     children[0].emit("message", { type: "hrauto-dashboard-ready" });

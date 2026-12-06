@@ -484,6 +484,7 @@ The launcher passes the validated binding to the backend and Vite through the pr
 `RELAY_PREVIEW_RUNTIME` launch environment. Each preview reserves its store and binds its own
 backend, lifetime lock, and frontend. The store must be a canonical absolute path and cannot
 overlap an installed profile's application data. Installed profile ports are reserved.
+The launcher refuses the port and store options unless the profile is `preview`.
 
 A preview backend is its own composition root, `src/backend/app/bootstrap/preview-dashboard.ts`.
 It holds the lifetime lock and serves the signed-out profile state on loopback. It mounts no other

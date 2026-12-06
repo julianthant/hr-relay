@@ -233,17 +233,27 @@ export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise
   return done;
 }
 
-const entryPath = process.argv[1];
-if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
-  const { values } = parseArgs({ options: {
+const PREVIEW_SWITCHES = ["backend-port", "lock-port", "frontend-port", "store-directory"] as const;
+
+export function launchOptionsFromArguments(args: readonly string[]): DashboardLauncherOptions {
+  const { values } = parseArgs({ args: [...args], options: {
     profile: { type: "string" }, "backend-only": { type: "boolean" }, "web-only": { type: "boolean" },
     "backend-port": { type: "string" }, "lock-port": { type: "string" }, "frontend-port": { type: "string" }, "store-directory": { type: "string" },
   } });
-  process.exitCode = await runDevDashboard({
-    ...(values.profile === "preview" ? { preview: definePreviewRuntime({
+  const mode = values["backend-only"] ? "backend" : values["web-only"] ? "web" : "dashboard";
+  if (values.profile === "preview") {
+    return { mode, preview: definePreviewRuntime({
       backendPort: launchPort(values["backend-port"]), lockPort: launchPort(values["lock-port"]),
       frontendPort: launchPort(values["frontend-port"]), storeDirectory: values["store-directory"],
-    }) } : { profile: RuntimeProfileSchema.optional().parse(values.profile) }),
-    mode: values["backend-only"] ? "backend" : values["web-only"] ? "web" : "dashboard",
-  });
+    }) };
+  }
+  // An installed profile never takes a launch-supplied store or port; dropping one would start it on its own.
+  const stray = PREVIEW_SWITCHES.find(name => values[name] !== undefined);
+  if (stray !== undefined) throw new PreviewRuntimeRefusedError("launch", `--${stray} requires --profile preview`);
+  return { mode, profile: RuntimeProfileSchema.optional().parse(values.profile) };
+}
+
+const entryPath = process.argv[1];
+if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
+  process.exitCode = await runDevDashboard(launchOptionsFromArguments(process.argv.slice(2)));
 }

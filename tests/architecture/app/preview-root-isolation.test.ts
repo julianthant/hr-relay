@@ -6,11 +6,13 @@ import { describe, it } from "vitest";
 import { gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
 
 const PREVIEW_ROOT = "src/backend/app/bootstrap/preview-dashboard.ts";
+// The Node thread constructor, recognized by its module so another class named Worker is not one.
+const NODE_WORKER = "node:worker_threads Worker";
 // Calls that construct a credential store, a browser or a worker. Importing their modules is allowed.
 const CONSTRUCTORS = new Set([
   "createCredentialStore", "createCanonicalCredentials", "createChatGptCredentialRepository", "createDuoCredentialStore",
   "launchPersistentContext", "createCommandBrowserManager", "createWorkerPool", "composeWorkerPool", "realWorkerProcessSpawner",
-  "composeOwnedWorkerRuntime",
+  "composeOwnedWorkerRuntime", NODE_WORKER,
 ]);
 const LAUNCH_READERS: Readonly<Record<string, readonly string[]>> = {
   previewRuntimeFromEnvironment: ["src/backend/app/bootstrap/preview-dashboard.ts", "src/backend/app/config/launch-workspace.ts"],
@@ -54,12 +56,17 @@ function effectsFor(blocks: Map<string, Effects>, owner: string): Effects {
 function recordImport(path: string, node: ts.ImportDeclaration, blocks: Map<string, Effects>): void {
   if (node.importClause?.isTypeOnly === true) return;
   effectsFor(blocks, AT_LOAD).loads.push(...relativeModule(path, node.moduleSpecifier));
+  const threads = ts.isStringLiteralLike(node.moduleSpecifier) && /^(?:node:)?worker_threads$/u.test(node.moduleSpecifier.text);
   const bindings = node.importClause?.namedBindings;
-  if (bindings === undefined || !ts.isNamedImports(bindings)) return;
+  if (bindings === undefined || !ts.isNamedImports(bindings)) {
+    if (threads) effectsFor(blocks, "Worker").calls.push(NODE_WORKER);
+    return;
+  }
   for (const binding of bindings.elements) {
-    if (!binding.isTypeOnly && binding.propertyName !== undefined) {
-      effectsFor(blocks, binding.name.text).calls.push(binding.propertyName.text);
-    }
+    if (binding.isTypeOnly) continue;
+    const imported = (binding.propertyName ?? binding.name).text;
+    if (threads && imported === "Worker") effectsFor(blocks, binding.name.text).calls.push(NODE_WORKER);
+    else if (binding.propertyName !== undefined) effectsFor(blocks, binding.name.text).calls.push(imported);
   }
 }
 
@@ -143,6 +150,22 @@ describe("preview root isolation", () => {
       'import "./planted-owner.js";',
       { [owner]: "function startWorkers() { return createWorkerPool({}); }\nexport const workers = startWorkers();" },
     )), [`${owner}: createWorkerPool`]);
+  });
+
+  it.each([
+    { title: "an imported alias", suffix: 'import { Worker as Thread } from "node:worker_threads";\nnew Thread("./job.js");' },
+    { title: "its own name", suffix: 'import { Worker } from "node:worker_threads";\nfunction run() { return new Worker("./job.js"); }' },
+    { title: "the module namespace", suffix: 'import * as threads from "worker_threads";\nnew threads.Worker("./job.js");' },
+  ])("rejects a Node worker constructed in the root under $title", ({ suffix }) => {
+    assert.deepEqual(previewStartupViolations(planted(suffix)), [`${PREVIEW_ROOT}: ${NODE_WORKER}`]);
+  });
+
+  it("allows importing the Node worker constructor without constructing one", () => {
+    const owner = "src/backend/app/bootstrap/planted-owner.ts";
+    assert.deepEqual(previewStartupViolations(planted(
+      'import { Worker as Thread } from "node:worker_threads";\nimport { plantedThread } from "./planted-owner.js";\nexport const kept = [Thread, plantedThread];',
+      { [owner]: 'import { Worker } from "node:worker_threads";\nexport function plantedThread() { return new Worker("./job.js"); }' },
+    )), []);
   });
 
   it("allows importing a module that only defines a constructor call", () => {
