@@ -4,6 +4,7 @@ import { planEmergencyContact, contactEffect } from "../../../../../src/rules/uc
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
+import type { Page } from "playwright";
 import { describe, it } from "vitest";
 import fixture from "../../../../support/fixtures/ui/ucpath/emergency-contact.fixture.json";
 import { createUcpathPersonOrgDriver } from "../../../../../src/backend/systems/ucpath/driver/interpreter.js";
@@ -14,8 +15,11 @@ import { UCPATH_PENDING_CONTACT_RECIPES as recipes } from "../../../../../src/ba
 
 const input = UcpathEmergencyContactInputSchema.parse(fixture.input);
 assert.ok(input.contact.address.kind === "explicit");
-// The synthetic blank panel displays an empty Country; preparation cannot change it.
 input.contact.address.fields.country = null;
+const backgroundStyle = `<style id="fixture-background">
+  @keyframes fixture-background { to { transform: translateX(600px); } }
+  button, a, input[type=checkbox] { animation: fixture-background 10s linear infinite; }
+</style>`;
 const template = readFileSync(new URL("../../../../support/fixtures/ui/ucpath/emergency-contact.html", import.meta.url), "utf8");
 
 async function browserFixture(options: {
@@ -23,16 +27,25 @@ async function browserFixture(options: {
   address?: boolean; disabledViewAll?: boolean; totalRows?: number; saveResponse?: "persist" | "ignore";
   backgroundOnSave?: boolean; savePost?: "different-action" | "http-error";
   otherPhones?: readonly (readonly { type: string; number: string; extension: string | null }[])[];
-  incompletePhones?: boolean; otherPhoneEid?: string;
+  incompletePhones?: boolean; otherPhoneEid?: string; backgroundTab?: boolean; backgroundOnSearchFill?: boolean;
 } = {}) {
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();
+  const tab = backgroundTab(page, options.backgroundTab === true);
   const data = { ...structuredClone(fixture), page: UcpathContactPageSnapshotSchema.parse(fixture.page) };
   if (options.foreign) data.page.displayedEid = "10000002";
   if (options.insert) data.page.rows = data.page.rows.slice(0, 1);
   if (options.address) data.page.rows[0].address = structuredClone(data.savedRow.address);
   if ((options.otherPhones?.length ?? 0) > 1) data.page.rows[1] = UcpathContactPageSnapshotSchema.shape.rows.element.parse(data.savedRow);
   const body = template.replace("__FIXTURE__", JSON.stringify({ ...data, ...options }));
+  const backgrounded = body.replace("<body>", `<body>${backgroundStyle}`);
+  const hiddenOnFill = body.replace("<body>", `<body><script>
+    document.addEventListener("input", (event) => {
+      if (event.target instanceof HTMLElement && event.target.matches(${JSON.stringify(recipes.searchEid)})) {
+        document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(backgroundStyle)});
+      }
+    });
+  </script>`);
   const navigations: string[] = [];
   const backgroundRequests: string[] = [];
   await page.route("**/*", route => {
@@ -49,14 +62,29 @@ async function browserFixture(options: {
       return route.fulfill({ contentType: "text/html", body: reply, status: options.savePost === "http-error" ? 503 : 200 });
     }
     navigations.push(pathname);
-    return route.fulfill({ contentType: "text/html", body });
+    const served = tab.isBackgrounded() ? backgrounded : options.backgroundOnSearchFill ? hiddenOnFill : body;
+    return route.fulfill({ contentType: "text/html", body: served });
   });
   await page.goto("https://ucphrprdpub.universityofcalifornia.edu/");
   let active = true;
   const clock = manualClock(new Date("2026-11-02T12:00:00.000Z"));
   const driver = createUcpathPersonOrgDriver(() => { if (!active) throw new Error("owner-revoked"); }, page,
     { ...clock, now: () => { clock.advanceWall(1); return clock.now(); } });
-  return { browser, page, driver, navigations, backgroundRequests, clock, revoke: () => { active = false; } };
+  return { browser, page, driver, navigations, backgroundRequests, clock, tab, revoke: () => { active = false; } };
+}
+
+function backgroundTab(page: Page, hidden: boolean) {
+  let backgrounded = hidden;
+  const bringToFront = page.bringToFront.bind(page);
+  Reflect.set(page, "bringToFront", async () => {
+    await bringToFront();
+    backgrounded = false;
+    await page.evaluate(() => { document.getElementById("fixture-background")?.remove(); });
+  });
+  return {
+    isBackgrounded: () => backgrounded,
+    sendToBack: () => { backgrounded = true; },
+  };
 }
 
 describe("Check in UCPath contact phone read on a synthetic browser page", () => {
@@ -105,6 +133,30 @@ async function events(page: Awaited<ReturnType<typeof browserFixture>>["page"]) 
 }
 
 describe("production UCPath contact driver on a synthetic browser page", () => {
+  it("brings a background UCPath tab to the front before each contact read and staging", async () => {
+    const h = await browserFixture({ backgroundTab: true });
+    try {
+      h.page.setDefaultTimeout(3_000);
+      const before = await h.driver.readEmergencyContacts(input);
+      assert.equal(before.observation, "persisted");
+      h.tab.sendToBack();
+      const staged = await h.driver.stageEmergencyContact(input, planEmergencyContact(before, contactEffect(input)));
+      assert.equal(staged.observation, "staged");
+      assert.equal((await events(h.page)).saves, 0);
+    } finally { await h.browser.close(); }
+  });
+
+  it("reads contacts when another tab takes the foreground after entry and before Search", async () => {
+    const h = await browserFixture({ backgroundOnSearchFill: true });
+    try {
+      h.page.setDefaultTimeout(3_000);
+      const read = await h.driver.readEmergencyContacts(input);
+      assert.equal(read.observation, "persisted");
+      assert.equal(await h.page.locator("#fixture-background").count(), 0);
+      assert.equal((await events(h.page)).saves, 0);
+    } finally { await h.browser.close(); }
+  });
+
   it("reads the captured one-row structure with a begins-with search label, ID-less counter and disabled View All", async () => {
     const h = await browserFixture({ insert: true, address: true });
     try {
@@ -228,6 +280,21 @@ describe("production UCPath contact driver on a synthetic browser page", () => {
     try {
       h.revoke();
       await assert.rejects(h.driver.readEmergencyContacts(input), /owner-revoked/u);
+      assert.deepEqual(await events(h.page), { saves: 0, actions: [] });
+    } finally { await h.browser.close(); }
+  });
+
+  it("dispatches no Search when ownership is revoked while the tab is being activated", async () => {
+    const h = await browserFixture();
+    try {
+      const bringToFront = h.page.bringToFront.bind(h.page);
+      Reflect.set(h.page, "bringToFront", async () => {
+        h.revoke();
+        await bringToFront();
+      });
+      await assert.rejects(h.driver.readEmergencyContacts(input), /owner-revoked/u);
+      const searches = await h.page.evaluate(() => (Reflect.get(window, "contactFixtureState") as { searches: string[] }).searches);
+      assert.deepEqual(searches, []);
       assert.deepEqual(await events(h.page), { saves: 0, actions: [] });
     } finally { await h.browser.close(); }
   });
