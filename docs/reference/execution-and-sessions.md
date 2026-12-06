@@ -574,7 +574,9 @@ once more under that same gate. A second refusal fails with the profile named; a
 `discardProfile` refuses recovery. Disposal releases any retained lease and preserves cleanup errors.
 
 For a hosted UCPath session, `discardProfile` selects the workflow profile that served the recovering
-claim. A hosted profile is deleted only when no tab is attached to its browser.
+claim, and that claim's next UCPath open returns to the same profile. A hosted profile is deleted
+only when no tab is attached to its browser. Each open receipt names the profile directory that
+served it, so a Reopen that lands on the other profile fails its identity check.
 While other workers hold tabs it clears only Duo's cookies. The recovering worker holds the Duo
 ceremony lease, so no attached tab is inside a ceremony. The removal reads and expires cookies over
 the CDP pipe's private request channel, so the dashboard's protocol diagnostics never carry a

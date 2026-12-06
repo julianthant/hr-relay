@@ -124,7 +124,7 @@ async function attachBrowser(input: Readonly<{
     }
     await installNativeSsoGuard(context);
     return Object.freeze({
-      page, revision: receipt.revision,
+      page, revision: receipt.revision, profileDirectory: receipt.profileDirectory,
       async close(closeTab: boolean) {
         await request({ type: "release", attachment: id, closeTab });
         await browser.close();

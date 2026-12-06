@@ -51,6 +51,7 @@ interface TabRequest<Settings extends LaunchSettings = LaunchSettings> {
   readonly signIn: string;
   readonly acquireMs: number;
   readonly owner: string;
+  readonly profile?: BrowserHostProfile;
   readonly waiting?: () => void;
   readonly browserMode: BrowserPresentationMode;
   readonly config: Settings;
@@ -144,6 +145,7 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
     if (sharedOwner === request.owner || overflowOwner === request.owner) {
       throw new Error("Shared browser tab waits on the requesting worker's own attachment");
     }
+    if (request.profile !== undefined) return this.#profiles[request.profile];
     if (sharedOwner === undefined || shared.current?.closing !== undefined || overflowOwner !== undefined
       || overflow.resetting !== undefined || overflow.current?.closing !== undefined) return shared;
     return overflow;

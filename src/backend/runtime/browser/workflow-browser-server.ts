@@ -145,6 +145,7 @@ class WorkerBrowserPeer<Tab extends HostTab> {
   readonly #work = new Set<Promise<void>>();
   readonly #owned = new Map<string, Attachment<Tab>>();
   #ucpathProfile: Readonly<{ profile: BrowserHostProfile; identity: string }> | undefined;
+  #ucpathRecovery: Readonly<{ profile: BrowserHostProfile; identity: string }> | undefined;
   #disconnected = false;
   #cleanup: Promise<void> | undefined;
 
@@ -173,7 +174,9 @@ class WorkerBrowserPeer<Tab extends HostTab> {
     this.#assertProfile(operation.profileDirectory);
     const { authorize } = this.#services.options, workerId = this.#services.peer.workerId;
     const { config, identity } = authorize(workerId, operation.system);
-    const lease = await this.#services.host.acquire({ ...operation, config, signal, owner: workerId,
+    const recovery = operation.system === "ucpath" && this.#ucpathRecovery?.identity === identity ? this.#ucpathRecovery.profile : undefined;
+    if (operation.system === "ucpath") this.#ucpathRecovery = undefined;
+    const lease = await this.#services.host.acquire({ ...operation, config, signal, owner: workerId, ...(recovery === undefined ? {} : { profile: recovery }),
       signIn: this.#services.options.chrome.signIn(config), acquireMs: config.timeouts.sessionAcquireMs,
       waiting: () => { this.#send({ kind: "workflow-browser-waiting", id }); } });
     try {
@@ -186,7 +189,8 @@ class WorkerBrowserPeer<Tab extends HostTab> {
       this.#owned.set(id, { lease, connection, config, system: operation.system });
       if (signal.aborted) { await this.#release(id, true); signal.throwIfAborted(); }
       if (operation.system === "ucpath") this.#ucpathProfile = { identity, profile: lease.profile };
-      return BrowserHostResponse.parse({ kind: "workflow-browser-response", id, outcome: "opened", revision: connection.revision });
+      return BrowserHostResponse.parse({ kind: "workflow-browser-response", id, outcome: "opened", revision: connection.revision,
+        profileDirectory: this.#services.options.chrome.profileDirectory(lease.profile) });
     } catch (error) {
       if (!this.#owned.has(id)) {
         try { await withinCloseProof(this.#services.options, lease.release({ closeTab: true })); }
@@ -204,6 +208,7 @@ class WorkerBrowserPeer<Tab extends HostTab> {
     if (operation.system === "ucpath" && ucpath?.identity !== identity) throw new Error("UCPath profile was not attached to this browser claim");
     const profile = ucpath?.profile ?? "shared";
     await host.discard(() => options.chrome.discard(profile), profile);
+    if (ucpath !== undefined) this.#ucpathRecovery = { identity, profile };
     return options.chrome.profileDirectory(profile);
   }
 

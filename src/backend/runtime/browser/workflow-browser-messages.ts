@@ -28,7 +28,7 @@ export const BrowserHostRequest = z.discriminatedUnion("kind", [
 export type BrowserHostRequest = z.infer<typeof BrowserHostRequest>;
 
 export const BrowserHostResponse = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("workflow-browser-response"), id: Id, outcome: z.literal("opened"), revision: PositiveIntSchema }),
+  z.strictObject({ kind: z.literal("workflow-browser-response"), id: Id, outcome: z.literal("opened"), revision: PositiveIntSchema, profileDirectory: AbsolutePathSchema }),
   z.strictObject({ kind: z.literal("workflow-browser-done"), id: Id }),
   z.strictObject({ kind: z.literal("workflow-browser-profile-discarded"), id: Id, profileDirectory: AbsolutePathSchema }),
   z.strictObject({ kind: z.literal("workflow-browser-waiting"), id: Id }),

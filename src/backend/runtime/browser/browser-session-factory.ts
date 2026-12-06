@@ -429,7 +429,7 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
         configFingerprint,
         signInFingerprint,
         browserMode,
-        profileDirectory,
+        profileDirectory: hosted?.profileDirectory ?? profileDirectory,
         profileRevision: hosted?.revision ?? profileRevision,
         acceptDownloads: input.acceptDownloads,
         exclusive: input.exclusive,
