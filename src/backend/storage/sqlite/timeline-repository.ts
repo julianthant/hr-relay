@@ -4,21 +4,10 @@ import { z } from "zod";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { changeLogTriggers } from "./authority-change-log.js";
+import { DebugRowSchema, TimelineRowSchema, debugRowMatches, timelineRowMatches } from "./timeline-row-check.js";
 import { TimelineAppendSchema, TimelineEventRecordSchema, TimelinePageRequestSchema,
   timelineAppendContent, type TimelineAppend, type TimelineEventRecord, type TimelineRepository } from "../../../models/events/timeline.js";
 
-const RowSchema = z.strictObject({
-  cursor: z.number().int().positive(), id: z.string(), workflow: z.string().nullable(),
-  run_id: z.string().nullable(), worker_id: z.string().nullable(), retention_date: z.string(),
-  retention_class: z.enum(["ordinary", "confirmed-operation", "protected"]), payload_json: z.string(),
-  kind: z.string(), occurred_at: z.string(), recorded_at: z.string(), operation_id: z.string().nullable(),
-  operation_generation: z.number().int().positive().nullable(), confirmed_at: z.string().nullable(), system: z.string().nullable(),
-});
-const DebugRowSchema = z.strictObject({
-  cursor: z.number().int().positive(), id: z.string(), workflow: z.string().nullable(), run_id: z.string().nullable(),
-  worker_id: z.string().nullable(), occurred_at: z.string(), recorded_at: z.string(), retention_date: z.string(),
-  pinned: z.union([z.literal(0), z.literal(1)]), payload_json: z.string(),
-});
 const EventIdSchema = z.uuid();
 const HighWaterMarkSchema = z.strictObject({ cursor: z.number().int().nonnegative() });
 
@@ -56,40 +45,21 @@ export const timelineEventFromRow = (raw: unknown): TimelineEventRecord => store
 export const predecessorTimelineEventFromRow = (raw: unknown): TimelineEventRecord => storedTimelineEvent(raw, true);
 
 function storedTimelineEvent(raw: unknown, predecessorDebug: boolean): TimelineEventRecord {
-  const parsedRow = RowSchema.safeParse(raw);
+  const parsedRow = TimelineRowSchema.safeParse(raw);
   if (!parsedRow.success) throw new TimelineRecordError("timeline-record-invalid");
   const row = parsedRow.data;
   const record = recordFromJson(row.payload_json);
   if (record.payload.kind === "debug" && !predecessorDebug) throw new TimelineRecordError("timeline-record-invalid");
   const retentionClass = record.payload.kind === "debug" ? (record.payload.event.pinned ? "protected" : "ordinary") : timelineRetentionClass(record);
-  if (row.cursor !== record.cursor || row.id !== record.eventId || row.workflow !== (record.workflow ?? null)
-    || row.run_id !== (record.scope.kind === "run" ? record.scope.runId : null)
-    || row.worker_id !== (record.scope.kind === "worker" ? record.scope.workerId : null)
-    || row.retention_date !== record.retentionDate || row.recorded_at !== record.recordedAt || row.occurred_at !== record.occurredAt
-    || row.kind !== (record.payload.kind === "span" ? record.payload.event.t : record.payload.kind)
-    || row.retention_class !== retentionClass
-    || row.operation_id !== (record.payload.kind === "operation-confirmed" ? record.payload.facts.writeIntentId : null)
-    || row.operation_generation !== (record.payload.kind === "operation-confirmed" ? record.payload.facts.intentGeneration : null)
-    || row.confirmed_at !== (record.payload.kind === "operation-confirmed" ? record.payload.facts.confirmedAt : null)
-    || row.system !== (record.payload.kind === "operation-confirmed" ? record.payload.facts.system : null)
-    || (row.retention_class === "confirmed-operation") !== (record.payload.kind === "operation-confirmed")) {
-    throw new Error("timeline-event-column-mismatch");
-  }
+  if (!timelineRowMatches(row, record, retentionClass)) throw new Error("timeline-event-column-mismatch");
   return record;
 }
 
 export function debugEventFromRow(raw: unknown): TimelineEventRecord {
   const parsedRow = DebugRowSchema.safeParse(raw);
   if (!parsedRow.success) throw new TimelineRecordError("timeline-record-invalid");
-  const row = parsedRow.data;
-  const record = recordFromJson(row.payload_json);
-  if (record.payload.kind !== "debug" || row.cursor !== record.cursor || row.id !== record.eventId
-    || row.workflow !== (record.workflow ?? null) || row.run_id !== (record.scope.kind === "run" ? record.scope.runId : null)
-    || row.worker_id !== (record.scope.kind === "worker" ? record.scope.workerId : null)
-    || row.retention_date !== record.retentionDate || row.recorded_at !== record.recordedAt || row.occurred_at !== record.occurredAt
-    || (row.pinned === 1) !== record.payload.event.pinned) {
-    throw new Error("debug-event-column-mismatch");
-  }
+  const record = recordFromJson(parsedRow.data.payload_json);
+  if (!debugRowMatches(parsedRow.data, record)) throw new Error("debug-event-column-mismatch");
   return record;
 }
 
@@ -223,6 +193,57 @@ interface TimelineRepositoryPorts {
 
 const sequenceCursor = "COALESCE((SELECT seq FROM sqlite_sequence WHERE name='run_evidence'),0)";
 
+type Evidence = Readonly<{ ports: TimelineRepositoryPorts; prepare: (sql: string) => StatementSync;
+  evidenceRow: (id: string, owner?: string | null) => TimelineEventRecord | undefined }>;
+
+function appendEvent({ ports, prepare, evidenceRow }: Evidence, input: unknown): ReturnType<TimelineRepository["append"]> {
+  const parsed = TimelineAppendSchema.safeParse(input);
+  if (!parsed.success) throw new Error("timeline-event-invalid");
+  const record = parsed.data;
+  if (record.payload.kind === "debug") ports.assertDebugAppend?.();
+  const content = canonicalJsonStringify(record);
+  if (Buffer.byteLength(content, "utf8") > 256 * 1024) throw new Error("timeline-event-size-exceeded");
+  if (!isRunEvidence(record)) {
+    ports.read(() => ports.assertOwner(record, true));
+    if (ports.publishLog === undefined) throw new Error("log-publisher-unavailable");
+    ports.publishLog(record, true);
+    return { state: "queued" as const };
+  }
+  return ports.mutate<ReturnType<TimelineRepository["append"]>>(() => {
+    const existing = evidenceRow(record.eventId);
+    if (existing !== undefined) {
+      if (timelineAppendContent(existing) !== content) throw new Error("timeline-event-identity-conflict");
+      ports.assertOwner(existing, false);
+      return { result: { state: "existing" as const, record: existing }, changes: 0 };
+    }
+    ports.assertOwner(record, true);
+    // SQLite assigns both the cursor and its authenticated JSON mirror from its AUTOINCREMENT sequence.
+    const raw = prepare(`
+      INSERT INTO run_evidence(id,workflow,run_id,worker_id,kind,occurred_at,recorded_at,retention_date,
+        retention_class,operation_id,operation_generation,confirmed_at,system,payload_json)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,json_set(?,'$.cursor',${sequenceCursor}+1)) RETURNING *
+    `).get(...Object.values(timelineBaseColumns(record)), content);
+    const stored = timelineEventFromRow(raw);
+    if (stored.payload.kind !== "operation-confirmed") ports.publishLog?.(record);
+    return { result: { state: "inserted" as const, record: stored }, changes: 1 };
+  });
+}
+
+function pageEvents({ ports, prepare }: Evidence, input: z.input<typeof TimelinePageRequestSchema>) {
+  const request = TimelinePageRequestSchema.parse(input);
+  const predicates = ["cursor > ?"];
+  const bindings: (string | number)[] = [request.after];
+  if (request.through !== undefined) { predicates.push("cursor <= ?"); bindings.push(request.through); }
+  if (request.runId !== undefined) { predicates.push("run_id = ?"); bindings.push(request.runId); }
+  if (request.workflow !== undefined) { predicates.push("workflow = ?"); bindings.push(request.workflow); }
+  if (request.spanTypes !== undefined) {
+    predicates.push(`kind IN (${request.spanTypes.map(() => "?").join(",")})`);
+    bindings.push(...request.spanTypes);
+  }
+  return ports.read(() => Object.freeze(prepare(`SELECT * FROM run_evidence WHERE ${predicates.join(" AND ")} ORDER BY cursor LIMIT ?`)
+    .all(...bindings, request.limit).map(timelineEventFromRow)));
+}
+
 /**
  * Run evidence lives in `state.db`; every other record is handed to the log writer, which alone writes `timeline.db`
  * and `dashboard.db`. Evidence is also handed on, so Logs shows it beside the notes and spans.
@@ -242,55 +263,12 @@ export function createTimelineRepository(ports: TimelineRepositoryPorts): Timeli
     if (duplicate !== undefined) throw new Error("isolated-history-event-owner-required");
     return row === undefined ? undefined : timelineEventFromRow(row);
   };
+  const evidence: Evidence = { ports, prepare, evidenceRow };
   return Object.freeze({
     withReadSnapshot: <T>(read: () => T): T => ports.read(read),
     get: (eventId: string, runId?: string) => ports.read(() => evidenceRow(EventIdSchema.parse(eventId), EventIdSchema.optional().parse(runId))),
-    append(input: unknown) {
-      const parsed = TimelineAppendSchema.safeParse(input);
-      if (!parsed.success) throw new Error("timeline-event-invalid");
-      const record = parsed.data;
-      if (record.payload.kind === "debug") ports.assertDebugAppend?.();
-      const content = canonicalJsonStringify(record);
-      if (Buffer.byteLength(content, "utf8") > 256 * 1024) throw new Error("timeline-event-size-exceeded");
-      if (!isRunEvidence(record)) {
-        ports.read(() => ports.assertOwner(record, true));
-        if (ports.publishLog === undefined) throw new Error("log-publisher-unavailable");
-        ports.publishLog(record, true);
-        return { state: "queued" as const };
-      }
-      return ports.mutate<ReturnType<TimelineRepository["append"]>>(() => {
-        const existing = evidenceRow(record.eventId);
-        if (existing !== undefined) {
-          if (timelineAppendContent(existing) !== content) throw new Error("timeline-event-identity-conflict");
-          ports.assertOwner(existing, false);
-          return { result: { state: "existing" as const, record: existing }, changes: 0 };
-        }
-        ports.assertOwner(record, true);
-        // SQLite assigns both the cursor and its authenticated JSON mirror from its AUTOINCREMENT sequence.
-        const raw = prepare(`
-          INSERT INTO run_evidence(id,workflow,run_id,worker_id,kind,occurred_at,recorded_at,retention_date,
-            retention_class,operation_id,operation_generation,confirmed_at,system,payload_json)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,json_set(?,'$.cursor',${sequenceCursor}+1)) RETURNING *
-        `).get(...Object.values(timelineBaseColumns(record)), content);
-        const stored = timelineEventFromRow(raw);
-        if (stored.payload.kind !== "operation-confirmed") ports.publishLog?.(record);
-        return { result: { state: "inserted" as const, record: stored }, changes: 1 };
-      });
-    },
-    page(input: z.input<typeof TimelinePageRequestSchema>) {
-      const request = TimelinePageRequestSchema.parse(input);
-      const predicates = ["cursor > ?"];
-      const bindings: (string | number)[] = [request.after];
-      if (request.through !== undefined) { predicates.push("cursor <= ?"); bindings.push(request.through); }
-      if (request.runId !== undefined) { predicates.push("run_id = ?"); bindings.push(request.runId); }
-      if (request.workflow !== undefined) { predicates.push("workflow = ?"); bindings.push(request.workflow); }
-      if (request.spanTypes !== undefined) {
-        predicates.push(`kind IN (${request.spanTypes.map(() => "?").join(",")})`);
-        bindings.push(...request.spanTypes);
-      }
-      return ports.read(() => Object.freeze(prepare(`SELECT * FROM run_evidence WHERE ${predicates.join(" AND ")} ORDER BY cursor LIMIT ?`)
-        .all(...bindings, request.limit).map(timelineEventFromRow)));
-    },
+    append: (input: unknown) => appendEvent(evidence, input),
+    page: (input: z.input<typeof TimelinePageRequestSchema>) => pageEvents(evidence, input),
     highWaterMark() {
       return ports.read(() => HighWaterMarkSchema.parse(prepare(`SELECT ${sequenceCursor} AS cursor`).get()).cursor
         + (ports.cursorOffset?.() ?? 0));
