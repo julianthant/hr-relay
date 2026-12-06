@@ -92,7 +92,7 @@ function addStreamIssue(root: MutableSpanAuthorityRoot, issue: string): void {
 
 function reopensTerminalRun(root: MutableSpanAuthorityRoot, event: Exclude<SpanEventWire, RunQueuedWire>, rootPrefix: string): boolean {
   const ended = root.terminalClaimGeneration;
-  if (ended === undefined) return false;
+  if (ended === undefined || ((event.t === "span.started" || event.t === "span.ended") && event.kind === "task")) return false;
   if (event.t === "run.claimed" || (event.t === "span.ended" && event.kind === "run")) return (event.claimGeneration ?? 0) > ended;
   const taskPath = "spanPath" in event && event.spanPath.startsWith(rootPrefix) ? event.spanPath.slice(rootPrefix.length) : "";
   return Number(/^[^/#]+#([1-9]\d*)\.[1-9]\d*(?:\/|$)/u.exec(taskPath)?.[1] ?? 0) > ended;
