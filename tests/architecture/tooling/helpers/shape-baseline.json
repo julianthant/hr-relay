@@ -718,7 +718,7 @@
     "src/backend/storage/maintenance/profile-inventory.ts": 9,
     "src/backend/storage/maintenance/startup-person-stores.ts": 4,
     "src/backend/storage/sqlite/authority-change-admission.ts": 1,
-    "src/backend/storage/sqlite/authority-database.ts": 13,
+    "src/backend/storage/sqlite/authority-database.ts": 9,
     "src/backend/storage/sqlite/authority-inspection.ts": 2,
     "src/backend/storage/sqlite/authority-run-evidence.ts": 3,
     "src/backend/storage/sqlite/authority-stopped-reads.ts": 4,

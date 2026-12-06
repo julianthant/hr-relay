@@ -1,6 +1,7 @@
 const STOPPED = "src/backend/storage/sqlite/authority-database/";
 
 export const STOPPED_AUTHORITY_SQL = {
+  [`${STOPPED}change-position.ts`]: { reason: "Proves the retained change interval for selected authority tables.", tables: { authority_changes: 3 } },
   [`${STOPPED}evidence-schema-conversion.ts`]: {
     reason: "Publishes a sealed evidence conversion in the stopped upgrade journal.",
     tables: { database_upgrades: 1 },
