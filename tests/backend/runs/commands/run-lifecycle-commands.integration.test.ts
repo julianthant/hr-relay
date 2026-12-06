@@ -47,7 +47,7 @@ import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtu
 import { healthyRuntimePreflightRunners } from "../../../support/fixtures/preflight-seams.js";
 import { testAdmittedWorker, testRunLifecycle } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import contactFixture from "../../../support/fixtures/ui/ucpath/emergency-contact.fixture.json" with { type: "json" };
-import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { createBoundProfileFixture, registerBoundProfile } from "../../../support/helpers/admission-fixture.js";
 import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
 import { onbaseFilingFixture } from "../../../support/helpers/backend/onbase-filing-fixture.js";
 import { unexpectedWorkbookSync } from "../../../support/helpers/backend/workbook-sync.js";
@@ -157,6 +157,7 @@ async function openComposedDashboard() {
   assert.equal(active.state, "active");
   if (active.state !== "active") throw new Error("fixture-sign-in-refused");
   const context = runtime.storage.selectedContext(active.token);
+  registerBoundProfile(context.admission, profile.machine);
   const blockedChecks = new Set<string>();
   const observedChecks: string[] = [];
   const preflightRunnerFactory: RuntimePreflightRunnerFactory = input =>
@@ -197,12 +198,12 @@ async function openComposedDashboard() {
         const before = files();
         try { if (dashboard === undefined) await runtime.logout.close(); else await dashboard.stop(); }
         catch (error) { throw new Error(`shutdown-artifacts ${JSON.stringify({ referenced, before, after: files() })}`, { cause: error }); }
-        finally { await profile.close(); }
+        finally { registerBoundProfile(profile.admission, profile.machine); await profile.close(); }
       },
     };
   } catch (error) {
     try { if (dashboard === undefined) await runtime.logout.close(); else await dashboard.stop(); }
-    finally { await profile.close(); }
+    finally { registerBoundProfile(profile.admission, profile.machine); await profile.close(); }
     throw error;
   }
 }
@@ -438,6 +439,6 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
   releaseClaimedRuns(env.kernelDeps.lifecycle, claimedRuns);
   let closeError: unknown;
   try { await env.close(); } catch (error) { closeError = error; }
-  if (closeError !== undefined) throw new Error(`close-failed ${trace.join(" | ")} body=${bodyError instanceof Error ? bodyError.stack ?? bodyError.message : String(bodyError)}`, { cause: closeError });
+  if (closeError !== undefined) throw new Error(`close-failed ${trace.join(" | ")} body=${bodyError instanceof AggregateError ? bodyError.errors.map((inner: unknown) => inner instanceof Error ? inner.stack ?? inner.message : String(inner)).join(" || ") : String(bodyError)}`, { cause: closeError });
   if (bodyError !== undefined) throw new Error(`body-failed ${trace.join(" | ")}`, { cause: bodyError });
 });
