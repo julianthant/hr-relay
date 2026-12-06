@@ -89,7 +89,7 @@ it("applies a settings revision and reads it back through the composed runtime's
 it("names a contended Settings save and preserves the revision for an exact retry", async () => {
   const h = await harness();
   const before = EditableSettingsWireSchema.parse(await json(await h.app.request("/api/v1/settings/editable")));
-  const patch = settingsSetOperations({ display: { screenWidth: 1980 } });
+  const patch = settingsSetOperations({ display: { screenWidth: 1980, screenHeight: 1080 } });
   const commandId = randomUUID();
   const save = () => h.app.request("/api/v1/commands", {
     method: "POST",
@@ -113,7 +113,7 @@ it("names a contended Settings save and preserves the revision for an exact retr
   } finally { writer.close(); }
 
   const applied = await save();
-  assert.equal(applied.status, 200);
+  assert.equal(applied.status, 200, JSON.stringify(await json(applied)));
   const readback = EditableSettingsWireSchema.parse(await json(await h.app.request("/api/v1/settings/editable")));
   assert.equal(readback.revision, before.revision + 1);
   assert.equal(readback.sections.flatMap(section => section.leaves).find(leaf => leaf.path === "display.screenWidth")?.settingsValue, 1980);
