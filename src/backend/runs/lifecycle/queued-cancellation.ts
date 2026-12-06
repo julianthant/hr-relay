@@ -7,7 +7,6 @@ import type { RunRecordService } from "./run-record-service.js";
 type LifecycleService = Pick<RunRecordService, "transition">;
 type ClaimSelection = Readonly<{ claim: Readonly<{ now: string }>; admit: ((run: RunRecord) => void) | undefined; eligible: (run: RunRecord) => boolean }>;
 
-/** Settles a ready, unclaimed cancellation before the selection's version check can grant a claim. */
 function settleQueuedCancellation(service: LifecycleService, repositories: AuthorityRepositories, run: RunRecord, now: string): void {
   const { runId, workflow, itemId } = run.envelope;
   if (repositories.writeIntents.listByRun(runId).some(intent => intent.status === "parked")
@@ -19,7 +18,6 @@ function settleQueuedCancellation(service: LifecycleService, repositories: Autho
       ...(run.cancelSummary === undefined ? {} : { errorSummary: run.cancelSummary }) } }));
 }
 
-/** Claims the next eligible run, settling each ready cancellation selected first and selecting again after it. */
 export function claimSettlingCancellations(service: LifecycleService, repositories: AuthorityRepositories, selection: ClaimSelection): CanonicalRunClaimOutcome {
   const pass = { settled: false };
   const prepare = (run: RunRecord): void => {
@@ -28,7 +26,6 @@ export function claimSettlingCancellations(service: LifecycleService, repositori
     pass.settled = true;
   };
   let outcome = repositories.runs.claimEligible(selection.claim, prepare, selection.eligible);
-  // Each pass terminalizes the cancelled row it selected, so selection ends.
   while (pass.settled && outcome.state === "refused" && outcome.refusal.reason === "none-eligible") {
     pass.settled = false;
     outcome = repositories.runs.claimEligible(selection.claim, prepare, selection.eligible);

@@ -10,7 +10,6 @@ export async function settleWorkerExit(fact: WorkerExitFact, port: Pick<WorkerPr
   settleRuns: () => void | Promise<void>): Promise<ExitSettlement> {
   const failures: unknown[] = [];
   try { if (port.reconcileExit !== undefined) await port.reconcileExit(fact); } catch (error) { failures.push(error); }
-  // Log reconciliation can fail after the OS exit. The run authority still owns cancellation and recovery.
   try { await settleRuns(); } catch (error) { failures.push(error); }
   if (failures.length === 0) return { fact, state: "settled" };
   return { fact, state: "failed", cause: failures.length === 1 ? failures[0] : new AggregateError(failures, "worker exit settlement failed") };

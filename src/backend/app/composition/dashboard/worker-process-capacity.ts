@@ -49,7 +49,6 @@ function available(input: DemandInput, workflowId: string) {
     return view === undefined || view.state === "exited" && view.exit !== undefined
       && !(view.exit.outcome === "stopped" && view.exit.reason === "remove");
   });
-  // A slot held by a claim failure starts only on an operator command.
   const stopped = exited.filter(slot => claimFailure(views.get(slot.workerId)) === undefined);
   const held = exited.flatMap(slot => claimFailure(views.get(slot.workerId)) ?? []);
   const closing = candidates.filter(slot => {
