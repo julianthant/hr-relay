@@ -100,10 +100,9 @@ export class RuntimeAdmission {
     Object.freeze(this);
   }
 
-  static #issue(input: IssueAdmissionInput): RuntimeAdmission {
-    return new RuntimeAdmission(issuanceToken, input.authority, input.stateRoot, input.artifactRoot, input.authorityDatabasePaths,
+  static readonly #issue = (input: IssueAdmissionInput): RuntimeAdmission =>
+    new RuntimeAdmission(issuanceToken, input.authority, input.stateRoot, input.artifactRoot, input.authorityDatabasePaths,
       input.scope, input.mode, input.locator, input.binding, input.profileParent, input.pendingLogout, input.readyUpgrade, input.flatBackup);
-  }
 
   /** A worker thread's read-only authority over one profile store, issued from a start record its host already admitted. */
   static forReadLane(input: Readonly<{ stateRoot: string; path: string; binding: ProfileDatabaseBinding; assertSource: () => void; checkpoint: boolean }>): RuntimeAdmission {

@@ -119,14 +119,13 @@ async function legacyFixture() {
                 profiles: Object.freeze({ ...admission.profiles, assertStoppedStartupRecoveryDatabase: assertHeld }),
               } : {}),
             } satisfies Partial<RuntimeAdmission>;
-            owner = new Proxy(admission, {
-              get(target, property): unknown {
-                if (Object.hasOwn(overrides, property)) {
-                  const override: unknown = Reflect.get(overrides, property);
-                  return override;
-                }
-                const value: unknown = Reflect.get(target, property, target);
-                const bound: unknown = typeof value === "function" ? value.bind(target) : value;
+            const shell: unknown = Object.create(admission); assert.ok(shell instanceof RuntimeAdmission);
+            owner = new Proxy(shell, {
+              get(_shell, property): unknown {
+                const from = Object.hasOwn(overrides, property) ? overrides : admission;
+                const value: unknown = Reflect.get(from, property, from);
+                if (from === overrides) return value;
+                const bound: unknown = typeof value === "function" ? value.bind(admission) : value;
                 return bound;
               },
             });
