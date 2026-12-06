@@ -376,7 +376,6 @@
     "tests/support/fixtures/dashboard/log-preview/log-decision-fixture.ts": 1704,
     "tests/support/fixtures/dashboard/workflow-mocks/workflow-mock-model.ts": 408,
     "tests/support/fixtures/phase1c-contract-fixtures.ts": 343,
-    "tests/support/fixtures/receipt-run-fixtures.ts": 857,
     "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts": 323,
     "tests/support/fixtures/storage/historical-run-schema.ts": 583,
     "tests/support/fixtures/write-sequencer-fixtures.ts": 767,
