@@ -19,7 +19,6 @@ function browserSessionInterface(openTab: () => Promise<FakeTab> = async () => f
       deadlines.set(deadline, callback);
       return { cancel() { deadlines.delete(deadline); } };
     } },
-    singleTab: system => system === "ucpath",
     async launch(_mode, config) {
       launched.push(config.features.duoWebAuthn);
       let disconnect = () => {};

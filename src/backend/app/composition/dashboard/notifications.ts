@@ -28,11 +28,8 @@ import { requireRuntimeAdmission } from "../../../storage/admission/admission-id
 import { listLiveTrustRuns, type TrustRunReader } from "../../../runs/trust/run-reader.js";
 import type { LogWriter } from "../../../storage/events/log-writer.js";
 
-/** Retained gate-watch adapter; production observation also includes canonical occurrence identity. */
 export function readGateParks(database: AuthorityDatabase, reader: TrustRunReader = createTrustRunReader(database)): readonly GateParkObservation[] {
   return database.withAuthorityReadSnapshot(() => listLiveTrustRuns(reader).filter(run => run.lifecycle.state === "parked-gate").map((run) => {
-    // The repository refuses such a row before it reaches here; this keeps the
-    // narrowing below a checked fact rather than an assertion.
     if (run.lifecycle.state !== "parked-gate") {
       throw new Error(`run ${run.envelope.runId} was listed as parked at a gate but reads ${run.lifecycle.state}`);
     }
@@ -70,7 +67,7 @@ export function createTrustNotifications(input: { admission?: RuntimeAdmission; 
 
 export function startNotificationPolling(database: AuthorityDatabase, clock: Clock, observation: ReturnType<typeof createTrustNotifications>["observer"],
   pollList?: () => void) {
-  const revision = observation.sourceReadOnLane === true ? undefined : database.trackAuthorityTables(NOTIFICATION_SOURCE_TABLES, "poll-hint");
+  const revision = observation.sourceReadOnLane === true ? undefined : database.changes.trackAuthorityTables(NOTIFICATION_SOURCE_TABLES, "poll-hint");
   let observed = revision?.();
   const changed = revision === undefined ? undefined : () => {
     const current = revision();

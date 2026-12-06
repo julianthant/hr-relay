@@ -44,8 +44,12 @@ it("keeps the state readers and Queue invalidation independent of timeline logs"
   const authority = source("backend/storage/sqlite/authority-database.ts");
   const store = authority.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === "AuthorityDatabase");
   assert.ok(store && ts.isClassDeclaration(store));
-  const daySources = store.members.find(member => member.name?.getText(authority) === "checkQueueDaySources");
-  assert.ok(daySources);
+  const dashboard = store.members.find(member => member.name?.getText(authority) === "dashboard");
+  assert.ok(dashboard && ts.isPropertyDeclaration(dashboard) && dashboard.initializer && ts.isAsExpression(dashboard.initializer));
+  const reads = dashboard.initializer.expression;
+  assert.ok(ts.isObjectLiteralExpression(reads));
+  const daySources = reads.properties.find(property => property.name?.getText(authority) === "checkQueueDaySources");
+  assert.ok(daySources && ts.isPropertyAssignment(daySources));
   assert.doesNotMatch(daySources.getText(authority), timelineAccess);
 
   const search = source("backend/runs/queries/search.ts");

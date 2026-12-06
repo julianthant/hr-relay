@@ -13,7 +13,7 @@ export function bindPreviewRunRead(deps: RunDetailQueryDeps, store: PreviewStore
   const lanes: DashboardReadLanes = {
     ready: Promise.resolve(),
     status: () => ({ walPeakBytes: 0, checkpoints: [], restarts: 0, retryPending: false, bootMs: [] }),
-    close: () => Promise.resolve(), // Preview startup owns and closes the underlying connections.
+    close: () => Promise.resolve(),
     read: async (definition, args, options) => {
       options?.signal?.throwIfAborted();
       if (definition.run === undefined) throw new Error("preview-read-lane-requires-atomic-read");
@@ -21,7 +21,7 @@ export function bindPreviewRunRead(deps: RunDetailQueryDeps, store: PreviewStore
       return lane.withProvedSource(() => history.withAuthorityReadSnapshot(() => {
         const nowMs = systemClock.nowMs();
         const { schemaVersion, authorityGeneration } = history.getMeta();
-        const { schemaCookie, changeLogSeq } = history.capturedChangeKey();
+        const { schemaCookie, changeLogSeq } = history.changes.capturedChangeKey();
         let position: ReadPosition = { source, schemaVersion, authorityGeneration, schemaCookie, changeLogSeq,
           processRevision: options?.processFacts?.revision ?? null, timelineThrough: presentationTimeline.highWaterMark(), validUntil: null };
         const context: LaneReadContext = { start, nowMs, native, history, logs, retain,

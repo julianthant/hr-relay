@@ -34,7 +34,7 @@ export function createDateNavigationServerSetup() {
           traceId: `pl-100000-${String(i).padStart(4, "0")}`, enqueuedAt: at },
         lifecycle: { state: "queued" }, version: 1, claimGeneration: 0, createdAt: at, updatedAt: at }));
     }
-    database.readRunSummaries = () => { throw new Error("date-proof-whole-history-forbidden"); };
+    Object.assign(database.dashboard, { readRunSummaries: () => { throw new Error("date-proof-whole-history-forbidden"); } });
   }
 
   async function readDateSnapshot(baseUrl: string, day: string) {

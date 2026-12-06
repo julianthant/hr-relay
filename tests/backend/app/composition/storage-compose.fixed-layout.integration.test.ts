@@ -74,7 +74,7 @@ async function predecessor(explicitBrowserRoot = false, sourceVersion: 10 | 11 |
       .parse(readAuthenticatedCredentialFixture(profile.machine.stateRoot, binding.profileId)).record.lastApplied.commandId;
     assert.throws(() => stoppedProfileOwnsCredentialCommand(profile.admission, "layout", protectedCommandId), /fixed-layout-admission-required/u);
     assert.throws(() => stoppedProfileOwnsCredentialCommand(profile.admission, "startup-recovery", protectedCommandId), /startup-recovery-admission-required/u);
-    const before = { binding, protectedCommandId, meta: database.getMeta(), registry: profile.machine.readProfileRegistry(), snapshots: database.readProfileResourceCustody().configSnapshots,
+    const before = { binding, protectedCommandId, meta: database.getMeta(), registry: profile.machine.readProfileRegistry(), snapshots: database.custody.readProfileResourceCustody().configSnapshots,
       settings: readSettings(database.authority), config: currentSnapshot.config };
     database.close();
     mkdirSync(join(profile.stateRoot, "files", "downloads"), { recursive: true, mode: 0o700 });

@@ -74,7 +74,6 @@ export function prepareDashboardEnvironment(input: DashboardComposeInput, custod
   const appVersion = PackageVersionSchema.parse(
     JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")),
   ).version;
-  // Validate the production bundle before opening authority, locks or sockets.
   const frontend = DashboardFrontendModeSchema.default("vite-dev").parse(input.frontend);
   return { requireProducerClosure, requiredClosure, env, clock, ids, repoRoot, machineAdmission, profile, assertCurrent, selected, stateRoot, artifactRoot, runtimeStoragePair, appVersion, frontend };
 }
@@ -163,7 +162,6 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     return { view, assertPreferenceCurrent };
   });
 
-  // A failed startup is no logout: keep live runs for the next start, as a shutdown does.
   custody.revoke = () => profile.runtime.logout.beginClose("shutdown");
   databaseClosed = false;
   const prepareRuntimeClosure = (): Promise<void> => {
@@ -180,7 +178,7 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
   });
   const statePath = join(stateRoot, "state.db");
   admission.checks.assertAuthorityDatabase(statePath);
-  database.dashboardHistory();
+  database.history.dashboardHistory();
   const logWriter = startLogWriter({ statePath, root: stateRoot, onFault: () => {
     try { appendEmergencyFault({ stateRoot, build: appVersion, now: clock.now(),
       code: "LOG_WRITER_FAILED", area: "log-writer", reason: "database-unavailable" }); }
@@ -189,7 +187,6 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
   const unbindLogPublisher = database.bindLogPublisher(logWriter.publish, "writer-thread");
   const stopLogWriter = () => { unbindLogPublisher(); return logWriter.close(); };
   startupCleanups.push(() => stopLogWriter().catch((error: unknown) => { if (error instanceof AuthoritySourceClosureUnprovedError) custody.failedClosures.push(error); throw error; }));
-  // Read lanes start while the writer reconciles the log files.
   const readLanes = (() => {
     try { return createComposedDashboardReadHost({ admission, database, clock }); }
     catch (error) {
@@ -198,7 +195,7 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     }
   })();
   startupCleanups.push(requiredClosure(() => readLanes.close()));
-  database.sweepOrdinaryDiagnostics(clock.now().toISOString());
+  database.custody.sweepOrdinaryDiagnostics(clock.now().toISOString());
   const bootConfig = (() => {
     const persistedSettings = database.withAuthorityTransaction((repositories) => readBootSettings(repositories));
     return Object.freeze({
@@ -295,7 +292,6 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
   });
   startupCleanups.push(requiredClosure(() => notificationObserver.stop()));
 
-  // Start only after startup acceptance; stop drains the exact owned observation.
 
   const { runners: dashboardPreflightRunners, authority: preflightAuthority } = createDashboardPreflight({
     repoRoot,
@@ -303,7 +299,6 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     stateRoot,
     artifactRoot,
     backendPort: input.applicationTransport?.listener.port ?? input.backendPortOverride ?? input.isolation.backendPort,
-    // The built bundle is served by the BFF itself; only a dev frontend reserves its own port.
     frontendPort: frontend === "built-bundle" ? 0 : input.frontendPortOverride ?? input.isolation.frontendPort,
     ...(env[DASHBOARD_LAUNCH_NONCE_ENV] === undefined
       ? {}

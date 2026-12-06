@@ -245,7 +245,7 @@ it("refuses to persist a run-scoped debug event for an imported-only owner", asy
       });
       assert.equal(history.runs, 1);
       assert.equal(local.database.authority.runs.get(runId), undefined);
-      assert.equal(local.database.dashboardHistory().authority.runs.get(runId)?.envelope.runId, runId);
+      assert.equal(local.database.history.dashboardHistory().authority.runs.get(runId)?.envelope.runId, runId);
 
       const faults: Error[] = [];
       const writer = startLogWriter({ statePath: local.path, root: local.stateRoot, onFault: error => faults.push(error) });

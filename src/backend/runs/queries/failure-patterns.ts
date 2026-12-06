@@ -18,7 +18,7 @@ const group = z.strictObject({ workflow: WorkflowIdSchema, workflowLabel: z.stri
 export const failurePatternResult = z.strictObject({ groups: z.array(group).max(FAILURE_PATTERN_GROUP_LIMIT),
   live: z.number().int().nonnegative(), dry: z.number().int().nonnegative(), more: z.boolean() });
 type Group = z.infer<typeof group>;
-type PatternPageReader = Pick<AuthorityDatabase, "readFailurePatternPage">;
+type PatternPageReader = Pick<AuthorityDatabase["dashboard"], "readFailurePatternPage">;
 
 export function* queryFailurePatterns(database: PatternPageReader, input: FailurePatternInput, nowMs: number,
   resolve: (workflow: string) => AnyWorkflowDescriptor | undefined): Generator<void, z.infer<typeof failurePatternResult>, void> {

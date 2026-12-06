@@ -89,7 +89,7 @@ it("serves search, calendar and both search export routes with the main read con
         };
         const noMainRead = () => { throw new Error("main-connection read"); };
         const snapshot = vi.spyOn(database, "withAuthorityReadSnapshot").mockImplementation(noMainRead);
-        const calendar = vi.spyOn(database, "queryRunCalendar").mockImplementation(noMainRead);
+        const calendar = vi.spyOn(database.dashboard, "queryRunCalendar").mockImplementation(noMainRead);
         const source = vi.spyOn(database, "getSourceDatabaseIdentity").mockImplementation(noMainRead);
         try {
           const page = await readPage(url);
@@ -169,7 +169,7 @@ function restoreSearchRun(h: Awaited<ReturnType<typeof harness>>, run: RunRecord
       .run(...columns.map(column => row[column as keyof typeof row]), run.envelope.runId);
     for (const trigger of triggers) { assert.equal(typeof trigger.sql, "string"); raw.exec(String(trigger.sql)); }
   } finally { raw.close(); }
-  assert.equal(h.database.rebuildRunSearchIndex({ restart: true, limit: 500 }).state, "published");
+  assert.equal(h.database.dashboard.rebuildRunSearchIndex({ restart: true, limit: 500 }).state, "published");
 }
 
 describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {

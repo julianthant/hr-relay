@@ -200,7 +200,7 @@ function assessProfileCredentialCopies(admission: RuntimeAdmission, before: Retu
 
 
 export function composeProfileClosureInventory(input: Readonly<{ admission: RuntimeAdmission; database: AuthorityDatabase; hostFacts: HostConfigFacts; clock: Clock }>) {
-  const prepare = async (admission: RuntimeAdmission, custody: ReturnType<AuthorityDatabase["readProfileResourceCustody"]> | ReturnType<typeof AuthorityDatabase.stopped.readProfileMaintenanceInventory>, purpose: "logout" | "shutdown") => {
+  const prepare = async (admission: RuntimeAdmission, custody: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]> | ReturnType<typeof AuthorityDatabase.stopped.readProfileMaintenanceInventory>, purpose: "logout" | "shutdown") => {
     if (purpose === "shutdown") assertShutdownResourcesClosed(custody);
     else assertLogoutResourcesClosed(custody);
     const settings = "settingsAuthority" in custody ? custody.settingsAuthority.state === "never-initialized" ? initialSettingsFileRecord().settings
@@ -234,10 +234,10 @@ export function composeProfileClosureInventory(input: Readonly<{ admission: Runt
   };
   const prepareCurrent = async (purpose: "logout" | "shutdown"): Promise<void> => {
     input.admission.assertProfileRuntime();
-    const custody = input.database.readProfileResourceCustody();
+    const custody = input.database.custody.readProfileResourceCustody();
     await prepare(input.admission, custody, purpose);
     input.admission.assertProfileRuntime();
-    if (canonicalJsonStringify(input.database.readProfileResourceCustody()) !== canonicalJsonStringify(custody)) throw new Error("profile-closure-source-changed");
+    if (canonicalJsonStringify(input.database.custody.readProfileResourceCustody()) !== canonicalJsonStringify(custody)) throw new Error("profile-closure-source-changed");
   };
   return Object.freeze({
     prepare: () => prepareCurrent("logout"),

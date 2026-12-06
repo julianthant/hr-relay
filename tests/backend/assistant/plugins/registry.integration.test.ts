@@ -65,7 +65,7 @@ async function seededOwners() {
     runs.enqueue(run);
     runStateFacts.admit(run.envelope.runId, { kind: "admitted", actorId: ActorIdSchema.parse(CANARIES.actor), title: CANARIES.runTitle, subtitle: null });
   });
-  database.registerRunSearchDeclarations([{ workflow: run.envelope.workflow, version: run.envelope.descriptorVersion,
+  database.dashboard.registerRunSearchDeclarations([{ workflow: run.envelope.workflow, version: run.envelope.descriptorVersion,
     contractFingerprint: run.envelope.contractFingerprint, subjectProjection: subjectDescriptor.subjectProjection ?? null }]);
   const e = run.envelope;
   createTimelineEmitter({ repository: database.authority.timelineEvents, clock }).emit({
@@ -78,7 +78,6 @@ async function seededOwners() {
     notifications.create(NotificationRecordSchema.parse({ notificationId: randomUUID(), actorId: "local-operator",
       dedupeFingerprint: "a".repeat(64), trigger: "storage", channel: "ping", status: "unread", snooze: { state: "not-snoozed" }, title: CANARIES.notificationTitle,
       summary: CANARIES.notificationSummary, links: [{ kind: "storage", diagnosticFingerprint: "b".repeat(64) }], count: 1, version: 1, lastSeenAt: now, createdAt: now, updatedAt: now }));
-    // A run-linked notification whose display context resolves the run's subject.
     notifications.create(NotificationRecordSchema.parse({ notificationId: randomUUID(), actorId: "local-operator",
       dedupeFingerprint: "c".repeat(64), trigger: "failed", channel: "ping", status: "unread", snooze: { state: "not-snoozed" }, title: CANARIES.notificationTitle,
       summary: CANARIES.notificationSummary, links: [{ kind: "run", runId: run.envelope.runId }], count: 1, version: 1, lastSeenAt: now, createdAt: now, updatedAt: now }));
@@ -132,7 +131,6 @@ it("keeps every seeded personal value out of the provider requests across all pr
         tokens.run = found.run; tokens.person = found.person ?? undefined;
       }
       if (step === 8) tokens.sheet = z.object({ sheets: z.array(z.object({ sheet: z.string() })).min(1) }).parse(outputs[6]).sheets[0]?.sheet;
-      // Two turns, each within the 8-call limit: run and people reads, then the library reads.
       const calls: readonly (readonly [string, unknown] | null)[] = [["find_runs", { workflow: null, status: null, day: null, limit: 5 }], ["find_people", { query: tokens.person }],
         ["read_run", { run: tokens.run }], ["read_run_logs", { run: tokens.run, last: 5 }], ["list_notifications", { unreadOnly: false }], ["read_settings", { key: null }], null,
         ["read_spreadsheets", { view: "list", sheet: null, limit: 10 }], ["read_spreadsheets", { view: "open", sheet: tokens.sheet, limit: 10 }],

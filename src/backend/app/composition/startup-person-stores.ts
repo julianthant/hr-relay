@@ -67,7 +67,7 @@ function rebuildStagedProjections(
           writeInFlight: runId => staged.authority.writeIntents.listByRun(runId).some(intent => intent.status === "attempting"),
           delegationWait: runId => staged.authority.dependencies.waitState(runId),
           getReceipt: (runId) => staged.authority.evidenceReceipts.findByRun(runId),
-          canonicalPerson: (runId) => staged.canonicalPerson(runId),
+          canonicalPerson: (runId) => staged.custody.canonicalPerson(runId),
           latestCheckpoint: (workflowId, itemId, nodeId) =>
             staged.authority.runCheckpoints.latest(workflowId, itemId, nodeId),
         },

@@ -164,14 +164,14 @@ describe("canonical notification producers", () => {
       const scan = scanNotificationSources(f.db, { list }, true, { monotonicMs: () => elapsed });
       const before = f.db.withAuthorityReadSnapshot(() => {
         expect(scan.next().done).toBe(false);
-        return f.db.capturedChangeKey();
+        return f.db.changes.capturedChangeKey();
       });
       expect(list).toHaveBeenCalledTimes(1);
       f.db.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false,
         occurrence: 0, observedAt: now, createdAt: now, samples: [] }));
       let generation = 0;
       const advance = () => f.db.withAuthorityReadSnapshot(() => {
-        expect(f.db.readChangeInterval(before.changeLogSeq, NOTIFICATION_SOURCE_TABLES).clear).toBe(true);
+        expect(f.db.changes.readChangeInterval(before.changeLogSeq, NOTIFICATION_SOURCE_TABLES).clear).toBe(true);
         generation = f.db.getMeta().authorityGeneration;
         return scan.next();
       });

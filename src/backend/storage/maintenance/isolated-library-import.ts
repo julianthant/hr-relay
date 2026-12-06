@@ -44,7 +44,6 @@ export type IsolatedLibraryImportReport = Readonly<{
   created: number;
   refreshed: number;
   unchanged: number;
-  /** Imported entries that were edited, removed or acted on in the copy; they keep their local state. */
   keptLocal: number;
   createdTypes: number;
   skippedWorkflowOutputs: number;
@@ -73,12 +72,8 @@ function inside(root: string, path: string): boolean {
   return !isAbsolute(offset) && offset.split(sep)[0] !== "..";
 }
 
-/**
- * Proves the open store is the destination person's own state.db under its exclusive admission, whose controller holds a non-production
- * lifetime lock on a workspace outside the production application data. Nothing here comes from the caller.
- */
 function assertIsolatedDestination(admission: RuntimeAdmission, database: AuthorityDatabase): void {
-  try { database.assertOpenedByExclusive(admission); }
+  try { database.history.assertOpenedByExclusive(admission); }
   catch (cause) { throw new IsolatedLibraryImportRefusedError("destination-store-unbound", { cause }); }
   const lifetime = admission.lifetime, context = admission.readInstallationContext();
   if (!(lifetime instanceof RuntimeLifetimeLock) || lifetime.port === runtimeProfiles.production.lockPort || context === undefined) {
@@ -133,13 +128,6 @@ function readVerifiedSourceLibrary(admission: RuntimeAdmission, manifestPath: st
   return { manifest: verified.manifest, library: verified.value };
 }
 
-/**
- * Imports or refreshes the Spreadsheets library of a verified production person backup in an already signed-up staging or development
- * person. Each local workbook's current content and the workbook types come across under IDs derived from the source entry; history,
- * journals, workflow outputs, SharePoint links, runs, settings, assistant state, credentials and sessions stay behind. Entries the copy
- * created, changed or still has pending operations on are never written, and their pending operations stay queued. All writes are one
- * store transaction.
- */
 export async function importIsolatedWorkbookLibrary(admissionInput: RuntimeAdmission, database: AuthorityDatabase, requestInput: unknown,
   clock: Clock = systemClock): Promise<IsolatedLibraryImportReport> {
   return importLibrary(admissionInput, database, requestInput, clock);
@@ -190,9 +178,7 @@ async function importLibrary(admissionInput: RuntimeAdmission, database: Authori
         continue;
       }
       const current = target.read(libraryId);
-      // Only an entry that nothing but this import ever changed is refreshed; anything touched in the copy stays as it is.
       const journal = target.journal(libraryId);
-      // Each applied write and each library action advances the revision once; any revision beyond the import's own writes is the copy's.
       if (current === undefined || target.hasQueuedOperation(libraryId) || journal.some(receipt => !receipt.operationId.startsWith(IMPORT_OPERATION_PREFIX))
         || target.libraryState(libraryId).revision !== 1 + journal.filter(receipt => receipt.state === "applied").length) { counts.keptLocal++; continue; }
       const content = encodeSavedWorkbook({ ...current, workbook }).workbook;
@@ -217,7 +203,6 @@ async function importLibrary(admissionInput: RuntimeAdmission, database: Authori
   });
 }
 
-/** The copy's library ID for one source entry: the same source entry always lands on the same ID, which no other writer issues. */
 export function importedLibraryId(source: ProfileDatabaseBinding, destination: ProfileDatabaseBinding, sourceLibraryId: string): string {
   const hex = createHash("sha256").update(JSON.stringify(["relay-isolated-library-import", source.installationId, source.profileId,
     destination.installationId, destination.profileId, sourceLibraryId])).digest("hex");
