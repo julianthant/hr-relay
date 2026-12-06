@@ -91,7 +91,7 @@ function ocrSqliteIssues(repositoryText: string, authorityText: string): string[
   }
   const factories = nodes(authority).filter(ts.isCallExpression).filter(call => call.expression.getText() === "createOcrReviewRepository");
   if (factories.length !== 1 || factories[0].arguments.length !== 1 || compact(factories[0].arguments[0])
-    !== "{database:this.#database,read:work=>this.#withReadSnapshot(work),mutate:(table,work)=>this.#authorityWrite(table,work)}") issues.push("AuthorityDatabase transaction owner");
+    !== "{database:this.#database,read:work=>withReadSnapshot(this.#readSnapshotConnection,work),mutate:(table,work)=>authorityWrite(this.#transactionConnection,table,work)}") issues.push("AuthorityDatabase transaction owner");
   return issues;
 }
 
@@ -137,8 +137,8 @@ it("keeps the OCR SQLite type-only adapter inside AuthorityDatabase transactions
     assert.notDeepEqual(ocrSqliteIssues(mutant, authority), []);
   }
   for (const [from, to] of [
-    ['read: work => this.#withReadSnapshot(work)', 'read: work => work()'],
-    ['mutate: (table, work) => this.#authorityWrite(table, work)', 'mutate: (_table, work) => work().result'],
+    ['read: work => withReadSnapshot(this.#readSnapshotConnection, work)', 'read: work => work()'],
+    ['mutate: (table, work) => authorityWrite(this.#transactionConnection, table, work)', 'mutate: (_table, work) => work().result'],
     ['createOcrReviewRepository({ database: this.#database', 'createOcrReviewRepository({ database: foreignDatabase'],
   ]) {
     const mutant = authority.replaceAll(from, to); assert.notEqual(mutant, authority);
