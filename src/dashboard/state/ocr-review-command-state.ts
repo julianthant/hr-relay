@@ -20,6 +20,7 @@ export interface ReviewMemory {
   version: number; listeners: Set<() => void>;
   readonly subscribe: (notify: () => void) => () => void;
   readonly prune: () => void;
+  readonly siblings: () => Iterable<ReviewMemory>;
 }
 type ReviewOwner = { client: DashboardClient; runId: string; epoch?: object; actor?: string; day?: string };
 
@@ -55,6 +56,7 @@ export function reviewMemory(owner: ReviewOwner): ReviewMemory {
       };
     },
     prune: () => { if (!retained(memory) && memories.get(key) === memory) memories.delete(key); },
+    siblings: () => new Set([memory, ...memories.values()]),
   };
   return memory;
 }
@@ -93,6 +95,13 @@ export function watchReviewRow(memory: ReviewMemory, dayState: DashboardDayState
   const watch: RowWatch = { dayState, resume, stop: () => { for (const stop of stops) stop(); } };
   memory.watch = watch;
   stops.push(dayState.subscribeQueueRows(() => observeRow(memory, watch)));
+}
+
+export function bindReviewOwner(memory: ReviewMemory, binding: DashboardCommandBinding, resume: (memory: ReviewMemory) => void): void {
+  for (const sibling of memory.siblings()) {
+    sibling.binding = binding;
+    if (hasReviewDraft(sibling.draft)) watchReviewRow(sibling, binding.authority.dayState, () => resume(sibling));
+  }
 }
 
 export function oweRowRefresh(memory: ReviewMemory, revision: number): void {

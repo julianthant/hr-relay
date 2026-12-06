@@ -13,7 +13,7 @@ import { OcrApprovalReferenceSchema } from "../../models/workflows/ocr/result.js
 import { deriveSchemaHash } from "../../models/validation/schema-bound-value.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { correctedOcrRecord } from "../surfaces/run-detail/review/review-model.js";
-import { hasReviewDraft, oweRowRefresh, publishReview, reviewMemory, watchReviewRow, type ReviewCapture, type ReviewDraft, type ReviewMemory } from "./ocr-review-command-state.js";
+import { bindReviewOwner, hasReviewDraft, oweRowRefresh, publishReview, reviewMemory, watchReviewRow, type ReviewCapture, type ReviewDraft, type ReviewMemory } from "./ocr-review-command-state.js";
 import { checkedCommandResult } from "../client/commands/shared-commands.js";
 
 type ReviewState = Readonly<{ state: "loading" | "loaded" | "failed"; page?: ReviewPage; error?: string }>;
@@ -212,7 +212,7 @@ export function useOcrReviewEditor(client: DashboardClient, selection: LogSelect
   const loadedPage = resource.state === "loaded" ? page : undefined;
   useEffect(() => {
     memory.binding = binding;
-    if (binding !== undefined && hasReviewDraft(memory.draft)) watchReviewRow(memory, binding.authority.dayState, () => resumeReviewSave(client, memory));
+    if (binding !== undefined) bindReviewOwner(memory, binding, owned => resumeReviewSave(client, owned));
     if (loadedPage?.ocr !== undefined && loadedPage.runId === memory.runId && (memory.page?.ocr?.revision.revision ?? -1) <= loadedPage.ocr.revision.revision) memory.page = loadedPage;
     resumeReviewSave(client, memory);
   }, [client, memory, binding, loadedPage, runRevision, fresh]);
