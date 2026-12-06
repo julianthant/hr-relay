@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { default as assert } from "node:assert/strict";
 import { join } from "node:path";
-import { afterAll, it } from "vitest";
+import { afterAll, it, vi } from "vitest";
 import { claimWithPreflight, preflightSessionFactory } from "../../../../src/backend/app/preflight/worker-admission.js";
 import { OcrPublicationRefusedError } from "../../../../src/backend/runs/lifecycle/ocr-checkpoint-publication.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
@@ -371,3 +371,65 @@ for (const fault of ["missing", "duplicate", "throw", "protected-revision"] as c
     } finally { await dispose(); }
   });
 }
+
+it("refuses a profile probe before calling the adapter when its system is unhealthy", async () => {
+  try {
+    const h = await harness();
+    const scope = h.preflight.currentScope(personLookupDescriptor.id);
+    const probeProfile = vi.fn(async () => undefined);
+    const open = vi.fn(async () => { throw new Error("unexpected browser open"); });
+    const factory = preflightSessionFactory({ probeProfile, open }, h.preflight, scope);
+
+    h.faults.add("endpoint.crm.prod");
+    await assert.rejects(factory.probeProfile({
+      workerId: WorkerIdSchema.parse("person-lookup-worker-1"),
+      system: "crm", instance: "prod", signal: signal(),
+    }), error => error instanceof PreflightAdmissionRefusal
+      && error.reason === "blocked" && error.message.includes("endpoint.crm.prod"));
+    assert.equal(probeProfile.mock.calls.length, 0);
+    assert.equal(open.mock.calls.length, 0);
+  } finally { await dispose(); }
+});
+
+it("calls the profile probe adapter once its requested system passes admission", async () => {
+  const endpointReached = Promise.withResolvers<void>();
+  const releaseEndpoint = Promise.withResolvers<void>();
+  let pending: Promise<void> | undefined;
+  try {
+    const h = await harness(runners => runners.map(runner => runner.check !== "endpoint.crm.prod" ? runner : {
+      ...runner,
+      async run(context) {
+        endpointReached.resolve();
+        await releaseEndpoint.promise;
+        return runner.run(context);
+      },
+    }));
+    h.faults.add("endpoint.ucpath.prod");
+    const scope = h.preflight.currentScope(personLookupDescriptor.id);
+    const probeProfile = vi.fn(async () => undefined);
+    const open = vi.fn(async () => { throw new Error("unexpected browser open"); });
+    const factory = preflightSessionFactory({ probeProfile, open }, h.preflight, scope);
+    const request = {
+      workerId: WorkerIdSchema.parse("person-lookup-worker-1"),
+      system: "crm" as const, instance: "prod", signal: signal(),
+    };
+
+    pending = factory.probeProfile(request);
+    assert.equal(await Promise.race([
+      endpointReached.promise.then(() => "checking"),
+      pending.then(() => "finished"),
+    ]), "checking");
+    assert.equal(probeProfile.mock.calls.length, 0);
+    assert.equal(open.mock.calls.length, 0);
+
+    releaseEndpoint.resolve();
+    await pending;
+    assert.deepEqual(probeProfile.mock.calls, [[request]]);
+    assert.equal(open.mock.calls.length, 0);
+    assert.deepEqual(new Set(h.probes), new Set(["browser.assets", "browser.duo-key", "secrets.ucpath-sso", "endpoint.crm.prod"]));
+  } finally {
+    releaseEndpoint.resolve();
+    await Promise.allSettled([pending]);
+    await dispose();
+  }
+});
