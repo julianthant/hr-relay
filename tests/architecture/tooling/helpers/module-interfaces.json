@@ -1050,6 +1050,13 @@
     },
     {
       "folder": "src/backend/systems/ucpath/driver",
+      "interfaces": ["src/backend/systems/ucpath/driver/person-org-operation.ts"],
+      "private": ["src/backend/systems/ucpath/driver/person-org-page.ts"],
+      "privateImporters": ["src/backend/systems/ucpath/driver/person-org-operation.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/systems/ucpath/driver",
       "interfaces": ["src/backend/systems/ucpath/driver/ui-registry.ts"],
       "private": [
         "src/backend/systems/ucpath/driver/person-org-ui-registry.ts",
