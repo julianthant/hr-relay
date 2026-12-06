@@ -85,18 +85,24 @@ export function publishFixedLayoutActivation(admission: RuntimeAdmission, openTa
   return result;
 }
 
-function verifyBaselineSettings(baseline: DatabaseSync, intent: FixedLayoutActivation) {
-  const baselineApp = fixedLayoutAppSettings(baseline), baselineSettings = baselineApp?.saved ?? initialSettingsFileRecord();
-  if (baselineSettings.revision !== intent.settingsRevision || baselineSettings.settingsFingerprint !== intent.settingsFingerprint
-    || canonicalJsonStringify(baselineApp?.active ?? null) !== canonicalJsonStringify(intent.priorActive)) throw new Error("fixed-layout-activation-settings-changed");
-  let outputPaths: ReturnType<typeof fixedLayoutOutputPaths> = {};
+function baselineOutputPaths(baseline: DatabaseSync, intent: FixedLayoutActivation, baselineApp: ReturnType<typeof fixedLayoutAppSettings>,
+  settings: ReturnType<typeof initialSettingsFileRecord>["settings"]): ReturnType<typeof fixedLayoutOutputPaths> {
   if (intent.priorActive !== null) {
     const priorSnapshotRow = baseline.prepare("SELECT payload_json FROM settings_snapshots WHERE id=?").get(intent.priorActive.configSnapshotId);
     const priorSnapshot = ConfigSnapshotRecordSchema.parse(JSON.parse(z.strictObject({ payload_json: z.string() }).parse(priorSnapshotRow).payload_json));
     if (priorSnapshot.fingerprint !== intent.priorActive.configFingerprint || priorSnapshot.config.paths.stateRoot !== intent.sourceRoot
       || priorSnapshot.config.paths.artifactRoot !== join(intent.sourceRoot, "artifacts")) throw new Error("fixed-layout-source-snapshot-mismatch");
-    outputPaths = fixedLayoutOutputPaths(baselineSettings.settings, priorSnapshot.config.paths, intent.sourceRoot, dirname(intent.authorityPath));
-  } else if (baselineApp !== null || fixedLayoutSettingsSnapshots(baseline).length !== 0 || intent.settingsInitialization === undefined) throw new Error("fixed-layout-initialization-not-fresh");
+    return fixedLayoutOutputPaths(settings, priorSnapshot.config.paths, intent.sourceRoot, dirname(intent.authorityPath));
+  }
+  if (baselineApp !== null || fixedLayoutSettingsSnapshots(baseline).length !== 0 || intent.settingsInitialization === undefined) throw new Error("fixed-layout-initialization-not-fresh");
+  return {};
+}
+
+function verifyBaselineSettings(baseline: DatabaseSync, intent: FixedLayoutActivation) {
+  const baselineApp = fixedLayoutAppSettings(baseline), baselineSettings = baselineApp?.saved ?? initialSettingsFileRecord();
+  if (baselineSettings.revision !== intent.settingsRevision || baselineSettings.settingsFingerprint !== intent.settingsFingerprint
+    || canonicalJsonStringify(baselineApp?.active ?? null) !== canonicalJsonStringify(intent.priorActive)) throw new Error("fixed-layout-activation-settings-changed");
+  const outputPaths = baselineOutputPaths(baseline, intent, baselineApp, baselineSettings.settings);
   if (canonicalJsonStringify(intent.settingsUpdate?.outputPaths ?? {}) !== canonicalJsonStringify(outputPaths)
     || baselineSettings.settings.paths?.browserProfileRoot !== intent.settingsUpdate?.previousBrowserRoot) throw new Error("fixed-layout-output-defaults-changed");
   return { baselineApp, baselineSettings };
@@ -120,21 +126,33 @@ type CommittedLayout = ReturnType<typeof verifyBaselineSettings> & Readonly<{
   after: ReturnType<typeof readMetaRow>;
 }>;
 
+function assertSettingsJournal(connection: ActivationConnection, update: ReturnType<typeof fixedLayoutSettingsUpdate>): void {
+  if (canonicalJsonStringify(connection.readCommand(update.request.commandId)) !== canonicalJsonStringify(update.request)
+    || canonicalJsonStringify(connection.readCommandAudit(update.audit.auditId)) !== canonicalJsonStringify(update.audit)) throw new Error("fixed-layout-settings-journal-changed");
+}
+
+function expectedInitialization(intent: FixedLayoutActivation, baselineApp: ReturnType<typeof fixedLayoutAppSettings>) {
+  return intent.settingsInitialization === undefined ? baselineApp?.initialization : {
+    ...intent.settingsInitialization, configSnapshotId: intent.snapshot.configSnapshotId, configFingerprint: intent.snapshot.fingerprint,
+    initializedAt: intent.snapshot.capturedAt, settings: initialSettingsFileRecord(),
+  };
+}
+
+function expectedActivation(intent: FixedLayoutActivation, update: ReturnType<typeof fixedLayoutSettingsUpdate> | undefined) {
+  return { generation: (intent.priorActive?.generation ?? 0) + 1, settingsRevision: intent.snapshot.revision,
+    settingsFingerprint: update?.current.settingsFingerprint ?? intent.settingsFingerprint, configSnapshotId: intent.snapshot.configSnapshotId,
+    configFingerprint: intent.snapshot.fingerprint, activatedAt: intent.snapshot.capturedAt };
+}
+
 function assertCommittedFixedLayout(connection: ActivationConnection, layout: CommittedLayout): void {
   const { database } = connection;
   const { before, after, intent, baselineApp, baselineSettings } = layout;
   const app = fixedLayoutAppSettings(database);
   const update = intent.settingsUpdate === undefined ? undefined : fixedLayoutSettingsUpdate(intent, baselineSettings.settings);
-  if (update !== undefined && (canonicalJsonStringify(connection.readCommand(update.request.commandId)) !== canonicalJsonStringify(update.request)
-    || canonicalJsonStringify(connection.readCommandAudit(update.audit.auditId)) !== canonicalJsonStringify(update.audit))) throw new Error("fixed-layout-settings-journal-changed");
-  const expected = { generation: (intent.priorActive?.generation ?? 0) + 1, settingsRevision: intent.snapshot.revision,
-    settingsFingerprint: update?.current.settingsFingerprint ?? intent.settingsFingerprint, configSnapshotId: intent.snapshot.configSnapshotId,
-    configFingerprint: intent.snapshot.fingerprint, activatedAt: intent.snapshot.capturedAt };
+  if (update !== undefined) assertSettingsJournal(connection, update);
+  const expected = expectedActivation(intent, update);
   if (app === null || canonicalJsonStringify(app.saved) !== canonicalJsonStringify(update?.current ?? baselineApp?.saved ?? null)
-    || canonicalJsonStringify(app.initialization) !== canonicalJsonStringify(intent.settingsInitialization === undefined ? baselineApp?.initialization : {
-      ...intent.settingsInitialization, configSnapshotId: intent.snapshot.configSnapshotId, configFingerprint: intent.snapshot.fingerprint,
-      initializedAt: intent.snapshot.capturedAt, settings: initialSettingsFileRecord(),
-    })
+    || canonicalJsonStringify(app.initialization) !== canonicalJsonStringify(expectedInitialization(intent, baselineApp))
     || canonicalJsonStringify(app.active) !== canonicalJsonStringify(expected)
     || after.authority_generation !== before.authority_generation + 1 || after.updated_at !== intent.snapshot.capturedAt) throw new Error("fixed-layout-activation-state-mismatch");
 }
