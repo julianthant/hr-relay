@@ -24,7 +24,7 @@ export function selectPersonStores(machine: RuntimeAdmission) {
 /** Each person keeps their own store under the machine root: admit one ready person, read their store, and release them whatever the read does. */
 export function readPersonStore<Result>(machine: RuntimeAdmission, profileId: string, migrationOwner: string,
   read: (database: AuthorityDatabase) => Result): Result {
-  const owner = machine.admitProfile(profileId);
+  const owner = machine.profiles.admitProfile(profileId);
   try { return readStore(owner, migrationOwner, read); }
   finally { owner.release(); }
 }

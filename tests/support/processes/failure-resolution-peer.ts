@@ -14,7 +14,7 @@ const lifetime = await WorkerRuntimeLifetimeLock.receive(Number(process.argv[3])
 parentStop.signal.throwIfAborted();
 const clock = manualClock(new Date(NOW));
 const machine = acquireSharedRuntimeAdmission(resolve(dirname(path), "../../../.."), lifetime);
-const admission = machine.admitProfile(basename(dirname(path)));
+const admission = machine.profiles.admitProfile(basename(dirname(path)));
 const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot,
   });
 const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 5000, migrationOwner: "diagnostics-peer" }, clock, undefined, undefined, undefined, credentials);

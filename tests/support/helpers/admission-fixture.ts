@@ -207,7 +207,7 @@ export async function createBoundProfileFixture(options: { pending?: "storage" |
       const operation = draft ?? machine.machine.beginProfileSignUp({ firstName: fields.firstName, lastName: fields.lastName,
         createdAt: IsoInstantSchema.parse(fields.createdAt), emailKey: createProfileVerifiers(machine.stateRoot).emailKeyFor(fields.email),
         commandFingerprint: "a".repeat(64) });
-      let admission = machine.admitProfile(operation.profileId);
+      let admission = machine.profiles.admitProfile(operation.profileId);
       ownedAdmissions.push(admission);
       const stateRoot = admission.stateRoot;
       registerBoundProfile(admission, machine);
@@ -218,7 +218,7 @@ export async function createBoundProfileFixture(options: { pending?: "storage" |
         const active = await finishProfileOnboarding(session, current);
         if (active.state !== "active" || active.profileId !== operation.profileId) throw new Error("bound profile fixture signup refused");
         admission.release();
-        admission = machine.admitProfile(active.profileId);
+        admission = machine.profiles.admitProfile(active.profileId);
         ownedAdmissions.push(admission);
         registerBoundProfile(admission, machine);
         return active;
@@ -230,7 +230,7 @@ export async function createBoundProfileFixture(options: { pending?: "storage" |
         machine.release();
         machine = acquireEntrypointAdmission(workspace, "shared", lifetime);
         ownedAdmissions.push(machine);
-        admission = machine.admitProfile(operation.profileId);
+        admission = machine.profiles.admitProfile(operation.profileId);
         ownedAdmissions.push(admission);
         registerBoundProfile(admission, machine);
       }
@@ -238,14 +238,14 @@ export async function createBoundProfileFixture(options: { pending?: "storage" |
         assertBoundFixtureWorkersReleased(admission);
         admission.release();
         createProfileRegistry(machine).advanceSession(operation.profileId);
-        admission = machine.admitProfile(operation.profileId);
+        admission = machine.profiles.admitProfile(operation.profileId);
         ownedAdmissions.push(admission);
         registerBoundProfile(admission, machine);
         return { admission, credentials: boundProfileCredentials(admission) };
       };
       const renewAfterSessionChange = (database: ProductionAuthorityDatabase, clock: Clock) => {
         signInBoundProfileFixture(machine);
-        const next = machine.admitProfile(operation.profileId);
+        const next = machine.profiles.admitProfile(operation.profileId);
         ownedAdmissions.push(next);
         const successor = transferBoundFixtureWorkers(database, next, machine, clock);
         admission.release(); admission = next;

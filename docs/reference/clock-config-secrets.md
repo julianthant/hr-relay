@@ -600,10 +600,10 @@ invalidates them around installation mutations. Stopped control receipts, their 
 witnesses, and source and staged publication checks live in `control-upgrade-receipt.ts`,
 `control-upgrade-files.ts`, and `control-upgrade-source.ts`.
 `RuntimeAdmission` is the single storage-capability facade. Its private profile access capture binds a
-registered profile's setup or ready state and current session generation. `admitProfile(profileId)`
-issues setup or runtime access, `admitProfileSettlement(operationId)` binds the matching durable logout
-operation, and `admitStoppedProfile(profileId, operation)` requires the current ready profile and binds
-it to the exact live native maintenance operation. `admitStoppedProfileBackup(profileId, operation)` binds a READY saved current-format person to that operation independently of the active sign-in; it grants stopped read-only backup custody. Each validates its registration before opening
+registered profile's setup or ready state and current session generation. `profiles.admitProfile(profileId)`
+issues setup or runtime access, `profiles.admitProfileSettlement(operationId)` binds the matching durable logout
+operation, and `profiles.admitStoppedProfile(profileId, operation)` requires the current ready profile and binds
+it to the exact live native maintenance operation. `profiles.admitStoppedProfileBackup(profileId, operation)` binds a READY saved current-format person to that operation independently of the active sign-in; it grants stopped read-only backup custody. Each validates its registration before opening
 profile paths or a database. `assertLive()` proves held custody; it does not authorize ordinary data access. SQLite
 repository reads and writes, credential metadata reads, and artifact callbacks check current readable,
 writable, or credential access. Root ordinary runtime access refuses while stopped maintenance is

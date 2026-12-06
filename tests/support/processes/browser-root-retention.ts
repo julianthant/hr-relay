@@ -226,7 +226,7 @@ async function runUnknownHandoff(input: Readonly<{ scenario: string; workspace: 
   assert.deepEqual(closed, { nonce: input.nonce, processId: seed.processId, seedHash: hash(seedBytes), code: null, signal: "SIGKILL" });
   const lifetime = await RuntimeLifetimeLock.acquire(seed.lifetimePort);
   assert.equal(lifetime.port, seed.lifetimePort); lifetime.assertHeld();
-  const machine = acquireEntrypointAdmission(workspace, "shared", lifetime), admission = machine.admitProfile(seed.profileId);
+  const machine = acquireEntrypointAdmission(workspace, "shared", lifetime), admission = machine.profiles.admitProfile(seed.profileId);
   const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "browser-root-unknown-resume" }, systemClock,
     undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: admission.stateRoot }));
   const roots = createBrowserRoots(admission); retainedOwners.add({ lifetime, machine, admission, database, roots });

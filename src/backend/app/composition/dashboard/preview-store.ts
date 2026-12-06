@@ -24,7 +24,7 @@ export function openPreviewStore(workspace: string, lock: RuntimeLifetimeLock, c
   }
   const row = registry.profiles.find(person => person.profileId === registry.activeProfileId);
   if (row?.lifecycle !== "ready") throw new Error("preview-profile-not-ready");
-  const admission = machine.admitProfile(row.profileId);
+  const admission = machine.profiles.admitProfile(row.profileId);
   cleanups.push(() => admission.release());
   const retain = (resource: Readonly<{ close(): void }>) => { cleanups.push(() => resource.close()); };
   const { lane, native: database, history, logs, presentationTimeline, activityTiming } = openPreviewReadLane(admission, retain);

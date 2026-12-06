@@ -37,7 +37,7 @@ if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
   try {
     const lifetime = await WorkerRuntimeLifetimeLock.receive(port, () => { process.exit(91); });
     const machine = acquireSharedRuntimeAdmission(workspace, lifetime);
-    const admission = machine.admitProfile(profileId);
+    const admission = machine.profiles.admitProfile(profileId);
     const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
     const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "owner-image-close-retention" },
       systemClock, undefined, undefined, undefined, credentials);

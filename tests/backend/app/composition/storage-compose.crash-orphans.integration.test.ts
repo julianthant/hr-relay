@@ -41,7 +41,7 @@ const writer = `
   const clock = manualClock(new Date(now));
   const lifetime = await RuntimeLifetimeLock.acquire(Number(port));
   const machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
-  const admission = machine.admitProfile(profileId);
+  const admission = machine.profiles.admitProfile(profileId);
   const root = admission.stateRoot, path = join(root, "state.db");
   const credentials = createCredentialStore({ admission, stateRoot: root });
   const kill = () => process.kill(process.pid, "SIGKILL");

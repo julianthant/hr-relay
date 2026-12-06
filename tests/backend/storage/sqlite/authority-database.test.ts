@@ -100,13 +100,13 @@ diagnostic stages: 0 reclaimed, 1 retained; retained evidence remains budget-acc
     try { admission.release(); profile.machine.release(); }
     catch (error) { throw retainAuthoritySourceClosure([error], { admission, directory: { profile } }); }
     const sharedMachine = acquireSharedRuntimeAdmission(root, profile.lifetime);
-    const sharedOwners: { machine: typeof sharedMachine; admission?: ReturnType<typeof sharedMachine.admitProfile>; profile: typeof profile; primary?: unknown } = {
+    const sharedOwners: { machine: typeof sharedMachine; admission?: ReturnType<typeof sharedMachine.profiles.admitProfile>; profile: typeof profile; primary?: unknown } = {
       machine: sharedMachine, profile,
     };
     retainedFixtureOwners.push(sharedOwners);
     let sharedPrimary: { error: unknown } | undefined;
     try {
-      const shared = sharedMachine.admitProfile(profileId);
+      const shared = sharedMachine.profiles.admitProfile(profileId);
       sharedOwners.admission = shared;
       await assert.rejects(withOfflineMaintenance(shared, operation => upgradeStorage(profileBrowserClosure, shared, input, clock, operation)), /exclusive installation authority required/u);
     } catch (error) { sharedPrimary = { error }; sharedOwners.primary = error; }

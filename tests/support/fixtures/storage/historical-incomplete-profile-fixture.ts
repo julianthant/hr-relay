@@ -249,7 +249,7 @@ export async function createHistoricalIncompleteProfileFixture(options: { keyFor
   const stateRoot = machine.stateRoot, profileRoot = join(stateRoot, "profiles", draft.profileId), machineRoot = join(stateRoot, "machine");
   const operationPath = join(machineRoot, "operations", `${draft.operationId}.json`), registryPath = join(machineRoot, "profiles.json"), verifierPath = join(machineRoot, "profile-verifiers.json");
   const operation = SignUpOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8")));
-  const admission = machine.admitProfile(draft.profileId);
+  const admission = machine.profiles.admitProfile(draft.profileId);
   const owner = createCanonicalCredentials(admission), protectedFrame = owner.readRecord("protected");
   assert.ok(protectedFrame); assert.equal(owner.readRecord("duo"), undefined); assert.equal(owner.readRecord("chatgpt"), undefined);
   const original = authenticateDocument(protectedFrame.value);

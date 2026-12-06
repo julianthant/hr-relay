@@ -29,7 +29,7 @@ async function fence(line: string): Promise<void> {
     parentStop.signal.throwIfAborted();
     const profileRoot = dirname(databasePath);
     const machine = acquireSharedRuntimeAdmission(resolve(profileRoot, "../../../.."), lifetime);
-    const admission = machine.admitProfile(basename(profileRoot));
+    const admission = machine.profiles.admitProfile(basename(profileRoot));
     registerBoundProfile(admission, machine);
     const clock = manualClock(new Date(input.intent?.fencedAt ?? "2026-10-01T12:00:00.000Z"));
     const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000, migrationOwner: "unit-test" },
