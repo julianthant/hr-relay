@@ -170,7 +170,7 @@
     "src/backend/runtime/writes/write-resolution-binding.ts": 2,
     "src/backend/runtime/writes/write-sequencer.ts": 1,
     "src/backend/runtime/writes/write-sequencer/write-commit.ts": 1,
-    "src/backend/storage/admission/admission.ts": 8,
+    "src/backend/storage/admission/admission.ts": 6,
     "src/backend/storage/admission/flat-worker-custody.ts": 1,
     "src/backend/storage/admission/installation.ts": 1,
     "src/backend/storage/admission/process-identity.ts": 1,
