@@ -17,10 +17,8 @@ import { AuthorityBackupService, syntheticStateRoot } from "../../../../support/
 
 const { fixture, seedRun } = createNotificationCompositionTestWorld();
 const IDLE_MS = 10 * 60_000;
-/** The first pass reads the store once for integrity, each backup once, and the runs once each for notification sources and live-run leases; idle passes after it read nothing. */
 const idle = (backups: number) => ({ wholeStore: 1 + backups, liveRunLists: 2 });
 
-/** Store reads the gate watch makes over an idle period on a store holding a queued run and `backups` verified backups, optionally logging an event-loop stall each minute. */
 async function idleReads(backups: number, churn?: "debug" | "mixed"): Promise<ReturnType<typeof idle>> {
   const f = await fixture();
   try {
@@ -34,7 +32,6 @@ async function idleReads(backups: number, churn?: "debug" | "mixed"): Promise<Re
       await service.request({ trigger: "schema-migration", requiredGeneration: f.db.getMeta().authorityGeneration });
       f.clock.advanceWall(1_000);
     }
-    // Counted through the synchronous inspection: the worker thread start is not what this measures.
     const stores = vi.spyOn(authorityInspection, "inspectAuthorityOffThread").mockImplementation(async (_admission, path) =>
       withReadonlyAuthoritySnapshot(path, database => inspectOpenDatabase(database)));
     const backupCopies = vi.spyOn(backupInspectionWorker, "inspectAuthorityBackupOffThread");
@@ -53,10 +50,10 @@ async function idleReads(backups: number, churn?: "debug" | "mixed"): Promise<Re
           await Promise.all([receipt, writer?.flush()]);
           expect(f.db.changeKey().dataVersion).toBe(before.dataVersion);
           if (elapsed === IDLE_MS / 2 && peer !== undefined) {
-            const captured = f.db.capturedChangeKey();
+            const captured = f.db.changes.capturedChangeKey();
             const beforePeer = f.db.changeKey();
             peer.prepare("UPDATE database_states SET updated_at=? WHERE id=1").run(f.clock.now().toISOString());
-            expect(f.db.capturedChangeKey()).toEqual(captured);
+            expect(f.db.changes.capturedChangeKey()).toEqual(captured);
             const afterPeer = f.db.changeKey();
             expect(afterPeer.authorityGeneration).toBe(beforePeer.authorityGeneration);
             expect(afterPeer.dataVersion).not.toBe(beforePeer.dataVersion);

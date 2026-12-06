@@ -95,7 +95,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const assistantAccess = createCopyAssistantAccess(runtimeProfile, assertSelectedModelContext, subscriptionAccount,
     { clock, retainOcrClosure: error => { custody.failedClosures.push(error); } });
   const ocrAccount = assistantAccess?.ocrAccount(chatGptAccount) ?? chatGptAccount;
-  const history = database.dashboardHistory();
+  const history = database.history.dashboardHistory();
   let snapshotWorkers: () => readonly WorkerMemberView[] = () => [];
   let startupPending: (workflowId: string) => boolean = () => false;
   const reader = history === database ? lifecycle : new RunRecordService({ database: history, clock, ids,
@@ -409,7 +409,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
       } };
     } });
   const workbookLibrary = createWorkbookLibraryService({ repository: database.authority.workbooks, clock, sync: workbookSync });
-  const workbookReadPosition = database.trackAuthorityTables([
+  const workbookReadPosition = database.changes.trackAuthorityTables([
     "workbook_library", "workbook_library_state", "workbook_payloads",
     "workbook_types", "workflow_workbook_selections",
   ]);
@@ -520,7 +520,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   database.authority.assistantHistory.settleInterrupted(clock.now().toISOString());
   composedAssistant.chains?.settleInterrupted();
   database.authority.assistantHistory.reclaimExpired(clock.now().toISOString());
-  const watchRevision = database.trackAuthorityTables(["runs", "deleted_runs", "commands", "write_attempts", "assistant_run_watches", "assistant_messages", "assistant_conversations"], "poll-hint");
+  const watchRevision = database.changes.trackAuthorityTables(["runs", "deleted_runs", "commands", "write_attempts", "assistant_run_watches", "assistant_messages", "assistant_conversations"], "poll-hint");
   let observedWatchRevision: number | undefined;
   const reconcileWatches = () => {
     const revision = watchRevision();

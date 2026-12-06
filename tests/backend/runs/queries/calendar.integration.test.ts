@@ -33,10 +33,10 @@ it("reads bounded real month counts and chronological bounds without whole-histo
       lifecycle: { state: "queued" }, version: 1, claimGeneration: 0,
       createdAt: "2026-08-03T12:00:00.000Z", updatedAt: "2026-08-03T12:00:00.000Z" });
     f.db.authority.runs.enqueue(member);
-    f.db.readRunSummaries = () => { throw new Error("whole-history-reader-forbidden"); };
+    Object.assign(f.db.dashboard, { readRunSummaries: () => { throw new Error("whole-history-reader-forbidden"); } });
     f.servedReader.list = () => { throw new Error("canonical-list-forbidden"); };
-    assert.throws(() => f.db.readRunSummaries(), /whole-history-reader-forbidden/u);
-    const query = createCalendarQuery(f.db, f.clock);
+    assert.throws(() => f.db.dashboard.readRunSummaries(), /whole-history-reader-forbidden/u);
+    const query = createCalendarQuery(f.db.dashboard, f.clock);
     const before = f.db.getMeta();
     const calendar = query.read({ month: "2026-08", day: "2026-08-02" });
     assert.deepEqual(calendar.monthCounts, [{ day: "2026-08-03", count: 2 }]);
@@ -66,7 +66,7 @@ it("reads today as the Pacific day when the machine zone is not Pacific", async 
   const f = await summaryFixture(), prior = process.env.TZ;
   try {
     process.env.TZ = "UTC";
-    const query = createCalendarQuery(f.db, manualClock(new Date("2026-09-09T03:00:00.000Z")));
+    const query = createCalendarQuery(f.db.dashboard, manualClock(new Date("2026-09-09T03:00:00.000Z")));
     assert.equal(query.read({ month: "2026-09", day: "2026-09-08" }).today, "2026-09-08");
     assert.throws(() => query.read({ month: "2026-09", day: "2026-09-09" }), /calendar-future-day/u);
   } finally { if (prior === undefined) delete process.env.TZ; else process.env.TZ = prior; await f.dispose(); }
@@ -84,7 +84,7 @@ it("reuses Calendar across a preference save and stamps the current authority ge
   try {
     const f = await world.fixture();
     calendarReads = 0;
-    const query = createCalendarQuery(f.database, f.clock), input = { month: "2026-09", day: "2026-09-05" };
+    const query = createCalendarQuery(f.database.dashboard, f.clock), input = { month: "2026-09", day: "2026-09-05" };
     const first = query.read(input);
     assert.equal(calendarReads, 1);
     const patch = { "preferences.notifications.sound": { set: "none" } };
@@ -155,9 +155,9 @@ it("shares Calendar's proved parent classifications with Queue and invalidates t
     const child = enqueue(5101, parent.runId);
     const childrenReads = (read: () => unknown) => traceSqliteStatements(read).statements
       .filter(({ sql }) => /FROM runs WHERE parent_id = \? ORDER BY/u.test(sql)).length;
-    const calendar = createCalendarQuery(f.db, f.clock);
-    assert.ok(childrenReads(() => f.db.withDashboardQueueRead(() => calendar.read({ month: "2026-08", day }))) > 0);
-    const queueParents = () => f.db.withDashboardQueueRead(() => f.db.authority.dependencies.parents([child]));
+    const calendar = createCalendarQuery(f.db.dashboard, f.clock);
+    assert.ok(childrenReads(() => f.db.dashboard.withDashboardQueueRead(() => calendar.read({ month: "2026-08", day }))) > 0);
+    const queueParents = () => f.db.dashboard.withDashboardQueueRead(() => f.db.authority.dependencies.parents([child]));
     assert.equal(childrenReads(() => assert.equal(queueParents().get(child.runId)?.visibility, "linked")), 0);
     const sibling = enqueue(5102, parent.runId);
     assert.ok(childrenReads(() => assert.equal(queueParents().get(sibling.runId)?.visibility, "linked")) > 0);
@@ -167,7 +167,7 @@ it("shares Calendar's proved parent classifications with Queue and invalidates t
 it("refuses invalid queries and unavailable/corrupt publications instead of reporting empty history", async () => {
   const f = await foundationFixture();
   try {
-    const query = createCalendarQuery(f.db, f.clock);
+    const query = createCalendarQuery(f.db.dashboard, f.clock);
     for (const input of [{ month: "2026-13", day: "2026-08-03" }, { month: "2026-08", day: "2026-02-30" }, { month: "2026-08", day: "2026-09-10" }]) {
       assert.throws(() => query.read(input));
     }
@@ -192,7 +192,7 @@ it("terminal deletion removes bounds and counts and leaves Today reachable with 
   try {
     let next = 999100;
     const service = new RunRecordService({ database: f.db, clock: f.clock, ids: { uuid: () => id(next++) }, publishQueued: () => {} });
-    const query = createCalendarQuery(f.db, f.clock);
+    const query = createCalendarQuery(f.db.dashboard, f.clock);
     const day = f.run.envelope.enqueuedAt.slice(0, 10);
     assert.ok(query.read({ month: day.slice(0, 7), day }).firstDay);
     const terminal = service.transition({ commandId: id(999001), runId: f.run.envelope.runId,
@@ -223,7 +223,7 @@ it("serves the strict calendar route and refuses unknown or duplicate parameters
   try {
     const app: DashboardApp = new Hono();
     app.onError((_error, c) => c.json({ error: "refused" }, 400));
-    registerShellRoutes(app, { calendar: createCalendarQuery(f.db, f.clock) } as ShellRouteDeps);
+    registerShellRoutes(app, { calendar: createCalendarQuery(f.db.dashboard, f.clock) } as ShellRouteDeps);
     const valid = await app.request("/api/v1/calendar?month=2026-08&day=2026-08-03");
     assert.equal(valid.status, 200);
     for (const suffix of ["&extra=1", "&day=2026-08-04", "&month=2026-09"]) {

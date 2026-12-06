@@ -131,7 +131,6 @@ it("sweeps diagnostics and requests log pruning daily on an unref'd timer and cl
     timeline = startTimeline(fixture);
     clearInterval(timeline.timelineTimer);
     assert.equal(timeline.diagnosticRetentionTimer.hasRef(), false);
-    // Debug entries keep 7 days, so the startup prune already covers the 30-day-old one; the 30-day note is still inside its window.
     const [startup, ...later] = logs.prunes();
     assert.deepEqual(later, []);
     assert.ok(startup?.kind === "prune" && startup.debugBefore !== undefined && startup.timelineBefore !== undefined);
@@ -173,7 +172,7 @@ it.each(["bytes", "rows"])("records one debug event per failed %s sweep and keep
     fixture.world.clock.advanceWall(31 * DAY_MS);
     const fail = () => { throw new Error("synthetic purge failure"); };
     const fault = phase === "bytes"
-      ? vi.spyOn(fixture.database, "sweepOrdinaryDiagnostics").mockImplementation(fail)
+      ? vi.spyOn(fixture.database.custody, "sweepOrdinaryDiagnostics").mockImplementation(fail)
       : vi.spyOn(fixture.service, "purge").mockImplementation(fail);
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     timeline = startTimeline(fixture);

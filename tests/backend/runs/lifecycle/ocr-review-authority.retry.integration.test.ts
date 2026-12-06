@@ -83,7 +83,7 @@ for (const release of [true, false]) it(`retries one failed signer child from a 
   assert.deepEqual(retained.map(child => repositories.runCheckpoints.listByItem(child.envelope.workflow, child.envelope.itemId)), retainedCheckpoints);
   assert.equal(repositories.runs.listChildren(f.run.envelope.runId).length, children.length + 1);
   assert.equal(repositories.runs.get(f.run.envelope.runId)?.lifecycle.state, release ? "parked-gate" : "terminal");
-  assert.equal(f.database.readProfileResourceCustody().writeIntents.length, 0);
+  assert.equal(f.database.custody.readProfileResourceCustody().writeIntents.length, 0);
 });
 
 it("publishes a complete new review from retained pages and one authenticated failed-page replacement", async () => {
@@ -125,7 +125,7 @@ it("publishes a complete new review from retained pages and one authenticated fa
   assert.equal(f.database.getMeta().authorityGeneration, generation);
   assert.deepEqual(repositories.ocrReviews.latest(f.run.envelope.runId), review.revision);
   assert.equal(repositories.runs.get(f.run.envelope.runId)?.lifecycle.state, "parked-gate");
-  assert.equal(f.database.readProfileResourceCustody().writeIntents.length, 0);
+  assert.equal(f.database.custody.readProfileResourceCustody().writeIntents.length, 0);
 });
 
 it("keeps operator corrections when the same child evidence is published again", async () => {
@@ -194,7 +194,7 @@ it("re-fans signer lookups after a page replacement adds a record and retains th
   assert.deepEqual(resumed.run?.envelope, f.run.envelope);
   assert.equal(f.canonical.kernel.execute(request).state, "already-applied");
   assert.equal(repositories.ocrReviews.latest(f.run.envelope.runId)?.revision, corrected.revision + 1);
-  assert.equal(f.database.readProfileResourceCustody().writeIntents.length, 0);
+  assert.equal(f.database.custody.readProfileResourceCustody().writeIntents.length, 0);
 });
 
 it("offers retry only for the current failed member while OCR can still join it", async () => {
@@ -228,7 +228,7 @@ it("refuses retry of a failed page after a selected subset has been approved", a
   assert.ok(reply.state === "rejected" && reply.code === "RUN_CONTINUATION_REFUSED");
   assert.equal(repositories.runs.listChildren(f.run.envelope.runId).some(child => child.envelope.retryOf === failed.envelope.runId), false);
   assert.deepEqual(repositories.ocrReviews.snapshots(f.run.envelope.runId), snapshots);
-  assert.equal(f.database.readProfileResourceCustody().writeIntents.length, 0);
+  assert.equal(f.database.custody.readProfileResourceCustody().writeIntents.length, 0);
 });
 
 it("refuses approval of the previous review after a failed page has been replaced", async () => {

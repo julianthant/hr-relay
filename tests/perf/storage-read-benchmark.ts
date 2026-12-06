@@ -19,7 +19,6 @@ import { assertStatementCounterObserves, traceSqliteStatements, type PreparedSta
 export const STORAGE_READ_SIZES = Object.freeze([100, 1_000, 10_000] as const);
 export const STORAGE_READ_MIN_ITERATIONS = 20;
 
-/** The three dashboard reads that re-check the store, each checked against what it must return. */
 export const STORAGE_READS = Object.freeze({
   "queue-list": {
     read: (fixture: StorageReadFixture) => queryQueueSummaries(fixture.reader, { limit: 50 }),
@@ -38,7 +37,7 @@ export const STORAGE_READS = Object.freeze({
     },
   },
   "workflow-summaries": {
-    read: (fixture: StorageReadFixture) => fixture.reader.summaryWorkflows(),
+    read: (fixture: StorageReadFixture) => fixture.reader.dashboard.summaryWorkflows(),
     served: (value: unknown) => {
       const workflows = z.array(z.string()).parse(value);
       if (workflows.length !== 2) throw new Error(`workflow summaries named ${workflows.join(", ")}`);
@@ -49,7 +48,6 @@ export const STORAGE_READS = Object.freeze({
 export type StorageReadId = keyof typeof STORAGE_READS;
 
 const DATA_VERSION = "PRAGMA data_version";
-// `#validateExternalQuerySources` reads data_version, then the change-log admit opens with the schema cookie.
 const CHECK_FIRST_STATEMENT = "PRAGMA schema_version";
 
 interface CheckWindow {
@@ -58,7 +56,6 @@ interface CheckWindow {
   readonly prepareMs: number;
 }
 
-/** Finds the one store check inside a traced read, between the data_version reads that open and close it. */
 export function storeCheck(statements: readonly PreparedStatementTrace[]): CheckWindow {
   const openings = statements.flatMap((statement, index) =>
     statement.sql === DATA_VERSION && statements[index + 1]?.sql.trim() === CHECK_FIRST_STATEMENT ? [index] : []);
@@ -95,18 +92,12 @@ export interface ReadMeasurement {
   readonly total: Distribution;
   readonly check: Distribution;
   readonly query: Distribution;
-  /** Share of the whole read's time spent inside `prepare()`, median over iterations. */
   readonly prepareShare: number;
   readonly checkPrepareShare: number;
-  /** Prepared statements inside the check in every timed read; one value means every read did the same work. */
   readonly checkStatements: readonly number[];
   readonly served: number;
 }
 
-/**
- * Each timed read follows one commit by the second connection, so `PRAGMA data_version` has moved: a notification-health write unless
- * `commit` names another. `commit` returns the commit to time; anything it does before returning is setup the reader absorbs.
- */
 export function measureStorageRead(fixture: StorageReadFixture, read: StorageReadId, iterations: number, appendMs: number[],
   commit?: (index: number) => () => void): ReadMeasurement {
   const subject = STORAGE_READS[read];
@@ -149,13 +140,10 @@ export function measureStorageRead(fixture: StorageReadFixture, read: StorageRea
 
 export interface IdleMeasurement {
   readonly total: Distribution;
-  /** Share of the read's own time spent inside `prepare()`, median over iterations: what statement reuse could save. */
   readonly prepareShare: number;
-  /** Prepared statements per read; one value means every read did the same work. */
   readonly statements: readonly number[];
 }
 
-/** The same read with no commit before it: the store check returns at once, so this is the read's own cost. */
 export function measureIdleRead(fixture: StorageReadFixture, read: StorageReadId, iterations: number): IdleMeasurement {
   const subject = STORAGE_READS[read], total: number[] = [], prepareShare: number[] = [];
   const statements = new Set<number>();
@@ -175,12 +163,10 @@ export function measureIdleRead(fixture: StorageReadFixture, read: StorageReadId
     statements: [...statements].sort((a, b) => a - b) };
 }
 
-/** Commits whose post-commit check the benchmark times: a heartbeat, a completion, and a heartbeat of a run with a long journal. */
 export const COMMIT_KINDS = Object.freeze(["heartbeat", "completion", "journal-heavy-heartbeat"] as const);
 export type CommitKind = typeof COMMIT_KINDS[number];
 export const JOURNAL_HEAVY_HEARTBEATS = 1_000;
 
-/** The day after the seeded days: seeding moves the clock up to its last day, and claims and pools only move forward in time. */
 let commitInstant = Date.parse("2026-08-15T09:00:00.000-07:00");
 function nextInstant(fixture: StorageReadFixture) {
   commitInstant += 1000;
@@ -188,13 +174,11 @@ function nextInstant(fixture: StorageReadFixture) {
   return IsoInstantSchema.parse(new Date(commitInstant).toISOString());
 }
 
-/** Claims the oldest queued person-lookup run for the labelled worker and runs it, so the store keeps its run count. */
 function runningRun(fixture: StorageReadFixture, label: string): RunRecord {
   const now = nextInstant(fixture);
   return claimRunning(fixture.writerContext, personLookupDescriptor, fixtureWorker(fixture.writerContext, personLookupDescriptor, label), "active-status", now);
 }
 
-/** A production heartbeat: the run service journals a renew-claim command and audit with the run's new heartbeat. */
 function heartbeat(fixture: StorageReadFixture, run: RunRecord): void {
   nextInstant(fixture);
   if (!("workerId" in run.lifecycle)) throw new Error(`run ${run.envelope.runId} holds no claim to renew`);
@@ -203,10 +187,6 @@ function heartbeat(fixture: StorageReadFixture, run: RunRecord): void {
   if (renewed.state !== "applied") throw new Error(`the heartbeat of run ${run.envelope.runId} was ${renewed.state}`);
 }
 
-/**
- * The timed commit for each kind; the runs it needs start before it and are absorbed by an untimed read. `finish` completes
- * the run a heartbeat kind keeps claimed, so the fixture closes with no claim held.
- */
 export function commitOf(fixture: StorageReadFixture, kind: CommitKind): Readonly<{ commit: (index: number) => () => void; finish: () => void }> {
   if (kind === "completion") return { commit: () => {
     const run = runningRun(fixture, "storage-read-completion");
@@ -221,7 +201,6 @@ export function commitOf(fixture: StorageReadFixture, kind: CommitKind): Readonl
   } };
 }
 
-/** Log-log slope of the median from the smallest to the largest size: ~0 flat, ~1 linear, above that worse. */
 export function growth(points: readonly { runCount: number; medianMs: number }[]): { slope: number; verdict: "flat" | "sublinear" | "linear" | "worse than linear" } {
   const first = points[0], last = points[points.length - 1];
   const slope = Math.round(Math.log(last.medianMs / first.medianMs) / Math.log(last.runCount / first.runCount) * 100) / 100;
@@ -243,7 +222,6 @@ function field(output: string, name: string, source: string): string {
   return value;
 }
 
-/** The volume that holds the fixtures' temporary stores, and on macOS the physical disk behind it. */
 function disk(): string {
   const volume = probe("df", ["-P", realpathSync(tmpdir())]).trim().split("\n").at(-1)?.split(/\s+/u)[0];
   if (volume === undefined || !volume.startsWith("/dev/")) throw new Error(`\`df -P\` named no device for ${tmpdir()}`);
@@ -281,12 +259,11 @@ export async function runStorageReadBenchmark(): Promise<void> {
       seeds.push({ runCount, seedMs: round(fixture.seedMs) });
       const appendMs: number[] = [];
       for (const read of Object.keys(STORAGE_READS) as StorageReadId[]) {
-        measureStorageRead(fixture, read, 1, []); // discarded warm-up: module-level lazy costs
+        measureStorageRead(fixture, read, 1, []);
         measurements.push(measureStorageRead(fixture, read, iterations, appendMs));
         idle.push({ read, runCount, ...measureIdleRead(fixture, read, iterations) });
       }
       appends.push({ runCount, append: distribution(appendMs) });
-      // After the three reads: these commits add runs, which the run search's served count would not expect.
       for (const kind of COMMIT_KINDS) {
         const { commit, finish } = commitOf(fixture, kind);
         measureStorageRead(fixture, "workflow-summaries", 1, [], commit);

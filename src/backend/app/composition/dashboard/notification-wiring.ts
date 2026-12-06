@@ -29,7 +29,6 @@ export function composeNotificationReads(database: NotificationWiringInput["data
   const list = (actor: string): readonly ServedNotificationRecord[] => {
     if (history === database) return native.listByActor(actor);
     return history.withAuthorityReadSnapshot(() => database.withAuthorityReadSnapshot(() => {
-      // Both connections must see the same native rows before absence can identify an archive row.
       if (history.getMeta().authorityGeneration !== database.getMeta().authorityGeneration) throw new AuthoritySnapshotChangedError();
       const nativeIds = new Set(native.listByActor(actor).map(record => record.notificationId));
       return history.authority.notifications.listByActor(actor)
@@ -40,7 +39,6 @@ export function composeNotificationReads(database: NotificationWiringInput["data
     database.withAuthorityReadSnapshot(() => native.collection(actor, operation)) };
 }
 
-/** The target `GET /notifications/{id}/target` serves, over the history connection and its run reader. */
 export function createHistoryNotificationTarget(history: AuthorityDatabase, reader: Pick<RunRecordService, "read">, descriptors: { resolve(workflowId: string): unknown }) {
   return createNotificationTargetQuery({ get: history.authority.notifications.get, read: id => reader.read(id), failure: history.authority.failures.get, descriptors,
     host: run => history.withAuthorityReadSnapshot(() => ocrHostRun(history.authority, run)),
@@ -54,7 +52,7 @@ type NotificationProjectionInput = Pick<NotificationWiringInput, "database" | "d
 };
 
 function createProjectionDependencies({ database, lifecycle, descriptors }: NotificationProjectionInput) {
-  const runEvidence = database.trackAuthorityRuns(RUN_EVIDENCE);
+  const runEvidence = database.changes.trackAuthorityRuns(RUN_EVIDENCE);
   const commandById = (id: string) => database.authority.commands.get(id);
   const display = createNotificationDisplayContext({
       presentation: {
@@ -98,9 +96,6 @@ function createProjectionDependencies({ database, lifecycle, descriptors }: Noti
   };
 }
 
-/** `target` is the read `GET /notifications/{id}/target` serves; each publication carries its answer.
- * `listed` is the row as `GET /notifications` lists it in the same read snapshot: a storage notice inside its concern's group.
- * A publication its actor's list does not hold is a named failure, never sent as its own row. */
 export function composeNotificationPublications(input: NotificationWiringInput & Pick<ReturnType<typeof prepareDashboardRuntime>, "notificationInbox">
   & { target: ReturnType<typeof composeNotificationRoutes>["target"] }): NonNullable<Parameters<typeof composeShell>[0]["notificationPublications"]> {
   const { database, clock, notificationInbox, target } = input;
@@ -134,8 +129,8 @@ export function composeNotificationPublications(input: NotificationWiringInput &
 function createNotificationListProjector(input: NotificationProjectionInput, list: ReturnType<typeof composeNotificationReads>["list"]) {
   const { database } = input;
   const projectionDependencies = createProjectionDependencies(input);
-  const position = database.trackAuthorityTables(LIST_SOURCES, "poll-hint");
-  const evidencePosition = database.trackAuthorityTables(SHARED_ROW_EVIDENCE);
+  const position = database.changes.trackAuthorityTables(LIST_SOURCES, "poll-hint");
+  const evidencePosition = database.changes.trackAuthorityTables(SHARED_ROW_EVIDENCE);
   type List = ReturnType<typeof notificationListProjection>;
   type Member = Readonly<{ version: number; readOnlyHistory: boolean; until: number; row: NotificationWire; runId: string | undefined; runRevision: number | undefined }>;
   const retained = new Map<string, { position: number; evidence: number | undefined; from: number; until: number; rows: List; members: Map<string, Member> }>();
@@ -185,7 +180,6 @@ const NotificationLaneRequestSchema = z.discriminatedUnion("kind", [
 export const notificationDescriptors = { resolve: (workflowId: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor };
 const laneProjectors = new WeakMap<AuthorityDatabase, ReturnType<typeof createNotificationListProjector>>();
 
-/** The notification GETs, built and validated in the lane: the list, the collection target and a row's destination. */
 const notificationLaneRead = defineLaneRead(import.meta.url, "notifications", {
   lane: "navigation", priority: "interactive", args: NotificationLaneRequestSchema,
   run({ native, history, nowMs }, request) {
@@ -291,7 +285,6 @@ export function composeNotificationRoutes(input: NotificationWiringInput & Pick<
       if (readLanes !== undefined) {
         if (pollPending !== undefined) return pollPending;
         const before = streamed;
-        // A publication delivered during the lane read already moved the stream past that poll's starting point.
         pollPending = readLaneList().then(rows => {
           if (streamed === before) settlePoll(rows);
         }, (error: unknown) => {

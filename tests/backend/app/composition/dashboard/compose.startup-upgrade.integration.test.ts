@@ -399,7 +399,7 @@ for (const move of [false, true]) for (const mode of ["interrupted", "unknown"] 
     const profileId = f.admission.profileBinding.profileId, workspace = f.machine.readInstallationContext()?.workspace; assert.ok(workspace);
     const intent = mode === "unknown" ? world.parkedWriteIntent(f.database, f.run, { writeIntentId: randomUUID(), code: "unknown", message: "Unresolved external write" }) : undefined;
     if (move) {
-      const custody = f.database.readProfileResourceCustody(), active = f.database.authority.runtimeConfig.get(); assert.ok(active);
+      const custody = f.database.custody.readProfileResourceCustody(), active = f.database.authority.runtimeConfig.get(); assert.ok(active);
       const snapshot = custody.configSnapshots.find(row => row.configSnapshotId === active.configSnapshotId); assert.ok(snapshot);
       const profileRoot = snapshot.config.paths.browserProfileRoot, profileDirectory = join(profileRoot, "w1", "ucpath");
       const launch = createBrowserRoots(f.admission).beginLaunch({ profileId, profileRoot, profileDirectory, credentialFingerprint: "b".repeat(64),

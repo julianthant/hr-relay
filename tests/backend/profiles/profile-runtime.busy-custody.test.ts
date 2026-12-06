@@ -12,7 +12,7 @@ function activity(facts: Partial<typeof empty>, commands: ProfileCommandActivity
   return composeProfileActivity({
     commandActivities: new Set(commands),
     admission: { profileBinding: { profileId: PROFILE_ID }, assertLive() {} } as unknown as Input["admission"],
-    database: { readProfileResourceCustody: () => custody, hasWorkerNonBirth: () => false } as unknown as Input["database"],
+    database: { custody: { readProfileResourceCustody: () => custody }, hasWorkerNonBirth: () => false } as unknown as Input["database"],
     clock: manualClock(new Date("2026-11-07T21:56:00.000Z")),
     supervisor: { state: "not-constructed" },
     lifecycle: {} as Input["lifecycle"],

@@ -51,8 +51,8 @@ export function prepareReadLaneStart(admission: RuntimeAdmission, database: Auth
   owner.assertProfileRuntime();
   const path = join(owner.stateRoot, "state.db");
   owner.checks.assertReadOnlyAuthorityDatabase(path);
-  const history = database.dashboardHistory();
-  const cursorOffset = history.timelineCursorOffset();
+  const history = database.history.dashboardHistory();
+  const cursorOffset = history.history.timelineCursorOffset();
   const archivePath = history === database ? undefined : historyArchivePath(owner.stateRoot);
   const archive = archivePath === undefined ? undefined : fileStatus(archivePath);
   return ReadLaneStartSchema.parse({ protocol: READ_LANE_PROTOCOL, lane, path, stateRoot: owner.stateRoot, binding: owner.profileBinding,
@@ -155,7 +155,7 @@ export function openReadLane(lane: ReturnType<typeof admitReadLane>, busyTimeout
   const native = AuthorityDatabase.stopped.openReadLaneNative(admission, start.path, busyTimeoutMs, start.historyArchive !== undefined);
   try {
     assertSource();
-    const history = native.readLaneHistory(start.historyArchive === undefined ? undefined : { ...start.historyArchive, cursorOffset: start.cursorOffset });
+    const history = native.history.readLaneHistory(start.historyArchive === undefined ? undefined : { ...start.historyArchive, cursorOffset: start.cursorOffset });
     assertSource();
     return Object.freeze({ native, history });
   } catch (error) { native.close(); throw error; }

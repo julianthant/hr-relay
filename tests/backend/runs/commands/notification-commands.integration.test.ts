@@ -13,7 +13,6 @@ const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
 const { _afterEachFixture0, ACTOR, record, harness, command } = createNotificationInboxTestWorld(profileFixtures.create);
 
-/** Clears exactly these rows at these versions, as the bell sends it. */
 const clear = (members: readonly (readonly [string, number])[], actorId = ACTOR) => {
   const sorted = [...members].sort(([x], [y]) => x < y ? -1 : 1).map(([notificationId, expectedVersion]) => ({ notificationId, expectedVersion }));
   return { ...command("notification-clear", 1), target: { actorId, members: sorted, matchingCount: sorted.length } };
@@ -60,7 +59,6 @@ describe("clearing notifications", () => {
 
   it("refuses to clear a notice still waiting on the operator and keeps its state and count", async () => {
     const { database, kernel } = await harness();
-    // A storage notice whose concern cannot be read is still standing: nothing proves it handled.
     const standing = randomUUID();
     database.authority.notifications.create(record({ notificationId: standing, dedupeFingerprint: "3".repeat(64), trigger: "storage", title: "Storage needs attention", count: 4, links: [{ kind: "storage", diagnosticFingerprint: "d".repeat(64) }] }));
     const before = database.authority.notifications.get(standing);
@@ -166,20 +164,20 @@ describe("clearing notifications", () => {
     database.authority.commands.insert(pending);
     const day = LATER.slice(0, 10);
     const observed = () => {
-      const first = database.checkQueueDaySources(day);
+      const first = database.dashboard.checkQueueDaySources(day);
       assert.ok(first);
       assert.equal(first.kind, "full");
       return { through: first.through, retryConfigFingerprint: first.retryConfigFingerprint,
         runIds: [], workerIds: [], relationships: [], month: { from: day, to: day, counts: [] } };
     };
     let previous = observed();
-    assert.equal(database.checkQueueDaySources(day, previous)?.kind, "unchanged");
+    assert.equal(database.dashboard.checkQueueDaySources(day, previous)?.kind, "unchanged");
     database.withAuthorityTransaction(repositories => repositories.notificationHealth.put({ concern: "disk-space", active: false,
       occurrence: 0, observedAt: LATER, createdAt: LATER, samples: [] }));
-    assert.equal(database.checkQueueDaySources(day, previous)?.kind, "unchanged", "storage standing belongs to the inbox");
+    assert.equal(database.dashboard.checkQueueDaySources(day, previous)?.kind, "unchanged", "storage standing belongs to the inbox");
     previous = observed();
     database.authority.commandAudits.insert({ auditId: randomUUID(), request: pending, completedAt: LATER, versionChanges: [], affectedDependencyIds: [],
       result: { state: "rejected", commandId: pending.commandId, code: "target-not-found", message: "gone" } });
-    assert.equal(database.checkQueueDaySources(day, previous)?.kind, "unchanged", "command recovery standing belongs to the inbox");
+    assert.equal(database.dashboard.checkQueueDaySources(day, previous)?.kind, "unchanged", "command recovery standing belongs to the inbox");
   });
 });
