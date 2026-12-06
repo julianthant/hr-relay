@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { copyFileSync } from "node:fs";
 import { join } from "node:path";
 import { it, vi } from "vitest";
+import { measureRunDetailReads } from "../../../../scripts/bench/run-detail-lane.js";
 import { composeDashboardRuntime } from "../../../../src/backend/app/composition/dashboard/compose.js";
 import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
@@ -27,14 +28,17 @@ import { createTimelineEmitter } from "../../../../src/backend/storage/events/ti
 import { createDeterministicContactPersistence } from "../../../../src/backend/systems/ucpath/driver/contact-fake.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../../src/backend/systems/ucpath/driver/fake.js";
 import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/workbook-library-service.js";
+import { projectRunLogs, runPanelSnapshot } from "../../../../src/dashboard/state/run-log-adapter.js";
 import { ocrForm } from "../../../../src/models/ocr/form-registry.js";
 import { OcrApprovedSnapshotSchema, ocrReviewDigest, ocrSnapshotDigest } from "../../../../src/models/ocr/review.js";
 import { ItemAttemptHistoryResponseSchema } from "../../../../src/models/dashboard/item-attempt-history.js";
 import { RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
 import { RunPanelBatchSchema } from "../../../../src/models/dashboard/run-panel-batch.js";
+import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
 import { requiredPreflightChecks } from "../../../../src/models/preflight/preflight.js";
 import { ExtractPdfPages, type ExtractPdfPagesOutputSchema } from "../../../../src/models/processing/extraction/extract-pdf-pages.js";
 import { runClaim, type RunRecord } from "../../../../src/models/run/record.js";
+import { UcpathContactRefusedError } from "../../../../src/models/systems/ucpath/emergency-contacts.js";
 import { SearchPersonOrgOutputSchema } from "../../../../src/models/systems/ucpath/search-person-org.js";
 import { UCPATH_CONTACT_DISPLAYED_NAME, UcpathContactPageSnapshotSchema } from "../../../../src/models/ui/ucpath-emergency-contact.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
@@ -95,7 +99,7 @@ function resolveReadable(workflowId: string) {
   return READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor;
 }
 
-function retryCommand(run: RunRecord, clock: TestClock, type: "retry" | "cancel" = "retry") {
+function retryCommand(run: RunRecord, clock: TestClock, type: "retry" | "cancel" | "resume" = "retry") {
   return {
     commandId: randomUUID(),
     family: "run" as const,
@@ -109,7 +113,6 @@ function retryCommand(run: RunRecord, clock: TestClock, type: "retry" | "cancel"
 
 function createUcpathSession() {
   let ticks = Date.parse(contactFixture.page.observedAt);
-  let failSecondMember = true;
   const persistence = new Map<string, ReturnType<typeof createDeterministicContactPersistence>>();
   const lookup = new Map<string, string>(PEOPLE.map(person => [person.label, person.emplId]));
   return () => {
@@ -139,14 +142,12 @@ function createUcpathSession() {
           employeeStatus: "active" as const, hdh: true, hrStatus: "Active", startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "" };
         return SearchPersonOrgOutputSchema.parse({ results: [selected], selection: { status: "resolved", selected, candidateEids: [emplId] } });
       },
-      readEmergencyContacts: (input: Parameters<typeof base.readEmergencyContacts>[0]) => driverFor(input.emplId, input.expectedName).readEmergencyContacts(input),
-      stageEmergencyContact: async (input: Parameters<typeof base.stageEmergencyContact>[0], plan: Parameters<typeof base.stageEmergencyContact>[1]) => {
-        if (input.emplId === "10800001" && failSecondMember) {
-          failSecondMember = false;
-          throw new Error("fixture-member-prepare-refused");
-        }
-        return driverFor(input.emplId, input.expectedName).stageEmergencyContact(input, plan);
+      readEmergencyContacts: async (input: Parameters<typeof base.readEmergencyContacts>[0]) => {
+        if (input.emplId === PEOPLE[1].emplId) throw new UcpathContactRefusedError("unexpected-contact-page");
+        return driverFor(input.emplId, input.expectedName).readEmergencyContacts(input);
       },
+      stageEmergencyContact: (input: Parameters<typeof base.stageEmergencyContact>[0], plan: Parameters<typeof base.stageEmergencyContact>[1]) =>
+        driverFor(input.emplId, input.expectedName).stageEmergencyContact(input, plan),
       saveEmergencyContact: (input: Parameters<typeof base.saveEmergencyContact>[0], capability: Parameters<typeof base.saveEmergencyContact>[1]) =>
         driverFor(input.emplId, input.expectedName).saveEmergencyContact(input, capability),
       read: (id: Parameters<typeof base.read>[0]) => id === UCPATH_CONTACT_DISPLAYED_NAME && active !== undefined ? active.driver.read(id) : base.read(id),
@@ -268,19 +269,23 @@ async function seedFinishedEmergencyContactBatch(env: Awaited<ReturnType<typeof 
     const workbookReferences = [{ entry: 1, libraryId: roster.libraryId, sheetId: "people", expectedVersion: workbooks.read(roster.libraryId).version }];
     const parentRun = canonical.start(emergencyContactModule.descriptor, submission, { dryRun: false, workbookReferences });
     const signal = new AbortController().signal;
+    const settleRoot = async () => {
+      for (let step = 0; step < 20; step += 1) {
+        const current = database.authority.runs.get(parentRun.envelope.runId); assert.ok(current);
+        if (current.lifecycle.state === "terminal") {
+          assert.equal(current.lifecycle.outcome, "done");
+          return current;
+        }
+        await canonical.step(parentRun, signal);
+      }
+      throw new Error("batch must settle");
+    };
     await canonical.execute(parentRun, signal);
     const ocrRun = database.authority.runs.listChildren(parentRun.envelope.runId).find(child => child.envelope.workflow === "ocr");
     assert.ok(ocrRun);
     assert.equal(ocrRun.lifecycle.state, "parked-gate");
     approveOcrReview(env, ocrRun, readings);
-    for (let step = 0; database.authority.runs.get(parentRun.envelope.runId)?.lifecycle.state !== "terminal"; step += 1) {
-      assert.ok(step < 20, "batch must settle");
-      await canonical.step(parentRun, signal);
-    }
-    const settledRoot = database.authority.runs.get(parentRun.envelope.runId);
-    assert.ok(settledRoot);
-    if (settledRoot.lifecycle.state !== "terminal") throw new Error(`expected terminal root, got ${settledRoot.lifecycle.state}`);
-    assert.equal(settledRoot.lifecycle.outcome, "done");
+    const settledRoot = await settleRoot();
     const members = database.authority.runs.listChildren(parentRun.envelope.runId).filter(child => child.envelope.workflow === "emergency-contact-member");
     const doneMember = members.find(member => member.lifecycle.state === "terminal" && member.lifecycle.outcome === "done");
     const failedMember = members.find(member => member.lifecycle.state === "terminal" && member.lifecycle.outcome === "failed");
@@ -288,8 +293,15 @@ async function seedFinishedEmergencyContactBatch(env: Awaited<ReturnType<typeof 
     assert.ok(failedMember);
     const failedFiling = database.authority.runs.listChildren(doneMember.envelope.runId).find(child => child.envelope.workflow === "onbase" && child.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed");
     assert.ok(failedFiling);
-    return { root: settledRoot, doneMember, failedMember, failedFiling };
-  } finally { await manager.closeAll("worker-stop"); }
+    return {
+      root: settledRoot, doneMember, failedMember, failedFiling, settleRoot,
+      step: () => canonical.step(parentRun, signal),
+      async [Symbol.asyncDispose]() { await manager.closeAll("worker-stop"); },
+    };
+  } catch (error) {
+    await manager.closeAll("worker-stop");
+    throw error;
+  }
 }
 
 function approveOcrReview(
@@ -393,7 +405,7 @@ async function assertRunReadsServe(env: Awaited<ReturnType<typeof openComposedDa
   const failures: string[] = [];
   const read = async (path: string, check: (value: unknown) => void) => {
     try {
-      const response = await fetch(`${origin}${path}`, { headers: { origin } });
+      const response = await fetch(`${origin}${path}`, { headers: { origin, connection: "close" } });
       const body = await response.text();
       if (response.status !== 200) throw new Error(`status ${String(response.status)}: ${body}`);
       const parsed: unknown = JSON.parse(body);
@@ -412,6 +424,18 @@ async function assertRunReadsServe(env: Awaited<ReturnType<typeof openComposedDa
   assert.deepEqual(failures, []);
 }
 
+async function assertFailedMemberLogs(env: Awaited<ReturnType<typeof openComposedDashboard>>, member: RunRecord) {
+  const { runId, enqueuedAt, workflow: workflowId, attempt, traceId } = member.envelope;
+  const origin = `http://127.0.0.1:${String(env.dashboard.port)}`;
+  const { panel } = await measureRunDetailReads(origin, runId, searchPartitionDay(new Date(enqueuedAt)));
+  assert.equal(panel.value.detail.rowRevision, member.version, "Logs must serve the settled attempt");
+  const snapshot = runPanelSnapshot({ runId, workflowId, attempt, traceId, rowRevision: member.version }, panel.value);
+  const { steps } = projectRunLogs(snapshot, { artifactUrl: id => `/artifacts/${id}` });
+  const failure = steps.flatMap(step => step.entries).find(entry => entry.kind === "decision" && entry.decision.state === "failed");
+  assert.ok(failure?.kind === "decision");
+  assert.match(failure.decision.message ?? "", /UCPath did not show the Emergency Contact page/u);
+}
+
 function releaseClaimedRuns(lifecycle: CommandKernelDependencies["lifecycle"], claimedRuns: RunRecord[]) {
   for (const held of claimedRuns.splice(0)) {
     const claim = runClaim(held);
@@ -426,7 +450,8 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
   const env = await openComposedDashboard();
   const claimedRuns: RunRecord[] = [];
   try {
-    const { root, doneMember, failedMember, failedFiling } = await seedFinishedEmergencyContactBatch(env);
+    await using batch = await seedFinishedEmergencyContactBatch(env);
+    const { root, doneMember, failedMember, failedFiling } = batch;
     const { context, clock, kernel, kernelDeps } = env;
     const { database } = context;
     await assertChildStartsRefused(env);
@@ -467,6 +492,18 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
     claimedRuns.push(await assertRetriedChildClaimPreflight(env, retriedMember, 2));
     releaseClaimedRuns(kernelDeps.lifecycle, claimedRuns);
     await assertRunReadsServe(env, [failedMember.envelope.runId, retriedMember.envelope.runId, root.envelope.runId]);
+
+    const execution = await batch.step();
+    assert.equal(execution.run.envelope.runId, retriedMember.envelope.runId);
+    assert.equal(execution.outcome.state, "failed");
+    const pausedRoot = database.authority.runs.get(root.envelope.runId); assert.ok(pausedRoot);
+    assert.equal(pausedRoot.pause?.state, "paused");
+    const resumed = kernel.execute(retryCommand(pausedRoot, clock, "resume"));
+    assert.equal(resumed.state, "applied", JSON.stringify(resumed));
+    await batch.settleRoot();
+    const settledMember = database.authority.runs.get(retriedMember.envelope.runId); assert.ok(settledMember);
+    await assertFailedMemberLogs(env, failedMember);
+    await assertFailedMemberLogs(env, settledMember);
   } finally {
     releaseClaimedRuns(env.kernelDeps.lifecycle, claimedRuns);
     await env.close();
