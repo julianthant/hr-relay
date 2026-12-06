@@ -7,7 +7,6 @@ import { NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { plan1Stores } from "../../../support/fixtures/plan1-operation-workflows.js";
 import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
 import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
-import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 
 const world = createRunExecutorTestWorld();
 afterEach(world.cleanup);
@@ -37,17 +36,12 @@ async function delegatedBatch() {
     assert.equal(result.state, "applied", JSON.stringify(result));
     return result;
   };
-  const claimNext = (workflow: string) => {
-    const runtime = database.authority.runtimeConfig.get();
-    assert.ok(runtime);
-    const { workerId } = testAdmittedWorker(database, h.deps.clock, { path, workflow, poolIndex: 1,
-      browserSystems: h.deps.stores.stores.flatMap(store => store.kind === "browser" ? [store.namespace] : []) });
-    const claimed = execution.lifecycle.claimNext({ commandId: randomUUID(), workflow, workerId, runtimeConfig: { generation: runtime.generation,
-      settingsRevision: runtime.settingsRevision, settingsFingerprint: runtime.settingsFingerprint, configFingerprint: runtime.configFingerprint } });
-    assert.ok((claimed.state === "applied" || claimed.state === "applied-already") && "run" in claimed, JSON.stringify(claimed));
-    return claimed.run.envelope.runId;
+  const step = async () => {
+    const stepped = await execution.step(root, world.SIGNAL);
+    assert.equal(stepped.outcome.state, "done", stepped.run.envelope.runId);
+    return stepped.run.envelope.runId;
   };
-  return { rootId, cascadeId, independentId, run, pause, operator, claimNext };
+  return { rootId, cascadeId, independentId, run, pause, operator, step };
 }
 
 describe("Resume on a batch root clears its delegated children's restart pauses", () => {
@@ -62,7 +56,9 @@ describe("Resume on a batch root clears its delegated children's restart pauses"
       assert.equal(batch.run(runId).pause, undefined, runId);
     }
     assert.equal(batch.run(batch.cascadeId).lifecycle.state, "queued");
-    assert.ok([batch.cascadeId, batch.independentId].includes(batch.claimNext(batch.run(batch.cascadeId).envelope.workflow)));
+    const claimed = [await batch.step(), await batch.step(), await batch.step()];
+    assert.deepEqual(new Set(claimed), new Set([batch.rootId, batch.cascadeId, batch.independentId]));
+    assert.ok(claimed.indexOf(batch.independentId) < claimed.indexOf(batch.rootId));
   });
 
   it("a child held by Pause all resumes with its batch", async () => {
@@ -90,6 +86,6 @@ describe("Resume on a batch root clears its delegated children's restart pauses"
     assert.equal(batch.run(batch.rootId).pause, undefined);
     assert.equal(batch.run(batch.cascadeId).pause, undefined);
     assert.equal(batch.run(batch.independentId).pause?.state, "paused");
-    assert.equal(batch.claimNext(batch.run(batch.cascadeId).envelope.workflow), batch.cascadeId);
+    assert.equal(await batch.step(), batch.cascadeId);
   });
 });
