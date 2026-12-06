@@ -4,7 +4,6 @@ import type { Page } from "playwright";
 import { afterEach, describe, it, vi } from "vitest";
 import { downloadSharePointWorkbook, parseSharePointWorkbookLink, SharePointDownloadError } from "../../../../../src/backend/systems/sharepoint/driver/interpreter.js";
 import { BrowserLoginError, type SystemLoginContext } from "../../../../../src/backend/systems/browser-shared/login-contract.js";
-import { createParentLoginMutex } from "../../../../../src/backend/runtime/browser/parent-login-mutex.js";
 import { createSystemSessionTestWorld } from "../../../../support/helpers/backend/system-session-world.js";
 import { sharePointBrowserTransport } from "../../../../../src/backend/processing/providers/sharepoint-browser-transport.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
@@ -170,12 +169,10 @@ async function world(options: Options = {}) {
     },
   } as unknown as Page;
   const assertCurrent = options.assertCurrent ?? original.context.assertCurrent;
-  return { context: { ...original.context, page, assertCurrent, withDuoSigningScope: async <T>(_token: unknown, run: () => Promise<T>) => { scopes++; return run(); } },
-    requests, cleanup, chunkCounts, original, scopes: () => scopes, controllers: () => controllerCount,
-    download: (withLogin?: SystemLoginContext["withLogin"]) => downloadSharePointWorkbook({ ...original.context, page, assertCurrent,
-      ...(withLogin === undefined ? {} : { withLogin }),
-      withDuoSigningScope: async <T>(_token: unknown, run: () => Promise<T>) => { scopes++; return run(); },
-    }, parseSharePointWorkbookLink(options.fileName === "Book.csv" ? LINK.replace("Book.xlsx", "Book.csv") : LINK, ORIGIN), sharePointBrowserTransport) };
+  const context = { ...original.context, page, assertCurrent, withDuoSigningScope: async <T>(_token: unknown, run: () => Promise<T>) => { scopes++; return run(); } };
+  return { context, requests, cleanup, chunkCounts, original, scopes: () => scopes, controllers: () => controllerCount,
+    download: (withLogin?: SystemLoginContext["withLogin"]) => downloadSharePointWorkbook({ ...context, ...(withLogin === undefined ? {} : { withLogin }) },
+      parseSharePointWorkbookLink(options.fileName === "Book.csv" ? LINK.replace("Book.xlsx", "Book.csv") : LINK, ORIGIN), sharePointBrowserTransport) };
 }
 
 describe("canonical SharePoint workbook links", () => {
@@ -260,29 +257,13 @@ describe("authenticated SharePoint downloads", () => {
     }
   });
 
-  it("uses the real opaque Duo gate and shared UCSD helpers after the Microsoft realm step", async () => {
-    const f = await world({ cold: true });
-    await f.download();
+  it("takes the parent login turn before the Microsoft realm step and the Duo gate", async () => {
+    const f = await world({ cold: true }), loginStarted = vi.fn();
+    await f.download(async run => { assert.deepEqual(f.original.harness.actions(), []); loginStarted(); return run(); });
+    assert.equal(loginStarted.mock.calls.length, 1);
     assert.equal(f.scopes(), 1); assert.ok(f.cleanup.includes("realm-fill"));
     assert.equal(f.original.harness.filled().length, 2);
     assert.ok(f.original.harness.actions().includes("click:sso-submit"));
-  });
-
-  it("waits behind an OnBase sign-in before starting the manual Sync sign-in", async () => {
-    const f = await world({ cold: true }), acquire = createParentLoginMutex();
-    const releaseOnbase = await acquire(f.context.signal), waiting = Promise.withResolvers<void>();
-    const download = f.download(async run => {
-      waiting.resolve();
-      const release = await acquire(f.context.signal);
-      try { return await run(); } finally { release(); }
-    });
-    try {
-      await Promise.race([waiting.promise, download]);
-      assert.deepEqual(f.original.harness.actions(), []);
-      assert.equal(f.scopes(), 0);
-    } finally { releaseOnbase(); }
-    assert.equal((await download).name, "Book.xlsx");
-    assert.equal(f.scopes(), 1);
   });
 
   it("accepts a plain exact account identity and bounded CSV media", async () => {

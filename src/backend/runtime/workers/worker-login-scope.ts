@@ -12,7 +12,7 @@ export class WorkerLoginReleaseError extends BrowserSessionClosureUnprovedError 
 export function createWorkerLoginScope(signal: AbortSignal) {
   let release: (() => Promise<void>) | undefined;
   return {
-    async acquire(authentication: BrowserAuthenticationHandle) {
+    acquire: async (authentication: BrowserAuthenticationHandle) => {
       release ??= await authentication.acquireLogin?.(signal);
       signal.throwIfAborted();
     },
