@@ -16,7 +16,7 @@ import { createRoot } from "react-dom/client";
 import { vi } from "vitest";
 import { SessionPanel, showEnded } from "../../../support/helpers/dashboard/sessions-host.js";
 import assert from "node:assert/strict";
-import { it } from "vitest";
+import { it, onTestFinished } from "vitest";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { CommandExecutor, type CommandExecutionScope } from "../../../../src/dashboard/app/commands/command-executor.js";
 import { createSessionPreviewPort, sessionCommandEffect, type SessionCommandBinding, type SessionPreviewRequest } from "../../../../src/dashboard/surfaces/sessions/session-preview-command-model.js";
@@ -700,7 +700,6 @@ it("distinguishes an intentionally stopped worker after restart from a crashed w
   }
 });
 
-/** A failed card whose Retry reply is lost in transit: the command reached the server, the answer never came back. */
 async function lostRetry(options: { audit?: (command: CommandRequest) => unknown; serverEffect?: (h: ReturnType<typeof harness>) => void } = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const h = harness(); const card = h.day().workerCards[0];
@@ -709,43 +708,44 @@ async function lostRetry(options: { audit?: (command: CommandRequest) => unknown
   const { audit } = options;
   if (audit) h.auditBy((commandId: string) => { const sent = h.sent.find(command => command.commandId === commandId); return sent ? audit(sent) : { state: "unavailable" }; });
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
+  onTestFinished(async () => {
+    try { await act(async () => root.unmount()); }
+    finally { host.remove(); vi.unstubAllGlobals(); }
+  });
   const render = () => act(async () => root.render(createElement(SessionPanelWithToasts, { catalog, binding: h.binding(), open: true, onOpenChange() {} })));
   const text = () => document.body.textContent ?? "";
   const retry = () => document.querySelector<HTMLButtonElement>('button[aria-label="Restart"]');
   const toasts = () => [...document.querySelectorAll('[data-slot="toast"]')].filter(toast => (toast.textContent ?? "").includes("Couldn't restart this worker."));
   await render(); await showEnded();
   const button = retry(); assert(button && !button.disabled);
+  const cardLabel = button.closest("article")?.getAttribute("aria-label"); assert(cardLabel);
+  const mountedCard = () => [...host.querySelectorAll("article")].find(card => card.getAttribute("aria-label") === cardLabel);
   const dayBeforeClick = h.day(); const getsBeforeClick = h.gets.length;
   await act(async () => button.click());
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
   assert.doesNotMatch(text(), /Check outcome/);
   assert.equal(h.sent.length, 1);
   const command = h.sent[0]; assert(command.family === "worker-browser" && command.type === "retry-worker");
-  const finish = async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); };
-  return { h, card, command, render, text, retry, toasts, dayBeforeClick, getsBeforeClick, finish };
+  return { h, card, command, render, text, retry, toasts, dayBeforeClick, getsBeforeClick, mountedCard };
 }
 const rejected = (command: CommandRequest) => ({ state: "recorded", request: command, result: { state: "rejected", commandId: command.commandId, code: "invalid-state", message: "WORKER_START_FAILED" } });
 const anyToasts = () => document.querySelectorAll('[data-slot="toast"]').length;
 
 it("recovers a Retry whose reply was lost from its audited rejection: one toast, controls released, no resend", async () => {
-  const { h, render, text, retry, toasts, dayBeforeClick, getsBeforeClick, finish } = await lostRetry({ audit: rejected });
-  try {
-    await settled(() => { assert.equal(toasts().length, 1); assert.equal(retry()?.disabled, false); });
-    assert.equal(h.day(), dayBeforeClick, "the served day was never changed"); assert.equal(h.gets.length, getsBeforeClick, "a rejection needs no day read");
-    assert.doesNotMatch(text(), /Check outcome/); assert.equal(anyToasts(), 1); assert.equal(h.sent.length, 1);
-    await render(); await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-    assert.equal(h.day(), dayBeforeClick); assert.equal(toasts().length, 1); assert.equal(h.sent.length, 1);
-  } finally { await finish(); }
+  const { h, render, text, retry, toasts, dayBeforeClick, getsBeforeClick } = await lostRetry({ audit: rejected });
+  await settled(() => { assert.equal(toasts().length, 1); assert.equal(retry()?.disabled, false); });
+  assert.equal(h.day(), dayBeforeClick, "the served day was never changed"); assert.equal(h.gets.length, getsBeforeClick, "a rejection needs no day read");
+  assert.doesNotMatch(text(), /Check outcome/); assert.equal(anyToasts(), 1); assert.equal(h.sent.length, 1);
+  await render(); await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  assert.equal(h.day(), dayBeforeClick); assert.equal(toasts().length, 1); assert.equal(h.sent.length, 1);
 });
 
 it("settles a lost Retry once its audit is recorded during the read-back, with one toast", async () => {
-  const { h, command, text, retry, toasts, finish } = await lostRetry();
-  try {
-    assert(retry()?.disabled, "the control stays locked while its result is read back");
-    h.audit(rejected(command));
-    await settled(() => { assert.equal(toasts().length, 1); assert.equal(retry()?.disabled, false); });
-    assert.doesNotMatch(text(), /Check outcome/); assert.equal(anyToasts(), 1); assert.equal(h.sent.length, 1);
-  } finally { await finish(); }
+  const { h, command, text, retry, toasts } = await lostRetry();
+  assert(retry()?.disabled, "the control stays locked while its result is read back");
+  h.audit(rejected(command));
+  await settled(() => { assert.equal(toasts().length, 1); assert.equal(retry()?.disabled, false); });
+  assert.doesNotMatch(text(), /Check outcome/); assert.equal(anyToasts(), 1); assert.equal(h.sent.length, 1);
 });
 
 it("recovers a lost Retry reply from its audited success without resending", async () => {
@@ -753,23 +753,25 @@ it("recovers a lost Retry reply from its audited success without resending", asy
     const { endedAt: _endedAt, stopReason: _stopReason, ...running } = h.day().workerCards[0];
     h.setDay(DashboardDayWireSchema.parse({ ...h.day(), workerCards: [{ ...running, state: "idle", controls: basis(NEXT_LIFETIME) }] }));
   };
-  const { h, text, retry, finish } = await lostRetry({ serverEffect: restart, audit: command => ({ state: "recorded", request: command, result: applied(command) }) });
-  try {
-    await settled(() => assert.equal(retry()?.disabled ?? false, false));
-    assert.doesNotMatch(text(), /Check outcome/); assert.equal(anyToasts(), 0); assert.equal(h.sent.length, 1);
-  } finally { await finish(); }
+  const { h, text, retry, mountedCard } = await lostRetry({ serverEffect: restart, audit: command => ({ state: "recorded", request: command, result: applied(command) }) });
+  await settled(() => {
+    const restarted = mountedCard();
+    assert(restarted, "the restarted worker is still visible in the mounted panel");
+    assert.equal(restarted.querySelector("header span")?.textContent, "Idle");
+    assert.equal(restarted.querySelector('button[aria-label="Restart"]') === null, true);
+    assert.equal(retry()?.disabled ?? false, false);
+  });
+  assert.doesNotMatch(text(), /Check outcome/); assert.equal(anyToasts(), 0); assert.equal(h.sent.length, 1);
 });
 
 for (const [name, audit] of [["no audit is recorded", undefined], ["only another command's outcome is recorded", (command: CommandRequest) => {
   const copy = structuredClone(command); assert(copy.family === "worker-browser" && copy.type === "retry-worker");
   copy.target.lifetimeId = uuidOf(7999); return rejected(copy);
 }]] as const) it(`ends a lost Retry in one failure toast with the control released when ${name}`, async () => {
-  const { h, text, retry, toasts, dayBeforeClick, finish } = await lostRetry(audit === undefined ? {} : { audit });
-  try {
-    await settled(() => { assert.equal(toasts().length, 1); assert.equal(retry()?.disabled, false); });
-    assert.doesNotMatch(text(), /Check outcome/); assert.equal(anyToasts(), 1);
-    assert.equal(h.day(), dayBeforeClick); assert.equal(h.sent.length, 1);
-  } finally { await finish(); }
+  const { h, text, retry, toasts, dayBeforeClick } = await lostRetry(audit === undefined ? {} : { audit });
+  await settled(() => { assert.equal(toasts().length, 1); assert.equal(retry()?.disabled, false); });
+  assert.doesNotMatch(text(), /Check outcome/); assert.equal(anyToasts(), 1);
+  assert.equal(h.day(), dayBeforeClick); assert.equal(h.sent.length, 1);
 });
 
 it("shows the served last values of a settled worker, sign-in, wait activity, unavailable reasons and an unbuildable sibling", () => {
