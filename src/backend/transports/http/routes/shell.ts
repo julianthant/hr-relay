@@ -42,7 +42,7 @@ function laneJson(body: string): Response {
   return new Response(body, { headers: { "content-type": "application/json" } });
 }
 
-export function registerShellRoutes(app: DashboardApp, deps: ShellRouteDeps): void {
+function registerReadRoutes(app: DashboardApp, deps: ShellRouteDeps): void {
   app.get("/api/v1/application-lifecycle", c => {
     if (deps.applicationLifecycle === undefined) throw new SectionUnavailableError("Application lifecycle is unavailable");
     return c.json(deps.applicationLifecycle.snapshot());
@@ -62,7 +62,15 @@ export function registerShellRoutes(app: DashboardApp, deps: ShellRouteDeps): vo
     const query = parseCrossDateSearchRouteQuery(c.req.url);
     return deps.searchPage === undefined ? c.json(deps.search.search(query)) : laneJson(await deps.searchPage(query, c.req.raw.signal));
   });
+}
 
+export function registerShellRoutes(app: DashboardApp, deps: ShellRouteDeps): void {
+  registerReadRoutes(app, deps);
+  registerExportRoutes(app, deps);
+  registerStreamRoute(app, deps);
+}
+
+function registerExportRoutes(app: DashboardApp, deps: ShellRouteDeps): void {
   app.post("/api/v1/exports/search", async c=>{
     if(deps.searchMetadataExports===undefined)throw new SectionUnavailableError("search metadata export is unavailable");
     return deps.searchMetadataExports.export(await c.req.json(), c.req.raw.signal);
@@ -87,7 +95,15 @@ export function registerShellRoutes(app: DashboardApp, deps: ShellRouteDeps): vo
       },
     });
   });
+}
 
+export function registerShellRoutes(app: DashboardApp, deps: ShellRouteDeps): void {
+  registerReadRoutes(app, deps);
+  registerExportRoutes(app, deps);
+  registerStreamRoute(app, deps);
+}
+
+function registerStreamRoute(app: DashboardApp, deps: ShellRouteDeps): void {
   app.get("/events/v1", async (c) => {
     const query = StreamQuerySchema.parse(rawRouteQuery(c.req.url));
     const connectionId = randomUUID();
@@ -110,5 +126,10 @@ export function registerShellRoutes(app: DashboardApp, deps: ShellRouteDeps): vo
       },
     });
   });
+}
 
+export function registerShellRoutes(app: DashboardApp, deps: ShellRouteDeps): void {
+  registerReadRoutes(app, deps);
+  registerExportRoutes(app, deps);
+  registerStreamRoute(app, deps);
 }

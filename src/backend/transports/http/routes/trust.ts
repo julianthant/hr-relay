@@ -24,7 +24,7 @@ const BundleAttachmentPathSchema = BundlePathSchema.extend({ artifactId: Artifac
 const ArtifactPathSchema = z.strictObject({ artifactId: ArtifactIdSchema });
 const SectionPathSchema = z.strictObject({ runId: RunIdSchema, section: SectionNameSchema.or(z.literal("explain")) });
 
-export function registerTrustRoutes(app: DashboardApp, deps: TrustRouteDeps): void {
+function registerBundleRoutes(app: DashboardApp, deps: TrustRouteDeps): void {
   // Failure responses are private evidence too. Install after the capture Host
   // gate so a phone request still receives the byte-identical unrouted refusal.
   app.use("/api/v1/diagnostic-bundles/*", async (c, next) => {
@@ -76,6 +76,9 @@ export function registerTrustRoutes(app: DashboardApp, deps: TrustRouteDeps): vo
     });
   });
 
+}
+
+function registerArtifactRoute(app: DashboardApp, deps: TrustRouteDeps): void {
   app.get("/artifacts/v1/:artifactId", async (c) => {
     const { artifactId } = ArtifactPathSchema.parse(c.req.param());
     if (deps.diagnosticBundles === undefined) {
@@ -108,6 +111,9 @@ export function registerTrustRoutes(app: DashboardApp, deps: TrustRouteDeps): vo
     });
   });
 
+}
+
+function registerSectionRoute(app: DashboardApp, deps: TrustRouteDeps): void {
   app.get("/api/v1/runs/:runId/:section", async (c) => {
     const { runId, section } = SectionPathSchema.parse(c.req.param());
     const { cursor } = RunSectionQuerySchema.parse(rawRouteQuery(c.req.url));
@@ -125,4 +131,10 @@ export function registerTrustRoutes(app: DashboardApp, deps: TrustRouteDeps): vo
       c.req.header("x-relay-tab"),
     ), 200, { "Content-Type": "application/json" });
   });
+}
+
+export function registerTrustRoutes(app: DashboardApp, deps: TrustRouteDeps): void {
+  registerBundleRoutes(app, deps);
+  registerArtifactRoute(app, deps);
+  registerSectionRoute(app, deps);
 }

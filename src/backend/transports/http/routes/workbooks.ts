@@ -44,12 +44,9 @@ function workbookPath<Value>(schema: z.ZodType<Value>, request: HonoRequest): Va
   return workbookRequest(schema, request.param());
 }
 
-export function registerWorkbookRoutes(app: DashboardApp, deps: WorkbooksRouteDeps): void {
-  const service = () => {
-    if (deps.workbooks === undefined) throw new WorkbookLibraryError("WORKBOOK_STORAGE_FAILED");
-    return deps.workbooks;
-  };
-  const workbookRead = <Wire extends object>(read: () => Wire, volatile = false) => {
+type WorkbookService = () => NonNullable<WorkbooksRouteDeps["workbooks"]>;
+function createWorkbookRead(service: WorkbookService) {
+  return <Wire extends object>(read: () => Wire, volatile = false) => {
     const cacheControl = "private, no-cache";
     const respond = createPositionedReadResponse<Wire>(cacheControl);
     return (c: Pick<Context, "res" | "json">) => {
@@ -62,6 +59,11 @@ export function registerWorkbookRoutes(app: DashboardApp, deps: WorkbooksRouteDe
       return withReadPosition === undefined ? serve(undefined) : withReadPosition(serve);
     };
   };
+}
+
+type WorkbookRead = ReturnType<typeof createWorkbookRead>;
+
+function registerReadRoutes(app: DashboardApp, service: WorkbookService, workbookRead: WorkbookRead): void {
   app.get("/api/v1/workbooks/list", c =>
     c.json(service().library.listWithType().map(({ record, typeId }) => WorkbookSummarySchema.parse({
       libraryId: record.libraryId, name: record.workbook.name, typeId,
@@ -74,6 +76,18 @@ export function registerWorkbookRoutes(app: DashboardApp, deps: WorkbooksRouteDe
     }))));
   app.get("/api/v1/workbooks/catalog", etag(), workbookRead(() => service().library.catalog(), true));
   app.get("/api/v1/workbooks/compatibility", etag(), workbookRead(() => service().library.compatibility(service().workflows)));
+  app.get("/api/v1/workbooks/:libraryId/library-actions/:operationId", c => {
+    const { libraryId, operationId } = workbookPath(OperationPathSchema, c.req);
+    return c.json(service().library.libraryActionStatus(libraryId, operationId));
+  });
+  app.get("/api/v1/workbooks/types", etag(), workbookRead(() => service().library.types()));
+  app.get("/api/v1/workbooks/:libraryId", c => {
+    const { libraryId } = workbookPath(LibraryPathSchema, c.req);
+    return c.json(encodeSavedWorkbook(service().library.read(libraryId)));
+  });
+}
+
+function registerWriteRoutes(app: DashboardApp, service: WorkbookService): void {
   app.post("/api/v1/workbooks/import", c => withWorkbookBody(c, WorkbookLibraryImportRequestSchema, async request =>
     c.json('source' in request ? await service().library.importSharePoint(request, c.req.raw.signal)
       : service().library.importWorkbook(request), 201)));
@@ -86,18 +100,9 @@ export function registerWorkbookRoutes(app: DashboardApp, deps: WorkbooksRouteDe
     return withWorkbookBody(c, WorkbookLibraryActionSchema, async request =>
       c.json(await service().library.libraryAction(libraryId, request, c.req.raw.signal)));
   });
-  app.get("/api/v1/workbooks/:libraryId/library-actions/:operationId", c => {
-    const { libraryId, operationId } = workbookPath(OperationPathSchema, c.req);
-    return c.json(service().library.libraryActionStatus(libraryId, operationId));
-  });
   app.post("/api/v1/workbooks", c => withWorkbookBody(c, WorkbookCreateRequestSchema, request =>
     c.json(encodeSavedWorkbook(service().library.create(decodeEditableWorkbook(request.workbook))), 201)));
-  app.get("/api/v1/workbooks/types", etag(), workbookRead(() => service().library.types()));
   app.post("/api/v1/workbooks/types", c => withWorkbookBody(c, WorkbookTypeSchema, request => c.json(service().library.putType(request))));
-  app.get("/api/v1/workbooks/:libraryId", c => {
-    const { libraryId } = workbookPath(LibraryPathSchema, c.req);
-    return c.json(encodeSavedWorkbook(service().library.read(libraryId)));
-  });
   app.post("/api/v1/workbooks/:libraryId/save", c => {
     const { libraryId } = workbookPath(LibraryPathSchema, c.req);
     return withWorkbookBody(c, WorkbookSaveRequestSchema, request =>
@@ -108,4 +113,13 @@ export function registerWorkbookRoutes(app: DashboardApp, deps: WorkbooksRouteDe
     return withWorkbookBody(c, WorkbookCopyMappingRequestSchema, request =>
       c.json(encodeSavedWorkbook(service().library.copyMapping(libraryId, request.expectedVersion, request.worksheetId))));
   });
+}
+
+export function registerWorkbookRoutes(app: DashboardApp, deps: WorkbooksRouteDeps): void {
+  const service: WorkbookService = () => {
+    if (deps.workbooks === undefined) throw new WorkbookLibraryError("WORKBOOK_STORAGE_FAILED");
+    return deps.workbooks;
+  };
+  registerReadRoutes(app, service, createWorkbookRead(service));
+  registerWriteRoutes(app, service);
 }
