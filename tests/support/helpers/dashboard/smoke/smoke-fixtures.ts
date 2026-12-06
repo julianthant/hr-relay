@@ -1,3 +1,5 @@
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, test as base, type Page } from "@playwright/test";
 import { MOCK_DIST_DIR } from "../served-fixtures/bundle.js";
 import { startSeededServer, type SeededServer } from "../served-fixtures/seeded-bff.js";
@@ -32,6 +34,7 @@ interface TestFixtures {
   failures: PageFailures;
   dashboard: DashboardPage;
   seeded: SeededServer;
+  failureScreenshot: undefined;
 }
 
 export const test = base.extend<TestFixtures>({
@@ -51,6 +54,14 @@ export const test = base.extend<TestFixtures>({
       allow: pattern => { allowed.push(pattern); },
     });
     expect(seen.filter(entry => !allowed.some(pattern => pattern.test(entry))), "unexpected page diagnostics").toEqual([]);
+  }, { auto: true }],
+  // CI uploads this folder, so a failed spec keeps its last frame and a passing one saves none.
+  failureScreenshot: [async ({ page }, use, testInfo) => {
+    await use();
+    if (testInfo.status === testInfo.expectedStatus || page.isClosed()) return;
+    const folder = join(import.meta.dirname, "../../../../smoke/.output/states");
+    await mkdir(folder, { recursive: true });
+    await page.screenshot({ path: join(folder, `failed-${testInfo.project.name}-${testInfo.testId}.png`) });
   }, { auto: true }],
   dashboard: async ({ page, seeded }, use) => {
     await use(new DashboardPage(page, seeded));
