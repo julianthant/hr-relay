@@ -21,7 +21,6 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/chatgpt-status-fixture.ts` | Parses synthetic account states into the strict ChatGPT status envelope shared by dashboard tests. |
 | `helpers/predecessor-profile-credentials.ts` | Captures disposable profile credential custody and installs predecessor fixture bytes after closure; credential authentication runs only in the explicit installer callback. |
 | `helpers/backend/predecessor-separations-rerun.ts` | Owns a disposable persisted Separations parent and completed Kuali transaction for certified Rerun and stopped-upgrade proofs; caller owns cleanup. |
-| `helpers/node-child.ts` | Runs a TypeScript entry in a fresh process under a chosen runtime profile and returns the stderr of one that must refuse. |
 | `helpers/exclusive-session-leases.ts` | deferred isolated SQLite authority for exclusive browser-session lease tests |
 | `helpers/browser/fake-onbase-page.ts` | synthetic OnBase import/retrieval page with exact filters and saved-PDF evidence |
 | `fixtures/backend/dashboard-lane-reads.ts` | lane-read fixtures (sleeping, cached, process-fact, history, write and stuck-transaction reads) and the lane entry that serves them beside Relay's reads |

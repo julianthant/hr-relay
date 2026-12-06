@@ -2,7 +2,8 @@ import { mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { refusedStderr } from "../../support/helpers/node-child.js";
+import { currentApplicationDataHostFacts, installedApplicationDataWorkspace, PREVIEW_FOLDER_MARKERS } from "../../../src/backend/app/config/launch-workspace.js";
+import { refusedStderr } from "./node-child.js";
 
 const scenariosPath = join(import.meta.dirname, "../../../scripts/seeds/scenarios.ts");
 
@@ -24,6 +25,20 @@ it("the scenario seeder refuses a non-empty store and leaves it untouched", asyn
     expect(await refusedStderr([scenariosPath, "empty", directory], "development")).toContain("preview-store-holds-unmarked-content");
     expect(readdirSync(directory)).toEqual(["existing.txt"]);
   });
+});
+
+it("the scenario seeder refuses a marked store that already holds files", async () => {
+  await inFreshDirectory(async directory => {
+    writeFileSync(join(directory, PREVIEW_FOLDER_MARKERS.store), "");
+    writeFileSync(join(directory, "existing.txt"), "keep");
+    expect(await refusedStderr([scenariosPath, "empty", directory], "development")).toContain("preview-seed-store-not-empty");
+    expect(readdirSync(directory).sort()).toEqual([PREVIEW_FOLDER_MARKERS.store, "existing.txt"]);
+  });
+});
+
+it("the scenario seeder refuses the installed profile workspace", async () => {
+  const installed = installedApplicationDataWorkspace(currentApplicationDataHostFacts(), "production");
+  expect(await refusedStderr([scenariosPath, "empty", installed], "development")).toContain("preview-store-must-be-a-canonical-temporary-directory");
 });
 
 it.each([["unknown scenario", ["nope", "/tmp/x"]], ["missing directory", ["empty"]], ["extra argument", ["empty", "/tmp/x", "more"]]])(

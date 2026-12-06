@@ -1,17 +1,18 @@
 import { readdirSync, rmSync } from "node:fs";
 import { expect, it } from "vitest";
-import { REFUSAL_CASES, refusalProbePath } from "../../../scripts/seeds/refusal-probe.js";
-import { runEntry } from "../../../support/helpers/node-child.js";
+import { refusalProbePath, REFUSALS } from "../../../scripts/seeds/refusal-probe.js";
+import { runEntry } from "../../../scripts/seeds/node-child.js";
 
 const archives = (directory: string): string[] => readdirSync(directory, { recursive: true, encoding: "utf8" })
   .filter(entry => entry.includes("imported-history"));
 
-it.each(REFUSAL_CASES)("seedPreviewHistory refuses the %s destination and writes no archive", async refusal => {
+it.each(Object.entries(REFUSALS))("seedPreviewHistory refuses the %s destination with %s and writes no archive", async (refusal, expected) => {
   const { stdout } = await runEntry([refusalProbePath, refusal], "development");
   const line = stdout.split("\n").find(row => row.startsWith("refusal-result ")) ?? "";
-  const [directory = "", name] = line.slice("refusal-result ".length).split(" ");
-  expect(directory).not.toBe("");
-  expect(name).toMatch(/Error$/u);
-  expect(archives(directory)).toEqual([]);
-  rmSync(directory, { recursive: true, force: true });
+  const [directory = "", ...message] = line.slice("refusal-result ".length).split(" ");
+  try {
+    expect(directory).not.toBe("");
+    expect(message.join(" ")).toContain(expected);
+    expect(archives(directory)).toEqual([]);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });
