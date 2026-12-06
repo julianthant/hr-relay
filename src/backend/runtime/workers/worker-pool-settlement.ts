@@ -20,7 +20,7 @@ export async function settleWorkerExit(fact: WorkerExitFact, port: Pick<WorkerPr
   settleRuns: () => void | Promise<void>): Promise<ExitSettlement> {
   const failures: unknown[] = [];
   try { if (port.reconcileExit !== undefined) await port.reconcileExit(fact); } catch (error) { failures.push(error); }
-  if (failures.every(error => error instanceof WorkerExitLogUnreconciledError)) {
+  if (!failures.some(error => !(error instanceof WorkerExitLogUnreconciledError))) {
     try { await settleRuns(); } catch (error) { failures.push(error); }
   }
   if (failures.length === 0) return { fact, state: "settled" };

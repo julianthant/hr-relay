@@ -77,6 +77,13 @@ function readClaimedRun(authority: RunExecutionAuthority, runId: RunRecord["enve
   return current;
 }
 
+async function claimPastSettledCancellations(claimNext: WorkerLoopDependencies["claimNext"], request: WorkerClaimRequest,
+  sessions: WorkerSessionManager): Promise<RunMutationOutcome | WorkerPreflightRefusal> {
+  const claimed = await claimNext(request, sessions);
+  return claimed.state === "refused" && claimed.refusal.reason === "none-eligible" && claimed.refusal.cancellationSettled === true
+    ? await claimPastSettledCancellations(claimNext, request, sessions) : claimed;
+}
+
 export interface WorkerLoopDependencies {
   readonly flushDiagnostics?: () => Promise<void>;
   readonly debugEvents?: import("../execution/run-execution-contract.js").RunExecutorDependencies["debugEvents"];
@@ -342,7 +349,7 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
         now: instant(),
         ...(configFingerprint === undefined ? {} : { configFingerprint }),
       };
-      const claimed = await deps.claimNext(claimRequest, sessions);
+      const claimed = await claimPastSettledCancellations(deps.claimNext, claimRequest, sessions);
       if (claimed.state === "preflight-refused") {
         preflightRefusal = WorkerPreflightRefusalSchema.parse(claimed);
         if (refusalStreak > 0 && lastRefusal !== undefined && lastRefusal.refusal.code === preflightRefusal.code
@@ -365,7 +372,6 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
         continue;
       }
       if (claimed.state === "refused" && claimed.refusal.reason === "none-eligible") {
-        if (claimed.refusal.cancellationSettled === true) continue;
         clearRefusal();
         if (!idle) recordTransition("worker-idle");
         idle = true;
