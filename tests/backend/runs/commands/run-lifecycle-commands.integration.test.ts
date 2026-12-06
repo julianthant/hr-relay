@@ -390,19 +390,26 @@ function assertMemberRetryHeldBehindFiling(env: Awaited<ReturnType<typeof openCo
 
 async function assertRunReadsServe(env: Awaited<ReturnType<typeof openComposedDashboard>>, runIds: readonly string[]) {
   const origin = `http://127.0.0.1:${String(env.dashboard.port)}`;
-  const read = async (path: string) => {
-    const response = await fetch(`${origin}${path}`, { headers: { origin } });
-    const body = await response.text();
-    assert.equal(response.status, 200, `${path}: ${body}`);
-    const parsed: unknown = JSON.parse(body);
-    return parsed;
+  const failures: string[] = [];
+  const read = async (path: string, check: (value: unknown) => void) => {
+    try {
+      const response = await fetch(`${origin}${path}`, { headers: { origin } });
+      const body = await response.text();
+      if (response.status !== 200) throw new Error(`status ${String(response.status)}: ${body}`);
+      const parsed: unknown = JSON.parse(body);
+      check(parsed);
+    } catch (error: unknown) {
+      const cause = error instanceof Error && error.cause instanceof Error ? ` (${error.cause.message})` : "";
+      failures.push(`${path}: ${error instanceof Error ? error.message : String(error)}${cause}`);
+    }
   };
   for (const runId of runIds) {
-    assert.equal(RunDetailWireSchema.parse(await read(`/api/v1/runs/${runId}`)).runId, runId);
-    assert.equal(RunPanelBatchSchema.parse(await read(`/api/v1/runs/panels?ids=${runId}`))[0]?.detail.runId, runId);
-    assert.equal(RunDetailSectionResponseSchema.parse(await read(`/api/v1/runs/${runId}/logs`)).section, "logs");
-    ItemAttemptHistoryResponseSchema.parse(await read(`/api/v1/runs/${runId}/attempt-history`));
+    await read(`/api/v1/runs/${runId}`, value => assert.equal(RunDetailWireSchema.parse(value).runId, runId));
+    await read(`/api/v1/runs/panels?ids=${runId}`, value => assert.equal(RunPanelBatchSchema.parse(value)[0]?.detail.runId, runId));
+    await read(`/api/v1/runs/${runId}/logs`, value => assert.equal(RunDetailSectionResponseSchema.parse(value).section, "logs"));
+    await read(`/api/v1/runs/${runId}/attempt-history`, value => { ItemAttemptHistoryResponseSchema.parse(value); });
   }
+  assert.deepEqual(failures, []);
 }
 
 function releaseClaimedRuns(lifecycle: CommandKernelDependencies["lifecycle"], claimedRuns: RunRecord[]) {
