@@ -83,10 +83,14 @@ it("keeps the exact instance members of an issued admission", () => {
 it("keeps the exact facet members of an issued admission", () => {
   const admission = RuntimeAdmission.syntheticFixture(":memory:");
   try {
+    assert.deepEqual(Object.getOwnPropertyNames(admission).sort(), Object.keys(FACETS).sort());
+    assert.deepEqual(Object.keys(admission), []);
     for (const [facet, members] of Object.entries(FACETS)) {
       const value: unknown = Reflect.get(admission, facet);
       assert.ok(typeof value === "object" && value !== null && Object.isFrozen(value), facet);
+      assert.deepEqual(Object.getOwnPropertyNames(value).sort(), members, facet);
       assert.deepEqual(Object.keys(value).sort(), members, facet);
+      for (const name of members) assert.equal(typeof Reflect.get(value, name), "function", `${facet}.${name}`);
     }
   } finally { admission.release(); }
 });

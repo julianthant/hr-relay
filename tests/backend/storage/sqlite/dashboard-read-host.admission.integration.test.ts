@@ -163,12 +163,20 @@ it("refuses a read-write open and every assertion a read lane does not answer", 
     admission.assertProfileRuntime();
 
     const classMembers = Object.keys(Object.getOwnPropertyDescriptors(RuntimeAdmission.prototype)).filter(member => member !== "constructor");
-    const facets = { checks: admission.checks } as const;
+    const facets = Object.entries(Object.getOwnPropertyDescriptors(admission)).flatMap(([name, descriptor]) => {
+      const value: unknown = descriptor.value;
+      return typeof value === "object" && value !== null ? [{ name, facet: value }] : [];
+    });
+    assert.ok(facets.some(entry => entry.name === "checks"));
     const members: readonly { owner: object; member: string }[] = [...classMembers.map(member => ({ owner: admission, member })),
-      ...Object.values(facets).flatMap(facet => Object.keys(facet).map(member => ({ owner: facet, member })))];
+      ...facets.flatMap(({ facet }) => Object.getOwnPropertyNames(facet).map(member => ({ owner: facet, member })))];
     for (const member of READ_MEMBERS) {
-      assert.ok(members.some(entry => entry.member === member), member);
-      assert.equal(Object.getOwnPropertyDescriptor(admission, member), undefined, member);
+      const entry = members.find(candidate => candidate.member === member);
+      assert.ok(entry, member);
+      if (entry.owner === admission) { assert.equal(Object.getOwnPropertyDescriptor(admission, member), undefined, member); continue; }
+      const value: unknown = Reflect.get(entry.owner, member);
+      assert.equal(typeof value, "function", member);
+      try { if (typeof value === "function") Reflect.apply(value, entry.owner, []); } catch (error) { assert.ok(!(error instanceof ReadLaneWriteRefusedError && error.member === member), member); }
     }
     const refused = members.filter(entry => !READ_MEMBERS.includes(entry.member));
     assert.ok(refused.length > 20);

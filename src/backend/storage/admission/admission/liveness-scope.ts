@@ -52,16 +52,16 @@ export function assertCredentialRead(self: RuntimeAdmission): void {
   if (r.scope === "profile" || r.scope === "profile-initialization") assertCurrentProfileAccess(self);
 }
 
-export /** The checkpoint-only connection: only the read lane its host designated may open the store read-write, and only to checkpoint. */
-function assertCheckpointOnlyDatabase(self: RuntimeAdmission, path: string): void {
+/** The checkpoint-only connection: only the read lane its host designated may open the store read-write, and only to checkpoint. */
+export function assertCheckpointOnlyDatabase(self: RuntimeAdmission, path: string): void {
   const r = recordOf(self);
   if (r.scope !== "read-lane") throw new Error("read-lane-checkpoint-admission-required");
   if (!r.readLaneCheckpoint) throw new ReadLaneWriteRefusedError("checkpoint-only");
   assertReadLanePath(self, path);
 }
 
-export /** Only a read lane opens the dashboard read-worker mode, and a read lane opens nothing else. */
-function assertAuthorityOpenMode(self: RuntimeAdmission, openMode: string): void {
+/** Only a read lane opens the dashboard read-worker mode, and a read lane opens nothing else. */
+export function assertAuthorityOpenMode(self: RuntimeAdmission, openMode: string): void {
   const r = recordOf(self);
   self.assertLive();
   const lane = openMode === "dashboard-read-worker-read-only-no-migrate";

@@ -60,14 +60,15 @@ export interface AdmissionRecord {
   readonly flatBackup: FlatBackupSource | undefined;
 }
 
-const records = new WeakMap<object, AdmissionRecord>();
+const records = new WeakMap<RuntimeAdmission, AdmissionRecord>();
 
-export function bindRecord(admission: object, record: AdmissionRecord): void {
+export function bindRecord(admission: RuntimeAdmission, record: AdmissionRecord): void {
+  if (records.has(admission)) throw new Error("runtime-admission: record already bound");
   records.set(admission, record);
 }
 
 /** The record of an issued admission; anything else is refused like a released admission. */
-export function recordOf(admission: object): AdmissionRecord {
+export function recordOf(admission: RuntimeAdmission): AdmissionRecord {
   const record = records.get(admission);
   if (record === undefined) throw new Error("runtime-admission: missing or released admission");
   return record;
