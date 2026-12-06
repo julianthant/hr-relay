@@ -1,4 +1,4 @@
-import type { AuthorityConnection } from "./authority-repositories/connection.js";
+import type { AuthorityConnection, AuthorityWriteReads } from "./authority-repositories/connection.js";
 import { createEvidenceReceiptRepositories } from "./authority-repositories/evidence-receipts.js";
 import { assertCommandIdentity, createCommandJournalRepositories } from "./authority-repositories/command-journal.js";
 import { createLifecycleCommandLookups } from "./authority-repositories/lifecycle-command-lookups.js";
@@ -7,6 +7,8 @@ import { bindNativeReads } from "./authority-repositories/native-reads.js";
 import { createRunOutcomeRepositories } from "./authority-repositories/run-outcome-records.js";
 import { createDelegationRepositories } from "./authority-repositories/delegation-dependencies.js";
 import { bindDelegationOperations } from "./authority-repositories/delegation-operations.js";
+import { createWriteRepositories } from "./authority-repositories/write-intents.js";
+import { createWriteIntentRows, isWorkerExecutionLost } from "./authority-repositories/write-intent-rows.js";
 import { createDelegationReadMemo } from "./authority-repositories/delegation-read-memo.js";
 import { createDiagnosticBundleRepository } from "./authority-repositories/diagnostic-bundles.js";
 import { createNotificationRepository } from "./authority-repositories/notifications.js";
@@ -37,7 +39,7 @@ import { DatabaseSync, backup as sqliteBackup, type SQLTagStore, type StatementS
 import { z } from "zod";
 import { ArtifactRefSchema,type ArtifactRef } from "../../../models/artifacts/artifacts.js";
 import { CHANGE_LOG_SCHEMA_VERSION, singletonChangeKeys, type ChangeEntry } from "./authority-change-log.js";
-import { AUTHORITY_TABLE_REGISTRY, AuthorityTableNameSchema, CHANGE_LOG_TABLE, RUN_REFERENCES_TABLE, AuthorityEvidenceSchemaUpgradeRecordSchema, AuthorityUpgradeRecordSchema, type AuthorityTableName, type RunRecordRefusal, type TableName } from "../../../models/config/authority.js";
+import { AUTHORITY_TABLE_REGISTRY, AuthorityTableNameSchema, CHANGE_LOG_TABLE, RUN_REFERENCES_TABLE, AuthorityEvidenceSchemaUpgradeRecordSchema, AuthorityUpgradeRecordSchema, type AuthorityTableName, type TableName } from "../../../models/config/authority.js";
 import { authorityUpgradeJournalOf } from "../../../rules/storage/upgrade-journal.js";
 import { LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import type { CredentialStore } from "../../../models/config/credential-store.js";
@@ -47,14 +49,13 @@ import { RunSearchRebuildRequestSchema } from "../../../models/dashboard/search-
 import { CalendarStoreQuerySchema, CalendarWireSchema, type CalendarWire } from "../../../models/dashboard/calendar.js";
 import { isQueueTopLevel } from "../../../models/dashboard/queue-parent.js";
 import { RunEnvelopeSchema } from "../../../models/run/envelope.js";
-import { ConfirmationPublicationSchema,confirmationPublicationFromRow,confirmedOperationTimeline,reconstructConfirmedOperation,type ConfirmationPublication } from "../../../models/events/confirmed-operation.js";
+import { ConfirmationPublicationSchema,confirmedOperationTimeline,reconstructConfirmedOperation } from "../../../models/events/confirmed-operation.js";
 import { TimelineEventRecordSchema, TimelinePageRequestSchema, timelineAppendContent, type TimelineEventRecord, type TimelineRepository } from "../../../models/events/timeline.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { LogoutOperationSchema,ProfileDatabaseBindingSchema,type LogoutOperation } from "../../../models/profiles/profile.js";
 import { completionFromAuthorization } from "../../../models/run/completion.js";
 import { RunDeleteInputSchema,type DeletedRunRecord } from "../../../models/run/deleted-run.js";
 import { PredecessorRunRecordSchema,RunRecordSchema,runClaim,runTransitionViolation,type PredecessorRunRecord,type RunRecord } from "../../../models/run/record.js";
-import { repeatEvidenceDigest } from "../../../models/run/rerun.js";
 import { RunResultRecordSchema, readRunPreviewResult, createRunTerminalEvidenceResult, deriveCheckpointOutputDigest, deriveCheckpointProvenanceDigest, deriveTerminalFailureDigest, terminalDelegationDependencyRecord, terminalGateDependencyRecord, terminalEvidenceResult, type RunResultRecord } from "../../../models/run/result.js";
 import { RunSessionRecordSchema } from "../../../models/run/session.js";
 import { FailureTerminalAuthorizationRecordSchema,TerminalAuthorizationRecordSchema,type TerminalAuthorizationRecord } from "../../../models/run/terminal-authorization.js";
@@ -117,17 +118,15 @@ import { openDashboardLogReader } from "./profile-local-databases.js";
 import { readDashboardLogPage } from "../events/timeline-reader.js";
 import { createWorkbookLibraryRepository } from "./workbook-library-repository.js";
 import { hasOnlyInitialWorkbookType } from "./workbook-migrations.js";
-import { DryRunWriteSafetyCountsSchema } from "../../../models/trust/dry-run-scenario.js";
 import { RunEvidenceReceiptSchema } from "../../../models/trust/evidence.js";
 import { FailureRecordSchema,failureCauseNames,settledWriteState,type FailureRecord } from "../../../models/trust/failure.js";
 import { RunCheckpointRecordSchema, checkpointLookupKey } from "../../../models/workflow/checkpoint.js";
 import { GateResultRecordSchema } from "../../../models/workflow/gates.js";
-import { BrowserSystemIdSchema, CommandIdSchema, FingerprintSchema, IsoInstantSchema, ItemIdSchema, LOCAL_OPERATOR_ACTOR_ID, RunIdSchema, RunSessionIdSchema, TraceIdSchema, WorkerIdSchema, WorkflowIdSchema, WriteIntentIdSchema } from "../../../rules/identity/ids.js";
+import { CommandIdSchema, IsoInstantSchema, ItemIdSchema, LOCAL_OPERATOR_ACTOR_ID, RunIdSchema, RunSessionIdSchema, TraceIdSchema, WorkerIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import { DuoCeremonyLeaseRecordSchema, isDuoCeremonyLeaseLive, type DuoCeremonyLeaseRecord } from "../../../rules/sessions/duo-ceremony-lease.js";
 import { localDatePart,systemClock,type Clock } from "../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { IdempotencyKeySchema,WriteAttemptRecordSchema,WriteIntentRecordSchema,type WriteAttemptRecord,type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
-import type { WriteEvent } from "../../../rules/write-safety/write-transitions.js";
+import { WriteAttemptRecordSchema,WriteIntentRecordSchema,type WriteAttemptRecord,type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import { mintDuoCeremonyLeaseToken, retireDuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
 import { assertWorkflowRunResultAuthorization,workflowDelegationAccounting,descriptorRuntimeNodes,type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { assertCredentialCopyResourcesClosed, assertLogoutResourcesClosed } from "../maintenance/profile-custody.js";
@@ -144,13 +143,13 @@ import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGR
 import { AuthorityCopyInspectionSchema, type AuthorityCopyInspection, type SpanAuthorityReadSnapshot, type SpanAuthorityRunRoot } from "./recovery-contracts.js";
 import { FailureTerminalizationReportSchema, FailureTerminalizationRequestSchema, SuccessTerminalizationReportSchema, SuccessTerminalizationRequestSchema, type FailureTerminalizationReport, type SuccessTerminalizationReport } from "./run-terminal-contracts.js";
 import type { ArtifactOutboxStorageRecord } from "./storage-records.js";
-import { applyWriteTransition, AtomicWriteCommitInputSchema, AtomicWriteCommitReportSchema, PermanentWriteResolutionSchema, ResolvedParkedWriteAbsenceInputSchema, ResolvedParkedWriteCommitInputSchema, WriteFenceInputSchema, WriteFenceRecordsSchema, WriteIntentParkRequestSchema, WriteIntentRetrySettlementRequestSchema, WriteRecheckParkRequestSchema, WriteRecheckRequestSchema, WriteRefenceInputSchema, type AtomicWriteCommitReport, type PermanentWriteResolution } from "./write-commit-contracts.js";
+import { AtomicWriteCommitInputSchema, AtomicWriteCommitReportSchema, ResolvedParkedWriteAbsenceInputSchema, ResolvedParkedWriteCommitInputSchema, WriteFenceRecordsSchema, type AtomicWriteCommitReport } from "./write-commit-contracts.js";
 import { type ChangeLogReader, changeLogHighWater, CHANGE_LOG_RETAINED_ENTRIES, readAuthorityChanges, validateAuthorityChanges, readSingletonImage, changeLogBaseline, validateAuthorityStore, admitChanges, CHANGE_LOG_PRUNE_INTERVAL_MS } from "./authority-change-admission.js";
 import { readIntPragma, AuthorityDatabaseOptionsSchema, type AuthorityDatabaseOpenModeSchema, existingDatabaseLocation, errorMessage, inspectionTableNames, readMetaRow, parseDiagnosticPageCount, readTextPragma, optimizeAuthorityPlanner, AUTHORITY_WAL_SIZE_LIMIT_BYTES, AuthorityMetaSchema, sqliteChanges, AuthoritySchemaInspectionSchema, CountRowSchema, configureWritableConnection, tableNames, type MetaRowSchema } from "./authority-connection.js";
 import { inspectStoredData, CredentialContextRequiredError, AuthoritySchemaVersionError, AuthorityFormatUnsupportedError, type StartupFailureClassification, isSqliteDamage, AuthorityWriterBusyError, AuthoritySnapshotChangedError } from "./authority-errors.js";
 import { assertNativeSchema, checkSqliteIntegrity, assertReadLaneDatabase, upgradeInspections, type VerifiedUpgradeImage, type NativeInspection, inspectNativeAuthority, QuickCheckRowSchema, assertPublishedAssistantNumbering, normalizedNativeSchema, expectedNativeSchema, nonProjectionFingerprint, runSearchDefinitions, startupImageDigest, authorityContentFingerprint, inspectStoppedTransaction, commitVerifiedUpgrade, inspectNormalAuthority, inspectOpenDatabase, checkInspectionPragmas, observeReadonlyStartupFile, sameStartupFile } from "./authority-inspection.js";
 import type { AuthorityRepositories, AuthorityWriteCommitHooks, AuthorityTerminalizationHooks, AuthorityLifecycleHooks, SlowOperationHook, EarlierRunEvents, PendingLogoutServices, ImmutableInsertResult, CanonicalRunClaimOutcome, RunRepository } from "./authority-repositories.js";
-import { inspectionRunReader, readTimelineRun, assertTimelineOwner, INSPECTED_TIMELINE_KINDS, readRunPages, assertTerminalEvidenceOwner, timelineEvidenceRepositories, assertConfirmationPublication, authenticateStoredWriteResolution, assertRefreshedReceiptSettlement, authenticateStoredResolutionAudit, readConfirmationPublication, authenticatedPublicationDeletion } from "./authority-run-evidence.js";
+import { inspectionRunReader, readTimelineRun, assertTimelineOwner, INSPECTED_TIMELINE_KINDS, readRunPages, assertTerminalEvidenceOwner, timelineEvidenceRepositories, assertConfirmationPublication, authenticateStoredWriteResolution, assertRefreshedReceiptSettlement, authenticateStoredResolutionAudit } from "./authority-run-evidence.js";
 import { readManagedArtifactReferencesFromDatabase, maintenanceInventory, browserProfileInventory, requireStoppedUpgradeSource, flatQueuedRunCancellationInventory, withDirectReaderAdmission, inspectExistingDatabaseReadOnly, type AuthorityReadIdentitySnapshot, inspectAuthorityReadIdentityReadOnly, inspectSpanRunAuthorityReadOnly } from "./authority-stopped-reads.js";
 import { validateAuthorityRecordSchemas, invariantQueries, unreleasedQuitHoldSql } from "./authority-stored-rows.js";
 import { fixedLayoutAppSettings, readAuthorityUpgradeJournal, type StartupLogoutConversion, startupLogoutConversionBrand, startupLogoutConversions, convertedLogoutOperation, verifiedEvidenceSchemaRecords, evidenceSchemaPlanDigest, assertAuthorityUpgradeAppend, migrateStoppedAuthority, readAuthorityUpgradeRecords, fixedLayoutSettingsSnapshots, assertFixedLayoutPublications, fixedLayoutUnchangedAuthorityFingerprint, fixedLayoutChangedAuthorityTables, FixedLayoutSettingsSnapshotRowSchema } from "./authority-upgrades.js";
@@ -307,6 +306,16 @@ export class AuthorityDatabase implements Disposable {
   readonly #delegation = bindDelegationOperations(() => this.authority);
   readonly #delegationReads = createDelegationReadMemo({ prepare: sql => this.#database.prepare(sql), delegation: this.#delegation,
     transactionMode: () => this.#transactionDepth === 0 ? undefined : this.#transactionMode, savepointRollbacks: () => this.#savepointRollbacks });
+  readonly #writeReads: AuthorityWriteReads = {
+    readRun: runId => this.#readRunRow(runId), workerSlot: workerId => this.authority.workerSlots.get(workerId),
+    authenticDescendantHome: (run, homeWorkflow) => authenticateDescendantHome(this.authority, run, homeWorkflow),
+    assertCurrentExecution: (runId, claim) => { this.#assertCurrentExecution(runId, claim); },
+    getCommand: commandId => this.authority.commands.get(commandId), getCommandAudit: auditId => this.authority.commandAudits.get(auditId),
+  };
+  readonly #writeRows = createWriteIntentRows({ prepare: sql => this.#database.prepare(sql), writeReads: this.#writeReads,
+    readRecord: (table, key, schema) => this.#readRecord(table, key, schema), parseNativeRow: (table, row, schema) => this.#parseNativeRow(table, row, schema),
+    authorityWrite: (table, operation) => this.#authorityWrite(table, operation), withAuthorityTransaction: work => this.withAuthorityTransaction(work),
+    markAuthorityDirty: () => { this.#authorityDirty = true; } });
   #savepointRollbacks = 0;
   #authorityDirty = false;
   #writeCommitHooks: AuthorityWriteCommitHooks | undefined;
@@ -479,6 +488,7 @@ export class AuthorityDatabase implements Disposable {
       readDelegationWaitState: (run) => this.#delegationReads.waitState(run),
       delegationSnapshotMemo: () => this.#delegationReads.snapshotMemo(),
       delegation: this.#delegation,
+      writeReads: this.#writeReads, writeRows: this.#writeRows, markAuthorityDirty: () => { this.#authorityDirty = true; },
       updateRunRow: (run) => { this.#writeRunRow(run, "update"); },
       transactionMode: () => this.#transactionDepth === 0 ? undefined : this.#transactionMode,
       readCommandRow: (commandId) => this.#readCommandRow(commandId),
@@ -1735,12 +1745,6 @@ export class AuthorityDatabase implements Disposable {
       || identity.dev !== this.#openedFileIdentity.device || identity.ino !== this.#openedFileIdentity.inode) throw new Error("profile-logout-native-source-changed");
     this.#admission.assertProfileRuntime();
     return Object.freeze({ database: fileIdentityObservation(this.#openedFileIdentity, { preserveSafeNumbers: true }) });
-  }
-
-  /** A lost owner's fence unwinds its own savepoint, never releasing it, then returns the refusal. */
-  #unwindLostFence(work: () => PermanentWriteResolution): PermanentWriteResolution {
-    try { return this.withAuthorityTransaction(work); }
-    catch (error) { if (error instanceof WriteFenceLost) return error.resolution; throw error; }
   }
 
   #failNativeClosure(errors: readonly unknown[]): never {
@@ -3059,7 +3063,7 @@ export class AuthorityDatabase implements Disposable {
       throw new Error("confirmed-history-checkpoint-outcome-mismatch");
     }
     return this.withAuthorityTransaction(() => {
-      const next = this.#transitionWrite(parsed.writeIntentId, { generation: parsed.generation }, { type: "commit" });
+      const next = this.#writeRows.transitionWrite(parsed.writeIntentId, { generation: parsed.generation }, { type: "commit" });
       const { intent: currentIntent, attempt: currentAttempt } = next;
       WriteFenceRecordsSchema.parse({ intent: currentIntent, attempt: currentAttempt });
       this.#assertAtomicCommitMatchesIntent(parsed, currentIntent);
@@ -3093,9 +3097,9 @@ export class AuthorityDatabase implements Disposable {
         span: parsed.committedSpan, checkpoint, writeAttemptId: committedAttempt.writeAttemptId,
         recordedAt: this.#clock.now().toISOString() });
       const publication = ConfirmationPublicationSchema.parse({format:1,ledger:parsed.transaction,span:parsed.committedSpan,checkpoint,timeline:history});
-      this.#replaceWriteIntent(committedIntent,publication);
+      this.#writeRows.replaceIntent(committedIntent,publication);
       this.#writeCommitHooks?.afterStorageStep("intent-state");
-      this.#replaceWriteAttempt(committedAttempt);
+      this.#writeRows.replaceAttempt(committedAttempt);
       this.#writeCommitHooks?.afterStorageStep("attempt-state");
       this.authority.runCheckpoints.insert(checkpoint);
       this.#writeCommitHooks?.afterStorageStep("transaction-checkpoint");
@@ -3122,7 +3126,7 @@ export class AuthorityDatabase implements Disposable {
     const request = ResolvedParkedWriteCommitInputSchema.parse(input);
     const {commit,checkpoint,resolution} = request;
     return this.withAuthorityTransaction(()=>{
-      const next = this.#transitionWrite(commit.writeIntentId,{generation:commit.generation,version:request.expectedIntentVersion},{type:"resolve-present",resolution});
+      const next = this.#writeRows.transitionWrite(commit.writeIntentId,{generation:commit.generation,version:request.expectedIntentVersion},{type:"resolve-present",resolution});
       const {intent:current,attempt} = next;
       const run = this.#readRunRow(current.runId);
       if (current.status !== "parked" || run === undefined || run.lifecycle.state !== "running" || current.recheck?.commandId !== resolution.commandId
@@ -3143,7 +3147,7 @@ export class AuthorityDatabase implements Disposable {
       const history = confirmedOperationTimeline({ledger:commit.transaction,span:commit.committedSpan,checkpoint,
         writeAttemptId:attempt.writeAttemptId,recordedAt:this.#clock.now().toISOString()});
       const publication = ConfirmationPublicationSchema.parse({format:1,ledger:commit.transaction,span:commit.committedSpan,checkpoint,timeline:history});
-      this.#replaceWriteIntent(intent,publication);
+      this.#writeRows.replaceIntent(intent,publication);
       this.#writeCommitHooks?.afterStorageStep("intent-state");
       this.authority.runCheckpoints.insert(checkpoint);
       this.#writeCommitHooks?.afterStorageStep("transaction-checkpoint");
@@ -3153,7 +3157,7 @@ export class AuthorityDatabase implements Disposable {
       this.authority.timelineEvents.append(history);
       this.#writeCommitHooks?.afterStorageStep("timeline-event");
       assertConfirmationPublication(this.#database,history.payload.kind === "operation-confirmed" ? history.payload.facts.writeIntentId : "");
-      if (canonicalJsonStringify(this.#requireWriteAttempt(attempt.writeAttemptId)) !== canonicalJsonStringify(attempt)) throw new Error("parked-write-resolution-original-attempt-changed");
+      if (canonicalJsonStringify(this.#writeRows.requireAttempt(attempt.writeAttemptId)) !== canonicalJsonStringify(attempt)) throw new Error("parked-write-resolution-original-attempt-changed");
       return AtomicWriteCommitReportSchema.parse({state:"committed",intent,attempt,transaction:commit.transaction,committedSpan:commit.committedSpan});
     });
   }
@@ -3161,7 +3165,7 @@ export class AuthorityDatabase implements Disposable {
   settleResolvedParkedAbsence(input: unknown): WriteIntentRecord {
     const request = ResolvedParkedWriteAbsenceInputSchema.parse(input);
     return this.withAuthorityTransaction(()=>{
-      const next = this.#transitionWrite(request.writeIntentId,{generation:request.generation,version:request.expectedIntentVersion},{type:"resolve-absent",resolution:request.resolution});
+      const next = this.#writeRows.transitionWrite(request.writeIntentId,{generation:request.generation,version:request.expectedIntentVersion},{type:"resolve-absent",resolution:request.resolution});
       const {intent:current,attempt} = next;
       const run = this.#readRunRow(current.runId);
       if (current.status !== "parked" || run?.lifecycle.state !== "running" || run.cancelRequested === true || run.envelope.dryRun
@@ -3181,9 +3185,9 @@ export class AuthorityDatabase implements Disposable {
       const intent = WriteIntentRecordSchema.parse({...base,status:next.status,settlement:request.settlement,
         resolvedAt:request.resolution.resolvedAt,version:current.version+1,updatedAt:request.resolution.resolvedAt,resolution:request.resolution});
       authenticateStoredWriteResolution(this.#database,intent);
-      this.#replaceWriteIntent(intent);
+      this.#writeRows.replaceIntent(intent);
       this.#writeCommitHooks?.afterStorageStep("intent-state");
-      if (canonicalJsonStringify(this.#requireWriteAttempt(attempt.writeAttemptId)) !== canonicalJsonStringify(attempt)) throw new Error("parked-write-resolution-original-attempt-changed");
+      if (canonicalJsonStringify(this.#writeRows.requireAttempt(attempt.writeAttemptId)) !== canonicalJsonStringify(attempt)) throw new Error("parked-write-resolution-original-attempt-changed");
       return intent;
     });
   }
@@ -4044,246 +4048,7 @@ export class AuthorityDatabase implements Disposable {
       } }),
       settingsCurrent: settings.settingsCurrent,
       runtimeConfig: settings.runtimeConfig,
-      writeIntents: Object.freeze({
-        getPublication:(id:string)=> { assertConfirmationPublication(this.#database,id); return readConfirmationPublication(this.#database,id); },
-        authenticatedDeletion:(runId:string,publication:ConfirmationPublication)=>authenticatedPublicationDeletion(this.#database,runId,publication),
-        listByBusinessKey: (system: unknown, digest: unknown) => {
-          const rows = this.#database.prepare(`
-            SELECT * FROM write_intents WHERE system = ? AND
-              (json_extract(payload_json, '$.idempotencyKeyDigest') = ? OR
-               json_extract(payload_json, '$.occurrence.businessKeyDigest') = ?)
-            ORDER BY id
-          `).all(BrowserSystemIdSchema.parse(system), FingerprintSchema.parse(digest), FingerprintSchema.parse(digest));
-          return Object.freeze(rows.map((row) => this.#parseNativeRow("write_intents",row,WriteIntentRecordSchema)));
-        },
-        recordObservedPresent: (input: unknown) => {
-          const record = WriteIntentRecordSchema.parse(input);
-          if (record.status !== "observed-present") {
-            throw new Error(`recordObservedPresent requires observed-present status, received ${record.status}`);
-          }
-          return this.withAuthorityTransaction(() => {
-            this.#assertBusinessWriteAdmission(record);
-            const existing = this.#findPermanentWriteIntent(record.system, record.idempotencyKey);
-            if (existing !== undefined) {
-              return PermanentWriteResolutionSchema.parse({ state: "existing", intent: existing });
-            }
-            this.#insertWriteIntent(record);
-            return PermanentWriteResolutionSchema.parse({ state: "recorded-observed-present", intent: record });
-          });
-        },
-        fenceAttempt: (input: unknown) => {
-          const { intent, attempt, claim } = WriteFenceInputSchema.parse(input);
-          if (intent.status !== "attempting") throw new Error("write fence requires an attempting intent");
-          return this.#unwindLostFence(() => {
-            this.#assertBusinessWriteAdmission(intent);
-            const refusal = this.#writeFenceRefusal(intent, claim);
-            if (refusal !== undefined) return fenceRefusal(refusal);
-            const existing = this.#findPermanentWriteIntent(intent.system, intent.idempotencyKey);
-            if (existing !== undefined) {
-              return PermanentWriteResolutionSchema.parse({ state: "existing", intent: existing });
-            }
-            this.#insertWriteIntent(intent);
-            this.#insertWriteAttempt(attempt);
-            return PermanentWriteResolutionSchema.parse({ state: "fenced", intent, attempt });
-          });
-        },
-        refenceRetryable: (input: unknown) => {
-          const { expectedVersion, intent, attempt, claim } = WriteRefenceInputSchema.parse(input);
-          if (intent.status !== "attempting") {
-            throw new Error(`re-fence of ${intent.writeIntentId} must present an attempting intent, not ${intent.status}`);
-          }
-          return this.#unwindLostFence(() => {
-            const refusal = this.#writeFenceRefusal(intent, claim);
-            if (refusal !== undefined) return fenceRefusal(refusal);
-            const stored = this.#readWrite(intent.writeIntentId, {});
-            if (canonicalJsonStringify(stored.intent.status === "observed-present" ? null : stored.intent.occurrence ?? null)
-              !== canonicalJsonStringify(intent.occurrence ?? null)) {
-              throw new Error("re-fence may not change permanent occurrence authorization");
-            }
-            this.#assertBusinessWriteAdmission(intent);
-            const next = applyWriteTransition(stored.intent, stored.attempt, { type: "refence" });
-            const current = next.intent;
-            if (current.version !== expectedVersion) {
-              throw new Error(`write intent ${intent.writeIntentId} is at version ${String(current.version)}, not ${String(expectedVersion)}; the re-fence is stale`);
-            }
-            if (intent.status !== next.status || attempt.outcome.state !== next.outcome) {
-              throw new Error(`re-fence of ${intent.writeIntentId} must present a ${next.status}/${next.outcome} write`);
-            }
-            if (intent.generation !== current.generation + 1) {
-              throw new Error(`re-fence of ${intent.writeIntentId} must advance generation ${String(current.generation)} by exactly one, not to ${String(intent.generation)}`);
-            }
-            for (const [field, currentValue, nextValue] of [
-              ["system", current.system, intent.system],
-              ["idempotencyKey", current.idempotencyKey, intent.idempotencyKey],
-              ["idempotencyKeyDigest", current.idempotencyKeyDigest, intent.idempotencyKeyDigest],
-              ["workflowId", current.workflowId, intent.workflowId],
-              ["itemId", current.itemId, intent.itemId],
-              ["taskId", current.taskId, intent.taskId],
-              ["createdAt", current.createdAt, intent.createdAt],
-            ] as const) {
-              if (currentValue !== nextValue) {
-                throw new Error(`re-fence of ${intent.writeIntentId} may not change permanent ${field}`);
-              }
-            }
-            if (intent.version !== current.version + 1) {
-              throw new Error(`re-fence of ${intent.writeIntentId} must advance version ${String(current.version)} by exactly one`);
-            }
-            if (canonicalJsonStringify(intent.bindingProof) === canonicalJsonStringify(current.bindingProof)) {
-              throw new Error(`re-fence of ${intent.writeIntentId} must carry a FRESH binding proof; reusing generation ${String(current.generation)}'s proof is refused`);
-            }
-            this.#replaceWriteIntent(intent);
-            this.#insertWriteAttempt(attempt);
-            return PermanentWriteResolutionSchema.parse({ state: "fenced", intent, attempt });
-          });
-        },
-        requestRecheck: (input: unknown) => {
-          const request = WriteRecheckRequestSchema.parse(input);
-          return this.withAuthorityTransaction(() => {
-            const { intent: current, attempt } = this.#readWrite(request.writeIntentId, { generation: request.generation, version: request.expectedVersion });
-            if (current.status !== "parked" || current.recheck !== undefined) throw new Error("parked-write-recheck-parked-intent-required");
-            const run = this.#readRunRow(current.runId);
-            if (run?.lifecycle.state !== "parked-write" || run.version !== request.recheck.expectedRunVersion
-              || run.lifecycle.writeIntentId !== current.writeIntentId || run.lifecycle.intentGeneration !== current.generation) throw new Error("parked-write-recheck-run-mismatch");
-            const intent = WriteIntentRecordSchema.parse({ ...current, recheck: request.recheck,
-              version: current.version + 1, updatedAt: request.recheck.requestedAt });
-            authenticateParkedWriteRecheck(intent, attempt,
-              this.authority.commands.get(request.recheck.commandId), this.authority.commandAudits.get(request.recheck.auditId));
-            this.#replaceWriteIntent(intent);
-            return intent;
-          });
-        },
-        parkRecheck: (input: unknown) => {
-          const request = WriteRecheckParkRequestSchema.parse(input);
-          return this.withAuthorityTransaction(() => {
-            const { intent: current } = this.#readWrite(request.writeIntentId, { generation: request.generation, version: request.expectedVersion });
-            if (current.status !== "parked" || current.recheck?.commandId !== request.commandId) throw new Error("parked-write-recheck-request-mismatch");
-            const { recheck: _recheck, ...base } = current;
-            const intent = WriteIntentRecordSchema.parse({ ...base, parkedCode: request.code, message: request.message,
-              authorityReason: request.authorityReason, version: current.version + 1, updatedAt: request.now });
-            this.#replaceWriteIntent(intent);
-            return intent;
-          });
-        },
-        parkAttempt: (input: unknown) => {
-          const request = WriteIntentParkRequestSchema.parse(input);
-          return this.withAuthorityTransaction(() => {
-            const next = this.#transitionWrite(request.writeIntentId, { generation: request.generation, version: request.expectedVersion },
-              { type: "park", code: request.code });
-            const { intent: current, attempt: currentAttempt } = next;
-            const parked = WriteIntentRecordSchema.parse({
-              ...current,
-              status: next.status,
-              parkedCode: request.code,
-              message: request.message,
-              authorityReason: request.authorityReason,
-              version: current.version + 1,
-              updatedAt: request.now,
-            });
-            const parkedAttempt = WriteAttemptRecordSchema.parse({
-              ...currentAttempt,
-              outcome: {
-                state: next.outcome,
-                code: request.code,
-                message: request.message,
-                authorityReason: request.authorityReason,
-              },
-              recordedAt: request.now,
-            });
-            this.#replaceWriteIntent(parked);
-            this.#replaceWriteAttempt(parkedAttempt);
-            return parked;
-          });
-        },
-        settleRetryable: (input: unknown) => {
-          const request = WriteIntentRetrySettlementRequestSchema.parse(input);
-          return this.withAuthorityTransaction(() => {
-            const next = this.#transitionWrite(request.writeIntentId, { generation: request.generation, version: request.expectedVersion },
-              { type: "settle-safe-to-retry" });
-            const { intent: current, attempt: currentAttempt } = next;
-            const { parkedCode: _parkedCode, message: _message, authorityReason: _authorityReason, ...base } = {
-              parkedCode: undefined,
-              message: undefined,
-              authorityReason: undefined,
-              ...current,
-            };
-            const retryable = WriteIntentRecordSchema.parse({
-              ...base,
-              status: next.status,
-              settlement: request.settlement,
-              resolvedAt: request.now,
-              version: current.version + 1,
-              updatedAt: request.now,
-            });
-            const settledAttempt = WriteAttemptRecordSchema.parse({
-              ...currentAttempt,
-              outcome: { state: next.outcome, settlement: request.settlement },
-              recordedAt: request.now,
-            });
-            this.#replaceWriteIntent(retryable);
-            this.#replaceWriteAttempt(settledAttempt);
-            return retryable;
-          });
-        },
-        get: (writeIntentId: string) => this.#readRecord("write_intents", writeIntentId, WriteIntentRecordSchema),
-        findByPermanentKey: (system: unknown, idempotencyKey: unknown) => this.#findPermanentWriteIntent(
-          BrowserSystemIdSchema.parse(system),
-          IdempotencyKeySchema.parse(idempotencyKey),
-        ),
-        listAttemptingByItem: (input: unknown) => {
-          const request = z.strictObject({ workflowId: WorkflowIdSchema, itemId: ItemIdSchema }).parse(input);
-          const rows = this.#database.prepare(`
-            SELECT * FROM write_intents
-            WHERE status = 'attempting'
-              AND json_extract(payload_json, '$.workflowId') = ?
-              AND json_extract(payload_json, '$.itemId') = ?
-            ORDER BY id
-          `).all(request.workflowId, request.itemId);
-          return Object.freeze(rows.map((row) => {
-            const intent = this.#parseNativeRow("write_intents",row,WriteIntentRecordSchema);
-            if (intent.status !== "attempting") throw new Error("attempting intent index disagrees with its record");
-            return intent;
-          }));
-        },
-        listByRun: (runId: string) => {
-          const rows = this.#database.prepare(`
-            SELECT * FROM write_intents
-            WHERE json_extract(payload_json, '$.runId') = ?
-            ORDER BY created_at, id
-          `).all(RunIdSchema.parse(runId));
-          return Object.freeze(rows.map((row) => this.#parseNativeRow("write_intents",row,WriteIntentRecordSchema)));
-        },
-        countDryRunEvidenceByRun: (runId: string) => {
-          const parsedRunId = RunIdSchema.parse(runId);
-          const count = (sql: string): number => CountRowSchema.parse(
-            this.#database.prepare(sql).get(parsedRunId),
-          ).count;
-          return DryRunWriteSafetyCountsSchema.parse({
-            writeIntents: count(`
-              SELECT count(*) AS count FROM write_intents
-              WHERE json_extract(payload_json, '$.runId') = ?
-            `),
-            writeAttempts: count(`
-              SELECT count(*) AS count FROM write_attempts AS attempt
-              JOIN write_intents AS intent ON intent.id = attempt.intent_id
-              WHERE json_extract(intent.payload_json, '$.runId') = ?
-            `),
-            confirmedOperations: count(`
-              SELECT count(*) AS count FROM run_evidence
-              WHERE run_id = ? AND json_extract(payload_json, '$.payload.kind') = 'operation-confirmed'
-            `),
-          });
-        },
-      }),
-      writeAttempts: Object.freeze({
-        get: (writeAttemptId: string) => this.#readRecord("write_attempts", writeAttemptId, WriteAttemptRecordSchema),
-        listByIntent: (writeIntentId: string) => {
-          const rows = this.#database.prepare(`
-            SELECT * FROM write_attempts WHERE intent_id = ? ORDER BY generation
-          `).all(WriteIntentIdSchema.parse(writeIntentId));
-          return Object.freeze(rows.map((row) => this.#parseNativeRow("write_attempts",row,WriteAttemptRecordSchema)));
-        },
-      }),
-
+      ...createWriteRepositories(this.#repositoryConnection),
       generatedArtifacts: generated,
       artifactOutbox: generated.outbox,
       artifactSinkHeads: generated.heads,
@@ -4974,157 +4739,6 @@ export class AuthorityDatabase implements Disposable {
     });
   }
 
-
-
-
-
-  #requireWriteIntent(writeIntentId: string): WriteIntentRecord {
-    const current = this.#readRecord("write_intents", writeIntentId, WriteIntentRecordSchema);
-    if (current === undefined) throw new Error(`write intent ${writeIntentId} does not exist`);
-    return current;
-  }
-
-  #readWrite(writeIntentId: string, expected: Readonly<{ generation?: number; version?: number }>) {
-    const current = this.#requireWriteIntent(writeIntentId);
-    if (expected.generation !== undefined && current.generation !== expected.generation) {
-      throw new Error(`write intent ${writeIntentId} is at generation ${String(current.generation)}, not ${String(expected.generation)}; the transition is stale`);
-    }
-    if (expected.version !== undefined && current.version !== expected.version) {
-      throw new Error(`write intent ${writeIntentId} is at version ${String(current.version)}, not ${String(expected.version)}; the transition is stale`);
-    }
-    return Object.freeze({ intent: current,
-      attempt: current.status === "observed-present" ? undefined : this.#requireWriteAttempt(current.currentAttemptId) });
-  }
-
-  #transitionWrite(writeIntentId: string, expected: Readonly<{ generation?: number; version?: number }>, event: WriteEvent) {
-    const { intent, attempt } = this.#readWrite(writeIntentId, expected);
-    return applyWriteTransition(intent, attempt, event);
-  }
-
-  #requireWriteAttempt(writeAttemptId: string): WriteAttemptRecord {
-    const attempt = this.#readRecord("write_attempts", writeAttemptId, WriteAttemptRecordSchema);
-    if (attempt === undefined) throw new Error(`write attempt ${writeAttemptId} does not exist`);
-    return attempt;
-  }
-
-  #writeFenceRefusal(
-    intent: Extract<WriteIntentRecord, { status: "attempting" }>,
-    claim: z.infer<typeof RunClaimTokenSchema>,
-  ): RunRecordRefusal | undefined {
-    const run = this.#readRunRow(intent.runId);
-    const held = run === undefined ? undefined : runClaim(run);
-    if (held === undefined || held.workerId !== claim.workerId || held.claimGeneration !== claim.claimGeneration) {
-      return { reason: "lost" };
-    }
-    const slot = this.authority.workerSlots.get(claim.workerId);
-    if (run?.envelope.parent !== undefined && (slot === undefined || slot.retiredAt !== null
-      || !authenticateDescendantHome(this.authority, run, slot.workflow))) return { reason: "lost" };
-    if (run?.lifecycle.state !== "running" || run.cancelRequested === true || run.pause?.state === "requested"
-      || run.envelope.attempt !== intent.runAttempt) {
-      return { reason: "invalid-state" };
-    }
-    try { this.#assertCurrentExecution(intent.runId, claim); }
-    catch (error) {
-      if (isWorkerExecutionLost(error)) return { reason: "lost" };
-      throw error;
-    }
-    return undefined;
-  }
-
-  #assertBusinessWriteAdmission(intent: WriteIntentRecord): void {
-    const businessDigest = intent.status !== "observed-present" && intent.occurrence !== undefined
-      ? intent.occurrence.businessKeyDigest : intent.idempotencyKeyDigest;
-    const unresolved = this.authority.writeIntents.listByBusinessKey(intent.system, businessDigest)
-      .find((other) => other.idempotencyKey !== intent.idempotencyKey
-        && (other.status !== "committed" && other.status !== "observed-present"));
-    if (unresolved !== undefined) throw new Error("business key has an unresolved write occurrence");
-    if (intent.status !== "observed-present" && intent.occurrence !== undefined) {
-      const settled = this.authority.writeIntents.listByBusinessKey(intent.system, businessDigest)
-        .filter((other) => other.idempotencyKey !== intent.idempotencyKey
-          && (other.status === "committed" || other.status === "observed-present"));
-      if (settled.length !== intent.occurrence.baselineEvidence.length || settled.some((other) =>
-        !intent.occurrence?.baselineEvidence.some((proof) => proof.writeIntentId === other.writeIntentId
-          && proof.evidenceDigest === repeatEvidenceDigest(other, intent.occurrence?.protectedBindings)))) {
-        throw new Error("confirmation-required: repeat completion evidence changed before fence");
-      }
-    }
-  }
-
-  #findPermanentWriteIntent(system: string, idempotencyKey: string): WriteIntentRecord | undefined {
-    const row = this.#database.prepare(`
-      SELECT * FROM write_intents WHERE system = ? AND idempotency_key = ?
-    `).get(system, idempotencyKey);
-    if (row === undefined) return undefined;
-    return this.#parseNativeRow("write_intents",row,WriteIntentRecordSchema);
-  }
-
-  #insertWriteIntent(record: WriteIntentRecord): void {
-    if(record.status === "committed") throw new Error("confirmed-write-publication-required");
-    const json = canonicalJsonStringify(record);
-    this.#authorityWrite("write_intents", () => {
-      const existingById = this.#readRecord("write_intents", record.writeIntentId, WriteIntentRecordSchema);
-      if (existingById !== undefined) throw new Error(`write intent id ${record.writeIntentId} already exists with a different permanent key`);
-      const digestCollision = this.#database.prepare(`
-        SELECT system, idempotency_key FROM write_intents WHERE idempotency_key_digest = ?
-      `).get(record.idempotencyKeyDigest);
-      if (digestCollision !== undefined) {
-        throw new Error("write intent digest is already bound to a different permanent key");
-      }
-      const result = this.#database.prepare(`
-        INSERT INTO write_intents (
-          id, system, idempotency_key, idempotency_key_digest, status, generation, run_id, payload_json, publication_json, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
-      `).run(
-        record.writeIntentId,
-        record.system,
-        record.idempotencyKey,
-        record.idempotencyKeyDigest,
-        record.status,
-        record.generation,
-        "runId" in record ? record.runId : null,
-        json,
-        record.createdAt,
-        record.updatedAt,
-      );
-      return { result: undefined, changes: sqliteChanges(result.changes) };
-    });
-  }
-
-  #insertWriteAttempt(record: WriteAttemptRecord): void {
-    const json = canonicalJsonStringify(record);
-    this.#authorityWrite("write_attempts", () => {
-      const result = this.#database.prepare(`
-        INSERT INTO write_attempts (
-          id, intent_id, generation, run_id, payload_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?)
-      `).run(record.writeAttemptId, record.writeIntentId, record.generation, record.runId, json, record.recordedAt);
-      return { result: undefined, changes: sqliteChanges(result.changes) };
-    });
-  }
-
-  #replaceWriteIntent(record: WriteIntentRecord, publication?:ConfirmationPublication): void {
-    const publicationJson = publication === undefined ? null : canonicalJsonStringify(publication);
-    confirmationPublicationFromRow(record,publicationJson);
-    const result = this.#database.prepare(`
-      UPDATE write_intents
-      SET status = ?, generation = ?, run_id = ?, payload_json = ?, updated_at = ?, publication_json = ?
-      WHERE id = ? AND idempotency_key_digest = ? AND json_extract(payload_json,'$.version') = ?
-    `).run(record.status, record.generation, "runId" in record ? record.runId : null, canonicalJsonStringify(record), record.updatedAt, publicationJson, record.writeIntentId, record.idempotencyKeyDigest, record.version - 1);
-    const changes = sqliteChanges(result.changes);
-    if (changes !== 1) throw new Error(`write intent ${record.writeIntentId} atomic state update affected ${String(changes)} rows`);
-    this.#authorityDirty = true;
-  }
-
-  #replaceWriteAttempt(record: WriteAttemptRecord): void {
-    const result = this.#database.prepare(`
-      UPDATE write_attempts SET payload_json = ?, created_at = ?
-      WHERE id = ? AND intent_id = ? AND generation = ? AND json_extract(payload_json,'$.outcome.state')='attempting'
-    `).run(canonicalJsonStringify(record), record.recordedAt, record.writeAttemptId, record.writeIntentId, record.generation);
-    const changes = sqliteChanges(result.changes);
-    if (changes !== 1) throw new Error(`write attempt ${record.writeAttemptId} atomic state update affected ${String(changes)} rows`);
-    this.#authorityDirty = true;
-  }
-
   #assertAtomicCommitMatchesIntent(
     input: z.infer<typeof AtomicWriteCommitInputSchema>,
     intent: Exclude<WriteIntentRecord, { status: "observed-present" }>,
@@ -5174,20 +4788,4 @@ export class AuthorityDatabase implements Disposable {
 
   }
 
-}
-
-/** The owner check's refusal, or the typed refusal a caller raised from it with that refusal as its cause. */
-function isWorkerExecutionLost(error: unknown): boolean {
-  const lost = (value: unknown) => value instanceof WorkerControlRefusal && value.message === "worker-execution-lost";
-  return lost(error) || error instanceof Error && !(error instanceof AggregateError) && lost(error.cause);
-}
-
-class WriteFenceLost extends WorkerControlRefusal {
-  constructor(readonly resolution: PermanentWriteResolution) { super("worker-execution-lost"); }
-}
-
-function fenceRefusal(refusal: RunRecordRefusal): PermanentWriteResolution {
-  const resolution = PermanentWriteResolutionSchema.parse({ state: "refused", refusal });
-  if (refusal.reason === "lost") throw new WriteFenceLost(resolution);
-  return resolution;
 }

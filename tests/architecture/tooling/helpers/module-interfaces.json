@@ -656,7 +656,9 @@
         "src/backend/storage/sqlite/authority-repositories/run-outcome-records.ts",
         "src/backend/storage/sqlite/authority-repositories/run-sessions.ts",
         "src/backend/storage/sqlite/authority-repositories/start-plans.ts",
-        "src/backend/storage/sqlite/authority-repositories/worker-pools.ts"
+        "src/backend/storage/sqlite/authority-repositories/worker-pools.ts",
+        "src/backend/storage/sqlite/authority-repositories/write-intent-rows.ts",
+        "src/backend/storage/sqlite/authority-repositories/write-intents.ts"
       ],
       "frozenImports": []
     },
