@@ -4,7 +4,7 @@ import { ConfigSnapshotRecordSchema } from "../../../../models/config/snapshot.j
 import { RunRecordSchema, runClaim, type RunRecord } from "../../../../models/run/record.js";
 import { RunIdSchema } from "../../../../rules/identity/ids.js";
 import { interruptTransition } from "../../../../rules/runs/run-interrupt.js";
-import type { AuthorityRepositories } from "../authority-repositories.js";
+import type { AuthorityRepositories, CanonicalRunClaimOutcome } from "../authority-repositories.js";
 import { runRecordFromRow } from "../run-record-row.js";
 import { RunClaimOutcomeSchema, RunClaimRequestSchema, RunHeartbeatOutcomeSchema, RunHeartbeatRequestSchema, type RunClaimRequest } from "../run-store-contracts.js";
 import type { AuthorityClaimOperations, AuthorityConnection, AuthorityDelegationOperations, AuthorityNativeReads, AuthorityWriteReads } from "./connection.js";
@@ -18,7 +18,6 @@ type RunClaimConnection = Pick<AuthorityConnection, "authorityWrite" | "exec" | 
 }>;
 type Runs = AuthorityRepositories["runs"];
 type RunClaimRepository = Pick<Runs, "claimEligible" | "claimNext" | "renewClaim">;
-type CanonicalRunClaimOutcome = ReturnType<Runs["claimEligible"]>;
 type Statement = ReturnType<AuthorityConnection["prepare"]>;
 type ClaimMode = Readonly<{ canonical: boolean; admit?: ((run: RunRecord) => void) | undefined; eligible?: ((run: RunRecord) => boolean) | undefined }>;
 type RouteRefresh = Readonly<{ reset: boolean; cursor: number | undefined; schemaCookie: number; high: number }>;

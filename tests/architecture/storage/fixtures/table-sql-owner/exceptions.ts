@@ -87,7 +87,7 @@ export const EXTRA_SQL = {
   [`${SQLITE}authority-database.ts`]: {
     reason: "Hosts existing cross-table authority repositories, atomic lifecycle transitions, and peer admission.",
     tables: {
-      auth_leases: 5, authority_changes: 15, command_audits: 4, commands: 6, database_states: 7, database_upgrades: 2, deleted_runs: 5, diagnostic_files: 1,
+      auth_leases: 5, authority_changes: 13, command_audits: 4, commands: 6, database_states: 7, database_upgrades: 2, deleted_runs: 5, diagnostic_files: 1,
       diagnostic_snapshots: 3, exclusive_session_leases: 1, gate_results: 1, run_checkpoints: 4, run_delegations: 1, run_evidence: 3, run_failures: 3, run_receipts: 2,
       run_references: 2, run_results: 5, run_search: 1, run_state_facts: 1, runs: 34, settings_snapshots: 4, write_attempts: 2, write_intents: 4,
     },
@@ -126,7 +126,7 @@ export const EXTRA_SQL = {
     reason: "Stores run outcomes: failures, results, settlements, dry-run and gate results, evidence and deleted runs.", tables: { deleted_runs: 1, dryrun_results: 2, gate_results: 1, run_evidence: 1, run_failures: 3, run_results: 2, runs: 1 },
   },
   [`${SQLITE}authority-repositories/run-admission.ts`]: { reason: "Reads application admission holds for the enqueue that honours them.", tables: { commands: 2 } },
-  [`${SQLITE}authority-repositories/run-claims.ts`]: { reason: "Selects queued runs for a worker claim and keeps the temp claim routes.", tables: { runs: 6 } },
+  [`${SQLITE}authority-repositories/run-claims.ts`]: { reason: "Selects queued runs for a worker claim and patches its temp claim routes from the change log.", tables: { authority_changes: 2, runs: 6 } },
   [`${SQLITE}authority-repositories/run-rows.ts`]: { reason: "Writes run rows and reads the next item attempt and workflow run number.", tables: { deleted_runs: 2, runs: 3 } },
   [`${SQLITE}authority-repositories/start-plans.ts`]: { reason: "Persists start plans and reads them back for request replay.", tables: { run_requests: 2 } },
   [`${SQLITE}authority-repositories/worker-pools.ts`]: { reason: "Persists and lists worker pool configuration by workflow.", tables: { worker_pools: 3 } },
