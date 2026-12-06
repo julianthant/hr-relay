@@ -33,6 +33,7 @@ import { createDeterministicUcpathPersonOrgDriver } from "../../../../src/backen
 import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/workbook-library-service.js";
 import { verifyShellCommandEffect } from "../../../../src/dashboard/app/commands/command-dispatch.js";
 import { CommandExecutor, type CommandExecutionOptions, type CommandExecutionScope } from "../../../../src/dashboard/app/commands/command-executor.js";
+import { DashboardClientError } from "../../../../src/dashboard/client/errors.js";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { verifyOcrReviewEffect } from "../../../../src/dashboard/state/review-wiring-adapter.js";
 import { projectRunLogs, runPanelSnapshot } from "../../../../src/dashboard/state/run-log-adapter.js";
@@ -146,7 +147,7 @@ function retryCommand(run: RunRecord, clock: TestClock, type: "retry" | "cancel"
   };
 }
 
-function createUcpathSession() {
+function createUcpathSession(rejectBoth: boolean) {
   let ticks = Date.parse(contactFixture.page.observedAt);
   const persistence = new Map<string, ReturnType<typeof createDeterministicContactPersistence>>();
   const lookup = new Map<string, string>(PEOPLE.map(person => [person.label, person.emplId]));
@@ -178,7 +179,7 @@ function createUcpathSession() {
         return SearchPersonOrgOutputSchema.parse({ results: [selected], selection: { status: "resolved", selected, candidateEids: [emplId] } });
       },
       readEmergencyContacts: async (input: Parameters<typeof base.readEmergencyContacts>[0]) => {
-        if (input.emplId === PEOPLE[1].emplId) throw new UcpathContactRefusedError("unexpected-contact-page");
+        if (rejectBoth || input.emplId === PEOPLE[1].emplId) throw new UcpathContactRefusedError("unexpected-contact-page");
         return driverFor(input.emplId, input.expectedName).readEmergencyContacts(input);
       },
       stageEmergencyContact: (input: Parameters<typeof base.stageEmergencyContact>[0], plan: Parameters<typeof base.stageEmergencyContact>[1]) =>
@@ -245,7 +246,7 @@ async function openComposedDashboard() {
   }
 }
 
-async function seedFinishedEmergencyContactBatch(env: Awaited<ReturnType<typeof openComposedDashboard>>) {
+async function seedFinishedEmergencyContactBatch(env: Awaited<ReturnType<typeof openComposedDashboard>>, rejectBoth = false) {
   const { context, clock, profile } = env;
   const { database, admission } = context;
   const filing = await onbaseFilingFixture(2);
@@ -272,7 +273,7 @@ async function seedFinishedEmergencyContactBatch(env: Awaited<ReturnType<typeof 
   const entries: readonly RegisteredTaskStore[] = [...taskStoreRegistry.stores.filter(store => store.namespace !== "extraction"), defineServiceStore("extraction", { render })];
   const tasks = entries.flatMap(store => Object.values(store.tasks));
   const stores = defineTaskStoreRegistry(entries, { scenarioIds: [...new Set(tasks.flatMap(task => task.contract.scenarios))], tasks: tasks.map(task => ({ id: task.contract.id, effect: task.contract.effect })) });
-  const sessions = sessionFactoryHarness({ onbase: filing.session(() => clock), ucpath: createUcpathSession(), crm: () => ({ ...healthyCrmDriver(), async searchOnboardingRecords() { return []; } }) });
+  const sessions = sessionFactoryHarness({ onbase: filing.session(() => clock), ucpath: createUcpathSession(rejectBoth), crm: () => ({ ...healthyCrmDriver(), async searchOnboardingRecords() { return []; } }) });
   const manager = await sessionManagerFor(sessions, clock, undefined, undefined, duoCeremonyGatesOver(database, clock), { capture: async captureContext => { assert.equal(captureContext.screenshot.state, "available"); } });
   try {
     const scheduler = new ManualScheduler(clock, 0);
@@ -322,14 +323,8 @@ async function seedFinishedEmergencyContactBatch(env: Awaited<ReturnType<typeof 
     const approval = await approveOcrReview(env, ocrRun, readings);
     const settledRoot = await settleRoot();
     const members = database.authority.runs.listChildren(parentRun.envelope.runId).filter(child => child.envelope.workflow === "emergency-contact-member");
-    const doneMember = members.find(member => member.lifecycle.state === "terminal" && member.lifecycle.outcome === "done");
-    const failedMember = members.find(member => member.lifecycle.state === "terminal" && member.lifecycle.outcome === "failed");
-    assert.ok(doneMember);
-    assert.ok(failedMember);
-    const failedFiling = database.authority.runs.listChildren(doneMember.envelope.runId).find(child => child.envelope.workflow === "onbase" && child.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed");
-    assert.ok(failedFiling);
     return {
-      root: settledRoot, doneMember, failedMember, failedFiling, settleRoot, approval,
+      root: settledRoot, members, settleRoot, approval,
       step: () => canonical.step(parentRun, signal),
       async [Symbol.asyncDispose]() { await manager.closeAll("worker-stop"); },
     };
@@ -339,14 +334,19 @@ async function seedFinishedEmergencyContactBatch(env: Awaited<ReturnType<typeof 
   }
 }
 
-function executeComposedCommand(env: Awaited<ReturnType<typeof openComposedDashboard>>, request: unknown, ocr = false) {
-  const client = createDashboardClient({ baseUrl: `http://127.0.0.1:${env.dashboard.port}`, fetchImpl: (url, init) =>
-    fetch(url, { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), connection: "close" } }) });
+function composedCommandExecutor(env: Awaited<ReturnType<typeof openComposedDashboard>>, ocr = false, sharedParent?: string) {
+  const client = createDashboardClient({ baseUrl: `http://127.0.0.1:${env.dashboard.port}`, fetchImpl: (url, init) => {
+    const headers = new Headers(init?.headers);
+    headers.set("connection", "close");
+    if (sharedParent !== undefined && new URL(url).pathname === `/api/v1/runs/${sharedParent}`) headers.set("x-relay-tab", overlappingReads.tab);
+    return fetch(url, { ...init, headers });
+  } });
   const day = searchPartitionDay(env.clock.now());
   const scope: CommandExecutionScope = { actorId: "local-operator", client, authority: {}, dayRequest: { day } };
   const readback: CommandExecutionOptions["readback"] = ocr ? command => verifyOcrReviewEffect(client, command)
     : (command, reply) => verifyShellCommandEffect(client, day, command, reply);
-  return new CommandExecutor(() => scope).execute(request, { scope, readback });
+  const executor = new CommandExecutor(() => scope);
+  return (request: unknown) => executor.execute(request, { scope, readback });
 }
 
 function approveOcrReview(
@@ -371,10 +371,10 @@ function approveOcrReview(
   const snapshot = OcrApprovedSnapshotSchema.parse({ snapshotId: approvalId, sourceRunId: currentOcr.envelope.runId, revision: review.revision,
     reviewDigest: ocrReviewDigest(review), selectedRecordIds: review.records.map(record => record.recordId), records: review.records,
     approvedBy: "local-operator", approvedAt: clock.now().toISOString() });
-  return executeComposedCommand(env, { commandId: approvalId, requestedAt: new Date(clock.now().getTime() - 1000).toISOString(), requestedBy: "local-operator", source: "dashboard",
+  return composedCommandExecutor(env, true)({ commandId: approvalId, requestedAt: new Date(clock.now().getTime() - 1000).toISOString(), requestedBy: "local-operator", source: "dashboard",
     family: "gate", type: "resolve-gate", target: { runId: currentOcr.envelope.runId, gateId: "approve-records", expectedVersion: currentOcr.version },
     payload: { result: { schemaHash: deriveSchemaHash(OcrApprovalReferenceSchema, "output"), value: { snapshotId: approvalId, sourceRunId: currentOcr.envelope.runId, revision: review.revision, digest: ocrSnapshotDigest(snapshot) } },
-      ocrApproval: { expectedRevision: review.revision, reviewDigest: ocrReviewDigest(review), selectedRecordIds: snapshot.selectedRecordIds } } }, true);
+      ocrApproval: { expectedRevision: review.revision, reviewDigest: ocrReviewDigest(review), selectedRecordIds: snapshot.selectedRecordIds } } });
 }
 
 async function assertChildStartsRefused(env: Awaited<ReturnType<typeof openComposedDashboard>>) {
@@ -524,11 +524,15 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
     await using batch = await seedFinishedEmergencyContactBatch(env);
     expect.soft(batch.approval.reply !== undefined && "state" in batch.approval.reply && batch.approval.reply.state).toBe("applied");
     expect.soft(batch.approval.kind, batch.approval.kind === "uncertain" ? batch.approval.feedback.code : "OCR approval").toBe("confirmed");
-    const { root, doneMember, failedMember, failedFiling } = batch;
+    const { root, members } = batch;
     const { context, clock, kernel, kernelDeps } = env;
     const { database } = context;
+    const doneMember = members.find(member => member.lifecycle.state === "terminal" && member.lifecycle.outcome === "done");
+    const failedMember = members.find(member => member.lifecycle.state === "terminal" && member.lifecycle.outcome === "failed");
+    assert.ok(doneMember && failedMember);
+    const failedFiling = database.authority.runs.listChildren(doneMember.envelope.runId).find(child => child.envelope.workflow === "onbase" && child.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed");
+    assert.ok(failedFiling);
     await assertChildStartsRefused(env);
-
     const latestRoot = database.authority.runs.get(root.envelope.runId); assert.ok(latestRoot);
     const rootWithoutPreflight = kernel.execute(retryCommand(latestRoot, clock));
     assert.ok(rootWithoutPreflight.state === "rejected" && rootWithoutPreflight.code === "capability-unavailable", JSON.stringify(rootWithoutPreflight));
@@ -553,9 +557,8 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
     const settledFiling = database.authority.runs.get(retriedFiling.envelope.runId);
     assert.ok(settledFiling?.lifecycle.state === "terminal" && settledFiling.lifecycle.outcome === "cancelled", JSON.stringify(settledFiling?.lifecycle));
     assert.equal(aggregateMemberRetryAvailable(database.authority, kernelDeps.lifecycle, failedMember, resolveReadable), true);
-
     const memberRetry = retryCommand(failedMember, clock);
-    const memberApplied = await executeComposedCommand(env, { ...memberRetry, source: "queue" });
+    const memberApplied = await composedCommandExecutor(env)({ ...memberRetry, source: "queue" });
     assert.equal(memberApplied.kind, "confirmed", memberApplied.kind === "confirmed" ? "Member Retry" : memberApplied.feedback.code);
     assert.equal(kernel.execute({ ...memberRetry, source: "dashboard" }).state, "already-applied");
     const retriedMember = database.authority.runs.listChildren(root.envelope.runId).find(child => child.envelope.retryOf === failedMember.envelope.runId);
@@ -582,4 +585,16 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
     releaseClaimedRuns(env.kernelDeps.lifecycle, claimedRuns);
     await env.close();
   }
+});
+
+it("confirms both same-tab Retry commands when two failed members reopen a shared parent", async () => {
+  const env = await openComposedDashboard();
+  try {
+    await using batch = await seedFinishedEmergencyContactBatch(env, true);
+    assert.deepEqual(batch.members.map(member => member.lifecycle.state === "terminal" && member.lifecycle.outcome), ["failed", "failed"]);
+    const execute = composedCommandExecutor(env, false, batch.root.envelope.runId);
+    const outcomes = await Promise.all(batch.members.map(member => execute({ ...retryCommand(member, env.clock), source: "queue" })));
+    assert.deepEqual(outcomes.map(({ reply }) => reply !== undefined && "state" in reply && reply.state), ["applied", "applied"]);
+    assert.deepEqual(outcomes.map(outcome => outcome.cause instanceof DashboardClientError ? outcome.cause.code : outcome.kind), ["confirmed", "confirmed"]);
+  } finally { await env.close(); }
 });
