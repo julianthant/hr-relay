@@ -13,7 +13,7 @@ const SURFACES = {
     "admission", "advanceRevision", "assertDeletionAllowed", "bumpPriority", "claimEligible", "claimNext",
     "countByTerminal", "delete", "enqueue", "findByTrace", "get", "holdAdmission", "injectCheckpointPatches",
     "listActiveOwners", "listByItem", "listByPauseState", "listBySession", "listByWorker", "listByWorkflow",
-    "listChildren", "listNonTerminal", "listPage", "listParkedAtGate", "listWorkflows",
+    "listChildren", "listCurrentByWorkflow", "listNonTerminal", "listPage", "listParkedAtGate", "listWorkflows",
     "nextItemAttempt", "nextWorkflowRunNumber", "quitAdmission", "releaseQuitAdmission", "renewClaim",
     "requestCancellation", "requeue", "resume", "search", "setPause", "transition", "updatePresentation",
   ],
