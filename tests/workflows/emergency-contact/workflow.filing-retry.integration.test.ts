@@ -190,7 +190,7 @@ describe("retained block-parent filing", () => {
     assert.ok(other.lifecycle.state === "terminal" && other.lifecycle.outcome === "done", "the other person is unaffected");
     assert.notEqual(f.current().lifecycle.state, "terminal");
     assert.deepEqual(rows(f), [
-      { status: "failed", statusLabel: "Failed", runId: filing.envelope.runId, workflowId: "onbase", section: "logs" },
+      { status: "failed", statusLabel: "Failed", runId: waiting.envelope.runId, workflowId: "emergency-contact-member", section: "logs" },
       { status: "done", statusLabel: "Saved", runId: other.envelope.runId, workflowId: "emergency-contact-member", section: "logs" },
     ]);
     assert.equal(served(f, filing), true);
@@ -238,7 +238,7 @@ describe("retained block-parent filing", () => {
     await assert.rejects(f.raw.step(f.parentRun, signal()), "nothing is left to run while the decision is open");
     assert.equal(f.filing.imports(), 1);
     assert.deepEqual(saves(f), [1, 1]);
-    assert.deepEqual(rows(f)[0], { status: "blocked", statusLabel: "Blocked", runId: parked.envelope.runId, workflowId: "onbase", section: "logs" });
+    assert.deepEqual(rows(f)[0], { status: "blocked", statusLabel: "Blocked", runId: waiting.envelope.runId, workflowId: "emergency-contact-member", section: "logs" });
   });
 
   for (const state of ["retried and queued again", "still failed"] as const) it(`Stop on the parent cancels the person whose filing is ${state}`, () => {
