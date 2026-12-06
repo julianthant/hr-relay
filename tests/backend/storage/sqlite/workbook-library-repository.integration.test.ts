@@ -2,12 +2,12 @@ import { installCurrentWorkbookTables } from "../../../support/fixtures/storage/
 import { HISTORICAL_WORKBOOK_SCHEMA_HASHES } from "../../../../src/models/dashboard/workbooks-historical.js";
 import { bindFixtureLogQueue } from "../../../support/helpers/storage/captured-logs.js";
 import { unexpectedWorkbookSync } from "../../../support/helpers/backend/workbook-sync.js";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { createWorkbookLibraryRepository } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
+import { createWorkbookLibraryRepository, validateWorkbookLibrary } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
 import { hasOnlyInitialWorkbookType } from "../../../../src/backend/storage/sqlite/workbook-migrations.js";
 import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { createWorkbookLibraryService, readRetainedWorkbookReference, verifyCurrentWorkbookReference } from "../../../../src/backend/workbooks/workbook-library-service.js";
@@ -55,7 +55,7 @@ function workbookFixture(database: DatabaseSync, cache = false) {
   return { repository, service, id: first.libraryId };
 }
 
-it("keeps decoded rows across change keys only within their stored-size budget", () => {
+it("keeps decoded rows within their stored-size budget inside and across change keys", () => {
   using database = new DatabaseSync(":memory:");
   installCurrentWorkbookTables(database);
   let generation = 1;
@@ -78,6 +78,28 @@ it("keeps decoded rows across change keys only within their stored-size budget",
   roomy.after.forEach((value, index) => expect(value).toBe(roomy.before[index]));
   const tight = rereadFirst(open(Math.floor(1.5 * largest)));
   tight.after.forEach((value, index) => { expect(value).not.toBe(tight.before[index]); expect(value).toEqual(tight.before[index]); });
+
+  const sameGeneration = open(Math.floor(1.5 * largest));
+  const [evicted, retained] = sameGeneration.list();
+  expect(sameGeneration.read(retained.libraryId)).toBe(retained);
+  const reread = sameGeneration.read(evicted.libraryId);
+  expect(reread).not.toBe(evicted);
+  expect(reread).toEqual(evicted);
+});
+
+it("inspects current workbooks without collecting the library rows at once", () => {
+  using database = new DatabaseSync(":memory:");
+  workbookFixture(database);
+  const all = vi.spyOn(StatementSync.prototype, "all");
+  database.exec("BEGIN");
+  try {
+    expect(validateWorkbookLibrary(database)).toBeGreaterThan(0);
+    expect(all.mock.contexts.some(statement => statement instanceof StatementSync
+      && /\bFROM workbook_library\b/u.test(statement.sourceSQL))).toBe(false);
+  } finally {
+    database.exec("ROLLBACK");
+    all.mockRestore();
+  }
 });
 
 it("retains recorded key matches while authenticating the values against the current sheet", () => {
