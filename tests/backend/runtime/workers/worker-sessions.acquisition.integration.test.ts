@@ -84,7 +84,7 @@ it("refuses profile preparation and a later driver lease after native close fail
   assert.deepEqual(events.flatMap(event => event.type === "browser-session:close" ? [event.reason] : []), ["worker-stop"]);
 });
 
-it("holds the parent login lock and Duo ceremony through the fresh-profile retry and releases both after a second refusal", async () => {
+it("holds the Duo ceremony through the fresh-profile retry, yields the parent login lock before the reopen and releases both after a second refusal", async () => {
   const world = createWorkerSessionManagerTestWorld();
   const harness = world.sessionFactory();
   const clock = manualClock(new Date("2026-08-02T18:00:00.000Z"));
@@ -135,7 +135,8 @@ it("holds the parent login lock and Duo ceremony through the fresh-profile retry
       error => error instanceof Error && error.cause === refusal && /refused .* AGAIN/u.test(error.message),
     );
     assert.deepEqual(trace, ["open ceremony", "open browser", "take parent login lock", "attempt login",
-      "discard profile", "open browser", "attempt login", "release ceremony", "release parent login lock"]);
+      "discard profile", "release parent login lock", "open browser", "take parent login lock", "attempt login", "release ceremony",
+      "release parent login lock"]);
   } finally {
     await sessions.closeAll("worker-stop");
   }
