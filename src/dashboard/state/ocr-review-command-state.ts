@@ -10,9 +10,10 @@ export type ReviewCapture = Pick<ReviewDraft, "fields" | "includes">;
 type ReviewAttempt = { actedOn?: number; request?: CommandRequest; captured?: ReviewCapture;
   state: "pending" | "uncertain" | "conflict" | "refused"; text: string };
 type RowWatch = { readonly dayState: DashboardDayState; readonly resume: () => void; readonly stop: () => void;
-  owed?: { readonly revision: number; readonly stop: () => void } };
+  owed?: { readonly revision: number; due: boolean; readonly stop: () => void } };
 export interface ReviewMemory {
   readonly runId: string;
+  readonly scope: string;
   draft?: ReviewDraft; attempt?: ReviewAttempt;
   confirmed?: { revision: number; approved: boolean }; discardedRecords?: readonly string[];
   binding?: DashboardCommandBinding; page?: ReviewPage;
@@ -45,7 +46,7 @@ export function reviewMemory(owner: ReviewOwner): ReviewMemory {
   const memories = ownerMemories(owner), key = JSON.stringify([owner.actor, owner.day, owner.runId]), held = memories.get(key);
   if (held !== undefined) return held;
   const memory: ReviewMemory = {
-    runId: owner.runId, version: 0, listeners: new Set(),
+    runId: owner.runId, scope: JSON.stringify([owner.actor, owner.day]), version: 0, listeners: new Set(),
     subscribe: notify => {
       memories.set(key, memory);
       memory.listeners.add(notify);
@@ -56,7 +57,7 @@ export function reviewMemory(owner: ReviewOwner): ReviewMemory {
       };
     },
     prune: () => { if (!retained(memory) && memories.get(key) === memory) memories.delete(key); },
-    siblings: () => new Set([memory, ...memories.values()]),
+    siblings: () => new Set([memory, ...[...memories.values()].filter(other => other.scope === memory.scope)]),
   };
   return memory;
 }
@@ -80,9 +81,15 @@ function settleOwed(watch: RowWatch): void {
   watch.owed = undefined;
 }
 
+function payOwed(memory: ReviewMemory, watch: RowWatch): void {
+  const owed = watch.owed, served = watch.dayState.queueRowRevision(memory.runId);
+  if (owed === undefined || served === undefined || served <= owed.revision && !owed.due) return;
+  settleOwed(watch);
+  if (served <= owed.revision) watch.dayState.refresh();
+}
+
 function observeRow(memory: ReviewMemory, watch: RowWatch): void {
-  const served = watch.dayState.queueRowRevision(memory.runId), owed = watch.owed;
-  if (owed !== undefined && (served === undefined || served > owed.revision)) settleOwed(watch);
+  payOwed(memory, watch);
   watch.resume();
   releaseIdleWatch(memory);
 }
@@ -109,15 +116,14 @@ export function oweRowRefresh(memory: ReviewMemory, revision: number): void {
   if (watch === undefined) return;
   settleOwed(watch);
   const served = watch.dayState.queueRowRevision(memory.runId);
-  if (served === undefined || served > revision) { releaseIdleWatch(memory); return; }
+  if (served !== undefined && served > revision) { releaseIdleWatch(memory); return; }
   const wait = createRowWait();
-  const owed = { revision, stop: wait.stop };
+  const owed = { revision, due: false, stop: wait.stop };
   watch.owed = owed;
   wait.wait(revision, revision, () => {
     if (watch.owed !== owed) return;
-    watch.owed = undefined;
-    const current = watch.dayState.queueRowRevision(memory.runId);
-    if (current !== undefined && current <= revision) watch.dayState.refresh();
+    owed.due = true;
+    payOwed(memory, watch);
     releaseIdleWatch(memory);
   });
 }

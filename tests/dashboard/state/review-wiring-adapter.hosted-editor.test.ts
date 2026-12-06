@@ -196,3 +196,36 @@ it.each(["connecting", "stale"] as const)("settles a footer Discard reply under 
   assert.equal(discardedRecords(h), 2);
   assert.equal(h.dayRefreshes(), reopened === "stale" ? 1 : 0);
 });
+
+it("refreshes once when a connecting replacement request first serves the pre-save row after the reply", async () => {
+  const h = hostedWorld(), shown = await mountEditor(h);
+  const release = h.holdReplies();
+  h.pauseRefresh();
+  await act(async () => changeInput(shown, "contact.name", "Held Correction"));
+  await saveEdits();
+  await records(h, false);
+  await act(async () => h.switchDay(OTHER_DAY));
+  await act(async () => h.switchDay(FIXTURE_DAY_WIRE.day));
+  await records(h, true);
+  await act(async () => release());
+  await saveEdits();
+  await act(async () => h.serveStaleDay());
+  assert.equal(h.dayRefreshes(), 0);
+  await passDeadline();
+  assert.deepEqual(runTargets(h), [SOURCE_RUN_ID]);
+  assert.equal(h.dayRefreshes(), 1);
+});
+
+it("keeps a retained draft bound to its own day when Records opens on another day", async () => {
+  const h = hostedWorld(), shown = await mountEditor(h);
+  await act(async () => changeInput(shown, "contact.name", "Day A Draft"));
+  await act(async () => h.resetStream());
+  await records(h, false);
+  assert.equal(h.commands.length, 0);
+  await act(async () => h.switchDay(OTHER_DAY));
+  await records(h, true);
+  await act(async () => h.resumeRefresh());
+  await saveEdits();
+  await passDeadline();
+  assert.equal(h.commands.length, 0);
+});

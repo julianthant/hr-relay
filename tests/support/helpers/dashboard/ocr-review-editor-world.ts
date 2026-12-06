@@ -58,10 +58,9 @@ type WorldState = { runVersion: number; deliveredVersion: number; page: ReviewPa
   day: LocalDate; open: boolean; streams: DayStream[]; scope?: CommandExecutionScope };
 
 function dayFrame(state: WorldState, day: string) {
-  if (day !== FIXTURE_DAY_WIRE.day) return { ...FIXTURE_DAY_WIRE, day: LocalDateSchema.parse(day) };
   const hosted = state.hosted, surface = hosted === undefined ? selection(state.deliveredVersion).row
     : QueueSurfaceWireSchema.parse({ ...hosted.surface ?? hostedReviewRow(hosted.parent), rowRevision: state.deliveredVersion + hosted.lag });
-  return { ...FIXTURE_DAY_WIRE, queueSurfaces: [...FIXTURE_DAY_WIRE.queueSurfaces, surface] };
+  return { ...FIXTURE_DAY_WIRE, day: LocalDateSchema.parse(day), queueSurfaces: [...FIXTURE_DAY_WIRE.queueSurfaces, surface] };
 }
 
 function deliverDay(state: WorldState) {
