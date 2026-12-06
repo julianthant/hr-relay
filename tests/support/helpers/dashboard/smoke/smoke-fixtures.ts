@@ -1,6 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, test as base, type Page } from "@playwright/test";
+import { expect, test as base, type Page, type TestInfo } from "@playwright/test";
 import { MOCK_DIST_DIR } from "../served-fixtures/bundle.js";
 import { scenarioResumeProof, startScenarioServer, type PreviewScenario } from "../served-fixtures/scenario-server.js";
 import { startSeededServer, type SeededServer } from "../served-fixtures/seeded-bff.js";
@@ -32,10 +32,18 @@ export function watchPageDiagnostics(page: Page): string[] {
 }
 
 /** `live-lifecycle` is the hand-built world whose runs the drive helpers move; the others are the preview seed scenarios. */
-export type SmokeScenario = "live-lifecycle" | PreviewScenario;
+type SmokeScenario = "live-lifecycle" | PreviewScenario;
 
 // The dashboard stores its resume proof under this key; a scenario server issues the proof for its own origin.
 const RESUME_PROOF_KEY = "relay.profile.resume";
+
+// CI uploads this folder, so a failed spec keeps its last frame and a passing one saves none.
+async function saveFailureFrame(page: Page, testInfo: TestInfo): Promise<void> {
+  if (testInfo.status === testInfo.expectedStatus || page.isClosed()) return;
+  const folder = join(import.meta.dirname, "../../../../smoke/.output/states");
+  await mkdir(folder, { recursive: true });
+  await page.screenshot({ path: join(folder, `failed-${testInfo.project.name}-${testInfo.testId}.png`) });
+}
 
 interface TestFixtures {
   scenario: SmokeScenario;
@@ -47,13 +55,18 @@ interface TestFixtures {
 
 export const test = base.extend<TestFixtures>({
   scenario: ["live-lifecycle", { option: true }],
-  seeded: async ({ scenario }, use) => {
+  seeded: async ({ scenario, page }, use, testInfo) => {
     const server = scenario === "live-lifecycle"
       ? await startSeededServer({ distDir: MOCK_DIST_DIR, bundle: { proof: "working-tree" }, productApp: true })
       : await startScenarioServer(scenario);
     try {
       await use(server);
     } finally {
+      // The real backend ends its streams when it stops; the page must be gone first so no read fails against a stopped server.
+      if (scenario !== "live-lifecycle") {
+        await saveFailureFrame(page, testInfo);
+        await page.close();
+      }
       await server.close();
     }
   },
@@ -65,13 +78,9 @@ export const test = base.extend<TestFixtures>({
     });
     expect(seen.filter(entry => !allowed.some(pattern => pattern.test(entry))), "unexpected page diagnostics").toEqual([]);
   }, { auto: true }],
-  // CI uploads this folder, so a failed spec keeps its last frame and a passing one saves none.
   failureScreenshot: [async ({ page }, use, testInfo) => {
-    await use();
-    if (testInfo.status === testInfo.expectedStatus || page.isClosed()) return;
-    const folder = join(import.meta.dirname, "../../../../smoke/.output/states");
-    await mkdir(folder, { recursive: true });
-    await page.screenshot({ path: join(folder, `failed-${testInfo.project.name}-${testInfo.testId}.png`) });
+    await use(undefined);
+    await saveFailureFrame(page, testInfo);
   }, { auto: true }],
   dashboard: async ({ page, seeded }, use) => {
     const proof = scenarioResumeProof(seeded);
