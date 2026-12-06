@@ -5,6 +5,7 @@ import { createDashboardStreamHub } from "../../../../../src/backend/transports/
 import { RunIdSchema } from "../../../../../src/rules/identity/ids.js";
 import { createProfileFixtureSet } from "../../../../support/helpers/admission-fixture.js";
 import { DAY, makeWorld, queuedEventOf } from "../../../../support/helpers/backend/dashboard-harness.js";
+import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
 
 it("refuses new and suspended reconnects after the hub closes", async () => {
   const fixtures = createProfileFixtureSet();
@@ -17,7 +18,7 @@ it("refuses new and suspended reconnects after the hub closes", async () => {
         return { published: false as const, gap: BackfillGapObservationSchema.parse(input) };
       });
       const read = vi.fn(() => assert.fail("a closed hub must not read a run panel"));
-      const hub = createDashboardStreamHub({ projection: world.projection, backfillGaps: { detected }, runPanels: { read } });
+      const hub = createDashboardStreamHub({ projection: world.projection, backfillGaps: { detected }, runPanels: { read, describeRefusal: failureStatus } });
       try {
         const { runId } = queuedEventOf(world, { seed: 1 });
         const cursor = world.projection.cursor();

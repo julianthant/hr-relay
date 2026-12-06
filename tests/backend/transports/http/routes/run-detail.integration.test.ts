@@ -39,6 +39,7 @@ import { onboardingModule, personLookupDescriptor } from "../../../../support/he
 import { personLookupQueuedRun } from "../../../../support/helpers/phase1f-executor-harness.js";
 import { AuthorityDatabase as SyntheticAuthorityDatabase } from "../../../../support/helpers/synthetic-storage-admission.js";
 import { measureRunDetailReads } from "../../../../../scripts/bench/run-detail-lane.js";
+import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
 
 const {executorHarness, actionBindingCompiled, actionBindingQueuedRun, cleanup } = createRunExecutorTestWorld();
 
@@ -78,7 +79,7 @@ it("serves run routes and the stream panel through the composed navigation lane"
   vi.spyOn(streams, "createDashboardStreamHub").mockImplementation(deps => {
     const panels = deps.runPanels;
     assert.ok(panels);
-    return createHub({ ...deps, runPanels: { read: (id, signal) => inPanel.run(true, () => {
+    return createHub({ ...deps, runPanels: { describeRefusal: failureStatus, read: (id, signal) => inPanel.run(true, () => {
       probePanel?.();
       return panels.read(id, signal);
     }) } });
