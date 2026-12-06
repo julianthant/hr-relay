@@ -21,7 +21,7 @@ export type WorkerAuthorityOpener = (
   slowOperation: ReturnType<typeof createSlowOperationEvents>["hook"],
 ) => AuthorityDatabase;
 
-export interface WorkerProfileSlotRequest {
+interface WorkerProfileSlotRequest {
   readonly machine: RuntimeAdmission;
   readonly workflowId: WorkflowId;
   readonly poolIndex: PositiveInt;

@@ -8,6 +8,13 @@
       "frozenImports": []
     },
     {
+      "folder": "src/backend/app/composition",
+      "interfaces": ["src/backend/app/composition/worker-compose.ts"],
+      "private": ["src/backend/app/composition/worker/profile-slot-acquisition.ts"],
+      "privateImporters": ["src/backend/app/composition/worker-compose.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src",
       "interfaces": ["src/workflows/onboarding/steps/hire-review/step.ts"],
       "private": ["src/rules/onboarding/hire-result.ts"],
