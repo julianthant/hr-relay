@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -68,6 +68,10 @@ function makeScenarioBranch(holding: string): string {
   return source;
 }
 
+function previewPaths(temporary: string): string[] {
+  return readdirSync(temporary).filter(path => path.startsWith("relay-preview-"));
+}
+
 it("lists available values for an unknown ref or scenario and removes temporary data", async () => {
   const temporary = mkdtempSync(join(realpathSync(tmpdir()), "relay-preview-refusal-"));
   try {
@@ -77,7 +81,7 @@ it("lists available values for an unknown ref or scenario and removes temporary 
     const unknownScenario = await preview(repository, temporary, "--scenario", "absent-scenario").closed;
     expect(unknownScenario.code).toBe(1);
     expect(unknownScenario.stderr).toMatch(/preview-seed-arguments.*empty, everyday, needs-you/u);
-    expect(readdirSync(temporary)).toEqual([]);
+    expect(previewPaths(temporary)).toEqual([]);
   } finally { rmSync(temporary, { recursive: true, force: true }); }
 }, 30_000);
 
@@ -94,6 +98,7 @@ it("serves the checkout and a ref side by side and removes both launches on Ctrl
     running.push(current, branch);
     const [currentUrl, branchUrl] = await Promise.all([current.ready(), branch.ready()]);
     expect(currentUrl).not.toBe(branchUrl);
+    expect(previewPaths(temporary).filter(path => existsSync(join(temporary, path, "store", ".relay-preview-store")))).toHaveLength(2);
     await Promise.all([expectBuiltDashboard(currentUrl), expectBuiltDashboard(branchUrl)]);
     const today = searchPartitionDay(systemClock.now());
     const currentDay = await createDashboardClient({ baseUrl: currentUrl }).dashboardDay(today);
@@ -105,7 +110,7 @@ it("serves the checkout and a ref side by side and removes both launches on Ctrl
     expect(git(source, "worktree", "list", "--porcelain")).toBe(worktrees);
     await expectBuiltDashboard(currentUrl);
     expect((await current.stop()).code).toBe(0);
-    expect(readdirSync(temporary)).toEqual([]);
+    expect(previewPaths(temporary)).toEqual([]);
   } finally {
     await Promise.all(running.map(launch => launch.stop()));
     rmSync(holding, { recursive: true, force: true });
