@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, it, vi } from "vitest";
 import { queueDaySnapshotRun } from "../../../../src/backend/app/composition/dashboard/queue.js";
-import { makeWorld, runRecordOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
+import { declareProjectionWorker, makeWorld, runRecordOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import type { RunQueueProjectionChange } from "../../../../src/backend/runs/projections/run-queue-projection.js";
 
 afterEach(() => { vi.restoreAllMocks(); });
@@ -24,18 +24,21 @@ async function emergencyContactBatch(daySnapshots: boolean) {
   const read = vi.spyOn(runReader, "read");
   const projected = vi.fn(() => undefined);
   Object.assign(authority, { recordMembers: projected });
-  const refresh = (runIds: readonly string[]) => {
+  const observe = (publish: () => void) => {
     list.mockClear();
     read.mockClear();
     projected.mockClear();
     const changes: RunQueueProjectionChange[] = [];
     const stop = projection.onChange(change => changes.push(change));
-    try { for (const runId of runIds) projection.refreshRun(runId); } finally { stop(); }
+    try { publish(); } finally { stop(); }
     const decoded = read.mock.calls.length + list.mock.results.reduce((total, result) =>
       total + (result.type === "return" && result.value.state === "listed" ? result.value.rows.length : 0), 0);
     return { changes, work: { decoded, projected: projected.mock.calls.length } };
   };
-  return { world, authority, projection, refresh };
+  const refresh = (runIds: readonly string[]) => observe(() => {
+    for (const runId of runIds) projection.refreshRun(runId);
+  });
+  return { world, authority, projection, refresh, observe };
 }
 
 it("refreshes a commanded lookup by re-projecting only its row and ancestors", async () => {
@@ -71,6 +74,25 @@ it("keeps bulk command refresh work proportional to the commanded runs", async (
     for (const seed of targets) batch.authority.put(runRecordOf({ seed, parentSeed: 1, version: 2, displayName: "Renamed lookup" }));
     const { work } = batch.refresh(targets.map(uuidOf));
     assert.deepEqual(work, { decoded: 6, projected: 0 });
+  } finally {
+    await batch.world.dispose();
+  }
+});
+
+it.each([
+  { state: "admitted", position: 0, decoded: 0 },
+  { state: "behind", position: 1, decoded: 222 },
+])("publishes worker changes with the run index $state", async ({ position, decoded }) => {
+  const batch = await emergencyContactBatch(false);
+  try {
+    Object.assign(batch.authority, { changeKey: () => 1 });
+    batch.projection.reconcileWorkerAuthority();
+    vi.spyOn(batch.authority.runStateFacts, "changes").mockReturnValue({ position, runIds: [], evidenceRunIds: [] });
+    declareProjectionWorker(batch.authority, "person-lookup-worker-1", 1);
+    const { changes, work } = batch.observe(() => batch.projection.reconcileWorkerAuthority());
+    assert.deepEqual(work, { decoded, projected: 0 });
+    assert.deepEqual(changes.map(change => change.kind), ["snapshot"]);
+    assert.equal(batch.projection.health().state, "live");
   } finally {
     await batch.world.dispose();
   }
