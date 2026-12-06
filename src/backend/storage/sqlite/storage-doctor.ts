@@ -790,7 +790,7 @@ async function inspectCandidates(
 }
 
 /** No credential value or value-bearing error may escape this presence observer. */
-function inspectCredentialPresence(admission: RuntimeAdmission, stateRoot: string, credentials: CredentialStore | undefined) {
+export function inspectCredentialPresence(admission: RuntimeAdmission, stateRoot: string, credentials: CredentialStore | undefined) {
   try {
     if (credentials === undefined) throw new Error("credential-presence-owner-required");
     return ProtectedSettingsInspectionSchema.parse({ state: "available", entries: observeCredentialPresence(credentials, admission) });

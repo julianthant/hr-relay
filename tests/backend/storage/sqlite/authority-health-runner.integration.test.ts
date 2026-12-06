@@ -2,22 +2,25 @@ import { join } from "node:path";
 import { createCredentialDoctorWriter } from "../../../support/helpers/credential-doctor-fixtures.js";
 import { createCredentialDoctorFixtures } from "../../../support/helpers/credential-doctor-fixtures.js";
 import assert from "node:assert/strict";
-import { appendFileSync, chmodSync } from "node:fs";
+import { appendFileSync, chmodSync, statSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 
 import { isDeepStrictEqual } from "node:util";
-import { afterEach,describe,it } from "vitest";
+import { afterEach,describe,it,vi } from "vitest";
 
 
 
 import { AuthorityHealthPreflightRunner } from "../../../../src/backend/storage/sqlite/authority-health-runner.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
+import * as storageDoctor from "../../../../src/backend/storage/sqlite/storage-doctor.js";
 import { doctorAuthorityStorage } from "../../../../src/backend/storage/sqlite/storage-doctor.js";
 import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/workbook-library-service.js";
 import { unexpectedWorkbookSync } from "../../../support/helpers/backend/workbook-sync.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { ProtectedSettingsNameSchema } from "../../../../src/models/config/protected-settings.js";
+
+vi.mock("../../../../src/backend/storage/sqlite/storage-doctor.js", { spy: true });
 
 const COMMAND_ID = "11111111-1111-4111-8111-111111111111";
 const WRITE_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -94,5 +97,32 @@ describe("authority.health readiness pass", () => {
 
     assert.equal(observation.state, "healthy", observation.summary);
     assert.equal(full.authority.state, "degraded");
+  });
+});
+
+describe("authority.health readiness reuse", () => {
+  it("runs one full-store pass per store revision across preflight scopes", async () => {
+    const f = await fixture();
+    writeCredentials(f, { ucpathUserId: { set: "Protected Doctor Canary" } });
+    const mode = statSync(f.credentialPath).mode & 0o777;
+    const doctor = vi.mocked(storageDoctor.doctorAuthorityStorage);
+    doctor.mockClear();
+    const dialog = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database);
+    const start = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database);
+    assert.equal((await dialog.run(CONTEXT)).state, "healthy");
+    assert.equal((await start.run(CONTEXT)).state, "healthy");
+    assert.equal(doctor.mock.calls.length, 1, "an unchanged store was validated again");
+
+    chmodSync(f.credentialPath, 0o644);
+    const unreadable = await start.run(CONTEXT);
+    assert.equal(unreadable.state, "unhealthy");
+    assert.ok(unreadable.summary.includes("could not be verified read-only"));
+    chmodSync(f.credentialPath, mode);
+    assert.equal(doctor.mock.calls.length, 1, "credential presence needs no store pass");
+
+    createWorkbookLibraryService({ sync: unexpectedWorkbookSync, repository: f.database.authority.workbooks, clock: systemClock })
+      .create({ name: "Roster.xlsx", themes: [], hasFormulas: false, sheets: [{ id: "sheet", name: "People", width: 1, hidden: [], rows: [{ id: "row", cells: [{ value: "EID" }] }] }] });
+    assert.equal((await dialog.run(CONTEXT)).state, "healthy");
+    assert.equal(doctor.mock.calls.length, 2, "a changed store kept the earlier pass");
   });
 });
