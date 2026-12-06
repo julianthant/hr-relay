@@ -131,7 +131,7 @@ function runOwnedTransactionEffects(h: Fixture, { envelope }: Fixture["failed"])
   return {
     intents: writeIntents.listByRun(envelope.runId),
     checkpoints: runCheckpoints.listByItem(envelope.workflow, envelope.itemId, envelope.runId)
-      .filter(row => nodes.some(node => node.kind === "transaction" && node.id === row.nodeId)),
+      .filter(row => row.runId === envelope.runId && nodes.some(node => node.kind === "transaction" && node.id === row.nodeId)),
   };
 }
 
