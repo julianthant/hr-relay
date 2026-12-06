@@ -30,7 +30,7 @@ it("verifies a database copy with exact high Windows path and descriptor identit
   });
   syncBuiltinESMExports();
   try {
-    const copy = admission.verifiedReadOnlyCopy(path, createHash("sha256").update(bytes).digest("hex"));
+    const copy = admission.copies.verifiedReadOnlyCopy(path, createHash("sha256").update(bytes).digest("hex"));
     try {
       copy.assertReadable(); assert.ok(descriptors >= 4);
       changed = true; assert.throws(() => copy.assertReadable(), /inspected copy changed during open/u);
@@ -46,12 +46,12 @@ it("keeps an async copy digest proof only for the exact checked file version", a
   const admission = RuntimeAdmission.syntheticFixture(join(root, "state.db"));
   const expected = createHash("sha256").update(bytes).digest("hex");
   try {
-    const copy = await admission.verifiedReadOnlyCopyAsync(path, expected);
+    const copy = await admission.copies.verifiedReadOnlyCopyAsync(path, expected);
     try {
       copy.assertLive();
       fs.writeFileSync(path, "modified");
       assert.throws(() => copy.assertLive(), /inspected copy digest changed/u);
-      await assert.rejects(admission.verifiedReadOnlyCopyAsync(path, expected), /inspected copy digest changed/u);
+      await assert.rejects(admission.copies.verifiedReadOnlyCopyAsync(path, expected), /inspected copy digest changed/u);
     } finally { copy.release(); }
   } finally { admission.release(); fs.rmSync(root, { recursive: true }); }
 });

@@ -23,7 +23,7 @@ describe("off-thread authority copy", () => {
     const { bound, database, directory, destination } = await liveStore();
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     await copyAuthorityOffThread(bound.admission, bound.path, destination, {});
-    const copyAdmission = bound.admission.verifiedReadOnlyCopy(destination, createHash("sha256").update(readFileSync(destination)).digest("hex"));
+    const copyAdmission = bound.admission.copies.verifiedReadOnlyCopy(destination, createHash("sha256").update(readFileSync(destination)).digest("hex"));
     try {
       const inspection = await inspectAuthorityBackupOffThread(copyAdmission, destination, database.getMeta().schemaVersion);
       expect(inspection.authorityGeneration).toBe(database.getMeta().authorityGeneration);

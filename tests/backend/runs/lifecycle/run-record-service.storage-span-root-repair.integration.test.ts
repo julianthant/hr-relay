@@ -102,7 +102,7 @@ async function fixture(ambiguous=false) {
 describe("offline missing run.queued recovery", () => {
   it("binds stopped repair opening to the exact authority path and operation", async () => {
     const f = await fixture(), operation = f.operation;
-    const stopped = f.admission.forStoppedMaintenance(operation);
+    const stopped = f.admission.stopped.forStoppedMaintenance(operation);
     const options = { path: f.authorityPath, busyTimeoutMs: 500, migrationOwner: "repair-opening-test" };
     try {
       assert.throws(() => AuthorityDatabase.open(stopped, options, f.clock), /profile-bound-authority-required/u);

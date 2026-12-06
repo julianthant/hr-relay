@@ -156,7 +156,7 @@ it("refuses a readable Windows restore before retaining suspect copies or changi
       authorityPath: f.path, suspectDirectory: join(f.stateRoot, "backups", "suspects"), busyTimeoutMs: 250,
       processLockRoot: join(f.workspace, rebuildRuntimeIsolation.processLockRoot),
     }, async (path, restoreOperation) => {
-      const staged = f.admission.stoppedRestoreProjection(path, restoreOperation);
+      const staged = f.admission.stopped.stoppedRestoreProjection(path, restoreOperation);
       try {
         const copy = AuthorityDatabase.stopped.openStoppedRestoreProjection(staged, { path, busyTimeoutMs: 250, migrationOwner: "restore-refusal-projection" }, clock);
         copy.close();
@@ -582,7 +582,7 @@ it("refuses automatic Windows restore before repair admission captures an unsupp
 for (const kind of ["backup admission", "restore context"] as const) it(`refuses direct Windows ${kind} before payload capture`, async () => {
   host.platform = "linux";
   const f = await createBoundProfileFixture(), profileId = f.admission.profileBinding.profileId;
-  const operation = f.admission.machine.acquireOfflineMaintenance(), stopped = f.admission.forStoppedMaintenance(operation);
+  const operation = f.admission.machine.acquireOfflineMaintenance(), stopped = f.admission.stopped.forStoppedMaintenance(operation);
   const before = files(f.workspace), spawn = children.spawnSync, open = nativeFs.openSync;
   const keyPath = join(f.machine.stateRoot, "machine", "credential-keys", `${profileId}.json`);
   let captures = 0, credentialOpens = 0, backup: RuntimeAdmission | undefined;

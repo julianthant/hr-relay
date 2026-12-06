@@ -194,7 +194,7 @@ export function readVerifiedBackupManifestAtPath<T>(admissionInput: RuntimeAdmis
   }
   assertExpectedBackupSource(source, manifest);
   const backupPath = join(dirname(manifestPath), manifest.backupFileName);
-  const copy = admission.verifiedReadOnlyCopy(backupPath, manifest.sha256);
+  const copy = admission.copies.verifiedReadOnlyCopy(backupPath, manifest.sha256);
   try {
     const { inspection, value } = withVerifiedBackupTimeline(backupPath, expectedBackupLogs(manifest), timelinePath => withAuthorityDatabaseReadOnly(copy, backupPath, database => {
       const image = database.location();
@@ -234,8 +234,8 @@ async function verifyManifest(
     ? prepare() : await admission.machine.withDashboardReadProof(prepare);
   await verifyBackupBytesAtPath(backupPath, manifest);
   await verifyBackupLogFiles(backupPath, manifest);
-  const copyAdmission = offThread === undefined ? admission.verifiedReadOnlyCopy(backupPath, manifest.sha256)
-    : await admission.verifiedReadOnlyCopyAsync(backupPath, manifest.sha256);
+  const copyAdmission = offThread === undefined ? admission.copies.verifiedReadOnlyCopy(backupPath, manifest.sha256)
+    : await admission.copies.verifiedReadOnlyCopyAsync(backupPath, manifest.sha256);
   let inspection: BackupCopyInspection;
   try {
     if (offThread === undefined) inspection = inspectVerifiedBackupCopyReadOnly(copyAdmission, backupPath, manifest.schemaVersion);
@@ -278,7 +278,7 @@ export function verifyStoppedBackupManifestAtPath(admissionInput: RuntimeAdmissi
   admission.checks.assertReadOnlyAuthorityDatabase(join(admission.stateRoot, "state.db"));
   admission.checks.assertStateRoot(manifestPath);
   return verifyStoppedManifest(manifestPath, admission.upgrade.authorityBackupExpectedSource(), path => admission.checks.assertStateRoot(path), (backupPath, manifest) => {
-    const copy = admission.verifiedReadOnlyCopy(backupPath, manifest.sha256);
+    const copy = admission.copies.verifiedReadOnlyCopy(backupPath, manifest.sha256);
     try { return inspectVerifiedBackupCopyReadOnly(copy, backupPath, manifest.schemaVersion); }
     finally { copy.release(); }
   });
@@ -629,8 +629,8 @@ export class AuthorityBackupService {
       } else await this.#source.onlineBackupTo(temporaryBackupPath);
       this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory);
       const inspectedDigest = await sha256File(temporaryBackupPath);
-      const copyAdmission = this.#purpose === "in-session" ? await this.#admission.verifiedReadOnlyCopyAsync(temporaryBackupPath, inspectedDigest)
-        : this.#admission.verifiedReadOnlyCopy(temporaryBackupPath, inspectedDigest);
+      const copyAdmission = this.#purpose === "in-session" ? await this.#admission.copies.verifiedReadOnlyCopyAsync(temporaryBackupPath, inspectedDigest)
+        : this.#admission.copies.verifiedReadOnlyCopy(temporaryBackupPath, inspectedDigest);
       let inspection: BackupCopyInspection;
       try {
         const schemaVersion = this.#source.getMeta().schemaVersion;

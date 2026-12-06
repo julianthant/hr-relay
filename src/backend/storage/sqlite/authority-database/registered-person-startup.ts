@@ -79,7 +79,7 @@ export function classifyStartupFailure(machine: RuntimeAdmission, profileId: str
 }
 
 export function repairMissingRunSearchProjection(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation, clock: Clock): void {
-  admission.assertStoppedProfile(operation);
+  admission.stopped.assertStoppedProfile(operation);
   const path = join(admission.stateRoot, "state.db");
   requireDatabaseSourcePath(path);
   const database = new DatabaseSync(path, { enableForeignKeyConstraints: true, enableDoubleQuotedStringLiterals: false, allowExtension: false,
