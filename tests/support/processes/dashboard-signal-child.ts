@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { Server } from "node:http";
 import { mock } from "node:test";
 import { Worker } from "node:worker_threads";
@@ -9,7 +10,6 @@ import { initializeRegisteredPersonStores } from "../../../src/backend/app/compo
 import { RuntimeCustodyUncertainError } from "../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { RunQueueProjection } from "../../../src/backend/runs/projections/run-queue-projection.js";
-import { QueueDayReads } from "../../../src/backend/runs/projections/run-queue-projection/projection-day-reads.js";
 import { profileBrowserClosure } from "../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { acquireDashboardEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
@@ -20,13 +20,22 @@ import { scriptedWorkerSpawner } from "../helpers/backend/fake-worker-port.js";
 
 const [workspace, barrier, fault, capturedAt] = process.argv.slice(2);
 if (workspace === undefined || barrier === undefined) throw new Error("dashboard-signal-child requires <workspace> <barrier>");
+const queueDayGet = new AsyncLocalStorage<true>();
+let replayWorkerActivity: (() => void) | undefined;
 if (fault === "queue-day-get-overtaken") {
-  // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the lane reader receiver.
-  const requestDay = QueueDayReads.prototype.requestDashboardDay;
-  mock.method(QueueDayReads.prototype, "requestDashboardDay", function (this: QueueDayReads, ...args: Parameters<typeof requestDay>) {
-    const read = requestDay.apply(this, args);
-    if (args[1].slot?.slot !== "queue-day") return read;
-    return Promise.resolve(read).then(answer => ({ ...answer, current: () => false }));
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the projection receiver.
+  const serveDay = RunQueueProjection.prototype.servedDashboardDay;
+  mock.method(RunQueueProjection.prototype, "servedDashboardDay", function (this: RunQueueProjection, ...args: Parameters<typeof serveDay>) {
+    return queueDayGet.run(true, () => serveDay.apply(this, args));
+  });
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the worker receiver.
+  const postMessage = Worker.prototype.postMessage;
+  mock.method(Worker.prototype, "postMessage", function (this: Worker, message: unknown, transfer?: Parameters<Worker["postMessage"]>[1]) {
+    postMessage.call(this, message, transfer);
+    if (queueDayGet.getStore() !== true || typeof message !== "object" || message === null
+      || !("kind" in message) || message.kind !== "read" || !("name" in message) || message.name !== "dashboard-queue-day") return;
+    if (replayWorkerActivity === undefined) throw new Error("queue-day fixture has no worker activity to replay");
+    queueDayGet.exit(replayWorkerActivity);
   });
 }
 if (fault === "read-lane-stuck") {
@@ -92,7 +101,14 @@ try {
   process.stdout.write(`LIFETIME LOCK ${String(lifetime.port)}\n`);
   const observeStop: NonNullable<NonNullable<Parameters<typeof composeDashboardApplication>[0]["workerProcess"]>["spawn"]> = (request, spawn) => {
     const port = spawn(request);
-    return { ...port, send(message, callback) {
+    const onWorkerMessage: typeof port.onWorkerMessage = listener => {
+      port.onWorkerMessage(message => {
+        if (fault === "queue-day-get-overtaken" && typeof message === "object" && message !== null
+          && "kind" in message && message.kind === "worker-activity") replayWorkerActivity = () => listener(message);
+        listener(message);
+      });
+    };
+    return { ...port, onWorkerMessage, send(message, callback) {
       if (message.kind === "worker-stop") process.stdout.write("Sending worker stop\n");
       port.send(message, error => callback(error ?? (fault === "worker-stop" && message.kind === "worker-stop"
         ? new TypeError("private synthetic shutdown detail") : null)));
