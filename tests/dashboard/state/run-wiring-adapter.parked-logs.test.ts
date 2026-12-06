@@ -17,15 +17,9 @@ import { WorkflowIdSchema } from "../../../src/rules/identity/ids.js";
 import { verifyShellCommandEffect } from "../../../src/dashboard/app/commands/command-dispatch.js";
 import { AT, NOTE, OTHER, RUN, clientFor, detail, nativeOf, page, selection } from "../../support/helpers/dashboard/run-wiring-logs-fixtures.js";
 import { TipClient, commandBindingFixture, serveRows } from "../../support/helpers/dashboard/run-wiring-logs-harness.js";
-import { runWiringRoots } from "../../support/helpers/dashboard/run-wiring-harness.js";
+import { mountRunWiring } from "../../support/helpers/dashboard/run-wiring-harness.js";
 
-const openRoot = runWiringRoots({ animationFrames: true });
-
-async function mount(element: ReturnType<typeof createElement>) {
-  const root = openRoot();
-  await act(async () => root.render(element));
-  return root;
-}
+const mount = mountRunWiring();
 
 describe("served Logs wiring", () => {
   it("retains exact parked UNKNOWN identity with no submission control", async () => {

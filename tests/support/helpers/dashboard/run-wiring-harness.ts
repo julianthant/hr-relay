@@ -94,3 +94,12 @@ export function authorityHarness(runId: string, at: string) {
     return h;
   };
 }
+
+export function mountRunWiring() {
+  const openRoot = runWiringRoots({ animationFrames: true });
+  return async (element: ReturnType<typeof createElement>) => {
+    const root = openRoot();
+    await act(async () => root.render(element));
+    return root;
+  };
+}

@@ -14,15 +14,9 @@ import { RowRevisionSchema } from "../../../src/models/dashboard/primitives.js";
 import type { LogSelection } from "../../../src/dashboard/surfaces/run-detail/logs/log-selection-model.js";
 import { AT, GATE_NODE, NOTE, OTHER, RUN, detail, identityFixtures, page, selection } from "../../support/helpers/dashboard/run-wiring-logs-fixtures.js";
 import { TipClient, commandBindingFixture, refused, serveRows } from "../../support/helpers/dashboard/run-wiring-logs-harness.js";
-import { runWiringRoots } from "../../support/helpers/dashboard/run-wiring-harness.js";
+import { mountRunWiring } from "../../support/helpers/dashboard/run-wiring-harness.js";
 
-const openRoot = runWiringRoots({ animationFrames: true });
-
-async function mount(element: ReturnType<typeof createElement>) {
-  const root = openRoot();
-  await act(async () => root.render(element));
-  return root;
-}
+const mount = mountRunWiring();
 
 describe("served Logs wiring", () => {
   for (const transition of ["identical", "command-revision", "run-roundtrip", "keyed-run-roundtrip", "unmounted", "foreign-scope"] as const) it(`isolates pending command ownership and feedback through ${transition} replacement`, async () => {
