@@ -21,7 +21,8 @@ export function composePreviewPreflight(input: {
     configFingerprint: snapshot?.fingerprint
       ?? resolveConfigWithProvenance(readBootSettings(authority).settings, { primaryDisplay: null }, clock, { stateRoot, artifactRoot }).fingerprint,
   };
-  const dashboardScope = { ...identity, descriptorFingerprint: setHash, requestedCapabilities: ["dashboard.serve"] as const };
+  const requestedCapabilities: ReturnType<typeof workflowPreflightScope>["requestedCapabilities"] = ["dashboard.serve"];
+  const dashboardScope = { ...identity, descriptorFingerprint: setHash, requestedCapabilities };
   const signIn = "Sign in to an installed Relay profile to check readiness and start a run.";
   const report = (scope: Pick<typeof dashboardScope, "configFingerprint" | "descriptorFingerprint"> &
     Pick<ReturnType<typeof workflowPreflightScope>, "requestedCapabilities">) => buildPreflightReport({

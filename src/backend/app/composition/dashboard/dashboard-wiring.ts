@@ -31,6 +31,7 @@ import { createDashboardCommandService } from "../../../runs/commands/command-se
 import { createOcrSourceService } from "../../../runs/commands/ocr-source-service.js";
 import { createRunWorkerCapacity, RunWorkerStartupError } from "../../../runs/commands/run-worker-capacity.js";
 import { createStartPlanService } from "../../../runs/commands/start-plan-service.js";
+import { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import { createApplicationLifecycle } from "../../../runs/lifecycle/application-lifecycle.js";
 import { createWorkerCommandResultQuery } from "../../../runs/queries/worker-command-result.js";
 import { createIntakeCommandResultQuery } from "../../../runs/queries/intake-command-result.js";
@@ -42,6 +43,7 @@ import { createTimeoutDeadlineScheduler } from "../../../runtime/scheduling/time
 import { activeSettingsConfig,activeSettingsRuntimeIdentity, readAdmittedProfileIdentity } from "../../../runtime/settings/settings-runtime.js";
 import { createServerVerifiedArtifactReader } from "../../../storage/artifacts/server-verified-artifact-reader.js";
 import { createDuoCredentialStore } from "../../../storage/configuration/duo-credential-store.js";
+import { createTransactionHistory } from "../../../storage/sqlite/transaction-history.js";
 import { RuntimeSettingsRestartRequiredError } from "../../../storage/sqlite/settings-activation.js";
 import { startDashboardHttpServer,type DashboardHttpServer } from "../../../transports/http/http-server.js";
 import { createSoloRequestIdentityCheckpoint } from "../../../transports/http/request-identity.js";
@@ -54,6 +56,7 @@ import { DESCRIPTORS,READABLE_WORKFLOW_MODULES } from "../../registries/workflow
 import { runtimeProfile } from "../../config/runtime-isolation.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
 
+import { composeActivity } from "./activity.js";
 import { composeDashboardReads } from "./dashboard-reads.js";
 import { composeDataQueries } from "./data.js";
 import { composeExplorer } from "./explorer.js";
@@ -68,7 +71,7 @@ import { composeDashboardShutdown } from "./shutdown-custody.js";
 import { composeStorage } from "./storage.js";
 import { startNotificationPolling } from "./notifications.js";
 import { composeDashboardTimeline } from "./timeline.js";
-import { openMainThreadTimelineLog } from "./timeline-log-views.js";
+import { foldOnlyTimeline, openMainThreadTimelineLog } from "./timeline-log-views.js";
 import { createCanaryStartAdmission } from "./canary-start.js";
 import { composeWorkerPool,productionWorkerLaunch,realWorkerProcessSpawner } from "./worker-process.js";
 import { composeWriteSafety,prepareWriteSafety } from "./write-safety.js";
@@ -92,9 +95,13 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const history = database.dashboardHistory();
   let snapshotWorkers: () => readonly WorkerMemberView[] = () => [];
   let startupPending: (workflowId: string) => boolean = () => false;
-  const { reader, samples, projection, workerMembers, notificationReads, activity, activityPopulation, reports, readActivityDocument } =
-    composeDashboardReads({ database, history, lifecycle, clock, ids, stateRoot, appVersion, descriptors, setHash,
-      binding: admission.profileBinding, readLanes, snapshotWorkers: () => snapshotWorkers(), startupPending: id => startupPending(id) });
+  const reader = history === database ? lifecycle : new RunRecordService({ database: history, clock, ids,
+    publishQueued: () => { throw new Error("isolated-history-read-only"); }, resolveDescriptor: descriptors.resolve });
+  const ledger = createTransactionHistory(history.authority);
+  const { activity, activityPopulation, reports, readActivityDocument } = composeActivity({ database: history, clock, descriptors, ledger, readLanes, readLogTiming: true });
+  const { samples, projection, workerMembers, notificationReads } = composeDashboardReads({ database, history, reader, ledger, reports, clock, stateRoot,
+    appVersion, setHash, binding: admission.profileBinding, readLanes, timeline: foldOnlyTimeline(history.authority.timelineEvents),
+    snapshotWorkers: () => snapshotWorkers(), startupPending: id => startupPending(id) });
   const runHistory = createRunHistoryService({ database, lifecycle, afterClear: () => { assertCurrent(); projection.rebuildFromAuthority(); projection.rebuildFromTimeline(); } });
   const confirmedHistoryCommand = (request: ClearRunHistoryRequest) => {
     if (request.target.profileId !== admission.profileBinding.profileId || request.target.epoch !== context.profileEpoch) {

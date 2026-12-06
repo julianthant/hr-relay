@@ -36,7 +36,7 @@ export function composeWriteSafety(input: Pick<ReturnType<typeof prepareDashboar
   readLanes?: DashboardReadLanes; waitForLogBatch?: () => Promise<void>;
   /** Main-thread run detail's timeline: task spans and notes live only in timeline.db. */
   timeline?: RunDetailQueryDeps["timeline"] }) {
-  const { database, lifecycle, artifacts, artifactReader } = input;
+  const { database, lifecycle, stateRoot, projection, workerMembers, operatorName, artifacts, artifactReader } = input;
   const intakeParser = createIntakeParser({ artifacts });
   const intakeProjections = {
     resolve: (workflowId: string) => INTAKE_PROJECTIONS[workflowId],
@@ -54,15 +54,9 @@ export function composeWriteSafety(input: Pick<ReturnType<typeof prepareDashboar
       return receipt;
     },
   };
-  const runDetailDeps = composeRunDetailReads({ ...input, trust: detailTrust, captures: historicalReads.captures });
-  return { intakeParser, intakeProjections, trustReads, runDetailDeps };
-}
+  const { timeline } = input;
+  const runDetailDeps = createOperatorRunDetail({ stateRoot, projection, database: history, ...(timeline === undefined ? {} : { timeline }), workerMembers, operatorName, runReader: reader, canonical: { reader, database: history, descriptors: detailDescriptors }, trust: detailTrust, captures: historicalReads.captures });
+  if (input.readLanes !== undefined) bindRunDetailReadLane(runDetailDeps, input.readLanes, runDetailLane, input.waitForLogBatch);
 
-export function composeRunDetailReads(input: Pick<RunDetailQueryDeps, "stateRoot" | "projection" | "timeline" | "trust" | "captures" | "workerMembers" | "operatorName">
-  & { history: AuthorityDatabase; reader: RunRecordService; readLanes?: DashboardReadLanes; waitForLogBatch?: () => Promise<void> }): RunDetailQueryDeps {
-  const { history, reader } = input;
-  const detail = createOperatorRunDetail({ ...input, database: history, runReader: reader,
-    canonical: { reader, database: history, descriptors: detailDescriptors } });
-  if (input.readLanes !== undefined) bindRunDetailReadLane(detail, input.readLanes, runDetailLane, input.waitForLogBatch);
-  return detail;
+  return { intakeParser, intakeProjections, trustReads, runDetailDeps };
 }

@@ -42,7 +42,8 @@ function functionName(node: ts.Node): string | undefined {
   const parent = node.parent;
   if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) return parent.name.text;
   if (ts.isConstructorDeclaration(node) && ts.isClassLike(parent)) return parent.name?.text;
-  return node.name !== undefined && ts.isIdentifier(node.name) ? node.name.text : undefined;
+  // A private-named member owns its calls under that name, so only a call to the member activates them.
+  return node.name !== undefined && (ts.isIdentifier(node.name) || ts.isPrivateIdentifier(node.name)) ? node.name.text : undefined;
 }
 
 function effectsFor(blocks: Map<string, Effects>, owner: string): Effects {
@@ -150,6 +151,20 @@ describe("preview root isolation", () => {
       'import "./planted-owner.js";',
       { [owner]: "function startWorkers() { return createWorkerPool({}); }\nexport const workers = startWorkers();" },
     )), [`${owner}: createWorkerPool`]);
+  });
+
+  it("rejects a Node worker constructed in a #private method reached from startup", () => {
+    const owner = "src/backend/app/bootstrap/planted-owner.ts";
+    assert.deepEqual(previewStartupViolations(planted('import { Owner } from "./planted-owner.js";\nnew Owner().run();', {
+      [owner]: 'import { Worker } from "node:worker_threads";\nexport class Owner {\n  #spawn() { return new Worker("./job.js"); }\n  run() { return this.#spawn(); }\n}',
+    })), [`${owner}: ${NODE_WORKER}`]);
+  });
+
+  it("allows a #private method that constructs a browser when startup never reaches it", () => {
+    const owner = "src/backend/app/bootstrap/planted-owner.ts";
+    assert.deepEqual(previewStartupViolations(planted('import "./planted-owner.js";', {
+      [owner]: 'export class Owner {\n  async #open() { return await chromium.launchPersistentContext("profile"); }\n}',
+    })), []);
   });
 
   it.each([

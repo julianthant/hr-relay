@@ -1,54 +1,62 @@
 import { readFileSync } from "node:fs";
 import { systemIdFactory } from "../../../../rules/identity/identifiers.js";
 import { systemClock } from "../../../../rules/time/clock.js";
-import { createFailureResolutionQuery } from "../../../runs/queries/failure-resolution.js";
 import { BackfillGapObservationSchema } from "../../../runs/notifications/backfill-gap.js";
+import { createFailureResolutionQuery } from "../../../runs/queries/failure-resolution.js";
+import { createRunReadLaneReader } from "../../../runs/queries/item-attempt-history.js";
 import { readRunPanel } from "../../../runs/queries/run-detail.js";
+import { createTransactionHistory } from "../../../storage/sqlite/transaction-history.js";
 import { createSoloRequestIdentityCheckpoint } from "../../../transports/http/request-identity.js";
 import type { DashboardApp } from "../../../transports/http/routes/api.js";
 import { registerActivityRoutes } from "../../../transports/http/routes/activity.js";
 import { registerNotificationRoutes } from "../../../transports/http/routes/notifications.js";
-import { registerQueueReadRoutes } from "../../../transports/http/routes/queue.js";
+import { registerPreflightReadRoutes } from "../../../transports/http/routes/preflight-reads.js";
+import { registerQueueReadRoutes } from "../../../transports/http/routes/queue-reads.js";
 import { registerRunDetailRoutes } from "../../../transports/http/routes/run-detail.js";
-import { registerShellEventRoute, registerShellReadRoutes } from "../../../transports/http/routes/shell.js";
-import { registerPreflightReadRoutes } from "../../../transports/http/routes/settings-preflight.js";
+import { registerShellEventRoute, registerShellReadRoutes } from "../../../transports/http/routes/shell-reads.js";
 import { createDashboardStreamHub } from "../../../transports/http/subscriptions/dashboard-stream.js";
 import { projectWorkbookCompatibilityFromRepository } from "../../../workbooks/workbook-library-service.js";
 import { DESCRIPTORS, SERVER_REGISTRY, descriptorSetHash } from "../../registries/workflow-registry.js";
+import { composeActivity } from "./activity.js";
 import { composeDashboardReads } from "./dashboard-reads.js";
 import { composeNotificationRoutes, createHistoryNotificationTarget, notificationDescriptors } from "./notification-wiring.js";
 import { composePreviewPreflight } from "./preview-preflight.js";
 import type { openPreviewStore } from "./preview-store.js";
+import { createOperatorRunDetail, detailDescriptors } from "./run-detail.js";
 import { PackageVersionSchema, type StartupCleanup } from "./runtime-contracts.js";
-import { composeShellReads } from "./shell.js";
-import { openMainThreadTimelineLog } from "./timeline-log-views.js";
-import { composeRunDetailReads } from "./write-safety.js";
+import { composeShellReads } from "./shell-reads.js";
+import { foldOnlyTimeline, openMainThreadTimelineLog } from "./timeline-log-views.js";
 
 type PreviewStore = Extract<ReturnType<typeof openPreviewStore>, { database: unknown }>;
 
+const observerUnavailable = (): never => { throw new Error("preview-notification-observer-unavailable"); };
+
+/** Mounts the installed dashboard's read routes over the seed store; no write, worker or credential owner is composed. */
 export function mountPreviewReads(app: DashboardApp, store: PreviewStore, cleanups: StartupCleanup[]): void {
   const { database, admission, account } = store;
   const { stateRoot, artifactRoot, profileBinding: binding } = admission;
   const { authority } = database;
-  const clock = systemClock, ids = systemIdFactory;
+  const clock = systemClock;
   const appVersion = PackageVersionSchema.parse(JSON.parse(readFileSync(new URL("../../../../../package.json", import.meta.url), "utf8"))).version;
   const setHash = descriptorSetHash(DESCRIPTORS.map(descriptor => descriptor.contractFingerprint));
   const descriptors = { resolve: (id: string) => SERVER_REGISTRY[id]?.descriptor };
-  const { reader, projection, workerMembers, notificationReads, activity, activityPopulation } = composeDashboardReads({
-    database, history: database, clock, ids, stateRoot, appVersion, descriptors, setHash, binding,
-  });
+  const reader = createRunReadLaneReader(database);
+  const ledger = createTransactionHistory(authority);
+  const { activity, activityPopulation, reports } = composeActivity({ database, clock, descriptors, ledger, readLogTiming: true });
+  const { projection, workerMembers, notificationReads } = composeDashboardReads({ database, history: database, reader, ledger, reports,
+    clock, stateRoot, appVersion, setHash, binding, timeline: foldOnlyTimeline(authority.timelineEvents) });
   projection.rebuildFromTimeline();
   const actorLabel = () => account.name;
-  const runDetail = composeRunDetailReads({ history: database, stateRoot, reader, projection, workerMembers, operatorName: () => account.timekeeper,
+  const runDetail = createOperatorRunDetail({ stateRoot, projection, database, workerMembers, operatorName: () => account.timekeeper,
     timeline: openMainThreadTimelineLog(authority.timelineEvents, stateRoot, binding, close => cleanups.push(close)),
-    trust: retainedPreviewTrust(authority),
-  });
+    runReader: reader, canonical: { reader, database, descriptors: detailDescriptors }, trust: retainedPreviewTrust(authority) });
   const notifications = composeNotificationRoutes({ database, clock, lifecycle: reader, descriptors: notificationDescriptors,
     assertCurrent: () => admission.assertProfileRuntime(), notificationReads,
-    notificationObserver: { status: () => ({ state: "stopped", pending: 0 }) },
+    notificationObserver: { status: () => ({ state: "stopped", pending: 0 }), healthDueAt: observerUnavailable, observe: observerUnavailable,
+      observeSources: observerUnavailable, onStatusChange: observerUnavailable, stop: observerUnavailable },
     notificationTarget: createHistoryNotificationTarget(database, reader, notificationDescriptors),
   });
-  const preflight = composePreviewPreflight({ database, clock, ids, stateRoot, artifactRoot, setHash });
+  const preflight = composePreviewPreflight({ database, clock, ids: systemIdFactory, stateRoot, artifactRoot, setHash });
   const { routes } = composeShellReads({ database, projection, clock, actorLabel, appVersion, descriptorSetHash: setHash,
     workbookCompatibility: workflows => projectWorkbookCompatibilityFromRepository(authority.workbooks, workflows),
     preflightReport: preflight.dashboard,
@@ -69,6 +77,7 @@ export function mountPreviewReads(app: DashboardApp, store: PreviewStore, cleanu
   registerActivityRoutes(app, { activityPopulation, activity });
 }
 
+// The seed's retained receipts only; the preview derives none.
 function retainedPreviewTrust(authority: PreviewStore["database"]["authority"]) {
   const failures = createFailureResolutionQuery(authority);
   return {
@@ -76,7 +85,7 @@ function retainedPreviewTrust(authority: PreviewStore["database"]["authority"]) 
     failureResolution: failures,
     countFailuresByFingerprint: authority.failures.countByFingerprint,
     receiptAvailable: (id: string) => authority.evidenceReceipts.findByRun(id) !== undefined,
-    ensureReceipt(id: string) {
+    ensureReceipt: (id: string) => {
       const receipt = authority.evidenceReceipts.findByRun(id);
       if (receipt === undefined) throw new Error("preview-run-receipt-missing");
       return receipt;

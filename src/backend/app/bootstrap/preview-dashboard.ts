@@ -1,10 +1,10 @@
 import { pathToFileURL } from "node:url";
 import { Hono } from "hono";
 import { PreviewRuntimeRefusedError, type PreviewRuntime } from "../../../models/config/define-runtime-isolation.js";
+import { WireErrorSchema } from "../../../models/dashboard/primitives.js";
 import { acquireRuntimeLifetimeLock } from "../../storage/admission/lifetime-lock.js";
 import { startDashboardHttpServer } from "../../transports/http/http-server.js";
 import type { DashboardApp } from "../../transports/http/routes/api.js";
-import { failureStatus, wireError } from "../../transports/http/routes/failure-status.js";
 import { mountPreviewReads } from "../composition/dashboard/preview-reads.js";
 import { openPreviewStore } from "../composition/dashboard/preview-store.js";
 import type { StartupCleanup } from "../composition/dashboard/runtime-contracts.js";
@@ -19,29 +19,27 @@ async function closePreview(cleanups: StartupCleanup[]): Promise<void> {
   if (failures.length > 0) throw new AggregateError(failures, "dashboard-preview-closure-unproved");
 }
 
+// Serves one preview on its launch ports and returns its stop. The launcher holds the store's reservation.
 async function servePreviewDashboard({ backendPort, lockPort, storeDirectory }: PreviewRuntime): Promise<() => Promise<void>> {
   const lock = await acquireRuntimeLifetimeLock(lockPort);
   const cleanups: StartupCleanup[] = [() => lock.close()];
   try {
     const store = openPreviewStore(storeDirectory, lock, cleanups);
     const app: DashboardApp = new Hono();
-    app.onError((error, c) => {
-      const { status, body } = failureStatus(error);
-      return c.json(body, status);
-    });
     app.get("/api/v1/profile/state", c => {
       c.header("Cache-Control", "no-store");
       return c.json(store.profile);
     });
     if (store.database !== undefined) mountPreviewReads(app, store, cleanups);
-    app.notFound(c => c.json(wireError("ROUTE_NOT_FOUND", `no route serves ${c.req.method} ${c.req.path}`, false), 404));
+    app.notFound(c => c.json(WireErrorSchema.parse({ state: "error", code: "ROUTE_NOT_FOUND",
+      message: `no route serves ${c.req.method} ${c.req.path}`, retryable: false }), 404));
     const server = await startDashboardHttpServer({ app, port: backendPort });
     cleanups.push(() => server.close());
     let stopping: Promise<void> | undefined;
     return () => stopping ??= closePreview(cleanups);
   } catch (error) {
     try { await closePreview(cleanups); }
-    catch (cleanup) { throw new AggregateError([error, cleanup], "dashboard-preview-startup-closure-unproved", { cause: error }); }
+    catch (cleanup) { throw new AggregateError([error, cleanup], "dashboard-preview-startup-closure-unproved", { cause: cleanup }); }
     throw error;
   }
 }

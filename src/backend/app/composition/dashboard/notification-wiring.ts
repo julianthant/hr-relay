@@ -205,8 +205,7 @@ const notificationLaneRead = defineLaneRead(import.meta.url, "notifications", {
 type NotificationRoutes = NonNullable<Parameters<typeof createDashboardApp>[0]["notifications"]>;
 type NotificationListSource = NonNullable<Parameters<typeof composeShell>[0]["notificationList"]>;
 
-export function composeNotificationRoutes(input: NotificationWiringInput & Pick<ReturnType<typeof prepareDashboardRuntime>, "assertCurrent"> & {
-  notificationObserver: Pick<ReturnType<typeof prepareDashboardRuntime>["notificationObserver"], "status">;
+export function composeNotificationRoutes(input: NotificationWiringInput & Pick<ReturnType<typeof prepareDashboardRuntime>, "assertCurrent" | "notificationObserver"> & {
   notificationTarget: ReturnType<typeof createNotificationTargetQuery>;
   notificationReads?: ReturnType<typeof composeNotificationReads>;
   readLanes?: Pick<DashboardReadLanes, "read">;
