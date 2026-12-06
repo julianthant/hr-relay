@@ -21,7 +21,14 @@ const LAUNCH_READERS: Readonly<Record<string, readonly string[]>> = {
 
 type ReadSource = (path: string) => string | undefined;
 interface Effects { readonly loads: string[]; readonly calls: string[] }
+// Owners by name, value imports by local name to [module, exported name], re-exported modules and every imported module.
+interface ModuleFacts {
+  readonly blocks: Map<string, Effects>; readonly imports: Map<string, readonly [string, string]>;
+  readonly reexports: string[]; readonly related: string[];
+}
 const AT_LOAD = "";
+// A member call is recorded with a leading dot: `x.run()` is ".run".
+const MEMBER = ".";
 
 function repositorySource(path: string): string | undefined {
   return existsSync(join(REPO_ROOT, path)) ? readFileSync(join(REPO_ROOT, path), "utf8") : undefined;
@@ -34,7 +41,7 @@ function relativeModule(from: string, specifier: ts.Expression | undefined): str
 
 function calledName(callee: ts.Expression): string | undefined {
   if (ts.isIdentifier(callee)) return callee.text;
-  return ts.isPropertyAccessExpression(callee) ? callee.name.text : undefined;
+  return ts.isPropertyAccessExpression(callee) ? `${MEMBER}${callee.name.text}` : undefined;
 }
 
 function functionName(node: ts.Node): string | undefined {
@@ -54,9 +61,12 @@ function effectsFor(blocks: Map<string, Effects>, owner: string): Effects {
   return effects;
 }
 
-function recordImport(path: string, node: ts.ImportDeclaration, blocks: Map<string, Effects>): void {
+function recordImport(path: string, node: ts.ImportDeclaration, facts: ModuleFacts): void {
+  const [source] = relativeModule(path, node.moduleSpecifier);
+  if (source !== undefined) facts.related.push(source);
   if (node.importClause?.isTypeOnly === true) return;
-  effectsFor(blocks, AT_LOAD).loads.push(...relativeModule(path, node.moduleSpecifier));
+  const { blocks } = facts;
+  if (source !== undefined) effectsFor(blocks, AT_LOAD).loads.push(source);
   const threads = ts.isStringLiteralLike(node.moduleSpecifier) && /^(?:node:)?worker_threads$/u.test(node.moduleSpecifier.text);
   const bindings = node.importClause?.namedBindings;
   if (bindings === undefined || !ts.isNamedImports(bindings)) {
@@ -66,6 +76,7 @@ function recordImport(path: string, node: ts.ImportDeclaration, blocks: Map<stri
   for (const binding of bindings.elements) {
     if (binding.isTypeOnly) continue;
     const imported = (binding.propertyName ?? binding.name).text;
+    if (source !== undefined) facts.imports.set(binding.name.text, [source, imported]);
     if (threads && imported === "Worker") effectsFor(blocks, binding.name.text).calls.push(NODE_WORKER);
     else if (binding.propertyName !== undefined) effectsFor(blocks, binding.name.text).calls.push(imported);
   }
@@ -178,14 +189,17 @@ function recordFlow(node: ts.Identifier, scope: Scope, effects: () => Effects): 
   if (name !== undefined) effects().calls.push(name);
 }
 
-function startupEffects(path: string, text: string): Map<string, Effects> {
+function moduleFacts(path: string, text: string | undefined): ModuleFacts {
+  const facts: ModuleFacts = { blocks: new Map(), imports: new Map(), reexports: [], related: [] };
+  if (text === undefined) return facts;
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  const blocks = new Map<string, Effects>();
+  const { blocks } = facts;
   const scope = moduleScope(source);
   const visit = (node: ts.Node, enclosing: string): void => {
     const owner = path === PREVIEW_ROOT ? AT_LOAD : functionName(node) ?? enclosing;
-    if (ts.isImportDeclaration(node)) recordImport(path, node, blocks);
+    if (ts.isImportDeclaration(node)) recordImport(path, node, facts);
     if (ts.isExportDeclaration(node) && !node.isTypeOnly) {
+      facts.reexports.push(...relativeModule(path, node.moduleSpecifier));
       effectsFor(blocks, AT_LOAD).loads.push(...relativeModule(path, node.moduleSpecifier));
     }
     if (ts.isCallExpression(node) || ts.isNewExpression(node)) recordCall(path, node, scope, effectsFor(blocks, owner));
@@ -193,35 +207,58 @@ function startupEffects(path: string, text: string): Map<string, Effects> {
     ts.forEachChild(node, child => { visit(child, owner); });
   };
   visit(source, AT_LOAD);
-  return blocks;
+  return facts;
 }
 
-// Follow named calls from the root and loaded module initializers. An import alone never activates a function body.
+// Activate owner `name` of a loaded module, or of the modules it re-exports when it declares none.
+function reach(modules: ReadonlyMap<string, ModuleFacts>, reached: Set<string>, target: readonly [string, string], seen = new Set<string>()): void {
+  const [path, name] = target;
+  const facts = modules.get(path);
+  if (facts === undefined || seen.has(path)) return;
+  seen.add(path);
+  if (facts.blocks.has(name)) reached.add(`${path}#${name}`);
+  else facts.reexports.forEach(next => { reach(modules, reached, [next, name], seen); });
+}
+
+interface Walk { readonly modules: Map<string, ModuleFacts>; readonly reached: Set<string>; readonly globals: Set<string>; readonly violations: Set<string> }
+
+// A bare call reaches the declaring or exporting module; a package import or undeclared global matches by name everywhere.
+// shortcut: a member call reaches only its own and imported modules, so a method reached only through an injected dependency
+// whose module the caller does not import is not followed; upgrade to type-checker resolution if construction moves there.
+function follow(walk: Walk, path: string, call: string): void {
+  const facts = walk.modules.get(path);
+  if (facts === undefined) return;
+  const member = call.startsWith(MEMBER);
+  const name = member ? call.slice(MEMBER.length) : call;
+  if (CONSTRUCTORS.has(name)) walk.violations.add(`${path}: ${name}`);
+  const imported = member ? undefined : facts.imports.get(name);
+  if (imported !== undefined) reach(walk.modules, walk.reached, imported);
+  else if (facts.blocks.has(name)) walk.reached.add(`${path}#${name}`);
+  else if (!member) walk.globals.add(name);
+  if (member) facts.related.forEach(next => { reach(walk.modules, walk.reached, [next, name]); });
+}
+
+// Follow calls from the root and loaded module initializers. An import alone never activates a function body.
 function previewStartupViolations(read: ReadSource): string[] {
-  const modules = new Map<string, Map<string, Effects>>();
-  const reached = new Set([AT_LOAD]);
-  const violations = new Set<string>();
+  const walk: Walk = { modules: new Map(), reached: new Set(), globals: new Set(), violations: new Set() };
   const load = (path: string): void => {
-    if (modules.has(path)) return;
-    const text = read(path);
-    modules.set(path, text === undefined ? new Map<string, Effects>() : startupEffects(path, text));
+    if (walk.modules.has(path)) return;
+    walk.modules.set(path, moduleFacts(path, read(path)));
+    walk.reached.add(`${path}#${AT_LOAD}`);
   };
   load(PREVIEW_ROOT);
   let previousCount = 0;
-  while (previousCount !== modules.size + reached.size) {
-    previousCount = modules.size + reached.size;
-    for (const [path, blocks] of modules) {
+  while (previousCount !== walk.modules.size + walk.reached.size + walk.globals.size) {
+    previousCount = walk.modules.size + walk.reached.size + walk.globals.size;
+    for (const [path, { blocks }] of [...walk.modules]) {
       blocks.forEach((effects, owner) => {
-        if (!reached.has(owner)) return;
+        if (!walk.reached.has(`${path}#${owner}`) && !walk.globals.has(owner)) return;
         effects.loads.forEach(load);
-        for (const name of effects.calls) {
-          reached.add(name);
-          if (CONSTRUCTORS.has(name)) violations.add(`${path}: ${name}`);
-        }
+        effects.calls.forEach(call => { follow(walk, path, call); });
       });
     }
   }
-  return [...violations].sort();
+  return [...walk.violations].sort();
 }
 
 function planted(rootSuffix: string, modules: Readonly<Record<string, string>> = {}): ReadSource {
@@ -314,6 +351,34 @@ describe("preview root isolation", () => {
       'import { open } from "./planted-owner.js";\nexport const reader = open;',
       { [owner]: "export function open() { return createCredentialStore({}); }" },
     )), []);
+  });
+
+  it("keeps a module-private function from activating another module's member of the same name", () => {
+    assert.deepEqual(previewStartupViolations(planted('import { boot } from "./planted-owner.js";\nimport "./planted-loader.js";\nboot();', {
+      "src/backend/app/bootstrap/planted-owner.ts": "function request(input: unknown) { return input; }\nexport function boot() { return request(1); }",
+      "src/backend/app/bootstrap/planted-loader.ts": 'import "./planted-backup.js";',
+      "src/backend/app/bootstrap/planted-backup.ts": 'import { Worker } from "node:worker_threads";\nexport class Backup {\n  request() { return new Worker("./job.js"); }\n}',
+    })), []);
+  });
+
+  it("keeps a member call from activating a same-named member of a module the caller does not import", () => {
+    assert.deepEqual(previewStartupViolations(planted('import { boot } from "./planted-owner.js";\nimport "./planted-loader.js";\nboot({ run() {} });', {
+      "src/backend/app/bootstrap/planted-owner.ts": [
+        'import { AsyncLocalStorage } from "node:async_hooks";',
+        "const operationProof = new AsyncLocalStorage<number>();",
+        "export function boot(statement: { run(): void }) { statement.run(); return operationProof.run(1, () => 0); }",
+      ].join("\n"),
+      "src/backend/app/bootstrap/planted-loader.ts": 'import "./planted-upgrade.js";',
+      "src/backend/app/bootstrap/planted-upgrade.ts": 'import { Worker } from "node:worker_threads";\nexport class StoppedUpgrade {\n  run() { return new Worker("./job.js"); }\n}',
+    })), []);
+  });
+
+  it("does not follow a method reached only through injection from a module the caller does not import", () => {
+    // Known limit: member calls reach only the caller's own and imported modules.
+    assert.deepEqual(previewStartupViolations(planted('import { Service } from "./planted-service.js";\nimport { boot } from "./planted-owner.js";\nboot(new Service());', {
+      "src/backend/app/bootstrap/planted-owner.ts": "export function boot(service: { spawn(): unknown }) { return service.spawn(); }",
+      "src/backend/app/bootstrap/planted-service.ts": 'import { Worker } from "node:worker_threads";\nexport class Service {\n  spawn() { return new Worker("./job.js"); }\n}',
+    })), []);
   });
 
   it("keeps the preview launch readers out of every other source module", () => {
