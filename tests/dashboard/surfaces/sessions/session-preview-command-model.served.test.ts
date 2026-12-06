@@ -14,7 +14,7 @@ import { act, createElement, type ComponentProps } from "react";
 import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { createRoot } from "react-dom/client";
 import { vi } from "vitest";
-import { SessionPanel } from "../../../support/helpers/dashboard/sessions-host.js";
+import { SessionPanel, showEnded } from "../../../support/helpers/dashboard/sessions-host.js";
 import assert from "node:assert/strict";
 import { it } from "vitest";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
@@ -453,8 +453,8 @@ it("hydrates mounted Remove after remount, retains it through outage and a faile
     h.setDay(DashboardDayWireSchema.parse({ ...pendingDay, workerAuthority: { state: "unavailable", reason: "missing member", members: pendingDay.workerAuthority.members }, workerCards: [] }));
     await act(async () => render()); assert.equal(document.querySelectorAll(WORKER_ENTRY).length, 0); assert.match(document.body.textContent ?? "", /Sessions are unavailable/); assert.doesNotMatch(document.body.textContent ?? "", /missing member/);
     h.setDay(DashboardDayWireSchema.parse({ ...pendingDay, workerCards: [{ ...pendingDay.workerCards[0], state: "failed", endedAt: now, stopReason: "crashed" }] }));
-    await act(async () => render());
-    const retry = document.querySelector<HTMLButtonElement>('button[aria-label="Retry"]'); assert(retry?.disabled, "same Remove still locks newest failed card");
+    await act(async () => render()); await showEnded();
+    const retry = document.querySelector<HTMLButtonElement>('button[aria-label="Restart"]'); assert(retry?.disabled, "same Remove still locks newest failed card");
     h.setDay(effectOf(pendingDay, original));
     await settled(() => assert.equal(document.querySelectorAll(WORKER_ENTRY).length, 0)); assert.equal(h.sent.length, 1);
   } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
@@ -624,7 +624,7 @@ it("retains valid current-run timelines and ordinary no-run phases without rende
     for (const state of ["idle", "starting", "failed", "running", "waiting", "paused"] as const) {
       h.setDay(DashboardDayWireSchema.parse({ ...h.day(), workerCards: [{ ...card, state, currentRun: { state: "absent", reason: "No current claimed run" },
         ...(state === "failed" ? { endedAt: now, stopReason: "crashed" } : {}) }] }));
-      await act(async () => render());
+      await act(async () => render()); await showEnded();
       assert.doesNotMatch(host.textContent ?? "", /No current claimed run|Run timeline is not served|No steps are served|states unavailable/);
       assert.equal(host.querySelector('[role="progressbar"]') === null, true);
       if (state === "idle") { assert.match(host.textContent ?? "", /Idle/); assert.match(host.textContent ?? "", /No run assigned/); }
@@ -711,9 +711,9 @@ async function lostRetry(options: { audit?: (command: CommandRequest) => unknown
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   const render = () => act(async () => root.render(createElement(SessionPanelWithToasts, { catalog, binding: h.binding(), open: true, onOpenChange() {} })));
   const text = () => document.body.textContent ?? "";
-  const retry = () => document.querySelector<HTMLButtonElement>('button[aria-label="Retry"]');
+  const retry = () => document.querySelector<HTMLButtonElement>('button[aria-label="Restart"]');
   const toasts = () => [...document.querySelectorAll('[data-slot="toast"]')].filter(toast => (toast.textContent ?? "").includes("Couldn't restart this worker."));
-  await render();
+  await render(); await showEnded();
   const button = retry(); assert(button && !button.disabled);
   const dayBeforeClick = h.day(); const getsBeforeClick = h.gets.length;
   await act(async () => button.click());
