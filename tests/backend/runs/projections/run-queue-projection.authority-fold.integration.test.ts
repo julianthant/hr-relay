@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, it, vi } from "vitest";
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
+import * as changeAdmission from "../../../../src/backend/storage/sqlite/authority-change-admission.js";
 import * as nativeRunRows from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../../src/backend/systems/ucpath/driver/fake.js";
@@ -9,11 +10,24 @@ import { searchPartitionDay } from "../../../../src/models/dashboard/search-cale
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { instantOffsetOf, makeWorld, runRecordOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { createOcrReviewWorld } from "../../../support/helpers/backend/ocr-review-world.js";
+import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { EXECUTOR_EID, healthyCrmDriver, sessionFactoryHarness } from "../../../support/helpers/phase1f-executor-harness.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
+import type { RunQueueProjectionChange } from "../../../../src/backend/runs/projections/run-queue-projection.js";
 
 const ocrWorld = createOcrReviewWorld();
 afterEach(ocrWorld.cleanup);
+
+/** Counts change-closure and whole-store validation on the projection's connection while `work` runs. */
+async function closureValidations(work: () => void | Promise<unknown>): Promise<number> {
+  const closure = vi.spyOn(changeAdmission, "admitChanges");
+  const store = vi.spyOn(changeAdmission, "validateAuthorityStore");
+  try {
+    await work();
+    return closure.mock.calls.length + store.mock.calls.length;
+  } finally { closure.mockRestore(); store.mockRestore(); }
+}
 
 async function authorityFoldWorld() {
   let position = 0;
@@ -127,20 +141,17 @@ it("folds lookup changes in a 122-run batch without rebuilding siblings or unrel
   }
 });
 
-it("publishes a native OCR lookup and its record members without materializing sibling runs in the fold", async () => {
+it("publishes peer OCR lookups without validating the change closure or materializing siblings", async () => {
   const person = { emplId: EXECUTOR_EID, name: "Example, Avery", department: "Housing Dining Hospitality", jobTitle: "Fixture employee",
     employeeStatus: "active" as const, hdh: true, hrStatus: "Active", startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "" };
   const sessions = sessionFactoryHarness({ ucpath: () => createDeterministicUcpathPersonOrgDriver({ results: [person],
     selection: { status: "resolved", selected: person, candidateEids: [EXECUTOR_EID] } }), crm: () => healthyCrmDriver() });
   const lookupNames = ["Example, Avery", "Example, Robin", "Example, Morgan"];
   const f = await ocrWorld.fixture({ record: true, release: true, pageCount: lookupNames.length, lookupNames, pauseAtLookup: true, sessions });
-  const track = vi.spyOn(f.database, "trackAuthorityTables");
-  const projection = createOperatorProjection({ database: f.database, reader: f.canonical.lifecycle,
+  using database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-observer" }, f.clock);
+  const projection = createOperatorProjection({ database, reader: testRunService(database, f.clock),
     stateRoot: f.admission.stateRoot, clock: f.clock, appVersion: "0.1.0", descriptorSetHash: f.run.envelope.contractFingerprint,
-    ledger: createTransactionHistory(f.database.authority), descriptors: { resolve: f.resolve } });
-  // Every OCR-family fold reads the evidence revision; validated mode would re-validate the change closure each time.
-  assert.equal(track.mock.calls.find(([tables]) => tables.includes("run_state_facts"))?.[1], "poll-hint");
-  track.mockRestore();
+    ledger: createTransactionHistory(database.authority), descriptors: { resolve: f.resolve } });
   const ocrId = f.run.envelope.runId;
   const day = searchPartitionDay(new Date(f.run.envelope.enqueuedAt));
   const members = () => {
@@ -150,6 +161,11 @@ it("publishes a native OCR lookup and its record members without materializing s
     return recordMembers.members;
   };
   projection.rebuildFromAuthority();
+  const poll = (fingerprint: string) => projection.pollBackground(async ({ after }) => ({
+    through: after, cursor: after, records: [],
+    workers: { fingerprint: FingerprintSchema.parse(fingerprint.repeat(64)), next: null, slotWorkflows: [], batchVersions: [], heldDuoLeases: [] },
+  }), f.clock.nowMs(), () => ({ readUnchanged: true, startupUnchanged: fingerprint === "a" }));
+  assert.equal(await poll("a"), Infinity);
 
   assert.deepEqual(members().map(member => member.statusLabel), ["Looking up", "Looking up", "Looking up"]);
   let workerId = "";
@@ -163,7 +179,7 @@ it("publishes a native OCR lookup and its record members without materializing s
     const kinds: string[] = [];
     const stop = projection.onChange(change => kinds.push(change.kind));
     try {
-      projection.ingestAuthority();
+      assert.equal(await closureValidations(() => projection.ingestAuthority()), 0);
       assert.ok(decode.mock.calls.length > 0);
       const siblings = decode.mock.results.flatMap(result =>
         result.type === "return" && !touched.has(result.value.envelope.runId) ? [result.value.envelope.workflow] : []);
@@ -171,29 +187,42 @@ it("publishes a native OCR lookup and its record members without materializing s
       assert.ok(kinds.includes("snapshot"));
       assert.equal(projection.health().state, "live");
     } finally { decode.mockRestore(); stop(); }
+    assert.equal(await closureValidations(async () => { assert.equal(await poll(expected === 1 ? "b" : "c"), Infinity); }), 0);
     const current = members();
     const settled = current.find(member => member.childRunIds.includes(lookup.run.envelope.runId));
     assert.ok(settled?.statusLabel === "Verified" || settled?.statusLabel === "Needs lookup");
     assert.equal(current.filter(member => member.statusLabel === "Looking up").length, lookupNames.length - expected);
   }
 
-  // A claimed lookup's heartbeat rewrites its run row and moves nothing the day serves.
   const runtime = f.database.authority.runtimeConfig.get();
   assert.ok(runtime);
   const claimed = f.canonical.lifecycle.claimNext({ commandId: randomUUID(), workflow: f.run.envelope.workflow, workerId,
     runtimeConfig: { generation: runtime.generation, settingsRevision: runtime.settingsRevision,
       settingsFingerprint: runtime.settingsFingerprint, configFingerprint: runtime.configFingerprint } });
   assert.ok("run" in claimed, JSON.stringify(claimed));
+  const claimedId = claimed.run.envelope.runId;
   assert.equal(claimed.run.envelope.parent?.runId, ocrId);
   projection.ingestAuthority();
   const published = JSON.stringify(members());
-  const kinds: string[] = [];
-  const stop = projection.onChange(change => kinds.push(change.kind));
+  const served = projection.buildDashboardDayWire(day).queueSurfaces;
+  assert.ok(served.some(surface => surface.runId === claimedId));
+  projection.recordPublishedDay(day, served);
+
+  const changes: RunQueueProjectionChange[] = [];
+  const stop = projection.onChange(change => changes.push(change));
   try {
-    assert.equal(f.database.authority.runs.renewClaim({ runId: claimed.run.envelope.runId,
-      claim: { workerId, claimGeneration: claimed.run.claimGeneration }, now: new Date(f.clock.nowMs() + 5_000).toISOString() }).state, "renewed");
-    projection.ingestAuthority();
-    assert.deepEqual(kinds, []);
+    const renewed = f.database.authority.runs.renewClaim({ runId: claimedId, claim: { workerId, claimGeneration: claimed.run.claimGeneration },
+      now: new Date(f.clock.nowMs() + 5_000).toISOString() });
+    assert.ok(renewed.state === "renewed");
+    assert.equal(await closureValidations(() => projection.ingestAuthority()), 0);
+    assert.deepEqual(changes.map(change => change.kind), ["patch"]);
+    const [change] = changes;
+    assert.ok(change?.kind === "patch" && change.patch.operation === "replace-queue-surface");
+    assert.equal(change.patch.target.runId, claimedId);
+    assert.equal(change.patch.replacement.rowRevision, renewed.run.version);
+    const commands = change.patch.replacement.actions.filter(action => action.kind === "command");
+    assert.ok(commands.length > 0);
+    for (const action of commands) assert.equal(action.expectedVersion, renewed.run.version);
     assert.equal(projection.health().state, "live");
   } finally { stop(); }
   assert.equal(JSON.stringify(members()), published);
