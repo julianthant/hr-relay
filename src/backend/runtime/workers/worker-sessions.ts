@@ -1064,23 +1064,22 @@ export class WorkerSessionManager {
       }
       const { profileDirectory } = await discardProfile.call(this.#factory, { workerId: this.#workerId, system: need.system,
         ...(instance === undefined ? {} : { instance }), configFingerprint, browserMode });
-      gate = undefined;
       firstGate.dispose(error);
+      gate = undefined;
       await login.yield(error);
+      const retryGate = this.#duoCeremony.openGate(gateInput);
+      gate = retryGate;
       try {
-        gate = this.#duoCeremony.openGate(gateInput);
-        const value = await this.#openAndLoginOnce(need, instance, configFingerprint, browserMode, signal, gate, loginEnvelope);
+        const value = await this.#openAndLoginOnce(need, instance, configFingerprint, browserMode, signal, retryGate, loginEnvelope);
         settled = { state: "returned", value };
       } catch (retryError) {
-        if (retryError instanceof DuoTerminalRefusalError) {
-          throw new Error(
-            `${need.system}: Duo refused the WebAuthn assertion AGAIN on a freshly created profile at `
-            + `${profileDirectory}; the directory is not deleted a third time. The credential's counter needs a human `
-            + "(ref execution-and-sessions §10.5; §4.2 names the cause)",
-            { cause: retryError },
-          );
-        }
-        throw retryError;
+        if (!(retryError instanceof DuoTerminalRefusalError)) throw retryError;
+        const refusedAgain = new Error(
+          `${need.system}: Duo refused the WebAuthn assertion AGAIN on a freshly created profile at `
+          + `${profileDirectory}; the directory is not deleted a third time. The credential's counter needs a human `
+          + "(ref execution-and-sessions §10.5; §4.2 names the cause)", { cause: retryError });
+        retryGate.dispose(refusedAgain);
+        throw refusedAgain;
       }
     } catch (error) {
       settled = { state: "threw", error };

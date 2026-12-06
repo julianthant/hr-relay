@@ -3,13 +3,20 @@ import { describe, it } from "vitest";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
 import { createParentLoginMutex } from "../../../../src/backend/runtime/browser/parent-login-mutex.js";
 import { createSharedBrowserHost, type BrowserHostProfile } from "../../../../src/backend/runtime/browser/shared-browser-host.js";
+import { createDuoCeremonyGateFactory, DUO_CEREMONY_LEASE_POLL_MS, DuoCeremonyReleaseFailedError } from "../../../../src/backend/runtime/gates/duo-ceremony-gate.js";
 import { WorkerSessionManager, type WorkerBrowserSessionFactory } from "../../../../src/backend/runtime/workers/worker-sessions.js";
+import type { DuoCeremonyLeaseRepository } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { DuoTerminalRefusalError } from "../../../../src/backend/systems/browser-shared/login-contract.js";
 import { FingerprintSchema, WorkerIdSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock, type TestClock } from "../../../../src/rules/time/clock.js";
 import type { DuoCeremonyGate } from "../../../../src/workflow-kit/duo-ceremony-lease.js";
 import { testWorkerPorts } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { duoCeremonyGatesOver, openDuoCeremonyLeaseDatabase } from "../../../support/helpers/duo-ceremony-fixtures.js";
+import {
+  FIXTURE_DUO_CREDENTIAL_KEY,
+  FIXTURE_DUO_LEASE_GRACE_MS,
+  FIXTURE_DUO_LEASE_SESSION_ACQUIRE_MS,
+  openDuoCeremonyLeaseDatabase,
+} from "../../../support/helpers/duo-ceremony-fixtures.js";
 import {
   EXECUTOR_WORKFLOW_ID,
   FIXTURE_SESSION_ACQUIRE_MS,
@@ -29,13 +36,15 @@ function fakeTab() {
   return { isClosed: () => closed, close: async () => { closed = true; } };
 }
 
-async function sharedUcpathBrowser(clock: TestClock) {
+async function sharedUcpathBrowser(clock: TestClock, leasesOver = (leases: DuoCeremonyLeaseRepository) => leases) {
   const scheduler = new ManualScheduler(clock);
   const database = await openDuoCeremonyLeaseDatabase(clock);
   for (const poolIndex of [1, 2, 3]) {
     testWorkerPorts(database, clock, { path: syntheticDatabasePath(database), descriptor: personLookupDescriptor, poolIndex });
   }
-  const duoCeremony = duoCeremonyGatesOver(database, clock, scheduler);
+  const duoCeremony = createDuoCeremonyGateFactory({ leases: leasesOver(database.authority.duoCeremonyLeases),
+    credentialKey: FIXTURE_DUO_CREDENTIAL_KEY, clock, scheduler, sessionAcquireMs: FIXTURE_DUO_LEASE_SESSION_ACQUIRE_MS,
+    graceMs: FIXTURE_DUO_LEASE_GRACE_MS, pollIntervalMs: DUO_CEREMONY_LEASE_POLL_MS });
   const host = createSharedBrowserHost({ clock, scheduler, secondUcpathProfile: true,
     launch: async () => ({ openTab: async () => fakeTab(), clearDuoState: async () => undefined,
       close: async () => undefined, onDisconnect: () => undefined }) });
@@ -76,6 +85,25 @@ function manager(clock: TestClock, worker: number, factory: WorkerBrowserSession
   });
   sessions.bindRunConfigFingerprint(RUN_FINGERPRINT);
   return sessions;
+}
+
+function failingRelease(failOnCall: number) {
+  const failure = new Error("sqlite: database is locked (fixture)");
+  let calls = 0;
+  const leasesOver = (leases: DuoCeremonyLeaseRepository): DuoCeremonyLeaseRepository => Object.freeze({
+    acquire: (input: Parameters<DuoCeremonyLeaseRepository["acquire"]>[0]) => leases.acquire(input),
+    get: (credentialKey: string) => leases.get(credentialKey),
+    release: (input: Parameters<DuoCeremonyLeaseRepository["release"]>[0]) => {
+      calls += 1;
+      if (calls === failOnCall) throw failure;
+      return leases.release(input);
+    },
+  });
+  return { failure, leasesOver, calls: () => calls };
+}
+
+function causes(error: unknown): unknown[] {
+  return error instanceof Error ? [error, ...causes(error.cause)] : [];
 }
 
 async function settledWithin<Value>(work: Promise<Value>, turns: number): Promise<boolean> {
@@ -150,6 +178,50 @@ describe("single-flight login", () => {
       queued.resolve();
       await Promise.allSettled([recovered, others]);
       await Promise.all([recovering, overflow, waiting].map(sessions => sessions.closeAll("worker-stop")));
+    }
+  });
+
+  it.each([
+    { path: "the refusal handoff", failOnCall: 1, releases: 2, waiterGeneration: 2,
+      unwound: (cause: unknown) => cause instanceof DuoTerminalRefusalError },
+    { path: "the pinned retry's refusal", failOnCall: 2, releases: 3, waiterGeneration: 3,
+      unwound: (cause: unknown) => cause instanceof Error && /AGAIN on a freshly created profile/.test(cause.message) },
+  ])("retries a one-time Duo lease release failure in $path so a waiting credential owner signs in", async ({ failOnCall, releases, waiterGeneration, unwound }) => {
+    const clock = manualClock(new Date("2026-08-03T09:00:00.000Z"));
+    const release = failingRelease(failOnCall);
+    const browser = await sharedUcpathBrowser(clock, release.leasesOver);
+    const controller = new AbortController(), { signal } = controller;
+    const refusing = Promise.withResolvers<void>();
+    const recovering = manager(clock, 1, browser.factoryFor(gate => gate.withCeremony<"logged-in">(async () => {
+      await refusing.promise;
+      throw new DuoTerminalRefusalError("ucpath", "fixture refusal", "https://duosecurity.com/");
+    })), browser);
+    const recovered = recovering.withDriver(UCPATH_NEED, "prod", signal, async () => "recovered");
+    await settledWithin(recovered, 5);
+    const envelopeDeadline = clock.monotonicMs() + FIXTURE_SESSION_ACQUIRE_MS;
+    const waiter = browser.duoCeremony.openGate({ workerId: WorkerIdSchema.parse("person-lookup-worker-3"), system: "ucpath", signal,
+      envelopeDeadlineMonotonicMs: () => envelopeDeadline, cancelCeremony: () => undefined })
+      .withCeremony(async token => token.generation);
+    try {
+      assert.equal(await settledWithin(waiter, 5), false, "the credential owner waits while the refusal holds the lease");
+      refusing.resolve();
+      await assert.rejects(recovered, (error: unknown) => {
+        const released = causes(error).find(cause => cause instanceof DuoCeremonyReleaseFailedError);
+        assert.ok(released instanceof DuoCeremonyReleaseFailedError, "the release failure stays observable");
+        assert.equal(released.releaseError, release.failure);
+        assert.ok(unwound(released.cause), "the refusal it unwound stays observable");
+        return true;
+      });
+      assert.equal(release.calls(), releases, "settlement retried the failed release once");
+      clock.advanceMonotonic(DUO_CEREMONY_LEASE_POLL_MS);
+      for (const entry of browser.scheduler.pending()) if (entry.deadlineMonotonicMs <= clock.monotonicMs()) entry.fire();
+      assert.equal(await settledWithin(waiter, 50), true, "the waiting owner acquires on its next poll");
+      assert.equal(await waiter, waiterGeneration);
+    } finally {
+      controller.abort();
+      refusing.resolve();
+      await Promise.allSettled([recovered, waiter]);
+      await recovering.closeAll("worker-stop");
     }
   });
 });
