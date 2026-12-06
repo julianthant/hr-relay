@@ -14,6 +14,19 @@ const { development, full, pr, staging, production, checks } = workflowSources;
 
 const taskBranch = "task/ci/demo";
 
+function expectNodeVersionPins(body: string, name: string): void {
+  const uses = body.match(/uses: actions\/setup-node@/gu)?.length ?? 0;
+  const pins = body.match(/node-version-file: \.node-version/gu)?.length ?? 0;
+  expect(pins, name).toBe(uses);
+  expect(body, name).not.toContain("node-version-file: package.json");
+  const setupSteps = body.split(/\n {6}- /u).filter(step => /(?:^|\n {8})uses: actions\/setup-node@/u.test(step));
+  expect(setupSteps, name).toHaveLength(uses);
+  for (const [index, step] of setupSteps.entries()) {
+    const inputs = step.match(/(?:^|\n {8})with:\s*\n((?: {10}[^\n]*(?:\n|$))*)/u)?.[1] ?? "";
+    expect(inputs, `${name} setup-node step ${index + 1}`).toMatch(/^ {10}node-version-file: \.node-version[ \t]*$/mu);
+  }
+}
+
 describe("development task push", () => {
   it("rejects an independent gallery story that draws a cross-story dialog reference", async () => {
     const page = {
@@ -74,11 +87,24 @@ describe("separate event and admitted proof workflows", () => {
     for (const name of readdirSync(new URL("../../../.github/workflows/", import.meta.url))) {
       if (!name.endsWith(".yml")) continue;
       const body = readFileSync(new URL(`../../../.github/workflows/${name}`, import.meta.url), "utf8");
-      const uses = body.match(/uses: actions\/setup-node@/gu)?.length ?? 0;
-      const pins = body.match(/node-version-file: \.node-version/gu)?.length ?? 0;
-      expect(pins, name).toBe(uses);
-      expect(body, name).not.toContain("node-version-file: package.json");
+      expectNodeVersionPins(body, name);
     }
+  });
+
+  it("rejects a missing setup-node pin even when another step balances the count", () => {
+    const malformed = `    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Set up Node again
+        uses: actions/setup-node@v7
+        with:
+          cache: npm
+      - uses: example/another-action@v1
+        with:
+          node-version-file: .node-version
+`;
+    expect(() => expectNodeVersionPins(malformed, "malformed.yml")).toThrow("malformed.yml setup-node step 2");
   });
 
   it("runs codeql on hotfix pull requests and main pushes, dependencies on main pull requests, and both in the full run", () => {
