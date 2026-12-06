@@ -310,7 +310,6 @@
     "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts": 854,
     "tests/backend/runtime/browser/onboarding-duo-provider.test.ts": 1317,
     "tests/backend/runtime/execution/run-executor.control-nodes.integration.test.ts": 785,
-    "tests/backend/runtime/execution/run-executor.step-omission.integration.test.ts": 838,
     "tests/backend/runtime/workers/worker-loop.worker-run-loop.integration.test.ts": 708,
     "tests/backend/runtime/workers/worker-pool.test.ts": 522,
     "tests/backend/runtime/workers/worker-sessions.integration.test.ts": 754,
