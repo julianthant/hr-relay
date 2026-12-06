@@ -1,10 +1,7 @@
 import type { ActionDescriptorWire } from "./actions.js";
 import { QueueSurfaceWireSchema, type QueueSurfaceWire } from "./projection.js";
 
-export interface QueueRowRevision {
-  readonly rowRevision: number;
-  readonly updatedAt: string;
-}
+type QueueRowRevision = Readonly<{ rowRevision: number; updatedAt: string }>;
 
 function advanceAction(action: ActionDescriptorWire, runId: string, expectedVersion: number): object {
   if (action.kind === "navigation") {

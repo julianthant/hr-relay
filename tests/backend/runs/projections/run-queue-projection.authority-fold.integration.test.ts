@@ -424,7 +424,7 @@ it("advances inline and linked members on another day than their holder without 
     assert.ok(inline.length > 0);
     for (const surface of inline) {
       assert.equal(surface.rowRevision, 3);
-      for (const action of surface.actions) if (action.kind === "command") assert.equal(action.expectedVersion, 3);
+      assert.deepEqual(surface.actions.flatMap(action => action.kind === "command" ? [action.expectedVersion] : []).filter(version => version !== 3), []);
     }
   } finally { await world.dispose(); }
 });

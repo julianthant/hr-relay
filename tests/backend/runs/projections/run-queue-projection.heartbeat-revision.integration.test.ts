@@ -52,7 +52,8 @@ it.each([
   world.authority.put(first);
   world.projection.rebuildFromAuthority();
   const before = world.projection.buildDashboardDayWire(DAY).queueSurfaces.find(surface => surface.runId === first.envelope.runId);
-  assert.ok(before?.actions.some(action => action.kind === "command"));
+  assert.ok(before);
+  assert.ok(before.actions.some(action => action.kind === "command"));
   const renewed = record(2);
   world.authority.put(renewed);
   world.projection.refreshRun(renewed.envelope.runId);

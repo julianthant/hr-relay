@@ -90,10 +90,12 @@ function held(envelopes: readonly DashboardStreamEnvelope[], day: DashboardDayWi
 
 it("keeps a delayed lane snapshot's Duo wait when a heartbeat revision follows it on an open stream", async () => {
   const { main, hub, reads, leases, heartbeat } = await familyStream();
-  const connection = await hub.connect({ day: DAY });
-  reads.at(-1)?.answer(reads.at(-1)?.capture() ?? "");
-  await tick();
-  let day = held(await drain(connection), undefined);
+  const opening = hub.connect({ day: DAY });
+  const first = reads.at(-1);
+  assert.ok(first !== undefined);
+  first.answer(first.capture());
+  const connection = await opening;
+  let day = held([...connection.initial, ...await drain(connection)], undefined);
   assert.ok(day !== undefined);
 
   leases.push({ system: "ucpath", since: instantOffsetOf(0, 1_000) });
