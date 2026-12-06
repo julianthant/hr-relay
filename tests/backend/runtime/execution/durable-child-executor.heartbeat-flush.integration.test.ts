@@ -4,14 +4,13 @@ import { runClaim } from "../../../../src/models/run/record.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
 import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
-import { plan1Parent, plan1Stores, plan1Workflows } from "../../../support/fixtures/plan1-operation-workflows.js";
+import { plan1Leaf, plan1Parent, plan1Stores, plan1Workflows } from "../../../support/fixtures/plan1-operation-workflows.js";
 import { reconcileExitedWorker } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { workflowProjections } from "../../../../src/workflow-kit/workflow.js";
 import type { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import type { Clock } from "../../../../src/rules/time/clock.js";
-import { childGateResumeRoot, childPrerequisiteModules } from "../../../support/fixtures/child-execution-write-workflow.js";
-import { createWriteFixtureWorld, writeFixtureSessions, WRITE_FIXTURE_EID } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { childSettledReviewModules, childSettledReviewRoot } from "../../../support/fixtures/child-execution-workflows.js";
 import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 
 const profiles = createProfileFixtureSet();
@@ -55,20 +54,26 @@ it("joins settled children when a claim heartbeat renews the parent during the s
   assert.ok(heartbeat.renewals() > 0, "the parent's claim was renewed during a join flush");
 });
 
-it("reaches the parent's review gate when a worker exit is reconciled before the join and a heartbeat lands during its flush", async () => {
-  const driver = createWriteFixtureWorld(), graph = childPrerequisiteModules(driver);
-  const harness = await executorHarness({ descriptor: childGateResumeRoot.descriptor, stores: graph.stores, sessions: writeFixtureSessions(driver) });
+it("reaches the review gate after a worker exit interrupts a claimed child and the parent resumes with a heartbeat during its join flush", async () => {
+  const harness = await executorHarness({ descriptor: childSettledReviewRoot.descriptor, stores: plan1Stores });
   const { database, path, clock, profile } = harness.authority;
-  const heartbeat = heartbeatDuringFlush(database, clock, childGateResumeRoot.descriptor.id);
-  const canonical = canonicalChildExecution(harness.deps, database, path, id => graph.modules.find(module => module.descriptor.id === id)?.descriptor,
+  const heartbeat = heartbeatDuringFlush(database, clock, childSettledReviewRoot.descriptor.id);
+  const canonical = canonicalChildExecution(harness.deps, database, path, id => childSettledReviewModules.modules.find(module => module.descriptor.id === id)?.descriptor,
     undefined, { diagnostics: heartbeat.diagnostics });
-  const root = canonical.start(childGateResumeRoot.descriptor, { emplId: WRITE_FIXTURE_EID, text: "same", mode: "ok" }, { dryRun: true });
+  const root = canonical.start(childSettledReviewRoot.descriptor, { emplId: "10800000", text: "same", mode: "ok" }, { dryRun: false });
   assert.equal((await canonical.step(root, SIGNAL)).outcome.state, "yielded-delegation");
-  // A crashed worker's exit is reconciled while the parent waits on its child, as a copy restart does.
-  const exited = testAdmittedWorker(database, clock, { path, workflow: root.envelope.workflow, poolIndex: 2,
-    browserSystems: workflowProjections(childGateResumeRoot.descriptor).systems });
+  const [child] = database.authority.runs.listChildren(root.envelope.runId);
+  assert.ok(child?.lifecycle.state === "queued");
+  // A worker claims the child and exits before settling it; recovery then fails that claim, as the copy's crashed lookups were.
+  const crashed = testAdmittedWorker(database, clock, { path, workflow: child.envelope.workflow, poolIndex: 1, browserSystems: workflowProjections(plan1Leaf.descriptor).systems });
+  const claimed = database.authority.runs.claimNext({ workflow: child.envelope.workflow, workerId: crashed.workerId, now: clock.now().toISOString() });
+  assert.ok(claimed.state === "claimed");
+  assert.equal(claimed.run.envelope.runId, child.envelope.runId);
   const lock = profile.machine.lifetime; assert.ok(lock instanceof RuntimeLifetimeLock);
-  reconcileExitedWorker({ machine: profile.machine, admission: profile.admission, database, clock, lifecycle: canonical.lifecycle, lock, workerId: exited.workerId });
+  reconcileExitedWorker({ machine: profile.machine, admission: profile.admission, database, clock, lifecycle: canonical.lifecycle, lock, workerId: crashed.workerId });
+  const interrupted = database.authority.runs.get(child.envelope.runId);
+  assert.ok(interrupted?.lifecycle.state === "terminal" && interrupted.lifecycle.outcome === "failed");
+  assert.equal(database.authority.failures.listByRun(child.envelope.runId)[0]?.code, "RUN_INTERRUPTED_BY_CRASH");
 
   const parked = await canonical.execute(root, SIGNAL);
 

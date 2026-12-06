@@ -78,7 +78,7 @@ describe("a crashed pool member is respawned while queued work remains", () => {
     assert.equal(queueRow(h, run.envelope.runId)?.notStarting, undefined);
   });
 
-  it("respawns a crashed member once, then leaves a replacement that crashes without reporting a claim exited with Cancel", async () => {
+  it("respawns a crashed member once, then leaves a replacement that crashes without holding a claim exited with Cancel", async () => {
     const h = await openControlHarness({}, undefined, { maxWorkers: 1 });
     assert.equal((await launchCommands(h).submit(dashboardLaunch(h, "10873690", { items: 2 }).request)).state, "applied");
     await settleMicrotasks();
@@ -87,9 +87,6 @@ describe("a crashed pool member is respawned while queued work remains", () => {
     await settleMicrotasks();
     assert.equal(h.children.length, 2, "one crash with queued work spawns one replacement");
     assert.equal(view(h).state, "running");
-    const claimed = h.database.authority.runs.claimNext({ workflow: WORKFLOW, workerId: WORKER_1, now: h.clock.now().toISOString() });
-    assert.equal(claimed.state, "claimed");
-    assert.equal(h.children.length, 2);
     h.children[1]?.exit(1, null);
     await settleMicrotasks();
     assert.equal(h.children.length, 2, "the replacement's crash does not spawn a third process");
@@ -98,8 +95,8 @@ describe("a crashed pool member is respawned while queued work remains", () => {
     const runs = h.database.authority.runs.listByWorkflow(WORKFLOW);
     const queued = runs.filter(run => run.lifecycle.state === "queued");
     const failed = runs.filter(run => run.lifecycle.state === "terminal");
-    assert.equal(queued.length, 1);
-    assert.equal(failed.length, 1);
+    assert.equal(queued.length, 2);
+    assert.equal(failed.length, 0);
     const row = queueRow(h, queued[0]?.envelope.runId ?? "");
     assert.ok(row);
     assert.equal(row.status, "queued");
@@ -107,22 +104,21 @@ describe("a crashed pool member is respawned while queued work remains", () => {
     assert.equal(row.actions.some(action => action.key === "cancel"), true);
   });
 
-  it("replaces each member whose log flush timed out after a claim, failing only that run, and the replacement claims the next", async () => {
+  it("replaces each member that exits holding a durable claim, failing only that run, and the replacement claims the next", async () => {
     const h = await openControlHarness({}, undefined, { maxWorkers: 1 });
-    assert.equal((await launchCommands(h).submit(dashboardLaunch(h, "10873690", { items: 3 }).request)).state, "applied");
+    assert.equal((await launchCommands(h).submit(dashboardLaunch(h, "10873690", { items: 4 }).request)).state, "applied");
     await settleMicrotasks();
-    for (const index of [0, 1]) {
+    for (const index of [0, 1, 2]) {
       const child = h.children[index];
       assert.ok(child);
       const claimed = h.database.authority.runs.claimNext({ workflow: WORKFLOW, workerId: WORKER_1, now: h.clock.now().toISOString() });
       assert.ok(claimed.state === "claimed");
-      // A flush timeout unwinds the claim turn, so idle trails busy before the child names its failure and exits.
-      child.emit({ kind: "worker-activity", activity: { state: "busy", runId: claimed.run.envelope.runId } });
-      child.emit({ kind: "worker-activity", activity: { state: "idle" } });
+      // Replacements decide from the durable claim alone: one unwinds to idle as a flush timeout does, the next exits without any activity.
+      if (index === 1) child.emit({ kind: "worker-activity", activity: { state: "idle" } });
       child.emit({ kind: "worker-failed", code: "WORKER_LOG_CHANNEL_FAILED" });
       child.exit(1, null);
       await settleMicrotasks();
-      assert.equal(h.children.length, index + 2, `flush timeout ${String(index + 1)} after a claim spawns a replacement`);
+      assert.equal(h.children.length, index + 2, `exit ${String(index + 1)} holding a claim spawns a replacement`);
       assert.equal(view(h).state, "running");
       const failed = h.database.authority.runs.get(claimed.run.envelope.runId);
       assert.ok(failed?.lifecycle.state === "terminal" && failed.lifecycle.outcome === "failed");
