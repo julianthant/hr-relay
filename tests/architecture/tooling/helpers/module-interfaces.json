@@ -651,10 +651,13 @@
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
       "private": [
+        "src/backend/storage/sqlite/authority-database/change-position.ts",
         "src/backend/storage/sqlite/authority-database/evidence-schema-conversion.ts",
         "src/backend/storage/sqlite/authority-database/fixed-layout-activation.ts",
         "src/backend/storage/sqlite/authority-database/flat-archive-inventory.ts",
         "src/backend/storage/sqlite/authority-database/flat-queued-run-cancellation.ts",
+        "src/backend/storage/sqlite/authority-database/history-lanes.ts",
+        "src/backend/storage/sqlite/authority-database/pending-logout.ts",
         "src/backend/storage/sqlite/authority-database/read-only-inspections.ts",
         "src/backend/storage/sqlite/authority-database/recovery-evidence-inspections.ts",
         "src/backend/storage/sqlite/authority-database/registered-person-startup.ts",
@@ -662,6 +665,16 @@
         "src/backend/storage/sqlite/authority-database/stopped-upgrades.ts"
       ],
       "privateImporters": ["src/backend/storage/sqlite/authority-database.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/pending-logout-custody.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database.ts",
+        "src/backend/storage/sqlite/authority-database/pending-logout.ts"
+      ],
       "frozenImports": []
     },
     {
@@ -1026,6 +1039,13 @@
       "folder": "src/rules/spreadsheets",
       "interfaces": ["src/rules/spreadsheets/workbook-io.ts"],
       "private": ["src/rules/spreadsheets/workbook-color.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/systems/ucpath/driver",
+      "interfaces": ["src/backend/systems/ucpath/driver/person-org-operation.ts"],
+      "private": ["src/backend/systems/ucpath/driver/person-org-page.ts"],
+      "privateImporters": ["src/backend/systems/ucpath/driver/person-org-operation.ts"],
       "frozenImports": []
     },
     {
