@@ -16,7 +16,8 @@ function bind<Rest extends unknown[], Result>(authority: Authority, read: (repos
 
 /** Binds the delegation authenticators to the coordinator's repositories, read on each call because they are built after the connection. */
 export function bindDelegationOperations(authority: Authority): AuthorityDelegationOperations {
-  return Object.freeze({
+  // Typed before freezing so each arrow takes its parameter types from the contract.
+  const operations: AuthorityDelegationOperations = {
     admitDelegationRefresh: bind(authority, admitDelegationRefresh),
     assertDelegationReplacement: bind(authority, assertDelegationReplacement),
     authenticateDelegationDependency: bind(authority, authenticateDelegationDependency),
@@ -45,5 +46,6 @@ export function bindDelegationOperations(authority: Authority): AuthorityDelegat
       insertCommand: (input: unknown) => authority().lifecycleJournal.insertCommand(input),
     }),
     isOwnAuthority: (repositories) => repositories === authority(),
-  });
+  };
+  return Object.freeze(operations);
 }
