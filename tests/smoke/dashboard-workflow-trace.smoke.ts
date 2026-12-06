@@ -19,6 +19,8 @@ import type { PageFailures } from "../support/helpers/dashboard/smoke/smoke-fixt
 import { ONBOARDING_WRITE_REVIEW_GATE, OnboardingWriteApprovalSchema } from "../../src/models/workflows/onboarding/read-write-plan.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/scripted-run-fixtures.js";
 
+test.use({ scenario: "live-lifecycle" });
+
 const TEARDOWN_READ = "/api/v1/smoke-teardown-read";
 const teardownTest = test.extend({
   page: async ({ page }, use) => {

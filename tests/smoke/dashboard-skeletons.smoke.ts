@@ -7,6 +7,8 @@ import { DESKTOP_VIEWPORTS, type DashboardPage } from "../support/helpers/dashbo
 import { holdDashboardSkeletonRead, openWithColdSettingsHold, SKELETON_READ_HOLD_MS } from "../support/helpers/dashboard/smoke/hold-dashboard-skeleton-read.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
+test.use({ scenario: "live-lifecycle" });
+
 const SKELETON = '[data-slot="skeleton"]';
 const SHEETS = 'section[aria-label="Spreadsheets"]';
 const RUN_PANEL = '[aria-label="Selected run logs"]';

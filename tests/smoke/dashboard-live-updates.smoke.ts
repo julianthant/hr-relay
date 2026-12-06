@@ -14,6 +14,8 @@ import { MOCK_DIST_DIR } from "../support/helpers/dashboard/served-fixtures/bund
 import { startSeededServer } from "../support/helpers/dashboard/served-fixtures/seeded-bff.js";
 import { SETTINGS_SCHEMA_HASH, deriveSettingsPatchFingerprint } from "../../src/models/config/settings.js";
 
+test.use({ scenario: "live-lifecycle" });
+
 /** The once-a-second lifecycle poll is not caused by an event and is counted apart. */
 const LIFECYCLE_POLL = "/api/v1/application-lifecycle";
 const QUIET_MS = 1_000;

@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
+test.use({ scenario: "everyday" });
+
 const FRAMES = join(import.meta.dirname, ".output/analytics-frames");
 
 for (const viewport of DESKTOP_VIEWPORTS) {

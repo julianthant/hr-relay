@@ -2,6 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test as base, type Page } from "@playwright/test";
 import { MOCK_DIST_DIR } from "../served-fixtures/bundle.js";
+import { scenarioResumeProof, startScenarioServer, type PreviewScenario } from "../served-fixtures/scenario-server.js";
 import { startSeededServer, type SeededServer } from "../served-fixtures/seeded-bff.js";
 import { DashboardPage } from "./dashboard-page.js";
 
@@ -30,7 +31,14 @@ export function watchPageDiagnostics(page: Page): string[] {
   return seen;
 }
 
+/** `live-lifecycle` is the hand-built world whose runs the drive helpers move; the others are the preview seed scenarios. */
+export type SmokeScenario = "live-lifecycle" | PreviewScenario;
+
+// The dashboard stores its resume proof under this key; a scenario server issues the proof for its own origin.
+const RESUME_PROOF_KEY = "relay.profile.resume";
+
 interface TestFixtures {
+  scenario: SmokeScenario;
   failures: PageFailures;
   dashboard: DashboardPage;
   seeded: SeededServer;
@@ -38,9 +46,11 @@ interface TestFixtures {
 }
 
 export const test = base.extend<TestFixtures>({
-  // eslint-disable-next-line no-empty-pattern -- Playwright parses fixture dependencies from this pattern.
-  seeded: async ({}, use) => {
-    const server = await startSeededServer({ distDir: MOCK_DIST_DIR, bundle: { proof: "working-tree" }, productApp: true });
+  scenario: ["live-lifecycle", { option: true }],
+  seeded: async ({ scenario }, use) => {
+    const server = scenario === "live-lifecycle"
+      ? await startSeededServer({ distDir: MOCK_DIST_DIR, bundle: { proof: "working-tree" }, productApp: true })
+      : await startScenarioServer(scenario);
     try {
       await use(server);
     } finally {
@@ -64,6 +74,8 @@ export const test = base.extend<TestFixtures>({
     await page.screenshot({ path: join(folder, `failed-${testInfo.project.name}-${testInfo.testId}.png`) });
   }, { auto: true }],
   dashboard: async ({ page, seeded }, use) => {
+    const proof = scenarioResumeProof(seeded);
+    if (proof !== undefined) await page.addInitScript(([key, value]) => { window.localStorage.setItem(key, value); }, [RESUME_PROOF_KEY, proof] as const);
     await use(new DashboardPage(page, seeded));
   },
 });
