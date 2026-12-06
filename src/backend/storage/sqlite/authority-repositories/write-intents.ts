@@ -10,9 +10,10 @@ import {
   applyWriteTransition, PermanentWriteResolutionSchema, WriteFenceInputSchema, WriteIntentParkRequestSchema, WriteIntentRetrySettlementRequestSchema,
   WriteRecheckParkRequestSchema, WriteRecheckRequestSchema, WriteRefenceInputSchema,
 } from "../write-commit-contracts.js";
-import type { AuthorityConnection, AuthorityNativeReads, AuthorityWriteReads } from "./connection.js";
+import type { AuthorityConnection, AuthorityNativeReads, AuthorityWriteReads, AuthorityWriteRows } from "./connection.js";
 
-type WriteIntentConnection = Pick<AuthorityConnection, "parseNativeRow" | "prepare" | "readRecord" | "withAuthorityTransaction" | "writeRows"> & Readonly<{
+type WriteIntentConnection = Pick<AuthorityConnection, "parseNativeRow" | "prepare" | "readRecord" | "withAuthorityTransaction"> & Readonly<{
+  writeRows: Omit<AuthorityWriteRows, "requireAttempt">;
   nativeReads: Pick<AuthorityNativeReads, "assertConfirmationPublication" | "authenticatedPublicationDeletion" | "readConfirmationPublication">;
   writeReads: Pick<AuthorityWriteReads, "getCommand" | "getCommandAudit" | "readRun">;
 }>;

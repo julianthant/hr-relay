@@ -10,6 +10,8 @@ import type { WriteEvent } from "../../../../rules/write-safety/write-transition
 import type { DuoCeremonyLeaseToken } from "../../../../workflow-kit/duo-ceremony-lease.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
 import type { changeLogHighWater, readAuthorityChanges } from "../authority-change-admission.js";
+import type { readIntPragma } from "../authority-connection.js";
+import type { assertNativeSchema } from "../authority-inspection.js";
 import type { AuthorityRepositories, ImmutableInsertResult } from "../authority-repositories.js";
 import type {
   assertConfirmationPublication, assertRefreshedReceiptSettlement, assertTerminalEvidenceOwner, authenticatedPublicationDeletion, readConfirmationPublication,
@@ -21,7 +23,7 @@ import type {
   DelegationAuthenticationMemo, delegationEdgeForChild, lifecycleChildEdge, prepareDelegationRetry, readDelegationCancellation, readDelegationEvidence,
   readDelegationReadiness, readDelegationWait, readDelegationWaitState, readQueueParents, retainedDelegationManifests,
 } from "../delegation-authority.js";
-import type { admitDelegationRefresh, settleDelegationRefresh } from "../delegation-refresh.js";
+import type { admitDelegationRefresh, authenticateDelegationRefresh, settleDelegationRefresh } from "../delegation-refresh.js";
 import type { NativeOrdinaryTable } from "../native-record-row.js";
 import type { continuationDelegationGroups } from "../run-continuation-delegation.js";
 import type { readRunSettlementRow } from "../run-settlement-row.js";
@@ -37,6 +39,7 @@ type JournalAudit = ReturnType<LifecycleJournal["findAuditByCommand"]>;
 type DelegationInvocations = ReturnType<LifecycleJournal["listDelegationInvocations"]>;
 type Dependencies = AuthorityRepositories["dependencies"];
 type WriteExpectation = Readonly<{ generation?: number; version?: number }>;
+type Runs = AuthorityRepositories["runs"];
 
 /** One lifecycle command of a read snapshot's batch, with the stored values the journal selects on. */
 export type LifecycleLookupRow = Readonly<{
@@ -56,6 +59,7 @@ type Bound<Read> = Read extends (database: never, ...rest: infer Rest) => infer 
 export interface AuthorityNativeReads {
   readonly appendRunStateFact: Bound<typeof appendRunStateFact>;
   readonly assertConfirmationPublication: Bound<typeof assertConfirmationPublication>;
+  readonly assertNativeSchema: Bound<typeof assertNativeSchema>;
   readonly assertRefreshedReceiptSettlement: Bound<typeof assertRefreshedReceiptSettlement>;
   readonly assertTerminalEvidenceOwner: Bound<typeof assertTerminalEvidenceOwner>;
   readonly authenticatedPublicationDeletion: Bound<typeof authenticatedPublicationDeletion>;
@@ -65,6 +69,7 @@ export interface AuthorityNativeReads {
   readonly readAuthorityChanges: Bound<typeof readAuthorityChanges>;
   readonly readConfirmationPublication: Bound<typeof readConfirmationPublication>;
   readonly readDelegationRefreshCommands: Bound<typeof readDelegationRefreshCommands>;
+  readonly readIntPragma: Bound<typeof readIntPragma>;
   readonly readRunSettlementRow: Bound<typeof readRunSettlementRow>;
   readonly readTimelineRun: Bound<typeof readTimelineRun>;
   readonly selectTransactions: Bound<typeof selectTransactions>;
@@ -131,6 +136,33 @@ export interface AuthorityWriteRows {
   replaceAttempt(record: WriteAttemptRecord): void;
 }
 
+/** One guarded run mutation's target: the version it expects and the claim it must still hold, if any. */
+export type RunMutationTarget = Readonly<{ runId: string; expectedVersion: number; now: string; claim: RunClaimToken | undefined }>;
+
+/** Run row reads, the one run-row write and the guarded mutation, shared by the run repositories and the coordinator's lifecycle transitions. */
+export interface AuthorityRunRows {
+  read(runId: string): RunRecord | undefined;
+  write(record: RunRecord, mode: "insert" | "update"): void;
+  mutate(target: RunMutationTarget, next: (current: RunRecord) => RunRecord): ReturnType<Runs["transition"]>;
+  nextItemAttempt(workflow: string, itemId: string): number;
+  nextWorkflowRunNumber(workflow: string): number;
+}
+
+/** What a worker claim reads and settles outside the run rows, bound by the coordinator. */
+export interface AuthorityClaimOperations {
+  runAdmission(): ReturnType<Runs["admission"]>;
+  readonly matchesClaim: AuthorityRepositories["runtimeConfig"]["matchesClaim"];
+  readonly matchesRun: AuthorityRepositories["runtimeConfig"]["matchesRun"];
+  readonly authenticateDelegationRefresh: Bound<typeof authenticateDelegationRefresh>;
+  readonly reconcileDependencies: Dependencies["reconcile"];
+  readonly dependencyReadiness: Dependencies["readiness"];
+  afterClaimSelection(): void;
+  /** Runs `work` and keeps the rows it changes in temp tables out of the change position. */
+  withTemporaryChanges<Result>(work: () => Result): Result;
+  /** The change reader's schema cookie; undefined when the database has no change reader. */
+  changeReaderSchemaCookie(): number | undefined;
+}
+
 interface AuthorityStatement {
   all(...parameters: SqlParameter[]): readonly unknown[];
   get(...parameters: SqlParameter[]): unknown;
@@ -173,8 +205,16 @@ export interface AuthorityConnection {
   readonly delegation: AuthorityDelegationOperations;
   readonly writeReads: AuthorityWriteReads;
   readonly writeRows: AuthorityWriteRows;
-  /** Marks the open authority transaction as having changed rows outside `authorityWrite`. */
-  markAuthorityDirty(): void;
+  readonly runRows: AuthorityRunRows;
+  readonly claims: AuthorityClaimOperations;
+  /** Runs SQL that returns no rows, such as temp-table setup. */
+  exec(sql: string): void;
+  /** The active runtime config's generation; undefined before the first activation. */
+  runtimeConfigGeneration(): number | undefined;
+  /** Reads the admission state through the projection snapshot's memo when one is open. */
+  readProjectedAdmission(generation: number, read: () => ReturnType<Runs["admission"]>): ReturnType<Runs["admission"]>;
+  /** Whether the open read snapshot may use the indexed admission-hold lookup. */
+  admissionHoldsIndexed(): boolean;
   /** Stores a changed run over its current row. */
   updateRunRow(run: RunRecord): void;
   /** The open transaction's mode; undefined outside a transaction. */
