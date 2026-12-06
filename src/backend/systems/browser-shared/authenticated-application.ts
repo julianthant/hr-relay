@@ -1,5 +1,6 @@
 // A shared URL is not authentication proof; require application evidence and absence of sign-in controls.
-import type { Page } from "playwright";
+import type { Frame, Page } from "playwright";
+import { systemClock } from "../../../rules/time/clock.js";
 import type { DuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
 import { BrowserLoginError } from "./login-contract.js";
 import type {
@@ -27,12 +28,37 @@ export function isDuoOrigin(url: URL | null): boolean {
     && (url.hostname === DUO_HOST || url.hostname.endsWith(`.${DUO_HOST}`));
 }
 
-// Observe, without driving, a top-frame arrival on Duo. Race it beside a primary wait: it can only win,
+const PINNED_SSO_ORIGIN = "https://a5.ucsd.edu";
+const SETTLE_STEP_MS = 250;
+const navigationChains = new WeakMap<Page, readonly string[]>();
+
+/** Records the login's committed main-frame documents so a Duo landing can be traced to its predecessor. */
+function watchNavigationChain(page: Page): () => void {
+  const hops = [page.url()];
+  const record = (frame: Frame) => { if (frame === page.mainFrame()) hops.push(frame.url()); };
+  page.on("framenavigated", record);
+  navigationChains.set(page, hops);
+  return () => {
+    page.off("framenavigated", record);
+    if (navigationChains.get(page) === hops) navigationChains.delete(page);
+  };
+}
+
+// Duo is admitted only when its last non-Duo predecessor is the login's target application or the pinned UCSD SSO.
+export function isAdmittedDuoLanding(page: Page): boolean {
+  if (!isDuoOrigin(URL.parse(page.url()))) return false;
+  const hops = (navigationChains.get(page) ?? []).map(hop => URL.parse(hop)).filter((hop): hop is URL => hop?.protocol === "https:");
+  const target = hops.find(hop => !isDuoOrigin(hop))?.origin;
+  const predecessor = hops.findLast(hop => !isDuoOrigin(hop))?.origin;
+  return predecessor !== undefined && (predecessor === PINNED_SSO_ORIGIN || predecessor === target);
+}
+
+// Observe, without driving, an admitted top-frame arrival on Duo. Race it beside a primary wait: it can only win,
 // so it never settles otherwise and never delays or replaces the primary wait's own failure.
 export function waitForDuoTopFrame(page: Page, timeout: number): Promise<void> {
-  if (isDuoOrigin(URL.parse(page.url()))) return Promise.resolve();
+  if (isAdmittedDuoLanding(page)) return Promise.resolve();
   return Promise.resolve().then(() => page.waitForEvent("framenavigated", {
-    predicate: frame => frame === page.mainFrame() && isDuoOrigin(URL.parse(frame.url())),
+    predicate: frame => frame === page.mainFrame() && isAdmittedDuoLanding(page),
     timeout,
   })).then(() => undefined, async () => await new Promise<never>(() => undefined));
 }
@@ -133,17 +159,22 @@ export async function assertAuthenticatedApplication(
 }
 
 
-// A settle timeout proves nothing; the caller probes again either way.
-async function settleNavigation(page: Page, timeout: number): Promise<void> {
-  // Duo's prompt polls and never goes idle; reaching it already settles the redirect.
-  const idle = async (): Promise<void> => {
-    try {
-      await page.waitForLoadState("networkidle", { timeout });
-    } catch {
-      // The next probe decides.
-    }
-  };
-  await Promise.race([idle(), waitForDuoTopFrame(page, timeout)]);
+async function signInFormVisible(page: Page): Promise<boolean> {
+  try { return await page.locator('#ssopassword, input[type="password"]').filter({ visible: true }).count() > 0; }
+  catch { return false; } // A navigation replaced the document mid-probe; the next step looks again.
+}
+
+// Waits for a proved landing: the authenticated application, an admitted Duo prompt, or a visible sign-in form.
+// An idle intermediate page proves none of them; reaching the budget proves nothing and the ceremony decides.
+async function settleNavigation(page: Page, timeout: number, probe: () => Promise<AuthenticationProbe>): Promise<AuthenticationProbe> {
+  const deadline = systemClock.monotonicMs() + timeout;
+  for (;;) {
+    const landed = await probe();
+    const remaining = deadline - systemClock.monotonicMs();
+    if (landed.authenticated || isAdmittedDuoLanding(page) || await signInFormVisible(page) || remaining <= 0) return landed;
+    await page.waitForEvent("framenavigated", { predicate: frame => frame === page.mainFrame(), timeout: Math.min(SETTLE_STEP_MS, remaining) })
+      .catch(() => undefined);
+  }
 }
 
 export function defineVerifiedLoginRecipe(input: Readonly<{
@@ -165,31 +196,35 @@ export function defineVerifiedLoginRecipe(input: Readonly<{
       return LoginResultSchema.parse("already-authenticated");
     }
     context.assertCurrent();
-    await input.navigate(context);
-    context.assertCurrent();
-    let landed = await probe();
-    if (!landed.authenticated) {
-      // A shared SSO session can still be redirecting into the app; only a positive probe skips the ceremony.
-      await settleNavigation(context.page, context.config.timeouts.navigationMs);
-      landed = await probe();
-    }
-    if (landed.authenticated) {
-      await assertAuthenticatedApplication(input.system, context, input.verify);
-      return LoginResultSchema.parse("already-authenticated");
-    }
-    context.assertCurrent();
-    await context.duoCeremony.withCeremony(async (token) => {
-      const ceremony = async () => {
-        context.assertCurrent();
-        await input.ceremony(context, token);
-        context.assertCurrent();
-        await assertAuthenticatedApplication(input.system, context, input.verify);
-        context.assertCurrent();
-      };
-      if (context.withDuoSigningScope === undefined) await ceremony();
-      else await context.withDuoSigningScope(token, ceremony);
-    });
-    context.assertCurrent();
-    return LoginResultSchema.parse("logged-in");
+    const stopWatching = watchNavigationChain(context.page);
+    try {
+      return await signIn(context, input, probe);
+    } finally { stopWatching(); }
   };
+}
+
+async function signIn(context: SystemLoginContext, input: Parameters<typeof defineVerifiedLoginRecipe>[0],
+  probe: () => Promise<AuthenticationProbe>): Promise<LoginResult> {
+  await input.navigate(context);
+  context.assertCurrent();
+  // A shared SSO session can still be redirecting into the app; only a positive probe skips the ceremony.
+  const landed = await settleNavigation(context.page, context.config.timeouts.navigationMs, probe);
+  if (landed.authenticated) {
+    await assertAuthenticatedApplication(input.system, context, input.verify);
+    return LoginResultSchema.parse("already-authenticated");
+  }
+  context.assertCurrent();
+  await context.duoCeremony.withCeremony(async (token) => {
+    const ceremony = async () => {
+      context.assertCurrent();
+      await input.ceremony(context, token);
+      context.assertCurrent();
+      await assertAuthenticatedApplication(input.system, context, input.verify);
+      context.assertCurrent();
+    };
+    if (context.withDuoSigningScope === undefined) await ceremony();
+    else await context.withDuoSigningScope(token, ceremony);
+  });
+  context.assertCurrent();
+  return LoginResultSchema.parse("logged-in");
 }

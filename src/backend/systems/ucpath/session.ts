@@ -3,7 +3,7 @@ import { resolveSystemEntryUrl, resolveSystemLoginUrl } from "../../../models/co
 import { recordBrowserAction } from "../browser-shared/action-notes.js";
 import {
   defineVerifiedLoginRecipe,
-  isDuoOrigin,
+  isAdmittedDuoLanding,
   waitForDuoTopFrame,
   probeAbsentControl,
   probeSessionCookie,
@@ -208,7 +208,7 @@ async function awaitLoginGate(
     throwUcpathLoginFailure("navigate-login-entry", "UCPath redirected to its maintenance page", page.url());
   }
   // Duo-first: an existing SSO session skipped the form; the ceremony goes straight to Duo clearance.
-  if (isDuoOrigin(URL.parse(page.url()))) return "duo";
+  if (isAdmittedDuoLanding(page)) return "duo";
   const count = await campus.count();
   context.assertCurrent();
   return count > 0 ? "campus-discovery" : "sso-form";

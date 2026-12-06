@@ -5,7 +5,7 @@ import type { Frame, JSHandle, Locator, Page } from "playwright";
 import { recordBrowserAction } from "./action-notes.js";
 import { assertDuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
 import type { DuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
-import { isDuoOrigin, probeAbsentControl, waitForDuoTopFrame } from "./authenticated-application.js";
+import { isAdmittedDuoLanding, isDuoOrigin, probeAbsentControl, waitForDuoTopFrame } from "./authenticated-application.js";
 import type { ObservedFact } from "./authenticated-application.js";
 import { BrowserLoginError, BrowserLandingStallError, DuoTerminalRefusalError } from "./login-contract.js";
 import type {
@@ -327,7 +327,7 @@ export async function submitSsoForm(
   assertCurrent();
   const { page } = context;
   // Duo already holds the top frame: the SSO session skipped the form, so no credential is typed.
-  if (isDuoOrigin(URL.parse(page.url()))) return;
+  if (isAdmittedDuoLanding(page)) return;
   try {
     const path = requireSsoPath(new URL(page.url()).pathname);
     if (path === NEW_KRONOS_SSO_PATH && system !== "new-kronos") throw new Error("UCSD_SSO_SCOPE");

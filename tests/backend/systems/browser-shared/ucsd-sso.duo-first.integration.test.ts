@@ -87,3 +87,53 @@ it("signs in to Kuali through a Duo-first redirect without reading credentials",
     assert.equal(evidence()[0]?.url, application);
   } finally { await browserContext.close(); }
 });
+
+it("refuses a Duo landing reached through an unrelated page and reads no credential", async () => {
+  const browserContext = await guardedContext();
+  try {
+    const page = await browserContext.newPage();
+    const { context } = await contextFor({ url: "about:blank" }, undefined, "kuali");
+    const entry = new URL("/app/fixture-entry", context.config.urls.kuali.prod.entry).href, unrelated = "https://unrelated.fixture.invalid/hop";
+    const config = { ...context.config, timeouts: { ...context.config.timeouts, navigationMs: 1000, duoApprovalSeconds: 1 },
+      urls: { ...context.config.urls, kuali: { prod: { entry } } } };
+    let credentialReads = 0, posts = 0;
+    await browserContext.route("**/*", async route => {
+      const url = route.request().url();
+      if (route.request().method() === "POST") { posts++; await route.abort(); return; }
+      if (url === entry) { await route.fulfill({ contentType: "text/html", body: `<meta http-equiv="refresh" content="0; url=${unrelated}">` }); return; }
+      if (url === unrelated) { await route.fulfill({ contentType: "text/html", body: `<meta http-equiv="refresh" content="0; url=${DUO_PROMPT}">` }); return; }
+      if (url === DUO_PROMPT) { await route.fulfill({ contentType: "text/html", body: "<main>Duo prompt</main>" }); return; }
+      await route.abort();
+    });
+    const signing = kualiLoginRecipe({ ...context, page, config,
+      get credentials(): typeof context.credentials { credentialReads++; throw new Error("fixture credentials must not be read"); } });
+    await assert.rejects(signing, error => !(error instanceof BrowserLandingStallError && error.step === "duo-clearance"));
+    assert.equal(page.url(), DUO_PROMPT, "the unrelated chain did reach Duo");
+    assert.equal(credentialReads, 0);
+    assert.equal(posts, 0);
+  } finally { await browserContext.close(); }
+});
+
+it("waits through an idle intermediate page for a shared session to reach the application", async () => {
+  const browserContext = await guardedContext();
+  try {
+    const page = await browserContext.newPage();
+    const { context, evidence } = await contextFor({ url: "about:blank" }, undefined, "kuali");
+    const application = new URL("/app/fixture", context.config.urls.kuali.prod.entry).href;
+    const config = { ...context.config, timeouts: { ...context.config.timeouts, navigationMs: 4000, duoApprovalSeconds: 1 },
+      urls: { ...context.config.urls, kuali: { prod: { entry: SSO } } } };
+    let credentialReads = 0;
+    await browserContext.route("**/*", route => {
+      const url = route.request().url();
+      // The SSO hop stays idle for over a second before passing the session through.
+      if (url === SSO) return route.fulfill({ contentType: "text/html", body: `<meta http-equiv="refresh" content="1.5; url=${application}">` });
+      if (url === application) return route.fulfill({ contentType: "text/html", body: '<div role="menubar"></div>' });
+      return route.abort();
+    });
+    const result = await kualiLoginRecipe({ ...context, page, config,
+      get credentials(): typeof context.credentials { credentialReads++; throw new Error("fixture credentials must not be read"); } });
+    assert.equal(result, "already-authenticated", "the idle hop did not start a Duo ceremony");
+    assert.equal(credentialReads, 0);
+    assert.equal(evidence()[0]?.url, application);
+  } finally { await browserContext.close(); }
+});
