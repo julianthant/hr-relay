@@ -183,7 +183,7 @@ const EXPORTED_OPERATIONAL_INTERFACE_ALLOWLIST = new Set([
   "src/models/config/credential-store.ts:CredentialEntryWriter",
   "src/models/config/dashboard-workflow-sources.ts:WorkflowSourcePolicy",
   "src/models/config/define-runtime-isolation.ts:RuntimeIsolation",
-  "src/backend/app/config/runtime-isolation.ts:ApplicationDataHostFacts",
+  "src/backend/app/config/launch-workspace.ts:ApplicationDataHostFacts",
   // Catalog keys and derived display values, plus inputs to in-process projections.
   "src/models/dashboard/assistant/attachments.ts:AssistantAttachmentMediaType",
   "src/models/dashboard/assistant/proposals.ts:AssistantToolTier",
