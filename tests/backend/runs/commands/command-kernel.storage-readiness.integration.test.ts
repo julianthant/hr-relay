@@ -68,7 +68,7 @@ function readiness(fixture: Awaited<ReturnType<typeof settingsFixture>>) {
 
 it("keeps the event loop responsive through Rerun readiness, stored plan and first Start", async () => {
   const f = await settingsFixture();
-  const inspect = AuthorityDatabase.inspectExistingReadOnly;
+  const inspect = AuthorityDatabase.inspectExistingReadOnly.bind(AuthorityDatabase);
   const wait = new Int32Array(new SharedArrayBuffer(4));
   // Make an accidental main-thread full-store scan exceed the budget even on a fast runner.
   const mainScan = vi.spyOn(AuthorityDatabase, "inspectExistingReadOnly").mockImplementation((...args) => {
@@ -99,10 +99,10 @@ it("keeps the event loop responsive through Rerun readiness, stored plan and fir
     assert.match(dialog.result.report.results.find(result => result.check === "authority.health")?.summary ?? "",
       /520 span run\(s\) are reconciled/u);
 
-    const { prepareAndPlan } = planner;
+    const prepareAndPlan = planner.prepareAndPlan?.bind(planner);
     assert.ok(prepareAndPlan);
     const plan = await withHeartbeat(() => prepareAndPlan({ workflowId, submissions: [{ emplId: "10800000" }],
-      dryRun: true, browserMode: "headless", captureBrowserScreenshots: false }, signal));
+      dryRun: false, browserMode: "headless", captureBrowserScreenshots: false }, signal));
     assert.equal(plan.result.planned.length, 1, JSON.stringify(plan.result.refused));
     const { startPlanId, expectedVersion, fingerprints } = plan.result;
     const start = await withHeartbeat(() => kernel.executeStart({ ...operator, commandId: randomUUID(), source: "dashboard",
