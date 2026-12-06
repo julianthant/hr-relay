@@ -25,7 +25,7 @@ it.each([false, true])("checks every registered ready person before any upgrade 
   let browserUpgradeCompleted = false;
   const browserUpgrade = vi.fn(async () => { browserUpgradeCompleted = false; await browserGate.promise; browserUpgradeCompleted = true; return "current"; });
   const release = vi.fn(() => { assert.equal(browserUpgradeCompleted, true); events.push("release"); });
-  const owner = { upgradeBrowserRoots: browserUpgrade, machine: { requiresFlatStoreMigration: () => false, readStartupProfileIds: () => [first, second] }, release };
+  const owner = { stopped: { upgradeBrowserRoots: browserUpgrade }, machine: { requiresFlatStoreMigration: () => false, readStartupProfileIds: () => [first, second] }, release };
   // @ts-expect-error This pure orchestration test replaces the native admission boundary.
   const acquire = vi.spyOn(RuntimeAdmission, "acquireStoppedMachineControlMaintenance").mockReturnValue(owner);
   // @ts-expect-error Only the schema result is consumed at this orchestration boundary.
@@ -78,7 +78,7 @@ it.each(["profile-startup-inspection", "profile-startup-upgrade", "profile-start
     const workspace = mkdtempSync(join(tmpdir(), "startup-upgrade-refusal-log-")), lifetime = await RuntimeLifetimeLock.acquire(0), id = randomUUID();
     mkdirSync(join(workspace, ".tracker", "control"), { recursive: true }); writeFileSync(join(workspace, ".tracker", "control", "installation.json"), "mock control");
     let inspections = 0;
-    const owner = { upgradeBrowserRoots: async () => "current", machine: { requiresFlatStoreMigration: () => false, readStartupProfileIds: () => [id] }, release: () => undefined };
+    const owner = { stopped: { upgradeBrowserRoots: async () => "current" }, machine: { requiresFlatStoreMigration: () => false, readStartupProfileIds: () => [id] }, release: () => undefined };
     // @ts-expect-error This pure orchestration test replaces the native admission boundary.
     const acquire = vi.spyOn(RuntimeAdmission, "acquireStoppedMachineControlMaintenance").mockReturnValue(owner);
     // @ts-expect-error Only the schema result is consumed at this orchestration boundary.

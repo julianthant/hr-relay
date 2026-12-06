@@ -1,47 +1,30 @@
 import { fileStatus } from "../file-identity.js";
-import { assertMaintenanceCustodyAvailable } from "../maintenance/custody-availability.js";
-import { randomUUID } from "node:crypto";
-import { existsSync,realpathSync,type Stats,type BigIntStats } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { z } from "zod";
-import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-import { ProfileVerifierDocumentSchema, SignUpOperationSchema, type ProfileDatabaseBinding, type ProfileRegistryDocument, type SignUpOperation } from "../../../models/profiles/profile.js";
-import { systemClock,type Clock } from "../../../rules/time/clock.js";
-import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+import { type ProfileDatabaseBinding, type ProfileRegistryDocument } from "../../../models/profiles/profile.js";
 import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
-import { captureStoppedIncompleteCredentials } from "../configuration/canonical-credential-store.js";
-import { fileIdentityObservation,privateFileNumber,noSymlinkAncestry,readPrivateFile,unpublishedDraftAbortMembership,type DirectoryIdentity } from "../configuration/credential-safe-file.js";
-import { authenticateDocument } from "../configuration/credential-store.js";
-import { emailKey,passwordMatches } from "../configuration/synthetic-verifier.js";
-import { PROFILE_LOG_FILES } from "../events/log-mutations.js";
-import { profileAuthorityFileWitnesses } from "../maintenance/existing-data-backup-files.js";
-import { requireFixedLayoutProfileClaim,type FixedLayoutProfileClaim } from "../maintenance/fixed-layout.js";
-import type { ProfileBrowserClosure } from "../maintenance/profile-inventory.js";
+import { requireFixedLayoutProfileClaim, type FixedLayoutProfileClaim } from "../maintenance/fixed-layout.js";
 import { privatePathRejects } from "../private-path.js";
-import { assertSourceClosuresProved,AuthoritySourceClosureUnprovedError,hasUnprovedSourceClosure,rememberUnprovedSourceClosure,retainAuthoritySourceClosure,retainUnprovedSourceOwners } from "../source-closure.js";
-import { assertCanonicalProfileBinding, assertExistingLogPair } from "../sqlite/profile-local-databases.js";
-import { registerRuntimeAdmission,requireRuntimeAdmission } from "./admission-identity.js";
-import { assertCurrentProfileAccess,READ_LANE_MEMBERS,ReadLaneWriteRefusedError } from "./admission/liveness-scope.js";
+import { assertSourceClosuresProved, AuthoritySourceClosureUnprovedError, hasUnprovedSourceClosure, rememberUnprovedSourceClosure, retainAuthoritySourceClosure, retainUnprovedSourceOwners } from "../source-closure.js";
+import { assertCanonicalProfileBinding } from "../sqlite/profile-local-databases.js";
+import { registerRuntimeAdmission, requireRuntimeAdmission } from "./admission-identity.js";
+import { assertCurrentProfileAccess, READ_LANE_MEMBERS, ReadLaneWriteRefusedError } from "./admission/liveness-scope.js";
 import { assertSyntheticDirectory, createChecks, type AdmissionChecks } from "./admission/path-checks.js";
 import { bindRecord, type AdmissionAuthority, type AdmissionRecord, type AdmissionScope, type IssueAdmissionInput, type ReadyProfileUpgrade } from "./admission/admission-record.js";
 import { createBrowserRegistry, type AdmissionBrowserRegistry } from "./admission/browser-registry.js";
-import { createMachine, stoppedMachineMaintenance, stoppedMaintenanceRestores, type AdmissionMachine } from "./admission/machine-lease.js";
+import { createMachine, stoppedMaintenanceRestores, type AdmissionMachine } from "./admission/machine-lease.js";
 import { createLogout, type AdmissionLogout } from "./admission/pending-logout.js";
 import { createProfiles, type AdmissionProfiles } from "./admission/profile-issuance.js";
 import { createRestore, type AdmissionRestore } from "./admission/profile-restore.js";
 import { createUpgrade, type AdmissionUpgrade } from "./admission/ready-upgrade.js";
 import { createStopped, type AdmissionStopped } from "./admission/derived-admissions.js";
 import { createCopies, verifiedCopy, type AdmissionCopies } from "./admission/verified-copy.js";
-import { acquireInstallation,assertInstallationLease,assertStoppedMachineMaintenance,requireStoppedControlProfileInventory,type AuthorityRestoreInput,type ExistingAuthorityEvidence,type FreshInitializationWitness,type InstallationLease,type ProfilePublicationRead,type RuntimeLocator,type RuntimePair,type StoppedControlProfileInventory } from "./installation.js";
-import { RuntimeLifetimeLock,WorkerRuntimeLifetimeLock,type OfflineMaintenanceOperation } from "./lifetime-lock.js";
+import { acquireInstallation, assertInstallationLease, assertStoppedMachineMaintenance, requireStoppedControlProfileInventory, type AuthorityRestoreInput, type ExistingAuthorityEvidence, type FreshInitializationWitness, type InstallationLease, type ProfilePublicationRead, type RuntimeLocator, type RuntimePair, type StoppedControlProfileInventory } from "./installation.js";
+import { RuntimeLifetimeLock, WorkerRuntimeLifetimeLock, type OfflineMaintenanceOperation } from "./lifetime-lock.js";
 
 export { ReadLaneWriteRefusedError } from "./admission/liveness-scope.js";
+export { ProfileFlatStoreMigrationError } from "./admission/flat-store.js";
 export type { StartupRegistrationProof } from "./admission/profile-registration.js";
-
-export class ProfileFlatStoreMigrationError extends Error {
-  readonly code = "PROFILE_FLAT_STORE_MIGRATION_FAILED";
-  constructor(cause: unknown) { super(ERROR_CATALOG.PROFILE_FLAT_STORE_MIGRATION_FAILED.text, { cause }); this.name = "ProfileFlatStoreMigrationError"; }
-}
 
 const issuanceToken = Symbol("runtime-admission-issuance");
 
@@ -115,10 +98,6 @@ export class RuntimeAdmission {
     this.assertLive();
     if (this.#r.locator === undefined) throw new Error("runtime-admission: synthetic fixture has no installation locator");
     return this.#r.locator;
-  }
-  assertReleasedProfileInitialization(machine: RuntimeAdmission): void {
-    machine.assertWritable();
-    if (!this.#r.released || this.#r.scope !== "profile-initialization" || this.#r.profileParent !== machine) throw new Error("profile-draft-closure-unproved");
   }
   assertProfileRuntime(): void {
     this.assertLive();
@@ -244,168 +223,6 @@ export class RuntimeAdmission {
     const { stateRoot, artifactRoot } = lease.locator;
     return new RuntimeAdmission(issuanceToken, lease, stateRoot, artifactRoot,
       [join(stateRoot, "state.db")], "installation", lease.mode, lease.locator);
-  }
-  forStoppedIncompleteProfileInventory(profileId: string): RuntimeAdmission {
-    const { lease, restore } = stoppedMachineMaintenance(this);
-    const id = z.uuid().parse(profileId), document = lease.readProfileRegistry();
-    const row = document.profiles.find(profile => profile.profileId === id);
-    if (row === undefined || row.registration.onboardingCompletion !== undefined) throw new Error("profile-incomplete-publication-required");
-    const source = canonicalJsonStringify(document), root = join(this.#r.stateRoot, "profiles", id);
-    const binding = { installationId: this.locator.installationId, profileId: id };
-    const ancestry = new Map<string, DirectoryIdentity>();
-    noSymlinkAncestry(root, ancestry);
-    const assertHeld = () => {
-      this.assertLive(); assertStoppedMachineMaintenance(lease, restore);
-      if (canonicalJsonStringify(lease.readProfileRegistry()) !== source || !noSymlinkAncestry(root, ancestry)) throw new Error("profile-incomplete-publication-changed");
-      assertCanonicalProfileBinding(join(root, "state.db"), binding);
-    };
-    assertHeld();
-    return new RuntimeAdmission(issuanceToken, { assertHeld, release() {}, readInstallationContext: () => this.readInstallationContext() },
-      root, join(root, "artifacts"), [join(root, "state.db")], "stopped-incomplete-profile-inventory", "exclusive", this.#r.locator, binding, this);
-  }
-  async upgradeBrowserRoots(createProbe: import("../browser-roots.js").BrowserProfileProbeFactory, clock: Clock): Promise<"current" | "upgraded" | "deferred"> {
-    const { lease, restore } = stoppedMachineMaintenance(this);
-    const { upgradeBrowserRoots } = await import("../maintenance/browser-root-upgrade.js");
-    return upgradeBrowserRoots(lease, restore, createProbe, clock);
-  }
-  async startCleanFlatStore(browserClosure: ProfileBrowserClosure): Promise<void> {
-    const { lease, restore } = stoppedMachineMaintenance(this);
-    try {
-      assertMaintenanceCustodyAvailable("layout-migration");
-      if (!lease.flatStoreMigrationPending()) {
-        const { captureFlatArchiveSource } = await import("../maintenance/existing-data-backup-files.js");
-        const { assertFlatStartCleanCredentials } = await import("../maintenance/flat-start-clean.js");
-        assertFlatStartCleanCredentials(captureFlatArchiveSource({ workspace: lease.readInstallationContext().workspace,
-          stateRoot: this.stateRoot, installationId: this.locator.installationId, operationId: restore.operationId }).document);
-      }
-      const backup = await this.#forStoppedFlatSource();
-      const { prepareStoppedBackupClosure, assertStoppedBackupClosure, flatBackupBrowserCensus } = await import("../maintenance/profile-inventory.js");
-      const closure = await prepareStoppedBackupClosure(browserClosure, backup, restore, systemClock,
-        join(lease.readInstallationContext().workspace, rebuildRuntimeIsolation.processLockRoot));
-      const current = () => { assertStoppedBackupClosure(closure, backup, restore); };
-      if (!lease.flatStoreMigrationPending()) {
-        const { backupFlatStorage } = await import("../maintenance/existing-data-backup.js");
-        await backupFlatStorage(closure, backup, systemClock);
-        const { timing } = flatBackupBrowserCensus(backup.stateRoot, restore, systemClock);
-        current(); lease.prepareFlatStartClean(restore, timing);
-      }
-      await lease.startCleanFlatStore(restore, backup, closure);
-    } catch (error) {
-      if (hasUnprovedSourceClosure(error)) throw retainAuthoritySourceClosure([error], { admission: this });
-      throw new ProfileFlatStoreMigrationError(error);
-    }
-  }
-  async forStoppedFlatBackup(): Promise<RuntimeAdmission> {
-    const { lease } = stoppedMachineMaintenance(this);
-    assertMaintenanceCustodyAvailable("backup");
-    if (lease.flatStoreMigrationPending()) throw new Error("flat-start-clean-pending");
-    return this.#forStoppedFlatSource();
-  }
-  async #forStoppedFlatSource(): Promise<RuntimeAdmission> {
-    const { lease, restore } = stoppedMachineMaintenance(this), context = lease.readInstallationContext();
-    const root = join(context.workspace, rebuildRuntimeIsolation.stateRoot), path = join(root, "state.db");
-    const processLockRoot = join(context.workspace, rebuildRuntimeIsolation.processLockRoot);
-    const ancestry = new Map<string, DirectoryIdentity>();
-    noSymlinkAncestry(root, ancestry); noSymlinkAncestry(join(root, "artifacts"), ancestry);
-    const { assertFlatStartCleanFiles, readFlatStartCleanSource } = await import("../maintenance/flat-start-clean.js");
-    let cleanupIdentity: string | undefined;
-    const assertSource = () => {
-      this.assertLive(); assertStoppedMachineMaintenance(lease, restore);
-      if (this.stateRoot !== root || this.artifactRoot !== join(root, "artifacts")) throw new Error("flat-backup-source-refused");
-      if (!noSymlinkAncestry(root, ancestry) || !noSymlinkAncestry(join(root, "artifacts"), ancestry)) throw new Error("flat-backup-source-changed");
-      const pending = lease.readFlatStartCleanIntent();
-      if (pending !== undefined) {
-        const { cursor: _cursor, pending: _pending, phase: _phase, result: _result, ...identity } = pending;
-        const current = canonicalJsonStringify(identity);
-        if (cleanupIdentity !== undefined && current !== cleanupIdentity) throw new Error("flat-start-clean-intent-changed");
-        cleanupIdentity = current;
-        assertFlatStartCleanFiles(readFlatStartCleanSource(context.workspace, this.locator.installationId, pending), pending);
-        return;
-      }
-      if (this.stateRoot !== root || this.artifactRoot !== join(root, "artifacts")
-        || ["machine", "profiles"].some(name => existsSync(join(root, name)))
-        || ["profile-registry.json", "profile-flat-claim.json", "profile-publication.json", "profile-owner-claims"].some(name => existsSync(join(context.workspace, ".tracker", "control", name)))) throw new Error("flat-backup-source-refused");
-    };
-    assertSource();
-    if (!this.machine.requiresFlatStoreMigration()) throw new Error("flat-backup-source-required");
-    const sources = ["", "-wal", "-shm", "-journal"].map(suffix => {
-      const sourcePath = `${path}${suffix}`;
-      const value = readPrivateFile(sourcePath, { label: "authority database", maxBytes: 512 * 1024 * 1024 });
-      const identity = (info: Stats | BigIntStats | undefined) => info === undefined ? undefined : {
-        ...fileIdentityObservation({ device: info.dev, inode: info.ino }), mode: privateFileNumber(info.mode), owner: privateFileNumber(info.uid), links: privateFileNumber(info.nlink),
-        size: privateFileNumber(info.size), modified: "mtimeNs" in info ? info.mtimeNs.toString() : info.mtimeMs, changed: "ctimeNs" in info ? info.ctimeNs.toString() : info.ctimeMs };
-      return { sourcePath, before: canonicalJsonStringify(identity(value?.stat) ?? null), identity };
-    });
-    const assertHeld = () => {
-      assertSource();
-      if (lease.flatStoreMigrationPending()) return;
-      for (const source of sources) if (canonicalJsonStringify(source.identity(fileStatus(source.sourcePath, true)) ?? null) !== source.before) throw new Error("flat-backup-source-changed");
-    };
-    const child = new RuntimeAdmission(issuanceToken, { assertHeld, readInstallationContext: () => this.readInstallationContext(), release: () => this.release() },
-      root, join(root, "artifacts"), [path], "flat-backup", "exclusive", this.#r.locator, undefined, this, undefined, undefined,
-      { sourcePath: path, processLockRoot });
-    try {
-      const { AuthorityDatabase } = await import("../sqlite/authority-database.js");
-      if (!lease.flatStoreMigrationPending()) AuthorityDatabase.stopped.readFlatArchiveInventory(path, restore);
-      return child;
-    } catch (error) {
-      if (hasUnprovedSourceClosure(error)) throw retainAuthoritySourceClosure([error], { admission: child });
-      child.release(); throw error;
-    }
-  }
-  readIncompleteProfileRegistration(lease: InstallationLease, expected?: SignUpOperation) {
-    try {
-    this.assertStoppedIncompleteProfileInventory();
-    if (this.#r.profileParent === undefined || this.#r.profileParent.#r.authority !== lease) throw new Error("profile-incomplete-owner-mismatch");
-    const registry = lease.readProfileRegistry(), row = registry.profiles.find(profile => profile.profileId === this.profileBinding.profileId);
-    if (row === undefined || row.registration.onboardingCompletion !== undefined || row.duoState !== "not-set-up" || row.lifecycle !== "ready"
-      || row.credentialState !== "saved" || row.migratedFromLegacy !== undefined) throw new Error("profile-incomplete-publication-required");
-    const captured = captureStoppedIncompleteCredentials(this), document = authenticateDocument(captured.record.value);
-    if (captured.record.revision !== document.record.revision || document.latestRequest?.kind !== "apply"
-      || document.record.revision !== row.registration.credentialRevision || document.history.length !== 1
-      || document.retiredLegacy.commandIds.length !== 0 || document.retiredLegacy.writeIds.length !== 0 || document.retiredLegacy.valueIds.length !== 0) throw new Error("profile-incomplete-original-apply-required");
-    const request = document.latestRequest.request;
-    if (request.commandId !== row.registration.commandId || request.writeId !== row.registration.writeId) throw new Error("profile-incomplete-original-apply-required");
-    const machineRoot = this.#r.profileParent.stateRoot;
-    const verifiers = readPrivateFile(join(machineRoot, "machine", "profile-verifiers.json"), { label: "lock", maxBytes: 1_048_576 });
-    if (verifiers === undefined) throw new Error("profile-incomplete-verifier-required");
-    const verifier = ProfileVerifierDocumentSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(verifiers.bytes))).profiles.find(profile => profile.profileId === row.profileId);
-    const pepper = readPrivateFile(join(machineRoot, "machine", "profile-pepper"), { label: "lock", maxBytes: 32 });
-    const email = document.record.entries.ucpathUserId?.value, password = document.record.entries.ucpathPassword?.value;
-    if (pepper === undefined || pepper.bytes.length !== 32 || verifier === undefined || email === undefined || password === undefined
-      || emailKey(pepper.bytes, email) !== verifier.emailKey || !passwordMatches(password, verifier)) throw new Error("profile-incomplete-verifier-binding-mismatch");
-    const membership = unpublishedDraftAbortMembership(this.stateRoot);
-    const allowed = new Set(["", "credentials", "credentials/protected.json", "credentials/chatgpt-account.json", "artifacts", "state.db", "state.db-wal", "state.db-shm", "state.db-journal", ...PROFILE_LOG_FILES]);
-    if (membership.some(entry => PROFILE_LOG_FILES.includes(entry.path))) assertExistingLogPair(this.stateRoot, this.profileBinding, "stopped");
-    if (membership.some(entry => !allowed.has(entry.path)) || membership.some(entry => entry.path === "artifacts" && !entry.directory)) throw new Error("profile-incomplete-copy-membership-unproved");
-    const operation = SignUpOperationSchema.parse({ schemaVersion: 2, kind: "sign-up", operationId: row.registration.operationId, profileId: row.profileId,
-      commandId: request.commandId, writeId: request.writeId, emailKey: verifier.emailKey, firstName: row.firstName, lastName: row.lastName,
-      createdAt: request.updatedAt, commandFingerprint: request.commandFingerprint, expectedRevision: request.expectedRevision,
-      credentials: { operationId: row.registration.operationId, keyId: captured.keyId, generation: captured.generation, phase: "ready", protectedRevision: captured.record.revision },
-      onboarding: { accountId: expected?.onboarding?.accountId ?? randomUUID(), generation: 1, attempts: [] }, phase: "applying" });
-    if (expected !== undefined && canonicalJsonStringify(operation) !== canonicalJsonStringify(expected)) throw new Error("profile-incomplete-source-changed");
-    return { operation, credentials: captured.credentials, membership, databases: profileAuthorityFileWitnesses(this.stateRoot) };
-    } catch (error) {
-      if (hasUnprovedSourceClosure(error)) { this.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission: this }); }
-      throw error;
-    }
-  }
-  async reclassifyIncompleteProfileAsDraft(profileId: string): Promise<void> {
-    const { AuthorityDatabase } = await import("../sqlite/authority-database.js");
-    const { lease, restore } = stoppedMachineMaintenance(this);
-    if (lease.resumeIncompleteProfileDraft(profileId, restore)) return;
-    const admission = this.forStoppedIncompleteProfileInventory(profileId);
-    try {
-      if (!AuthorityDatabase.stopped.readIncompleteOnboardingInventory(admission).empty) throw new Error("profile-incomplete-activity-present");
-      lease.reclassifyIncompleteProfile(admission);
-    } catch (error) {
-      if (hasUnprovedSourceClosure(error)) { this.retainSourceClosure(error); admission.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission: { owner: this, admission } }); throw error; }
-      throw error;
-    } finally { admission.release(); }
-  }
-  assertStoppedIncompleteProfileInventory(): void {
-    this.assertLive();
-    if (this.#r.scope !== "stopped-incomplete-profile-inventory") throw new Error("profile-incomplete-inventory-purpose-required");
   }
   static acquireStoppedMachineControlMaintenance(workspace: string, lifetime: RuntimeLifetimeLock): RuntimeAdmission {
     if (!(lifetime instanceof RuntimeLifetimeLock)) throw new Error("runtime-lifetime-required");

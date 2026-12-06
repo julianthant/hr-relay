@@ -110,12 +110,11 @@ async function legacyFixture() {
                 assertHeld();
                 assert.equal(request, claim);
                 return observed;
-              } }),
+              }, ...(current ? { assertStoppedIncompleteProfileInventory: assertHeld } : {}) }),
               ...(current ? {
                 profileBinding: observed.binding,
                 stateRoot: observed.stateRoot,
                 readInstallationContext: () => context,
-                assertStoppedIncompleteProfileInventory: assertHeld,
                 profiles: Object.freeze({ ...admission.profiles, assertStoppedStartupRecoveryDatabase: assertHeld }),
               } : {}),
             } satisfies Partial<RuntimeAdmission>;

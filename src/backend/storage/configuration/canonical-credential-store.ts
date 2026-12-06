@@ -618,7 +618,7 @@ export function captureStoppedCanonicalCredentialHead(admission: RuntimeAdmissio
 
 export function captureStoppedIncompleteCredentials(admissionInput: RuntimeAdmission) {
   const admission = requireRuntimeAdmission(admissionInput), paths = canonicalPaths(admission);
-  const current = () => admission.assertStoppedIncompleteProfileInventory();
+  const current = () => admission.stopped.assertStoppedIncompleteProfileInventory();
   try {
     current();
     if (readPrivateFile(paths.operationPath, { label: "lock", maxBytes: 100 * 1024 * 1024 }) !== undefined) throw new CredentialMaintenanceHold("CREDENTIAL_OPERATION_PENDING");
