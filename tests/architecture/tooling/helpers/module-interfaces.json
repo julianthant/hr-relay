@@ -650,6 +650,24 @@
     {
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": [
+        "src/backend/storage/sqlite/authority-database/flat-archive-inventory.ts",
+        "src/backend/storage/sqlite/authority-database/flat-queued-run-cancellation.ts",
+        "src/backend/storage/sqlite/authority-database/stopped-inventories.ts"
+      ],
+      "privateImporters": ["src/backend/storage/sqlite/authority-database.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/flat-queued-run-settlement.ts"],
+      "privateImporters": ["src/backend/storage/sqlite/authority-database/flat-queued-run-cancellation.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
       "private": ["src/backend/storage/sqlite/run-checkpoint-reads.ts"],
       "privateImporters": ["src/backend/storage/sqlite/authority-repositories/native-operations.ts"],
       "frozenImports": []
