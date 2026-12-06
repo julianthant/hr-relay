@@ -436,7 +436,7 @@
     "scripts/bench/read-lanes.ts#measureG4.<anonymous>[2]": 220,
     "src/backend/accounts/chatgpt-account-service.ts#createChatGptAccountService": 959,
     "src/backend/app/composition/dashboard/dashboard-wiring.ts#composeDashboardRuntimeStartup": 486,
-    "src/backend/app/composition/dashboard/profile-session-routes.ts#composeDashboardApplication": 603,
+    "src/backend/app/composition/dashboard/profile-session-routes.ts#composeDashboardApplication": 602,
     "src/backend/app/composition/worker-compose.ts#composeOwnedWorkerRuntime": 507,
     "src/backend/assistant/chains.ts#createAssistantChains": 371,
     "src/backend/assistant/chains.ts#createAssistantChains.advance": 235,

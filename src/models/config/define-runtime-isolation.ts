@@ -8,13 +8,6 @@ export const runtimeProfiles = Object.freeze({
   development: Object.freeze({ backendPort: 3940, lockPort: 3943, launcherLockPort: 3946, frontendPort: 5176, namespace: "Relay-development" } as const),
 });
 
-export function profileForDashboardPort(port: string): RuntimeProfile | undefined {
-  return RuntimeProfileSchema.options.find(profile => {
-    const { backendPort, frontendPort } = runtimeProfiles[profile];
-    return port === String(backendPort) || port === String(frontendPort);
-  });
-}
-
 const PreviewPortSchema = z.number().int().min(1).max(65535);
 const PreviewRuntimeSchema = z.strictObject({
   backendPort: PreviewPortSchema,
@@ -60,7 +53,6 @@ const RuntimeIsolationSchema = z.strictObject({
   lockPort: z.literal(3939),
   frontendPort: z.literal(5174),
   processLockRoot: z.literal(".tracker/data/locks"),
-  // Repo-relative roots keep runtime directories separate.
   browserProfileRoot: z.literal(".tracker/data/browsers"),
   browserSessionNamespace: z.literal("hrauto-rebuild"),
 });
