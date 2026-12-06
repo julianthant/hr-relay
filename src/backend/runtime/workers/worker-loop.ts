@@ -1,7 +1,6 @@
 export { WorkerPoolMemberSchema, type WorkerPoolMember } from "../../../models/run/worker-slot.js";
 import type { WorkerBrowserObservation } from "../../../models/run/worker-control.js";
 import type { RunRecord } from "../../../models/run/record.js";
-
 import { z } from "zod";
 import { WorkerPreflightRefusalSchema, WorkerRefusalStandingSchema, type WorkerPreflightRefusal, type WorkerRefusalStanding } from "../../../models/preflight/preflight-contract.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
@@ -11,12 +10,7 @@ import type { TaskStoreRegistry } from "../../../workflow-kit/task-registry.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import type { IdFactory } from "../../../rules/identity/identifiers.js";
-import {
-  FingerprintSchema,
-  WorkerIdSchema,
-  WorkflowIdSchema,
-} from "../../../rules/identity/ids.js";
-import type { WorkerId, WorkflowId } from "../../../rules/identity/ids.js";
+import { FingerprintSchema, WorkerIdSchema, WorkflowIdSchema, type WorkerId, type WorkflowId } from "../../../rules/identity/ids.js";
 import type { BrowserPresentationMode } from "../../../models/run/envelope.js";
 import type { ContentAddressedArtifactWriter } from "../../../workflow-kit/artifacts.js";
 import type { RunDiagnosticCapture } from "../../../workflow-kit/diagnostics.js";
@@ -54,7 +48,7 @@ import {
 } from "./worker-sessions.js";
 import type { DuoCeremonyGateFactory } from "../gates/duo-ceremony-gate.js";
 import { decideIdleClaim } from "../policies/idle-claim.js";
-
+import { WorkerPoolError } from "./worker-pool.js";
 import { lifecycleCommandId, requireLifecycleApplied, type WorkerRunLifecyclePort, type RunMutationOutcome } from "../../runs/lifecycle/run-record-service.js";
 
 type WorkerClaimRequest = Readonly<{
@@ -77,6 +71,19 @@ export interface WorkerRunResources {
 const PREFLIGHT_RETRY_CAP_MS = 60_000;
 const WORKER_REPORT_OUTCOME_LIMIT = 32;
 
+function readClaimedRun(authority: RunExecutionAuthority, runId: RunRecord["envelope"]["runId"]): RunRecord {
+  const current = authority.authority.runs.get(runId);
+  if (current === undefined) throw new WorkerPoolError("RUN_READ_UNAVAILABLE", { detail: { field: "claimed-run" } });
+  return current;
+}
+
+async function claimPastSettledCancellations(claimNext: WorkerLoopDependencies["claimNext"], request: WorkerClaimRequest,
+  sessions: WorkerSessionManager): Promise<RunMutationOutcome | WorkerPreflightRefusal> {
+  const claimed = await claimNext(request, sessions);
+  return claimed.state === "refused" && claimed.refusal.reason === "none-eligible" && claimed.refusal.cancellationSettled === true
+    ? await claimPastSettledCancellations(claimNext, request, sessions) : claimed;
+}
+
 export interface WorkerLoopDependencies {
   readonly flushDiagnostics?: () => Promise<void>;
   readonly debugEvents?: import("../execution/run-execution-contract.js").RunExecutorDependencies["debugEvents"];
@@ -95,52 +102,38 @@ export interface WorkerLoopDependencies {
   readonly ids: IdFactory;
   readonly scheduler: MonotonicDeadlineScheduler;
   readonly taskDeadlineMs: number;
-  // Session acquisition has its own bound, separate from the task deadline.
   readonly sessionAcquireMs: number;
-  // Envelopes without browserMode use the configured compatibility mode.
   readonly defaultBrowserMode?: BrowserPresentationMode;
 
   readonly duoCeremony: DuoCeremonyGateFactory;
   readonly heartbeatIntervalMs: number;
   readonly idleRepollMs: number;
   readonly log: TaskLogger;
-  /** Run messages and browser actions; transaction callbacks stay outside this sink. */
   readonly taskNotes?: Pick<NoteTimelineWriter, "emitRunLog" | "emitRunAction">;
-  /** Stop claiming and shut the worker down; the active run finishes first. */
   readonly stopSignal: AbortSignal;
-  // drainOnce returns at the first idle poll; otherwise the loop runs until stopSignal.
   readonly exitWhenIdle: boolean;
   readonly writeSequencer?: WriteSequencer;
 
   readonly writeSequencerFor?: (sessions: WorkerSessionManager, taskDeadlineMs:number, stores: TaskStoreRegistry) => WriteSequencer;
   readonly childRuns?: ChildRunExecutor;
   readonly gateSources?: GateSourceRuntime;
-  /** Ref operator-trust's automatic bundle capture; absent means no bundle is minted. */
   readonly diagnostics?: RunDiagnosticCapture;
-  /** Explicit per-run screenshot persistence, executed while a lease owns its page. */
   readonly browserScreenshotCapture?: RunBrowserScreenshotCapture;
 
   readonly providers?: RunProviderWiring;
   readonly artifacts?: ContentAddressedArtifactWriter;
-  /** Ref data-intake-and-edit-data's blocking sink projector; absent, a declaring node fails loud. */
   readonly artifactProjector?: RunArtifactProjector;
 
-  /** Read between runs: the parent's pause (the slot) or stop request. */
   readonly controlPoll?: () => "run" | "pause" | "stop";
-  /** The child's one turn shared with parent controls: `begin` is false while a control runs. */
   readonly claimTurn?: Readonly<{ begin(): boolean; end(): void }>;
   readonly watchForWork?: () => AbortSignal;
-  /** Hands the loop's session manager to the child's parent-request handlers. */
   readonly bindSessions?: (sessions: WorkerSessionManager) => void;
   readonly browserActivity?: (activity: "acquiring" | "authenticating" | "closing") => () => void;
   readonly browserObservation?: (observation: WorkerBrowserObservation) => void;
 
   readonly configFingerprint?: string;
-  /** The standing refusal the parent shows on the worker card. Cleared with `undefined`. */
   readonly onStanding?: (refusal: WorkerRefusalStanding | undefined) => void;
-  /** Receives the closure error behind an unproved report, so the worker exit can name its causes. */
   readonly onClosureUnproved?: (error: WorkerSessionClosureUnprovedError) => void;
-  /** Production claim gate comparing the exact boot/current epochs inside one SQLite transaction. */
   readonly claimNext: (
     input: WorkerClaimRequest,
     sessions: WorkerSessionManager,
@@ -150,9 +143,7 @@ export interface WorkerLoopDependencies {
 export const WorkerLoopReportSchema = z.strictObject({
   workerId: z.string().min(1),
   workflowId: z.string().min(1),
-  /** Recent outcomes in execution order; the run store owns full history. */
   outcomes: z.array(RunExecutionOutcomeSchema),
-  /** `stop-directive` = the durable lease directive said stop, between items. */
   stopped: z.enum(["idle", "stop-signal", "stop-directive", "preflight-refused"]),
   closure: z.enum(["proved", "unproved"]),
   preflightRefusal: WorkerPreflightRefusalSchema.optional(),
@@ -163,7 +154,6 @@ export const WorkerLoopReportSchema = z.strictObject({
 });
 export type WorkerLoopReport = z.infer<typeof WorkerLoopReportSchema>;
 
-/** Renew exactly one claim on a fixed cadence; a lost claim aborts the run. */
 function startHeartbeat(input: Readonly<{
   lifecycle: WorkerRunLifecyclePort;
   ids: IdFactory;
@@ -248,7 +238,6 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
         category: "worker", phase: "started", area: "worker-lifecycle", reason, correlationId: streamId,
       }, { kind: "worker", workerId });
     } catch {
-      // Report after the claim turn so diagnostic delivery cannot interrupt execution or parking.
       undeliveredTransitions.push(reason);
     }
   };
@@ -297,7 +286,6 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
             }),
         }), deps.log);
       }
-      // resets are lease hygiene, not span boundaries.
     },
   });
 
@@ -341,7 +329,6 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
       deps.onStanding?.(undefined);
     };
     while (!deps.stopSignal.aborted) {
-      // Between items only: the active run always settles before the next poll.
       const workAvailable = deps.watchForWork?.();
       const directive = deps.controlPoll?.() ?? "run";
       if (directive === "stop") {
@@ -349,7 +336,6 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
         break;
       }
       if (directive === "pause" || deps.claimTurn?.begin() === false) {
-        // Paused, or a parent control holds the turn: claim nothing and re-poll on the bounded idle cadence.
         await boundedWait(deps.scheduler, clock, (deps.idleCadence?.() ?? deps.idleRepollMs), deps.stopSignal, workAvailable);
         continue;
       }
@@ -363,7 +349,7 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
         now: instant(),
         ...(configFingerprint === undefined ? {} : { configFingerprint }),
       };
-      const claimed = await deps.claimNext(claimRequest, sessions);
+      const claimed = await claimPastSettledCancellations(deps.claimNext, claimRequest, sessions);
       if (claimed.state === "preflight-refused") {
         preflightRefusal = WorkerPreflightRefusalSchema.parse(claimed);
         if (refusalStreak > 0 && lastRefusal !== undefined && lastRefusal.refusal.code === preflightRefusal.code
@@ -375,7 +361,6 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
           lastRefusal = { refusal: preflightRefusal, correlationId: claimRequest.commandId, omitted: result === "budget-full" ? 1 : 0 };
         }
         if (deps.exitWhenIdle) { stopped = "preflight-refused"; break; }
-        // A pool worker stays up. Each consecutive refusal doubles the idle cadence, capped at a minute.
         refusalStreak += 1;
         const delay = Math.min(PREFLIGHT_RETRY_CAP_MS, (deps.idleCadence?.() ?? deps.idleRepollMs) * 2 ** (refusalStreak - 1));
         idleDelayMs = delay;
@@ -400,7 +385,6 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
           stopped = "idle";
           break;
         }
-        // No browser stays open while a parent waits on a gate or on its children.
         if (parksWhenIdle) await sessions.closeAll("parked");
         idleDelayMs = decision.delayMs;
         idleWake = workAvailable;
@@ -409,13 +393,13 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
 
       clearRefusal();
       const run = requireLifecycleApplied(claimed);
+      const current = readClaimedRun(deps.authority, run.envelope.runId);
       if (idle) recordTransition("worker-active");
       idle = false;
       const claim = {
         workerId,
         claimGeneration: run.claimGeneration,
       };
-
 
       const runController = new AbortController();
       const onStop = (): void => {
@@ -424,19 +408,18 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
       deps.stopSignal.addEventListener("abort", onStop, { once: true });
       let workPoll = { cancel: (): void => undefined };
       let workPolling = true;
-      // A pause request or a cancellation (row Cancel, or Stop's reset Cancel) cancels the current step; a fenced write finishes first.
-      const observeWork = (): void => {
+      const observeWork = (observed?: RunRecord): void => {
         if (!workPolling) return;
         try {
-          const current = deps.authority.authority.runs.get(run.envelope.runId);
-          if (current?.pause?.state === "requested" || current?.cancelRequested === true) {
+          const live = observed ?? deps.authority.authority.runs.get(run.envelope.runId);
+          if (live?.pause?.state === "requested" || live?.cancelRequested === true) {
             runController.abort(new RunControlAbortError());
             return;
           }
         } catch (error) { runController.abort(error); return; }
         workPoll = deps.scheduler.schedule(clock.monotonicMs() + WORK_CONTROL_POLL_MS, observeWork);
       };
-      observeWork();
+      observeWork(current);
       const heartbeat = startHeartbeat({
         lifecycle: deps.lifecycle,
         ids: deps.ids,
@@ -462,7 +445,7 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
           || execution.descriptor.contractFingerprint !== run.envelope.contractFingerprint) throw new Error("worker-execution-descriptor-unavailable");
         await sessions.parkForExecution(run.envelope.workflow, execution.stores);
         sessions.configureExecution(run.envelope.workflow, execution.stores);
-        const resources = deps.resourcesForRun?.(run);
+        const resources = current.cancelRequested === true ? undefined : deps.resourcesForRun?.(run);
         if (resources !== undefined) sessions.configureRunResources(resources);
         const taskDeadlineMs = resources?.taskDeadlineMs ?? deps.taskDeadlineMs;
         const providers = resources === undefined ? deps.providers : resources.providers;
