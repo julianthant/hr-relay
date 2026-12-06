@@ -164,7 +164,6 @@ export type FixedLayoutIntent = z.infer<typeof FixedLayoutIntentSchema>;
 export type FixedLayoutPhase = FixedLayoutIntent["phase"];
 export type FixedLayoutJournalState = FixedLayoutPhase | "absent";
 
-/** The phases a publication may write over each journal state: the same phase again, or the next one. */
 const FIXED_LAYOUT_TRANSITIONS = deepFreeze({
   absent: { moving: "advance" },
   moving: { moving: "unchanged", configuring: "advance" },
@@ -172,7 +171,6 @@ const FIXED_LAYOUT_TRANSITIONS = deepFreeze({
   complete: { complete: "unchanged" },
 } as const satisfies Record<FixedLayoutJournalState, Partial<Record<FixedLayoutPhase, "advance" | "unchanged">>>);
 
-/** Installation admission per journal state; `configuring` is admitted only under stopped-control-forward maintenance. */
 const FIXED_LAYOUT_ADMISSION = deepFreeze({
   absent: "admitted", moving: "refused", configuring: "stopped-control-forward", complete: "admitted",
 } as const satisfies Record<FixedLayoutJournalState, "admitted" | "stopped-control-forward" | "refused">);
@@ -187,7 +185,6 @@ export function fixedLayoutAdmits(state: FixedLayoutJournalState, stoppedControl
   return admission === "admitted" || admission === "stopped-control-forward" && stoppedControlForward;
 }
 
-/** A journal that exists and has not reached its terminal `complete` tombstone. */
 export function fixedLayoutUnfinished(state: FixedLayoutJournalState): boolean {
   return state !== "absent" && Object.values(FIXED_LAYOUT_TRANSITIONS[state]).includes("advance");
 }

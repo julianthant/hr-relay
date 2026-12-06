@@ -35,10 +35,9 @@ function logDrainRefusal(stateRoot: string, reason: () => string, clock: Clock):
   try {
     const token = reason();
     appendEmergencyFault({ stateRoot, build: buildVersion(), code: "RUNTIME_CUSTODY_UNCERTAIN", now: clock.now(), area: "profile-work-drain", reason: token });
-  } catch { /* the drain refusal still reaches the caller */ }
+  } catch {   }
 }
 
-/** Counts, never values, of each custody kind that holds a person's closure open; any count above zero is busy. */
 export function profileResourceCustodyHolds(before: ReturnType<AuthorityDatabase["readProfileResourceCustody"]>): ProfileBusyCounts {
   return { runs: before.runs.filter(run => run.lifecycle.state !== "terminal" && run.pause?.state !== "paused").length,
     writes: before.writeIntents.filter(intent => intent.status !== "committed" && intent.status !== "observed-present").length,
@@ -49,7 +48,6 @@ export function activeCustodyCounts(holds: ProfileBusyCounts): ProfileBusyCounts
   return Object.values(holds).some(count => count > 0) ? holds : undefined;
 }
 
-/** A boot-log reason token naming only the kinds that hold the closure open, e.g. busy-runs-1-artifacts-2. */
 export function custodyHoldsReason(holds: ProfileBusyCounts): string {
   const named = Object.entries(holds).filter(([, count]) => count > 0).map(([kind, count]) => `${kind}-${String(count)}`);
   return (named.length === 0 ? "busy-none" : `busy-${named.join("-")}`).slice(0, 128).replace(/-+$/u, "");
@@ -172,7 +170,6 @@ function createClosurePreparation({ machine, resources, clock, initializeOwners,
     for (const { ordinary } of resources.values()) {
       if (ordinary === undefined || ordinary.state === "closed") continue;
       ordinary.state = "closing";
-      // A slow custody read must not advance the generation it just observed.
       if (purpose === "shutdown") ordinary.context?.attachSlowOperations({ emit: event => appendLocalDebug({
         stateRoot: ordinary.admission.stateRoot, build: buildVersion(), now: clock.now(), event: { ...event, category: "boot", pinned: false },
       }) });
@@ -251,7 +248,6 @@ export function createProfileRuntimeLogout(dependencies: ProfileRuntimeLogoutDep
     }
     return undefined;
   };
-  /** Proves the held drain idle, or records it busy with its admission hold kept and refuses with its counts. */
   const settleLogoutDrain = (entry: Owned, profileId: string, epoch: number, commandId: string): void => {
     entry.admission.assertProfileRuntime();
     const current = machine.readProfileRegistry();
@@ -260,7 +256,6 @@ export function createProfileRuntimeLogout(dependencies: ProfileRuntimeLogoutDep
     if (heldAdmission.state !== "draining" || heldAdmission.commandId !== commandId) throw new Error("profile-logout-admission-changed");
     const counts = entry.activity!.busyCounts(profileId);
     if (counts !== undefined) {
-      // The session stays usable while its admission hold keeps new work out; the next log out proves idle again.
       entry.logoutDrain = { state: "busy", epoch, commandId }; entry.state = "open";
       throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", { busyCounts: counts });
     }
@@ -268,7 +263,6 @@ export function createProfileRuntimeLogout(dependencies: ProfileRuntimeLogoutDep
   };
   return { pendingLogout, prepareColdLogout, completedLogout,
     beginClose, awaitClosurePreparation, close, busyCounts,
-    /** A log out whose drain found counted work: its admission hold is kept and the session is not revoked. */
     logoutHeld: (profileId: string): boolean => resources.get(profileId)?.ordinary?.logoutDrain?.state === "busy",
     drainForLogout: async (token: string): Promise<void> => {
       const available = getSession().prepareCurrentStorage(token);
@@ -280,7 +274,6 @@ export function createProfileRuntimeLogout(dependencies: ProfileRuntimeLogoutDep
         if (held.logoutDrain.epoch !== selected.epoch) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
         if (held.logoutDrain.state === "failed") throw held.logoutDrain.error;
         if (held.logoutDrain.state === "pending") await held.logoutDrain.completion;
-        // A busy drain keeps its admission hold; only the idle proof runs again.
         if (held.logoutDrain.state === "busy") settleLogoutDrain(initializeOwners(profileId, held.admission), profileId, selected.epoch, held.logoutDrain.commandId);
         return;
       }
@@ -307,7 +300,6 @@ export function createProfileRuntimeLogout(dependencies: ProfileRuntimeLogoutDep
       })().catch((error: unknown) => {
         if (entry.logoutDrain?.state === "busy") throw error;
         if (!admissionHeld && error instanceof AuthorityWriterBusyError) {
-          // A held writer lock refuses before the hold is written, so nothing changed and the log out can retry.
           delete entry.logoutDrain; entry.state = "open";
           throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED");
         }
@@ -326,7 +318,6 @@ export function createProfileRuntimeLogout(dependencies: ProfileRuntimeLogoutDep
         throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", { busyCounts: busyCounts(profileId) });
       }
       if (canonicalJsonStringify(entry.context.database.readProfileResourceCustody()) !== canonicalJsonStringify(drain.custody)) {
-        // Custody changed after the idle proof: the admission hold stays and the next log out proves idle again.
         entry.logoutDrain = { state: "busy", epoch: drain.epoch, commandId: drain.commandId }; entry.state = "open";
         throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", { busyCounts: busyCounts(profileId) });
       }

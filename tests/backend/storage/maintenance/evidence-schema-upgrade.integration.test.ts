@@ -9,13 +9,11 @@ import { predecessorSeparationsRerun } from "../../../support/helpers/backend/pr
 import type { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import type { EvidenceSchemaAdmission } from "../../../../src/models/storage/evidence-schema-admission.js";
 
-// Catch any fixture composition that accidentally falls back to elapsed system time.
 vi.mock("../../../../src/rules/time/clock.js", async importOriginal => {
   const actual = await importOriginal<typeof import("../../../../src/rules/time/clock.js")>();
   let elapsedMs = 0;
   return { ...actual, systemClock: { ...actual.systemClock, monotonicMs: () => elapsedMs += 51 } };
 });
-// Sign-up and sign-in verify at one cheaper scrypt cost; this file proves the evidence upgrade, not the password hash.
 vi.mock("node:crypto", async importOriginal => {
   const actual = await importOriginal<typeof import("node:crypto")>();
   return { ...actual, scryptSync: (...[password, salt, length, options]: Parameters<typeof actual.scryptSync>) => actual.scryptSync(password, salt, length, { ...options, N: 2 ** 10 }) };
@@ -91,7 +89,6 @@ for (const interrupted of [false, true]) it(`upgrades real retained predecessor 
       assert.deepEqual(readFileSync(protectedPath), oldCredentials); assert.deepEqual(frozenRows(f.path), before);
     }
     const checks = await countFullVerifications(startup);
-    // Each of the three authority images and its independently produced backup gets one check.
     if (!interrupted) assert.equal(checks, 6);
     assert.equal(conversions(f.path).length, 1); assert.deepEqual(frozenRows(f.path), before);
     const credentials = readFileSync(protectedPath), journal = conversions(f.path), backups = readdirSync(join(f.stateRoot, "backups", "authority")).sort();
@@ -180,7 +177,6 @@ it("opens certified predecessor Separations Rerun after backed startup and deriv
     try {
       const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: CLOCK.now().toISOString() });
       assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("converted-rerun-sign-in-refused");
-      // The account enters initials of its own, so a plan that derived letters from the name would be caught.
       assert.equal(runtime.storage.session.changeDetails(active.token, { timekeeperInitials: "QZ" }).state, "changed");
       const admission = machine.profiles.admitProfile(active.profileId), credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
       const database = AuthorityDatabase.open(admission, { path: f.path, migrationOwner: "certified-rerun-readback", busyTimeoutMs: 250 }, CLOCK,

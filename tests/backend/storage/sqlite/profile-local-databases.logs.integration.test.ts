@@ -37,7 +37,6 @@ it("opens a fresh state database without either log table or its schema objects"
 
 const PREDECESSOR = 56;
 
-/** Writes log rows the way a store below the cutover kept them: in its own timeline_events and debug_events. */
 function predecessorLogRepository(state: DatabaseSync): TimelineRepository {
   const append = (input: unknown) => {
     const record = input as TimelineAppend;
@@ -382,7 +381,6 @@ it("purges a deleted run's log rows at restart when the writer never received it
     database.authority.commands.insert({ commandId: UUID_7, requestedAt: now, requestedBy: "local-operator", source: "queue",
       family: "run", type: "delete", target: { runId, expectedVersion: terminal.run.version } });
     database.authority.runs.delete({ runId, origin: "queue", commandId: UUID_7, cascadeRunIds: [runId], now });
-    // The process stops before the writer handles the purge: the message is lost with it.
     assert.deepEqual(pending.splice(0), [{ kind: "purge-runs", runIds: [runId] }]);
     assert.deepEqual(rows(), [1, 1, 1]);
     const restarted = openLogDatabases(path, stateRoot);

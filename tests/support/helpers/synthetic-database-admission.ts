@@ -95,7 +95,6 @@ export function registerBoundFixtureWorker(input: FixtureWorker & Readonly<{ pat
   entry.workers.add(worker);
   if (workerDatabases.has(input.database)) return;
   workerDatabases.add(input.database);
-  // A fixture worker owns no process; releasing it requires that it holds no claimed run in validated current authority.
   syntheticWorkerStops.set(input.database, { path: input.path, stop: () => {
     const owners = [...entry.workers].filter(owner => owner.database === input.database);
     if (owners.length === 0) return;

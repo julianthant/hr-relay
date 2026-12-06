@@ -91,7 +91,6 @@ afterEach(_afterEachFixture0);
       throw new Error("transaction did not unwind");
     };
     const recovery=createBrowserSourceRecovery();
-    // Reads the closure the admission holds, then proves it so the fixture's lifetime can close.
     const takeCustody=async(primary:Error):Promise<void>=>{
       let held:unknown;
       try{f.admission.browserRegistry.assertBrowserRegistryCustody();}catch(error){held=error;}

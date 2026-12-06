@@ -231,7 +231,6 @@ afterEach(_afterEachFixture0);
     const generation = f.database.getMeta().authorityGeneration;
     const settings = createSettingsApplicationExecutor((value) => {
       const resolved = resolveConfigWithProvenance(value, hostConfigFacts({}), f.clock);
-      // Inject a malformed collaborator result without making the collaborator throw.
       Reflect.deleteProperty(resolved, "fingerprint");
       return resolved;
     }, f.store);

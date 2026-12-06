@@ -236,7 +236,6 @@ export function createWorkerCompositionTestWorld() {
     const diagnosticCodes: Set<string>[] = [];
     const message = z.strictObject({ state: z.enum(["ready", "report", "failed"]), detail: z.string() });
     const fixture = owner(repoRoot), expected = statSync(fixture.path), database = open(repoRoot, clock);
-    // The dashboard keeps the state WAL open until its workers have stopped.
     using _controllerDatabase = { [Symbol.dispose]: () => database.close() };
     const active = database.authority.runtimeConfig.get(); assert.ok(active);
     const settingsRevision = readSettings(database.authority).revision;

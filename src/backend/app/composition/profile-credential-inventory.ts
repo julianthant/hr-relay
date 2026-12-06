@@ -99,7 +99,6 @@ export function scanProfileCredentialCopy(path: string, capturedSecrets: readonl
 
 
 
-/** Verdicts of one assessment's backup scans, reused only while a backup keeps the exact file identity it was scanned under. */
 type BackupCredentialScans = Map<string, Readonly<{ identity: string; digest: string; containsSecret: boolean }>>;
 
 function scanRows(fields: Readonly<{ capturedSecrets: readonly string[]; containsKey(value: unknown): boolean }>, tables: readonly string[]) {

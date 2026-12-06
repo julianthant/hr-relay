@@ -41,7 +41,6 @@ function admissionIdFactory() {
   });
 }
 
-/* ── the arms ────────────────────────────────────────────────────────────── */
 
 describe("executor capability wiring refusals", () => {
 afterEach(cleanup);

@@ -21,10 +21,6 @@ function fileIdentity(stat: Stats | BigIntStats) {
 export type StorageRecoveryInspection = z.infer<typeof StorageRecoveryInspectionSchema>;
 type RecoveryFinding = Readonly<{ marker: "authority-restore" | "unowned-recovery-entry"; state: "interrupted" | "unavailable" }>;
 
-/**
- * The doctor's recovery view. Any unavailable finding, a failed inspection, or evidence that changed between the doctor's two
- * inspections leaves recovery unavailable; any other finding is an interrupted operation.
- */
 export function recoveryInspectionOf(facts: Readonly<{ inspection: "inspected" | "failed" | "changed"; findings: readonly RecoveryFinding[] }>): StorageRecoveryInspection {
   const unavailable = (summary: string) => StorageRecoveryInspectionSchema.parse({ state: "unavailable", findings: facts.findings, cause: { code: "authority-unavailable", summary } });
   if (facts.inspection === "failed") return unavailable("Recovery evidence could not be inspected safely. Preserve it before recovery.");
@@ -33,7 +29,6 @@ export function recoveryInspectionOf(facts: Readonly<{ inspection: "inspected" |
   return StorageRecoveryInspectionSchema.parse(facts.findings.length > 0 ? { state: "interrupted", findings: facts.findings } : { state: "clear" });
 }
 
-/** Stable evidence identity fences the doctor's awaited backup inspection. */
 export function inspectStorageRecovery(admission: Readonly<Pick<RuntimeAdmission, "stateRoot" | "assertLive" | "authorityBackupExpectedSource"> & Partial<Pick<RuntimeAdmission, "readInstallationContext">>>, sourceIdentity: string) {
   admission.assertLive();
   const stateRoot=admission.stateRoot;

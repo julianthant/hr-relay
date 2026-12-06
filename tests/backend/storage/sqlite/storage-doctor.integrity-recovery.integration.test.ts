@@ -51,8 +51,6 @@ function corruptTerminalRun(
   const raw = new DatabaseSync(path);
   const triggers = raw.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger'").all();
   try {
-    // Model offline corruption after write-time guards have run while keeping
-    // each strict record mismatch independent of an artificial version bump.
     raw.exec("DROP TRIGGER runs_completion_update; DROP TRIGGER runs_completion_immutable");
     const row = raw.prepare(`SELECT ${RUN_RECORD_JSON_SQL} AS record_json FROM runs WHERE id = ?`)
       .get(runId) as { record_json: string } | undefined;
@@ -73,7 +71,6 @@ function corruptTerminalRun(
   }
 }
 
-/** The health cause the classifier gives the error a read-only inspection of the file throws. */
 function inspectionCause(path: string): StorageHealthCause {
   let failure: { error: unknown } | undefined;
   try { AuthorityDatabase.inspectExistingReadOnly(admissionFor(path), path); } catch (error) { failure = { error }; }

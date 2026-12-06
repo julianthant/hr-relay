@@ -63,7 +63,7 @@ export function prepareReadLaneStart(admission: RuntimeAdmission, database: Auth
 
 type Retain = (resource: Readonly<{ close(): void }>) => void;
 
-// A read-only SQLite connection still creates WAL companions beside its file (sqlite.org/wal.html), so the preview reads private copies.
+// SQLite may create WAL and shared-memory companions while opening a database read-only.
 function copyStoppedDatabases(stateRoot: string, retain: Retain): string {
   const archive = relative(stateRoot, historyArchivePath(stateRoot));
   const copy = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-state-")));

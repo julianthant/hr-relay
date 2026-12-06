@@ -19,7 +19,6 @@ import { composeShellReads, registeredWorkflows, searchDescriptors, type ShellRe
 import { serializeDashboardRows } from "../../../storage/sqlite/dashboard-read-slice.js";
 import type { AuthorityTableName } from "../../../../models/config/authority.js";
 
-// All three search reads share the BFF's key, including after a lane restart.
 const laneSigningKey = { signingKey: FingerprintSchema };
 const [SearchExportSelectionSchema] = OperatorXlsxExportRequestSchema.shape.selection.options;
 const searchExportTables = ["runs", "run_search", "run_checkpoints", "run_receipts", "run_results", "run_evidence"] as const satisfies readonly AuthorityTableName[];
@@ -94,12 +93,10 @@ export function composeShellLaneReads(lanes: DashboardReadLanes, cursorSigningKe
   };
 }
 
-/** Shell bootstrap, search, export and subscription use the same production authority. */
 export function composeShell(input: Omit<ShellReadInput, "sourceIdentity">
   & Pick<OperatorXlsxExportServiceDependencies, "ids" | "artifacts">
   & DashboardStreamHubDeps
   & { activity: import("../../../runs/queries/activity-selection.js").ActivitySelectionService;
-    /** The Activity lane's whole XLSX document; without it the selected report is read and collected here. */
     readActivityDocument?: Extract<OperatorXlsxExportServiceDependencies, { readActivityDocument: unknown }>["readActivityDocument"];
     descriptors: Parameters<typeof createAuthorityCrossDateSearchService>[0]["descriptors"] }
 ): ShellRouteDeps {

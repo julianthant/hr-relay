@@ -63,7 +63,6 @@ const startupRegistrationProofs = new WeakMap<StartupRegistrationProof, {
   document: ReturnType<typeof inspectProtectedSettingsSource>;
 }>();
 
-/** A lifetime-bound, path-specific authority to open this installation's physical storage. */
 export class RuntimeAdmission {
   readonly #r: AdmissionRecord;
   declare readonly checks: AdmissionChecks;
@@ -104,7 +103,6 @@ export class RuntimeAdmission {
     new RuntimeAdmission(issuanceToken, input.authority, input.stateRoot, input.artifactRoot, input.authorityDatabasePaths,
       input.scope, input.mode, input.locator, input.binding, input.profileParent, input.pendingLogout, input.readyUpgrade, input.flatBackup);
 
-  /** A worker thread's read-only authority over one profile store, issued from a start record its host already admitted. */
   static forReadLane(input: Readonly<{ stateRoot: string; path: string; binding: ProfileDatabaseBinding; assertSource: () => void; checkpoint: boolean }>): RuntimeAdmission {
     if (!isAbsolute(input.stateRoot) || resolve(input.path) !== join(resolve(input.stateRoot), "state.db")) throw new Error("read-lane-path-refused");
     const authority: AdmissionAuthority = { assertHeld: input.assertSource, assertProfileRuntime: input.assertSource, release() {} };
@@ -217,7 +215,6 @@ export class RuntimeAdmission {
     try {
       const { AuthorityDatabase } = await import("../sqlite/authority-database.js");
       assertUnpublishedSource();
-      // Close the first inspection copy before the browser and backup inventory stages.
       const before = AuthorityDatabase.inspectStoppedUpgrade(admission, path, processLockRoot, clock, "reader");
       const { readStoppedProfileUpgradeInventory, readStoppedProfileLayoutInventory, probeStoppedProfileBrowsersClosed } = await import("../maintenance/profile-inventory.js");
       assertUnpublishedSource();
@@ -410,7 +407,6 @@ export class RuntimeAdmission {
   }
   observeDashboardReadCustody(path: string): (() => boolean) | undefined {
     if (this.#r.scope !== "profile" || path !== join(this.#r.stateRoot, "state.db")) throw new Error("profile-database-open-source-changed");
-    // Windows access checks use native ACLs and reparse checks beyond lstat metadata.
     if (process.platform === "win32") return undefined;
     const parent = this.#r.profileParent;
     if (parent === undefined) return undefined;
@@ -540,7 +536,6 @@ export class RuntimeAdmission {
       return operation.kind === "logout" && operation.phase !== "complete" ? [operation.profileId] : [];
     });
   }
-  /** Profiles whose Duo re-enrolment recorded a commit intent that boot must reconcile before any session. */
   readDuoReenrolCommitProfileIds(): readonly string[] {
     this.assertReadable();
     if (this.#r.scope !== "installation") throw new Error("profile-duo-reenrol-machine-required");
@@ -1199,7 +1194,6 @@ export class RuntimeAdmission {
     return RuntimeAdmission.fromInstallationLease(lease);
   }
 
-  /** Bounded synthetic authority for tests; never accepts an installation or checkout path. */
   static syntheticFixture(databasePath: string): RuntimeAdmission {
     if (databasePath !== ":memory:") {
       assertSyntheticDirectory(dirname(databasePath));

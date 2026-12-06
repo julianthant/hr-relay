@@ -107,11 +107,8 @@ export const OfflineRestoreOptionsSchema = z.strictObject({
 export interface OfflineRestoreFileOperations {
   copyFile(source: string, destination: string): void;
   atomicReplace(source: string, destination: string): void;
-  /** File-system boundary used for reversible companion displacement and rollback. */
   readonly renamePath?: (source: string, destination: string) => void;
-  /** File-system boundary used only after restored bytes are durable elsewhere. */
   readonly removePath?: (path: string) => void;
-  /** Test seam for post-swap durability failures; production uses fsync. */
   readonly syncPath?: (path: string) => void;
 }
 

@@ -24,7 +24,6 @@ const { fixture } = createCredentialDoctorFixtures(cleanups);
 afterEach(async () => { vi.restoreAllMocks(); for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 const context = { signal: new AbortController().signal, timeoutMs: 10_000, deadlineMonotonicMs: 10_000, redaction: "presence-only" as const };
 
-/** The readiness pass has no await, so a concurrent write lands after its span snapshot read and before its final identity read. */
 function writeDuringPass(write: () => void) {
   const read = AuthorityDatabase.inspectSpanRunAuthorityReadOnly.bind(AuthorityDatabase);
   vi.spyOn(AuthorityDatabase, "inspectSpanRunAuthorityReadOnly").mockImplementationOnce((...args) => { const snapshot = read(...args); write(); return snapshot; });

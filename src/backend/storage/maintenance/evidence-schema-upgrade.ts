@@ -13,7 +13,6 @@ export async function upgradeEvidenceSchemas(admission: RuntimeAdmission, descri
   operation: OfflineMaintenanceOperation, clock: Clock, processLockRoot: string): Promise<"current" | "upgraded"> {
   let result: "current" | "upgraded" = "current";
   let plan = AuthorityDatabase.inspectEvidenceSchemaUpgrade(admission, descriptors);
-  // Each pending conversion is published behind its own verified backup of the source it converts.
   for (;;) {
     for (const record of plan.records) {
       const reference = record.backup.manifestPath;

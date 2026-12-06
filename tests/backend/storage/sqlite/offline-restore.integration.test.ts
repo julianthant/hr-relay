@@ -128,7 +128,6 @@ describe("assistant history through backup and restore", () => {
       const open = () => AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "assistant-history-restore" }, clock,
         undefined, undefined, undefined, boundProfileCredentials(profile.admission));
       open().close();
-      // Seed the prepared owner before legacy messages enter its profile-wide budget.
       const phaseOneChat = (() => {
         using raw = new DatabaseSync(profile.path);
         const conversationId = seedAssistantPhaseOne(raw, admission.profileBinding.profileId, now);

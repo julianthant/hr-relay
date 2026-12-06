@@ -105,7 +105,6 @@ function publicSqliteLeaks(file: string): readonly string[] {
         if (mapped?.type !== undefined && rawType(checker.getTypeFromTypeNode(mapped.type), mapped.type, seen, activeSymbols)) return true;
       }
     }
-    // Check each concrete payload, then visit the generic declaration instead of fluent wrapper permutations.
     if (((type as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference) !== 0) {
       const reference = type as ts.TypeReference;
       if (checker.getTypeArguments(reference).some(argument => rawType(argument, location, seen, activeSymbols))) return true;

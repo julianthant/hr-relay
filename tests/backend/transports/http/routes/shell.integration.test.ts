@@ -122,7 +122,6 @@ it("serves search, calendar and both search export routes with the main read con
           assert.equal((await readXlsxFile(Buffer.from(await workbook.arrayBuffer())))[1]?.data.length, 4);
           assert.equal(snapshot.mock.calls.length + calendar.mock.calls.length + source.mock.calls.length, 0);
 
-          // Registration advanced the generation without changing any of the search rows.
           const revalidated = await readPage(resumedUrl);
           assert.deepEqual(revalidated.results, resumed.results);
           assert.equal(revalidated.nextCursor.state, "present");
@@ -531,7 +530,6 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
     const timeline = h.database.authority.timelineEvents;
     fillDiagnosticBudget(DatabaseSync, join(h.stateRoot, "state.db"), timeline, h.clock);
     const before = timeline.highWaterMark();
-    // The hello carries the cursor from before the connection takes its own.
     const cursor = h.projection.cursor();
     const response = await h.app.request(`http://localhost/events/v1?topics=dashboard-day:${DAY}`, { headers: { host: "localhost" } });
     assert.equal(response.status, 200);
@@ -613,7 +611,6 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
       const settings = first.initial.rows.find(syncRow => syncRow.model === "settings");
       assert.equal(settings?.value.state, "available");
       assert.deepEqual(first.initial.rows, [row(ready), settings]);
-      // The second handoff reads the new status before the first connection receives a status update.
       status = failed;
       const second = await connect();
       assert.deepEqual(second.initial.rows, [row(failed), settings]);
@@ -664,7 +661,6 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
       }));
       const record = h.database.authority.runs.get(runId);
       if (record === undefined) assert.fail(`run ${runId} did not enqueue`);
-      // Each run publishes on its own, so the authority change log yields one update per run.
       projectCurrentSeparationsRuns(h, [record]);
       return record;
     });

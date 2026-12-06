@@ -38,13 +38,11 @@ it.each(["absent", "empty", "empty with -shm"] as const)("keeps a stopped store 
   } finally { await f.close(); }
 });
 
-/** The fixture's runtime admission reads through the WAL and leaves an empty -wal and a -shm; a closed store has neither. */
 function dropSettledCompanions(path: string): void {
   assert.equal(lstatSync(`${path}-wal`, { throwIfNoEntry: false })?.size ?? 0, 0);
   rmSync(`${path}-wal`, { force: true }); rmSync(`${path}-shm`, { force: true });
 }
 
-/** The -shm a connection leaves after a truncating checkpoint: the preserved refused store's companion state. */
 function closedShm(path: string): Buffer {
   const database = new DatabaseSync(path);
   try {
@@ -190,7 +188,6 @@ it("keeps a caller's actual SQLite writer lock held across live binding observat
 it("reads through the WAL without stopped custody, across an open write transaction over an empty WAL", async () => {
   const f = await createBoundProfileFixture();
   try {
-    // The WAL-aware open is the only one that creates companions, so their appearance proves which read ran.
     dropSettledCompanions(f.path);
     assertLiveProfileDatabaseBinding(f.path, f.admission.profileBinding);
     assert.equal(existsSync(`${f.path}-shm`), true);

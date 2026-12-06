@@ -76,7 +76,6 @@ function rebuildStagedProjections(
       projection.rebuildFromAuthority();
       const health = projection.health();
       if (health.state === "degraded") {
-        // A failed projection rebuild refuses restore instead of serving empty surfaces.
         throw new Error(
           `projection rebuild over the staged restore is degraded: ${health.lastError ?? "unknown"}`,
         );

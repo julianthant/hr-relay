@@ -17,7 +17,6 @@ it.each([
   const fixture = await createBoundProfileFixture(), { workspace, path, admission } = fixture;
   try {
     AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "native-doctor-limit" }).close();
-    // The byte limit and strict row validation both apply on the read-only inspection path.
     const raw = new DatabaseSync(path, { enableForeignKeyConstraints: false });
     try {
       raw.exec("BEGIN IMMEDIATE");

@@ -206,7 +206,6 @@ it("reuses a verified stopped image across a fresh copy of the same source bytes
       writeFileSync(f.profile.path, readFileSync(f.profile.path));
       expect(scansRuns(() => expect(read()).toMatchObject({ authorityContentFingerprint: first.authorityContentFingerprint }))).toBe(false);
 
-      // A clean close removes the WAL; opening the store again can leave an empty one.
       expect(existsSync(f.profile.path + "-wal")).toBe(false);
       writeFileSync(f.profile.path + "-wal", "", { mode: 0o600 });
       expect(scansRuns(() => expect(read()).toMatchObject({ authorityContentFingerprint: first.authorityContentFingerprint }))).toBe(false);

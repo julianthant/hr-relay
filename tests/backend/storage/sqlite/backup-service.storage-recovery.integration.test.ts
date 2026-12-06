@@ -51,7 +51,6 @@ describe("verified native online backups", () => {
     };
     let advanced = false;
     const clock = { ...CLOCK, now: () => {
-      // The manifest clock is read after the paired snapshot has been verified.
       if (copies === 1 && !advanced) {
         advanced = true;
         database.authority.notifications.create(NOTIFICATION);

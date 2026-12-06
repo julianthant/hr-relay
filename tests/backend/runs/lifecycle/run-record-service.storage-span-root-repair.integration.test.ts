@@ -190,7 +190,6 @@ describe("offline missing run.queued recovery", () => {
     {
       assert.ok(existsSync(join(f.stateRoot, "timeline.db")));
       assert.ok(existsSync(join(f.stateRoot, "dashboard.db")));
-      // A row already at the next cursor refuses the insert while the file keeps its exact schema.
       using timeline = new DatabaseSync(join(f.stateRoot, "timeline.db"));
       timeline.exec(`INSERT INTO timeline_events(cursor,id,occurred_at,recorded_at,retention_date,payload_json,kind,retention_class)
         SELECT cursor+1,'${blockerId}','2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z','2026-01-01','{}','note','ordinary'
@@ -251,8 +250,6 @@ describe("offline missing run.queued recovery", () => {
       migrationOwner: "span-root-repair-test-mutate",
     }, f.clock);
     try {
-      // A different run has no session/plan chain. The repair must not infer a
-      // title or actor from the span stream.
       const orphan = RunRecordSchema.parse({
         ...QUEUED_RUN,
         envelope: {
@@ -268,8 +265,6 @@ describe("offline missing run.queued recovery", () => {
     } finally {
       database.close();
     }
-    // The stopped proof excludes runtime writers; reconstruction still refuses
-    // because no authoritative session/plan chain can supply actor and title.
     await assert.rejects(
       () => f.service.repair({ runId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }, f.operation),
       /has no durable run session/u,

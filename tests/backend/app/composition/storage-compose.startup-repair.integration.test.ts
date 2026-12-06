@@ -234,7 +234,6 @@ for (const selected of ["held", "none", "healthy"] as const) it(`holds one perso
   } finally { await first.close(); }
 });
 
-/** A signed-up profile (registry, credentials, settings) left at schema 20 by a stopped build. */
 async function schema20Profile() {
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-02T12:00:00.000Z"));
   const native = new DatabaseSync(f.path);
@@ -262,7 +261,6 @@ it("reads the restore-candidate inventory of a schema-20 copy", async () => {
     const candidate = join(f.stateRoot, "backups", "schema-20-candidate.sqlite");
     mkdirSync(join(f.stateRoot, "backups"), { recursive: true, mode: 0o700 }); copyFileSync(f.path, candidate);
     const sha256 = createHash("sha256").update(readFileSync(candidate)).digest("hex");
-    // Restore reads the candidate as the stopped-maintenance owner, as takeStoppedProfileBackupFixture does.
     withOfflineMaintenanceSync(f.admission, operation => {
       operation.consume();
       const stopped = f.admission.forStoppedMaintenance(operation);

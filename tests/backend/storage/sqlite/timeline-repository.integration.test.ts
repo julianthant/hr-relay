@@ -30,7 +30,6 @@ function fixture(path = ":memory:") {
     mutate: work => { const nested = database.isTransaction; database.exec(nested ? "SAVEPOINT logging_fixture" : "BEGIN IMMEDIATE"); try { const result = work(); database.exec(nested ? "RELEASE logging_fixture" : "COMMIT"); return result.result; } catch (error) { database.exec(nested ? "ROLLBACK TO logging_fixture; RELEASE logging_fixture" : "ROLLBACK"); throw error; } } });
   return { database, repository, logged, pruned };
 }
-/** A run span that `state.db` keeps as run evidence. */
 function gateAppend(eventId = randomUUID_m0(), gate = "approval") {
   const ts = AT.toISOString();
   return { schemaVersion: 1, eventId, workflow: "person-lookup", scope: { kind: "run", runId: RUN_ID }, occurredAt: ts, recordedAt: ts,

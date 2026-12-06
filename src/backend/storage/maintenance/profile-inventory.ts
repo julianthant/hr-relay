@@ -98,7 +98,6 @@ function captureBrowserMembership(admission: RuntimeAdmission): BrowserRegistryM
   return { machineRoot: binding.machineRoot, profileId: binding.profileId, roots: inventoryBrowserRoots(admission).inventory().roots };
 }
 
-/** A setup root belongs to a sign-up or a Duo re-enrolment draft, bound by operation, profile, account and generation. */
 export function assertSetupRootDraft(value: unknown, root: Readonly<{ profileId: string; owner: Readonly<{ operationId: string; accountId: string; providerGeneration: number }> }>): void {
   const operation = ProfileOperationSchema.parse(value);
   const draft = operation.kind === "sign-up" ? operation.onboarding : operation.kind === "duo-reenrol" ? operation.draft : undefined;
@@ -413,7 +412,7 @@ export function inventoryFileIdentity(path: string) {
     mode: privateFileNumber(info.mode), modified: "mtimeNs" in info ? info.mtimeNs.toString() : info.mtimeMs, changed: "ctimeNs" in info ? info.ctimeNs.toString() : info.ctimeMs };
 }
 
-// Chrome leaves `RunningChromeVersion -> <version>` in each profile it opened, including the closure probe's own launches; Relay never reads it.
+// Chromium on macOS stores the running version in this app shim symlink.
 function staleChromeVersionLink(path: string, profileDirectories: ReadonlySet<string>): boolean {
   if (basename(path) !== "RunningChromeVersion" || !profileDirectories.has(dirname(path))) return false;
   const info = fileStatus(path);

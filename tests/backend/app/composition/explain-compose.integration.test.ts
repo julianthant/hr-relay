@@ -68,7 +68,6 @@ afterEach(async () => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-// Registers a second ready profile on the fixture's machine and leaves the first selected.
 async function addSecondProfile(profile: BoundProfileStorageFixture): Promise<string> {
   const registry = createProfileRegistry(profile.machine);
   const first = registry.read().activeProfileId; assert.ok(first);
@@ -84,7 +83,6 @@ async function addSecondProfile(profile: BoundProfileStorageFixture): Promise<st
   } finally { await session.close(); }
 }
 
-// Seeds a run-scoped debug event and closes the writer so the test may change the profile selection.
 async function seededWithRunEvent(): Promise<void> {
   const database = await seeded();
   createDebugEventWriter({ repository: database.authority.timelineEvents, clock: manualClock(new Date("2026-08-04T00:11:13.500Z")), build: "fixture" })
@@ -198,7 +196,6 @@ async function failedRun(descriptor: AnyWorkflowDescriptor, kind: "child" | "roo
   });
   const result = createRunTerminalEvidenceResult(terminal, { kind: "failed-evidence", authorization,
     failureDigest: deriveTerminalFailureDigest(failure) });
-  // Seed the terminal snapshot without executing a workflow.
   const raw = new DatabaseSync(join(profile.stateRoot, "state.db"));
   try {
     const runColumns = runRecordColumns(terminal);
@@ -385,7 +382,6 @@ describe("explain run", () => {
     const path = join(root, "state.db");
     const admission = profileFixtureStorageAdmission(path);
     const before = readFileSync(path); const inventory = readdirSync(root, { recursive: true, encoding: "utf8" }).sort();
-    // Profile admission's live-binding observer opens state.db read-only, which moves SQLite's WAL read marks in -shm.
     const sourceBytes = inventory.filter(name => !name.endsWith("-shm") && lstatSync(join(root, name)).isFile()).map(name => [name, readFileSync(join(root, name))] as const);
     const output = composeExplainRuntime({ admission: profile.machine, isolation: rebuildRuntimeIsolation, args: ["diagnostics", "--limit", "2", "--json"] });
     assert.match(output, /nextCursor/u);
@@ -696,7 +692,6 @@ describe("explain run", () => {
     assert.match(text, /run 4ebf7275-.* trace pl-000619-4ebf/);
     assert.match(text, /terminal → done/);
     assert.match(text, /identity\.eid-agrees-across-sources\s+verified/);
-    // No credential, cookie, or storage-state canary may reach a terminal.
     for (const canary of ["password", "Cookie", "storageState", "PRIVATE KEY"]) {
       assert.ok(!text.includes(canary), `explain output leaked ${canary}`);
     }

@@ -60,7 +60,6 @@ export const StorageDoctorOptionsSchema = z.strictObject({
   busyTimeoutMs: z.number().int().positive(),
 });
 
-/** Tested in order against the one-line message: the first match names the cause, and no match is `authority-unavailable`. */
 export const STORAGE_HEALTH_CAUSE_RULES = deepFreeze([
   { pattern: /empty|missing/i, code: "authority-empty" },
   { pattern: /not a database|file is not a database|not the HR authority store/i, code: "authority-not-sqlite" },
@@ -86,7 +85,6 @@ function errnoCode(error: unknown): string {
   return typeof code === "string" && Object.hasOwn(systemConstants.errno, code) ? code : "unknown-error";
 }
 
-/** Only internally authored, value-free/basename-only corpus diagnostics cross the wire verbatim. */
 class SafeSpanCorpusError extends Error {}
 
 type DirectoryIdentity = Readonly<{
@@ -195,7 +193,6 @@ function withStateRootWorkingDirectory<T>(
 }
 
 function spanFileLabel(fileName: string): string {
-  // A schema-shaped filename can contain private data; report its digest instead.
   return `sha256:${createHash("sha256").update(fileName).digest("hex").replace(/(.{4})(?=.)/gu, "$1-")}`;
 }
 
@@ -251,7 +248,6 @@ function validateRunEventAgainstRoot(
   root.priorFailedRunEnd = undefined;
   const taskPath = failedEnd !== undefined && key !== undefined && event.spanPath.startsWith(rootPrefix)
     ? /^([^/#]+)#([1-9]\d*)\.([1-9]\d*)$/u.exec(event.spanPath.slice(rootPrefix.length)) : null;
-  // A matching late task end must fit immediately before the failed run end.
   const lateFailedTaskEnd = native
     && failedEnd !== undefined
     && key !== undefined
@@ -346,7 +342,6 @@ function spanAuthorityFold(sidecar = false) {
   const roots: MutableSpanAuthorityRoot[] = [];
   const firstRoot = new Map<string, MutableSpanAuthorityRoot>();
   const attempts = new Map<string, number>();
-  // Last cursor of each run's events seen before its root; the events themselves are re-read from the snapshot.
   const pending = new Map<string, number>();
   const validate = (root: MutableSpanAuthorityRoot, row: TimelineEventRecord): void => {
     if (row.payload.kind !== "span" || row.payload.event.t === "run.queued") return;
@@ -427,7 +422,6 @@ function timelineAuthorityCorpus(admission: RuntimeAdmission, authorityPath: str
   return { roots, ...snapshot, databaseBytes: privateFileNumber(file.size) };
 }
 
-/** Quarantined SQLite is diagnostic recovery evidence only; it never feeds a current view. */
 function displacedAuthorityProblems(admission: RuntimeAdmission, current: ReturnType<typeof timelineAuthorityCorpus>, busyTimeoutMs: number) {
   return withNoFollowRelativeDirectory("backups", "backup directory", true, () =>
     withNoFollowRelativeDirectory("suspects", "preserved authority directory", true, (directory) => {
@@ -437,7 +431,6 @@ function displacedAuthorityProblems(admission: RuntimeAdmission, current: Return
     if (databases.length > 128) throw new SafeSpanCorpusError("preserved authority database count exceeds the inspection limit");
     const accepted = new Set(databases.flatMap((name) => [name, `${name}-wal`, `${name}-shm`]));
     if (names.some((name) => !accepted.has(name))) throw new SafeSpanCorpusError("preserved authority directory contains an unexpected entry");
-    // Allow three current-size images with room for their SQLite companions.
     const maxBytes = Math.max(256 * 1024 * 1024, 4 * current.databaseBytes);
     let bytes = 0;
     const observed = new Map<string, Stats | BigIntStats>();
@@ -482,8 +475,7 @@ function displacedAuthorityProblems(admission: RuntimeAdmission, current: Return
       || names.some((name) => !afterNames.includes(name))) {
       throw new SafeSpanCorpusError("preserved authority directory changed during inspection");
     }
-    // A read-only SQLite connection may initialize an empty WAL and shared-memory
-    // cache for a checkpointed copy. Neither carries a new authority transaction.
+    // A read-only SQLite open can create WAL and shared-memory companions.
     for (const name of afterNames.filter((name) => !observed.has(name))) {
       const file = fileStatus(name);
       const cache = accepted.has(name) && (name.endsWith("-shm") || (name.endsWith("-wal") && privateFileNumber(file.size) === 0));
@@ -493,8 +485,6 @@ function displacedAuthorityProblems(admission: RuntimeAdmission, current: Return
     }
     for (const [name, before] of observed) {
       const after = fileStatus(name);
-      // SQLite read locks may update the shared-memory cache. The database and
-      // WAL carry authority bytes; their identities and timestamps stay fixed.
       if (before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size
         || (!name.endsWith("-shm") && (fileModified(before) !== fileModified(after) || fileChanged(before) !== fileChanged(after)))) {
         throw new SafeSpanCorpusError("preserved authority file changed during inspection");
@@ -687,7 +677,6 @@ export const SpanAuthorityHealthSummarySchema = z.strictObject({
 });
 export type SpanAuthorityHealthSummary = z.infer<typeof SpanAuthorityHealthSummarySchema>;
 
-/** One health judgment consumed by preflight and the CLI; deleted evidence is accounted evidence. */
 export function summarizeSpanAuthorityReconciliation(input: unknown): SpanAuthorityHealthSummary {
   const reconciliation = SpanAuthorityReconciliationSchema.parse(input);
   if (reconciliation.state === "reconciled") {
@@ -710,7 +699,6 @@ export function summarizeSpanAuthorityReconciliation(input: unknown): SpanAuthor
   });
 }
 
-/** One verified candidate's eligibility, decided only while the admission that inspected it is live. */
 export function candidateRestoreEligibility(admission: RuntimeAdmission, facts: RestoreEligibilityFacts): RestoreEligibility {
   admission.assertLive();
   return restoreEligibilityOf(facts);
@@ -789,7 +777,6 @@ async function inspectCandidates(
   return candidates.sort((left, right) => right.modifiedMs - left.modifiedMs);
 }
 
-/** No credential value or value-bearing error may escape this presence observer. */
 function inspectCredentialPresence(admission: RuntimeAdmission, stateRoot: string, credentials: CredentialStore | undefined) {
   try {
     if (credentials === undefined) throw new Error("credential-presence-owner-required");
@@ -806,17 +793,14 @@ function inspectCredentialPresence(admission: RuntimeAdmission, stateRoot: strin
 const StorageReadinessReportSchema = StorageDoctorReportSchema.pick({ authority: true, spanAuthority: true, protectedSettings: true, authorityUpgrades: true });
 export type StorageReadinessReport = z.infer<typeof StorageReadinessReportSchema>;
 
-/** A readiness pass skips backup verification and workbook payload decode; it reports only what it inspected. */
 export async function doctorAuthorityStorage(admission: RuntimeAdmission, input: unknown, clock?: Clock, credentials?: CredentialStore, owner?: AuthorityImageOwner, readiness?: false): Promise<StorageDoctorReport>;
 export async function doctorAuthorityStorage(admission: RuntimeAdmission, input: unknown, clock: Clock | undefined, credentials: CredentialStore | undefined, owner: AuthorityImageOwner | undefined, readiness: true): Promise<StorageReadinessReport>;
 export async function doctorAuthorityStorage(admission: RuntimeAdmission, input: unknown, clock: Clock = systemClock, credentials?: CredentialStore, owner?: AuthorityImageOwner, readiness = false): Promise<StorageDoctorReport | StorageReadinessReport> {
   try {
     const authorityPath = resolve(StorageDoctorOptionsSchema.parse(input).authorityPath);
-    // The process holding the authority open reads one image of it per pass, so concurrent writers such as peer heartbeats cannot invalidate the pass.
     return await withActiveAuthorityObservation(authorityPath, owner, () => inspectAuthorityStorage(admission, input, clock, credentials, readiness));
   }
   catch (error) {
-    // A live write during any snapshot copy or read is a changed observation; real damage still reports unhealthy.
     if (isAuthoritySourceChanged(error)) throw new StorageDoctorObservationChangedError({ cause: error });
     throw error;
   }

@@ -451,7 +451,6 @@ afterEach(_afterEachFixture0);
       JSON.parse(readFileSync(join_m0(p.backupDirectory, manifestName), "utf8")),
     );
     assert.equal(manifest.authorityGeneration, generation);
-    // No temporary file survives a completed run.
     assert.deepEqual(entries.filter((name) => name.endsWith(".tmp")), []);
   });
 

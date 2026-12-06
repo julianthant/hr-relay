@@ -26,7 +26,6 @@ import { canonicalJsonStringify } from "../../../../src/rules/validation/canonic
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { createHistoricalFlatProfileFixture as createFlatProfileFixture } from "../../../support/fixtures/storage/historical-flat-profile-fixture.js";
 
-// The fixture uses lsof to prove closure before deleting its temporary profile.
 const fixtureIt = it.skipIf(process.platform === "win32");
 const closureIt = it.skipIf(process.platform !== "darwin");
 function createHistoricalFlatProfileFixture(...args: Parameters<typeof createFlatProfileFixture>) {

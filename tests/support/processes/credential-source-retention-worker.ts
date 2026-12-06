@@ -56,7 +56,6 @@ async function assertRetained(admission: RuntimeAdmissionType, machine: RuntimeA
   for (let attempt = 0; attempt < 2; attempt++) {
     assert.equal(hasUnprovedSourceClosure(caught(() => admission.release())), true);
     assert.equal(hasUnprovedSourceClosure(caught(() => machine.release())), true);
-    // The worker lifetime has no close: the OS releases it at process exit.
     if (owner.close !== undefined) await assert.rejects(owner.close(), error => hasUnprovedSourceClosure(error) && contains(error, source));
   }
   owner.assertHeld(); assert.throws(() => owner.assertRuntimeAvailable(), error => hasUnprovedSourceClosure(error));
@@ -384,7 +383,6 @@ async function runLogout(): Promise<void> {
     process.send?.({ scenario, assertionsComplete: true });
     await new Promise<never>(() => { setInterval(() => {}, 1000); });
   }
-  // The parent's released ephemeral port can already belong to another fixture.
   const controller = await RuntimeLifetimeLock.acquire(0);
   let machine = acquireEntrypointAdmission(workspace, "exclusive", controller);
   const wall = manualClock(new Date("2026-10-21T12:01:00.000Z"));

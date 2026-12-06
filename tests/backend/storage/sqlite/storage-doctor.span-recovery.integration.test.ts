@@ -181,8 +181,6 @@ describe("fail-closed degraded boot and read-only doctor", () => {
       runId: QUEUED_RUN.envelope.runId, origin: "queue", commandId: UUID_7, cascadeRunIds: [QUEUED_RUN.envelope.runId], now: NOW,
     });
     const raw = new DatabaseSync(authorityPath);
-    // The tombstone is immutable in authority; only corruption below it can
-    // produce this row, so the trigger is dropped to simulate exactly that.
     const deletedTrigger = raw.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND name='deleted_runs_identity'").all();
     raw.exec("DROP TRIGGER deleted_runs_identity");
     raw.prepare("UPDATE deleted_runs SET receipt_json = ? WHERE run_id = ?")
@@ -205,7 +203,6 @@ describe("fail-closed degraded boot and read-only doctor", () => {
     const authorityPath = join(root, "state.db");
     const database = openDatabase(authorityPath);
     const baseline = AuthorityDatabase.inspectExistingReadOnly(admissionFor(authorityPath), authorityPath);
-    // Capture the unbound method before the probe; invoke it with its actual database receiver.
     // eslint-disable-next-line @typescript-eslint/unbound-method
     const nativePrepare = DatabaseSync.prototype.prepare;
     const observation = fixtureFor(root).machine.verifiedReadOnlyCopy(authorityPath, createHash("sha256").update(readFileSync(authorityPath)).digest("hex"));

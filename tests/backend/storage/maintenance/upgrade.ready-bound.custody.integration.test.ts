@@ -475,7 +475,6 @@ it("upgrades a frozen schema 23 older-build store through its original fingerpri
   } finally { await f.close(); }
 });
 
-/** Writes worker custody rows as schemas 20-22 stored them: old slots, leases with a pause, worker history and a claimed run with its worker lifetime; journals carrying the lifetime are covered by worker-custody-predecessor.integration. */
 
 function plantPredecessorWorkerCustody(path: string) {
   const raw = new DatabaseSync(path, { enableForeignKeyConstraints: true }), now = systemClock.now().toISOString();
@@ -494,7 +493,6 @@ function plantPredecessorWorkerCustody(path: string) {
     for (const [generation, directive] of [[1, "run"], [2, "pause"]] as const) {
       raw.prepare("INSERT INTO worker_leases VALUES(?,?,'person-lookup',?,1,'idle',?,NULL,1,'{}',?,?)").run(`lease-${String(generation)}`, "person-lookup-worker-2", generation, directive, now, now);
     }
-    // The operator's store: a retry against the crashed worker settled uncertain with no effect and no audit, bound to its newest lease.
     const retryId = writePredecessorUncertainRetry(raw, { workflowId: "person-lookup", workerId: "person-lookup-worker-2", leaseGeneration: 2, now });
     const lifetime = { membershipRevision: 1, leaseGeneration: 2 };
     const queued = predecessorRunRecordFromRow(raw.prepare("SELECT * FROM runs ORDER BY id LIMIT 1").get());

@@ -33,7 +33,6 @@ export const StorageUpgradeReportSchema = z.strictObject({
   diagnostics: z.strictObject({ reclaimedStages: z.number().int().nonnegative(), retainedStages: z.number().int().nonnegative(), capacityWarning: z.boolean() }).optional(),
 });
 export type StorageUpgradeReport = z.infer<typeof StorageUpgradeReportSchema>;
-// The upgrade compacts the file once. The report names compaction only when it failed; nothing rewrites the store later.
 const failedCompaction = (outcome: ReturnType<typeof AuthorityDatabase.compactStopped>) => outcome === "failed" ? outcome : undefined;
 export interface StorageUpgradeInput {
   readonly stateRoot: string;
@@ -156,10 +155,8 @@ function assertReadyUpgradeInventory(before: ReadyUpgradeInventory, after: Ready
   if (before.operationId !== after.operationId) throw new Error("profile-stopped-upgrade-operation-changed");
   const { upgrades: priorUpgrades, ...priorFacts } = before.facts;
   const { upgrades: nextUpgrades, ...nextFacts } = after.facts;
-  // The upgrade that crosses the build-id schema deletes every run; all other facts stay identical.
   const runsDeleted = publication.kind === "upgraded" && publication.sourceSchemaVersion < BUILD_ID_ENVELOPE_SCHEMA_VERSION;
   if (runsDeleted && nextFacts.runs.length !== 0) throw new Error("profile-stopped-upgrade-resources-changed");
-  // Crossing the custody schema deletes the worker-lifetime closure, which the conversion itself proves; every other run stays identical.
   const custodyConverted = publication.kind === "upgraded" && publication.sourceSchemaVersion < WORKER_CUSTODY_SCHEMA_VERSION;
   const kept = new Set(nextFacts.runs.map(run => run.envelope.runId));
   const comparable = (facts: typeof priorFacts) => runsDeleted ? { ...facts, runs: [] }
@@ -177,7 +174,6 @@ function assertReadyUpgradeInventory(before: ReadyUpgradeInventory, after: Ready
       || added.backup.authorityGeneration !== backup.manifest.authorityGeneration) throw new Error("profile-stopped-upgrade-publication-unproved");
   }
   const sourcePaths = new Set([path, `${path}-wal`, `${path}-shm`]);
-  // An upgrade across the log cutover proves its log rows into the profile's log files, and its backup carries their snapshots.
   const logPaths = publication.kind === "upgraded"
     ? LOG_DATABASE_NAMES.flatMap(name => ["", "-wal", "-shm"].map(suffix => join(dirname(path), `${name}.db${suffix}`))) : [];
   const allowed = new Set([...logPaths, ...(backup === undefined ? [] : [backup.backupPath, backup.manifestPath, ...backupLogPaths(backup.backupPath),

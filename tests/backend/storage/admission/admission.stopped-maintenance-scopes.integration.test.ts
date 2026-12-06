@@ -439,7 +439,6 @@ it("grants stopped control and incomplete-publication inventory to the issued ow
       const inventory = maintenance.forStoppedIncompleteProfileInventory(fixture.profileId);
       try { inventory.assertStoppedIncompleteProfileInventory(); }
       finally { inventory.release(); }
-      // Reclassification obtains the registration from its inventory under the same installation lease.
       await maintenance.reclassifyIncompleteProfileAsDraft(fixture.profileId);
       assert.equal(maintenance.readProfileRegistry().profiles.length, 0);
     } finally { maintenance.release(); }

@@ -71,7 +71,6 @@ function initialize(f:Awaited<ReturnType<typeof liveFixture>>){const database=Au
    const resolved=resolveConfigWithProvenance({}, {primaryDisplay:null}, clock, {stateRoot:f.root,artifactRoot:f.admission.artifactRoot});
    settings.runtimeConfig.initialize({...CONFIG_SNAPSHOT,...resolved});
    restorePrePreferencesSettingsRows(raw);
-   // A predecessor store holds its debug rows in the timeline; the current writer appends to the schema-39 debug table.
    const emitted=createDebugEventWriter({repository:debugTimelineFixture().repository,clock,build:"test"})
     .emit({category:"http",phase:"failed",correlationId:"retained-history"});
    assert.ok(emitted.state!=="queued");
@@ -84,7 +83,6 @@ function initialize(f:Awaited<ReturnType<typeof liveFixture>>){const database=Au
   return f;
  }
 
-// Migration 39 moves predecessor debug rows from the timeline to the debug table; migration 57 keeps run evidence in run_evidence and the debug rows in dashboard.db, with their cursor, identity and payload.
 function assertRetained(database:DatabaseSync,table:string,rows:Record<string,unknown>[],{stateRoot,where=""}:{stateRoot:string;where?:string}){
  if(table!=="timeline_events"){assert.deepEqual(database.prepare(`SELECT * FROM ${table}${where} ORDER BY rowid`).all().map(row=>prePreferencesSettingsRow(table,row)),rows.map(row=>({...row})));return;}
  assert.deepEqual(database.prepare("SELECT * FROM run_evidence ORDER BY rowid").all().map(row=>({...row})),rows.filter(row=>row.kind!=="debug").map(row=>({...row})));
@@ -223,7 +221,6 @@ describe("stopped native upgrade admission",()=>{
    const pool=WorkerPoolRecordSchema.parse({workflow:"person-lookup",desiredWorkers:1,version:4,plannedBy:"local-operator",plannedAt:now,createdAt:now,updatedAt:now});
    raw.prepare("INSERT INTO worker_pools VALUES(?,?,?,?,?,?)").run(pool.workflow,pool.desiredWorkers,pool.version,canonicalJsonStringify(pool),now,now);
    insertNativeCommand(raw,{commandId,requestedAt:now,requestedBy:"local-operator",source:"dashboard",family:"worker-browser",type:"plan-worker-count",target:{workflowId:"person-lookup",expectedVersion:3},payload:{desiredWorkers:1}});
-   // Schema-2 worker rows as that schema stored them: a retired first member, its stopped lease and the active replacement.
    const slot=(workerId:string,ordinal:number,retiredAt:string|null)=>({workerId,workflow:"person-lookup",ordinal,poolIndex:1,membershipRevision:retiredAt===null?1:2,
     phase:"failed",retiredAt,retirementCommandId:retiredAt===null?null:commandId,reservationCommandId:commandId,createdAt:now,updatedAt:now});
    for(const row of [slot("person-lookup-worker-1",1,now),slot("person-lookup-worker-2",2,null)])raw.prepare("INSERT INTO worker_slots(id,workflow,ordinal,membership_revision,phase,retired_at,retirement_command_id,reservation_command_id,payload_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")

@@ -51,7 +51,6 @@ for (const change of ["unchanged", "mtimeNs", "ctimeNs"] as const) {
   it.skipIf(process.platform !== "linux")(`replays a prior numeric-timestamp withdrawal journal with ${change} membership`, async () => {
     const f = await historicalPrematureFixture(), machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.root, f.lifetime);
     const intentPath = join(f.root, ".tracker", "control", "profile-publication.json"), rename = nativeFs.renameSync;
-    // Numeric Stats is the persisted journal contract, including fractional milliseconds.
     nativeFs.utimesSync(f.protectedPath, 1793779534.583591, 1793779534.583591);
     let interrupted = false;
     const fault = vi.spyOn(nativeFs, "renameSync").mockImplementation((source, destination) => {

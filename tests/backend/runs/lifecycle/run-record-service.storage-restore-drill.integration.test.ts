@@ -89,7 +89,6 @@ it("boot startup recovery, before any worker, settles the pre-restore claim of a
   assert.equal(committed.outcome, "committed"); assert.ok(committed.workerId); assert.ok(committed.claimGeneration > 0);
   const restore = await repairAutomatically(p, CLOCK);
   assert.equal(restore.exitCode, 0, restore.output);
-  // The restore retires the admission that held the store; a live open needs the next boot's admission.
   assert.throws(() => AuthorityDatabase.open(p.admission, { path: p.authorityPath, busyTimeoutMs: 500, migrationOwner: "restore-control" },
     CLOCK, undefined, undefined, undefined, p.credentials));
   const recoverAtStartup = p.recoverAtStartup; assert.ok(recoverAtStartup);
