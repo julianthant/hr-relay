@@ -1,6 +1,5 @@
-import type { LogEntry } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import { logFailureLookupExamples } from "./log-failure-lookup-examples.js";
-import { logFailureExamples } from "./log-failure-examples.js";
+import { logFailureExamples, type LogDecisionExample } from "./log-failure-examples.js";
 import { logFailureResolutionExamples } from "./log-failure-resolution-examples.js";
 import { logReviewExamples } from "./log-review-examples.js";
 import { logReviewResolutionExamples } from "./log-review-resolution-examples.js";
@@ -284,4 +283,4 @@ export const logDecisionExamples = [
   ...logReviewExamples,
   ...logReviewResolutionExamples,
   ...logDisplayExamples,
-] as const satisfies readonly Readonly<{ id: string; label: string; category: string; entry: LogEntry }>[];
+] as const satisfies readonly LogDecisionExample[];

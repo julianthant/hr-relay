@@ -1,4 +1,7 @@
-import type { LogScreenshot } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
+import type { LogDecision } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
+import type { LogEntry, LogScreenshot } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
+
+export type LogDecisionExample = Readonly<{ id: string; label: string; category: string; entry: LogEntry }>;
 
 export const failureBrowserScreenshots = [
   {
@@ -83,7 +86,7 @@ const failedAfterWriteDecision = {
       "recommended": true
     }
   ]
-} as const;
+} as const satisfies NonNullable<LogDecision["served"]>;
 
 export const logFailureExamples = [
   {
@@ -220,4 +223,4 @@ export const logFailureExamples = [
       }
     }
   },
-] as const;
+] as const satisfies readonly LogDecisionExample[];

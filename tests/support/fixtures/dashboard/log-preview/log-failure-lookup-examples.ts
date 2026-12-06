@@ -1,4 +1,4 @@
-import { kualiFailureScreenshots } from "./log-failure-examples.js";
+import { kualiFailureScreenshots, type LogDecisionExample } from "./log-failure-examples.js";
 
 export const logFailureLookupExamples = [
   {
@@ -145,4 +145,4 @@ export const logFailureLookupExamples = [
       }
     }
   },
-] as const;
+] as const satisfies readonly LogDecisionExample[];

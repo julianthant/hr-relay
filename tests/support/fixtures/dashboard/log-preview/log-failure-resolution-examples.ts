@@ -1,4 +1,4 @@
-import { failureBrowserScreenshots } from "./log-failure-examples.js";
+import { failureBrowserScreenshots, type LogDecisionExample } from "./log-failure-examples.js";
 
 export const logFailureResolutionExamples = [
   {
@@ -182,4 +182,4 @@ export const logFailureResolutionExamples = [
       }
     }
   },
-] as const;
+] as const satisfies readonly LogDecisionExample[];

@@ -1,3 +1,5 @@
+import type { LogDecisionExample } from "./log-failure-examples.js";
+
 export const logReviewExamples = [
   {
     "id": "review-identity",
@@ -215,4 +217,4 @@ export const logReviewExamples = [
       }
     }
   },
-] as const;
+] as const satisfies readonly LogDecisionExample[];
