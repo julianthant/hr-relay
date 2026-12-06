@@ -8,7 +8,7 @@ import { OnboardingReadHirePlan } from "../../../src/models/workflows/onboarding
 import { OnboardingReadWritePlan } from "../../../src/models/workflows/onboarding/read-write-plan.js";
 import { OnboardingResultSchema } from "../../../src/models/workflows/onboarding/result.js";
 import { EidSchema } from "../../../src/rules/identity/ids.js";
-import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
+import { compileWorkflow, type AnyWorkflowDefinition } from "../../../src/workflow-kit/workflow-definition.js";
 import { workflowTerminalResultExecution } from "../../../src/workflow-kit/workflow.js";
 import { registration } from "../../../src/workflows/onboarding/index.js";
 
@@ -45,7 +45,8 @@ it("keeps Master needs review when one row in the result batch was refused", () 
 it("uses the same terminal schema and independently read existing-person receipt in the public workflow and retained proof", () => {
   const proof = registration.proofs.find(({ definition }) => definition.id === "onboarding-hire-writes");
   assert.ok(proof);
-  const harness = workflowTerminalResultExecution(compileWorkflow(proof.definition).descriptor);
+  const proofDefinition: AnyWorkflowDefinition = proof.definition;
+  const harness = workflowTerminalResultExecution(compileWorkflow(proofDefinition).descriptor);
   assert.equal(harness.schemaHash, terminal.schemaHash);
   assert.deepEqual(harness.dependencies, terminal.dependencies);
 
