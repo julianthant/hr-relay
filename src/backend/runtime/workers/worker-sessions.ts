@@ -1040,21 +1040,18 @@ export class WorkerSessionManager {
     envelope: AcquisitionEnvelope,
   ): Promise<WorkerBrowserResource> {
     const login = createWorkerLoginScope(signal), loginEnvelope = { ...envelope, acquireLogin: login.acquire };
-    const gate = this.#duoCeremony.openGate({
-      workerId: this.#workerId,
-      system: need.system,
-      envelopeDeadlineMonotonicMs: envelope.deadlineMonotonicMs,
-      cancelCeremony: envelope.cancel,
-      signal,
-    });
+    const gateInput = { workerId: this.#workerId, system: need.system, signal,
+      envelopeDeadlineMonotonicMs: envelope.deadlineMonotonicMs, cancelCeremony: envelope.cancel };
+    const firstGate = this.#duoCeremony.openGate(gateInput);
+    let gate: DuoCeremonyGateHandle | undefined = firstGate;
 
     let settled: Readonly<{ state: "returned"; value: WorkerBrowserResource }> | Readonly<{ state: "threw"; error: unknown }>;
     try {
       let value: WorkerBrowserResource;
       try {
-        value = await this.#openAndLoginOnce(need, instance, configFingerprint, browserMode, signal, gate, loginEnvelope);
+        value = await this.#openAndLoginOnce(need, instance, configFingerprint, browserMode, signal, firstGate, loginEnvelope);
       } catch (error) {
-        if (this.#controlInFlight || !(error instanceof DuoTerminalRefusalError) || !gate.retainedForRecovery()) throw error;
+        if (this.#controlInFlight || !(error instanceof DuoTerminalRefusalError) || !firstGate.retainedForRecovery()) throw error;
         this.#apply(need.system, { type: "launch" });
         const discardProfile = this.#factory.discardProfile;
         if (discardProfile === undefined) {
@@ -1067,8 +1064,11 @@ export class WorkerSessionManager {
         }
         const { profileDirectory } = await discardProfile.call(this.#factory, { workerId: this.#workerId, system: need.system,
           ...(instance === undefined ? {} : { instance }), configFingerprint, browserMode });
+        gate = undefined;
+        firstGate.dispose(error);
         await login.yield(error);
         try {
+          gate = this.#duoCeremony.openGate(gateInput);
           value = await this.#openAndLoginOnce(need, instance, configFingerprint, browserMode, signal, gate, loginEnvelope);
         } catch (retryError) {
           if (retryError instanceof DuoTerminalRefusalError) {

@@ -35,4 +35,12 @@ describe("worker login scope", () => {
     await login.acquire(lock.authentication);
     await assert.rejects(login.yield(refusal), error => error instanceof WorkerLoginReleaseError && error.errors[0] === refusal);
   });
+
+  it("releases the login lock and preserves a Duo disposal error when no gate remains", async () => {
+    const lock = countingLock(), login = createWorkerLoginScope(new AbortController().signal);
+    const failure = new Error("Duo release failed");
+    await login.acquire(lock.authentication);
+    await assert.rejects(login.settle(undefined, { state: "threw", error: failure }), error => error === failure);
+    assert.deepEqual(lock.counts, { acquired: 1, released: 1 });
+  });
 });

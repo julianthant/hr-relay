@@ -22,9 +22,9 @@ export function createWorkerLoginScope(signal: AbortSignal) {
       try { await held?.(); }
       catch (error) { throw new WorkerLoginReleaseError([cause, error]); }
     },
-    async settle<Value>(gate: Pick<DuoCeremonyGateHandle, "dispose">, result: Settlement<Value>): Promise<Value> {
+    async settle<Value>(gate: Pick<DuoCeremonyGateHandle, "dispose"> | undefined, result: Settlement<Value>): Promise<Value> {
       let settled = result;
-      try { gate.dispose(result.state === "threw" ? result.error : undefined); }
+      try { gate?.dispose(result.state === "threw" ? result.error : undefined); }
       catch (error) { settled = { state: "threw", error }; }
       try { await release?.(); }
       catch (error) {

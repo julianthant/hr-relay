@@ -84,21 +84,23 @@ it("refuses profile preparation and a later driver lease after native close fail
   assert.deepEqual(events.flatMap(event => event.type === "browser-session:close" ? [event.reason] : []), ["worker-stop"]);
 });
 
-it("holds the Duo ceremony through the fresh-profile retry, yields the parent login lock before the reopen and releases both after a second refusal", async () => {
+it("releases Duo before yielding the parent login lock and opens a new gate for the fresh-profile retry", async () => {
   const world = createWorkerSessionManagerTestWorld();
   const harness = world.sessionFactory();
   const clock = manualClock(new Date("2026-08-02T18:00:00.000Z"));
   const trace: string[] = [];
   const refusal = new DuoTerminalRefusalError("ucpath", "fixture refusal", "https://duosecurity.com/");
-  const gate = {
+  let openedGates = 0;
+  const gates = [1, 2].map(attempt => ({
     withCeremony: async () => assert.fail("fixture authentication owns the refusal"),
     retainedForRecovery: () => true,
     dispose: (error?: unknown) => {
-      assert.ok(error instanceof Error && error.cause === refusal);
-      assert.equal(harness.closes(), 2);
+      if (attempt === 1) assert.equal(error, refusal);
+      else assert.ok(error instanceof Error && error.cause === refusal);
+      assert.equal(harness.closes(), attempt);
       trace.push("release ceremony");
     },
-  };
+  }));
   const sessions = new WorkerSessionManager({
     workerId: world.WORKER_ID,
     workflowId: world.WORKFLOW_ID,
@@ -106,11 +108,16 @@ it("holds the Duo ceremony through the fresh-profile retry, yields the parent lo
     clock,
     scheduler: new ManualScheduler(clock),
     acquireDeadlineMs: FIXTURE_SESSION_ACQUIRE_MS,
-    duoCeremony: { openGate: () => { trace.push("open ceremony"); return gate; } },
+    duoCeremony: { openGate: () => {
+      trace.push("open ceremony");
+      const gate = gates[openedGates++];
+      assert.ok(gate);
+      return gate;
+    } },
     factory: {
       ...harness.factory,
       async open(input) {
-        assert.equal(input.duoCeremony, gate);
+        assert.equal(input.duoCeremony, gates[harness.opens()]);
         trace.push("open browser");
         const resource = await harness.factory.open(input);
         return { ...resource, authentication: {
@@ -135,8 +142,8 @@ it("holds the Duo ceremony through the fresh-profile retry, yields the parent lo
       error => error instanceof Error && error.cause === refusal && /refused .* AGAIN/u.test(error.message),
     );
     assert.deepEqual(trace, ["open ceremony", "open browser", "take parent login lock", "attempt login",
-      "discard profile", "release parent login lock", "open browser", "take parent login lock", "attempt login", "release ceremony",
-      "release parent login lock"]);
+      "discard profile", "release ceremony", "release parent login lock", "open ceremony", "open browser",
+      "take parent login lock", "attempt login", "release ceremony", "release parent login lock"]);
   } finally {
     await sessions.closeAll("worker-stop");
   }
