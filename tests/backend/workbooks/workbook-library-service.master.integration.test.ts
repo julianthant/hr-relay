@@ -142,14 +142,14 @@ it('refuses scoped Sync when two differently keyed old rows would merge into one
       rows: [{ id: 'header', cells: ['email', 'eid', 'roster.result', 'roster.notes'].map(value => ({ value })) },
         { id: 'alice', cells: [{ value: 'alice@example.test' }, { value: '001' }, { value: null }, { value: null }] },
         { id: 'bob', cells: [{ value: 'bob@example.test' }, { value: '002' }, { value: null }, { value: null }] }] }] });
-  const fill = (operationId: string, rowId: string, keyFieldId: string, key: string, field: string, expectedVersion: number) => ({
+  const fill = (operationId: string, rowId: string, { keyFieldId, key, field, expectedVersion }: { keyFieldId: string; key: string; field: string; expectedVersion: number }) => ({
     operationId, at, source: { kind: 'run-reference' as const, runId: '10000000-0000-4000-8000-000000000001', referenceDigest: 'a'.repeat(64),
       authority: { contentRevision: 1, sheetId: 'people', keyFieldId,
         requiredFields: ['email', 'eid', 'roster.result', 'roster.notes'], writableFields: [field] } },
     change: { kind: 'patch' as const, key, values: { [field]: operationId }, expectedVersion,
       selection: { sheetId: 'people', rowId, expectedVersion } } });
-  expect(f.repository.operation(saved.libraryId, fill('alice-result', 'alice', 'email', 'alice@example.test', 'roster.result', 1))).toMatchObject({ state: 'applied' });
-  expect(f.repository.operation(saved.libraryId, fill('bob-notes', 'bob', 'eid', '002', 'roster.notes', 2))).toMatchObject({ state: 'applied' });
+  expect(f.repository.operation(saved.libraryId, fill('alice-result', 'alice', { keyFieldId: 'email', key: 'alice@example.test', field: 'roster.result', expectedVersion: 1 }))).toMatchObject({ state: 'applied' });
+  expect(f.repository.operation(saved.libraryId, fill('bob-notes', 'bob', { keyFieldId: 'eid', key: '002', field: 'roster.notes', expectedVersion: 2 }))).toMatchObject({ state: 'applied' });
   const before = f.service.read(saved.libraryId), incoming = encodeSavedWorkbook(before).workbook;
   delete incoming.sheets[0].columnBindings;
   incoming.sheets[0].rows[1].cells[1].value = '002';

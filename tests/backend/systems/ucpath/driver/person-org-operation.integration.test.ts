@@ -58,7 +58,7 @@ async function withEmploymentInstances(
   laterStatus: "Active" | "Terminated",
   check: (search: (retainAssignments?: true) => Promise<SearchPersonOrgOutput>) => Promise<void>,
 ): Promise<void> {
-  const instance = (section: number, grid: number, record: string, unit: string, status: string, startDate: string, date: string) => `
+  const instance = (section: number, grid: number, { record, unit, status, startDate, date }: { record: string; unit: string; status: string; startDate: string; date: string }) => `
     <table id="ACE_$ICField94$${String(section)}"><tr><td>
       <span id="PER_INST_EMP_VW_LAST_HIRE_DT$${String(section)}">${startDate}</span>
       <span id="PER_INST_EMP_VW_TERMINATION_DT$${String(section)}">${date}</span>
@@ -84,8 +84,8 @@ async function withEmploymentInstances(
   const detailPage = `
     <span id="PERSON_NPC_VW_EMPLID">${eid}</span><span id="PERSON_NAME_NAME">Pat Example</span>
     <div id="win0div$ICField94GP$0"><span>View All</span></div>
-    ${instance(0, 3, "2", "LACMP", "Terminated", "01/01/2025", "02/01/2025")}
-    ${instance(4, 9, "7", "SDCMP", laterStatus, "03/01/2025", laterStatus === "Active" ? "Active" : "09/01/2025")}
+    ${instance(0, 3, { record: "2", unit: "LACMP", status: "Terminated", startDate: "01/01/2025", date: "02/01/2025" })}
+    ${instance(4, 9, { record: "7", unit: "SDCMP", status: laterStatus, startDate: "03/01/2025", date: laterStatus === "Active" ? "Active" : "09/01/2025" })}
     <button onclick="location.href='/grid'">Return to Search</button>`;
   const pages = new Map([["/search", searchPage], ["/grid", resultsPage], ["/detail", detailPage]]);
   const browser = await chromium.launch({ headless: true });

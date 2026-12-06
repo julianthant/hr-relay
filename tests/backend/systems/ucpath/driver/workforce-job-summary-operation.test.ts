@@ -33,7 +33,7 @@ const PROMOTION_DATES = ["01/31/2025", "06/20/2025", "12/21/2025", "03/29/2026",
 const PROMOTION_TITLES = ["STDT 2", "STDT 2", "STDT 2", "STDT 3", "STDT 3", "STDT 3", "STDT 3"];
 const PROMOTION_END_DATES = ["06/30/2025", "09/21/2025", "06/30/2026", "06/30/2026", "06/30/2026", "06/30/2026", "09/20/2026"];
 
-function gridsFor(record: string, dates: readonly string[], titles: readonly string[], endDates: readonly string[], seqs?: readonly string[]) {
+function gridsFor(record: string, { dates, titles, endDates, seqs }: { dates: readonly string[]; titles: readonly string[]; endDates: readonly string[]; seqs?: readonly string[] }) {
   const leftRows = dates.map((date, index) => left(record, date, seqs?.[index] ?? "0"));
   return {
     workLocation: {
@@ -47,7 +47,7 @@ function gridsFor(record: string, dates: readonly string[], titles: readonly str
   } satisfies Pick<WorkforceJobSummaryDetail, "workLocation" | "jobInformation">;
 }
 
-const promotion = gridsFor("0", PROMOTION_DATES, PROMOTION_TITLES, PROMOTION_END_DATES);
+const promotion = gridsFor("0", { dates: PROMOTION_DATES, titles: PROMOTION_TITLES, endDates: PROMOTION_END_DATES });
 
 function merge(...grids: Pick<WorkforceJobSummaryDetail, "workLocation" | "jobInformation">[]) {
   const join = (key: "workLocation" | "jobInformation"): FrozenGrid => ({
@@ -112,7 +112,7 @@ describe("pickRowInEffect", () => {
   });
 
   it("breaks a same-date tie by the higher Seq", () => {
-    const tie = gridsFor("0", ["03/29/2026", "03/29/2026"], ["STDT 2", "STDT 3"], ["", ""], ["1", "0"]);
+    const tie = gridsFor("0", { dates: ["03/29/2026", "03/29/2026"], titles: ["STDT 2", "STDT 3"], endDates: ["", ""], seqs: ["1", "0"] });
     const picked = pickRowInEffect(pairJobSummaryGrid(tie.workLocation, tie.jobInformation), undefined);
     assert.equal(picked.jobInformation[1], "STDT 2");
   });
@@ -192,8 +192,8 @@ function scriptedPage(outcome: WorkforceJobSummarySearchOutcome, details: readon
   return { port, calls };
 }
 
-const recordZero = gridsFor("0", ["01/31/2025", "06/12/2026"], ["STDT 2", "STDT 3"], ["06/30/2025", "06/30/2026"]);
-const recordOne = gridsFor("1", ["09/01/2025"], ["STDT 2"], ["06/30/2026"]);
+const recordZero = gridsFor("0", { dates: ["01/31/2025", "06/12/2026"], titles: ["STDT 2", "STDT 3"], endDates: ["06/30/2025", "06/30/2026"] });
+const recordOne = gridsFor("1", { dates: ["09/01/2025"], titles: ["STDT 2"], endDates: ["06/30/2026"] });
 
 describe("readWorkforceJobSummaryWithPagePort", () => {
   it("returns UCPath's no-results answer as employee-not-found", async () => {

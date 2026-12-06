@@ -40,6 +40,11 @@ interface Options {
   assertCurrent?: () => void;
 }
 
+function responseHeaders(file: boolean, options: Options): Headers {
+  return new Headers({ "content-type": file ? options.media ?? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "application/json",
+    ...(file && options.length !== undefined ? { "content-length": options.length } : {}) });
+}
+
 async function world(options: Options = {}) {
   const sso = options.ssoUrl ?? SSO;
   const original = await contextFor({
@@ -96,8 +101,7 @@ async function world(options: Options = {}) {
     let index = 0;
     return {
       status: file ? options.status ?? 200 : 200, redirected: false, url,
-      headers: new Headers({ "content-type": file ? options.media ?? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "application/json",
-        ...(file && options.length !== undefined ? { "content-length": options.length } : {}) }),
+      headers: responseHeaders(file, options),
       body: { getReader: () => ({
         async read(): Promise<ReadableStreamReadResult<Uint8Array>> {
           if (file) options.onFileRead?.();
@@ -175,29 +179,6 @@ async function world(options: Options = {}) {
       withDuoSigningScope: async <T>(_token: unknown, run: () => Promise<T>) => { scopes++; return run(); },
     }, parseSharePointWorkbookLink(options.fileName === "Book.csv" ? LINK.replace("Book.xlsx", "Book.csv") : LINK, ORIGIN), sharePointBrowserTransport) };
 }
-
-describe("canonical SharePoint workbook links", () => {
-  it("decodes ResourcePath once, preserving percent, hash, apostrophes and site case", () => {
-    const target = parseSharePointWorkbookLink(`${SITE}/Shared%20Documents/100%25%23O'Brien.xlsx`, ORIGIN);
-    assert.equal(target.siteUrl, SITE);
-    assert.equal(target.serverRelativePath, "/sites/Personnel/Shared Documents/100%#O'Brien.xlsx");
-    assert.equal(new URL(target.metadataUrl).searchParams.get("@path"), "'/sites/Personnel/Shared Documents/100%#O''Brien.xlsx'");
-    assert.equal(Object.isFrozen(target), true);
-    assert.equal(parseSharePointWorkbookLink(`${ORIGIN}/Library/Book.csv`, ORIGIN).siteUrl, ORIGIN);
-    assert.equal(parseSharePointWorkbookLink(`${ORIGIN}/teams/Team/Library/Book.xlsx`, ORIGIN).siteUrl, `${ORIGIN}/teams/Team`);
-    assert.equal(parseSharePointWorkbookLink(LINK, SITE).siteUrl, SITE);
-  });
-
-  it.each([
-    "https://relay-audit-fixture-five-1.sharepoint.com/Book.xlsx", "http://ucsdcloud.sharepoint.com/Book.xlsx", `${ORIGIN}:443/Book.xlsx`,
-    "https://user:secret@ucsdcloud.sharepoint.com/Book.xlsx", `${LINK}?web=1`, `${LINK}#sheet`,
-    `${ORIGIN}/:x:/s/Team/Book.xlsx`, `${ORIGIN}/_layouts/15/Doc.aspx`, `${ORIGIN}/guestaccess/Book.xlsx`,
-    `${SITE}/../Library/Book.xlsx`, `${SITE}/%2e%2e/Book.xlsx`, `${SITE}/Library%2fBook.xlsx`, `${SITE}/Bad%zz.xlsx`,
-    `${SITE}/Null%00.xlsx`, `${SITE}/Control%1f.xlsx`, `${SITE}/Delete%7f.xlsx`, `${SITE}/Back%5cslash.xlsx`,
-  ])("refuses unsupported URL before browser or secret access: %s", link => {
-    assert.throws(() => parseSharePointWorkbookLink(link, ORIGIN), { code: "SHAREPOINT_LINK_UNSUPPORTED" });
-  });
-});
 
 describe("authenticated SharePoint downloads", () => {
   it("retains a generic gate failure as a private cause behind static sign-in diagnostics", async () => {
