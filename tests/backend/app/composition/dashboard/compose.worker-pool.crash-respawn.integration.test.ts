@@ -164,7 +164,7 @@ describe("a crashed pool member is respawned while queued work remains", () => {
     child.emit({ kind: "not-a-worker-message" });
     await settleMicrotasks();
     assert.equal(view(h).state, "stopping");
-    const stopping = h.workers.pool.stopAll("shutdown").then(() => [], (error: unknown): unknown[] => error instanceof AggregateError ? error.errors : [error]);
+    const stopping = h.workers.pool.stopAll("shutdown").then(() => [], (error: unknown): unknown[] => error instanceof AggregateError ? error.errors.map((item: unknown) => item) : [error]);
     h.clock.advanceMonotonic(600_000);
     for (const entry of h.scheduler.pending()) if (!entry.cancelled() && entry.deadlineMonotonicMs <= h.clock.monotonicMs()) entry.fire();
     const failures: unknown[] = [...await stopping, ...h.detachedStartupFailures];
