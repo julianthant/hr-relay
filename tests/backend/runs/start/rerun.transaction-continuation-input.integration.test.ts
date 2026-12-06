@@ -10,7 +10,7 @@ import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/
 import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
 import { sourceBoundReadContract, sourceBoundReadDescriptor } from "../../../support/fixtures/source-bound-read-fixtures.js";
 import { absentProbeEvidence, buildWriteFixtureRegistry, WriteFixtureCommit, WriteFixturePrepare, WRITE_FIXTURE_EID, WRITE_FIXTURE_KEY_DIGEST, WRITE_FIXTURE_NODE_ID } from "../../../support/fixtures/write-sequencer-fixtures.js";
-import { ContinuationInput as Input, continuationMetadata as metadata, operatorRecover, staleChildDescriptor, staleRead } from "../../../support/helpers/backend/rerun-continuation-fixture.js";
+import { ContinuationInput as Input, continuationMetadata as metadata, operatorRecover, runOwnedTransactionEffects, staleChildDescriptor, staleRead } from "../../../support/helpers/backend/rerun-continuation-fixture.js";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close(); });
@@ -101,6 +101,8 @@ for (const child of [true, false]) for (const changed of [false, true]) it(`R-${
     assert.equal(failure?.code, child ? "RUN_CONTINUATION_REFUSED" : "RESUME_VALIDATION_FAILED", detail);
     assert.match(detail, child ? /run-continuation-child-input-mismatch/u : /Completed node \\"mapped\\" has incompatible corrected input/u);
     assert.deepEqual(h.database.authority.writeIntents.listByBusinessKey("ucpath", WRITE_FIXTURE_KEY_DIGEST), []);
+    assert.deepEqual(runOwnedTransactionEffects(h, parent), { intents: [], checkpoints: [] });
+    assert.deepEqual(runOwnedTransactionEffects(h, next), { intents: [], checkpoints: [] });
   }
 });
 

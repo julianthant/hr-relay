@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
 import { defineCanonicalInput } from "../../../../src/models/workflow/canonical-input.js";
-import { defineWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
+import { defineWorkflowDescriptor, descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { flow } from "../../../../src/workflow-kit/flow.js";
 import { EidSchema } from "../../../../src/rules/identity/ids.js";
 import { sourceBoundReadContract, sourceBoundReadDescriptor } from "../../fixtures/source-bound-read-fixtures.js";
@@ -34,6 +34,17 @@ export const staleChildDescriptor = defineWorkflowDescriptor({ id: sourceBoundRe
     .build({ schema: staleRead.output, dependsOn: ["read"], derive: ({ outputs }) => outputs.read }) });
 
 type RecoveryFixture = Pick<Awaited<ReturnType<typeof sourceBoundHarness>>, "database" | "clock" | "lifecycle" | "descriptors"> & { failed: RunRecord };
+type EffectsFixture = Pick<Awaited<ReturnType<typeof sourceBoundHarness>>, "database"> & { descriptor: AnyWorkflowDescriptor };
+
+export function runOwnedTransactionEffects(h: EffectsFixture, { envelope }: Pick<RunRecord, "envelope">) {
+  const { writeIntents, runCheckpoints } = h.database.authority;
+  const nodes = descriptorRuntimeNodes(h.descriptor);
+  return {
+    intents: writeIntents.listByRun(envelope.runId),
+    checkpoints: runCheckpoints.listByItem(envelope.workflow, envelope.itemId, envelope.runId)
+      .filter(row => row.runId === envelope.runId && nodes.some(node => node.kind === "transaction" && node.id === row.nodeId)),
+  };
+}
 
 export function operatorRecover(h: RecoveryFixture, run = h.failed, replay = false) {
   const command = { commandId: randomUUID(), requestedAt: h.clock.now().toISOString(), requestedBy: "local-operator",

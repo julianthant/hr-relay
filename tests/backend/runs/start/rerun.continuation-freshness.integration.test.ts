@@ -10,7 +10,7 @@ import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/
 import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
 import { sourceBoundReadContract, sourceBoundReadDescriptor, sourceBoundReadStores } from "../../../support/fixtures/source-bound-read-fixtures.js";
 import { absentProbeEvidence, buildWriteFixtureRegistry, WriteFixtureCommit, WriteFixturePrepare, WRITE_FIXTURE_EID, WRITE_FIXTURE_KEY_DIGEST, WRITE_FIXTURE_NODE_ID } from "../../../support/fixtures/write-sequencer-fixtures.js";
-import { ContinuationInput as Input, continuationMetadata as metadata, operatorRecover, staleChildDescriptor, staleRead } from "../../../support/helpers/backend/rerun-continuation-fixture.js";
+import { ContinuationInput as Input, continuationMetadata as metadata, operatorRecover, runOwnedTransactionEffects, staleChildDescriptor, staleRead } from "../../../support/helpers/backend/rerun-continuation-fixture.js";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close(); });
@@ -211,7 +211,6 @@ for (const interrupted of [false, true]) it(`refuses a paused run whose complete
   const paused = h.fresh(source); assert.equal(paused.pause?.state, "paused");
   let resumed = requireLifecycleApplied(h.lifecycle.resumePaused({ commandId: randomUUID(), runId: paused.envelope.runId, expectedVersion: paused.version }));
   if (interrupted) {
-
     hooks.onSource = () => {
       const active = h.fresh(source);
       requireLifecycleApplied(h.lifecycle.pause({ commandId: randomUUID(), runId: active.envelope.runId, expectedVersion: active.version }));
@@ -228,4 +227,5 @@ for (const interrupted of [false, true]) it(`refuses a paused run whose complete
   assert.deepEqual(sourceValues, []);
   assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 0);
   assert.deepEqual(h.database.authority.writeIntents.listByBusinessKey("ucpath", WRITE_FIXTURE_KEY_DIGEST), []);
+  assert.deepEqual(runOwnedTransactionEffects(h, resumed), { intents: [], checkpoints: [] });
 });

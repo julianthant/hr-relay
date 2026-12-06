@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
 import { z } from "zod";
 import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
-import { defineWorkflowDescriptor, descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
+import { defineWorkflowDescriptor, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { flow } from "../../../../src/workflow-kit/flow.js";
 import { defineServiceStore, defineTaskStoreRegistry } from "../../../../src/workflow-kit/task-registry.js";
 import { defineTask } from "../../../../src/workflow-kit/task.js";
@@ -24,7 +24,7 @@ import { sourceBoundHarness } from "../../../support/fixtures/integration/source
 import { testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { sourceBoundReadContract, sourceBoundReadDescriptor, sourceBoundReadStores } from "../../../support/fixtures/source-bound-read-fixtures.js";
 import { absentProbeEvidence, buildWriteFixtureRegistry, WriteFixtureCommit, WriteFixturePrepare, WriteFixtureProofSchema, WRITE_FIXTURE_EID, WRITE_FIXTURE_KEY_DIGEST, WRITE_FIXTURE_NODE_ID } from "../../../support/fixtures/write-sequencer-fixtures.js";
-import { ContinuationInput as Input, continuationMetadata as metadata, operatorRecover, staleChildDescriptor, staleRead } from "../../../support/helpers/backend/rerun-continuation-fixture.js";
+import { ContinuationInput as Input, continuationMetadata as metadata, operatorRecover, runOwnedTransactionEffects, staleChildDescriptor, staleRead } from "../../../support/helpers/backend/rerun-continuation-fixture.js";
 
 const transactionFlow = () => flow(Input).step("before", sourceBoundReadContract, { dependsOn: [], replay: "checkpoint", bind: ({ input }) => ({ eid: input.eid }) })
     .transaction(WRITE_FIXTURE_NODE_ID, { dependsOn: [], prepare: { uses: WriteFixturePrepare, bind: ({ input }) => ({ eid: EidSchema.parse(input.memo ?? input.eid) }) },
@@ -125,16 +125,6 @@ function effects(h: Fixture) {
     confirmations: h.database.authority.timelineEvents.page({}).filter(row => row.payload.kind === "operation-confirmed") };
 }
 
-function runOwnedTransactionEffects(h: Fixture, { envelope }: Fixture["failed"]) {
-  const { writeIntents, runCheckpoints } = h.database.authority;
-  const nodes = descriptorRuntimeNodes(h.descriptor);
-  return {
-    intents: writeIntents.listByRun(envelope.runId),
-    checkpoints: runCheckpoints.listByItem(envelope.workflow, envelope.itemId, envelope.runId)
-      .filter(row => row.runId === envelope.runId && nodes.some(node => node.kind === "transaction" && node.id === row.nodeId)),
-  };
-}
-
 function interruptPaused(h: Fixture) {
   const paused = h.failed;
   const resumed = requireLifecycleApplied(h.lifecycle.resumePaused({ commandId: h.ids.uuid(), runId: paused.envelope.runId, expectedVersion: paused.version }));
@@ -226,6 +216,7 @@ for (const door of ["first-delivery", "lost-acknowledgement"] as const) it(`${do
 for (const changed of [false, true]) it(`authenticates original all-settled members after a post-terminal replacement with ${changed ? "changed" : "unchanged"} mappings`, async () => {
   const h = await fixture([2, 4], partialChildDescriptor(changed), [sourceBoundReadDescriptor]);
   const originals = h.database.authority.runs.listChildren(h.failed.envelope.runId), before = effects(h);
+  const sourceEffects = runOwnedTransactionEffects(h, h.failed);
   assert.equal(originals.length, 2);
   const done = originals.find(child => child.lifecycle.state === "terminal" && child.lifecycle.outcome === "done"); assert.ok(done);
   const next = operatorRecover(h);
@@ -236,7 +227,11 @@ for (const changed of [false, true]) it(`authenticates original all-settled memb
     "creation-issued replacement belongs to the new continuation's original scope");
   assert.equal(h.fresh(h.failed).version, h.failed.version, "replacement does not revise the source parent");
   assert.equal((await h.execute(next)).state, changed ? "failed" : "done");
-  if (changed) assert.equal(h.database.authority.failures.listByRun(next.envelope.runId)[0]?.code, "RUN_CONTINUATION_REFUSED");
+  if (changed) {
+    assert.equal(h.database.authority.failures.listByRun(next.envelope.runId)[0]?.code, "RUN_CONTINUATION_REFUSED");
+    assert.deepEqual(runOwnedTransactionEffects(h, h.failed), sourceEffects);
+    assert.deepEqual(runOwnedTransactionEffects(h, next), { intents: [], checkpoints: [] });
+  }
   assert.deepEqual(h.fresh(done), done, "completed sibling never launches again");
   assert.deepEqual(effects(h), before);
   assert.equal(h.world.events.filter(event => event === "read:T123456").length, 1);
@@ -244,6 +239,7 @@ for (const changed of [false, true]) it(`authenticates original all-settled memb
 
 it("refuses own-run transaction reuse after an in-flight child replacement without immutable original member authority", async () => {
   const h = await fixture([2], partialChildDescriptor(true), [sourceBoundReadDescriptor], true), before = effects(h);
+  const sourceEffects = runOwnedTransactionEffects(h, h.failed);
   const failedChild = h.database.authority.runs.listChildren(h.failed.envelope.runId)
     .find(child => child.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed"); assert.ok(failedChild);
   const replacement = operatorRecover(h, failedChild);
@@ -255,6 +251,7 @@ it("refuses own-run transaction reuse after an in-flight child replacement witho
   assert.equal(failure?.code, "RUN_CONTINUATION_REFUSED");
   assert.match(JSON.stringify(failure), /run-continuation-original-child-authority-unavailable/u);
   assert.deepEqual(effects(h), before);
+  assert.deepEqual(runOwnedTransactionEffects(h, resumed), sourceEffects);
 });
 
 it("refuses missing or foreign native child receipt authority before transaction continuation admission", async () => {
@@ -471,6 +468,7 @@ it("refuses own-run transaction reuse when a conditional mapping task reaches an
   assert.equal((await h.execute(source)).state, "abandoned", failures(source.envelope.runId));
   delete h.world.onCommitClick;
   assert.equal(commits(), 1);
+  const sourceEffects = runOwnedTransactionEffects(h, h.fresh(source));
   const failedChild = h.database.authority.runs.listChildren(source.envelope.runId)
     .find(child => child.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed"); assert.ok(failedChild);
   const replacement = operatorRecover({ ...h, failed: failedChild }, failedChild);
@@ -483,6 +481,7 @@ it("refuses own-run transaction reuse when a conditional mapping task reaches an
   assert.equal(failure?.code, "RUN_CONTINUATION_REFUSED", JSON.stringify(failure));
   assert.match(JSON.stringify(failure), /run-continuation-original-child-authority-unavailable/u);
   assert.equal(commits(), 1);
+  assert.deepEqual(runOwnedTransactionEffects(h, h.fresh(resumed)), sourceEffects);
 });
 
 const childAfterReadDescriptor = defineWorkflowDescriptor({ ...metadata, flow: flow(Input)
@@ -526,7 +525,7 @@ for (const changed of [false, true]) it(`${changed ? "refuses" : "reuses"} a ret
   const rows = h.database.authority.runCheckpoints.listByItem(source.envelope.workflow, source.envelope.itemId).filter(row => row.nodeId === "before");
   assert.equal(rows.length, 2);
   for (const row of rows) assert.equal(row.writtenAt, manifest.createdAt);
-  const failed = h.fresh(source), next = operatorRecover({ ...h, failed }, failed);
+  const failed = h.fresh(source), sourceEffects = runOwnedTransactionEffects(h, failed), next = operatorRecover({ ...h, failed }, failed);
   const outcome = await h.execute(next);
   const commits = h.world.events.filter(event => event.startsWith("commit-click:")).length;
   assert.deepEqual(sourceValues, []);
@@ -542,4 +541,6 @@ for (const changed of [false, true]) it(`${changed ? "refuses" : "reuses"} a ret
   assert.match(JSON.stringify(failure), /run-continuation-child-input-mismatch/u);
   assert.equal(commits, 0);
   assert.deepEqual(h.database.authority.writeIntents.listByBusinessKey("ucpath", WRITE_FIXTURE_KEY_DIGEST), []);
+  assert.deepEqual(runOwnedTransactionEffects(h, failed), sourceEffects);
+  assert.deepEqual(runOwnedTransactionEffects(h, next), { intents: [], checkpoints: [] });
 });
