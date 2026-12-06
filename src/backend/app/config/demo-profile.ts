@@ -16,14 +16,14 @@ export const docsDemo = Object.freeze({
   email: "sam.sample@example.test",
 });
 
-export function docsDemoTemporaryRoot(): string {
+function docsDemoTemporaryRoot(): string {
   const temporary = realpathSync(tmpdir());
   if (process.platform !== "darwin") return temporary;
   const shared = realpathSync("/tmp");
   return temporary.startsWith(`${shared}${sep}`) ? temporary : shared;
 }
 
-export function docsDemoWorkspace(): string {
+function docsDemoWorkspace(): string {
   return join(docsDemoTemporaryRoot(), docsDemo.directory, runtimeProfiles.development.namespace);
 }
 

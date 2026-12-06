@@ -15,9 +15,9 @@ the rebuild.
 > Relay is a personal project. It is not affiliated with or endorsed by UC San Diego, and this
 > repository contains no real employee data.
 
-![The Relay dashboard on the demo profile: the Separations queue grouped by what needs me, with one finished dry run open. The run's log lists each step, when it finished and the values it read, such as the document number, the employee and the separation date. Every name and ID is made up.](docs/images/relay-dashboard.png)
+![The Relay dashboard with the everyday seed scenario: the Separations queue grouped by what needs me, with one finished dry run open. The run's log lists each step, when it finished and the values it read, such as the document number, the employee and the separation date. Every name and ID is made up.](docs/images/relay-dashboard.png)
 
-*Demo data from the test seed: every name and ID is made up.*
+*Every name and ID is made up.*
 
 ## What it does
 
@@ -156,7 +156,8 @@ npm run web:build
 npm run dashboard:prod
 ```
 
-Open `http://127.0.0.1:3938` after the server starts.
+Open `http://127.0.0.1:3938` after the server starts. To see the dashboard with sample data, run
+`npm run preview -- --scenario everyday` and open the printed URL.
 [Running Relay locally](docs/guides/running-locally.md) has the other commands.
 
 ## Documentation
