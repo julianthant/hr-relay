@@ -65,7 +65,7 @@ export async function seedIsolatedHistory(admission: RuntimeAdmission, profile: 
 /** Preview runs stay in the same read-only archive as copy samples, outside worker authority. */
 export async function seedPreviewHistory(admission: RuntimeAdmission, workspace: string, seed: CopyHistorySeed) {
   validatePreviewStoreDirectory(workspace);
-  admission.assertExclusive();
+  admission.checks.assertExclusive();
   admission.assertProfileRuntime();
   const lifetime = admission.lifetime;
   if (!(lifetime instanceof RuntimeLifetimeLock)
