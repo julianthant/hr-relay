@@ -8,6 +8,13 @@
       "frozenImports": []
     },
     {
+      "folder": "src",
+      "interfaces": ["src/workflows/onboarding/steps/hire-review/step.ts"],
+      "private": ["src/rules/onboarding/hire-result.ts"],
+      "privateImporters": ["src/workflows/onboarding/steps/hire-review/step.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/storage/admission",
       "interfaces": ["src/backend/storage/admission/installation.ts"],
       "private": ["src/backend/storage/admission/flat-worker-custody.ts"],
@@ -628,7 +635,9 @@
       "private": ["src/backend/storage/admission/admission/**"],
       "privateImporters": [
         "src/backend/storage/admission/admission.ts",
+        "src/backend/storage/admission/admission/browser-registry.ts",
         "src/backend/storage/admission/admission/liveness-scope.ts",
+        "src/backend/storage/admission/admission/machine-lease.ts",
         "src/backend/storage/admission/admission/path-checks.ts"
       ],
       "frozenImports": []
@@ -637,7 +646,26 @@
       "folder": "src/backend/storage/admission",
       "interfaces": ["src/backend/storage/admission/admission.ts"],
       "private": ["src/backend/storage/admission/admission/liveness-scope.ts"],
-      "privateImporters": ["src/backend/storage/admission/admission.ts", "src/backend/storage/admission/admission/path-checks.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/admission.ts",
+        "src/backend/storage/admission/admission/browser-registry.ts",
+        "src/backend/storage/admission/admission/machine-lease.ts",
+        "src/backend/storage/admission/admission/path-checks.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/machine-lease.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission.ts", "src/backend/storage/admission/admission/browser-registry.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/browser-registry.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission.ts"],
       "frozenImports": []
     },
     {
@@ -658,10 +686,12 @@
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
       "private": [
+        "src/backend/storage/sqlite/authority-database/change-position.ts",
         "src/backend/storage/sqlite/authority-database/evidence-schema-conversion.ts",
         "src/backend/storage/sqlite/authority-database/fixed-layout-activation.ts",
         "src/backend/storage/sqlite/authority-database/flat-archive-inventory.ts",
         "src/backend/storage/sqlite/authority-database/flat-queued-run-cancellation.ts",
+        "src/backend/storage/sqlite/authority-database/history-lanes.ts",
         "src/backend/storage/sqlite/authority-database/pending-logout.ts",
         "src/backend/storage/sqlite/authority-database/read-only-inspections.ts",
         "src/backend/storage/sqlite/authority-database/recovery-evidence-inspections.ts",
@@ -1044,6 +1074,13 @@
       "folder": "src/rules/spreadsheets",
       "interfaces": ["src/rules/spreadsheets/workbook-io.ts"],
       "private": ["src/rules/spreadsheets/workbook-color.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/systems/ucpath/driver",
+      "interfaces": ["src/backend/systems/ucpath/driver/person-org-operation.ts"],
+      "private": ["src/backend/systems/ucpath/driver/person-org-page.ts"],
+      "privateImporters": ["src/backend/systems/ucpath/driver/person-org-operation.ts"],
       "frozenImports": []
     },
     {

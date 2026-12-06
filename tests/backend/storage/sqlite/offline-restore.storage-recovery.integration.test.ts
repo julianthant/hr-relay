@@ -53,7 +53,7 @@ function restoreOptions(root: string, authorityPath: string, suspects = join(roo
 }
 
 function maintenanceOperation(root: string) {
-  return admissionFor(root).acquireOfflineMaintenance();
+  return admissionFor(root).machine.acquireOfflineMaintenance();
 }
 
 describe("offline exact-backup restore", () => {
@@ -210,7 +210,7 @@ describe("offline exact-backup restore", () => {
     let exclusions = 0;
     const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, admissionFor(root), restoreOptions(root, authorityPath, suspects), async () => {
       proof.assertHeld();
-      assert.throws(() => admissionFor(root).beginOfflineMaintenance(), /offline-maintenance-busy/u);
+      assert.throws(() => admissionFor(root).machine.beginOfflineMaintenance(), /offline-maintenance-busy/u);
       await assert.rejects(RuntimeLifetimeLock.acquire(lifetime.port), RuntimeAlreadyRunningError);
       exclusions++;
       throw new Error("synthetic-root-exclusion-confirmed");
@@ -609,7 +609,7 @@ describe("offline exact-backup restore", () => {
       assert.equal(isOfflineMaintenanceOperationActive(operation), true);
       await assert.rejects(RuntimeLifetimeLock.acquire(lifetime.port), RuntimeAlreadyRunningError);
       assert.throws(() => lifetime.beginOfflineMaintenance(context.workspace), /offline-maintenance-busy/u);
-      assert.throws(() => owner.beginOfflineMaintenance(), /profile-restore-context-expired/u);
+      assert.throws(() => owner.machine.beginOfflineMaintenance(), /profile-restore-context-expired/u);
       assert.throws(() => owner.assertProfileRuntime());
     } finally { failedRelease.mockRestore(); operation.release(); }
   });

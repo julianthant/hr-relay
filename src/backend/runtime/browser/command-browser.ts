@@ -110,7 +110,7 @@ export function createCommandBrowserManager(options: Readonly<{
         try {
           assertFastDuoReady(config, input.duo); assertCurrent();
           const fingerprint = browserSignInFingerprint(config, input.protectedSecrets, 'sharepoint', 'prod', input.duo);
-          const known = roots.inventory().roots.find(row => join(admission.captureBrowserRegistryContext().machineRoot, row.directory) === directory && row.profileId === profileId);
+          const known = roots.inventory().roots.find(row => join(admission.browserRegistry.captureBrowserRegistryContext().machineRoot, row.directory) === directory && row.profileId === profileId);
           if (known !== undefined) {
             assertCurrent();
             const cleanupSignal = new AbortController().signal;

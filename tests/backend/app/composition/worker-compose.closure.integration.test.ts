@@ -56,7 +56,7 @@ for (const { mode: failure, name } of [
   let closedWorkerDatabase: AuthorityDatabase | undefined, launchedDirectory: string | undefined;
   let beforeLaunch: WorkerSlotRecord | undefined, launchReport: WorkerLaunchUncertainError | undefined;
   let profileRoot: string | undefined;
-  const machineRoot = f.admission.captureBrowserRegistryContext().machineRoot;
+  const machineRoot = f.admission.browserRegistry.captureBrowserRegistryContext().machineRoot;
   const registryPath = join(machineRoot, "machine", "browser-roots.json");
   let custodyOraclesProved = false, primary: unknown;
   const run = workerLoop.runWorkerLoop;

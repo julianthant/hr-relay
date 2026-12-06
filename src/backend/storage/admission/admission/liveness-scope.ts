@@ -3,7 +3,6 @@ import type { ProfilePublicationRead } from "../installation.js";
 import type { RuntimeAdmission } from "../admission.js";
 import { recordOf } from "./admission-record.js";
 
-/** The only members a dashboard read lane answers; every other member, present or future, refuses. */
 export const READ_LANE_MEMBERS: ReadonlySet<string> = new Set(["assertLive", "assertReadable", "assertProfileRuntime", "assertAuthorityDatabase",
   "assertReadOnlyAuthorityDatabase", "assertCheckpointOnlyDatabase", "assertAuthorityOpenMode", "assertStorageRootsSafe", "profileBinding", "stateRoot",
   "retainSourceClosure", "release"]);
@@ -13,11 +12,9 @@ export class ReadLaneWriteRefusedError extends Error {
   constructor(readonly member: string) { super("read-lane-write-refused"); this.name = "ReadLaneWriteRefusedError"; }
 }
 
-/** A read lane's facet: members outside the read-lane set refuse, exactly as the class's own members do. */
 export function readLaneFacet<T extends object>(facet: T): T {
   const lane: Record<string, unknown> = {};
   for (const [member, value] of Object.entries(facet)) lane[member] = READ_LANE_MEMBERS.has(member) ? value : () => { throw new ReadLaneWriteRefusedError(member); };
-  // shortcut: same keys as T with refusers in place of withheld members; upgrade if a facet gains a non-function member.
   return Object.freeze(lane) as T;
 }
 
@@ -52,7 +49,6 @@ export function assertCredentialRead(self: RuntimeAdmission): void {
   if (r.scope === "profile" || r.scope === "profile-initialization") assertCurrentProfileAccess(self);
 }
 
-/** The checkpoint-only connection: only the read lane its host designated may open the store read-write, and only to checkpoint. */
 export function assertCheckpointOnlyDatabase(self: RuntimeAdmission, path: string): void {
   const r = recordOf(self);
   if (r.scope !== "read-lane") throw new Error("read-lane-checkpoint-admission-required");
@@ -60,7 +56,6 @@ export function assertCheckpointOnlyDatabase(self: RuntimeAdmission, path: strin
   assertReadLanePath(self, path);
 }
 
-/** Only a read lane opens the dashboard read-worker mode, and a read lane opens nothing else. */
 export function assertAuthorityOpenMode(self: RuntimeAdmission, openMode: string): void {
   const r = recordOf(self);
   self.assertLive();

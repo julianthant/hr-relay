@@ -133,7 +133,7 @@ async function installation(holders: ReadonlyArray<"first" | "second">, signedOu
     /** Both people's store files, to show a refusal wrote nothing. */
     stores: () => [readFileSync(first.path), readFileSync(second.path)],
     /** The machine is back to an ordinary stopped state: no maintenance operation is left held. */
-    assertMaintenanceReleased() { second.machine.acquireOfflineMaintenance().release(); },
+    assertMaintenanceReleased() { second.machine.machine.acquireOfflineMaintenance().release(); },
     runId: firstRun ?? secondRun ?? "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
     repair(args: readonly string[]) {
       return composeStorageCommand(rebuildRuntimeIsolation, ["repair-span-root", ...args], clock, first.workspace, second.machine);

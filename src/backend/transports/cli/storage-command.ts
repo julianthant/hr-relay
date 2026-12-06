@@ -207,7 +207,7 @@ async function repairSpanRootCommand(
       return refused(error);
     }
   }
-  const operation = admission.acquireOfflineMaintenance();
+  const operation = admission.machine.acquireOfflineMaintenance();
   let owner: RuntimeAdmission | undefined;
   try {
     owner = holder === undefined ? admission : admission.admitStoppedProfile(holder, operation);
@@ -255,7 +255,7 @@ export async function composeStorageCommand(
       if (argument === "--plan" || argument === "--json" || argument === "--machine-control") continue;
       return { output: `unsupported storage upgrade argument: ${argument ?? "missing"}\n${STORAGE_USAGE}`, exitCode: 2 };
     }
-    const operation = admission.acquireOfflineMaintenance();
+    const operation = admission.machine.acquireOfflineMaintenance();
     try {
       if (rest.includes("--machine-control")) {
         const allowed = new Set(["--machine-control", "--plan", "--json"]);
