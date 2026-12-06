@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { RunRecordSchema, runClaim } from "../../../../models/run/record.js";
+import { RunRecordSchema, runClaim, type RunRecord } from "../../../../models/run/record.js";
 import { RunClaimTokenSchema, type RunClaimToken } from "../../../../models/run/worker.js";
 import { IsoInstantSchema, RunIdSchema } from "../../../../rules/identity/ids.js";
 import { interruptTransition } from "../../../../rules/runs/run-interrupt.js";
@@ -94,13 +94,19 @@ const RunPauseRequestSchema = z.strictObject({ runId: RunIdSchema, expectedVersi
   pause: RunRecordSchema.shape.pause, continuation: RunRecordSchema.shape.envelope.shape.continuation, acknowledge: z.boolean().optional(),
 });
 
+type RunPauseRequest = z.output<typeof RunPauseRequestSchema>;
+
+function assertPauseRequest(request: RunPauseRequest, current: RunRecord, accountingAuthorization: object | undefined): void {
+  if (accountingAuthorization !== undefined && (workflowDelegationAccounting(accountingAuthorization, current) === undefined
+    || request.continuation !== undefined || request.pause !== undefined || current.pause?.state !== "paused"))
+    throw new Error("delegation-accounting-resume-envelope-change-refused");
+  if (request.acknowledge === true && request.claim === undefined) throw new Error("run-pause-claim-required");
+}
+
 function setPause(connection: RunMutationConnection, input: unknown, accountingAuthorization?: object): Mutation {
   const request = RunPauseRequestSchema.parse(input);
   return connection.runRows.mutate(target(request, request.claim), current => {
-    if (accountingAuthorization !== undefined && (workflowDelegationAccounting(accountingAuthorization, current) === undefined
-      || request.continuation !== undefined || request.pause !== undefined || current.pause?.state !== "paused"))
-      throw new Error("delegation-accounting-resume-envelope-change-refused");
-    if (request.acknowledge === true && request.claim === undefined) throw new Error("run-pause-claim-required");
+    assertPauseRequest(request, current, accountingAuthorization);
     const next = interruptTransition(current, { kind: request.acknowledge === true ? "acknowledge-pause" : request.pause === undefined ? "resume" : "pause" });
     if (next.state === "refused") throw new Error(`run-pause-refused: ${next.reason}`);
     if (next.interrupt !== (request.pause === undefined ? "none" : request.pause.state === "requested" ? "pause-requested" : "paused")) throw new Error(`run-pause-transition-mismatch: ${next.interrupt}`);
