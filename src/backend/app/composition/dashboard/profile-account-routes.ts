@@ -62,44 +62,44 @@ async function serveDuoReenrol(c: Context, respond: DuoReenrolResponse, deps: Pr
 }
 
 const duoReenrolResponses = {
-  begin(token, body, { session }) {
+  begin: (token, body, { session }) => {
     z.strictObject({}).parse(body);
     return DuoReenrolStateSchema.parse(session.beginDuoReenrol(token));
   },
-  read(token, body, { session }) {
+  read: (token, body, { session }) => {
     const request = CompleteProfileOnboardingRequestSchema.parse(body);
     return DuoReenrolStateSchema.parse(session.readDuoReenrol(token, request.operationId));
   },
-  async browser(token, body, { session }) {
+  browser: async (token, body, { session }) => {
     const request = CompleteProfileOnboardingRequestSchema.parse(body);
     return DuoReenrolStateSchema.parse(await session.showDuoReenrolBrowser(token, request.operationId));
   },
-  async reopen(token, body, { session }) {
+  reopen: async (token, body, { session }) => {
     const request = ReopenProfileOnboardingBrowserRequestSchema.parse(body);
     return DuoReenrolStateSchema.parse(await session.reopenDuoReenrolBrowser(token, request.operationId, request.generation));
   },
-  async portal(token, body, { session }) {
+  portal: async (token, body, { session }) => {
     const request = CompleteProfileOnboardingRequestSchema.parse(body);
     return DuoReenrolStateSchema.parse(await session.openDuoReenrolPortal(token, request.operationId));
   },
-  async start(token, body, { session }) {
+  start: async (token, body, { session }) => {
     const request = StartProfileOnboardingDuoRequestSchema.parse(body);
     return DuoReenrolStateSchema.parse(await session.startDuoReenrol(token, request.operationId, request.method));
   },
-  confirm(token, body, { session }) {
+  confirm: (token, body, { session }) => {
     const request = ConfirmProfileOnboardingDuoRequestSchema.parse(body);
     return DuoReenrolStateSchema.parse(session.confirmDuoReenrol(token, request.operationId, request.method, request.attemptId));
   },
-  async cancelAttempt(token, body, { session }) {
+  cancelAttempt: async (token, body, { session }) => {
     const request = CancelProfileOnboardingDuoRequestSchema.parse(body);
     return DuoReenrolStateSchema.parse(await session.cancelDuoReenrolAttempt(token, request.operationId, request.method, request.attemptId));
   },
-  async cancel(token, body, { session, activeState }) {
+  cancel: async (token, body, { session, activeState }) => {
     const request = CompleteProfileOnboardingRequestSchema.parse(body);
     const result = await session.cancelDuoReenrol(token, request.operationId);
     return PublicProfileStateSchema.parse(activeState(result.profileId, result.epoch));
   },
-  async commitDuoReenrol(token, body, { session, activeState }) {
+  commitDuoReenrol: async (token, body, { session, activeState }) => {
     const request = CompleteProfileOnboardingRequestSchema.parse(body);
     const result = await session.commitDuoReenrol(token, request.operationId);
     return PublicProfileStateSchema.parse(activeState(result.profileId, result.epoch));
