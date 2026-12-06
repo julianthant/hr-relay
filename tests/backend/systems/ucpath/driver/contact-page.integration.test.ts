@@ -4,6 +4,7 @@ import { planEmergencyContact, contactEffect } from "../../../../../src/rules/uc
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
+import type { Page } from "playwright";
 import { describe, it } from "vitest";
 import fixture from "../../../../support/fixtures/ui/ucpath/emergency-contact.fixture.json";
 import { createUcpathPersonOrgDriver } from "../../../../../src/backend/systems/ucpath/driver/interpreter.js";
@@ -23,10 +24,11 @@ async function browserFixture(options: {
   address?: boolean; disabledViewAll?: boolean; totalRows?: number; saveResponse?: "persist" | "ignore";
   backgroundOnSave?: boolean; savePost?: "different-action" | "http-error";
   otherPhones?: readonly (readonly { type: string; number: string; extension: string | null }[])[];
-  incompletePhones?: boolean; otherPhoneEid?: string;
+  incompletePhones?: boolean; otherPhoneEid?: string; backgroundTab?: boolean;
 } = {}) {
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();
+  const tab = await backgroundTab(page, options.backgroundTab === true);
   const data = { ...structuredClone(fixture), page: UcpathContactPageSnapshotSchema.parse(fixture.page) };
   if (options.foreign) data.page.displayedEid = "10000002";
   if (options.insert) data.page.rows = data.page.rows.slice(0, 1);
@@ -56,7 +58,34 @@ async function browserFixture(options: {
   const clock = manualClock(new Date("2026-11-02T12:00:00.000Z"));
   const driver = createUcpathPersonOrgDriver(() => { if (!active) throw new Error("owner-revoked"); }, page,
     { ...clock, now: () => { clock.advanceWall(1); return clock.now(); } });
-  return { browser, page, driver, navigations, backgroundRequests, clock, revoke: () => { active = false; } };
+  return { browser, page, driver, navigations, backgroundRequests, clock, tab, revoke: () => { active = false; } };
+}
+
+async function backgroundTab(page: Page, hidden: boolean) {
+  const origin = "https://ucphrprdpub.universityofcalifornia.edu/";
+  let fronted = 0;
+  if (hidden) {
+    await page.addInitScript(() => {
+      const style = document.createElement("style");
+      style.textContent = "@keyframes hidden-tab { to { transform: translateX(40px); } } button, a, input[type=checkbox] { animation: hidden-tab 80ms linear infinite alternate; }";
+      const sync = () => {
+        if (document.cookie.includes("tab=front")) style.remove();
+        else if (!style.isConnected) document.documentElement.append(style);
+      };
+      sync();
+      setInterval(sync, 10);
+    });
+    const bringToFront = page.bringToFront.bind(page);
+    Reflect.set(page, "bringToFront", async () => {
+      await bringToFront();
+      await page.context().addCookies([{ name: "tab", value: "front", url: origin }]);
+      fronted++;
+    });
+  }
+  return {
+    fronted: () => fronted,
+    sendToBack: () => page.context().addCookies([{ name: "tab", value: "back", url: origin }]),
+  };
 }
 
 describe("Check in UCPath contact phone read on a synthetic browser page", () => {
@@ -105,6 +134,21 @@ async function events(page: Awaited<ReturnType<typeof browserFixture>>["page"]) 
 }
 
 describe("production UCPath contact driver on a synthetic browser page", () => {
+  it("brings a background UCPath tab to the front before each contact read and staging", async () => {
+    const h = await browserFixture({ backgroundTab: true });
+    try {
+      h.page.setDefaultTimeout(3_000);
+      const before = await h.driver.readEmergencyContacts(input);
+      assert.equal(before.observation, "persisted");
+      assert.equal(h.tab.fronted(), 1);
+      await h.tab.sendToBack();
+      const staged = await h.driver.stageEmergencyContact(input, planEmergencyContact(before, contactEffect(input)));
+      assert.equal(staged.observation, "staged");
+      assert.equal(h.tab.fronted(), 2);
+      assert.equal((await events(h.page)).saves, 0);
+    } finally { await h.browser.close(); }
+  });
+
   it("reads the captured one-row structure with a begins-with search label, ID-less counter and disabled View All", async () => {
     const h = await browserFixture({ insert: true, address: true });
     try {
