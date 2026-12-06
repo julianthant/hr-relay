@@ -18,7 +18,7 @@ import {
   closingSharedBrowser, connectWorkflowBrowserChild, serveWorkflowBrowser, type WorkflowBrowserChromium,
 } from "../../../../src/backend/runtime/browser/workflow-browser-server.js";
 import { createIpcRouter, type IpcEndpoint } from "../../../../src/backend/runtime/workers/worker-ipc-router.js";
-import { FingerprintSchema, type BrowserSystemId } from "../../../../src/rules/identity/ids.js";
+import { FingerprintSchema, PositiveIntSchema, type BrowserSystemId } from "../../../../src/rules/identity/ids.js";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
@@ -48,7 +48,7 @@ const HOST = `
   const host = await DEFAULT_BROWSER_LAUNCHER.launch({ profileDirectory: directory, headless: true, nativeOnly: true, extensionDirectory: "",
     acceptDownloads: false, downloadsPath: directory, viewport: null, timeoutMs: 10000, ownedProcess: value => { owned = value; }, sharedPipe: value => { shared = value; } });
   const [tab, other] = [await host.newPage(), await host.newPage()];
-  await other.setContent("<title>Other system</title>");
+  await other.evaluate(() => { document.title = "Other system"; });
   const probe = await host.newCDPSession(tab);
   const { targetInfo } = await probe.send("Target.getTargetInfo").finally(() => probe.detach());
   const attachment = randomUUID();
@@ -468,6 +468,7 @@ it("reports a pipe that closes under a pending detachment as a lost browser and 
   assert.deepEqual(received, [navigated]);
 });
 
+const GENERATION = PositiveIntSchema.parse(1);
 const lease = (): DuoCeremonyLeaseRecord => DuoCeremonyLeaseRecordSchema.parse({ credentialKey: FINGERPRINT, generation: 1, holder: { workerId: "worker-one", system: "crm" },
   state: "held", acquiredAt: "2026-12-05T12:00:00.000Z", expiresAt: "2026-12-05T12:10:00.000Z", version: 1, createdAt: "2026-12-05T12:00:00.000Z", updatedAt: "2026-12-05T12:00:00.000Z" });
 
@@ -478,7 +479,7 @@ it("signs nothing until the worker admits the Duo landing", async () => {
   const opened = await worker.request(open("crm"));
   assert.ok(opened.kind === "workflow-browser-response");
   assert.equal((await worker.request({ type: "admit-duo", attachment: opened.id })).kind, "workflow-browser-refused", "no ceremony is open yet");
-  assert.equal((await worker.request({ type: "start-duo", attachment: opened.id, generation: 1 })).kind, "workflow-browser-done");
+  assert.equal((await worker.request({ type: "start-duo", attachment: opened.id, generation: GENERATION })).kind, "workflow-browser-done");
   const scope = host.duo[0]?.scope;
   assert.ok(scope?.admitted);
   let admitted = false;
@@ -501,18 +502,18 @@ it("abandons a stalled Duo installation at its deadline and revokes one whose le
   const opened = await worker.request(open("crm"));
   assert.ok(opened.kind === "workflow-browser-response");
   host.control.install = () => new Promise(() => {});
-  const stalled = worker.request({ type: "start-duo", attachment: opened.id, generation: 1 });
+  const stalled = worker.request({ type: "start-duo", attachment: opened.id, generation: GENERATION });
   while (host.duo.length === 0) await settle();
   host.expire(host.navigationMs);
   assert.equal((await stalled).kind, "workflow-browser-refused");
   assert.equal(host.duo[0]?.scope.signal?.aborted, true, "the abandoned installation is told to revoke itself");
   host.control.install = async () => { host.control.lease = undefined; };
-  assert.equal((await worker.request({ type: "start-duo", attachment: opened.id, generation: 1 })).kind, "workflow-browser-refused");
+  assert.equal((await worker.request({ type: "start-duo", attachment: opened.id, generation: GENERATION })).kind, "workflow-browser-refused");
   await settleAll();
   assert.equal(host.duo[1]?.stops, 1, "the installed broker is stopped");
   host.control.install = () => new Promise(() => {});
   host.control.lease = lease();
-  void worker.request({ type: "start-duo", attachment: opened.id, generation: 1 }).catch(() => undefined);
+  void worker.request({ type: "start-duo", attachment: opened.id, generation: GENERATION }).catch(() => undefined);
   while (host.duo.length < 3) await settle();
   worker.kill();
   await worker.release();

@@ -303,7 +303,7 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
     claimStaleRequestRecovery?: () => boolean;
     replacesSessionId?: string;
   }>): Promise<WorkerBrowserResource> {
-    const { config, host, protectedSecrets } = this.#options;
+    const { config, host } = this.#options;
     const workerId = WorkerIdSchema.parse(input.workerId);
     let hosted: Awaited<ReturnType<WorkflowBrowserClient["open"]>> | undefined;
     let refusal: Readonly<{ error: unknown }> | undefined;
@@ -594,7 +594,7 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
               instance,
               label,
               signal: options.signal ?? input.signal,
-              get credentials() { return readSsoCredentials(protectedSecrets); }, // Read at guarded form submission only; Duo-first never reads it.
+              credentials: readSsoCredentials(this.#options.protectedSecrets),
               recordEvidence,
               duoCeremony: input.duoCeremony,
               withDuoSigningScope: async (token, run) => {
@@ -867,7 +867,7 @@ export function browserSignInFingerprint(config: Config, secrets: ProtectedSecre
 function readSsoCredentials(source: ProtectedSecretSource): SsoCredentials {
   return {
     userId: requireSecret("ucpathUserId", source),
-    password: requireSecret("ucpathPassword", source),
+    get password() { return requireSecret("ucpathPassword", source); }, // Read at guarded form submission only; a Duo-first sign-in never reads it.
   };
 }
 

@@ -233,17 +233,20 @@ class SharedCdpPipe {
   }
 
   /** A pipe that closed, also under a pending reply, took every session with it: the caller settles on the native close proof. */
+  async #detach(sessionId: string): Promise<"detached" | "browser-lost"> {
+    if (this.#closed) return "browser-lost";
+    let response: Message;
+    try { response = await this.#request({ method: "Target.detachFromTarget", params: { sessionId } }); }
+    catch (error) { if (!this.#closed) throw error; return "browser-lost"; }
+    if (response.error !== undefined) throw new Error("Shared browser CDP detachment was unproved");
+    return "detached";
+  }
+
   async #revoke(scope: Scope): Promise<"detached" | "browser-lost"> {
     await Promise.all(scope.pending);
     try {
-      for (const sessionId of [...scope.browserSessions, scope.root]) {
-        if (this.#closed) break;
-        let response: Message;
-        try { response = await this.#request({ method: "Target.detachFromTarget", params: { sessionId } }); }
-        catch (error) { if (this.#closed) break; throw error; }
-        if (response.error !== undefined) throw new Error("Shared browser CDP detachment was unproved");
-      }
-      return this.#closed ? "browser-lost" : "detached";
+      for (const sessionId of [...scope.browserSessions, scope.root]) if (await this.#detach(sessionId) === "browser-lost") return "browser-lost";
+      return "detached";
     } finally {
       this.#scopes.delete(scope.root);
       for (const session of [scope.root, ...scope.browserSessions, ...scope.sessions.keys()]) this.#ownedSessions.delete(session);

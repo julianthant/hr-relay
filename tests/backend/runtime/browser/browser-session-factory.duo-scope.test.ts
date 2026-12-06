@@ -77,31 +77,28 @@ describe("actual factory and recipe signing scope", () => {
   });
 });
 
-it("reads the stored SSO credentials only when a login recipe asks for them, never on a Duo-first sign-in", async () => {
+it("requires the stored SSO password only when a login recipe submits it, never on a Duo-first sign-in", async () => {
   const clock = manualClock(new Date("2026-11-01T00:00:00Z")), workerId = WorkerIdSchema.parse("person-lookup-worker-1");
   const gate = await fixtureDuoCeremonyGate("ucpath", workerId, clock);
   const { withTempRuntime, factoryFor, fakeLauncher, recordingBindings } = createBrowserSessionFactoryFixtures(clock, randomUUID(), { schedule: () => ({ cancel() {} }) });
   await withTempRuntime(async ({ config }) => {
-    const stored = protectedSecretSource({ ucpathUserId: "fixture-user", ucpathPassword: "fixture-value" });
-    let reads = 0, submitsForm = false, submitted: string | undefined;
+    // No password is stored: any read of it throws, so a sign-in that completes never read it.
+    let submitsForm = false;
     const baseBindings = recordingBindings();
     assert.ok(baseBindings.ucpath);
-    // The Duo-first branch of every recipe returns without touching `credentials`; the form branch reads them once.
+    // The Duo-first branch of every recipe returns without touching the password; the form branch reads it at submission.
     const bindings = { ...baseBindings, ucpath: { ...baseBindings.ucpath, login: async (context: SystemLoginContext) => {
-      if (submitsForm) submitted = context.credentials.password;
+      assert.equal(context.credentials.userId, "fixture-user");
+      if (submitsForm) assert.fail(`the form path read ${String(context.credentials.password.length)} password characters`);
       return "logged-in" as const;
     } } };
-    const resource = await factoryFor(config, fakeLauncher(), bindings, undefined, { read: () => { reads++; return stored.read(); } })
+    const resource = await factoryFor(config, fakeLauncher(), bindings, undefined, protectedSecretSource({ ucpathUserId: "fixture-user" }))
       .open({ workerId, workflowId: WorkflowIdSchema.parse("person-lookup"), system: "ucpath", instance: "prod",
         configFingerprint: FingerprintSchema.parse("a".repeat(64)), acceptDownloads: false, exclusive: false, signal: new AbortController().signal, duoCeremony: gate });
     try {
-      const opened = reads;
       assert.equal(await resource.authentication.authenticate("ucpath", {}), "logged-in");
-      assert.equal(reads, opened, "a Duo-first sign-in reads no stored credential");
       submitsForm = true;
-      assert.equal(await resource.authentication.authenticate("ucpath", {}), "logged-in");
-      assert.equal(submitted, "fixture-value");
-      assert.ok(reads > opened, "the form path reads the stored credentials at submission");
+      await assert.rejects(resource.authentication.authenticate("ucpath", {}), /ucpathPassword is missing from registered source protected-store/u);
     } finally { await resource.close({ reason: "worker-stop" }); gate.dispose(); }
   });
 });
