@@ -148,26 +148,30 @@ function coldOperatorProjections(f: Awaited<ReturnType<typeof ocrWorld.fixture>>
   served.rebuildFromAuthority();
   const day = searchPartitionDay(new Date(f.run.envelope.enqueuedAt));
   const surfaces = () => { served.ingestAuthority(); return served.buildDashboardDayWire(day).queueSurfaces; };
-  return { projection, day, surfaces };
-}
-
-it("publishes peer OCR lookups without validating the change closure or materializing siblings", async () => {
-  const person = { emplId: EXECUTOR_EID, name: "Example, Avery", department: "Housing Dining Hospitality", jobTitle: "Fixture employee",
-    employeeStatus: "active" as const, hdh: true, hrStatus: "Active", startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "" };
-  const sessions = sessionFactoryHarness({ ucpath: () => createDeterministicUcpathPersonOrgDriver({ results: [person],
-    selection: { status: "resolved", selected: person, candidateEids: [EXECUTOR_EID] } }), crm: () => healthyCrmDriver() });
-  const lookupNames = ["Example, Avery", "Example, Robin", "Example, Morgan"];
-  const f = await ocrWorld.fixture({ record: true, release: true, pageCount: lookupNames.length, lookupNames, pauseAtLookup: true, sessions });
-  using database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-observer" }, f.clock);
-  using laneDatabase = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-lane" }, f.clock);
-  const { projection, day, surfaces } = coldOperatorProjections(f, database, laneDatabase);
-  const ocrId = f.run.envelope.runId;
   const members = () => {
-    const row = surfaces().find(surface => surface.runId === ocrId);
+    const row = surfaces().find(surface => surface.runId === f.run.envelope.runId);
     const recordMembers = row?.surfaceKind === "operation" ? row.recordMembers : undefined;
     assert.ok(recordMembers);
     return recordMembers.members;
   };
+  return { projection, day, surfaces, members };
+}
+
+async function pausedLookupFixture(lookupNames: readonly string[]) {
+  const person = { emplId: EXECUTOR_EID, name: "Example, Avery", department: "Housing Dining Hospitality", jobTitle: "Fixture employee",
+    employeeStatus: "active" as const, hdh: true, hrStatus: "Active", startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "" };
+  const sessions = sessionFactoryHarness({ ucpath: () => createDeterministicUcpathPersonOrgDriver({ results: [person],
+    selection: { status: "resolved", selected: person, candidateEids: [EXECUTOR_EID] } }), crm: () => healthyCrmDriver() });
+  return ocrWorld.fixture({ record: true, release: true, pageCount: lookupNames.length, lookupNames, pauseAtLookup: true, sessions });
+}
+
+it("publishes peer OCR lookups without validating the change closure or materializing siblings", async () => {
+  const lookupNames = ["Example, Avery", "Example, Robin", "Example, Morgan"];
+  const f = await pausedLookupFixture(lookupNames);
+  using database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-observer" }, f.clock);
+  using laneDatabase = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-lane" }, f.clock);
+  const { projection, members } = coldOperatorProjections(f, database, laneDatabase);
+  const ocrId = f.run.envelope.runId;
   const poll = (fingerprint: string) => projection.pollBackground(async ({ after }) => ({
     through: after, cursor: after, records: [],
     workers: { fingerprint: FingerprintSchema.parse(fingerprint.repeat(64)), next: null, slotWorkflows: [], batchVersions: [], heldDuoLeases: [] },
@@ -175,10 +179,8 @@ it("publishes peer OCR lookups without validating the change closure or material
   assert.equal(await poll("a"), Infinity);
 
   assert.deepEqual(members().map(member => member.statusLabel), ["Looking up", "Looking up", "Looking up"]);
-  let workerId = "";
   for (const expected of [1, 2]) {
     const lookup = await f.canonical.step(f.run, new AbortController().signal);
-    workerId = lookup.claim.workerId;
     assert.equal(lookup.run.envelope.workflow, "person-lookup");
     assert.equal(lookup.outcome.state, "done");
     const touched = new Set([ocrId, lookup.run.envelope.runId]);
@@ -200,7 +202,17 @@ it("publishes peer OCR lookups without validating the change closure or material
     assert.ok(settled?.statusLabel === "Verified" || settled?.statusLabel === "Needs lookup");
     assert.equal(current.filter(member => member.statusLabel === "Looking up").length, lookupNames.length - expected);
   }
+});
 
+it("restamps served heartbeat rows without family reads, sibling decodes or closure validation on main", async () => {
+  const f = await pausedLookupFixture(["Example, Avery", "Example, Robin"]);
+  using database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-observer" }, f.clock);
+  using laneDatabase = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-lane" }, f.clock);
+  const { projection, day, surfaces, members } = coldOperatorProjections(f, database, laneDatabase);
+  const ocrId = f.run.envelope.runId;
+  const lookup = await f.canonical.step(f.run, new AbortController().signal);
+  assert.equal(lookup.outcome.state, "done");
+  const workerId = lookup.claim.workerId;
   const runtime = f.database.authority.runtimeConfig.get();
   assert.ok(runtime);
   const claimed = f.canonical.lifecycle.claimNext({ commandId: randomUUID(), workflow: f.run.envelope.workflow, workerId,
