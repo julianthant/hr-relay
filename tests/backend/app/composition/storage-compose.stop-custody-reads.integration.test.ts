@@ -6,7 +6,7 @@ import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/a
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 
-type Custody = ReturnType<AuthorityDatabase["readProfileResourceCustody"]>;
+type Custody = ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>;
 
 async function shutdownWith(closureReading: (reading: Custody, index: number) => Custody) {
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-16T08:00:00.000Z"));
@@ -14,8 +14,8 @@ async function shutdownWith(closureReading: (reading: Custody, index: number) =>
   const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
   if (active.state !== "active") throw new Error("genuine session required");
   const database = runtime.storage.selectedContext(active.token).database;
-  const read = database.readProfileResourceCustody.bind(database), readings = { all: 0, closure: 0 };
-  vi.spyOn(database, "readProfileResourceCustody").mockImplementation(() => {
+  const read = database.custody.readProfileResourceCustody.bind(database), readings = { all: 0, closure: 0 };
+  vi.spyOn(database.custody, "readProfileResourceCustody").mockImplementation(() => {
     readings.all++;
     if (!(new Error().stack ?? "").includes("prepareCurrent")) return read();
     return closureReading(read(), readings.closure++);

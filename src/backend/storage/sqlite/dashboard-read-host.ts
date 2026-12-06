@@ -355,7 +355,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
 
   const takeCheckpointCustody = (fail: (error: unknown) => void) => {
     if (releaseCustody !== undefined || closing) return;
-    releaseCustody = database.holdCheckpointCustody();
+    releaseCustody = database.history.holdCheckpointCustody();
     walWatch = watch(dirname(walPath), { persistent: false }, (_event, name) => {
       if (name !== walName && name !== null) return;
       try { observeWal(); } catch (error) { fail(error); }
@@ -464,7 +464,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
       admit(start);
       if (unchanged?.()) custodyUnchanged = unchanged;
     };
-    const releaseSource = database.retainDashboardReadSource(owner, start.identity);
+    const releaseSource = database.history.retainDashboardReadSource(owner, start.identity);
     let worker: Worker;
     try {
       worker = new Worker(entry, { name: `relay-dashboard-read-${lane.name}`, workerData: { start, gate, clock: clock === systemClock ? "system" : "host" },
@@ -647,7 +647,7 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
   let scheduled = false, closed = false, gateWait = false, waitingForReaders = false;
   let loading = false;
   const unloaded = new Map(readModules);
-  const leftInTransaction = () => native.hasOpenTransaction() || history.hasOpenTransaction() || resources.some(resource => resource.inTransaction());
+  const leftInTransaction = () => native.history.hasOpenTransaction() || history.history.hasOpenTransaction() || resources.some(resource => resource.inTransaction());
   const close = () => {
     closed = true;
     for (const resource of resources.splice(0)) resource.close();
@@ -668,7 +668,7 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     const cached = definition.cache ? cache.get(message.key) : undefined;
     return database.withAuthorityReadSnapshot(() => proved(definition, () => {
       const nowMs = clock === "system" ? systemClock.nowMs() : message.nowMs;
-      const meta = database.getMeta(), change = database.capturedChangeKey();
+      const meta = database.getMeta(), change = database.changes.capturedChangeKey();
       const timelineThrough = definition.timeline ? database.authority.timelineEvents.highWaterMark() : null;
       const base = { source, schemaVersion: meta.schemaVersion, schemaCookie: change.schemaCookie, authorityGeneration: meta.authorityGeneration };
       if (job.chunks === undefined && cached !== undefined) {
@@ -676,7 +676,7 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
         const reusable = held.source === base.source && held.schemaVersion === base.schemaVersion && held.schemaCookie === base.schemaCookie
           && (held.validUntil === null || nowMs < held.validUntil)
           && held.processRevision === message.processRevision && held.timelineThrough === timelineThrough
-          && database.readChangeInterval(held.changeLogSeq, definition.tables, definition.ignoreSettingsCommands).clear;
+          && database.changes.readChangeInterval(held.changeLogSeq, definition.tables, definition.ignoreSettingsCommands).clear;
         if (reusable) {
           cached.position = { ...held, authorityGeneration: base.authorityGeneration, changeLogSeq: change.changeLogSeq };
           cached.beginSeq = message.beginSeq;
@@ -699,7 +699,7 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
         const previous = job.chunks?.position;
         if (previous !== undefined && (previous.schemaCookie !== position.schemaCookie || previous.timelineThrough !== position.timelineThrough
           || (definition.tables.length === 0 ? previous.authorityGeneration !== position.authorityGeneration || previous.changeLogSeq !== position.changeLogSeq
-            : !database.readChangeInterval(previous.changeLogSeq, definition.tables, definition.ignoreSettingsCommands).clear))) {
+            : !database.changes.readChangeInterval(previous.changeLogSeq, definition.tables, definition.ignoreSettingsCommands).clear))) {
           if (definition.tables.length === 0 || job.restarted === true) throw new AuthoritySnapshotChangedError();
           delete job.chunks;
           job.restarted = true;

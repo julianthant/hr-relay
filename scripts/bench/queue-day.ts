@@ -87,7 +87,7 @@ async function measure(workspace: string, lockPort: number, requestedDay: string
         const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000,
           migrationOwner: "queue-day-bench" }, systemClock, undefined, undefined, undefined, credentials);
         try {
-          const history = database.dashboardHistory();
+          const history = database.history.dashboardHistory();
           if (history === database) throw new Error("queue-day-bench-history-required: import history with the profile copy command first");
           const descriptors = { resolve: (id: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor };
           const reader = new RunRecordService({ database: history, clock: systemClock, ids: systemIdFactory,

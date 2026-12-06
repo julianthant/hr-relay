@@ -74,12 +74,12 @@ export function composeProfileActivity(input: Readonly<{
   let drain: { state: "pending"; completion: Promise<void> } | { state: "complete" } | { state: "failed"; error: unknown } | undefined;
   const observe = (includeCommands = true, workerCustody: "all" | "claimed" = "all") => {
     input.admission.assertLive();
-    const before = input.database.readProfileResourceCustody();
+    const before = input.database.custody.readProfileResourceCustody();
     const holds = profileResourceCustodyHolds(shutdown ? { ...before, runs: before.runs.filter(run => run.pause?.state !== "paused" && run.lifecycle.state !== "parked-write"),
       writeIntents: before.writeIntents.filter(intent => intent.status === "attempting" && !("runId" in intent && before.runs.some(run => run.envelope.runId === intent.runId && run.lifecycle.state === "parked-write"))) } : before);
     if (!("state" in input.supervisor)) holds.children = input.supervisor.snapshot().filter(member => member.state !== "exited"
       && (workerCustody === "all" || member.activity?.runId !== undefined)).length;
-    const after = input.database.readProfileResourceCustody();
+    const after = input.database.custody.readProfileResourceCustody();
     if (canonicalJsonStringify(before) !== canonicalJsonStringify(after)) throw new Error("profile-resource-custody-changed");
     if (includeCommands) for (const activity of input.commandActivities ?? []) if (activity.hasUnquiescedWork(profileId)) holds.commands++;
     return holds;
@@ -121,7 +121,7 @@ export function composeProfileActivity(input: Readonly<{
             if (runtime === undefined) throw new Error("application-runtime-unavailable");
             repositories.runs.holdAdmission({ commandId: randomUUID(), runtimeGeneration: runtime.generation, reason: "shutdown" });
           }
-          for (const run of input.database.readApplicationActivity().runs) {
+          for (const run of input.database.dashboard.readApplicationActivity().runs) {
             if (run.lifecycle.state === "terminal" || run.lifecycle.state === "parked-write") continue;
             requireLifecycleApplied(input.lifecycle.pause({ commandId: randomUUID(), runId: run.envelope.runId, expectedVersion: run.version }));
           }
@@ -147,7 +147,7 @@ export function composeProfileActivity(input: Readonly<{
         try { pending.push(activity.awaitCancellation()); } catch (error) { failures.push(error); }
       }
       try {
-        for (const run of input.database.readProfileResourceCustody().runs) {
+        for (const run of input.database.custody.readProfileResourceCustody().runs) {
           try {
             const current = input.lifecycle.read(run.envelope.runId);
             if (current.state !== 'present') throw new Error('profile-run-custody-unavailable');
@@ -309,12 +309,12 @@ export interface ProfileRuntimeLogout {
 
 type Preparation = { state: "pending"; completion: Promise<void> } | { state: "ready" } | { state: "failed"; error: unknown };
 type LogoutDrain = { epoch: number } & ({ state: "pending"; completion: Promise<void> }
-  | { state: "ready"; commandId: string; custody: ReturnType<AuthorityDatabase["readProfileResourceCustody"]> }
+  | { state: "ready"; commandId: string; custody: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]> }
   | { state: "busy"; commandId: string }
   | { state: "failed"; error: unknown });
 type Supervision = { state: "not-constructed" } | { state: "constructing" } | { state: "bound"; owner: ProfileWorkerPool };
 type LogoutClosure = { epoch: number; source: ReturnType<AuthorityDatabase["capturePendingLogoutSource"]>;
-  custody: ReturnType<AuthorityDatabase["readProfileResourceCustody"]>;
+  custody: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>;
   operationId?: string; busy?: ProfileBusyCounts | false; stopped?: Awaited<ReturnType<AuthorityDatabase["settlePendingLogout"]>> };
 export type Owned = { commandActivities?: Set<ProfileCommandActivity>; logoutDrain?: LogoutDrain; logout?: LogoutClosure; supervision: Supervision; admission: RuntimeAdmission; credentials: CredentialStore; context?: Context; activity?: ReturnType<typeof composeProfileActivity>;
   inventory?: ReturnType<ProfileRuntimeDependencies["composeProfileClosureInventory"]>; preparation?: Preparation; state: "open" | "closing" | "closed" };

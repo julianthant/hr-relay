@@ -54,9 +54,9 @@ async function measure(shape: Shape, workspace: string, lockPort: number): Promi
         const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000,
           migrationOwner: "read-lanes-bench" }, systemClock, undefined, undefined, undefined, credentials);
         try {
-          const history = database.dashboardHistory();
+          const history = database.history.dashboardHistory();
           if (history === database) throw new Error("read-lanes-bench-history-required: import history with the profile copy command first");
-          const cursorOffset = history.timelineCursorOffset(), timelineHighWater = history.authority.timelineEvents.highWaterMark();
+          const cursorOffset = history.history.timelineCursorOffset(), timelineHighWater = history.authority.timelineEvents.highWaterMark();
           await delay(SETTLE_MS);
           const rssBeforeBytes = process.memoryUsage.rss();
           const started = performance.now();

@@ -6,8 +6,8 @@ export const QueueSummaryQuerySchema = z.strictObject({...RunSummaryQuerySchema.
 export function queryQueueSummaries(database:AuthorityDatabase,input:z.input<typeof QueueSummaryQuerySchema>) {
   const query=QueueSummaryQuerySchema.parse(input);
   return database.withAuthorityReadSnapshot(()=>{
-    const workflows=query.workflow === undefined ? database.summaryWorkflows() : [query.workflow];
-    const pages=workflows.map(workflow=>database.queryRunSummaries({...query,workflow,topLevel:query.topLevel??true}));
+    const workflows=query.workflow === undefined ? database.dashboard.summaryWorkflows() : [query.workflow];
+    const pages=workflows.map(workflow=>database.dashboard.queryRunSummaries({...query,workflow,topLevel:query.topLevel??true}));
     const candidates=pages.flatMap(page=>page.items).sort((a,b)=>a.localDay.localeCompare(b.localDay)||a.runId.localeCompare(b.runId));
     const selected=candidates.slice(0,query.limit),last=selected.at(-1);
     const items=selected.map(row=>{

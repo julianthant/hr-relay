@@ -43,7 +43,7 @@ async function importedCopy() {
   cleanups.push(() => { peer.close(); });
   let seed = 885;
   const commit = () => { peer.authority.runs.enqueue(runRecordOf({ seed: seed++, enqueuedAt: clock.now().toISOString() })); };
-  return { copy, history: copy.database.dashboardHistory(), archivedId: archived.envelope.runId, commit,
+  return { copy, history: copy.database.history.dashboardHistory(), archivedId: archived.envelope.runId, commit,
     insertSnapshot: (id: string) => peer.authority.configSnapshots.insert({ ...CONFIG_SNAPSHOT, configSnapshotId: id }), archivedSnapshotId: configSnapshotId };
 }
 
@@ -99,5 +99,5 @@ it("starts a history read over when a worker commits between opening its two sna
   expect(() => history.withAuthorityReadSnapshot(() => { reads += 1; })).toThrow("isolated-history-snapshot-changed");
   expect(reads).toBe(0);
   spy.mockRestore();
-  expect(history.summaryWorkflows()).toEqual(["person-lookup"]);
+  expect(history.dashboard.summaryWorkflows()).toEqual(["person-lookup"]);
 });

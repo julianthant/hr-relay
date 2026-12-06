@@ -124,12 +124,12 @@ function assertCopiedLogoutSource(
 
 function publishPreparedLogout(
   source: LogoutSource,
-  target: Pick<AuthorityDatabase, "readProfileResourceCustody">,
+  target: Readonly<{ custody: Pick<AuthorityDatabase["custody"], "readProfileResourceCustody"> }>,
   inspection: LogoutInspection,
   input: Readonly<{ operation: LogoutOperation; copied: NativeInspection; admission: RuntimeAdmission }>,
 ): void {
   const { operation, copied, admission } = input;
-  const facts = target.readProfileResourceCustody();
+  const facts = target.custody.readProfileResourceCustody();
   const stoppedAt = source.clock.now().toISOString();
   const requests = facts.runs.flatMap(run => {
     const claim = runClaim(run);

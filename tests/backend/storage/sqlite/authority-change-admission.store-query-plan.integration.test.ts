@@ -32,7 +32,7 @@ describe("list index plans", () => {
     const store = await seedCheckClosureStore();
     const peer = new DatabaseSync(store.databasePath);
     try {
-      const track = store.database.trackAuthorityTables(["commands"]);
+      const track = store.database.changes.trackAuthorityTables(["commands"]);
       track();
       const entries = 2 * CHANGE_LOG_PAGE_ENTRIES + 1, from = logCursor(peer);
       peer.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?)

@@ -164,20 +164,20 @@ describe("clearing notifications", () => {
     database.authority.commands.insert(pending);
     const day = LATER.slice(0, 10);
     const observed = () => {
-      const first = database.checkQueueDaySources(day);
+      const first = database.dashboard.checkQueueDaySources(day);
       assert.ok(first);
       assert.equal(first.kind, "full");
       return { through: first.through, retryConfigFingerprint: first.retryConfigFingerprint,
         runIds: [], workerIds: [], relationships: [], month: { from: day, to: day, counts: [] } };
     };
     let previous = observed();
-    assert.equal(database.checkQueueDaySources(day, previous)?.kind, "unchanged");
+    assert.equal(database.dashboard.checkQueueDaySources(day, previous)?.kind, "unchanged");
     database.withAuthorityTransaction(repositories => repositories.notificationHealth.put({ concern: "disk-space", active: false,
       occurrence: 0, observedAt: LATER, createdAt: LATER, samples: [] }));
-    assert.equal(database.checkQueueDaySources(day, previous)?.kind, "unchanged", "storage standing belongs to the inbox");
+    assert.equal(database.dashboard.checkQueueDaySources(day, previous)?.kind, "unchanged", "storage standing belongs to the inbox");
     previous = observed();
     database.authority.commandAudits.insert({ auditId: randomUUID(), request: pending, completedAt: LATER, versionChanges: [], affectedDependencyIds: [],
       result: { state: "rejected", commandId: pending.commandId, code: "target-not-found", message: "gone" } });
-    assert.equal(database.checkQueueDaySources(day, previous)?.kind, "unchanged", "command recovery standing belongs to the inbox");
+    assert.equal(database.dashboard.checkQueueDaySources(day, previous)?.kind, "unchanged", "command recovery standing belongs to the inbox");
   });
 });

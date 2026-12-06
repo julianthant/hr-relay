@@ -59,7 +59,7 @@ describe("authority connection tuning", () => {
   it("returns the WAL to its size limit after a burst written while a backup copy runs", async () => {
     const { bound, database, enqueue } = await seededStore();
     cleanups.push(() => { database.close(); });
-    expect(database.inspectSchema().pragmas).toMatchObject({ journalMode: "wal", synchronous: 2 });
+    expect(database.dashboard.inspectSchema().pragmas).toMatchObject({ journalMode: "wal", synchronous: 2 });
     const directory = join(bound.stateRoot, "backups", "authority");
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     const walBytes = () => statSync(`${bound.path}-wal`).size;

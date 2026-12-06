@@ -73,7 +73,7 @@ describe("authority write lock scope", () => {
     const f = await peers();
     try {
       const run = evidenceRun.envelope;
-      const statements = traceSql(() => { f.database.registerRunSearchDeclarations([{ workflow: run.workflow, version: run.descriptorVersion,
+      const statements = traceSql(() => { f.database.dashboard.registerRunSearchDeclarations([{ workflow: run.workflow, version: run.descriptorVersion,
         contractFingerprint: run.contractFingerprint, subjectProjection: null }]); });
       const begin = statements.indexOf("BEGIN IMMEDIATE"), logRead = statements.findIndex(sql => LOG_READ.test(sql));
       assert.ok(logRead >= 0 && logRead < begin, "the logged changes are read and validated before BEGIN IMMEDIATE");

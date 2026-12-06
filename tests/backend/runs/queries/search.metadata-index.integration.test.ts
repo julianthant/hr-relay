@@ -67,13 +67,13 @@ it("refuses tampered metadata even for nonmatching queries; resumes bounded rebu
     const raw = new DatabaseSync(f.path);
     try { raw.exec("UPDATE run_search SET workflow='forged'"); } finally { raw.close(); }
     assert.throws(() => f.service().search({ q: "no-match" }), /run-search-index-rebuild-required/);
-    const first = f.db.rebuildRunSearchIndex({ restart: true, limit: 2 });
+    const first = f.db.dashboard.rebuildRunSearchIndex({ restart: true, limit: 2 });
     assert.equal(first.state, "building"); assert.equal(first.rowCount, 2);
     assert.throws(() => f.service().search({ q: "person" }), /run-search-index-rebuild-required/);
     const peer = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 500, migrationOwner: "search-resume" }, f.clock);
-    try { assert.equal(peer.rebuildRunSearchIndex({ limit: 2 }).state, "published"); } finally { peer.close(); }
+    try { assert.equal(peer.dashboard.rebuildRunSearchIndex({ limit: 2 }).state, "published"); } finally { peer.close(); }
     assert.equal(f.service().search({ q: "person" }).totalMatches, 4);
-    assert.throws(() => f.db.withAuthorityTransaction(() => { f.db.rebuildRunSearchIndex({ restart: true, limit: 1 }); throw new Error("interrupt"); }), /interrupt/);
+    assert.throws(() => f.db.withAuthorityTransaction(() => { f.db.dashboard.rebuildRunSearchIndex({ restart: true, limit: 1 }); throw new Error("interrupt"); }), /interrupt/);
     assert.equal(f.service().search({ q: "person" }).totalMatches, 4);
   } finally { await f.dispose(); }
 });
@@ -161,7 +161,7 @@ it("publishes declared subject names, authentic recorded actors and typed failur
       lifecycle: { state: "running", workerId, claimedAt: NOW, heartbeatAt: NOW, currentNodeId: "searching" } });
     assert.ok(running.state === "applied");
     const run = running.run, e = run.envelope;
-    f.db.registerRunSearchDeclarations([{ workflow: e.workflow, version: e.descriptorVersion, contractFingerprint: e.contractFingerprint, subjectProjection: descriptor.subjectProjection }]);
+    f.db.dashboard.registerRunSearchDeclarations([{ workflow: e.workflow, version: e.descriptorVersion, contractFingerprint: e.contractFingerprint, subjectProjection: descriptor.subjectProjection }]);
     const selected = { emplId: "10000000", name: "Synthetic Resolved Subject 10800001", department: "Synthetic Department", jobTitle: "Synthetic Role", employeeStatus: "active", hrStatus: 'Active', startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "",
 hdh: true };
     const value = SearchPersonOrgOutputSchema.parse({ results: [selected], selection: { status: "resolved", selected, candidateEids: [selected.emplId] } });
@@ -178,7 +178,7 @@ hdh: true };
     const raw = new DatabaseSync(f.path);
     try {
       const frozen = raw.prepare("SELECT declaration_json,actor_source_json FROM run_search WHERE run_id=?").get(e.runId);
-      assert.equal(f.db.rebuildRunSearchIndex({restart:true,limit:1}).state,"published");
+      assert.equal(f.db.dashboard.rebuildRunSearchIndex({restart:true,limit:1}).state,"published");
       assert.deepEqual(raw.prepare("SELECT declaration_json,actor_source_json FROM run_search WHERE run_id=?").get(e.runId),frozen);
       const peer = AuthorityDatabase.open({path:f.path,busyTimeoutMs:500,migrationOwner:"frozen-search-reopen"},f.clock);
       try { assert.deepEqual(peer.authority.runs.search({q:"resolved",scope:"all",facets:{},limit:5}).rows[0]?.metadata,names.rows[0]?.metadata); }
@@ -205,13 +205,13 @@ it("keeps ordinary authority writes available while a large declaration requires
   try {
     f.db.withAuthorityTransaction(()=>{for(let seed=3100;seed<3601;seed++)f.db.authority.runs.enqueue(runRecordOf({seed}));});
     const run=runRecordOf({seed:3100});
-    f.db.registerRunSearchDeclarations([{workflow:run.envelope.workflow,version:run.envelope.descriptorVersion,contractFingerprint:run.envelope.contractFingerprint,subjectProjection:null}]);
+    f.db.dashboard.registerRunSearchDeclarations([{workflow:run.envelope.workflow,version:run.envelope.descriptorVersion,contractFingerprint:run.envelope.contractFingerprint,subjectProjection:null}]);
     assert.throws(()=>f.service().search({q:""}),/rebuild-required/u);
     f.db.authority.runs.enqueue(runRecordOf({seed:3601}));
     assert.throws(()=>f.service().search({q:""}),/rebuild-required/u);
-    const first=f.db.rebuildRunSearchIndex({restart:true,limit:500});
+    const first=f.db.dashboard.rebuildRunSearchIndex({restart:true,limit:500});
     assert.equal(first.state,"building");assert.equal(first.rowCount,500);
-    const second=f.db.rebuildRunSearchIndex({limit:500});assert.equal(second.state,"published");assert.equal(second.rowCount,502);
+    const second=f.db.dashboard.rebuildRunSearchIndex({limit:500});assert.equal(second.state,"published");assert.equal(second.rowCount,502);
     assert.equal(f.service().search({q:""}).totalMatches,502);
   } finally {await f.dispose();}
 });
@@ -278,7 +278,7 @@ it("counts only the requested scope toward the 10000 metadata bound", async () =
       raw.exec("COMMIT");
       assert.equal(raw.prepare("SELECT count(*) AS count FROM runs").get()?.count, 10001);
     } finally { raw.close(); }
-    for(let publication=f.db.rebuildRunSearchIndex({restart:true,limit:500});publication.state!=="published";publication=f.db.rebuildRunSearchIndex({limit:500}))assert.equal(publication.state,"building");
+    for(let publication=f.db.dashboard.rebuildRunSearchIndex({restart:true,limit:500});publication.state!=="published";publication=f.db.dashboard.rebuildRunSearchIndex({limit:500}))assert.equal(publication.state,"building");
     f.reopen();
     // eslint-disable-next-line @typescript-eslint/unbound-method -- preserve the database receiver in this observer.
     const prepare=DatabaseSync.prototype.prepare;
@@ -300,11 +300,11 @@ it("requires an explicit restart when native source changes during a persisted r
   const f = await fixture();
   try {
     for (let seed = 4101; seed <= 4104; seed++) f.db.authority.runs.enqueue(runRecordOf({seed}));
-    assert.equal(f.db.rebuildRunSearchIndex({restart:true,limit:1}).state,"building");
+    assert.equal(f.db.dashboard.rebuildRunSearchIndex({restart:true,limit:1}).state,"building");
     f.reopen();
     f.db.authority.runs.enqueue(runRecordOf({seed:4105}));
-    assert.throws(() => f.db.rebuildRunSearchIndex({limit:2}),/run-search-rebuild-restart-required/u);
-    for (let progress = f.db.rebuildRunSearchIndex({restart:true,limit:2}); progress.state !== "published"; progress = f.db.rebuildRunSearchIndex({limit:2})) assert.equal(progress.state,"building");
+    assert.throws(() => f.db.dashboard.rebuildRunSearchIndex({limit:2}),/run-search-rebuild-restart-required/u);
+    for (let progress = f.db.dashboard.rebuildRunSearchIndex({restart:true,limit:2}); progress.state !== "published"; progress = f.db.dashboard.rebuildRunSearchIndex({limit:2})) assert.equal(progress.state,"building");
     assert.equal(f.service().search({q:""}).totalMatches,5);
   } finally { await f.dispose(); }
 });
@@ -317,7 +317,7 @@ it("does not cache derived admission when a corruption rebuild rolls back", asyn
     const raw = new DatabaseSync(f.path);
     try { raw.prepare("UPDATE run_search SET declaration_json=? WHERE run_id=?").run('{"workflow":"forged"}',run.envelope.runId); }
     finally { raw.close(); }
-    assert.throws(() => f.db.rebuildRunSearchIndex({restart:true,limit:1}));
+    assert.throws(() => f.db.dashboard.rebuildRunSearchIndex({restart:true,limit:1}));
     assert.throws(() => f.service().search({q:"no-match"}),/run-search-index-rebuild-required/u);
   } finally { await f.dispose(); }
 });
@@ -326,9 +326,9 @@ it("refuses a build-prefix hole whose later build rows a peer logs on different 
   const f = await fixture();
   try {
     for (let seed = 4401; seed <= 4404; seed++) f.db.authority.runs.enqueue(runRecordOf({seed}));
-    const progress = f.db.rebuildRunSearchIndex({restart:true,limit:1});
+    const progress = f.db.dashboard.rebuildRunSearchIndex({restart:true,limit:1});
     assert.equal(progress.state,"building");
-    const admit = f.db.trackAuthorityTables(["runs"]);
+    const admit = f.db.changes.trackAuthorityTables(["runs"]);
     admit();
     const raw = new DatabaseSync(f.path);
     try {
@@ -348,7 +348,7 @@ for (const fault of ["corrupt-completed-row", "hole"] as const) it(`refuses ${fa
   const f = await fixture();
   try {
     for (let seed = 4301; seed <= 4304; seed++) f.db.authority.runs.enqueue(runRecordOf({seed}));
-    const progress = f.db.rebuildRunSearchIndex({restart:true,limit:1});
+    const progress = f.db.dashboard.rebuildRunSearchIndex({restart:true,limit:1});
     assert.equal(progress.state,"building");
     const raw = new DatabaseSync(f.path);
     try {
@@ -356,9 +356,9 @@ for (const fault of ["corrupt-completed-row", "hole"] as const) it(`refuses ${fa
       else raw.prepare("UPDATE run_search SET metadata_json=json_set(metadata_json,'$.buildGeneration',?) WHERE run_id=?").run(progress.sourceGeneration,runRecordOf({seed:4304}).envelope.runId);
     } finally { raw.close(); }
     const expected = fault === "hole" ? /run-search-build-prefix-invalid/u : /run-search-index-corrupt/u;
-    assert.throws(() => f.db.rebuildRunSearchIndex({limit:2}),expected);
+    assert.throws(() => f.db.dashboard.rebuildRunSearchIndex({limit:2}),expected);
     assert.throws(() => AuthorityDatabase.open({path:f.path,busyTimeoutMs:500,migrationOwner:"corrupt-build-reopen"},f.clock),expected);
-    for (let repaired = f.db.rebuildRunSearchIndex({restart:true,limit:2}); repaired.state !== "published"; repaired = f.db.rebuildRunSearchIndex({limit:2})) assert.equal(repaired.state,"building");
+    for (let repaired = f.db.dashboard.rebuildRunSearchIndex({restart:true,limit:2}); repaired.state !== "published"; repaired = f.db.dashboard.rebuildRunSearchIndex({limit:2})) assert.equal(repaired.state,"building");
     assert.equal(f.service().search({q:""}).totalMatches,4);
   } finally { await f.dispose(); }
 });

@@ -75,7 +75,7 @@ async function benchmark(profile: "staging" | "development", repetitions: number
         const selected = owner.storage.session.resumeSignedInProfile({ at: systemClock.now().toISOString() });
         if (selected.state !== "active") throw new Error("run-detail-bench-copy-sign-in-required");
         const { database } = owner.storage.selectedContext(selected.token);
-        const history = database.dashboardHistory();
+        const history = database.history.dashboardHistory();
         if (history === database) throw new Error("run-detail-bench-copy-history-required");
         const run = history.authority.runs.listPage({ offset: 0, limit: 100 }).find(candidate =>
           candidate.lifecycle.state === "terminal" && history.authority.timelineEvents.page({

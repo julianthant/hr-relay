@@ -171,7 +171,7 @@ it("G1-WAL: bounds the WAL under a continuous writer, a held peer read and a fai
 
 it("takes the writer's automatic checkpoints while the host runs and hands them back at close", async () => {
   const { fixture, lanes, walBytes, writer } = await walHost({ ...POLICY, thresholdBytes: 1024 ** 3 });
-  assert.equal(fixture.database.autoCheckpointPages(), 0);
+  assert.equal(fixture.database.history.autoCheckpointPages(), 0);
   const write = writer();
   const deadline = performance.now() + 20_000;
   while (walBytes() <= 1_200 * 4_096 && performance.now() < deadline) await delay(50);
@@ -179,7 +179,7 @@ it("takes the writer's automatic checkpoints while the host runs and hands them 
   assert.ok(walBytes() > 1_200 * 4_096, `the WAL grew past the automatic checkpoint: ${String(walBytes())} bytes`);
   assert.equal(lanes.status().checkpoints.length, 0);
   await lanes.close();
-  assert.equal(fixture.database.autoCheckpointPages(), 1_000);
+  assert.equal(fixture.database.history.autoCheckpointPages(), 1_000);
 });
 
 it("serves navigation while a checkpoint waits for the active Search read", async () => {

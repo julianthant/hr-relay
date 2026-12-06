@@ -15,7 +15,7 @@ import { dashboardReadSlice } from "../../storage/sqlite/dashboard-read-slice.js
 import { RunSubjectTitleSchema, serveRunProjection } from "../projections/served-run-projection.js";
 import { readStoredRunTitle, storedWorkflowView } from "./stored-run-read.js";
 
-type ActivityRun = ReturnType<AuthorityDatabase["readActivityRuns"]>[number];
+type ActivityRun = ReturnType<AuthorityDatabase["dashboard"]["readActivityRuns"]>[number];
 type ActivitySummaryRun = Omit<ActivityPopulationRun, "shape"> & Pick<RunRecord["envelope"], "shape">;
 
 function shiftActivityDay(value:string,days:number):string {
@@ -45,13 +45,13 @@ function* activityRunPages(database: AuthorityDatabase, from: string, to: string
       return storedDayIsInRange;
   });
   if (!chunked) {
-    yield inRange(database.readActivityRuns(lower, upper));
+    yield inRange(database.dashboard.readActivityRuns(lower, upper));
     return;
   }
-  for (const workflow of database.activityRunWorkflows()) {
+  for (const workflow of database.dashboard.activityRunWorkflows()) {
     let after: readonly [string, string] | undefined;
     for (;;) {
-      const page = database.readActivityRuns(lower, upper, { workflow, limit, ...(after === undefined ? {} : { after }) });
+      const page = database.dashboard.readActivityRuns(lower, upper, { workflow, limit, ...(after === undefined ? {} : { after }) });
       yield inRange(page);
       const last = page.at(-1);
       if (last === undefined || page.length < limit) break;
@@ -100,7 +100,7 @@ export function* activitySummaryChunks(database: AuthorityDatabase, input: Activ
     if (page.length === 0) continue;
     const inRange = page.filter(row => row.topLevel);
     const peopleRuns = page.map(row => row.run).filter(run => run.envelope.workflow === "separations" && run.envelope.shape !== "operation");
-    const evidence = database.readActivityEvidence({
+    const evidence = database.dashboard.readActivityEvidence({
       terminal: inRange.flatMap(({ run }) => run.lifecycle.state === "terminal" ? [run.envelope.runId] : []),
       people: peopleRuns.flatMap(run => run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done" ? [run.envelope.runId] : []),
       failures: inRange.flatMap(({ run }) => run.lifecycle.state === "terminal" && run.lifecycle.failureId !== undefined ? [run.lifecycle.failureId] : []),

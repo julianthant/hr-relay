@@ -93,7 +93,7 @@ export const lanePoolExpiring = defineLaneRead(import.meta.url, "lane-pool-expir
 
 export const laneHistory = defineLaneRead(import.meta.url, "lane-history", { lane: "navigation", priority: "interactive",
   args: z.strictObject({ after: z.number().int().nonnegative(), limit: z.number().int().positive().max(1000) }),
-  run: (context, args) => ({ highWater: context.history.authority.timelineEvents.highWaterMark(), offset: context.history.timelineCursorOffset(),
+  run: (context, args) => ({ highWater: context.history.authority.timelineEvents.highWaterMark(), offset: context.history.history.timelineCursorOffset(),
     records: context.history.authority.timelineEvents.page(args) }) });
 
 export const laneWrite = defineLaneRead(import.meta.url, "lane-write", { lane: "navigation", priority: "interactive", args: z.strictObject({}),
@@ -158,7 +158,7 @@ export const laneOwnSnapshot = defineLaneRead(import.meta.url, "lane-own-snapsho
   args: z.strictObject({ authorityGeneration: z.number().int().nonnegative(), changeLogSeq: z.number().int().nonnegative() }),
   run(context, args) {
     const meta = context.native.getMeta();
-    context.snapshotAt({ schemaVersion: meta.schemaVersion, schemaCookie: context.native.capturedChangeKey().schemaCookie, ...args });
+    context.snapshotAt({ schemaVersion: meta.schemaVersion, schemaCookie: context.native.changes.capturedChangeKey().schemaCookie, ...args });
     return {};
   } });
 

@@ -86,7 +86,7 @@ export async function createIntakeAuthority(profileFixture: () => Promise<BoundP
         listRunBatches: () => database.authority.runSessions.list(), getRunBatch: id => database.authority.runSessions.get(id),
         getFailure: failureId => database.authority.failures.get(failureId),
         getReceipt: runId => database.authority.evidenceReceipts.findByRun(runId),
-        canonicalPerson: runId => database.canonicalPerson(runId),
+        canonicalPerson: runId => database.custody.canonicalPerson(runId),
         latestCheckpoint: (workflowId, itemId, nodeId) => database.authority.runCheckpoints.latest(workflowId, itemId, nodeId),
       }, descriptors,
     });

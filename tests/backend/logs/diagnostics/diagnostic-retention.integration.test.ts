@@ -172,7 +172,7 @@ it.each(["bytes", "rows"])("records one debug event per failed %s sweep and keep
     fixture.world.clock.advanceWall(31 * DAY_MS);
     const fail = () => { throw new Error("synthetic purge failure"); };
     const fault = phase === "bytes"
-      ? vi.spyOn(fixture.database, "sweepOrdinaryDiagnostics").mockImplementation(fail)
+      ? vi.spyOn(fixture.database.custody, "sweepOrdinaryDiagnostics").mockImplementation(fail)
       : vi.spyOn(fixture.service, "purge").mockImplementation(fail);
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     timeline = startTimeline(fixture);

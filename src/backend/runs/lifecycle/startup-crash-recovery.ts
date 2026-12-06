@@ -77,7 +77,7 @@ function reconcileInterruptedRuns(input: RecoveryInput, lock: RuntimeLifetimeLoc
     lock.assertHeld();
     if (machine.lifetime !== lock || admission.lifetime !== lock) throw new Error("crash-recovery-controller-mismatch");
     database.withAuthorityTransaction(() => {
-      const runs = workerId === undefined ? database.readProfileResourceCustody().runs : database.authority.runs.listByWorker(workerId);
+      const runs = workerId === undefined ? database.custody.readProfileResourceCustody().runs : database.authority.runs.listByWorker(workerId);
       for (const run of runs) {
         const claim = runClaim(run);
         if (claim !== undefined) {

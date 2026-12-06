@@ -24,13 +24,22 @@ it.each(["Pause all and quit", "SIGINT during logout"] as const)("%s closes and 
   const clock = manualClock(new Date("2026-11-14T12:00:00Z"));
   for (const file of ["package.json", "package-lock.json"]) copyFileSync(file, join(f.workspace, file));
   const laneSources = { retained: 0, released: 0 };
-  const retainSource: unknown = Reflect.get(AuthorityDatabase.prototype, "retainDashboardReadSource");
-  if (typeof retainSource !== "function") throw new Error("fixture retainDashboardReadSource missing");
-  vi.spyOn(AuthorityDatabase.prototype, "retainDashboardReadSource").mockImplementation(function (this: AuthorityDatabase, ...args) {
-    const release: unknown = Reflect.apply(retainSource, this, args);
-    if (typeof release !== "function") throw new Error("fixture lane source release missing");
-    laneSources.retained += 1;
-    return () => { laneSources.released += 1; Reflect.apply(release, undefined, []); };
+  const open = AuthorityDatabase.open.bind(AuthorityDatabase);
+  const observeReads = vi.fn();
+  using _opening = vi.spyOn(AuthorityDatabase, "open").mockImplementation((...args) => {
+    const database = open(...args);
+    const retain = database.history.retainDashboardReadSource;
+    vi.spyOn(database.history, "retainDashboardReadSource").mockImplementation((...input) => {
+      const release = retain(...input);
+      laneSources.retained += 1;
+      return () => { laneSources.released += 1; release(); };
+    });
+    const readReferences = database.custody.readManagedArtifactReferences;
+    vi.spyOn(database.custody, "readManagedArtifactReferences").mockImplementation((...input) => {
+      observeReads();
+      return readReferences(...input);
+    });
+    return database;
   });
   const app = await composeDashboardApplication({ admission: f.machine, lifetimeLock: f.lifetime, repoRoot: f.workspace,
     isolation: rebuildRuntimeIsolation, clock, backendPortOverride: 0, frontendPortOverride: 0, env: {},
@@ -48,9 +57,9 @@ it.each(["Pause all and quit", "SIGINT during logout"] as const)("%s closes and 
     const headers = { origin, "content-type": "application/json", "x-relay-session": credential };
     const slowReads = () => {
       const started = clock.monotonicMs();
-      const reads = vi.spyOn(AuthorityDatabase.prototype, "readManagedArtifactReferences");
-      vi.spyOn(clock, "monotonicMs").mockImplementation(() => started + 51 * reads.mock.calls.length);
-      return reads;
+      observeReads.mockClear();
+      vi.spyOn(clock, "monotonicMs").mockImplementation(() => started + 51 * observeReads.mock.calls.length);
+      return observeReads;
     };
     if (entry === "Pause all and quit") {
       const activity = ApplicationLifecycleSchema.parse(await (await fetch(`${origin}/api/v1/application-lifecycle`, { headers })).json());

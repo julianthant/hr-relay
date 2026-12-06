@@ -141,13 +141,13 @@ function tallyScans(database: DatabaseSync, code: string, statements: readonly {
 
 const BUILDING_KINDS = Object.freeze([
   { code: "m", kind: "(m) search rebuild continuation step", commit: (fixture: StorageReadFixture) => {
-    if (fixture.writer.rebuildRunSearchIndex({ limit: 100 }).state !== "building") throw new Error("the continuation finished the rebuild, so the store left the building state");
+    if (fixture.writer.dashboard.rebuildRunSearchIndex({ limit: 100 }).state !== "building") throw new Error("the continuation finished the rebuild, so the store left the building state");
   } },
   { code: "l", kind: "(l) notification-health write during a search rebuild", commit: commitPeerHealthSample },
 ]);
 
 function auditBuilding(fixture: StorageReadFixture, scans: ScanTally, routes: Map<string, AuthorityChangeRoute>, timings: string[]): void {
-  if (fixture.writer.rebuildRunSearchIndex({ restart: true, limit: 100 }).state !== "building") throw new Error("the restart did not leave a build in progress");
+  if (fixture.writer.dashboard.rebuildRunSearchIndex({ restart: true, limit: 100 }).state !== "building") throw new Error("the restart did not leave a build in progress");
   const database = new DatabaseSync(fixture.path, { readOnly: true });
   try {
     for (const kind of BUILDING_KINDS) {

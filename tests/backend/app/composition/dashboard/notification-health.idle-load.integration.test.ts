@@ -50,10 +50,10 @@ async function idleReads(backups: number, churn?: "debug" | "mixed"): Promise<Re
           await Promise.all([receipt, writer?.flush()]);
           expect(f.db.changeKey().dataVersion).toBe(before.dataVersion);
           if (elapsed === IDLE_MS / 2 && peer !== undefined) {
-            const captured = f.db.capturedChangeKey();
+            const captured = f.db.changes.capturedChangeKey();
             const beforePeer = f.db.changeKey();
             peer.prepare("UPDATE database_states SET updated_at=? WHERE id=1").run(f.clock.now().toISOString());
-            expect(f.db.capturedChangeKey()).toEqual(captured);
+            expect(f.db.changes.capturedChangeKey()).toEqual(captured);
             const afterPeer = f.db.changeKey();
             expect(afterPeer.authorityGeneration).toBe(beforePeer.authorityGeneration);
             expect(afterPeer.dataVersion).not.toBe(beforePeer.dataVersion);

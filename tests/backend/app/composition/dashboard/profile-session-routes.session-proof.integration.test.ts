@@ -664,8 +664,8 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
     await waits("logout-held: logout", logout, "PROFILE_LOGOUT_BLOCKED", counts);
 
     holding = false;
-    const observe = store.readProfileResourceCustody.bind(store), queued = RunRecordSchema.parse(QUEUED_RUN);
-    changeCustody = () => { vi.spyOn(store, "readProfileResourceCustody").mockImplementationOnce(() => ({ ...observe(), runs: [queued] })); };
+    const observe = store.custody.readProfileResourceCustody.bind(store), queued = RunRecordSchema.parse(QUEUED_RUN);
+    changeCustody = () => { vi.spyOn(store.custody, "readProfileResourceCustody").mockImplementationOnce(() => ({ ...observe(), runs: [queued] })); };
     await waits("logout-ready: custody changed before revocation", logout, "PROFILE_LOGOUT_BLOCKED", undefined);
     assert.equal(store.authority.runs.admission().state, "draining");
     await cells("logout-held", undefined);
@@ -719,8 +719,8 @@ it("answers Cancel setup and log out from a second tab with typed waits while an
     const switching = post("commit", { operationId });
     await entered.promise;
     assert.ok(database);
-    const observe = database.readProfileResourceCustody.bind(database), queued = RunRecordSchema.parse(QUEUED_RUN);
-    const custody = vi.spyOn(database, "readProfileResourceCustody").mockImplementation(() => ({ ...observe(), runs: [queued] }));
+    const observe = database.custody.readProfileResourceCustody.bind(database), queued = RunRecordSchema.parse(QUEUED_RUN);
+    const custody = vi.spyOn(database.custody, "readProfileResourceCustody").mockImplementation(() => ({ ...observe(), runs: [queued] }));
     const busyCounts = { runs: 1, writes: 0, duo: 0, artifacts: 0, children: 0, commands: 0 };
     const before = faults(), cancel = await post("cancel", { operationId });
     assert.deepEqual([cancel.status, await cancel.json()], [409, { state: "refused", code: "PROFILE_DUO_REENROL_BUSY", busyCounts }]);

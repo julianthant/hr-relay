@@ -188,7 +188,7 @@ export function createItemAttemptHistoryQuery(input: {
         });
       }
 
-      const sources = database.listItemAttemptHistorySources({
+      const sources = database.dashboard.listItemAttemptHistorySources({
         workflow: workflowId,
         itemId,
         sourceLimit: ITEM_ATTEMPT_HISTORY_MAX_ENTRIES + 1,

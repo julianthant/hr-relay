@@ -59,7 +59,7 @@ if (mode === "preview-prepare") {
 if (mode === "attempting") {
   driver.afterCommitClickBeforeTaskSettlement = async () => {
     assert.ok(database);
-    const intents = database.readProfileResourceCustody().writeIntents.filter(intent => intent.status === "attempting");
+    const intents = database.custody.readProfileResourceCustody().writeIntents.filter(intent => intent.status === "attempting");
     assert.equal(intents.length, 1);
     const intent = intents[0]; assert.ok(intent);
     const run = database.authority.runs.get(intent.runId); assert.ok(run && "workerId" in run.lifecycle);

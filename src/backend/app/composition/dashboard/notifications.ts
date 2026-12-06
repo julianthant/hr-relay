@@ -67,7 +67,7 @@ export function createTrustNotifications(input: { admission?: RuntimeAdmission; 
 
 export function startNotificationPolling(database: AuthorityDatabase, clock: Clock, observation: ReturnType<typeof createTrustNotifications>["observer"],
   pollList?: () => void) {
-  const revision = observation.sourceReadOnLane === true ? undefined : database.trackAuthorityTables(NOTIFICATION_SOURCE_TABLES, "poll-hint");
+  const revision = observation.sourceReadOnLane === true ? undefined : database.changes.trackAuthorityTables(NOTIFICATION_SOURCE_TABLES, "poll-hint");
   let observed = revision?.();
   const changed = revision === undefined ? undefined : () => {
     const current = revision();

@@ -260,7 +260,7 @@ createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "s
         preflightReport: () => healthyDashboardPreflightReport(clock),
       },
       projection,
-      calendar: createCalendarQuery(database, clock),
+      calendar: createCalendarQuery(database.dashboard, clock),
       search: createCrossDateSearchService({
         clock,
         sourceIdentity: database.getSourceDatabaseIdentity(),

@@ -52,7 +52,7 @@ type NotificationProjectionInput = Pick<NotificationWiringInput, "database" | "d
 };
 
 function createProjectionDependencies({ database, lifecycle, descriptors }: NotificationProjectionInput) {
-  const runEvidence = database.trackAuthorityRuns(RUN_EVIDENCE);
+  const runEvidence = database.changes.trackAuthorityRuns(RUN_EVIDENCE);
   const commandById = (id: string) => database.authority.commands.get(id);
   const display = createNotificationDisplayContext({
       presentation: {
@@ -129,8 +129,8 @@ export function composeNotificationPublications(input: NotificationWiringInput &
 function createNotificationListProjector(input: NotificationProjectionInput, list: ReturnType<typeof composeNotificationReads>["list"]) {
   const { database } = input;
   const projectionDependencies = createProjectionDependencies(input);
-  const position = database.trackAuthorityTables(LIST_SOURCES, "poll-hint");
-  const evidencePosition = database.trackAuthorityTables(SHARED_ROW_EVIDENCE);
+  const position = database.changes.trackAuthorityTables(LIST_SOURCES, "poll-hint");
+  const evidencePosition = database.changes.trackAuthorityTables(SHARED_ROW_EVIDENCE);
   type List = ReturnType<typeof notificationListProjection>;
   type Member = Readonly<{ version: number; readOnlyHistory: boolean; until: number; row: NotificationWire; runId: string | undefined; runRevision: number | undefined }>;
   const retained = new Map<string, { position: number; evidence: number | undefined; from: number; until: number; rows: List; members: Map<string, Member> }>();

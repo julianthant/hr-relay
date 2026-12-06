@@ -80,13 +80,13 @@ export function createActivityPopulationService(input: {
   });
   const signer = createActivitySnapshotSigner(ActivityPopulationIdentitySchema, "ap1", clock, signingKey);
   const retained = new Map<string, ActivityPopulationSelection>();
-  let retainedPosition: ReturnType<AuthorityDatabase["runSummaryReadPosition"]>;
+  let retainedPosition: ReturnType<AuthorityDatabase["dashboard"]["runSummaryReadPosition"]>;
   function* read(rangeInput: unknown, token: { encoded: unknown } | undefined, chunked: boolean): Generator<void, ActivityPopulationSelection, void> {
     const selected = token === undefined ? undefined : signer.decode(token.encoded);
     const bounds = ActivityPopulationRangeSchema.safeParse(rangeInput);
     if (!bounds.success) throw new ActivityPopulationError("ACTIVITY_POPULATION_RANGE_INVALID");
     const { from, to } = bounds.data;
-    const position = database.runSummaryReadPosition();
+    const position = database.dashboard.runSummaryReadPosition();
     if (retainedPosition?.authorityGeneration !== position?.authorityGeneration
       || retainedPosition?.searchState !== position?.searchState
       || retainedPosition?.schemaCookie !== position?.schemaCookie

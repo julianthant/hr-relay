@@ -19,14 +19,14 @@ const ResultSchema = z.strictObject({
 });
 export type DashboardBackgroundReadResult = z.infer<typeof ResultSchema>;
 
-const snapshotQueries = new WeakMap<AuthorityDatabase, ReturnType<AuthorityDatabase["createReadLaneTimelineQuery"]>>();
+const snapshotQueries = new WeakMap<AuthorityDatabase, ReturnType<AuthorityDatabase["history"]["createReadLaneTimelineQuery"]>>();
 
 const dashboardTimelinePage = defineLaneRead(import.meta.url, "dashboard-timeline-page", {
   lane: "navigation", priority: "background", args: RequestSchema,
   run(context, request) {
     let query = snapshotQueries.get(context.native);
     if (query === undefined) {
-      query = context.native.createReadLaneTimelineQuery();
+      query = context.native.history.createReadLaneTimelineQuery();
       snapshotQueries.set(context.native, query);
     }
     const snapshotAt = (position: DashboardSnapshotPosition) => { context.snapshotAt(position); };

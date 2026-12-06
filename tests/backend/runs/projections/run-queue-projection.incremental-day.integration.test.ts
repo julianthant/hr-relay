@@ -214,7 +214,7 @@ it("reads one workflow page for changed runs separated by an independent workflo
   assert.equal(rename().state, "applied");
   assert.equal(w.database.authority.runs.updatePresentation({ runId: second.runId, expectedVersion: 1,
     displayName: "Also renamed", now: target.ts }).state, "applied");
-  const queries = vi.spyOn(w.database, "queryRunSummaries");
+  const queries = vi.spyOn(w.database.dashboard, "queryRunSummaries");
   const patched = warm.buildDashboardDayWire(DAY);
   const workflows = queries.mock.calls.map(([query]) => query.workflow);
   queries.mockRestore();

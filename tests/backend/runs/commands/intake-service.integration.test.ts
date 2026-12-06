@@ -163,7 +163,7 @@ async function surface(parserFor?: (artifacts: Surface["artifacts"]) => Prepared
       getRunBatch: (id) => database.authority.runSessions.get(id),
       getFailure: (failureId: string) => database.authority.failures.get(failureId),
       getReceipt: (runId: string) => database.authority.evidenceReceipts.findByRun(runId),
-      canonicalPerson: (runId: string) => database.canonicalPerson(runId),
+      canonicalPerson: (runId: string) => database.custody.canonicalPerson(runId),
       latestCheckpoint: (workflowId: string, itemId: string, nodeId: string) =>
         database.authority.runCheckpoints.latest(workflowId, itemId, nodeId),
     },

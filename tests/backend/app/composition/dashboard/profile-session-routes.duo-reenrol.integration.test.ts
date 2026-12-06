@@ -104,8 +104,8 @@ it("refuses every Duo re-enrolment route without the session credential or the m
       operationId: fresh.operationId, method: "key", attemptId: startedKey.methods.key.attemptId, operatorConfirmed: true }, credential)).json());
     assert.deepEqual([confirmed.methods.key.state, confirmed.step], ["complete", "ready"]);
     assert.ok(database);
-    const observe = database.readProfileResourceCustody.bind(database), queued = RunRecordSchema.parse(QUEUED_RUN);
-    const custody = vi.spyOn(database, "readProfileResourceCustody").mockImplementation(() => ({ ...observe(), runs: [queued] }));
+    const observe = database.custody.readProfileResourceCustody.bind(database), queued = RunRecordSchema.parse(QUEUED_RUN);
+    const custody = vi.spyOn(database.custody, "readProfileResourceCustody").mockImplementation(() => ({ ...observe(), runs: [queued] }));
     try {
       const refusal = await post("/api/v1/profile/duo/reenrol/commit", { operationId: fresh.operationId }, credential);
       assert.equal(refusal.status, 409);

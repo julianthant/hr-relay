@@ -37,7 +37,7 @@ export const STORAGE_READS = Object.freeze({
     },
   },
   "workflow-summaries": {
-    read: (fixture: StorageReadFixture) => fixture.reader.summaryWorkflows(),
+    read: (fixture: StorageReadFixture) => fixture.reader.dashboard.summaryWorkflows(),
     served: (value: unknown) => {
       const workflows = z.array(z.string()).parse(value);
       if (workflows.length !== 2) throw new Error(`workflow summaries named ${workflows.join(", ")}`);

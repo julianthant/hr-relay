@@ -204,7 +204,7 @@ describe("composed Activity and Queue boundaries", () => {
           lifecycle: { state: "queued" }, version: 1, claimGeneration: 0, createdAt: NOW,
         }));
       });
-      f.db.readRunSummaries = () => { throw new Error("surface boundary cannot read the whole summary corpus"); };
+      Object.assign(f.db.dashboard, { readRunSummaries: () => { throw new Error("surface boundary cannot read the whole summary corpus"); } });
       const { activity, activityPopulation } = composeActivity({ database: f.db, clock: f.clock,
         descriptors: { resolve: workflowId => DESCRIPTORS.find(row => row.id === workflowId) },
         ledger: createTransactionHistory(f.db.authority),

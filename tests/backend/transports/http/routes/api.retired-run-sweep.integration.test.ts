@@ -130,7 +130,7 @@ function seedMixedRuns(database: import("../../../../../src/backend/storage/sqli
   const endedBase = runRecordOf({ seed: 923, workflow: RETIRED_WORKFLOW, enqueuedAt: NOW });
   const ended = withConfig(endedBase, { ...endedBase.input, raw: { emplId: INPUT_ID } });
   const { runId, itemId, attempt, descriptorVersion, contractFingerprint } = retired.envelope;
-  database.registerRunSearchDeclarations([{ workflow: RETIRED_WORKFLOW, version: descriptorVersion, contractFingerprint,
+  database.dashboard.registerRunSearchDeclarations([{ workflow: RETIRED_WORKFLOW, version: descriptorVersion, contractFingerprint,
     subjectProjection: { nodeId: "searching", fieldPath: "selection.selected.name" } }]);
   const selected = { emplId: INPUT_ID, name: SUBJECT, department: "Sweepsentinel Department", jobTitle: "Sweepsentinel Role", employeeStatus: "active",
     hrStatus: "Active", startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "", hdh: true };

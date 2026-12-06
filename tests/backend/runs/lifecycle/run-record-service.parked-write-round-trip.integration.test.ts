@@ -151,7 +151,7 @@ describe("post-fence park → typed outcome arm → typed operator resolution", 
     assert.equal(retained.currentAttemptId, intent.currentAttemptId);
     assert.equal(harness.database.authority.writeAttempts.listByIntent(intent.writeIntentId).length, 1);
 
-    const custody = harness.database.readProfileResourceCustody();
+    const custody = harness.database.custody.readProfileResourceCustody();
     assert.deepEqual(custody.failedReadBackWriteAttempts, [intent.currentAttemptId]);
     assert.doesNotThrow(() => assertShutdownResourcesClosed(custody));
     assert.throws(() => assertShutdownResourcesClosed({ ...custody, failedReadBackWriteAttempts: [] }), /profile-shutdown-custody-unproved/u);
@@ -200,7 +200,7 @@ describe("post-fence park → typed outcome arm → typed operator resolution", 
       raw.exec("COMMIT");
       assert.equal(harness.database.authority.failures.get(failureId)?.code, code);
     }
-    const custody = harness.database.readProfileResourceCustody();
+    const custody = harness.database.custody.readProfileResourceCustody();
     assert.equal(custody.failedReadBackWriteAttempts, undefined);
     assert.throws(() => assertShutdownResourcesClosed(custody), /profile-shutdown-custody-unproved/u);
   });

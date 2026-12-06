@@ -20,7 +20,7 @@ export function createApplicationLifecycle(input: Readonly<{
   let quitting = false;
   let scheduled: ReturnType<typeof setTimeout> | undefined;
   const snapshot = () => input.database.withAuthorityReadSnapshot(() => {
-    const { runs: active, writeIntents, duoLeases, pendingArtifacts } = input.database.readApplicationActivity("non-terminal");
+    const { runs: active, writeIntents, duoLeases, pendingArtifacts } = input.database.dashboard.readApplicationActivity("non-terminal");
     const admission = input.database.authority.runs.admission();
     const blocked = active.some(run => run.lifecycle.state === "parked-write")
       || writeIntents.some(intent => !["committed", "observed-present"].includes(intent.status));
@@ -42,7 +42,7 @@ export function createApplicationLifecycle(input: Readonly<{
     try {
       snapshot();
       if (input.database.authority.runs.quitAdmission() === undefined) return;
-      const ready = input.database.readApplicationActivity("non-terminal-runs")
+      const ready = input.database.dashboard.readApplicationActivity("non-terminal-runs")
         .every(run => run.lifecycle.state === "parked-write" || runClaim(run) === undefined && run.pause?.state === "paused");
       if (!ready) { scheduled = setTimeout(observeQuit, 50); return; }
       quitting = true;

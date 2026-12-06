@@ -10,7 +10,7 @@ import { runClaim } from "../../../models/run/record.js";
 import { BrowserSystemIdSchema } from "../../../rules/identity/ids.js";
 import type { ProfileBrowserClosure,RetainedBrowserProfile } from "./profile-inventory.js";
 
-type CredentialMembershipCustody = ReturnType<AuthorityDatabase["readProfileResourceCustody"]>;
+type CredentialMembershipCustody = ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>;
 export type BrowserProfileCustody = Pick<CredentialMembershipCustody, "slots" | "configSnapshots">;
 
 export function configuredBrowserRoots(root: string, custody: BrowserProfileCustody, savedBrowserRoot: string): string[] {
@@ -61,22 +61,22 @@ function assertBrowserRoot(root: string, path: string): void {
   }
 }
 
-export function assertStoppedProfileResourcesClosed(facts: ReturnType<AuthorityDatabase["readProfileResourceCustody"]>) {
+export function assertStoppedProfileResourcesClosed(facts: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>) {
   if (facts.exclusiveSessionLeases.some(lease => lease.releasedAt === null)
     || facts.duoLeases.some(lease => lease.state === "held")) throw new Error("credential-maintenance-custody-unproved");
 }
 
-export function assertCredentialCopyResourcesClosed(facts: ReturnType<AuthorityDatabase["readProfileResourceCustody"]>) {
+export function assertCredentialCopyResourcesClosed(facts: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>) {
   assertStoppedProfileResourcesClosed(facts);
   if (facts.writeIntents.some(intent => intent.status !== "committed" && intent.status !== "observed-present") || facts.pendingArtifacts.length > 0
     || facts.runs.some(run => run.lifecycle.state !== "terminal")) throw new Error("credential-maintenance-custody-unproved");
 }
 
-export function assertLogoutResourcesClosed(facts: ReturnType<AuthorityDatabase["readProfileResourceCustody"]>) {
+export function assertLogoutResourcesClosed(facts: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>) {
   assertCredentialCopyResourcesClosed({ ...facts, runs: facts.runs.filter(run => run.pause?.state !== "paused") });
 }
 
-export function assertShutdownResourcesClosed(facts: ReturnType<AuthorityDatabase["readProfileResourceCustody"]>) {
+export function assertShutdownResourcesClosed(facts: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>) {
   assertStoppedProfileResourcesClosed(facts);
   const unresolved = facts.writeIntents.filter(intent => intent.status !== "committed" && intent.status !== "observed-present");
   const owns = (run: typeof facts.runs[number], intent: typeof unresolved[number]) => "runId" in intent

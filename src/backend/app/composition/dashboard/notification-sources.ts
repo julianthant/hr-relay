@@ -120,15 +120,15 @@ export function createLaneNotificationSourceReader(lanes: Pick<DashboardReadLane
   };
 }
 
-const lastRead = new WeakMap<AuthorityDatabase, ReturnType<AuthorityDatabase["capturedChangeKey"]> & {
+const lastRead = new WeakMap<AuthorityDatabase, ReturnType<AuthorityDatabase["changes"]["capturedChangeKey"]> & {
   diagnostics: NotificationSourceRead["diagnostics"];
 }>();
 
 export function readNotificationSources(database: AuthorityDatabase, reader: Pick<RunRecordService, "list">): NotificationSourceRead {
   const prior = lastRead.get(database);
   const { position, read } = database.withAuthorityReadSnapshot(() => {
-    const position = database.capturedChangeKey();
-    if (prior?.schemaCookie === position.schemaCookie && database.readChangeInterval(prior.changeLogSeq, NOTIFICATION_SOURCE_TABLES).clear) {
+    const position = database.changes.capturedChangeKey();
+    if (prior?.schemaCookie === position.schemaCookie && database.changes.readChangeInterval(prior.changeLogSeq, NOTIFICATION_SOURCE_TABLES).clear) {
       return { position, read: { observations: [], diagnostics: prior.diagnostics } };
     }
     const read = scanNotificationSources(database, reader).next();

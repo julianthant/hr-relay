@@ -65,7 +65,7 @@ async function seededOwners() {
     runs.enqueue(run);
     runStateFacts.admit(run.envelope.runId, { kind: "admitted", actorId: ActorIdSchema.parse(CANARIES.actor), title: CANARIES.runTitle, subtitle: null });
   });
-  database.registerRunSearchDeclarations([{ workflow: run.envelope.workflow, version: run.envelope.descriptorVersion,
+  database.dashboard.registerRunSearchDeclarations([{ workflow: run.envelope.workflow, version: run.envelope.descriptorVersion,
     contractFingerprint: run.envelope.contractFingerprint, subjectProjection: subjectDescriptor.subjectProjection ?? null }]);
   const e = run.envelope;
   createTimelineEmitter({ repository: database.authority.timelineEvents, clock }).emit({

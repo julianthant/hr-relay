@@ -178,7 +178,7 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
   });
   const statePath = join(stateRoot, "state.db");
   admission.checks.assertAuthorityDatabase(statePath);
-  database.dashboardHistory();
+  database.history.dashboardHistory();
   const logWriter = startLogWriter({ statePath, root: stateRoot, onFault: () => {
     try { appendEmergencyFault({ stateRoot, build: appVersion, now: clock.now(),
       code: "LOG_WRITER_FAILED", area: "log-writer", reason: "database-unavailable" }); }
@@ -195,7 +195,7 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     }
   })();
   startupCleanups.push(requiredClosure(() => readLanes.close()));
-  database.sweepOrdinaryDiagnostics(clock.now().toISOString());
+  database.custody.sweepOrdinaryDiagnostics(clock.now().toISOString());
   const bootConfig = (() => {
     const persistedSettings = database.withAuthorityTransaction((repositories) => readBootSettings(repositories));
     return Object.freeze({

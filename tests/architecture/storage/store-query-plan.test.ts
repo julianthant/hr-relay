@@ -148,7 +148,7 @@ async function shippedStatements(): Promise<readonly string[]> {
   const statements = new Set([...literalStatements().statements.keys(), ...(await tracedStatements()).keys()]);
   const fixture = await seedStorageReadFixture(3);
   try {
-    const [workflow] = fixture.reader.summaryWorkflows();
+    const [workflow] = fixture.reader.dashboard.summaryWorkflows();
     assert.ok(workflow !== undefined);
     for (const work of [(): unknown => fixture.reader.authority.runs.listPage({ offset: 0, limit: 50 }),
       () => fixture.reader.authority.runs.listPage({ workflow, offset: 0, limit: 50 }),

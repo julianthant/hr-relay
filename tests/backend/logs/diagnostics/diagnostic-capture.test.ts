@@ -167,7 +167,7 @@ it("keeps generic shared bytes while an uncommitted pinned diagnostic publicatio
     const prepared = await f.service.prepare({ ...f.request(), retention: { kind: "pinned", reason: "write-recovery" } });
     const finalPath = join(f.admission.artifactRoot, `${ordinary.attachments[0]?.digest}.artifact`);
     const bytes = readFileSync(finalPath);
-    assert.deepEqual(f.db.sweepOrdinaryDiagnostics("2027-01-01T00:00:00.000Z").purged, [ordinary.bundleId]);
+    assert.deepEqual(f.db.custody.sweepOrdinaryDiagnostics("2027-01-01T00:00:00.000Z").purged, [ordinary.bundleId]);
     assert.deepEqual(readFileSync(finalPath), bytes);
     const pinned = f.service.persist(prepared);
     assert.deepEqual(pinned.attachments, ordinary.attachments);
@@ -231,6 +231,6 @@ it("lists managed artifact references by sha256 regardless of row order, so stop
     const captured = bundles.flatMap(bundle => bundle.attachments.map(attachment => attachment.digest));
     const sorted = [...captured].sort();
     assert.notDeepEqual(captured, sorted, "fixture must capture files out of sha256 order");
-    assert.deepEqual(f.db.readManagedArtifactReferences().map(reference => reference.sha256), sorted);
+    assert.deepEqual(f.db.custody.readManagedArtifactReferences().map(reference => reference.sha256), sorted);
   } finally { await f.dispose(); }
 });

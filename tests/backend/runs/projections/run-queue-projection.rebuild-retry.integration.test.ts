@@ -171,7 +171,7 @@ it.each(["data.observed", "transaction.fenced"] as const)("ignores %s log eviden
         ] },
       ] });
   };
-  const evidence = w.database.trackAuthorityRuns(["run_state_facts"]);
+  const evidence = w.database.changes.trackAuthorityRuns(["run_state_facts"]);
   const read = runReader.read.bind(runReader);
   const noticeDisplay = createNotificationDisplayContext({
     read, descriptor: workflow => workflow === descriptor.id ? descriptor : undefined,

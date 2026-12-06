@@ -74,7 +74,7 @@ async function serveLaunchAuthority<Source>(h: Awaited<ReturnType<typeof launchH
       runStateFacts: database.authority.runStateFacts,
       listWorkerPools: () => database.authority.workerPools.list(), listRunBatches: () => database.authority.runSessions.list(),
       getRunBatch: (id) => database.authority.runSessions.get(id), getFailure: (id) => database.authority.failures.get(id),
-      getReceipt: (id) => database.authority.evidenceReceipts.findByRun(id), canonicalPerson: (id) => database.canonicalPerson(id),
+      getReceipt: (id) => database.authority.evidenceReceipts.findByRun(id), canonicalPerson: (id) => database.custody.canonicalPerson(id),
       latestCheckpoint: (workflowId, itemId, nodeId) => database.authority.runCheckpoints.latest(workflowId, itemId, nodeId),
     },
   });

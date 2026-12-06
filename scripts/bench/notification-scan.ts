@@ -143,7 +143,7 @@ if (cli !== undefined && profile !== undefined) {
         const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000,
           migrationOwner: "notification-scan-bench" }, systemClock, undefined, undefined, undefined, credentials);
         try {
-          if (database.dashboardHistory() === database) throw new Error("notification-scan-bench-profile-copy-required");
+          if (database.history.dashboardHistory() === database) throw new Error("notification-scan-bench-profile-copy-required");
           const host = { cpus: availableParallelism(), loadavg: loadavg() };
           const report = await measureNotificationScan(admission, database, runs);
           process.stdout.write(`${JSON.stringify({ profile, node: process.version, host, ...report }, null, 2)}\n`);

@@ -162,7 +162,7 @@ export function startSettingsKeepAwake(input: KeepAwakeOptions & Readonly<{
       const needed = database.withAuthorityReadSnapshot(() => {
         const settings = readSettings(database.authority);
         return resolvePersonPreferences(settings.settings.preferences).preventSleepWhileRunning
-          && database.readApplicationActivity("non-terminal-runs").length > 0;
+          && database.dashboard.readApplicationActivity("non-terminal-runs").length > 0;
       });
       lastObservation = { key, needed };
     }
@@ -170,7 +170,7 @@ export function startSettingsKeepAwake(input: KeepAwakeOptions & Readonly<{
   };
   const report = () => input.debugEvents.emit({ category: "boot", phase: "failed", area: "keep-awake",
     reason: "keep-awake-observation-failed", correlationId: randomUUID() });
-  const revision = database.trackAuthorityTables(["settings", "settings_snapshots", "commands", "command_audits", "runs"], "poll-hint");
+  const revision = database.changes.trackAuthorityTables(["settings", "settings_snapshots", "commands", "command_audits", "runs"], "poll-hint");
   let observed: number | undefined, safetyAt = -Infinity;
   const poll = async () => {
     const current = revision(), now = systemClock.monotonicMs();

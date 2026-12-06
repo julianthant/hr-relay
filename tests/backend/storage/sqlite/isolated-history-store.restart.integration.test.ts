@@ -99,7 +99,7 @@ it("reopens both histories after the copy stops mid-run with a checkpoint for an
   await refresh();
   reconcileLogs(copy);
   seedPreviousLogPrefix(copy, recordedCheckpoint(source.database.authority.timelineEvents, archived));
-  expect(copy.database.dashboardHistory().authority.runs.get(archived.runId)?.lifecycle.state).toBe("terminal");
+  expect(copy.database.history.dashboardHistory().authority.runs.get(archived.runId)?.lifecycle.state).toBe("terminal");
   const localRun = runRecordOf({ seed: 888, enqueuedAt: clock.now().toISOString() });
   localRun.envelope.itemId = archived.itemId;
   const local = await recordBeforeLogProcessCrash(copy, () => recordFirstCheckpoint(copy, localRun, "copy result"));
@@ -113,7 +113,7 @@ it("reopens both histories after the copy stops mid-run with a checkpoint for an
   cleanups.push(() => { reopened.close(); });
   expect(reopened.authority.runs.get(local.runId)?.lifecycle.state).toBe("claimed");
 
-  const history = reopened.dashboardHistory().authority;
+  const history = reopened.history.dashboardHistory().authority;
   for (const checkpoint of [archived, local]) {
     expect(history.runCheckpoints.listByRunAttempt(checkpoint.workflowId, checkpoint.itemId, checkpoint.runId, 1)).toEqual([checkpoint]);
     const { workflowId, itemId, nodeId, attempt, claimGeneration, runId } = checkpoint;

@@ -63,7 +63,7 @@ it("keeps the bundle and bytes of a run requeued between the eligibility check a
     fixture.world.clock.advanceWall(31 * DAY_MS);
     peer.beforeLock(1);
 
-    const swept = fixture.database.sweepOrdinaryDiagnostics(fixture.world.clock.now().toISOString());
+    const swept = fixture.database.custody.sweepOrdinaryDiagnostics(fixture.world.clock.now().toISOString());
 
     assert.deepEqual(swept.purged, []);
     assert.equal(fixture.database.authority.diagnosticBundles.get(bundle.bundleId)?.availability, undefined);
@@ -86,7 +86,7 @@ it("keeps the bundle and bytes of a run requeued between the purge mark and byte
     fixture.world.clock.advanceWall(31 * DAY_MS);
     peer.beforeLock(2);
 
-    const swept = fixture.database.sweepOrdinaryDiagnostics(fixture.world.clock.now().toISOString());
+    const swept = fixture.database.custody.sweepOrdinaryDiagnostics(fixture.world.clock.now().toISOString());
 
     assert.deepEqual(swept.purged, []);
     assert.equal(fixture.database.authority.diagnosticBundles.get(bundle.bundleId)?.availability, undefined);
@@ -113,7 +113,7 @@ it("keeps bytes a requeued run shares with a later due bundle of a finished run"
     fixture.world.clock.advanceWall(31 * DAY_MS);
     peer.beforeLock(2);
 
-    const swept = fixture.database.sweepOrdinaryDiagnostics(fixture.world.clock.now().toISOString());
+    const swept = fixture.database.custody.sweepOrdinaryDiagnostics(fixture.world.clock.now().toISOString());
 
     assert.deepEqual(swept.purged, [shared.bundleId]);
     assert.equal(fixture.database.authority.diagnosticBundles.get(kept.bundleId)?.availability, undefined);
@@ -136,10 +136,10 @@ it("keeps an earlier completed purge refused after its run is requeued", async (
     peer = peerRequeue(fixture, run.envelope.runId);
     fixture.cancel(run, 840);
     fixture.world.clock.advanceWall(31 * DAY_MS);
-    assert.deepEqual(fixture.database.sweepOrdinaryDiagnostics(fixture.world.clock.now().toISOString()).purged, [purged.bundleId]);
+    assert.deepEqual(fixture.database.custody.sweepOrdinaryDiagnostics(fixture.world.clock.now().toISOString()).purged, [purged.bundleId]);
     peer.now();
 
-    fixture.database.sweepOrdinaryDiagnostics(fixture.world.clock.now().toISOString());
+    fixture.database.custody.sweepOrdinaryDiagnostics(fixture.world.clock.now().toISOString());
 
     assert.equal(fixture.database.authority.diagnosticBundles.get(purged.bundleId)?.availability?.state, "purged");
     assert.equal(existsSync(path(pinned)), true);
@@ -165,7 +165,7 @@ it("keeps a requeued run's remaining shared bytes when a later due bundle is pur
     fixture.world.clock.advanceWall(31 * DAY_MS);
     peer.beforeLock(3);
 
-    fixture.database.sweepOrdinaryDiagnostics(fixture.world.clock.now().toISOString());
+    fixture.database.custody.sweepOrdinaryDiagnostics(fixture.world.clock.now().toISOString());
 
     assert.equal(existsSync(path(owner, 1)), true);
   } finally {

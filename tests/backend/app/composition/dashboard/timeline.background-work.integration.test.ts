@@ -57,7 +57,7 @@ it("persists diagnostic retention failures without private exception text", asyn
   const { database, world: { projection } } = f;
   const { debug, unbind } = captureLogs(database);
   const startupCleanups: StartupCleanup[] = [];
-  const fail = vi.spyOn(database, "sweepOrdinaryDiagnostics").mockImplementation(() => {
+  const fail = vi.spyOn(database.custody, "sweepOrdinaryDiagnostics").mockImplementation(() => {
     throw new Error("synthetic failure reading /private-fixture/retained-attachment");
   });
   try {
@@ -540,8 +540,8 @@ it("polls only changed projection inputs, including peer commits, lease expiry a
   const synchronousIngest = vi.spyOn(projection, "ingestFromTimeline");
   const assertHeld = vi.spyOn(RuntimeLifetimeLock.prototype, "assertHeld");
   let revisionReads = 0;
-  const track = database.trackAuthorityTables.bind(database);
-  vi.spyOn(database, "trackAuthorityTables").mockImplementation((tables, mode) => {
+  const track = database.changes.trackAuthorityTables.bind(database);
+  vi.spyOn(database.changes, "trackAuthorityTables").mockImplementation((tables, mode) => {
     const revision = track(tables, mode);
     return () => { revisionReads += 1; return revision(); };
   });

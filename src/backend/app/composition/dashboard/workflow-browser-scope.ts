@@ -39,14 +39,14 @@ export function createBrowserControlAdmissions() {
 export function authorizeWorkflowBrowser(input: Readonly<{
   snapshot(): readonly WorkerMemberView[];
   controlAdmitted(workerId: WorkerId): boolean;
-  database: Pick<AuthorityDatabase, "authority" | "readApplicationActivity">;
+  database: Pick<AuthorityDatabase, "authority"> & Readonly<{ dashboard: Pick<AuthorityDatabase["dashboard"], "readApplicationActivity"> }>;
   resolve: Resolve;
 }>) {
   return (workerId: WorkerId, system: BrowserSystemId | undefined): Readonly<{ config: Config; identity: string }> => {
     const view = input.snapshot().find(candidate => candidate.member.workerId === workerId && candidate.state === "running");
     if (view === undefined) throw new Error("Shared browser peer is not a running worker");
     if (system !== undefined && !workflowSystems(input.resolve, view.member.workflowId).has(system)) throw new Error("Shared browser system is outside the worker's workflow");
-    const claims = input.database.readApplicationActivity("non-terminal-runs").flatMap(run => {
+    const claims = input.database.dashboard.readApplicationActivity("non-terminal-runs").flatMap(run => {
       const claim = runClaim(run);
       return claim?.workerId === workerId ? [{ run, key: `${run.envelope.runId}:${String(claim.claimGeneration)}:${run.envelope.configFingerprint}` }] : [];
     }).sort((left, right) => left.key < right.key ? -1 : 1);

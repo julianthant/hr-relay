@@ -219,7 +219,7 @@ it.each([CURRENT_AUTHORITY_SCHEMA_VERSION, 36])("imports schema %i runs, history
     expect(queryIndexes(archived)).toEqual(expected);
     expect(invocationPlan(archived)).toMatch(/SEARCH commands USING INDEX commands_manifest_idx/u);
   } finally { archived.close(); native.close(); }
-  const history = copy.database.dashboardHistory();
+  const history = copy.database.history.dashboardHistory();
   const range = { from: "0001-01-01", to: "9999-12-31" };
   expect(createTransactionHistory(history.authority).query(range).rows).toEqual(source.history.query(range).rows);
   expect(history.authority.notifications.listByActor("local-operator")).toEqual(source.database.authority.notifications.listByActor("local-operator"));
@@ -468,7 +468,7 @@ it("refreshes imported runs beside copy-created runs and starts the dashboard on
   source.database.authority.runs.enqueue(runRecordOf({ seed: 597, enqueuedAt: clock.now().toISOString() }));
   expect((await refresh()).history.runs).toBe(2);
   expect(copy.database.authority.runs.listNonTerminal()).toEqual([local]);
-  expect(copy.database.dashboardHistory().authority.runs.listByWorkflow("person-lookup")).toHaveLength(3);
+  expect(copy.database.history.dashboardHistory().authority.runs.listByWorkflow("person-lookup")).toHaveLength(3);
   source.database.authority.runs.enqueue(runRecordOf({ seed: 598, enqueuedAt: clock.now().toISOString() }));
   await expect(refresh()).rejects.toThrow("isolated-history-local-id-collision: runs");
   const lifecycle = new RunRecordService({ database: copy.database, clock, ids: { uuid: randomUUID }, publishQueued: () => {} });
@@ -532,7 +532,7 @@ it("keeps imported timeline folds through background polling and recovery", asyn
   await importIsolatedProfileData(copy.admission, copy.database, { source: { manifestPath: backup.manifestPath,
     binding: source.admission.profileBinding }, destination: copy.admission.profileBinding }, clock);
 
-  const database = copy.database, history = database.dashboardHistory();
+  const database = copy.database, history = database.history.dashboardHistory();
   const reader = new RunRecordService({ database: history, clock, ids: { uuid: randomUUID }, publishQueued: () => {} });
   const projection = createOperatorProjection({ database: history, reader, clock, stateRoot: copy.stateRoot,
     appVersion: "0.1.0", descriptorSetHash: DESCRIPTOR_SET_HASH, descriptors: { resolve: () => personLookupDescriptor },
@@ -628,7 +628,7 @@ it.each([41, 44])("loads every imported dashboard day with delegated runs and fa
     }
     archive.prepare("UPDATE history_header SET schema_version=?").run(version);
   } finally { archive.close(); }
-  const history = copy.database.dashboardHistory();
+  const history = copy.database.history.dashboardHistory();
   expect(withReadonlyAuthoritySnapshot(archivePath, db => db.prepare("SELECT schema_version FROM history_header").get()?.schema_version))
     .toBe(CURRENT_AUTHORITY_SCHEMA_VERSION);
   for (const planId of plans) {

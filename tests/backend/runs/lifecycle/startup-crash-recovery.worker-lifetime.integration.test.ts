@@ -133,7 +133,7 @@ it("settles an exited worker from its own claims without decoding every run", as
     assert.ok(claimed.state === "claimed" && claimed.run.envelope.runId === queued.envelope.runId);
     await f.dispose();
     f.clock.advanceWall(2_000); f.clock.advanceMonotonic(2_000);
-    const fullScan = vi.spyOn(f.database, "readProfileResourceCustody");
+    const fullScan = vi.spyOn(f.database.custody, "readProfileResourceCustody");
     reconcileExitedWorker({ ...f, lifecycle: f.service, lock: f.lifetime, workerId: f.slot.workerId });
     assert.equal(fullScan.mock.calls.length, 0);
     assert.equal(f.database.authority.runs.get(queued.envelope.runId)?.lifecycle.state, "terminal");

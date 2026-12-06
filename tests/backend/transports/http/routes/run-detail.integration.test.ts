@@ -347,7 +347,7 @@ it("serves run routes and the stream panel through the composed navigation lane"
     return readSnapshot(read);
   });
   const transactionGuard = vi.spyOn(database, "withAuthorityTransaction").mockImplementation(refuse);
-  vi.spyOn(database, "listItemAttemptHistorySources").mockImplementation(refuse);
+  vi.spyOn(database.dashboard, "listItemAttemptHistorySources").mockImplementation(refuse);
   vi.spyOn(detailDeps.projection, "runFold").mockImplementation(refuse);
   vi.spyOn(detailDeps.projection, "runLogSnapshot").mockImplementation(refuse);
   await assert.rejects(readRunDetail(detailDeps, runId), /request-thread run read touched authority/u);

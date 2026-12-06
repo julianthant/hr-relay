@@ -73,7 +73,7 @@ function inside(root: string, path: string): boolean {
 }
 
 function assertIsolatedDestination(admission: RuntimeAdmission, database: AuthorityDatabase): void {
-  try { database.assertOpenedByExclusive(admission); }
+  try { database.history.assertOpenedByExclusive(admission); }
   catch (cause) { throw new IsolatedLibraryImportRefusedError("destination-store-unbound", { cause }); }
   const lifetime = admission.lifetime, context = admission.readInstallationContext();
   if (!(lifetime instanceof RuntimeLifetimeLock) || lifetime.port === runtimeProfiles.production.lockPort || context === undefined) {

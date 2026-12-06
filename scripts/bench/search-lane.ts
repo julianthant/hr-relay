@@ -75,7 +75,7 @@ export async function measureSearchLaneHttp(input: Parameters<typeof composeShel
   ]);
   const byDay = new Map<string, number>();
   const today = searchPartitionDay(input.clock.now());
-  for (const row of input.database.dashboardHistory().readRunSummaries()) {
+  for (const row of input.database.history.dashboardHistory().dashboard.readRunSummaries()) {
     if (row.workflow === "ocr" && row.parent !== null) continue;
     const day = searchPartitionDay(new Date(row.enqueuedAt));
     if (day <= today) byDay.set(day, (byDay.get(day) ?? 0) + 1);
@@ -98,7 +98,7 @@ export async function measureSearchLaneHttp(input: Parameters<typeof composeShel
   try {
     const shell = composeShell({ ...input, readLanes });
     try {
-      const expectedCalendar = input.database.dashboardHistory().queryRunCalendar({ day, month, today });
+      const expectedCalendar = input.database.history.dashboardHistory().dashboard.queryRunCalendar({ day, month, today });
       const app: DashboardApp = new Hono();
       const actor = ActorIdSchema.parse("local-operator");
       app.use("*", async (c, next) => { c.set("requestActorId", actor); await next(); });
@@ -169,7 +169,7 @@ async function measureCopy(profile: z.infer<typeof ProfileSchema>, repeats: numb
         const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000,
           migrationOwner: "search-lane-bench" }, clock, undefined, undefined, undefined, credentials);
         try {
-          if (database.dashboardHistory() === database) throw new Error("search-lane-bench-history-required: import history with profile-copy first");
+          if (database.history.dashboardHistory() === database) throw new Error("search-lane-bench-history-required: import history with profile-copy first");
           const readLanes = createComposedDashboardReadHost({ admission, database, clock });
           try {
             const artifacts = createContentAddressedArtifactWriter({ admission });

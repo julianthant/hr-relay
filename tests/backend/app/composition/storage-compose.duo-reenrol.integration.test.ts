@@ -82,7 +82,7 @@ it("lets runs start while setup is open, refuses commit while one is unsettled, 
   f.startRun();
   await assert.rejects(f.commit(), { code: "PROFILE_DUO_REENROL_BUSY", busyCounts: { runs: 1, writes: 0, duo: 0, artifacts: 0, children: 0, commands: 0 } });
   assertCommittable(f);
-  for (const run of f.context.database.readProfileResourceCustody().runs) {
+  for (const run of f.context.database.custody.readProfileResourceCustody().runs) {
     requireLifecycleApplied(f.lifecycle.transition({ commandId: randomUUID(), runId: run.envelope.runId, expectedVersion: run.version,
       lifecycle: { state: "terminal", outcome: "cancelled", endedAt: AT, errorSummary: "RUN_LOGOUT_CANCELLED: synthetic" } }));
   }
@@ -119,8 +119,8 @@ it("refuses commit with PROFILE_DUO_REENROL_BUSY while a worker holds a run or a
 it("refuses commit with PROFILE_DUO_REENROL_BUSY for an open write intent, a held Duo lease and a pending artifact", async () => {
   for (const facts of [{ writeIntents: [{ status: "attempting" }] }, { duoLeases: [{ state: "held" }] }, { pendingArtifacts: [{}] }]) {
     const f = await stagedRuntime();
-    const read = f.context.database.readProfileResourceCustody.bind(f.context.database);
-    const spy = vi.spyOn(f.context.database, "readProfileResourceCustody").mockImplementation(() => ({ ...read(), ...facts }) as ReturnType<typeof read>);
+    const read = f.context.database.custody.readProfileResourceCustody.bind(f.context.database);
+    const spy = vi.spyOn(f.context.database.custody, "readProfileResourceCustody").mockImplementation(() => ({ ...read(), ...facts }) as ReturnType<typeof read>);
     await assert.rejects(f.commit(), { code: "PROFILE_DUO_REENROL_BUSY" }, Object.keys(facts)[0]);
     spy.mockRestore();
     assertCommittable(f);
@@ -158,9 +158,9 @@ it("holds the profile closed after an unsettled commit effect: the selected cont
   assert.equal(f.runtime.storage.session.duoReenrolCommitHeld(f.active.profileId), true);
   assert.throws(() => f.runtime.storage.selectedContext(f.active.token), { code: "PROFILE_SESSION_STALE" });
   assert.throws(() => f.runtime.storage.assertCurrent(f.active.token), { code: "PROFILE_SESSION_STALE" });
-  const runs = f.context.database.readProfileResourceCustody().runs.length;
+  const runs = f.context.database.custody.readProfileResourceCustody().runs.length;
   assert.throws(() => f.startRun(), { code: "PROFILE_SESSION_STALE" });
-  assert.equal(f.context.database.readProfileResourceCustody().runs.length, runs);
+  assert.equal(f.context.database.custody.readProfileResourceCustody().runs.length, runs);
   assert.equal((await f.runtime.storage.session.readCurrentAuthority(f.active.token)).state, "refused");
   await assert.rejects(f.close(), { code: "RUNTIME_CUSTODY_UNCERTAIN" });
 });

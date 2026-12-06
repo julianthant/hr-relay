@@ -20,10 +20,10 @@ afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await 
 
 it("polls current lifecycle facts without collecting the profile closure inventory", async () => {
   const f = await settingsFixture(); cleanups.push(f.close);
-  const inventory = vi.spyOn(f.database, "readProfileResourceCustody").mockImplementation(() => {
+  const inventory = vi.spyOn(f.database.custody, "readProfileResourceCustody").mockImplementation(() => {
     throw new Error("lifecycle must not collect the closure inventory");
   });
-  const artifacts = vi.spyOn(f.database, "readManagedArtifactReferences").mockImplementation(() => {
+  const artifacts = vi.spyOn(f.database.custody, "readManagedArtifactReferences").mockImplementation(() => {
     throw new Error("lifecycle must not scan retained JSON for artifacts");
   });
   cleanups.push(() => { inventory.mockRestore(); artifacts.mockRestore(); });

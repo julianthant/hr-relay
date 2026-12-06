@@ -313,7 +313,7 @@ it.each([
   try {
     await importIsolatedProfileData(copy.admission, database, { source: { manifestPath: backup.manifestPath, binding: source.admission.profileBinding },
       destination: binding }, clock);
-    retained = database.dashboardHistory().authority.runs.get(imported.envelope.runId);
+    retained = database.history.dashboardHistory().authority.runs.get(imported.envelope.runId);
     expect(retained?.lifecycle).toMatchObject({ state: "terminal", outcome: "discarded" });
   } finally { database.close(); }
   await copy.closeController();
@@ -328,7 +328,7 @@ it.each([
         const native = AuthorityDatabase.open(admission, { path: copy.path, busyTimeoutMs: 250, migrationOwner: "seed-copy-test",
           openMode: "storage-doctor-read-only-no-migrate" }, clock);
         try {
-          const history = native.dashboardHistory();
+          const history = native.history.dashboardHistory();
           const { runs, notifications } = history.authority;
           using archive = openReadOnlyDatabase(historyArchivePath(copy.stateRoot), 250);
           const page = archive.prepare("SELECT * FROM timeline_events WHERE run_id=? ORDER BY cursor LIMIT ?");
