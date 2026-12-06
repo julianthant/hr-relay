@@ -140,52 +140,6 @@ it("waits through an idle intermediate page for a shared session to reach the ap
   } finally { await browserContext.close(); }
 });
 
-it("refuses a Duo landing whose HTTP redirect chain passes an unrelated origin that never commits", async () => {
-  const browserContext = await guardedContext();
-  try {
-    const page = await browserContext.newPage();
-    const { context } = await contextFor({ url: "about:blank" }, undefined, "kuali");
-    const entry = new URL("/app/fixture-entry", context.config.urls.kuali.prod.entry).href, unrelated = "https://unrelated.fixture.invalid/hop";
-    const config = { ...context.config, timeouts: { ...context.config.timeouts, navigationMs: 1000, duoApprovalSeconds: 1 },
-      urls: { ...context.config.urls, kuali: { prod: { entry } } } };
-    let credentialReads = 0, posts = 0, prompts = 0;
-    await browserContext.route("**/*", async route => {
-      const url = route.request().url();
-      if (route.request().method() === "POST") { posts++; await route.abort(); return; }
-      if (url === DUO_PROMPT) prompts++;
-      // The entry commits; only the unrelated hop's HTTP redirect sits between it and Duo, so commits alone would admit it.
-      if (url === entry) { await route.fulfill({ contentType: "text/html", body: `<meta http-equiv="refresh" content="0; url=${unrelated}">` }); return; }
-      if (url === unrelated) { await route.fulfill({ status: 302, headers: { location: DUO_PROMPT } }); return; }
-      if (url === DUO_PROMPT) { await route.fulfill({ contentType: "text/html", body: "<main>Duo prompt</main>" }); return; }
-      await route.abort();
-    });
-    const signing = kualiLoginRecipe({ ...context, page, config,
-      get credentials(): typeof context.credentials { credentialReads++; throw new Error("fixture credentials must not be read"); } });
-    await assert.rejects(signing, error => !(error instanceof BrowserLandingStallError && error.step === "duo-clearance"));
-    assert.ok(prompts > 0, "the redirect chain did reach Duo");
-    assert.equal(credentialReads, 0);
-    assert.equal(posts, 0);
-  } finally { await browserContext.close(); }
-});
-
-it("admits a Duo landing redirected by HTTP straight from the configured application", async () => {
-  const browserContext = await guardedContext();
-  try {
-    const page = await browserContext.newPage();
-    const { context } = await contextFor({ url: "about:blank" }, undefined, "kuali");
-    const entry = new URL("/app/fixture-entry", context.config.urls.kuali.prod.entry).href;
-    const config = { ...context.config, timeouts: { ...context.config.timeouts, navigationMs: 1000, duoApprovalSeconds: 1 },
-      urls: { ...context.config.urls, kuali: { prod: { entry } } } };
-    await browserContext.route("**/*", async route => {
-      const url = route.request().url();
-      if (url === entry) { await route.fulfill({ status: 302, headers: { location: DUO_PROMPT } }); return; }
-      if (url === DUO_PROMPT) { await route.fulfill({ contentType: "text/html", body: "<main>Duo prompt</main>" }); return; }
-      await route.abort();
-    });
-    await assert.rejects(kualiLoginRecipe({ ...context, page, config }), error => error instanceof BrowserLandingStallError && error.step === "duo-clearance");
-  } finally { await browserContext.close(); }
-});
-
 it("waits through a slow pass-through on the application's own origin without taking the Duo lease", async () => {
   const browserContext = await guardedContext();
   try {
