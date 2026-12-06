@@ -89,7 +89,7 @@ export const EXTRA_SQL = {
       diagnostic_snapshots: 3, exclusive_session_leases: 1, gate_results: 1, run_checkpoints: 4, run_delegations: 1, run_failures: 3, run_receipts: 2,
       run_references: 2, run_results: 4, run_search: 1, run_state_facts: 1, runs: 17, settings_snapshots: 2, write_intents: 3,
     },
-    dynamic: "4775391eb9e343cd2beb4fa472616e12b570b335da37f07e835761421b0d28b9",
+    dynamic: "0d0065e229e34c0c19e19e827c0b8ecea4b807e5eb082b3eb1fec7f23900133a",
   },
   [`${SQLITE}authority-database/flat-archive-inventory.ts`]: { reason: "Verifies the saved settings and fixed paths in a flat archive.", tables: { settings_snapshots: 1 } },
   [`${SQLITE}authority-database/flat-queued-run-cancellation.ts`]: { reason: "Invalidates the stopped native6 search projection after cancellation.", tables: { database_states: 1 } },
