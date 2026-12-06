@@ -64,7 +64,7 @@ function corruptFixture(database: DatabaseSync, sql: string, ...values: (string 
   finally { for (const trigger of triggers) database.exec(trigger.sql); }
 }
 async function reclassify(f: Fixture): Promise<void> {
-  const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+  const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
   try { await machine.stopped.reclassifyIncompleteProfileAsDraft(f.profileId); }
   finally { machine.release(); }
 }
@@ -74,7 +74,7 @@ for (const repeat of [false, true]) it(`prepares production settings initializat
     const database = new DatabaseSync(f.databasePath);
     try { initialize(database, repeat); } finally { database.close(); }
     const before = [f.databasePath, f.registryPath, f.keyPath, f.protectedPath].map(path => readFileSync(path));
-    const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+    const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     const child = machine.stopped.forStoppedIncompleteProfileInventory(f.profileId);
     try { assert.equal(AuthorityDatabase.stopped.readIncompleteOnboardingInventory(child).empty, true); }
     finally { child.release(); machine.release(); }
@@ -91,7 +91,7 @@ it("keeps initialization counts visible and uses the same eligibility for stoppe
     await convertHistoricalIncompleteProfileFixture(f);
     const sidecars = [join(f.profileRoot, "timeline.db"), join(f.profileRoot, "dashboard.db")];
     const sidecarBytes = sidecars.map(path => readFileSync(path));
-    const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+    const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     try {
       const child = machine.stopped.forStoppedIncompleteProfileInventory(f.profileId);
       try {

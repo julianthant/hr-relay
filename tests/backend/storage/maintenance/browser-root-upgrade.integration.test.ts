@@ -58,7 +58,7 @@ async function priorFixture() {
   const path = join(fixture.machine.stateRoot, "machine", "browser-roots.json");
   writeFileSync(path, JSON.stringify(document), { mode: 0o600 });
   await fixture.closeController();
-  let stopped = RuntimeAdmission.acquireStoppedMachineControlMaintenance(fixture.workspace, lifetime);
+  let stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(fixture.workspace, lifetime);
   const probes: string[] = [];
   const probe: BrowserProfileProbeFactory = input => ({ signal: input.signal, async probe(_root, directory) {
     const intent: unknown = JSON.parse(readFileSync(join(fixture.workspace, ".tracker", "control", "browser-root-upgrade.json"), "utf8"));
@@ -68,7 +68,7 @@ async function priorFixture() {
   } });
   return { ...fixture, lifetime, path, directory, document, request, probes, probe,
     get stopped() { return stopped; },
-    reopen() { stopped.release(); stopped = RuntimeAdmission.acquireStoppedMachineControlMaintenance(fixture.workspace, lifetime); },
+    reopen() { stopped.release(); stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(fixture.workspace, lifetime); },
     async cleanup() { stopped.release(); await lifetime.close(); rmSync(fixture.workspace, { recursive: true, force: true }); } };
 }
 
@@ -100,7 +100,7 @@ it("runs the forward conversion during real stopped startup before admitting cur
   try {
     f.stopped.release();
     await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock);
-    const machine = RuntimeAdmission.acquireMachine(f.workspace, "exclusive", f.lifetime);
+    const machine = RuntimeAdmission.issue.acquireMachine(f.workspace, "exclusive", f.lifetime);
     try { assert.equal(createBrowserRoots(machine).inventory().roots[0]?.directory, "browsers/onboarding/r1"); }
     finally { machine.release(); }
     assert.deepEqual(io.startupProbes, [f.directory]); assert.equal(io.moves, 1);

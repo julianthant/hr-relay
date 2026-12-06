@@ -14,7 +14,7 @@ export function openPreviewStore(workspace: string, lock: RuntimeLifetimeLock, c
     return { profile: PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired: true }) };
   }
   lock.initializeWorkspace(workspace, () => lock.assertStartupWorkspace(workspace));
-  const machine = RuntimeAdmission.fromInstallationLease(acquireInstallation(workspace, "shared", lock, {
+  const machine = RuntimeAdmission.issue.fromInstallationLease(acquireInstallation(workspace, "shared", lock, {
     machine: true, readonlyControl: true,
   }));
   cleanups.push(() => machine.release());

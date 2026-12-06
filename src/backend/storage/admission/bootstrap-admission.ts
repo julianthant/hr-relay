@@ -6,7 +6,7 @@ import { RuntimeAdmission } from "./admission.js";
 export function acquireEntrypointAdmission(workspace: string, mode: "shared" | "exclusive", lifetime: RuntimeLifetimeLock): RuntimeAdmission {
   if (!(lifetime instanceof RuntimeLifetimeLock)) throw new Error("runtime-lifetime-required");
   lifetime.assertHeld();
-  return RuntimeAdmission.acquireMachine(workspace, mode, lifetime);
+  return RuntimeAdmission.issue.acquireMachine(workspace, mode, lifetime);
 }
 
 export async function acquireDashboardEntrypointAdmission(browserClosure: ProfileBrowserClosure, workspace: string, mode: "shared" | "exclusive", lifetime: RuntimeLifetimeLock): Promise<RuntimeAdmission> {
@@ -20,7 +20,7 @@ export async function acquireDashboardEntrypointAdmission(browserClosure: Profil
     throw error;
   }
   admission.release();
-  const stopped = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime);
+  const stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime);
   try { await stopped.stopped.startCleanFlatStore(browserClosure); }
   catch (error) {
     if (hasUnprovedSourceClosure(error)) throw retainAuthoritySourceClosure([error], { admission: stopped });
@@ -33,5 +33,5 @@ export async function acquireDashboardEntrypointAdmission(browserClosure: Profil
 }
 
 function acquireDashboard(workspace: string, mode: "shared" | "exclusive", lifetime: RuntimeLifetimeLock): RuntimeAdmission {
-  return RuntimeAdmission.acquireDashboard(workspace, mode, lifetime);
+  return RuntimeAdmission.issue.acquireDashboard(workspace, mode, lifetime);
 }

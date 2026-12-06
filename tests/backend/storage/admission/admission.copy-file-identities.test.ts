@@ -15,7 +15,7 @@ vi.mock("../../../../src/backend/storage/private-path.js", async load => {
 it("verifies a database copy with exact high Windows path and descriptor identities", () => {
   const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "copy-exact-"))), path = join(root, "copy.db");
   const bytes = Buffer.from("synthetic read-only authority copy"); fs.writeFileSync(path, bytes, { mode: 0o600 });
-  const admission = RuntimeAdmission.syntheticFixture(join(root, "state.db"));
+  const admission = RuntimeAdmission.issue.syntheticFixture(join(root, "state.db"));
   const lstat = fs.lstatSync, fstat = fs.fstatSync;
   let changed = false, descriptors = 0;
   vi.spyOn(process, "platform", "get").mockReturnValue("win32");
@@ -43,7 +43,7 @@ it("keeps an async copy digest proof only for the exact checked file version", a
   const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "copy-version-"))), path = join(root, "copy.db");
   const bytes = Buffer.from("original");
   fs.writeFileSync(path, bytes, { mode: 0o600 });
-  const admission = RuntimeAdmission.syntheticFixture(join(root, "state.db"));
+  const admission = RuntimeAdmission.issue.syntheticFixture(join(root, "state.db"));
   const expected = createHash("sha256").update(bytes).digest("hex");
   try {
     const copy = await admission.copies.verifiedReadOnlyCopyAsync(path, expected);
