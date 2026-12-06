@@ -245,7 +245,8 @@ it("publishes peer OCR lookups without validating the change closure or material
       const commands = change.patch.replacement.actions.filter(action => action.kind === "command");
       assert.ok(commands.length > 0);
       for (const action of commands) assert.equal(action.expectedVersion, renewed.run.version);
-      assert.deepEqual(change.patch.replacement, surfaces().find(surface => surface.runId === claimedId));
+      // The served row is JSON, which drops undefined members.
+      assert.deepEqual(change.patch.replacement, JSON.parse(JSON.stringify(surfaces().find(surface => surface.runId === claimedId))));
       assert.equal(projection.health().state, "live");
     } finally { decode.mockRestore(); recordMembers.mockRestore(); stop(); }
   }

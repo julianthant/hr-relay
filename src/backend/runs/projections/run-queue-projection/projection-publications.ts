@@ -265,7 +265,9 @@ export class QueuePublications {
   /** The rows a day read served, as the subscriber now holds them; worker authority can publish a status before its spans arrive. */
   recordDay(day: string, surfaces: readonly PublishedSurface[]): void {
     for (const { runId, status, startedAt, row } of surfaces) {
-      if (searchPartitionDay(new Date(startedAt)) === day) this.#rows.set(runId, { status, surface: row });
+      if (searchPartitionDay(new Date(startedAt)) !== day) continue;
+      if (row !== undefined) this.#rows.set(runId, { status, surface: row });
+      else if (this.#rows.get(runId)?.status !== status) this.#rows.set(runId, { status });
     }
   }
 

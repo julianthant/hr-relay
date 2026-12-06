@@ -8,7 +8,7 @@ import { ProjectionDegradedError } from "../../commands/refusals.js";
 import type { FoldCursor, RunQueueProjectionHealth } from "./projection-types.js";
 
 /** A served row's identity, status and JSON: what main records as published from a day it did not build itself. */
-const PublishedSurfaceSchema = z.strictObject({ runId: RunIdSchema, status: QueueStatusSchema, startedAt: IsoInstantSchema, row: z.string().min(2) });
+const PublishedSurfaceSchema = z.strictObject({ runId: RunIdSchema, status: QueueStatusSchema, startedAt: IsoInstantSchema, row: z.string().min(2).optional() });
 export type PublishedSurface = z.infer<typeof PublishedSurfaceSchema>;
 
 const QueueRowBasisSchema = z.strictObject({ runId: RunIdSchema, status: QueueStatusSchema,
