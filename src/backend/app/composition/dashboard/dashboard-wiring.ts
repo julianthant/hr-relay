@@ -181,7 +181,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const artifactReader = createServerVerifiedArtifactReader({
     admission,
   });
-  await artifactReader.ready;
+  await Promise.all([artifactReader.ready, readLanes.ready]);
   const { intakeParser, intakeProjections, trustReads, runDetailDeps } = composeWriteSafety({ database, lifecycle, history, reader, stateRoot, projection, workerMembers, artifacts, artifactReader, readLanes, waitForLogBatch: logWriter.waitForPending, timeline: openMainThreadTimelineLog(history.authority.timelineEvents, stateRoot, admission.profileBinding, close => startupCleanups.push(requiredClosure(close))),
     operatorName: () => { assertCurrent(); return readAdmittedProfileIdentity(machineAdmission, admission).displayName; } });
   const explorerBoundary = composeExplorer({ clock, descriptorSetHash: setHash });
