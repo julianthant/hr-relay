@@ -1,6 +1,6 @@
 import { expect } from "@playwright/test";
 import { test } from "./fixtures.js";
-import { MOCK_DIST_DIR } from "./bundle.js";
+import { MOCK_DIST_DIR } from "../served-fixtures/bundle.js";
 import { startFixtureServer,type FixtureServer } from "../fixture-bff.js";
 import { FIXTURE_DESCRIPTOR_HASH } from "./fixture-identity.js";
 import { FIXTURE_DAY_WIRE } from "./fixture-queue.js";

@@ -314,6 +314,21 @@ describe("public repository privacy check", () => {
     } finally { rmSync(cwd, { recursive: true, force: true }); }
   });
 
+  it.each(["tests/data/workflow/private-input.txt", "tests/data", "Tests/Data/workflow/private-input.txt"])(
+    "refuses private test data staged at %s without reporting its path",
+    (path) => {
+      const cwd = mkdtempSync(join(tmpdir(), "relay-privacy-test-data-"));
+      try {
+        execFileSync("git", ["init", "-q"], { cwd });
+        const blob = execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd, input: "", encoding: "utf8" }).trim();
+        execFileSync("git", ["update-index", "--add", "--cacheinfo", `100644,${blob},${path}`], { cwd });
+        const result = spawnSync(process.execPath, ["--import", testProcessImport(), fileURLToPath(new URL("../../../scripts/verify/privacy.ts", import.meta.url))], { cwd, encoding: "utf8" });
+        assert.equal(result.status, 1, result.stderr);
+        assert.equal(result.stderr, '"tests/data/": private-test-data-path\n');
+      } finally { rmSync(cwd, { recursive: true, force: true }); }
+    },
+  );
+
   it("reads staged blobs, ignores untracked files, and returns deterministic value-free CLI failures", () => {
     const cwd = mkdtempSync(join(tmpdir(), "relay-privacy-"));
     try {

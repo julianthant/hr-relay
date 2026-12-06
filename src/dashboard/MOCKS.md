@@ -18,10 +18,9 @@ The state gallery is the one place every dashboard state is drawn. It replaced t
 
 The data the scenes used lives in `tests/support/`:
 
-- `tests/support/helpers/dashboard/mock-world/` holds the fixture BFF routes, the seeded services, the sample
-  workflow composition and the mock bundle proof (`bundle.ts`, `dist/mock-dashboard`). `app-entry.tsx` is the
-  mock build entry named by `vite.mocks.config.ts`; it sets the harness flag that `mockParam` in
-  `src/dashboard/app/mock-surfaces.ts` reads, so a served dashboard never shows a mock.
+- `tests/support/helpers/dashboard/mock-world/` holds fixture BFF routes, seeded services and the sample
+  workflow composition passed to the dashboard by tests. Fixture servers that serve built frontend files
+  validate the regular dashboard bundle through `tests/support/helpers/dashboard/served-fixtures/bundle.ts`.
 - `tests/support/fixtures/dashboard/workflow-mocks/` holds the mock workflow runs, queue, review and Records
   models. Nothing under `src/` imports either folder.
 

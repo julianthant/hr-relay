@@ -1,7 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { DASHBOARD_BUILD_IDENTITY_FILE, DashboardBuildIdentitySchema, assertDashboardBuildCurrent, computeDashboardBuildOutputDigest, dashboardBuildIdentityPath, dashboardBuildState, readDashboardBuildIdentity, writeDashboardBuildIdentity, type DashboardBuildIdentity } from "../../../../../src/backend/app/composition/dashboard/build-identity.js";
-import type * as BuildIdentityTypes from "../../../../../src/backend/app/composition/dashboard/build-identity.js";
-
+import { DASHBOARD_BUILD_COMMAND, DASHBOARD_BUILD_IDENTITY_FILE, DashboardBuildIdentitySchema, assertDashboardBuildCurrent, computeDashboardBuildOutputDigest, dashboardBuildIdentityPath, dashboardBuildState, readDashboardBuildIdentity, writeDashboardBuildIdentity, type DashboardBuildIdentity } from "../../../../../src/backend/app/composition/dashboard/build-identity.js";
 
 export type MockBundleStamp = DashboardBuildIdentity;
 
@@ -18,12 +16,9 @@ export type MockBundleProof =
   | { readonly proof: "working-tree" }
   | { readonly proof: "unverified"; readonly reason: string };
 
-export function createBundleSetup({ MOCK_REPO_ROOT, MOCK_DIST_DIR, bundleBuildInput, buildArguments, buildCommandLabel }: {
+export function createBundleSetup({ MOCK_REPO_ROOT, MOCK_DIST_DIR }: {
   MOCK_REPO_ROOT: string;
   MOCK_DIST_DIR: string;
-  bundleBuildInput: () => { buildScript?: BuildIdentityTypes.DashboardBuildCommand };
-  buildArguments: () => string[];
-  buildCommandLabel: () => string;
 }) {
   const MOCK_BUNDLE_STAMP_FILE = DASHBOARD_BUILD_IDENTITY_FILE;
 
@@ -41,7 +36,6 @@ export function createBundleSetup({ MOCK_REPO_ROOT, MOCK_DIST_DIR, bundleBuildIn
     const result = dashboardBuildState({
       distDir: input.distDir ?? MOCK_DIST_DIR,
       repoRoot: input.repoRoot ?? MOCK_REPO_ROOT,
-      ...bundleBuildInput(),
     });
     return result.state === "current"
       ? { state: "current", stamp: result.identity }
@@ -52,22 +46,21 @@ export function createBundleSetup({ MOCK_REPO_ROOT, MOCK_DIST_DIR, bundleBuildIn
     return assertDashboardBuildCurrent({
       distDir: input.distDir ?? MOCK_DIST_DIR,
       repoRoot: input.repoRoot ?? MOCK_REPO_ROOT,
-      ...bundleBuildInput(),
     });
   }
 
   function runBuildScript(repoRoot: string): void {
-    const result = spawnSync("npm", buildArguments(), {
+    const result = spawnSync("npm", ["run", "web:build"], {
       cwd: repoRoot,
       encoding: "utf8",
       shell: false,
     });
     if (result.error !== undefined) {
-      throw new Error(`${buildCommandLabel()} could not be started: ${result.error.message}`);
+      throw new Error(`${DASHBOARD_BUILD_COMMAND} could not be started: ${result.error.message}`);
     }
     if (result.status !== 0) {
       throw new Error([
-        `${buildCommandLabel()} failed with exit code ${String(result.status)}`,
+        `${DASHBOARD_BUILD_COMMAND} failed with exit code ${String(result.status)}`,
         result.stdout,
         result.stderr,
       ].join("\n"));

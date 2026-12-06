@@ -13,7 +13,6 @@ import {
 } from "./run-start-model.js";
 import type { RerunLaunchSource } from "./run-launch-model.js";
 import type { PdfRunDraft, PdfRunPicks } from "./run-start-pdfs.js";
-import type { WorkbookRowChoice } from "./run-workbook-rows-model.js";
 import { childStepViews, factDraft, includedRowCount, rowFieldsOpen, rowIncluded, preselectionBadge, retainedRowSteps, sourceTypedFacts, startRowsOf, type ManualRows, type StepRow } from "./run-steps-model.js";
 
 /** `sheetIds` holds at least one worksheet; more than one only where the workflow reads them all. */
@@ -43,7 +42,6 @@ export type LaunchDraft = Readonly<{
   referenceDrafts: Readonly<Record<string, ReferenceDraft>>;
   /** The optional check's picked spreadsheets: library id to the named version and the worksheets chosen in it. */
   checkPicks: Readonly<Record<string, CheckPick>>;
-  selectedWorkbookRows?: Readonly<{ source: string; choices: readonly WorkbookRowChoice[] }>;
   /** Declared launch fields by key; a field is absent until the operator picks it. */
   launchFields: Readonly<Record<string, string>>;
   valueDrafts: Readonly<Record<number, RerunValueDraft>>;
@@ -76,7 +74,7 @@ export type LaunchRequestInputs = Readonly<{
   typedValues: TypedInputDraft;
   rerunSource: RerunLaunchSource | undefined;
   pdf: Readonly<{ draft: PdfRunDraft | null; picks: PdfRunPicks; loading: boolean; error: string | null }>;
-  workbookRows: Readonly<{ state: string; fresh: boolean }>;
+  workbookRows: Readonly<{ state: string; rows: readonly string[] }>;
   library: Readonly<{ loading: boolean; refreshing: boolean; error: string | null; compatibility: unknown }>;
   spreadsheets: ReturnType<typeof namedSpreadsheets>;
   worksheetSources: readonly WorksheetSource[];
@@ -102,7 +100,7 @@ export function freshLaunchDraft(workflow: RunStartWorkflow | undefined, today?:
     text: "", typed: { workflowId: workflow?.workflowId ?? "", draft: typedDefaultsOf(workflow, today) }, sourceInputUnchanged: false,
     interruptedRerun: undefined, stepSelection: undefined, stepDrafts: {}, manualRows: [],
     priority: undefined, dryRunRequested: false, browserMode: "headed",
-    referenceSelections: {}, referenceDrafts: {}, checkPicks: {}, selectedWorkbookRows: undefined, launchFields: {},
+    referenceSelections: {}, referenceDrafts: {}, checkPicks: {}, launchFields: {},
     valueDrafts: {}, copiedOmissions: {},
   };
 }
@@ -242,14 +240,6 @@ export function pickCheck(draft: LaunchDraft, libraryId: string, pick: CheckPick
 
 export function removeCheck(draft: LaunchDraft, libraryId: string): LaunchDraft {
   return { ...draft, checkPicks: omit(draft.checkPicks, libraryId) };
-}
-
-export function selectWorkbookRows(draft: LaunchDraft, source: string, choices: readonly WorkbookRowChoice[]): LaunchDraft {
-  return { ...draft, selectedWorkbookRows: { source, choices } };
-}
-
-export function clearWorkbookRows(draft: LaunchDraft): LaunchDraft {
-  return { ...draft, selectedWorkbookRows: undefined };
 }
 
 const refusal = (code: Parameters<typeof createErrorCatalogFailure>[0]): Error =>

@@ -6,12 +6,21 @@ export const SHAPE_ARM_RULES = {
   valueExports: "shape/value-exports",
   componentHooks: "shape/component-hooks",
   componentProps: "shape/component-props",
+  effectHooks: "shape/effect-hooks",
+  timerCalls: "shape/timer-calls",
 } as const;
+
+export const SHAPE_RULE_FIXES: Readonly<Record<string, string>> = Object.freeze({
+  [SHAPE_ARM_RULES.effectHooks]: "Derive the value during render, move the subscription behind the shared hook that owns it, or use the store's own timing instead of an effect.",
+  [SHAPE_ARM_RULES.timerCalls]: "Derive the value during render, move the timer behind the shared hook that owns it, or use the store's own timing instead of a timer call.",
+});
 
 const VALUE_EXPORT_LIMIT = 15;
 const COMPONENT_HOOK_LIMIT = 8;
 const COMPONENT_PROP_LIMIT = 10;
 const REACT_WRAPPERS = new Set(["memo", "forwardRef"]);
+const EFFECT_HOOKS = new Set(["useEffect", "useLayoutEffect"]);
+const TIMER_FUNCTIONS = new Set(["setTimeout", "setInterval", "requestAnimationFrame", "requestIdleCallback"]);
 const JSX_RESULT_OPERATORS = new Set([ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken]);
 
 export function hasGenericFileName(file: string): boolean {
@@ -205,4 +214,35 @@ export function reactComponentFindings(cwd: string, files: readonly string[]): R
     [SHAPE_ARM_RULES.componentHooks]: hookFindings,
     [SHAPE_ARM_RULES.componentProps]: propFindings,
   };
+}
+
+function isDashboardSource(file: string): boolean {
+  return file.startsWith("src/dashboard/") && /\.[cm]?[jt]sx?$/u.test(file) && !/\.d\.[cm]?ts$/u.test(file);
+}
+
+function countCalls(source: ts.SourceFile, names: ReadonlySet<string>): number {
+  let count = 0;
+  function visit(node: ts.Node): void {
+    if (ts.isCallExpression(node) && names.has(calledName(node.expression) ?? "")) count++;
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return count;
+}
+
+export function effectAndTimerFindings(
+  cwd: string,
+  files: readonly string[],
+  read: (path: string) => string,
+): Record<string, Record<string, number>> {
+  const effects: Record<string, number> = {};
+  const timers: Record<string, number> = {};
+  for (const file of files.filter(isDashboardSource)) {
+    const parsed = ts.createSourceFile(file, read(resolve(cwd, file)), ts.ScriptTarget.Latest);
+    const effectCount = countCalls(parsed, EFFECT_HOOKS);
+    const timerCount = countCalls(parsed, TIMER_FUNCTIONS);
+    if (effectCount > 0) effects[file] = effectCount;
+    if (timerCount > 0) timers[file] = timerCount;
+  }
+  return { [SHAPE_ARM_RULES.effectHooks]: effects, [SHAPE_ARM_RULES.timerCalls]: timers };
 }
