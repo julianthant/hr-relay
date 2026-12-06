@@ -12,7 +12,7 @@ import { runRecordFromRow } from "../run-record-row.js";
 import type { readAppSettings } from "../settings-storage.js";
 
 type QueueChangePosition = Readonly<{ changeLogSeq: number; schemaCookie: number }>;
-export type QueueReadState = {
+type QueueReadState = {
   parents?: Readonly<{ position: QueueChangePosition; parents: DelegationAuthenticationMemo["parents"] }>;
 };
 

@@ -11,7 +11,7 @@ import type { createRunSummaries } from "../run-summaries.js";
 type SummaryQueries = ReturnType<typeof createRunSummaries>;
 type ChangePosition = Readonly<{ changeLogSeq: number; schemaCookie: number }>;
 
-export type RunSummaryReadState = {
+type RunSummaryReadState = {
   summaries?: SummaryQueries;
   calendar?: { position: ChangePosition; entries: Map<string, CalendarWire> };
 };

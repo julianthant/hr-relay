@@ -14,7 +14,6 @@ import { authenticateParkedWriteRecheck } from "../../../../rules/write-safety/p
 import { isFailedReadBack } from "../../../../rules/write-safety/write-authority-reason.js";
 import { WriteIntentRecordSchema, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
-import type { AuthorityDelegationOperations } from "../authority-repositories/connection.js";
 import type { NativeOrdinaryTable } from "../native-record-row.js";
 import { runRecordFromRow } from "../run-record-row.js";
 import type { readFailurePatternPage as readNativeFailurePatternPage } from "../run-search-index.js";
@@ -48,7 +47,7 @@ export type ActivityReadConnection = Readonly<{
   readRun: AuthorityRepositories["runs"]["get"];
   readParents: AuthorityRepositories["dependencies"]["parents"];
   retainedManifests(runId: string): readonly DelegationManifest[];
-  waitState(run: RunRecord): ReturnType<AuthorityDelegationOperations["readDelegationWaitState"]>;
+  waitState(run: RunRecord): ReturnType<AuthorityRepositories["dependencies"]["waitState"]>;
   workflows: ReturnType<typeof createRunSummaries>["workflows"];
   runIndex(index: "runs_day_idx" | "runs_workflow_day_idx"): string;
   assertSearchReady(): void;
