@@ -9,6 +9,7 @@ import { deriveRunStatus, panelKindOf } from "../../../rules/runs/run-status.js"
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { childTerminalSettlement } from "../../storage/sqlite/delegation-authority.js";
 import { finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
+import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { ocrChildRetryAvailable } from "../lifecycle/ocr-review-authority.js";
 import { aggregateMemberRetryAvailable } from "./run-retry.js";
 import type { RunDetailQueryDeps } from "./run-detail-types.js";
@@ -22,12 +23,13 @@ function filingSlot(repositories: Repositories, member: RunRecord) {
   const groups = repositories.dependencies.groups(member.envelope.runId).filter(({ manifest, group }) =>
     group.invocation.nodeId === "onbase-filing" && manifest.edgeId === "onbase-filing");
   const children = groups[0]?.group.children ?? [];
-  if (groups.length > 1 || children.length > 1) throw new Error("emergency-contact-filing-slot-ambiguous");
+  if (groups.length > 1 || children.length > 1) throw new RunContinuationRefusedError("emergency-contact-filing-slot-ambiguous");
   const slot = children[0];
   if (slot === undefined) return undefined;
-  if (finishedEmergencyContactFilingAncestors(repositories, slot.child)?.member.envelope.runId !== member.envelope.runId) {
-    throw new Error("emergency-contact-filing-slot-owner-mismatch");
-  }
+  // groups() validated the continuation; its member inherits the filing a source member already delegated.
+  const owners = new Set([member.envelope.runId, ...member.envelope.continuation?.sources.map(({ runId }) => runId) ?? []]);
+  const owner = finishedEmergencyContactFilingAncestors(repositories, slot.child)?.member.envelope.runId;
+  if (owner === undefined || !owners.has(owner)) throw new RunContinuationRefusedError("emergency-contact-filing-slot-owner-mismatch");
   return slot;
 }
 

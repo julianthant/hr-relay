@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, it } from "vitest";
 import { createEmergencyContactRetryWorld } from "../../../support/helpers/backend/emergency-contact-retry-world.js";
 import { createOperatorRunDetail } from "../../../../src/backend/app/composition/dashboard/run-detail.js";
@@ -7,7 +8,10 @@ import { createReceiptService } from "../../../../src/backend/runs/trust/receipt
 import { buildReceiptFailureSection } from "../../../../src/backend/runs/queries/run-detail/receipts-failures.js";
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
-import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
+import { FingerprintSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
+import { readMemberFiling } from "../../../../src/backend/runs/queries/emergency-contact-filing-presentation.js";
+import { RunContinuationRefusedError } from "../../../../src/backend/storage/sqlite/run-continuation.js";
+import { RunContinuationSchema } from "../../../../src/models/run/continuation.js";
 import { emergencyContactModule } from "../../../support/helpers/registered-workflows.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import { queueScopeWorkflow } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
@@ -167,6 +171,28 @@ describe("Emergency Contact filing presentation", () => {
     const detail = view.detail(replacement.envelope.runId);
     assert.equal(detail.childRetry, undefined);
     assert.equal(detail.filingAttempts?.stopAllowed, false);
+  });
+
+  it.each([true, false])("serves a continuation member the filing its source delegated and refuses a slot it does not own (continues the source: %s)", async continues => {
+    const f = await startBatch();
+    await settle(f);
+    const filing = failedFiling(f), source = f.current(filing.envelope.parent.runId), authority = f.database.authority;
+    const continued = continues ? source.envelope.runId : RunIdSchema.parse(randomUUID());
+    const member = { ...source, envelope: { ...source.envelope, runId: RunIdSchema.parse(randomUUID()), continuation: RunContinuationSchema.parse({
+      sources: [{ runId: continued, version: source.version, attempt: source.envelope.attempt, identityDigest: "a".repeat(64) }], checkpoints: [], gates: [] }) } };
+    // The replacement's retained groups are its source's, exactly as groups() merges a validated continuation.
+    const dependencies = new Proxy(authority.dependencies, { get: (target, key) => key !== "groups" ? Reflect.get(target, key)
+      : (runId: string, selection?: "current" | "retained") => target.groups(runId === member.envelope.runId ? source.envelope.runId : runId, selection) });
+    const repositories = new Proxy(authority, { get: (target, key) => key === "dependencies" ? dependencies : Reflect.get(target, key) });
+    const read = () => f.database.withAuthorityReadSnapshot(() => readMemberFiling(repositories, member));
+    if (!continues) {
+      assert.throws(read, (error: unknown) => error instanceof RunContinuationRefusedError && /filing-slot-owner-mismatch/u.test(error.message));
+      return;
+    }
+    const inherited = read();
+    assert.equal(inherited?.filing.state, "failed");
+    assert.equal(inherited.filing.current.runId, filing.envelope.runId);
+    assert.deepEqual(inherited.history, [filing.envelope.runId]);
   });
 
   it("withholds post-finish Retry from a failed filing whose Save was only previewed", async () => {

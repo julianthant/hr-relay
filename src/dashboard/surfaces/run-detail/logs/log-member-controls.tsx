@@ -8,24 +8,26 @@ import { queueRowTitle } from "../../queue/queue-model.js";
 import { LogActionButton, LogHeaderButton } from "./log-action-button.js";
 import type { LogSelection } from "./log-selection-model.js";
 
+/** A running batch member is paused or stopped from its own Logs, never from its queue row. Each shows only when the row serves it.
+ * A filing Retry replacement shows only Stop, while its attempt history allows it. */
 export function MemberRunControls({ selection, onAction, filingAttempts, controlsReady }: {
   selection: LogSelection; onAction?: DashboardActionHandler; filingAttempts?: RunDetailWire["filingAttempts"]; controlsReady?: boolean;
 }) {
   const { row } = selection;
   if (row.parent === null) return null;
-  const filing = row.parent.filing !== undefined;
-  if (!filing && row.status !== "running") return null;
+  const replacement = row.parent.filing !== undefined && filingAttempts !== undefined
+    && filingAttempts.attempts.length > 1 && filingAttempts.currentRunId === row.runId;
+  if (!replacement && row.status !== "running") return null;
   const title = queueRowTitle(row);
   const target = { runId: row.runId, expectedVersion: row.rowRevision };
-  const pause = filing ? undefined : row.actions.find(action => action.kind === "command" && action.command === "pause");
+  const pause = replacement ? undefined : row.actions.find(action => action.kind === "command" && action.command === "pause");
   const stop = row.actions.find(action => action.kind === "command" && action.command === "cancel");
-  const canStop = !filing || filingAttempts?.stopAllowed === true && filingAttempts.currentRunId === row.runId
-    && filingAttempts.attempts.at(-1)?.version === row.rowRevision;
+  const canStop = !replacement || filingAttempts?.stopAllowed === true && filingAttempts.attempts.at(-1)?.version === row.rowRevision;
   const run = (action: typeof stop) => { if (action !== undefined) void onAction?.(action, target); };
   return <>
     {pause !== undefined && <LogHeaderButton label={`Pause ${title}`} icon={<Pause aria-hidden className="size-4" />} onClick={() => run(pause)} />}
-    {stop !== undefined && canStop && <LogHeaderButton label={filing ? "Stop OnBase filing" : `Stop ${title}`}
-      disabled={filing && !controlsReady} icon={<Square aria-hidden className="size-4" />} onClick={() => run(stop)} />}
+    {stop !== undefined && canStop && <LogHeaderButton label={replacement ? "Stop OnBase filing" : `Stop ${title}`}
+      disabled={replacement && !controlsReady} icon={<Square aria-hidden className="size-4" />} onClick={() => run(stop)} />}
   </>;
 }
 

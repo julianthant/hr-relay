@@ -110,7 +110,7 @@ afterEach_m0(_afterEachFixture1);
     } finally { await act_m0(async () => root.unmount()); host.remove(); }
   });
 
-  it_m0('offers Stop OnBase filing only on the current served attempt revision and never Pause', async () => {
+  it_m0('offers only Stop OnBase filing on the current retry attempt revision and keeps Pause and Stop on an original in-flight filing', async () => {
     const { QUEUE, RUN_2 } = createDashboardModelFixtures();
     const pause = { key: 'pause', label: 'Pause run', intent: 'neutral', icon: 'pause', placement: ['menu'], kind: 'command', command: 'pause', expectedVersion: 1 };
     const row = QueueSurfaceWireSchema.parse({ ...QUEUE, actions: [...QUEUE.actions, pause], parent: queueParentFixture(RUN_2, {
@@ -131,10 +131,15 @@ afterEach_m0(_afterEachFixture1);
       assert_m0.deepEqual(onAction.mock.calls.map(([action, target]) => [action.kind === 'command' ? action.command : action.kind, target]), [['cancel', { runId: row.runId, expectedVersion: row.rowRevision }]]);
       await render(row, history, false);
       assert_m0.equal(host.querySelector('button')?.disabled, true);
-      for (const stale of [{ ...history, stopAllowed: false }, { ...history, currentRunId: earlier.runId, attempts: [current, { ...earlier, attempt: PositiveIntSchema.parse(3) }] },
-        { ...history, attempts: [earlier, { ...current, version: RowRevisionSchema.parse(row.rowRevision + 1) }] }, undefined]) {
+      for (const stale of [{ ...history, stopAllowed: false }, { ...history, attempts: [earlier, { ...current, version: RowRevisionSchema.parse(row.rowRevision + 1) }] }]) {
         await render(row, stale);
         assert_m0.deepEqual(labels(), []);
+      }
+      await render({ ...row, status: 'failed' }, { ...history, currentRunId: earlier.runId, attempts: [current, { ...earlier, attempt: PositiveIntSchema.parse(3) }] });
+      assert_m0.deepEqual(labels(), []);
+      for (const original of [undefined, { currentRunId: row.runId, stopAllowed: false, attempts: [current] }]) {
+        await render(row, original);
+        assert_m0.deepEqual(labels().map(label => label?.split(' ')[0]), ['Pause', 'Stop']);
       }
       await render(native);
       assert_m0.deepEqual(labels().map(label => label?.split(' ')[0]), ['Pause', 'Stop']);

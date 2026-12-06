@@ -53,7 +53,7 @@ Briefs, receipts, and task evidence live in the main checkout's gitignored `.wor
 
 `src/backend/runs/queries/run-detail/ucpath-findings.ts` verifies retained registered-task findings, their held-check acknowledgement and closed recovery activity for a parked termination. `runtime/writes/recovery-activity.ts` runs that read within the existing bounded session/capture owner. `src/models/dashboard/ucpath-findings.ts` owns the wire shape; `src/dashboard/surfaces/run-detail/logs/ucpath-found-model.ts` maps it into the existing table. Pending selector provenance grants no resolution authority.
 
-`src/models/dashboard/run-detail.ts` composes the Run Detail response and exposes the timeline, identity gate, parked write, captures, and Logs schemas in `src/models/dashboard/run-detail/`.
+`src/models/dashboard/run-detail.ts` composes the Run Detail response and exposes the timeline, identity gate, parked write, captures, filing attempts and Logs schemas in `src/models/dashboard/run-detail/`.
 
 `src/models/ocr/review-record.ts` owns canonical record fields and operator-added source provenance shared by review revisions, OCR commands and approved members; the leaf schema keeps workbook reference models independent of review graph initialization.
 
@@ -205,6 +205,7 @@ Paths in this table are relative to `src/backend/`.
 | `src/models/ui/ucpath-hire.ts` | Hire targets, complete findings, staged wizard states, permanent keys and independently verified filing proofs. Each hire task contract lives in its canonical `models/systems/ucpath/<task>.ts` file; `hire-contract.ts` shares read/subject metadata. `backend/systems/ucpath/driver/hire-operation.ts` and `hire-ui-registry.ts` own the hire browser family; `rules/ucpath/hire-verdict.ts` refuses incomplete or uncertain discovery. |
 | `src/models/ui/i9-creation.ts` | Separate profile and remote-record targets, staged states, permanent keys and saved-effect proofs. `backend/systems/i9/driver/creation-operation.ts` owns their browser operations; the I-9 store binds their prepare, commit, probe and verification tasks. |
 | `src/rules/runs/run-timeline-owner.ts` | Recorded node ownership shared by Queue, Run Detail, Assistant Logs and committed live notes. |
+| `src/models/dashboard/worker-browser.ts` | Worker card browser session and browser requirement wire shapes, embedded by the worker cards in `projection.ts`. |
 | `src/models/dashboard/queue-parent.ts` | Queue visibility classification shared by native summaries, projections and browser consumers. Queue surfaces carry one nullable parent fact; stored run shapes remain scheduling authority. |
 | `src/models/dashboard/activity.ts` | Activity report, volume, AS1 report selection, and AP1 population, browse and export schemas. |
 | `src/rules/activity/` | `activity-volume.ts` owns the calendar limits and instant grammar used to build reporting periods and buckets. `activity-time-zone.ts` validates reporting zones. `activity-stats.ts` derives report statistics and display text. |

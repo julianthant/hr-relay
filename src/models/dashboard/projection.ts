@@ -9,9 +9,9 @@ import { WorkerSetupRefusalCodeSchema } from "../run/worker-control.js";
 /** The two worker vocabularies are IMPORTED, not mirrored; the queue's priority enum is a copy only because the envelope module reaches a checkpoint module. */
 import { ActionDescriptorWireSchema } from "./actions.js";
 import { RunSessionOriginSchema } from "../run/session.js";
+import { WorkerBrowserRequirementsWireSchema, WorkerBrowserWireSchema } from "./worker-browser.js";
 import {
   ActorIdSchema,
-  BrowserSessionIdSchema,
   BrowserSystemIdSchema,
   FingerprintSchema,
   IsoInstantSchema,
@@ -63,11 +63,20 @@ const RunFactWireSchema = z.strictObject({
 
 /** A run this row DELEGATED TO and is waiting on; the chip needs where to jump, what to call it, and what it is doing, so the wire carries all three. */
 const LinkedRunWireSchema = z.strictObject({
-  runId: RunIdSchema, partitionDay: LocalDateSchema,
-  workflowId: WorkflowIdSchema, label: z.string().min(1),
-  panelKind: PanelKindSchema, status: QueueStatusSchema,
+  runId: RunIdSchema,
+  partitionDay: LocalDateSchema,
+  workflowId: WorkflowIdSchema,
+  label: z.string().min(1),
+  panelKind: PanelKindSchema,
+  status: QueueStatusSchema,
 });
-export const QueueParentWireSchema = QueueParentSchema.extend({ ...LinkedRunWireSchema.shape, title: z.string().min(1), filing: z.strictObject({ rootWorkflowId: WorkflowIdSchema }).optional() });
+
+export const QueueParentWireSchema = QueueParentSchema.extend({
+  ...LinkedRunWireSchema.shape,
+  title: z.string().min(1),
+  filing: z.strictObject({ rootWorkflowId: WorkflowIdSchema }).optional(),
+});
+
 export const QueueMemberTargetSchema = z.discriminatedUnion("section", [
   LinkedRunWireSchema.extend({ section: z.literal("logs") }),
   LinkedRunWireSchema.extend({ section: z.literal("review"), record: DelegatedRecordRefSchema }),
@@ -77,7 +86,8 @@ export const FilingAttemptLinkSchema = LinkedRunWireSchema.extend({
 });
 const MemberFilingSchema = z.strictObject({
   state: z.enum(["queued", "filing", "retry-queued", "retrying", "failed", "review", "verification", "cancelled", "filed", "filed-after-stop", "previewed"]),
-  saveLabel: z.enum(["Saved", "Already present", "Save previewed"]).optional(), current: FilingAttemptLinkSchema,
+  saveLabel: z.enum(["Saved", "Already present", "Save previewed"]).optional(),
+  current: FilingAttemptLinkSchema,
 });
 const MemberPresentationFields = {
   title: z.string().min(1), status: QueueStatusSchema,
@@ -120,7 +130,8 @@ export const QueueMemberSelectionSchema = z.discriminatedUnion("kind", [
 ]);
 export type QueueMemberSelection = z.infer<typeof QueueMemberSelectionSchema>;
 export const QueueRecordMembersSchema = z.strictObject({
-  members: z.array(z.discriminatedUnion("kind", [QueueRecordMemberSchema, QueueReadingMemberSchema, QueuePageFailureMemberSchema])), runIds: z.array(RunIdSchema),
+  members: z.array(z.discriminatedUnion("kind", [QueueRecordMemberSchema, QueueReadingMemberSchema, QueuePageFailureMemberSchema])),
+  runIds: z.array(RunIdSchema),
 }).superRefine((presentation, context) => {
   const ids = new Set(presentation.runIds);
   const keys = presentation.members.map(member => member.kind === "record" ? `${member.record.runId}/${member.record.recordId}`
@@ -133,6 +144,7 @@ export const QueueRecordMembersSchema = z.strictObject({
 export type QueueRecordMembers = z.infer<typeof QueueRecordMembersSchema>;
 export type QueueRecordMember = QueueRecordMembers["members"][number];
 export type QueueMemberTarget = z.infer<typeof QueueMemberTargetSchema>;
+
 /** The run's scheduling class, read from the run envelope (its one home); a deliberate MIRROR kept member-for-member identical by the mirror joint. */
 export const QueuePrioritySchema = z.enum(["interactive", "bulk"]);
 
@@ -157,7 +169,8 @@ export const RunWarningsWireSchema = z.discriminatedUnion("state", [
 ]);
 
 export const QueueBusinessOutcomeSchema = z.strictObject({
-  label: z.string().min(1), tone: z.enum(["success", "warning", "neutral"]),
+  label: z.string().min(1),
+  tone: z.enum(["success", "warning", "neutral"]),
 });
 export type QueueBusinessOutcome = z.infer<typeof QueueBusinessOutcomeSchema>;
 
@@ -412,36 +425,6 @@ export const WorkflowCountWireSchema = z.strictObject({
     });
   }
 });
-/** Current session identity plus dated resource-owner observation. Historical spans
- * without an observation remain explicitly unverified; URLs and private profile paths are not served. */
-export const WorkerBrowserWireSchema = z.strictObject({
-  sessionId: BrowserSessionIdSchema,
-  system: BrowserSystemIdSchema,
-  openedAt: IsoInstantSchema,
-  observation: z.discriminatedUnion("state", [
-    z.strictObject({ state: z.literal("present"), health: z.enum(["starting", "authenticated", "unknown", "failed"]), observedAt: IsoInstantSchema,
-      instance: z.string().optional(), browserMode: z.enum(["headed", "headless"]), configFingerprint: FingerprintSchema }),
-    z.strictObject({ state: z.literal("unavailable"), reason: z.string().min(1) }),
-  ]).optional(),
-  /** needs-duo: this worker holds the live Duo lease for the system; signed-out is never served without recorded authentication history. */
-  signIn: z.enum(["signed-in", "signing-in", "needs-duo", "signed-out", "unknown"]).optional(),
-});
-
-/** The browser systems a worker for this workflow may need, independently of whether any session is open yet; this block is descriptor authority, and optional is read-forward compatibility only. */
-export const WorkerBrowserRequirementsWireSchema = z.discriminatedUnion("state", [
-  z.strictObject({
-    state: z.literal("present"),
-    systems: z.array(BrowserSystemIdSchema).superRefine((systems, context) => {
-      if (new Set(systems).size !== systems.length) {
-        context.addIssue({ code: "custom", message: "worker browser requirement systems must be unique" });
-      }
-    }),
-    /** Required systems with no open, authenticated session. */
-    missing: z.array(BrowserSystemIdSchema).optional(),
-  }),
-  z.strictObject({ state: z.literal("unavailable"), reason: z.string().min(1) }),
-]);
-
 /** The member fence a worker command cites: the pool member's lifetime in this boot (null before its first spawn) and its version. */
 export const WorkerMemberBasisSchema = z.strictObject({ lifetimeId: z.uuid().nullable(), version: z.number().int().nonnegative() });
 export type WorkerMemberBasis = z.infer<typeof WorkerMemberBasisSchema>;

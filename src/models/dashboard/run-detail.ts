@@ -51,8 +51,9 @@ import {
   RunDetailSectionSchema,
   wireResourceSchema,
 } from "./primitives.js";
-import { FilingAttemptLinkSchema, QueueStatusSchema } from "./projection.js";
+import { QueueStatusSchema } from "./projection.js";
 import { CaptureListSchema, RunCaptureAvailabilityWireSchema } from "./run-detail/captures.js";
+import { FilingAttemptsSchema, refineChildRetryAndFiling } from "./run-detail/filing-attempts.js";
 import { IdentityGateDetailWireSchema } from "./run-detail/identity-gate.js";
 import { NotePageSchema, ObservedLogRowWireSchema } from "./run-detail/logs.js";
 import { ParkedWriteDetailWireSchema } from "./run-detail/parked-write.js";
@@ -107,20 +108,19 @@ export const OutcomeWireSchema = z.discriminatedUnion("state", [
     rehearsal: z.literal(true).optional(),
   }).superRefine((outcome, context) => {
     if (outcome.rehearsal === true && outcome.result === "verified-done") {
-      context.addIssue({ code: "custom", path: ["result"],
-        message: "a rehearsal cannot be verified-done; that result names an independently verified real completion" });
+      context.addIssue({
+        code: "custom",
+        path: ["result"],
+        message: "a rehearsal cannot be verified-done; that result names an independently verified real completion",
+      });
     }
   }),
 ]);
 const ContextSummaryWireSchema = z.strictObject({
   dataFacts: z.number().int().nonnegative(),
-  evidenceFacts: z.number().int().nonnegative(), attempts: z.number().int().positive(),
+  evidenceFacts: z.number().int().nonnegative(),
+  attempts: z.number().int().positive(),
 });
-const FilingAttemptsSchema = z.strictObject({
-  currentRunId: RunIdSchema, attempts: z.array(FilingAttemptLinkSchema.pick({ runId: true, partitionDay: true, attempt: true, version: true })).min(1), stopAllowed: z.boolean(),
-}).refine(({ currentRunId, attempts }) => attempts.at(-1)?.runId === currentRunId
-  && new Set(attempts.map(attempt => attempt.runId)).size === attempts.length
-  && attempts.every((attempt, index) => index === 0 || attempt.attempt > (attempts[index - 1]?.attempt ?? 0)), "filing attempts must identify the ordered slot history");
 
 function sectionsCompatible(panelKind: z.infer<typeof PanelKindSchema>, sections: readonly z.infer<typeof RunDetailSectionSchema>[]): boolean {
   if (panelKind === "run" || panelKind === "member") return !sections.includes("review") && !sections.includes("people");
@@ -144,7 +144,8 @@ export const RunDetailWireSchema = z.strictObject({
   gate: GateDecisionWireSchema,
   outcome: OutcomeWireSchema,
   cancellation: z.strictObject({
-    title: z.literal("Run cancelled"), at: IsoInstantSchema,
+    title: z.literal("Run cancelled"),
+    at: IsoInstantSchema,
     requestedBy: z.enum(["operator", "parent", "unavailable"]),
     outcome: z.enum(["You cancelled this run.", "This run was cancelled when its parent was stopped.", "This run was cancelled."]),
   }).optional(),
@@ -156,6 +157,7 @@ export const RunDetailWireSchema = z.strictObject({
     expectedVersion: RowRevisionSchema, intent: z.literal("neutral"), icon: z.literal("retry"), placement: z.array(z.literal("banner")).length(1),
   }).optional(),
   filingAttempts: FilingAttemptsSchema.optional(),
+  /** When the pause was recorded; the Paused card is stamped with it. */
   pausedAt: IsoInstantSchema.optional(),
   /** A run paused before its first claim has no action rows; its recorded instants stand in for them. */
   heldBeforeStart: z.strictObject({ queuedAt: IsoInstantSchema, pausedAt: IsoInstantSchema }).optional(),
@@ -163,6 +165,7 @@ export const RunDetailWireSchema = z.strictObject({
   captures: RunCaptureAvailabilityWireSchema.optional(),
     /* The timeline steps this run OMITTED at start, by descriptor key; their typed values are served on each step's `typedValues`. */
   omittedSteps: z.array(TimelineCategoryKeySchema).min(1).optional(),
+    /* The run-level decision (member retry, paused, stalled, cancelling); run controls send the queue row's own descriptors. */
   decision: RunDecisionWireSchema.optional(),
   settledSaveDecision: RunDecisionWireSchema.refine(decision =>
     (decision.type === "write-parked" || decision.type === "write-unknown") && decision.answer?.evidence !== undefined).optional(),
@@ -178,15 +181,7 @@ export const RunDetailWireSchema = z.strictObject({
     context.addIssue({ code: "custom", path: ["cancellation"], message: "cancellation requires the cancelled run's recorded time and requester" });
   }
   refineDecisionActions(detail.decision, detail.childRetry === undefined ? [] : [detail.childRetry], context, ["decision"]);
-  if (detail.childRetry !== undefined && (detail.header.parentRunId === undefined || !(detail.header.status === "failed"
-    || detail.header.status === "cancelled" && detail.filingAttempts?.currentRunId === detail.runId)
-    || detail.childRetry.expectedVersion !== detail.rowRevision)) {
-    context.addIssue({ code: "custom", path: ["childRetry"], message: "child retry requires the exact failed run or current stopped filing revision" });
-  }
-  if (detail.filingAttempts !== undefined && (detail.header.workflowId !== "onbase" || !detail.filingAttempts.attempts.some(attempt =>
-    attempt.runId === detail.runId && attempt.version === detail.rowRevision && attempt.attempt === detail.header.attempt))) {
-    context.addIssue({ code: "custom", path: ["filingAttempts"], message: "filing history must include the exact selected attempt" });
-  }
+  refineChildRetryAndFiling(detail, context);
   if (detail.runId !== detail.header.runId) {
     context.addIssue({ code: "custom", path: ["header", "runId"], message: "run detail and header identities must match" });
   }
@@ -201,10 +196,14 @@ export const RunDetailWireSchema = z.strictObject({
   }
     /* A run that read a step from an operator's form is not a verified completion, exactly as a rehearsal is not; structural, so no producer can serve the two together. */
   if (detail.omittedSteps !== undefined && detail.outcome.state === "terminal" && detail.outcome.result === "verified-done") {
-    context.addIssue({ code: "custom", path: ["outcome", "result"],
-      message: "a run with an omitted step cannot be verified-done; nothing verified the values typed in its place" });
+    context.addIssue({
+      code: "custom",
+      path: ["outcome", "result"],
+      message: "a run with an omitted step cannot be verified-done; nothing verified the values typed in its place",
+    });
   }
 });
+
 const ReviewRecordWireSchema = z.strictObject({
   recordId: ReviewRecordIdSchema,
   runId: RunIdSchema,
