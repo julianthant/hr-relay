@@ -34,7 +34,7 @@ function browserSessionInterface(openTab: () => Promise<FakeTab> = async () => f
     },
   });
   const signal = new AbortController().signal;
-  return { host, processes, launched, deadlines, clock, request: { browserMode: "headless", signal, fingerprint: "test-identity", owner: "worker-one",
+  return { host, processes, launched, deadlines, clock, request: { browserMode: "headless", signal, fingerprint: "test-identity", signIn: "sign-in-one", acquireMs: 60_000, owner: "worker-one",
     config: { features: { duoWebAuthn: true }, paths: { duoExtensionDir: "extension" } } } as const };
 }
 
@@ -165,6 +165,24 @@ it("relaunches after a changed sign-in only once the other workers' tabs drain",
     assert.equal(processes[0]?.closed, true);
     assert.equal(processes.length, 2, "the new sign-in starts a new launch, which resets a profile whose stored sign-in changed");
     assert.notEqual(fresh.tab, old.tab);
+    await fresh.release({ closeTab: false });
+  } finally { await host.close(); }
+});
+
+it("holds the first tab of another system after a credential change until the old sign-in's tabs drain", async () => {
+  const { host, processes, request } = browserSessionInterface();
+  try {
+    const held = await host.acquire({ ...request, system: "ucpath" });
+    let queued = false;
+    const kuali = host.acquire({ ...request, owner: "worker-two", signIn: "sign-in-two", system: "kuali", waiting: () => { queued = true; } });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(queued, true, "a system never opened in this profile still waits instead of inheriting the old account's SSO cookies");
+    held.assertCurrent();
+    assert.equal(processes.length, 1);
+    await held.release({ closeTab: false });
+    const fresh = await kuali;
+    assert.equal(processes[0]?.closed, true);
+    assert.equal(processes.length, 2, "the changed sign-in starts a new launch");
     await fresh.release({ closeTab: false });
   } finally { await host.close(); }
 });

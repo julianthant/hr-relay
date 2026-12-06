@@ -360,13 +360,15 @@ workflow profile is discarded, the dashboard checks that the worker is running a
 run or a browser control the dashboard sent it and still awaits. The workflow, with its delegated
 children, must open the system. Chromium launches with the settings the claimed run retained; a
 control uses the active settings. After waiting for a busy tab the dashboard checks the same claim
-again and refuses the tab when it changed. A request whose launch settings or `browserSignInFingerprint`
+again and refuses the tab when it changed. A request whose launch settings, profile-wide sign-in
+(credentials and Duo identity, checked before any tab of any system) or `browserSignInFingerprint`
 differ retires the running Chromium: it opens no new tab, other workers keep theirs, and it stops once
 they detach. The next launch then deletes a profile whose stored sign-in changed. With
 `features.duoWebAuthn=false` the host loads no extension and starts no broker, so the manual Duo
 prompt runs in the tab. A second UCPath attachment waits for the current one to settle. Other
-systems open another tab for each concurrent run. A waiting open reports itself every five seconds,
-and the worker extends its acquisition deadline each time. A worker never waits on a tab it holds
+systems open another tab for each concurrent run. A waiting open reports itself every five seconds, or
+every half of its acquisition budget when that is shorter, and the worker extends its acquisition
+deadline each time. A worker never waits on a tab it holds
 itself; that request is refused. A failed tab open retires the Chromium instead of closing it. The Fast Duo
 broker checks the durable ceremony lease against the attached worker, system and generation, and
 accepts Duo requests only from the native tab the host identified when it opened that tab. A Duo
@@ -566,7 +568,9 @@ once more under that same gate. A second refusal fails with the profile named; a
 
 With the shared Chromium, `discardProfile` deletes the workflow profile only when no tab is attached.
 While other workers hold tabs it clears only Duo's cookies. The recovering worker holds the Duo
-ceremony lease, so no attached tab is inside a ceremony.
+ceremony lease, so no attached tab is inside a ceremony. The removal reads and expires cookies over
+the CDP pipe's private request channel, so the dashboard's protocol diagnostics never carry a
+cookie. A removal Chromium does not answer within `browser.closeProofMs` is refused as unproved.
 
 `PlaywrightWorkerSessionFactory.discardProfile` delegates removal of the admitted directory to
 the browser-root owner, which verifies native exclusion before cleanup.

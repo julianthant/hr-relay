@@ -41,6 +41,8 @@ interface TabConnection {
 /** The shared Chromium the server hands tabs from; `workflowChromium` in production. */
 export interface WorkflowBrowserChromium<Tab extends HostTab> {
   readonly profileDirectory: string;
+  /** The profile-wide sign-in a launch records for the profile, read from the current protected credentials. */
+  signIn(config: Config): string;
   launch(mode: BrowserPresentationMode, config: Config): Promise<Readonly<{ openTab(): Promise<Tab>; clearDuoState(): Promise<void>; close(): Promise<void>; onDisconnect(callback: () => void): void }>>;
   attach(tab: Tab, input: Readonly<{ deliver(message: object): void; disconnected(): void }>): Promise<TabConnection>;
   startDuo(tab: Tab, config: Config, scope: DuoCeremonyScope): Promise<Readonly<{ stop(): Promise<void> }>>;
@@ -85,7 +87,7 @@ export function createWorkflowBrowserServer(options: Parameters<typeof workflowC
 export function serveWorkflowBrowser<Tab extends HostTab>(options: Options<Tab>) {
   const { chrome } = options;
   const host: Host<Tab> = createSharedBrowserHost<Tab, Config>({ clock: options.clock, scheduler: options.scheduler, onFault: options.onFault,
-    launch: (mode, config) => chrome.launch(mode, config), closeTab: (tab, closeMain) => chrome.closeTab(tab, closeMain),
+    launch: async (mode, config) => boundedRecovery(options, await chrome.launch(mode, config)), closeTab: (tab, closeMain) => chrome.closeTab(tab, closeMain),
     singleTab: system => system === "ucpath" }); // One UCPath session per profile; a second UCPath run waits for the tab.
   const peers = new Set<() => Promise<void>>();
   const failures: unknown[] = [];
@@ -181,6 +183,7 @@ class WorkerBrowserPeer<Tab extends HostTab> {
     const { authorize } = this.#services.options, workerId = this.#services.peer.workerId;
     const { config, identity } = authorize(workerId, operation.system);
     const lease = await this.#services.host.acquire({ ...operation, config, signal, owner: workerId,
+      signIn: this.#services.options.chrome.signIn(config), acquireMs: config.timeouts.sessionAcquireMs,
       waiting: () => { this.#send({ kind: "workflow-browser-waiting", id }); } });
     try {
       signal.throwIfAborted();
@@ -300,6 +303,13 @@ async function stopCeremony(entry: Attachment<HostTab>): Promise<void> {
   delete entry.admit;
   await (await entry.duo)?.stop();
   delete entry.duo;
+}
+
+/** A Duo cookie removal Chromium never answers is refused as unproved at the close-proof deadline, so peer closure can proceed. */
+function boundedRecovery<Tab extends HostTab>(options: Options<Tab>, browser: Awaited<ReturnType<WorkflowBrowserChromium<Tab>["launch"]>>) {
+  return Object.freeze({ openTab: () => browser.openTab(), close: () => browser.close(), onDisconnect: (callback: () => void) => { browser.onDisconnect(callback); },
+    clearDuoState: () => withinDeadline(options, { work: browser.clearDuoState(), deadlineMs: options.config.browser.closeProofMs,
+      failure: () => new BrowserSessionClosureUnprovedError([], "Shared browser Duo state removal exceeded its deadline") }) });
 }
 
 function closeProved(entry: Attachment<HostTab>, closeTab: boolean, options: Options<HostTab>): Promise<void> {

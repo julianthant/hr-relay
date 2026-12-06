@@ -1,6 +1,6 @@
 import type { ConnectOverCDPTransport } from "playwright";
 import { z } from "zod";
-import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
+import { JsonValueSchema, type JsonObject, type JsonValue } from "../../../rules/validation/canonical-json.js";
 
 const parameters = z.record(z.string(), JsonValueSchema);
 export const WorkerCdpCommandSchema = z.strictObject({
@@ -57,6 +57,8 @@ const CONTEXT_WIDE_NETWORK = new Set(["Network.clearBrowserCache", "Network.clea
   "Network.getAllCookies", "Network.setCookie", "Network.setCookies"]);
 const COOKIE_READS = new Set(["Storage.getCookies", "Network.getCookies"]);
 const Cookies = z.array(z.record(z.string(), JsonValueSchema));
+// The fields that name a stored cookie, so a replacement with a past expiry removes exactly that cookie.
+const COOKIE_KEY = ["name", "domain", "path", "secure", "httpOnly", "sameSite", "partitionKey"] as const;
 
 function ownsTarget(scope: Scope, target: unknown): boolean {
   return typeof target === "string" && (target === scope.targetId || [...scope.sessions.values()].includes(target));
@@ -251,6 +253,24 @@ class SharedCdpPipe {
       this.#scopes.delete(scope.root);
       for (const session of [scope.root, ...scope.browserSessions, ...scope.sessions.keys()]) this.#ownedSessions.delete(session);
     }
+  }
+
+  /** Removes the matching cookies over private request ids, whose replies never reach the dashboard's Playwright session or its diagnostics. */
+  async deleteCookies(domain: RegExp): Promise<void> {
+    const matching = async () => {
+      const { result, error } = await this.#request({ method: "Storage.getCookies" });
+      if (error !== undefined) throw new Error("Shared browser cookie read failed");
+      return Cookies.parse(result?.cookies).filter(cookie => typeof cookie.domain === "string" && domain.test(cookie.domain));
+    };
+    const found = await matching();
+    if (found.length === 0) return;
+    const expired = found.map((cookie): JsonObject => {
+      const named: Record<string, JsonValue> = { value: "", expires: 1 };
+      for (const key of COOKIE_KEY) { const value = cookie[key]; if (value !== undefined) named[key] = value; }
+      return named;
+    });
+    const { error } = await this.#request({ method: "Storage.setCookies", params: { cookies: expired } });
+    if (error !== undefined || (await matching()).length !== 0) throw new Error("Shared browser cookie removal is unproved");
   }
 
   async attach(input: Readonly<{ targetId: string; cookieHost(): string; deliver(message: object): void; disconnected(): void }>) {

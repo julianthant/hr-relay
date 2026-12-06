@@ -4,7 +4,7 @@ import type { Clock } from "../../../rules/time/clock.js";
 import type { BrowserDeadlineScheduler } from "./native-browser.js";
 
 const IDLE_MS = 300_000;
-/** A request queued behind another worker's attachment reports it this often, so its acquisition deadline does not expire. */
+/** A request queued behind another worker's attachment reports it at most this far apart, and within half its acquisition budget. */
 const WAIT_HEARTBEAT_MS = 5_000;
 
 interface Tab {
@@ -44,6 +44,10 @@ type LaunchSettings = Readonly<{ features: Readonly<{ duoWebAuthn: boolean }>; p
 interface TabRequest<Settings extends LaunchSettings = LaunchSettings> {
   readonly system: BrowserSystemId;
   readonly fingerprint: string;
+  /** The profile-wide sign-in (credentials and Duo identity); every system's tab in a generation shares its SSO cookies. */
+  readonly signIn: string;
+  /** The requester's acquisition budget, which each wait heartbeat renews. */
+  readonly acquireMs: number;
   /** The requesting worker. */
   readonly owner: string;
   /** Called while the request waits behind another worker's attachment. */
@@ -54,7 +58,7 @@ interface TabRequest<Settings extends LaunchSettings = LaunchSettings> {
   readonly signal: AbortSignal;
 }
 
-const launchKey = (request: TabRequest): string => JSON.stringify([request.browserMode, request.config.features.duoWebAuthn, request.config.paths.duoExtensionDir]);
+const launchKey = (request: TabRequest): string => JSON.stringify([request.browserMode, request.config.features.duoWebAuthn, request.config.paths.duoExtensionDir, request.signIn]);
 
 interface Options<TabType extends Tab, Settings extends LaunchSettings> {
   readonly clock: Clock;
@@ -80,10 +84,10 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
     for (const wake of this.#waiters) wake();
   }
 
-  #wait(signal: AbortSignal, heartbeat = false): Promise<void> {
+  #wait(signal: AbortSignal, heartbeatMs?: number): Promise<void> {
     signal.throwIfAborted();
     return new Promise((resolve, reject) => {
-      const timer = heartbeat ? this.#options.scheduler.schedule(this.#options.clock.monotonicMs() + WAIT_HEARTBEAT_MS, () => { wake(); }) : undefined;
+      const timer = heartbeatMs === undefined ? undefined : this.#options.scheduler.schedule(this.#options.clock.monotonicMs() + heartbeatMs, () => { wake(); });
       const cleanup = () => { this.#waiters.delete(wake); timer?.cancel(); signal.removeEventListener("abort", abort); };
       const wake = () => { cleanup(); resolve(); };
       const abort = () => {
@@ -161,7 +165,7 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
     const blockers = gen.state === "retired" ? [...gen.tabs.values()].flat() : slots;
     if (blockers.some(slot => slot.owner === request.owner)) throw new Error("Shared browser tab waits on the requesting worker's own attachment");
     request.waiting?.();
-    return this.#wait(request.signal, true);
+    return this.#wait(request.signal, Math.max(1, Math.min(WAIT_HEARTBEAT_MS, Math.floor(request.acquireMs / 2))));
   }
 
   async acquire(request: TabRequest<Settings>) {
@@ -243,7 +247,7 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
   }
 }
 
-/** Marks the generation retired when the request's launch settings or sign-in differ from it; a retired generation grants nothing. */
+/** Marks the generation retired when the request's launch settings, profile sign-in or system sign-in differ from it; a retired generation grants nothing. */
 function freeSlot<TabType extends Tab>(gen: Generation<TabType>, request: TabRequest, slots: readonly TabSlot<TabType>[], singleTab: boolean): TabSlot<TabType> | undefined {
   const known = gen.fingerprints.get(request.system);
   // A changed sign-in (credentials, Duo identity or system address) shares no cookies with the old one.

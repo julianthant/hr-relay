@@ -22,6 +22,8 @@ import type { createSharedCdpPipe } from "./shared-cdp-pipe.js";
 import { provisionWorkflowDuo, workflowExtensionTabId, type DuoCeremonyScope } from "./workflow-duo-provider.js";
 
 type CdpPipe = ReturnType<typeof createSharedCdpPipe>;
+/** Duo's cookie domains, cleared for a fresh-profile recovery while other workers keep their tabs. */
+export const DUO_COOKIE_DOMAIN = /(^|\.)(duosecurity\.com|duo\.ucsd\.edu)$/u;
 interface Options {
   readonly admission: RuntimeAdmission;
   readonly config: Config;
@@ -46,13 +48,17 @@ class WorkflowChromium {
       profileDirectory: this.profileDirectory, credentialFingerprint, owner: { kind: "workflow-host" } };
   }
 
+  signIn(config: Config): string {
+    return browserSignInFingerprint(config, this.#options.secrets, "ucpath", "prod", this.#options.duo);
+  }
+
   /** Launches with the requesting run's settings; the profile location stays the boot configuration's. */
   async launch(mode: BrowserPresentationMode, config: Config) {
     const { admission, duo } = this.#options;
     const roots = createBrowserRoots(admission);
     admission.assertProfileRuntime();
     assertFastDuoReady(config, duo);
-    const fingerprint = browserSignInFingerprint(config, this.#options.secrets, "ucpath", "prod", duo);
+    const fingerprint = this.signIn(config);
     const machineRoot = admission.captureBrowserRegistryContext().machineRoot;
     const known = roots.inventory().roots.find(row => join(machineRoot, row.directory) === this.profileDirectory);
     if (known !== undefined && known.credentialFingerprint !== fingerprint) await this.discard();
@@ -166,7 +172,8 @@ function hostBrowser(options: Options, state: LaunchState, opened: Readonly<{
       tabs.set(page, config.features.duoWebAuthn ? { ...native, tabId: await workflowExtensionTabId(context, page, config) } : native);
       return page;
     },
-    clearDuoState: () => context.clearCookies({ domain: /(^|\.)(duosecurity\.com|duo\.ucsd\.edu)$/u }),
+    // Over the pipe's private channel: Playwright's own clear reads every cookie through the dashboard session's protocol diagnostics.
+    clearDuoState: () => pipe.deleteCookies(DUO_COOKIE_DOMAIN),
     onDisconnect(callback: () => void) { context.on("close", callback); },
     async close() {
       try {
