@@ -532,7 +532,7 @@
     "tests/backend/runtime/browser/onboarding-duo-provider.test.ts": 2,
     "tests/backend/runtime/execution/durable-child-executor.write-recovery.integration.test.ts": 1,
     "tests/backend/runtime/execution/run-executor.delegation-refresh.integration.test.ts": 3,
-    "tests/backend/runtime/execution/run-executor.step-omission.integration.test.ts": 2,
+    "tests/backend/runtime/execution/run-executor.step-omission.integration.test.ts": 1,
     "tests/backend/storage/admission/admission.offline-maintenance.integration.test.ts": 2,
     "tests/backend/storage/admission/admission.stopped-maintenance-scopes.integration.test.ts": 1,
     "tests/backend/storage/admission/lifetime-lock.integration.test.ts": 2,
