@@ -28,7 +28,6 @@ export class ChatGptAccountError extends Error {
 export class ChatGptResourceClosureUnprovedError extends ChatGptAccountError {
   constructor(cause: unknown) { super("CHATGPT_RESOURCE_CLOSURE_UNPROVED"); this.name = "ChatGptResourceClosureUnprovedError"; this.cause = cause; }
 }
-/** The Responses POST may have reached the provider, and neither a complete answer nor a provider refusal came back. */
 export class ChatGptDeliveryUncertainError extends ChatGptAccountError {
   constructor(code: ChatGptAccountCode, options?: ErrorOptions) { super(code, undefined, options); }
 }
@@ -37,9 +36,7 @@ export interface ChatGptAuthorization {
   readonly authorizationUrl: string;
   readonly expiresAt: string;
   readonly completion: Promise<ChatGptAccountState>;
-  /** True while the service still holds this attempt as its sign-in; false once the attempt is released. */
   readonly signingIn: boolean;
-  /** True once this attempt's callback server failed to close; the service keeps the attempt and admits no other. */
   readonly held: boolean;
   cancel(): Promise<void>;
 }
@@ -49,9 +46,7 @@ export interface ChatGptAttempt { readonly generation: number; step: ChatGptAtte
 export type ChatGptLifecycle =
   | { readonly phase: "idle"; readonly epoch: number }
   | { readonly phase: "signing-in"; readonly epoch: number; readonly attempt: ChatGptAttempt }
-  // Signing out keeps the attempt it drains, so a held one is still reserved when the sign-out ends.
   | { readonly phase: "signing-out"; readonly epoch: number; readonly attempt: ChatGptAttempt | undefined; readonly lifetime: Promise<PromiseSettledResult<ChatGptSignedOut>> }
-  // Closed keeps what it is still draining, so an overlapping close() waits for the same drain.
   | { readonly phase: "closed"; readonly epoch: number; readonly attempt: ChatGptAttempt | undefined; readonly lifetime: Promise<PromiseSettledResult<ChatGptSignedOut>> | undefined };
 export type ChatGptLifecycleEvent =
   | { readonly kind: "sign-in" | "release" | "cancel"; readonly attempt: ChatGptAttempt }
@@ -70,7 +65,6 @@ export function nextChatGptAttemptStep(step: ChatGptAttemptStep, event: ChatGptA
     case "startup-failed": return "settling";
   }
 }
-/** The account's one lifecycle; `epoch` is exported unchanged as `attemptGeneration`. */
 export function nextChatGptLifecycle(state: ChatGptLifecycle, event: ChatGptLifecycleEvent): ChatGptLifecycle {
   switch (event.kind) {
     case "sign-in":
@@ -81,7 +75,6 @@ export function nextChatGptLifecycle(state: ChatGptLifecycle, event: ChatGptLife
       if (state.phase === "signing-in" && state.attempt === event.attempt) return { phase: "idle", epoch: state.epoch };
       if (state.phase === "signing-out" && state.attempt === event.attempt) return { ...state, attempt: undefined };
       return state;
-    // A cancel fences in-flight work only while the cancelled attempt's generation is still current.
     case "cancel": return (state.phase === "idle" || state.phase === "signing-in") && event.attempt.generation === state.epoch ? { ...state, epoch: state.epoch + 1 } : state;
     case "sign-out":
       if (state.phase === "closed") return state;
@@ -113,7 +106,6 @@ export interface ChatGptAccountServiceOptions {
   readonly fetch?: typeof fetch;
   readonly credentialHooks?: Pick<ChatGptCredentialRepositoryOptions, "afterRename">;
 }
-// Only the sign-in callback is Relay's own contract; provider payloads below stay projections of open standards.
 const CallbackSchema = z.union([
   z.strictObject({ code: z.string().min(1).max(8192), state: z.string(), client_id: z.string().optional(), scope: z.string().optional(), iss: z.literal(AUTH).optional() }),
   z.strictObject({ error: z.string().min(1), state: z.string(), error_description: z.string().optional(), error_uri: z.string().optional(), iss: z.literal(AUTH).optional() }),
@@ -172,7 +164,6 @@ function accountAvailability(account: ChatGptAccountState): ChatGptAccountAuthor
 function usageStatus(availability: ChatGptAccountAuthority["availability"]): ChatGptAccountStatus["usage"] {
   return availability === "available" || availability === "limit-reached" ? { state: availability, resetAt: null } : { state: "unavailable", reason: availability };
 }
-/** The record after its account is forgotten: no identity, client or session, and a new host. */
 function forgotten(record: ChatGptCredentialRecord): ChatGptCredentialRecord {
   return { ...record, revision: record.revision + 1, hostId: `urn:uuid:${randomUUID()}`, clientId: null, registration: null, session: null };
 }
@@ -224,7 +215,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
     async withLock<T>(operation: (transaction: ChatGptCredentialTransaction) => Promise<T>): Promise<T> {
       try {
         return await credentialRepository.withLock(transaction => {
-          // A registration without a session is an account that ended; every change starts from it forgotten.
           const current = transaction.read();
           if (current !== undefined && current.registration !== null && current.session === null) transaction.replace(forgotten(current), current.revision);
           return operation(transaction);
@@ -234,7 +224,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
     },
   };
   let lifecycle: ChatGptLifecycle = { phase: "idle", epoch: 0 };
-  /** The authority of the record a failed operation wrote, keyed by the error it failed with. */
   const writtenAuthorities = new WeakMap<Error, ChatGptAccountAuthority>();
   function forgetEnded(transaction: ChatGptCredentialTransaction, current: ChatGptCredentialRecord, expired: Error): void {
     const next = forgotten(current);
@@ -359,7 +348,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
       return { state: "unavailable", code: "CHATGPT_PLAN_DISABLED", message: ERROR_CATALOG.CHATGPT_PLAN_DISABLED.text };
     return publicState(record, clock.nowMs());
   }
-  /** One stored record and the account and authority it stands for now. */
   function observeAccount(expectedAdmission: RuntimeAdmission) {
     assertAuthorityAdmission(expectedAdmission);
     const record = repository.read(), account = projectAccount(record);
@@ -398,7 +386,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
     const startup = new Promise<void>(resolve => { finishStartup = resolve; });
     let unprovedClosure: ChatGptResourceClosureUnprovedError | undefined;
     const heldBy = () => unprovedClosure;
-    // A callback server that did not close keeps the account reserved for this attempt.
     const release = () => { if (unprovedClosure === undefined) lifecycle = nextChatGptLifecycle(lifecycle, { kind: "release", attempt }); };
     const attempt: ChatGptAttempt = { generation: lifecycle.epoch + 1, step: "starting", cancel: async () => {
       lifecycle = nextChatGptLifecycle(lifecycle, { kind: "cancel", attempt });
@@ -420,7 +407,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
       const record = await repository.withLock(async transaction => {
         if (fenced()) throw fault("CHATGPT_AUTH_CANCELLED");
         const current = transaction.read();
-        // A client kept from a connect that never stored a session is not reused: Connect starts fresh.
         if (current?.session === null && current.clientId !== null) { const fresh = forgotten(current); transaction.replace(fresh, current.revision); return fresh; }
         if (current !== undefined) return current;
         const initial: ChatGptCredentialRecord = { schemaVersion: 1, revision: 1, hostId: `urn:uuid:${randomUUID()}`, clientId: null, registration: null, session: null };
@@ -473,7 +459,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
           } catch (error) { await finish("callback-error", error instanceof ChatGptAccountError || error instanceof ChatGptCredentialError ? error : fault("CHATGPT_AUTH_INVALID")); }
         })();
       });
-      // Every settle after the first waits for the first one's drain, so admission is released only once the server is closed.
       let settlement: Promise<void> | undefined;
       function finish(event: ChatGptAttemptEvent, error?: unknown, result?: ChatGptAccountState): Promise<void> {
         if (!advance(event)) return settlement ?? Promise.resolve();
@@ -527,8 +512,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
   }
   async function disconnect(): Promise<ChatGptSignedOut> {
     active();
-    // The epoch moves before the operation starts (its attempt drain must not bump it again), so the lifetime is resolved from the operation afterwards.
-    // It settles to a result rather than rejecting, because only close() reads a failed sign-out.
     const attempt = lifecycle.phase === "signing-in" ? lifecycle.attempt : undefined, lifetime = Promise.withResolvers<PromiseSettledResult<ChatGptSignedOut>>();
     lifecycle = nextChatGptLifecycle(lifecycle, { kind: "sign-out", lifetime: lifetime.promise });
     const epoch = lifecycle.epoch;
@@ -814,7 +797,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
     if (outcome.kind === "error") throw outcome.error;
     return outcome.value;
   }
-  /** The last catalog the provider served, with the sign-in it was served to. Only a read that succeeded replaces it. */
   let observedCatalog: { readonly catalog: AssistantModelCatalog; readonly epoch: number; readonly clientId: string | null } | undefined;
   async function readModelCatalog(operation: InferenceOperation, signal?: AbortSignal, purpose: "assistant" | "account" = "assistant") {
     const failureCode = purpose === "account" ? "CHATGPT_CONNECTION_FAILED" : "CHATGPT_MODELS_UNAVAILABLE";
@@ -878,7 +860,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
     active(); options.admission.assertProfileRuntime(); assertResourceClosure();
     return observeAccount(options.admission);
   }
-  /** What the last check found while it still describes this account, else the stored account, unchecked. Never calls the provider or writes. */
   function readStatus(): ChatGptAccountStatus {
     const { account, authority } = observeStatus();
     return ChatGptAccountStatusSchema.parse(cachedStatus?.key === statusKey(authority) ? cachedStatus.value
@@ -889,14 +870,12 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
     return cachedStatus?.key === statusKey(authority) && cachedStatus.value.usage.state === "available"
       && chatGptConnectionCurrent(cachedStatus.value.connection, clock.nowMs()) && cachedStatus.modelSlugs.includes(model);
   }
-  /** The model list the last guarded command observed for this sign-in. Never calls the provider or writes. */
   function readAssistantModels(): AssistantModelCatalog {
     const { record, authority } = observeStatus();
     if (observedCatalog === undefined || authority.availability !== "available" || observedCatalog.epoch !== authority.attemptGeneration
       || observedCatalog.clientId !== record?.clientId) throw fault("CHATGPT_MODELS_UNAVAILABLE");
     return AssistantModelCatalogSchema.parse(observedCatalog.catalog);
   }
-  /** Asks the provider, renewing or forgetting the stored session as needed. A completed check is reused for five minutes; a failed one never is. */
   async function checkStatus(signal?: AbortSignal, checkOptions?: Readonly<{ fresh?: true | undefined; ocrModel?: string }>): Promise<ChatGptAccountStatus> {
     const isCancelled = () => signal?.aborted === true;
     const project = ({ value, modelSlugs }: NonNullable<typeof cachedStatus>) => ChatGptAccountStatusSchema.parse(checkOptions?.ocrModel === undefined
@@ -983,7 +962,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
     active();
     const parsed = AssistantInferenceRequestSchema.safeParse(input);
     if (!parsed.success) throw fault("CHATGPT_OCR_INVALID");
-    // Attachment Base64 is exempt from the 160,000-byte structure budget; it has its own decoded-media and whole-request bounds.
     const media = assistantInputMedia(parsed.data.input), bytes = Buffer.byteLength(JSON.stringify(parsed.data));
     if (bytes - media.base64Chars > 160_000 || bytes > ASSISTANT_REQUEST_MAX_BYTES || media.bytes > ASSISTANT_CONTEXT_MEDIA_MAX_BYTES
       || !parsed.data.input.every(canonicalMedia)) throw fault("CHATGPT_OCR_INVALID");
@@ -1011,7 +989,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
       return result;
     }, signal, 160_000, { reasoning: parsed.data.reasoning, tools: parsed.data.tools, parallel_tool_calls: false, include: ["reasoning.encrypted_content"] }, operation);
   }
-  /** `assertCurrent` fences every credential await, the provider POST and each stream chunk; this caller owns the operation's close. */
   async function inferAssistant(input: AssistantInferenceRequest, signal?: AbortSignal, assertCurrent: (recordedQuota?: boolean) => void = () => {}) {
     const operation = await beginInference(signal, recordedQuota => { options.admission.assertProfileRuntime(); assertCurrent(recordedQuota); }, "assistant");
     try { return await inferBoundAssistant(input, signal, operation); }
@@ -1074,7 +1051,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
     active(); if (cancelled()) throw fault("CHATGPT_OCR_CANCELLED");
     const operation = capturedOperation ?? await beginInference(signal, undefined, assistant === undefined ? "ocr" : "assistant");
     const diagnostic: ChatGptInferenceDiagnostic = { operation: assistant === undefined ? "ocr" : "assistant", path: "transport", contentType: "missing", providerCode: "none" };
-    // After the POST only a provider refusal or terminal event is a definite outcome; any other failure leaves delivery uncertain.
     let posted = false, definite = false;
     try {
       operation.assertCurrent();
@@ -1090,7 +1066,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
         operation.assertCurrent();
         if (!response.ok) { definite = true; await rejectPlanResponse(response, operation, diagnostic); }
         diagnostic.path = "content-type";
-        // Headerless subscription replies still require validated SSE and completed output below.
         if (response.body === null || diagnostic.contentType !== "text/event-stream" && diagnostic.contentType !== "missing") { await response.body?.cancel(); throw fault("CHATGPT_OCR_FAILED"); }
         const reader = response.body.getReader();
         const decoder = new ChatGptResponsesDecoder({ model, streamLimit, diagnostic, fault, accept });
@@ -1164,7 +1139,6 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
   return Object.freeze({ setDebugEvents, readAccount, readStatus, checkStatus, checkedModelAvailable, readAssistantModels, checkConnection, readAuthority, revalidateAuthority, signIn, signOut: disconnect, extractText, withOcrOperation, listAssistantModels, prepareAssistantModelPreference, inferAssistant, close });
 }
 export type ChatGptAccountService = ReturnType<typeof createChatGptAccountService>;
-/** Media parts must carry canonical Base64, so decoded lengths are exact. */
 function canonicalMedia(item: AssistantInferenceRequest["input"][number]): boolean {
   return assistantUserParts(item).every(part => {
     if (part.type === "input_text") return true;

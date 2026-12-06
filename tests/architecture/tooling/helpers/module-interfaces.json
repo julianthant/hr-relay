@@ -1,6 +1,13 @@
 {
   "modules": [
     {
+      "folder": "src/backend/accounts",
+      "interfaces": ["src/backend/accounts/chatgpt-account-service.ts"],
+      "private": ["src/backend/accounts/chatgpt-responses-decoder.ts"],
+      "privateImporters": ["src/backend/accounts/chatgpt-account-service.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/storage/admission",
       "interfaces": ["src/backend/storage/admission/installation.ts"],
       "private": ["src/backend/storage/admission/flat-worker-custody.ts"],
