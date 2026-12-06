@@ -740,7 +740,8 @@
         "src/backend/storage/sqlite/authority-database/stopped-upgrades.ts",
         "src/backend/storage/sqlite/authority-database/stored-terminal-dependencies.ts",
         "src/backend/storage/sqlite/authority-database/terminal-evidence-checks.ts",
-        "src/backend/storage/sqlite/authority-database/terminal-result-rows.ts"
+        "src/backend/storage/sqlite/authority-database/terminal-result-rows.ts",
+        "src/backend/storage/sqlite/authority-database/write-confirmations.ts"
       ],
       "privateImporters": ["src/backend/storage/sqlite/authority-database.ts"],
       "frozenImports": []
