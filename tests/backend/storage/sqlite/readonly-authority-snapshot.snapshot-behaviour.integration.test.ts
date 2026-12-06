@@ -185,8 +185,10 @@ function readPair(snapshotPath: string): { a: number; b: number; quick: string }
 }
 
 it("with an owner open, a doctor pass leaves live authority names and bytes unchanged, and child scripts do not open sqlite", async () => {
-  const source = readFileSync(new URL("../../../../src/backend/storage/sqlite/readonly-authority-snapshot.ts", import.meta.url), "utf8");
-  const scripts = [...source.matchAll(/Script = `([\s\S]*?)`;/gu)];
+  const sources = ["readonly-authority-snapshot.ts", "readonly-authority-copy.ts"];
+  const scripts = sources.flatMap(file => [...readFileSync(
+    new URL(`../../../../src/backend/storage/sqlite/${file}`, import.meta.url), "utf8",
+  ).matchAll(/Script = `([\s\S]*?)`;/gu)]);
   assert.ok(scripts.length >= 1);
   for (const script of scripts) {
     const body = script[1] ?? "";
