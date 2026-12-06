@@ -764,7 +764,7 @@ export class AuthorityDatabase implements Disposable {
   }
 
   static async resumePendingLogout(machine: RuntimeAdmission, input: LogoutOperation, services: PendingLogoutServices, clock: Clock = systemClock): Promise<LogoutContext> {
-    return resumePendingLogout({ machine, input, services }, clock, AuthorityDatabase.#openLogoutInspection);
+    return resumePendingLogout({ machine, input, services }, clock, (...args) => AuthorityDatabase.#openLogoutInspection(...args));
   }
 
   async settlePendingLogout(machine: RuntimeAdmission, input: LogoutOperation, services: PendingLogoutServices): Promise<LogoutContext> {
@@ -775,8 +775,8 @@ export class AuthorityDatabase implements Disposable {
         if (this.#closed || !this.#database.isOpen) throw new Error("profile-logout-native-source-unavailable");
         return inspectNativeAuthority(this.#database, CURRENT_AUTHORITY_SCHEMA_VERSION);
       },
-      openInspection: AuthorityDatabase.#openLogoutInspection,
-      openSettlement: AuthorityDatabase.#openLogoutSettlement,
+      openInspection: (...args) => AuthorityDatabase.#openLogoutInspection(...args),
+      openSettlement: (...args) => AuthorityDatabase.#openLogoutSettlement(...args),
       readInventory: admission => AuthorityDatabase.readProfileMaintenanceInventory(admission),
     }, { machine, input, services });
   }
@@ -2827,8 +2827,7 @@ export class AuthorityDatabase implements Disposable {
         this.#slowOperationDepth += 1;
         try {
           this.#slowOperation?.({ name, durationMs });
-        } catch {
-        } finally {
+        } catch { return; } finally {
           this.#slowOperationDepth -= 1;
         }
       },
