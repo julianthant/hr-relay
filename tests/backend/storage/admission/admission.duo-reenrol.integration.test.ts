@@ -34,7 +34,7 @@ it("lets a stopped repair claim a profile whose re-enrolment is uncommitted, and
 
   const repairClaim = () => {
     const stopped = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime);
-    try { stopped.admitStoppedProfileRepair(opened.profileId, stopped.machine.maintenanceOperation()).release(); } finally { stopped.release(); }
+    try { stopped.profiles.admitStoppedProfileRepair(opened.profileId, stopped.machine.maintenanceOperation()).release(); } finally { stopped.release(); }
   };
   repairClaim();
 

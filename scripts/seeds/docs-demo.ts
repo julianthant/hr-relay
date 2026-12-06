@@ -59,7 +59,7 @@ export async function seedDemoProfile(): Promise<void> {
     try {
       const now = systemClock.now(), at = now.toISOString();
       const profileId = await demoProfileId(machine, at);
-      const admission = machine.admitProfile(profileId);
+      const admission = machine.profiles.admitProfile(profileId);
       try {
         withOperationProof(() => withSeedDatabase(admission, { now, epoch: machine.readProfileRegistry().sessionGeneration },
           database => seedDemoContent(database.authority, { now, profileId })));

@@ -388,7 +388,7 @@ export class AuthorityDatabase implements Disposable {
     const options = AuthorityDatabaseOptionsSchema.parse(input);
     this.#admission = requireRuntimeAdmission(admission);
     this.#admission.checks.assertAuthorityOpenMode(options.openMode);
-    this.#admitMutation = purpose === "stopped-startup-recovery" ? () => this.#admission.assertStoppedStartupRecoveryDatabase(options.path)
+    this.#admitMutation = purpose === "stopped-startup-recovery" ? () => this.#admission.profiles.assertStoppedStartupRecoveryDatabase(options.path)
       : purpose === "stopped-layout-target" ? () => this.#admission.assertFixedLayoutDatabase(options.path)
       : purpose === "stopped-layout-source" ? () => { throw new Error("fixed-layout-source-read-only-required"); }
       : purpose === "ordinary" ? () => this.#admission.assertWritable()
@@ -397,7 +397,7 @@ export class AuthorityDatabase implements Disposable {
       : purpose === "stopped-span-root-repair" ? () => this.#admission.assertStoppedProfile(this.#admission.machine.maintenanceOperation())
       : purpose === "stopped-logout-settlement" ? () => { this.#admission.assertPendingLogoutSettlementDatabase(options.path); }
       : () => { throw new Error("profile-logout-inspection-read-only-required"); };
-    if (purpose === "stopped-startup-recovery") this.#admission.assertStoppedStartupRecoveryDatabase(options.path);
+    if (purpose === "stopped-startup-recovery") this.#admission.profiles.assertStoppedStartupRecoveryDatabase(options.path);
     else if (purpose === "stopped-layout-source") {
       if (options.openMode === "read-write") throw new Error("fixed-layout-source-read-only-required");
       this.#admission.checks.assertReadOnlyAuthorityDatabase(options.path);
@@ -610,7 +610,7 @@ export class AuthorityDatabase implements Disposable {
   static readFlatArchiveInventory(path: string, restore: OfflineMaintenanceOperation) { return readFlatArchiveInventory(path, restore); }
 
   static openStoppedStartupRecovery(admission: RuntimeAdmission, clock: Clock, slowOperation?: SlowOperationHook): AuthorityDatabase {
-    admission.assertStoppedStartupRecoveryDatabase(join(admission.stateRoot, "state.db"));
+    admission.profiles.assertStoppedStartupRecoveryDatabase(join(admission.stateRoot, "state.db"));
     return new AuthorityDatabase(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 250,
       migrationOwner: "startup-crash-recovery" }, clock, undefined, undefined, undefined, undefined, "stopped-startup-recovery", slowOperation);
   }

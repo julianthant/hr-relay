@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
 import { WorkerPoolError } from "../../../../src/backend/runtime/workers/worker-pool.js";
-import { WORKER_EXIT_SETTLEMENT_TIMEOUT_MS } from "../../../../src/backend/runtime/workers/worker-pool-settlement.js";
+import { reconcileExitEffects, settleWorkerExit, WORKER_EXIT_SETTLEMENT_TIMEOUT_MS, WorkerExitLogUnreconciledError } from "../../../../src/backend/runtime/workers/worker-pool-settlement.js";
 import { flush, member, running, world } from "../../../support/helpers/backend/worker-pool-world.js";
 
 it("fails shutdown with a named custody failure when an exited worker's settlement never finishes", async () => {
@@ -49,4 +49,53 @@ it("ends a Retry and a Stop waiting on a pending settlement with the named failu
     assert.equal(failure.code, "WORKER_EXIT_SETTLEMENT_FAILED");
   }
   assert.equal(w.ports.length, 1, "the unsettled member stays reserved");
+});
+
+it("bounds a Restart repeating a failed settlement and keeps the worker reserved while recovery is still running", async () => {
+  const barrier = Promise.withResolvers<void>();
+  let calls = 0;
+  const w = world({ settle: () => {
+    if (++calls === 1) throw new Error("first settlement failed");
+    return barrier.promise;
+  } });
+  const { port } = await running(w);
+  port.exit(1, null); await flush();
+  let result: unknown;
+  void w.pool.start(member).then(view => { result = view; }, (error: unknown) => { result = error; });
+  try {
+    await w.advance(WORKER_EXIT_SETTLEMENT_TIMEOUT_MS);
+    assert.ok(result instanceof WorkerPoolError);
+    assert.equal(result.code, "WORKER_EXIT_SETTLEMENT_FAILED");
+    await assert.rejects(w.pool.start(member), { code: "WORKER_ALREADY_RUNNING" });
+    assert.equal(w.ports.length, 1);
+  } finally {
+    barrier.resolve();
+    await flush();
+    w.ports[1]?.ready();
+  }
+});
+
+const crashed = { code: 1, signal: null, at: "2026-12-06T00:00:00.000Z", outcome: "crashed" } as const;
+
+it("waits for delayed browser closure before reporting a failed log reconciliation", async () => {
+  const closure = Promise.withResolvers<void>();
+  let done = false;
+  const reconciled = reconcileExitEffects(closure.promise, Promise.reject(new Error("log-failed")))
+    .then(() => undefined, (error: unknown) => error).finally(() => { done = true; });
+  await flush();
+  assert.equal(done, false);
+  closure.resolve();
+  assert.ok(await reconciled instanceof WorkerExitLogUnreconciledError);
+});
+
+it("settles runs after a log-only failure and holds them when browser closure fails", async () => {
+  let settledRuns = 0;
+  const settleRuns = () => { settledRuns += 1; };
+  const logOnly = await settleWorkerExit(crashed, { reconcileExit: () => reconcileExitEffects(undefined, Promise.reject(new Error("log-failed"))) }, settleRuns);
+  assert.equal(logOnly.state, "failed");
+  assert.equal(settledRuns, 1);
+  const tabs = new Error("tab-closure-failed");
+  const closure = await settleWorkerExit(crashed, { reconcileExit: () => reconcileExitEffects(Promise.reject(tabs), Promise.reject(new Error("log-failed"))) }, settleRuns);
+  assert.deepEqual(closure, { fact: crashed, state: "failed", cause: tabs });
+  assert.equal(settledRuns, 1, "no run or lease settles without tab closure proof");
 });

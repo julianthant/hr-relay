@@ -135,7 +135,7 @@ export async function createProfileSessionWorld() {
 
   /** The signed-in profile's saved UCPath sign-in, read through its own credential store. */
   function savedLogin(profileId: string): { userId: string | undefined; password: string | undefined } {
-    const owner: RuntimeAdmission = machine.admitProfile(profileId);
+    const owner: RuntimeAdmission = machine.profiles.admitProfile(profileId);
     try {
       const entries = credentialsFor(owner).read().entries;
       return { userId: entries.ucpathUserId?.value, password: entries.ucpathPassword?.value };
@@ -144,7 +144,7 @@ export async function createProfileSessionWorld() {
 
   /** Save protected entries the way a Settings edit does: an ordinary protected apply with its own command id. */
   function saveInSettings(profileId: string, entries: Partial<Record<"ucpathUserId" | "ucpathPassword" | "sharepointOnboardingRosterUrl", { set: string } | { clear: true }>>): void {
-    const owner: RuntimeAdmission = machine.admitProfile(profileId);
+    const owner: RuntimeAdmission = machine.profiles.admitProfile(profileId);
     try {
       const store = credentialsFor(owner);
       const applied = store.apply(ProtectedSettingsApplyInputSchema.parse({ commandId: randomUUID(), commandFingerprint: "b".repeat(64), expectedRevision: store.read().revision,

@@ -45,7 +45,7 @@ it("upgrades a genuinely READY bound profile with exact preference conversion, r
     const machineBefore = storageTree(join(f.machine.stateRoot, "machine"));
     assert.ok((before.commands?.length ?? 0) >= 2);
     assert.ok((before.command_audits?.length ?? 0) >= 2);
-    assert.throws(() => f.machine.admitProfile(f.claim), { message: "profile-database-schema-mismatch" });
+    assert.throws(() => f.machine.profiles.admitProfile(f.claim), { message: "profile-database-schema-mismatch" });
     assert.equal((await upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { plan: true, hostFacts }, systemClock)).state, "planned");
     assert.deepEqual(rawEight(f.path), before);
     const result = await upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { plan: false, hostFacts }, systemClock);
@@ -65,7 +65,7 @@ it("upgrades a genuinely READY bound profile with exact preference conversion, r
     assert.equal(after.database_upgrades?.length, (before.database_upgrades?.length ?? 0) + 1);
     assert.equal(digest(join(f.stateRoot, "credentials", "protected.json")), protectedBefore);
     assert.deepEqual(storageTree(join(f.machine.stateRoot, "machine")), machineBefore);
-    const fresh = f.machine.admitProfile(f.binding.profileId);
+    const fresh = f.machine.profiles.admitProfile(f.binding.profileId);
     try {
       const credentials = createCredentialStore({ admission: fresh, stateRoot: f.stateRoot,
         });
@@ -101,7 +101,7 @@ it("confines the issued READY purpose and its verified backup copy to their exac
     assert.throws(() => issued.checks.assertReadOnlyAuthorityDatabase(":memory:"), { message: "profile-stopped-upgrade-path-refused" });
     assert.throws(() => issued.checks.assertReadOnlyAuthorityDatabase(join(f.stateRoot, "credentials", "protected.json")), { message: "profile-stopped-upgrade-path-refused" });
     assert.throws(() => issued.assertAuthorityBackupWrite(f.path), { message: "profile-stopped-upgrade-backup-refused" });
-    assert.throws(() => issued.admitProfile(f.claim), { message: "profile-stopped-upgrade-runtime-refused" });
+    assert.throws(() => issued.profiles.admitProfile(f.claim), { message: "profile-stopped-upgrade-runtime-refused" });
     assert.throws(() => issued.forStoppedProfileUpgrade(), { message: "profile-stopped-upgrade-exclusive-refused" });
     assert.throws(() => AuthorityDatabase.open(issued, { path: f.path, migrationOwner: "selected-profile-runtime" }), { message: "profile-bound-authority-required" });
     assert.throws(() => AuthorityDatabase.initializeProfile(issued), { message: "profile-initialization-authority-required" });
@@ -457,7 +457,7 @@ it("upgrades a frozen schema 23 older-build store through its original fingerpri
     assert.equal(manifest.authorityContentFingerprint, originalFingerprint);
     assert.equal(manifest.sha256, digest(join(f.stateRoot, "backups", "authority", manifest.backupFileName)));
     assert.deepEqual(rawEight(join(f.stateRoot, "backups", "authority", manifest.backupFileName), 23), before);
-    const fresh = f.machine.admitProfile(f.binding.profileId);
+    const fresh = f.machine.profiles.admitProfile(f.binding.profileId);
     try {
       const verified = verifyStoppedBackupManifestAtPath(fresh, join(f.stateRoot, "backups", "authority", manifestName));
       assert.equal(verified.manifest.schemaVersion, 23);
@@ -523,7 +523,7 @@ it.each([20, 21, 22] as const)("converts populated schema %s worker custody thro
     const backupDirectory = join(f.stateRoot, "backups", "authority");
     assert.ok(readdirSync(backupDirectory).filter(name => name.endsWith(".manifest.json"))
       .some(name => AuthorityBackupManifestSchema.parse(JSON.parse(readFileSync(join(backupDirectory, name), "utf8"))).schemaVersion === sourceVersion));
-    const fresh = f.machine.admitProfile(f.binding.profileId);
+    const fresh = f.machine.profiles.admitProfile(f.binding.profileId);
     try {
       const database = AuthorityDatabase.open(fresh, { path: f.path, busyTimeoutMs: 250, migrationOwner: "selected-profile-runtime" }, systemClock,
         undefined, undefined, undefined, createCredentialStore({ admission: fresh, stateRoot: f.stateRoot }));

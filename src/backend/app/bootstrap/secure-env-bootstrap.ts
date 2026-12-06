@@ -170,6 +170,11 @@ export async function runSecureEnvironmentBootstrap(
         return exit(1);
       }
     }
+    if (dashboard && retain) {
+      process.stderr.write(`${JSON.stringify({ code: "RUNTIME_CUSTODY_UNCERTAIN",
+        causes: serializeErrorCauses(error).map(({ name, code }) => ({ name, code })) })}\n`);
+      return exit(1);
+    }
     throw error;
   } finally {
     try {

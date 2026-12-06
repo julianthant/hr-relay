@@ -270,7 +270,7 @@ describe("Duo re-enrolment transition authority", () => {
 
     const operation = world.machine.machine.readProfileOperations().find(entry => entry.operationId === operationId);
     assert.ok(operation?.kind === "duo-reenrol");
-    const owner = world.machine.admitProfile(active.profileId);
+    const owner = world.machine.profiles.admitProfile(active.profileId);
     try {
       const commit = createDuoCredentialStore(owner).prepareReenrolCommit(operation.draft.accountId);
       const closing = assert.rejects(session.closeDuoReenrol(active.profileId), refusal("PROFILE_DUO_REENROL_UNCERTAIN"));

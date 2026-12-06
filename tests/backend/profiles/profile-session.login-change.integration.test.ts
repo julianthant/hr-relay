@@ -64,7 +64,7 @@ function restoreFiles(): void { vi.restoreAllMocks(); syncBuiltinESMExports(); }
 function refusalCode(result: { state: string; code?: string }) { return result.state === "refused" ? result.code : result.state; }
 
 function stoppedLoginWrite(machine: Awaited<ReturnType<typeof world>>, profileId: string, email: string, password: string) {
-  const owner = machine.machine.admitProfile(profileId);
+  const owner = machine.machine.profiles.admitProfile(profileId);
   try {
     const store = createCredentialStore({ admission: owner, stateRoot: owner.stateRoot });
     const result = store.apply(ProtectedSettingsApplyInputSchema.parse({ commandId: randomUUID(), writeId: randomUUID(),

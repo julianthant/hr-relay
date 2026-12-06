@@ -1,6 +1,13 @@
 {
   "modules": [
     {
+      "folder": "src/backend/accounts",
+      "interfaces": ["src/backend/accounts/chatgpt-account-service.ts"],
+      "private": ["src/backend/accounts/chatgpt-responses-decoder.ts"],
+      "privateImporters": ["src/backend/accounts/chatgpt-account-service.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src",
       "interfaces": ["src/workflows/onboarding/steps/hire-review/step.ts"],
       "private": ["src/rules/onboarding/hire-result.ts"],
@@ -609,6 +616,7 @@
       "folder": "src/backend/runs/lifecycle",
       "interfaces": ["src/backend/runs/lifecycle/run-record-service.ts"],
       "private": [
+        "src/backend/runs/lifecycle/queued-cancellation.ts",
         "src/backend/runs/lifecycle/run-recovery.ts",
         "src/backend/runs/lifecycle/run-terminalization.ts"
       ],
@@ -631,7 +639,10 @@
         "src/backend/storage/admission/admission/browser-registry.ts",
         "src/backend/storage/admission/admission/liveness-scope.ts",
         "src/backend/storage/admission/admission/machine-lease.ts",
-        "src/backend/storage/admission/admission/path-checks.ts"
+        "src/backend/storage/admission/admission/path-checks.ts",
+        "src/backend/storage/admission/admission/profile-access.ts",
+        "src/backend/storage/admission/admission/profile-issuance.ts",
+        "src/backend/storage/admission/admission/profile-restore.ts"
       ],
       "frozenImports": []
     },
@@ -643,7 +654,9 @@
         "src/backend/storage/admission/admission.ts",
         "src/backend/storage/admission/admission/browser-registry.ts",
         "src/backend/storage/admission/admission/machine-lease.ts",
-        "src/backend/storage/admission/admission/path-checks.ts"
+        "src/backend/storage/admission/admission/path-checks.ts",
+        "src/backend/storage/admission/admission/profile-issuance.ts",
+        "src/backend/storage/admission/admission/profile-restore.ts"
       ],
       "frozenImports": []
     },
@@ -651,7 +664,33 @@
       "folder": "src/backend/storage/admission",
       "interfaces": ["src/backend/storage/admission/admission.ts"],
       "private": ["src/backend/storage/admission/admission/machine-lease.ts"],
-      "privateImporters": ["src/backend/storage/admission/admission.ts", "src/backend/storage/admission/admission/browser-registry.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/admission.ts",
+        "src/backend/storage/admission/admission/browser-registry.ts",
+        "src/backend/storage/admission/admission/profile-issuance.ts",
+        "src/backend/storage/admission/admission/profile-restore.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/profile-access.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission.ts", "src/backend/storage/admission/admission/profile-issuance.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/profile-restore.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission.ts", "src/backend/storage/admission/admission/profile-issuance.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/profile-issuance.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission.ts"],
       "frozenImports": []
     },
     {

@@ -40,7 +40,7 @@ export async function createPreflightProfileFixtureSet() {
         }
         const controller = await RuntimeLifetimeLock.acquire(0); lifetime = controller;
         const installation = acquireEntrypointAdmission(seed.workspace, "exclusive", controller); machine = installation;
-        const owner = installation.admitProfile(profileId); admission = owner;
+        const owner = installation.profiles.admitProfile(profileId); admission = owner;
         registerBoundProfile(owner, installation); registered = true;
         let closed = false;
         return { workspace: seed.workspace, stateRoot: owner.stateRoot, path: join(owner.stateRoot, "state.db"), machine: installation, admission: owner,

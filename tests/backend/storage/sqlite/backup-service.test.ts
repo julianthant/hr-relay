@@ -196,10 +196,10 @@ describe("native authority backup", () => {
       recovered = acquireRecoveryRuntimeRestore(f.workspace, f.lifetime, journal.restore.operationId, restore);
       const currentRecovery = recovered;
       let wrongBindingVerifications = 0;
-      expect(() => currentRecovery.admission.settleAuthorityRestore({ ...currentRecovery.input, authorityGeneration: currentRecovery.input.authorityGeneration + 1 },
+      expect(() => currentRecovery.admission.restore.settleAuthorityRestore({ ...currentRecovery.input, authorityGeneration: currentRecovery.input.authorityGeneration + 1 },
         () => { wrongBindingVerifications += 1; throw new Error("wrong binding reached verifier"); }, restore)).toThrow("profile-restore-custody-mismatch");
       expect(wrongBindingVerifications).toBe(0);
-      expect(() => currentRecovery.admission.settleAuthorityRestore(currentRecovery.input, () => ({
+      expect(() => currentRecovery.admission.restore.settleAuthorityRestore(currentRecovery.input, () => ({
         authorityGeneration: currentRecovery.input.authorityGeneration + 1, authorityContentFingerprint: currentRecovery.input.authorityContentFingerprint,
       }), restore)).toThrow(/authority proof mismatch/u);
       expect(readFileSync(journalPath)).toEqual(journalBytes);

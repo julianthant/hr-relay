@@ -38,7 +38,7 @@ it("drains an owned claimed worker under its admitted epoch before public logout
   const scheduler = new ManualScheduler(clock, 0);
   let child: ScriptedWorkerChild | undefined;
   let app: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined, worker: AuthorityDatabase | undefined;
-  let workerOwner: ReturnType<typeof f.machine.admitProfile> | undefined, logout: Promise<Response> | undefined, exited = false, primary: unknown;
+  let workerOwner: ReturnType<typeof f.machine.profiles.admitProfile> | undefined, logout: Promise<Response> | undefined, exited = false, primary: unknown;
   try {
     app = await composeDashboardApplication({ lifetimeLock: f.lifetime, admission: f.machine, repoRoot: f.workspace, isolation: rebuildRuntimeIsolation,
       backendPortOverride: 0, frontendPortOverride: 0, clock, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners,
@@ -53,7 +53,7 @@ it("drains an owned claimed worker under its admitted epoch before public logout
     assert.equal(login.status, 200); assert.equal(PublicProfileStateSchema.parse(await login.json()).state, "active");
     const credential = login.headers.get("x-relay-session") ?? undefined; assert.ok(credential); assert.ok(context);
     const profileId = f.machine.readProfileRegistry().activeProfileId; assert.ok(profileId);
-    workerOwner = f.machine.admitProfile(profileId);
+    workerOwner = f.machine.profiles.admitProfile(profileId);
     worker = AuthorityDatabase.open(workerOwner, { path: f.path, busyTimeoutMs: 250, migrationOwner: "logout-worker-fixture" }, clock,
       undefined, undefined, undefined, createCredentialStore({ admission: workerOwner, stateRoot: f.stateRoot }));
     const logWriter = activeLogWriter(f.path); assert.ok(logWriter);

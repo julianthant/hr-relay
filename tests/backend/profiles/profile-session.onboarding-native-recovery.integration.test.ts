@@ -292,7 +292,7 @@ async function readyFixture(legacy = false) {
   assert.equal(f.profile.storage.session.readOnboarding(f.draft.token, f.draft.operationId).step, "ready");
   assert.equal(f.machine.readProfileRegistry().profiles.length, 0);
   assert.equal(ProfileVerifierDocumentSchema.parse(JSON.parse(readFileSync(join(f.machine.stateRoot, "machine", "profile-verifiers.json"), "utf8"))).profiles.length, 0);
-  const owner = f.machine.admitProfile(f.draft.profileId);
+  const owner = f.machine.profiles.admitProfile(f.draft.profileId);
   let credentialFixture: ReturnType<typeof captureProfileCredentialFixture>;
   try { credentialFixture = captureProfileCredentialFixture(owner); } finally { owner.release(); }
   return { ...f, credentialFixture, remoteEnrollments, providerCounts: () => ({ starts, cancels, browserCloses, active }) };
@@ -302,7 +302,7 @@ function installPredecessorRegistration(f: Awaited<ReturnType<typeof readyFixtur
   const operation = SignUpOperationSchema.parse(JSON.parse(readFileSync(join(f.machineRoot, "machine", "operations", `${draft.operationId}.json`), "utf8")));
   let source = f.credentialFixture;
   if (draft.profileId !== f.draft.profileId) {
-    const owner = f.machine.admitProfile(draft.profileId);
+    const owner = f.machine.profiles.admitProfile(draft.profileId);
     try { source = captureProfileCredentialFixture(owner); } finally { owner.release(); }
   }
   installPredecessorProfileCredentials(source, `${operation.firstName.charAt(0)}${operation.lastName.charAt(0)}`.toUpperCase());
@@ -385,7 +385,7 @@ async function recoverFinishBoundary(boundary: "phase" | "intent" | "verifier" |
     const signedIn = profile.storage.session.signIn({ email: "draft-recovery@ucsd.edu", password: "disposable-draft-recovery", at: new Date().toISOString() });
     assert.equal(signedIn.state, "active");
     if (startup) {
-      const owner = machine.admitProfile(f.draft.profileId);
+      const owner = machine.profiles.admitProfile(f.draft.profileId);
       try {
         const frame = createCanonicalCredentials(owner).readRecord("protected"); assert.ok(frame);
         const upgraded = authenticateDocument(frame.value);
@@ -485,7 +485,7 @@ it("keeps Finish unpublished when the ready canonical Duo credential cannot be v
 
 it("limits finished publishing to value-free metadata and refuses key provisioning or mutation before exact Finish recovery", async () => {
   const f = await readyFixture(), operationPath = join(f.machine.stateRoot, "machine", "operations", `${f.draft.operationId}.json`), rename = nativeFs.renameSync;
-  const admission = f.machine.admitProfile(f.draft.profileId), store = createDuoCredentialStore(admission, systemClock);
+  const admission = f.machine.profiles.admitProfile(f.draft.profileId), store = createDuoCredentialStore(admission, systemClock);
   let fired = false;
   const fault = vi.spyOn(nativeFs, "renameSync").mockImplementation((source, destination) => {
     rename(source, destination);
@@ -751,7 +751,7 @@ it("keeps a pending signup key unsigned until exact scoped proof confirms it, th
     },
   };
   const f = await privateDraftFixture(provider, false, clock);
-  const admission = f.machine.admitProfile(f.draft.profileId);
+  const admission = f.machine.profiles.admitProfile(f.draft.profileId);
   try {
     await f.profile.storage.session.startOnboardingDuo(f.draft.token, f.draft.operationId, "key");
     assert.ok(capability);

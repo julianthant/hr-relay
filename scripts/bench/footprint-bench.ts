@@ -225,7 +225,7 @@ async function admitCopy(workspace: string, retainClone: () => void) {
       const row = registry.profiles.find(person => person.profileId === registry.activeProfileId);
       if (row?.lifecycle !== "ready" || row.credentialState !== "saved" || row.duoState !== "ready"
         || row.registration.onboardingCompletion === undefined) throw new Error("footprint-development-sign-in-required");
-      const person = machine.admitProfile(row.profileId);
+      const person = machine.profiles.admitProfile(row.profileId);
       try {
         if (![person.stateRoot, person.artifactRoot].every(root => within(workspace, root))) throw new Error("footprint-clone-root-refused");
         const path = join(person.stateRoot, "state.db");

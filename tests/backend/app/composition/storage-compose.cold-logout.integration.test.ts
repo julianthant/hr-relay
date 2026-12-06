@@ -55,7 +55,7 @@ async function fixture(phase: "admitted" | "cancelling" | "incomplete" = "cancel
     } });
   const active = session.signIn(fields);
   assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("fixture activation refused");
-  const owner = f.machine.admitProfile(active.profileId);
+  const owner = f.machine.profiles.admitProfile(active.profileId);
   const database = AuthorityDatabase.open(owner, { path: f.path, openMode: "read-write", migrationOwner: "cold-logout", busyTimeoutMs: 250 }, clock, undefined, undefined, undefined,
     createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }));
   const binding = database.getMeta(), source = database.capturePendingLogoutSource();
