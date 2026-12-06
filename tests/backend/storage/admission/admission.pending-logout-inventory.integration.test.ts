@@ -107,7 +107,7 @@ for (const mutation of ["copy-bytes", "copy-release", "owner", "native-operation
       assert.equal(observed?.profileId, w.operation.profileId);
       for (const refuse of [() => copy.assertWritable(), () => copy.assertProfileRuntime(), () => copy.checks.assertCredentialRead(),
         () => copy.checks.assertAuthorityDatabase(path), () => copy.checks.assertReadOnlyAuthorityDatabase(w.f.path),
-        () => copy.verifiedReadOnlyCopy(path, createHash("sha256").update(bytes).digest("hex")),
+        () => copy.copies.verifiedReadOnlyCopy(path, createHash("sha256").update(bytes).digest("hex")),
         () => copy.logout.assertPendingLogoutSettlementDatabase(w.f.path)]) assert.throws(refuse);
       assert.deepEqual(readFileSync(path), bytes); assert.deepEqual(readFileSync(w.f.path), sourceBytes);
       if (mutation === "copy-bytes") appendFileSync(path, "changed-copy");
@@ -149,7 +149,7 @@ it("owns its fixed-source temporary readonly snapshot without granting arbitrary
     for (const path of [join(w.f.stateRoot, `unrelated-${randomUUID()}`), join(w.f.workspace, `unrelated-${randomUUID()}`)]) {
       const bytes = Buffer.from("safe unrelated state file");
       writeFileSync(path, bytes, { mode: 0o600, flag: "wx" });
-      assert.throws(() => w.stopped.verifiedReadOnlyCopy(path, createHash("sha256").update(bytes).digest("hex")), /profile-pending-logout-copy-delegation-refused/u);
+      assert.throws(() => w.stopped.copies.verifiedReadOnlyCopy(path, createHash("sha256").update(bytes).digest("hex")), /profile-pending-logout-copy-delegation-refused/u);
       assert.deepEqual(readFileSync(path), bytes);
     }
     inspection.snapshot.assertUnchanged();
@@ -157,7 +157,7 @@ it("owns its fixed-source temporary readonly snapshot without granting arbitrary
       database.prepare("SELECT installation_id AS installationId, profile_id AS profileId FROM database_states WHERE id=1").get());
     assert.equal(observed?.installationId, w.owner.profileBinding.installationId);
     assert.equal(observed?.profileId, w.operation.profileId);
-    assert.throws(() => w.stopped.verifiedReadOnlyCopy(inspection.snapshot.path, createHash("sha256").update(readFileSync(inspection.snapshot.path)).digest("hex")));
+    assert.throws(() => w.stopped.copies.verifiedReadOnlyCopy(inspection.snapshot.path, createHash("sha256").update(readFileSync(inspection.snapshot.path)).digest("hex")));
     assert.throws(() => inspection.admission.logout.capturePendingLogoutSnapshot());
     assert.throws(() => w.owner.logout.capturePendingLogoutSnapshot()); assert.throws(() => w.f.machine.logout.capturePendingLogoutSnapshot());
     assert.deepEqual(readFileSync(w.f.path), sourceBytes); assert.deepEqual(readFileSync(w.operationPath), operationBytes);
