@@ -79,7 +79,6 @@ const STDOUT_LOG_FIELDS: ReadonlySet<string> = new Set(["runId", "workerId", "no
   "state", "status", "code", "capability", "method", "boundary", "captureFailure", "errorName", "HDH department",
   "candidates", "rosterRows", "subjects", "eidCellsUnusable", "nameCellsUnusable"]);
 
-/** The activity a worker publishes: a worker signing in for its claimed run still holds that run, so both panels show it. */
 export function workerActivityOf(input: Readonly<{
   browsing: readonly ("acquiring" | "authenticating" | "closing")[];
   claimedRun: RunId | undefined;
@@ -100,7 +99,6 @@ export function workerSessionDiagnostics(writer: DebugEventEmitter): NonNullable
   };
 }
 
-/** Structured stdout logging for the worker CLI process (never `console.*`). */
 export function lineTaskLogger(write: (line: string) => void, clock: Clock): TaskLogger {
   const emit = (level: "debug" | "info" | "warn") =>
     (message: string, fields?: Readonly<Record<string, string | number | boolean>>): void => {
@@ -114,13 +112,10 @@ export function lineTaskLogger(write: (line: string) => void, clock: Clock): Tas
 export interface WorkerCliArguments {
   readonly workflowId: WorkflowId;
   readonly poolIndex: PositiveInt;
-  /** `--drain`: claim until the queue is idle once, then exit (harness mode). */
   readonly drain: boolean;
-  /** Present when the parent pool spawned this process; absent only for the harness `--drain` run. */
   readonly launch?: Readonly<{ workerId: WorkerId; ordinal: PositiveInt; commandId: string; profileId: string; sessionGeneration: number }>;
 }
 
-/** `worker <workflow-id> --pool-index <n> [--drain] [--worker-id <id> --ordinal <n> --launch-command-id <id> --profile-id <uuid> --session-generation <n>]`. */
 function parseWorkerArgumentSyntax(args: readonly string[]): WorkerCliArguments {
   const [first, ...rest] = args;
   if (first === undefined) {
@@ -187,36 +182,26 @@ export interface WorkerComposeInput {
   readonly admission?: RuntimeAdmission;
   readonly preflightRunnerFactory?: RuntimePreflightRunnerFactory;
   readonly isolation: RuntimeIsolation;
-  /** Raw CLI args after `worker` — see `parseWorkerArguments`. */
   readonly args: readonly string[];
   readonly executionRegistry?: WorkerExecutionRegistry;
   readonly env?: NodeJS.ProcessEnv;
   readonly clock?: Clock;
   readonly ids?: IdFactory;
-  /** Where the isolation state root resolves from; defaults to `process.cwd()`. */
   readonly repoRoot?: string;
-  /** Injects authority-open failure for cleanup checks. */
   readonly openDatabase?: (
     options: Readonly<{ path: string; busyTimeoutMs: number; migrationOwner: string }>,
     clock: Clock,
     slowOperation: ReturnType<typeof createSlowOperationEvents>["hook"],
   ) => AuthorityDatabase;
-  /** Injects authority-close failure for cleanup checks. */
   readonly closeDatabase?: (database: AuthorityDatabase) => void;
-  /** Test seam over the concrete Playwright factory; production omits it. */
   readonly sessionFactory?: WorkerBrowserSessionFactory;
   readonly createSessionFactory?: (profiles: BrowserProfileAuthority) => WorkerBrowserSessionFactory;
-  /** Registered non-operator gate sources; production workflows without a provider fail at the gate. */
   readonly gateSourcePorts?: readonly GateSourcePort[];
-  // Tests may inject the ceremony factory without configuring live credential identity.
   readonly duoCeremony?: DuoCeremonyGateFactory;
-  /** Test seam over SIGINT/SIGTERM; production wires the real signals. */
   readonly stopSignal?: AbortSignal;
   readonly log?: TaskLogger;
   readonly heartbeatIntervalMs?: number;
-  // Runs inside the claim transaction after the pause check and before claim admission.
   readonly afterClaimAdmissionCheck?: () => void;
-  /** Structured line sink for the default logger; defaults to stdout. */
   readonly write?: (line: string) => void;
 }
 
@@ -322,7 +307,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
       const stopController = new AbortController();
       const logChannel = launch === undefined ? undefined : createWorkerLogChannel(error => {
         channelFailure = error;
-        // Stop admitting work while the current claim can still commit or park.
         stopController.abort(error);
       });
       const loggingRepository = withEmergencyTimelineWriter(database.authority.timelineEvents, { stateRoot, clock, build });
@@ -421,7 +405,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   const artifacts = createContentAddressedArtifactWriter({
     admission,
   });
-  // The root initializes at construction; a worker never runs a task before it exists.
   await artifacts.ready;
   const artifactProjector = composeWorkerArtifactProjector({ admission, database, artifacts, clock });
   const diagnosticService = createDiagnosticCaptureService({
@@ -618,7 +601,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
         configFingerprint: resolved.fingerprint,
         onStanding: refusal => { standing = refusal; publish(activityNow()); },
         onClosureUnproved: error => { closureFailure = error; },
-        // The SQLite claim transaction fences settings and runtime tokens; the filesystem check fences its inode.
         claimNext: (request, sessions) => {
           assertCurrent();
           return claimWithPreflight({ preflight: runtimePreflight, signal: stopController.signal,
@@ -648,7 +630,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
           },
           claim: admit => database.withAuthorityTransaction((repositories) => {
           assertCurrent();
-          // A stop can arrive after the loop's poll; the claim transaction itself refuses a paused slot.
           if (stopRequested) return { state: "refused" as const, refusal: { reason: "none-eligible" as const } };
           input.afterClaimAdmissionCheck?.();
           const outcome = lifecycle.claimNext({ commandId: request.commandId,
@@ -717,7 +698,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
       code: "WORKER_CLEANUP_FAILED", reason: "resource-closure-unproved" }, { kind: "worker", workerId }); }
     catch (loggingError) { cleanupErrors.push(loggingError); }
   }
-  // The parent reconciles from state on exit when startup has not announced readiness or a process signal may have reached the parent too.
   if (announcedWorkerReady && !receivedProcessSignal) {
     try { await logChannel?.drain(); } catch (error) {
       if (error instanceof WorkerLogChannelError) runtimeError ??= error;

@@ -16,7 +16,6 @@ export interface WorkerPoolMember {
   readonly poolIndex: number;
 }
 
-/** The pool's view of one spawned OS process; composition binds it to a ChildProcess and the pipe's IPC router. */
 export interface WorkerProcessPort {
   readonly pid: number | undefined;
   send(message: WorkerParentMessage, callback: (error: Error | null) => void): void;
@@ -48,10 +47,8 @@ export interface WorkerMemberView {
   readonly startedAt: string;
   readonly activity: WorkerActivity | undefined;
   readonly browsers: readonly WorkerChildBrowserObservation[];
-  /** The descriptor's browser systems, as the child reported them when ready. */
   readonly browserSystems?: readonly BrowserSystemId[];
   readonly exit: (WorkerExitFact & { readonly settlement: "settled" | "failed" }) | undefined;
-  /** A stop whose OS exit was not observed in time, or whose kill could not be delivered; no replacement may start. */
   readonly held: "exit-unobserved" | "kill-undelivered" | undefined;
 }
 export interface WorkerTarget {
@@ -65,7 +62,6 @@ export const WORKER_SIGTERM_TIMEOUT_MS = 30_000, WORKER_EXIT_OBSERVATION_TIMEOUT
 export { WORKER_IDLE_TIMEOUT_MS } from "./worker-pool-idle.js";
 
 export class WorkerPoolError extends Error {
-  /** Value-free supervisor facts for the fault line: the child pid and, for an identity mismatch, the first field that differed. */
   readonly detail: Readonly<{ pid?: number; field?: string }>;
   constructor(readonly code: ErrorCatalogCode, options?: ErrorOptions & { detail?: Readonly<{ pid?: number; field?: string }> }) {
     super(ERROR_CATALOG[code].text, options); this.name = "WorkerPoolError"; this.detail = options?.detail ?? {};
@@ -83,18 +79,15 @@ export interface WorkerPoolDependencies {
   readonly profileId: string;
   readonly sessionGeneration: number;
   readonly spawn: (member: WorkerPoolMember) => WorkerProcessPort;
-  /** Settles the runs and leases of a process that existed; runs once per exit and again only on an explicit retry. */
   readonly settleExit: (member: WorkerPoolMember, exit: WorkerExitFact) => void | Promise<void>;
   readonly clock: Clock;
   readonly scheduler: MonotonicDeadlineScheduler;
-  /** Retain a runnable worker while admitted work may still be waiting for a claim. */
   readonly hasQueuedWork?: (workflowId: string) => boolean;
   readonly platform: NodeJS.Platform;
   readonly ids: Readonly<{ uuid(): string }>;
   readonly timeouts?: Partial<Readonly<{ readyMs: number; gracefulMs: number; sigtermMs: number; exitObservationMs: number; settlementMs: number }>>;
   readonly onChange?: (view: WorkerMemberView) => void;
   readonly onFault?: (member: WorkerPoolMember, error: unknown, pid?: number) => void;
-  /** A stop send that failed only because the member's channel had closed and its exit was observed. */
   readonly onStopChannelClosed?: (member: WorkerPoolMember, error: unknown) => void;
 }
 
@@ -109,7 +102,6 @@ interface MemberRecord extends IdleWorker {
   readonly port: WorkerProcessPort;
   readonly startedAt: string;
   version: number;
-  /** Set for the whole settlement retry, before its await, so a second start cannot spawn. */
   settling: boolean;
   readonly browsers: Map<string, WorkerChildBrowserObservation>;
   browserSystems: readonly BrowserSystemId[] | undefined;
@@ -124,10 +116,8 @@ interface MemberRecord extends IdleWorker {
   requestSequence: number;
   timers: MonotonicDeadlineHandle[];
   stopping: Promise<void> | undefined;
-  /** Resolves when the OS exit is observed or the bounded observation window closes. */
   readonly exited: Promise<void>;
   resolveExited(): void;
-  /** Resolves only when the first settlement of an observed OS exit has finished. */
   readonly settled: Promise<void>;
   resolveSettled(): void;
   ready: ((error: Error | undefined) => void) | undefined;
@@ -210,7 +200,6 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
     if (record.state === "exited") return;
     if (!record.port.kill(deps.platform === "win32" ? undefined : signal)) { record.held = "kill-undelivered"; changed(record); }
   };
-  // A child that already exited closes its channel before its exit event arrives; that send failure is the stop's expected end once the exit is seen.
   const sendStop = async (record: MemberRecord, reason: WorkerStopReason): Promise<void> => {
     const finalDeadline = deps.clock.monotonicMs() + timeouts.gracefulMs
       + (deps.platform === "win32" ? 0 : timeouts.sigtermMs) + timeouts.exitObservationMs;
@@ -244,7 +233,6 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
     if (reason === "shutdown") record.stopFailures.push(error);
     deps.onFault?.(record.member, error, record.port.pid);
   };
-  /** Bounded escalation; resolves when the OS exit is observed or the observation window closes. */
   const escalate = (record: MemberRecord, reason: WorkerStopReason, immediate: boolean): Promise<void> => {
     if (record.stopping !== undefined) return record.stopping;
     if (record.state === "exited") return record.exited;
@@ -360,7 +348,6 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
   const stopRecord = async (record: MemberRecord, reason: WorkerStopReason): Promise<WorkerExitFact> => {
     const ownsStop = record.state !== "exited" && record.stopping === undefined;
     if (record.state !== "exited") await escalate(record, reason, false);
-    // Escalation proves only OS exit. A stop also needs the exit settlement.
     if (record.state === "exited") await awaitSettlement(record.settled);
     const fact = exitFact(record);
     if (ownsStop && record.stopFailures.length) throw new AggregateError(record.stopFailures.splice(0), "worker stop reporting failed");
@@ -375,7 +362,6 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
       queueMicrotask(() => {
         pendingWakes.delete(workflowId);
         for (const record of records.values()) {
-          // Activity messages can trail a worker's return to idle. The child decides when it can claim.
           if (record.member.workflowId !== workflowId || record.state !== "running" || record.directive !== "run") continue;
           record.idleSince = undefined;
           const report = (error: unknown): void => { if (error !== null && record.state === "running") fault(record, error); };
@@ -387,7 +373,6 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
     },
     async start(member: WorkerPoolMember): Promise<WorkerMemberView> {
       const exiting = records.get(member.workerId);
-      // An observed exit stays reserved until its first settlement finishes; a failure stays the member's refusal.
       if (exiting?.exit?.state === "pending") {
         await awaitSettlement(exiting.settled);
         exitFact(exiting);
@@ -400,7 +385,6 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
         try { prior.exit = await awaitSettlement(retry); exitFact(prior); changed(prior); }
         catch (error) { void retry.then(() => { prior.settling = false; }); throw error; }
       }
-      // A settled prior stays reserved until its replacement is published, so a start from onChange cannot spawn twice.
       let port: WorkerProcessPort;
       try { port = deps.spawn(member); }
       catch (error) { if (prior !== undefined) prior.settling = false; throw error; }
@@ -412,7 +396,6 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
       records.set(member.workerId, record);
       const readiness = new Promise<Error | undefined>(resolve => { record.ready = resolve; });
       if (port.pid === undefined) {
-        // Only a spawn the OS refused has no pid; that process never existed, so it claimed nothing.
         const failure = await new Promise<Error>(resolve => { port.onError(resolve); });
         cancelTimers(record);
         record.state = "exited";
@@ -467,9 +450,7 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
       return view(record);
     },
 
-    /** Stops every member that has not exited, waits for any first exit settlement, and waits only within each member's bounded escalation. */
     async stopAll(reason: WorkerStopReason): Promise<readonly WorkerMemberView[]> {
-      // Sweep until quiet: a Start that was waiting on a first settlement may publish a member mid-shutdown.
       for (;;) {
         const open = [...records.values()].filter(record => record.state === "exited" ? record.exit?.state === "pending" : record.held === undefined);
         if (open.length === 0) break;
@@ -491,7 +472,6 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
 }
 export type WorkerPool = ReturnType<typeof createWorkerPool>;
 
-/** Refuses unless every member's exit was observed and settled; shutdown, logout and account switch require it. */
 export function requireStoppedPool(views: readonly WorkerMemberView[]): void {
   const unobserved = views.filter(view => view.state !== "exited" || view.held !== undefined || view.exit === undefined);
   if (unobserved.length !== 0) throw new WorkerPoolError("WORKER_EXIT_UNOBSERVED", { cause: unobserved.map(view => ({ workerId: view.member.workerId, pid: view.pid })) });

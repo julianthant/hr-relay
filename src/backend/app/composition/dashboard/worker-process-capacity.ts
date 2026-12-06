@@ -45,7 +45,6 @@ function available(input: DemandInput, workflowId: string) {
   }).length;
   const exited = candidates.filter(slot => {
     const view = views.get(slot.workerId);
-    // Removal closes the process before retiring its slot.
     return view === undefined || view.state === "exited" && view.exit !== undefined
       && !(view.exit.outcome === "stopped" && view.exit.reason === "remove");
   });

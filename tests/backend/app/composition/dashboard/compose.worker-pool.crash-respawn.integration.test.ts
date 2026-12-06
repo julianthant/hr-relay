@@ -113,7 +113,6 @@ describe("a crashed pool member is respawned while queued work remains", () => {
       assert.ok(child);
       const claimed = h.database.authority.runs.claimNext({ workflow: WORKFLOW, workerId: WORKER_1, now: h.clock.now().toISOString() });
       assert.ok(claimed.state === "claimed");
-      // Replacements decide from the durable claim alone: one unwinds to idle as a flush timeout does, the next exits without any activity.
       if (index === 1) child.emit({ kind: "worker-activity", activity: { state: "idle" } });
       child.emit({ kind: "worker-failed", code: "WORKER_LOG_CHANNEL_FAILED" });
       child.exit(1, null);
