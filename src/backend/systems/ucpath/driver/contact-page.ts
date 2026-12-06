@@ -209,6 +209,7 @@ export function createUcpathContactOperations(assertCurrent: () => void, page: P
     if (url.protocol !== "https:" || url.hostname !== "ucphrprdpub.universityofcalifornia.edu") {
       throw new UcpathContactRefusedError("unexpected-contact-page");
     }
+    await current(() => page.bringToFront());
     await current(() => page.goto(new URL(recipes.path, url.origin).href, { waitUntil: "domcontentloaded" }));
     await current(() => page.locator(recipes.searchEid).fill(input.emplId));
     await current(() => page.getByRole("button", { name: "Search", exact: true }).click());
@@ -221,7 +222,6 @@ export function createUcpathContactOperations(assertCurrent: () => void, page: P
       const save = page.locator(recipes.save).filter({ visible: true });
       if (await current(() => save.count()) !== 1) throw new UcpathContactRefusedError("unexpected-contact-page");
       const editor = new URL(page.url());
-      // Keep early observer failures available until the click settles.
       const answered = page.waitForEvent("requestfinished", {
         timeout: 10_000,
         predicate: (request) => {
