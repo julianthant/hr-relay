@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { ArtifactRefSchema, type ArtifactRef } from "../../../../models/artifacts/artifacts.js";
 import { DiagnosticBundleSchema, type DiagnosticBundle } from "../../../../models/trust/diagnostic.js";
-import { IsoInstantSchema, RunIdSchema } from "../../../../rules/identity/ids.js";
+import { IsoInstantSchema, RunIdSchema, type IsoInstant } from "../../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
 import { inspectArtifactDeletionFile, pendingDiagnosticArtifacts, removeArtifactDeletionFile } from "../../artifacts/content-addressed-artifact-writer.js";
@@ -48,7 +48,7 @@ function heldByActivePurge(
 
 function markDiagnosticForPurge(
   connection: Pick<DiagnosticRetentionConnection, "write" | "readRun" | "readBundle" | "listWriteIntents" | "prepare">,
-  bundle: DiagnosticBundle, instant: string,
+  bundle: DiagnosticBundle, instant: IsoInstant,
 ): "earlier" | "now" | undefined {
   return connection.write(() => {
     if (!evidenceSettled(connection, bundle.runId)) return { result: undefined, changes: 0 };
