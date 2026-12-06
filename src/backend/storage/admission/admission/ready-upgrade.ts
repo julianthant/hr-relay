@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, isOpenableAuthoritySchemaVersion, isUpgradeableAuthoritySchemaVersion, type MaintenanceAuthoritySchemaVersion } from "../../../../models/config/authority-schema-versions.js";
 import type { HostConfigFacts } from "../../../../models/config/host-display.js";
-import type { LogoutOperation } from "../../../../models/profiles/profile.js";
+import type { LogoutOperation, ProfileDatabaseBinding } from "../../../../models/profiles/profile.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import { rebuildRuntimeIsolation } from "../../../app/config/runtime-isolation.js";
 import { noSymlinkAncestry, type DirectoryIdentity } from "../../configuration/credential-safe-file.js";
@@ -28,10 +28,11 @@ type ReadyArgs = [ProfileBrowserClosure, string, OfflineMaintenanceOperation, Cl
 type ReadyInput = Readonly<{ browserClosure: ProfileBrowserClosure; profileId: string | undefined; restore: OfflineMaintenanceOperation | undefined;
   clock: Clock | undefined; hostFacts: HostConfigFacts | undefined; purpose: Purpose }>;
 type ReadySource = Readonly<{ lease: ExclusiveInstallationLease; claim: ProfileAccess | undefined; workspace: string; processLockRoot: string;
-  restore: OfflineMaintenanceOperation; root: string; artifacts: string; path: string; id: string; schemaVersion: MaintenanceAuthoritySchemaVersion;
+  restore: OfflineMaintenanceOperation; root: string; artifacts: string; path: string; id: string; binding: ProfileDatabaseBinding; schemaVersion: MaintenanceAuthoritySchemaVersion;
   ancestry: Map<string, DirectoryIdentity>; physical: Stats | BigIntStats; capture: ReadyProfileUpgrade["capture"]; clock: Clock; hostFacts: HostConfigFacts }>;
 type Qualification = ReadyProfileUpgrade["qualification"];
-type Inspection = Readonly<{ admission: RuntimeAdmission; source: ReadySource; purpose: Purpose; browserClosure: ProfileBrowserClosure; assertHeld: () => void }>;
+type Inspection = Readonly<{ admission: RuntimeAdmission; source: ReadySource; purpose: Purpose; browserClosure: ProfileBrowserClosure; assertHeld: () => void;
+  qualification: Qualification }>;
 
 type StoppedProfileUpgrade = {
   (): RuntimeAdmission;
@@ -81,17 +82,18 @@ function readySource(self: RuntimeAdmission, input: ReadyInput): ReadySource {
   if (purpose === "layout") assertMaintenanceCustodyAvailable("layout-migration");
   const root = join(recordOf(self).stateRoot, "profiles", id), artifacts = join(root, "artifacts");
   const path = join(root, "state.db");
+  const binding = { installationId: self.locator.installationId, profileId: id };
   const observed = readProfileDatabaseBinding(path);
   if (observed.state !== "bound" || !isOpenableAuthoritySchemaVersion(observed.schemaVersion)) throw new Error("profile-stopped-upgrade-bound-required");
   if (purpose === "layout" && observed.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) throw new Error("fixed-layout-current-schema-required");
-  assertCanonicalProfileBinding(path, { installationId: self.locator.installationId, profileId: id });
+  assertCanonicalProfileBinding(path, binding);
   if (observed.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) assertMaintenanceCustodyAvailable("schema-upgrade");
   const ancestry = new Map<string, DirectoryIdentity>();
   noSymlinkAncestry(root, ancestry);
   noSymlinkAncestry(artifacts, ancestry);
   const physical = fileStatus(path);
   const capture = lease.captureStoppedProfileUpgrade(id, purpose);
-  return { lease, claim, workspace: context.workspace, processLockRoot, restore, root, artifacts, path, id, schemaVersion: observed.schemaVersion, ancestry, physical, capture, clock, hostFacts };
+  return { lease, claim, workspace: context.workspace, processLockRoot, restore, root, artifacts, path, id, binding, schemaVersion: observed.schemaVersion, ancestry, physical, capture, clock, hostFacts };
 }
 
 function heldCheck(self: RuntimeAdmission, source: ReadySource, qualification: Qualification): () => void {
@@ -112,8 +114,8 @@ function heldCheck(self: RuntimeAdmission, source: ReadySource, qualification: Q
   };
 }
 
-async function inspectReadySource(self: RuntimeAdmission, inspection: Inspection): Promise<string> {
-  const { admission, source, purpose, browserClosure, assertHeld } = inspection;
+async function qualifyReadySource(self: RuntimeAdmission, inspection: Inspection): Promise<void> {
+  const { admission, source, purpose, browserClosure, assertHeld, qualification } = inspection;
   const { clock, hostFacts } = source;
   const assertUnpublishedSource = () => {
     assertHeld();
@@ -130,7 +132,8 @@ async function inspectReadySource(self: RuntimeAdmission, inspection: Inspection
   const after = AuthorityDatabase.stopped.inspectStoppedUpgrade(admission, source.path, source.processLockRoot, clock);
   if (before.schemaVersion !== source.schemaVersion || before.authorityGeneration !== after.authorityGeneration
     || before.authorityContentFingerprint !== after.authorityContentFingerprint) throw new Error("profile-stopped-upgrade-source-changed");
-  return before.authorityContentFingerprint;
+  qualification.current = { kind: "qualified", sourceFingerprint: before.authorityContentFingerprint };
+  assertHeld();
 }
 
 async function readyStoppedProfileUpgrade(self: RuntimeAdmission, issue: IssueAdmission, input: ReadyInput): Promise<RuntimeAdmission> {
@@ -140,12 +143,10 @@ async function readyStoppedProfileUpgrade(self: RuntimeAdmission, issue: IssueAd
   assertHeld();
   const admission = issue({ authority: { assertHeld, readInstallationContext: () => self.readInstallationContext(), release() {} },
     stateRoot: source.root, artifactRoot: source.artifacts, authorityDatabasePaths: [source.path], scope: "profile-ready-upgrade", mode: "exclusive",
-    locator: recordOf(self).locator, binding: { installationId: self.locator.installationId, profileId: source.id }, profileParent: self,
+    locator: recordOf(self).locator, binding: source.binding, profileParent: self,
     readyUpgrade: { purpose: input.purpose, sourcePath: source.path, processLockRoot: source.processLockRoot, sourceSchemaVersion: source.schemaVersion, qualification, capture: source.capture } });
   try {
-    const sourceFingerprint = await inspectReadySource(self, { admission, source, purpose: input.purpose, browserClosure: input.browserClosure, assertHeld });
-    qualification.current = { kind: "qualified", sourceFingerprint };
-    assertHeld();
+    await qualifyReadySource(self, { admission, source, purpose: input.purpose, browserClosure: input.browserClosure, assertHeld, qualification });
     return admission;
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) {
