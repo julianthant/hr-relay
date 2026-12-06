@@ -38,6 +38,24 @@ function addAll(target: Set<Origin>, origins: Iterable<Origin>): void {
   for (const origin of origins) target.add(origin);
 }
 
+function recordNamedImports(
+  bindings: ts.NamedImports,
+  module: string,
+  addOrigins: AddOrigins,
+  runnerImports: ts.Node[],
+): void {
+  const admission = ADMISSION_BINDINGS[module];
+  for (const element of bindings.elements) {
+    if (element.isTypeOnly) continue;
+    const imported = element.propertyName?.text ?? element.name.text;
+    if (admission?.name === imported) addOrigins(element.name.text, [admission.origin]);
+    const runner = runnerFor(module, imported);
+    if (runner === undefined) continue;
+    addOrigins(element.name.text, [`runner:${runner}`]);
+    runnerImports.push(element);
+  }
+}
+
 function recordImport(
   statement: ts.ImportDeclaration,
   path: string,
@@ -53,17 +71,7 @@ function recordImport(
     addOrigins(bindings.name.text, [`module:${module}`]);
     runnerImports.push(statement);
   }
-  if (!ts.isNamedImports(bindings)) return;
-  const admission = ADMISSION_BINDINGS[module];
-  for (const element of bindings.elements) {
-    if (element.isTypeOnly) continue;
-    const imported = element.propertyName?.text ?? element.name.text;
-    if (admission?.name === imported) addOrigins(element.name.text, [admission.origin]);
-    const runner = runnerFor(module, imported);
-    if (runner === undefined) continue;
-    addOrigins(element.name.text, [`runner:${runner}`]);
-    runnerImports.push(element);
-  }
+  if (ts.isNamedImports(bindings)) recordNamedImports(bindings, module, addOrigins, runnerImports);
 }
 
 function runnerReexports(statement: ts.ExportDeclaration, path: string): readonly ts.Node[] {

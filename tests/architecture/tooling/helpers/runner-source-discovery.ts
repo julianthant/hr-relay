@@ -98,18 +98,21 @@ function localSourceCandidates(importer: string, specifier: string): readonly st
   ];
 }
 
+function runtimeExportSpecifier(statement: ts.ExportDeclaration): string | undefined {
+  if (statement.isTypeOnly || statement.moduleSpecifier === undefined || !ts.isStringLiteralLike(statement.moduleSpecifier)) {
+    return undefined;
+  }
+  const clause = statement.exportClause;
+  const hasRuntimeExport = clause === undefined || ts.isNamespaceExport(clause)
+    || clause.elements.some((element) => !element.isTypeOnly);
+  return hasRuntimeExport ? statement.moduleSpecifier.text : undefined;
+}
+
 function statementSpecifier(statement: ts.Statement, path: string): string | undefined {
   if (ts.isImportDeclaration(statement) && !statement.importClause?.isTypeOnly) {
     return ts.isStringLiteralLike(statement.moduleSpecifier) ? statement.moduleSpecifier.text : undefined;
   }
-  if (ts.isExportDeclaration(statement) && statement.moduleSpecifier !== undefined) {
-    const hasRuntimeExport = !statement.isTypeOnly
-      && (statement.exportClause === undefined
-        || ts.isNamespaceExport(statement.exportClause)
-        || statement.exportClause.elements.some((element) => !element.isTypeOnly));
-    return hasRuntimeExport && ts.isStringLiteralLike(statement.moduleSpecifier)
-      ? statement.moduleSpecifier.text : undefined;
-  }
+  if (ts.isExportDeclaration(statement)) return runtimeExportSpecifier(statement);
   if (ts.isImportEqualsDeclaration(statement) && !statement.isTypeOnly
     && ts.isExternalModuleReference(statement.moduleReference)) {
     const specifier = statement.moduleReference.expression;
