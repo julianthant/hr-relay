@@ -29,7 +29,7 @@ it.each([false, true])("checks every registered ready person before any upgrade 
   // @ts-expect-error This pure orchestration test replaces the native admission boundary.
   const acquire = vi.spyOn(RuntimeAdmission, "acquireStoppedMachineControlMaintenance").mockReturnValue(owner);
   // @ts-expect-error Only the schema result is consumed at this orchestration boundary.
-  const inspect = vi.spyOn(AuthorityDatabase, "inspectRegisteredPersonAtStartup").mockImplementation((_machine, id) => {
+  const inspect = vi.spyOn(AuthorityDatabase.stopped, "inspectRegisteredPersonAtStartup").mockImplementation((_machine, id) => {
     assert.equal(browserUpgradeCompleted, true);
     events.push(`inspect:${id}`);
     assert.notEqual(id, pending);
@@ -63,7 +63,7 @@ it.each([false, true])("checks every registered ready person before any upgrade 
 
 it("refuses a fabricated logout conversion before any publication", () => {
   // @ts-expect-error An unissued conversion has neither the native proof nor its installation lease.
-  assert.throws(() => AuthorityDatabase.consumeStartupLogoutConversion(Object.freeze({}), undefined), /conversion-unissued/u);
+  assert.throws(() => AuthorityDatabase.stopped.consumeStartupLogoutConversion(Object.freeze({}), undefined), /conversion-unissued/u);
 });
 
 function sqliteFailure(): Error {
@@ -82,7 +82,7 @@ it.each(["profile-startup-inspection", "profile-startup-upgrade", "profile-start
     // @ts-expect-error This pure orchestration test replaces the native admission boundary.
     const acquire = vi.spyOn(RuntimeAdmission, "acquireStoppedMachineControlMaintenance").mockReturnValue(owner);
     // @ts-expect-error Only the schema result is consumed at this orchestration boundary.
-    const inspect = vi.spyOn(AuthorityDatabase, "inspectRegisteredPersonAtStartup").mockImplementation(() => {
+    const inspect = vi.spyOn(AuthorityDatabase.stopped, "inspectRegisteredPersonAtStartup").mockImplementation(() => {
       inspections += 1;
       if (area === "profile-startup-inspection" || area === "profile-startup-readback" && inspections === 2) throw failure;
       return { schemaVersion: 8 };

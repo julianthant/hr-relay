@@ -104,7 +104,7 @@ it("confines the issued READY purpose and its verified backup copy to their exac
     assert.throws(() => issued.profiles.admitProfile(f.claim), { message: "profile-stopped-upgrade-runtime-refused" });
     assert.throws(() => issued.forStoppedProfileUpgrade(), { message: "profile-stopped-upgrade-exclusive-refused" });
     assert.throws(() => AuthorityDatabase.open(issued, { path: f.path, migrationOwner: "selected-profile-runtime" }), { message: "profile-bound-authority-required" });
-    assert.throws(() => AuthorityDatabase.initializeProfile(issued), { message: "profile-initialization-authority-required" });
+    assert.throws(() => AuthorityDatabase.stopped.initializeProfile(issued), { message: "profile-initialization-authority-required" });
     assert.throws(() => issued.verifiedReadOnlyCopy(f.path, digest(f.path)), { message: "profile-stopped-upgrade-copy-refused" });
     assert.throws(() => issued.stoppedStagedAuthority(join(f.stateRoot, `.restore-${randomUUID()}.sqlite.tmp`)), { message: "profile-stopped-upgrade-exclusive-refused" });
     const backed = await prepareStoppedBackupClosure(profileBrowserClosure, issued, restore, systemClock, f.processLockRoot).then(closure => backupStoppedAuthority(closure, issued, f.stateRoot, systemClock, f.processLockRoot, restore, "schema-migration"));
@@ -254,16 +254,16 @@ it("requires a real verified own backup before changing the ready source schema"
   const f = await readyBoundEight(), restore = f.acquireRestore();
   const owner = await f.machine.forStoppedProfileUpgrade(profileBrowserClosure, f.claim, restore, systemClock, hostFacts);
   try {
-    const inspection = AuthorityDatabase.inspectStoppedUpgrade(owner, f.path, f.processLockRoot, systemClock);
+    const inspection = AuthorityDatabase.stopped.inspectStoppedUpgrade(owner, f.path, f.processLockRoot, systemClock);
     const before = storageTree(f.stateRoot);
-    assert.throws(() => AuthorityDatabase.upgradeStopped(owner, f.path, f.processLockRoot, systemClock, inspection.authorityContentFingerprint),
+    assert.throws(() => AuthorityDatabase.stopped.upgradeStopped(owner, f.path, f.processLockRoot, systemClock, inspection.authorityContentFingerprint),
       { message: "upgrade-verified-backup-required" });
     assert.deepEqual(storageTree(f.stateRoot), before);
     const backed = await prepareStoppedBackupClosure(profileBrowserClosure, owner, restore, systemClock, f.processLockRoot).then(closure => backupStoppedAuthority(closure, owner, f.stateRoot, systemClock, f.processLockRoot, restore, "schema-migration"));
     const manifest = backed.manifests[0]; assert.ok(manifest);
     const verified = verifyStoppedBackupManifestAtPath(owner, join(f.stateRoot, "backups", "authority", `${manifest.backupFileName}.manifest.json`));
     const backedBefore = storageTree(f.stateRoot);
-    assert.throws(() => AuthorityDatabase.upgradeStopped(owner, f.path, f.processLockRoot, systemClock,
+    assert.throws(() => AuthorityDatabase.stopped.upgradeStopped(owner, f.path, f.processLockRoot, systemClock,
       inspection.authorityContentFingerprint, { ...verified, manifest: { ...verified.manifest, sha256: FingerprintSchema.parse("0".repeat(64)) } }, verifyStoppedBackupManifestAtPath),
     { message: "profile-stopped-upgrade-backup-changed" });
     assert.deepEqual(storageTree(f.stateRoot), backedBefore);
@@ -282,7 +282,7 @@ it("refuses changed source content inside the real migration transaction and can
   const f = await readyBoundEight(), restore = f.acquireRestore();
   const owner = await f.machine.forStoppedProfileUpgrade(profileBrowserClosure, f.claim, restore, systemClock, hostFacts);
   try {
-    const inspection = AuthorityDatabase.inspectStoppedUpgrade(owner, f.path, f.processLockRoot, systemClock);
+    const inspection = AuthorityDatabase.stopped.inspectStoppedUpgrade(owner, f.path, f.processLockRoot, systemClock);
     const backed = await prepareStoppedBackupClosure(profileBrowserClosure, owner, restore, systemClock, f.processLockRoot).then(closure => backupStoppedAuthority(closure, owner, f.stateRoot, systemClock, f.processLockRoot, restore, "schema-migration"));
     const manifest = backed.manifests[0]; assert.ok(manifest);
     const verified = verifyStoppedBackupManifestAtPath(owner, join(f.stateRoot, "backups", "authority", `${manifest.backupFileName}.manifest.json`));
@@ -292,7 +292,7 @@ it("refuses changed source content inside the real migration transaction and can
     try { assert.equal(raw.prepare("UPDATE database_states SET updated_at=? WHERE id=1").run(new Date(Date.now() + 1000).toISOString()).changes, 1); }
     finally { raw.close(); }
     const before = storageTree(f.stateRoot);
-    assert.throws(() => AuthorityDatabase.upgradeStopped(owner, f.path, f.processLockRoot, systemClock,
+    assert.throws(() => AuthorityDatabase.stopped.upgradeStopped(owner, f.path, f.processLockRoot, systemClock,
       inspection.authorityContentFingerprint, verified, verifyStoppedBackupManifestAtPath), { message: "profile-stopped-upgrade-source-changed" });
     assert.deepEqual(storageTree(f.stateRoot), before);
     const restored = new DatabaseSync(f.path);
@@ -370,9 +370,9 @@ it("cannot recreate a ready source removed after real stopped inspection and bef
   const f = await readyBoundEight(), restore = f.acquireRestore();
   const owner = await f.machine.forStoppedProfileUpgrade(profileBrowserClosure, f.claim, restore, systemClock, hostFacts);
   const saved = join(f.workspace, "owned-source-preimage");
-  const inspect = AuthorityDatabase.inspectStoppedUpgrade.bind(AuthorityDatabase);
+  const inspect = AuthorityDatabase.stopped.inspectStoppedUpgrade.bind(AuthorityDatabase);
   let crossed = false;
-  const spy = vi.spyOn(AuthorityDatabase, "inspectStoppedUpgrade").mockImplementation((actual, path, root, clock) => {
+  const spy = vi.spyOn(AuthorityDatabase.stopped, "inspectStoppedUpgrade").mockImplementation((actual, path, root, clock) => {
     assert.equal(actual, owner); assert.equal(path, f.path); assert.equal(root, f.processLockRoot);
     const result = inspect(actual, path, root, clock);
     assert.equal(result.schemaVersion, 8);
@@ -382,7 +382,7 @@ it("cannot recreate a ready source removed after real stopped inspection and bef
   try {
     const before = storageTree(f.stateRoot);
     delete before["state.db"];
-    assert.throws(() => AuthorityDatabase.upgradeStopped(owner, f.path, f.processLockRoot, systemClock),
+    assert.throws(() => AuthorityDatabase.stopped.upgradeStopped(owner, f.path, f.processLockRoot, systemClock),
       error => error instanceof Error && Reflect.get(error, "code") === "ERR_SQLITE_ERROR" && Reflect.get(error, "errcode") === 14);
     assert.equal(crossed, true);
     assert.equal(existsSync(f.path), false);
@@ -475,7 +475,6 @@ it("upgrades a frozen schema 23 older-build store through its original fingerpri
   } finally { await f.close(); }
 });
 
-/** Writes worker custody rows as schemas 20-22 stored them: old slots, leases with a pause, worker history and a claimed run with its worker lifetime; journals carrying the lifetime are covered by worker-custody-predecessor.integration. */
 
 function plantPredecessorWorkerCustody(path: string) {
   const raw = new DatabaseSync(path, { enableForeignKeyConstraints: true }), now = systemClock.now().toISOString();
@@ -494,7 +493,6 @@ function plantPredecessorWorkerCustody(path: string) {
     for (const [generation, directive] of [[1, "run"], [2, "pause"]] as const) {
       raw.prepare("INSERT INTO worker_leases VALUES(?,?,'person-lookup',?,1,'idle',?,NULL,1,'{}',?,?)").run(`lease-${String(generation)}`, "person-lookup-worker-2", generation, directive, now, now);
     }
-    // The operator's store: a retry against the crashed worker settled uncertain with no effect and no audit, bound to its newest lease.
     const retryId = writePredecessorUncertainRetry(raw, { workflowId: "person-lookup", workerId: "person-lookup-worker-2", leaseGeneration: 2, now });
     const lifetime = { membershipRevision: 1, leaseGeneration: 2 };
     const queued = predecessorRunRecordFromRow(raw.prepare("SELECT * FROM runs ORDER BY id LIMIT 1").get());

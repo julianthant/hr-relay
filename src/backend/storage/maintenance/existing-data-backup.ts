@@ -42,7 +42,7 @@ export async function backupFlatStorage(closure: StoppedBackupClosure, admission
     const bytes = file(physicalPath, "authority database").bytes;
     if (manifest.schemaVersion !== 6 || manifest.backupFileName !== databasePath.split("/").at(-1)
       || manifest.sha256 !== hash(bytes) || manifest.byteSize !== bytes.byteLength) throw new Error("flat-archive-authority-pair-refused");
-    AuthorityDatabase.readFlatArchiveInventory(physicalPath, admission.machine.maintenanceOperation());
+    AuthorityDatabase.stopped.readFlatArchiveInventory(physicalPath, admission.machine.maintenanceOperation());
   }
   const sourceBytes = Buffer.from(canonicalJsonStringify(source.document));
   if (prior !== undefined && !file(sourcePath).bytes.equals(sourceBytes)) throw new StorageBackupSourceChangedError();

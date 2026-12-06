@@ -243,7 +243,7 @@ afterEach(_afterEachFixture0);
     assert.deepEqual(readFileSync(p.authorityPath), before);
     assert.equal(existsSync(join_m0(p.repoRoot, ".tracker", "control", "journal.json")), false);
     const retained: string[] = [];
-    AuthorityDatabase.inspectTimelineReadOnly(admissions.get(p.repoRoot)!, p.authorityPath,
+    AuthorityDatabase.stopped.inspectTimelineReadOnly(admissions.get(p.repoRoot)!, p.authorityPath,
       record => retained.push(record.payload.kind === "span" ? record.payload.event.t : record.payload.kind), 500, true);
     assert.deepEqual(retained, ["run.queued", "transaction.fenced"]);
     const current = openAuthority({ path: p.authorityPath, busyTimeoutMs: 500, migrationOwner: "fenced-source-retained" }, CLOCK);
@@ -306,8 +306,8 @@ afterEach(_afterEachFixture0);
         else if (damage === "corrupt") writeFileSync(source, privateText);
         else copyFileSync(p.authorityPath, source);
       }
-      const original = AuthorityDatabase.inspectPreservedRecoveryEvidenceReadOnly.bind(AuthorityDatabase);
-      const spy = vi.spyOn(AuthorityDatabase, "inspectPreservedRecoveryEvidenceReadOnly").mockImplementation((admission, path, timeout) => {
+      const original = AuthorityDatabase.stopped.inspectPreservedRecoveryEvidenceReadOnly.bind(AuthorityDatabase);
+      const spy = vi.spyOn(AuthorityDatabase.stopped, "inspectPreservedRecoveryEvidenceReadOnly").mockImplementation((admission, path, timeout) => {
         const result = original(admission, path, timeout);
         if (damage === "changed-during-read" && path === name) writeFileSync(path, privateText);
         return result;
@@ -380,7 +380,7 @@ afterEach(_afterEachFixture0);
     assert.equal(applied.exitCode, 0, applied.output);
     assert.deepEqual(JSON.parse(applied.output), { ...JSON.parse(plan.output), state: "initialized" });
     const admission = admissions.get(p.repoRoot); assert.ok(admission);
-    withStoppedProfileMaintenanceSync(admission, stopped => AuthorityDatabase.inspectStoppedUpgrade(stopped, p.authorityPath, join_m0(p.repoRoot, rebuildRuntimeIsolation.processLockRoot), CLOCK));
+    withStoppedProfileMaintenanceSync(admission, stopped => AuthorityDatabase.stopped.inspectStoppedUpgrade(stopped, p.authorityPath, join_m0(p.repoRoot, rebuildRuntimeIsolation.processLockRoot), CLOCK));
     const database = new DatabaseSync(p.authorityPath, { readOnly: true });
     try { assert.deepEqual(database.prepare("SELECT * FROM settings").all(), []); }
     finally { database.close(); }
@@ -451,7 +451,6 @@ afterEach(_afterEachFixture0);
       JSON.parse(readFileSync(join_m0(p.backupDirectory, manifestName), "utf8")),
     );
     assert.equal(manifest.authorityGeneration, generation);
-    // No temporary file survives a completed run.
     assert.deepEqual(entries.filter((name) => name.endsWith(".tmp")), []);
   });
 

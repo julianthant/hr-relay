@@ -76,7 +76,7 @@ for (const repeat of [false, true]) it(`prepares production settings initializat
     const before = [f.databasePath, f.registryPath, f.keyPath, f.protectedPath].map(path => readFileSync(path));
     const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     const child = machine.forStoppedIncompleteProfileInventory(f.profileId);
-    try { assert.equal(AuthorityDatabase.readIncompleteOnboardingInventory(child).empty, true); }
+    try { assert.equal(AuthorityDatabase.stopped.readIncompleteOnboardingInventory(child).empty, true); }
     finally { child.release(); machine.release(); }
     assert.deepEqual([f.databasePath, f.registryPath, f.keyPath, f.protectedPath].map(path => readFileSync(path)), before);
   } finally { await f.close(); }
@@ -95,7 +95,7 @@ it("keeps initialization counts visible and uses the same eligibility for stoppe
     try {
       const child = machine.forStoppedIncompleteProfileInventory(f.profileId);
       try {
-        const inventory = AuthorityDatabase.readIncompleteOnboardingInventory(child);
+        const inventory = AuthorityDatabase.stopped.readIncompleteOnboardingInventory(child);
         assert.equal(inventory.empty, true);
         assert.deepEqual(inventory.counts.map(row => row.table), AUTHORITY_TABLE_REGISTRY.map(table => table.name));
         for (const [table, count] of [["commands", 1], ["command_audits", 1], ["settings", 1], ["settings_snapshots", 2], ["workbook_types", 1], ["workbook_payloads", 0], ["exclusive_session_leases", 0]] as const) {

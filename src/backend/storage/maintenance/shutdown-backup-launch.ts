@@ -16,14 +16,12 @@ import { assertMaintenanceCustodyAvailable, StorageMaintenanceCustodyUnavailable
 import { assertStoppedProfileResourcesClosed } from "./profile-custody.js";
 import { prepareStoppedBackupClosure, type ProfileBrowserClosure } from "./profile-inventory.js";
 
-/** The storage command a detached quit-time backup finisher runs: `storage finish-shutdown-backup <workspace> <profileId>...`. */
 export const FINISH_SHUTDOWN_BACKUP = "finish-shutdown-backup";
 
 export type ShutdownBackup = (workspace: string, lifetime: RuntimeLifetimeLock, clock: Clock) => Promise<void>;
 
 const pendingShutdownBackupPath = (workspace: string) => join(workspace, rebuildRuntimeIsolation.stateRoot, "shutdown-backup.pending.json");
 
-/** Records the people whose quit-time backup is unfinished; whoever next holds the lifetime lock completes it. */
 export function writePendingShutdownBackup(workspace: string, people: readonly string[]): void {
   const path = pendingShutdownBackupPath(workspace), directory = dirname(path), stage = `${path}.stage`;
   mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -33,12 +31,10 @@ export function writePendingShutdownBackup(workspace: string, people: readonly s
   fsyncPath(directory);
 }
 
-/** A quit adds its people to any record a finisher or start has not completed yet, so no earlier quit's people are dropped. */
 export function addPendingShutdownBackup(workspace: string, people: readonly string[]): void {
   writePendingShutdownBackup(workspace, [...new Set([...readPendingShutdownBackup(workspace) ?? [], ...people])]);
 }
 
-/** Whether a quit-time backup is unfinished: its finisher, or a start completing it, may hold the lifetime lock. */
 export function hasPendingShutdownBackup(workspace: string): boolean {
   return existsSync(pendingShutdownBackupPath(workspace));
 }
@@ -66,11 +62,9 @@ export function createShutdownBackupLaunch({ withStoppedMachineStorage, isStartu
   readonly profileBrowserClosure: ProfileBrowserClosure;
 }) {
   function shutdownBackupPeople(machine: RuntimeAdmission, lifetime: RuntimeLifetimeLock) {
-    // A person held at startup was never opened this run and keeps their pre-upgrade backup; their store may still be at an older schema.
     return machine.readProfileRegistry().profiles.filter(profile => profile.lifecycle === "ready" && profile.credentialState === "saved" && !isStartupProfileHeld(lifetime, profile.profileId));
   }
 
-  /** Returns the people whose backup was verified. `only` limits the people considered for backup. */
   async function backupRegisteredPeopleAtCleanShutdown(workspace: string, lifetime: RuntimeLifetimeLock,
     clock: Clock = systemClock, only?: ReadonlySet<string>): Promise<ReadonlySet<string>> {
     lifetime.assertHeld();
@@ -87,14 +81,14 @@ export function createShutdownBackupLaunch({ withStoppedMachineStorage, isStartu
             await resumeShutdownBackupRetirement(repair, clock);
           }
           const admission = machine.profiles.admitStoppedProfileBackup(row.profileId, operation); owned.push(admission);
-          assertStoppedProfileResourcesClosed(AuthorityDatabase.readProfileMaintenanceInventory(admission));
+          assertStoppedProfileResourcesClosed(AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission));
           const processLockRoot = join(workspace, rebuildRuntimeIsolation.processLockRoot);
           const closure = await prepareStoppedBackupClosure(profileBrowserClosure, admission, operation, clock, processLockRoot);
           const { backupStoppedAuthority } = await import("./upgrade.js");
           const report = await backupStoppedAuthority(closure, admission, admission.stateRoot, clock, processLockRoot, operation, "graceful-drain");
           const manifest = report.manifests.at(-1); if (manifest === undefined) throw new Error("shutdown-backup-result-missing");
           const backupPath = join(admission.stateRoot, "backups", "authority", manifest.backupFileName);
-          assertStoppedProfileResourcesClosed(AuthorityDatabase.readProfileMaintenanceInventory(admission));
+          assertStoppedProfileResourcesClosed(AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission));
           const { retainCleanShutdownBackups } = await import("./clean-shutdown-backups.js");
           await retainCleanShutdownBackups(admission, clock, { manifestPath: `${backupPath}.manifest.json`, backupPath, manifest });
           verified.add(row.profileId);
@@ -107,10 +101,6 @@ export function createShutdownBackupLaunch({ withStoppedMachineStorage, isStartu
     }
   }
 
-  /**
-   * The quit-time backup of the stopped store runs in a detached process so the dashboard exits at once. The finisher takes the
-   * lifetime lock this process releases, so it never runs beside a dashboard; a killed finisher leaves no manifest, so nothing counts.
-   */
   function detachedShutdownBackup(launch: Readonly<{ command: string; prefixArgs: readonly string[]; environment: NodeJS.ProcessEnv; cwd: string }>,
     spawnProcess: typeof spawn = spawn): ShutdownBackup {
     return async (workspace, lifetime) => {

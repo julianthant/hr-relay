@@ -51,7 +51,7 @@ describe("cross-date search authority read", () => {
       assert.equal(before.rows[0]?.metadata.actor.state,"available");
       const validBytes=[readFileSync(path),readFileSync(`${path}-wal`)];
       const validGeneration=database.getMeta().authorityGeneration;
-      assert.equal(AuthorityDatabase.inspectExistingReadOnly(path).authorityGeneration,validGeneration);
+      assert.equal(AuthorityDatabase.stopped.inspectExistingReadOnly(path).authorityGeneration,validGeneration);
       const readOnly=AuthorityDatabase.open({path,busyTimeoutMs:1000,openMode:"storage-doctor-read-only-no-migrate",migrationOwner:"search-readonly"},clock);
       try { assert.deepEqual(readOnly.authority.runs.search({q:e.runId,scope:"run",facets:{},limit:1}),before); }
       finally { readOnly.close(); }
@@ -83,7 +83,7 @@ describe("cross-date search authority read", () => {
           unexpected.close();
         },/run-search-retained-actor-source-mismatch/u);
         const corruptBytes=[readFileSync(path),readFileSync(`${path}-wal`)];
-        assert.throws(()=>AuthorityDatabase.inspectExistingReadOnly(path),/run-search-retained-actor-source-mismatch/u);
+        assert.throws(()=>AuthorityDatabase.stopped.inspectExistingReadOnly(path),/run-search-retained-actor-source-mismatch/u);
         assert.throws(()=>{
           const unexpected=AuthorityDatabase.open({path,busyTimeoutMs:1000,openMode:"storage-doctor-read-only-no-migrate",migrationOwner:"search-corrupt-readonly"},clock);
           unexpected.close();

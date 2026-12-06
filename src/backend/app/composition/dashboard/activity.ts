@@ -20,7 +20,6 @@ import { AuthoritySnapshotChangedError } from "../../../storage/sqlite/authority
 type ActivitySummaryDeps = Parameters<typeof queryActivitySummaries>[2];
 type ActivityInput = ActivitySummaryDeps & { database: AuthorityDatabase; clock: Clock };
 type LocalPopulation = ReturnType<typeof createActivityPopulationService>;
-/** An Activity XLSX document collected from one proved authority generation. */
 type LaneXlsx = { readActivityDocument: (selection: z.input<typeof OperatorXlsxActivityExportRequestSelectionSchema>) => Promise<z.output<typeof OperatorXlsxActivityDocumentSchema>> };
 type LocalActivity = { activity: LocalPopulation["reports"]; activityPopulation: LocalPopulation; reports: LocalPopulation["reports"] };
 
@@ -53,7 +52,6 @@ const lanePopulations = new WeakMap<AuthorityDatabase, {
   service: LocalPopulation;
 }>();
 
-/** The lane proves these sources unchanged between slices. Token expiry and admission remain inside the service. */
 export const activityLaneRead = defineLaneRead(import.meta.url, "activity", {
   lane: "navigation", priority: "background", sourceProof: "per-read", cache: false, ignoreSettingsCommands: true, jsonBody: true,
   tables: ["runs", "deleted_runs", "run_delegations", "delegation_dependencies", "run_checkpoints", "gate_results", "commands", "command_audits",
@@ -65,7 +63,7 @@ export const activityLaneRead = defineLaneRead(import.meta.url, "activity", {
     const logRevision = timing?.activityTimingRevision();
     let held = lanePopulations.get(history);
     if (held?.signingKey !== signingKey || held.logRevision !== logRevision) {
-      const sourceIdentity = AuthorityDatabase.sourceDatabaseIdentity({ kind: "profile", binding: start.binding });
+      const sourceIdentity = AuthorityDatabase.stopped.sourceDatabaseIdentity({ kind: "profile", binding: start.binding });
       const clock = { nowMs };
       const service = createActivityPopulationService({ database: history, ...(timing === undefined ? {} : { timing }),
         clock: { now: () => new Date(clock.nowMs), nowMs: () => clock.nowMs }, sourceIdentity,
@@ -152,12 +150,10 @@ function laneActivity(lanes: Pick<DashboardReadLanes, "read">, key: Uint8Array, 
   };
 }
 
-/** `reports` is the request-thread report the queue projection's summaries read; the routes use `activity`, on a lane when one is given. */
 export function composeActivity(input: ActivityInput): LocalActivity;
 export function composeActivity(input: ActivityInput & { readLanes: Pick<DashboardReadLanes, "read">; readLogTiming?: boolean }): ActivityRouteDeps & Pick<LocalActivity, "reports"> & LaneXlsx;
 export function composeActivity(input: ActivityInput & { readLanes?: Pick<DashboardReadLanes, "read">; readLogTiming?: boolean }): ActivityRouteDeps & Pick<LocalActivity, "reports"> & Partial<LaneXlsx>;
 export function composeActivity(input: ActivityInput & { readLanes?: Pick<DashboardReadLanes, "read">; readLogTiming?: boolean }): ActivityRouteDeps & Pick<LocalActivity, "reports"> & Partial<LaneXlsx> {
-  // One key for this runtime: the lane issues and validates the same tokens as the request-thread service.
   const signingKey = randomBytes(32);
   const activityPopulation = createActivityPopulationService({ ...input, signingKey });
   const { reports } = activityPopulation;
