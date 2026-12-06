@@ -309,6 +309,7 @@ it("reads current heartbeats and publishes creation and presentation atomically"
 it("maintains parent rollups and dependencies while batch grouping stays a bounded current relation", async () => {
   const world = createRunExecutorTestWorld(profileFixtures.create);
   try {
+    using waitState = vi.spyOn(delegationAuthority, "readDelegationWaitState");
     const workflows = { root: childContinuationRoot, modules: childContinuationModules };
     const h = await world.executorHarness({ descriptor: workflows.root.descriptor, stores: childExecutionStores });
     const { database, clock, path, stateRoot } = h.authority;
@@ -366,17 +367,16 @@ it("maintains parent rollups and dependencies while batch grouping stays a bound
       };
       return memo;
     });
-    const waitState = vi.spyOn(delegationAuthority, "readDelegationWaitState");
     const sharedSummaries = vi.spyOn(database, "queryRunSummaries").mockImplementation(() => { throw new Error("activity-used-shared-run-summaries"); });
-    const waitedOn = () => waitState.mock.calls.map(([, run]) => typeof run === "string" ? run : run.envelope.runId).toSorted();
     try {
+      waitState.mockClear();
       await readPopulation();
       assert.equal(groupProofs, 1);
-      assert.deepEqual(waitedOn(), [parent.envelope.runId]);
+      const waitedOn = waitState.mock.calls.map(([, run]) => typeof run === "string" ? run : run.envelope.runId).toSorted();
+      assert.deepEqual(waitedOn, [parent.envelope.runId]);
       assert.equal(sharedSummaries.mock.calls.length, 0);
     } finally {
       sharedSummaries.mockRestore();
-      waitState.mockRestore();
       observeProofs.mockRestore();
     }
   } finally { await world.cleanup(); }
