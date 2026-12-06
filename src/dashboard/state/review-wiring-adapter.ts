@@ -37,9 +37,10 @@ export function useRunReview(client: DashboardClient, selection: LogSelection, b
   const hostedKey = dayResource?.state === "loaded"
     ? dayResource.value.queueSurfaces
       .filter(surface => surface.parent?.runId === row.runId && surface.parent.visibility !== "inline" && surface.availableSections.includes("review"))
-      .map(surface => surface.runId).join(",")
+      .map(surface => `${surface.runId}@${String(surface.rowRevision)}`).join(",")
     : "";
-  const request = useMemo(() => ({ client, selection: { row, workflowLabel: selection.workflowLabel }, hostedRunIds: hostedKey === "" ? [] : hostedKey.split(","), runId: row.runId, revision: row.rowRevision, epoch: binding?.authority.epoch,
+  const request = useMemo(() => ({ client, selection: { row, workflowLabel: selection.workflowLabel }, hostedRunIds: hostedKey === "" ? [] : hostedKey.split(",").map(key => key.split("@")[0]),
+    runId: row.runId, revision: row.rowRevision, epoch: binding?.authority.epoch,
     actor: binding?.scope.actorId, day: binding?.authority.day, dayRequest: binding?.authority.dayState.request,
     dayState: binding?.authority.dayState.day.state }),
   [client, row, selection.workflowLabel, hostedKey, binding?.authority.epoch, binding?.scope.actorId, binding?.authority.day,
@@ -96,7 +97,6 @@ export async function verifyOcrReviewEffect(client: DashboardClient, request: Da
 
 type ReviewDraftFields = Record<string, Record<string, string>>;
 type ReviewDraft = { revision: number; fields: ReviewDraftFields; includes: Record<string, boolean> };
-/** `actedOn` is the run row version the command was first sent against; a check of its result keeps it. */
 type ReviewAttempt = { actedOn?: number; request?: CommandRequest; captured?: Pick<ReviewDraft, "fields" | "includes">;
   state: "pending" | "uncertain" | "conflict" | "refused"; text: string };
 interface ReviewMemory {
@@ -155,7 +155,6 @@ export function reviewAttemptState(outcome: CommandOutcome): "uncertain" | "conf
   switch (commandAttemptView(outcome).view) {
     case "unknown": return "uncertain";
     case "conflict": return "conflict";
-    // A landed command whose target moved on keeps the state its outcome kind gave it.
     case "superseded": return outcome.kind === "conflict" ? "conflict" : "refused";
     default: return "refused";
   }
@@ -167,14 +166,16 @@ export function useOcrReviewEditor(client: DashboardClient, selection: LogSelect
   const snapshot = useCallback(() => memory.version, [memory]);
   useSyncExternalStore(memory.subscribe, snapshot, snapshot);
   useEffect(() => { memory.binding = binding; }, [memory, binding]);
-  const heldRevision = useRef(selection.row.rowRevision);
-  heldRevision.current = selection.row.rowRevision;
-  useEffect(() => { memory.rowWait?.observe(selection.row.rowRevision); }, [memory, selection.row.rowRevision]);
+  const { attempt, draft } = memory, page = resource.page, review = page?.ocr, day = binding?.authority.dayState.day;
+  const runRevision = page === undefined || page.runId === selection.row.runId ? selection.row.rowRevision : day?.state === "loaded"
+    ? day.value.queueSurfaces.find(surface => surface.runId === page.runId && surface.parent?.runId === selection.row.runId)?.rowRevision : undefined;
+  const held = runRevision ?? selection.row.rowRevision;
+  const heldRevision = useRef(held);
+  heldRevision.current = held;
+  useEffect(() => { memory.rowWait?.observe(held); }, [memory, held]);
   useEffect(() => () => memory.rowWait?.stop(), [memory, binding?.scope]);
-  const { attempt, draft } = memory;
-  const page = resource.page, review = page?.ocr;
-  const fresh = resource.state === "loaded" && binding?.scope.client === client && binding.authority.dayState.day.state === "loaded"
-    && review?.editing?.state === "available" && review.editing.runVersion === selection.row.rowRevision
+  const fresh = resource.state === "loaded" && binding?.scope.client === client && day?.state === "loaded"
+    && review?.editing?.state === "available" && runRevision !== undefined && review.editing.runVersion === runRevision
     && (memory.confirmed === undefined || !memory.confirmed.approved && review.revision.revision >= memory.confirmed.revision);
   const dirty = hasReviewDraft(draft);
   const blocked = attempt !== undefined && attempt.state !== "refused";
@@ -217,7 +218,6 @@ export function useOcrReviewEditor(client: DashboardClient, selection: LogSelect
     publishReview(memory);
     if (memory.listeners.size > 0) {
       memory.binding?.feedback(outcome);
-      // The run row the command acted on is the one this editor held when it was sent; the OCR revision is another counter.
       if (confirmed) (memory.rowWait ??= createRowWait()).wait(actedOn, heldRevision.current, () => {
         if (memory.binding?.scope === start.scope) start.authority.dayState.refresh();
       });

@@ -5,7 +5,7 @@ import { OcrReviewRevisionSchema, OcrApprovedSnapshotSchema, ocrReviewDigest } f
 import { FIXTURE_BOOTSTRAP } from "../../support/fixtures/dashboard/fixture-bootstrap.js";
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement, useState } from "react";
+import { act, createElement, useMemo, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, it, vi } from "vitest";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
@@ -60,21 +60,14 @@ it("opens the exact stable record, retains operator focus on refresh, and retrie
   assert.equal(cards.length, 2);
   const firstHeading = cards[0].querySelector<HTMLElement>("[data-ocr-review-heading]"); assert.ok(firstHeading);
   firstHeading.focus();
-  const image = await vi.waitFor(() => {
-    const loaded = cards[1].querySelector("img");
-    assert.match(loaded?.getAttribute("src") ?? "", /^blob:.*revision=1$/u);
-    assert.ok(loaded);
-    return loaded;
-  });
+  const image = await vi.waitFor(() => { const loaded = cards[1].querySelector("img"); assert.match(loaded?.getAttribute("src") ?? "", /^blob:.*revision=1$/u); assert.ok(loaded); return loaded; });
   await act(async () => image.dispatchEvent(new Event("error")));
   assert.match(cards[1].textContent ?? "", /Source page unavailable/u);
   revision = 2;
   await act(async () => root?.render(render()));
   await vi.waitFor(() => assert.match(cards[1].querySelector("img")?.getAttribute("src") ?? "", /^blob:.*revision=2$/u));
-  assert.ok(fetchImage.mock.calls.some(([source]) => {
-    const target = new URL(source);
-    return target.pathname.startsWith(`/api/v1/runs/${SOURCE_RUN_ID}/ocr/pages/`) && target.searchParams.get("revision") === "2";
-  }));
+  assert.ok(fetchImage.mock.calls.some(([source]) => { const target = new URL(source);
+    return target.pathname.startsWith(`/api/v1/runs/${SOURCE_RUN_ID}/ocr/pages/`) && target.searchParams.get("revision") === "2"; }));
   assert.equal(document.activeElement === firstHeading, true);
   assert.equal(host.querySelectorAll('input:not([disabled])').length, 0);
   assert.doesNotMatch(host.textContent ?? "", /Approved/u);
@@ -113,8 +106,8 @@ it("focuses a newly selected run even when the same document record ID appears i
   await vi.waitFor(() => assert.ok(document.activeElement?.hasAttribute("data-ocr-review-heading")));
 });
 
-function parentRow() {
-  const base = selection();
+function parentRow(revision = 1) {
+  const base = selection(revision);
   return { ...base, row: QueueSurfaceWireSchema.parse({ ...base.row, runId: "00000000-0000-4000-8000-000000000996", workflowId: "oath-upload" }) };
 }
 const parentClient = (parent: ReturnType<typeof parentRow>) => createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async input => Response.json(
@@ -166,7 +159,7 @@ it.each(["inline", "without a served review section"] as const)("refuses the hos
   assert.equal(host.querySelectorAll("[data-review-record-id]").length, 0);
 });
 
-function editorWorld(unknownOnce = false, delegated = true) {
+function editorWorld(unknownOnce = false, delegated = true, hosted?: { parent: ReturnType<typeof parentRow>; lag: number }) {
   let runVersion = 1;
   let page = ocrReviewPageFixture(); assert.ok(page.ocr);
   page = ReviewPageSchema.parse({ ...page, ocr: { ...page.ocr, editing: { state: "available", runVersion },
@@ -174,6 +167,7 @@ function editorWorld(unknownOnce = false, delegated = true) {
   const commands: CommandRequest[] = [], recorded = new Map<string, { request: CommandRequest; result: CommandResult }>();
   let loseReply = unknownOnce;
   let recordedLookup: "recorded" | "missing" | "mismatched-request" | "mismatched-result" = "recorded";
+  const detailFor = (path: string) => hosted !== undefined && path.includes(hosted.parent.row.runId) ? detail(hosted.parent) : detail(selection(runVersion));
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     const path = new URL(url).pathname;
     if (init?.method === "POST") {
@@ -205,7 +199,6 @@ function editorWorld(unknownOnce = false, delegated = true) {
         const { approval: _approval, ...review } = page.ocr;
         page = ReviewPageSchema.parse({ ...page, ocr: { ...review, approvedSnapshots: [snapshot], editing: { state: "unavailable", reason: "approved" } } });
       }
-      // The stream carries the row the command moved; the editor waits for it instead of reopening the day.
       setTimeout(() => { if (!refreshPaused) refresh(); }, 0);
       const result = CommandResultSchema.parse({ state: "applied", commandId: request.commandId, affectedTargets: [request.family === "gate" ? { family: "gate", runId: page.runId, gateId: request.target.gateId } : { family: "ocr-review", runId: page.runId }, { family: "run", runId: page.runId }] });
       recorded.set(request.commandId, { request, result });
@@ -219,7 +212,7 @@ function editorWorld(unknownOnce = false, delegated = true) {
         request: recordedLookup === "mismatched-request" ? { ...value.request, requestedAt: "2030-01-01T00:00:00.000Z" } : value.request,
         result: recordedLookup === "mismatched-result" ? { ...value.result, commandId: "00000000-0000-4000-8000-000000000996" } : value.result });
     }
-    return Response.json(detail(selection(runVersion)));
+    return Response.json(detailFor(path));
   } });
   const epoch = { client, bootstrap: FIXTURE_BOOTSTRAP }, day = FIXTURE_DAY_WIRE.day;
   const dayRequest = { client, day, epoch };
@@ -234,8 +227,10 @@ function editorWorld(unknownOnce = false, delegated = true) {
   function Harness() {
     const [revision, setRevision] = useState(runVersion);
     refresh = () => setRevision(runVersion);
-    return createElement(DashboardClientProvider, { client, children: createElement(DashboardCommandBindingProvider, { binding,
-      children: createElement(RunReview, { selection: selection(revision) }) }) });
+    const view = useMemo<DashboardCommandBinding>(() => hosted === undefined ? binding : { ...binding, authority: { ...binding.authority, dayState: { ...binding.authority.dayState, day: { state: "loaded", value: { ...FIXTURE_DAY_WIRE,
+      queueSurfaces: [...FIXTURE_DAY_WIRE.queueSurfaces, QueueSurfaceWireSchema.parse({ ...hostedReviewRow(hosted.parent), rowRevision: revision + hosted.lag })] } } } } }, [revision]);
+    return createElement(DashboardClientProvider, { client, children: createElement(DashboardCommandBindingProvider, { binding: view,
+      children: createElement(RunReview, { selection: hosted?.parent ?? selection(revision) }) }) });
   }
   return { client, binding, commands, Harness, dayRefreshes: () => dayRefreshes, page: () => page, pauseRefresh: () => { refreshPaused = true; },
     recordedLookup: (mode: typeof recordedLookup) => { recordedLookup = mode; },
@@ -275,6 +270,14 @@ it("does not offer Add record on an emergency-contact review", async () => {
   assert.equal([...host.querySelectorAll("button")].some(button => button.textContent === "Add record"), false);
 });
 
+it.each([[0, false], [1, true]] as const)("edits a review hosted on a parent row at another revision only while the OCR run's version is current (lag %i, disabled %s)", async (lag, disabled) => {
+  const h = editorWorld(false, true, { parent: parentRow(40), lag }), host = await mountEditor(h);
+  await act(async () => changeInput(host, "contact.name", "Hosted Edit")); await saveEdits();
+  assert.deepEqual(h.commands.map(request => request.family === "ocr-review" ? request.target.runId : request.family), disabled ? [] : [SOURCE_RUN_ID]);
+  assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.disabled, disabled);
+  assert.equal(button(host, "Approve records").disabled, disabled);
+});
+
 it("coalesces existing-record edits, confirms revision readback before approval and freezes approved inputs", async () => {
   const h = editorWorld(), host = await mountEditor(h);
   assert.equal([...host.querySelectorAll("button")].some(button => button.textContent === "Add record"), false);
@@ -311,14 +314,12 @@ it("retains an uncertain save across remount and checks its original command wit
   assert.ok(button(host, "Check result"));
   assert.equal(h.commands.length, 1);
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.disabled, true);
-  await act(async () => root?.unmount()); root = undefined; host.remove();
-  host = await mountEditor(h);
+  await act(async () => root?.unmount()); root = undefined; host.remove(); host = await mountEditor(h);
   await saveEdits();
   assert.ok(button(host, "Check result"));
   await act(async () => button(host, "Check result").click());
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.disabled, false);
   assert.equal(h.commands.length, 1);
-  // The row the lost reply moved has already arrived; checking the result waits on no newer row and reopens no day.
   await act(async () => { await vi.advanceTimersByTimeAsync(ROW_REVISION_WAIT_MS * 2); });
   assert.equal(h.dayRefreshes(), 0);
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.value, "Retained Edit");
@@ -368,8 +369,7 @@ it.each(["missing", "mismatched-request", "mismatched-result"] as const)("keeps 
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.value, "Unproven Edit");
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.disabled, true);
   assert.equal(h.commands.length, 1);
-  await act(async () => root?.unmount()); root = undefined; host.remove();
-  const reopened = await mountEditor(h); await saveEdits();
+  await act(async () => root?.unmount()); root = undefined; host.remove(); const reopened = await mountEditor(h); await saveEdits();
   assert.ok(button(reopened, "Check result"));
   assert.equal(h.commands.length, 1);
 });
@@ -402,7 +402,6 @@ it("drops the closed review's empty draft and its undo state after Discard settl
   const commands = h.commands.length;
   assert.ok(commands > 0);
   await act(async () => root?.unmount()); root = undefined; host.remove();
-
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   await act(async () => root?.render(createElement(h.Harness)));
   const cards = host.querySelector('[aria-label="Record review cards"]'); assert.ok(cards);
@@ -454,8 +453,7 @@ it("keeps another client and person epoch separate from a retained uncertain edi
   const first = editorWorld(true); let host = await mountEditor(first);
   await act(async () => changeInput(host, "contact.name", "Earlier Session"));
   await saveEdits(); assert.ok(button(host, "Check result"));
-  await act(async () => root?.unmount()); root = undefined; host.remove();
-  const next = editorWorld(); host = await mountEditor(next);
+  await act(async () => root?.unmount()); root = undefined; host.remove(); const next = editorWorld(); host = await mountEditor(next);
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.disabled, false);
   assert.notEqual(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.value, "Earlier Session");
   assert.equal([...host.querySelectorAll("button")].some(button => button.textContent === "Check result"), false);
