@@ -53,6 +53,13 @@ export type ReadSnapshotConnection = Readonly<{
 const HISTORY_SNAPSHOT_ATTEMPTS = 5;
 type ErrorMode = "search-rebuild" | "original";
 
+function validateObservedSources(
+  database: DatabaseSync, observed: number, reader: ChangeLogReader | undefined, searchValidation: SearchValidation,
+): void {
+  if (reader === undefined) validateAuthorityStore(database, searchValidation);
+  else admitChanges(database, reader, searchValidation, observed);
+}
+
 export function validateExternalQuerySources(
   connection: ReadSnapshotConnection, errorMode: ErrorMode = "search-rebuild", searchValidation: SearchValidation = "all",
 ): void {
@@ -72,8 +79,7 @@ export function validateExternalQuerySources(
   if (observed === state.validatedExternalDataVersion && observed === state.snapshotExternalDataVersion && reader?.failed === undefined) return;
   state.validatedExternalDataVersion = undefined;
   try {
-    if (reader === undefined) validateAuthorityStore(database, searchValidation);
-    else admitChanges(database, reader, searchValidation, observed);
+    validateObservedSources(database, observed, reader, searchValidation);
   } catch (error) {
     if (errorMode === "original") throw error;
     throw new Error("run-search-index-rebuild-required", { cause: error });
