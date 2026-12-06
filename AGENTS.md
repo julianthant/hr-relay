@@ -8,8 +8,15 @@ Read the [README](README.md) and the [terminology reference](docs/reference/term
 
 - Work only on the "HR Relay Roadmap" issue named in your spec. Report progress, commits, check results,
   unrun obligations and open decisions to the coordinator for the project item.
-- Keep per-task evidence in the main checkout's ignored `.work/`. Use absolute paths from worktrees. Never commit
-  scratch files. Delete evidence at merge. Read `.work/operations.md` for machine roles, slots and ports.
+- Keep task material in the main checkout's ignored `.work/`. Use absolute paths from worktrees. Never commit
+  scratch files. Read `.work/operations.md` for machine roles, slots and ports.
+  - `.work/` holds only `operations.md` (kept current), `specs/<feature>.md` (removed when the feature's last ticket
+    merges), `evidence/<feature>/<lane>/` (removed when the ticket merges or closes), `handoffs/` (orchestrator; keep the
+    latest), `research/<topic>.md` (removed when its decision lands in docs or a ticket) and `verify/` (removed when its
+    run's ticket closes). Nothing sits loose at the top of `.work/`.
+  - Progress and coder handoffs live in `roadmap/tickets/<n>/`. PR bodies, review scratch and temp copies go in the
+    session's temp folder.
+  - Evidence holds masked captures only. Delete an evidence folder on sight when its issue is closed.
 - Keep instructions in `AGENTS.md` only. The root `CLAUDE.md` only imports this file; add no rules there.
 
 ## Setup commands
@@ -124,7 +131,7 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
 | Worktree | `~/orca/workspaces/hr-relay/<area>.<slug>` (Orca) |
 | PR title | `<Area>: <what the operator gets>` |
 | Spec | `.work/specs/<feature>.md` |
-| Evidence | `.work/evidence/<feature>/<lane>/`, deleted when the ticket merges |
+| Evidence | `.work/evidence/<feature>/<lane>/`, masked captures only, deleted when the ticket merges or closes |
 
 - Use only the branch prefixes above. Keep the main checkout clean for verified release tags. Work in
   task worktrees. Keep a ticket on one machine and transfer it only by pushing its branch. Commit before handoff.
