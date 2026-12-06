@@ -189,14 +189,15 @@ describe("storage doctor over a preserved suspect at a historical schema", () =>
   it("still reports a schema-21 suspect run the current store neither retains nor tombstones", async () => {
     const f = await fixture();
     const runId = randomUUID();
+    const before = await doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore);
     preserveSuspect(f, 21, runId);
     const report = await doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore);
     assert.equal(report.spanAuthority.state, "degraded", JSON.stringify(report.spanAuthority));
     if (report.spanAuthority.state !== "degraded") return;
     assert.ok(report.spanAuthority.problems.some(problem => problem.state === "missing" && problem.runId === runId), JSON.stringify(report.spanAuthority.problems));
     assert.equal(f.database.authority.runs.get(runId), undefined);
-    assert.equal(report.counts.state === "available" && report.counts.values.runs, 0);
-    assert.equal(report.authority.state === "healthy" && report.authority.inspection.counts.runs, 0);
+    assert.equal(report.authority.state, "healthy");
+    assert.deepEqual({ authority: report.authority, counts: report.counts }, { authority: before.authority, counts: before.counts });
     for (const observation of await readiness(f)) assert.equal(observation.state, "unhealthy", observation.summary);
   });
 
