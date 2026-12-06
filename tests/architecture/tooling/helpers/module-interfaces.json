@@ -727,6 +727,8 @@
         "src/backend/storage/sqlite/authority-database/flat-archive-inventory.ts",
         "src/backend/storage/sqlite/authority-database/flat-queued-run-cancellation.ts",
         "src/backend/storage/sqlite/authority-database/history-lanes.ts",
+        "src/backend/storage/sqlite/authority-database/native-closure.ts",
+        "src/backend/storage/sqlite/authority-database/native-open.ts",
         "src/backend/storage/sqlite/authority-database/native-rows.ts",
         "src/backend/storage/sqlite/authority-database/pending-logout.ts",
         "src/backend/storage/sqlite/authority-database/profile-custody.ts",
@@ -746,6 +748,27 @@
         "src/backend/storage/sqlite/authority-database/write-confirmations.ts"
       ],
       "privateImporters": ["src/backend/storage/sqlite/authority-database.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/native-schema.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database/native-open.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/startup-checkpoints.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database.ts",
+        "src/backend/storage/sqlite/authority-database/native-closure.ts",
+        "src/backend/storage/sqlite/authority-database/native-open.ts",
+        "src/backend/storage/sqlite/authority-database/registered-person-startup.ts"
+      ],
       "frozenImports": []
     },
     {
