@@ -78,11 +78,14 @@ for (const expire of [false, true]) it(`real public Reopen proves owned stop, na
     stopRefused = true;
     const stopped = await reopen(); assert.equal(stopped.status, 409); assert.deepEqual(await stopped.json(), { state: "refused", code: "DUO_SETUP_STOP_FAILED" });
     assert.equal(processes[0]?.process.exited(), false);
-    for (const action of ["duo/browser", "duo/portal", "duo/start", "cancel", "complete"]) {
-      const refused = await post(`onboarding/${action}`, { operationId: draft.operationId, ...(action === "duo/start" ? { method: "key" } : {}) });
-      assert.equal(refused.status, 409); assert.deepEqual(await refused.json(), { state: "refused", code: "BROWSER_CLOSURE_UNPROVED" });
-    }
-    assert.deepEqual(readFileSync(operationPath), before); assert.equal(mainLaunches, 1); assert.equal(nativeLaunches, 0);
+    const proveClosureBlocksOtherActions = async () => {
+      for (const action of ["duo/browser", "duo/portal", "duo/start", "cancel", "complete"]) {
+        const refused = await post(`onboarding/${action}`, { operationId: draft.operationId, ...(action === "duo/start" ? { method: "key" } : {}) });
+        assert.equal(refused.status, 409); assert.deepEqual(await refused.json(), { state: "refused", code: "BROWSER_CLOSURE_UNPROVED" });
+      }
+      assert.deepEqual(readFileSync(operationPath), before); assert.equal(mainLaunches, 1); assert.equal(nativeLaunches, 0);
+    };
+    await proveClosureBlocksOtherActions();
     stopRefused = false; nativeCloseRefused = true;
     const files = await reopen(); assert.equal(files.status, 409); assert.deepEqual(await files.json(), { state: "refused", code: "DUO_SETUP_FILES_BUSY" });
     assert.equal(processes[0]?.process.exited(), true); assert.equal(processes[1]?.process.exited(), false);
@@ -183,9 +186,13 @@ for (const phase of ["prelaunch", "clean-setup", "unproved-setup", "foreign"] as
     const reopened = await post("onboarding/duo/reopen", request); assert.equal(reopened.status, 409);
     assert.deepEqual(await reopened.json(), { state: "refused", code: phase === "unproved-setup" ? "BROWSER_CLOSURE_UNPROVED" : "DUO_SETUP_OPEN_FAILED" });
     assert.ok(processes[0]?.process.exited()); assert.ok(nativeLaunches >= 1);
-    const retained = readOperation().onboarding?.attempts[0]; assert.ok(retained);
-    assert.equal(retained.attemptId, old.attemptId); assert.equal(retained.state, "unknown"); assert.deepEqual(retained.failure, old.failure);
-    assert.equal(readOperation().onboarding?.abort, undefined); assert.equal(readOperation().onboarding?.finish, undefined);
+    const verifyRetainedAttempt = () => {
+      const retained = readOperation().onboarding?.attempts[0]; assert.ok(retained);
+      assert.equal(retained.attemptId, old.attemptId); assert.equal(retained.state, "unknown"); assert.deepEqual(retained.failure, old.failure);
+      assert.equal(readOperation().onboarding?.abort, undefined); assert.equal(readOperation().onboarding?.finish, undefined);
+      return retained;
+    };
+    const retained = verifyRetainedAttempt();
     const rejectCancelUntilClosure = async () => {
       const held = readFileSync(operationPath);
       const refused = await call("cancel"); assert.equal(refused.status, 409); assert.deepEqual(await refused.json(), { state: "refused", code: "BROWSER_CLOSURE_UNPROVED" });
