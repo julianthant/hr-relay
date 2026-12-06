@@ -75,7 +75,7 @@ it("boots a person restored from a schema-21 backup through the startup upgrade,
     assert.deepEqual(manifests().map(manifest => manifest.schemaVersion), [21]);
   } finally { owner.release(); stopped.release(); }
   // The automatic repair's restore under its stopped repair admission: the newest verified backup replaces the person's store.
-  const repair = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime), operation = repair.maintenanceOperation();
+  const repair = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime), operation = repair.machine.maintenanceOperation();
   try {
     const repaired = repair.admitStoppedProfileRepair(profileId, operation);
     try {

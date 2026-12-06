@@ -57,7 +57,7 @@ describe("corruption → degraded → automatic restore → rebuild", () => {
       db = open(); db.authority.notifications.updateState({ notificationId: report.notification.notificationId, expectedVersion: 2, status: "unread", snooze: { state: "not-snoozed" }, updatedAt: f.clock.now().toISOString() }); db.close();
 
 
-      const operation = admission.acquireOfflineMaintenance();
+      const operation = admission.machine.acquireOfflineMaintenance();
       const manifest = backup.manifests[0]; expect(manifest).toBeDefined();
       assert.ok(manifest.manifestVersion === 4 && manifest.logFiles !== undefined);
       const backupLogs = backupLogPaths(join(f.root, "backups", "authority", manifest.backupFileName));
@@ -77,7 +77,7 @@ describe("corruption → degraded → automatic restore → rebuild", () => {
       assert.deepEqual(readFileSync(path), originalAuthority);
       writeFileSync(backupLogs[0], originalBackupLog);
       tamperDuringStaging = true;
-      await assert.rejects(restore.restore({ manifestPath }, admission.acquireOfflineMaintenance()), /backup-log-file-unverified/u);
+      await assert.rejects(restore.restore({ manifestPath }, admission.machine.acquireOfflineMaintenance()), /backup-log-file-unverified/u);
       assert.equal(existsSync(join(profile.workspace, ".tracker", "control", "journal.json")), false);
       assert.deepEqual(readFileSync(path), originalAuthority);
       tamperDuringStaging = false;
@@ -86,7 +86,7 @@ describe("corruption → degraded → automatic restore → rebuild", () => {
         writeFileSync(join(root, `${name}.db`), "damaged live log", { mode: 0o600 });
         writeFileSync(join(root, `${name}.db-wal`), "stale live WAL", { mode: 0o600 });
       }
-      await restore.restore({ manifestPath }, admission.acquireOfflineMaintenance());
+      await restore.restore({ manifestPath }, admission.machine.acquireOfflineMaintenance());
       for (const [name, table, index] of [["timeline", "timeline_events", 0], ["dashboard", "debug_events", 1]] as const) {
         using restoredLog = new DatabaseSync(join(root, `${name}.db`), { readOnly: true });
         using backedUpLog = new DatabaseSync(backupLogs[index], { readOnly: true });
@@ -169,7 +169,7 @@ describe("assistant history through backup and restore", () => {
       const manifestPath = join(root, "backups", "authority", `${manifest.backupFileName}.manifest.json`);
       const verified = await verifyBackupManifestAtPath(admission, manifestPath);
       assert.deepEqual(assistantRows(verified.backupPath, phaseOneChat), expectedRows);
-      const operation = admission.acquireOfflineMaintenance();
+      const operation = admission.machine.acquireOfflineMaintenance();
       const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, admission, { authorityPath: profile.path, suspectDirectory: join(root, "backups", "suspects"), busyTimeoutMs: 250,
         processLockRoot: join(profile.workspace, rebuildRuntimeIsolation.processLockRoot) }, async (stagedPath, restoreAdmission) => {
         const stagedAdmission = admission.stoppedRestoreProjection(stagedPath, restoreAdmission);

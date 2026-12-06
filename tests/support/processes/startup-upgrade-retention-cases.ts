@@ -80,7 +80,7 @@ export async function runStoppedUpgradeRetentionCase(input: { entry: "service" |
     if (input.entry === "command") {
       await composeStorageCommand(rebuildRuntimeIsolation, ["upgrade", "--json"], systemClock, f.workspace, f.admission);
     } else {
-      const restore = f.admission.acquireOfflineMaintenance();
+      const restore = f.admission.machine.acquireOfflineMaintenance();
       await upgradeStorage(profileBrowserClosure, f.admission, { stateRoot: f.stateRoot, processLockRoot, plan: false }, systemClock, restore);
     }
   } catch (error) { failure = error; }
@@ -114,8 +114,8 @@ export async function runStoppedUpgradeRetentionCase(input: { entry: "service" |
   const restore = captured.operation;
   assert.ok(restore);
   const refused = (error: unknown) => hasUnprovedSourceClosure(error) && chain(error).has(injected);
-  if (input.entry === "service") assert.throws(() => f.admission.assertOfflineMaintenance(restore), refused);
-  else assert.throws(() => f.admission.maintenanceOperation(), refused);
+  if (input.entry === "service") assert.throws(() => f.admission.machine.assertOfflineMaintenance(restore), refused);
+  else assert.throws(() => f.admission.machine.maintenanceOperation(), refused);
   assert.equal(isOfflineMaintenanceOperationActive(restore), true);
   assert.throws(() => restore.assertHeld(), refused);
   assert.throws(() => restore.release(), refused);

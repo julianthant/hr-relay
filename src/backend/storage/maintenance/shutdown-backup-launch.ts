@@ -77,7 +77,7 @@ export function createShutdownBackupLaunch({ withStoppedMachineStorage, isStartu
     if (!existsSync(join(workspace, ".tracker", "control", "installation.json"))) throw new Error("shutdown-backup-installation-missing");
     try {
       return await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
-        const operation = machine.maintenanceOperation(); operation.consume();
+        const operation = machine.machine.maintenanceOperation(); operation.consume();
         const ready = shutdownBackupPeople(machine, lifetime).filter(profile => only === undefined || only.has(profile.profileId));
         if (ready.length !== 0) assertMaintenanceCustodyAvailable("backup");
         const verified = new Set<string>();

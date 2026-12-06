@@ -138,7 +138,7 @@ export function createBrowserProfileAuthority(input: Readonly<{duo?:DuoSigningSo
      input.assertProfileOwner(profile.workerId);
      const slot=input.authority.workerSlots.get(profile.workerId);
      if(slot===undefined||slot.retiredAt!==null)throw new ProfileCustodyUnavailableError();
-     const machineRoot=input.admission.captureBrowserRegistryContext().machineRoot;
+     const machineRoot=input.admission.browserRegistry.captureBrowserRegistryContext().machineRoot;
      const row=browserRoots.inventory().roots.find(value=>value.profileId===profileId&&join(machineRoot,value.directory)===profile.profileDirectory);
      const resetRequired=row===undefined?lstatSync(profile.profileDirectory,{throwIfNoEntry:false})!==undefined
       :row.credentialFingerprint!==profile.signInFingerprint;

@@ -204,7 +204,7 @@ export async function createBoundProfileFixture(options: { pending?: "storage" |
         activity: { hasUnquiescedWork: () => false } });
       const draft = options.pending === "storage" ? undefined : session.signUp(withFixtureUcpath(fields));
       if (draft !== undefined && draft.state !== "onboarding") throw new Error(`fixture draft was not created: ${draft.code}`);
-      const operation = draft ?? machine.beginProfileSignUp({ firstName: fields.firstName, lastName: fields.lastName,
+      const operation = draft ?? machine.machine.beginProfileSignUp({ firstName: fields.firstName, lastName: fields.lastName,
         createdAt: IsoInstantSchema.parse(fields.createdAt), emailKey: createProfileVerifiers(machine.stateRoot).emailKeyFor(fields.email),
         commandFingerprint: "a".repeat(64) });
       let admission = machine.admitProfile(operation.profileId);
@@ -303,7 +303,7 @@ export async function openBoundDatabaseFixture<Profile extends BoundProfileStora
 
 export async function withOfflineMaintenance<Result>(admission: RuntimeAdmission,
   run: (operation: OfflineMaintenanceOperation) => Promise<Result>): Promise<Result> {
-  const operation = admission.acquireOfflineMaintenance();
+  const operation = admission.machine.acquireOfflineMaintenance();
   let result: Result;
   try { result = await run(operation); }
   catch (error) {
@@ -317,7 +317,7 @@ export async function withOfflineMaintenance<Result>(admission: RuntimeAdmission
 
 export function withOfflineMaintenanceSync<Result>(admission: RuntimeAdmission,
   run: (operation: OfflineMaintenanceOperation) => Result): Result {
-  const operation = admission.acquireOfflineMaintenance();
+  const operation = admission.machine.acquireOfflineMaintenance();
   let result: Result;
   try { result = run(operation); }
   catch (error) {

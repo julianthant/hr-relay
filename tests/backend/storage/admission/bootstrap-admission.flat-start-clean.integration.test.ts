@@ -20,7 +20,7 @@ it("backs up a flat store without credentials, starts empty, and accepts an ordi
   try {
     const machine = await acquireDashboardEntrypointAdmission(profileBrowserClosure, f.workspace, "shared", f.lifetime);
     try {
-      assert.equal(machine.requiresFlatStoreMigration(), false);
+      assert.equal(machine.machine.requiresFlatStoreMigration(), false);
       assert.deepEqual(machine.readProfileRegistry().profiles, []);
       assert.equal(existsSync(f.databasePath), false);
       assert.equal(existsSync(join(f.stateRoot, "credentials")), false);

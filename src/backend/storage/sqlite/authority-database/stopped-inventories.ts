@@ -114,7 +114,7 @@ export function readProfileRestoreBrowserInventory(admission: RuntimeAdmission, 
     owner.assertStoppedProfile(restore);
     const context = owner.readInstallationContext();
     if (context === undefined) throw new Error("profile-restore-context-required");
-    owner.assertFixedProcessLockRoot(context.workspace, processLockRoot);
+    owner.machine.assertFixedProcessLockRoot(context.workspace, processLockRoot);
     assertOfflineMaintenanceForProcessRoot(restore, processLockRoot);
   };
   assertHeld();

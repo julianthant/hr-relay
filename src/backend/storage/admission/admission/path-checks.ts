@@ -11,7 +11,6 @@ import { assertAuthorityOpenMode, assertCheckpointOnlyDatabase, assertCredential
 
 const AUTHORITY_BACKUP_COPY = /^(?:\.authority-[0-9a-f-]{36}\.sqlite\.tmp|authority-g\d+-\d+-[0-9a-f-]{36}(?:\.shutdown|\.session)?\.sqlite)$/u;
 
-/** The admission's storage checks; a read lane answers only its read-lane members. */
 export interface AdmissionChecks {
   assertExclusive(): void;
   assertCredentialRead(): void;
@@ -159,7 +158,6 @@ function assertStateRoot(self: RuntimeAdmission, path: string): void {
   assertStatePath(self, path);
 }
 
-/** Proves liveness before and after a synchronous walk, checking each walked path without re-reading the authority. */
 function withStatePaths<T>(self: RuntimeAdmission, walk: (assertPath: (path: string) => void) => T): T {
   self.assertLive();
   let open = true;

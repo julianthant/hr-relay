@@ -93,7 +93,7 @@ export function readUpgradePhases(database: DatabaseSync) {
 export function reclaimStoppedDiagnostics(input: StoppedSource & { operation: OfflineMaintenanceOperation }): number {
   const { admission, path, processLockRoot, clock, operation } = input;
   requireStoppedUpgradeSource(admission, path, processLockRoot, clock);
-  admission.assertOfflineMaintenance(operation);
+  admission.machine.assertOfflineMaintenance(operation);
   return withAuthorityDatabaseReadOnly(admission, path, database => {
     const inspection = inspectNormalAuthority(database), binding = admission.profileBinding;
     if (inspection.installationId !== binding.installationId || inspection.profileId !== binding.profileId) throw new Error("profile-maintenance-binding-mismatch");

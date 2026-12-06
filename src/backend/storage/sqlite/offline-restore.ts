@@ -322,7 +322,7 @@ export class OfflineAuthorityRestoreService {
   }
 
   async restoreNewest(operation: OfflineMaintenanceOperation): Promise<OfflineRestoreReport> {
-    this.#runtimeAdmission.assertOfflineMaintenance(operation);
+    this.#runtimeAdmission.machine.assertOfflineMaintenance(operation);
     const admission = this.#runtimeAdmission.forStoppedMaintenance(operation);
     let primary: { error: unknown } | undefined, report: OfflineRestoreReport | undefined;
     try {
@@ -374,7 +374,7 @@ export class OfflineAuthorityRestoreService {
   }
 
   async restore(input: unknown, operation: OfflineMaintenanceOperation): Promise<OfflineRestoreReport> {
-    this.#runtimeAdmission.assertOfflineMaintenance(operation);
+    this.#runtimeAdmission.machine.assertOfflineMaintenance(operation);
     operation.consume();
     let report: OfflineRestoreReport | undefined, primary: Error | undefined;
     let stopped: RuntimeAdmission | undefined;
@@ -405,7 +405,7 @@ export class OfflineAuthorityRestoreService {
 
   async #restoreHeld(input: unknown, restoreAdmission: OfflineMaintenanceOperation, admission: RuntimeAdmission, proofs: DisposableStack): Promise<OfflineRestoreReport> {
     admission.checks.assertExclusive();
-    admission.assertOfflineMaintenance(restoreAdmission);
+    admission.machine.assertOfflineMaintenance(restoreAdmission);
     assertOfflineMaintenanceForProcessRoot(restoreAdmission, this.#processLockRoot);
     const request = OfflineRestoreRequestSchema.parse(input);
     const profile = admission.captureProfileRestore(restoreAdmission);
@@ -426,7 +426,7 @@ export class OfflineAuthorityRestoreService {
     let restoreError: OfflineRestoreFailure | undefined;
     try {
       restoreReport = await (async (): Promise<OfflineRestoreReport> => {
-        admission.assertOfflineMaintenance(restoreAdmission);
+        admission.machine.assertOfflineMaintenance(restoreAdmission);
         await probeRestoreProfileBrowsersClosed(admission, this.#processLockRoot, restoreAdmission, this.#clock, this.#browserClosure);
         mkdirSync(this.#suspectDirectory, { recursive: true, mode: 0o700 });
         const token = randomUUID();
@@ -711,7 +711,7 @@ export async function resumeAutomaticAuthorityRestore(input: RestoreRecoveryInpu
 
 async function resumeAutomaticAuthorityRestoreHeld(input: RestoreRecoveryInput, proofs: DisposableStack) {
   const admission = requireRuntimeAdmission(input.admission), operation = input.restoreAdmission;
-  admission.checks.assertExclusive(); admission.assertOfflineMaintenance(operation);
+  admission.checks.assertExclusive(); admission.machine.assertOfflineMaintenance(operation);
   assertMaintenanceCustodyAvailable("restore");
   operation.consume();
   assertOfflineMaintenanceForProcessRoot(operation, input.processLockRoot);

@@ -52,7 +52,7 @@ it("keeps the restore descriptor and stopped custody when source verification an
     authorityPath: path, suspectDirectory: join(stateRoot, "backups", "suspects"), busyTimeoutMs: 250,
     processLockRoot: join(workspace, rebuildRuntimeIsolation.processLockRoot),
   }, async () => undefined, clock, undefined, credentials);
-  const operation = admission.acquireOfflineMaintenance();
+  const operation = admission.machine.acquireOfflineMaintenance();
   releaseMaintenance = () => { operation.release(); };
   const mutationLock = join(workspace, ".tracker", "control", ".installation-mutation.lock");
   vi.spyOn(fs, "openSync").mockImplementation((target, flags, mode) => {

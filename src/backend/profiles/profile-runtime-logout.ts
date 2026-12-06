@@ -135,7 +135,7 @@ function createClosurePreparation({ machine, resources, clock, initializeOwners,
       }
       return;
     }
-    machine.assertColdPendingLogout(inputOperation);
+    machine.machine.assertColdPendingLogout(inputOperation);
     const job: ColdLogout = {
       operationId: inputOperation.operationId, state: "pending", completion: Promise.resolve(),
     };
@@ -145,7 +145,7 @@ function createClosurePreparation({ machine, resources, clock, initializeOwners,
       const file = readPrivateFile(join(machine.stateRoot, "machine", "operations", `${inputOperation.operationId}.json`), { label: "lock", maxBytes: 1_048_576 });
       if (file === undefined) throw new Error("profile-logout-cold-operation-missing");
       const operation = LogoutOperationSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)));
-      machine.assertColdPendingLogout(operation);
+      machine.machine.assertColdPendingLogout(operation);
       const stopped = await AuthorityDatabase.resumePendingLogout(machine, operation, pendingLogoutServices, clock);
       job.busy = activeCustodyCounts(profileResourceCustodyHolds(stopped.facts)) ?? false;
       if (!job.busy) {

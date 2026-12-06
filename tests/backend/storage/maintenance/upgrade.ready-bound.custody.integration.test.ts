@@ -327,7 +327,7 @@ it("excludes registry session mutation while READY maintenance custody is held",
   const owner = await f.machine.forStoppedProfileUpgrade(profileBrowserClosure, f.claim, restore, systemClock, hostFacts);
   try {
     const before = storageTree(f.stateRoot), registry = f.machine.readProfileRegistry();
-    assert.throws(() => f.machine.publishProfileRegistry(registry, { ...registry, activeProfileId: null, sessionGeneration: registry.sessionGeneration + 1 }), /offline-maintenance-busy/u);
+    assert.throws(() => f.machine.machine.publishProfileRegistry(registry, { ...registry, activeProfileId: null, sessionGeneration: registry.sessionGeneration + 1 }), /offline-maintenance-busy/u);
     assert.deepEqual(f.machine.readProfileRegistry(), registry);
     owner.assertLive();
     assert.deepEqual(storageTree(f.stateRoot), before);
@@ -358,7 +358,7 @@ it("excludes a new signup operation while READY maintenance custody is held", as
     const before = storageTree(f.stateRoot);
     const emailKey = createProfileVerifiers(f.machine.stateRoot).emailKeyFor(`${randomUUID()}@example.invalid`);
     const registry = f.machine.readProfileRegistry();
-    assert.throws(() => f.machine.beginProfileSignUp({ firstName: "Upgrade", lastName: "Pending", createdAt: IsoInstantSchema.parse(systemClock.now().toISOString()),
+    assert.throws(() => f.machine.machine.beginProfileSignUp({ firstName: "Upgrade", lastName: "Pending", createdAt: IsoInstantSchema.parse(systemClock.now().toISOString()),
       emailKey, commandFingerprint: "a".repeat(64) }), /offline-maintenance-busy/u);
     assert.deepEqual(f.machine.readProfileRegistry(), registry);
     owner.assertLive();
