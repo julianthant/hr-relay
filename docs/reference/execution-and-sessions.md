@@ -358,15 +358,29 @@ The dashboard starts bundled Chromium on demand in a persistent workflow profile
 over its parent IPC channel and receives CDP access to its system's tab. A second UCPath attachment
 waits for the current one to settle. Other systems can use their own tabs concurrently. The Fast Duo
 broker checks the durable ceremony lease against the attached worker, system and generation, and
-accepts Duo requests only from the native tab the host identified when it opened that tab. Each
-worker installs the UCSD sign-in form guard on its own attachment, so the guard keys stay in the
-worker that submits credentials. A worker's page CDP sessions use browser sessions filtered to its
-tab; the shared Chromium exposes no browser-wide endpoint.
+accepts Duo requests only from the native tab the host identified when it opened that tab. A Duo
+request that arrives before the ceremony is refused; installing the ceremony reloads that Duo tab so
+Duo asks again inside the scope. Each worker installs the UCSD sign-in form guard on its own
+attachment, so the guard keys stay in the worker that submits credentials. A worker's page CDP
+sessions use browser sessions filtered to its tab; the shared Chromium exposes no browser-wide
+endpoint. Page sessions cannot run context-wide cookie or cache commands, and cookie reads return
+only the tab's host cookies.
+
+Tab attachment observes the open's cancellation and the session acquire deadline. A connection that
+arrives after a refusal is closed. Shutdown reaches the native Chromium close even when an attachment
+or a worker handoff fails.
 
 Run settlement detaches the worker after its browser operations settle. For a healthy tab the
 host preserves its authenticated state. An OnBase release also proves page closure before releasing
-the durable identity lease. A Chromium disconnect invalidates its attachments and interrupts the
-owning workers so the existing claim recovery can settle the interrupted work.
+the durable identity lease. A worker's exit settles only after the host detaches and closes its tabs;
+an unproved closure fails the settlement and holds the worker's leases. A Chromium disconnect
+invalidates its attachments and interrupts the owning workers so the existing claim recovery can
+settle the interrupted work.
+
+A login recipe records its main-frame navigation chain. A Duo landing counts only when its last
+non-Duo predecessor is the target application or `https://a5.ucsd.edu`. Before a ceremony, the
+recipe waits within the navigation budget for the authenticated application, an admitted Duo
+landing or a visible sign-in form; an idle intermediate page ends none of these waits.
 
 The host closes Chromium after five minutes without an attachment. Process exit and the page/context
 close proof must both settle before releasing the profile reservation. The durable root is included
