@@ -98,10 +98,9 @@ export function serveWorkflowBrowser<Tab extends HostTab>(options: Options<Tab>)
   });
 }
 
-type WorkerChild = Readonly<{ connected: boolean; send(message: BrowserHostResponse, callback: (error: Error | null) => void): unknown;
-  once(event: "close", listener: () => void): unknown }>;
+type WorkerChild = Readonly<{ connected: boolean; send(message: BrowserHostResponse, callback: (error: Error | null) => void): unknown }>;
 
-/** Returns the peer's release; worker exit settlement awaits it before releasing the worker's leases. */
+/** Returns the peer's release; the worker's exit settlement runs it and holds the worker's leases until it settles. */
 export function connectWorkflowBrowserChild(server: Pick<ReturnType<typeof serveWorkflowBrowser>, "attach">,
   child: WorkerChild, workerId: unknown, channel: Pick<Peer, "router" | "fail">): () => Promise<void> {
   const release = server.attach({ ...channel, workerId: WorkerIdSchema.parse(workerId),
@@ -111,8 +110,6 @@ export function connectWorkflowBrowserChild(server: Pick<ReturnType<typeof serve
       });
     },
   });
-  // The server already reported a failed release; exit settlement awaits the same rejection.
-  child.once("close", () => { release().catch(() => undefined); });
   return release;
 }
 

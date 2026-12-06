@@ -140,46 +140,38 @@ describe("authenticated application URL identity", () => {
 describe("verified login recipe after navigation", () => {
   const evidence = { system: "crm", url: "https://act-crm.my.site.com/hr/ONB_SearchOnboardings", positive: "fixture ready", negative: "fixture no sign-in" } as const;
   const config = { ...CONFIG, timeouts: { ...CONFIG.timeouts, navigationMs: 60 } };
-  function world(input: Readonly<{ settle: () => Promise<void>; authenticated: () => boolean; formVisible?: boolean; ceremony: () => Promise<void> }>) {
-    const seen = { leases: 0, recorded: 0, settleTimeouts: [] as number[] };
-    const frame = {};
-    const page = { url: () => "https://sso.fixture.invalid/redirect", on: () => undefined, off: () => undefined, mainFrame: () => frame,
-      locator: () => ({ filter: () => ({ count: async () => input.formVisible === true ? 1 : 0 }) }),
-      waitForEvent: async (_event: string, options: { timeout: number }) => { seen.settleTimeouts.push(options.timeout); await input.settle(); } };
+  function world(input: Readonly<{ authenticated: (probe: number) => boolean; formVisible?: boolean; ceremony: () => Promise<void> }>) {
+    const seen = { leases: 0, recorded: 0, probes: 0 };
+    const page = { url: () => "https://sso.fixture.invalid/redirect", on: () => undefined, off: () => undefined, mainFrame: () => undefined,
+      locator: () => ({ count: async () => input.formVisible === true ? 1 : 0 }) };
     const context = { assertCurrent: () => undefined, page, config, recordEvidence: () => { seen.recorded++; },
       duoCeremony: { withCeremony: async (run: (token: DuoCeremonyLeaseToken) => Promise<unknown>) => { seen.leases++; return run({} as DuoCeremonyLeaseToken); } },
     } as unknown as SystemLoginContext;
     const recipe = defineVerifiedLoginRecipe({ system: "crm", navigate: async () => undefined, ceremony: input.ceremony,
-      verify: async () => input.authenticated() ? { authenticated: true, evidence }
+      verify: async () => input.authenticated(++seen.probes) ? { authenticated: true, evidence }
         : { authenticated: false, observedUrl: page.url(), reason: "fixture login required", check: "application-route" } });
     return { seen, run: () => recipe(context) };
   }
 
   it("passes through a shared SSO session that lands after navigation without taking the Duo lease", async () => {
-    let settled = false;
-    const { seen, run } = world({ settle: async () => { settled = true; }, authenticated: () => settled,
-      ceremony: async () => { throw new Error("no ceremony expected"); } });
+    const { seen, run } = world({ authenticated: probe => probe >= 3, ceremony: async () => { throw new Error("no ceremony expected"); } });
     assert.equal(await run(), "already-authenticated");
     assert.equal(seen.leases, 0);
     assert.equal(seen.recorded, 1);
-    assert.equal(seen.settleTimeouts.length, 1);
-    assert.ok((seen.settleTimeouts[0] ?? Infinity) <= config.timeouts.navigationMs);
   });
 
   it("goes to the ceremony at once when a sign-in form is already visible", async () => {
     let signedIn = false;
-    const { seen, run } = world({ settle: async () => undefined, authenticated: () => signedIn, formVisible: true,
-      ceremony: async () => { signedIn = true; } });
+    const { seen, run } = world({ authenticated: () => signedIn, formVisible: true, ceremony: async () => { signedIn = true; } });
     assert.equal(await run(), "logged-in");
     assert.equal(seen.leases, 1);
-    assert.deepEqual(seen.settleTimeouts, [], "a visible form needs no settle wait");
+    assert.equal(seen.probes, 3, "the start probe, one settle probe, then the post-ceremony proof");
   });
 
   it("keeps waiting past an idle intermediate page and never treats the budget as authenticated", async () => {
-    const { seen, run } = world({ settle: async () => { throw new Error("Timeout exceeded"); }, authenticated: () => false,
-      ceremony: async () => { throw new Error("sign-in form never appeared"); } });
+    const { seen, run } = world({ authenticated: () => false, ceremony: async () => { throw new Error("sign-in form never appeared"); } });
     await assert.rejects(run(), /sign-in form never appeared/);
-    assert.ok(seen.settleTimeouts.length > 1, "an idle page does not end the settle");
+    assert.ok(seen.probes > 2, "an idle page does not end the settle");
     assert.equal(seen.leases, 1);
     assert.equal(seen.recorded, 0);
   });

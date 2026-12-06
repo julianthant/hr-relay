@@ -73,7 +73,7 @@ describe("credential-free workflow broker", () => {
   });
 
   it("refuses unavailable, foreign, inactive or malformed senders and enrollment", async () => {
-    const w = world(); await assert.rejects(w.worker.receive(sign(), sender)); await await w.worker.install();
+    const w = world(); await assert.rejects(w.worker.receive(sign(), sender)); await w.worker.install();
     for (const changed of [{ id: "foreign" }, { url: "https://evil.invalid/" }, { url: "https://test.duosecurity.com:444/login" },
       { frameId: -1 }, { documentLifecycle: "cached" }, { documentId: "short" }, { tab: { id: -1 } }]) {
       await assert.rejects(w.worker.receive(sign(), { ...sender, ...changed }));
@@ -125,7 +125,7 @@ describe("credential-free workflow broker", () => {
 
   it("admits settings and signature requests only from the leased tab", async () => {
     const w = world(), otherTab = { ...sender, tab: { id: 8 } };
-    w.worker.install(sender.tab.id);
+    await w.worker.install(sender.tab.id);
     await assert.rejects(w.worker.receive({ type: "DUO_SETTINGS" }, otherTab), /DUO_REQUEST_REFUSED/u);
     await assert.rejects(w.worker.receive(sign(), otherTab), /DUO_REQUEST_REFUSED/u);
     assert.deepEqual(await w.worker.receive({ type: "DUO_SETTINGS" }, sender), { enabled: true, trustClick: true, toast: true });
@@ -134,13 +134,13 @@ describe("credential-free workflow broker", () => {
 
   it("cannot resume a revoked request when another tab opens a new ceremony", async () => {
     const w = world(), otherTab = { ...sender, tab: { id: 8 } };
-    w.worker.install(sender.tab.id);
+    await w.worker.install(sender.tab.id);
     const previous = sign(), revoked = assert.rejects(w.worker.receive(previous, sender), /DUO_REQUEST_REVOKED/u);
     const first = await w.worker.next(); assert.ok(first);
     w.worker.stop();
     await revoked;
 
-    w.worker.install(otherTab.tab.id);
+    await w.worker.install(otherTab.tab.id);
     await assert.rejects(w.worker.reply(first.id, { ok: true, value: { signature: "late" } }), /DUO_REQUEST_REVOKED/u);
     await assert.rejects(w.worker.receive(previous, sender), /DUO_REQUEST_REFUSED/u);
     const next = sign(), result = w.worker.receive(next, otherTab);
@@ -154,11 +154,11 @@ describe("credential-free workflow broker", () => {
 
   it("refuses an observation started before revocation even when the same tab reopens", async () => {
     const w = world();
-    w.worker.install(sender.tab.id);
+    await w.worker.install(sender.tab.id);
     w.onObservation(() => {
       w.onObservation(() => {});
       w.worker.stop();
-      w.worker.install(sender.tab.id);
+      void w.worker.install(sender.tab.id);
     });
     await assert.rejects(w.worker.receive({ type: "DUO_SETTINGS" }, sender), /DUO_SESSION_UNAVAILABLE/u);
     assert.deepEqual(await w.worker.receive({ type: "DUO_SETTINGS" }, sender), { enabled: true, trustClick: true, toast: true });

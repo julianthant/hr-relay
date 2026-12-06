@@ -378,7 +378,7 @@ invalidates its attachments and interrupts the owning workers so the existing cl
 settle the interrupted work.
 
 A login recipe records its main-frame navigation chain. A Duo landing counts only when its last
-non-Duo predecessor is the target application or `https://a5.ucsd.edu`. Before a ceremony, the
+non-Duo predecessor is the target application or the pinned UCSD SSO origin. Before a ceremony, the
 recipe waits within the navigation budget for the authenticated application, an admitted Duo
 landing or a visible sign-in form; an idle intermediate page ends none of these waits.
 

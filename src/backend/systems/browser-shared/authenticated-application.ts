@@ -1,6 +1,7 @@
 // A shared URL is not authentication proof; require application evidence and absence of sign-in controls.
 import type { Frame, Page } from "playwright";
 import { systemClock } from "../../../rules/time/clock.js";
+import { PINNED_SSO_ORIGIN } from "./ucsd-sso-guard.js";
 import type { DuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
 import { BrowserLoginError } from "./login-contract.js";
 import type {
@@ -28,8 +29,8 @@ export function isDuoOrigin(url: URL | null): boolean {
     && (url.hostname === DUO_HOST || url.hostname.endsWith(`.${DUO_HOST}`));
 }
 
-const PINNED_SSO_ORIGIN = "https://a5.ucsd.edu";
 const SETTLE_STEP_MS = 250;
+const TARGET_QUIET_MS = 1_000;
 const navigationChains = new WeakMap<Page, readonly string[]>();
 
 /** Records the login's committed main-frame documents so a Duo landing can be traced to its predecessor. */
@@ -45,10 +46,17 @@ function watchNavigationChain(page: Page): () => void {
 }
 
 // Duo is admitted only when its last non-Duo predecessor is the login's target application or the pinned UCSD SSO.
+function chainHops(page: Page): readonly URL[] {
+  return (navigationChains.get(page) ?? []).map(hop => URL.parse(hop)).filter((hop): hop is URL => hop?.protocol === "https:");
+}
+function targetOrigin(hops: readonly URL[]): string | undefined {
+  return hops.find(hop => !isDuoOrigin(hop))?.origin;
+}
+
 export function isAdmittedDuoLanding(page: Page): boolean {
   if (!isDuoOrigin(URL.parse(page.url()))) return false;
-  const hops = (navigationChains.get(page) ?? []).map(hop => URL.parse(hop)).filter((hop): hop is URL => hop?.protocol === "https:");
-  const target = hops.find(hop => !isDuoOrigin(hop))?.origin;
+  const hops = chainHops(page);
+  const target = targetOrigin(hops);
   const predecessor = hops.findLast(hop => !isDuoOrigin(hop))?.origin;
   return predecessor !== undefined && (predecessor === PINNED_SSO_ORIGIN || predecessor === target);
 }
@@ -160,21 +168,36 @@ export async function assertAuthenticatedApplication(
 
 
 async function signInFormVisible(page: Page): Promise<boolean> {
-  try { return await page.locator('#ssopassword, input[type="password"]').filter({ visible: true }).count() > 0; }
-  catch { return false; } // A navigation replaced the document mid-probe; the next step looks again.
+  return await page.locator('#ssopassword:visible, input[type="password"]:visible').count() > 0;
 }
 
-// Waits for a proved landing: the authenticated application, an admitted Duo prompt, or a visible sign-in form.
-// An idle intermediate page proves none of them; reaching the budget proves nothing and the ceremony decides.
+// Resolves on the next main-frame commit or after `ms`, whichever comes first; neither outcome is a proof.
+function nextMainFrameCommit(page: Page, ms: number): Promise<void> {
+  return new Promise(resolve => {
+    const done = () => { clearTimeout(timer); page.off("framenavigated", wake); resolve(); };
+    const wake = (frame: Frame) => { if (frame === page.mainFrame()) done(); };
+    const timer = setTimeout(done, ms);
+    page.on("framenavigated", wake);
+  });
+}
+
+// Waits for a proved landing: the authenticated application, an admitted Duo prompt, a visible sign-in form, or
+// the target application's own entry page holding still. An idle intermediate page on another origin proves none
+// of them; reaching the budget proves nothing and the ceremony decides.
 async function settleNavigation(page: Page, timeout: number, probe: () => Promise<AuthenticationProbe>): Promise<AuthenticationProbe> {
   const deadline = systemClock.monotonicMs() + timeout;
-  for (;;) {
-    const landed = await probe();
-    const remaining = deadline - systemClock.monotonicMs();
-    if (landed.authenticated || isAdmittedDuoLanding(page) || await signInFormVisible(page) || remaining <= 0) return landed;
-    await page.waitForEvent("framenavigated", { predicate: frame => frame === page.mainFrame(), timeout: Math.min(SETTLE_STEP_MS, remaining) })
-      .catch(() => undefined);
-  }
+  let lastCommit = systemClock.monotonicMs();
+  const commit = (frame: Frame) => { if (frame === page.mainFrame()) lastCommit = systemClock.monotonicMs(); };
+  page.on("framenavigated", commit);
+  try {
+    for (;;) {
+      const landed = await probe();
+      const now = systemClock.monotonicMs(), remaining = deadline - now;
+      const entryStill = URL.parse(page.url())?.origin === targetOrigin(chainHops(page)) && now - lastCommit >= TARGET_QUIET_MS;
+      if (landed.authenticated || isAdmittedDuoLanding(page) || entryStill || await signInFormVisible(page) || remaining <= 0) return landed;
+      await nextMainFrameCommit(page, Math.min(SETTLE_STEP_MS, remaining));
+    }
+  } finally { page.off("framenavigated", commit); }
 }
 
 export function defineVerifiedLoginRecipe(input: Readonly<{

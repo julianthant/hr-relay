@@ -120,11 +120,13 @@ it("waits through an idle intermediate page for a shared session to reach the ap
     const page = await browserContext.newPage();
     const { context, evidence } = await contextFor({ url: "about:blank" }, undefined, "kuali");
     const application = new URL("/app/fixture", context.config.urls.kuali.prod.entry).href;
+    const entry = new URL("/app/fixture-entry", context.config.urls.kuali.prod.entry).href;
     const config = { ...context.config, timeouts: { ...context.config.timeouts, navigationMs: 4000, duoApprovalSeconds: 1 },
-      urls: { ...context.config.urls, kuali: { prod: { entry: SSO } } } };
+      urls: { ...context.config.urls, kuali: { prod: { entry } } } };
     let credentialReads = 0;
     await browserContext.route("**/*", route => {
       const url = route.request().url();
+      if (url === entry) return route.fulfill({ contentType: "text/html", body: `<meta http-equiv="refresh" content="0; url=${SSO}">` });
       // The SSO hop stays idle for over a second before passing the session through.
       if (url === SSO) return route.fulfill({ contentType: "text/html", body: `<meta http-equiv="refresh" content="1.5; url=${application}">` });
       if (url === application) return route.fulfill({ contentType: "text/html", body: '<div role="menubar"></div>' });

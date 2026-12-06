@@ -83,7 +83,9 @@ it("submits the guarded login over real worker IPC with diagnostics requested, k
     const probe = await chrome.host.newCDPSession(tab);
     const { targetInfo } = await probe.send("Target.getTargetInfo").finally(() => probe.detach());
     const attachment = randomUUID();
-    let connection: Awaited<ReturnType<typeof chrome.pipe.attach>> | undefined;
+    const connection = await chrome.pipe.attach({ targetId: targetInfo.targetId, cookieHost: () => URL.parse(tab.url())?.hostname ?? "",
+      deliver: message => { relay.send({ to: "worker", frame: { kind: "workflow-browser-message", attachment, message } }); },
+      disconnected: () => transport.onclose?.() });
     const transport: ConnectOverCDPTransport = {
       send: message => {
         const request = { to: "host", frame: { kind: "workflow-browser-send", attachment, command: workerCdpCommand(message) } };
@@ -96,7 +98,7 @@ it("submits the guarded login over real worker IPC with diagnostics requested, k
       const raw = RelayFrame.parse(value);
       if (raw.to === "host") {
         const request = BrowserHostRequest.parse(raw.frame);
-        if (request.kind === "workflow-browser-send") connection?.send(request.command);
+        if (request.kind === "workflow-browser-send") connection.send(request.command);
         return;
       }
       const response = BrowserHostResponse.parse(raw.frame);
@@ -105,9 +107,6 @@ it("submits the guarded login over real worker IPC with diagnostics requested, k
       if (error !== undefined) refusals.push(JSON.stringify(error));
       transport.onmessage?.(response.message);
     });
-    connection = await chrome.pipe.attach({ targetId: targetInfo.targetId, cookieHost: () => URL.parse(tab.url())?.hostname ?? "",
-      deliver: message => { relay.send({ to: "worker", frame: { kind: "workflow-browser-message", attachment, message } }); },
-      disconnected: () => transport.onclose?.() });
     const worker = await chromium.connectOverCDP(transport, { noDefaults: true, timeout: scaledMs(5_000) });
     const context = worker.contexts()[0], page = context?.pages()[0];
     assert.ok(context && page);
@@ -154,7 +153,8 @@ it("refuses context-wide cookie commands on a page session and scopes page cooki
     const connection = await chrome.pipe.attach({ targetId: targetInfo.targetId, cookieHost: () => "leased.example",
       deliver: message => {
         const response = BrowserHostResponse.parse(JSON.parse(JSON.stringify({ kind: "workflow-browser-message", attachment, message })));
-        if (response.kind === "workflow-browser-message") transport.onmessage?.(response.message);
+        // Worker IPC always delivers on a later turn, never inside Playwright's own send.
+        if (response.kind === "workflow-browser-message") setImmediate(() => transport.onmessage?.(response.message));
       },
       disconnected: () => transport.onclose?.() });
     const worker = await chromium.connectOverCDP(transport, { noDefaults: true, timeout: scaledMs(5_000) });
@@ -181,6 +181,10 @@ it("refuses context-wide cookie commands on a page session and scopes page cooki
 const PROFILE = "/relay/profile/workflow-host";
 const FINGERPRINT = FingerprintSchema.parse("a".repeat(64));
 type FakeTab = { closed: boolean; isClosed(): boolean; close(): Promise<void> };
+function fakeTab(): FakeTab {
+  const tab: FakeTab = { closed: false, isClosed: () => tab.closed, close: async () => { tab.closed = true; } };
+  return tab;
+}
 const open = (system: "onbase" | "crm"): BrowserHostOperation => ({ type: "open", system, browserMode: "headless", fingerprint: FINGERPRINT, profileDirectory: PROFILE });
 const settle = () => new Promise<void>(resolve => { setImmediate(resolve); });
 const settleAll = async () => { for (let turn = 0; turn < 10; turn++) await settle(); };
@@ -198,7 +202,7 @@ function fakeHost() {
       let lost: () => void = () => undefined;
       const browser = { closed: false, crash() { lost(); } };
       launches.push(browser);
-      return { openTab: async () => ({ closed: false, isClosed() { return this.closed; }, async close() { this.closed = true; } }),
+      return { openTab: async () => fakeTab(),
         async close() { browser.closed = true; }, onDisconnect(callback) { lost = callback; } };
     },
     async attach(tab, input) {
