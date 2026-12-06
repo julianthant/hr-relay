@@ -1,4 +1,6 @@
 import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
+import { deriveRunEvidenceReceipt } from "../../../src/backend/runs/provenance/evidence-receipt.js";
+import { readDelegationEvidence } from "../../../src/backend/storage/sqlite/delegation-authority.js";
 import { createOperatorProjection, createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/operator.js";
 import { readRunPanel, resolveGateArmAnswer } from "../../../src/backend/runs/queries/run-detail.js";
 import { projectTypedSteps } from "../../../src/backend/runs/queries/run-detail/typed-values.js";
@@ -17,7 +19,7 @@ import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs
 import { interpretContactPage } from "../../../src/backend/systems/ucpath/driver/contact-operation.js";
 import { UcpathContactPageSnapshotSchema } from "../../../src/models/ui/ucpath-emergency-contact.js";
 import { EMERGENCY_CONTACT_MEMBER_EXAMPLE } from "../../../src/models/workflows/emergency-contact-member/input.js";
-import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
+import { FingerprintSchema, RunIdSchema } from "../../../src/rules/identity/ids.js";
 import { GateArmAnswerRequestSchema, type GateArmAnswerRequest } from "../../../src/rules/commands/commands.js";
 import { approvedEmergencyContact,contactEffect } from "../../../src/rules/ucpath/emergency-contact.js";
 import fixture from "../../support/fixtures/ui/ucpath/emergency-contact.fixture.json";
@@ -51,6 +53,7 @@ it("emergency-contact/verified-save — commits the declared primary demotion an
   const receipts = createReceiptService({ database: f.database, runReader: f.execution.lifecycle, descriptors: [compiled.descriptor] });
   const receipt = receipts.ensureReceipt(f.run.envelope.runId);
   assert.equal(receipt.result, "verified-done");
+  assert.equal(receipt.verification.find(row => row.obligation === "node.onbase-filing")?.verdict, "verified");
   assert.deepEqual(receipts.ensureReceipt(f.run.envelope.runId), receipt);
   assert.equal(f.reads, 4, "initial read, native probe, mandatory native verifier and the re-entry read after filing");
   const intents = f.database.authority.writeIntents.listByRun(f.run.envelope.runId);
@@ -64,6 +67,30 @@ it("emergency-contact/verified-save — commits the declared primary demotion an
   assert.ok(children[0]?.lifecycle.state === "terminal" && children[0].lifecycle.outcome === "done");
   assert.equal(f.database.authority.writeIntents.listByRun(children[0].envelope.runId)[0]?.status, "committed");
 });
+
+it.each(["child", "attempt"] as const)("keeps the receipt partial when the OnBase settlement has a different %s", async mismatch => {
+  const f = await memberFixture();
+  const { authority } = f.database;
+  const { runId, workflow, itemId } = f.run.envelope;
+  const run = authority.runs.get(runId);
+  const result = authority.runResults.get(runId);
+  assert.ok(run && result);
+  const filing = readDelegationEvidence(authority, runId, "onbase-filing");
+  const child = filing.children[0]; assert.ok(child);
+  const wrongResult = mismatch === "child"
+    ? { ...child.result, runId: RunIdSchema.parse(randomUUID()) }
+    : { ...child.result, attempt: child.result.attempt + 1 };
+  const { receipt } = deriveRunEvidenceReceipt({ descriptor: compiled.descriptor, run, result,
+    checkpoints: authority.runCheckpoints.listByItem(workflow, itemId), gateResults: authority.gateResults.listByRun(runId),
+    writes: authority.writeIntents.listByRun(runId).map(intent => ({ intent, attempts: authority.writeAttempts.listByIntent(intent.writeIntentId) })),
+    delegations: [{ ...filing, children: [{ ...child, result: wrongResult }] }],
+  });
+  assert.equal(receipt.result, "partial");
+  assert.equal(receipt.verification.find(row => row.obligation === "node.onbase-filing")?.verdict, "unknown");
+  authority.evidenceReceipts.insert(receipt);
+  assert.deepEqual(receiptFor(f), receipt, "the issued receipt stays identical when authenticated evidence becomes available");
+});
+
 it("do-not-file-save — a run picked \"do not file\" commits its Save, admits no filing child, clicks no Import and settles done with no failure", async () => {
   const f = await memberFixture({ onbaseFiling: "skip" });
   assert.deepEqual(f.failures, []);
@@ -91,14 +118,24 @@ it("shared-page-save — a committed Save with no page to file admits no filing 
   assert.deepEqual(f.children(), []);
   assert.equal(f.filing.imports(), 0);
 });
-it("failed-filing-save — a failed OnBase filing after a committed Save holds the member open on its one Save", async () => {
+it("failed-filing-save — a failed OnBase filing leaves the member Done with its one verified Save and filing evidence", async () => {
   const f = await memberFixture({ onbaseUnavailable: true });
   const child = f.children()[0]; assert.ok(child);
   assert.ok(child.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed");
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "done");
   const member = f.database.authority.runs.get(f.run.envelope.runId);
-  assert.equal(member?.lifecycle.state, "queued", `a failed filing must hold its member open: ${JSON.stringify(member?.lifecycle)}`);
-  assert.deepEqual(f.database.authority.dependencies.waitState(f.run.envelope.runId), { nodeId: "onbase-filing", state: "blocked" });
-  assert.equal(f.database.authority.runResults.get(f.run.envelope.runId), undefined);
+  assert.ok(member?.lifecycle.state === "terminal" && member.lifecycle.outcome === "done");
+  const stored = f.database.authority.runResults.get(f.run.envelope.runId);
+  assert.ok(stored);
+  const saved = EmergencyContactMemberResultSchema.parse(stored.result.value);
+  assert.ok(saved.disposition === "committed");
+  assert.equal(saved.proof.contacts.observation, "persisted");
+  const filing = stored.dependencies.find(entry => entry.nodeId === "onbase-filing");
+  assert.ok(filing?.state === "delegation-resolved");
+  assert.deepEqual(filing.members.map(entry => [entry.runId, entry.lifecycle]), [[child.envelope.runId, "failed"]]);
+  const receipt = receiptFor(f);
+  assert.equal(receipt.result, "partial");
+  assert.equal(receipt.verification.find(row => row.obligation === "node.onbase-filing")?.verdict, "unknown");
   assert.equal(f.persistence.submissions.length, 1);
   assert.equal(f.database.authority.writeIntents.listByRun(f.run.envelope.runId)[0]?.status, "committed");
   assert.equal(f.filing.imports(), 0);
@@ -186,6 +223,9 @@ it("prepares the real production workflow in dry run with zero Save clicks and n
   assert.ok(f.children().every(child => child.envelope.dryRun && f.database.authority.writeIntents.listByRun(child.envelope.runId).length === 0));
   assert.ok(f.captures.some(snapshot => snapshot.observation === "staged"));
   assert.deepEqual(f.database.authority.writeIntents.listByRun(f.run.envelope.runId), []);
+  const receipt = receiptFor(f);
+  assert.equal(receipt.result, "partial");
+  assert.equal(receipt.verification.find(row => row.obligation === "node.onbase-filing")?.verdict, "unknown");
 });
 
 it("turns off the UCPath Save without preparing, fencing or clicking it and logs Done outside Relay", async () => {
