@@ -260,6 +260,8 @@ afterEach(_afterEachFixture0);
       assert.deepEqual(unhandledRejections, [], "body cancellation rejection must remain owned");
       await assert.rejects(closeServer(server), error => error === reportedError);
     } finally {
+      releaseCancel.resolve();
+      if (openServers.has(server)) await Promise.allSettled([closeServer(server)]);
       process.removeListener("unhandledRejection", onUnhandledRejection);
     }
   });
@@ -299,21 +301,27 @@ afterEach(_afterEachFixture0);
     const closeSettled = closeServer(server).then(() => {
       events.push("close-settled");
     });
-    await cancelStarted.promise;
-    await Promise.resolve();
-    assert.deepEqual(events, ["response-owned", "close-called", "body-cancel-started"]);
+    const cleanup = Promise.allSettled([closeSettled]);
+    try {
+      await cancelStarted.promise;
+      await Promise.resolve();
+      assert.deepEqual(events, ["response-owned", "close-called", "body-cancel-started"]);
 
-    releaseCancel.resolve();
-    await cancelSettled.promise;
-    await closeSettled;
-    assert.deepEqual(events, [
-      "response-owned",
-      "close-called",
-      "body-cancel-started",
-      "body-cancel-settled",
-      "close-settled",
-    ]);
-    assert.deepEqual(transferErrors, []);
+      releaseCancel.resolve();
+      await cancelSettled.promise;
+      await closeSettled;
+      assert.deepEqual(events, [
+        "response-owned",
+        "close-called",
+        "body-cancel-started",
+        "body-cancel-settled",
+        "close-settled",
+      ]);
+      assert.deepEqual(transferErrors, []);
+    } finally {
+      releaseCancel.resolve();
+      await cleanup;
+    }
   });
 
   it("does not hang when a body read finishes after its response already closed", async () => {
@@ -339,21 +347,28 @@ afterEach(_afterEachFixture0);
     client.once("close", clientClosed.resolve);
     client.end();
 
-    await pullStarted.promise;
-    client.destroy();
-    await clientClosed.promise;
-    releasePull.resolve();
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    openServers.delete(server);
-    let closeSettled = false;
-    const closing = server.close().then(() => {
-      closeSettled = true;
-    });
-    for (let turn = 0; turn < 4; turn += 1) {
+    let cleanup: Promise<unknown> | undefined;
+    try {
+      await pullStarted.promise;
+      client.destroy();
+      await clientClosed.promise;
+      releasePull.resolve();
       await new Promise<void>((resolve) => setImmediate(resolve));
+      let closeSettled = false;
+      const closing = closeServer(server).then(() => {
+        closeSettled = true;
+      });
+      cleanup = Promise.allSettled([closing]);
+      for (let turn = 0; turn < 4; turn += 1) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      assert.equal(closeSettled, true, "a destroyed response must not retain an endResponse listener forever");
+      await closing;
+    } finally {
+      releasePull.resolve();
+      client.destroy();
+      await cleanup;
     }
-    assert.equal(closeSettled, true, "a destroyed response must not retain an endResponse listener forever");
-    await closing;
   });
 
   it("waits for a real verified-byte lease to close during server shutdown", async () => {
@@ -361,6 +376,8 @@ afterEach(_afterEachFixture0);
     let leaseClosed = false;
     const cancelStarted = Promise.withResolvers<void>();
     const releaseCancel = Promise.withResolvers<void>();
+    let server: DashboardHttpServer | undefined;
+    let cleanup: Promise<unknown> | undefined;
     try {
       const artifacts = createContentAddressedArtifactWriter({
         admission: RuntimeAdmission.syntheticRoots(join_m0(workspace, ".tracker/data"), join_m0(workspace, ".tracker/data/artifacts")),
@@ -402,7 +419,7 @@ afterEach(_afterEachFixture0);
           profile: "generic",
         });
       });
-      const server = await startServer(app);
+      server = await startServer(app);
       const connection = loopbackGet(server.port, "/verified-shutdown");
       const response = await connection.response;
       response.on("error", (error) => connection.clientErrors.push(error));
@@ -412,6 +429,7 @@ afterEach(_afterEachFixture0);
       const closing = closeServer(server).then(() => {
         closeSettled = true;
       });
+      cleanup = Promise.allSettled([closing]);
       await cancelStarted.promise;
       await Promise.resolve();
       assert.equal(closeSettled, false, "server.close must remain pending while lease cancellation is pending");
@@ -420,7 +438,12 @@ afterEach(_afterEachFixture0);
       await closing;
       assert.equal(leaseClosed, true, "server.close must await the selected verified-byte lease disposal");
     } finally {
-      await rm(workspace, { recursive: true, force: true });
+      releaseCancel.resolve();
+      try {
+        await (cleanup ?? (server === undefined ? undefined : closeServer(server)));
+      } finally {
+        await rm(workspace, { recursive: true, force: true });
+      }
     }
   });
 
@@ -816,15 +839,17 @@ describe("selected dashboard transport mounts", () => {
     const mount = server.mount(selected, request => new URL(request.url).pathname.startsWith("/active/"));
     const request = fetch(`http://127.0.0.1:${String(server.port)}/active/body`, { method: "POST", body: "held" });
     const requestOutcome = request.catch(() => undefined);
+    let cleanup: Promise<unknown> | undefined;
     try {
       await entered.promise;
       let closed = false;
       const closing = mount.close().then(() => { closed = true; });
+      cleanup = Promise.allSettled([closing]);
       await aborted.promise;
       assert.equal(closed, false);
       assert.equal((await fetch(`http://127.0.0.1:${String(server.port)}/active/body`)).status, 404);
       release.resolve(); await closing; await requestOutcome;
-    } finally { release.resolve(); await requestOutcome; await server.close(); }
+    } finally { release.resolve(); await cleanup; await requestOutcome; await server.close(); }
   });
 
   it("drains the actual unfinished upload body before releasing its mounted owner", async () => {
@@ -854,16 +879,18 @@ describe("selected dashboard transport mounts", () => {
     client.on("error", error => { clientErrors.push(error); });
     client.once("close", clientClosed.resolve);
     client.write("owned partial upload");
+    let cleanup: Promise<unknown> | undefined;
     try {
       await entered.promise;
       let closed = false;
       const closing = mount.close().then(() => { closed = true; });
+      cleanup = Promise.allSettled([closing]);
       await bodyClosed.promise;
       assert.equal(requestAborted, true);
       assert.equal(closed, false);
       release.resolve(); await closing; await clientClosed.promise;
       assert.ok(clientErrors.every(error => "code" in error && error.code === "ECONNRESET"));
-    } finally { release.resolve(); client.destroy(); await server.close(); }
+    } finally { release.resolve(); client.destroy(); await cleanup; await server.close(); }
   });
 
   it("retains a throwing stream cancellation as unproved mount custody", async () => {

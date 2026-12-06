@@ -106,6 +106,7 @@ for (const observer of ["absent", "records", "throws"] as const) for (const fail
   const client = request(`http://127.0.0.1:${server.port}/tab`, response.resolve);
   const clientErrors: Error[] = []; client.on("error", error => { clientErrors.push(error); response.reject(error); }); client.end();
   let closed = false;
+  let cleanup: Promise<unknown> | undefined;
   try {
     const incoming = await response.promise;
     incoming.on("error", error => clientErrors.push(error)); incoming.once("data", () => { incoming.pause(); first.resolve(); });
@@ -113,6 +114,7 @@ for (const observer of ["absent", "records", "throws"] as const) for (const fail
     let terminal = false;
     const closing = mount.close();
     const outcome = closing.then(() => { terminal = true; return undefined; }, (error: unknown) => { terminal = true; return error; });
+    cleanup = outcome;
     await new Promise<void>(resolve => setImmediate(resolve)); assert.equal(terminal, false);
     release.resolve(); const result = await outcome;
     if (fails || observer === "throws") {
@@ -133,6 +135,7 @@ for (const observer of ["absent", "records", "throws"] as const) for (const fail
     }
   } finally {
     release.resolve(); client.destroy();
+    await cleanup;
     if (!closed) {
       if (fails || observer === "throws") await assert.rejects(server.close(), error => contains(error, fails ? primary : observerFailure));
       else await server.close();
