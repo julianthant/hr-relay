@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { statSync, type Stats, type BigIntStats } from "node:fs";
 import { constants as systemConstants } from "node:os";
-import { basename, isAbsolute, join, relative, sep } from "node:path";
+import { basename, isAbsolute, relative, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
@@ -19,7 +19,16 @@ import { deletedRunFromRow } from "./deleted-run-row.js";
 import { AUTHORITY_APPLICATION_ID, OPENABLE_AUTHORITY_SCHEMA_VERSIONS, migrationTableNames } from "./migrations.js";
 import { nativeOrdinaryRecordFromRow } from "./native-record-row.js";
 import { runRecordFromRow } from "./run-record-row.js";
+import { AuthoritySourceChangedError } from "./readonly-authority-snapshot.js";
 import { TimelineRecordError, timelineEventFromRow } from "./timeline-repository.js";
+
+/** Each scan in the snapshot operation must reopen the image used to compute the fingerprint. */
+export function fingerprintForInspectedImage(location: string | undefined, fingerprint: string) {
+  return (database: DatabaseSync): string => {
+    if (database.location() !== location) throw new AuthoritySourceChangedError();
+    return fingerprint;
+  };
+}
 
 export function readTimelineAuthoritySnapshot(path: string, visit: (record: TimelineEventRecord, earlier: EarlierRunEvents) => void,
   { busyTimeoutMs, includeRecoveryEvidence, fingerprint }: Readonly<{ busyTimeoutMs: number; includeRecoveryEvidence: boolean; fingerprint?: (database: DatabaseSync) => string }>) {

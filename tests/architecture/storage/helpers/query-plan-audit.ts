@@ -38,7 +38,6 @@ export const MAINTENANCE_MODULES = Object.freeze({
   "src/backend/storage/sqlite/evidence-schema-upgrade.ts": "the evidence upgrade reads every stored record once",
   "src/backend/storage/sqlite/pre-build-run-deletion.ts": "migration 22 deletes the pre-build runs once",
   "src/backend/storage/sqlite/storage-doctor.ts": "the storage doctor inspects every row of a stopped store",
-  "src/backend/storage/sqlite/authority-doctor-reads.ts": "the doctor reads a private image's span and preserved recovery evidence in full",
   "src/backend/storage/sqlite/backup-service.ts": "a backup copies and verifies the whole store",
   "src/backend/storage/sqlite/backup-inspection.ts": "backup inspection verifies a whole copy",
   "src/backend/storage/sqlite/backup-inspection-worker.ts": "backup inspection verifies a whole copy",

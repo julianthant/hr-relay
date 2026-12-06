@@ -5,7 +5,7 @@ export const SQLITE_BOUNDARY_PATHS = Object.freeze([
   "assistant-applied-edits.ts", "assistant-chains.ts", "assistant-attachments.ts", "assistant-authorization.ts",
   "assistant-effort-migration.ts", "assistant-grant-retirement.ts", "assistant-history.ts", "assistant-model-preference.ts",
   "assistant-proposals.ts", "assistant-run-watches.ts", "authority-change-admission.ts", "authority-connection.ts",
-  "authority-dashboard-snapshot.ts", "authority-database.ts", "authority-inspection.ts", "authority-repositories/native-operations.ts",
+  "authority-dashboard-snapshot.ts", "authority-database.ts", "authority-doctor-reads.ts", "authority-inspection.ts", "authority-repositories/native-operations.ts",
   "authority-run-evidence.ts", "authority-stopped-reads.ts", "authority-stored-rows.ts", "authority-upgrades.ts", "backup-inspection.ts",
   "command-record-row.ts", "dashboard-read-host.ts", "exclusive-session-leases.ts", "failure-note-removal-migration.ts",
   "failure-resolution.ts", "generated-artifacts.ts", "imported-artifacts.ts", "isolated-history-identities.ts",
@@ -87,18 +87,18 @@ export const EXTRA_SQL = {
   [`${SQLITE}authority-database.ts`]: {
     reason: "Hosts existing cross-table authority repositories, atomic lifecycle transitions, and peer admission.",
     tables: {
-      auth_leases: 5, authority_changes: 13, command_audits: 4, commands: 6, database_states: 7, database_upgrades: 2, deleted_runs: 5, diagnostic_files: 1,
-      diagnostic_snapshots: 3, exclusive_session_leases: 1, gate_results: 1, run_checkpoints: 4, run_delegations: 1, run_evidence: 3, run_failures: 3, run_receipts: 2,
-      run_references: 2, run_results: 5, run_search: 1, run_state_facts: 1, runs: 19, settings_snapshots: 4, write_attempts: 2, write_intents: 3,
+      auth_leases: 5, authority_changes: 13, command_audits: 4, commands: 6, database_states: 7, database_upgrades: 2, deleted_runs: 4, diagnostic_files: 1,
+      diagnostic_snapshots: 3, exclusive_session_leases: 1, gate_results: 1, run_checkpoints: 4, run_delegations: 1, run_failures: 3, run_receipts: 2,
+      run_references: 2, run_results: 5, run_search: 1, run_state_facts: 1, runs: 18, settings_snapshots: 4, write_intents: 3,
     },
-    dynamic: "98a7380af79dcff35584f1b7b099df70f7628b272abe1bb3e92da9862946d6b0",
+    dynamic: "76b53a307b45c476e9fa3d000d097914b03931c5908d0c1766b524bed9e4f786",
   },
+  [`${SQLITE}authority-doctor-reads.ts`]: { reason: "Reads current and preserved authority evidence for read-only storage diagnosis.", tables: { deleted_runs: 1, run_evidence: 3, runs: 1, write_attempts: 2 }, dynamic: "8cf373ecda349fd23e6c4ced9e18ca7a195b07f0316cf9c2f1a0bb884fb07294" },
   [`${SQLITE}authority-inspection.ts`]: {
     reason: "Attests native storage shape, indexed projections, and row fingerprints during inspection.",
     tables: {
       artifacts: 1, command_audits: 1, commands: 1, run_search: 1, run_search_fts: 1, run_search_fts_config: 1,
-      timeline_events: 1, write_intents: 1,
-    },
+      timeline_events: 1, write_intents: 1 },
     dynamic: "32b33a293ef785ec4b21c8279083679a414e093267425cbdc849644ac5f58fa6",
   },
   [`${SQLITE}authority-repositories/command-journal.ts`]: { reason: "Journals commands and their audits and admits command identities.", tables: { command_audits: 4, commands: 7 } },

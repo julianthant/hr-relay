@@ -1,8 +1,4 @@
-import { mkdtempSync, realpathSync } from "node:fs";
-import { rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { isMainThread, parentPort, Worker, workerData, type MessagePort } from "node:worker_threads";
+import { isMainThread, parentPort, Worker, type MessagePort } from "node:worker_threads";
 import { z } from "zod";
 import { SpanAuthorityReconciliationSchema, StorageHealthCauseSchema } from "../../../models/storage/storage-status.js";
 import { StorageDoctorReportSchema } from "./recovery-contracts.js";
@@ -40,36 +36,47 @@ const ReadinessWorkerReplySchema = z.discriminatedUnion("kind", [
 
 const RequestSchema = z.strictObject({ protocol: z.literal(PROTOCOL), inspection: ReadinessSnapshotRequestSchema });
 
+let idleWorker: Worker | undefined;
+
+function startWorker(): Worker {
+  const worker = new Worker(backendEntry(new URL("./storage-doctor-worker.js", import.meta.url)), {
+    name: "relay-storage-doctor", execArgv: workerExecArgv(), env: workerBootstrapEnvironment(),
+  });
+  // A thread that fails while idle is dropped; the next pass starts a fresh one.
+  const drop = () => { if (idleWorker === worker) idleWorker = undefined; };
+  return worker.on("error", drop).on("exit", drop);
+}
+
 export async function inspectDoctorOffThread(input: ReadinessSnapshotRequest, signal?: AbortSignal) {
   signal?.throwIfAborted();
-  const scratch = mkdtempSync(join(realpathSync(tmpdir()), "relay-storage-doctor-"));
+  const worker = idleWorker ?? startWorker();
+  idleWorker = undefined;
+  let reusable = false;
   try {
-    const worker = new Worker(backendEntry(new URL("./storage-doctor-worker.js", import.meta.url)), {
-      name: "relay-storage-doctor", execArgv: workerExecArgv(), workerData: { protocol: PROTOCOL, inspection: input },
-      env: { ...workerBootstrapEnvironment(), TMPDIR: scratch, TMP: scratch, TEMP: scratch },
-    });
-    return ReadinessWorkerReplySchema.parse(await waitForInspection(worker, signal));
+    worker.ref();
+    const reply = ReadinessWorkerReplySchema.parse(await requestInspection(worker, { protocol: PROTOCOL, inspection: input }, signal));
+    reusable = reply.kind === "result";
+    return reply;
   } finally {
-    await rm(scratch, { recursive: true });
+    // Only a clean result leaves the thread idle; any other outcome ends it before the caller releases its images.
+    if (reusable && idleWorker === undefined) { worker.unref(); idleWorker = worker; } else await worker.terminate();
   }
 }
 
-function waitForInspection(worker: Worker, signal: AbortSignal | undefined): Promise<unknown> {
+function requestInspection(worker: Worker, request: z.infer<typeof RequestSchema>, signal: AbortSignal | undefined): Promise<unknown> {
   return new Promise((resolve, reject) => {
-    let reply: unknown;
-    let failure: unknown;
-    const abort = () => { void worker.terminate(); };
-    signal?.addEventListener("abort", abort, { once: true });
-    worker.once("message", (message: unknown) => { reply = message; });
-    worker.once("error", (error: unknown) => { failure = error; });
-    worker.once("messageerror", (error: unknown) => { failure = error; abort(); });
-    worker.once("exit", code => {
-      signal?.removeEventListener("abort", abort);
-      if (signal?.aborted) reject(signal.reason);
-      else if (code !== 0 || reply === undefined || failure !== undefined) {
-        reject(new Error("storage-doctor-worker-failed", { cause: failure }));
-      } else resolve(reply);
-    });
+    const settle = (finish: () => void) => {
+      signal?.removeEventListener("abort", onAbort);
+      worker.off("message", onMessage).off("error", onFailure).off("messageerror", onFailure).off("exit", onExit);
+      finish();
+    };
+    const onMessage = (message: unknown) => settle(() => resolve(message));
+    const onFailure = (error: unknown) => settle(() => reject(new Error("storage-doctor-worker-failed", { cause: error })));
+    const onExit = (code: number) => onFailure(new Error(`storage-doctor-worker-exit-${String(code)}`));
+    const onAbort = () => settle(() => reject(signal?.reason instanceof Error ? signal.reason : new Error("storage-doctor-worker-aborted", { cause: signal?.reason })));
+    worker.on("message", onMessage).on("error", onFailure).on("messageerror", onFailure).on("exit", onExit);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    worker.postMessage(request);
   });
 }
 
@@ -85,6 +92,8 @@ async function inspectSnapshot(port: MessagePort, input: ReadinessSnapshotReques
 }
 
 if (!isMainThread && parentPort !== null) {
-  const request = RequestSchema.safeParse(workerData);
-  if (request.success) void inspectSnapshot(parentPort, request.data.inspection);
+  const port = parentPort;
+  port.on("message", (message: unknown) => {
+    void inspectSnapshot(port, RequestSchema.parse(message).inspection);
+  });
 }

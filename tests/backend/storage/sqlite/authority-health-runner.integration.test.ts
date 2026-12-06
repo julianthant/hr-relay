@@ -101,7 +101,8 @@ it("rechecks an owner's companions after both a healthy and an unhealthy readine
   const f = await fixture();
   const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database);
   const journal = `${f.options.authorityPath}-journal`;
-  assert.equal((await runner.run(CONTEXT)).state, "healthy");
+  const initial = await runner.run(CONTEXT);
+  assert.equal(initial.state, "healthy", initial.summary);
   writeFileSync(journal, "unsettled", { flag: "wx", mode: 0o600 });
   try {
     const blocked = await runner.run(CONTEXT);
@@ -110,5 +111,6 @@ it("rechecks an owner's companions after both a healthy and an unhealthy readine
   } finally {
     unlinkSync(journal);
   }
-  assert.equal((await runner.run(CONTEXT)).state, "healthy");
+  const restored = await runner.run(CONTEXT);
+  assert.equal(restored.state, "healthy", restored.summary);
 });
