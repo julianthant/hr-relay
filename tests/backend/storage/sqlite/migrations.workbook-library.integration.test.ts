@@ -82,7 +82,7 @@ it("opens an upgraded pre-master workbook with current content and creation evid
     assert.deepEqual(upgrade, { state: "upgraded", fromSchemaVersion: 12, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" });
     assertWorkbookSchema(profile.path);
 
-    const admission = profile.machine.admitProfile(profile.claim);
+    const admission = profile.machine.profiles.admitProfile(profile.claim);
     try {
       using database = AuthorityDatabase.open(admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "workbook-migration-test" }, systemClock,
         undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: profile.stateRoot }));

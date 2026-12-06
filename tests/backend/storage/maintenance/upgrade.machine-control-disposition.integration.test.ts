@@ -210,11 +210,11 @@ it("converts only stopped machine-control format while keeping an incomplete his
   maintenance = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
   const current = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe);
   assert.deepEqual(current, { state: "current", runtimeAccess: "onboarding-incomplete", profileCount: 1 });
-  assert.throws(() => maintenance.admitProfile(f.profileId), /offline-maintenance-busy/u);
+  assert.throws(() => maintenance.profiles.admitProfile(f.profileId), /offline-maintenance-busy/u);
   for (const source of original) assert.equal(readFileSync(source.path).equals(source.bytes), true);
   maintenance.release();
   const machine = acquireEntrypointAdmission(f.workspace, "exclusive", f.lifetime);
-  assert.throws(() => machine.admitProfile(f.profileId), /profile-storage-claim-unavailable/u);
+  assert.throws(() => machine.profiles.admitProfile(f.profileId), /profile-storage-claim-unavailable/u);
   const profile = composeProfileRuntime({ admission: machine,  hostFacts, clock: systemClock });
   const signed = profile.storage.session.signIn({ email: historicalIncompleteProfileFields.email, password: historicalIncompleteProfileFields.password,
     at: new Date().toISOString() });
@@ -302,11 +302,11 @@ for (const boundary of ["registry", "control", "marker"] as const) it(`retains t
   cold = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, coldLifetime);
   const current = await upgradeStoppedMachineControl(cold, { plan: false, hostFacts }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe);
   assert.deepEqual(current, { state: "current", runtimeAccess: "onboarding-incomplete", profileCount: 1 });
-  assert.throws(() => cold.admitProfile(f.profileId), /offline-maintenance-busy/u);
+  assert.throws(() => cold.profiles.admitProfile(f.profileId), /offline-maintenance-busy/u);
   for (const source of original) assert.equal(readFileSync(source.path).equals(source.bytes), true);
   cold.release();
   const machine = acquireEntrypointAdmission(f.workspace, "exclusive", coldLifetime);
-  try { assert.throws(() => machine.admitProfile(f.profileId), /profile-storage-claim-unavailable/u); }
+  try { assert.throws(() => machine.profiles.admitProfile(f.profileId), /profile-storage-claim-unavailable/u); }
   finally { machine.release(); if (coldLifetime !== f.lifetime) await coldLifetime.close(); await f.close(); }
 });
 
@@ -392,7 +392,7 @@ for (const keyFormat of ["metadata", "inline"] as const) for (const version of [
       assert.equal(plan.state, "planned"); assert.equal(plan.runtimeAccess, "onboarding-incomplete");
       assert.deepEqual(storageTree(f.workspace), before);
       assert.deepEqual(FakeKeyringEntry.snapshot(), keys);
-      assert.throws(() => maintenance.admitProfile(f.profileId));
+      assert.throws(() => maintenance.profiles.admitProfile(f.profileId));
     } finally { maintenance.release(); }
   } finally { await f.close(); }
 });

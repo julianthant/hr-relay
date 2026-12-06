@@ -56,7 +56,7 @@ it.each(workbookFormats.flatMap(format => (['terminal-run', 'plan', 'consumed-pl
     const record = AuthorityUpgradeRecordSchema.parse(JSON.parse(settled.payload_json));
     assert.ok(record.phase === 'settled');
     const manifestPath = assertHistoricalBackup(f.stateRoot, before, originalFingerprint);
-    const fresh = f.machine.admitProfile(f.binding.profileId);
+    const fresh = f.machine.profiles.admitProfile(f.binding.profileId);
     try {
       const verified = verifyStoppedBackupManifestAtPath(fresh, manifestPath);
       assert.equal(verified.manifest.schemaVersion, 24);

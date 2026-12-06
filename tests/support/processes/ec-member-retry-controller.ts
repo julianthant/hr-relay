@@ -119,7 +119,7 @@ if (role === "owner") {
     retainedReceipts: z.array(z.object({ id: z.string(), payload_json: z.string() })) }).parse(JSON.parse(serialized));
   FakeKeyringEntry.import(info.keychain);
   const lifetime = await RuntimeLifetimeLock.acquire(0);
-  const machine = acquireEntrypointAdmission(info.workspace, "exclusive", lifetime), admission = machine.admitProfile(info.profileId);
+  const machine = acquireEntrypointAdmission(info.workspace, "exclusive", lifetime), admission = machine.profiles.admitProfile(info.profileId);
   const clock = manualClock(new Date(info.now));
   const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
   const database = AuthorityDatabase.open(admission, { path: info.path, busyTimeoutMs: 250, migrationOwner: "ec-retry-successor" }, clock,

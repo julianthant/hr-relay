@@ -40,7 +40,7 @@ import { scaledMs } from "../../support/time-scale.js";
 const machineAdmissions = new Map<string, RuntimeAdmission>();
 function readAuthenticatedCredentialFixture(machineRoot: string, profileId: string): unknown {
   const machine = machineAdmissions.get(machineRoot); assert.ok(machine);
-  const owner = machine.admitProfile(profileId);
+  const owner = machine.profiles.admitProfile(profileId);
   try {
     const frame = createCanonicalCredentials(owner).readRecord("protected"); assert.ok(frame);
     return frame.value;
@@ -48,7 +48,7 @@ function readAuthenticatedCredentialFixture(machineRoot: string, profileId: stri
 }
 function saveCredentialsFixture(machineRoot: string, profileId: string, entries: z.input<typeof ProtectedSettingsApplyInputSchema>["entries"]): void {
   const machine = machineAdmissions.get(machineRoot); assert.ok(machine);
-  const owner = machine.admitProfile(profileId);
+  const owner = machine.profiles.admitProfile(profileId);
   try {
     const store = createCredentialStore({ admission: owner, stateRoot: owner.stateRoot });
     const applied = store.apply(ProtectedSettingsApplyInputSchema.parse({
@@ -558,7 +558,7 @@ describe("profile session", () => {
     })));
     assert.equal(alex.state, "active"); if (alex.state !== "active") return;
     const machine = machineAdmissions.get(root); assert.ok(machine);
-    const originalEpoch = machine.readProfileRegistry().sessionGeneration, owner = machine.admitProfile(alex.profileId);
+    const originalEpoch = machine.readProfileRegistry().sessionGeneration, owner = machine.profiles.admitProfile(alex.profileId);
     const database = AuthorityDatabase.open(owner, { path: join(owner.stateRoot, "state.db"), busyTimeoutMs: 1000, migrationOwner: "profile-session-test" });
     let originalSource: ReturnType<typeof database.capturePendingLogoutSource>;
     try { originalSource = database.capturePendingLogoutSource(); } finally { database.close(); owner.release(); }
@@ -739,7 +739,7 @@ it("captures and freshly revalidates each independent authority constituent on t
     }),
     () => {
       const machine = machineAdmissions.get(root); assert.ok(machine);
-      const child = machine.admitProfile(active.profileId);
+      const child = machine.profiles.admitProfile(active.profileId);
       const store = createCredentialStore({ admission: child, stateRoot: child.stateRoot,  });
       assert.equal(store.apply(ProtectedSettingsApplyInputSchema.parse({ commandId: "23232323-2323-4323-8323-232323232323", writeId: "24242424-2424-4424-8424-242424242424", commandFingerprint: "d".repeat(64), expectedRevision: store.read().revision,
         protectedSchemaHash: PROTECTED_SETTINGS_SCHEMA_HASH, updatedAt: "2026-09-06T12:02:00.000Z", entries: { sharepointOnboardingRosterUrl: { set: "https://example.test/changed-roster" } } })).state, "applied");
@@ -975,7 +975,7 @@ it("joins the real token-free account source with the exact admitted profile roo
   assert.equal(active.state, "active"); if (active.state !== "active") return;
   const stateRoot = join(root, "profiles", active.profileId);
   const machine = machineAdmissions.get(root); assert.ok(machine);
-  const admission = machine.admitProfile(active.profileId);
+  const admission = machine.profiles.admitProfile(active.profileId);
   let calls = 0;
   const clock = manualClock(new Date("2026-09-06T12:00:00.000Z"));
   const account = createChatGptAccountService({ admission, stateRoot, clock, fetch: async () => { calls++; throw new Error("unexpected transport"); } });

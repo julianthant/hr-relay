@@ -147,7 +147,7 @@ it.each([[false, CURRENT_AUTHORITY_SCHEMA_VERSION], [true, CURRENT_AUTHORITY_SCH
     machine = acquireEntrypointAdmission(target, "exclusive", lifetime);
     assert.deepEqual(machine.readProfileRegistry(), f.before.registry);
     assert.deepEqual(fixedLayoutEntries(join(machine.stateRoot, "machine", "credential-keys")), f.keys);
-    profile = machine.admitProfile(f.before.binding.profileId);
+    profile = machine.profiles.admitProfile(f.before.binding.profileId);
     assert.deepEqual(fixedLayoutEntries(join(profile.stateRoot, "credentials")), f.credentials);
     database = AuthorityDatabase.open(profile, { path: join(profile.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "fixed-layout-readback" }, systemClock,
       undefined, undefined, undefined, createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }));

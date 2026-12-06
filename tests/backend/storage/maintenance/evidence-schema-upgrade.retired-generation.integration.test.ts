@@ -82,7 +82,7 @@ it("admits a store written by the pre-initials build as retired history without 
       try {
         const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: CLOCK.now().toISOString() });
         assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("retired-evidence-sign-in-refused");
-        const admission = machine.admitProfile(active.profileId);
+        const admission = machine.profiles.admitProfile(active.profileId);
         const database = AuthorityDatabase.open(admission, { path: f.path, migrationOwner: "retired-evidence-readback", busyTimeoutMs: 250 }, CLOCK,
           undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: admission.stateRoot }));
         try {
@@ -116,7 +116,7 @@ const backupEntries = (stateRoot: string) => {
   const directory = join(stateRoot, "backups", "authority");
   return existsSync(directory) ? readdirSync(directory).sort() : [];
 };
-type ProfileAdmission = ReturnType<ReturnType<typeof acquireEntrypointAdmission>["admitProfile"]>;
+type ProfileAdmission = ReturnType<ReturnType<typeof acquireEntrypointAdmission>["profiles"]["admitProfile"]>;
 type PredecessorStore = Awaited<ReturnType<typeof predecessorSeparationsRerun>>;
 
 async function startupOnce(f: PredecessorStore) {
@@ -145,7 +145,7 @@ async function readBack(f: PredecessorStore, check: (database: AuthorityDatabase
     try {
       const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: CLOCK.now().toISOString() });
       assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("retired-evidence-sign-in-refused");
-      const admission = machine.admitProfile(active.profileId);
+      const admission = machine.profiles.admitProfile(active.profileId);
       const database = AuthorityDatabase.open(admission, { path: f.path, migrationOwner: "retired-evidence-readback", busyTimeoutMs: 250 }, CLOCK,
         undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: admission.stateRoot }));
       try { await check(database, admission); } finally { database.close(); admission.release(); }

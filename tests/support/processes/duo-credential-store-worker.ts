@@ -12,7 +12,7 @@ const [workspace, profileId, credentialId, at, port] = z.tuple([z.string().min(1
 const parentStop = new AbortController();
 const lifetime = await WorkerRuntimeLifetimeLock.receive(port, () => parentStop.abort(new Error("fixture-parent-disconnected")));
 parentStop.signal.throwIfAborted();
-const machine = acquireSharedRuntimeAdmission(workspace, lifetime), admission = machine.admitProfile(profileId);
+const machine = acquireSharedRuntimeAdmission(workspace, lifetime), admission = machine.profiles.admitProfile(profileId);
 const store = createDuoCredentialStore(admission, manualClock(new Date(at)));
 async function close() {
   admission.release(); machine.release();

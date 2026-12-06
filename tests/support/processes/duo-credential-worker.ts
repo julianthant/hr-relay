@@ -22,7 +22,7 @@ const { capturedInstantClock } = await import("../../../src/rules/time/clock.js"
 const disconnected = new AbortController();
 const lifetime = await WorkerRuntimeLifetimeLock.receive(port, () => disconnected.abort(new Error("duo-worker-parent-disconnected")));
 disconnected.signal.throwIfAborted();
-const machine = acquireSharedRuntimeAdmission(workspace, lifetime), admission = machine.admitProfile(profileId);
+const machine = acquireSharedRuntimeAdmission(workspace, lifetime), admission = machine.profiles.admitProfile(profileId);
 const disconnect = process.disconnect.bind(process);
 try {
   const owner = createCanonicalCredentials(admission, { clock: capturedInstantClock(at) });
