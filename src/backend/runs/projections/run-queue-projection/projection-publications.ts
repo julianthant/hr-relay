@@ -234,10 +234,7 @@ export class QueuePublications {
   }
 
   commandChanges(runIds: readonly string[]): RunQueueProjectionChange[] {
-    return this.#deps.reader.withRunTreeSnapshot([], () => {
-      if (this.#deps.authority.runStateFacts.changes().position !== this.#ports.position()) this.rebaseline();
-      return this.#refreshIndexed({ runIds, evidenceRunIds: [], fold: false });
-    });
+    return this.#deps.reader.withRunTreeSnapshot([], () => this.#refreshIndexed({ runIds, evidenceRunIds: runIds, fold: false }));
   }
 
   workerChanges(): RunQueueProjectionChange[] {

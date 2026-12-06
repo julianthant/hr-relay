@@ -188,7 +188,6 @@ export class RunQueueProjection {
   }
 
   refreshRun(runId: string): void {
-    this.#fold.ingest();
     this.#notify({ runIds: [runId], workerChanged: false });
   }
 
