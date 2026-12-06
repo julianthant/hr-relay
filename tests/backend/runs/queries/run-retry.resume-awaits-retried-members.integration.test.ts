@@ -1,0 +1,49 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { afterEach, it } from "vitest";
+import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
+import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
+import { childExecutionParallelRoot as root, childExecutionParallelModules as modules, childWaitModules } from "../../../support/fixtures/child-execution-workflows.js";
+import { plan1TransientFailureStores } from "../../../support/fixtures/plan1-operation-workflows.js";
+import { createDelegationExecutionWorld } from "../../../support/helpers/backend/delegation-execution-world.js";
+
+const world = createDelegationExecutionWorld({ root, modules });
+afterEach(world.cleanup);
+
+it("withholds Resume with its catalogued reason while a retried member runs and serves it once the member settles", async () => {
+  const f = await world.fixture(plan1TransientFailureStores(() => {}), "fail", childWaitModules("manual"));
+  await f.execution.step(f.run, world.SIGNAL);
+  await f.execution.step(f.run, world.SIGNAL);
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "failed");
+  const middleId = f.database.authority.runs.listChildren(f.run.envelope.runId)[0]?.envelope.runId; assert.ok(middleId);
+  const failed = f.database.authority.runs.listChildren(middleId)[0]; assert.ok(failed?.lifecycle.state === "terminal");
+  const command = (type: "pause" | "resume" | "retry", runId: string) => {
+    const target = f.database.authority.runs.get(runId); assert.ok(target);
+    return f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type, source: "dashboard", requestedBy: "local-operator",
+      requestedAt: f.clock.now().toISOString(), target: { runId, expectedVersion: target.version } });
+  };
+  assert.equal(command("pause", middleId).state, "applied");
+  assert.equal(command("resume", middleId).state, "applied");
+  assert.equal(command("retry", failed.envelope.runId).state, "applied");
+  assert.equal(f.database.authority.runs.get(middleId)?.pause?.state, "paused");
+
+  const descriptors = { resolve: (id: string) => f.modules.find(module => module.descriptor.id === id)?.descriptor };
+  const projection = createOperatorProjection({ database: f.database, reader: f.execution.lifecycle, descriptors,
+    stateRoot: f.stateRoot, clock: f.clock, appVersion: "0.1.0", descriptorSetHash: f.run.envelope.contractFingerprint,
+    ledger: { foldActivityRange: () => { throw new Error("unrequested activity"); } } });
+  projection.rebuildFromTimeline();
+  const waiting = projection.queueSurface(middleId);
+  assert.equal(waiting?.pauseControl?.state, "paused");
+  assert.equal(waiting.pauseControl.command, undefined);
+  assert.ok(!waiting.actions.some(action => action.kind === "command" && action.command === "resume"));
+  assert.deepEqual(waiting.liveMessage, { state: "present", value: ERROR_CATALOG.RUN_RESUME_AWAITS_RETRIED_MEMBERS.text });
+  assert.equal(command("resume", middleId).state, "rejected");
+
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "done");
+  projection.ingestAuthority();
+  const settled = projection.queueSurface(middleId);
+  assert.equal(settled?.pauseControl?.command, "resume");
+  assert.ok(settled.actions.some(action => action.kind === "command" && action.command === "resume"));
+  assert.deepEqual(settled.liveMessage, { state: "present", value: "Pause recorded. Resume to continue." });
+  assert.equal(command("resume", middleId).state, "applied");
+});

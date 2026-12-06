@@ -36,7 +36,7 @@ export const CommandTargetReferenceSchema = z.discriminatedUnion("family", [
 export const CommandRejectionCodeSchema = z.enum([
   "DATABASE_WRITER_UNAVAILABLE", "WORKER_PAUSE_SETTLING",
   "OCR_REVIEW_REFUSED",
-  "RUN_CONTINUATION_REFUSED",
+  "RUN_CONTINUATION_REFUSED", "RUN_RESUME_AWAITS_RETRIED_MEMBERS",
   "SAMPLE_RUN_REFUSED",
   "RUN_START_PLAN_EXPIRED",
   "RUN_START_RESTART_REQUIRED",

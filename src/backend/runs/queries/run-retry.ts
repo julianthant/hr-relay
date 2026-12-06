@@ -3,7 +3,7 @@ import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import type { RunRecordService } from "../lifecycle/run-record-service.js";
 import { authenticateOcrOperator } from "../lifecycle/ocr-review-authority.js";
-import { delegationRetryWriteRefusal, childTerminalSettlement } from "../../storage/sqlite/delegation-authority.js";
+import { captureDelegationResume, delegationRetryWriteRefusal, childTerminalSettlement } from "../../storage/sqlite/delegation-authority.js";
 import { authorizeFinishedEmergencyContactFilingRetry, finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { delegationRefreshEligible } from "../../storage/sqlite/delegation-refresh.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
@@ -71,4 +71,8 @@ export function batchMemberRetryAvailable(repositories: AuthorityRepositories, r
   const batch = repositories.runSessions.get(run.sessionId);
   if (batch === undefined || batch.workflow !== run.envelope.workflow) throw new Error("run-retry-batch-unavailable");
   return batch.groupInQueue;
+}
+
+export function resumeAwaitsRetriedMembers(repositories: AuthorityRepositories, runId: string): boolean {
+  return captureDelegationResume(repositories, runId) === undefined;
 }
