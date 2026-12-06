@@ -69,12 +69,12 @@ it("upgrades a person at boot whose registered setup browser root belongs to the
   } finally { await f.close(); await lifetime.close(); }
 });
 
-it("includes the workflow host in backup, restore and profile closure without registering a worker slot", async () => {
+it("includes both workflow host profiles in backup, restore and profile closure without registering worker slots", async () => {
   const fixture = await createBoundProfileFixture();
   const clock = manualClock(new Date("2026-12-04T12:00:00.000Z"));
   const processLockRoot = join(fixture.workspace, rebuildRuntimeIsolation.processLockRoot);
   const profileRoot = join(fixture.stateRoot, "browsers");
-  const directory = join(profileRoot, "workflow-host");
+  const directories = ["workflow-host", "workflow-host-ucpath"].map(name => join(profileRoot, name));
   const roots = createBrowserRoots(fixture.admission);
   const observed: (readonly RetainedBrowserProfile[])[] = [];
   const browserClosure = {
@@ -84,15 +84,18 @@ it("includes the workflow host in backup, restore and profile closure without re
 
   try {
     const emptyMembership = restoreBrowserMembershipDigest(fixture.admission);
-    const input = { profileId: fixture.admission.profileBinding.profileId, profileRoot, profileDirectory: directory,
+    const input = { profileId: fixture.admission.profileBinding.profileId, profileRoot,
       credentialFingerprint: null, owner: { kind: "workflow-host" } } as const;
     assert.throws(() => roots.beginLaunch({ ...input, profileDirectory: join(profileRoot, "foreign") }));
-    const launch = roots.beginLaunch(input);
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    launch.opened();
-    assert.throws(() => roots.beginLaunch(input));
-    launch.closing();
-    launch.closed();
+    const launches = directories.map(profileDirectory => {
+      const launch = roots.beginLaunch({ ...input, profileDirectory });
+      mkdirSync(profileDirectory, { recursive: true, mode: 0o700 });
+      launch.opened();
+      assert.throws(() => roots.beginLaunch({ ...input, profileDirectory }));
+      return launch;
+    });
+    assert.notEqual(launches[0]?.generation, launches[1]?.generation);
+    for (const launch of launches) { launch.closing(); launch.closed(); }
 
     const membership = restoreBrowserMembershipDigest(fixture.admission);
     assert.notEqual(membership, emptyMembership);
@@ -106,8 +109,17 @@ it("includes the workflow host in backup, restore and profile closure without re
     });
     await withOfflineMaintenance(fixture.admission,
       operation => probeRestoreProfileBrowsersClosed(fixture.admission, processLockRoot, operation, clock, browserClosure));
-    assert.deepEqual(observed, Array.from({ length: 3 }, () => [{ profileRoot, profileDirectory: directory, cleanupCompleted: true }]));
-    rmdirSync(directory);
+    assert.deepEqual(observed, Array.from({ length: 3 }, () => directories.map(profileDirectory => ({ profileRoot, profileDirectory, cleanupCompleted: true }))));
+    const overflow = { ...input, profileDirectory: join(profileRoot, "workflow-host-ucpath") };
+    await roots.withUnused(overflow.profileDirectory, { signal: new AbortController().signal, async probe(root, path) {
+      assert.equal(root, profileRoot);
+      assert.equal(path, overflow.profileDirectory);
+    } }, async ({ remove }) => { remove(); }, overflow);
+    assert.equal(existsSync(overflow.profileDirectory), false);
+    assert.equal(existsSync(join(profileRoot, "workflow-host")), true);
+    assert.equal(roots.inventory().roots.length, 1);
+    assert.notEqual(restoreBrowserMembershipDigest(fixture.admission), emptyMembership);
+    rmdirSync(join(profileRoot, "workflow-host"));
     assert.throws(() => restoreBrowserMembershipDigest(fixture.admission));
   } finally { await fixture.close(); }
 });

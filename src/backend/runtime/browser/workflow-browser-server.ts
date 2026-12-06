@@ -16,7 +16,7 @@ import { requireStoppedPool, type WorkerMemberView } from "../workers/worker-poo
 import type { BrowserDeadlineScheduler } from "./native-browser.js";
 import type { createParentLoginMutex } from "./parent-login-mutex.js";
 import type { WorkerCdpCommandSchema } from "./shared-cdp-pipe.js";
-import { createSharedBrowserHost } from "./shared-browser-host.js";
+import { createSharedBrowserHost, type BrowserHostProfile } from "./shared-browser-host.js";
 import { BROWSER_SYSTEM_BINDINGS } from "./system-bindings.js";
 import { workflowChromium } from "./workflow-browser-chromium.js";
 import type { DuoCeremonyScope } from "./workflow-duo-provider.js";
@@ -39,12 +39,12 @@ interface TabConnection {
   close(): Promise<"detached" | "browser-lost">;
 }
 export interface WorkflowBrowserChromium<Tab extends HostTab> {
-  readonly profileDirectory: string;
+  profileDirectory(profile: BrowserHostProfile): string;
   signIn(config: Config): string;
-  launch(mode: BrowserPresentationMode, config: Config): Promise<Readonly<{ openTab(): Promise<Tab>; clearDuoState(): Promise<void>; close(): Promise<void>; onDisconnect(callback: () => void): void }>>;
+  launch(mode: BrowserPresentationMode, config: Config, profile: BrowserHostProfile): Promise<Readonly<{ openTab(): Promise<Tab>; clearDuoState(): Promise<void>; close(): Promise<void>; onDisconnect(callback: () => void): void }>>;
   attach(tab: Tab, input: Readonly<{ deliver(message: object): void; disconnected(): void }>): Promise<TabConnection>;
   startDuo(tab: Tab, config: Config, scope: DuoCeremonyScope): Promise<Readonly<{ stop(): Promise<void> }>>;
-  discard(): Promise<void>;
+  discard(profile: BrowserHostProfile): Promise<void>;
   closeTab(tab: Tab, closeMain: boolean): Promise<void>;
 }
 
@@ -63,7 +63,8 @@ type Attachment<Tab extends HostTab> = Readonly<{
 type Options<Tab extends HostTab> = Readonly<{
   chrome: WorkflowBrowserChromium<Tab>;
   admission: Pick<RuntimeAdmission, "assertProfileRuntime">;
-  config: Readonly<{ browser: Pick<Config["browser"], "closeProofMs">; timeouts: Pick<Config["timeouts"], "sessionAcquireMs"> }>;
+  config: Readonly<{ browser: Pick<Config["browser"], "closeProofMs">; timeouts: Pick<Config["timeouts"], "sessionAcquireMs">;
+    concurrency: Config["concurrency"] }>;
   clock: Clock;
   scheduler: BrowserDeadlineScheduler;
   acquireLogin: ReturnType<typeof createParentLoginMutex>;
@@ -80,8 +81,8 @@ export function createWorkflowBrowserServer(options: Parameters<typeof workflowC
 export function serveWorkflowBrowser<Tab extends HostTab>(options: Options<Tab>) {
   const { chrome } = options;
   const host: Host<Tab> = createSharedBrowserHost<Tab, Config>({ clock: options.clock, scheduler: options.scheduler, onFault: options.onFault,
-    launch: async (mode, config) => boundedRecovery(options, await chrome.launch(mode, config)), closeTab: (tab, closeMain) => chrome.closeTab(tab, closeMain),
-    singleTab: system => system === "ucpath" });
+    launch: async (mode, config, profile) => boundedRecovery(options, await chrome.launch(mode, config, profile)),
+    closeTab: (tab, closeMain) => chrome.closeTab(tab, closeMain), secondUcpathProfile: options.config.concurrency.defaultWorkers > 1 });
   const peers = new Set<() => Promise<void>>();
   const failures: unknown[] = [];
   let closing: Promise<void> | undefined;
@@ -145,6 +146,8 @@ class WorkerBrowserPeer<Tab extends HostTab> {
   readonly #pending = new Map<string, AbortController>();
   readonly #work = new Set<Promise<void>>();
   readonly #owned = new Map<string, Attachment<Tab>>();
+  #ucpathProfile: Readonly<{ profile: BrowserHostProfile; identity: string }> | undefined;
+  #ucpathRecovery: Readonly<{ profile: BrowserHostProfile; identity: string }> | undefined;
   #login: Readonly<{ id: string; system: BrowserSystemId; identity: string; release(): void }> | undefined;
   #disconnected = false;
   #cleanup: Promise<void> | undefined;
@@ -156,7 +159,7 @@ class WorkerBrowserPeer<Tab extends HostTab> {
 
   #assertProfile(path: string): void {
     this.#services.options.admission.assertProfileRuntime();
-    if (path !== this.#services.options.chrome.profileDirectory) throw new Error("Shared browser profile does not match worker configuration");
+    if (path !== this.#services.options.chrome.profileDirectory("shared")) throw new Error("Shared browser profile does not match worker configuration");
   }
   #send(value: unknown): void { if (!this.#disconnected) this.#services.peer.send(BrowserHostResponse.parse(value)); }
   #get(id: string): Attachment<Tab> {
@@ -199,7 +202,9 @@ class WorkerBrowserPeer<Tab extends HostTab> {
     this.#assertProfile(operation.profileDirectory);
     const { authorize } = this.#services.options, workerId = this.#services.peer.workerId;
     const { config, identity } = authorize(workerId, operation.system);
-    const lease = await this.#services.host.acquire({ ...operation, config, signal, owner: workerId,
+    const recovery = operation.system === "ucpath" && this.#ucpathRecovery?.identity === identity ? this.#ucpathRecovery.profile : undefined;
+    if (operation.system === "ucpath") this.#ucpathRecovery = undefined;
+    const lease = await this.#services.host.acquire({ ...operation, config, signal, owner: workerId, ...(recovery === undefined ? {} : { profile: recovery }),
       signIn: this.#services.options.chrome.signIn(config), acquireMs: config.timeouts.sessionAcquireMs,
       waiting: () => { this.#send({ kind: "workflow-browser-waiting", id }); } });
     try {
@@ -211,7 +216,9 @@ class WorkerBrowserPeer<Tab extends HostTab> {
       }));
       this.#owned.set(id, { lease, connection, config, system: operation.system });
       if (signal.aborted) { await this.#release(id, true); signal.throwIfAborted(); }
-      return BrowserHostResponse.parse({ kind: "workflow-browser-response", id, outcome: "opened", revision: connection.revision });
+      if (operation.system === "ucpath") this.#ucpathProfile = { identity, profile: lease.profile };
+      return BrowserHostResponse.parse({ kind: "workflow-browser-response", id, outcome: "opened", revision: connection.revision,
+        profileDirectory: this.#services.options.chrome.profileDirectory(lease.profile) });
     } catch (error) {
       if (!this.#owned.has(id)) {
         try { await withinCloseProof(this.#services.options, lease.release({ closeTab: true })); }
@@ -221,16 +228,25 @@ class WorkerBrowserPeer<Tab extends HostTab> {
     }
   }
 
+  async #discard(operation: Extract<BrowserHostOperation, { type: "discard" }>): Promise<string> {
+    const { peer, options, host } = this.#services;
+    this.#assertProfile(operation.profileDirectory);
+    const { identity } = options.authorize(peer.workerId, operation.system);
+    const ucpath = operation.system === "ucpath" ? this.#ucpathProfile : undefined;
+    if (operation.system === "ucpath" && ucpath?.identity !== identity) throw new Error("UCPath profile was not attached to this browser claim");
+    const profile = ucpath?.profile ?? "shared";
+    await host.discard(() => options.chrome.discard(profile), profile);
+    if (ucpath !== undefined) this.#ucpathRecovery = { identity, profile };
+    return options.chrome.profileDirectory(profile);
+  }
+
   async #operate(id: string, operation: BrowserHostOperation, signal: AbortSignal): Promise<BrowserHostResponse> {
     if (operation.type === "open") return await this.#open(id, operation, signal);
     if (operation.type === "acquire-login") await this.#acquireLogin(id, operation.attachment, signal);
     else if (operation.type === "release-login") this.#releaseLogin(operation.login);
     else if (operation.type === "probe") this.#assertProfile(operation.profileDirectory);
-    else if (operation.type === "discard") {
-      this.#assertProfile(operation.profileDirectory);
-      this.#services.options.authorize(this.#services.peer.workerId, undefined);
-      await this.#services.host.discard(() => this.#services.options.chrome.discard());
-    } else if (operation.type === "release") await this.#release(operation.attachment, operation.closeTab);
+    else if (operation.type === "discard") return { kind: "workflow-browser-profile-discarded", id, profileDirectory: await this.#discard(operation) };
+    else if (operation.type === "release") await this.#release(operation.attachment, operation.closeTab);
     else {
       const entry = this.#get(operation.attachment);
       if (entry.closing !== undefined) throw new Error("Shared browser attachment is closing");
