@@ -6,7 +6,7 @@ import { requireSecret, type ProtectedSecretSource } from "../../../models/confi
 import type { BrowserPresentationMode } from "../../../models/run/envelope.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import type { RuntimeAdmission } from "../../storage/admission/admission.js";
-import { WORKFLOW_BROWSER_DIRECTORY } from "../../storage/browser-root-contract.js";
+import { WORKFLOW_BROWSER_DIRECTORY, WORKFLOW_UCPATH_BROWSER_DIRECTORY } from "../../storage/browser-root-contract.js";
 import {
   assertPrivateProfilePath, createBrowserRoots, profileReservations, type BrowserRootLaunch, type BrowserRootLaunchInput,
 } from "../../storage/browser-roots.js";
@@ -19,10 +19,10 @@ import {
 } from "./native-browser.js";
 import { fitNativeWindow } from "./native-viewport.js";
 import type { createSharedCdpPipe } from "./shared-cdp-pipe.js";
+import type { BrowserHostProfile } from "./shared-browser-host.js";
 import { provisionWorkflowDuo, workflowExtensionTabId, type DuoCeremonyScope } from "./workflow-duo-provider.js";
 
 type CdpPipe = ReturnType<typeof createSharedCdpPipe>;
-/** Duo's cookie domains, cleared for a fresh-profile recovery while other workers keep their tabs. */
 export const DUO_COOKIE_DOMAIN = /(^|\.)(duosecurity\.com|duo\.ucsd\.edu)$/u;
 interface Options {
   readonly admission: RuntimeAdmission;
@@ -34,39 +34,42 @@ interface Options {
 }
 
 class WorkflowChromium {
-  readonly profileDirectory: string;
   readonly #options: Options;
   readonly #tabs = new WeakMap<Page, NativeTab>();
 
   constructor(options: Options) {
     this.#options = options;
-    this.profileDirectory = join(options.config.paths.browserProfileRoot, WORKFLOW_BROWSER_DIRECTORY);
   }
 
-  #rootInput(credentialFingerprint: string | null): BrowserRootLaunchInput {
+  profileDirectory(profile: BrowserHostProfile): string {
+    return join(this.#options.config.paths.browserProfileRoot, profile === "shared"
+      ? WORKFLOW_BROWSER_DIRECTORY : WORKFLOW_UCPATH_BROWSER_DIRECTORY);
+  }
+
+  #rootInput(profileDirectory: string, credentialFingerprint: string | null): BrowserRootLaunchInput {
     return { profileId: this.#options.admission.profileBinding.profileId, profileRoot: this.#options.config.paths.browserProfileRoot,
-      profileDirectory: this.profileDirectory, credentialFingerprint, owner: { kind: "workflow-host" } };
+      profileDirectory, credentialFingerprint, owner: { kind: "workflow-host" } };
   }
 
   signIn(config: Config): string {
     return browserSignInFingerprint(config, this.#options.secrets, "ucpath", "prod", this.#options.duo);
   }
 
-  /** Launches with the requesting run's settings; the profile location stays the boot configuration's. */
-  async launch(mode: BrowserPresentationMode, config: Config) {
+  async launch(mode: BrowserPresentationMode, config: Config, profile: BrowserHostProfile) {
     const { admission, duo } = this.#options;
+    const profileDirectory = this.profileDirectory(profile);
     const roots = createBrowserRoots(admission);
     admission.assertProfileRuntime();
     assertFastDuoReady(config, duo);
     const fingerprint = this.signIn(config);
     const machineRoot = admission.browserRegistry.captureBrowserRegistryContext().machineRoot;
-    const known = roots.inventory().roots.find(row => join(machineRoot, row.directory) === this.profileDirectory);
-    if (known !== undefined && known.credentialFingerprint !== fingerprint) await this.discard();
-    if (profileReservations.has(this.profileDirectory)) throw new Error("Shared browser profile is reserved");
-    assertPrivateProfilePath(config.paths.browserProfileRoot, this.profileDirectory);
-    const custody = roots.beginLaunch(this.#rootInput(fingerprint));
-    profileReservations.add(this.profileDirectory);
-    return await openChromium({ ...this.#options, config }, { custody, mode, profileDirectory: this.profileDirectory, tabs: this.#tabs });
+    const known = roots.inventory().roots.find(row => join(machineRoot, row.directory) === profileDirectory);
+    if (known !== undefined && known.credentialFingerprint !== fingerprint) await this.discard(profile);
+    if (profileReservations.has(profileDirectory)) throw new Error("Shared browser profile is reserved");
+    assertPrivateProfilePath(config.paths.browserProfileRoot, profileDirectory);
+    const custody = roots.beginLaunch(this.#rootInput(profileDirectory, fingerprint));
+    profileReservations.add(profileDirectory);
+    return await openChromium({ ...this.#options, config }, { custody, mode, profileDirectory, tabs: this.#tabs });
   }
 
   async attach(page: Page, input: Pick<Parameters<CdpPipe["attach"]>[0], "deliver" | "disconnected">) {
@@ -90,12 +93,13 @@ class WorkflowChromium {
     });
   }
 
-  async discard(): Promise<void> {
-    if (lstatSync(this.profileDirectory, { throwIfNoEntry: false }) === undefined) throw new Error("Shared browser profile is absent");
-    await createBrowserRoots(this.#options.admission).withUnused(this.profileDirectory, createNativeBrowserProbe({
+  async discard(profile: BrowserHostProfile): Promise<void> {
+    const profileDirectory = this.profileDirectory(profile);
+    if (lstatSync(profileDirectory, { throwIfNoEntry: false }) === undefined) throw new Error("Shared browser profile is absent");
+    await createBrowserRoots(this.#options.admission).withUnused(profileDirectory, createNativeBrowserProbe({
       clock: this.#options.clock, scheduler: this.#options.scheduler, launchTimeoutMs: this.#options.config.timeouts.sessionAcquireMs,
       closeProofMs: this.#options.config.browser.closeProofMs, signal: new AbortController().signal,
-    }), async unused => { unused.remove(); }, this.#rootInput(null));
+    }), async unused => { unused.remove(); }, this.#rootInput(profileDirectory, null));
   }
 
   async closeTab(page: Page, closeMain: boolean): Promise<void> {
@@ -167,14 +171,13 @@ function hostBrowser(options: Options, state: LaunchState, opened: Readonly<{
   return {
     async openTab() {
       const page = await context.newPage();
-      // The initial about:blank can leave page.evaluate waiting forever for its main-world context; a committed navigation provides one.
+      // Chromium can leave Playwright waiting for a main-world context until the first committed navigation.
       await page.goto("about:blank", { timeout: config.timeouts.navigationMs });
       if (mode === "headed") await fitNativeWindow(page);
       else await page.setViewportSize({ width: config.display.screenWidth, height: config.display.screenHeight });
       tabs.set(page, config.features.duoWebAuthn ? { ...native, tabId: await workflowExtensionTabId(context, page, config) } : native);
       return page;
     },
-    // Over the pipe's private channel: Playwright's own clear reads every cookie through the dashboard session's protocol diagnostics.
     clearDuoState: () => pipe.deleteCookies(DUO_COOKIE_DOMAIN),
     onDisconnect(callback: () => void) { context.on("close", callback); },
     async close() {
