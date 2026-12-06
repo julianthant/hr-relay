@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { it, vi } from "vitest";
 import { z } from "zod";
 import { runDevDashboard } from "../../../scripts/dev/dashboard.js";
+import { PREVIEW_FOLDER_MARKERS, previewViteCacheDirectory, reservePreviewFolders } from "../../../src/backend/app/config/launch-workspace.js";
 import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
+import { DASHBOARD_FRONTEND_OWNER_PATH } from "../../../src/backend/transports/http/frontend-owner.js";
 
 const profileState = "/api/v1/profile/state";
 
@@ -96,6 +98,44 @@ it("serves two previews on their own ports and stores without credentials, brows
   } finally {
     await Promise.all(running.map(preview => preview.stop()));
     for (const store of stores) for (const path of [store, `${store}.preview-running`]) rmSync(path, { recursive: true, force: true });
+  }
+}, 60_000);
+
+it("names a stopped preview's cache while another preview is serving", async () => {
+  const temporary = realpathSync(tmpdir());
+  const liveStore = mkdtempSync(join(temporary, "relay-preview-"));
+  const stoppedStore = mkdtempSync(join(temporary, "relay-preview-"));
+  const reservation = `${stoppedStore}.preview-running`;
+  const cache = previewViteCacheDirectory(stoppedStore);
+  const ports = await availablePorts(6);
+  const live = startPreview(liveStore, ports.slice(0, 3));
+  try {
+    await live.ready();
+    const dependency = await loadOptimizedModule(live.origin);
+    const owner = await fetch(live.origin + DASHBOARD_FRONTEND_OWNER_PATH);
+    assert.equal(owner.status, 200);
+    const liveCache = previewViteCacheDirectory(await owner.text());
+    const [backendPort, lockPort, frontendPort] = ports.slice(3);
+    assert.ok(backendPort && lockPort && frontendPort);
+    // Simulate a killed launcher by leaving both owned folders behind.
+    const release = reservePreviewFolders({ storeDirectory: stoppedStore, backendPort, lockPort, frontendPort }, stoppedStore);
+    const restart = () => startPreview(stoppedStore, ports.slice(3));
+    try {
+      assert.throws(restart, error => error instanceof Error && error.message.includes(cache) && error.message.includes(reservation));
+      rmSync(reservation, { recursive: true });
+      assert.throws(restart, error => error instanceof Error && error.message.includes(cache));
+      assert.equal(existsSync(cache), true);
+      assert.equal(existsSync(reservation), false);
+      assert.equal(existsSync(join(liveCache, PREVIEW_FOLDER_MARKERS.cache)), true);
+      const response = await fetch(live.origin + dependency);
+      assert.equal(response.status, 200);
+      await response.arrayBuffer();
+    } finally {
+      release();
+    }
+  } finally {
+    await live.stop();
+    for (const path of [liveStore, stoppedStore, reservation, cache]) rmSync(path, { recursive: true, force: true });
   }
 }, 60_000);
 
