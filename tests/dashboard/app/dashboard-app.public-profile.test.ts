@@ -4,7 +4,7 @@ import { act, createElement, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, it, vi } from "vitest";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
-import { createDashboardClient } from "../../../src/dashboard/client/index.js";
+import { createDashboardClient, type DashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
 import { operatorFailureSentence } from "../../../src/models/failures/error-catalog.js";
 import { NEUTRAL_PERSON_PREFERENCES } from "../../../src/models/config/person-preferences.js";

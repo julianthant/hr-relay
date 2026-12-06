@@ -6,6 +6,7 @@ import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { RUN_START_DOOR_ID } from "../../../src/dashboard/app/dashboard-app-model.js";
 import { TakeoverFrame } from "../../../src/dashboard/ds/primitives/primitives-layout.js";
 import { createPersonPreferences } from "../../../src/dashboard/state/person-preferences-model.js";
+import { FrontendBootstrapWireSchema } from "../../../src/models/dashboard/bootstrap.js";
 import { NEUTRAL_PERSON_PREFERENCES } from "../../../src/models/config/person-preferences.js";
 import { loadLazyPages } from "../../support/helpers/dashboard/lazy-pages.js";
 import { MOCK_WORKFLOW_COMPOSITION } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
@@ -114,6 +115,7 @@ describe("the sidebar's Start run +", () => {
     window.history.replaceState(null, "", "/");
     const [flow] = APP_BOOTSTRAP_WITH_INPUT.workflows; assert.ok(flow);
     const bootstrap = FrontendBootstrapWireSchema.parse({ ...APP_BOOTSTRAP_WITH_INPUT, workflows: [flow, { ...flow, id: "second-workflow", code: "sw", label: "Second workflow" }] });
+    await loadLazyPages();
     await mountSurface({ ...appClient(), bootstrap: async () => bootstrap }, createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION }));
     await vi.waitFor(() => assert.ok(document.querySelector('[aria-label="Start a Second workflow run"]')));
     await loadLazyPages();

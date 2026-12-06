@@ -7,6 +7,7 @@ import { DashboardClientProvider } from "../../../../src/dashboard/state/client-
 import { createPersonPreferences } from "../../../../src/dashboard/state/person-preferences-model.js";
 import type { DashboardDayWire } from "../../../../src/models/dashboard/projection.js";
 import { createFixtureBff } from "./fixture-bff.js";
+import { loadLazyPages } from "./lazy-pages.js";
 import { FIXTURE_DAY_WIRE } from "./mock-world/fixture-queue.js";
 import { MOCK_WORKFLOW_COMPOSITION } from "./mock-world/workflow-composition.js";
 import { FIXTURE_ACTIVE_PROFILE_STATE } from "./profiles/fixture-profile-setup.js";
@@ -87,6 +88,7 @@ async function mountDashboardTransport(lifecycle: MountLifecycle, options: Fixtu
   const preview = options.preferences ?? createPersonPreferences("preview");
   const host = document.createElement("div");
   document.body.append(host);
+  await loadLazyPages();
   const root = createRoot(host);
   lifecycle.root = root;
   const workflowComposition = options.workflowComposition ?? MOCK_WORKFLOW_COMPOSITION;
