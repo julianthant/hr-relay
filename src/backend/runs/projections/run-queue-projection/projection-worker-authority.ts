@@ -88,7 +88,7 @@ export class QueueWorkerAuthority {
   /** A published snapshot fixes the fingerprint at its runs, and the foreground identity the worker must match. */
   recordSnapshot(runs: LiveRunFacts): void {
     this.#fingerprint = this.#capture(runs);
-    this.#foreground = { fingerprint: this.#background === undefined ? this.#fingerprint : this.#capture(runs, true) };
+    this.#foreground = { fingerprint: this.#background === undefined ? this.#fingerprint : this.#captureStored(runs) };
   }
 
   rebaseline(runs?: LiveRunFacts): void {
@@ -119,7 +119,7 @@ export class QueueWorkerAuthority {
   }
 
   /** Settles a live poll: the first rebaselines when startup facts match; a foreground snapshot the worker caught up to is adopted. */
-  settleBackground(first: boolean, startupUnchanged: () => boolean): void {
+  settleBackground(first: boolean, startupUnchanged: () => boolean, currentRunFacts: () => LiveRunFacts | undefined): void {
     // The worker uses a different fingerprint format. Only rebaseline silently when the startup facts still match.
     if (first && startupUnchanged()) this.#fingerprint = this.#capture();
     // Commands can publish the same authority before the worker catches up.
@@ -127,14 +127,20 @@ export class QueueWorkerAuthority {
     this.#foreground = undefined;
     if (foreground === undefined) return;
     const fingerprint = this.#capture();
-    if (fingerprint !== this.#fingerprint && this.#deps.reader.withRunTreeSnapshot([], () =>
-      this.#capture(undefined, true)) === foreground.fingerprint) this.#fingerprint = fingerprint;
+    if (fingerprint === this.#fingerprint) return;
+    const current = this.#deps.reader.withRunTreeSnapshot([], () => {
+      const facts = currentRunFacts();
+      return facts === undefined ? undefined : this.#captureStored(facts, false);
+    });
+    if (current === foreground.fingerprint) this.#fingerprint = fingerprint;
+  }
+
+  #capture(canonicalRuns?: LiveRunFacts): string {
+    return this.#background === undefined ? this.#captureStored(canonicalRuns) : this.#captureBackground(this.#background);
   }
 
   /** Capture shared authority at a snapshot/reconcile boundary, including the batch revisions row patches may expose. */
-  #capture(canonicalRuns?: LiveRunFacts, foreground = false): string {
-    const facts = foreground ? undefined : this.#background;
-    if (facts !== undefined) return this.#captureBackground(facts);
+  #captureStored(canonicalRuns?: LiveRunFacts, publishBatches = true): string {
     const authority = this.#deps.authority;
     const key = authority.changeKey?.();
     let built: StoredFacts | undefined = canonicalRuns === undefined && key !== undefined && this.#storedCanonical?.key === key ? this.#storedCanonical : undefined;
@@ -143,7 +149,7 @@ export class QueueWorkerAuthority {
       if (key !== undefined) this.#storedCanonical = { key, ...built };
     }
     const fingerprint = liveFacts(authority, built.claimedIds) + built.storeJson;
-    if (!foreground || canonicalRuns !== undefined) this.#publishedBatchVersions = new Map(built.batches.map(({ sessionId, version }) => [sessionId, version]));
+    if (publishBatches) this.#publishedBatchVersions = new Map(built.batches.map(({ sessionId, version }) => [sessionId, version]));
     return fingerprint;
   }
 

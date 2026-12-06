@@ -1,6 +1,6 @@
 import type { DashboardBackgroundReadRequest, DashboardBackgroundReadResult } from "../../../storage/sqlite/dashboard-background-read-worker.js";
 import { PROJECTION_SPAN_TYPES, type QueueLogs, type QueueLogsPoll } from "./projection-logs.js";
-import type { BackgroundWorkerFacts, QueueWorkerAuthority } from "./projection-worker-authority.js";
+import type { BackgroundWorkerFacts, LiveRunFacts, QueueWorkerAuthority } from "./projection-worker-authority.js";
 
 const BACKGROUND_PAGE_SIZE = 32;
 
@@ -36,6 +36,7 @@ interface QueueBackgroundPoll {
   readonly workerRevisionState?: () => { readUnchanged: boolean; startupUnchanged: boolean };
   readonly logs: QueueLogs;
   readonly workers: QueueWorkerAuthority;
+  readonly currentRunFacts: () => LiveRunFacts | undefined;
   /** Publishes the worker authority the poll settled. */
   readonly reconcile: () => void;
 }
@@ -67,7 +68,7 @@ async function readPages({ read, nowMs, workers, replay, observation }: PageRun)
  * One paged background read: worker facts reach the worker authority and log pages reach the Logs, in page order.
  * Resolves to the earliest held Duo lease expiry, or undefined when a newer read overtook this one.
  */
-export async function pollQueueBackground({ read, nowMs, workerRevisionState, logs, workers, reconcile }: QueueBackgroundPoll): Promise<number | undefined> {
+export async function pollQueueBackground({ read, nowMs, workerRevisionState, logs, workers, currentRunFacts, reconcile }: QueueBackgroundPoll): Promise<number | undefined> {
   const replay = logs.openPoll();
   const observation = workers.observeBackground(() => workerRevisionState?.().readUnchanged !== false);
   const pages = await readPages({ read, nowMs, workers, replay, observation });
@@ -79,7 +80,7 @@ export async function pollQueueBackground({ read, nowMs, workerRevisionState, lo
     workers.admitBackground(pages.facts.workers);
     replay.adopt(pages.through);
   } else {
-    workers.settleBackground(observation.first, () => workerRevisionState?.().startupUnchanged === true);
+    workers.settleBackground(observation.first, () => workerRevisionState?.().startupUnchanged === true, currentRunFacts);
   }
   reconcile();
   return pages.facts.expiry;

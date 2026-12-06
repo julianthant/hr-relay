@@ -73,6 +73,16 @@ class PublicationRunIndex {
     return { sum: this.#sum, claimedIds: [...this.#claimed].sort() };
   }
 
+  touchesOcr(runIds: Iterable<string>): boolean {
+    for (const id of runIds) {
+      if (this.runs.get(id)?.envelope.workflow === "ocr") return true;
+      for (const child of this.#children.get(id)?.values() ?? []) {
+        if (child.envelope.workflow === "ocr") return true;
+      }
+    }
+    return false;
+  }
+
   /** Parent facts for these runs; only a run the index has not authenticated yet reaches the authority's family read. */
   parentsOf(runs: readonly RunRecord[], authority: QueueProjectionReadDeps["authority"]): Map<string, QueueParent | null> {
     const missing = runs.flatMap(run => run.envelope.parent === undefined || this.#parents.has(run.envelope.runId) ? [] : [run.envelope]);
@@ -210,6 +220,13 @@ export class QueuePublications {
     return this.#index.facts();
   }
 
+  currentFacts(): LiveRunFacts | undefined {
+    if (this.#index !== undefined && this.#deps.authority.runStateFacts.changes().position === this.#ports.position()) {
+      return this.#index.facts();
+    }
+    return undefined;
+  }
+
   /** Worker authority can publish a run's new status before its spans arrive. */
   recordDay(day: string, surfaces: readonly PublishedSurface[]): void {
     for (const { runId, status, startedAt } of surfaces) {
@@ -236,9 +253,17 @@ export class QueuePublications {
 
   foldChanges(runIds: readonly string[]): RunQueueProjectionChange[] {
     const index = this.#index ??= new PublicationRunIndex(listCanonicalRuns(this.#deps.reader, "live"));
-    const scope = scopedPublicationRead(this.#deps, index, index.refresh(runIds, this.#deps.reader));
+    const touchedOcr = index.touchesOcr(runIds);
+    const affected = index.refresh(runIds, this.#deps.reader);
     const pass = new PublicationPass(false);
-    for (const id of scope.affected) this.#refresh(pass, id, scope);
+    if (touchedOcr || index.touchesOcr(affected)) {
+      // The day read authenticates the whole OCR record group and publishes its linked rows at one cursor.
+      for (const id of affected) this.#rows.delete(id);
+      pass.snapshotNeeded = true;
+    } else {
+      const scope = scopedPublicationRead(this.#deps, index, affected);
+      for (const id of affected) this.#refresh(pass, id, scope);
+    }
     return this.#publish(pass, () => index.facts(), false);
   }
 

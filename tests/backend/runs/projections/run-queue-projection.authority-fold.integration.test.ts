@@ -138,8 +138,10 @@ it("publishes a native OCR lookup and its record members without materializing s
     ledger: createTransactionHistory(f.database.authority), descriptors: { resolve: f.resolve } });
   const ocrId = f.run.envelope.runId;
   const day = searchPartitionDay(new Date(f.run.envelope.enqueuedAt));
-  const labels = () => projection.buildDashboardDayWire(day).queueSurfaces.find(row => row.runId === ocrId)
-    ?.recordMembers?.members.map(member => member.statusLabel);
+  const labels = () => {
+    const row = projection.buildDashboardDayWire(day).queueSurfaces.find(surface => surface.runId === ocrId);
+    return row?.surfaceKind === "operation" ? row.recordMembers?.members.map(member => member.statusLabel) : undefined;
+  };
   projection.rebuildFromAuthority();
 
   assert.deepEqual(labels(), ["Looking up", "Looking up", "Looking up"]);

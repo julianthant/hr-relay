@@ -156,6 +156,7 @@ export class RunQueueProjection {
   pollBackground(read: (request: DashboardBackgroundReadRequest) => Promise<DashboardBackgroundReadResult>, nowMs: number,
     workerRevisionState?: () => { readUnchanged: boolean; startupUnchanged: boolean }): Promise<number | undefined> {
     return pollQueueBackground({ read, nowMs, workerRevisionState, logs: this.#logs, workers: this.#workers,
+      currentRunFacts: () => this.#fold.health().state === "live" ? this.#publications.currentFacts() : undefined,
       reconcile: () => this.reconcileWorkerAuthority() });
   }
 
