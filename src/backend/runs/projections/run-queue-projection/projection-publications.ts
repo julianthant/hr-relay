@@ -125,6 +125,11 @@ function scopedPublicationRead(deps: QueueProjectionReadDeps, index: Publication
   return { byId: index.runs, children, read, affected };
 }
 
+/** A holder's change can move its unrefreshed children's links and actions; the day read serves them together. */
+function markDependentRows(pass: PublicationPass, children: readonly RunRecord[], affected: ReadonlySet<string>): void {
+  if (children.some(child => !affected.has(child.envelope.runId))) pass.dependentRowsChanged = true;
+}
+
 /** Whether a holder above the run, up to its linked parent, sits on another day. */
 function crossesDay(run: RunRecord, day: string, { byId, read }: PublicationRead): boolean {
   let crosses = false;
@@ -187,7 +192,7 @@ export class QueuePublications {
       const read = openQueueRowRead(this.#deps, { runs });
       const scope: PublicationRead = { byId, children, read, affected: affectedRuns(runIds, byId, children) };
       const pass = new PublicationPass(workerChanged);
-      for (const runId of scope.affected) this.#refresh(pass, runId, scope, false);
+      for (const runId of scope.affected) this.#refresh(pass, runId, scope);
       return this.#publish(pass, () => runs, workerChanged);
     });
   }
@@ -196,11 +201,11 @@ export class QueuePublications {
     const index = this.#index ??= new PublicationRunIndex(listCanonicalRuns(this.#deps.reader, "live"));
     const scope = scopedPublicationRead(this.#deps, index, index.refresh(runIds, this.#deps.reader));
     const pass = new PublicationPass(false);
-    for (const id of scope.affected) this.#refresh(pass, id, scope, true);
+    for (const id of scope.affected) this.#refresh(pass, id, scope);
     return this.#publish(pass, () => [...index.runs.values()].sort(queueRunOrder), false);
   }
 
-  #refresh(pass: PublicationPass, runId: string, scope: PublicationRead, incremental: boolean): void {
+  #refresh(pass: PublicationPass, runId: string, scope: PublicationRead): void {
     const run = scope.byId.get(runId);
     if (run === undefined) {
       this.#retire(pass, runId);
@@ -220,8 +225,7 @@ export class QueuePublications {
     const surface = JSON.stringify(replacement);
     this.#rows.set(runId, { status: replacement.status, surface });
     if (previous?.surface === surface) return;
-    // A holder's changes can affect its children's links and actions. Serve those together in the day read.
-    if (incremental && children.some(child => !scope.affected.has(child.envelope.runId))) pass.dependentRowsChanged = true;
+    markDependentRows(pass, children, scope.affected);
     if (crossesDay(run, day, scope)) pass.crossDay = true;
     if (pass.crossDay) pass.snapshotNeeded = true;
     if (!countNeutral) {
