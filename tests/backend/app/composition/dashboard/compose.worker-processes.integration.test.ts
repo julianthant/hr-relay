@@ -35,7 +35,7 @@ describe("real worker processes under the composed pool", () => {
   it.each(["settled", "failed"] as const)("observes OS exit before a %s log reconciliation", async outcome => {
     const barrier = Promise.withResolvers<void>();
     let reconciling = false;
-    const failure = new Error("log reconciliation failed");
+    const failure = Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
     const logFaults: unknown[] = [];
     const unexpected = (): never => { throw new Error("unexpected log writer call"); };
     const logWriter = {
@@ -45,6 +45,14 @@ describe("real worker processes under the composed pool", () => {
     const { h, records, output } = await realHarness("obey", logWriter);
     await pools.planWorkers(h, 1);
     await children.waitFor(() => pools.view(h).state === "running", "a running member", output);
+    assert.equal((await pools.launchCommands(h).submit(pools.dashboardLaunch(h).request)).state, "applied");
+    const claimed = h.database.authority.runs.claimNext({ workflow: pools.WORKFLOW, workerId: pools.WORKER_1, now: h.clock.now().toISOString() });
+    assert.equal(claimed.state, "claimed"); assert.ok(claimed.state === "claimed");
+    const runId = claimed.run.envelope.runId;
+    assert.equal(h.kernel.execute({ ...pools.envelope(h), family: "run", type: "cancel",
+      target: { runId, expectedVersion: claimed.run.version } }).state, "applied");
+    assert.equal(h.database.authority.runs.get(runId)?.cancelRequested, true);
+
     const first = records[0]; assert.ok(first?.pid !== undefined);
     let finished = false;
     const shutdown = h.workers.pool.stopAll("shutdown").then(views => { finished = true; return views; });
@@ -60,6 +68,8 @@ describe("real worker processes under the composed pool", () => {
       else barrier.resolve();
     }
     const views = await shutdown;
+    assert.deepEqual(h.database.authority.runs.get(runId)?.lifecycle,
+      { state: "terminal", outcome: "cancelled", endedAt: h.clock.now().toISOString() });
     if (outcome === "failed") {
       assert.deepEqual(logFaults, [failure]);
       assert.deepEqual(h.faults, [failure]);

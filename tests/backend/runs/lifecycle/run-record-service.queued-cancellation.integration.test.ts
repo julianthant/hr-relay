@@ -18,7 +18,7 @@ it("settles a queued cancellation after a child crash without preparing or claim
   const { database, clock, path, profile } = h.authority;
   const execution = canonicalChildExecution(h.deps, database, path, id => modules.find(module => module.descriptor.id === id)?.descriptor);
   const { lifecycle } = execution;
-  const root = execution.start(descriptor, { emplId: "10800000", text: "same", mode: "ok" }, { dryRun: true });
+  const root = execution.start(descriptor, { emplId: "10800000", text: "same", mode: "ok" }, { dryRun: false });
   assert.equal((await execution.step(root, world.SIGNAL)).outcome.state, "yielded-delegation");
   const workerId = testWorkerLifetime(database, descriptor.id, 1).workerId;
   const active = database.authority.runtimeConfig.get(); assert.ok(active);

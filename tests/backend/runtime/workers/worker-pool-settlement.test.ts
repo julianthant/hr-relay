@@ -50,3 +50,27 @@ it("ends a Retry and a Stop waiting on a pending settlement with the named failu
   }
   assert.equal(w.ports.length, 1, "the unsettled member stays reserved");
 });
+
+it("bounds a Restart repeating a failed settlement and keeps the worker reserved while recovery is still running", async () => {
+  const barrier = Promise.withResolvers<void>();
+  let calls = 0;
+  const w = world({ settle: () => {
+    if (++calls === 1) throw new Error("first settlement failed");
+    return barrier.promise;
+  } });
+  const { port } = await running(w);
+  port.exit(1, null); await flush();
+  let result: unknown;
+  void w.pool.start(member).then(view => { result = view; }, (error: unknown) => { result = error; });
+  try {
+    await w.advance(WORKER_EXIT_SETTLEMENT_TIMEOUT_MS);
+    assert.ok(result instanceof WorkerPoolError);
+    assert.equal(result.code, "WORKER_EXIT_SETTLEMENT_FAILED");
+    await assert.rejects(w.pool.start(member), { code: "WORKER_ALREADY_RUNNING" });
+    assert.equal(w.ports.length, 1);
+  } finally {
+    barrier.resolve();
+    await flush();
+    w.ports[1]?.ready();
+  }
+});
