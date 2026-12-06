@@ -92,7 +92,7 @@ function previewStartupViolations(read: ReadSource): string[] {
   const load = (path: string): void => {
     if (modules.has(path)) return;
     const text = read(path);
-    modules.set(path, text === undefined ? new Map() : startupEffects(path, text));
+    modules.set(path, text === undefined ? new Map<string, Effects>() : startupEffects(path, text));
   };
   load(PREVIEW_ROOT);
   let previousCount = 0;
