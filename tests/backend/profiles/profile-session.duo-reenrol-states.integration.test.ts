@@ -138,7 +138,7 @@ describe("Duo re-enrolment session authority", () => {
     const active = await world.signUp(session, fields);
     const first = session.beginDuoReenrol(active.token);
     const secondId = randomUUID();
-    world.machine.publishProfileOperation({ schemaVersion: 1, kind: "duo-reenrol", operationId: secondId,
+    world.machine.machine.publishProfileOperation({ schemaVersion: 1, kind: "duo-reenrol", operationId: secondId,
       profileId: active.profileId, createdAt: at, draft: { accountId: randomUUID(), generation: 1, attempts: [] } });
 
     assert.throws(() => session.beginDuoReenrol(active.token), refusal("PROFILE_AUTHORITY_UNAVAILABLE"));
@@ -268,13 +268,13 @@ describe("Duo re-enrolment transition authority", () => {
     const operationId = await openProvedDraft(session, active.token);
     await session.closeOnboarding();
 
-    const operation = world.machine.readProfileOperations().find(entry => entry.operationId === operationId);
+    const operation = world.machine.machine.readProfileOperations().find(entry => entry.operationId === operationId);
     assert.ok(operation?.kind === "duo-reenrol");
     const owner = world.machine.admitProfile(active.profileId);
     try {
       const commit = createDuoCredentialStore(owner).prepareReenrolCommit(operation.draft.accountId);
       const closing = assert.rejects(session.closeDuoReenrol(active.profileId), refusal("PROFILE_DUO_REENROL_UNCERTAIN"));
-      world.machine.publishProfileOperation({ ...operation, commit });
+      world.machine.machine.publishProfileOperation({ ...operation, commit });
       await closing;
     } finally {
       owner.release();
@@ -374,12 +374,12 @@ describe("Duo re-enrolment transition authority", () => {
     await session.closeOnboarding();
     const savedKeys = session.readDuoKeys(active.token);
 
-    const operation = world.machine.readProfileOperations().find(entry => entry.operationId === operationId);
+    const operation = world.machine.machine.readProfileOperations().find(entry => entry.operationId === operationId);
     assert.ok(operation?.kind === "duo-reenrol");
     const [attempt] = operation.draft.attempts;
     assert.ok(attempt?.ceremony);
     const portal = { ...attempt.ceremony, credentialId: randomUUID(), acceptance: "portal-accepted" as const };
-    world.machine.publishProfileOperation({ ...operation, draft: { ...operation.draft, attempts: [{ ...attempt, portal }] } });
+    world.machine.machine.publishProfileOperation({ ...operation, draft: { ...operation.draft, attempts: [{ ...attempt, portal }] } });
 
     const draft = session.readDuoReenrol(active.token, operationId);
     assert.equal(draft.step, "ready");

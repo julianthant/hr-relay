@@ -119,7 +119,7 @@ it("checks the browser root's custody at every lane-built editor read, so a root
     let checkingRoot = false;
     const { routes } = composeSettings({ database, clock, environment: {}, hostFacts: { primaryDisplay: null }, readLanes: lanes, runtimeStoragePair,
       active: activeSettingsRuntimeIdentity, credentials: createCredentialStore({ stateRoot: fixture.stateRoot }),
-      withReadProof: read => admission.withDashboardReadProof(read),
+      withReadProof: read => admission.machine.withDashboardReadProof(read),
       assertBrowserRoot: path => {
         checkingRoot = true;
         try { assertRetainedProfileBrowserRoot(admission, path); } finally { checkingRoot = false; }

@@ -316,7 +316,7 @@ function deadArtifactTemp(name: string) {
 
 export function reclaimStartupArtifactStages(machine: RuntimeAdmission, profileId: string, operation: OfflineMaintenanceOperation): number {
   const root = join(machine.stateRoot, "profiles", z.uuid().parse(profileId), "artifacts");
-  const assertHeld = () => { machine.assertOfflineMaintenance(operation); machine.checks.assertStateRoot(root); };
+  const assertHeld = () => { machine.machine.assertOfflineMaintenance(operation); machine.checks.assertStateRoot(root); };
   assertHeld();
   const ancestry = new Map<string, DirectoryIdentity>();
   if (!noSymlinkAncestry(root, ancestry)) return 0;
@@ -420,7 +420,7 @@ export function reclaimDiagnosticStages(admission: RuntimeAdmission, referenced:
   const assertOwner = () => {
     admission.checks.assertExclusive();
     if (operation === undefined) admission.assertWritable();
-    else admission.assertOfflineMaintenance(operation);
+    else admission.machine.assertOfflineMaintenance(operation);
   };
   assertOwner();
   let names: string[];

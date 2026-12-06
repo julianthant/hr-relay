@@ -68,11 +68,11 @@ try {
 
   const f = await fixture();
   const source = inspectAuthorityBackupReadOnly(f.admission, f.path), bytes = readFileSync(f.path);
-  const held = f.admission.acquireOfflineMaintenance();
+  const held = f.admission.machine.acquireOfflineMaintenance();
   const stopped = f.admission.forStoppedMaintenance(held);
   try {
     held.assertHeld();
-    assert.throws(() => f.admission.beginOfflineMaintenance(), /offline-maintenance-busy/u);
+    assert.throws(() => f.admission.machine.beginOfflineMaintenance(), /offline-maintenance-busy/u);
     const report = await prepareStoppedBackupClosure(profileBrowserClosure, f.admission, held, clock, f.processLockRoot).then(closure => backupStoppedAuthority(closure, f.admission, f.stateRoot, clock, f.processLockRoot, held, "schema-migration"));
     assert.equal(report.state, "verified");
     assert.equal(report.manifests.length, 1);
@@ -96,7 +96,7 @@ it("refuses a lost caller-held restore lease without modifying authority or publ
 try {
 
   const f = await fixture(), bytes = readFileSync(f.path), before = inspectAuthorityBackupReadOnly(f.admission, f.path);
-  const held = f.admission.acquireOfflineMaintenance();
+  const held = f.admission.machine.acquireOfflineMaintenance();
   held.release();
   await assert.rejects(prepareStoppedBackupClosure(profileBrowserClosure, f.admission, held, clock, f.processLockRoot).then(closure => backupStoppedAuthority(closure, f.admission, f.stateRoot, clock, f.processLockRoot, held, "schema-migration")), /offline-maintenance-unissued/u);
   assert.deepEqual(readFileSync(f.path), bytes);
@@ -145,18 +145,18 @@ it("rechecks the actual native schema after priming its immutable expected ident
 
 for (const fault of ["missing", "copied", "foreign", "expired", "census-changed"] as const) it(`refuses ${fault} stopped backup closure before backup IO`, async () => {
   const f = await fixture(), other = fault === "foreign" ? await fixture() : undefined;
-  let operation = f.admission.acquireOfflineMaintenance();
-  let foreignOperation: ReturnType<typeof f.admission.acquireOfflineMaintenance> | undefined;
+  let operation = f.admission.machine.acquireOfflineMaintenance();
+  let foreignOperation: ReturnType<typeof f.admission.machine.acquireOfflineMaintenance> | undefined;
   try {
     const closure = await prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation, f.clock, f.processLockRoot);
     const before = readFileSync(f.path);
     let candidate = closure;
     if (fault === "copied") candidate = { ...closure };
     if (other !== undefined) {
-      foreignOperation = other.admission.acquireOfflineMaintenance();
+      foreignOperation = other.admission.machine.acquireOfflineMaintenance();
       candidate = await prepareStoppedBackupClosure(profileBrowserClosure, other.admission, foreignOperation, other.clock, other.processLockRoot);
     }
-    if (fault === "expired") { operation.release(); operation = f.admission.acquireOfflineMaintenance(); }
+    if (fault === "expired") { operation.release(); operation = f.admission.machine.acquireOfflineMaintenance(); }
     if (fault === "census-changed") mkdirSync(join(f.stateRoot, "browsers", "w99", "ucpath"), { recursive: true, mode: 0o700 });
     await assert.rejects(async () => {
         if (fault === "missing") {
@@ -186,7 +186,7 @@ for (const state of ["open", "closing"] as const) it(`refuses a registered ${sta
     stopSyntheticDatabaseWorkers({ database, path: f.path }); detachBoundFixtureWorkers(database); database.close();
     const before = readFileSync(f.path), registry = roots.inventory();
     assert.equal(registry.roots.length, 1); assert.equal(registry.roots[0]?.launch.state, state);
-    const operation = f.admission.acquireOfflineMaintenance();
+    const operation = f.admission.machine.acquireOfflineMaintenance();
     const native = vi.spyOn(profileBrowserClosure, "probeClosed").mockRejectedValue(new Error("unproved-registry-must-refuse-before-native-probe"));
     const query = vi.spyOn(profileProcessQuery, "spawnSync").mockImplementation(() => { throw new Error("current-owner-proof-must-not-query-os"); });
     try {
@@ -200,7 +200,7 @@ for (const state of ["open", "closing"] as const) it(`refuses a registered ${sta
 });
 
 it("backs up with a verified empty registry without an OS census or a second native launch", async () => {
-  const f = await fixture(), operation = f.admission.acquireOfflineMaintenance();
+  const f = await fixture(), operation = f.admission.machine.acquireOfflineMaintenance();
   const query = vi.spyOn(profileProcessQuery, "spawnSync").mockImplementation(() => { throw new Error("current-owner-proof-must-not-query-os"); });
   try {
     const independent = [join(f.stateRoot, ".env"), join(f.stateRoot, "settings.json")];

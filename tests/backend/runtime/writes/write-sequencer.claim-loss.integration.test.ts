@@ -33,7 +33,7 @@ function faultNative(matches: (sql: string) => boolean, fault: Error, during?: (
 /** Reads the closure the profile admission holds, checks it, then proves it so the fixture's lifetime can close. */
 async function proveHeldClosure(path: string, check: (closure: AuthoritySourceClosureUnprovedError) => void): Promise<void> {
   let held: unknown;
-  try { boundProfileAdmission(path).assertBrowserRegistryCustody(); } catch (error) { held = error; }
+  try { boundProfileAdmission(path).browserRegistry.assertBrowserRegistryCustody(); } catch (error) { held = error; }
   if (!(held instanceof AuthoritySourceClosureUnprovedError)) throw new Error("the faulted unwinding was not held in custody");
   check(held);
   const recovery = createBrowserSourceRecovery();

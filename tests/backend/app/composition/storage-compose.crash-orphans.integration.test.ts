@@ -76,7 +76,7 @@ const writer = `
     const owner = createCanonicalCredentials(admission), current = owner.readRecord("protected");
     owner.replaceRecord("protected", current.revision, current.value);
   } else if (crash.startsWith("restore")) {
-    const operation = admission.acquireOfflineMaintenance();
+    const operation = admission.machine.acquireOfflineMaintenance();
     const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, admission, { authorityPath: path,
       suspectDirectory: join(root, "backups", "suspects"), busyTimeoutMs: 250,
       processLockRoot: join(workspace, rebuildRuntimeIsolation.processLockRoot) }, async () => { if (crash === "restore stage") kill(); },
