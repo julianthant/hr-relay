@@ -69,7 +69,8 @@ export interface AuthorityNativeOperations {
   readonly authenticatedPublicationDeletion: Bound<typeof authenticatedPublicationDeletion>;
   readonly changeLogHighWater: Bound<typeof changeLogHighWater>;
   readonly countActivityConfirmations: Bound<typeof countActivityConfirmations>;
-  readonly createRunSearchIndex: Bound<typeof createRunSearchIndex>;
+  /** A fresh run search index that offers only its search; index writes stay with the coordinator. */
+  runSearch(): Pick<ReturnType<typeof createRunSearchIndex>, "search">;
   readonly executeNativeRunDeletion: Bound<typeof executeNativeRunDeletion>;
   readonly insertNativeCommand: Bound<typeof insertNativeCommand>;
   readonly prepareNativeRunDeletion: Bound<typeof prepareNativeRunDeletion>;

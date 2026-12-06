@@ -28,7 +28,10 @@ export function bindNativeOperations(database: DatabaseSync, parseNativeRow: Aut
     authenticatedPublicationDeletion: authenticatedPublicationDeletion.bind(undefined, database),
     changeLogHighWater: changeLogHighWater.bind(undefined, database),
     countActivityConfirmations: countActivityConfirmations.bind(undefined, database),
-    createRunSearchIndex: createRunSearchIndex.bind(undefined, database),
+    runSearch: () => {
+      const index = createRunSearchIndex(database);
+      return Object.freeze({ search: (...rest: Parameters<typeof index.search>) => index.search(...rest) });
+    },
     executeNativeRunDeletion: executeNativeRunDeletion.bind(undefined, database),
     insertNativeCommand: insertNativeCommand.bind(undefined, database),
     prepareNativeRunDeletion: prepareNativeRunDeletion.bind(undefined, database),

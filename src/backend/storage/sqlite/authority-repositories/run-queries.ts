@@ -10,8 +10,8 @@ import type { AuthorityConnection, AuthorityNativeOperations, AuthorityRunQueryO
 
 type RunQueryConnection = Pick<AuthorityConnection, "admission" | "authorityWrite" | "exec" | "prepare" | "validateExternalQuerySources" | "withReadSnapshot">
   & Readonly<{
-    nativeOperations: Pick<AuthorityNativeOperations, "assertConfirmationPublication" | "createRunSearchIndex" | "executeNativeRunDeletion"
-      | "prepareNativeRunDeletion" | "runIndex">;
+    nativeOperations: Pick<AuthorityNativeOperations, "assertConfirmationPublication" | "executeNativeRunDeletion"
+      | "prepareNativeRunDeletion" | "runIndex" | "runSearch">;
     runQueries: AuthorityRunQueryOperations;
     runRows: Pick<AuthorityConnection["runRows"], "nextItemAttempt" | "nextWorkflowRunNumber" | "read">;
   }>;
@@ -184,7 +184,7 @@ export function createRunQueryRepository(connection: RunQueryConnection): RunQue
     get: (runId) => connection.runRows.read(runId),
     search: (input) => connection.withReadSnapshot(() => {
       connection.validateExternalQuerySources();
-      return connection.nativeOperations.createRunSearchIndex().search(input, connection.runQueries.authorityGeneration(), connection.runQueries.historyOwned());
+      return connection.nativeOperations.runSearch().search(input, connection.runQueries.authorityGeneration(), connection.runQueries.historyOwned());
     }),
     listPage: (input) => listPage(connection, input),
     listNonTerminal: () => listNonTerminal(connection),
