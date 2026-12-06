@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, it, vi } from "vitest";
+import { afterEach, it } from "vitest";
 import { createOperatorProjection, queueDayRead } from "../../../../../src/backend/app/composition/dashboard/queue.js";
 import { createCopySamples, sampleWorkerId, type CopySampleSession } from "../../../../../src/backend/app/composition/dashboard/copy-samples.js";
 import { RunRecordService } from "../../../../../src/backend/runs/lifecycle/run-record-service.js";
@@ -62,19 +62,4 @@ it("serves a Queue day when the cold replica cannot read its timeline", async ()
   const day = searchPartitionDay(new Date(f.run.envelope.enqueuedAt));
   const result = opened.history.withAuthorityReadSnapshot(() => queueDayRead.run(context, queueDayRead.args.parse({ day })));
   assert.ok(result.d.queueSurfaces.some(row => row.runId === f.run.envelope.runId));
-});
-
-it("tracks queue run evidence with the poll hint, so folds with unchanged evidence skip change-closure validation", async () => {
-  const f = await foundationFixture();
-  cleanups.push(() => f.dispose());
-  const track = vi.spyOn(f.db, "trackAuthorityTables");
-  cleanups.push(() => track.mockRestore());
-  const resolve = (id: string) => id === personLookupDescriptor.id ? personLookupDescriptor : undefined;
-  const reader = new RunRecordService({ database: f.db, clock: f.clock, ids: systemIdFactory,
-    publishQueued: () => { throw new Error("Queue day cannot publish a run"); }, resolveDescriptor: resolve });
-  createOperatorProjection({ database: f.db, reader, stateRoot: f.root, clock: f.clock, appVersion: "0.1.0",
-    descriptorSetHash: descriptorSetHash(DESCRIPTORS.map(descriptor => descriptor.contractFingerprint)),
-    ledger: createTransactionHistory(f.db.authority), descriptors: { resolve } });
-  const evidence = track.mock.calls.find(([tables]) => tables.includes("run_state_facts"));
-  assert.deepEqual(evidence, [["run_state_facts", "run_checkpoints", "gate_results", "run_failures", "run_receipts", "deleted_runs"], "poll-hint"]);
 });

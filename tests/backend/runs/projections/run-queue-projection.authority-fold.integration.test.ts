@@ -134,9 +134,13 @@ it("publishes a native OCR lookup and its record members without materializing s
     selection: { status: "resolved", selected: person, candidateEids: [EXECUTOR_EID] } }), crm: () => healthyCrmDriver() });
   const lookupNames = ["Example, Avery", "Example, Robin", "Example, Morgan"];
   const f = await ocrWorld.fixture({ record: true, release: true, pageCount: lookupNames.length, lookupNames, pauseAtLookup: true, sessions });
+  const track = vi.spyOn(f.database, "trackAuthorityTables");
   const projection = createOperatorProjection({ database: f.database, reader: f.canonical.lifecycle,
     stateRoot: f.admission.stateRoot, clock: f.clock, appVersion: "0.1.0", descriptorSetHash: f.run.envelope.contractFingerprint,
     ledger: createTransactionHistory(f.database.authority), descriptors: { resolve: f.resolve } });
+  // Every OCR-family fold reads the evidence revision; validated mode would re-validate the change closure each time.
+  assert.equal(track.mock.calls.find(([tables]) => tables.includes("run_state_facts"))?.[1], "poll-hint");
+  track.mockRestore();
   const ocrId = f.run.envelope.runId;
   const day = searchPartitionDay(new Date(f.run.envelope.enqueuedAt));
   const members = () => {
