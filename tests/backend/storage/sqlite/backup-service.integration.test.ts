@@ -165,7 +165,7 @@ describe("DB-only authority backups", () => {
     const raw = new DatabaseSync(world.authorityPath);
     try { raw.exec(`PRAGMA user_version=${String(version)}`); } finally { raw.close(); }
     const bytes = readFileSync(world.authorityPath);
-    const inspection = world.machine.verifiedReadOnlyCopy(world.authorityPath, createHash("sha256").update(bytes).digest("hex"));
+    const inspection = world.machine.copies.verifiedReadOnlyCopy(world.authorityPath, createHash("sha256").update(bytes).digest("hex"));
     assert.throws(() => inspection.assertProfileRuntime(), /profile-bound-authority-required/);
     try { assert.throws(()=>inspectAuthorityBackupReadOnly(inspection, world.authorityPath),/normal-authority-schema-mismatch/u); } finally { inspection.release(); }
     assert.deepEqual(readFileSync(world.authorityPath),bytes);
@@ -184,7 +184,7 @@ describe("DB-only authority backups", () => {
     const raw = new DatabaseSync(world.authorityPath);
     try { raw.exec(statement); } finally { raw.close(); }
     const bytes = readFileSync(world.authorityPath);
-    const inspection = world.machine.verifiedReadOnlyCopy(world.authorityPath, createHash("sha256").update(bytes).digest("hex"));
+    const inspection = world.machine.copies.verifiedReadOnlyCopy(world.authorityPath, createHash("sha256").update(bytes).digest("hex"));
     assert.throws(() => inspection.assertProfileRuntime(), /profile-bound-authority-required/);
     try { assert.throws(()=>inspectAuthorityBackupReadOnly(inspection, world.authorityPath,CURRENT_AUTHORITY_SCHEMA_VERSION),/authority-native-schema-shape-mismatch/u); } finally { inspection.release(); }
     assert.deepEqual(readFileSync(world.authorityPath),bytes);
