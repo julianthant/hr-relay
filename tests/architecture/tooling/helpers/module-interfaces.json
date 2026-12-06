@@ -639,6 +639,8 @@
         "src/backend/storage/admission/admission/authority-backup.ts",
         "src/backend/storage/admission/admission/browser-registry.ts",
         "src/backend/storage/admission/admission/derived-admissions.ts",
+        "src/backend/storage/admission/admission/flat-store.ts",
+        "src/backend/storage/admission/admission/incomplete-profile.ts",
         "src/backend/storage/admission/admission/liveness-scope.ts",
         "src/backend/storage/admission/admission/machine-lease.ts",
         "src/backend/storage/admission/admission/path-checks.ts",
@@ -679,6 +681,8 @@
       "privateImporters": [
         "src/backend/storage/admission/admission.ts",
         "src/backend/storage/admission/admission/browser-registry.ts",
+        "src/backend/storage/admission/admission/flat-store.ts",
+        "src/backend/storage/admission/admission/incomplete-profile.ts",
         "src/backend/storage/admission/admission/profile-issuance.ts",
         "src/backend/storage/admission/admission/profile-registration.ts",
         "src/backend/storage/admission/admission/profile-restore.ts",
@@ -772,6 +776,20 @@
       "interfaces": ["src/backend/storage/admission/admission.ts"],
       "private": ["src/backend/storage/admission/admission/verified-copy.ts"],
       "privateImporters": ["src/backend/storage/admission/admission.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/flat-store.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission.ts", "src/backend/storage/admission/admission/derived-admissions.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
+      "private": ["src/backend/storage/admission/admission/incomplete-profile.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission/derived-admissions.ts"],
       "frozenImports": []
     },
     {

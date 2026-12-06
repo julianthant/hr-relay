@@ -1,7 +1,7 @@
 import { fileStatus } from "../file-identity.js";
 import { existsSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { type ProfileDatabaseBinding, type ProfileRegistryDocument } from "../../../models/profiles/profile.js";
+import type { ProfileDatabaseBinding, ProfileRegistryDocument } from "../../../models/profiles/profile.js";
 import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
 import { requireFixedLayoutProfileClaim, type FixedLayoutProfileClaim } from "../maintenance/fixed-layout.js";
 import { privatePathRejects } from "../private-path.js";
