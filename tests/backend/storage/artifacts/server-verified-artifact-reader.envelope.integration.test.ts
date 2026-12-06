@@ -9,6 +9,7 @@ import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admi
 import { createContentAddressedArtifactWriter } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import {
   createServerVerifiedArtifactReader,
+  VerifiedArtifactOperationalError,
   VerifiedArtifactSourceMissingError,
 } from "../../../../src/backend/storage/artifacts/server-verified-artifact-reader.js";
 
@@ -100,6 +101,46 @@ it("reports a missing artifact before opening scratch state", async () => {
     await assert.rejects(fixture.writer.open(ref), { code: "ENOENT" });
     await assert.rejects(reader.verify(ref), VerifiedArtifactSourceMissingError);
     await assert.rejects(reader.prepare(ref), VerifiedArtifactSourceMissingError);
+  } finally {
+    await fixture.close();
+  }
+});
+
+it("preserves both close failures and releases every transient handle", async () => {
+  const fixture = await artifactFixture();
+  const snapshotFailure = new Error("snapshot close failed");
+  const preparedFailure = new Error("prepared close failed");
+  const closed: Array<{ kind: string; fd: number }> = [];
+  try {
+    const ref = await fixture.writer.put(Buffer.from("artifact"), { mediaType: "application/octet-stream" });
+    const reader = createServerVerifiedArtifactReader({
+      admission: fixture.admission,
+      injectFault(point) {
+        if (point === "snapshot-close") throw snapshotFailure;
+        if (point === "prepared-close") throw preparedFailure;
+      },
+      observeHandleClosed(kind, handle) {
+        closed.push({ kind, fd: handle.fd });
+      },
+    });
+
+    await assert.rejects(reader.prepare(ref), (error: unknown) => {
+      assert.ok(error instanceof VerifiedArtifactOperationalError);
+      assert.ok(error.cause instanceof AggregateError);
+      const failures: readonly unknown[] = error.cause.errors;
+      assert.equal(failures.length, 2);
+      const [primary, cleanup] = failures;
+      assert.ok(primary instanceof Error && cleanup instanceof Error);
+      assert.equal(primary.cause, snapshotFailure);
+      assert.equal(cleanup.cause, preparedFailure);
+      assert.equal(error.cause.cause, primary);
+      return true;
+    });
+    assert.deepEqual(closed, [
+      { kind: "source", fd: -1 },
+      { kind: "snapshot", fd: -1 },
+      { kind: "prepared", fd: -1 },
+    ]);
   } finally {
     await fixture.close();
   }
