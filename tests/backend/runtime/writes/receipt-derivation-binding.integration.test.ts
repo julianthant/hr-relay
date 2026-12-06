@@ -9,7 +9,7 @@ type ReceiptBuildInput
 import { evaluateReceiptRederivation } from "../../../../src/backend/runtime/writes/receipt-derivation-binding.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { type RunEvidenceReceipt } from "../../../../src/models/trust/evidence.js";
-import { kualiReceiptEvidence } from "../../../support/fixtures/receipt-run-fixtures.js";
+import { kualiReceiptEvidence } from "../../../support/fixtures/kuali-receipt-fixture.js";
 import { separationsKualiFinalizationDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 
