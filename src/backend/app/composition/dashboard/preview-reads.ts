@@ -15,6 +15,7 @@ import { registerPreflightReadRoutes } from "../../../transports/http/routes/pre
 import { registerQueueReadRoutes } from "../../../transports/http/routes/queue-reads.js";
 import { registerRunDetailRoutes } from "../../../transports/http/routes/run-detail.js";
 import { registerShellEventRoute, registerShellReadRoutes } from "../../../transports/http/routes/shell-reads.js";
+import { registerTrustRoutes } from "../../../transports/http/routes/trust.js";
 import { createDashboardStreamHub } from "../../../transports/http/subscriptions/dashboard-stream.js";
 import { projectWorkbookCompatibilityFromRepository } from "../../../workbooks/workbook-library-service.js";
 import { DESCRIPTORS, SERVER_REGISTRY, descriptorSetHash } from "../../registries/workflow-registry.js";
@@ -46,6 +47,9 @@ export function mountPreviewReads(app: DashboardApp, store: PreviewStore, cleanu
   const { activity, activityPopulation, reports } = composeActivity({ database, clock, descriptors, ledger, readLogTiming: true });
   const { projection, workerMembers, notificationReads } = composeDashboardReads({ database, history: database, reader, ledger, reports,
     clock, stateRoot, appVersion, setHash, binding, timeline: foldOnlyTimeline(authority.timelineEvents) });
+  projection.rebuildFromAuthority();
+  const health = projection.health();
+  if (health.state === "degraded") throw new Error(`preview refused to start over a degraded projection: ${health.lastError ?? "unknown"}`);
   projection.rebuildFromTimeline();
   const actorLabel = () => account.name;
   const runDetail = createOperatorRunDetail({ stateRoot, projection, database, workerMembers, operatorName: () => account.timekeeper,
@@ -72,6 +76,7 @@ export function mountPreviewReads(app: DashboardApp, store: PreviewStore, cleanu
   app.use("*", (c, next) => { c.set("requestActorId", identity.identify(c.req.raw)); return next(); });
   registerQueueReadRoutes(app, { queue: { day: (day, request) => projection.servedDashboardDay(day, { signal: request.signal }) } });
   registerRunDetailRoutes(app, { runDetail });
+  registerTrustRoutes(app, { runDetail });
   registerNotificationRoutes(app, { notifications });
   registerShellReadRoutes(app, routes);
   registerShellEventRoute(app, { hub });

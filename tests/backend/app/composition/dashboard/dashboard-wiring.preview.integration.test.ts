@@ -70,6 +70,7 @@ it("serves seeded profile, queue, run detail, shell and notices without making S
     assert.deepEqual(queue.queueSurfaces.map(row => row.runId), [runId]);
     const detail = RunDetailWireSchema.parse(await read(`/runs/${runId}`));
     assert.equal(detail.runId, runId);
+    z.looseObject({ section: z.literal("logs"), payload: z.looseObject({ notes: z.array(z.unknown()) }) }).parse(await read(`/runs/${runId}/logs`));
     const notifications = z.array(NotificationWireSchema).parse(await read("/notifications"));
     assert.deepEqual(notifications.map(notice => notice.notificationId), [notificationId]);
     const selection = encodeURIComponent(JSON.stringify({ workflowId: "person-lookup" }));
