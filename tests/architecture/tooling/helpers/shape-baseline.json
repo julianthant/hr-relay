@@ -557,7 +557,6 @@
     "tests/dashboard/app/dashboard-app.assistant-reply-links.test.ts": 1,
     "tests/dashboard/app/dashboard-app.run-panel.test.ts": 2,
     "tests/dashboard/state/inbox-wiring-adapter.test.ts": 1,
-    "tests/dashboard/state/review-wiring-adapter.test.ts": 1,
     "tests/dashboard/state/run-wiring-adapter.test.ts": 3,
     "tests/dashboard/surfaces/run-detail/log-panel.test.ts": 1,
     "tests/dashboard/surfaces/run-detail/logs/log-sample.test.ts": 1,
