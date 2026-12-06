@@ -30,15 +30,18 @@ describe("required browser task captures", () => {
     const claimed = enqueueAndClaim(h.authority.database, personLookupQueuedRun(), h.authority.clock.now().toISOString());
     let captures = 0;
     const original = h.manager.withDriver.bind(h.manager);
-    const withDriver: typeof h.manager.withDriver = (need, instance, signal, operation, owner) => original(need, instance, signal,
-      (driver, capture) => operation(driver, async () => {
-        if (owner?.nodeId === "searching") {
-          captures += 1;
-          assert.equal(owner.attempt, claimed.run.envelope.attempt);
-          if (placement === "swallowed-failure") throw new Error("synthetic required capture failed");
-        }
-        await capture();
-      }), owner);
+    const withDriver: typeof h.manager.withDriver = (...args) => {
+      const [need, instance, signal, operation, owner] = args;
+      return original(need, instance, signal,
+        (driver, capture) => operation(driver, async () => {
+          if (owner?.nodeId === "searching") {
+            captures += 1;
+            assert.equal(owner.attempt, claimed.run.envelope.attempt);
+            if (placement === "swallowed-failure") throw new Error("synthetic required capture failed");
+          }
+          await capture();
+        }), owner);
+    };
     vi.spyOn(h.manager, "withDriver").mockImplementation(withDriver);
     const outcome = await executeClaimedRun(h.deps, { ...claimed, signal: SIGNAL });
     assert.equal(outcome.state, placement === "swallowed-failure" ? "failed" : "done");
@@ -56,8 +59,11 @@ describe("required browser task captures", () => {
     const claimed = enqueueAndClaim(h.authority.database, personLookupQueuedRun(), h.authority.clock.now().toISOString());
     const captures: string[] = [];
     const original = h.manager.withDriver.bind(h.manager);
-    const withDriver: typeof h.manager.withDriver = (need, instance, signal, operation, owner) => original(need, instance, signal,
-      (driver, capture) => operation(driver, async () => { if (owner !== undefined) captures.push(owner.nodeId); await capture(); }), owner);
+    const withDriver: typeof h.manager.withDriver = (...args) => {
+      const [need, instance, signal, operation, owner] = args;
+      return original(need, instance, signal,
+        (driver, capture) => operation(driver, async () => { if (owner !== undefined) captures.push(owner.nodeId); await capture(); }), owner);
+    };
     vi.spyOn(h.manager, "withDriver").mockImplementation(withDriver);
     const outcome = await executeClaimedRun(h.deps, { ...claimed, signal: SIGNAL });
     assert.equal(outcome.state, "done");
