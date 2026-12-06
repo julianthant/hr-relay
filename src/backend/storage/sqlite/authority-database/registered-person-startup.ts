@@ -14,7 +14,7 @@ import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../../so
 import { readIntPragma, readMetaRow } from "../authority-connection.js";
 import { AuthorityFormatUnsupportedError, AuthoritySchemaVersionError, isSqliteDamage, type StartupFailureClassification } from "../authority-errors.js";
 import { assertPublishedAssistantNumbering, expectedNativeSchema, inspectNativeAuthority, nonProjectionFingerprint, normalizedNativeSchema,
-  observeReadonlyStartupFile, predecessorRunSearchSources, runSearchDefinitions, sameStartupFile, startupImageDigest, upgradeInspections } from "../authority-inspection.js";
+  observeReadonlyStartupFile, predecessorRunSearchSources, runSearchDefinitions, startupImageDigest, upgradeInspections } from "../authority-inspection.js";
 import { inspectionRunReader } from "../authority-run-evidence.js";
 import { readAuthorityUpgradeJournal } from "../authority-upgrades.js";
 import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, OPENABLE_AUTHORITY_SCHEMA_VERSIONS } from "../migrations.js";
@@ -23,13 +23,10 @@ import { requireDatabaseSourcePath } from "../recovery-admission.js";
 import { createRunSearchIndex } from "../run-search-index.js";
 import type { StartupFile } from "../startup-file-proof.js";
 
+import { matchesStartupCheckpoint } from "./startup-checkpoints.js";
+
 type StartupInspectionCheckpoint = Readonly<{ file: StartupFile; digest: string; inspection?: AuthorityCopyInspection }>;
 type StartupCheckpoints = Pick<Map<string, StartupInspectionCheckpoint>, "get" | "set">;
-
-export function matchesStartupCheckpoint<T extends StartupInspectionCheckpoint>(prior: T | undefined, file: StartupFile | undefined,
-  digest: string | undefined): prior is T {
-  return prior !== undefined && file !== undefined && prior.digest === digest && sameStartupFile(prior.file, file);
-}
 
 function registeredPersonPath(machine: RuntimeAdmission, profileId: string): string {
   machine.checks.assertExclusive(); machine.machine.assertOfflineMaintenance(machine.machine.maintenanceOperation());
@@ -58,10 +55,6 @@ function withRegisteredPersonSnapshot<T>(machine: RuntimeAdmission, path: string
   }
 }
 
-/**
- * Classifies a person database that failed startup inspection. Only SQLite's own damage verdict admits a restore;
- * a missing run-search projection is rebuilt in place; strict-parse or layout failures over intact SQLite are version skew.
- */
 export function classifyStartupFailure(machine: RuntimeAdmission, profileId: string): StartupFailureClassification {
   const path = registeredPersonPath(machine, profileId);
   if (!existsSync(path)) throw new Error("profile-startup-database-missing");
@@ -85,7 +78,6 @@ export function classifyStartupFailure(machine: RuntimeAdmission, profileId: str
   }
 }
 
-/** Recreates the exact source schema’s run_search table and rebuilds it in one stopped transaction; nothing else may change. */
 export function repairMissingRunSearchProjection(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation, clock: Clock): void {
   admission.assertStoppedProfile(operation);
   const path = join(admission.stateRoot, "state.db");
