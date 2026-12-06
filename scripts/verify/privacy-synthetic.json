@@ -806,7 +806,7 @@
       "rule": "account-email",
       "sha256": "be91887a61e48964628a14b0783f3729af2fad695edcf0fd7d339b7870b76ee9",
       "paths": [
-        "tests/backend/runtime/browser/onboarding-duo-provider.test.ts"
+        "tests/backend/runtime/browser/onboarding-duo-provider.portal.test.ts"
       ]
     },
     {
@@ -1058,7 +1058,7 @@
       "paths": [
         "src/backend/runtime/browser/onboarding-duo-provider.ts",
         "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts",
-        "tests/backend/runtime/browser/onboarding-duo-provider.test.ts",
+        "tests/backend/runtime/browser/onboarding-duo-provider.portal.test.ts",
         "tests/backend/systems/browser-shared/ucsd-sso.discovery.integration.test.ts"
       ]
     },
@@ -1192,7 +1192,8 @@
         "src/models/trust/failure.ts",
         "tests/backend/runs/explain/explain-run.integration.test.ts",
         "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts",
-        "tests/backend/runtime/browser/onboarding-duo-provider.test.ts",
+        "tests/backend/runtime/browser/onboarding-duo-provider.diagnostics.test.ts",
+        "tests/backend/runtime/browser/onboarding-duo-provider.portal.test.ts",
         "tests/backend/runtime/execution/run-failure.test.ts",
         "tests/backend/storage/events/note-timeline-writer.run-executor.integration.test.ts",
         "tests/backend/systems/browser-shared/authenticated-application.integration.test.ts",
@@ -1422,7 +1423,7 @@
       "paths": [
         "src/models/workflows/person-lookup/input.ts",
         "tests/backend/assistant/plugins/registry.integration.test.ts",
-        "tests/backend/runs/start/rerun-values.integration.test.ts",
+        "tests/backend/runs/start/rerun-values.source-input.integration.test.ts",
         "tests/backend/systems/ucpath/driver/person-match-operation.test.ts",
         "tests/dashboard/surfaces/run-start/run-start-model.test.ts",
         "tests/dashboard/surfaces/run-start/run-start.input-editing.test.ts",
@@ -1615,7 +1616,7 @@
       "rule": "subject-name",
       "sha256": "71767db5869d9d6fa490c415af51e547be0ab46402ee9994ae23f3981072b3d4",
       "paths": [
-        "tests/backend/runs/start/rerun-values.integration.test.ts"
+        "tests/backend/runs/start/rerun-values.source-input.integration.test.ts"
       ]
     },
     {
