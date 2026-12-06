@@ -1,0 +1,140 @@
+import { createHash } from "node:crypto";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir, userInfo } from "node:os";
+import { dirname, isAbsolute, join, posix, relative, sep, win32 } from "node:path";
+import { readPreviewRuntime, windowsLocalApplicationData } from "../../../models/config/secrets.js";
+import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
+import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../storage/configuration/duo-signing.js";
+import { definePreviewRuntime, PreviewRuntimeRefusedError, runtimeProfiles, RuntimeProfileSchema, type PreviewRuntime, type RuntimeProfile } from "../../../models/config/define-runtime-isolation.js";
+
+export type ApplicationDataHostFacts =
+  | { readonly platform: "win32"; readonly localAppData: string | undefined }
+  | { readonly platform: Exclude<NodeJS.Platform, "win32">; readonly homeDirectory: string };
+
+class ApplicationDataWorkspaceRefusedError extends Error {
+  readonly code = "APPLICATION_DATA_WORKSPACE_REFUSED";
+  constructor(readonly reason: "missing-local-appdata" | "invalid-local-appdata") {
+    super(ERROR_CATALOG.APPLICATION_DATA_WORKSPACE_REFUSED.text);
+    this.name = "ApplicationDataWorkspaceRefusedError";
+  }
+}
+
+export function currentApplicationDataHostFacts(): ApplicationDataHostFacts {
+  const platform = process.platform;
+  return platform === "win32"
+    ? { platform, localAppData: windowsLocalApplicationData() }
+    : { platform, homeDirectory: userInfo().homedir };
+}
+
+export function installedApplicationDataWorkspace(host: ApplicationDataHostFacts, profile: RuntimeProfile): string {
+  const { namespace } = runtimeProfiles[profile];
+  if (host.platform !== "win32") {
+    if (!posix.isAbsolute(host.homeDirectory) || posix.resolve(host.homeDirectory) !== host.homeDirectory) throw new Error("application-data-home-invalid");
+    return posix.join(host.homeDirectory, "Library", "Application Support", namespace);
+  }
+  const local = host.localAppData;
+  if (local === undefined) throw new ApplicationDataWorkspaceRefusedError("missing-local-appdata");
+  const parts = local.slice(3).split("\\");
+  if (!/^[a-z]:\\/iu.test(local) || win32.resolve(local) !== local || parts.some(part => {
+    const base = part.split(".")[0].replace(/ +$/u, "");
+    return part === "" || part.startsWith(" ") || /[. ]$/u.test(part) || /[<>:"/|?*]/u.test(part)
+      || [...part].some(character => character.charCodeAt(0) < 32)
+      || /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])$/iu.test(base);
+  })) throw new ApplicationDataWorkspaceRefusedError("invalid-local-appdata");
+  return win32.join(local, namespace);
+}
+
+export function within(parent: string, path: string): boolean {
+  const fromParent = relative(parent, path);
+  return !isAbsolute(fromParent) && fromParent !== ".." && !fromParent.startsWith(`..${sep}`);
+}
+
+function overlapsInstalledProfile(workspace: string, host: ApplicationDataHostFacts): boolean {
+  const overlaps = (path: string) => within(path, workspace) || within(workspace, path);
+  return RuntimeProfileSchema.options.some(profile => {
+    const installed = installedApplicationDataWorkspace(host, profile);
+    return overlaps(installed) || (statSync(installed, { throwIfNoEntry: false }) !== undefined && overlaps(realpathSync(installed)));
+  });
+}
+
+/** The marker file each folder a preview owns carries, by kind. A marked disposable workspace carries its own. */
+export const PREVIEW_FOLDER_MARKERS = Object.freeze({
+  store: ".relay-preview-store", cache: ".relay-preview-vite-cache", reservation: ".relay-preview-reservation",
+} as const);
+const OWNED_FOLDER_MARKERS: readonly string[] = [...Object.values(PREVIEW_FOLDER_MARKERS), DISPOSABLE_PROFILE_CLONE_MARKER];
+
+// No ancestor up to the filesystem root may be an owned folder, wherever this process's temporary directory is.
+// The store itself must be empty or a preview store.
+function storeAdmissionRefusal(workspace: string): string | undefined {
+  for (let path = dirname(workspace), last = workspace; path !== last; last = path, path = dirname(path)) {
+    if (OWNED_FOLDER_MARKERS.some(marker => lstatSync(join(path, marker), { throwIfNoEntry: false }) !== undefined)) return "preview-store-inside-an-owned-folder";
+  }
+  const entries = readdirSync(workspace);
+  if (entries.some(entry => entry !== PREVIEW_FOLDER_MARKERS.store && OWNED_FOLDER_MARKERS.includes(entry))) return "preview-store-is-another-owned-folder";
+  if (entries.length > 0 && !entries.includes(PREVIEW_FOLDER_MARKERS.store)) return "preview-store-holds-unmarked-content";
+  return undefined;
+}
+
+export function validatePreviewRuntime(launch: PreviewRuntime, host: ApplicationDataHostFacts = currentApplicationDataHostFacts()): PreviewRuntime {
+  const workspace = launch.storeDirectory;
+  try {
+    const temporary = realpathSync(tmpdir());
+    if (!isAbsolute(workspace) || workspace === temporary || !within(temporary, workspace)
+      || realpathSync(workspace) !== workspace || !lstatSync(workspace).isDirectory()) {
+      throw new Error("preview-store-must-be-a-canonical-temporary-directory");
+    }
+    if (overlapsInstalledProfile(workspace, host)) throw new Error("preview-store-overlaps-installed-profile");
+    const refusal = storeAdmissionRefusal(workspace);
+    if (refusal !== undefined) throw new Error(refusal);
+  } catch (cause) {
+    throw new PreviewRuntimeRefusedError("storeDirectory", "requires an isolated temporary directory", { cause });
+  }
+  return launch;
+}
+
+/** The launch values a preview's own processes were started with; installed runtimes never call this. */
+export function previewRuntimeFromEnvironment(): PreviewRuntime | undefined {
+  const raw = readPreviewRuntime();
+  if (raw === undefined) return undefined;
+  let input: unknown;
+  try { input = JSON.parse(raw); }
+  catch { throw new PreviewRuntimeRefusedError("launch", "invalid launch JSON"); }
+  return validatePreviewRuntime(definePreviewRuntime(input));
+}
+
+function launchOwner(launchNonce: string): string {
+  return createHash("sha256").update(launchNonce).digest("hex");
+}
+
+export function previewViteCacheDirectory(launchNonce: string): string {
+  return join(realpathSync(tmpdir()), `relay-preview-vite-${launchOwner(launchNonce)}`);
+}
+
+// Creates a folder marked with its kind and this launch. The release removes it only while that marker still names this launch.
+function createOwnedFolder(path: string, kind: "cache" | "reservation", owner: string): () => void {
+  const marker = join(path, PREVIEW_FOLDER_MARKERS[kind]);
+  mkdirSync(path, { mode: 0o700 });
+  writeFileSync(marker, owner, { mode: 0o600, flag: "wx" });
+  return () => {
+    if (lstatSync(marker, { throwIfNoEntry: false })?.isFile() === true && readFileSync(marker, "utf8") === owner) rmSync(path, { recursive: true });
+  };
+}
+
+/** Reserves an admitted store for one launch and creates its Vite cache, both outside the store. Returns their release. */
+export function reservePreviewFolders(preview: PreviewRuntime, launchNonce: string): () => void {
+  const owner = launchOwner(launchNonce), reservation = `${preview.storeDirectory}.preview-running`;
+  let releaseReservation: () => void;
+  try { releaseReservation = createOwnedFolder(reservation, "reservation", owner); }
+  catch (cause) {
+    throw new PreviewRuntimeRefusedError("storeDirectory",
+      `requires a store no other preview is serving; if none is running, remove the folder a stopped preview left at ${reservation}`, { cause });
+  }
+  try {
+    writeFileSync(join(preview.storeDirectory, PREVIEW_FOLDER_MARKERS.store), "", { mode: 0o600 });
+    const releaseCache = createOwnedFolder(previewViteCacheDirectory(launchNonce), "cache", owner);
+    return () => { try { releaseCache(); } finally { releaseReservation(); } };
+  } catch (cause) {
+    releaseReservation();
+    throw new PreviewRuntimeRefusedError("launch", "could not mark the store or create a private Vite cache", { cause });
+  }
+}

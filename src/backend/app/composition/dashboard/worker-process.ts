@@ -96,7 +96,7 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
   own(work: Promise<void>): void;
 }> {
   const profileId = input.admission.profileBinding.profileId;
-  const children = new Map<string, ChildProcess>(), respawned = new Set<string>(), waiting = new Set<string>();
+  const children = new Map<string, ChildProcess>(), respawned = new Set<string>(), waiting = new Set<string>(), claimedAtExit = new Set<string>();
   const control: NonNullable<WorkerPoolCompositionInput["browserControl"]> = input.browserControl ?? ((_workerId, work) => work());
   let respawnOpen = true;
   // Stopping the pool closes starts: a pending preflight aborts and no member starts after it.
@@ -104,11 +104,10 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
   const owned = new Set<Promise<void>>(), ownedFailures: unknown[] = [];
   const assertStartsOpen = (): void => { if (starts.signal.aborted) throw new WorkerControlRefusal("worker-starts-closed"); };
   const queuedWork = (workflowId: string): boolean => demand.queuedWorkflows([workflowId]).length !== 0;
-  const respawn = (member: WorkerPoolMember): void => {
-    const { workerId, workflowId } = member;
-    if (respawned.has(workerId) || !queuedWork(workflowId)) return;
-    respawned.add(workerId);
-    own(pool.start(member).then(() => undefined, (error: unknown) => { input.onFault(workerFault(error), { workerId }); }));
+  // A worker that still held a claim at exit lost that run to crash recovery, so replacing it again stays bounded by the queue.
+  const respawn = ({ member, member: { workerId, workflowId } }: WorkerMemberView): void => {
+    if ((!claimedAtExit.delete(workerId) && respawned.has(workerId)) || !queuedWork(workflowId)) return;
+    respawned.add(workerId); own(pool.start(member).then(() => undefined, (error: unknown) => { input.onFault(workerFault(error), { workerId }); }));
   };
   const onMemberChange = (view: WorkerMemberView): void => {
     input.onChange?.(view);
@@ -117,7 +116,7 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
     const { workflowId } = view.member;
     if (reason === "idle" && view.directive === "run" && queuedWork(workflowId)) waiting.add(workflowId);
     if (["operator", "remove", "setup-refused", "crashed"].includes(reason ?? "")) waiting.delete(workflowId);
-    if (reason === "crashed") respawn(view.member);
+    if (reason === "crashed") respawn(view);
     // Reset retains its capacity for the replacement started by the command.
     if (reason !== "reset") serviceWaiting();
   };
@@ -138,7 +137,7 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
       return port;
     },
     // A crashed child can leave a root open; it is probed closed before the exit settles, so the replacement can launch.
-    settleExit: async member => { await settleProfiles(member, "recover"); await input.settleExit(member); },
+    settleExit: async member => { if (input.database.authority.runs.listByWorker(member.workerId).length > 0) claimedAtExit.add(member.workerId); await settleProfiles(member, "recover"); await input.settleExit(member); },
     onChange: onMemberChange,
     onFault: (member, error, pid) => { input.onFault(workerFault(error), { workerId: member.workerId, ...(pid === undefined ? {} : { pid }) }); },
     onStopChannelClosed: (_member, error) => { input.onStopChannelClosed?.(workerFault(error)); },

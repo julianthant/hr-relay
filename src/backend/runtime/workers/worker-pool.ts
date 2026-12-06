@@ -4,10 +4,10 @@ import type { JsonValue } from "../../../rules/validation/canonical-json.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { IsoInstantSchema, type BrowserSystemId } from "../../../rules/identity/ids.js";
 import type { MonotonicDeadlineHandle, MonotonicDeadlineScheduler } from "../scheduling/deadline-scheduler.js";
-import { WorkerChildMessageSchema, type WorkerActivity, type WorkerChildBrowserObservation, type WorkerControlRequest,
-  type WorkerDirective, type WorkerParentMessage, type WorkerStopReason } from "./worker-messages.js";
+import { WorkerChildMessageSchema, type WorkerActivity, type WorkerChildBrowserObservation, type WorkerControlRequest, type WorkerDirective, type WorkerParentMessage, type WorkerStopReason } from "./worker-messages.js";
 import { isWorkerIpcChannelClosed, WorkerIpcProtocolError } from "./worker-ipc-router.js";
 import { refreshIdleTimers, type IdleWorker } from "./worker-pool-idle.js";
+import { settledWithin, WORKER_EXIT_SETTLEMENT_TIMEOUT_MS } from "./worker-pool-settlement.js";
 
 export interface WorkerPoolMember {
   readonly workflowId: string;
@@ -61,8 +61,7 @@ export interface WorkerTarget {
 }
 export const WORKER_READY_TIMEOUT_MS = 60_000;
 export const WORKER_GRACEFUL_STOP_TIMEOUT_MS = 120_000;
-export const WORKER_SIGTERM_TIMEOUT_MS = 30_000;
-export const WORKER_EXIT_OBSERVATION_TIMEOUT_MS = 5_000;
+export const WORKER_SIGTERM_TIMEOUT_MS = 30_000, WORKER_EXIT_OBSERVATION_TIMEOUT_MS = 5_000;
 export { WORKER_IDLE_TIMEOUT_MS } from "./worker-pool-idle.js";
 
 export class WorkerPoolError extends Error {
@@ -79,6 +78,7 @@ export class WorkerSetupRefusedError extends WorkerPoolError {
     this.name = "WorkerSetupRefusedError";
   }
 }
+const settlementOverdue = (): WorkerPoolError => new WorkerPoolError("WORKER_EXIT_SETTLEMENT_FAILED");
 export interface WorkerPoolDependencies {
   readonly profileId: string;
   readonly sessionGeneration: number;
@@ -91,7 +91,7 @@ export interface WorkerPoolDependencies {
   readonly hasQueuedWork?: (workflowId: string) => boolean;
   readonly platform: NodeJS.Platform;
   readonly ids: Readonly<{ uuid(): string }>;
-  readonly timeouts?: Partial<Readonly<{ readyMs: number; gracefulMs: number; sigtermMs: number; exitObservationMs: number }>>;
+  readonly timeouts?: Partial<Readonly<{ readyMs: number; gracefulMs: number; sigtermMs: number; exitObservationMs: number; settlementMs: number }>>;
   readonly onChange?: (view: WorkerMemberView) => void;
   readonly onFault?: (member: WorkerPoolMember, error: unknown, pid?: number) => void;
   /** A stop send that failed only because the member's channel had closed and its exit was observed. */
@@ -162,7 +162,7 @@ function exitFact(record: MemberRecord): WorkerExitFact & { settlement: "settled
 }
 export function createWorkerPool(deps: WorkerPoolDependencies) {
   const timeouts = { readyMs: WORKER_READY_TIMEOUT_MS, gracefulMs: WORKER_GRACEFUL_STOP_TIMEOUT_MS,
-    sigtermMs: WORKER_SIGTERM_TIMEOUT_MS, exitObservationMs: WORKER_EXIT_OBSERVATION_TIMEOUT_MS, ...deps.timeouts };
+    sigtermMs: WORKER_SIGTERM_TIMEOUT_MS, exitObservationMs: WORKER_EXIT_OBSERVATION_TIMEOUT_MS, settlementMs: WORKER_EXIT_SETTLEMENT_TIMEOUT_MS, ...deps.timeouts };
   const records = new Map<string, MemberRecord>();
   const pendingWakes = new Set<string>();
   const at = () => IsoInstantSchema.parse(deps.clock.now().toISOString());
@@ -367,7 +367,7 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
     const ownsStop = record.state !== "exited" && record.stopping === undefined;
     if (record.state !== "exited") await escalate(record, reason, false);
     // Escalation proves only OS exit. A stop also needs the exit settlement.
-    if (record.state === "exited") await record.settled;
+    if (record.state === "exited") await settledWithin(record.settled, timeouts.settlementMs, after, settlementOverdue);
     const fact = exitFact(record);
     if (ownsStop && record.stopFailures.length) throw new AggregateError(record.stopFailures.splice(0), "worker stop reporting failed");
     return fact;
@@ -396,7 +396,7 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
       const exiting = records.get(member.workerId);
       // An observed exit stays reserved until its first settlement finishes; a failure stays the member's refusal.
       if (exiting?.exit?.state === "pending") {
-        await exiting.settled;
+        await settledWithin(exiting.settled, timeouts.settlementMs, after, settlementOverdue);
         exitFact(exiting);
       }
       const prior = records.get(member.workerId);
@@ -444,7 +444,7 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
       if (failure === undefined) return view(record);
       await record.exited;
       if (record.held !== undefined) throw new WorkerPoolError("WORKER_EXIT_UNOBSERVED", { cause: failure });
-      await record.settled;
+      await settledWithin(record.settled, timeouts.settlementMs, after, settlementOverdue);
       throw failure;
     },
     async stop(target: WorkerTarget, reason: WorkerStopReason): Promise<WorkerExitFact> { return await stopRecord(current(target), reason); },
@@ -480,7 +480,7 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
       for (;;) {
         const open = [...records.values()].filter(record => record.state === "exited" ? record.exit?.state === "pending" : record.held === undefined);
         if (open.length === 0) break;
-        await Promise.all(open.map(record => record.state === "exited" ? record.settled : escalate(record, reason, false)));
+        await Promise.all(open.map(record => record.state === "exited" ? settledWithin(record.settled, timeouts.settlementMs, after, settlementOverdue) : escalate(record, reason, false)));
       }
       const stops = [...records.values()].map(record => record.stopping);
       await Promise.all(stops.filter(stop => stop !== undefined));

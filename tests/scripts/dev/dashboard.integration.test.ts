@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import type { ChildProcess,SpawnOptions } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { DashboardLauncherOptions } from "../../../scripts/dev/dashboard.js";
 import { DASHBOARD_LAUNCH_NONCE_ENV } from "../../../src/backend/transports/http/frontend-owner.js";
+import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
+import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../../src/backend/storage/configuration/duo-signing.js";
 import { describe,it,vi } from "vitest";
 import { scaledMs } from "../../support/time-scale.js";
 
@@ -25,7 +27,7 @@ console.log('frontend-started');
 setInterval(() => {}, 1000);
 `;
 
-async function start(backendSource = BACKEND, options: Pick<DashboardLauncherOptions, "mode" | "frontendOwnerFile"> = {}) {
+async function start(backendSource = BACKEND, options: Pick<DashboardLauncherOptions, "mode" | "frontendOwnerFile" | "profile"> = {}) {
   vi.resetModules();
   const actual = await vi.importActual<typeof import("node:child_process")>("node:child_process");
   const children: ChildProcess[] = []; const output: string[] = [];
@@ -54,6 +56,25 @@ async function waitUntil(predicate: () => boolean): Promise<void> {
 }
 
 describe("dashboard launcher with actual child processes", () => {
+  it("passes an explicitly selected development profile with its marked disposable workspace to the child", async () => {
+    const workspace = mkdtempSync(join(realpathSync(tmpdir()), "relay-dashboard-workspace-"));
+    let run: Awaited<ReturnType<typeof start>> | undefined;
+    try {
+      writeFileSync(join(workspace, DISPOSABLE_PROFILE_CLONE_MARKER), "", { mode: 0o600 });
+      vi.stubEnv(RUNTIME_PROFILE_ENV, undefined);
+      vi.stubEnv(DISPOSABLE_PROFILE_WORKSPACE_ENV, workspace);
+      run = await start("process.exit(0);", { profile: "development", mode: "backend" });
+      assert.equal(await run.done, 0);
+      const env = (mocks.spawn.mock.calls[0][2] as SpawnOptions).env;
+      assert.equal(env?.[RUNTIME_PROFILE_ENV], "development");
+      assert.equal(env?.[DISPOSABLE_PROFILE_WORKSPACE_ENV], workspace);
+    } finally {
+      run?.children.forEach(child => { if (child.exitCode === null) child.kill("SIGKILL"); });
+      vi.unstubAllEnvs();
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
   it("explains how to start web without a backend and launches no children", async () => {
     const root = mkdtempSync(join(tmpdir(), "missing-backend-"));
     try {

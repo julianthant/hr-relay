@@ -469,6 +469,44 @@ identity, calls `FlushFileBuffers` and checks handle closure. Failed native hand
 allocations remain retained through the existing source-closure error. A successful native flush
 does not establish rename, journal-recovery or power-loss durability for Windows maintenance.
 
+### Dashboard preview runtime
+
+Launch a preview from the checkout with an existing private directory under the operating system's
+temporary directory and three distinct, unused ports. Set `preview_directory` to the canonical
+path of that private child directory.
+
+```sh
+npm run dashboard -- --profile preview --backend-port 45100 --lock-port 45101 \
+  --frontend-port 45102 --store-directory "$preview_directory"
+```
+
+The launcher passes the validated binding to the backend and Vite through the private
+`RELAY_PREVIEW_RUNTIME` launch environment. Each preview reserves its store and binds its own
+backend, lifetime lock, and frontend. Installed profile ports are reserved.
+
+Every folder a preview owns carries a marker file naming its kind: `.relay-preview-store` in the
+store, `.relay-preview-vite-cache` in its Vite cache and `.relay-preview-reservation` in its
+reservation. A disposable profile workspace carries `.relay-disposable-profile`. One check admits
+a store before the launcher reserves it or starts a process. The store must be a canonical
+absolute path under the temporary directory and cannot overlap an installed profile's application
+data. No ancestor up to the filesystem root may hold any of the four markers, wherever the
+temporary directory of the launch is. The store itself must be empty or carry the store marker. A
+store with another marker or with unmarked content is refused.
+The launcher refuses the port and store options unless the profile is `preview`.
+
+A preview backend is its own composition root, `src/backend/app/bootstrap/preview-dashboard.ts`.
+It holds the lifetime lock and serves the signed-out profile state on loopback. It mounts no other
+route, so it cannot read a credential, start a browser or start a run. It constructs no credential
+store, browser or worker. `tests/architecture/app/preview-root-isolation.test.ts` checks for
+construction in the root and in helpers reached during startup.
+
+A store serves one preview at a time. The launcher holds the reservation folder
+`<store>.preview-running` beside the store until both the backend and Vite have closed. A launcher
+that was killed leaves that folder behind, and the next launch names it in its refusal. Each
+preview gets a private Vite optimizer cache in the OS temporary directory. Neither folder is
+inside the store. On stop the launcher removes each of the two only while its marker still names
+that launch. Stop the preview before removing its store directory.
+
 ### Environment and private test inputs
 
 The secure bootstrap does not load `.env` or `.env.providers`. Provider families and their file

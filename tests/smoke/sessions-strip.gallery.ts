@@ -4,6 +4,8 @@ import type { Page } from "@playwright/test";
 import { STATE_RULES } from "../support/helpers/dashboard/smoke/state-rules.js";
 import { CATALOGUE } from "../support/helpers/dashboard/smoke/stories/catalogue.js";
 
+const openEnded = (page: Page) => page.getByRole("button", { name: /^Show \d+ ended$/ }).click();
+
 const measure = (page: Page) => page.evaluate(() => {
   const strip = document.querySelector<HTMLElement>("[data-session-strip]");
   const body = document.querySelector(".session-body");
@@ -37,7 +39,8 @@ for (const width of [1280, 1024]) {
     await strip.focus();
     await page.keyboard.press("ArrowRight");
     await expect.poll(async () => (await measure(page)).scrolled, { message: "the arrow keys scroll the row" }).toBeGreaterThan(0);
-    const retry = strip.getByRole("article").filter({ hasText: "Failed" }).getByRole("button", { name: "Retry" });
+    await openEnded(page);
+    const retry = strip.getByRole("article").filter({ hasText: "Failed" }).getByRole("button", { name: "Restart" });
     for (let presses = 0; presses < 40 && !(await retry.evaluate(button => button === document.activeElement)); presses += 1) await page.keyboard.press("Tab");
     await expect(retry, "Tab reaches a card past the edge").toBeFocused();
     await expect(retry).toBeInViewport({ ratio: 1 });
@@ -54,7 +57,8 @@ test("a 340px-high window (680px at 200% zoom) keeps the open panel's worker con
   await page.setViewportSize({ width: 1280, height: 340 });
   await mount("sessions/combination/all-states");
   expect((await measure(page)).bodyHeight, "the open panel shows its cards").toBeGreaterThan(100);
-  const retry = page.getByRole("group", { name: "Workers", exact: true }).getByRole("article").filter({ hasText: "Failed" }).getByRole("button", { name: "Retry" });
+  await openEnded(page);
+  const retry = page.getByRole("group", { name: "Workers", exact: true }).getByRole("article").filter({ hasText: "Failed" }).getByRole("button", { name: "Restart" });
   await retry.focus();
   await expect(retry).toBeInViewport({ ratio: 1 });
 });
@@ -72,8 +76,9 @@ for (const [id, retry] of [["sessions/toast/stack", false], ["sessions/toast/sta
     await page.waitForTimeout(600);
     expect(await STATE_RULES["toast-placement"].check({ page, storyId: id, story: entry.story, diagnostics, dialogShapes: new Map() })).toEqual([]);
     if (!retry) return;
-    const button = page.getByRole("group", { name: "Workers", exact: true }).getByRole("article").filter({ hasText: "Failed" }).getByRole("button", { name: "Retry" });
+    await openEnded(page);
+    const button = page.getByRole("group", { name: "Workers", exact: true }).getByRole("article").filter({ hasText: "Failed" }).getByRole("button", { name: "Restart" });
     await button.focus();
-    await expect(button, "Retry stays reachable beneath the stack").toBeInViewport({ ratio: 1 });
+    await expect(button, "Restart stays reachable beneath the stack").toBeInViewport({ ratio: 1 });
   });
 }
