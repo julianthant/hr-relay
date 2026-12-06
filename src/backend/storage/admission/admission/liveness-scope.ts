@@ -85,7 +85,7 @@ export function isFlatBackup(self: RuntimeAdmission): boolean { const r = record
 
 export function isInstallation(self: RuntimeAdmission): boolean { const r = recordOf(self); self.assertLive(); return r.scope === "installation"; }
 
-function assertReadLanePath(self: RuntimeAdmission, path: string): void {
+export function assertReadLanePath(self: RuntimeAdmission, path: string): void {
   const r = recordOf(self);
   self.assertLive();
   if (!r.authorityDatabasePaths.has(resolve(path))) throw new Error("read-lane-path-refused");

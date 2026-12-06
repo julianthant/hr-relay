@@ -112,7 +112,7 @@ function assertAuthorityDatabase(self: RuntimeAdmission, path: string): void {
   if (!r.authorityDatabasePaths.has(path === ":memory:" ? path : resolve(path))) throw new Error("runtime-admission: authority database path is outside admission");
 }
 
-export function assertReadOnlyAuthorityDatabase(self: RuntimeAdmission, path: string): void {
+function assertReadOnlyAuthorityDatabase(self: RuntimeAdmission, path: string): void {
   const r = recordOf(self);
   if (r.scope === "read-lane") { assertReadLanePath(self, path); return; }
   self.assertReadable();

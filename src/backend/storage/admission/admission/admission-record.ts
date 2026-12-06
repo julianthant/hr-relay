@@ -41,7 +41,7 @@ export interface AdmissionRecord {
   readonly stateRoot: string;
   readonly artifactRoot: string;
   readonly authorityDatabasePaths: ReadonlySet<string>;
-  readonly locator: RuntimeLocator | undefined;
+  readonly locator?: RuntimeLocator;
   readonly scope: AdmissionScope;
   readonly mode: "shared" | "exclusive" | "synthetic";
   released: boolean;

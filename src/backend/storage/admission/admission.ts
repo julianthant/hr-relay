@@ -34,7 +34,7 @@ import { assertCanonicalProfileBinding,assertExistingLogPair,assertLiveProfileDa
 import { createReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
 import { registerRuntimeAdmission,requireRuntimeAdmission } from "./admission-identity.js";
 import { assertCurrentProfileAccess,READ_LANE_MEMBERS,ReadLaneWriteRefusedError } from "./admission/liveness-scope.js";
-import { assertSyntheticDirectory,createChecks,stoppedControlBackupPath,type AdmissionChecks } from "./admission/path-checks.js";
+import { assertSyntheticDirectory, createChecks, stoppedControlBackupPath, type AdmissionChecks } from "./admission/path-checks.js";
 import { AuthorityBackupWriteName,bindRecord,within,type AdmissionAuthority,type AdmissionRecord,type AdmissionScope,type ReadyProfileUpgrade } from "./admission/admission-record.js";
 import { prepareVerifiedReadOnlyCopy } from "./copy-verifier.js";
 import { acquireInstallation,acquireStoppedProfileControlUpgrade,assertInstallationLease,assertStoppedMachineMaintenance,AuthorityRestoreInputSchema,fixedLayoutBindings,prepareFixedLayoutPublication,PROFILE_CUSTODY_PROOF,readProfilePublicationRegistry,requireStoppedControlProfileInventory,type AuthorityRestoreInput,type AuthorityRestoreVerifier,type ExclusiveInstallationLease,type ExistingAuthorityEvidence,type FixedLayoutPublication,type FreshInitializationWitness,type InstallationLease,type ProfilePublicationRead,type ProfileRestoreContext,type RuntimeLocator,type RuntimePair,type StoppedControlProfileInventory,type StoppedProfileControlUpgradeAdmission } from "./installation.js";
@@ -69,8 +69,8 @@ const startupRegistrationProofs = new WeakMap<StartupRegistrationProof, {
 /** A lifetime-bound, path-specific authority to open this installation's physical storage. */
 export class RuntimeAdmission {
   readonly #r: AdmissionRecord;
-  /** Storage scope and path checks. */
-  readonly checks: AdmissionChecks;
+  /** Storage scope and path checks; non-enumerable so strict schemas that read the admission's roots see no extra key. */
+  declare readonly checks: AdmissionChecks;
 
   private constructor(token: typeof issuanceToken, authority: AdmissionAuthority, stateRoot: string, artifactRoot: string,
     authorityDatabasePaths: readonly string[],
@@ -84,7 +84,7 @@ export class RuntimeAdmission {
       repairSchemaVersion: undefined, readyUpgrade, protectedSettingsUpgrade: undefined, flatBackup,
       locator: locator === undefined ? undefined : Object.freeze({ ...locator }) };
     bindRecord(this, this.#r);
-    this.checks = createChecks(this);
+    Object.defineProperty(this, "checks", { value: createChecks(this) });
     if (scope === "read-lane") {
       for (const [member, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(RuntimeAdmission.prototype))) {
         if (member === "constructor" || READ_LANE_MEMBERS.has(member)) continue;

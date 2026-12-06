@@ -41,6 +41,7 @@ const releasedAdmission = "runtime-admission: missing or released admission";
 const offlineRequired = "This offline operation is busy, expired or used. Your data is kept. (offline-maintenance-unissued)";
 
 type Call = readonly [method: string, args: readonly unknown[]];
+type AdmissionCallKey = keyof RuntimeAdmission | `checks.${keyof RuntimeAdmission["checks"]}`;
 type Outcome = Readonly<{ message: string }> | readonly [] | readonly [boolean | number | string];
 
 function conversionStatement(binding: { installationId: string; profileId: string }, sourceFingerprint: string,
@@ -100,7 +101,7 @@ function ordinaryCalls(stateRoot: string, processLockRoot: string, profileId: st
     reclassifyIncompleteProfileAsDraft: [profileId],
     assertStoppedIncompleteProfileInventory: [],
     requiresFlatStoreMigration: [],
-  } satisfies Partial<Record<keyof RuntimeAdmission, readonly unknown[]>>;
+  } satisfies Partial<Record<AdmissionCallKey, readonly unknown[]>>;
 }
 
 type OrdinaryMethod = keyof ReturnType<typeof ordinaryCalls>;
