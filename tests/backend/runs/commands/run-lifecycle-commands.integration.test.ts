@@ -196,7 +196,7 @@ async function openComposedDashboard() {
         const files = () => readdirSync(root).map(name => `${name}:${readFileSync(join(root, name)).subarray(0, 8).toString("hex")}`);
         const before = files();
         try { if (dashboard === undefined) await runtime.logout.close(); else await dashboard.stop(); }
-        catch (error) { throw new AggregateError([error], JSON.stringify({ referenced, before, after: files() })); }
+        catch (error) { throw new Error(`shutdown-artifacts ${JSON.stringify({ referenced, before, after: files() })}`, { cause: error }); }
         finally { await profile.close(); }
       },
     };
@@ -418,7 +418,7 @@ it("admits child-only Retry through the composed dashboard while keeping direct 
 
     releaseClaimedRuns(kernelDeps.lifecycle, claimedRuns);
     const referenced = new Set(database.readProfileResourceCustody().artifactReferences.map(ref => `${ref.sha256}.artifact`));
-    const unreferenced = readdirSync(context.admission.artifactRoot).filter(name => name.endsWith(".artifact") && !referenced.has(name))
+    const unreferenced = readdirSync(context.admission.artifactRoot).filter(name => name !== ".runtime-owner.json" && !referenced.has(name))
       .map(name => `${name}:${readFileSync(join(context.admission.artifactRoot, name)).subarray(0, 8).toString("hex")}`);
     assert.deepEqual(unreferenced, [], JSON.stringify([...referenced]));
   } finally {
