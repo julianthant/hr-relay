@@ -116,7 +116,7 @@ afterEach(cleanup);
 
     database.withAuthorityTransaction((authority) => {
       authority.notifications.create(NOTIFICATION);
-      assert.throws(() => database.commitWriteAttempt(ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT)), /injected nested outbox failure/);
+      assert.throws(() => database.writes.commitWriteAttempt(ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT)), /injected nested outbox failure/);
     });
 
     assert.deepEqual(database.authority.notifications.get(UUID_3), NOTIFICATION);
@@ -283,7 +283,7 @@ afterEach(cleanup);
     const fence = writeFenceFixtureInput(database, { intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT });
     const generationBefore = database.getMeta().authorityGeneration;
     assert.equal(database.authority.writeIntents.fenceAttempt(fence).state, "fenced");
-    database.commitWriteAttempt(ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT));
+    database.writes.commitWriteAttempt(ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT));
     const committedReplay = {
       intent: { ...WRITE_INTENT_ATTEMPTING, writeIntentId: UUID_8, currentAttemptId: UUID_6 },
       attempt: { ...WRITE_ATTEMPT, writeIntentId: UUID_8, writeAttemptId: UUID_6 },
@@ -303,7 +303,7 @@ afterEach(cleanup);
     assert.throws(() => database.authority.commandAudits.insert(COMMAND_AUDIT), /FOREIGN KEY constraint failed/);
     assert.throws(() => database.authority.dependencies.insert(DEPENDENCY_RECORD), /FOREIGN KEY constraint failed/);
     assert.throws(
-      () => database.commitWriteAttempt(ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT)),
+      () => database.writes.commitWriteAttempt(ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT)),
       /write intent .* does not exist/,
     );
     assert.equal(database.getMeta().authorityGeneration, 0);

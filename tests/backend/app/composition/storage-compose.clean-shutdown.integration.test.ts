@@ -27,7 +27,7 @@ it("keeps three verified shutdown backups for a signed-out person and preserves 
   const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "shutdown-retention-fixture" }, clock,
     undefined, undefined, undefined, boundProfileCredentials(f.admission));
   try {
-    const protectedBackup = await new AuthorityBackupService(f.admission, database, { directory }, clock).request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
+    const protectedBackup = await new AuthorityBackupService(f.admission, database.backup, { directory }, clock).request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
     database.close(); const source = readFileSync(f.path), credentials = readFileSync(credentialsPath);
     const manifest = protectedBackup.manifests[0]; assert.ok(manifest);
     const originalBackup = readFileSync(join(directory, manifest.backupFileName)), originalManifest = readFileSync(join(directory, `${manifest.backupFileName}.manifest.json`));

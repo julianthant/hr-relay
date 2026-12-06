@@ -138,7 +138,7 @@ export async function seedCheckClosureStore(options: Readonly<{ activeRuns?: boo
 
   runOwnedBy("0101", run => {
     const terminal = world.terminalSuccessRequest(database, run);
-    database.terminalizeSuccess(terminal.request, terminal.factoryAuthorization);
+    database.runLifecycle.terminalizeSuccess(terminal.request, terminal.factoryAuthorization);
     const settled = database.authority.runs.get(run.envelope.runId);
     const result = database.authority.runResults.get(run.envelope.runId);
     assert.ok(settled && result);
@@ -260,7 +260,7 @@ function commitWrite(database: AuthorityDatabase, path: string, clock: World["CL
   assert.ok(slot);
   assert.equal(database.authority.runs.claimNext({ workflow: separationsDescriptor.id, workerId: slot.workerId, now: ledger.fencedAt }).state, "claimed");
   assert.equal(fenceWriteFixture(database, { intent: fixture.intent, attempt: fixture.attempt }).state, "fenced");
-  database.commitWriteAttempt(fixture.commit, { ...atomicWriteCheckpoint(fixture.commit),
+  database.writes.commitWriteAttempt(fixture.commit, { ...atomicWriteCheckpoint(fixture.commit),
     descriptorVersion: separationsDescriptor.version, contractFingerprint: separationsDescriptor.contractFingerprint });
 }
 

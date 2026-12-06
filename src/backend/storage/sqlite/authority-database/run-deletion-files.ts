@@ -10,8 +10,11 @@ import { sqliteChanges } from "../authority-connection.js";
 import type { AuthorityLifecycleHooks } from "../authority-repositories.js";
 import { NativeCommandAuditSchema, commandFromRow, settledRunDeletionIds } from "../command-record-row.js";
 import { deletedRunFromRow } from "../deleted-run-row.js";
-import type { deletionArtifactValues } from "../native-run-deletion.js";
+import { deletionArtifactValues } from "../native-run-deletion.js";
 import { nativeOrdinaryRecordFromRow } from "../native-record-row.js";
+import { authorityWrite } from "./transaction-scope.js";
+import { validateAuthorityRecordSchemas } from "../authority-stored-rows.js";
+import type { SessionReader } from "./session.js";
 
 export type RunDeletionFileConnection = Readonly<{
   prepare: DatabaseSync["prepare"];
@@ -99,4 +102,16 @@ export function settleRunDeletionFiles(connection: RunDeletionFileConnection, in
   const request = z.strictObject({ runIds: z.array(RunIdSchema), commandId: CommandIdSchema }).parse(input);
   settleCommittedRunDeletionFiles(connection, request.runIds.map(runId => ({ runId, commandId: request.commandId })));
   return "complete";
+}
+
+export function bindRunDeletionFileConnection(session: SessionReader<"admission" | "database" | "lifecycleHooks" | "transactionConnection" | "transactionState">): RunDeletionFileConnection {
+  return {
+    prepare: sql => session().database.prepare(sql),
+    admission: () => session().admission,
+    transactionDepth: () => session().transactionState.depth,
+    validateRecordSchemas: () => validateAuthorityRecordSchemas(session().database),
+    artifactValues: (table, row) => deletionArtifactValues(session().database, table, row),
+    afterFileRemoved: event => { session().lifecycleHooks?.afterDeletionFileRemoved?.(event); },
+    write: work => authorityWrite(session().transactionConnection, "deleted_runs", work),
+  };
 }

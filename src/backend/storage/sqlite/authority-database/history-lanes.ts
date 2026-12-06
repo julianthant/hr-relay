@@ -9,9 +9,11 @@ import { sameDirectory, type DirectoryIdentity } from "../../configuration/crede
 import { fileStatus } from "../../file-identity.js";
 import { privatePathRejects } from "../../private-path.js";
 import type { AuthorityDatabase } from "../authority-database.js";
-import type { createDashboardSnapshotQuery } from "../authority-dashboard-snapshot.js";
-import type { AuthorityDatabaseOpenModeSchema } from "../authority-connection.js";
+import { createDashboardSnapshotQuery } from "../authority-dashboard-snapshot.js";
+import { type AuthorityDatabaseOpenModeSchema, readIntPragma, readTextPragma } from "../authority-connection.js";
 import { historyArchivePath } from "../isolated-history-store.js";
+import { validateExternalQuerySources, withOwnReadSnapshot } from "./read-snapshots.js";
+import type { SessionReader } from "./session.js";
 
 const SQLITE_DEFAULT_AUTOCHECKPOINT_PAGES = 1000;
 
@@ -157,4 +159,40 @@ export function retainDashboardReadSource(
   const reader = Symbol();
   connection.state.readSources.add(reader);
   return () => { connection.state.readSources.delete(reader); };
+}
+
+export function bindHistoryLaneConnection(session: SessionReader<"admission" | "assertOpen" | "database" | "historyLanes" | "openHistoryReader" | "openMode" | "openedFileIdentity" | "owner" | "path" | "readSnapshotConnection">): HistoryLaneConnection {
+  return {
+    get state() { return session().historyLanes; },
+    get database() { return session().owner; },
+    admission: () => session().admission,
+    path: () => session().path,
+    fileIdentity: () => session().openedFileIdentity,
+    openMode: () => session().openMode,
+    assertOpen: () => session().assertOpen(),
+    openReader: mode => session().openHistoryReader(mode),
+    exec: sql => session().database.exec(sql),
+    prepare: sql => session().database.prepare(sql),
+    nativeOpen: () => session().database.isOpen,
+    writableWal: () => readIntPragma(session().database, "query_only") === 0 && readTextPragma(session().database, "journal_mode") === "wal",
+    createTimelineQuery: () => createDashboardSnapshotQuery(session().database, session().admission.profileBinding, read => withOwnReadSnapshot(session().readSnapshotConnection, () => {
+      validateExternalQuerySources(session().readSnapshotConnection, "original");
+      return read();
+    })),
+  };
+}
+
+export function bindHistory(session: SessionReader<"historyLaneConnection">) {
+  return {
+    dashboardHistory: (): AuthorityDatabase => dashboardHistory(session().historyLaneConnection),
+    readLaneHistory: (archive: ReadLaneArchive | undefined): AuthorityDatabase => readLaneHistory(session().historyLaneConnection, archive),
+    createReadLaneTimelineQuery: (): ReturnType<typeof createDashboardSnapshotQuery> => createReadLaneTimelineQuery(session().historyLaneConnection),
+    holdCheckpointCustody: (): () => void => holdCheckpointCustody(session().historyLaneConnection),
+    autoCheckpointPages: (): number => autoCheckpointPages(session().historyLaneConnection),
+    timelineCursorOffset: (): number => timelineCursorOffset(session().historyLaneConnection),
+    assertOpenedByExclusive: (admission: RuntimeAdmission): void => {
+      assertOpenedByExclusive(session().historyLaneConnection, admission);
+  },
+    retainDashboardReadSource: (admission: RuntimeAdmission, identity: Readonly<z.infer<typeof FileIdentitySchema>>): () => void => retainDashboardReadSource(session().historyLaneConnection, admission, identity),
+  } as const;
 }

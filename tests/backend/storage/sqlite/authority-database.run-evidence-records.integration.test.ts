@@ -89,7 +89,7 @@ describe("run evidence records reached through authority and withAuthorityTransa
     assert.equal(database.authority.runResults.getInitialSettlement(RUN_ID), undefined);
     assert.throws(() => database.authority.runResults.refreshedSettlementVersion(OTHER_RUN_ID), /receipt-current-settlement-unavailable/u);
     const terminal = terminalSuccessRequest(database, run);
-    const report = database.terminalizeSuccess(terminal.request, terminal.factoryAuthorization);
+    const report = database.runLifecycle.terminalizeSuccess(terminal.request, terminal.factoryAuthorization);
     const version = report.authorization.expectedVersion + 1;
     const result = database.authority.runResults.get(RUN_ID);
     assert.ok(result);

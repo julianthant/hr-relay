@@ -94,7 +94,7 @@ export async function createProfileSessionWorld() {
             input.clock ?? systemClock, undefined, undefined, undefined, credentialsFor(owner));
           databases.set(profileId, database);
         }
-        return { source: database.capturePendingLogoutSource(), intentFailed(error): never { throw error; } };
+        return { source: database.logout.capturePendingLogoutSource(), intentFailed(error): never { throw error; } };
       },
       prepareLogoutContinuation() {},
       completedLogout: operationId => completed.get(operationId),
@@ -105,7 +105,7 @@ export async function createProfileSessionWorld() {
       const operation = LogoutOperationSchema.parse(JSON.parse(readFileSync(join(machineRoot, "machine", "operations", `${operationId}.json`), "utf8")));
       const database = databases.get(operation.profileId);
       if (database === undefined) throw new Error("profile-session-world logout native source missing");
-      const stopped = await database.settlePendingLogout(machine, operation, { browserClosure: profileBrowserClosure, recover: reconcileStoppedLogout });
+      const stopped = await database.logout.settlePendingLogout(machine, operation, { browserClosure: profileBrowserClosure, recover: reconcileStoppedLogout });
       await stopped.complete();
       completed.set(operationId, { profileId: operation.profileId, epoch: operation.sessionGeneration + 1 });
       stopped.dispose();

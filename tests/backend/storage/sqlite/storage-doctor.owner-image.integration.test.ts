@@ -53,14 +53,14 @@ it("keeps a normal report when a live checkpoint or write hits every active-auth
   const f = await fixture();
   journalWrite(f);
   const census = checkpointDuringSnapshotRead(f);
-  const baseline = await doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore, f.database);
+  const baseline = await doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore, f.database.backup);
   assert.equal(baseline.authority.state, "healthy");
   assert.equal(baseline.spanAuthority.state, "reconciled");
   vi.restoreAllMocks();
   assert.ok(census.snapshots >= 1, `the owner image is read (saw ${String(census.snapshots)})`);
   for (let raceAt = 1; raceAt <= census.snapshots; raceAt += 1) {
     const race = checkpointDuringSnapshotRead(f, raceAt);
-    const report = await doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore, f.database);
+    const report = await doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore, f.database.backup);
     assert.equal(report.authority.state, "healthy", `snapshot read ${String(raceAt)}`);
     assert.equal(report.spanAuthority.state, "reconciled");
     assert.equal(race.raced, true);
@@ -69,7 +69,7 @@ it("keeps a normal report when a live checkpoint or write hits every active-auth
 });
 
 async function backupChangedDuringRead(f: Fixture, owner: Fixture["database"] | undefined) {
-  const service = new AuthorityBackupService(f.admission, f.database, { directory: f.options.backupDirectory }, systemClock);
+  const service = new AuthorityBackupService(f.admission, f.database.backup, { directory: f.options.backupDirectory }, systemClock);
   const taken = await service.request({ trigger: "schema-migration", requiredGeneration: f.database.getMeta().authorityGeneration });
   const manifest = taken.manifests.at(-1);
   assert.ok(manifest);
@@ -111,7 +111,7 @@ async function backupChangedDuringRead(f: Fixture, owner: Fixture["database"] | 
 it("reports the same invalid backup when the backup changes during its read with or without an owner", async () => {
   const f = await fixture();
   const withoutOwner = await backupChangedDuringRead(f, undefined);
-  const withOwner = await backupChangedDuringRead(f, f.database);
+  const withOwner = await backupChangedDuringRead(f, f.database.backup);
   assert.deepEqual(withOwner, withoutOwner);
   assert.deepEqual(withoutOwner, { backup: "invalid", code: "backup-invalid", candidate: "invalid", candidateCode: "backup-invalid" });
 });
@@ -142,7 +142,7 @@ function corruptTablePage(path: string): void {
 it("still reports an unhealthy authority when a live page is corrupt", async () => {
   const f = await fixture();
   corruptTablePage(f.options.authorityPath);
-  for (const owner of [undefined, f.database]) {
+  for (const owner of [undefined, f.database.backup]) {
     const report = await doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore, owner);
     assert.notEqual(report.authority.state, "healthy");
     const observation = await new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, owner).run(context);
@@ -175,7 +175,7 @@ function duringBindingRead(effect: () => void) {
 
 it("keeps a verified backup restore-eligible when a checkpoint lands during the binding read", async () => {
   const f = await fixture();
-  const service = new AuthorityBackupService(f.admission, f.database, { directory: f.options.backupDirectory }, systemClock);
+  const service = new AuthorityBackupService(f.admission, f.database.backup, { directory: f.options.backupDirectory }, systemClock);
   const taken = await service.request({ trigger: "schema-migration", requiredGeneration: f.database.getMeta().authorityGeneration });
   assert.ok(taken.manifests[0]);
   const race = duringBindingRead(() => {
@@ -183,7 +183,7 @@ it("keeps a verified backup restore-eligible when a checkpoint lands during the 
     const live = new DatabaseSync(f.options.authorityPath);
     try { live.exec("PRAGMA busy_timeout=2000; PRAGMA wal_checkpoint(TRUNCATE)"); } finally { live.close(); }
   });
-  const report = await doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore, f.database);
+  const report = await doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore, f.database.backup);
   assert.equal(race.fired, true);
   const candidate = report.restoreCandidates.find(entry => entry.state === "verified-compatible");
   if (candidate === undefined || candidate.state !== "verified-compatible") throw new Error("verified-backup-missing");
@@ -192,7 +192,7 @@ it("keeps a verified backup restore-eligible when a checkpoint lands during the 
 
 it("rejects the pass as changed when another database is renamed onto the path during the binding read", async () => {
   const f = await fixture();
-  const service = new AuthorityBackupService(f.admission, f.database, { directory: f.options.backupDirectory }, systemClock);
+  const service = new AuthorityBackupService(f.admission, f.database.backup, { directory: f.options.backupDirectory }, systemClock);
   const taken = await service.request({ trigger: "schema-migration", requiredGeneration: f.database.getMeta().authorityGeneration });
   assert.ok(taken.manifests[0]);
   const replacement = `${f.options.authorityPath}.replacement`;
@@ -200,7 +200,7 @@ it("rejects the pass as changed when another database is renamed onto the path d
     copyFileSync(f.options.authorityPath, replacement);
     renameSync(replacement, f.options.authorityPath);
   });
-  await assert.rejects(doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore, f.database),
+  await assert.rejects(doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore, f.database.backup),
     (error: unknown) => error instanceof StorageDoctorObservationChangedError);
   assert.equal(race.fired, true);
 });

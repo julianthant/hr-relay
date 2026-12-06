@@ -173,7 +173,7 @@ describe("write fence claim admission", () => {
     const rollbackFault = new Error("injected rollback fault");
     faultNative(sql => sql === "ROLLBACK", rollbackFault, () => { h.clock.advanceMonotonic(51); });
     let caught: unknown;
-    try { h.database.assertCurrentExecution({ runId: run.envelope.runId, claim }); }
+    try { h.database.runLifecycle.assertCurrentExecution({ runId: run.envelope.runId, claim }); }
     catch (error) { caught = error; } finally { vi.restoreAllMocks(); }
     assert.ok(caught instanceof WorkerControlRefusal && caught.message === "worker-execution-lost");
     assert.deepEqual(slowOperations, [], "no slow-operation event after owner loss");

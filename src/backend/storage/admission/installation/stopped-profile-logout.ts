@@ -147,7 +147,7 @@ class StoppedProfileLogout {
       const operationPath = join(locator.stateRoot, "machine", "operations", `${operation.operationId}.json`), publicationPath = join(control, "profile-publication.json");
       let removed = lstatMaybe(operationPath) === undefined;
       const guard = () => {
-        assertStoppedLogoutMaintenance(owner, restore, readLocator); source.assertPendingLogoutCompletion(admission, operation);
+        assertStoppedLogoutMaintenance(owner, restore, readLocator); source.logout.assertPendingLogoutCompletion(admission, operation);
         if (removed ? lstatMaybe(operationPath) !== undefined : canonicalJsonStringify(readProfileEvidence(operationPath, LogoutOperationSchema)) !== canonicalJsonStringify(operation)) fail("profile-logout-completion-operation-changed");
       };
       guard();
@@ -186,7 +186,7 @@ class StoppedProfileLogout {
         if (!(source instanceof AuthorityDatabase)) fail("profile-logout-native-publication-owner-required");
         const next = LogoutOperationSchema.parse(input);
         if (Buffer.byteLength(JSON.stringify(next)) > 1_048_576) fail("profile-logout-settlement-evidence-too-large");
-        source.assertPendingLogoutPublication(admission, next);
+        source.logout.assertPendingLogoutPublication(admission, next);
         const path = join(locator.stateRoot, "machine", "operations", `${expected.operationId}.json`);
         assertSettlementTransition(path, expected, next);
         const document = readRegistry(false), row = document.profiles.find(profile => profile.profileId === expected.profileId);

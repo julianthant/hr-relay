@@ -319,7 +319,7 @@ function claimOf(run: RunRecord): { workerId: string; claimGeneration: number } 
 
 function terminalizeFailed(context: SeedContext, run: RunRecord, seed: number): void {
   const now = run.envelope.enqueuedAt;
-  context.database.terminalizeFailure(personLookupDescriptor, {
+  context.database.runLifecycle.terminalizeFailure(personLookupDescriptor, {
     failure: {
       failureId: uuidOf(ID_SPACE.failure + seed),
       fingerprint: FAILURE_FINGERPRINT,
@@ -392,7 +392,7 @@ export function terminalizeDone(context: SeedContext, run: RunRecord, now = run.
     context.clock,
   );
   const result = built.record;
-  context.database.terminalizeSuccess({
+  context.database.runLifecycle.terminalizeSuccess({
     result,
     authorization: {
       kind: "done",

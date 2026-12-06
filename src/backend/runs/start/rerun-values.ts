@@ -32,7 +32,7 @@ import { serveRunProjection, type ServedRunProjection } from "../projections/ser
 
 export interface RerunValuesDependencies {
   readonly reader: { read(runId: string): RunExistence };
-  readonly database: Pick<AuthorityDatabase, "authority" | "withAuthorityReadSnapshot"> & Partial<Pick<AuthorityDatabase, "evidenceSchemaHash">>;
+  readonly database: Pick<AuthorityDatabase, "authority" | "withAuthorityReadSnapshot"> & { readonly runLifecycle?: Pick<AuthorityDatabase["runLifecycle"], "evidenceSchemaHash"> };
   readonly descriptors: { resolve(workflow: string): AnyWorkflowDescriptor | undefined };
   readonly executions?: (runId: string) => readonly Readonly<{
     nodeId: string; attempt: number; startedAt?: string; endedAt?: string;
@@ -213,7 +213,7 @@ export function readRerunValues(deps: RerunValuesDependencies, input: unknown): 
   | { state: "available"; snapshot: ServedRunProjection<RerunValuesSnapshot> } {
   const request = RerunValuesRequestSchema.parse(input);
   try {
-    const schemaReader = rerunEvidenceReader(deps.database.evidenceSchemaHash?.bind(deps.database));
+    const schemaReader = rerunEvidenceReader(deps.database.runLifecycle?.evidenceSchemaHash.bind(deps.database.runLifecycle));
     return deps.database.withAuthorityReadSnapshot(() => {
       const existence = RunExistenceSchema.parse(deps.reader.read(request.runId));
       if (existence.state === "deleted") refuse("target-deleted");

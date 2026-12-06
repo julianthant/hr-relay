@@ -46,10 +46,10 @@ it("reads retained predecessor Separations values, warnings and fresh plans with
         return currentHash;
       };
       invalidReaders.push(invalidReader);
-      assert.deepEqual(readRerunValues({ database: { ...database, evidenceSchemaHash: invalidReader }, reader, descriptors }, request),
+      assert.deepEqual(readRerunValues({ database: { ...database, runLifecycle: { evidenceSchemaHash: invalidReader } }, reader, descriptors }, request),
         { state: "refused", code: "source-invalid" }, defect);
     }
-    const certified = { ...database, evidenceSchemaHash: schemaReader };
+    const certified = { ...database, runLifecycle: { evidenceSchemaHash: schemaReader } };
     const values = readRerunValues({ database: certified, reader, descriptors }, request);
     assert.equal(values.state, "available"); if (values.state !== "available") throw new Error("certified-rerun-values-refused");
     const settled = f.writes.find(intent => intent.status === "committed"); assert.ok(settled);

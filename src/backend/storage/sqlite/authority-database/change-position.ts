@@ -1,8 +1,10 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { AuthorityTableNameSchema, CHANGE_LOG_TABLE, type AuthorityTableName } from "../../../../models/config/authority.js";
-import { CHANGE_LOG_RETAINED_ENTRIES, type ChangeLogReader, type readAuthorityChanges } from "../authority-change-admission.js";
-import { AuthorityMetaSchema, type MetaRowSchema } from "../authority-connection.js";
+import { CHANGE_LOG_RETAINED_ENTRIES, type ChangeLogReader, readAuthorityChanges, changeLogHighWater } from "../authority-change-admission.js";
+import { AuthorityMetaSchema, type MetaRowSchema, readIntPragma, readMetaRow } from "../authority-connection.js";
+import { validateExternalQuerySources, withReadSnapshot } from "./read-snapshots.js";
+import type { SessionReader } from "./session.js";
 
 type CapturedChangeKey = Readonly<{ changeLogSeq: number; schemaCookie: number }>;
 
@@ -211,4 +213,35 @@ export function trackAuthorityRuns(
       return runRevision;
     });
   };
+}
+
+export function bindChangePositionConnection(session: SessionReader<"assertOpen" | "capturedChangeKey" | "changePosition" | "database" | "nativeClosureState" | "pollCapturedChangeKey" | "readSnapshotConnection" | "readSnapshotState" | "transactionState">): ChangePositionConnection {
+  return {
+    get state() { return session().changePosition; },
+    assertOpen: () => session().assertOpen(),
+    nativeOpen: () => !session().nativeClosureState.closed && session().database.isOpen,
+    inTransaction: () => session().database.isTransaction,
+    mode: () => session().transactionState.mode,
+    highWater: () => changeLogHighWater(session().database),
+    schemaCookie: () => readIntPragma(session().database, "schema_version"),
+    dataVersion: () => readIntPragma(session().database, "data_version"),
+    prepare: sql => session().database.prepare(sql),
+    readChanges: (after, limit) => readAuthorityChanges(session().database, after, limit),
+    readMetaRow: () => readMetaRow(session().database),
+    readSnapshot: read => withReadSnapshot(session().readSnapshotConnection, read),
+    validateChanges: () => validateExternalQuerySources(session().readSnapshotConnection),
+    capturedKey: () => session().capturedChangeKey(),
+    pollCapturedKey: () => session().pollCapturedChangeKey(),
+    temporaryProjectionChanges: () => session().readSnapshotState.temporaryProjectionChanges,
+  };
+}
+
+export function bindChanges(session: SessionReader<"changePositionConnection">) {
+  return {
+    readChangeInterval: (since: number, tables: readonly AuthorityTableName[], ignoreSettingsCommands = false): Readonly<{ through: number; clear: boolean }> => readChangeInterval(session().changePositionConnection, since, tables, ignoreSettingsCommands),
+    capturedChangeKey: (): Readonly<{ changeLogSeq: number; schemaCookie: number }> => capturedChangeKey(session().changePositionConnection),
+    pollCapturedChangeKey: (): ReturnType<typeof capturedChangeKey> => pollCapturedChangeKey(session().changePositionConnection),
+    trackAuthorityTables: (tables: readonly AuthorityTableName[], mode: "validated" | "poll-hint" = "validated"): () => number | undefined => trackAuthorityTables(session().changePositionConnection, tables, mode),
+    trackAuthorityRuns: (tables: readonly AuthorityTableName[]): () => ((id: string) => number) | undefined => trackAuthorityRuns(session().changePositionConnection, tables),
+  } as const;
 }

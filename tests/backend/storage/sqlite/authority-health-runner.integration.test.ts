@@ -70,7 +70,7 @@ describe("credential presence doctor", () => {
 describe("authority.health readiness pass", () => {
   it("does not verify retained backups", async () => {
     const f = await fixture();
-    const backups = await new AuthorityBackupService(f.admission, f.database, { directory: f.options.backupDirectory })
+    const backups = await new AuthorityBackupService(f.admission, f.database.backup, { directory: f.options.backupDirectory })
       .request({ trigger: "schema-migration", requiredGeneration: f.database.getMeta().authorityGeneration });
     const manifest = backups.manifests[0];
     assert.ok(manifest !== undefined);

@@ -272,7 +272,7 @@ it("serves run routes and the stream panel through the composed navigation lane"
   assert.equal(running.state, "applied");
   const failure = { ...failureRecordOf({ seed: 41, code: "CRM_UNAVAILABLE" }), runId: failedId, traceId: queued.envelope.traceId,
     nodeId: "crm-dates", taskId: "crm/read-onboarding-dates", occurredAt: NOW };
-  database.terminalizeFailure(personLookupDescriptor, { failure, authorization: {
+  database.runLifecycle.terminalizeFailure(personLookupDescriptor, { failure, authorization: {
     kind: "failed", runId: failedId, workflowId: workflow, attempt, claim, authorizedAt: NOW,
     descriptorVersion: queued.envelope.descriptorVersion, contractFingerprint: queued.envelope.contractFingerprint,
     expectedVersion: running.run.version, failureId: failure.failureId,

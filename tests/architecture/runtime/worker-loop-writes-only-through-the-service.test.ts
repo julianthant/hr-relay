@@ -20,13 +20,17 @@ function ancestor(node: ts.Node, predicate: (candidate: ts.Node) => boolean): bo
 }
 
 function repositoryMutator(declaration: ts.Declaration | undefined): boolean {
-  if (declaration === undefined || !(ts.isMethodSignature(declaration) || ts.isMethodDeclaration(declaration))) return false;
+  if (declaration === undefined) return false;
   const file = repoRelative(declaration.getSourceFile().fileName);
-  const name = declaration.name.getText();
-  return MUTATORS.has(name) && ancestor(declaration, (node) =>
-    (file === "src/backend/storage/sqlite/authority-repositories.ts" && ts.isTypeAliasDeclaration(node) && node.name.text === "RunRepository")
-    || (file === "src/backend/storage/sqlite/authority-database.ts" && ts.isClassDeclaration(node) && node.name?.text === "AuthorityDatabase"
-      && ["terminalizeFailure", "terminalizeSuccess"].includes(name)));
+  if (file === "src/backend/storage/sqlite/authority-repositories.ts" && ts.isMethodSignature(declaration)) {
+    return MUTATORS.has(declaration.name.getText())
+      && ancestor(declaration, node => ts.isTypeAliasDeclaration(node) && node.name.text === "RunRepository");
+  }
+  if (file !== "src/backend/storage/sqlite/authority-database/execution-binding.ts") return false;
+  const property = ts.isPropertyAssignment(declaration) ? declaration
+    : ts.isArrowFunction(declaration) && ts.isPropertyAssignment(declaration.parent) ? declaration.parent : undefined;
+  return property !== undefined && ["terminalizeFailure", "terminalizeSuccess"].includes(property.name.getText())
+    && ancestor(property, node => ts.isFunctionDeclaration(node) && node.name?.text === "bindRunLifecycle");
 }
 
 function audit(extraSource?: string): readonly string[] {
@@ -87,12 +91,12 @@ describe("worker-loop-writes-only-through-the-service", () => {
         repositories.runs.transition({});
         const resume = repositories.runs.resume;
         resume({});
-        database.terminalizeSuccess({});
+        database.runLifecycle.terminalizeSuccess({});
       }
     `);
     assert.ok(violations.some((entry) => entry.includes("repositories.runs.transition")));
     assert.ok(violations.some((entry) => entry.includes("resume({})")));
-    assert.ok(violations.some((entry) => entry.includes("database.terminalizeSuccess")));
+    assert.ok(violations.some((entry) => entry.includes("database.runLifecycle.terminalizeSuccess")));
   });
 
   it("keeps the worker capability closed to seven mutations and two execution reads", () => {

@@ -62,7 +62,7 @@ interface AdmissionLifecycle {
 export function admitDelegation(dependencies: RunRecordServiceDependencies, batch: ChildRunBatchContext,
   suppliedPlans: readonly DelegationPlan<AnyWorkflowRef>[], lifecycle: AdmissionLifecycle) {
   batch.signal.throwIfAborted();
-  const schemaReader = dependencies.database.evidenceSchemaHash?.bind(dependencies.database);
+  const schemaReader = dependencies.database.runLifecycle.evidenceSchemaHash?.bind(dependencies.database);
   return dependencies.database.withAuthorityTransaction(repositories => {
     const nodes = descriptorRuntimeNodes(batch.descriptor);
     if (!nodes.includes(batch.owner)) throw new Error("delegation-owner-binding-mismatch");
@@ -475,7 +475,7 @@ function authenticateObservationOrigins(repositories: AuthorityRepositories, des
 function reusableDelegationRead(repositories: AuthorityRepositories, dependencies: RunRecordServiceDependencies,
   manifest: z.infer<typeof DelegationManifestSchema>, planned: DelegationPlan<AnyWorkflowRef>["children"][number],
   target: AnyWorkflowDescriptor) {
-  const schemaReader = dependencies.database.evidenceSchemaHash?.bind(dependencies.database);
+  const schemaReader = dependencies.database.runLifecycle.evidenceSchemaHash?.bind(dependencies.database);
   if (planned.sourceRecordIds === undefined) return undefined;
   const group = repositories.dependencies.authenticateGroup(manifest);
   const sourceIndex = group.invocation.children.findIndex(source => source.canonicalInputFingerprint === planned.canonicalInputFingerprint

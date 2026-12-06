@@ -52,7 +52,7 @@ export function createActivitySelectionService<ReadContext = never>(input: {
   const {encode,decode}=createActivitySnapshotSigner(ActivitySnapshotIdentitySchema,"as1",clock,input.signingKey);
   function* select(from:string, to:string, selected:z.infer<typeof ActivitySnapshotIdentitySchema> | undefined, context:ReadContext | undefined, chunked:boolean): Generator<void, ActivityReportSelection, void> {
     ActivityRangeSchema.parse({from,to});
-    const authorityGeneration=database.getMeta().authorityGeneration,sourceIdentity=input.sourceIdentity??database.getSourceDatabaseIdentity();
+    const authorityGeneration=database.getMeta().authorityGeneration,sourceIdentity=input.sourceIdentity??database.backup.getSourceDatabaseIdentity();
     if(selected!==undefined&&(selected.from!==from||selected.to!==to||selected.sourceIdentity!==sourceIdentity||selected.authorityGeneration!==authorityGeneration))throw new ActivitySnapshotError("ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH");
     const generatedAt=selected?.generatedAt??clock.now().toISOString();
     const report = chunked && input.chunks !== undefined ? yield* input.chunks(from,to,generatedAt,context) : input.read(from,to,generatedAt,context);

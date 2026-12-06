@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { initialSettingsFileRecord } from "../../../../models/config/settings.js";
 import { ConfigSnapshotRecordSchema, type ConfigSnapshotRecord } from "../../../../models/config/snapshot.js";
-import type { CommandAuditRecordSchema, CommandRequestSchema } from "../../../../rules/commands/commands.js";
+import { CommandAuditRecordSchema, CommandRequestSchema } from "../../../../rules/commands/commands.js";
 import { capturedInstantClock, type Clock } from "../../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
@@ -12,10 +12,11 @@ import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../../so
 import { readMetaRow } from "../authority-connection.js";
 import { authorityContentFingerprint, inspectOpenDatabase } from "../authority-inspection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
-import { assertFixedLayoutPublications, fixedLayoutAppSettings, fixedLayoutChangedAuthorityTables, fixedLayoutSettingsSnapshots,
-  fixedLayoutUnchangedAuthorityFingerprint, FixedLayoutSettingsSnapshotRowSchema } from "../authority-upgrades.js";
+import { assertFixedLayoutPublications, fixedLayoutAppSettings, fixedLayoutChangedAuthorityTables, fixedLayoutSettingsSnapshots, fixedLayoutUnchangedAuthorityFingerprint, FixedLayoutSettingsSnapshotRowSchema } from "../authority-upgrades.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../migrations.js";
 import { withAuthorityDatabaseReadOnly } from "../readonly-authority-snapshot.js";
+import { withReadSnapshot } from "./read-snapshots.js";
+import type { AuthoritySession } from "./session.js";
 
 type ActivationResult = "prestate" | "committed";
 type SettingsRepositories = Readonly<{
@@ -189,4 +190,16 @@ export function classifyFixedLayoutActivation(connection: ActivationConnection, 
     if (retain) throw retainAuthoritySourceClosure([error], { admission: copy });
     throw error;
   } finally { if (!retain) copy.release(); }
+}
+
+export function classifySessionLayout(
+  session: Pick<AuthoritySession, "assertOpen" | "admission" | "database" | "path" | "readSnapshotConnection" | "nativeRows">,
+  intent: FixedLayoutActivation, verifiedBackupPath: string, startup = false,
+): "prestate" | "committed" {
+  session.assertOpen();
+  return classifyFixedLayoutActivation({
+    admission: session.admission, database: session.database, path: session.path, readSnapshot: work => withReadSnapshot(session.readSnapshotConnection, work),
+    readCommand: id => session.nativeRows.readRecord("commands", id, CommandRequestSchema),
+    readCommandAudit: id => session.nativeRows.readRecord("command_audits", id, CommandAuditRecordSchema),
+  }, intent, verifiedBackupPath, startup);
 }

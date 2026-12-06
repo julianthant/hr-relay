@@ -526,7 +526,7 @@ describe("selected Analytics population", () => {
     expect(() => f.service.readSelected({ ...range, to: "2026-10-02" }, selected.snapshot.token)).toThrow(expect.objectContaining({ code: "ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH" }));
     expect(() => f.service.read({ from: "bad", to: range.to })).toThrow(ActivityPopulationError);
     expect(() => createActivityPopulationService(f.input).exportSelected(range, selected.snapshot.token)).toThrow(expect.objectContaining({ code: "ACTIVITY_SNAPSHOT_INVALID_OR_EXPIRED" }));
-    const spy = vi.spyOn(f.database, "getSourceDatabaseIdentity").mockReturnValue("b".repeat(64));
+    const spy = vi.spyOn(f.database.backup, "getSourceDatabaseIdentity").mockReturnValue("b".repeat(64));
     expect(() => f.service.readSelected(range, selected.snapshot.token)).toThrow(expect.objectContaining({ code: "ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH" })); spy.mockRestore();
     f.database.authority.runs.enqueue(runRecordOf({ seed: 2, enqueuedAt: at, dryRun: true }));
     expect(() => f.service.readSelected(range, selected.snapshot.token)).toThrow(expect.objectContaining({ code: "ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH" }));

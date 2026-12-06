@@ -87,8 +87,8 @@ it("admits a store written by the pre-initials build as retired history without 
         try {
           const owner = { kind: "run-input" as const, id: f.run.envelope.runId }, fresh = await assertGenerationMoved();
           assert.equal(fresh, deriveSchemaHash(descriptor.canonicalInput, "output")); assert.notEqual(fresh, stored);
-          assert.equal(database.evidenceSchemaHash(owner, f.run.input, stored, fresh), stored);
-          assert.throws(() => database.evidenceSchemaHash(owner, { ...f.run.input, parsed: { ...f.run.input.parsed, protectedBindings: [] } }, stored, fresh), /source-changed/u);
+          assert.equal(database.runLifecycle.evidenceSchemaHash(owner, f.run.input, stored, fresh), stored);
+          assert.throws(() => database.runLifecycle.evidenceSchemaHash(owner, { ...f.run.input, parsed: { ...f.run.input.parsed, protectedBindings: [] } }, stored, fresh), /source-changed/u);
           assert.throws(() => admission.assertEvidenceSchemaConversion({ ...record, evidenceSchemaMac: "0".repeat(64) }), /seal-invalid/u);
           assert.deepEqual(createReceiptService({ database, runReader: testRunService(database, CLOCK), descriptors: [descriptor] }).ensureReceipt(f.run.envelope.runId), f.receipt);
           assert.deepEqual(frozenRows(f.path), before);
@@ -160,7 +160,7 @@ async function assertGenerationOneStillVerifies(f: PredecessorStore, record: Awa
     if (intent.status !== "committed") throw new Error("fixture-completion-proof-required");
     const certificate: EvidenceSchemaAdmission | undefined = certified.admissions.find(entry => entry.owner.kind === "write-proof" && entry.owner.id === intent.writeIntentId);
     assert.ok(certificate);
-    assert.equal(database.evidenceSchemaHash(certificate.owner, intent, certificate.sourceSchemaHash, certificate.currentSchemaHash), certificate.currentSchemaHash);
+    assert.equal(database.runLifecycle.evidenceSchemaHash(certificate.owner, intent, certificate.sourceSchemaHash, certificate.currentSchemaHash), certificate.currentSchemaHash);
   }
 }
 
@@ -196,7 +196,7 @@ it("converts both pending generations on one startup, one backed record each", a
     assert.deepEqual(backupEntries(f.stateRoot), backups); assert.deepEqual(frozenRows(f.path), before);
     await readBack(f, async (database, admission) => {
       const owner = { kind: "run-input" as const, id: f.run.envelope.runId };
-      assert.equal(database.evidenceSchemaHash(owner, f.run.input, stored, fresh), stored);
+      assert.equal(database.runLifecycle.evidenceSchemaHash(owner, f.run.input, stored, fresh), stored);
       await assertGenerationOneStillVerifies(f, domain, database);
       for (const record of [domain, retired]) assert.throws(() => admission.assertEvidenceSchemaConversion({ ...record, evidenceSchemaMac: "0".repeat(64) }), /seal-invalid/u);
       assert.deepEqual(frozenRows(f.path), before);
@@ -242,7 +242,7 @@ it("adds generation 2 to a store that already recorded generation 1", async () =
     assert.deepEqual(journal(f.path, "profile-name-domain"), domainRows); assert.deepEqual(journal(f.path, "retired-input-generation"), retiredRows);
     assert.deepEqual(backupEntries(f.stateRoot), backups); assert.deepEqual(frozenRows(f.path), before);
     await readBack(f, async database => {
-      assert.equal(database.evidenceSchemaHash({ kind: "run-input", id: f.run.envelope.runId }, f.run.input, stored, fresh), stored);
+      assert.equal(database.runLifecycle.evidenceSchemaHash({ kind: "run-input", id: f.run.envelope.runId }, f.run.input, stored, fresh), stored);
       await assertGenerationOneStillVerifies(f, domain, database);
     });
   } finally { restoreBuild?.(); await f.cleanup(); }

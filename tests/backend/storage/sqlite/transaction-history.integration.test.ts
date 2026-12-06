@@ -322,7 +322,7 @@ afterEach(_afterEachFixture0);
     try {
       seedAtomicWriteOwner(database, ATOMIC_WRITE_COMMIT, path);
       fenceWriteFixture(database, { intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT });
-      database.commitWriteAttempt(ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT));
+      database.writes.commitWriteAttempt(ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT));
       const records = database.authority.timelineEvents.page({});
       expect(records.map((record) => record.payload.kind)).toEqual(["checkpoint-recorded", "operation-confirmed"]);
       const run = database.authority.runs.get(WRITE_INTENT_ATTEMPTING.runId);

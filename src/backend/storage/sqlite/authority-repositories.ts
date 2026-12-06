@@ -269,7 +269,6 @@ export type RunRepository = Readonly<{
   listNonTerminal(): readonly RunRecord[];
   countByTerminal(): Readonly<{ finished: number; active: number }>;
 
-  listCurrentByWorkflow(workflow: string): readonly RunRecord[];
   listByPauseState(state: "requested" | "paused"): readonly RunRecord[];
 
   listWorkflows(): readonly string[];

@@ -98,7 +98,7 @@ function createClosurePreparation({ machine, resources, clock, initializeOwners,
         await lifetime.awaitOwnedChildrenClosed();
         if (entry.logoutDrain?.state !== "ready") throw new Error("profile-logout-drain-unproved");
         const operation = pendingLogout(profileId, entry);
-        const stopped = await entry.context!.database.settlePendingLogout(machine, operation, pendingLogoutServices);
+        const stopped = await entry.context!.database.logout.settlePendingLogout(machine, operation, pendingLogoutServices);
         entry.logout.stopped = stopped;
         entry.logout.busy = activeCustodyCounts(profileResourceCustodyHolds(stopped.facts)) ?? false;
         if (!entry.logout.busy) {
@@ -324,7 +324,7 @@ export function createProfileRuntimeLogout(dependencies: ProfileRuntimeLogoutDep
       admission.assertProfileRuntime();
       const heldAdmission = entry.context.database.authority.runs.admission();
       if (heldAdmission.state !== "draining" || heldAdmission.commandId !== drain.commandId) throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED");
-      const source = entry.context.database.capturePendingLogoutSource();
+      const source = entry.context.database.logout.capturePendingLogoutSource();
       entry.logout = { epoch: drain.epoch, source, custody: drain.custody };
       return { source, intentFailed(error: unknown): never {
         const failure = new RuntimeCustodyUncertainError([error]);

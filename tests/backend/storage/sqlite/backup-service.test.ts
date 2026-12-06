@@ -46,7 +46,7 @@ async function fixture() {
   const resolved = resolveConfigWithProvenance(initialSettingsFileRecord().settings, { primaryDisplay: null }, clock, admission);
   const configSnapshot = { ...CONFIG_SNAPSHOT, config: resolved.config, fingerprint: resolved.fingerprint,
     provenance: resolved.provenance, capturedAt: clock.now().toISOString() };
-  const service = new AuthorityBackupService(admission, database, { directory }, clock);
+  const service = new AuthorityBackupService(admission, database.backup, { directory }, clock);
   return { workspace, lifetime: bound.lifetime, root, path, get admission() { return admission; }, get credentials() { return credentials; }, machine: bound.machine,
     renewAfterRestore() {
       admission.release();

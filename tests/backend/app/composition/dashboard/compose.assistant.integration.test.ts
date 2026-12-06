@@ -603,7 +603,7 @@ it.each([
       const built = buildRunResult(personLookupDescriptor, run, [...identity, { state: 'resolved', nodeId: 'active-status', checkpoint },
         { state: 'not-run', nodeId: 'crm-dates', reason: 'condition-false' }], clock);
       const { runId, workflowId, attempt, descriptorVersion, contractFingerprint, resultDigest } = built.record;
-      const result = database.terminalizeSuccess({ result: built.record, authorization: { kind: 'done', runId, workflowId, attempt, descriptorVersion,
+      const result = database.runLifecycle.terminalizeSuccess({ result: built.record, authorization: { kind: 'done', runId, workflowId, attempt, descriptorVersion,
         contractFingerprint, resultDigest, expectedVersion: run.version, authorizedAt: now,
         claim: { workerId: run.lifecycle.workerId, claimGeneration: run.claimGeneration } } }, built.authorization);
       assert.equal(result.state, 'applied');

@@ -69,7 +69,7 @@ async function world(clock: Clock = systemClock) {
       const database = AuthorityDatabase.open(owner, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "restore-continuity-logout" }, clock, undefined, undefined, undefined,
         createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }));
       sources.set(id, database);
-      return { source: database.capturePendingLogoutSource(), intentFailed(error): never { throw error; } };
+      return { source: database.logout.capturePendingLogoutSource(), intentFailed(error): never { throw error; } };
     },
     closeStorage(id) { sources.get(id)?.close(); },
     prepareLogoutContinuation(operation) { assert.equal(operation.profileId, profileId); },
@@ -81,7 +81,7 @@ async function world(clock: Clock = systemClock) {
     if (result.state !== "cancelling") throw new Error("fixture logout did not produce its actual operation");
     const operation = LogoutOperationSchema.parse(JSON.parse(readFileSync(join(fixture.machine.stateRoot, "machine", "operations", `${result.operationId}.json`), "utf8")));
     const database = sources.get(profileId); assert.ok(database);
-    const stopped = await database.settlePendingLogout(fixture.machine, operation, { browserClosure: profileBrowserClosure, recover: reconcileStoppedLogout });
+    const stopped = await database.logout.settlePendingLogout(fixture.machine, operation, { browserClosure: profileBrowserClosure, recover: reconcileStoppedLogout });
     await stopped.complete();
     completed.set(operation.operationId, { profileId, epoch: operation.sessionGeneration + 1 });
     stopped.dispose();
@@ -99,7 +99,7 @@ async function world(clock: Clock = systemClock) {
   const backup = async () => {
     const database = AuthorityDatabase.open(admission, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "restore-continuity" }, clock);
     try {
-      const report = await new AuthorityBackupService(admission, database, { directory: join(fixture.stateRoot, "backups", "authority") }, clock)
+      const report = await new AuthorityBackupService(admission, database.backup, { directory: join(fixture.stateRoot, "backups", "authority") }, clock)
         .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
       const manifest = report.manifests[0];
       assert.ok(manifest);

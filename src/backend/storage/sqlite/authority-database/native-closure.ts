@@ -8,6 +8,9 @@ import type { ChangeLogReader } from "../authority-change-admission.js";
 import { optimizeAuthorityPlanner } from "../authority-connection.js";
 import { authoritySourceDatabaseIdentity } from "../database-identity.js";
 import { captureClosingCheckpoint, publishClosingCheckpoint, type StartupOwner } from "./startup-checkpoints.js";
+import { readUpgradePhases } from "./stopped-upgrades.js";
+import { isWorkerExecutionLost } from "../authority-repositories/write-intent-rows.js";
+import type { SessionReader } from "./session.js";
 
 export type NativeClosureState = { closed: boolean; optimizeOnClose: boolean; startupOwner?: StartupOwner };
 export type NativeClosure = Readonly<{
@@ -101,4 +104,35 @@ export async function onlineBackupTo(connection: Pick<NativeClosure, "assertOpen
   assertMaintenanceCustodyAvailable("backup");
   const destination = z.string().min(1).parse(destinationPath);
   return sqliteBackup(connection.database(), destination, { rate: 100 });
+}
+
+export function bindNativeClosure(session: SessionReader<"admission" | "admitMutation" | "assertOpen" | "changePosition" | "database" | "historyLanes" | "nativeClosureState" | "nativeRows" | "openedFileIdentity" | "path" | "runSummaryConnection" | "transactionState">): NativeClosure {
+  return {
+    database: () => session().database,
+    admission: () => session().admission,
+    path: () => session().path,
+    fileIdentity: () => session().openedFileIdentity,
+    get state() { return session().nativeClosureState; },
+    assertOpen: () => session().assertOpen(),
+    admitMutation: () => session().admitMutation(),
+    closeHistoryReader: () => { session().historyLanes.reader?.close(); },
+    historyReadersOpen: () => session().historyLanes.readSources.size > 0,
+    transactionDepth: () => session().transactionState.depth,
+    changeReader: () => session().changePosition.reader,
+    clearNativeCaches: () => {
+      session().nativeRows.clear();
+      session().runSummaryConnection.state.summaries = undefined;
+    },
+    isOwnerLost: isWorkerExecutionLost,
+  };
+}
+
+export function bindBackup(session: SessionReader<"database" | "getMeta" | "nativeClosure" | "withAuthorityReadSnapshot">) {
+  return {
+    getMeta: () => session().getMeta(),
+    readUpgradePhases: () => session().withAuthorityReadSnapshot(() => readUpgradePhases(session().database)),
+    getSourceDatabaseIdentity: (): string => getSourceDatabaseIdentity(session().nativeClosure),
+    serializeCommittedImage: (): { readonly identity: DirectoryIdentity; readonly image: Uint8Array } | undefined => serializeCommittedImage(session().nativeClosure),
+    onlineBackupTo: async (destinationPath: string): Promise<number> => onlineBackupTo(session().nativeClosure, destinationPath),
+  } as const;
 }

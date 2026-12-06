@@ -356,8 +356,8 @@ describe("the failure and its bundle land together", () => {
     const transactionless = {
       authority: database.authority,
       afterAuthorityCommit: database.afterAuthorityCommit.bind(database),
-      terminalizeFailure: database.terminalizeFailure.bind(database),
-      terminalizeSuccess: database.terminalizeSuccess.bind(database),
+      terminalizeFailure: database.runLifecycle.terminalizeFailure.bind(database),
+      terminalizeSuccess: database.runLifecycle.terminalizeSuccess.bind(database),
     };
     const deps: RunExecutorDependencies = {
       lifecycle: testRunLifecycle(database, clock),

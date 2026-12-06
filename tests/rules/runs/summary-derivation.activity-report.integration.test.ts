@@ -709,7 +709,7 @@ describe("the Activity report's write-ledger block", () => {
     const f = ledgerCommitFixture(seq, { ...overrides, runId: fixtureUuid(`activity-history-${String(seq)}`), itemId: fixtureUuid(`activity-history-item-${String(seq)}`) });
     seedAtomicWriteOwner(w.database, f.commit, join(w.stateRoot, "state.db"));
     fenceWriteFixture(w.database, { intent: f.intent, attempt: f.attempt });
-    w.database.commitWriteAttempt(f.commit, atomicWriteCheckpoint(f.commit));
+    w.database.writes.commitWriteAttempt(f.commit, atomicWriteCheckpoint(f.commit));
   }
 
   it("serves what was filed beside the totals, without reconciling the two", async () => {

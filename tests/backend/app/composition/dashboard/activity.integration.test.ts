@@ -122,7 +122,7 @@ async function fixture(options:{dynamicVolumeSeries?:boolean;rangeAware?:boolean
       displayName:PRIVATE_ACTIVITY_LABEL,
     }));
   }
-  const descriptors={resolve:()=>undefined},ledger=createTransactionHistory(database.authority),sourceIdentity=database.getSourceDatabaseIdentity();
+  const descriptors={resolve:()=>undefined},ledger=createTransactionHistory(database.authority),sourceIdentity=database.backup.getSourceDatabaseIdentity();
   let shiftVolumeSeries=false;
   const readSummary=(from:string,to:string,generatedAt:string)=>{
     const report=queryActivitySummaries(database,{from,to,generatedAt},{descriptors,ledger});

@@ -143,7 +143,7 @@ function recordFailure(database: AuthorityDatabase): void {
   assert.equal(validating.state, "applied");
   if (validating.state !== "applied") throw new Error("capture fixture did not validate");
   const run = validating.run;
-  database.terminalizeFailure(personLookupDescriptor, {
+  database.runLifecycle.terminalizeFailure(personLookupDescriptor, {
     failure: {
       failureId: uuidOf(40), fingerprint: HASH_A, runId: uuidOf(1),
       traceId: run.envelope.traceId, attempt: run.envelope.attempt, workflowId: "person-lookup",

@@ -337,7 +337,7 @@ function fenceAndParkWrite(world: SeedWorld, run: RunRecord): void {
 
 function terminalizeFailed(world: SeedWorld, run: RunRecord, failureId: string): void {
   const summary = "CRM onboarding dates were unavailable";
-  world.database.terminalizeFailure(personLookupDescriptor, {
+  world.database.runLifecycle.terminalizeFailure(personLookupDescriptor, {
     failure: {
       failureId,
       fingerprint: FAILURE_FINGERPRINT,
@@ -412,7 +412,7 @@ function terminalizeDone(world: SeedWorld, run: RunRecord, _outboxId: string): v
     manualClock(SEEDED_AT),
   );
   const result = built.record;
-  world.database.terminalizeSuccess({
+  world.database.runLifecycle.terminalizeSuccess({
     result,
     authorization: {
       kind: "done",

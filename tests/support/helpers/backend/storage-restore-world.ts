@@ -284,7 +284,7 @@ export function createStorageRestoreTestWorld() {
   }
 
   async function takeBackup(database: AuthorityDatabase, paths: DrillPaths): Promise<string> {
-    const service = new AuthorityBackupService(paths.admission,database, { directory: paths.backupDirectory }, CLOCK);
+    const service = new AuthorityBackupService(paths.admission,database.backup, { directory: paths.backupDirectory }, CLOCK);
     const report = await service.request({
       trigger: "schema-migration",
       requiredGeneration: database.getMeta().authorityGeneration,

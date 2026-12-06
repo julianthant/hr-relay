@@ -32,20 +32,20 @@ describe("crash recovery of a claimed run", () => {
   ] as const)("refuses %s and leaves the run as it was", async (_name, change) => {
     const { database, lock, run, request } = await runningWorld();
     const changed = "claimGeneration" in change ? { ...request, claim: { ...request.claim, ...change } } : { ...request, ...change };
-    assert.throws(() => database.recoverCrashedRun(changed, lock), /crash-recovery-claim-changed/u);
+    assert.throws(() => database.runLifecycle.recoverCrashedRun(changed, lock), /crash-recovery-claim-changed/u);
     assert.deepEqual(database.authority.runs.get(RUN_ID), run);
     assert.deepEqual(database.authority.failures.listByRun(RUN_ID), []);
   });
 
   it("requires the runtime lifetime lock", async () => {
     const { database, run, request } = await runningWorld();
-    assert.throws(() => database.recoverCrashedRun(request, {} as never), /crash-recovery-lock-required/u);
+    assert.throws(() => database.runLifecycle.recoverCrashedRun(request, {} as never), /crash-recovery-lock-required/u);
     assert.deepEqual(database.authority.runs.get(RUN_ID), run);
   });
 
   it("settles a run without writes as a failed terminal with its failure and result", async () => {
     const { database, lock, run, request } = await runningWorld();
-    const terminal = database.recoverCrashedRun(request, lock);
+    const terminal = database.runLifecycle.recoverCrashedRun(request, lock);
     assert.equal(terminal.version, run.version + 1);
     assert.equal(terminal.lifecycle.state, "terminal");
     assert.equal(terminal.lifecycle.state === "terminal" ? terminal.lifecycle.outcome : undefined, "failed");
@@ -56,6 +56,6 @@ describe("crash recovery of a claimed run", () => {
     assert.equal(failures[0]?.writeState, "not-attempted");
     assert.equal(terminal.lifecycle.state === "terminal" ? terminal.lifecycle.failureId : undefined, failures[0]?.failureId);
     assert.equal(database.authority.runResults.get(RUN_ID)?.runId, RUN_ID);
-    assert.throws(() => database.recoverCrashedRun(request, lock), /crash-recovery-claim-changed/u);
+    assert.throws(() => database.runLifecycle.recoverCrashedRun(request, lock), /crash-recovery-claim-changed/u);
   });
 });

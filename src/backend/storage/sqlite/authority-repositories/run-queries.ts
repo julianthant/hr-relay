@@ -17,7 +17,7 @@ type RunQueryConnection = Pick<AuthorityConnection, "admission" | "authorityWrit
   }>;
 type Runs = AuthorityRepositories["runs"];
 type RunQueryRepository = Pick<Runs, "assertDeletionAllowed" | "countByTerminal" | "delete" | "findByTrace" | "get" | "listActiveOwners" | "listByItem"
-  | "listByPauseState" | "listBySession" | "listByWorker" | "listByWorkflow" | "listChildren" | "listCurrentByWorkflow" | "listNonTerminal" | "listPage"
+  | "listByPauseState" | "listBySession" | "listByWorker" | "listByWorkflow" | "listChildren" | "listNonTerminal" | "listPage"
   | "listParkedAtGate" | "listWorkflows" | "nextItemAttempt" | "nextWorkflowRunNumber" | "search">;
 
 const RunPageInputSchema = z.strictObject({ workflow: z.string().optional(),
@@ -132,15 +132,6 @@ function listByWorkflow(connection: RunQueryConnection, workflow: string): reado
   `).all(workflow));
 }
 
-function listCurrentByWorkflow(connection: RunQueryConnection, workflow: string): readonly RunRecord[] {
-  return records(connection.prepare(`
-    SELECT t.* FROM runs AS t
-    WHERE t.workflow = ?
-      AND 1=1
-    ORDER BY t.created_at, t.id
-  `).all(workflow));
-}
-
 function listByPauseState(connection: RunQueryConnection, state: "requested" | "paused"): readonly RunRecord[] {
   return records(connection.prepare(`
     SELECT * FROM runs WHERE pause_state = ? ORDER BY created_at, id
@@ -184,7 +175,6 @@ export function createRunQueryRepository(connection: RunQueryConnection): RunQue
     countByTerminal: () => countByTerminal(connection),
     listByWorkflow: (workflow) => listByWorkflow(connection, workflow),
     listActiveOwners: (workflow) => listActiveOwners(connection, workflow),
-    listCurrentByWorkflow: (workflow) => listCurrentByWorkflow(connection, workflow),
     listByPauseState: (state) => listByPauseState(connection, state),
     listWorkflows: () => Object.freeze(connection.runQueries.runSummaryWorkflows()),
     findByTrace: (traceId) => findByTrace(connection, traceId),

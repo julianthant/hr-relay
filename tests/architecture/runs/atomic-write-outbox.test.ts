@@ -63,8 +63,9 @@ describe("atomic write authority commit", () => {
     const adapterPath = join(REPO_ROOT, "src/backend/storage/sqlite/authority-database.ts");
     const adapter = readFileSync(adapterPath, "utf8");
     const confirmations = readFileSync(join(REPO_ROOT, "src/backend/storage/sqlite/authority-database/write-confirmations.ts"), "utf8");
-    assert.match(adapter, /commitWriteAttempt\(input: unknown, checkpointInput: unknown\): AtomicWriteCommitReport \{\s*return commitWriteAttempt\(this\.#writeConfirmationConnection, input, checkpointInput\);/u);
-    assert.match(adapter, /#writeConfirmationConnection: WriteConfirmationConnection = \{[^}]*\btransaction: work => this\.withAuthorityTransaction\(work\),/u);
+    assert.match(adapter, /this\.writes = facets\.writes;/u);
+    assert.match(confirmations, /commitWriteAttempt: \(input: unknown, checkpointInput: unknown\): AtomicWriteCommitReport => commitWriteAttempt\(session\(\)\.writeConfirmationConnection, input, checkpointInput\)/u);
+    assert.match(confirmations, /transaction: work => session\(\)\.withAuthorityTransaction\(work\),/u);
     const commit = confirmations.split(/^export function /mu).find(section => section.startsWith("commitWriteAttempt("));
     assert.ok(commit);
     assert.match(commit, /return connection\.transaction\(\(\) => \{/u);

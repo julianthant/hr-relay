@@ -302,7 +302,7 @@ it("keeps an ordinary artifact while another run consumes it, then removes it wi
   const { ref, file } = await f.ordinary(first); await f.ordinary(second, ref);
   const command = request();
   expect(f.lifecycle().delete({ commandId: command.commandId, runId: first.envelope.runId, expectedVersion: first.version }).state).toBe("deleted");
-  f.database.settleRunDeletionFiles({ runIds: [first.envelope.runId], commandId: command.commandId });
+  f.database.runLifecycle.settleRunDeletionFiles({ runIds: [first.envelope.runId], commandId: command.commandId });
   expect(existsSync(file)).toBe(true);
   expect(deletedRunFromRow(f.rows("deleted_runs")[0]).files).toMatchObject([{ ref, disposition: "retain" }]);
   f.reopen(); expect(existsSync(file)).toBe(true);
@@ -381,7 +381,7 @@ it("does not let purged diagnostics on a retained run pin a live ordinary artifa
   expect(existsSync(file)).toBe(true);
   const command = request();
   expect(f.lifecycle().delete({commandId: command.commandId, runId: first.envelope.runId, expectedVersion: first.version}).state).toBe("deleted");
-  expect(f.database.settleRunDeletionFiles({runIds: [first.envelope.runId], commandId: command.commandId})).toBe("complete");
+  expect(f.database.runLifecycle.settleRunDeletionFiles({runIds: [first.envelope.runId], commandId: command.commandId})).toBe("complete");
   expect(existsSync(file)).toBe(false);
   expect(f.database.authority.runs.get(retained.envelope.runId)).toBeDefined();
 });
@@ -469,7 +469,7 @@ it("settles a pending batch in one generation and retains all manifests after a 
   expect(f.lifecycle().clearHistory(request())).toMatchObject({state: "cleared", deletedRuns: 2});
   const manifests = f.rows("deleted_runs"), generation = f.database.getMeta().authorityGeneration;
   f.fileFault(true, 2);
-  expect(() => f.database.resumeRunDeletionFiles()).toThrow("history-file-fault");
+  expect(() => f.database.runLifecycle.resumeRunDeletionFiles()).toThrow("history-file-fault");
   expect(f.database.getMeta().authorityGeneration).toBe(generation);
   expect(f.rows("deleted_runs")).toEqual(manifests);
   expect(files.filter(file => existsSync(file.file))).toHaveLength(1);

@@ -51,7 +51,7 @@ describe("corruption → degraded → automatic restore → rebuild", () => {
       const expected = { row: inbox.get(report.notification.notificationId), sources: db.authority.notificationPublications.list(), health: db.authority.notificationHealth.get("disk-space") };
       db.close();
       const backupDb = open();
-      const backup = await new AuthorityBackupService(admission, backupDb, { directory: join(root, "backups", "authority") }, clock)
+      const backup = await new AuthorityBackupService(admission, backupDb.backup, { directory: join(root, "backups", "authority") }, clock)
         .request({ trigger: "schema-migration", requiredGeneration: backupDb.getMeta().authorityGeneration });
       backupDb.close();
       db = open(); db.authority.notifications.updateState({ notificationId: report.notification.notificationId, expectedVersion: 2, status: "unread", snooze: { state: "not-snoozed" }, updatedAt: f.clock.now().toISOString() }); db.close();
@@ -154,7 +154,7 @@ describe("assistant history through backup and restore", () => {
       assert.deepEqual(Object.values(expectedRows).map(rows => rows.length), [3, 1, 1, 1, 1, 1]);
       const backupDb = open();
       const expectedList = backupDb.authority.assistantHistory.list(now);
-      const backup = await new AuthorityBackupService(admission, backupDb, { directory: join(root, "backups", "authority") }, clock)
+      const backup = await new AuthorityBackupService(admission, backupDb.backup, { directory: join(root, "backups", "authority") }, clock)
         .request({ trigger: "schema-migration", requiredGeneration: backupDb.getMeta().authorityGeneration });
       backupDb.close();
       db = open(); assert.equal(db.authority.assistantHistory.apply({ operation: "clear", conversationId: id, expectedRevision: expected.conversation?.revision ?? 0 }, now).state, "cleared"); db.close();

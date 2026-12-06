@@ -31,7 +31,7 @@ function leavePendingLogout(fixture: Awaited<ReturnType<typeof createBoundProfil
   const session = createProfileSession({ machineRoot: fixture.machine.stateRoot, admission: fixture.machine, clock: systemClock,
     activity: { hasUnquiescedWork: () => true }, prepareLogout: () => {
       assert.ok(database);
-      return { source: database.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error; } };
+      return { source: database.logout.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error; } };
     } });
   const at = systemClock.now().toISOString();
   try {

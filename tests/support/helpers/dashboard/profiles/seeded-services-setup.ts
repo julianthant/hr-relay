@@ -263,7 +263,7 @@ createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "s
       calendar: createCalendarQuery(database.dashboard, clock),
       search: createCrossDateSearchService({
         clock,
-        sourceIdentity: database.getSourceDatabaseIdentity(),
+        sourceIdentity: database.backup.getSourceDatabaseIdentity(),
         cursorSigningKey: new Uint8Array(32).fill(0x50),
         descriptors,
         authority: {

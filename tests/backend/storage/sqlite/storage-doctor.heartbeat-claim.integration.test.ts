@@ -80,7 +80,7 @@ async function claimWhilePeerHeartbeats(mode: HeartbeatMode) {
     const doctor = new AuthorityHealthPreflightRunner(a.profile.admission, {
       stateRootTrustAnchor: a.profile.workspace, stateRoot: a.stateRoot, authorityPath: a.path,
       backupDirectory: join(a.stateRoot, "backups", "authority"), busyTimeoutMs: 250,
-    }, a.clock, boundProfileCredentials(a.profile.admission), a.database);
+    }, a.clock, boundProfileCredentials(a.profile.admission), a.database.backup);
     const counts = { observations: 0, passesWithPeerCommits: 0, reprepared: [] as number[] };
     let heartbeats = 0;
     let resolveHeartbeat: (() => void) | undefined;

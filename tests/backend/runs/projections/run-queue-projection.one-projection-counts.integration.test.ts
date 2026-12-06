@@ -101,7 +101,7 @@ describe("one-projection-counts", () => {
         runId: fixtureUuid(`one-projection-run-${String(index)}`), itemId: fixtureUuid(`one-projection-item-${String(index)}`) });
       seedAtomicWriteOwner(world.database, fixture.commit, syntheticDatabasePath(world.database));
       assert.equal(fenceWriteFixture(world.database, { intent: fixture.intent, attempt: fixture.attempt }).state, "fenced");
-      world.database.commitWriteAttempt(fixture.commit, atomicWriteCheckpoint(fixture.commit));
+      world.database.writes.commitWriteAttempt(fixture.commit, atomicWriteCheckpoint(fixture.commit));
     }
     const report = world.projection.buildActivityReportWire(DAY, DAY);
     assert.deepEqual(report.ledger, {

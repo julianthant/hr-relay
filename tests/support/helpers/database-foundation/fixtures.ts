@@ -55,5 +55,5 @@ export function update(n=1){return ArtifactOutboxStorageRecordSchema.parse({outb
 export function terminalizeFixtureFailure(f:Awaited<ReturnType<typeof foundationFixture>>,run:Awaited<ReturnType<typeof foundationFixture>>["run"],recordInput:z.input<typeof FailureRecordSchema>){
  const record=FailureRecordSchema.parse(recordInput);
  if(run.lifecycle.state!=="running")throw new Error("fixture is not running");
- return f.db.terminalizeFailure(personLookupDescriptor,{failure:record,authorization:{kind:"failed",runId:run.envelope.runId,workflowId:run.envelope.workflow,attempt:run.envelope.attempt,descriptorVersion:run.envelope.descriptorVersion,contractFingerprint:run.envelope.contractFingerprint,expectedVersion:run.version,claim:{workerId:run.lifecycle.workerId,claimGeneration:run.claimGeneration},authorizedAt:NOW,failureId:record.failureId}});
+ return f.db.runLifecycle.terminalizeFailure(personLookupDescriptor,{failure:record,authorization:{kind:"failed",runId:run.envelope.runId,workflowId:run.envelope.workflow,attempt:run.envelope.attempt,descriptorVersion:run.envelope.descriptorVersion,contractFingerprint:run.envelope.contractFingerprint,expectedVersion:run.version,claim:{workerId:run.lifecycle.workerId,claimGeneration:run.claimGeneration},authorizedAt:NOW,failureId:record.failureId}});
 }

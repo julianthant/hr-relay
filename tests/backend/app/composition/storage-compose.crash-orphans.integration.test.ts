@@ -121,7 +121,7 @@ it.skipIf(process.platform === "win32").each(crashPoints)("restarts after a hard
       clock, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
     const manifest = await (async () => {
       try {
-        const report = await new AuthorityBackupService(profile.admission, database, { directory: directories.backups }, clock)
+        const report = await new AuthorityBackupService(profile.admission, database.backup, { directory: directories.backups }, clock)
           .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
         assert.ok(report.manifests[0]); return report.manifests[0];
       } finally { database.close(); }

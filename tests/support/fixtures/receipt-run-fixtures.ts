@@ -336,7 +336,7 @@ export function seedPersonLookupExitRun(
     ],
     manualClock(new Date(EXIT_TERMINAL_AT)),
   );
-  database.terminalizeSuccess(
+  database.runLifecycle.terminalizeSuccess(
     {
       result: built.record,
       authorization: {

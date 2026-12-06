@@ -225,7 +225,7 @@ describe("Rerun of a retained pre-initials Separations run with a completed Kual
 
   it("reads the retired source's transaction evidence for the Rerun values", () => {
     const retained = retainedAsPreInitials(currentSource());
-    const response = readRerunValues({ database: { authority: repositoriesOf(retained), withAuthorityReadSnapshot: work => work(), evidenceSchemaHash: retiredReader },
+    const response = readRerunValues({ database: { authority: repositoriesOf(retained), withAuthorityReadSnapshot: work => work(), runLifecycle: { evidenceSchemaHash: retiredReader } },
       reader: { read: () => ({ state: "present", disposition: "live", run: retained.run }) }, descriptors: { resolve: () => descriptor } },
     { runId: retained.run.envelope.runId, expectedVersion: retained.run.version });
     assert.equal(response.state, "available");
@@ -301,7 +301,7 @@ describe("Rerun of a retained pre-initials Separations run with a completed Kual
     const preview = previewRerunWarnings(repositoriesOf(retained), descriptor, sourceOf(retained.run), retiredReader);
     assert.deepEqual(preview.warnings, control.warnings);
     assert.equal(preview.warningDigest, control.warningDigest);
-    const response = readRerunValues({ database: { authority: repositoriesOf(retained), withAuthorityReadSnapshot: work => work(), evidenceSchemaHash: retiredReader },
+    const response = readRerunValues({ database: { authority: repositoriesOf(retained), withAuthorityReadSnapshot: work => work(), runLifecycle: { evidenceSchemaHash: retiredReader } },
       reader: { read: () => ({ state: "present", disposition: "live", run: retained.run }) }, descriptors: { resolve: () => descriptor } },
     { runId: retained.run.envelope.runId, expectedVersion: retained.run.version });
     assert.equal(response.state, "available");
@@ -320,7 +320,7 @@ describe("Rerun of a retained pre-initials Separations run with a completed Kual
 
     it(`reads the Rerun values for an already-present step settled from ${label}`, () => {
       const retained = retainedAsPreInitials(history(currentSource()));
-      const response = readRerunValues({ database: { authority: repositoriesOf(retained), withAuthorityReadSnapshot: work => work(), evidenceSchemaHash: retiredReader },
+      const response = readRerunValues({ database: { authority: repositoriesOf(retained), withAuthorityReadSnapshot: work => work(), runLifecycle: { evidenceSchemaHash: retiredReader } },
         reader: { read: () => ({ state: "present", disposition: "live", run: retained.run }) }, descriptors: { resolve: () => descriptor } },
       { runId: retained.run.envelope.runId, expectedVersion: retained.run.version });
       assert.equal(response.state, "available");

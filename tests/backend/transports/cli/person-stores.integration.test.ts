@@ -69,7 +69,7 @@ function seedTransaction(person: RuntimeAdmission, path: string) {
     const fixture = ledgerCommitFixture(901, { configFingerprint: snapshot.fingerprint });
     seedAtomicWriteOwner(database, fixture.commit, path, undefined, snapshot);
     fenceWriteFixture(database, { intent: fixture.intent, attempt: fixture.attempt });
-    database.commitWriteAttempt(fixture.commit, atomicWriteCheckpoint(fixture.commit));
+    database.writes.commitWriteAttempt(fixture.commit, atomicWriteCheckpoint(fixture.commit));
     releaseSeededWriteOwners(database, NOW);
     return fixture.commit.transaction.writeIntentId;
   } finally { database.close(); }

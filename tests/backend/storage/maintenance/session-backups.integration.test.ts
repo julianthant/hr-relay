@@ -66,7 +66,7 @@ type OpenAuthority = Awaited<ReturnType<typeof openAuthority>>;
 
 function backup(authority: OpenAuthority, directory: string, clock: ReturnType<typeof manualClock>, purpose?: "clean-shutdown" | "in-session") {
   const { bound, database } = authority;
-  return new AuthorityBackupService(bound.admission, database, { directory, ...(purpose === undefined ? {} : { purpose }) }, clock)
+  return new AuthorityBackupService(bound.admission, database.backup, { directory, ...(purpose === undefined ? {} : { purpose }) }, clock)
     .request({ trigger: purpose === "in-session" ? "interval" : "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
 }
 

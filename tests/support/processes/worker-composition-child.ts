@@ -58,7 +58,7 @@ try {
     heartbeatIntervalMs: 600_000,
     write: () => undefined });
   assert.equal(report.closure, "proved");
-  const databaseIdentity = database.getSourceDatabaseIdentity();
+  const databaseIdentity = database.backup.getSourceDatabaseIdentity();
   database.close(); database = undefined;
   child.release(); child = undefined;
   machine.release(); proved = true;

@@ -23,7 +23,7 @@ export async function trustWorld(profileFixture: () => Promise<BoundProfileStora
     busyTimeoutMs: 250, migrationOwner: "trust-linkage-test" }, world.clock, undefined, undefined, undefined,
     boundProfileCredentials(profile.admission));
   bindFixtureLogQueue(database);
-  assert.notEqual(world.database.getSourceDatabaseIdentity(), database.getSourceDatabaseIdentity());
+  assert.notEqual(world.database.backup.getSourceDatabaseIdentity(), database.backup.getSourceDatabaseIdentity());
   testWorkerPorts(database, world.clock, { path: profile.path, descriptor: personLookupDescriptor, poolIndex: 1 });
   const active = database.authority.runtimeConfig.get();
   assert.ok(active);
@@ -74,7 +74,7 @@ export async function trustWorld(profileFixture: () => Promise<BoundProfileStora
       expectedVersion: claimed.run.version, claim, now,
       lifecycle: { state: "validating", workerId, claimedAt: now, heartbeatAt: now } });
     assert.equal(validating.state, "applied"); if (validating.state !== "applied") throw new Error("fixture validation failed");
-    database.terminalizeFailure(personLookupDescriptor, {
+    database.runLifecycle.terminalizeFailure(personLookupDescriptor, {
       failure: { failureId: uuidOf(seed), fingerprint: HASH_A, runId: run.envelope.runId,
         traceId: run.envelope.traceId, attempt: run.envelope.attempt, workflowId: run.envelope.workflow,
         code: "INPUT_INVALID", summary: "trust fixture failed validation", transient: false,

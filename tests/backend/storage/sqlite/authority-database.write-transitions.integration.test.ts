@@ -52,10 +52,10 @@ describe("a parked write leaves only through the operator's bound resolution", (
     assert.throws(() => h.database.withAuthorityTransaction((repositories) =>
       repositories.writeIntents.parkAttempt({ ...target, code: "ambiguous", message: "re-park", now: WRITE_FIXTURE_NOW,
         authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "probe", "re-park") })));
-    assert.throws(() => h.database.settleResolvedParkedAbsence({ writeIntentId: parked.writeIntentId, generation: parked.generation,
+    assert.throws(() => h.database.writes.settleResolvedParkedAbsence({ writeIntentId: parked.writeIntentId, generation: parked.generation,
       expectedIntentVersion: parked.version, settlement, resolution: binding("present") }),
     (error: unknown) => error instanceof ZodError && error.issues.some((issue) => issue.path.join(".") === "resolution.decision"));
-    assert.throws(() => h.database.settleResolvedParkedAbsence({ writeIntentId: parked.writeIntentId, generation: parked.generation,
+    assert.throws(() => h.database.writes.settleResolvedParkedAbsence({ writeIntentId: parked.writeIntentId, generation: parked.generation,
       expectedIntentVersion: parked.version, settlement, resolution: binding("absent") }));
 
     assert.equal(snapshot(), before, "no refused route rewrote the parked intent or its attempt");

@@ -48,7 +48,7 @@ function failRun(f: Awaited<ReturnType<typeof fixture>>, seed: number, code: str
     workerId: "person-lookup-worker-1", claimedAt: f.clock.now().toISOString(), heartbeatAt: f.clock.now().toISOString() } }));
   const failure = { ...retainedFailure(f, run, seed, code), nodeId: "searching", taskId: "ucpath/search-person-org" };
   if (run.lifecycle.state !== "running") throw new Error("fixture not running");
-  f.db.terminalizeFailure(personLookupDescriptor, { failure, authorization: { kind: "failed", runId: run.envelope.runId,
+  f.db.runLifecycle.terminalizeFailure(personLookupDescriptor, { failure, authorization: { kind: "failed", runId: run.envelope.runId,
     workflowId: run.envelope.workflow, attempt: run.envelope.attempt, descriptorVersion: run.envelope.descriptorVersion,
     contractFingerprint: run.envelope.contractFingerprint, expectedVersion: run.version,
     claim: { workerId: run.lifecycle.workerId, claimGeneration: run.claimGeneration }, authorizedAt: f.clock.now().toISOString(), failureId: failure.failureId } });

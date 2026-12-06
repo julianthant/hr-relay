@@ -890,6 +890,9 @@ describe("control-command-single-path", () => {
     const tokens = ["commandAudits", ".commands.insert(", "startPlans.consume("];
     const storageAuthorityReads = new Map<string, Readonly<Record<string, number>>>([
       ["src/backend/storage/sqlite/authority-repositories.ts", { "commandAudits: CommandAuditRepository;": 1 }], ["src/backend/storage/sqlite/authority-repositories/command-journal.ts", { '"commandAudits" | "commands">': 1, "commandAudits: Object.freeze({": 1 }], ["src/backend/storage/sqlite/authority-repositories/connection.ts", { 'AuthorityRepositories["commandAudits"]["get"]': 1 }], ["src/backend/storage/sqlite/authority-database/fixed-layout-activation.ts", { 'commandAudits: Pick<AuthorityRepositories["commandAudits"], "insert">;': 1, "repositories.commandAudits.insert(update.audit)": 1, "repositories.commands.insert(update.request)": 1 }],
+      ["src/backend/storage/sqlite/authority-database/session-repositories.ts", { "session().repositories().commandAudits.get(auditId)": 1 }],
+      ["src/backend/storage/sqlite/authority-database/execution-binding.ts", { "repositories.commandAudits.get(id)": 1 }],
+      ["src/backend/storage/sqlite/authority-database/write-confirmations.ts", { "session().repositories().commandAudits.get(id)": 1 }],
       ["src/backend/storage/sqlite/authority-run-evidence.ts", { '"commandAudits">': 1,
         "commandAudits.get(recheck.auditId)": 1, "commandAudits: {get(id:string)": 1 }],
       ["src/backend/assistant/save-decision-evidence.ts", { '"commandAudits" | "runCheckpoints"': 1,

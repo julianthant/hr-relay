@@ -63,9 +63,9 @@ if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
       if (mode === "doctor") {
         const stateRoot = dirname(path);
         await doctorAuthorityStorage(admission, { stateRootTrustAnchor: workspace, stateRoot, authorityPath: path,
-          backupDirectory: join(stateRoot, "backups", "authority"), busyTimeoutMs: 250 }, systemClock, credentials, database);
+          backupDirectory: join(stateRoot, "backups", "authority"), busyTimeoutMs: 250 }, systemClock, credentials, database.backup);
       } else {
-        await withActiveAuthorityObservation(path, database, async () => {
+        await withActiveAuthorityObservation(path, database.backup, async () => {
           withAuthorityDatabaseReadOnly(admission, path, () => 1);
         });
       }

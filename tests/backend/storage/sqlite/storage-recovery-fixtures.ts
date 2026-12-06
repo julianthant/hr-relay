@@ -157,7 +157,7 @@ function seedTerminalAuthority(database: AuthorityDatabase) {
     authorizedAt: NOW,
     failureId: failure.failureId,
   };
-  database.terminalizeFailure(personLookupDescriptor, {
+  database.runLifecycle.terminalizeFailure(personLookupDescriptor, {
     failure,
     authorization: failureAuthorization,
   });
@@ -208,7 +208,7 @@ function seedTerminalAuthority(database: AuthorityDatabase) {
     authorizedAt: NOW,
     resultDigest: built.record.resultDigest,
   };
-  database.terminalizeSuccess({
+  database.runLifecycle.terminalizeSuccess({
     result: built.record,
     authorization: successAuthorization,
   }, built.authorization);
@@ -411,7 +411,7 @@ function manifestPaths(directory: string): string[] {
 }
 
 async function createBackup(database: AuthorityDatabase, directory: string) {
-  const service = new AuthorityBackupService(admissionFor(directory), database, { directory }, CLOCK);
+  const service = new AuthorityBackupService(admissionFor(directory), database.backup, { directory }, CLOCK);
   const report = await service.request({
     trigger: "schema-migration",
     requiredGeneration: database.getMeta().authorityGeneration,
