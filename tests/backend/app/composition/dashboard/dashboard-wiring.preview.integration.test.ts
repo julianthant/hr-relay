@@ -34,9 +34,9 @@ it("serves seeded profile, queue, run detail, shell and notices without making S
   let stopped: Promise<number> | undefined;
   try {
     const now = new Date();
-    const run = runRecordOf({ seed: 5279, descriptor: personLookupDescriptor, enqueuedAt: now.toISOString() });
+    const run = runRecordOf({ seed: 4279, descriptor: personLookupDescriptor, enqueuedAt: now.toISOString() });
     const { runId } = run.envelope;
-    const notificationId = uuidOf(5280);
+    const notificationId = uuidOf(4280);
     const database = AuthorityDatabase.open({ path: fixture.path, busyTimeoutMs: 500, migrationOwner: "preview-fixture" });
     try {
       database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
@@ -62,6 +62,7 @@ it("serves seeded profile, queue, run detail, shell and notices without making S
     const profile = PublicProfileStateSchema.parse(await vi.waitFor(() => read("/profile/state"), { timeout: 15_000 }));
     assert.equal(profile.state, "active");
     assert.equal(profile.profileId, profileId);
+    assert.ok(profile.account);
     assert.equal(profile.account.name, "Fixture Example");
     const bootstrap = FrontendBootstrapWireSchema.parse(await read("/bootstrap"));
     assert.equal(bootstrap.actor.label, "Fixture Example");
