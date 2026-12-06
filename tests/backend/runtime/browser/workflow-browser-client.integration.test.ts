@@ -146,7 +146,7 @@ it("submits the guarded login across the production host and worker bootstraps w
   // Diagnostic frames are expected in the backend's output; the failure message keeps only the rest.
   const plain = [...host.output, ...worker.output].join("").split("\n").filter(line => !/^(pw:|NET |STREAM |CHILD_PROCESS |\s|\d{4}-)/u.test(line));
   assert.deepEqual(failures, [], `${JSON.stringify(failures)}\n${plain.join("\n").slice(-2000)}`);
-  assert.deepEqual(result, { kind: "result", pages: 1, body: "Awaiting native MFA", posted: true, refusals: [] }, plain.join("\n").slice(-4000));
+  assert.deepEqual(result, { kind: "result", pages: 1, body: "Awaiting native MFA", posted: true, refusals: [] });
   assert.equal(title, "Other system", "the other system's tab is untouched");
   assert.ok(ipcCarriedPassword, "the password crossed the worker IPC pipe");
   assert.ok(host.output.join("").includes("pw:"), "the backend's requested Playwright diagnostics were active");

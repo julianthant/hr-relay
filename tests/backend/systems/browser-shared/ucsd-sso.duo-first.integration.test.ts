@@ -148,10 +148,11 @@ it("refuses a Duo landing whose HTTP redirect chain passes an unrelated origin t
     const entry = new URL("/app/fixture-entry", context.config.urls.kuali.prod.entry).href, unrelated = "https://unrelated.fixture.invalid/hop";
     const config = { ...context.config, timeouts: { ...context.config.timeouts, navigationMs: 1000, duoApprovalSeconds: 1 },
       urls: { ...context.config.urls, kuali: { prod: { entry } } } };
-    let credentialReads = 0, posts = 0;
+    let credentialReads = 0, posts = 0, prompts = 0;
     await browserContext.route("**/*", async route => {
       const url = route.request().url();
       if (route.request().method() === "POST") { posts++; await route.abort(); return; }
+      if (url === DUO_PROMPT) prompts++;
       // The entry commits; only the unrelated hop's HTTP redirect sits between it and Duo, so commits alone would admit it.
       if (url === entry) { await route.fulfill({ contentType: "text/html", body: `<meta http-equiv="refresh" content="0; url=${unrelated}">` }); return; }
       if (url === unrelated) { await route.fulfill({ status: 302, headers: { location: DUO_PROMPT } }); return; }
@@ -160,9 +161,8 @@ it("refuses a Duo landing whose HTTP redirect chain passes an unrelated origin t
     });
     const signing = kualiLoginRecipe({ ...context, page, config,
       get credentials(): typeof context.credentials { credentialReads++; throw new Error("fixture credentials must not be read"); } });
-    const refusal: unknown = await signing.then(() => undefined, (error: unknown) => error);
-    assert.ok(refusal !== undefined && !(refusal instanceof BrowserLandingStallError && refusal.step === "duo-clearance"), String(refusal));
-    assert.equal(page.url(), DUO_PROMPT, `the redirect chain did reach Duo: ${String(refusal)}`);
+    await assert.rejects(signing, error => !(error instanceof BrowserLandingStallError && error.step === "duo-clearance"));
+    assert.ok(prompts > 0, "the redirect chain did reach Duo");
     assert.equal(credentialReads, 0);
     assert.equal(posts, 0);
   } finally { await browserContext.close(); }
