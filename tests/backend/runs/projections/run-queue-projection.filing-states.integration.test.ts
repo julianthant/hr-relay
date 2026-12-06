@@ -247,6 +247,21 @@ describe("Emergency Contact filing presentation", () => {
     }
   });
 
+  it("serves a stopped dry-run batch's day after a member delegated its filing", async () => {
+    const f = await startBatch(true);
+    const delegated = () => f.children().some(member => f.database.authority.runs.listChildren(member.envelope.runId).length > 0);
+    for (let step = 0; !delegated(); step++) {
+      assert.ok(step < 12, "a member must delegate its filing");
+      await f.raw.step(f.parentRun, signal());
+    }
+    assert.equal(f.canonical.kernel.execute({ ...f.runCommand("retry", f.current()), type: "cancel" }).state, "applied");
+    await settle(f);
+    assert.ok(f.children().some(member => member.lifecycle.state === "terminal" && member.lifecycle.outcome === "cancelled"));
+    const filed = served(f).row().recordMembers?.members.flatMap(member => member.kind === "record" && member.filing !== undefined ? [member.filing] : []);
+    assert.ok(filed !== undefined && filed.length > 0);
+    assert.deepEqual(filed.map(filing => filing.saveLabel), filed.map(() => undefined));
+  });
+
   it("withholds post-finish Retry from an already-present contact while its saved sibling keeps it", async () => {
     const f = await startBatch();
     const review = f.database.authority.ocrReviews.latest(f.run.envelope.runId);

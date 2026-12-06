@@ -34,6 +34,13 @@ function rows(fixture: Fixture) {
   const members = readQueueRecordMembers(fixture.database.authority, fixture.canonical.lifecycle, parent, children, fixture.resolve); assert.ok(members);
   return members.members.map(row => ({ status: row.status, statusLabel: row.statusLabel, runId: row.target.runId, workflowId: row.target.workflowId, section: row.target.section }));
 }
+function heldFilingLink(fixture: Fixture) {
+  const parent = fixture.current(), children = fixture.database.authority.runs.listChildren(parent.envelope.runId);
+  const held = readQueueRecordMembers(fixture.database.authority, fixture.canonical.lifecycle, parent, children, fixture.resolve)?.members[0];
+  assert.ok(held?.kind === "record" && held.filing);
+  const { runId, workflowId, section } = held.filing.current;
+  return { runId, workflowId, section };
+}
 const served = (fixture: Fixture, run: RunRecord) => aggregateMemberRetryAvailable(fixture.database.authority, fixture.canonical.lifecycle, fixture.current(run.envelope.runId), fixture.resolve);
 const saves = (fixture: Fixture) => [...fixture.persistence.values()].map(value => value.submissions.length);
 const retry = (fixture: Fixture, run: RunRecord) => fixture.canonical.kernel.execute(fixture.runCommand("retry", fixture.current(run.envelope.runId)));
@@ -193,6 +200,7 @@ describe("retained block-parent filing", () => {
       { status: "failed", statusLabel: "Failed", runId: waiting.envelope.runId, workflowId: "emergency-contact-member", section: "logs" },
       { status: "done", statusLabel: "Saved", runId: other.envelope.runId, workflowId: "emergency-contact-member", section: "logs" },
     ]);
+    assert.deepEqual(heldFilingLink(f), { runId: filing.envelope.runId, workflowId: "onbase", section: "logs" });
     assert.equal(served(f, filing), true);
     assert.equal(served(f, waiting), false);
     const before = canonicalJsonStringify([f.children(), filings]);
@@ -239,6 +247,7 @@ describe("retained block-parent filing", () => {
     assert.equal(f.filing.imports(), 1);
     assert.deepEqual(saves(f), [1, 1]);
     assert.deepEqual(rows(f)[0], { status: "blocked", statusLabel: "Blocked", runId: waiting.envelope.runId, workflowId: "emergency-contact-member", section: "logs" });
+    assert.deepEqual(heldFilingLink(f), { runId: parked.envelope.runId, workflowId: "onbase", section: "logs" });
   });
 
   for (const state of ["retried and queued again", "still failed"] as const) it(`Stop on the parent cancels the person whose filing is ${state}`, () => {
