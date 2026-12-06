@@ -31,28 +31,33 @@ for (const viewport of DESKTOP_VIEWPORTS) {
       }
     });
 
-    test("frames: the drilldown and a run that cannot load", async ({ dashboard, failures, page }) => {
-      failures.allow(SEEDED_PREFERENCE_WRITE, "the seeded backend cannot save the chosen workflow");
-      failures.allow(/^http 500: GET .*\/reports\/activity\/population\/selected/, "the run detail read is refused to show the failure frame");
-      failures.allow(/^console: Failed to load resource/, "the refused run detail read");
-      mkdirSync(FRAMES, { recursive: true });
-      await dashboard.open();
-      await dashboard.openDataPage("Analytics");
-      await page.getByRole("button", { name: /^Show .* details$/ }).first().click();
-      await page.getByRole("button", { name: "Open runs" }).first().click();
-      const list = page.getByRole("region", { name: "Analytics runs" });
-      await expect(list.getByRole("table")).toBeVisible();
-      await page.screenshot({ path: join(FRAMES, `drilldown-${String(viewport.width)}.png`), animations: "disabled" });
-      await page.route("**/reports/activity/population/selected*", route => {
-        if (decodeURIComponent(route.request().url()).includes('"run"')) return route.fulfill({ status: 500, contentType: "application/json", body: "{}" });
-        return route.continue();
+    // On the real backend this drilldown read a stale report snapshot (409) in CI, so its frames stay on the hand-built world.
+    test.describe("drilldown", () => {
+      test.use({ scenario: "live-lifecycle" });
+
+      test("frames: the drilldown and a run that cannot load", async ({ dashboard, failures, page }) => {
+        failures.allow(SEEDED_PREFERENCE_WRITE, "the seeded backend cannot save the chosen workflow");
+        failures.allow(/^http 500: GET .*\/reports\/activity\/population\/selected/, "the run detail read is refused to show the failure frame");
+        failures.allow(/^console: Failed to load resource/, "the refused run detail read");
+        mkdirSync(FRAMES, { recursive: true });
+        await dashboard.open();
+        await dashboard.openDataPage("Analytics");
+        await page.getByRole("button", { name: /^Show .* details$/ }).first().click();
+        await page.getByRole("button", { name: "Open runs" }).first().click();
+        const list = page.getByRole("region", { name: "Analytics runs" });
+        await expect(list.getByRole("table")).toBeVisible();
+        await page.screenshot({ path: join(FRAMES, `drilldown-${String(viewport.width)}.png`), animations: "disabled" });
+        await page.route("**/reports/activity/population/selected*", route => {
+          if (decodeURIComponent(route.request().url()).includes('"run"')) return route.fulfill({ status: 500, contentType: "application/json", body: "{}" });
+          return route.continue();
+        });
+        await list.getByRole("link", { name: /^Open logs for/ }).first().click();
+        await expect(list.getByRole("alert")).toBeVisible();
+        expect(await list.getByRole("alert").count()).toBe(1);
+        await expect(list.getByRole("button", { name: "Retry" })).toBeVisible();
+        expect(await page.getByText(/could not load/i).count(), "the failure sentence appears once").toBe(1);
+        await page.screenshot({ path: join(FRAMES, `run-unavailable-${String(viewport.width)}.png`), animations: "disabled" });
       });
-      await list.getByRole("link", { name: /^Open logs for/ }).first().click();
-      await expect(list.getByRole("alert")).toBeVisible();
-      expect(await list.getByRole("alert").count()).toBe(1);
-      await expect(list.getByRole("button", { name: "Retry" })).toBeVisible();
-      expect(await page.getByText(/could not load/i).count(), "the failure sentence appears once").toBe(1);
-      await page.screenshot({ path: join(FRAMES, `run-unavailable-${String(viewport.width)}.png`), animations: "disabled" });
     });
   });
 }
