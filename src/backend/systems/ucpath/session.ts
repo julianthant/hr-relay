@@ -297,7 +297,8 @@ async function completeUcpathCeremony(context: SystemLoginContext, token: DuoCer
   // The portal's login control is the first navigation that can reach the
   // Duo ceremony, so it runs under the lease (ref execution-and-sessions ).
   context.assertCurrent();
-  await clickPortalLoginControl(context);
+  // Duo-first: entry navigation already landed on the admitted Duo prompt, where the portal has no control to click.
+  if (!isAdmittedDuoLanding(page)) await clickPortalLoginControl(context);
   context.assertCurrent();
 
   // Campus discovery only appears when the IdP has no live session; when it
