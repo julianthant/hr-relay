@@ -418,8 +418,8 @@ export class RunRecordService {
       const held = repositories.runs.listByWorker(workerId).find((run) => runClaim(run) !== undefined);
       if (held !== undefined) return refused({ reason: "worker-busy", runId: held.envelope.runId });
       const claim = { workflow, workerId, runtimeConfig, configFingerprint: runtimeConfig.configFingerprint, now: this.dependencies.clock.now().toISOString() };
-      const outcome = claimSettlingCancellations(this, repositories, { claim, admit,
-        eligible: run => delegatedCandidateEligible(repositories, run, workflow, this.dependencies.resolveDescriptor) });
+      const outcome = claimSettlingCancellations(this, repositories, { now: claim.now, admit, claim: prepare => repositories.runs.claimEligible(claim, prepare,
+        run => delegatedCandidateEligible(repositories, run, workflow, this.dependencies.resolveDescriptor)) });
       if (outcome.state === "refused") return outcome;
       if (outcome.state === "idle") return refused({ reason: "none-eligible" });
       if (outcome.state === "deferred") return refused({ reason: "none-eligible", notBefore: outcome.nextEligibleAt });

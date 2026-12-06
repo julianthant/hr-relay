@@ -71,12 +71,10 @@ import { createNoteTimelineWriter } from "../../storage/events/note-timeline-wri
 import { createTimeoutDeadlineScheduler } from "../../runtime/scheduling/timeout-deadline-scheduler.js";
 import { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 
-// Cadences are composition choices; the contracts constrain renewal and recovery ordering, not numeric defaults.
 export const WORKER_HEARTBEAT_INTERVAL_MS = 5_000;
 
 export { createTimeoutDeadlineScheduler };
 
-// Worker stdout carries ids, states, codes and counts only; every other task field stays in the run log.
 const STDOUT_LOG_FIELDS: ReadonlySet<string> = new Set(["runId", "workerId", "nodeId", "taskId", "requestId", "writeIntentId", "attempt",
   "state", "status", "code", "capability", "method", "boundary", "captureFailure", "errorName", "HDH department",
   "candidates", "rosterRows", "subjects", "eidCellsUnusable", "nameCellsUnusable"]);

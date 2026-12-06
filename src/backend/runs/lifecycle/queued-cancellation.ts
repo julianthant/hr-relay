@@ -5,7 +5,7 @@ import { refused, requireLifecycleApplied, RunLifecycleRefusedError } from "./ru
 import type { RunRecordService } from "./run-record-service.js";
 
 type LifecycleService = Pick<RunRecordService, "transition">;
-type ClaimSelection = Readonly<{ claim: Readonly<{ now: string }>; admit: ((run: RunRecord) => void) | undefined; eligible: (run: RunRecord) => boolean }>;
+type ClaimSelection = Readonly<{ now: string; admit: ((run: RunRecord) => void) | undefined; claim: (prepare: (run: RunRecord) => void) => CanonicalRunClaimOutcome }>;
 
 function settleQueuedCancellation(service: LifecycleService, repositories: AuthorityRepositories, run: RunRecord, now: string): void {
   const { runId, workflow, itemId } = run.envelope;
@@ -22,13 +22,13 @@ export function claimSettlingCancellations(service: LifecycleService, repositori
   const pass = { settled: false };
   const prepare = (run: RunRecord): void => {
     if (run.cancelRequested !== true) { selection.admit?.(run); return; }
-    settleQueuedCancellation(service, repositories, run, selection.claim.now);
+    settleQueuedCancellation(service, repositories, run, selection.now);
     pass.settled = true;
   };
-  let outcome = repositories.runs.claimEligible(selection.claim, prepare, selection.eligible);
+  let outcome = selection.claim(prepare);
   while (pass.settled && outcome.state === "refused" && outcome.refusal.reason === "none-eligible") {
     pass.settled = false;
-    outcome = repositories.runs.claimEligible(selection.claim, prepare, selection.eligible);
+    outcome = selection.claim(prepare);
   }
   return outcome;
 }

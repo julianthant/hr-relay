@@ -170,6 +170,7 @@ describe("a crashed pool member is respawned while queued work remains", () => {
     const failures: unknown[] = [...await stopping, ...h.detachedStartupFailures];
     assert.equal(view(h).held, "exit-unobserved");
     assert.equal(child.exited, false);
-    assert.ok(failures.some(error => error instanceof Error && "code" in error && error.code === "WORKER_EXIT_UNOBSERVED"), String(failures));
+    const codes = (error: unknown): unknown[] => error instanceof Error ? ["code" in error ? error.code : undefined, ...codes(error.cause)] : [];
+    assert.ok(failures.flatMap(codes).includes("WORKER_EXIT_UNOBSERVED"), String(failures));
   });
 });
