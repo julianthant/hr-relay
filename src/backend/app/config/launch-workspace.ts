@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
-import { isAbsolute, join, posix, relative, sep, win32 } from "node:path";
+import { dirname, isAbsolute, join, posix, relative, sep, win32 } from "node:path";
 import { readPreviewRuntime, windowsLocalApplicationData } from "../../../models/config/secrets.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
+import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../storage/configuration/duo-signing.js";
 import { definePreviewRuntime, PreviewRuntimeRefusedError, runtimeProfiles, RuntimeProfileSchema, type PreviewRuntime, type RuntimeProfile } from "../../../models/config/define-runtime-isolation.js";
 
 export type ApplicationDataHostFacts =
@@ -56,6 +57,17 @@ function overlapsInstalledProfile(workspace: string, host: ApplicationDataHostFa
   });
 }
 
+const PREVIEW_VITE_CACHE_PREFIX = "relay-preview-vite-";
+
+// A launch removes its Vite cache on stop, and a marked workspace is a staging or development copy's store.
+function overlapsAnotherTemporaryOwner(workspace: string, temporary: string): string | undefined {
+  for (let path = workspace; path !== temporary; path = dirname(path)) {
+    if (dirname(path) === temporary && relative(temporary, path).startsWith(PREVIEW_VITE_CACHE_PREFIX)) return "preview-store-overlaps-preview-vite-cache";
+    if (lstatSync(join(path, DISPOSABLE_PROFILE_CLONE_MARKER), { throwIfNoEntry: false }) !== undefined) return "preview-store-overlaps-disposable-profile";
+  }
+  return undefined;
+}
+
 export function validatePreviewRuntime(launch: PreviewRuntime, host: ApplicationDataHostFacts = currentApplicationDataHostFacts()): PreviewRuntime {
   const workspace = launch.storeDirectory;
   try {
@@ -65,6 +77,8 @@ export function validatePreviewRuntime(launch: PreviewRuntime, host: Application
       throw new Error("preview-store-must-be-a-canonical-temporary-directory");
     }
     if (overlapsInstalledProfile(workspace, host)) throw new Error("preview-store-overlaps-installed-profile");
+    const owner = overlapsAnotherTemporaryOwner(workspace, temporary);
+    if (owner !== undefined) throw new Error(owner);
   } catch (cause) {
     throw new PreviewRuntimeRefusedError("storeDirectory", "requires an isolated temporary directory", { cause });
   }
@@ -83,5 +97,5 @@ export function previewRuntimeFromEnvironment(): PreviewRuntime | undefined {
 
 export function previewViteCacheDirectory(launchNonce: string): string {
   const name = createHash("sha256").update(launchNonce).digest("hex");
-  return join(realpathSync(tmpdir()), `relay-preview-vite-${name}`);
+  return join(realpathSync(tmpdir()), `${PREVIEW_VITE_CACHE_PREFIX}${name}`);
 }

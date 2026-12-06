@@ -72,6 +72,27 @@ it.skipIf(process.platform === "win32")("refuses a preview store that overlaps a
   }
 });
 
+it.each([
+  { owner: "another preview's Vite cache", root: "relay-preview-vite-0123abcd", marker: undefined },
+  { owner: "a marked disposable profile workspace", root: "relay-upgrade-test-marked", marker: DISPOSABLE_PROFILE_CLONE_MARKER },
+])("refuses a preview store that is, or is inside, $owner and admits a sibling", ({ root, marker }) => {
+  const temporary = realpathSync(os.tmpdir());
+  const owned = join(temporary, `${root}-${process.pid}`), inside = join(owned, "deps", "preview");
+  const sibling = mkdtempSync(join(temporary, "relay-preview-sibling-"));
+  try {
+    mkdirSync(inside, { recursive: true });
+    if (marker !== undefined) writeFileSync(join(owned, marker), "", { mode: 0o600 });
+    const launch = { backendPort: 45100, lockPort: 45101, frontendPort: 45102 };
+    for (const storeDirectory of [owned, inside]) {
+      assert.throws(() => validatePreviewRuntime({ ...launch, storeDirectory }), { name: "PreviewRuntimeRefusedError", field: "storeDirectory" });
+    }
+    assert.equal(validatePreviewRuntime({ ...launch, storeDirectory: sibling }).storeDirectory, sibling);
+  } finally {
+    rmSync(owned, { recursive: true, force: true });
+    rmSync(sibling, { recursive: true, force: true });
+  }
+});
+
 describe("disposable profile startup", () => {
   it("resolves development backend paths inside the marked copy and forwards it to child bootstraps", async () => {
     const workspace = mkdtempSync(join(realpathSync(os.tmpdir()), "relay-upgrade-test-"));
