@@ -27,3 +27,7 @@ export function importsName(source: ts.SourceFile, moduleName: string, name: str
 export function compactSource(node: ts.Node): string {
   return node.getText().replace(/\s+/gu, "");
 }
+
+export function isProofExpression(node: ts.Node): boolean {
+  return ts.isBinaryExpression(node) || ts.isPrefixUnaryExpression(node) || ts.isConditionalExpression(node);
+}

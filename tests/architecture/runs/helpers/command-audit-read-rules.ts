@@ -1,7 +1,7 @@
 import ts from "typescript";
 import { DELEGATION_AUDIT_READS, type DelegationAuditRead } from "../fixtures/command-audit-read-proofs.js";
 import { admitsCanonicalCommandScope, type readCommandScopeSources } from "./control-command-single-path-scope.js";
-import { compactSource, importsName, nearestSourceNode, sourceNodes } from "./control-command-source-nodes.js";
+import { compactSource, importsName, isProofExpression, nearestSourceNode, sourceNodes } from "./control-command-source-nodes.js";
 
 export const RECEIPT_QUERIES: readonly string[] = ["src/backend/runs/queries/intake-command-result.ts", "src/backend/runs/queries/worker-command-result.ts"];
 function withoutIntakeCommandReceiptRead(content: string): string {
@@ -53,18 +53,20 @@ function refusesAuthority(node: ts.Node): boolean {
   });
 }
 
+function refusalGuards(owner: ts.Block): Set<string> {
+  return new Set(sourceNodes(owner).filter(ts.isIfStatement)
+    .filter(node => sourceNodes(node.thenStatement).some(refusesAuthority))
+    .flatMap(node => sourceNodes(node.expression).filter(isProofExpression))
+    .map(compactSource));
+}
+
 function matchesProofs(owner: ts.Block, spec: DelegationAuditRead): boolean {
-  const guards = new Set<string>(), calls = new Set<string>(), bindings = new Map<string, string>();
+  const guards = refusalGuards(owner), calls = new Set<string>(), bindings = new Map<string, string>();
   for (const node of sourceNodes(owner)) {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer !== undefined) {
       bindings.set(node.name.text, compactSource(node.initializer));
     }
     if (ts.isCallExpression(node)) calls.add(compactSource(node));
-    if (ts.isIfStatement(node) && sourceNodes(node.thenStatement).some(refusesAuthority)) {
-      for (const part of sourceNodes(node.expression)) {
-        if (ts.isBinaryExpression(part) || ts.isPrefixUnaryExpression(part) || ts.isConditionalExpression(part)) guards.add(compactSource(part));
-      }
-    }
   }
   return spec.guards.every(proof => guards.has(proof)) && (spec.calls?.every(proof => calls.has(proof)) ?? true)
     && Object.entries(spec.bindings ?? {}).every(([name, value]) => bindings.get(name) === value);

@@ -7,13 +7,9 @@ import { REPO_ROOT } from "../support/helpers/guard-files.js";
 import { DELEGATION_AUDIT_READS, type DelegationAuditRead } from "./fixtures/command-audit-read-proofs.js";
 import { RECEIPT_QUERIES, withoutCommandAuditReads } from "./helpers/command-audit-read-rules.js";
 import { readCommandScopeSources } from "./helpers/control-command-single-path-scope.js";
-import { compactSource, nearestSourceNode, sourceNodes } from "./helpers/control-command-source-nodes.js";
+import { compactSource, isProofExpression, nearestSourceNode, sourceNodes } from "./helpers/control-command-source-nodes.js";
 
 type MutateSource = (node: ts.Node, replacement: string) => string;
-
-function isProofExpression(node: ts.Node): boolean {
-  return ts.isBinaryExpression(node) || ts.isPrefixUnaryExpression(node) || ts.isConditionalExpression(node);
-}
 
 function isGuardOf(expression: ts.Node, ownerName: string, guard: string): boolean {
   if (compactSource(expression) !== guard) return false;
