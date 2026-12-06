@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { demoPeople, demoPlan } from "../../../scripts/profiles/demo-runs.js";
-import { demoRunInput } from "../../../scripts/profiles/demo-store.js";
+import { demoPeople, demoPlan } from "../../../scripts/seeds/everyday-runs.js";
+import { demoRunInput } from "../../../scripts/seeds/everyday.js";
 import { planCopySeed } from "../../../scripts/profiles/seed-copy.js";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../../src/backend/app/registries/workflow-registry.js";
 import { COPY_HISTORY_SEED_BUILD } from "../../../src/backend/storage/sqlite/isolated-history-store.js";

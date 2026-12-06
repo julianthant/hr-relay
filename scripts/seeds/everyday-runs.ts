@@ -2,7 +2,7 @@ import { taskSpanPath } from "../../src/backend/logs/span-emitter.js";
 import { SpanEventWireSchema, type SpanEventWire } from "../../src/models/events/types.js";
 import type { RunRecord } from "../../src/models/run/record.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../src/workflow-kit/workflow.js";
-import type { planCopySeed } from "./seed-copy.js";
+import type { planCopySeed } from "../profiles/seed-copy.js";
 
 /** One made-up person per run state, so a queue never repeats a name. The history archive admits a seeded run only under a "Synthetic " title, so every name starts with it. */
 export const demoPeople = [
