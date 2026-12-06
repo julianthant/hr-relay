@@ -141,6 +141,7 @@ const TABLE_OWNERS: Owners = {
 };
 
 const TRANSACTION_EXCEPTIONS: TransactionExceptions = {
+  [`${SQLITE}authority-database/flat-queued-run-cancellation.ts`]: { "cancelInTransaction: BEGIN IMMEDIATE": "Cancels the captured queued runs and writes their terminal evidence atomically under stopped custody." },
   [`${SQLITE}authority-dashboard-snapshot.ts`]: {
     "ownSnapshot: BEGIN": "Pins the dashboard fallback read to one authority version.",
   },
@@ -183,7 +184,6 @@ const TRANSACTION_EXCEPTIONS: TransactionExceptions = {
     "createRestoreFenceIndex: BEGIN": "Builds the private restore evidence index in one transaction.",
   },
 };
-
 type Use = Readonly<{
   type: "create" | "reference" | "dynamic" | "transaction";
   name: string;
