@@ -92,14 +92,12 @@ It then prints `attach: playwright-cli attach relay-<profile>`: the signed-in wi
 127.0.0.1 for `playwright-cli attach relay-<profile>` until the window closes. The endpoint
 and the resume proof never appear in the output.
 
-## Demo profile for documentation
+## Dashboard preview for documentation
 
-Run `npm run profile:demo` to create or refresh the demo, then run
-`npm run dashboard:demo` to open it in the normal dashboard. The launcher uses Playwright Chromium.
-The demo uses the development ports in the table, so stop the development dashboard before launching
-or refreshing it. Close the demo window to stop the dashboard.
+Run `npm run preview -- --scenario everyday` and open the printed URL. The everyday scenario
+seeds fictitious runs, logs, notifications, workbooks and a saved Assistant chat in a fresh
+temporary store. Each preview uses its own ports. Press Ctrl-C to stop it and remove its store.
 
-The demo starts from an isolated store with fictitious people, runs, logs, notifications, seven
-workbooks, and a saved Assistant chat. Refresh reseeds the run day and restores the chat after it
-expires. The demo uses offline Settings defaults and a local fixture identity. The dashboard serves
-the same views and refuses run starts, sign-in actions, and other edits.
+Use `npm run preview -- --ref <ref> --scenario everyday` to build a ref that supports previews.
+That launch installs the ref's dependencies in a temporary Git worktree and removes the
+worktree on exit.
