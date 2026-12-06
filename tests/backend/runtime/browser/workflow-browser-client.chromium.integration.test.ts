@@ -221,8 +221,8 @@ it("removes only Duo's cookies through the pipe's private channel, so the dashbo
     const chrome = await launchSharedChromium(profileDirectory);
     owned = chrome.owned;
     await chrome.host.addCookies([{ name: "duo-domain", value: DUO, domain: ".duosecurity.com", path: "/", secure: true, sameSite: "None" },
-      { name: "duo-host", value: DUO, url: "https://duo.ucsd.edu/" }, { name: "lookalike", value: SESSION, domain: "notduosecurity.com", path: "/" },
-      { name: "other-system", value: SESSION, url: "https://act.ucsd.edu/" }]);
+      { name: "duo-host", value: DUO, url: "https://api-synthetic.duosecurity.com/" }, { name: "lookalike", value: SESSION, domain: "notduosecurity.com", path: "/" },
+      { name: "other-system", value: SESSION, url: "https://other.example/" }]);
     // Every frame the dashboard's own Playwright session receives, which is all its protocol logger can print.
     const frames: string[] = [], receive = chrome.pipe.host.onmessage;
     chrome.pipe.host.onmessage = message => { frames.push(JSON.stringify(message)); receive?.(message); };
