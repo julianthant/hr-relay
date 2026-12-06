@@ -11,14 +11,12 @@ import { RunDetailWireSchema } from "../../src/models/dashboard/run-detail.js";
 import { DashboardStreamEnvelopeSchema } from "../../src/models/dashboard/subscription.js";
 import { createDashboardTransport } from "../../src/dashboard/client/transport.js";
 import type { SeededServer } from "../support/helpers/dashboard/served-fixtures/seeded-bff.js";
-import { SEEDED_PREFERENCE_WRITE } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 import readXlsxFile from "read-excel-file/node";
 import type { Page } from "@playwright/test";
 import type { DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
-import type { PageFailures } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
+import { SEEDED_PREFERENCE_WRITE, type PageFailures } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 import { ONBOARDING_WRITE_REVIEW_GATE, OnboardingWriteApprovalSchema } from "../../src/models/workflows/onboarding/read-write-plan.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/scripted-run-fixtures.js";
-
 test.use({ scenario: "live-lifecycle" });
 
 const TEARDOWN_READ = "/api/v1/smoke-teardown-read";
