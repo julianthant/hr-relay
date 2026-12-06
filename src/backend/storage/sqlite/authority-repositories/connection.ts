@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import type { AuthorityTableName, TableName } from "../../../../models/config/authority.js";
 import type { StoredAuthorityCommandRecordSchema } from "../../../../rules/commands/commands.js";
+import type { RunRecord } from "../../../../models/run/record.js";
 import type { DuoCeremonyLeaseRecord } from "../../../../rules/sessions/duo-ceremony-lease.js";
 import type { DuoCeremonyLeaseToken } from "../../../../workflow-kit/duo-ceremony-lease.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
@@ -10,6 +11,7 @@ import type {
   assertRefreshedReceiptSettlement, assertTerminalEvidenceOwner, authenticatedPublicationDeletion, readConfirmationPublication, readDelegationRefreshCommands, readTimelineRun,
 } from "../authority-run-evidence.js";
 import type { insertNativeCommand, settleNativeCommand } from "../command-record-row.js";
+import type { DelegationAuthenticationMemo } from "../delegation-authority.js";
 import type { NativeOrdinaryTable } from "../native-record-row.js";
 import type { readRunSettlementRow } from "../run-settlement-row.js";
 import type { appendRunStateFact, createRunStateFacts } from "../run-state-facts.js";
@@ -21,6 +23,7 @@ type LifecycleJournal = AuthorityRepositories["lifecycleJournal"];
 type JournalCommand = ReturnType<LifecycleJournal["getCommand"]>;
 type JournalAudit = ReturnType<LifecycleJournal["findAuditByCommand"]>;
 type DelegationInvocations = ReturnType<LifecycleJournal["listDelegationInvocations"]>;
+type Dependencies = AuthorityRepositories["dependencies"];
 
 /** One lifecycle command of a read snapshot's batch, with the stored values the journal selects on. */
 export type LifecycleLookupRow = Readonly<{
@@ -74,7 +77,7 @@ export interface AuthorityConnection {
     operation: () => Outcome,
   ): Outcome["result"];
   insertSimpleRecord<Schema extends z.ZodType>(
-    table: "gate_results" | "settings_snapshots",
+    table: "gate_results" | "run_delegations" | "settings_snapshots",
     insert: Readonly<{ key: string; input: unknown; schema: Schema; createdAt: string }>,
   ): ImmutableInsertResult<z.output<Schema>>;
   withAuthorityTransaction<Result>(work: () => Result): Result;
@@ -89,6 +92,16 @@ export interface AuthorityConnection {
   projectedLifecycleRows(key: string, index?: "run" | "manifest"): readonly LifecycleLookupRow[] | undefined;
   /** Reads one delegation invocation list through the locked operation's memo. */
   readDelegationInvocations(key: string, read: () => DelegationInvocations): DelegationInvocations;
+  /** Authenticates one delegation group through the locked operation's memo. */
+  readDelegationGroup: Dependencies["authenticateGroup"];
+  /** Reads one parent's delegation wait through the read snapshot's memo. */
+  readDelegationWaitState(run: RunRecord | string): ReturnType<Dependencies["waitState"]>;
+  /** The open read snapshot's delegation authentications; undefined outside a snapshot. */
+  delegationSnapshotMemo(): DelegationAuthenticationMemo | undefined;
+  /** Every repository of this database, for the delegation authenticators that read across them. */
+  authority(): AuthorityRepositories;
+  /** Stores a changed run over its current row. */
+  updateRunRow(run: RunRecord): void;
   /** The open transaction's mode; undefined outside a transaction. */
   transactionMode(): "authority" | "projection" | "read" | undefined;
   /** The stored `commands` row, undecoded. */

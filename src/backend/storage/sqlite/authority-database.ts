@@ -5,6 +5,8 @@ import { createLifecycleCommandLookups } from "./authority-repositories/lifecycl
 import { createLifecycleJournalRepository } from "./authority-repositories/lifecycle-journal.js";
 import { bindNativeReads } from "./authority-repositories/native-reads.js";
 import { createRunOutcomeRepositories } from "./authority-repositories/run-outcome-records.js";
+import { createDelegationRepositories } from "./authority-repositories/delegation-dependencies.js";
+import { createDelegationReadMemo } from "./authority-repositories/delegation-read-memo.js";
 import { createDiagnosticBundleRepository } from "./authority-repositories/diagnostic-bundles.js";
 import { createNotificationRepository } from "./authority-repositories/notifications.js";
 import { createStartPlanRepository } from "./authority-repositories/start-plans.js";
@@ -52,7 +54,7 @@ import { completionFromAuthorization } from "../../../models/run/completion.js";
 import { RunDeleteInputSchema,type DeletedRunRecord } from "../../../models/run/deleted-run.js";
 import { PredecessorRunRecordSchema,RunRecordSchema,runClaim,runTransitionViolation,type PredecessorRunRecord,type RunRecord } from "../../../models/run/record.js";
 import { repeatEvidenceDigest } from "../../../models/run/rerun.js";
-import { RunResultRecordSchema, readRunPreviewResult,createRunTerminalEvidenceResult,deriveCheckpointOutputDigest,deriveCheckpointProvenanceDigest,deriveTerminalFailureDigest,terminalDelegationDependencyRecord,terminalGateDependencyRecord,refreshedRunSettlement,terminalEvidenceResult,type RunResultRecord } from "../../../models/run/result.js";
+import { RunResultRecordSchema, readRunPreviewResult, createRunTerminalEvidenceResult, deriveCheckpointOutputDigest, deriveCheckpointProvenanceDigest, deriveTerminalFailureDigest, terminalDelegationDependencyRecord, terminalGateDependencyRecord, terminalEvidenceResult, type RunResultRecord } from "../../../models/run/result.js";
 import { RunSessionRecordSchema } from "../../../models/run/session.js";
 import { FailureTerminalAuthorizationRecordSchema,TerminalAuthorizationRecordSchema,type TerminalAuthorizationRecord } from "../../../models/run/terminal-authorization.js";
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
@@ -64,7 +66,7 @@ import { deriveCanonicalPerson } from "../../../rules/runs/summary-derivation.js
 import { interruptTransition } from "../../../rules/runs/run-interrupt.js";
 import { capturedInstantClock } from "../../../rules/time/clock.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
-import { DelegationManifestSchema, DependencyRecordSchema, delegationJoinDisposition, type DelegationManifest } from "../../../rules/workflow/dependencies.js";
+import { DelegationManifestSchema, delegationJoinDisposition, type DelegationManifest } from "../../../rules/workflow/dependencies.js";
 import { isFailedReadBack } from "../../../rules/write-safety/write-authority-reason.js";
 import { authenticateParkedWriteRecheck } from "../../../rules/write-safety/parked-resolution.js";
 import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
@@ -129,11 +131,9 @@ import { mintDuoCeremonyLeaseToken, retireDuoCeremonyLeaseToken } from "../../..
 import { assertWorkflowRunResultAuthorization,workflowDelegationAccounting,descriptorRuntimeNodes,type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { assertCredentialCopyResourcesClosed, assertLogoutResourcesClosed } from "../maintenance/profile-custody.js";
 import type { VerifiedBackup } from "./backup-service.js";
-import { admitDelegationRefresh, authenticateDelegationRefresh, settleDelegationRefresh } from "./delegation-refresh.js";
-import { newDelegationAuthenticationMemo,type DelegationAuthenticationMemo,currentDelegationManifests,assertDelegationReplacement,authenticateCancellationSource,authenticateDelegationDependency,authenticateDelegationGroup,authenticateDescendantHome,memoizedDelegationGroup,childTerminalSettlement,delegationEdgeForChild,lifecycleChildEdge,prepareDelegationRetry,readDelegationCancellation,readDelegationEvidence,readDelegationInvocationEvidence,readDelegationReadiness,readQueueParents,readDelegationWait,readDelegationWaitState,retainedDelegationManifests } from "./delegation-authority.js";
+import { authenticateDelegationRefresh } from "./delegation-refresh.js";
+import { type DelegationAuthenticationMemo, currentDelegationManifests, authenticateCancellationSource, authenticateDescendantHome, delegationEdgeForChild, readDelegationInvocationEvidence, retainedDelegationManifests } from "./delegation-authority.js";
 import { authenticateFinishedEmergencyContactFilingRetry } from "./emergency-contact-filing-retry.js";
-import { DelegationRetryRequestSchema,DelegationSettlementRequestSchema } from "./delegation-contracts.js";
-import { canTransitionMemberDependency } from "./member-dependency-transitions.js";
 import { createExclusiveSessionLeaseRepository, exclusiveSessionLeaseFromRow } from "./exclusive-session-leases.js";
 import { createAssistantM1HistoryRepository, type AssistantM1HistoryRepository } from "./assistant-history.js";
 import { createAssistantProposalRepository, type AssistantProposalRepository } from "./assistant-proposals.js";
@@ -153,11 +153,6 @@ import { inspectionRunReader, readTimelineRun, assertTimelineOwner, INSPECTED_TI
 import { readManagedArtifactReferencesFromDatabase, maintenanceInventory, browserProfileInventory, requireStoppedUpgradeSource, flatQueuedRunCancellationInventory, withDirectReaderAdmission, inspectExistingDatabaseReadOnly, type AuthorityReadIdentitySnapshot, inspectAuthorityReadIdentityReadOnly, inspectSpanRunAuthorityReadOnly } from "./authority-stopped-reads.js";
 import { validateAuthorityRecordSchemas, invariantQueries, unreleasedQuitHoldSql } from "./authority-stored-rows.js";
 import { fixedLayoutAppSettings, readAuthorityUpgradeJournal, type StartupLogoutConversion, startupLogoutConversionBrand, startupLogoutConversions, convertedLogoutOperation, verifiedEvidenceSchemaRecords, evidenceSchemaPlanDigest, assertAuthorityUpgradeAppend, migrateStoppedAuthority, readAuthorityUpgradeRecords, fixedLayoutSettingsSnapshots, assertFixedLayoutPublications, fixedLayoutUnchangedAuthorityFingerprint, fixedLayoutChangedAuthorityTables, FixedLayoutSettingsSnapshotRowSchema } from "./authority-upgrades.js";
-/** Delegation reads one locked operation reuses: group proofs and invocation commands. */
-type DelegationOperationReads = {
-  memo: DelegationAuthenticationMemo;
-  invocations: Map<string, readonly z.infer<typeof RunLifecycleCommandRecordSchema>[]>;
-};
 
 type ProjectionRowReads = {
   admissions: Map<number, RunAdmission>;
@@ -308,11 +303,8 @@ export class AuthorityDatabase implements Disposable {
   #transactionDepth = 0;
   #savepointSequence = 0;
   #transactionMode: "authority" | "projection" | "read" | undefined;
-  #delegationReadSnapshot: DelegationOperationReads & {
-    waits: Map<string, ReturnType<typeof readDelegationWaitState>>;
-  } | undefined;
-  /** Delegation reads inside one write transaction, valid while total_changes() and the savepoint rollback count stay the same. */
-  #transactionDelegationReads: DelegationOperationReads & { changes: number; rollbacks: number } | undefined;
+  readonly #delegationReads = createDelegationReadMemo({ prepare: sql => this.#database.prepare(sql), authority: () => this.authority,
+    transactionMode: () => this.#transactionDepth === 0 ? undefined : this.#transactionMode, savepointRollbacks: () => this.#savepointRollbacks });
   #savepointRollbacks = 0;
   #authorityDirty = false;
   #writeCommitHooks: AuthorityWriteCommitHooks | undefined;
@@ -480,7 +472,12 @@ export class AuthorityDatabase implements Disposable {
       readProjectedCommand: (key, read) => this.#readProjectionRecord(this.#projectionRowReads?.commands, key, read),
       readProjectedAudit: (key, read) => this.#readProjectionRecord(this.#projectionRowReads?.audits, key, read),
       projectedLifecycleRows: (key, index) => this.#lifecycleLookups.rows(key, index),
-      readDelegationInvocations: (key, read) => this.#readDelegationInvocations(key, read),
+      readDelegationInvocations: (key, read) => this.#delegationReads.invocations(key, read),
+      readDelegationGroup: (manifest) => this.#delegationReads.group(manifest),
+      readDelegationWaitState: (run) => this.#delegationReads.waitState(run),
+      delegationSnapshotMemo: () => this.#delegationReads.snapshotMemo(),
+      authority: () => this.authority,
+      updateRunRow: (run) => { this.#writeRunRow(run, "update"); },
       transactionMode: () => this.#transactionDepth === 0 ? undefined : this.#transactionMode,
       readCommandRow: (commandId) => this.#readCommandRow(commandId),
       ownsCredentialCommandId: (commandId) => this.#credentialCommandIds(commandId),
@@ -2437,7 +2434,7 @@ export class AuthorityDatabase implements Disposable {
   }
 
   #getRunSummaries() {
-    return this.#runSummaries ??= createRunSummaries(this.#database, run => this.#readDelegationWaitState(run),
+    return this.#runSummaries ??= createRunSummaries(this.#database, run => this.#delegationReads.waitState(run),
       envelopes => this.authority.dependencies.parents(envelopes));
   }
 
@@ -2507,7 +2504,7 @@ export class AuthorityDatabase implements Disposable {
         return runs.map(({ run, localDay }) => {
           const parent = parents.get(run.envelope.runId);
           const topLevel = run.envelope.parent === undefined || (parent !== undefined && isQueueTopLevel({ parent }));
-          const delegationWait = run.lifecycle.state === "queued" && topLevel ? this.#readDelegationWaitState(run) : null;
+          const delegationWait = run.lifecycle.state === "queued" && topLevel ? this.#delegationReads.waitState(run) : null;
           return { run, localDay, topLevel, delegationWait };
         });
       } finally { this.#activityRunPage = prior; }
@@ -2604,7 +2601,7 @@ export class AuthorityDatabase implements Disposable {
   withDashboardQueueRead<Result>(read: () => Result): Result {
     return this.withAuthorityReadSnapshot(() => {
       this.#validateExternalQuerySources();
-      const memo = this.#delegationReadSnapshot?.memo;
+      const memo = this.#delegationReads.snapshotMemo();
       if (memo === undefined || this.#changeReader === undefined) return read();
       const position = this.capturedChangeKey(), previous = this.#dashboardParentCache;
       if (previous?.position.schemaCookie === position.schemaCookie
@@ -3195,8 +3192,7 @@ export class AuthorityDatabase implements Disposable {
   }
 
   #assertCurrentExecution(runId: string, claim: z.infer<typeof RunClaimTokenSchema>): void {
-    const previous = this.#delegationReadSnapshot;
-    this.#delegationReadSnapshot ??= { waits: new Map(), memo: newDelegationAuthenticationMemo(), invocations: new Map() };
+    const releaseDelegationReads = this.#delegationReads.holdSnapshot();
     try {
       this.#admission.assertProfileRuntime();
       const run = this.#readRunRow(runId), held = run === undefined ? undefined : runClaim(run);
@@ -3217,7 +3213,7 @@ export class AuthorityDatabase implements Disposable {
         if (parent === undefined) throw new Error("delegation-parent-unavailable");
         current = parent;
       }
-    } finally { this.#delegationReadSnapshot = previous; }
+    } finally { releaseDelegationReads(); }
   }
 
   #assertTerminalClaim(
@@ -3737,7 +3733,7 @@ export class AuthorityDatabase implements Disposable {
           clearOperationProofSlots();
           this.#transactionDepth = 0;
           this.#transactionMode = undefined;
-          this.#transactionDelegationReads = undefined;
+          this.#delegationReads.closeTransaction();
           this.#snapshotExternalDataVersion = undefined;
           this.#authorityDirty = false;
           slow.settled();
@@ -3795,42 +3791,6 @@ export class AuthorityDatabase implements Disposable {
     };
   }
 
-  #readDelegationGroup(manifest: DelegationManifest): ReturnType<typeof authenticateDelegationGroup> {
-    const memo = this.#operationDelegationReads()?.memo;
-    // The memo shares proofs between authentications, so each caller gets its own copy.
-    if (memo === undefined) return authenticateDelegationGroup(this.authority, manifest);
-    return structuredClone(memoizedDelegationGroup(memo, manifest) ?? authenticateDelegationGroup(this.authority, manifest, new Set(), memo));
-  }
-
-  #readDelegationWaitState(run: RunRecord | string) {
-    const runId = typeof run === "string" ? run : run.envelope.runId;
-    const cached = this.#delegationReadSnapshot?.waits.get(runId);
-    if (cached !== undefined) return cached === null ? null : { ...cached };
-    const parent = typeof run === "string" ? this.authority.runs.get(runId) : run;
-    if (parent === undefined) throw new Error("delegation-parent-unavailable");
-    const state = readDelegationWaitState(this.authority, parent);
-    this.#delegationReadSnapshot?.waits.set(runId, state === null ? null : { ...state });
-    return state;
-  }
-
-  // Any row change, trigger rows included, advances total_changes() and drops every cached read; a savepoint rollback drops them too.
-  #operationDelegationReads(): DelegationOperationReads | undefined {
-    if (this.#delegationReadSnapshot !== undefined) return this.#delegationReadSnapshot;
-    if (this.#transactionDepth === 0 || this.#transactionMode === "read") return undefined;
-    const changes = z.strictObject({ count: z.number().int().nonnegative() }).parse(this.#database.prepare("SELECT total_changes() AS count").get()).count;
-    const reads = this.#transactionDelegationReads, rollbacks = this.#savepointRollbacks;
-    if (reads?.changes !== changes || reads.rollbacks !== rollbacks) this.#transactionDelegationReads = { changes, rollbacks, memo: newDelegationAuthenticationMemo(), invocations: new Map() };
-    return this.#transactionDelegationReads;
-  }
-
-  #readDelegationInvocations(key: string, read: () => readonly z.infer<typeof RunLifecycleCommandRecordSchema>[]) {
-    const invocations = this.#operationDelegationReads()?.invocations, cached = invocations?.get(key);
-    if (cached !== undefined) return structuredClone(cached);
-    const commands = read();
-    invocations?.set(key, structuredClone(commands));
-    return commands;
-  }
-
   #readProjectionRecord<Key, Value>(memo: Map<Key, Value> | undefined, key: Key, read: () => Value): Value {
     if (memo === undefined) return read();
     this.#assertOpen();
@@ -3874,7 +3834,7 @@ export class AuthorityDatabase implements Disposable {
         this.#transactionDepth = 1;
         this.#transactionMode = "read";
         this.#projectionRowReads = { admissions: new Map(), runs: new Map(), commands: new Map(), audits: new Map(), settlements: new Map() };
-        this.#delegationReadSnapshot = { waits: new Map(), memo: newDelegationAuthenticationMemo(), invocations: new Map() };
+        this.#delegationReads.openSnapshot();
         this.#authorityDirty = false;
         try {
           this.#assertOpen();
@@ -3893,7 +3853,7 @@ export class AuthorityDatabase implements Disposable {
           clearOperationProofSlots();
           this.#transactionDepth = 0;
           this.#transactionMode = undefined;
-          this.#delegationReadSnapshot = undefined;
+          this.#delegationReads.closeSnapshot();
           this.#lifecycleLookups.reset();
           this.#projectionRowReads = undefined;
           this.#snapshotExternalDataVersion = undefined;
@@ -4074,162 +4034,7 @@ export class AuthorityDatabase implements Disposable {
       runSessions: createRunSessionRepository(this.#repositoryConnection),
       ...createCommandJournalRepositories(this.#repositoryConnection),
       lifecycleJournal: createLifecycleJournalRepository(this.#repositoryConnection),
-      dependencies: Object.freeze({
-        authenticateGroup: (manifest: DelegationManifest) => this.#readDelegationGroup(manifest),
-        snapshotMemo: (repositories: AuthorityRepositories) =>
-          repositories === this.authority && this.#transactionMode === "read" ? this.#delegationReadSnapshot?.memo : undefined,
-        parents: (envelopes: readonly RunRecord["envelope"][]) => readQueueParents(this.authority, envelopes),
-        groups: (parentRunId: string, selection: "current" | "retained" = "current") => {
-          const parent = this.authority.runs.get(parentRunId);
-          if (parent === undefined) throw new Error("delegation-parent-unavailable");
-          const own = (selection === "retained" ? retainedDelegationManifests : currentDelegationManifests)(this.authority, parentRunId)
-            .map(manifest => ({ manifest, group: this.authority.dependencies.authenticateGroup(manifest) }));
-          const keys = new Set(own.map(({ group }) => `${group.invocation.nodeId}/${group.invocation.edgeId}`));
-          return [...own, ...continuationDelegationGroups(this.authority, parent.envelope)
-            .filter(({ group }) => !keys.has(`${group.invocation.nodeId}/${group.invocation.edgeId}`))];
-        },
-        continuedEvidence: (parentRunId: string, nodeId: string, edgeId: string) => {
-          const parent = this.authority.runs.get(parentRunId);
-          if (parent === undefined) throw new Error("delegation-parent-unavailable");
-          return AuthenticatedRunContinuation.authenticate(this.authority, parent.envelope).delegation(nodeId, edgeId);
-        },
-        waitState: (parentRunId: string) => this.#readDelegationWaitState(parentRunId),
-        wait: (parentRunId: string, descriptor: AnyWorkflowDescriptor) => {
-          const parent = this.authority.runs.get(parentRunId);
-          if (parent === undefined) throw new Error("delegation-parent-unavailable");
-          return readDelegationWait(this.authority, parent, descriptor);
-        },
-        evidence: (parentRunId: string, nodeId: string) => readDelegationEvidence(this.authority, parentRunId, nodeId),
-        lifecycleEdgeForChild: (parentRunId: string, childRunId: string) => lifecycleChildEdge(this.authority, parentRunId, childRunId),
-        edgeForChild: (parentRunId: string, childRunId: string) => delegationEdgeForChild(this.authority, parentRunId, childRunId),
-        cancellationOutcome: (runId: string) => readDelegationCancellation(this.authority, runId),
-        childHistory: (dependencyId: string) => authenticateDelegationDependency(this.authority, dependencyId).history,
-        members: (manifestId: string) => {
-          const manifest = this.authority.delegationManifests.get(manifestId);
-          if (manifest === undefined) throw new Error("delegation-manifest-unavailable");
-          return this.authority.dependencies.authenticateGroup(manifest).children;
-        },
-        readiness: (parentRunId: string, intent: "join" | "cancel") => readDelegationReadiness(this.authority, parentRunId, intent),
-        reconcile: (parentRunId: string, now: string) => this.withAuthorityTransaction(repositories => {
-          for (const manifest of retainedDelegationManifests(repositories, parentRunId)) {
-            for (const { child, dependency } of repositories.dependencies.members(manifest.manifestId)) {
-              const terminal = childTerminalSettlement(child, repositories);
-              if (terminal === undefined || !canTransitionMemberDependency(dependency.state, terminal.state)) continue;
-              const settlement = refreshedRunSettlement(child, terminal.result);
-              repositories.dependencies.settle({ commandId: lifecycleCommandId("delegation-settlement", {
-                dependencyId: dependency.dependencyId, childRunId: child.envelope.runId, childAttempt: child.envelope.attempt, resultDigest: terminal.result.resultDigest, ...(settlement === undefined ? {} : { settlement }) }),
-              dependencyId: dependency.dependencyId, expectedVersion: dependency.version, runId: child.envelope.runId,
-              childAttempt: child.envelope.attempt, resultDigest: terminal.result.resultDigest, state: terminal.state, now, ...(settlement === undefined ? {} : { settlement }) });
-            }
-          }
-          settleDelegationRefresh(repositories, parentRunId, now, run => this.#writeRunRow(run, "update"));
-        }),
-        refreshAfterRetry: (input: unknown, authorization: object, now: string) => this.withAuthorityTransaction(repositories =>
-          admitDelegationRefresh(repositories, DelegationRetryRequestSchema.parse(input), authorization, now, run => this.#writeRunRow(run, "update"))),
-        activateRetry: (input: unknown, now: string, refreshAuthorization?: object) => this.withAuthorityTransaction(repositories => {
-          const request = DelegationRetryRequestSchema.parse(input);
-          const previous = repositories.runs.get(request.previousRunId), next = repositories.runs.get(request.replacementRunId);
-          if (previous === undefined || next === undefined) throw new Error("delegation-retry-run-unavailable");
-          let commandId: string;
-          if (request.continuationOwner === undefined) {
-            const source = repositories.commands.get(request.sourceCommandId);
-            if (source?.family !== "run" || source.type !== "retry" && source.type !== "recover-run") throw new Error("delegation-retry-source-unavailable");
-            commandId = lifecycleCommandId(source.type === "recover-run" ? "operator-recover-run" : "operator-retry", request.sourceCommandId);
-          } else commandId = lifecycleCommandId("continuation-child-retry", { ownerRunId: request.continuationOwner.runId, previousRunId: request.previousRunId });
-          const proof = prepareDelegationRetry(repositories, previous, { sourceCommandId: request.sourceCommandId,
-            commandId, refreshAuthorization, replacementRunId: request.replacementRunId,
-            ...(request.continuationOwner === undefined ? {} : { continuationOwner: request.continuationOwner }) });
-          const dependency = proof.child.dependency;
-          assertDelegationReplacement(this.authority, proof.child.original, previous, next);
-          if (request.commandId !== lifecycleCommandId("delegation-retry", { dependencyId: dependency.dependencyId, previousRunId: previous.envelope.runId })
-            || request.expectedVersion !== dependency.version || request.parentVersion !== proof.parent.version || canonicalJsonStringify(request.scope ?? null) !== canonicalJsonStringify(proof.scope ?? null) || (request.scope === undefined) !== (next.envelope.continuation !== undefined)
-            || request.invocationCommandId !== proof.group.invocation.commandId || request.manifestId !== proof.group.manifest.manifestId
-            || request.dependencyId !== dependency.dependencyId || request.originalRunId !== proof.child.original.envelope.runId
-            || request.originalAttempt !== proof.child.original.envelope.attempt || request.previousAttempt !== previous.envelope.attempt
-            || request.resultDigest !== proof.terminal.result.resultDigest || request.replacementAttempt !== next.envelope.attempt
-            || request.planFingerprint !== proof.group.manifest.manifestFingerprint || canonicalJsonStringify(request.policy) !== canonicalJsonStringify(dependency.policy)
-            || next.envelope.retryOf !== previous.envelope.runId || next.lifecycle.state !== "queued" || next.version !== 1) throw new Error("delegation-retry-binding-mismatch");
-          const { settlement: _settlement, ...withoutSettlement } = dependency;
-          const record = DependencyRecordSchema.parse({ ...withoutSettlement, state: "active", version: dependency.version + 1, updatedAt: now });
-          this.#authorityWrite("delegation_dependencies", () => {
-            const changes = sqliteChanges(this.#database.prepare("UPDATE delegation_dependencies SET payload_json=? WHERE id=? AND payload_json=?")
-              .run(canonicalJsonStringify(record), dependency.dependencyId, canonicalJsonStringify(dependency)).changes);
-            if (changes !== 1) throw new Error("delegation-dependency-cas-conflict");
-            return { result: undefined, changes };
-          });
-        }),
-        settle: (input: unknown) => this.withAuthorityTransaction(repositories => {
-          const request = DelegationSettlementRequestSchema.parse(input), current = repositories.dependencies.get(request.dependencyId);
-          if (current === undefined) throw new Error("delegation-dependency-unavailable");
-          const manifest = repositories.delegationManifests.get(current.manifestId);
-          if (manifest === undefined) throw new Error("delegation-manifest-unavailable");
-          const selected = repositories.dependencies.authenticateGroup(manifest).children.find(child => child.dependency.dependencyId === request.dependencyId);
-          if (selected === undefined || selected.child.envelope.runId !== request.runId || selected.child.envelope.attempt !== request.childAttempt) throw new Error("delegation-settlement-child-mismatch");
-          const terminal = childTerminalSettlement(selected.child, repositories);
-          if (terminal === undefined || terminal.state !== request.state || terminal.result.resultDigest !== request.resultDigest
-            || request.commandId !== lifecycleCommandId("delegation-settlement", { dependencyId: request.dependencyId,
-              childRunId: request.runId, childAttempt: request.childAttempt, resultDigest: request.resultDigest, ...(request.settlement === undefined ? {} : { settlement: request.settlement }) })) throw new Error("delegation-settlement-evidence-mismatch");
-          const fingerprint = sha256Hex(`hrauto:run-lifecycle-command:v1\0delegation-settlement\0${canonicalJsonStringify(request)}`);
-          const previous = repositories.lifecycleJournal.getCommand(request.commandId);
-          if (previous !== undefined) {
-            const audit = repositories.lifecycleJournal.findAuditByCommand(request.commandId);
-            if (!("kind" in previous) || previous.kind !== "run-lifecycle" || previous.operation !== "delegation-settlement"
-              || previous.requestFingerprint !== fingerprint || audit === undefined || !("kind" in audit) || audit.kind !== "run-lifecycle"
-              || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(previous)
-              || current.version !== request.expectedVersion + 1 || current.state !== request.state) throw new Error("delegation-settlement-replay-divergent");
-            return current;
-          }
-          if (current.version !== request.expectedVersion || !canTransitionMemberDependency(current.state, request.state)) throw new Error("delegation-dependency-cas-conflict");
-          const expectedSettlement = refreshedRunSettlement(selected.child, terminal.result);
-          if (canonicalJsonStringify(request.settlement ?? null) !== canonicalJsonStringify(expectedSettlement ?? null)) throw new Error("delegation-settlement-version-mismatch");
-          const record = DependencyRecordSchema.parse({ ...current, state: request.state, ...(request.settlement === undefined ? {} : { settlement: request.settlement }), version: current.version + 1, updatedAt: request.now });
-          this.#authorityWrite("delegation_dependencies", () => {
-            const changes = sqliteChanges(this.#database.prepare("UPDATE delegation_dependencies SET payload_json=? WHERE id=? AND payload_json=?")
-              .run(canonicalJsonStringify(record), current.dependencyId, canonicalJsonStringify(current)).changes);
-            if (changes !== 1) throw new Error("delegation-dependency-cas-conflict");
-            return { result: undefined, changes };
-          });
-          const command = RunLifecycleCommandRecordSchema.parse({ kind: "run-lifecycle", operation: "delegation-settlement", commandId: request.commandId,
-            request, requestFingerprint: fingerprint, fence: { kind: "version", expectedVersion: request.expectedVersion }, recordedAt: request.now });
-          repositories.lifecycleJournal.insertCommand(command);
-          repositories.lifecycleJournal.insertAudit({ kind: "run-lifecycle", auditId: request.commandId, request: command,
-            result: { kind: "run", runId: selected.child.envelope.runId, appliedVersion: selected.child.version }, completedAt: request.now });
-          return record;
-        }),
-        insert: (input: unknown) => {
-          const record = DependencyRecordSchema.parse(input);
-          const json = canonicalJsonStringify(record);
-          return this.#authorityWrite("delegation_dependencies", () => {
-            const existing = this.#readRecord("delegation_dependencies", record.dependencyId, DependencyRecordSchema);
-            if (existing !== undefined) {
-              if (canonicalJsonStringify(existing) !== json) throw new Error(`dependency ${record.dependencyId} already exists with different content`);
-              return { result: Object.freeze({ state: "existing" as const, record: existing }), changes: 0 };
-            }
-            const result = this.#database.prepare(`
-              INSERT INTO delegation_dependencies (id, delegation_id, payload_json, created_at) VALUES (?, ?, ?, ?)
-            `).run(record.dependencyId, record.manifestId, json, record.createdAt);
-            return { result: Object.freeze({ state: "inserted" as const, record }), changes: sqliteChanges(result.changes) };
-          });
-        },
-        get: (dependencyId: string) => this.#readRecord("delegation_dependencies", dependencyId, DependencyRecordSchema),
-        listByParentRun: (parentRunId: string) => {
-          const rows = this.#database.prepare(`
-            SELECT * FROM delegation_dependencies
-            WHERE parent_run_id = ?
-            ORDER BY created_at, id
-          `).all(RunIdSchema.parse(parentRunId));
-          return Object.freeze(rows.map((row) => this.#parseNativeRow("delegation_dependencies",row,DependencyRecordSchema)));
-        },
-      }),
-      delegationManifests: Object.freeze({
-        listByParentRun: (parentRunId: string) => Object.freeze(this.#database.prepare(`SELECT * FROM run_delegations WHERE parent_run_id=? ORDER BY created_at,id`)
-          .all(RunIdSchema.parse(parentRunId)).map(row => this.#parseNativeRow("run_delegations", row, DelegationManifestSchema))),
-        insert: (input: unknown) => {
-          const record = DelegationManifestSchema.parse(input);
-          return this.#insertSimpleRecord("run_delegations", record.manifestId, record, DelegationManifestSchema, record.createdAt);
-        },
-        get: (manifestId: string) => this.#readRecord("run_delegations", manifestId, DelegationManifestSchema),
-      }),
+      ...createDelegationRepositories(this.#repositoryConnection),
       notifications: createNotificationRepository(this.#repositoryConnection),
       ...createNotificationMetadataRepositories({ database: this.#database, mutate: (table, work) => {
         if (this.#transactionDepth === 0 || this.#transactionMode !== "authority") throw new Error("notification-metadata-transaction-required");
