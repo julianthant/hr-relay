@@ -73,11 +73,13 @@ class PublicationRunIndex {
     return { sum: this.#sum, claimedIds: [...this.#claimed].sort() };
   }
 
-  touchesOcr(runIds: Iterable<string>): boolean {
+  someRunOrChild(runIds: Iterable<string>, predicate: ((run: RunRecord) => boolean) | undefined): boolean {
+    if (predicate === undefined) return false;
     for (const id of runIds) {
-      if (this.runs.get(id)?.envelope.workflow === "ocr") return true;
+      const run = this.runs.get(id);
+      if (run !== undefined && predicate(run)) return true;
       for (const child of this.#children.get(id)?.values() ?? []) {
-        if (child.envelope.workflow === "ocr") return true;
+        if (predicate(child)) return true;
       }
     }
     return false;
@@ -253,11 +255,12 @@ export class QueuePublications {
 
   foldChanges(runIds: readonly string[]): RunQueueProjectionChange[] {
     const index = this.#index ??= new PublicationRunIndex(listCanonicalRuns(this.#deps.reader, "live"));
-    const touchedOcr = index.touchesOcr(runIds);
+    const { requiresDaySnapshot } = this.#deps.authority;
+    const hadDaySnapshot = index.someRunOrChild(runIds, requiresDaySnapshot);
     const affected = index.refresh(runIds, this.#deps.reader);
     const pass = new PublicationPass(false);
-    if (touchedOcr || index.touchesOcr(affected)) {
-      // The day read authenticates the whole OCR record group and publishes its linked rows at one cursor.
+    if (hadDaySnapshot || index.someRunOrChild(affected, requiresDaySnapshot)) {
+      // The day read authenticates the record group and publishes its linked rows at one cursor.
       for (const id of affected) this.#rows.delete(id);
       pass.snapshotNeeded = true;
     } else {

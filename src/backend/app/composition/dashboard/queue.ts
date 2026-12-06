@@ -12,7 +12,6 @@ import { systemIdFactory } from "../../../../rules/identity/identifiers.js";
 import { capturedInstantClock, systemClock, type Clock } from "../../../../rules/time/clock.js";
 import { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import type { CopySamples } from "./copy-samples.js";
-
 import {
   AuthorityDatabase,
 } from "../../../storage/sqlite/authority-database.js";
@@ -40,6 +39,7 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
     batchMemberRetryAvailable: run => batchMemberRetryAvailable(database.authority, run, descriptors.resolve(run.envelope.workflow), workflowQueueCapabilities(run.envelope.workflow)),
     aggregateMemberRetryAvailable: run => aggregateMemberRetryAvailable(database.authority, input.reader, run, id => descriptors.resolve(id)),
     queueParents: envelopes => database.authority.dependencies.parents(envelopes),
+    requiresDaySnapshot: run => run.envelope.workflow === "ocr",
     recordMembers: (run, children) => database.withAuthorityReadSnapshot(() => readQueueRecordMembers(database.authority, input.reader,
       run, children, id => descriptors.resolve(id))),
     reviewAvailable: runId => database.withAuthorityReadSnapshot(() => {

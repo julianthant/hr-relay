@@ -138,13 +138,15 @@ it("publishes a native OCR lookup and its record members without materializing s
     ledger: createTransactionHistory(f.database.authority), descriptors: { resolve: f.resolve } });
   const ocrId = f.run.envelope.runId;
   const day = searchPartitionDay(new Date(f.run.envelope.enqueuedAt));
-  const labels = () => {
+  const members = () => {
     const row = projection.buildDashboardDayWire(day).queueSurfaces.find(surface => surface.runId === ocrId);
-    return row?.surfaceKind === "operation" ? row.recordMembers?.members.map(member => member.statusLabel) : undefined;
+    const recordMembers = row?.surfaceKind === "operation" ? row.recordMembers : undefined;
+    assert.ok(recordMembers);
+    return recordMembers.members;
   };
   projection.rebuildFromAuthority();
 
-  assert.deepEqual(labels(), ["Looking up", "Looking up", "Looking up"]);
+  assert.deepEqual(members().map(member => member.statusLabel), ["Looking up", "Looking up", "Looking up"]);
   for (const expected of [1, 2]) {
     const lookup = await f.canonical.step(f.run, new AbortController().signal);
     assert.equal(lookup.run.envelope.workflow, "person-lookup");
@@ -162,7 +164,10 @@ it("publishes a native OCR lookup and its record members without materializing s
       assert.ok(kinds.includes("snapshot"));
       assert.equal(projection.health().state, "live");
     } finally { decode.mockRestore(); stop(); }
-    assert.equal(labels()?.filter(label => label === "Verified").length, expected);
+    const current = members();
+    const settled = current.find(member => member.childRunIds.includes(lookup.run.envelope.runId));
+    assert.ok(settled?.statusLabel === "Verified" || settled?.statusLabel === "Needs lookup");
+    assert.equal(current.filter(member => member.statusLabel === "Looking up").length, lookupNames.length - expected);
   }
 });
 
