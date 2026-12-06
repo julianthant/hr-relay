@@ -3,7 +3,7 @@ import { deriveRunEvidenceReceipt } from "../../../../src/backend/runs/provenanc
 import { FailureDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
 import type { RunEvidenceReceipt } from "../../../../src/models/trust/evidence.js";
 import { separationsKualiFinalizationDescriptor } from "../registered-workflows.js";
-import { kualiReceiptEvidence } from "../../fixtures/receipt-run-fixtures.js";
+import { kualiReceiptEvidence } from "../../fixtures/kuali-receipt-fixture.js";
 
 export function receiptWireFixture(): RunEvidenceReceipt {
   const evidence = kualiReceiptEvidence();

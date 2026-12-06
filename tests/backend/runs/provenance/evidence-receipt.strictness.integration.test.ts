@@ -14,12 +14,8 @@ import { STEP_PROOF_DESCRIPTORS } from "../../../../src/backend/app/registries/s
 
 import { separationsKualiFinalizationDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { separationsIdentityCheckDescriptor } from "../../../support/helpers/registered-workflows.js";
-import {
-  GATE_RESOLVED_AT,
-  GATE_RESOLVED_BY,
-  identityGateReceiptEvidence,
-  kualiReceiptEvidence,
-} from "../../../support/fixtures/receipt-run-fixtures.js";
+import { kualiReceiptEvidence } from "../../../support/fixtures/kuali-receipt-fixture.js";
+import { GATE_RESOLVED_AT, GATE_RESOLVED_BY, identityGateReceiptEvidence } from "../../../support/fixtures/receipt-run-fixtures.js";
 import { findGateDecision, gateDecisionFor } from "../../../../src/models/trust/gate-decisions.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { namedFileOutputDescriptor } from "../../../support/fixtures/named-file-output-workflow.js";
