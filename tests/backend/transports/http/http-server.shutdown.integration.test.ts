@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { request, type IncomingMessage } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { Hono } from "hono";
-import { it } from "vitest";
-import { startDashboardHttpServer } from "../../../../src/backend/transports/http/http-server.js";
+import { describe, it } from "vitest";
+import { startDashboardHttpServer, type DashboardHttpListener } from "../../../../src/backend/transports/http/http-server.js";
 import type { ActorId } from "../../../../src/rules/identity/ids.js";
 import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
 import { foundationFixture } from "../../../support/helpers/database-foundation/fixtures.js";
@@ -106,6 +106,7 @@ for (const observer of ["absent", "records", "throws"] as const) for (const fail
   const client = request(`http://127.0.0.1:${server.port}/tab`, response.resolve);
   const clientErrors: Error[] = []; client.on("error", error => { clientErrors.push(error); response.reject(error); }); client.end();
   let closed = false;
+  let cleanup: Promise<unknown> | undefined;
   try {
     const incoming = await response.promise;
     incoming.on("error", error => clientErrors.push(error)); incoming.once("data", () => { incoming.pause(); first.resolve(); });
@@ -113,6 +114,7 @@ for (const observer of ["absent", "records", "throws"] as const) for (const fail
     let terminal = false;
     const closing = mount.close();
     const outcome = closing.then(() => { terminal = true; return undefined; }, (error: unknown) => { terminal = true; return error; });
+    cleanup = outcome;
     await new Promise<void>(resolve => setImmediate(resolve)); assert.equal(terminal, false);
     release.resolve(); const result = await outcome;
     if (fails || observer === "throws") {
@@ -133,9 +135,124 @@ for (const observer of ["absent", "records", "throws"] as const) for (const fail
     }
   } finally {
     release.resolve(); client.destroy();
+    await cleanup;
     if (!closed) {
       if (fails || observer === "throws") await assert.rejects(server.close(), error => contains(error, fails ? primary : observerFailure));
       else await server.close();
     }
   }
+});
+
+describe("selected dashboard transport mounts", () => {
+  it("drains only its real mounted stream while the public transition response stays live", async () => {
+    const app = new Hono<{ Variables: { requestActorId: ActorId } }>();
+    const selected = new Hono<{ Variables: { requestActorId: ActorId } }>();
+    let cancelled = 0;
+    selected.get("/active/events", () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new TextEncoder().encode("data: ready\n\n")); },
+      cancel() { cancelled++; },
+    }), { headers: { "content-type": "text/event-stream" } }));
+    let mount: ReturnType<DashboardHttpListener["mount"]> | undefined;
+    app.post("/public/logout", async c => { assert.ok(mount); await mount.close(); return c.json({ state: "detached" }); });
+    app.get("/", c => c.text("public login"));
+    const server = await startDashboardHttpServer({ app, port: 0 });
+    try {
+      mount = server.mount(selected, request => new URL(request.url).pathname.startsWith("/active/"));
+      const response = await fetch(`http://127.0.0.1:${String(server.port)}/active/events`);
+      const reader = response.body?.getReader(); assert.ok(reader);
+      assert.equal((await reader.read()).done, false);
+      const logout = await fetch(`http://127.0.0.1:${String(server.port)}/public/logout`, { method: "POST" });
+      assert.deepEqual(await logout.json(), { state: "detached" });
+      assert.equal(cancelled, 1);
+      assert.equal((await fetch(`http://127.0.0.1:${String(server.port)}/active/events`)).status, 404);
+      assert.equal(await (await fetch(`http://127.0.0.1:${String(server.port)}/`)).text(), "public login");
+      const replacement = server.mount(selected, request => new URL(request.url).pathname.startsWith("/active/"));
+      await mount.close();
+      await replacement.close();
+    } finally { await server.close(); }
+  });
+
+  it("waits for an admitted request task after abort and fences new requests synchronously", async () => {
+    const app = new Hono<{ Variables: { requestActorId: ActorId } }>();
+    const selected = new Hono<{ Variables: { requestActorId: ActorId } }>();
+    const entered = Promise.withResolvers<void>(), aborted = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    selected.post("/active/body", async c => {
+      c.req.raw.signal.addEventListener("abort", () => { aborted.resolve(); }, { once: true });
+      entered.resolve(); await release.promise; return c.text("finished");
+    });
+    const server = await startDashboardHttpServer({ app, port: 0 });
+    const mount = server.mount(selected, request => new URL(request.url).pathname.startsWith("/active/"));
+    const request = fetch(`http://127.0.0.1:${String(server.port)}/active/body`, { method: "POST", body: "held" });
+    const requestOutcome = request.catch(() => undefined);
+    let cleanup: Promise<unknown> | undefined;
+    try {
+      await entered.promise;
+      let closed = false;
+      const closing = mount.close().then(() => { closed = true; });
+      cleanup = Promise.allSettled([closing]);
+      await aborted.promise;
+      assert.equal(closed, false);
+      assert.equal((await fetch(`http://127.0.0.1:${String(server.port)}/active/body`)).status, 404);
+      release.resolve(); await closing; await requestOutcome;
+    } finally { release.resolve(); await cleanup; await requestOutcome; await server.close(); }
+  });
+
+  it("drains the actual unfinished upload body before releasing its mounted owner", async () => {
+    const app = new Hono<{ Variables: { requestActorId: ActorId } }>();
+    const selected = new Hono<{ Variables: { requestActorId: ActorId } }>();
+    const entered = Promise.withResolvers<void>(), bodyClosed = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    let requestAborted = false;
+    selected.post("/active/upload", async c => {
+      const body = c.req.raw.body; assert.ok(body);
+      const reader = body.getReader();
+      try {
+        assert.equal((await reader.read()).done, false);
+        entered.resolve();
+        try { await reader.read(); } catch (error) {
+          if (!c.req.raw.signal.aborted) throw error;
+        }
+        requestAborted = c.req.raw.signal.aborted;
+      } finally { reader.releaseLock(); bodyClosed.resolve(); }
+      await release.promise;
+      return new Response(null, { status: 204 });
+    });
+    const server = await startDashboardHttpServer({ app, port: 0 });
+    const mount = server.mount(selected, incoming => new URL(incoming.url).pathname.startsWith("/active/"));
+    const clientClosed = Promise.withResolvers<void>();
+    const client = request({ hostname: "127.0.0.1", port: server.port, method: "POST", path: "/active/upload" });
+    const clientErrors: Error[] = [];
+    client.on("error", error => { clientErrors.push(error); });
+    client.once("close", clientClosed.resolve);
+    client.write("owned partial upload");
+    let cleanup: Promise<unknown> | undefined;
+    try {
+      await entered.promise;
+      let closed = false;
+      const closing = mount.close().then(() => { closed = true; });
+      cleanup = Promise.allSettled([closing]);
+      await bodyClosed.promise;
+      assert.equal(requestAborted, true);
+      assert.equal(closed, false);
+      release.resolve(); await closing; await clientClosed.promise;
+      assert.ok(clientErrors.every(error => "code" in error && error.code === "ECONNRESET"));
+    } finally { release.resolve(); client.destroy(); await cleanup; await server.close(); }
+  });
+
+  it("retains a throwing stream cancellation as unproved mount custody", async () => {
+    const app = new Hono<{ Variables: { requestActorId: ActorId } }>();
+    const selected = new Hono<{ Variables: { requestActorId: ActorId } }>();
+    const primary = new Error("fixture cancellation failed");
+    selected.get("/active/events", () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new Uint8Array([1])); }, cancel() { throw primary; },
+    })));
+    const server = await startDashboardHttpServer({ app, port: 0, onTransferError: () => undefined });
+    const mount = server.mount(selected, request => new URL(request.url).pathname.startsWith("/active/"));
+    try {
+      const response = await fetch(`http://127.0.0.1:${String(server.port)}/active/events`);
+      const reader = response.body?.getReader(); assert.ok(reader); await reader.read();
+      await assert.rejects(mount.close(), error => error instanceof AggregateError && error.errors.includes(primary));
+      assert.throws(() => server.mount(selected, () => true), /mount unavailable/u);
+      await assert.rejects(mount.close(), /mount closure is unproved/u);
+    } finally { await assert.rejects(server.close(), error => error === primary || error instanceof AggregateError); }
+  });
 });
