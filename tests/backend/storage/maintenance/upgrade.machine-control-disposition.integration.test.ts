@@ -521,10 +521,9 @@ it("issues only finite read-only stopped-control inventory and preserves databas
     assert.throws(() => RuntimeAdmission.forStoppedControlInventory({ profileId: f.profileId }), /profile-control-upgrade-inventory-unissued/u);
     const issued = f.upgrade.profileInventory(f.profileId);
     admission = RuntimeAdmission.forStoppedControlInventory(issued);
-    assert.throws(() => RuntimeAdmission.prototype.stopped.readStoppedControlCredentialInventorySource.call({}, issued), error => error instanceof Error && error.message === "runtime-admission: required");
-    assert.throws(() => admission?.stopped.readStoppedControlCredentialInventorySource({ profileId: f.profileId }), error => error instanceof Error && error.message === "stopped-control-inventory-unissued");
-    const otherClaim = f.upgrade.profileInventory(f.profileId);
-    assert.throws(() => admission?.stopped.readStoppedControlCredentialInventorySource(otherClaim), error => error instanceof Error && error.message === "stopped-control-inventory-unissued");
+    assert.ok(!Reflect.has(RuntimeAdmission.prototype, "stopped") && !Reflect.has(RuntimeAdmission.prototype, "readStoppedControlCredentialInventorySource"));
+    assert.throws(() => Reflect.apply(AuthorityDatabase.stopped.readProfileMaintenanceInventory, AuthorityDatabase.stopped, [{ stopped: admission?.stopped }]), error => error instanceof Error && error.message === "runtime-admission: required");
+    for (const claim of [{ profileId: f.profileId }, f.upgrade.profileInventory(f.profileId)]) assert.throws(() => admission?.stopped.readStoppedControlCredentialInventorySource(claim), error => error instanceof Error && error.message === "stopped-control-inventory-unissued");
     const source = admission.stopped.readStoppedControlCredentialInventorySource(issued);
     assert.equal(source.schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
     assert.equal(source.binding.profileId, f.profileId);
