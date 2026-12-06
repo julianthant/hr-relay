@@ -49,7 +49,6 @@ export function browserProfileInventory(database: DatabaseSync, inspectedSchemaV
     : Object.freeze({ state: "initialized" as const, record: settings });
   const configSnapshots = database.prepare("SELECT * FROM settings_snapshots ORDER BY id").all()
     .map(row => ConfigSnapshotRecordSchema.parse(nativeOrdinaryRecordFromRow("settings_snapshots", convert("settings_snapshots", row))));
-  // A predecessor slot's pause is its newest lease directive, which the custody migration carries onto the slot.
   const predecessorPaused = (slot: WorkerSlotRecord) => ({ ...slot, paused: database.prepare("SELECT directive FROM worker_leases WHERE worker_id=? ORDER BY lease_generation DESC LIMIT 1").get(slot.workerId)?.directive === "pause" });
   const slots = database.prepare("SELECT * FROM worker_slots ORDER BY ordinal").all()
     .map(inspectedSchemaVersion < WORKER_CUSTODY_SCHEMA_VERSION ? row => predecessorPaused(predecessorWorkerSlotFromRow(row)) : workerSlotFromRow);
@@ -134,13 +133,11 @@ export function inspectExistingDatabaseReadOnly(path: string, busyTimeoutMs: num
     }
   }
 }
-/** A reader that fails to close keeps its snapshot files with the retained owner. */
 function closeSnapshotReader(database: DatabaseSync, snapshot: ReturnType<typeof createReadonlyAuthoritySnapshot>): void {
   try { database.close(); } catch (error) { throw retainAuthoritySourceClosure([error], { snapshot, database }); }
   try { snapshot.assertUnchanged(); } finally { snapshot.dispose(); }
 }
 
-/** A direct reader's unproved close stays registered with the admission that ran it, even when a caller folds the error into a report. */
 export function withDirectReaderAdmission<T>(admission: RuntimeAdmission, read: () => T): T {
   try { return read(); } catch (error) {
     if (hasUnprovedSourceClosure(error)) { admission.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission }); }

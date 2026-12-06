@@ -51,8 +51,6 @@ function visitStoredTimeline(database: DatabaseSync, visit: (record: TimelineEve
   const metrics = z.object({ largest: z.number().int().nonnegative() }).parse(
     database.prepare(`SELECT COALESCE(max(length(CAST(payload_json AS BLOB))),0) AS largest FROM run_evidence WHERE ${INSPECTED_TIMELINE_KINDS}`).get());
   if (metrics.largest > 256 * 1024) throw new TimelineRecordError("timeline-doctor-event-limit-exceeded: 262144 bytes");
-  // Confirmations survive ordinary retention. Compare their immutable content,
-  // independently of mutable run versions and database-local delivery cursors.
   const confirmationsByRun = new Map<string, string[]>();
   const fenced = new Set<string>();
   const page = database.prepare(`SELECT * FROM run_evidence WHERE cursor > ? AND ${INSPECTED_TIMELINE_KINDS} ORDER BY cursor LIMIT 500`);
@@ -125,7 +123,6 @@ export function readPreservedRecoveryEvidence(database: DatabaseSync) {
     const row = z.object({ id: z.string(), run_id: z.string() }).parse(raw);
     return { runId: row.run_id, value: row.id };
   }));
-  // Same digest as the current side: parsed record content without its database-local cursor.
   const evidence = version >= LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION ? "run_evidence" : "timeline_events";
   const confirmations = byRun(database.prepare(`SELECT payload_json FROM ${evidence} WHERE kind='operation-confirmed' ORDER BY cursor`).all().flatMap((raw) => {
     let parsed: ReturnType<typeof TimelineEventRecordSchema.safeParse>;

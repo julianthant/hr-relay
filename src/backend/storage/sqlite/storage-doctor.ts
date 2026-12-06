@@ -59,7 +59,6 @@ export const StorageDoctorOptionsSchema = z.strictObject({
   busyTimeoutMs: z.number().int().positive(),
 });
 
-/** Tested in order against the one-line message: the first match names the cause, and no match is `authority-unavailable`. */
 export const STORAGE_HEALTH_CAUSE_RULES = deepFreeze([
   { pattern: /empty|missing/i, code: "authority-empty" },
   { pattern: /not a database|file is not a database|not the HR authority store/i, code: "authority-not-sqlite" },
@@ -136,7 +135,6 @@ function validateRunEventAgainstRoot(
   root.priorFailedRunEnd = undefined;
   const taskPath = failedEnd !== undefined && key !== undefined && event.spanPath.startsWith(rootPrefix)
     ? /^([^/#]+)#([1-9]\d*)\.([1-9]\d*)$/u.exec(event.spanPath.slice(rootPrefix.length)) : null;
-  // A matching late task end must fit immediately before the failed run end.
   const lateFailedTaskEnd = native
     && failedEnd !== undefined
     && key !== undefined
@@ -231,7 +229,6 @@ function spanAuthorityFold(sidecar = false) {
   const roots: MutableSpanAuthorityRoot[] = [];
   const firstRoot = new Map<string, MutableSpanAuthorityRoot>();
   const attempts = new Map<string, number>();
-  // Last cursor of each run's events seen before its root; the events themselves are re-read from the snapshot.
   const pending = new Map<string, number>();
   const validate = (root: MutableSpanAuthorityRoot, row: TimelineEventRecord): void => {
     if (row.payload.kind !== "span" || row.payload.event.t === "run.queued") return;
@@ -336,7 +333,6 @@ function observePreservedDirectory(databaseBytes: number) {
   if (databases.length > 128) throw new SafeSpanCorpusError("preserved authority database count exceeds the inspection limit");
   const accepted = new Set(databases.flatMap((name) => [name, `${name}-wal`, `${name}-shm`]));
   if (names.some((name) => !accepted.has(name))) throw new SafeSpanCorpusError("preserved authority directory contains an unexpected entry");
-  // Allow three current-size images with room for their SQLite companions.
   const maxBytes = Math.max(256 * 1024 * 1024, 4 * databaseBytes);
   let bytes = 0;
   const observed = new Map<string, Stats | BigIntStats>();
@@ -560,7 +556,6 @@ export const SpanAuthorityHealthSummarySchema = z.strictObject({
 });
 export type SpanAuthorityHealthSummary = z.infer<typeof SpanAuthorityHealthSummarySchema>;
 
-/** One health judgment consumed by preflight and the CLI; deleted evidence is accounted evidence. */
 export function summarizeSpanAuthorityReconciliation(input: unknown): SpanAuthorityHealthSummary {
   const reconciliation = SpanAuthorityReconciliationSchema.parse(input);
   if (reconciliation.state === "reconciled") {
@@ -583,7 +578,6 @@ export function summarizeSpanAuthorityReconciliation(input: unknown): SpanAuthor
   });
 }
 
-/** One verified candidate's eligibility, decided only while the admission that inspected it is live. */
 export function candidateRestoreEligibility(admission: RuntimeAdmission, facts: RestoreEligibilityFacts): RestoreEligibility {
   admission.assertLive();
   return restoreEligibilityOf(facts);
@@ -788,17 +782,14 @@ async function readReadinessWorker(admission: RuntimeAdmission, request: Readine
   throw retainAuthoritySourceClosure([new Error("storage-doctor-worker-closure-unproved")], { admission });
 }
 
-/** A readiness pass skips backup verification and workbook payload decode; it reports only what it inspected. */
 export async function doctorAuthorityStorage(admission: RuntimeAdmission, input: unknown, clock?: Clock, credentials?: CredentialStore, owner?: AuthorityImageOwner, readiness?: false): Promise<StorageDoctorReport>;
 export async function doctorAuthorityStorage(admission: RuntimeAdmission, input: unknown, clock: Clock | undefined, credentials: CredentialStore | undefined, owner: AuthorityImageOwner | undefined, readiness: true, signal?: AbortSignal): Promise<StorageReadinessReport>;
 export async function doctorAuthorityStorage(admission: RuntimeAdmission, input: unknown, clock: Clock = systemClock, credentials?: CredentialStore, owner?: AuthorityImageOwner, readiness = false, signal?: AbortSignal): Promise<StorageDoctorReport | StorageReadinessReport> {
   try {
     const authorityPath = resolve(StorageDoctorOptionsSchema.parse(input).authorityPath);
-    // The process holding the authority open reads one image of it per pass, so concurrent writers such as peer heartbeats cannot invalidate the pass.
     return await withActiveAuthorityObservation(authorityPath, owner, () => inspectAuthorityStorage(admission, input, clock, { credentials, readiness, ...(readiness && owner !== undefined ? { offThread: { signal } } : {}) }));
   }
   catch (error) {
-    // A live write during any snapshot copy or read is a changed observation; real damage still reports unhealthy.
     if (isAuthoritySourceChanged(error)) throw new StorageDoctorObservationChangedError({ cause: error });
     throw error;
   }

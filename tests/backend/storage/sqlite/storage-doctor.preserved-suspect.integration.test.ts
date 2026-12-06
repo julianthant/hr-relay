@@ -48,7 +48,6 @@ function migrateSuspect(f: Awaited<ReturnType<typeof fixture>>, version: number)
   return suspect;
 }
 
-/** A copy of the live store preserved at a historical schema, as a restore leaves it under backups/suspects. */
 function preserveSuspect(f: Awaited<ReturnType<typeof fixture>>, schema: 20 | 21, untombstonedRunId?: string, newerWriteRunId?: string): void {
   const { path } = suspectLocation(f.root);
   const live = new DatabaseSync(f.options.authorityPath, { readOnly: true });
@@ -59,12 +58,10 @@ function preserveSuspect(f: Awaited<ReturnType<typeof fixture>>, schema: 20 | 21
     raw.exec("BEGIN EXCLUSIVE");
     if (schema === 20) restoreSchema20CompletionFixture(raw);
     else { restoreSchema22WorkerCustodyFixture(raw); raw.exec("UPDATE database_states SET schema_version=21; PRAGMA user_version=21"); }
-    // The doctor reads only stable run columns from a suspect, so a bare queued row stands in for a run the current store lost.
     if (untombstonedRunId !== undefined) raw.prepare(`INSERT INTO runs(id,workflow,item_id,attempt,state,priority,claim_generation,version,settings_snapshot_id,
       descriptor_version,contract_fingerprint,trace_id,dry_run,local_day,enqueued_at,envelope_json,lifecycle_json,created_at,updated_at)
       VALUES(?,'person-lookup','item-1',1,'queued','interactive',0,1,?,1,?,?,1,'2026-11-07','2026-11-07T00:00:00.000Z','{}','{}','2026-11-07T00:00:00.000Z','2026-11-07T00:00:00.000Z')`)
       .run(untombstonedRunId, randomUUID(), "f".repeat(64), "a".repeat(32));
-    // Newer write evidence than the current store holds: a later version and an attempt the current store lacks.
     if (newerWriteRunId !== undefined) {
       raw.prepare("UPDATE runs SET version=version+1 WHERE id=?").run(newerWriteRunId);
       raw.prepare("INSERT INTO write_attempts(id,intent_id,generation,run_id,payload_json,created_at) VALUES(?,?,1,?,'{}','2026-11-07T00:00:00.000Z')")

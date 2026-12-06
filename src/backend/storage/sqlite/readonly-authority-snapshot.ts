@@ -17,12 +17,10 @@ import { fileStatus, sameDirectory, type DirectoryIdentity } from "../file-ident
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-/** The live authority files changed while a read-only snapshot was copied or read: an observation race, not damage. */
 export class AuthoritySourceChangedError extends Error {
   constructor() { super("authority-readonly-source-changed"); this.name = "AuthoritySourceChangedError"; }
 }
 
-/** True when the error, or an error in its cause chain, is an observation race. */
 export function isAuthoritySourceChanged(error: unknown): boolean {
   return error instanceof AuthoritySourceChangedError || error instanceof Error && error.cause !== undefined && isAuthoritySourceChanged(error.cause);
 }
@@ -109,11 +107,9 @@ try {
 }
 `;
 
-/** The process that holds the active authority open; its doctor pass reads one image of that connection instead of copying the live files. */
 export interface AuthorityImageOwner {
   serializeCommittedImage(): { readonly identity: DirectoryIdentity; readonly image: Uint8Array } | undefined;
 }
-/** pointInTime: an owner image; later changes to the live files do not make it stale. */
 type SnapshotMarkers = Readonly<{ files: string; authority: string; copiedBytes: bigint }>;
 type ReadonlySnapshot = Readonly<{ path: string; assertUnchanged: () => void; dispose: () => void; pointInTime?: true; markers?: SnapshotMarkers }>;
 type ReadonlyAuthorityImage = Readonly<{ path: string; marker: string; copy: SnapshotMarkers }>;
@@ -135,7 +131,6 @@ type ReusableSnapshot = {
 const reusableSnapshots = new AsyncLocalStorage<{ active: boolean; bytes: bigint; copies: Map<string, ReusableSnapshot> }>();
 const maxReusableSnapshotBytes = 256n * 1024n * 1024n;
 
-/** Share guarded copies of unchanged SQLite files during stopped upgrade inspection. */
 export async function withReusableReadonlyAuthoritySnapshots<T>(body: () => Promise<T>): Promise<T> {
   if (reusableSnapshots.getStore()?.active) return body();
   const copies = new Map<string, ReusableSnapshot>();
@@ -177,7 +172,6 @@ function borrowSnapshot(copy: ReusableSnapshot): ReadonlySnapshot {
   });
 }
 
-/** With an owner, every read of this active authority file in body uses one owner image disposed when body ends; every other path keeps guarded, freshness-checked copies. */
 export async function withActiveAuthorityObservation<T>(statePath: string, owner: AuthorityImageOwner | undefined, body: () => Promise<T>): Promise<T> {
   // A scope without an owner still hides an enclosing pass's image.
   const scope: ActiveObservation = { statePath: existsSync(statePath) ? realpathSync(statePath) : resolve(statePath), owner };
@@ -209,12 +203,10 @@ export function createReadonlyAuthoritySnapshot(sourcePath: string): ReadonlySna
   const scope = activeObservation.getStore();
   if (scope?.owner !== undefined && existsSync(sourcePath) && realpathSync(sourcePath) === scope.statePath) {
     scope.snapshot ??= copyReadonlyAuthoritySnapshot(sourcePath, scope.owner);
-    // The scope owns the image and disposes it when its pass ends.
     if (scope.snapshot !== undefined) {
       scope.snapshot.assertUnchanged();
       return scope.view ??= Object.freeze({ path: scope.snapshot.path, assertUnchanged: scope.snapshot.assertUnchanged, dispose() {}, pointInTime: true });
     }
-    // The file at the path is not the one the owner opened: judge it by today's guarded copy.
     scope.owner = undefined;
   }
   const marker = snapshotMarker(sourcePath);
@@ -237,7 +229,6 @@ export function createReadonlyAuthoritySnapshot(sourcePath: string): ReadonlySna
     const copy = { marker: snapshot.markers.files, snapshot, bytes, readers: 0, retired: false };
     copies.set(sourcePath, copy);
     reuse.bytes += bytes;
-    // Retained backups can outnumber the SQLite copies we can keep in temp storage.
     for (const [path, prior] of copies) {
       if (reuse.bytes <= maxReusableSnapshotBytes) break;
       copies.delete(path);
@@ -378,7 +369,6 @@ function copyReadonlyAuthoritySnapshot(sourcePath: string, owner?: AuthorityImag
   }
 }
 
-/** Copies a database opened read-only into a new file in one backup step, so the copy is one consistent read and never restarts. */
 export async function backupReadOnlyDatabase(sourcePath: string, destinationPath: string, busyTimeoutMs: number): Promise<void> {
   const database = openReadOnlyDatabase(sourcePath, busyTimeoutMs);
   try { await sqliteBackup(database, z.string().min(1).parse(destinationPath), { rate: 2 ** 31 - 1 }); }

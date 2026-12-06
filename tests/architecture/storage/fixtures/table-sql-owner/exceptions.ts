@@ -2,7 +2,6 @@ import { STOPPED_AUTHORITY_SQL } from "./stopped-authority-exceptions.js";
 
 const SQLITE = "src/backend/storage/sqlite/";
 
-/** SQLite adapters admitted by the native-handle and recovery guards. */
 export const SQLITE_BOUNDARY_PATHS = Object.freeze([
   "assistant-applied-edits.ts", "assistant-chains.ts", "assistant-attachments.ts", "assistant-authorization.ts",
   "assistant-effort-migration.ts", "assistant-grant-retirement.ts", "assistant-history.ts", "assistant-model-preference.ts",

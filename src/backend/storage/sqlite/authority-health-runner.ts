@@ -51,7 +51,6 @@ export class AuthorityHealthPreflightRunner implements PreflightRunner {
       ? `authority upgrade journal ${report.authorityUpgrades.state}`
       : `authority upgrade phase ${latestUpgrade.phase}`;
 
-    // Both journal phases are settled states, so a readable, non-empty journal is enough.
     if (report.authority.state === "healthy"
       && report.spanAuthority.state === "reconciled"
       && report.protectedSettings.state === "available" && report.authorityUpgrades.state === "available") {

@@ -70,7 +70,6 @@ it("keeps the event loop responsive through Rerun readiness, stored plan and fir
   const f = await settingsFixture();
   const inspect = AuthorityDatabase.inspectExistingReadOnly.bind(AuthorityDatabase);
   const wait = new Int32Array(new SharedArrayBuffer(4));
-  // Make an accidental main-thread full-store scan exceed the budget even on a fast runner.
   const mainScan = vi.spyOn(AuthorityDatabase, "inspectExistingReadOnly").mockImplementation((...args) => {
     Atomics.wait(wait, 0, 0, STALL_LIMIT_MS + 100);
     return inspect(...args);

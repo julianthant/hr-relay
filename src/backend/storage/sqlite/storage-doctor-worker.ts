@@ -42,7 +42,6 @@ function startWorker(): Worker {
   const worker = new Worker(backendEntry(new URL("./storage-doctor-worker.js", import.meta.url)), {
     name: "relay-storage-doctor", execArgv: workerExecArgv(), env: workerBootstrapEnvironment(),
   });
-  // A thread that fails while idle is dropped; the next pass starts a fresh one.
   const drop = () => { if (idleWorker === worker) idleWorker = undefined; };
   return worker.on("error", drop).on("exit", drop);
 }
@@ -58,7 +57,6 @@ export async function inspectDoctorOffThread(input: ReadinessSnapshotRequest, si
     reusable = reply.kind === "result";
     return reply;
   } finally {
-    // Only a clean result leaves the thread idle; any other outcome ends it before the caller releases its images.
     if (reusable && idleWorker === undefined) { worker.unref(); idleWorker = worker; } else await worker.terminate();
   }
 }
