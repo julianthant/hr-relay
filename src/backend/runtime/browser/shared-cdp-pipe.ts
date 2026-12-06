@@ -37,7 +37,7 @@ interface Scope {
   /** Browser sessions the worker opened for page CDP sessions; filtered like the root. */
   readonly browserSessions: Set<string>;
   readonly pending: Set<Promise<void>>;
-  revoke?: Promise<void>;
+  revoke?: Promise<"detached" | "browser-lost">;
 }
 
 interface RoutedCommand {
@@ -47,19 +47,11 @@ interface RoutedCommand {
 }
 
 const MAX_BROWSER_SESSIONS = 4;
-const RequestEvent = z.looseObject({ method: z.enum(["Network.requestWillBeSent", "Fetch.requestPaused"]),
-  params: z.looseObject({ request: z.looseObject({}) }) });
-
 /**
- * The dashboard's own Playwright session observes every tab's network events and prints them under its protocol
- * diagnostics. A request body can carry a submitted credential, so it never reaches that session.
+ * The dashboard's own Playwright session only opens, sizes and closes tabs, and prints what it receives under its protocol
+ * diagnostics. Events that carry page data (requests, headers, cookies, bodies, console output) never reach that session.
  */
-function withoutRequestBody(value: object): object {
-  const event = RequestEvent.safeParse(value);
-  if (!event.success) return value;
-  const { postData: _data, postDataEntries: _entries, ...request } = event.data.params.request;
-  return { ...event.data, params: { ...event.data.params, request } };
-}
+const HOST_WITHHELD = /^(?:Audits|Fetch|Log|Network)\.|^Runtime\.(?:consoleAPICalled|exceptionThrown)$/u;
 // Network cookie and cache commands act on the whole browser context; only the page-scoped cookie read is kept, and filtered.
 const CONTEXT_WIDE_NETWORK = new Set(["Network.clearBrowserCache", "Network.clearBrowserCookies", "Network.deleteCookies",
   "Network.getAllCookies", "Network.setCookie", "Network.setCookies"]);
@@ -170,7 +162,10 @@ class SharedCdpPipe {
     }
     const sessionId = message.sessionId;
     const scope = sessionId === undefined ? undefined : this.#ownedSessions.get(sessionId);
-    if (scope === undefined) { this.host.onmessage?.(withoutRequestBody(value)); return; }
+    if (scope === undefined) {
+      if (message.method === undefined || !HOST_WITHHELD.test(message.method)) this.host.onmessage?.(value);
+      return;
+    }
     if (message.method === "Target.attachedToTarget") this.#observeAttach(scope, message);
     else if (message.method === "Target.detachedFromTarget") {
       this.#observeDetach(scope, Session.parse(message.params).sessionId);
@@ -237,13 +232,18 @@ class SharedCdpPipe {
     }
   }
 
-  async #revoke(scope: Scope): Promise<void> {
+  /** A pipe that closed, also under a pending reply, took every session with it: the caller settles on the native close proof. */
+  async #revoke(scope: Scope): Promise<"detached" | "browser-lost"> {
     await Promise.all(scope.pending);
     try {
-      for (const sessionId of this.#closed ? [] : [...scope.browserSessions, scope.root]) {
-        const response = await this.#request({ method: "Target.detachFromTarget", params: { sessionId } });
+      for (const sessionId of [...scope.browserSessions, scope.root]) {
+        if (this.#closed) break;
+        let response: Message;
+        try { response = await this.#request({ method: "Target.detachFromTarget", params: { sessionId } }); }
+        catch (error) { if (this.#closed) break; throw error; }
         if (response.error !== undefined) throw new Error("Shared browser CDP detachment was unproved");
       }
+      return this.#closed ? "browser-lost" : "detached";
     } finally {
       this.#scopes.delete(scope.root);
       for (const session of [scope.root, ...scope.browserSessions, ...scope.sessions.keys()]) this.#ownedSessions.delete(session);
@@ -263,7 +263,7 @@ class SharedCdpPipe {
         scope.pending.add(task);
         void task.then(() => scope.pending.delete(task), () => scope.pending.delete(task));
       },
-      close: (): Promise<void> => scope.revoke ??= Promise.resolve().then(() => this.#revoke(scope)),
+      close: (): Promise<"detached" | "browser-lost"> => scope.revoke ??= Promise.resolve().then(() => this.#revoke(scope)),
     });
   }
 

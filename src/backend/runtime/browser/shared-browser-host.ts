@@ -162,9 +162,10 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
         throw new Error("Shared browser tab attachment is no longer current");
       }
     };
-    const release = (input: Readonly<{ closeTab: boolean }>): Promise<void> => {
+    const release = (input: Readonly<{ closeTab: boolean; browserLost?: boolean }>): Promise<void> => {
       return releasing ??= Promise.resolve().then(async () => {
-        if (gen.closing !== undefined) await gen.closing;
+        // A lost Chromium cannot close a tab: its generation stops and the native close proof settles the tab, or holds it.
+        if (input.browserLost === true || gen.closing !== undefined) await this.#stop(gen);
         else await this.#closeTab(page, input.closeTab);
         this.#free(gen, slot);
       });
