@@ -42,7 +42,6 @@ export function aggregateMemberRetryAvailable(repositories: AuthorityRepositorie
     && (parent.lifecycle.state !== "terminal" || delegationRefreshEligible(repositories, parent, authorization));
 }
 
-/** A `block-parent` join holds its parent open on a failed child: Retry replaces that child alone, and only while none of its writes was issued. */
 function heldParentChildRetryAvailable(repositories: AuthorityRepositories, run: RunRecord, parent: RunRecord, descriptor: AnyWorkflowDescriptor): boolean {
   if (parent.lifecycle.state === "terminal") return false;
   const members = repositories.dependencies.groups(parent.envelope.runId)

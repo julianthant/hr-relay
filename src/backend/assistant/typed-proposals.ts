@@ -36,14 +36,12 @@ import { activeProposalConflict, duplicateReason, guardsStart, proposalDuplicate
 import type { RunRecord } from "../../models/run/record.js";
 const TYPED_YES = new Set(["yes", "yes file it", "approve", "go ahead", "do it"]);
 const normalizedAnswer = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[.,!]/gu, " ").replace(/\s+/gu, " ").trim();
-/** Relay's typed yes: case, spacing and `. , !` are ignored; any other wording, `yes, but…` included, is a change request. */
 export function isTypedYes(text: string, proposal?: AssistantProposalSnapshot): boolean {
   return proposal?.rows.some(({ operation }) => operation.kind === "run-action" && operation.action === "recheck-write")
     ? normalizedAnswer(text) === "yes" : TYPED_YES.has(normalizedAnswer(text));
 }
 export const isIncludeAnyway = (text: string): boolean => normalizedAnswer(text) === "include them anyway";
 
-/** What one planned row shows: the typed identity of its canonical input, never model text; an emergency-contact row names its attached file. */
 export function plannedRowDisplay(workflowId: string, input: unknown, fileName: () => string | undefined = () => undefined): AssistantProposalRow["display"] {
   const bound = SchemaBoundCanonicalValueSchema.safeParse(input);
   if (!bound.success) return { kind: "request" };
@@ -63,7 +61,6 @@ export function plannedRowDisplay(workflowId: string, input: unknown, fileName: 
   const person = z.object({ emplId: z.string().min(1) }).safeParse(bound.data.value);
   return person.success ? { kind: "person", employeeId: person.data.emplId } : { kind: "request" };
 }
-/** The step a dry run stops before: the descriptor's first transaction, publication or delegation node. */
 export function dryRunStopStep(descriptor: AnyWorkflowDescriptor): string | undefined {
   const support = workflowDryRunSupport(descriptor);
   if (support.state !== "supported") return undefined;
@@ -72,14 +69,12 @@ export function dryRunStopStep(descriptor: AnyWorkflowDescriptor): string | unde
   const node = descriptorRuntimeNodes(descriptor).find(candidate => candidate.id === boundary);
   return node === undefined ? undefined : runtimeNodeLabel(node);
 }
-/** A start's effect line: a dry run names the step it stops before; a real run saves. */
 const startEffect = (descriptor: AnyWorkflowDescriptor, dryRun: boolean) => {
   if (!dryRun) return guardsStart(descriptor, false) ? "Runs for real and saves." : "Reads data and saves nothing.";
   const step = dryRunStopStep(descriptor);
   return step === undefined ? "Stops before the commit." : `Stops before the commit: ${step}.`;
 };
 
-/** One row as the operator reviews it: the resolved file, person (name and EID) or document Relay bound, never model wording. */
 function rowRuns(row: Pick<AssistantProposalRow, "title" | "subtitle" | "display">): AssistantInline[] {
   const { display } = row, value = (text: string): AssistantInline => ({ kind: "value", value: text });
   if (display.kind === "file") return [value(display.fileName), ...(row.subtitle === undefined ? [] : [{ kind: "plain" as const, text: ` · ${row.subtitle}` }])];
@@ -95,7 +90,6 @@ function skippedRuns(row: Parameters<typeof rowRuns>[0], match: ProposalDuplicat
   return [...rowRuns(row), { kind: "plain", text: ` · ${lead}: ` }, assistantSkippedRunLink(match.run, duplicateReason(match))];
 }
 
-/** How a proposal reads in its reply: what will happen, one bullet per row, the reviewed run options, its effect, and the yes it waits for. */
 const plain = (text: string): AssistantReplyPart => ({ kind: "text", runs: [{ kind: "plain", text }] });
 type TypedProposalDraft = AssistantProposalDraft & Readonly<{ pdfReview?: readonly string[] }>;
 
@@ -128,7 +122,6 @@ export interface AssistantTypedProposalPorts {
   readonly descriptors: { resolve(workflowId: string): AnyWorkflowDescriptor | undefined };
   served(workflowId: string): boolean;
   readonly plans: Pick<StartPlanService, "prepare" | "plan">;
-  /** The stored plan's capture instant and its planned canonical inputs, raw inputs and bound workbook references, in order. */
   plannedInputs(startPlanId: string): PlannedInputs | undefined;
   readonly runs: Pick<RunRecordService, "read">;
   readonly saveDecision?: ReadSaveDecision;
@@ -138,9 +131,7 @@ export interface AssistantTypedProposalPorts {
   pdfBatch?(conversationId: string): ReturnType<typeof latestAssistantPdfBatch>;
   workflowChoices(): readonly Readonly<{ id: string; label: string }>[];
   pdfRoster?(descriptor: AnyWorkflowDescriptor): PdfRoster | undefined;
-  /** Registers an attached PDF as an OCR source; a local write, like preparing a plan. */
   ocrSources(): Pick<OcrSourceService, "upload">;
-  /** Submits one row's command; composition records the attribution with its audit. */
   submit(command: CommandRequest, attribution: z.infer<typeof AssistantCommandAttributionSchema>): Promise<CommandResult>;
   browserMode(): "headless" | "headed";
   current(): { readonly profileId: string; readonly epoch: number };
@@ -152,8 +143,6 @@ export type PlannedInputs = Readonly<{ capturedAt: string; runs: readonly Readon
 
 function refuse(code: "ASSISTANT_PROPOSAL_REFUSED" | "ASSISTANT_PROPOSAL_CHANGED" | "ASSISTANT_READ_STALE" = "ASSISTANT_PROPOSAL_REFUSED"): never { throw new AssistantToolRefusal(code); }
 const same = (left: unknown, right: unknown) => canonicalJsonStringify(JsonValueSchema.parse(left)) === canonicalJsonStringify(JsonValueSchema.parse(right));
-/** Digest of what one fresh plan binds (descriptor, config, schemas, rerun source, inputs and workbook references) with the plan's own capture instant
- * (an OCR roster's `readAt`, for one) masked, so unchanged sources planned again later give the same digest and any changed one does not. */
 function reviewedBinding(planned: Readonly<{ fingerprints: Record<string, string>; rerun?: unknown }>, stored: PlannedInputs) {
   const { inputFingerprint: _input, ...fingerprints } = planned.fingerprints;
   const stable = (value: unknown): unknown => value === stored.capturedAt ? "captured-at" : Array.isArray(value) ? value.map(stable)
@@ -161,7 +150,6 @@ function reviewedBinding(planned: Readonly<{ fingerprints: Record<string, string
   const runs = stored.runs.map(run => ({ input: run.input, rawInput: run.rawInput, workbookReferences: run.workbookReferences ?? null }));
   return FingerprintSchema.parse(createHash("sha256").update(canonicalJsonStringify(JsonValueSchema.parse(stable({ fingerprints, rerun: planned.rerun ?? null, runs })))).digest("hex"));
 }
-/** The operator's reason for each canonical command rejection: a fixed catalog sentence per category, never the kernel's own message. */
 const ROW_REJECTION: Readonly<Record<z.infer<typeof CommandRejectionCodeSchema>, ErrorCatalogCode>> = {
   OCR_REVIEW_REFUSED: "OCR_REVIEW_REFUSED", RUN_CONTINUATION_REFUSED: "RUN_CONTINUATION_REFUSED", RUN_RESUME_AWAITS_RETRIED_MEMBERS: "RUN_RESUME_AWAITS_RETRIED_MEMBERS", WORKER_PAUSE_SETTLING: "WORKER_PAUSE_SETTLING",
   RUN_START_RESTART_REQUIRED: "RUN_START_RESTART_REQUIRED", SAMPLE_RUN_REFUSED: "SAMPLE_RUN_REFUSED",
@@ -173,11 +161,9 @@ const ROW_REJECTION: Readonly<Record<z.infer<typeof CommandRejectionCodeSchema>,
   "envelope-fingerprint-mismatch": "ASSISTANT_PROPOSAL_CHANGED", "command-divergent": "ASSISTANT_PROPOSAL_CHANGED", "write-id-reused": "ASSISTANT_PROPOSAL_CHANGED",
   "authority-unavailable": "ASSISTANT_ROW_STORAGE_UNAVAILABLE", DATABASE_WRITER_UNAVAILABLE: "DATABASE_WRITER_UNAVAILABLE",
   "directory-integrity": "ASSISTANT_ROW_STORAGE_UNAVAILABLE", "lock-unavailable": "ASSISTANT_ROW_STORAGE_UNAVAILABLE",
-  // Edit, workbook and bulk-child categories; a row's own start or run command does not produce them.
   "not-editable": "ASSISTANT_PROPOSAL_REFUSED", "invalid-value": "ASSISTANT_PROPOSAL_REFUSED", "cross-field-invalid": "ASSISTANT_PROPOSAL_REFUSED",
   "document-too-large": "ASSISTANT_PROPOSAL_REFUSED", "active-version-blockers": "ASSISTANT_PROPOSAL_REFUSED", "bulk-child-errored": "ASSISTANT_PROPOSAL_REFUSED",
 };
-/** Workflows whose one input is an attached PDF of a fixed OCR form. */
 const PDF_START_WORKFLOWS = new Set(["emergency-contact"]);
 type OnbaseFiling = z.infer<typeof EmergencyContactInputSchema.shape.onbaseFiling>;
 type PdfRoster = Readonly<{ references: readonly z.infer<typeof WorkbookActiveSelectionSchema>[]; names: readonly string[] }>;
@@ -250,7 +236,6 @@ class ActiveStartRefusal extends AssistantToolRefusal {
   constructor(readonly conflict: ActiveStartConflict) { super("ASSISTANT_PROPOSAL_REFUSED"); }
 }
 
-/** Typed-yes proposals: tools that record what the operator will review, and the one owner that runs a reviewed proposal's rows after its typed yes. */
 export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts) {
   const active = new Map<string, Readonly<{ command: CommandRequest; check: () => void }>>();
   const activeSubjects = new Set<string>();
@@ -261,7 +246,6 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     if (!descriptor || !ports.served(descriptor.id) || descriptor.surfaces.inputRun?.assistantOnly || (dryRun && workflowDryRunSupport(descriptor).state !== "supported")) refuse();
     return descriptor;
   }
-  /** One row's own plan with the reviewed options; refuses anything beyond exactly that row. */
   async function planOne(descriptor: AnyWorkflowDescriptor, submission: JsonValue, dryRun: boolean, options: StartOptions, signal: AbortSignal, rerun?: Rerun,
     roster?: PdfRoster) {
     const request = { workflowId: descriptor.id, submissions: [submission], dryRun, browserMode: options.browserMode, captureBrowserScreenshots: options.captureBrowserScreenshots,
@@ -314,7 +298,6 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       return { submission: JsonValueSchema.parse(toRawSubmission(parsed)) };
     });
   }
-  /** The source run's own retained input and all of its steps, as the Rerun dialog reruns it. */
   function rerunSource(run: ReturnType<typeof requireTrustRun>) {
     const values = ports.rerunValues({ runId: run.envelope.runId, expectedVersion: run.version });
     if (values.state !== "available") refuse();
@@ -403,7 +386,6 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     check();
     if (pdf !== undefined && !same(pdf.roster, ports.pdfRoster?.(descriptor) ?? null)) return rosterMissing(dryRun);
     if (plannedEntries.length === 0) return { ...draft(), options: null, rows: [] };
-    // Verified receipts can arrive while preflight or planning is in progress.
     const currentDuplicates = readDuplicates();
     const rows: AssistantProposalDraft["rows"][number][] = [], priorities = new Set<AssistantProposalOptions["priority"]>();
     for (const { entry, subject, plan: { planned, row, input, reviewed } } of plannedEntries) {
@@ -524,7 +506,6 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     constructor(readonly skipped: SkippedStart) { super("assistant-proposal-duplicate"); }
   }
 
-  /** The command a reviewed row issues now: the fresh plan and any explicit duplicate override must still match. */
   async function rowCommand(snapshot: Pick<AssistantProposalSnapshot, "dryRun" | "options">, row: AssistantProposalRow, signal: AbortSignal):
     Promise<{ command: CommandRequest; check?: (applying?: true) => void; subjectKey?: string }> {
     const identity = { commandId: randomUUID(), requestedAt: now(), requestedBy: ports.actorId, source: "assistant" as const };
@@ -559,7 +540,6 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
           applying ? { commandId: identity.commandId, startPlanId: planned.startPlanId } : undefined).get(subject) ?? [];
         const binding = startBinding(fresh.reviewed, current.map(duplicateReview));
         if (binding === operation.reviewed) return;
-        // An older snapshot can prove it had no override when its reviewed plan matches the fresh plan.
         const admitted = operation.admittedDuplicates ?? (fresh.reviewed === operation.reviewed ? [] : undefined);
         const duplicate = admitted === undefined ? undefined : unreviewedDuplicate(current, admitted);
         if (subject !== undefined && duplicate !== undefined)
@@ -583,7 +563,6 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
   const refusalCode = (error: unknown) => ErrorCatalogCodeSchema.safeParse(error instanceof AssistantToolRefusal || error instanceof AssistantAuthorizationError ? error.code : undefined).data
     ?? "ASSISTANT_PROPOSAL_REFUSED";
 
-  /** After a row is claimed, only a typed command result can prove its outcome. */
   async function runRow(turn: AssistantAcceptedTurn, snapshot: AssistantProposalSnapshot, row: AssistantProposalRow, check: () => void, signal: AbortSignal,
     options: Pick<AssistantProposalSnapshot, "dryRun" | "options"> = snapshot) {
     let command: CommandRequest;
@@ -631,7 +610,6 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     const runIds = result.state !== "applied" ? [] : row.operation.kind === "run-action" ? [row.operation.runId]
       : result.affectedTargets.flatMap(target => target.family === "run" ? [target.runId] : []);
     if (result.state === "applied" && runIds.length === 1) ports.store.settleRow(snapshot.id, row.id, { state: "applied", commandId, runIds });
-    // Rejected, conflicting or confirmation-required commands did not apply; anything else is not proved either way.
     else if (result.state === "rejected" || result.state === "conflict" || result.state === "confirmation-required") {
       const code = result.state === "conflict" ? "ASSISTANT_READ_STALE" : result.state === "rejected" ? ROW_REJECTION[result.code] : "ASSISTANT_PROPOSAL_REFUSED";
       ports.store.settleRow(snapshot.id, row.id, { state: "refused", code, commandId });
@@ -639,14 +617,12 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     return undefined;
   }
 
-  /** The answered reply, read back from each row's stored result: Done, Not done, or Couldn't finish this. */
   function answerReply(turn: AssistantAcceptedTurn, record: AssistantProposalRecord, skipped: ReadonlyMap<string, SkippedStart>) {
     const { snapshot } = record, [first] = snapshot.rows;
     if (first === undefined) refuse();
     if (first.operation.kind === "run-action" && first.operation.action === "recheck-write") return saveDecisionAnswerReply(record.rows[0]?.result);
     const parts: AssistantReplyPart[] = [{ kind: "answered", attribution: attribution(turn, snapshot, first), at: IsoInstantSchema.parse(now()) }], lines: string[] = [];
     const text = (lead: string, row: AssistantProposalRow, tail: readonly AssistantInline[]) => { parts.push({ kind: "text", runs: [{ kind: "plain", text: lead }, ...rowRuns(row), ...tail] }); };
-    // The model's replay names rows by number only; the reviewed names, EIDs and files stay in the operator's parts.
     snapshot.rows.forEach((row, index) => {
       const result = record.rows[index]?.result, n = `Row ${String(row.ordinal)}`;
       const duplicate = skipped.get(row.id);
@@ -704,7 +680,6 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     plugin,
     open: (conversationId: string) => ports.store.open(conversationId),
     supersede: (conversationId: string) => { ports.store.supersede(conversationId); },
-    /** Records the draft rendered in `renderedMessageId`, the reply to `sourceMessageId`. */
     issue(draft: AssistantProposalDraft, at: Rendering) {
       if (!canAnswerProposal(draft)) refuse();
       return recordReviewed({ ...proposalIdentity(at), label: draft.label, dryRun: draft.dryRun, options: draft.options,
@@ -793,7 +768,6 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       }
       return { runIds, duplicateParts };
     },
-    /** Runs the proposal this accepted typed yes answers, row by row, each under its own claim; the model takes no part. */
     async answer(attempt: AssistantM1Attempt, signal: AbortSignal, assertCurrent: () => void) {
       const turn = AssistantAcceptedTurnSchema.parse(attempt.acceptedTurn), bound = turn.proposalAnswer, shown = bound === null ? undefined : ports.store.read(bound.proposalId);
       if (bound === null || shown === undefined || shown.snapshot.chainSteps !== undefined) refuse();
@@ -835,8 +809,6 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
           : prepareStart(descriptor, snapshot.dryRun, snapshot.label, entries, nextSignal, nextCheck, admitted, { onbaseFiling, roster, excluded: [] });
       } };
     },
-    /** The command effect hook: a proposal row's command runs only inside its own claim, unchanged, for a still-current turn. */
-    /** Open proposals waiting on the operator: the launcher's needs-you count. */
     needsYou: (): number => ports.store.needsYou(now()),
     assertEffect(commandId: string, command?: CommandRequest): void {
       const entry = active.get(commandId);

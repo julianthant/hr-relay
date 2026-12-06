@@ -24,7 +24,6 @@ export const CommandTargetReferenceSchema = z.discriminatedUnion("family", [
   }),
   z.strictObject({ family: z.literal("intake"), intakeSessionId: IntakeSessionIdSchema }),
   z.strictObject({ family: z.literal("worker-browser"), workerId: WorkerIdSchema }),
-  /** The per-workflow pool row `plan-worker-count` advanced. */
   z.strictObject({ family: z.literal("worker-pool"), workflowId: WorkflowIdSchema }),
   z.strictObject({ family: z.literal("settings"), revision: PositiveIntSchema }),
   z.strictObject({ family: z.literal("protected-settings"), revision: PositiveIntSchema }),
@@ -63,7 +62,6 @@ export const CommandRejectionCodeSchema = z.enum([
   "command-divergent",
   "write-id-reused",
   "active-version-blockers",
-    /* The arm is schema-recognized but its owning milestone has not activated it; this result is computed with ZERO authority side effects. */
   "capability-unavailable",
   "bulk-child-errored",
 ]);
@@ -163,7 +161,6 @@ export const CommandResultSchema = z.discriminatedUnion("state", [
   CommandLandingResultSchema,
   z.strictObject({ state: z.literal("pending"), commandId: CommandIdSchema }),
   z.strictObject({ state: z.literal("confirmation-required"), commandId: CommandIdSchema, warningDigest: FingerprintSchema, message: z.string().min(1) }),
-  // Only unplanned pools report version zero; all other targets start at one.
   z.strictObject({ state: z.literal("conflict"), commandId: CommandIdSchema, currentVersion: NonNegativeIntSchema, message: z.string().min(1) }),
   z.strictObject({ state: z.literal("rejected"), commandId: CommandIdSchema, code: CommandRejectionCodeSchema, message: z.string().min(1) }),
 ]).superRefine((result, context) => {
@@ -187,7 +184,6 @@ export const CommandAuditRecordSchema = z.strictObject({
   request: CommandRequestSchema,
   result: CommandResultSchema,
   completedAt: IsoInstantSchema,
-  /** `before` admits 0 because the first pool plan moves 0 → 1. */
   versionChanges: z.array(z.strictObject({ target: CommandTargetReferenceSchema, before: NonNegativeIntSchema, after: PositiveIntSchema })),
   affectedDependencyIds: z.array(DependencyIdSchema),
   writeResolution: WriteIntentRecordSchema.optional(),
@@ -223,7 +219,6 @@ export const CommandAuditRecordSchema = z.strictObject({
     || intent.resolution.resolvedAt !== audit.completedAt) context.addIssue({code:"custom",path:["writeResolution"],message:"applied resolution requires its complete immutable settlement acknowledgement"});
 });
 
-/** Internal persistence for lifecycle idempotency, deliberately separate from the product command union: it cannot be submitted through the command kernel and carries no run input. */
 export const RunLifecycleCommandOperationSchema = z.enum([
   "application-admission",
   "delegation-invocation",
