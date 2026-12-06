@@ -8,15 +8,15 @@ it("fails shutdown with a named custody failure when an exited worker's settleme
   const w = world({ settle: () => new Promise<void>(() => undefined) });
   const { port } = await running(w);
   port.exit(1, null); await flush();
-  const stop: { outcome: unknown } = { outcome: "pending" };
-  const all = w.pool.stopAll("shutdown").then(() => { stop.outcome = "stopped"; }, (error: unknown) => { stop.outcome = error; });
+  let settled = false;
+  const all = w.pool.stopAll("shutdown").then(() => undefined, (error: unknown) => error).finally(() => { settled = true; });
   await flush();
   await w.advance(WORKER_EXIT_SETTLEMENT_TIMEOUT_MS - 1);
-  assert.equal(stop.outcome, "pending");
+  assert.equal(settled, false);
   await w.advance(1);
-  await all;
-  assert.ok(stop.outcome instanceof WorkerPoolError);
-  assert.equal(stop.outcome.code, "WORKER_EXIT_SETTLEMENT_FAILED");
+  const failure = await all;
+  assert.ok(failure instanceof WorkerPoolError);
+  assert.equal(failure.code, "WORKER_EXIT_SETTLEMENT_FAILED");
 });
 
 it("completes shutdown once an exited worker's pending settlement finishes within the bound", async () => {
