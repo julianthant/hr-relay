@@ -48,23 +48,16 @@ import {
   NEW_KRONOS_UI_REGISTRY,
 } from "./ui-registry.js";
 
-/** Every wait below is a bound on ONE named fact; elapsing one is always a refusal. */
 const PANEL_CONTEXT_TIMEOUT_MS = 15_000;
 const CONTROL_TIMEOUT_MS = 15_000;
-/** Go To -> Timecard measured 6.2s live on a warm session. */
 const TIMECARD_NAVIGATION_TIMEOUT_MS = 45_000;
-/** Apply -> grid repaint measured 6.1s live. */
 const RANGE_APPLY_TIMEOUT_MS = 45_000;
-/** The date field settles within ~1s of the last keystroke; 8s is generous. */
 const RANGE_FIELD_SETTLE_TIMEOUT_MS = 8_000;
-/** Angular enables Go To within a frame of the checkbox commit. */
 const SELECTION_TIMEOUT_MS = 10_000;
 const POLL_INTERVAL_MS = 200;
-// Require consecutive sentinel-only polls because search hydration briefly overlaps results and no-results.
 const NO_RESULTS_STABLE_POLLS = 15;
 
 const PANEL_SEARCH_TIMEOUT_MS = 20_000;
-// Read identity from each interpolated slat card; the aria-label can be gated off.
 const NEW_KRONOS_SLAT_TABULAR_DATA_SELECTOR = "krn-slats-tabular-data";
 
 type PanelRoot = FrameLocator | Page;
@@ -111,7 +104,6 @@ function resolveRecipe(root: PanelRoot, id: ElementId): Locator {
   }
 }
 
-// Wait for exactly one node; WFD chrome renders after route settlement.
 async function exactlyOne(assertCurrent: () => void, clock: Clock, root: PanelRoot, id: ElementId): Promise<Locator> {
   const candidates = resolveRecipe(root, id);
   assertCurrent();
@@ -136,7 +128,6 @@ async function tick(ms: number): Promise<void> {
   await new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 }
 
-/** Poll `check` until it answers, bounded. Elapsing the bound is never a value. */
 async function pollUntil<T>(
   clock: Clock,
   timeoutMs: number,
@@ -155,7 +146,6 @@ async function pollUntil<T>(
 export function createNewKronosTimecardDriver(assertCurrent: () => void, page: Page, clock: Clock): NewKronosTimecardDriver {
   const nowIso = (): string => IsoInstantSchema.parse(clock.now().toISOString());
 
-  // Choose search context by the state's anchor; unloaded and populated search panels expose different controls.
   const resolvePanelRoot = async (
     anchor: ElementId,
   ): Promise<{ root: PanelRoot; context: PanelContext }> => {
@@ -186,7 +176,6 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
     return probe.value;
   };
 
-  /** Read WFD's own `Total [N]` / `Selected [N]` counters. */
   const readCounters = async (root: PanelRoot): Promise<{ total: number | null; selected: number | null }> => {
     assertCurrent();
     const texts = await root.locator("p.totals-counter").allTextContents();
@@ -216,7 +205,6 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
     return result;
   };
 
-  /** Every rendered candidate off its row's identity, or a refusal naming the row that has none. */
   const candidatesFrom = (slats: readonly SlatRenderFact[]): NewKronosSearchCandidate[] => slats.map((slat) => {
     const identity = parseSlatIdentity(slat.label);
     if (identity === null) {
@@ -240,8 +228,6 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
         + `the search answered ${read.state} — this is a navigation failure, not an empty timecard`,
       );
     }
-    // After a search the panel's query field collapses into `Show Search`, so
-    // the Go To button is what proves the context from here on.
     const result = await resolvePanelRoot(NEW_KRONOS_SEARCH_GO_TO_BUTTON);
     assertCurrent();
     return result;
@@ -276,16 +262,13 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
     assertCurrent();
     recordBrowserAction("clicked", NEW_KRONOS_SEARCH_SUBMIT_BUTTON);
 
-    // Poll both search contexts; a real result wins over a briefly overlapping no-results sentinel.
     const roots: PanelRoot[] = [page.frameLocator(NEW_KRONOS_PORTAL_FRAME_SELECTOR), page];
-    // WFD briefly renders results with its sentinel; require consecutive sentinel-only polls for absence.
     let sentinelStreak = 0;
     let hydratingAtLastPoll: readonly SlatRenderFact[] | null = null;
     assertCurrent();
     const outcome = await pollUntil(clock, input.searchTimeoutMs, async () => {
       hydratingAtLastPoll = null;
       for (const candidateRoot of roots) {
-        // Count frames before reading; timecard navigation can remove the portal iframe.
         assertCurrent();
         if (await resolveRecipe(candidateRoot, NEW_KRONOS_SEARCH_RESULT_SLAT).count() === 0) continue;
         assertCurrent();
@@ -296,7 +279,6 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
           return { kind: "results" as const, root: candidateRoot, slats };
         }
         if (verdict === "hydrating") {
-          // Rows exist, so whatever the sentinel says it is the loading state.
           sentinelStreak = 0;
           hydratingAtLastPoll = slats;
           assertCurrent();
@@ -386,7 +368,6 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
       });
     }
 
-    // The Select Item checkbox registers Angular slat selection; a highlighted row alone does not.
     const checkbox = resolveRecipe(resultRoot, NEW_KRONOS_SEARCH_RESULT_SLAT)
       .nth(candidates.indexOf(matched))
       .getByRole("checkbox", { name: "Select Item", exact: true });
@@ -458,7 +439,6 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
     assertCurrent();
   };
 
-  // WFD masked date controls revert fill calls; use the verified typing path.
   const setRangeField = async (id: ElementId, value: string, label: string): Promise<void> => {
     assertCurrent();
     const field = await exactlyOne(assertCurrent, clock, page, id);
@@ -477,8 +457,6 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
     assertCurrent();
     recordBrowserAction("typed", id, value);
     const wanted = parseTimecardDate(value, `${label} date`);
-    // The last value the poll actually SAW, so the refusal below reports the
-    // observation instead of re-reading a field that may already have moved.
     let lastObserved = "";
     assertCurrent();
     const settled = await pollUntil(clock, RANGE_FIELD_SETTLE_TIMEOUT_MS, async () => {
@@ -488,7 +466,6 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
       const parsed = /^\d{1,2}\/\d{1,2}\/\d{4}$/u.test(raw.trim())
         ? parseTimecardDate(raw.trim(), `${label} readback`)
         : null;
-      // WFD date padding varies between fields; compare calendar days rather than strings.
       assertCurrent();
       return parsed !== null && parsed.getTime() === wanted.getTime() ? raw : null;
     });
@@ -579,7 +556,6 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
       );
     }
 
-    // Close search before proving the timecard subject; its input echo can masquerade as identity.
     assertCurrent();
     await closeSearchPanel();
     assertCurrent();
@@ -613,7 +589,6 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
       );
     }
 
-    // Apply the window. Everything below runs on the SAME page visit.
     assertCurrent();
     const trigger = await exactlyOne(assertCurrent, clock, page, NEW_KRONOS_TIMECARD_PERIOD_TRIGGER);
     assertCurrent();
@@ -630,8 +605,6 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
     await setRangeField(NEW_KRONOS_TIMECARD_RANGE_START_FIELD, input.rangeStart, "start");
     assertCurrent();
     await setRangeField(NEW_KRONOS_TIMECARD_RANGE_END_FIELD, input.rangeEnd, "end");
-    // Setting the end can nudge the start (the widget auto-advances between the
-    // two tabs), so the start is re-proved before Apply.
     assertCurrent();
     await setRangeField(NEW_KRONOS_TIMECARD_RANGE_START_FIELD, input.rangeStart, "start (re-proof)");
     assertCurrent();

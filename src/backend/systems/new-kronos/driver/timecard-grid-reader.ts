@@ -20,7 +20,6 @@ export const readGrid = async ({
   headers: string[];
   scrollSteps: number;
 }> => {
-  // Keep page callbacks anonymous and small; tsx helper bindings are unavailable inside page evaluation.
   const harvestOnce = async () => {
     assertCurrent();
     const { dateRows, dataRows, ...windowState } = await page.evaluate(() => {
@@ -34,7 +33,6 @@ export const readGrid = async ({
         };
       }
       const angular = "angular" in window ? window.angular : undefined;
-      // The panes share the logical GridRow uid, which is unavailable here without AngularJS debug scope.
       const rowIdentity = {
         key(element: Element): string | number | null {
           if (typeof angular !== "object" || angular === null
@@ -51,7 +49,6 @@ export const readGrid = async ({
           return typeof uid === "number" && Number.isSafeInteger(uid) ? uid : null;
         },
       };
-      // Read headers only from the data container; pinned headers would duplicate column names.
       const container = dataViewport.closest(".ui-grid-render-container");
       const headers = (container === null ? [] : [...container.querySelectorAll(".ui-grid-header-cell")])
         .map((cell) => (cell.textContent ?? "").replace(/\s+/g, " ").trim())
@@ -59,7 +56,6 @@ export const readGrid = async ({
       const dataRows = [...dataViewport.querySelectorAll("[role=row]")];
       const { scrollTop, scrollHeight, clientHeight, clientTop } = dataViewport;
       const bottom = dataViewport.getBoundingClientRect().top + clientTop + clientHeight;
-      // Scroll position updates before virtualized rows repaint.
       const renderedThroughEnd = clientHeight > 0 && scrollTop + clientHeight >= scrollHeight - 1
         && (scrollHeight <= clientHeight || dataRows.some(row => row.getBoundingClientRect().bottom >= bottom - 1));
       return {
@@ -112,7 +108,6 @@ export const readGrid = async ({
     return { ...windowState, rows };
   };
 
-  // Scroll each grid viewport, but read the data body; pinned regions can share the scroll control.
   const scrollGridTo = async (top: number): Promise<{
     scrollTop: number;
     scrollHeight: number;
