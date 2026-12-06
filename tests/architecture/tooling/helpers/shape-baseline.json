@@ -1123,7 +1123,7 @@
     "src/backend/storage/sqlite/assistant-proposals.ts": 1,
     "src/backend/storage/sqlite/assistant-run-watches.ts": 1,
     "src/backend/storage/sqlite/authority-dashboard-snapshot.ts": 3,
-    "src/backend/storage/sqlite/authority-database.ts": 2,
+    "src/backend/storage/sqlite/authority-database.ts": 1,
     "src/backend/storage/sqlite/authority-repositories/diagnostic-bundles.ts": 3,
     "src/backend/storage/sqlite/authority-repositories/duo-ceremony-leases.ts": 1,
     "src/backend/storage/sqlite/authority-repositories/notifications.ts": 1,

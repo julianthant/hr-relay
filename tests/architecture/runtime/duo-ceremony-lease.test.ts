@@ -1,5 +1,3 @@
-// Duo counters are credential-wide but browser storage is profile-local; serialize ceremonies to avoid key-clone
-// refusals.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,7 +6,7 @@ import { describe, it } from "vitest";
 import { gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
 
 const TOKEN_MODULE = "src/workflow-kit/duo-ceremony-lease.ts";
-const LEASE_STORE = "src/backend/storage/sqlite/authority-database.ts";
+const LEASE_STORE = "src/backend/storage/sqlite/authority-database/repository-binding.ts";
 const WRAPPER_MODULE = "src/backend/systems/browser-shared/authenticated-application.ts";
 const GATE_MODULE = "src/backend/runtime/gates/duo-ceremony-gate.ts";
 const WRAPPER = "defineVerifiedLoginRecipe";
@@ -31,7 +29,6 @@ function read(path: string): string {
   return readFileSync(join(REPO_ROOT, path), "utf8");
 }
 
-/** Arm 1 — only the token module and the lease store may name the mint/retire functions. */
 export function auditMintingCallers(path: string, content: string): readonly string[] {
   if (path === TOKEN_MODULE || path === LEASE_STORE) return [];
   return MINT_FUNCTIONS
@@ -39,7 +36,6 @@ export function auditMintingCallers(path: string, content: string): readonly str
     .map((name) => `${path}: names ${name}; only ${LEASE_STORE} may mint or retire a Duo ceremony lease token`);
 }
 
-/** Arm 2 — the brand is never conjured by `as` / `satisfies` outside the token module. */
 export function auditTokenConjuring(path: string, content: string): readonly string[] {
   if (path === TOKEN_MODULE) return [];
   const violations: string[] = [];
@@ -53,7 +49,6 @@ export function auditTokenConjuring(path: string, content: string): readonly str
   return violations;
 }
 
-/** Arm 3 — `withCeremony` is CALLED only by the wrapper (the gate module defines it). */
 export function auditAcquirers(path: string, content: string): readonly string[] {
   if (path === WRAPPER_MODULE || path === GATE_MODULE || path === TOKEN_MODULE) return [];
   const violations: string[] = [];

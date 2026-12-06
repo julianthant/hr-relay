@@ -33,6 +33,7 @@ import { assertOpenDatabaseBinding, completeNativeOpen, openNativeHandle, type N
 import { assertNativeAdmissionLive, closeNativeAuthority, failNativeClosure, getSourceDatabaseIdentity, onlineBackupTo, serializeCommittedImage,
   takeStartupOwner, type NativeClosure, type NativeClosureState } from "./authority-database/native-closure.js";
 import { checkpointsFor } from "./authority-database/startup-checkpoints.js";
+import { bindAuthorityConnection, buildAuthorityRepositories } from "./authority-database/repository-binding.js";
 import { convertEvidenceSchemas, readEvidenceSchemaHash } from "./authority-database/evidence-schema-conversion.js";
 import { inspectEvidenceSchemaUpgrade } from "./authority-database/evidence-schema-inspection.js";
 import { classifyFixedLayoutActivation, publishFixedLayoutActivation } from "./authority-database/fixed-layout-activation.js";
@@ -40,37 +41,20 @@ import { classifyStartupFailure, inspectRegisteredPersonAtStartup, repairMissing
 import { compactStopped, consumeStartupLogoutConversion, convertStartupUpgradeLogout, inspectStoppedUpgrade, prepareStartupLogoutConversion,
   readUpgradePhases, reclaimStoppedDiagnostics, upgradeStopped } from "./authority-database/stopped-upgrades.js";
 import type { AuthorityClaimOperations, AuthorityConnection, AuthorityWriteReads } from "./authority-repositories/connection.js";
-import { createEvidenceReceiptRepositories } from "./authority-repositories/evidence-receipts.js";
-import { assertCommandIdentity, createCommandJournalRepositories } from "./authority-repositories/command-journal.js";
 import { createLifecycleCommandLookups } from "./authority-repositories/lifecycle-command-lookups.js";
-import { createLifecycleJournalRepository } from "./authority-repositories/lifecycle-journal.js";
-import { bindNativeOperations } from "./authority-repositories/native-operations.js";
-import { createRunOutcomeRepositories } from "./authority-repositories/run-outcome-records.js";
-import { createRunQueryRepository } from "./authority-repositories/run-queries.js";
-import { createRunMutationRepository } from "./authority-repositories/run-mutations.js";
 import { readFlatArchiveInventory } from "./authority-database/flat-archive-inventory.js";
 import { cancelQueuedRunsNative6, readFlatQueuedRunCancellation } from "./authority-database/flat-queued-run-cancellation.js";
 import { readIncompleteOnboardingInventory, readProfileMaintenanceInventory, readProfileRestoreBrowserInventory,
   readRestoreCandidateInventory, readStoppedBrowserInventory,
 } from "./authority-database/stopped-inventories.js";
-import { createDelegationRepositories } from "./authority-repositories/delegation-dependencies.js";
 import { bindDelegationOperations } from "./authority-repositories/delegation-operations.js";
-import { createWriteRepositories } from "./authority-repositories/write-intents.js";
-import { createRunAdmissionRepository } from "./authority-repositories/run-admission.js";
-import { createRunClaimRepository } from "./authority-repositories/run-claims.js";
 import { createRunRows } from "./authority-repositories/run-rows.js";
 import { createWriteIntentRows, isWorkerExecutionLost } from "./authority-repositories/write-intent-rows.js";
 import { createDelegationReadMemo } from "./authority-repositories/delegation-read-memo.js";
-import { createDiagnosticBundleRepository } from "./authority-repositories/diagnostic-bundles.js";
-import { createNotificationRepository } from "./authority-repositories/notifications.js";
-import { createStartPlanRepository } from "./authority-repositories/start-plans.js";
-import { createDuoCeremonyLeaseRepository, writeDuoCeremonyLease } from "./authority-repositories/duo-ceremony-leases.js";
-import { createWorkerPoolRepository } from "./authority-repositories/worker-pools.js";
-import { createRunSessionRepository } from "./authority-repositories/run-sessions.js";
+import { writeDuoCeremonyLease } from "./authority-repositories/duo-ceremony-leases.js";
 import { createDashboardSnapshotQuery } from "./authority-dashboard-snapshot.js";
 import type { LogMutation } from "../events/log-mutations.js";
 import type { FileIdentitySchema } from "../../../models/storage/file-identity.js";
-import { createWorkerSlotRepository } from "./worker-slots.js";
 import { stoppedProfileOwnsCredentialCommand } from "../configuration/protected-settings-upgrade.js";
 import type { EvidenceSchemaOwner } from "../../../models/storage/evidence-schema-admission.js";
 import { readRunSettlementRow } from "./run-settlement-row.js";
@@ -100,41 +84,24 @@ import type { FixedLayoutActivation } from "../maintenance/fixed-layout.js";
 import type { ProfileBrowserClosure } from "../maintenance/profile-inventory.js";
 import { attachHistoryArchive, runIndex } from "./isolated-history-store.js";
 import { retainAuthoritySourceClosure } from "../source-closure.js";
-import { createAssistantAppliedEditRepository } from "./assistant-applied-edits.js";
-import { createAssistantAuthorizationRepository } from "./assistant-authorization.js";
-import { createAssistantModelPreferenceRepository } from "./assistant-model-preference.js";
 import { authoritySourceDatabaseIdentity,type AuthorityBackupExpectedSource } from "./database-identity.js";
-import { createOcrReviewRepository } from "./ocr-review.js";
-import { createFailureResolutionRepository } from "./failure-resolution.js";
-import { createGeneratedArtifactRepository } from "./generated-artifacts.js";
-import { createImportedArtifactRepositories } from "./imported-artifacts.js";
 import { deletionArtifactValues } from "./native-run-deletion.js";
-import { createNotificationMetadataRepositories } from "./notification-publications.js";
 import { updateRunRecord } from "./run-record-row.js";
 import { createRunSearchIndex, readFailurePatternPage as readNativeFailurePatternPage } from "./run-search-index.js";
 import { RunHeartbeatRequestSchema } from "./run-store-contracts.js";
 import { createRunSummaries } from "./run-summaries.js";
-import { createSettingsActivationRepositories } from "./settings-activation.js";
 import { readAppSettings } from "./settings-storage.js";
-import { createTimelineRepository } from "./timeline-repository.js";
 import { applyStoppedLogAppends, initializeLogDatabases } from "./log-database-maintenance.js";
-import { createWorkbookLibraryRepository } from "./workbook-library-repository.js";
 import { FailureRecordSchema } from "../../../models/trust/failure.js";
 import { RunCheckpointRecordSchema } from "../../../models/workflow/checkpoint.js";
 import { DuoCeremonyLeaseRecordSchema } from "../../../rules/sessions/duo-ceremony-lease.js";
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
 import { type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
-import { mintDuoCeremonyLeaseToken, retireDuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
 import { type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { VerifiedBackup } from "./backup-service.js";
 import { authenticateDelegationRefresh } from "./delegation-refresh.js";
 import { currentDelegationManifests, authenticateDescendantHome, delegationEdgeForChild, readDelegationInvocationEvidence, retainedDelegationManifests } from "./delegation-authority.js";
 import { authenticateFinishedEmergencyContactFilingRetry } from "./emergency-contact-filing-retry.js";
-import { createExclusiveSessionLeaseRepository } from "./exclusive-session-leases.js";
-import { createAssistantM1HistoryRepository, type AssistantM1HistoryRepository } from "./assistant-history.js";
-import { createAssistantProposalRepository, type AssistantProposalRepository } from "./assistant-proposals.js";
-import { createAssistantChainRepository } from "./assistant-chains.js";
-import { createAssistantRunWatchRepository } from "./assistant-run-watches.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "./migrations.js";
 import { type AuthorityCopyInspection, type SpanAuthorityReadSnapshot, type SpanAuthorityRunRoot } from "./recovery-contracts.js";
 import { type FailureTerminalizationReport, type SuccessTerminalizationReport } from "./run-terminal-contracts.js";
@@ -143,8 +110,8 @@ import { changeLogHighWater, readAuthorityChanges, readSingletonImage } from "./
 import { readIntPragma, AuthorityDatabaseOptionsSchema, type AuthorityDatabaseOpenModeSchema, readMetaRow, readTextPragma, type AuthorityMetaSchema, AuthoritySchemaInspectionSchema, tableNames } from "./authority-connection.js";
 import { CredentialContextRequiredError, type StartupFailureClassification } from "./authority-errors.js";
 import { upgradeInspections, type VerifiedUpgradeImage, type NativeInspection, inspectNativeAuthority } from "./authority-inspection.js";
-import type { AuthorityRepositories, AuthorityWriteCommitHooks, AuthorityTerminalizationHooks, AuthorityLifecycleHooks, SlowOperationHook, EarlierRunEvents, PendingLogoutServices, RunRepository } from "./authority-repositories.js";
-import { assertTimelineOwner, assertTerminalEvidenceOwner, timelineEvidenceRepositories, assertConfirmationPublication, authenticateStoredWriteResolution } from "./authority-run-evidence.js";
+import type { AuthorityRepositories, AuthorityWriteCommitHooks, AuthorityTerminalizationHooks, AuthorityLifecycleHooks, SlowOperationHook, EarlierRunEvents, PendingLogoutServices } from "./authority-repositories.js";
+import { assertTerminalEvidenceOwner, timelineEvidenceRepositories, assertConfirmationPublication, authenticateStoredWriteResolution } from "./authority-run-evidence.js";
 import { readManagedArtifactReferencesFromDatabase, withDirectReaderAdmission, inspectExistingDatabaseReadOnly, type AuthorityReadIdentitySnapshot } from "./authority-stopped-reads.js";
 import { validateAuthorityRecordSchemas } from "./authority-stored-rows.js";
 import { fixedLayoutAppSettings, type StartupLogoutConversion, readAuthorityUpgradeRecords } from "./authority-upgrades.js";
@@ -363,10 +330,9 @@ export class AuthorityDatabase implements Disposable {
       assertCredentialStoreOwner(credentials, this.#admission);
       return credentials.ownsCommandId(commandId);
     };
-    this.#repositoryConnection = {
+    this.#repositoryConnection = bindAuthorityConnection(this.#database, {
       ...this.#rowAccess,
       admission: this.#admission,
-      nativeOperations: bindNativeOperations(this.#database, (table, row, schema) => this.#nativeRows.parseNativeRow(table, row, schema)),
       now: () => this.#clock.now(),
       insertSimpleRecord: (table, input) => this.#nativeRows.insertSimpleRecord(table, input),
       withReadSnapshot: (read) => withReadSnapshot(this.#readSnapshotConnection, read),
@@ -399,14 +365,15 @@ export class AuthorityDatabase implements Disposable {
       updateRunRow: (run) => { this.#runRows.write(run, "update"); },
       readCommandRow: (commandId) => this.#nativeRows.readCommandRow(commandId),
       ownsCredentialCommandId: (commandId) => this.#credentialCommandIds(commandId),
-      assertCommandIdentity: (record, parentCommandId) => { assertCommandIdentity(this.#repositoryConnection, record, parentCommandId); },
       afterAuthorityCommit: (publish) => this.afterAuthorityCommit(publish),
       repositories: () => this.authority,
       appendTimelineEvent: (event) => this.authority.timelineEvents.append(event),
-      mintCeremonyToken: (lease) => mintDuoCeremonyLeaseToken(lease),
-      retireCeremonyToken: (token) => retireDuoCeremonyLeaseToken(token),
-    };
-    this.authority = this.#buildAuthorityRepositories();
+    });
+    this.authority = buildAuthorityRepositories(this.#repositoryConnection, {
+      database: this.#database, state: this.#transactionState,
+      epoch: () => this.#assistantEpoch(), cursorOffset: () => this.#historyLanes.cursorOffset,
+      changeKey: () => this.changeKey(),
+    });
   }
 
   static open(
@@ -1111,86 +1078,5 @@ export class AuthorityDatabase implements Disposable {
 
   bindAssistantEpoch(epoch: () => number): void { this.#assistantEpoch = epoch; }
 
-  #buildAuthorityRepositories(): AuthorityRepositories {
-    const assistantPorts = { database: this.#database, read: <T>(work: () => T) => withReadSnapshot(this.#readSnapshotConnection, work),
-      mutate: <T>(table: AuthorityTableName, work: () => Readonly<{ result: T; changes: number }>) => authorityWrite(this.#transactionConnection, table, work),
-      profileId: () => z.object({ profile_id: z.uuid() }).parse(this.#database.prepare("SELECT profile_id FROM database_states WHERE id=1").get()).profile_id };
-    let history: AssistantM1HistoryRepository | undefined, proposals: AssistantProposalRepository | undefined;
-    const assistantAppliedEdits = createAssistantAppliedEditRepository(assistantPorts);
-    const assistantHistory = () => history ??= createAssistantM1HistoryRepository({ ...assistantPorts, epoch: () => this.#assistantEpoch(),
-      afterCommit: publish => { this.afterAuthorityCommit(publish); } });
-    const settings = createSettingsActivationRepositories({ database: this.#database,
-      mutate: (work) => authorityWrite(this.#transactionConnection, "settings", work),
-      readRecord: (table,key,schema) => this.#nativeRows.readRecord(table,key,schema) });
-    const generated = createGeneratedArtifactRepository({ database: this.#database, mutate: (work) => authorityWrite(this.#transactionConnection, "artifacts", work) });
-    const imports = createImportedArtifactRepositories({ database: this.#database,
-      mutate: (work) => authorityWrite(this.#transactionConnection, "artifacts", work) });
-    return Object.freeze({
-      assistantModelPreference: createAssistantModelPreferenceRepository({ database: this.#database, read: work => withReadSnapshot(this.#readSnapshotConnection, work), mutate: (table, work) => authorityWrite(this.#transactionConnection, table, work) }),
-      assistantAuthorization: createAssistantAuthorizationRepository({ database: this.#database, mutate: (table, work) => authorityWrite(this.#transactionConnection, table, work) }),
-      get assistantHistory() { return assistantHistory(); },
-      assistantAppliedEdits,
-      get assistantProposals() { return proposals ??= createAssistantProposalRepository({ ...assistantPorts, accepted: assistantHistory() }); },
-      assistantChains: createAssistantChainRepository(assistantPorts),
-      assistantRunWatches: createAssistantRunWatchRepository(assistantPorts),
-      workbooks: createWorkbookLibraryRepository({ database: this.#database,
-        changeKey: () => this.#transactionState.depth > 0 && this.#transactionState.mode !== "read" ? undefined : this.changeKey(),
-        mutate: work => authorityWrite(this.#transactionConnection, "workbook_library", work),
-        read: work => withReadSnapshot(this.#readSnapshotConnection, work) }),
-      timelineEvents: createTimelineRepository({
-        cursorOffset: () => this.#historyLanes.cursorOffset,
-        database: this.#database,
-        read: (work) => withReadSnapshot(this.#readSnapshotConnection, work),
-        mutate: (work) => authorityWrite(this.#transactionConnection, "run_evidence", work),
-        assertOwner: (record, appending) => assertTimelineOwner(this.#database, record, appending),
-        assertDebugAppend: () => {
-          if (this.#transactionState.debugAppendsOwnedByLogWriter) throw new Error("debug-log-writer-thread-required");
-        },
-        publishLog: (record, required) => publishLogAfterCommit(this.#transactionState, { kind: "append", record }, required), publishPrune: pruning => { publishLogAfterCommit(this.#transactionState, { kind: "prune", ...pruning }); },
-      }),
-      ...createRunOutcomeRepositories(this.#repositoryConnection),
-      ...createEvidenceReceiptRepositories(this.#repositoryConnection),
-      runs: this.#buildRunRepository(),
-      diagnosticBundles: createDiagnosticBundleRepository(this.#repositoryConnection),
-
-      intakeSessions: imports.sessions,
-      intakeManifests: imports.manifests,
-
-      operatorXlsxExports: generated.exports,
-      failureResolution: createFailureResolutionRepository({ database: this.#database, mutate: (work) => authorityWrite(this.#transactionConnection, "run_failures", work) }),
-      startPlans: createStartPlanRepository(this.#repositoryConnection),
-      duoCeremonyLeases: createDuoCeremonyLeaseRepository(this.#repositoryConnection),
-      exclusiveSessionLeases: createExclusiveSessionLeaseRepository({ database: this.#database,
-        read: work => withReadSnapshot(this.#readSnapshotConnection, work), mutate: work => authorityWrite(this.#transactionConnection, "exclusive_session_leases", work) }),
-      ocrReviews: createOcrReviewRepository({ database: this.#database,
-        read: work => withReadSnapshot(this.#readSnapshotConnection, work), mutate: (table, work) => authorityWrite(this.#transactionConnection, table, work) }),
-      workerPools: createWorkerPoolRepository(this.#repositoryConnection),
-      workerSlots: createWorkerSlotRepository({ database: this.#database, mutate: work => authorityWrite(this.#transactionConnection, "worker_slots", work) }),
-      runSessions: createRunSessionRepository(this.#repositoryConnection),
-      ...createCommandJournalRepositories(this.#repositoryConnection),
-      lifecycleJournal: createLifecycleJournalRepository(this.#repositoryConnection),
-      ...createDelegationRepositories(this.#repositoryConnection),
-      notifications: createNotificationRepository(this.#repositoryConnection),
-      ...createNotificationMetadataRepositories({ database: this.#database, mutate: (table, work) => {
-        if (this.#transactionState.depth === 0 || this.#transactionState.mode !== "authority") throw new Error("notification-metadata-transaction-required");
-        return authorityWrite(this.#transactionConnection, table, work);
-      } }),
-      settingsCurrent: settings.settingsCurrent,
-      runtimeConfig: settings.runtimeConfig,
-      ...createWriteRepositories(this.#repositoryConnection),
-      generatedArtifacts: generated,
-      artifactOutbox: generated.outbox,
-      artifactSinkHeads: generated.heads,
-    });
-  }
-
-  #buildRunRepository(): RunRepository {
-    return Object.freeze({
-      ...createRunAdmissionRepository(this.#repositoryConnection),
-      ...createRunQueryRepository(this.#repositoryConnection),
-      ...createRunClaimRepository(this.#repositoryConnection),
-      ...createRunMutationRepository(this.#repositoryConnection),
-    });
-  }
 
 }
