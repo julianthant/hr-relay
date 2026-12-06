@@ -62,20 +62,23 @@ class PublicationRunIndex {
     for (const run of runs) this.#replace(run.envelope.runId, run);
   }
 
-  /** The refreshed runs with their ancestors, and whether any row moved beyond its heartbeat. */
-  refresh(runIds: readonly string[], reader: RunReader): { affected: Set<string>; moved: boolean } {
+  /** Refreshed runs and ancestors, substantive changes, and revisions that moved only on a heartbeat. */
+  refresh(runIds: readonly string[], reader: RunReader): { affected: Set<string>; moved: boolean; heartbeats: string[] } {
     const affected = new Set(runIds);
+    const heartbeats: string[] = [];
     let moved = false;
     // A removed row no longer tells us which ancestor used to include it.
     for (const id of runIds) addAncestors(affected, id, this.runs);
     for (const id of affected) {
       const current = reader.read(id);
       const run = current.state === "present" && current.disposition === "live" ? current.run : undefined;
-      moved ||= heartbeatFreeRow(this.runs.get(id)) !== heartbeatFreeRow(run);
+      const former = this.runs.get(id);
+      if (heartbeatFreeRow(former) !== heartbeatFreeRow(run)) moved = true;
+      else if (run !== undefined && former?.version !== run.version) heartbeats.push(id);
       this.#replace(id, run);
       addAncestors(affected, id, this.runs);
     }
-    return { affected, moved };
+    return { affected, moved, heartbeats };
   }
 
   facts(): LiveRunFacts {
@@ -151,6 +154,8 @@ class PublicationPass {
   batchChanged = false;
   dependentRowsChanged = false;
   crossDay = false;
+  // A claim's revision belongs to its own row and actions.
+  heartbeat = false;
   statusCandidate?: { day: string; replacement: QueueSurfaceWire };
   readonly patches: DayPatch[] = [];
 
@@ -267,7 +272,7 @@ export class QueuePublications {
     const index = this.#index ??= new PublicationRunIndex(listCanonicalRuns(this.#deps.reader, "live"));
     const { requiresDaySnapshot } = this.#deps.authority;
     const hadDaySnapshot = index.someRunOrChild(runIds, requiresDaySnapshot);
-    const { affected, moved } = index.refresh(runIds, this.#deps.reader);
+    const { affected, moved, heartbeats } = index.refresh(runIds, this.#deps.reader);
     const pass = new PublicationPass(false);
     if (hadDaySnapshot || index.someRunOrChild(affected, requiresDaySnapshot)) {
       // Read whenever this branch runs, so an unchanged revision covers every commit since its last fold.
@@ -275,16 +280,22 @@ export class QueuePublications {
       const served = moved || evidence === undefined || evidence !== this.#evidence;
       this.#evidence = evidence;
       // The day read authenticates the record group and publishes its linked rows at one cursor.
-      // A heartbeat rewrites a run row and moves nothing the day serves: it keeps the published rows.
       if (served) {
         for (const id of affected) this.#rows.delete(id);
         pass.snapshotNeeded = true;
-      }
+      } else this.#refreshHeartbeats(pass, index, heartbeats);
     } else {
       const scope = scopedPublicationRead(this.#deps, index, affected);
       for (const id of affected) this.#refresh(pass, id, scope);
     }
     return this.#publish(pass, () => index.facts(), false);
+  }
+
+  #refreshHeartbeats(pass: PublicationPass, index: PublicationRunIndex, heartbeats: readonly string[]): void {
+    if (heartbeats.length === 0) return;
+    pass.heartbeat = true;
+    const scope = scopedPublicationRead(this.#deps, index, new Set(heartbeats));
+    for (const id of heartbeats) this.#refresh(pass, id, scope);
   }
 
   #refresh(pass: PublicationPass, runId: string, scope: PublicationRead): void {
@@ -303,11 +314,11 @@ export class QueuePublications {
       pass.batchChanged = true;
       pass.snapshotNeeded = true;
     }
-    const countNeutral = !isQueueTopLevel(replacement) ? previous?.status !== undefined : previous?.status === replacement.status;
+    const countNeutral = previous === undefined ? pass.heartbeat : !isQueueTopLevel(replacement) || previous.status === replacement.status;
     const surface = JSON.stringify(replacement);
     this.#rows.set(runId, { status: replacement.status, surface });
     if (previous?.surface === surface) return;
-    markDependentRows(pass, children, scope.affected);
+    if (!pass.heartbeat) markDependentRows(pass, children, scope.affected);
     if (crossesDay(run, day, scope)) pass.crossDay = true;
     if (pass.crossDay) pass.snapshotNeeded = true;
     if (!countNeutral) {
@@ -334,7 +345,7 @@ export class QueuePublications {
   }
 
   #publish(pass: PublicationPass, runs: () => LiveRunFacts, workerChanged: boolean): RunQueueProjectionChange[] {
-    const snapshotOnly = pass.batchChanged || pass.dependentRowsChanged || pass.crossDay || pass.patches.length > 1;
+    const snapshotOnly = pass.batchChanged || pass.dependentRowsChanged || pass.crossDay || (pass.patches.length > 1 && !pass.heartbeat);
     if (snapshotOnly) pass.snapshotNeeded = true;
     if (pass.snapshotNeeded) this.#workers.recordSnapshot(runs());
     // Each emitted change takes its own cursor, in emission order.

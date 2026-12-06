@@ -223,6 +223,7 @@ it("publishes peer OCR lookups without validating the change closure or material
     const commands = change.patch.replacement.actions.filter(action => action.kind === "command");
     assert.ok(commands.length > 0);
     for (const action of commands) assert.equal(action.expectedVersion, renewed.run.version);
+    assert.deepEqual(change.patch.replacement, projection.buildDashboardDayWire(day).queueSurfaces.find(surface => surface.runId === claimedId));
     assert.equal(projection.health().state, "live");
   } finally { stop(); }
   assert.equal(JSON.stringify(members()), published);

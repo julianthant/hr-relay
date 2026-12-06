@@ -13,7 +13,6 @@ import { capturedInstantClock, systemClock, type Clock } from "../../../../rules
 import { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import type { CopySamples } from "./copy-samples.js";
 import { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
-
 import { createRunQueueProjection, type DashboardDayLane, type RunQueueProjection } from "../../../runs/projections/run-queue-projection.js";
 import { endedUnfinished, hostedOcrRun, offeredOcrReview, readQueueRecordMembers } from "../../../runs/queries/ocr-record-members.js";
 import { DESCRIPTORS, descriptorSetHash, READABLE_WORKFLOW_MODULES, SERVER_REGISTRY, workflowQueueCapabilities } from "../../registries/workflow-registry.js";
@@ -30,8 +29,9 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
   workerMembers?: () => readonly WorkerMemberView[]; workerStartupPending?: (workflowId: string) => boolean;
   samples?: Pick<CopySamples, "slots" | "leases"> }>): ProjectionAuthority {
   const { database, descriptors } = input;
-  const changeKey = database.trackAuthorityTables(["runs", "run_batches", "worker_pools"]);
-  const commandsKey = database.trackAuthorityTables(["commands"]);
+  const changeKey = database.trackAuthorityTables(["runs", "run_batches", "worker_pools"], "poll-hint");
+  const commandsHint = database.trackAuthorityTables(["commands"], "poll-hint");
+  const validateCommands = database.trackAuthorityTables(["commands"]);
   const runEvidenceRevision = database.trackAuthorityTables(["run_state_facts", "run_checkpoints", "gate_results", "run_failures", "run_receipts", "deleted_runs"], "poll-hint");
   let assistantRuns: { revision: number; ids: ReadonlySet<string> } | undefined;
   return {
@@ -71,16 +71,16 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
     getReceipt: (runId) => database.authority.evidenceReceipts.findByRun(runId),
     canonicalPerson: (runId) => database.canonicalPerson(runId),
     startedByAssistant: runId => {
-      const revision = commandsKey();
+      // Peer heartbeats leave the previously validated command facts current.
+      const revision = commandsHint();
       if (revision === undefined || assistantRuns?.revision !== revision) {
+        validateCommands();
         const ids = database.assistantStartedRunIds();
         if (revision === undefined) return ids.has(runId);
         assistantRuns = { revision, ids };
       }
       return assistantRuns.ids.has(runId);
     },
-    // Ref dashboard-surfaces: the one stored node output a queue row reads — the
-    // subject's name, at the leaf the descriptor declares.
     latestCheckpoint: (workflowId, itemId, nodeId, runId) =>
       database.authority.runCheckpoints.latest(workflowId, itemId, nodeId, runId),
   };
