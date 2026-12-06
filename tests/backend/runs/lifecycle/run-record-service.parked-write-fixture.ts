@@ -26,6 +26,40 @@ import { releaseSeededWriteOwners } from "../../../support/helpers/timeline-writ
 const profiles = createProfileFixtureSet();
 export const closeParkedWriteProfiles = () => profiles.close();
 
+type CorruptionTable = "write_intents" | "run_checkpoints" | "run_evidence" | "write_attempts" | "command_audits";
+
+export function withCorruptedAuthority(
+  path: string,
+  table: CorruptionTable,
+  corrupt: (raw: DatabaseSync) => void,
+  check: () => void,
+): void {
+  using raw = new DatabaseSync(path);
+  const column = table === "write_intents" ? "publication_json" : "payload_json";
+  const triggers = table === "write_intents" ? [] : raw
+    .prepare("SELECT name, sql FROM sqlite_schema WHERE type='trigger' AND tbl_name=? ORDER BY rowid").all(table);
+  const original = raw.prepare(`SELECT rowid AS row_key, ${column} AS bytes FROM ${table}`).all();
+  raw.exec("BEGIN");
+  for (const trigger of triggers) raw.exec(`DROP TRIGGER "${String(trigger.name).replaceAll('"', '""')}"`);
+  corrupt(raw);
+  raw.exec("COMMIT");
+  let checked = false;
+  try {
+    check();
+    checked = true;
+  } finally {
+    try {
+      raw.exec("BEGIN");
+      const restore = raw.prepare(`UPDATE ${table} SET ${column}=? WHERE rowid=?`);
+      for (const row of original) restore.run(row.bytes, row.row_key);
+      for (const trigger of triggers) raw.exec(String(trigger.sql));
+      raw.exec("COMMIT");
+    } catch (error) {
+      if (checked) throw error;
+    }
+  }
+}
+
 const cleanups:(()=>void | Promise<void>)[]=[];
 export async function closeParkedWriteFixtures() {
   for (const cleanup of cleanups.splice(0)) await cleanup();
@@ -149,7 +183,7 @@ export async function fixture(faultStep?:string) {
     }
   };
   const absence = parkedAbsence(() => db, seeded);
-  const rawMutation=(work:(raw:DatabaseSync)=>void)=>{const raw=new DatabaseSync(path);try{work(raw);}finally{raw.close();}};
+  const rawMutation=<T>(work:(raw:DatabaseSync)=>T):T=>{const raw=new DatabaseSync(path);try{return work(raw);}finally{raw.close();}};
   const inspect=()=>{const raw=new DatabaseSync(path,{readOnly:true});try{return inspectNormalAuthority(raw);}finally{raw.close();}};
   const restart=()=>{
     detachBoundFixtureWorkers(db);db.close();closed=true;db=open();closed=false;bindWorkers();

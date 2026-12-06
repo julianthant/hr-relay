@@ -13,7 +13,7 @@ import { TransactionOutcomeSchema, WriteIntentRecordSchema, deriveIdempotencyKey
 import { COMMITTED_OUTCOME, LATER, LATEST, LEDGER_PAYLOAD, SPAN_OUTBOX_PAYLOAD, UUID_5, UUID_6, UUID_7, UUID_8, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { closeParkedWriteFixtures, closeParkedWriteProfiles, fixture, kernel, positive } from "./run-record-service.parked-write-fixture.js";
+import { closeParkedWriteFixtures, closeParkedWriteProfiles, fixture, kernel, positive, withCorruptedAuthority } from "./run-record-service.parked-write-fixture.js";
 
 afterAll(closeParkedWriteProfiles);
 
@@ -184,10 +184,7 @@ describe("native permanent confirmation publication",()=>{
 
   it.each(["missing","extra","timeline-time","checkpoint-output","checkpoint-run","checkpoint-workflow","checkpoint-item","checkpoint-attempt"])("refuses an altered whole publication on read and maintenance: %s",async fault=>{
     const f=await fixture();const p=positive(f);p.apply();
-    let publicationJson: string | null = null;
-    f.rawMutation(raw=>{
-      const saved=raw.prepare("SELECT publication_json FROM write_intents").get() as { publication_json: string | null } | undefined;
-      publicationJson=saved?.publication_json ?? null;
+    withCorruptedAuthority(f.path, "write_intents", raw=>{
       if(fault === "missing") {raw.prepare("UPDATE write_intents SET publication_json=NULL").run();return;}
       const row=raw.prepare("SELECT publication_json FROM write_intents").get()!;
       const publication=JSON.parse(String(row.publication_json)) as Record<string,unknown>;
@@ -203,28 +200,29 @@ describe("native permanent confirmation publication",()=>{
         else checkpoint.provenance=[{unexpected:true}];
       }
       raw.prepare("UPDATE write_intents SET publication_json=?").run(canonicalJsonStringify(publication));
+    }, () => {
+      expect(()=>f.db.authority.writeIntents.get(f.parked.writeIntentId)).toThrow();
+      expect(()=>f.inspect()).toThrow();
+      expect(()=>f.restart()).toThrow();
     });
-    expect(()=>f.db.authority.writeIntents.get(f.parked.writeIntentId)).toThrow();
-    expect(()=>f.inspect()).toThrow();
-    expect(()=>f.restart()).toThrow();
-    f.rawMutation(raw=>raw.prepare("UPDATE write_intents SET publication_json=?").run(publicationJson));
+    expect(f.inspect().invariants.state).toBe("valid");
   });
   it.each(["checkpoint","timeline","attempt","audit"])("refuses altered acknowledged authority: %s",async fault=>{
     const f=await fixture();positive(f).apply();
     const table=fault === "checkpoint" ? "run_checkpoints" : fault === "timeline" ? "run_evidence" : fault === "attempt" ? "write_attempts" : "command_audits";
-    let payloads: { rowKey: number | bigint; payload_json: string }[] = [];
-    f.rawMutation(raw=>{
-      payloads=raw.prepare(`SELECT rowid AS rowKey, payload_json FROM ${table}`).all() as { rowKey: number | bigint; payload_json: string }[];
-      for(const row of raw.prepare("SELECT name FROM sqlite_schema WHERE type='trigger' AND tbl_name=?").all(table)) raw.exec(`DROP TRIGGER ${String(row.name)}`);
+    const publication = f.db.authority.writeIntents.getPublication(f.parked.writeIntentId);
+    const readTriggers = () => f.rawMutation(raw =>
+      raw.prepare("SELECT name, sql FROM sqlite_schema WHERE type='trigger' AND tbl_name=? ORDER BY name").all(table));
+    const triggers = readTriggers();
+    withCorruptedAuthority(f.path, table, raw=>{
       raw.prepare(`UPDATE ${table} SET payload_json=json_set(payload_json,?,?)`).run(
         fault === "checkpoint" ? "$.implFingerprint" : fault === "timeline" ? "$.payload.facts.traceId" : fault === "attempt" ? "$.bindingProofDigest" : "$.writeResolution.recheck.commandId",
         fault === "checkpoint" || fault === "attempt" ? "b".repeat(64) : fault === "timeline" ? "term-000000-abcd" : UUID_8);
+    }, () => {
+      expect(()=>f.db.authority.writeIntents.getPublication(f.parked.writeIntentId)).toThrow();
     });
-    expect(()=>f.db.authority.writeIntents.getPublication(f.parked.writeIntentId)).toThrow();
-    f.rawMutation(raw=>{
-      const update=raw.prepare(`UPDATE ${table} SET payload_json=? WHERE rowid=?`);
-      for (const row of payloads) update.run(row.payload_json, row.rowKey);
-    });
+    expect(f.db.authority.writeIntents.getPublication(f.parked.writeIntentId)).toEqual(publication);
+    expect(readTriggers()).toEqual(triggers);
   });
   it("retains exact immutable publication and proof after authenticated terminal deletion, with no hidden run",async ()=>{
     const f=await fixture();const p=positive(f);p.apply();
