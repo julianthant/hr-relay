@@ -89,7 +89,6 @@ export function appClient(): DashboardClient {
     intakeSession: () => new Promise<never>(() => undefined),
     editableSettings: () => Promise.resolve(FIXTURE_EDITABLE_SETTINGS),
 
-    // The pending save keeps the draft dirty while the exit guard is exercised.
     executeCommand: () => new Promise<never>(() => undefined),
   } as unknown as DashboardClient;
   return new Proxy(served, {

@@ -76,7 +76,7 @@ async function mountDashboardTransport(lifecycle: MountLifecycle, options: Fixtu
       streams.push(controller);
       if (!options.delayDay) snapshot(controller, FIXTURE_DAY_WIRE);
       const abort = () => {
-        try { controller.close(); } catch { /* An explicit disconnect may close the fixture stream before abort. */ }
+        try { controller.close(); } catch { return; }
       };
       signal?.addEventListener('abort', abort, { once: true });
       lifecycle.disposers.push(() => signal?.removeEventListener('abort', abort));
