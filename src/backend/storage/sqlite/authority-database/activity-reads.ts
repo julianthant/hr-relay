@@ -112,7 +112,8 @@ export function readApplicationActivity(
 }
 
 function matchingReadBackFailure(
-  connection: Pick<ActivityReadConnection, "readFailure">, intent: WriteIntentRecord, run: PredecessorRunRecord | undefined,
+  connection: Pick<ActivityReadConnection, "readFailure">,
+  intent: Extract<WriteIntentRecord, { status: "parked" }>, run: PredecessorRunRecord | undefined,
 ) {
   if (run?.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "failed" || run.lifecycle.failureId === undefined
     || run.envelope.workflow !== intent.workflowId || run.envelope.itemId !== intent.itemId || run.envelope.attempt !== intent.runAttempt) return undefined;

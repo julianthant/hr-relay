@@ -964,7 +964,7 @@ export class AuthorityDatabase implements Disposable {
     this.#closed = true;
     this.#statements.clear();
     this.#tableReadStatements.clear();
-    this.#runSummaries = undefined;
+    this.#runSummaryConnection.state.summaries = undefined;
     if (owner !== undefined && checkpoint !== undefined) {
       const observation = readStartupFile(this.#path);
       const file = observation.state === "observed" ? observation.file : undefined;
