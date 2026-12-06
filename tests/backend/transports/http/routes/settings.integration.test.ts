@@ -106,7 +106,7 @@ it("names a contended Settings save and preserves the revision for an exact retr
     const refused = await save();
     assert.equal(refused.status, 422);
     assert.deepEqual(await json(refused), {
-      state: "rejected", commandId, code: "lock-unavailable", message: ERROR_CATALOG.DATABASE_WRITER_UNAVAILABLE.text,
+      state: "rejected", commandId, code: "DATABASE_WRITER_UNAVAILABLE", message: ERROR_CATALOG.DATABASE_WRITER_UNAVAILABLE.text,
     });
     const readback = EditableSettingsWireSchema.parse(await json(await h.app.request("/api/v1/settings/editable")));
     assert.deepEqual(readback, before);

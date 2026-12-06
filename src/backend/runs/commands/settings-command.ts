@@ -1,10 +1,12 @@
 import { PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsReadbackSchema } from "../../../models/config/protected-settings.js";
 import { EditableSettingsOverrideSchema } from "../../../models/config/schema.js";
 import { SettingsApplyRefusalSchema, type SettingsFileRecord } from "../../../models/config/settings.js";
+import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { CommandIdentityConflictError, type CommandRequest, type CommandResult, CommandResultSchema, deriveSettingsCommandFingerprint, markSettingsCommand } from "../../../rules/commands/commands.js";
 import { parseCommand } from "../../../rules/commands/parse-command.js";
 import { FingerprintSchema } from "../../../rules/identity/ids.js";
 import { readSettings } from "../../runtime/settings/settings-runtime.js";
+import { AuthorityWriterBusyError } from "../../storage/sqlite/authority-errors.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { applied, type CommandApplication } from "./command-application.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
@@ -12,7 +14,6 @@ import { CommandRefusal, conflict, reject } from "./command-refusal.js";
 import { replay } from "./command-replay.js";
 import { z } from "zod";
 
-/** An ordinary settings commit, with the revision and fingerprint its reply carries. */
 export type SettingsCommitted = (committed: Readonly<{ revision: number; settingsFingerprint: string }>) => void;
 
 export type SettingsCommand = Extract<CommandRequest, { family: "settings" }>;
@@ -108,7 +109,6 @@ export function executeSettings(
   return application;
 }
 
-/** The same settings command path is used by the BFF and stopped migration. */
 export function executeSettingsCommand(
   dependencies: Pick<CommandKernelDependencies, "authority" | "clock" | "ids" | "settings" | "settingsCommitted">,
   input: unknown,
@@ -118,7 +118,6 @@ export function executeSettingsCommand(
   if (request.family !== "settings") throw new Error("settings command required");
   const executor = dependencies.settings;
   if (executor === undefined) throw new Error("settings executor unavailable");
-  // Request-only validation precedes every database/private-store read.
   if (request.type === "apply-protected-settings" && request.payload.protectedSchemaHash !== PROTECTED_SETTINGS_SCHEMA_HASH) {
     return CommandResultSchema.parse({ state: "rejected", commandId: request.commandId,
       code: "schema-mismatch", message: "credential schema does not match the current catalog" });
@@ -127,18 +126,18 @@ export function executeSettingsCommand(
   if (refusal !== undefined) return CommandResultSchema.parse(refusal.state === "conflict"
     ? { state: "conflict", commandId: request.commandId, currentVersion: refusal.currentRevision, message: refusal.message }
     : { ...refusal, commandId: request.commandId });
+  let transactionEntered = false;
   let credentialsCommitted = false;
   try {
-    const result = dependencies.authority.withAuthorityTransaction((repositories) => {
+    return dependencies.authority.withAuthorityTransaction((repositories) => {
+      transactionEntered = true;
       const now = dependencies.clock.now().toISOString();
       const journalRequest = markSettingsCommand(request);
-      // Validate ordinary authority before this command becomes retained history.
-      // Replays use their existing journal and do not need a new read snapshot.
       const ordinarySnapshot = request.type === "apply-settings" && repositories.commands.get(request.commandId) === undefined
         ? readSettings(repositories) : undefined;
       if (request.type === "apply-protected-settings") {
         repositories.commands.assertIdentity(journalRequest);
-        // BEGIN IMMEDIATE holds identity admission, private commit and audit; SQL rollback cannot undo the private commit.
+        // SQLite rollback cannot undo the private credential commit.
         const protectedRefusal = executor.commitPrivate(request);
         if (protectedRefusal !== undefined) {
           throw new CommandRefusal(CommandResultSchema.parse(protectedRefusal.state === "conflict"
@@ -167,11 +166,13 @@ export function executeSettingsCommand(
       }
       return application.result;
     });
-    return result;
   } catch (error) {
     if (credentialsCommitted) {
       throw new Error("credential-audit-uncertain: credentials committed; retry the exact command to verify its audit", { cause: error });
     }
+    if (!transactionEntered && error instanceof AuthorityWriterBusyError) return CommandResultSchema.parse({
+      state: "rejected", commandId: request.commandId, code: error.code, message: ERROR_CATALOG[error.code].text,
+    });
     if (error instanceof CommandIdentityConflictError) return CommandResultSchema.parse({
       state: "rejected", commandId: request.commandId, code: "command-divergent", message: error.message,
     });
