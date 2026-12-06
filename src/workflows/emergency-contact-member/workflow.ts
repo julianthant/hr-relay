@@ -10,7 +10,7 @@ import { defineReferenceCheck } from "../../workflow-kit/reference-check.js";
 export const EMERGENCY_CONTACT_SCENARIOS = ["emergency-contact/unambiguous-addition", "emergency-contact/exact-existing-effect",
   "emergency-contact/conflict-refused", "emergency-contact/dry-run", "emergency-contact/unknown", "emergency-contact/verified-save", "emergency-contact-member/reference-check"] as const;
 export const emergencyContactMemberWorkflow = defineWorkflow({
-  id: "emergency-contact-member", version: 1, code: "em", label: "Emergency Contact member", icon: "Users", category: "documents",
+  id: "emergency-contact-member", version: 2, code: "em", label: "Emergency Contact member", icon: "Users", category: "documents",
   summary: "Authenticates one approved OCR record, saves its ordered primary contact changes in UCPath and files its source page to OnBase.", requiredWorkbookFields: [], referenceCheck: defineReferenceCheck({ key: "eid", input: { eid: "record.assertedEid" }, manual: "review-on-own-start",
     writeReview: { source: "read-contacts", before: ["contact-plan"] }, outputs: {
     "map-contact": { eid: "emplId", fullName: "expectedName" },
@@ -33,7 +33,7 @@ export const emergencyContactMemberWorkflow = defineWorkflow({
   steps: author => {
     const plan = contactPlanDefinition.build(author, CONTACT_PLAN_MANUAL);
     const preview = contactPreviewDefinition.build(author, plan, true);
-    const filing = onbaseFilingDefinition.build(author, { contactPlanSwitch: true });
-    return { steps: [...plan.steps, ...preview.steps, ...filing.steps], result: preview.result };
+    const filing = onbaseFilingDefinition.build(author, preview, { contactPlanSwitch: true });
+    return { steps: [...plan.steps, ...preview.steps, ...filing.steps], result: filing.result };
   },
 });
