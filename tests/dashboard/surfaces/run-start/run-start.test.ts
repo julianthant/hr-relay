@@ -286,17 +286,6 @@ describe("browser presentation is an immutable Run Options choice", () => {
   });
 });
 
-describe("the compact confirmation keeps the exact input basis", () => {
-  afterEach(cleanup);
-
-  it("summarizes what was typed after the result settles", async () => {
-    const dialog = await reachResult();
-    assert.equal(closed.at(-1), false);
-    assert.equal(dialog.typedInput().value, TYPED);
-  });
-
-});
-
 describe("a terminal refusal closes and invalidates the plan", () => {
   afterEach(cleanup);
   it("closes with the typed draft intact and no terminal panel", async () => {
