@@ -11,7 +11,7 @@ import type { PublishedSurface } from "./projection-day-reads.js";
 import { openQueueRowRead, type QueueRowRead } from "./projection-row-reads.js";
 import { projectQueueRow } from "./projection-rows.js";
 import type { ProjectionCursor, QueueProjectionReadDeps, RunQueueProjectionChange } from "./projection-types.js";
-import { liveRunDigest, type LiveRunFacts, type QueueWorkerAuthority } from "./projection-worker-authority.js";
+import { liveRunDigest, liveRunFactsOf, type LiveRunFacts, type QueueWorkerAuthority } from "./projection-worker-authority.js";
 
 type DayPatch = { day: string; patch: z.infer<typeof DashboardDayPatchSchema> };
 
@@ -233,23 +233,30 @@ export class QueuePublications {
     }
   }
 
-  changes(runIds: readonly string[], workerChanged: boolean): RunQueueProjectionChange[] {
+  commandChanges(runIds: readonly string[]): RunQueueProjectionChange[] {
+    return this.#deps.reader.withRunTreeSnapshot([], () => {
+      if (this.#deps.authority.runStateFacts.changes().position !== this.#ports.position()) this.rebaseline();
+      return this.#refreshIndexed({ runIds, evidenceRunIds: [], fold: false });
+    });
+  }
+
+  workerChanges(): RunQueueProjectionChange[] {
     return this.#deps.reader.withRunTreeSnapshot([], () =>
-      this.#refreshIndexed({ runIds, evidenceRunIds: runIds, workerChanged, fold: false }));
+      this.#publish(new PublicationPass(true), () => liveRunFactsOf(listCanonicalRuns(this.#deps.reader, "live")), true));
   }
 
   foldChanges(runIds: readonly string[], evidenceRunIds: readonly string[]): RunQueueProjectionChange[] {
-    return this.#refreshIndexed({ runIds, evidenceRunIds, workerChanged: false, fold: true });
+    return this.#refreshIndexed({ runIds, evidenceRunIds, fold: true });
   }
 
-  #refreshIndexed({ runIds, evidenceRunIds, workerChanged, fold }: Readonly<{
-    runIds: readonly string[]; evidenceRunIds: readonly string[]; workerChanged: boolean; fold: boolean;
+  #refreshIndexed({ runIds, evidenceRunIds, fold }: Readonly<{
+    runIds: readonly string[]; evidenceRunIds: readonly string[]; fold: boolean;
   }>): RunQueueProjectionChange[] {
     const index = this.#index ??= new PublicationRunIndex(listCanonicalRuns(this.#deps.reader, "live"));
     const { requiresDaySnapshot } = this.#deps.authority;
     const hadDaySnapshot = index.someRunOrChild(runIds, requiresDaySnapshot);
     const { affected, moved, heartbeats } = index.refresh(runIds, this.#deps.reader);
-    const pass = new PublicationPass(workerChanged);
+    const pass = new PublicationPass(false);
     if (hadDaySnapshot || index.someRunOrChild(affected, requiresDaySnapshot)) {
       if (moved || evidenceRunIds.some(id => affected.has(id))) {
         for (const id of affected) this.#rows.delete(id);
@@ -259,7 +266,7 @@ export class QueuePublications {
       const scope = scopedPublicationRead(this.#deps, index, affected, fold);
       for (const id of affected) this.#refresh(pass, id, scope);
     }
-    return this.#publish(pass, () => index.facts(), workerChanged);
+    return this.#publish(pass, () => index.facts(), false);
   }
 
   #advanceHeartbeats(pass: PublicationPass, index: PublicationRunIndex, heartbeats: readonly string[]): void {

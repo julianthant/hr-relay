@@ -188,6 +188,7 @@ export class RunQueueProjection {
   }
 
   refreshRun(runId: string): void {
+    this.#fold.ingest();
     this.#notify({ runIds: [runId], workerChanged: false });
   }
 
@@ -222,7 +223,8 @@ export class RunQueueProjection {
     if (affected.workerChanged) this.#dayCache.clear();
     else this.#dayCache.invalidate(affected.runIds);
     if (this.#deps.replica === true) return;
-    for (const change of this.#publications.changes(affected.runIds, affected.workerChanged)) this.#emit(change);
+    const changes = affected.workerChanged ? this.#publications.workerChanges() : this.#publications.commandChanges(affected.runIds);
+    for (const change of changes) this.#emit(change);
   }
 
   buildDashboardDayWire(day: string): DashboardDayWire {
