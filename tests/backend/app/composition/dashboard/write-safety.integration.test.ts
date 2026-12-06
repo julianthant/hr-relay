@@ -1,27 +1,42 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
 import { it } from "vitest";
 import { CHILD_ONLY_WORKFLOW_MODULES } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import { publicWriteTarget } from "../../../../../src/backend/runs/commands/write-command-target.js";
 import { WireErrorSchema } from "../../../../../src/models/dashboard/primitives.js";
-import { RunRecordSchema, runClaim } from "../../../../../src/models/run/record.js";
+import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { CommandResultSchema } from "../../../../../src/rules/commands/commands.js";
 import { deriveWriteAuthorityReason } from "../../../../../src/rules/write-safety/write-authority-reason.js";
 import { deriveIdempotencyKeyDigest, deriveWriteBindingProofDigest } from "../../../../../src/rules/write-safety/write-safety.js";
 import type { AnyWorkflowDescriptor } from "../../../../../src/workflow-kit/workflow.js";
 import { WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
-import { testAdmittedWorker } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
+import { admitFixtureSlot } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureTransactionNode } from "../../../../support/fixtures/write-sequencer-fixtures.js";
 import { startAdmissionFixture } from "../../../../support/helpers/backend/start-admission-world.js";
-import { fenceWriteFixture } from "../../../../support/helpers/write-fence-fixture.js";
 
 const WORKFLOWS = ["emergency-contact-member", "onbase"] as const;
 const RESOLUTIONS = ["recheck-write", "resolve-write-absent", "fail-read-back"] as const;
 type Fixture = Awaited<ReturnType<typeof startAdmissionFixture>>;
 
+function claimWriteRun(authority: Fixture["context"]["database"]["authority"], run: ReturnType<typeof RunRecordSchema.parse>, now: string) {
+  const { runId, workflow } = run.envelope;
+  const { workerId } = admitFixtureSlot(authority, workflow, 1, now);
+  assert.equal(authority.runs.enqueue(run).state, "inserted");
+  const claimed = authority.runs.claimNext({ workflow, workerId, now });
+  assert.ok(claimed.state === "claimed" && claimed.run.envelope.runId === runId);
+  const claim = { workerId, claimGeneration: claimed.run.claimGeneration };
+  const owner = { workerId, claimedAt: now, heartbeatAt: now };
+  const validating = authority.runs.transition({ runId, expectedVersion: claimed.run.version, claim, now,
+    lifecycle: { state: "validating", ...owner } });
+  assert.equal(validating.state, "applied");
+  const running = authority.runs.transition({ runId, expectedVersion: validating.run.version, claim, now,
+    lifecycle: { state: "running", ...owner } });
+  assert.equal(running.state, "applied");
+  return { running: running.run, claim };
+}
+
 function parkWrite(fixture: Fixture, descriptor: AnyWorkflowDescriptor, system: "ucpath" | "onbase") {
-  const { clock, context: { database, admission } } = fixture;
+  const { clock, context: { database } } = fixture;
   const { authority } = database;
   const runtime = authority.runtimeConfig.get(); assert.ok(runtime);
   const runId = randomUUID(), now = clock.now().toISOString();
@@ -30,9 +45,6 @@ function parkWrite(fixture: Fixture, descriptor: AnyWorkflowDescriptor, system: 
     workflow: descriptor.id, descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint,
     resolvedInstance: { [system]: "test" }, configSnapshotId: runtime.configSnapshotId,
     configFingerprint: runtime.configFingerprint, enqueuedAt: now } });
-  assert.equal(authority.runs.enqueue(run).state, "inserted");
-  const path = join(admission.stateRoot, "state.db");
-  testAdmittedWorker(database, clock, { path, workflow: descriptor.id, poolIndex: 1, browserSystems: [system] });
   const node = writeFixtureTransactionNode(descriptor), taskId = node.commit.uses.id;
   const bindingProof = { ...WRITE_INTENT_ATTEMPTING.bindingProof, runId, taskId, observedAt: now,
     afterPrepareSpanPath: `${run.envelope.traceId}/${node.id}/prepare` };
@@ -41,15 +53,13 @@ function parkWrite(fixture: Fixture, descriptor: AnyWorkflowDescriptor, system: 
     idempotencyKeyDigest: deriveIdempotencyKeyDigest(system, WRITE_INTENT_ATTEMPTING.idempotencyKey),
     fencedAt: now, createdAt: now, updatedAt: now, bindingProof, bindingProofDigest };
   const attempt = { ...WRITE_ATTEMPT, runId, fencedAt: now, recordedAt: now, bindingProof, bindingProofDigest };
-  assert.equal(fenceWriteFixture(database, { intent, attempt }, path).state, "fenced");
-  const running = authority.runs.get(runId); assert.ok(running);
-  const claim = runClaim(running); assert.ok(claim);
   const code = "unknown", message = "Synthetic saved-effect read could not verify the write";
   const parked = database.withAuthorityTransaction(() => {
+    const { running, claim } = claimWriteRun(authority, run, now);
+    assert.equal(authority.writeIntents.fenceAttempt({ intent, attempt, claim }).state, "fenced");
     const parkedIntent = authority.writeIntents.parkAttempt({ writeIntentId: intent.writeIntentId, generation: intent.generation,
       expectedVersion: intent.version, code, message, now, authorityReason: deriveWriteAuthorityReason("post-click-verifier-unknown", "probe", message) });
-    const transition = authority.runs.transition({ runId, expectedVersion: running.version,
-      claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration }, now,
+    const transition = authority.runs.transition({ runId, expectedVersion: running.version, claim, now,
       lifecycle: { state: "parked-write", writeIntentId: intent.writeIntentId, intentGeneration: intent.generation, parkedAt: now, code, message } });
     assert.ok(transition.state === "applied" && parkedIntent.status === "parked");
     return { run: transition.run, intent: parkedIntent };
