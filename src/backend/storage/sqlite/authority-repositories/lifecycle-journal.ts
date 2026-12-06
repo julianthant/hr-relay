@@ -101,7 +101,16 @@ function findContinuationIssue(connection: JournalConnection, runId: string, app
   return audit;
 }
 
-function findDelegationParentHold(connection: JournalConnection, hold: Readonly<{ runId: string; sourceCommandId: string; appliedVersion: number }>) {
+type ParentHold = Readonly<{ runId: string; sourceCommandId: string; appliedVersion: number }>;
+
+/** Whether `audit` records `command` applied to the held run at the hold's version. */
+function pauseAuditApplied(audit: ReturnType<typeof findAuditByCommand>, command: LifecycleCommand, hold: ParentHold): boolean {
+  return audit !== undefined && "kind" in audit
+    && audit.kind === "run-lifecycle" && audit.result.kind === "run" && audit.result.runId === hold.runId && audit.result.appliedVersion === hold.appliedVersion
+    && canonicalJsonStringify(audit.request) === canonicalJsonStringify(command);
+}
+
+function findDelegationParentHold(connection: JournalConnection, hold: ParentHold) {
   const { runId, sourceCommandId, appliedVersion } = hold;
   const projected = connection.projectedLifecycleRows(runId);
   const retries = projected === undefined ? connection.prepare(`SELECT * FROM commands WHERE family='run-lifecycle'
@@ -116,9 +125,7 @@ function findDelegationParentHold(connection: JournalConnection, hold: Readonly<
     if (command === undefined || !("kind" in command) || command.kind !== "run-lifecycle" || command.operation !== "pause") continue;
     const request = CanonicalPauseRequestSchema.parse(command.request);
     const audit = findAuditByCommand(connection, command.commandId);
-    if (request.runId === runId && request.expectedVersion + 1 === appliedVersion && audit !== undefined && "kind" in audit
-      && audit.kind === "run-lifecycle" && audit.result.kind === "run" && audit.result.runId === runId && audit.result.appliedVersion === appliedVersion
-      && canonicalJsonStringify(audit.request) === canonicalJsonStringify(command)) return command;
+    if (request.runId === runId && request.expectedVersion + 1 === appliedVersion && pauseAuditApplied(audit, command, hold)) return command;
   }
   return undefined;
 }
