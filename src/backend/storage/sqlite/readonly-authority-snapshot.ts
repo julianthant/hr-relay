@@ -258,7 +258,7 @@ function prepareSnapshot(sourcePath: string) {
     }
   };
   const snapshot = Object.freeze({ path, assertUnchanged, dispose });
-  return { snapshot, sources, fileIdentity, holdOwnerImage(identity: DirectoryIdentity) { ownerImage = identity; } };
+  return { snapshot, sources, fileIdentity, holdOwnerImage: (identity: DirectoryIdentity) => { ownerImage = identity; } };
 }
 
 function captureOwnerImage({ snapshot, fileIdentity, holdOwnerImage }: ReturnType<typeof prepareSnapshot>, owner: AuthorityImageOwner) {

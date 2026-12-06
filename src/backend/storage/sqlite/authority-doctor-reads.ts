@@ -195,7 +195,7 @@ export function sameDirectoryIdentity(stat: Stats | BigIntStats, expected: Direc
   return stat.isDirectory() && stat.dev === expected.device && stat.ino === expected.inode;
 }
 
-export function withNoFollowRelativeDirectory<T>(
+function withNoFollowRelativeDirectory<T>(
   name: string,
   label: string,
   allowMissing: boolean,
@@ -285,7 +285,7 @@ function startPreservedImage(admission: RuntimeAdmission,
     }) ?? copy);
   } catch (error) {
     if (copy.pending !== undefined) return copy.pending.then(() => { throw error; },
-      (copyFailure: unknown) => { throw new AggregateError([error, copyFailure], "preserved-authority-traversal-failed", { cause: copyFailure }); });
+      (copyFailure: unknown) => { throw new AggregateError([error, copyFailure], "preserved-authority-traversal-failed", { cause: error }); });
     throw error;
   }
   if (copy.pending === undefined) throw new AuthoritySourceChangedError();
