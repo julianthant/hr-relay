@@ -16,6 +16,7 @@ const BUNDLE_NAME = "Relay.app";
 const BUNDLE_ID = "io.github.julianthant.hr-relay";
 const RELEASE_URL = "https://github.com/julianthant/hr-relay/releases/latest/download/";
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "[::1]", "localhost"]);
+const UPDATE_FEED_SWITCH = "--relay-update-feed=";
 
 export type MacArchitecture = "arm64" | "x64";
 type FetchAsset = (url: URL, options: { signal: AbortSignal }) => Promise<Response>;
@@ -33,12 +34,15 @@ export interface StagedMacUpdate {
 export class MacUpdateLocationError extends Error {}
 export class ReleaseUnavailableError extends Error {}
 
-export function macReleaseUrl(feedOverride: string | undefined): URL {
-  if (feedOverride === undefined) return new URL(RELEASE_URL);
-  const url = URL.parse(feedOverride);
+export function macReleaseUrl(argv: readonly string[]): URL {
+  const feeds = argv.filter(arg => arg.startsWith(UPDATE_FEED_SWITCH)).map(arg => arg.slice(UPDATE_FEED_SWITCH.length));
+  if (feeds.length > 1) throw new Error(`${UPDATE_FEED_SWITCH} was given more than once`);
+  const [feed] = feeds;
+  if (feed === undefined) return new URL(RELEASE_URL);
+  const url = URL.parse(feed);
   if (url === null || url.protocol !== "http:" || !LOOPBACK_HOSTS.has(url.hostname) || url.username !== "" || url.password !== ""
     || !url.pathname.endsWith("/") || url.search !== "" || url.hash !== "") {
-    throw new Error(`RELAY_UPDATE_FEED_URL must be a loopback http URL ending in "/": ${feedOverride}`);
+    throw new Error(`${UPDATE_FEED_SWITCH} must be a loopback http URL ending in "/": ${feed}`);
   }
   return url;
 }

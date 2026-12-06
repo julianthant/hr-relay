@@ -35,8 +35,9 @@ version fails to start. If the installer is interrupted, Relay reports the versi
 launch. If Relay is running from a disk image or another read-only location, it has to move to a
 writable Applications folder first.
 
-To test an update, I launch the packaged app with `RELAY_UPDATE_FEED_URL` set to a loopback `http`
-feed ending in `/`, such as `http://127.0.0.1:8123/`. Relay refuses any other override, and the
+To test an update, I launch the packaged app's executable with `--relay-update-feed=<url>`, where
+the URL is a loopback `http` feed ending in `/`, such as `http://127.0.0.1:8123/`. Relay refuses any
+other feed, and the
 feed's manifest must still verify against the app's bundled key. Development CI uploads
 `mac-update-pair-arm64` for packaging changes: build 1 trusts a key made for that run, and build 2
 carries the manifest that key signed.

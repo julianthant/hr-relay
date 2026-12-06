@@ -61,12 +61,12 @@ it.each([
 });
 
 it.each([
-  [undefined, "https://github.com/julianthant/hr-relay/releases/latest/download/"],
-  ["http://127.0.0.1:8123/feed/", "http://127.0.0.1:8123/feed/"],
-  ["http://localhost:8123/", "http://localhost:8123/"],
-  ["http://[::1]:8123/", "http://[::1]:8123/"],
-])("reads the update feed from %s", (feedOverride, expected) => {
-  expect(macReleaseUrl(feedOverride).href).toBe(expected);
+  [[], "https://github.com/julianthant/hr-relay/releases/latest/download/"],
+  [["--relay-update-feed=http://127.0.0.1:8123/feed/"], "http://127.0.0.1:8123/feed/"],
+  [["--other", "--relay-update-feed=http://localhost:8123/"], "http://localhost:8123/"],
+  [["--relay-update-feed=http://[::1]:8123/"], "http://[::1]:8123/"],
+])("reads the update feed from launch arguments %j", (argv, expected) => {
+  expect(macReleaseUrl(argv).href).toBe(expected);
 });
 
 it.each([
@@ -78,6 +78,11 @@ it.each([
   "http://user@127.0.0.1/",
   "http://127.0.0.1/?next=https://example.com/",
   "file:///tmp/feed/",
-])("refuses the non-loopback update feed override %j", feedOverride => {
-  expect(() => macReleaseUrl(feedOverride)).toThrow(/RELAY_UPDATE_FEED_URL must be a loopback http URL/u);
+])("refuses the non-loopback update feed %j", feed => {
+  expect(() => macReleaseUrl([`--relay-update-feed=${feed}`])).toThrow(/must be a loopback http URL/u);
+});
+
+it("refuses more than one update feed", () => {
+  expect(() => macReleaseUrl(["--relay-update-feed=http://127.0.0.1/", "--relay-update-feed=http://127.0.0.1/"]))
+    .toThrow(/more than once/u);
 });
