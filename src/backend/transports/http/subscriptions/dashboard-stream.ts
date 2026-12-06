@@ -1,9 +1,3 @@
-// A resumed stream replays the retained shared changes above its cursor; otherwise it is answered with a snapshot.
-// Row values are read per key in envelope order; each connection's outbox hands out in cursor order.
-// Publications are retained at their own cursors and replayed on resume, after `health: live`.
-// A snapshot is read on the navigation lane: the connection's outbox holds its place, and every change made after the
-// read was asked queues behind it until main frames the lane's day at the baseline cursor its fold names. A snapshot framed
-// at a cursor includes the inbox through that cursor on handoff. A live snapshot replaces an inbox update it absorbs.
 import { z } from "zod";
 import {
   DashboardStreamEnvelopeSchema,
@@ -38,16 +32,12 @@ export { framedEnvelopeText } from "./stream-outbox.js";
 export type { DashboardStreamRunPanels } from "./stream-run-panel.js";
 
 export interface DashboardStreamConnection {
-  /** Envelopes to deliver immediately, in order, before any live envelope. */
   readonly initial: readonly DashboardStreamEnvelope[];
-  // Only one next call may be outstanding; concurrent reads refuse rather than aliasing envelopes.
   next(): Promise<DashboardStreamEnvelope | undefined>;
-  /** Envelopes queued and not yet handed out: live ones bounded by the hub's `maxPending`, plus a resume's unread replay. */
   readonly pending: number;
   close(): void;
 }
 
-/** The projection methods the hub reads. A test supplies a script; production passes `RunQueueProjection`. */
 interface DashboardStreamProjection extends SnapshotProjection {
   onChange(listener: (change: RunQueueProjectionChange) => void): () => void;
   health(): { readonly state: "live" | "degraded" };
@@ -60,21 +50,14 @@ export interface DashboardStreamHubDeps extends StreamSyncRowSources {
   readonly projection: DashboardStreamProjection;
   readonly notificationPublications?: {
     readonly subscribe: NotificationInbox["onPublication"];
-    /** The arrival's wire and its row as `GET /notifications` lists it, read in one snapshot. */
     readonly project: (publication: NotificationPublication) => { readonly publication: NotificationPublicationWire; readonly listed: NotificationWire };
-    /** What `GET /notifications/{id}/target` answers for the publication's row; a throw is sent as a refusal. */
     readonly target: (publication: NotificationPublication) => NotificationTarget;
   };
   readonly backfillGaps: Pick<BackfillGapNotifier, "detected">;
-  /** Serves `run:<id>` topics; a hub without it refuses them. */
   readonly runPanels?: DashboardStreamRunPanels;
-  /** Retained envelope count for cursor resume. */
   readonly retention?: number;
-  /** Per-subscriber pending bound before a loud reset. */
   readonly maxPending?: number;
-  /** Runs `task` after `delayMs` and answers its cancel; row read deadlines and retries use it. */
   readonly schedule?: NonNullable<StreamRowContext["schedule"]>;
-  /** Its monotonic time decides a read that settles past its deadline, even before the deadline timer runs. */
   readonly clock?: Pick<Clock, "monotonicMs">;
 }
 
@@ -144,10 +127,6 @@ export class DashboardStreamHub {
     this.#syncRows.subscribe(deps);
   }
 
-  /**
-   * A publication takes its cursor at once and is retained once. A fresh handoff takes its inbox from the list;
-   * a connection already open receives arrivals even while a queue snapshot is being read.
-   */
   #publish({ wire, listed, target }: Readonly<{ wire: NotificationPublicationWire; listed: NotificationWire; target: NotificationTarget }>): void {
     const cursor = this.#projection.takeCursor();
     const cursorValue = cursorNumber(cursor);
@@ -178,7 +157,6 @@ export class DashboardStreamHub {
     return this.#sourcesDisposed && this.#subscribers.size === 0;
   }
 
-  /** Live connections — a diagnostic for tests and the doctor, never a routing input. */
   subscriberCount(): number {
     return this.#subscribers.size;
   }
@@ -221,7 +199,6 @@ export class DashboardStreamHub {
       this.#replay.reset();
       this.#snapshots.reset();
       this.#runPanels.clearRetries();
-      // Nothing frozen under the old generation is handed out after the reset.
       for (const subscriber of this.#subscribers) subscriber.reset(reset);
       return;
     }
@@ -232,7 +209,6 @@ export class DashboardStreamHub {
     const cursor = cursorNumber(change.cursor);
     if (cursor === undefined) throw new Error(`projection produced a malformed cursor: ${change.cursor}`);
     if (change.kind === "snapshot") {
-      // Status patches formed at handout are specific to the connection's proven day.
       this.#replay.retain({ cursorNumber: cursor, kind: "snapshot" });
       this.#snapshots.publish(change, cursor, this.#subscribers);
       return;
@@ -240,18 +216,19 @@ export class DashboardStreamHub {
     const unstamped = this.#unstamped({ cursor: change.cursor, position: change.position, day: change.patch });
     this.#replay.retain({ cursorNumber: cursor, kind: "change", day: change.day, change: unstamped });
     const target = change.patch.target.runId;
-    const owed = [...this.#subscribers].filter(subscriber => subscriber.day === change.day || subscriber.run === target);
+    const everyDay = change.patch.operation === "advance-queue-revision";
+    const servesDay = (day: string): boolean => everyDay || day === change.day;
+    const owed = [...this.#subscribers].filter(subscriber => servesDay(subscriber.day) || subscriber.run === target);
     const readsFor = this.#runPanels.readsFor(owed.filter(subscriber => subscriber.run === target));
-    const rowsOnly = owed.some(subscriber => subscriber.day !== change.day)
+    const rowsOnly = owed.some(subscriber => !servesDay(subscriber.day))
       ? this.#unstamped({ cursor: change.cursor, position: change.position }) : undefined;
     for (const subscriber of owed) {
-      const shared = subscriber.day === change.day ? unstamped : rowsOnly;
+      const shared = servesDay(subscriber.day) ? unstamped : rowsOnly;
       if (shared === undefined) throw new Error("dashboard stream rows-only change was not built for another day's subscriber");
       subscriber.push({ kind: "change", change: shared, rows: [], sync: [], reads: readsFor(subscriber) });
     }
   }
 
-  /** Resumable when the generation matches and every shared entry above the presented cursor is still retained. */
   #resumeDecision(input: Readonly<{ lastEventId?: string; lastProjectionGeneration?: number }>): ResumeDecision {
     if (this.#projection.health().state === "degraded") return { state: "fresh" };
     const presented = input.lastEventId === undefined ? undefined : cursorNumber(input.lastEventId);
@@ -267,7 +244,6 @@ export class DashboardStreamHub {
 
   async connect(input: Readonly<{
     day: string;
-    /** The open run's `run:<id>` topic; its panel rides the connection's snapshot and changes. */
     run?: RunId;
     lastEventId?: string;
     lastProjectionGeneration?: number;
@@ -277,7 +253,6 @@ export class DashboardStreamHub {
     const day = z.iso.date().parse(input.day);
     if (input.run !== undefined && !this.#runPanels.available) throw new Error("dashboard stream does not serve run topics");
     const decision = this.#resumeDecision(input);
-    // A cursor that is not resumable cannot become resumable while the gap is recorded.
     if (decision.state === "gap") {
       await this.#backfillGaps.detected({
         kind: "backfill-gap",
@@ -292,10 +267,6 @@ export class DashboardStreamHub {
     return this.#admit(day, input.run, decision.state === "resumable" ? decision : undefined, signal);
   }
 
-  /**
-   * The handoff boundary. A resume or a degraded handoff is admitted in one turn. A fresh one is registered and asks for its
-   * snapshot in one turn; what is published while the lane answers queues behind the snapshot's place.
-   */
   async #admit(day: string, run: RunId | undefined, resume: Extract<ResumeDecision, { state: "resumable" }> | undefined,
     signal?: AbortSignal): Promise<DashboardStreamConnection> {
     signal?.throwIfAborted();
@@ -309,16 +280,12 @@ export class DashboardStreamHub {
     if (this.#projection.health().state === "degraded") {
       subscriber.replace([this.#health("degraded")]);
     } else if (resume === undefined) {
-      // The connection's own cursor; the day is framed at it or at the baseline its lane read names.
       this.#projection.takeCursor();
       const framed = Promise.withResolvers<void>();
       subscriber.framed = framed;
-      // Shutdown can stop the projection fold before the HTTP transport drains.
       const abort = () => framed.reject(signal?.reason);
       signal?.addEventListener("abort", abort, { once: true });
       try {
-        // Registered once the read is asked, in the same turn: a day built here holds what was published while it was built,
-        // and everything published after a lane read was asked queues behind its place.
         this.#snapshots.handoff(subscriber);
         this.#subscribers.add(subscriber);
         subscriber.push(this.#health("live"));
@@ -328,21 +295,18 @@ export class DashboardStreamHub {
         throw error;
       } finally { signal?.removeEventListener("abort", abort); }
     } else {
-      // The client presented a cursor, so it holds a baseline: it is live before the replay, which may carry publications.
       const handoff: OutboxEntry[] = [this.#health("live")];
       for (const entry of resume.replay) {
-        if (entry.kind === "change" && entry.day === day) handoff.push({ kind: "change", change: entry.change, rows: [], sync: [], reads: [] });
+        if (entry.kind === "change" && (entry.day === day || entry.change.day?.operation === "advance-queue-revision")) handoff.push({ kind: "change", change: entry.change, rows: [], sync: [], reads: [] });
         if (entry.kind === "publication") handoff.push({ kind: "ready", envelope: publicationFor(entry.publication, day) });
       }
       handoff.push({ kind: "change", change: this.#unstamped({ cursor: this.#projection.takeCursor(), position: this.#projection.position() }),
         ...this.#syncRows.readFor([subscriber]), reads: this.#runPanels.readOne(subscriber) });
       subscriber.replay(resume.presentedCursor, handoff);
     }
-    // What is ready now goes out at once; the rest waits in the outbox for its rows.
     const initial: DashboardStreamEnvelope[] = [hello];
     subscriber.drainInitial(initial);
 
-    // A hub closed while the snapshot was read has already closed this connection.
     if (!subscriber.isClosed) this.#subscribers.add(subscriber);
     const read = (): Promise<DashboardStreamEnvelope | undefined> => subscriber.read();
     return Object.freeze({
