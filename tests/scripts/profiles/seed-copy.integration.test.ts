@@ -323,7 +323,7 @@ it.each([
     const lock = await acquireRuntimeLifetimeLock(0);
     const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
     try {
-      const admission = machine.admitProfile(binding.profileId);
+      const admission = machine.profiles.admitProfile(binding.profileId);
       try {
         const native = AuthorityDatabase.open(admission, { path: copy.path, busyTimeoutMs: 250, migrationOwner: "seed-copy-test",
           openMode: "storage-doctor-read-only-no-migrate" }, clock);

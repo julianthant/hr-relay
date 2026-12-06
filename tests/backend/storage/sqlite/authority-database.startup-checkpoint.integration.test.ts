@@ -144,7 +144,7 @@ it.each(["clean close", "crash before close"] as const)("starts a fresh validato
     const [, workspace, id, action] = process.argv;
     const lifetime = await RuntimeLifetimeLock.acquire(0);
     const machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
-    const profile = machine.admitProfile(id);
+    const profile = machine.profiles.admitProfile(id);
     const open = () => AuthorityDatabase.open(profile, { path: join(profile.stateRoot, "state.db"),
       busyTimeoutMs: 250, migrationOwner: "checkpoint-process" });
     let scans = 0;
@@ -183,7 +183,7 @@ it("carries the registered startup inspection through the second startup pass an
   expect(scansRuns(() => expect(inspect()).toEqual(first))).toBe(false);
   const machine = acquireEntrypointAdmission(f.profile.workspace, "exclusive", lifetime);
   try {
-    const profile = machine.admitProfile(profileId);
+    const profile = machine.profiles.admitProfile(profileId);
     try {
       expect(scansRuns(() => AuthorityDatabase.open(profile, { path: f.profile.path, busyTimeoutMs: 250,
         migrationOwner: "startup-resume" }).close())).toBe(false);
@@ -265,7 +265,7 @@ it("keeps slow stopped recovery diagnostics without invalidating the verified Re
     && record.payload.event.reason === "slow-operation")).toBe(true);
   const machine = acquireEntrypointAdmission(f.workspace, "shared", lifetime);
   try {
-    const profile = machine.admitProfile(profileId);
+    const profile = machine.profiles.admitProfile(profileId);
     try {
       expect(scansRuns(() => AuthorityDatabase.open(profile, { path: f.path, busyTimeoutMs: 250,
         migrationOwner: "startup-resume" }).close())).toBe(false);

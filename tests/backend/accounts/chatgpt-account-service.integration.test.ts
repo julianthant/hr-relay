@@ -615,7 +615,7 @@ it("requires both account authority admissions to remain live and bound to the s
   const profile = await createBoundProfileFixture(), foreign = await createBoundProfileFixture();
   const f = await chatGptFixture(profile.admission);
   const claim = profile.admission.profileBinding.profileId;
-  const delegated = profile.machine.admitProfile(claim), retained = profile.machine.admitProfile(claim);
+  const delegated = profile.machine.profiles.admitProfile(claim), retained = profile.machine.profiles.admitProfile(claim);
   try {
     await seedAuthorityAccount(f);
     const captured = await f.service.readAuthority();

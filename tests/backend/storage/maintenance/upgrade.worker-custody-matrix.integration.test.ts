@@ -286,7 +286,7 @@ it.each([20, 21, 22, 23] as const)("deletes the schema %s digest-linked recover-
   if (version >= 22) assert.deepEqual(after.run(s.keptRunId), keptRun);
   else assert.equal(after.count("SELECT count(*) AS count FROM deleted_runs WHERE run_id=?", s.keptRunId), 1);
 
-  const admission = s.profile.machine.admitProfile(s.profileId);
+  const admission = s.profile.machine.profiles.admitProfile(s.profileId);
   try {
     const database = ProfileAuthorityDatabase.open(admission, { path: s.path, busyTimeoutMs: 250, migrationOwner: "selected-profile-runtime" }, systemClock,
       undefined, undefined, undefined, createProfileCredentialStore({ admission, stateRoot: s.stateRoot }));

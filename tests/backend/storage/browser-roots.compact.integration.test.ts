@@ -25,7 +25,7 @@ it("refuses predecessor browser access without an exact captured restore even un
   const operation = f.admission.machine.acquireOfflineMaintenance(), stopped = f.admission.forStoppedMaintenance(operation);
   try {
     for (const admission of [f.machine, f.admission, stopped]) {
-      assert.equal(admission.hasCapturedAuthorityRestore(), false);
+      assert.equal(admission.restore.hasCapturedAuthorityRestore(), false);
       assert.throws(() => createAutomaticRestoreBrowserRoots(admission), /profile-restore-browser-custody-required/u);
       assert.deepEqual(readFileSync(path), before);
     }

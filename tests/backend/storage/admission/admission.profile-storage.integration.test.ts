@@ -95,7 +95,7 @@ for (const boundary of ["before-admission", "before-commit"] as const)
     let database: AuthorityDatabase | undefined, owner: RuntimeAdmission | undefined;
     try {
       const active = await finishProfileOnboarding(f.session, f.session.signUp(withFixtureUcpath(f.fields))); assert.ok(active.state === "active");
-      owner = f.machine.admitProfile(active.profileId);
+      owner = f.machine.profiles.admitProfile(active.profileId);
       database = AuthorityDatabase.open(owner, { path: join(owner.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "test" },
         undefined, undefined, undefined, undefined, createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }));
       const db = database, at = "2026-09-06T12:01:00.000Z";
@@ -144,8 +144,8 @@ it("boots a genuine machine without a dummy database, then creates a bound canon
     const active = await finishProfileOnboarding(f.session, f.session.signUp(withFixtureUcpath(f.fields)));
     assert.ok(active.state === "active");
     const claim = active.profileId;
-    assert.throws(() => Reflect.apply(f.machine.admitProfile.bind(f.machine), f.machine, [{ profileId: claim, phase: "runtime" }]), /Invalid input: expected string/u);
-    const child = f.machine.admitProfile(claim);
+    assert.throws(() => Reflect.apply(f.machine.profiles.admitProfile.bind(f.machine), f.machine, [{ profileId: claim, phase: "runtime" }]), /Invalid input: expected string/u);
+    const child = f.machine.profiles.admitProfile(claim);
     try {
       assert.throws(() => AuthorityDatabase.open(child, { path: ":memory:", busyTimeoutMs: 250, migrationOwner: "test" }), /outside admission/u);
       const database = AuthorityDatabase.open(child, { path: join(child.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "test" });
@@ -166,12 +166,12 @@ it("refuses profile effects after logout starts while retaining existing drain c
   const f = await fixture();
   try {
     const active = await finishProfileOnboarding(f.session, f.session.signUp(withFixtureUcpath(f.fields))); assert.ok(active.state === "active");
-    const claim = active.profileId, child = f.machine.admitProfile(claim);
+    const claim = active.profileId, child = f.machine.profiles.admitProfile(claim);
     const store = createCredentialStore({ admission: child, stateRoot: child.stateRoot,
       });
     f.busy();
     assert.equal(f.session.logOut(active.token, { at: "2026-09-06T12:01:00.000Z" }).state, "cancelling");
-    assert.throws(() => f.machine.admitProfile(claim), /profile-storage-claim-unavailable/u);
+    assert.throws(() => f.machine.profiles.admitProfile(claim), /profile-storage-claim-unavailable/u);
     child.assertLive();
     assert.throws(() => child.checks.assertCredentialRead(), /profile-storage-claim-generation-changed/u);
     assert.throws(() => observeCredentialPresence(store, child), { code: "CREDENTIAL_UNAVAILABLE" });
@@ -202,7 +202,7 @@ it("rejects fabricated pending operations and modified persisted setup fields be
     const operation = f.machine.machine.beginProfileSignUp({ emailKey: "a".repeat(64), firstName: "Alex", lastName: "Rivera",
       createdAt: IsoInstantSchema.parse(f.fields.createdAt), commandFingerprint: "a".repeat(64) });
     const claim = operation.profileId;
-    const setup = f.machine.admitProfile(claim);
+    const setup = f.machine.profiles.admitProfile(claim);
     assert.throws(() => AuthorityDatabase.open(setup, { path: join(setup.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "test" }), /profile-bound-authority-required/u);
     assert.throws(() => setup.checks.assertAuthorityDatabase(":memory:"), /outside admission/u);
     AuthorityDatabase.initializeProfile(setup);
@@ -211,13 +211,13 @@ it("rejects fabricated pending operations and modified persisted setup fields be
     const bytes = readFileSync(path);
     for (const patch of [{ phase: "publishing" }, { expectedRevision: 2 }]) {
       writeFileSync(path, JSON.stringify({ ...operation, ...patch }), { mode: 0o600 });
-      assert.throws(() => f.machine.admitProfile(claim), /profile-registry-continuity-mismatch/u);
+      assert.throws(() => f.machine.profiles.admitProfile(claim), /profile-registry-continuity-mismatch/u);
       writeFileSync(path, bytes, { mode: 0o600 });
     }
     const fake = { ...operation, operationId: randomUUID(), profileId: randomUUID() };
     const fakePath = join(f.machine.stateRoot, "machine", "operations", `${fake.operationId}.json`);
     writeFileSync(fakePath, JSON.stringify(fake), { mode: 0o600 });
-    assert.throws(() => f.machine.admitProfile(fake.profileId), /profile-registry-continuity-mismatch/u);
+    assert.throws(() => f.machine.profiles.admitProfile(fake.profileId), /profile-registry-continuity-mismatch/u);
     assert.equal(existsSync(join(f.machine.stateRoot, "profiles", fake.profileId)), false);
   } finally { await f.cleanup(); }
 });
@@ -226,7 +226,7 @@ it("rejects foreign canonical binding and hardlink or symlink database substitut
   const f = await fixture();
   try {
     const active = await finishProfileOnboarding(f.session, f.session.signUp(withFixtureUcpath(f.fields))); assert.ok(active.state === "active");
-    const claim = active.profileId, child = f.machine.admitProfile(claim);
+    const claim = active.profileId, child = f.machine.profiles.admitProfile(claim);
     const path = join(child.stateRoot, "state.db"), held = `${path}.held`;
     const raw = new DatabaseSync(path);
     try {
@@ -234,12 +234,12 @@ it("rejects foreign canonical binding and hardlink or symlink database substitut
       raw.exec("DROP TRIGGER database_states_binding_immutable");
       raw.prepare("UPDATE database_states SET installation_id=? WHERE id=1").run(randomUUID());
     } finally { raw.close(); }
-    assert.throws(() => f.machine.admitProfile(claim), /profile-database-binding-mismatch/u);
+    assert.throws(() => f.machine.profiles.admitProfile(claim), /profile-database-binding-mismatch/u);
     renameSync(path, held);
     symlinkSync(held, path);
-    assert.throws(() => f.machine.admitProfile(claim), /source-integrity/u);
+    assert.throws(() => f.machine.profiles.admitProfile(claim), /source-integrity/u);
     rmSync(path); linkSync(held, path);
-    assert.throws(() => f.machine.admitProfile(claim), /profile-database-identity-invalid/u);
+    assert.throws(() => f.machine.profiles.admitProfile(claim), /profile-database-identity-invalid/u);
     child.release();
   } finally { await f.cleanup(); }
 });
@@ -250,8 +250,8 @@ it("binds real pending logout snapshots to the exact native operation and refuse
     const active = await finishProfileOnboarding(f.session, f.session.signUp(withFixtureUcpath(f.fields))); assert.ok(active.state === "active"); f.busy();
     const result = f.session.logOut(active.token, { at: "2026-09-06T12:01:00.000Z" }); assert.ok(result.state === "cancelling" && result.operationId !== undefined);
     const operationId = result.operationId;
-    assert.throws(() => Reflect.apply(f.machine.admitProfileSettlement.bind(f.machine), f.machine, [{ operationId }]), /Invalid input: expected string/u);
-    const child = f.machine.admitProfileSettlement(operationId);
+    assert.throws(() => Reflect.apply(f.machine.profiles.admitProfileSettlement.bind(f.machine), f.machine, [{ operationId }]), /Invalid input: expected string/u);
+    const child = f.machine.profiles.admitProfileSettlement(operationId);
     try {
       const store = createCredentialStore({ admission: child, stateRoot: child.stateRoot });
       assert.throws(() => observeCredentialPresence({ ...store }, child), /credential-store-owner-mismatch/u);
@@ -302,7 +302,7 @@ it("publishes ready only through genuine canonical Finish custody and rechecks d
     assert.ok(ready.state === "onboarding" && ready.step === "ready");
     assert.equal(f.registry.read().profiles.length, 0);
     assert.equal(createProfileVerifiers(f.machine.stateRoot).identify(f.fields.email), "unknown");
-    setup = f.machine.admitProfile(draft.profileId);
+    setup = f.machine.profiles.admitProfile(draft.profileId);
     const path = join(setup.stateRoot, "state.db");
     const raw = new DatabaseSync(path);
     try {
@@ -339,7 +339,7 @@ it("publishes ready only through genuine canonical Finish custody and rechecks d
       commandFingerprint: operation.commandFingerprint, expectedRevision: operation.expectedRevision,
       protectedSchemaHash: PROTECTED_SETTINGS_SCHEMA_HASH, updatedAt: operation.createdAt,
       entries: { ucpathUserId: { set: f.fields.email }, ucpathPassword: { set: f.fields.password } } });
-    const publication = f.machine.admitProfilePublication(operation.operationId);
+    const publication = f.machine.profiles.admitProfilePublication(operation.operationId);
     const publicationStore = createCredentialStore({ admission: publication, stateRoot: publication.stateRoot });
     assert.throws(() => publicationStore.verifyReplay(request), /profile-setup-operation-not-current/u);
     const publish = () => f.machine.publishProfileRegistration(publication, operation);
@@ -595,7 +595,7 @@ it("revokes setup effects when its captured session generation changes but keeps
   try {
     const draft = f.session.signUp(withFixtureUcpath(f.fields));
     assert.ok(draft.state === "onboarding");
-    const setup = f.machine.admitProfile(draft.profileId);
+    const setup = f.machine.profiles.admitProfile(draft.profileId);
     const path = join(setup.stateRoot, "state.db"), before = readFileSync(path);
     f.registry.advanceSession(null);
     setup.assertLive();
@@ -614,7 +614,7 @@ it("keeps runtime reads out of stopped maintenance and permits only its explicit
     const commandId = randomUUID(), registry = f.machine.readProfileRegistry();
     const operation = admission.machine.acquireOfflineMaintenance();
     try {
-      for (const read of [() => f.machine.admitProfile(admission.profileBinding.profileId),
+      for (const read of [() => f.machine.profiles.admitProfile(admission.profileBinding.profileId),
         () => f.machine.machine.publishProfileRegistry(registry, { ...registry, activeProfileId: null, sessionGeneration: registry.sessionGeneration + 1 }),
         () => f.machine.machine.beginProfileSignUp({ emailKey: "a".repeat(64), firstName: "Second", lastName: "Fixture",
           createdAt: IsoInstantSchema.parse("2026-10-01T12:00:00.000Z"), commandFingerprint: "a".repeat(64) }),
@@ -642,7 +642,7 @@ it("keeps runtime reads out of stopped maintenance and permits only its explicit
 it("binds stopped profile inspection to its selected epoch and exact native operation before profile effects", async () => {
   const f=await createBoundProfileFixture(),id=f.admission.profileBinding.profileId;
   const first=f.machine.machine.acquireOfflineMaintenance();
-  const stopped=f.machine.admitStoppedProfile(id,first);
+  const stopped=f.machine.profiles.admitStoppedProfile(id,first);
   const before=readFileSync(f.path);
   try {
     stopped.checks.assertReadOnlyAuthorityDatabase(f.path);
@@ -654,8 +654,8 @@ it("binds stopped profile inspection to its selected epoch and exact native oper
     createProfileRegistry(f.machine).advanceSession(null);
     const signedOut=f.machine.machine.acquireOfflineMaintenance();
     try {
-      assert.throws(()=>f.machine.admitStoppedProfile(id,signedOut), /profile-session-not-current/u);
-      const backup=f.machine.admitStoppedProfileBackup(id,signedOut);
+      assert.throws(()=>f.machine.profiles.admitStoppedProfile(id,signedOut), /profile-session-not-current/u);
+      const backup=f.machine.profiles.admitStoppedProfileBackup(id,signedOut);
       try {
         backup.checks.assertReadOnlyAuthorityDatabase(f.path);
         assert.throws(()=>backup.assertWritable(), /profile-settlement-runtime-refused/u);
@@ -679,21 +679,21 @@ it("repairs a stopped ready peer without granting runtime access or touching a p
       createdAt: IsoInstantSchema.parse("2026-10-01T12:00:00.000Z"), commandFingerprint: "b".repeat(64) });
     const pendingPath = join(f.machine.stateRoot, "machine", "operations", `${draft.operationId}.json`);
     const pending = readFileSync(pendingPath), before = readFileSync(f.path);
-    assert.throws(() => f.machine.admitProfile(id), /profile-storage-claim-unavailable/u);
+    assert.throws(() => f.machine.profiles.admitProfile(id), /profile-storage-claim-unavailable/u);
     const maintenance = f.machine.machine.acquireOfflineMaintenance(); operation = maintenance;
-    const stopped = f.machine.admitStoppedProfileRepair(id, maintenance); repair = stopped;
-    stopped.assertStoppedStartupRecoveryDatabase(f.path);
+    const stopped = f.machine.profiles.admitStoppedProfileRepair(id, maintenance); repair = stopped;
+    stopped.profiles.assertStoppedStartupRecoveryDatabase(f.path);
     assert.throws(() => stopped.assertProfileRuntime(), /profile-bound-authority-required/u);
     assert.throws(() => stopped.assertWritable(), /profile-settlement-runtime-refused/u);
     assert.throws(() => stopped.checks.assertCredentialRead(), /profile-settlement-credential-read-refused/u);
-    assert.throws(() => f.machine.admitStoppedProfileRepair(draft.profileId, maintenance), /profile-repair-registration-required/u);
+    assert.throws(() => f.machine.profiles.admitStoppedProfileRepair(draft.profileId, maintenance), /profile-repair-registration-required/u);
     assert.throws(() => f.machine.machine.beginProfileSignUp({ emailKey: "c".repeat(64), firstName: "Foreign", lastName: "Peer",
       createdAt: IsoInstantSchema.parse("2026-10-01T12:00:00.000Z"), commandFingerprint: "d".repeat(64) }), /offline-maintenance-busy/u);
     maintenance.release();
-    assert.throws(() => stopped.assertStoppedStartupRecoveryDatabase(f.path), /offline-maintenance-unissued/u);
+    assert.throws(() => stopped.profiles.assertStoppedStartupRecoveryDatabase(f.path), /offline-maintenance-unissued/u);
     assert.deepEqual(readFileSync(pendingPath), pending);
     assert.deepEqual(readFileSync(f.path), before);
-    assert.throws(() => f.machine.admitProfile(id), /profile-storage-claim-unavailable/u);
+    assert.throws(() => f.machine.profiles.admitProfile(id), /profile-storage-claim-unavailable/u);
   } finally { repair?.release(); operation?.release(); await f.close(); }
 });
 
@@ -702,8 +702,8 @@ it("refuses stopped setup selection before creating or opening an authority data
   const operation=f.machine.machine.acquireOfflineMaintenance();
   try {
     assert.equal(existsSync(f.path),false);
-    assert.throws(()=>f.machine.admitStoppedProfile(f.admission.profileBinding.profileId,operation), /profile-onboarding-incomplete/u);
-    assert.throws(()=>f.machine.admitStoppedProfileBackup(f.admission.profileBinding.profileId,operation), /profile-onboarding-incomplete/u);
+    assert.throws(()=>f.machine.profiles.admitStoppedProfile(f.admission.profileBinding.profileId,operation), /profile-onboarding-incomplete/u);
+    assert.throws(()=>f.machine.profiles.admitStoppedProfileBackup(f.admission.profileBinding.profileId,operation), /profile-onboarding-incomplete/u);
     assert.equal(existsSync(f.path),false);
   } finally { operation.release(); await f.close(); }
 });
