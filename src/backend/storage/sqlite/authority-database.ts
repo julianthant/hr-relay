@@ -24,6 +24,11 @@ import { assertCurrentExecution, assertFailureMatchesRun, assertFailureWasCurren
   assertTerminalAuthorizationMatchesRun, assertTerminalClaim, type ExecutionProofConnection } from "./authority-database/terminal-evidence-checks.js";
 import { insertFailure, insertRunResult, type TerminalResultWriter } from "./authority-database/terminal-result-rows.js";
 import { commitRecheckedParkedWrite, commitWriteAttempt, settleResolvedParkedAbsence, type WriteConfirmationConnection } from "./authority-database/write-confirmations.js";
+import { createNativeRows } from "./authority-database/native-rows.js";
+import { prepareChangeLogCommit, readProjectionRecord, validateExternalQuerySources, withOwnReadSnapshot,
+  withReadSnapshot, type ReadSnapshotConnection, type ReadSnapshotState } from "./authority-database/read-snapshots.js";
+import { afterAuthorityCommit, authorityWrite, beginSlowOperation, bindLogPublisher, publishLogAfterCommit,
+  withTransaction, type TransactionConnection, type TransactionState } from "./authority-database/transaction-scope.js";
 import { convertEvidenceSchemas, readEvidenceSchemaHash } from "./authority-database/evidence-schema-conversion.js";
 import { inspectEvidenceSchemaUpgrade } from "./authority-database/evidence-schema-inspection.js";
 import { classifyFixedLayoutActivation, publishFixedLayoutActivation } from "./authority-database/fixed-layout-activation.js";
@@ -74,60 +79,53 @@ import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync,statSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync, backup as sqliteBackup, type SQLTagStore, type StatementSync } from "node:sqlite";
+import { DatabaseSync, backup as sqliteBackup } from "node:sqlite";
 import { z } from "zod";
 import type { ArtifactRef } from "../../../models/artifacts/artifacts.js";
 import { CHANGE_LOG_SCHEMA_VERSION, singletonChangeKeys, type ChangeEntry } from "./authority-change-log.js";
-import { CHANGE_LOG_TABLE, AuthorityUpgradeRecordSchema, type AuthorityTableName, type TableName } from "../../../models/config/authority.js";
+import { AuthorityUpgradeRecordSchema, type AuthorityTableName, type TableName } from "../../../models/config/authority.js";
 import type { CredentialStore } from "../../../models/config/credential-store.js";
 import { ConfigSnapshotRecordSchema } from "../../../models/config/snapshot.js";
 import { reconstructConfirmedOperation } from "../../../models/events/confirmed-operation.js";
 import type { TimelineEventRecord, TimelineRepository } from "../../../models/events/timeline.js";
 import { ProfileDatabaseBindingSchema,type LogoutOperation } from "../../../models/profiles/profile.js";
-import { RunRecordSchema, type RunRecord } from "../../../models/run/record.js";
+import { type RunRecord } from "../../../models/run/record.js";
 import { DiagnosticBundleSchema } from "../../../models/trust/diagnostic.js";
-import { AuthorityCommandAuditRecordSchema, AuthorityCommandRecordSchema, CommandAuditRecordSchema, CommandRequestSchema, RunLifecycleCommandAuditRecordSchema } from "../../../rules/commands/commands.js";
-import { DelegationManifestSchema } from "../../../rules/workflow/dependencies.js";
+import { CommandAuditRecordSchema, CommandRequestSchema, RunLifecycleCommandAuditRecordSchema } from "../../../rules/commands/commands.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { type RuntimeAdmission } from "../admission/admission.js";
 import { type InstallationLease } from "../admission/installation.js";
 import { RuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
-import { sameDirectory, type DirectoryIdentity, clearOperationProofSlots, outermostOperationProof, revalidateOperationProof, withOperationProof } from "../configuration/credential-safe-file.js";
+import { sameDirectory, type DirectoryIdentity } from "../configuration/credential-safe-file.js";
 import { assertCredentialStoreOwner } from "../configuration/credential-store.js";
 import type { FixedLayoutActivation } from "../maintenance/fixed-layout.js";
 import type { ProfileBrowserClosure } from "../maintenance/profile-inventory.js";
-import { attachHistoryArchive, validateHistoryRead, runIndex } from "./isolated-history-store.js";
+import { attachHistoryArchive, runIndex } from "./isolated-history-store.js";
 import { privatePathRejects } from "../private-path.js";
 import { retainAuthoritySourceClosure } from "../source-closure.js";
 import { createAssistantAppliedEditRepository } from "./assistant-applied-edits.js";
 import { createAssistantAuthorizationRepository } from "./assistant-authorization.js";
 import { createAssistantModelPreferenceRepository } from "./assistant-model-preference.js";
-import { commandFromRow } from "./command-record-row.js";
 import { authoritySourceDatabaseIdentity,type AuthorityBackupExpectedSource } from "./database-identity.js";
-import { deletedRunFromRow } from "./deleted-run-row.js";
-import { extractedArtifactFromRow } from "./extracted-artifact-row.js";
 import { createOcrReviewRepository } from "./ocr-review.js";
 import { createFailureResolutionRepository } from "./failure-resolution.js";
-import { createGeneratedArtifactRepository,generatedArtifactFromRow } from "./generated-artifacts.js";
-import { createImportedArtifactRepositories,importedArtifactFromRow } from "./imported-artifacts.js";
-import { isNativeOrdinaryTable, nativeOrdinaryRecordFromRow, type NativeOrdinaryTable } from "./native-record-row.js";
+import { createGeneratedArtifactRepository } from "./generated-artifacts.js";
+import { createImportedArtifactRepositories } from "./imported-artifacts.js";
 import { deletionArtifactValues } from "./native-run-deletion.js";
 import { createNotificationMetadataRepositories,validateNotificationMetadata } from "./notification-publications.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { execMigrationStatement } from "./worker-custody-migration.js";
-import { withNativeRecordReadScope, runRecordFromRow, updateRunRecord } from "./run-record-row.js";
+import { updateRunRecord } from "./run-record-row.js";
 import { createRunSearchIndex, readFailurePatternPage as readNativeFailurePatternPage } from "./run-search-index.js";
-import { RunHeartbeatRequestSchema, type RunAdmission } from "./run-store-contracts.js";
+import { RunHeartbeatRequestSchema } from "./run-store-contracts.js";
 import { createRunSummaries } from "./run-summaries.js";
 import { createSettingsActivationRepositories } from "./settings-activation.js";
 import { readAppSettings } from "./settings-storage.js";
 import { createTimelineRepository } from "./timeline-repository.js";
 import { applyStoppedLogAppends, initializeLogDatabases } from "./log-database-maintenance.js";
 import { createWorkbookLibraryRepository } from "./workbook-library-repository.js";
-import { RunEvidenceReceiptSchema } from "../../../models/trust/evidence.js";
 import { FailureRecordSchema } from "../../../models/trust/failure.js";
 import { RunCheckpointRecordSchema } from "../../../models/workflow/checkpoint.js";
-import { GateResultRecordSchema } from "../../../models/workflow/gates.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { DuoCeremonyLeaseRecordSchema } from "../../../rules/sessions/duo-ceremony-lease.js";
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
@@ -148,24 +146,15 @@ import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGR
 import { AuthorityCopyInspectionSchema, type AuthorityCopyInspection, type SpanAuthorityReadSnapshot, type SpanAuthorityRunRoot } from "./recovery-contracts.js";
 import { type FailureTerminalizationReport, type SuccessTerminalizationReport } from "./run-terminal-contracts.js";
 import { type AtomicWriteCommitReport } from "./write-commit-contracts.js";
-import { type ChangeLogReader, changeLogHighWater, CHANGE_LOG_RETAINED_ENTRIES, readAuthorityChanges, validateAuthorityChanges, readSingletonImage, changeLogBaseline, validateAuthorityStore, admitChanges, CHANGE_LOG_PRUNE_INTERVAL_MS } from "./authority-change-admission.js";
-import { readIntPragma, AuthorityDatabaseOptionsSchema, type AuthorityDatabaseOpenModeSchema, existingDatabaseLocation, errorMessage, readMetaRow, readTextPragma, optimizeAuthorityPlanner, AUTHORITY_WAL_SIZE_LIMIT_BYTES, type AuthorityMetaSchema, sqliteChanges, AuthoritySchemaInspectionSchema, configureWritableConnection, tableNames, type MetaRowSchema } from "./authority-connection.js";
-import { inspectStoredData, CredentialContextRequiredError, AuthoritySchemaVersionError, AuthorityFormatUnsupportedError, type StartupFailureClassification, AuthorityWriterBusyError, AuthoritySnapshotChangedError } from "./authority-errors.js";
+import { type ChangeLogReader, changeLogHighWater, CHANGE_LOG_RETAINED_ENTRIES, readAuthorityChanges, validateAuthorityChanges, readSingletonImage, changeLogBaseline } from "./authority-change-admission.js";
+import { readIntPragma, AuthorityDatabaseOptionsSchema, type AuthorityDatabaseOpenModeSchema, existingDatabaseLocation, errorMessage, readMetaRow, readTextPragma, optimizeAuthorityPlanner, AUTHORITY_WAL_SIZE_LIMIT_BYTES, type AuthorityMetaSchema, AuthoritySchemaInspectionSchema, configureWritableConnection, tableNames, type MetaRowSchema } from "./authority-connection.js";
+import { inspectStoredData, CredentialContextRequiredError, AuthoritySchemaVersionError, AuthorityFormatUnsupportedError, type StartupFailureClassification } from "./authority-errors.js";
 import { assertNativeSchema, checkSqliteIntegrity, assertReadLaneDatabase, upgradeInspections, type VerifiedUpgradeImage, type NativeInspection, inspectNativeAuthority, assertPublishedAssistantNumbering, startupImageDigest, inspectStoppedTransaction, inspectOpenDatabase, checkInspectionPragmas } from "./authority-inspection.js";
-import type { AuthorityRepositories, AuthorityWriteCommitHooks, AuthorityTerminalizationHooks, AuthorityLifecycleHooks, SlowOperationHook, EarlierRunEvents, PendingLogoutServices, ImmutableInsertResult, RunRepository } from "./authority-repositories.js";
-import { assertTimelineOwner, assertTerminalEvidenceOwner, timelineEvidenceRepositories, assertConfirmationPublication, authenticateStoredWriteResolution, assertRefreshedReceiptSettlement, authenticateStoredResolutionAudit } from "./authority-run-evidence.js";
+import type { AuthorityRepositories, AuthorityWriteCommitHooks, AuthorityTerminalizationHooks, AuthorityLifecycleHooks, SlowOperationHook, EarlierRunEvents, PendingLogoutServices, RunRepository } from "./authority-repositories.js";
+import { assertTimelineOwner, assertTerminalEvidenceOwner, timelineEvidenceRepositories, assertConfirmationPublication, authenticateStoredWriteResolution } from "./authority-run-evidence.js";
 import { readManagedArtifactReferencesFromDatabase, withDirectReaderAdmission, inspectExistingDatabaseReadOnly, type AuthorityReadIdentitySnapshot } from "./authority-stopped-reads.js";
 import { validateAuthorityRecordSchemas } from "./authority-stored-rows.js";
 import { fixedLayoutAppSettings, type StartupLogoutConversion, assertAuthorityUpgradeAppend, readAuthorityUpgradeRecords } from "./authority-upgrades.js";
-
-type ProjectionRowReads = {
-  admissions: Map<number, RunAdmission>;
-  runs: Map<string, RunRecord>;
-  commands: Map<string, z.infer<typeof AuthorityCommandRecordSchema>>;
-  audits: Map<string, z.infer<typeof AuthorityCommandAuditRecordSchema>>;
-  settlements: Map<string, NonNullable<ReturnType<AuthorityRepositories["runResults"]["getSettlement"]>>>;
-};
-
 
 type StartupPosition = Pick<ChangeLogReader, "cursor" | "singleton" | "schemaCookie">;
 type StartupCheckpoint = {
@@ -175,7 +164,6 @@ type StartupCheckpoint = {
   pending?: StartupPosition;
 };
 
-const HISTORY_SNAPSHOT_ATTEMPTS = 5;
 const startupCheckpoints = new WeakMap<RuntimeAdmission["lifetime"], Map<string, StartupCheckpoint>>();
 
 function checkpointsFor(admission: RuntimeAdmission) {
@@ -223,25 +211,30 @@ export class AuthorityDatabase implements Disposable {
   #credentialCommandIds: (commandId: string) => boolean;
   #optimizeOnClose: boolean;
   #closed = false;
+  readonly #readSnapshotState: ReadSnapshotState = {
+    validatedExternalDataVersion: undefined, snapshotExternalDataVersion: undefined, projectionRowReads: undefined,
+    lastChangePruneMs: undefined, temporaryProjectionChanges: 0,
+  };
+  readonly #transactionState: TransactionState = {
+    depth: 0, mode: undefined, savepointSequence: 0, savepointRollbacks: 0, dirty: false, commitCallbacks: [],
+    logPublisher: undefined, debugAppendsOwnedByLogWriter: false, slowDepth: 0,
+  };
   readonly #historyLanes: HistoryLaneState = { cursorOffset: 0, checkpointCustodians: 0, readSources: new Set() };
-  readonly #statements: SQLTagStore;
-  readonly #tableReadStatements = new Map<TableName, StatementSync>();
+  readonly #nativeRows: ReturnType<typeof createNativeRows>;
   #openedFileIdentity: DirectoryIdentity | undefined;
   readonly #logoutCustody: LogoutCustody = { publication: undefined, batch: undefined };
-  #validatedExternalDataVersion: number | undefined;
-  #snapshotExternalDataVersion: number | undefined;
   readonly #lifecycleLookups = createLifecycleCommandLookups({ prepare: sql => this.#database.prepare(sql),
-    projectionOrder: () => this.#activityState.runPage || this.#transactionMode !== "read" || this.#changePosition.reader === undefined || this.#snapshotExternalDataVersion === undefined
-      || this.#validatedExternalDataVersion !== this.#snapshotExternalDataVersion ? undefined : this.#historyLanes.owner === undefined ? "commands" : "history" });
+    projectionOrder: () => this.#activityState.runPage || this.#transactionState.mode !== "read" || this.#changePosition.reader === undefined || this.#readSnapshotState.snapshotExternalDataVersion === undefined
+      || this.#readSnapshotState.validatedExternalDataVersion !== this.#readSnapshotState.snapshotExternalDataVersion ? undefined : this.#historyLanes.owner === undefined ? "commands" : "history" });
   readonly #activityState: ActivityReadState = { runPage: false };
   readonly #activityReadConnection: ActivityReadConnection = {
     state: this.#activityState,
     prepare: sql => this.#database.prepare(sql),
     assertOpen: () => this.#assertOpen(),
-    readSnapshot: read => this.#withReadSnapshot(read),
+    readSnapshot: read => withReadSnapshot(this.#readSnapshotConnection, read),
     authorityReadSnapshot: read => this.withAuthorityReadSnapshot(read),
-    validateSources: () => this.#validateExternalQuerySources(),
-    parseNativeRow: (table, row, schema) => this.#parseNativeRow(table, row, schema),
+    validateSources: () => validateExternalQuerySources(this.#readSnapshotConnection),
+    parseNativeRow: (table, row, schema) => this.#nativeRows.parseNativeRow(table, row, schema),
     listPendingArtifacts: () => this.authority.artifactOutbox.listPending(),
     readFailure: id => this.authority.failures.get(id),
     readWriteAttempt: id => this.authority.writeAttempts.get(id),
@@ -262,10 +255,10 @@ export class AuthorityDatabase implements Disposable {
   readonly #queueReadConnection: QueueDayReadConnection = {
     state: {},
     prepare: sql => this.#database.prepare(sql),
-    mode: () => this.#transactionMode,
-    readSnapshot: read => this.#withReadSnapshot(read),
+    mode: () => this.#transactionState.mode,
+    readSnapshot: read => withReadSnapshot(this.#readSnapshotConnection, read),
     authorityReadSnapshot: read => this.withAuthorityReadSnapshot(read),
-    validateExternalSources: () => this.#validateExternalQuerySources(),
+    validateExternalSources: () => validateExternalQuerySources(this.#readSnapshotConnection),
     highWater: () => changeLogHighWater(this.#database),
     readSettings: () => readAppSettings(this.#database),
     calendarIntervalClear: (from, through) => calendarChangeIntervalClear(this.#changePositionConnection.readChanges, from, through),
@@ -280,14 +273,14 @@ export class AuthorityDatabase implements Disposable {
     state: {},
     createSummaries: () => createRunSummaries(this.#database, run => this.#delegationReads.waitState(run), envelopes => this.authority.dependencies.parents(envelopes)),
     authorityReadSnapshot: read => this.withAuthorityReadSnapshot(read),
-    validateSources: () => this.#validateExternalQuerySources(),
+    validateSources: () => validateExternalQuerySources(this.#readSnapshotConnection),
     getMeta: () => this.getMeta(),
-    mode: () => this.#transactionMode,
+    mode: () => this.#transactionState.mode,
     searchState: () => readSingletonImage(this.#database).search_state,
     capturedPosition: () => this.capturedChangeKey(),
     changeReaderAvailable: () => this.#changePosition.reader !== undefined,
     calendarIntervalClear: (from, through) => calendarChangeIntervalClear(this.#changePositionConnection.readChanges, from, through),
-    project: (run, searchValidation) => this.#withTransaction("projection", run, searchValidation),
+    project: (run, searchValidation) => withTransaction(this.#transactionConnection, "projection", run, searchValidation),
     runSearch: () => createRunSearchIndex(this.#database),
     now: () => this.#now(),
     assertOpen: () => this.#assertOpen(),
@@ -295,45 +288,39 @@ export class AuthorityDatabase implements Disposable {
     readIntPragma: name => this.#readIntPragma(name),
     readTextPragma: name => this.#readTextPragma(name),
   };
-  #projectionRowReads: ProjectionRowReads | undefined;
   readonly #changePosition: ChangePositionState = {};
   readonly #changePositionConnection: ChangePositionConnection = {
     state: this.#changePosition,
     assertOpen: () => this.#assertOpen(),
     nativeOpen: () => !this.#closed && this.#database.isOpen,
     inTransaction: () => this.#database.isTransaction,
-    mode: () => this.#transactionMode,
+    mode: () => this.#transactionState.mode,
     highWater: () => changeLogHighWater(this.#database),
     schemaCookie: () => readIntPragma(this.#database, "schema_version"),
     dataVersion: () => readIntPragma(this.#database, "data_version"),
     prepare: sql => this.#database.prepare(sql),
     readChanges: (after, limit) => readAuthorityChanges(this.#database, after, limit),
     readMetaRow: () => this.#readMetaRow(),
-    readSnapshot: read => this.#withReadSnapshot(read),
-    validateChanges: () => this.#validateExternalQuerySources(),
+    readSnapshot: read => withReadSnapshot(this.#readSnapshotConnection, read),
+    validateChanges: () => validateExternalQuerySources(this.#readSnapshotConnection),
     capturedKey: () => this.capturedChangeKey(),
     pollCapturedKey: () => this.pollCapturedChangeKey(),
-    temporaryProjectionChanges: () => this.#temporaryProjectionChanges,
+    temporaryProjectionChanges: () => this.#readSnapshotState.temporaryProjectionChanges,
   };
   #startupOwner?: { checkpoints: Map<string, StartupCheckpoint>; file: StartupFile;
     digest: string; position: StartupPosition; dataVersion: number; inspection?: AuthorityCopyInspection };
-  #lastChangePruneMs: number | undefined;
-  #temporaryProjectionChanges = 0;
-  #transactionDepth = 0;
-  #savepointSequence = 0;
-  #transactionMode: "authority" | "projection" | "read" | undefined;
   readonly #rowAccess: Pick<AuthorityConnection, "authorityWrite" | "parseNativeRow" | "prepare" | "readRecord" | "transactionMode" | "withAuthorityTransaction"> = {
     prepare: sql => this.#database.prepare(sql),
-    readRecord: (table, key, schema) => this.#readRecord(table, key, schema),
-    parseNativeRow: (table, row, schema) => this.#parseNativeRow(table, row, schema),
-    authorityWrite: (table, operation) => this.#authorityWrite(table, operation),
+    readRecord: (table, key, schema) => this.#nativeRows.readRecord(table, key, schema),
+    parseNativeRow: (table, row, schema) => this.#nativeRows.parseNativeRow(table, row, schema),
+    authorityWrite: (table, operation) => authorityWrite(this.#transactionConnection, table, operation),
     withAuthorityTransaction: work => this.withAuthorityTransaction(work),
-    transactionMode: () => this.#transactionDepth === 0 ? undefined : this.#transactionMode,
+    transactionMode: () => this.#transactionState.depth === 0 ? undefined : this.#transactionState.mode,
   };
   readonly #delegation = bindDelegationOperations(() => this.authority);
-  readonly #delegationReads = createDelegationReadMemo({ ...this.#rowAccess, delegation: this.#delegation, savepointRollbacks: () => this.#savepointRollbacks });
+  readonly #delegationReads = createDelegationReadMemo({ ...this.#rowAccess, delegation: this.#delegation, savepointRollbacks: () => this.#transactionState.savepointRollbacks });
   readonly #runRows = createRunRows({ ...this.#rowAccess,
-    readProjected: (runId, read) => this.#readProjectionRecord(this.#projectionRowReads?.runs, runId, read),
+    readProjected: (runId, read) => readProjectionRecord(this.#readSnapshotConnection, this.#readSnapshotState.projectionRowReads?.runs, runId, read),
     updateRecord: record => updateRunRecord(this.#database, record), afterWrite: record => { this.#lifecycleHooks?.afterRunWrite?.(record); } });
   readonly #claims: AuthorityClaimOperations = {
     runAdmission: () => this.authority.runs.admission(),
@@ -345,7 +332,7 @@ export class AuthorityDatabase implements Disposable {
     afterClaimSelection: () => { this.#lifecycleHooks?.afterClaimSelection?.(); },
     withTemporaryChanges: work => {
       const before = rawChangeKey(this.#changePositionConnection).totalChanges;
-      try { return work(); } finally { this.#temporaryProjectionChanges += rawChangeKey(this.#changePositionConnection).totalChanges - before; }
+      try { return work(); } finally { this.#readSnapshotState.temporaryProjectionChanges += rawChangeKey(this.#changePositionConnection).totalChanges - before; }
     },
     changeReaderSchemaCookie: () => this.#changePosition.reader?.schemaCookie,
   };
@@ -355,18 +342,12 @@ export class AuthorityDatabase implements Disposable {
     assertCurrentExecution: (runId, claim) => { assertCurrentExecution(this.#executionProofConnection, runId, claim); },
     getCommand: commandId => this.authority.commands.get(commandId), getCommandAudit: auditId => this.authority.commandAudits.get(auditId),
   };
-  readonly #writeRows = createWriteIntentRows({ ...this.#rowAccess, writeReads: this.#writeReads, markAuthorityDirty: () => { this.#authorityDirty = true; } });
-  #savepointRollbacks = 0;
-  #authorityDirty = false;
+  readonly #writeRows = createWriteIntentRows({ ...this.#rowAccess, writeReads: this.#writeReads, markAuthorityDirty: () => { this.#transactionState.dirty = true; } });
   #writeCommitHooks: AuthorityWriteCommitHooks | undefined;
   #terminalizationHooks: AuthorityTerminalizationHooks | undefined;
 
-  #authorityCommitCallbacks: (() => void)[] = [];
-  #logPublisher: ((mutation: LogMutation) => void) | undefined;
-  #debugAppendsOwnedByLogWriter = false;
   #lifecycleHooks: AuthorityLifecycleHooks | undefined;
   #slowOperation: SlowOperationHook | undefined;
-  #slowOperationDepth = 0;
 
   readonly #repositoryConnection: AuthorityConnection;
   readonly authority: AuthorityRepositories;
@@ -448,7 +429,7 @@ export class AuthorityDatabase implements Disposable {
       allowUnknownNamedParameters: false,
       defensive: true,
     });
-    this.#statements = this.#database.createTagStore(2);
+    this.#nativeRows = createNativeRows(this.#database, (table, operation) => authorityWrite(this.#transactionConnection, table, operation));
 
     const admittedDataVersion = readIntPragma(this.#database, "data_version");
     try {
@@ -503,18 +484,18 @@ export class AuthorityDatabase implements Disposable {
     if (!readOnlyNoMigrate) {
       createRunSearchIndex(this.#database).installTracking();
     }
-    if (readIntPragma(this.#database, "data_version") === admittedDataVersion) this.#validatedExternalDataVersion = admittedDataVersion;
+    if (readIntPragma(this.#database, "data_version") === admittedDataVersion) this.#readSnapshotState.validatedExternalDataVersion = admittedDataVersion;
     this.#repositoryConnection = {
       ...this.#rowAccess,
       admission: this.#admission,
-      nativeOperations: bindNativeOperations(this.#database, (table, row, schema) => this.#parseNativeRow(table, row, schema)),
+      nativeOperations: bindNativeOperations(this.#database, (table, row, schema) => this.#nativeRows.parseNativeRow(table, row, schema)),
       now: () => this.#clock.now(),
-      insertSimpleRecord: (table, { key, input, schema, createdAt }) => this.#insertSimpleRecord(table, key, input, schema, createdAt),
-      withReadSnapshot: (read) => this.#withReadSnapshot(read),
-      validateExternalQuerySources: () => { this.#validateExternalQuerySources(); },
-      readProjectedSettlement: (key, read) => this.#readProjectionRecord(this.#projectionRowReads?.settlements, key, read),
-      readProjectedCommand: (key, read) => this.#readProjectionRecord(this.#projectionRowReads?.commands, key, read),
-      readProjectedAudit: (key, read) => this.#readProjectionRecord(this.#projectionRowReads?.audits, key, read),
+      insertSimpleRecord: (table, input) => this.#nativeRows.insertSimpleRecord(table, input),
+      withReadSnapshot: (read) => withReadSnapshot(this.#readSnapshotConnection, read),
+      validateExternalQuerySources: () => { validateExternalQuerySources(this.#readSnapshotConnection); },
+      readProjectedSettlement: (key, read) => readProjectionRecord(this.#readSnapshotConnection, this.#readSnapshotState.projectionRowReads?.settlements, key, read),
+      readProjectedCommand: (key, read) => readProjectionRecord(this.#readSnapshotConnection, this.#readSnapshotState.projectionRowReads?.commands, key, read),
+      readProjectedAudit: (key, read) => readProjectionRecord(this.#readSnapshotConnection, this.#readSnapshotState.projectionRowReads?.audits, key, read),
       projectedLifecycleRows: (key, index) => this.#lifecycleLookups.rows(key, index),
       readDelegationInvocations: (key, read) => this.#delegationReads.invocations(key, read),
       readDelegationGroup: (manifest) => this.#delegationReads.group(manifest),
@@ -528,17 +509,17 @@ export class AuthorityDatabase implements Disposable {
         runSummaryWorkflows: () => this.#getRunSummaries().workflows(),
         assertOpen: () => { this.#assertOpen(); },
         rawChangeKey: () => rawChangeKey(this.#changePositionConnection),
-        countTemporaryChanges: changes => { this.#temporaryProjectionChanges += changes; },
+        countTemporaryChanges: changes => { this.#readSnapshotState.temporaryProjectionChanges += changes; },
         afterDeleteStep: (runId, step) => this.#lifecycleHooks?.afterDeleteStep?.({ runId, step }),
-        purgeRunLogs: runId => { this.#publishLogAfterCommit({ kind: "purge-runs", runIds: [runId] }); },
+        purgeRunLogs: runId => { publishLogAfterCommit(this.#transactionState, { kind: "purge-runs", runIds: [runId] }); },
       },
       exec: (sql) => { this.#database.exec(sql); },
       runtimeConfigGeneration: () => this.authority.runtimeConfig.get()?.generation,
-      readProjectedAdmission: (generation, read) => this.#readProjectionRecord(this.#projectionRowReads?.admissions, generation, read),
-      admissionHoldsIndexed: () => this.#transactionMode === "read" && this.#changePosition.reader !== undefined && this.#snapshotExternalDataVersion !== undefined
-        && this.#validatedExternalDataVersion === this.#snapshotExternalDataVersion,
+      readProjectedAdmission: (generation, read) => readProjectionRecord(this.#readSnapshotConnection, this.#readSnapshotState.projectionRowReads?.admissions, generation, read),
+      admissionHoldsIndexed: () => this.#transactionState.mode === "read" && this.#changePosition.reader !== undefined && this.#readSnapshotState.snapshotExternalDataVersion !== undefined
+        && this.#readSnapshotState.validatedExternalDataVersion === this.#readSnapshotState.snapshotExternalDataVersion,
       updateRunRow: (run) => { this.#runRows.write(run, "update"); },
-      readCommandRow: (commandId) => this.#readCommandRow(commandId),
+      readCommandRow: (commandId) => this.#nativeRows.readCommandRow(commandId),
       ownsCredentialCommandId: (commandId) => this.#credentialCommandIds(commandId),
       assertCommandIdentity: (record, parentCommandId) => { assertCommandIdentity(this.#repositoryConnection, record, parentCommandId); },
       afterAuthorityCommit: (publish) => this.afterAuthorityCommit(publish),
@@ -718,7 +699,7 @@ export class AuthorityDatabase implements Disposable {
   evidenceSchemaHash(owner: EvidenceSchemaOwner, source: unknown, sourceSchemaHash: string, currentSchemaHash: string): string {
     this.#assertOpen();
     if (sourceSchemaHash === currentSchemaHash) return sourceSchemaHash;
-    return this.#withReadSnapshot(() => readEvidenceSchemaHash(this.#database, this.#admission, { owner, source, sourceSchemaHash, currentSchemaHash }));
+    return withReadSnapshot(this.#readSnapshotConnection, () => readEvidenceSchemaHash(this.#database, this.#admission, { owner, source, sourceSchemaHash, currentSchemaHash }));
   }
 
   static inspectStoppedUpgrade(admission: RuntimeAdmission, path: string, processLockRoot: string, clock: Clock,
@@ -841,8 +822,8 @@ export class AuthorityDatabase implements Disposable {
     prepare: sql => this.#database.prepare(sql),
     nativeOpen: () => this.#database.isOpen,
     writableWal: () => readIntPragma(this.#database, "query_only") === 0 && readTextPragma(this.#database, "journal_mode") === "wal",
-    createTimelineQuery: () => createDashboardSnapshotQuery(this.#database, this.#admission.profileBinding, read => this.#withOwnReadSnapshot(() => {
-      this.#validateExternalQuerySources("original");
+    createTimelineQuery: () => createDashboardSnapshotQuery(this.#database, this.#admission.profileBinding, read => withOwnReadSnapshot(this.#readSnapshotConnection, () => {
+      validateExternalQuerySources(this.#readSnapshotConnection, "original");
       return read();
     })),
   };
@@ -903,7 +884,7 @@ export class AuthorityDatabase implements Disposable {
     if (this.#closed) return;
     this.#historyLanes.reader?.close();
     if (this.#historyLanes.readSources.size > 0) throw new Error("dashboard-background-reader-open");
-    if (this.#transactionDepth !== 0) throw new Error("cannot close authority database during a transaction");
+    if (this.#transactionState.depth !== 0) throw new Error("cannot close authority database during a transaction");
     let plannerFailure: { error: unknown } | undefined;
     optimizeOnClose: if (this.#optimizeOnClose && !this.#database.isTransaction) {
       let admitted: boolean;
@@ -950,8 +931,7 @@ export class AuthorityDatabase implements Disposable {
     try { this.#database.close(); }
     catch (error) { this.#failNativeClosure(plannerFailure === undefined ? [error] : [plannerFailure.error, error]); }
     this.#closed = true;
-    this.#statements.clear();
-    this.#tableReadStatements.clear();
+    this.#nativeRows.clear();
     this.#runSummaryConnection.state.summaries = undefined;
     if (owner !== undefined && checkpoint !== undefined) {
       const observation = readStartupFile(this.#path);
@@ -1005,7 +985,7 @@ export class AuthorityDatabase implements Disposable {
     nowMs: () => this.#clock.now().getTime(),
     prepare: sql => this.#database.prepare(sql),
     assertOpen: () => this.#assertOpen(),
-    readSnapshot: read => this.#withReadSnapshot(read),
+    readSnapshot: read => withReadSnapshot(this.#readSnapshotConnection, read),
     authorityReadSnapshot: read => this.withAuthorityReadSnapshot(read),
     readActivity: () => this.readApplicationActivity(),
     failedReadBackAttempts: activity => failedReadBackWriteAttempts(this.#activityReadConnection, activity),
@@ -1015,8 +995,8 @@ export class AuthorityDatabase implements Disposable {
     readSlot: id => this.authority.workerSlots.get(id),
     readManagedReferences: () => this.readManagedArtifactReferences(),
     readArtifactReferences: candidate => readManagedArtifactReferencesFromDatabase(this.#database, this.#admission.artifactRoot, candidate),
-    parseConfigSnapshot: row => this.#parseNativeRow("settings_snapshots", row, ConfigSnapshotRecordSchema),
-    parseDuoLease: row => this.#parseNativeRow("auth_leases", row, DuoCeremonyLeaseRecordSchema),
+    parseConfigSnapshot: row => this.#nativeRows.parseNativeRow("settings_snapshots", row, ConfigSnapshotRecordSchema),
+    parseDuoLease: row => this.#nativeRows.parseNativeRow("auth_leases", row, DuoCeremonyLeaseRecordSchema),
     readRun: id => this.authority.runs.get(id),
     readResult: id => this.authority.runResults.get(id),
   };
@@ -1039,18 +1019,18 @@ export class AuthorityDatabase implements Disposable {
       readRun: id => this.authority.runs.get(id),
       listWriteIntents: runId => this.authority.writeIntents.listByRun(runId),
       readManagedReferences: ref => this.readManagedArtifactReferences(ref),
-      readBundle: bundleId => this.#readRecord("diagnostic_snapshots", bundleId, DiagnosticBundleSchema),
-      parseBundle: row => this.#parseNativeRow("diagnostic_snapshots", row, DiagnosticBundleSchema),
-      write: work => this.#authorityWrite("diagnostic_snapshots", work),
+      readBundle: bundleId => this.#nativeRows.readRecord("diagnostic_snapshots", bundleId, DiagnosticBundleSchema),
+      parseBundle: row => this.#nativeRows.parseNativeRow("diagnostic_snapshots", row, DiagnosticBundleSchema),
+      write: work => authorityWrite(this.#transactionConnection, "diagnostic_snapshots", work),
     }, now);
   }
 
   private classifyFixedLayoutActivation(intent: FixedLayoutActivation, verifiedBackupPath: string, startup = false): "prestate" | "committed" {
     this.#assertOpen();
     return classifyFixedLayoutActivation({
-      admission: this.#admission, database: this.#database, path: this.#path, readSnapshot: work => this.#withReadSnapshot(work),
-      readCommand: id => this.#readRecord("commands", id, CommandRequestSchema),
-      readCommandAudit: id => this.#readRecord("command_audits", id, CommandAuditRecordSchema),
+      admission: this.#admission, database: this.#database, path: this.#path, readSnapshot: work => withReadSnapshot(this.#readSnapshotConnection, work),
+      readCommand: id => this.#nativeRows.readRecord("commands", id, CommandRequestSchema),
+      readCommandAudit: id => this.#nativeRows.readRecord("command_audits", id, CommandAuditRecordSchema),
     }, intent, verifiedBackupPath, startup);
   }
 
@@ -1103,30 +1083,13 @@ export class AuthorityDatabase implements Disposable {
   rebuildRunSearchIndex(input: unknown) { return rebuildRunSearchIndex(this.#runSummaryConnection, input); }
 
   withAuthorityTransaction<Result>(work: (repositories: AuthorityRepositories) => Result): Result {
-    return this.#withTransaction("authority", () => work(this.authority));
+    return withTransaction(this.#transactionConnection, "authority", () => work(this.authority));
   }
 
-  afterAuthorityCommit(publish: () => void): void {
-    if (this.#transactionDepth === 0) {
-      publish();
-      return;
-    }
-    if (this.#transactionMode !== "authority") throw new Error("authority publication requires an authority transaction");
-    this.#authorityCommitCallbacks.push(publish);
-  }
+  afterAuthorityCommit(publish: () => void): void { afterAuthorityCommit(this.#transactionState, publish); }
 
   bindLogPublisher(publish: (mutation: LogMutation) => void, debugAppends?: "writer-thread"): () => void {
-    this.#assertOpen();
-    if (this.#logPublisher !== undefined) throw new Error("log-publisher-already-bound");
-    this.#logPublisher = publish;
-    this.#debugAppendsOwnedByLogWriter = debugAppends === "writer-thread";
-    return () => { if (this.#logPublisher === publish) this.#logPublisher = undefined; };
-  }
-
-  #publishLogAfterCommit(mutation: LogMutation, required = false): void {
-    const publish = this.#logPublisher;
-    if (publish === undefined) { if (required) throw new Error("log-publisher-unavailable"); return; }
-    if (this.#transactionDepth > 0 && this.#transactionMode === "authority") this.#authorityCommitCallbacks.push(() => { publish(mutation); }); else publish(mutation);
+    return bindLogPublisher(this.#transactionConnection, publish, debugAppends);
   }
 
   canonicalPerson(runId: string) { return canonicalPerson(this.#profileCustodyConnection, runId); }
@@ -1138,7 +1101,7 @@ export class AuthorityDatabase implements Disposable {
   nextDuoLeaseExpiry(nowMs: number): number { return nextDuoLeaseExpiry(this.#profileCustodyConnection, nowMs); }
 
   withAuthorityReadSnapshot<Result>(read: () => Result): Result {
-    return this.#withReadSnapshot(read);
+    return withReadSnapshot(this.#readSnapshotConnection, read);
   }
 
   readonly #executionProofConnection: ExecutionProofConnection = {
@@ -1152,7 +1115,7 @@ export class AuthorityDatabase implements Disposable {
   };
   readonly #terminalResultWriter: TerminalResultWriter = {
     prepare: sql => this.#database.prepare(sql),
-    write: (table, work) => this.#authorityWrite(table, work),
+    write: (table, work) => authorityWrite(this.#transactionConnection, table, work),
   };
   readonly #terminalResultProof = { validateContinuation: (envelope: RunRecord["envelope"]) => validateRunContinuation(this.authority, envelope) };
   readonly #storedTerminalDependencyConnection: StoredTerminalDependencyConnection = {
@@ -1163,8 +1126,8 @@ export class AuthorityDatabase implements Disposable {
     readDelegationEvidence: (commandId, visited, cited) => readDelegationInvocationEvidence(this.authority, commandId, visited, cited),
     assertResultMatchesRun: (result, run) => assertResultMatchesRun(this.#terminalResultProof, result, run),
     assertEvidenceOwner: result => assertTerminalEvidenceOwner(this.#database, result),
-    parseCheckpoint: row => this.#parseNativeRow("run_checkpoints", row, RunCheckpointRecordSchema),
-    readCheckpoint: key => this.#readRecord("run_checkpoints", key, RunCheckpointRecordSchema),
+    parseCheckpoint: row => this.#nativeRows.parseNativeRow("run_checkpoints", row, RunCheckpointRecordSchema),
+    readCheckpoint: key => this.#nativeRows.readRecord("run_checkpoints", key, RunCheckpointRecordSchema),
     readGate: (envelope, nodeId) => readContinuationGate(this.authority, envelope, nodeId),
   };
   readonly #crashRecoveryConnection: CrashRecoveryConnection = {
@@ -1178,7 +1141,7 @@ export class AuthorityDatabase implements Disposable {
       writeRunIds: envelope => AuthenticatedRunContinuation.authenticate(repositories, envelope).writeRunIds(),
       exclusiveLeases: repositories.exclusiveSessionLeases,
     })),
-    parseDuo: row => this.#parseNativeRow("auth_leases", row, DuoCeremonyLeaseRecordSchema),
+    parseDuo: row => this.#nativeRows.parseNativeRow("auth_leases", row, DuoCeremonyLeaseRecordSchema),
     writeDuo: lease => writeDuoCeremonyLease(this.#repositoryConnection, lease, "update"),
     assertAuthorizationMatchesRun: assertTerminalAuthorizationMatchesRun,
     assertAuthorizationConsequence: (authorization, run) => assertTerminalAuthorizationConsequence(this.#terminalResultWriter, authorization, run),
@@ -1197,9 +1160,9 @@ export class AuthorityDatabase implements Disposable {
     })),
     readRun: runId => this.#runRows.read(runId),
     writeRun: run => this.#runRows.write(run, "update"),
-    readFailure: id => this.#readRecord("run_failures", id, FailureRecordSchema),
+    readFailure: id => this.#nativeRows.readRecord("run_failures", id, FailureRecordSchema),
     readResult: id => this.authority.runResults.get(id),
-    readLifecycleAudit: id => this.#readRecord("command_audits", id, RunLifecycleCommandAuditRecordSchema),
+    readLifecycleAudit: id => this.#nativeRows.readRecord("command_audits", id, RunLifecycleCommandAuditRecordSchema),
     assertAuthorizationMatchesRun: assertTerminalAuthorizationMatchesRun,
     assertAuthorizationConsequence: (authorization, run) => assertTerminalAuthorizationConsequence(this.#terminalResultWriter, authorization, run),
     assertFailureMatchesRun,
@@ -1245,11 +1208,11 @@ export class AuthorityDatabase implements Disposable {
   readonly #runDeletionFileConnection: RunDeletionFileConnection = {
     prepare: sql => this.#database.prepare(sql),
     admission: () => this.#admission,
-    transactionDepth: () => this.#transactionDepth,
+    transactionDepth: () => this.#transactionState.depth,
     validateRecordSchemas: () => validateAuthorityRecordSchemas(this.#database),
     artifactValues: (table, row) => deletionArtifactValues(this.#database, table, row),
     afterFileRemoved: event => { this.#lifecycleHooks?.afterDeletionFileRemoved?.(event); },
-    write: work => this.#authorityWrite("deleted_runs", work),
+    write: work => authorityWrite(this.#transactionConnection, "deleted_runs", work),
   };
 
   resumeRunDeletionFiles(): number { return resumeRunDeletionFiles(this.#runDeletionFileConnection); }
@@ -1401,397 +1364,99 @@ export class AuthorityDatabase implements Disposable {
     return this.#clock.now().toISOString();
   }
 
-  #validateExternalQuerySources(errorMode: "search-rebuild" | "original" = "search-rebuild", searchValidation: "all" | "progress" | "none" = "all"): void {
-    if (this.#transactionMode === "authority" || this.#transactionMode === "projection") return;
-    const owner = this.#historyLanes.owner;
-    if (owner !== undefined) {
-      owner.withAuthorityReadSnapshot(() => {
-        owner.#validateExternalQuerySources(errorMode, searchValidation);
-        if (owner.getMeta().authorityGeneration !== this.getMeta().authorityGeneration) throw new AuthoritySnapshotChangedError();
-      });
-      return;
-    }
-    const observed = readIntPragma(this.#database, "data_version");
-    const reader = this.#changePosition.reader;
-    if (observed === this.#validatedExternalDataVersion && observed === this.#snapshotExternalDataVersion && reader?.failed === undefined) return;
-    this.#validatedExternalDataVersion = undefined;
-    try {
-      if (reader === undefined) validateAuthorityStore(this.#database, searchValidation);
-      else admitChanges(this.#database, reader, searchValidation, observed);
-    } catch (error) {
-      if (errorMode === "original") throw error;
-      throw new Error("run-search-index-rebuild-required", { cause: error });
-    }
-    const stable = observed === this.#snapshotExternalDataVersion && readIntPragma(this.#database, "data_version") === observed;
-    if (stable && (reader === undefined ? searchValidation !== "none" : searchValidation === "all")) this.#validatedExternalDataVersion = observed;
-  }
+  readonly #readSnapshotConnection: ReadSnapshotConnection = {
+    database: () => this.#database,
+    state: this.#readSnapshotState,
+    transactions: this.#transactionState,
+    historyOwner: () => {
+      const owner = this.#historyLanes.owner;
+      return owner === undefined ? undefined : owner.#readSnapshotConnection;
+    },
+    withAuthorityReadSnapshot: read => this.withAuthorityReadSnapshot(read),
+    authorityGeneration: () => this.getMeta().authorityGeneration,
+    changeReader: () => this.#changePosition.reader,
+    assertOpen: () => this.#assertOpen(),
+    assertAdmissionLive: () => this.#assertAdmissionLive(),
+    isOwnerLost: isWorkerExecutionLost,
+    failNativeClosure: errors => this.#failNativeClosure(errors),
+    clock: () => this.#clock,
+    beginSlowOperation: name => beginSlowOperation(this.#transactionConnection, name),
+    openDelegationSnapshot: () => { this.#delegationReads.openSnapshot(); },
+    closeDelegationSnapshot: () => { this.#delegationReads.closeSnapshot(); },
+    resetLifecycleLookups: () => { this.#lifecycleLookups.reset(); },
+  };
 
-  #prepareChangeLogCommit(mode: "authority" | "projection", searchValidation: "all" | "progress" | "none", insideDataVersion: number): (() => void) | undefined {
-    const reader = this.#changePosition.reader;
-    if (reader === undefined) return undefined;
-    const nowMs = this.#clock.now().getTime();
-    if (mode === "authority" && this.#authorityDirty && (this.#lastChangePruneMs === undefined || nowMs - this.#lastChangePruneMs >= CHANGE_LOG_PRUNE_INTERVAL_MS)) {
-      this.#database.prepare(`DELETE FROM ${CHANGE_LOG_TABLE} WHERE seq<=?`).run(changeLogHighWater(this.#database) - CHANGE_LOG_RETAINED_ENTRIES);
-      this.#lastChangePruneMs = nowMs;
-    }
-    const restart = mode === "projection" && searchValidation === "none" ? reader.settled : undefined;
-    const current = restart === undefined ? reader.failed === undefined && !reader.wholeStore && insideDataVersion === this.#validatedExternalDataVersion
-      : insideDataVersion === restart.dataVersion;
-    const high = changeLogHighWater(this.#database), singleton = readSingletonImage(this.#database);
-    return () => {
-      if (restart !== undefined) Object.assign(reader, { cursor: restart.cursor, failed: undefined, wholeStore: false, settled: undefined });
-      if (current) Object.assign(reader, { cursor: high, singleton });
-      if (restart !== undefined && current) this.#validatedExternalDataVersion = insideDataVersion;
-    };
-  }
-
-  #withTransaction<Result>(mode: "authority" | "projection", work: () => Result, searchValidation: "all" | "progress" | "none" = "all"): Result {
-    if (this.#historyLanes.owner !== undefined) throw new Error("isolated-history-read-only");
-    return withOperationProof(() => {
-      if (this.#transactionDepth === 0) clearOperationProofSlots();
-      this.#assertOpen();
-      if (this.#transactionDepth > 0) {
-        if (this.#transactionMode === "read") throw new Error(`${mode} mutation cannot run inside an authority read snapshot`);
-        if (this.#transactionMode === "projection" && mode === "authority") throw new Error("authority mutation cannot run inside a projection transaction");
-        const savepoint = `authority_nested_${String(this.#savepointSequence += 1)}`;
-        const dirtyBefore = this.#authorityDirty;
-        const callbacksBefore = this.#authorityCommitCallbacks.length;
-        this.#database.exec(`SAVEPOINT ${savepoint}`);
-        this.#transactionDepth += 1;
-        try {
-          const result = work();
-          this.#database.exec(`RELEASE SAVEPOINT ${savepoint}`);
-          return result;
-        } catch (error) {
-          try {
-            this.#database.exec(`ROLLBACK TO SAVEPOINT ${savepoint}`);
-            this.#database.exec(`RELEASE SAVEPOINT ${savepoint}`);
-          } catch (rollback) { this.#failNativeClosure([error, rollback]); }
-          this.#savepointRollbacks += 1;
-          this.#authorityDirty = dirtyBefore;
-          this.#authorityCommitCallbacks.splice(callbacksBefore);
-          throw error;
-        } finally { this.#transactionDepth -= 1; }
+  readonly #transactionConnection: TransactionConnection = {
+    database: () => this.#database,
+    state: this.#transactionState,
+    readState: this.#readSnapshotState,
+    historyOwned: () => this.#historyLanes.owner !== undefined,
+    assertOpen: () => this.#assertOpen(),
+    admitMutation: () => this.#admitMutation(),
+    failNativeClosure: errors => this.#failNativeClosure(errors),
+    isOwnerLost: isWorkerExecutionLost,
+    readSnapshot: read => withReadSnapshot(this.#readSnapshotConnection, read),
+    validateSources: (mode, search) => validateExternalQuerySources(this.#readSnapshotConnection, mode, search),
+    now: () => this.#now(),
+    clock: () => this.#clock,
+    slowOperation: () => this.#slowOperation,
+    authorityGeneration: () => this.getMeta().authorityGeneration,
+    guardLogoutPreimage: () => {
+      if (this.#logoutCustody.batch !== undefined) {
+        assertLogoutBatchPreimage(this.#logoutCustody.batch, this.#path,
+          () => inspectNativeAuthority(this.#database, CURRENT_AUTHORITY_SCHEMA_VERSION).authorityContentFingerprint);
       }
-      const slow = this.#beginSlowOperation(mode === "authority" ? "authority-transaction" : "projection-transaction");
-      let ownerLost = false;
-      try {
-        this.#admitMutation();
-        const witnesses = new Map(outermostOperationProof()?.witnesses);
-        if (mode === "projection") this.#withReadSnapshot(() => { this.#validateExternalQuerySources("original", searchValidation); });
-        this.#snapshotExternalDataVersion = readIntPragma(this.#database, "data_version");
-        try { this.#database.exec("BEGIN IMMEDIATE"); }
-        catch (error) {
-          if (error instanceof Error && "errcode" in error && error.errcode === 5) throw new AuthorityWriterBusyError({ cause: error });
-          throw error;
-        }
-        this.#transactionDepth = 1;
-        this.#transactionMode = mode;
-        this.#authorityDirty = false;
-        let result: Result;
-        try {
-          const search = createRunSearchIndex(this.#database);
-          const priorSearch = search.publication();
-          const insideDataVersion = readIntPragma(this.#database, "data_version");
-          if (this.#logoutCustody.batch !== undefined) {
-            assertLogoutBatchPreimage(this.#logoutCustody.batch, this.#path,
-              () => inspectNativeAuthority(this.#database, CURRENT_AUTHORITY_SCHEMA_VERSION).authorityContentFingerprint);
-          }
-          result = withNativeRecordReadScope(work);
-          if (this.#authorityDirty) {
-            const update = this.#database.prepare("UPDATE database_states SET authority_generation=authority_generation+1,updated_at=?,search_state='invalid',search_generation=NULL WHERE id=1").run(this.#now());
-            if (sqliteChanges(update.changes) !== 1) throw new Error("authority generation singleton is missing");
-            search.publishChanges(this.getMeta().authorityGeneration, this.#now(), priorSearch);
-          }
-          revalidateOperationProof(witnesses);
-          this.#admitMutation();
-          this.#assertOpen();
-          if (this.#logoutCustody.batch !== undefined) {
-            publishLogoutBatchPostimage({ custody: this.#logoutCustody, database: this, path: this.#path }, this.#logoutCustody.batch,
-              () => inspectNativeAuthority(this.#database, CURRENT_AUTHORITY_SCHEMA_VERSION).authorityContentFingerprint);
-            this.#assertOpen();
-          }
-          const settleChangeLog = this.#prepareChangeLogCommit(mode, searchValidation, insideDataVersion);
-          this.#database.exec("COMMIT");
-          if (searchValidation === "none" && this.#changePosition.reader === undefined) this.#validatedExternalDataVersion = this.#snapshotExternalDataVersion;
-          settleChangeLog?.();
-        } catch (error) {
-          try { this.#database.exec("ROLLBACK"); }
-          catch (rollback) { this.#failNativeClosure([error, rollback]); }
-          this.#authorityCommitCallbacks.splice(0);
-          throw error;
-        } finally {
-          clearOperationProofSlots();
-          this.#transactionDepth = 0;
-          this.#transactionMode = undefined;
-          this.#delegationReads.closeTransaction();
-          this.#snapshotExternalDataVersion = undefined;
-          this.#authorityDirty = false;
-          slow.settled();
-        }
-        const callbacks = this.#authorityCommitCallbacks.splice(0);
-        for (const callback of callbacks) callback();
-        return result;
-      } catch (error) {
-        ownerLost = isWorkerExecutionLost(error);
-        throw error;
-      } finally {
-        if (ownerLost) slow.settled(); else slow.finish();
+    },
+    publishLogoutPostimage: () => {
+      if (this.#logoutCustody.batch !== undefined) {
+        publishLogoutBatchPostimage({ custody: this.#logoutCustody, database: this, path: this.#path }, this.#logoutCustody.batch,
+          () => inspectNativeAuthority(this.#database, CURRENT_AUTHORITY_SCHEMA_VERSION).authorityContentFingerprint);
+        this.#assertOpen();
       }
-    });
-  }
-
-  #beginSlowOperation(name: string): { settled(): void; finish(): void } {
-    if (this.#slowOperation === undefined || this.#slowOperationDepth > 0) return { settled() {}, finish() {} };
-    const startedMs = this.#clock.monotonicMs();
-    this.#slowOperationDepth += 1;
-    let settled = false;
-    let finished = false;
-    let durationMs = 0;
-    return {
-      settled: () => {
-        if (settled) return;
-        settled = true;
-        durationMs = this.#clock.monotonicMs() - startedMs;
-        this.#slowOperationDepth -= 1;
-      },
-      finish: () => {
-        if (finished) return;
-        finished = true;
-        if (!settled) {
-          durationMs = this.#clock.monotonicMs() - startedMs;
-          this.#slowOperationDepth -= 1;
-          settled = true;
-        }
-        if (durationMs <= 50) return;
-        this.#slowOperationDepth += 1;
-        try {
-          this.#slowOperation?.({ name, durationMs });
-        } catch { return; } finally {
-          this.#slowOperationDepth -= 1;
-        }
-      },
-    };
-  }
-
-  #readProjectionRecord<Key, Value>(memo: Map<Key, Value> | undefined, key: Key, read: () => Value): Value {
-    if (memo === undefined) return read();
-    this.#assertOpen();
-    const cached = memo.get(key);
-    if (cached !== undefined) return structuredClone(cached);
-    const value = read();
-    if (value !== undefined) memo.set(key, structuredClone(value));
-    return value;
-  }
-
-  #withReadSnapshot<Result>(read: () => Result): Result {
-    const owner = this.#historyLanes.owner;
-    if (owner === undefined || this.#transactionDepth > 0 || owner.#transactionDepth > 0) return this.#withOwnReadSnapshot(read);
-    for (let attempt = 0; attempt < HISTORY_SNAPSHOT_ATTEMPTS; attempt += 1) {
-      const paired = owner.#withOwnReadSnapshot(() => {
-        const { authorityGeneration } = owner.getMeta();
-        return this.#withOwnReadSnapshot(() => this.getMeta().authorityGeneration === authorityGeneration ? { value: read() } : undefined);
-      });
-      if (paired !== undefined) return paired.value;
-    }
-    throw new AuthoritySnapshotChangedError();
-  }
-
-  #withOwnReadSnapshot<Result>(read: () => Result): Result {
-    return withOperationProof(() => {
-      if (this.#transactionDepth > 0) {
-        if (this.#transactionMode === "read") this.#assertAdmissionLive();
-        else this.#assertOpen();
-        return read();
-      }
-      clearOperationProofSlots();
-      this.#assertAdmissionLive();
-
-      const slow = this.#beginSlowOperation("read-snapshot");
-      let ownerLost = false;
-      try {
-        const witnesses = new Map(outermostOperationProof()?.witnesses);
-        this.#snapshotExternalDataVersion = readIntPragma(this.#database, "data_version");
-        this.#database.exec("BEGIN");
-        this.#transactionDepth = 1;
-        this.#transactionMode = "read";
-        this.#projectionRowReads = { admissions: new Map(), runs: new Map(), commands: new Map(), audits: new Map(), settlements: new Map() };
-        this.#delegationReads.openSnapshot();
-        this.#authorityDirty = false;
-        try {
-          this.#assertOpen();
-          if (this.#historyLanes.owner !== undefined) validateHistoryRead(this.#database, readIntPragma(this.#database, "data_version"));
-          const result = withNativeRecordReadScope(read);
-          revalidateOperationProof(witnesses);
-          this.#assertOpen();
-          this.#database.exec("COMMIT");
-          return result;
-        } catch (error) {
-          ownerLost = isWorkerExecutionLost(error);
-          try { this.#database.exec("ROLLBACK"); }
-          catch (rollback) { this.#failNativeClosure([error, rollback]); }
-          throw error;
-        } finally {
-          clearOperationProofSlots();
-          this.#transactionDepth = 0;
-          this.#transactionMode = undefined;
-          this.#delegationReads.closeSnapshot();
-          this.#lifecycleLookups.reset();
-          this.#projectionRowReads = undefined;
-          this.#snapshotExternalDataVersion = undefined;
-          this.#authorityDirty = false;
-          slow.settled();
-        }
-      } finally {
-        if (!ownerLost) slow.finish();
-      }
-    });
-  }
-
-  #authorityWrite<Outcome extends Readonly<{ result: unknown; changes: number }>>(
-    table: AuthorityTableName,
-    operation: () => Outcome,
-  ): Outcome["result"] {
-    if (table === "database_states") throw new Error("database_states is mutated only by the generation and migration protocols");
-    return this.#withTransaction("authority", () => {
-      const outcome = operation();
-      if (outcome.changes > 0) {
-        this.#authorityDirty = true;
-
-      }
-      return outcome.result;
-    });
-  }
-
-  #readCommandRow(commandId: string) {
-    return this.#statements.get`SELECT * FROM commands WHERE id = ${commandId}`;
-  }
-
-  #readRecord<Schema extends z.ZodType>(table: TableName, recordKey: string, schema: Schema): z.output<Schema> | undefined {
-    if (table === "commands") {
-      const row = this.#readCommandRow(recordKey);
-      return row === undefined ? undefined : schema.parse(commandFromRow(row));
-    }
-    if (table === "runs") {
-      const row = this.#statements.get`SELECT * FROM runs WHERE id = ${recordKey}`;
-      if (row === undefined) return undefined;
-      const record = runRecordFromRow(row);
-      return Object.is(schema, RunRecordSchema) ? structuredClone(record) as z.output<Schema> : schema.parse(record);
-    }
-    if (table === "run_results") {
-      const row = readRunSettlementRow(this.#database,recordKey);
-      return row === undefined ? undefined : schema.parse(nativeOrdinaryRecordFromRow("run_results",row));
-    }
-    let statement = this.#tableReadStatements.get(table);
-    if (statement === undefined) {
-      const key = table === "deleted_runs" ? "run_id"
-        : table === "worker_pools" ? "workflow"
-          : table === "auth_leases" ? "credential_key" : "id";
-      statement = this.#database.prepare(`SELECT * FROM ${table} WHERE ${key} = ?`);
-      this.#tableReadStatements.set(table, statement);
-    }
-    const row = statement.get(recordKey);
-    if (row === undefined) return undefined;
-    if (table === "deleted_runs") return schema.parse(deletedRunFromRow(row).receipt);
-    if (table === "artifacts") {
-      const kind = z.object({kind:z.enum(["imported","generated","extracted"])}).parse(row).kind;
-      return schema.parse(kind === "imported" ? importedArtifactFromRow(row) : kind === "generated" ? generatedArtifactFromRow(row) : extractedArtifactFromRow(row));
-    }
-    if (isNativeOrdinaryTable(table)) {
-      const record = nativeOrdinaryRecordFromRow(table,row);
-      if (table === "run_receipts") assertRefreshedReceiptSettlement(this.#database,RunEvidenceReceiptSchema.parse(record),row);
-      if (table === "write_intents") { authenticateStoredWriteResolution(this.#database,record); assertConfirmationPublication(this.#database,recordKey); }
-      if (table === "command_audits") authenticateStoredResolutionAudit(this.#database,record);
-      return table === "run_checkpoints" && Object.is(schema, RunCheckpointRecordSchema)
-        ? structuredClone(record) as z.output<Schema> : schema.parse(record);
-    }
-    throw new Error(`native reader is undefined for ${table}`);
-  }
-
-  #parseNativeRow<Schema extends z.ZodType>(table: NativeOrdinaryTable,row:unknown,schema:Schema):z.infer<Schema> {
-    const record=nativeOrdinaryRecordFromRow(table,row);
-    if(table === "run_receipts") assertRefreshedReceiptSettlement(this.#database,RunEvidenceReceiptSchema.parse(record),row);
-    if(table === "write_intents") { authenticateStoredWriteResolution(this.#database,record); assertConfirmationPublication(this.#database,z.object({writeIntentId:z.string()}).parse(record).writeIntentId); }
-    if(table === "command_audits")authenticateStoredResolutionAudit(this.#database,record);
-    return table === "run_checkpoints" && Object.is(schema, RunCheckpointRecordSchema)
-      ? structuredClone(record) as z.output<Schema> : schema.parse(record);
-  }
-
-  #insertSimpleRecord<Schema extends z.ZodType>(
-    table: Exclude<AuthorityTableName, "database_states">,
-    recordKey: string,
-    input: unknown,
-    schema: Schema,
-    createdAt: string,
-  ): ImmutableInsertResult<z.output<Schema>> {
-    const record = schema.parse(input);
-    const json = canonicalJsonStringify(record);
-    return this.#authorityWrite(table, () => {
-      const existing = this.#readRecord(table, recordKey, schema);
-      if (existing !== undefined) {
-        if (canonicalJsonStringify(existing) !== json) throw new Error(`${table} key ${recordKey} already exists with different content`);
-        return { result: Object.freeze({ state: "existing" as const, record: existing }), changes: 0 };
-      }
-      let columns: Record<string, string | number | null>;
-      if (table === "settings_snapshots") {
-        const snapshot = ConfigSnapshotRecordSchema.parse(record);
-        columns = { id: recordKey, revision: snapshot.revision, fingerprint: snapshot.fingerprint,
-          payload_json: json, captured_at: snapshot.capturedAt };
-      } else if (table === "run_delegations") {
-        const delegation = DelegationManifestSchema.parse(record);
-        columns = { id: recordKey, parent_run_id: delegation.parentRunId, payload_json: json, created_at: createdAt };
-      } else if (table === "gate_results") {
-        const gate = GateResultRecordSchema.parse(record);
-        columns = { id: recordKey, run_id: gate.runId, node_id: gate.nodeId, gate_id: gate.gateId,
-          payload_json: json, created_at: createdAt };
-      } else throw new Error(`native immutable writer is undefined for ${table}`);
-      const result = this.#database.prepare(`INSERT INTO ${table} (${Object.keys(columns).join(",")})
-        VALUES (${Object.keys(columns).map(() => "?").join(",")})`).run(...Object.values(columns));
-      return { result: Object.freeze({ state: "inserted" as const, record }), changes: sqliteChanges(result.changes) };
-    });
-  }
-
-
-
+    },
+    prepareChangeLogCommit: (mode, search, insideVersion) => prepareChangeLogCommit(this.#readSnapshotConnection, mode, search, insideVersion),
+    hasChangeReader: () => this.#changePosition.reader !== undefined,
+    closeDelegationTransaction: () => { this.#delegationReads.closeTransaction(); },
+  };
 
   bindAssistantEpoch(epoch: () => number): void { this.#assistantEpoch = epoch; }
 
   #buildAuthorityRepositories(): AuthorityRepositories {
-    const assistantPorts = { database: this.#database, read: <T>(work: () => T) => this.#withReadSnapshot(work),
-      mutate: <T>(table: AuthorityTableName, work: () => Readonly<{ result: T; changes: number }>) => this.#authorityWrite(table, work),
+    const assistantPorts = { database: this.#database, read: <T>(work: () => T) => withReadSnapshot(this.#readSnapshotConnection, work),
+      mutate: <T>(table: AuthorityTableName, work: () => Readonly<{ result: T; changes: number }>) => authorityWrite(this.#transactionConnection, table, work),
       profileId: () => z.object({ profile_id: z.uuid() }).parse(this.#database.prepare("SELECT profile_id FROM database_states WHERE id=1").get()).profile_id };
     let history: AssistantM1HistoryRepository | undefined, proposals: AssistantProposalRepository | undefined;
     const assistantAppliedEdits = createAssistantAppliedEditRepository(assistantPorts);
     const assistantHistory = () => history ??= createAssistantM1HistoryRepository({ ...assistantPorts, epoch: () => this.#assistantEpoch(),
       afterCommit: publish => { this.afterAuthorityCommit(publish); } });
     const settings = createSettingsActivationRepositories({ database: this.#database,
-      mutate: (work) => this.#authorityWrite("settings", work),
-      readRecord: (table,key,schema) => this.#readRecord(table,key,schema) });
-    const generated = createGeneratedArtifactRepository({ database: this.#database, mutate: (work) => this.#authorityWrite("artifacts", work) });
+      mutate: (work) => authorityWrite(this.#transactionConnection, "settings", work),
+      readRecord: (table,key,schema) => this.#nativeRows.readRecord(table,key,schema) });
+    const generated = createGeneratedArtifactRepository({ database: this.#database, mutate: (work) => authorityWrite(this.#transactionConnection, "artifacts", work) });
     const imports = createImportedArtifactRepositories({ database: this.#database,
-      mutate: (work) => this.#authorityWrite("artifacts", work) });
+      mutate: (work) => authorityWrite(this.#transactionConnection, "artifacts", work) });
     return Object.freeze({
-      assistantModelPreference: createAssistantModelPreferenceRepository({ database: this.#database, read: work => this.#withReadSnapshot(work), mutate: (table, work) => this.#authorityWrite(table, work) }),
-      assistantAuthorization: createAssistantAuthorizationRepository({ database: this.#database, mutate: (table, work) => this.#authorityWrite(table, work) }),
+      assistantModelPreference: createAssistantModelPreferenceRepository({ database: this.#database, read: work => withReadSnapshot(this.#readSnapshotConnection, work), mutate: (table, work) => authorityWrite(this.#transactionConnection, table, work) }),
+      assistantAuthorization: createAssistantAuthorizationRepository({ database: this.#database, mutate: (table, work) => authorityWrite(this.#transactionConnection, table, work) }),
       get assistantHistory() { return assistantHistory(); },
       assistantAppliedEdits,
       get assistantProposals() { return proposals ??= createAssistantProposalRepository({ ...assistantPorts, accepted: assistantHistory() }); },
       assistantChains: createAssistantChainRepository(assistantPorts),
       assistantRunWatches: createAssistantRunWatchRepository(assistantPorts),
       workbooks: createWorkbookLibraryRepository({ database: this.#database,
-        changeKey: () => this.#transactionDepth > 0 && this.#transactionMode !== "read" ? undefined : this.changeKey(),
-        mutate: work => this.#authorityWrite("workbook_library", work),
-        read: work => this.#withReadSnapshot(work) }),
+        changeKey: () => this.#transactionState.depth > 0 && this.#transactionState.mode !== "read" ? undefined : this.changeKey(),
+        mutate: work => authorityWrite(this.#transactionConnection, "workbook_library", work),
+        read: work => withReadSnapshot(this.#readSnapshotConnection, work) }),
       timelineEvents: createTimelineRepository({
         cursorOffset: () => this.#historyLanes.cursorOffset,
         database: this.#database,
-        read: (work) => this.#withReadSnapshot(work),
-        mutate: (work) => this.#authorityWrite("run_evidence", work),
+        read: (work) => withReadSnapshot(this.#readSnapshotConnection, work),
+        mutate: (work) => authorityWrite(this.#transactionConnection, "run_evidence", work),
         assertOwner: (record, appending) => assertTimelineOwner(this.#database, record, appending),
         assertDebugAppend: () => {
-          if (this.#debugAppendsOwnedByLogWriter) throw new Error("debug-log-writer-thread-required");
+          if (this.#transactionState.debugAppendsOwnedByLogWriter) throw new Error("debug-log-writer-thread-required");
         },
-        publishLog: (record, required) => this.#publishLogAfterCommit({ kind: "append", record }, required), publishPrune: pruning => { this.#publishLogAfterCommit({ kind: "prune", ...pruning }); },
+        publishLog: (record, required) => publishLogAfterCommit(this.#transactionState, { kind: "append", record }, required), publishPrune: pruning => { publishLogAfterCommit(this.#transactionState, { kind: "prune", ...pruning }); },
       }),
       ...createRunOutcomeRepositories(this.#repositoryConnection),
       ...createEvidenceReceiptRepositories(this.#repositoryConnection),
@@ -1802,23 +1467,23 @@ export class AuthorityDatabase implements Disposable {
       intakeManifests: imports.manifests,
 
       operatorXlsxExports: generated.exports,
-      failureResolution: createFailureResolutionRepository({ database: this.#database, mutate: (work) => this.#authorityWrite("run_failures", work) }),
+      failureResolution: createFailureResolutionRepository({ database: this.#database, mutate: (work) => authorityWrite(this.#transactionConnection, "run_failures", work) }),
       startPlans: createStartPlanRepository(this.#repositoryConnection),
       duoCeremonyLeases: createDuoCeremonyLeaseRepository(this.#repositoryConnection),
       exclusiveSessionLeases: createExclusiveSessionLeaseRepository({ database: this.#database,
-        read: work => this.#withReadSnapshot(work), mutate: work => this.#authorityWrite("exclusive_session_leases", work) }),
+        read: work => withReadSnapshot(this.#readSnapshotConnection, work), mutate: work => authorityWrite(this.#transactionConnection, "exclusive_session_leases", work) }),
       ocrReviews: createOcrReviewRepository({ database: this.#database,
-        read: work => this.#withReadSnapshot(work), mutate: (table, work) => this.#authorityWrite(table, work) }),
+        read: work => withReadSnapshot(this.#readSnapshotConnection, work), mutate: (table, work) => authorityWrite(this.#transactionConnection, table, work) }),
       workerPools: createWorkerPoolRepository(this.#repositoryConnection),
-      workerSlots: createWorkerSlotRepository({ database: this.#database, mutate: work => this.#authorityWrite("worker_slots", work) }),
+      workerSlots: createWorkerSlotRepository({ database: this.#database, mutate: work => authorityWrite(this.#transactionConnection, "worker_slots", work) }),
       runSessions: createRunSessionRepository(this.#repositoryConnection),
       ...createCommandJournalRepositories(this.#repositoryConnection),
       lifecycleJournal: createLifecycleJournalRepository(this.#repositoryConnection),
       ...createDelegationRepositories(this.#repositoryConnection),
       notifications: createNotificationRepository(this.#repositoryConnection),
       ...createNotificationMetadataRepositories({ database: this.#database, mutate: (table, work) => {
-        if (this.#transactionDepth === 0 || this.#transactionMode !== "authority") throw new Error("notification-metadata-transaction-required");
-        return this.#authorityWrite(table, work);
+        if (this.#transactionState.depth === 0 || this.#transactionState.mode !== "authority") throw new Error("notification-metadata-transaction-required");
+        return authorityWrite(this.#transactionConnection, table, work);
       } }),
       settingsCurrent: settings.settingsCurrent,
       runtimeConfig: settings.runtimeConfig,
