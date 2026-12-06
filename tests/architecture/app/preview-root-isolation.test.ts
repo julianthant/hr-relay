@@ -151,9 +151,15 @@ describe("preview root isolation", () => {
     { title: "rejects a constructing property function in a returned object invoked through a member call",
       suffix: 'import { build } from "./planted-owner.js";\nbuild().open();', expected: [`${at("planted-owner")}: createCredentialStore`],
       modules: { [at("planted-owner")]: "export function build() { const facet = { open: () => createCredentialStore({}) }; return facet; }" } },
-    { title: "rejects a constructing property function passed inline to a module the owner does not import",
+    { title: "rejects a constructing property function passed inline to an imported runner",
       suffix: 'import { boot } from "./planted-owner.js";\nboot();', expected: [`${at("planted-owner")}: createCredentialStore`], modules: {
         [at("planted-owner")]: 'import { run } from "./planted-runner.js";\nexport function boot() { return run({ open: () => createCredentialStore({}) }); }',
+        [at("planted-runner")]: "export function run(deps: { open(): unknown }) { return deps.open(); }" } },
+    { title: "rejects a constructing property function invoked by a runner independent of its builder",
+      suffix: 'import { build } from "./planted-owner.js";\nimport { run } from "./planted-runner.js";\nrun(build());',
+      expected: [`${at("planted-owner")}: createCredentialStore`], modules: {
+        [at("planted-owner")]: "export function build() { return { open: () => createCredentialStore({}) }; }\n"
+          + "export function idle() { return { open: () => createWorkerPool({}) }; }",
         [at("planted-runner")]: "export function run(deps: { open(): unknown }) { return deps.open(); }" } },
   ])("$title", ({ suffix, modules, expected }) => { assert.deepEqual(previewStartupViolations(planted(suffix, modules)), expected); });
 
