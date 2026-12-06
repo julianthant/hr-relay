@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import filesystem, { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buffer } from "node:stream/consumers";
+import { it, vi } from "vitest";
+import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
+import { createContentAddressedArtifactWriter } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
+import {
+  createServerVerifiedArtifactReader,
+  VerifiedArtifactSourceMissingError,
+} from "../../../../src/backend/storage/artifacts/server-verified-artifact-reader.js";
+
+async function artifactFixture() {
+  const root = await mkdtemp(join(tmpdir(), "relay-artifact-envelope-"));
+  const admission = RuntimeAdmission.syntheticRoots(join(root, "state"), join(root, "artifacts"));
+  const writer = createContentAddressedArtifactWriter({ admission });
+  return {
+    admission,
+    writer,
+    async close() {
+      admission.release();
+      await rm(root, { recursive: true, force: true });
+    },
+  };
+}
+
+it("accepts escaped payload bytes across short reads", async () => {
+  const fixture = await artifactFixture();
+  const actualOpen = filesystem.open;
+  let shortReads = 0;
+  try {
+    const bytes = Buffer.from([0xff, 0xff, 0xff, 0xff, 0xff]);
+    const ref = await fixture.writer.put(bytes, { mediaType: "application/octet-stream" });
+    const path = join(fixture.admission.artifactRoot, `${ref.sha256}.artifact`);
+    await writeFile(path, `{"payloadBase64":"\\u002f\\/////8=","ref":${JSON.stringify(ref)}}`);
+    assert.deepEqual(await buffer(await fixture.writer.open(ref)), bytes);
+
+    vi.spyOn(filesystem, "open").mockImplementation(async (...args) => {
+      const handle = await actualOpen(...args);
+      if (args[1] === "wx+") {
+        const read = handle.read.bind(handle);
+        Object.defineProperty(handle, "read", {
+          async value(target: Buffer, offset: number, length: number, position: number) {
+            const result = await read(target, offset, Math.min(length, 7), position);
+            if (result.bytesRead === 7 && length > 7) shortReads += 1;
+            return result;
+          },
+        });
+      }
+      return handle;
+    });
+    syncBuiltinESMExports();
+
+    const reader = createServerVerifiedArtifactReader({ admission: fixture.admission });
+    await reader.verify(ref);
+    assert.ok(shortReads > 1);
+    const beforePrepare = shortReads;
+    const lease = await reader.prepare(ref);
+    try {
+      assert.deepEqual(await buffer(await lease.takeBody()), bytes);
+      assert.ok(shortReads > beforePrepare);
+    } finally {
+      await lease.dispose();
+    }
+  } finally {
+    vi.restoreAllMocks();
+    syncBuiltinESMExports();
+    await fixture.close();
+  }
+});
+
+it("rejects data after base64 padding across artifact reads", async () => {
+  const fixture = await artifactFixture();
+  try {
+    const ref = await fixture.writer.put(Buffer.from("a"), { mediaType: "application/octet-stream" });
+    await writeFile(
+      join(fixture.admission.artifactRoot, `${ref.sha256}.artifact`),
+      JSON.stringify({ ref, payloadBase64: "YQ==Yg==" }),
+    );
+    const reader = createServerVerifiedArtifactReader({ admission: fixture.admission });
+    await assert.rejects(fixture.writer.open(ref), /invalid base64 payload/u);
+    await assert.rejects(reader.verify(ref), /data after base64 padding/u);
+    await assert.rejects(reader.prepare(ref), /data after base64 padding/u);
+  } finally {
+    await fixture.close();
+  }
+});
+
+it("reports a missing artifact before opening scratch state", async () => {
+  const fixture = await artifactFixture();
+  try {
+    const ref = await fixture.writer.put(Buffer.from("absent"), { mediaType: "application/octet-stream" });
+    await rm(join(fixture.admission.artifactRoot, `${ref.sha256}.artifact`));
+    const reader = createServerVerifiedArtifactReader({
+      admission: fixture.admission,
+      injectFault(point) { assert.fail(`unexpected artifact operation: ${point}`); },
+    });
+    await assert.rejects(fixture.writer.open(ref), { code: "ENOENT" });
+    await assert.rejects(reader.verify(ref), VerifiedArtifactSourceMissingError);
+    await assert.rejects(reader.prepare(ref), VerifiedArtifactSourceMissingError);
+  } finally {
+    await fixture.close();
+  }
+});
