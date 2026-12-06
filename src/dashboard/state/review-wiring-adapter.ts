@@ -106,6 +106,7 @@ interface ReviewMemory {
   discardedRecords?: readonly string[];
   binding?: DashboardCommandBinding;
   rowWait?: ReturnType<typeof createRowWait>;
+  heldRevision?: number;
   version: number;
   listeners: Set<() => void>;
   readonly subscribe: (notify: () => void) => () => void;
@@ -169,10 +170,7 @@ export function useOcrReviewEditor(client: DashboardClient, selection: LogSelect
   const { attempt, draft } = memory, page = resource.page, review = page?.ocr, day = binding?.authority.dayState.day;
   const runRevision = page === undefined || page.runId === selection.row.runId ? selection.row.rowRevision : day?.state === "loaded"
     ? day.value.queueSurfaces.find(surface => surface.runId === page.runId && surface.parent?.runId === selection.row.runId)?.rowRevision : undefined;
-  const held = runRevision ?? selection.row.rowRevision;
-  const heldRevision = useRef(held);
-  heldRevision.current = held;
-  useEffect(() => { memory.rowWait?.observe(held); }, [memory, held]);
+  useEffect(() => { memory.heldRevision = runRevision; if (runRevision !== undefined) memory.rowWait?.observe(runRevision); }, [memory, runRevision]);
   useEffect(() => () => memory.rowWait?.stop(), [memory, binding?.scope]);
   const fresh = resource.state === "loaded" && binding?.scope.client === client && day?.state === "loaded"
     && review?.editing?.state === "available" && runRevision !== undefined && review.editing.runVersion === runRevision
@@ -184,7 +182,7 @@ export function useOcrReviewEditor(client: DashboardClient, selection: LogSelect
   const send = useCallback(async (request: CommandRequest, captured?: Pick<ReviewDraft, "fields" | "includes">, check = false) => {
     const start = memory.binding;
     if (start === undefined || start.scope.client !== client || memory.attempt?.state === "pending") return;
-    const actedOn = check ? memory.attempt?.actedOn ?? heldRevision.current : heldRevision.current;
+    const actedOn = check ? memory.attempt?.actedOn ?? memory.heldRevision : memory.heldRevision;
     memory.attempt = { actedOn, request, captured, state: "pending", text: "Pending" };
     publishReview(memory);
     const options = { scope: start.scope, readback: (input: DashboardCommandRequest) => verifyOcrReviewEffect(client, input) };
@@ -218,7 +216,7 @@ export function useOcrReviewEditor(client: DashboardClient, selection: LogSelect
     publishReview(memory);
     if (memory.listeners.size > 0) {
       memory.binding?.feedback(outcome);
-      if (confirmed) (memory.rowWait ??= createRowWait()).wait(actedOn, heldRevision.current, () => {
+      if (confirmed && actedOn !== undefined) (memory.rowWait ??= createRowWait()).wait(actedOn, memory.heldRevision ?? actedOn, () => {
         if (memory.binding?.scope === start.scope) start.authority.dayState.refresh();
       });
     }

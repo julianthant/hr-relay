@@ -194,6 +194,25 @@ it("edits a hosted review as its OCR run and keeps one retained editor across th
   assert.equal(host.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')[1]?.disabled, false);
 });
 
+it("settles a pending batch save on the remounted OCR row that already advanced without reopening the day", async () => {
+  const h = editorWorld(false, true, { parent: parentRow(40), lag: 0 }); let host = await mountEditor(h);
+  const release = h.holdReplies();
+  h.pauseRefresh();
+  await act(async () => changeInput(host, "contact.name", "Batch Edit"));
+  await saveEdits();
+  assert.equal(h.commands.length, 1);
+  await act(async () => root?.unmount()); root = undefined; host.remove();
+  h.showParent(false);
+  host = await mountEditor(h);
+  await act(async () => release());
+  await saveEdits();
+  await act(async () => { await vi.advanceTimersByTimeAsync(ROW_REVISION_WAIT_MS * 2); });
+  assert.equal(h.dayRefreshes(), 0);
+  assert.equal(h.commands.length, 1);
+  assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.value, "Batch Edit");
+  assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.disabled, false);
+});
+
 it("coalesces existing-record edits, confirms revision readback before approval and freezes approved inputs", async () => {
   const h = editorWorld(), host = await mountEditor(h);
   assert.equal([...host.querySelectorAll("button")].some(button => button.textContent === "Add record"), false);

@@ -52,7 +52,7 @@ type RecordedLookup = "recorded" | "missing" | "mismatched-request" | "mismatche
 type OcrReview = NonNullable<ReviewPage["ocr"]>;
 type WorldState = { runVersion: number; page: ReviewPage; delegated: boolean; hosted?: HostedWorld; onParent: boolean;
   commands: CommandRequest[]; recorded: Map<string, { request: CommandRequest; result: CommandResult }>; loseReply: boolean;
-  lookup: RecordedLookup; refresh: () => void; refreshPaused: boolean; dayRefreshes: number };
+  lookup: RecordedLookup; refresh: () => void; refreshPaused: boolean; dayRefreshes: number; replyHeld?: Promise<void> };
 
 function editablePage(state: WorldState, ocr: Omit<OcrReview, "digest"> & { digest: string }): ReviewPage {
   return ReviewPageSchema.parse({ ...state.page, ocr: { ...ocr, editing: { state: "available", runVersion: state.runVersion },
@@ -100,9 +100,13 @@ function commitCommand(state: WorldState, body: unknown) {
   return Response.json(result);
 }
 
-function serveWorld(state: WorldState, url: string, init: RequestInit | undefined) {
+async function serveWorld(state: WorldState, url: string, init: RequestInit | undefined) {
   const path = new URL(url).pathname;
-  if (init?.method === "POST") return commitCommand(state, init.body);
+  if (init?.method === "POST") {
+    const reply = commitCommand(state, init.body);
+    await state.replyHeld;
+    return reply;
+  }
   if (path.endsWith("/review")) return Response.json({ section: "review", payload: state.page });
   if (path.includes("/ocr/commands/")) {
     const value = state.recorded.get(path.split("/").at(-1) ?? ""), lookup = state.lookup;
@@ -136,6 +140,12 @@ function worldHarness(state: WorldState, client: DashboardClient, binding: Dashb
   };
 }
 
+function holdReplies(state: WorldState) {
+  const held = Promise.withResolvers<void>();
+  state.replyHeld = held.promise;
+  return () => { state.replyHeld = undefined; held.resolve(); };
+}
+
 function externalChange(state: WorldState, values: Readonly<Record<string, string>>) {
   const previous = state.page, review = previous.ocr; assert.ok(review);
   const nextRevision = review.revision.revision + 1;
@@ -157,6 +167,6 @@ export function editorWorld(unknownOnce = false, delegated = true, hosted?: Host
   const binding = worldBinding(state, client);
   return { client, binding, commands: state.commands, Harness: worldHarness(state, client, binding), dayRefreshes: () => state.dayRefreshes,
     page: () => state.page, pauseRefresh: () => { state.refreshPaused = true; }, recordedLookup: (mode: RecordedLookup) => { state.lookup = mode; },
-    showParent: (value: boolean) => { state.onParent = value; }, resumeRefresh: () => { state.refreshPaused = false; state.refresh(); },
+    showParent: (value: boolean) => { state.onParent = value; }, holdReplies: () => holdReplies(state), resumeRefresh: () => { state.refreshPaused = false; state.refresh(); },
     externalChange: (values: Readonly<Record<string, string>> = {}) => externalChange(state, values) };
 }

@@ -184,7 +184,11 @@ show Previewing or Previewed, and read-only completions remain Verified. Line cl
 record; keyboard traversal follows the rendered order. Person Lookup members use their served outcome
 words. A line has no Retry control: the failed child's own Logs header uses its served action and
 revision, preserving pending and uncertain command recovery. The canonical OCR Review opens at
-the selected stable record through a lazy read; its source and fields use the existing read-only cards.
+the selected stable record through a lazy read. Its authority is the OCR run: the review is editable
+only while its served editing version matches the OCR run's own row revision in the loaded day, and
+every edit, discard and approval targets that run. The batch and the OCR row share one draft and
+command state for the run, so an unresolved save shows Check result in either place and blocks other
+mutations until it settles.
 
 Retained approved trees authenticate their recorded review, snapshot, member inputs and checkpoints
 without requiring today's execution fingerprint or a previously omitted optional record-ID association.
