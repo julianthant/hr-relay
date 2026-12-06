@@ -12,7 +12,6 @@ import "./hub-shell.css";
 import { useDashboardClient } from '../../state/client-context.js';
 import { FirstScreenRevealedContext, STARTUP_READ_DEADLINE_MS } from '../../app/startup/first-screen.js';
 import { CodeLoading, preloadable } from '../../lib/preloadable.js';
-import { mockParam } from '../../app/mock-surfaces.js';
 import { PanelBoundary } from '../shared/panel-boundary.js';
 import { useAssistantHistory, type AssistantHistory } from '../assistant/assistant-history-model.js';
 import type { AssistantDataTarget, AssistantModelPreferenceView } from '../../../models/dashboard/assistant.js';
@@ -24,10 +23,10 @@ export function HubShell(props: HubShellProps) {
   const client = useDashboardClient();
   useState(() => { assistantOpen.init(false); });
   const revealed = useContext(FirstScreenRevealedContext);
-  useLayoutEffect(() => { if (!revealed && mockParam("assistantOpen") !== "1") assistantOpen.set(false); }, [revealed]);
+  useLayoutEffect(() => { if (!revealed) assistantOpen.set(false); }, [revealed]);
   useEffect(() => { assistantPanel.preload().catch((error: unknown) => { window.reportError(error); }); }, []);
   const opened = useAssistantOpen();
-  const canRead = opened && (revealed || mockParam("assistantOpen") === "1");
+  const canRead = opened && revealed;
   const [everOpened, setEverOpened] = useState(canRead);
   if (canRead && !everOpened) setEverOpened(true);
   // History loads with the dashboard because its notices show on the closed panel; only the model catalog waits for the first open.

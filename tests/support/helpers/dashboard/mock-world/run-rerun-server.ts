@@ -23,7 +23,7 @@ import { FrontendBootstrapWireSchema, type FrontendBootstrapWire } from "../../.
 import { DashboardStreamEnvelopeSchema } from "../../../../../src/models/dashboard/subscription.js";
 import { FIXTURE_BOOTSTRAP } from "./fixture-bootstrap.js";
 import { createFixtureBff } from "../fixture-bff.js";
-import { assertServedBundle, MOCK_DIST_DIR } from "./bundle.js";
+import { assertServedBundle, MOCK_DIST_DIR } from "../served-fixtures/bundle.js";
 import { separationsDescriptor } from "../../registered-workflows.js";
 import { protectedSecretSource } from "../../protected-secret-source.js";
 import { FIXTURE_START_PICKER_BOOTSTRAP } from "./fixture-start.js";
