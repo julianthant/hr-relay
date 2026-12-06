@@ -71,7 +71,7 @@ function reconcileInterruptedRuns(input: RecoveryInput, lock: RuntimeLifetimeLoc
   const notify = (code: CleanupCode, identity: unknown, runId?: string) => appendRecoveryNotification(database.authority, code, identity, clock.now().toISOString(), runId);
 
   try {
-    if (stopped) admission.assertStoppedProfile(admission.machine.maintenanceOperation()); else admission.assertProfileRuntime();
+    if (stopped) admission.stopped.assertStoppedProfile(admission.machine.maintenanceOperation()); else admission.assertProfileRuntime();
     machine.assertLive();
     if (!(lock instanceof RuntimeLifetimeLock)) throw new Error("crash-recovery-lock-required");
     lock.assertHeld();

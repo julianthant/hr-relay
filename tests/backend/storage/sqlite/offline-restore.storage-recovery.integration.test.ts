@@ -35,7 +35,7 @@ function renewAfterRestore(path: string): void {
 function inspectFencedAuthority(path: string) {
   assert.equal(existsSync(join(fixtureFor(path).workspace, ".tracker", "control", "journal.json")), true);
   assert.throws(() => admissionFor(path).assertProfileRuntime(), OfflineMaintenanceOperationUnavailableError);
-  const copy = fixtureFor(path).machine.verifiedReadOnlyCopy(path, createHash("sha256").update(readFileSync(path)).digest("hex"));
+  const copy = fixtureFor(path).machine.copies.verifiedReadOnlyCopy(path, createHash("sha256").update(readFileSync(path)).digest("hex"));
   try {
     const inspection = AuthorityDatabase.stopped.inspectExistingReadOnly(copy, path);
     assert.equal(inspection.schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
@@ -113,7 +113,7 @@ describe("offline exact-backup restore", () => {
     writeFileSync(`${authorityPath}-shm`, "suspect shm bytes", { mode: 0o644 });
 
     const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, admissionFor(root), restoreOptions(root, authorityPath, suspects), async (stagedPath, restoreAdmission) => {
-      const stagedAdmission = admissionFor(stagedPath).stoppedRestoreProjection(stagedPath, restoreAdmission);
+      const stagedAdmission = admissionFor(stagedPath).stopped.stoppedRestoreProjection(stagedPath, restoreAdmission);
       const staged = AuthorityDatabase.stopped.openStoppedRestoreProjection(stagedAdmission, databaseOptions(stagedPath), CLOCK);
       assert.equal("projections" in staged,false);
       assert.deepEqual(staged.authority.commands.get(UUID_1),COMMAND_FIXTURES[0]);

@@ -118,7 +118,7 @@ function closeBackupSource({ admission }: CredentialInventory, source: ReturnTyp
 
 function verifyBackupSourceCopy(inventory: CredentialInventory, sourceInfo: ReturnType<typeof requireStoppedControlProfileInventory>,
   before: ReturnType<typeof inspectAuthorityBackupReadOnly>, backup: Readonly<{ path: string; sha256: string }>): void {
-  const copy = inventory.admission.verifiedReadOnlyCopy(backup.path, backup.sha256);
+  const copy = inventory.admission.copies.verifiedReadOnlyCopy(backup.path, backup.sha256);
   try {
     const observed = inspectAuthorityBackupReadOnly(copy, backup.path, sourceInfo.schemaVersion);
     if (observed.installationId !== sourceInfo.binding.installationId || observed.profileId !== sourceInfo.binding.profileId

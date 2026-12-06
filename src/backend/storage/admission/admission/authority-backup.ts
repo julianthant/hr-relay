@@ -11,7 +11,7 @@ import { stoppedControlBackupPath } from "./path-checks.js";
 function assertStoppedAuthorityBackup(self: RuntimeAdmission, path: string, processLockRoot: string): void {
   const r = recordOf(self);
   if (r.scope === "profile") {
-    self.assertStoppedProfile(self.machine.maintenanceOperation());
+    self.stopped.assertStoppedProfile(self.machine.maintenanceOperation());
     if (resolve(path) !== join(r.stateRoot, "state.db")) throw new Error("profile-maintenance-source-refused");
     const context = self.readInstallationContext();
     if (context === undefined) throw new Error("profile-parent-context-unavailable");

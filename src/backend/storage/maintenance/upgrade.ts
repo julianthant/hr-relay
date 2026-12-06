@@ -47,7 +47,7 @@ function requireStopped(admission:RuntimeAdmission,input:StorageUpgradeInput,_cl
   assertOfflineMaintenanceForProcessRoot(operation, input.processLockRoot);
 }
 export async function backupStoppedAuthority(closure: StoppedBackupClosure, admission:RuntimeAdmission,stateRoot:string,clock:Clock,processLockRoot:string,restore:OfflineMaintenanceOperation, trigger: "schema-migration" | "graceful-drain") {
-  const stopped = requireRuntimeAdmission(admission).forStoppedMaintenance(restore);
+  const stopped = requireRuntimeAdmission(admission).stopped.forStoppedMaintenance(restore);
   const input={stateRoot,processLockRoot,plan:false};
   const verifyHeld=()=>{ admission.machine.assertOfflineMaintenance(restore); assertOfflineMaintenanceForProcessRoot(restore,processLockRoot); assertStoppedBackupClosure(closure,admission,restore); };
   let operationFailure: { error: unknown } | undefined;
@@ -93,7 +93,7 @@ export async function upgradeStorage(browserClosure: ProfileBrowserClosure, admi
   let result: StorageUpgradeReport | undefined;
   let primary: { error: unknown } | undefined;
   try {
-  admission = admission.forStoppedMaintenance(restore);
+  admission = admission.stopped.forStoppedMaintenance(restore);
   requireRuntimeAdmission(admission).checks.assertStateRoot(input.stateRoot);
   admission.checks.assertReadOnlyAuthorityDatabase(path);requireDatabaseSourcePath(path);
   requireStopped(admission,input,clock);

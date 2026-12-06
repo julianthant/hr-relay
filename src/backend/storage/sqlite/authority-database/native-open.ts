@@ -39,12 +39,12 @@ type OpenOptions = z.infer<typeof AuthorityDatabaseOptionsSchema>;
 
 function mutationAdmission(admission: RuntimeAdmission, purpose: NativeOpenPurpose, path: string): () => void {
   return purpose === "stopped-startup-recovery" ? () => admission.profiles.assertStoppedStartupRecoveryDatabase(path)
-    : purpose === "stopped-layout-target" ? () => admission.assertFixedLayoutDatabase(path)
+    : purpose === "stopped-layout-target" ? () => admission.stopped.assertFixedLayoutDatabase(path)
     : purpose === "stopped-layout-source" ? () => { throw new Error("fixed-layout-source-read-only-required"); }
     : purpose === "ordinary" ? () => admission.assertWritable()
     : purpose === "profile-initialization" || purpose === "profile-onboarding-debug" ? () => admission.checks.assertProfileInitialization()
-    : purpose === "stopped-restore-projection" ? () => admission.assertStoppedRestoreProjection(path)
-    : purpose === "stopped-span-root-repair" ? () => admission.assertStoppedProfile(admission.machine.maintenanceOperation())
+    : purpose === "stopped-restore-projection" ? () => admission.stopped.assertStoppedRestoreProjection(path)
+    : purpose === "stopped-span-root-repair" ? () => admission.stopped.assertStoppedProfile(admission.machine.maintenanceOperation())
     : purpose === "stopped-logout-settlement" ? () => { admission.logout.assertPendingLogoutSettlementDatabase(path); }
     : () => { throw new Error("profile-logout-inspection-read-only-required"); };
 }
@@ -54,7 +54,7 @@ function admitPath(admission: RuntimeAdmission, purpose: NativeOpenPurpose, opti
   else if (purpose === "stopped-layout-source") {
     if (options.openMode === "read-write") throw new Error("fixed-layout-source-read-only-required");
     admission.checks.assertReadOnlyAuthorityDatabase(options.path);
-  } else if (purpose === "stopped-layout-target") admission.assertFixedLayoutDatabase(options.path);
+  } else if (purpose === "stopped-layout-target") admission.stopped.assertFixedLayoutDatabase(options.path);
   else if (purpose === "stopped-logout-inspection") {
     if (options.openMode === "read-write") throw new Error("profile-logout-inspection-read-only-required");
     admission.logout.assertPendingLogoutInspectionDatabase(options.path);

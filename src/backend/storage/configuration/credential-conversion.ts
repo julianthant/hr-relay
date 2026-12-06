@@ -140,7 +140,7 @@ function decryptSource(metadata: Readonly<{ nonce: string; tag: string; cipherte
   return decodeSource(Buffer.concat([decipher.update(ciphertext), decipher.final()]));
 }
 
-function readStoppedCredentialKey(source: Extract<ReturnType<RuntimeAdmission["readStoppedControlCredentialInventorySource"]>, { credentialFormat: "legacy" }>) {
+function readStoppedCredentialKey(source: Extract<ReturnType<RuntimeAdmission["stopped"]["readStoppedControlCredentialInventorySource"]>, { credentialFormat: "legacy" }>) {
   const keyPath = join(source.machineRoot, "machine", "credential-keys", `${source.binding.profileId}.json`);
   const keyFile = sourceFile(keyPath, undefined, 4096), raw = decodeSource(keyFile.bytes);
   const inline = StoppedInlineKey.safeParse(raw), metadata = StoppedNativeKey.safeParse(raw);
@@ -163,7 +163,7 @@ function readStoppedCredentialKey(source: Extract<ReturnType<RuntimeAdmission["r
 }
 
 export function assertStoppedCredentialSourceFormat(admission: RuntimeAdmission, claim: StoppedControlProfileInventory): void {
-  const source = admission.readStoppedControlCredentialInventorySource(claim);
+  const source = admission.stopped.readStoppedControlCredentialInventorySource(claim);
   source.assertHeld();
   if (source.credentialFormat !== "legacy") return;
   try { ProtectedEnvelope.parse(decodeSource(sourceFile(join(source.stateRoot, "credentials", "protected.json")).bytes)); }
@@ -172,7 +172,7 @@ export function assertStoppedCredentialSourceFormat(admission: RuntimeAdmission,
 }
 
 export function inspectStoppedCredentialSource(admission: RuntimeAdmission, claim: StoppedControlProfileInventory) {
-  const source = admission.readStoppedControlCredentialInventorySource(claim);
+  const source = admission.stopped.readStoppedControlCredentialInventorySource(claim);
   if (source.credentialFormat !== "legacy") throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
   try {
     source.assertHeld();
@@ -229,7 +229,7 @@ export function inspectStoppedCredentialSource(admission: RuntimeAdmission, clai
   }
 }
 
-function copyInspection(source: ReturnType<RuntimeAdmission["readStoppedControlCredentialInventorySource"]>,
+function copyInspection(source: ReturnType<RuntimeAdmission["stopped"]["readStoppedControlCredentialInventorySource"]>,
   document: CredentialDocument, chatgpt: z.infer<typeof ChatGptCredentialRecordSchema> | undefined,
   keyDocument: ReturnType<typeof credentialKeyCustody.read>, decryptProtected: (bytes: Buffer) => CredentialDocument) {
   const capturedSecrets = [document.record.entries.ucpathUserId?.value, document.record.entries.ucpathPassword?.value,
@@ -249,7 +249,7 @@ function copyInspection(source: ReturnType<RuntimeAdmission["readStoppedControlC
 }
 
 function inspectResumedCredentialSource(admission: RuntimeAdmission, claim: StoppedControlProfileInventory, plan: CanonicalCredentialConversionPlan) {
-  const source = admission.readStoppedControlCredentialInventorySource(claim), records = inspectStoppedCanonicalConversion(admission, claim, plan);
+  const source = admission.stopped.readStoppedControlCredentialInventorySource(claim), records = inspectStoppedCanonicalConversion(admission, claim, plan);
   const document = inspectProtectedSettingsSource(records.protected.value), chatgpt = records.chatgpt.value === null ? undefined : ChatGptCredentialRecordSchema.parse(records.chatgpt.value);
   const paths = join(source.machineRoot, "machine", "credential-keys", `${claim.profileId}.json`), file = sourceFile(paths), inline = StoppedInlineKey.safeParse(decodeSource(file.bytes));
   const metadata = plan.operation.head.key;
@@ -272,7 +272,7 @@ function inspectResumedCredentialSource(admission: RuntimeAdmission, claim: Stop
 }
 
 function inspectCurrentCredentialSource(admission: RuntimeAdmission, claim: StoppedControlProfileInventory) {
-  const source = admission.readStoppedControlCredentialInventorySource(claim), captured = inspectStoppedCurrentCanonicalCredentials(admission, claim);
+  const source = admission.stopped.readStoppedControlCredentialInventorySource(claim), captured = inspectStoppedCurrentCanonicalCredentials(admission, claim);
   const document = inspectProtectedSettingsSource(captured.records.protected.value), chatgpt = captured.records.chatgpt.value === null ? undefined : ChatGptCredentialRecordSchema.parse(captured.records.chatgpt.value);
   return { records: captured.records, retired: captured.retired, copies: copyInspection(source, document, chatgpt, captured.keyDocument,
     bytes => {
@@ -291,7 +291,7 @@ const conversionInventories = new WeakMap<StoppedControlCredentialAttestation, R
 
 export function prepareStoppedCredentialConversion(admission: RuntimeAdmission, claim: StoppedControlProfileInventory,
   assess: (copies: StoppedCredentialCopyInspection) => Readonly<{ revalidate(): () => void; revalidateBeforeKeyIntent(): void }>): StoppedControlCredentialAttestation {
-  const source = admission.readStoppedControlCredentialInventorySource(claim);
+  const source = admission.stopped.readStoppedControlCredentialInventorySource(claim);
   try {
     return withOperationProof(() => {
       const pending = source.pendingPlan();
