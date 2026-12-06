@@ -268,7 +268,9 @@ async function seedFinishedEmergencyContactBatch(env: Awaited<ReturnType<typeof 
     trace.push(`executed:${artifactTrace(env.context)}`);
     const ocrRun = database.authority.runs.listChildren(parentRun.envelope.runId).find(child => child.envelope.workflow === "ocr");
     assert.ok(ocrRun);
-    assert.equal(ocrRun.lifecycle.state, "parked-gate");
+    assert.equal(ocrRun.lifecycle.state, "parked-gate", JSON.stringify({ ocr: ocrRun.lifecycle, failures: database.authority.failures.listByRun(ocrRun.envelope.runId),
+      root: database.authority.runs.get(parentRun.envelope.runId)?.lifecycle, rootFailures: database.authority.failures.listByRun(parentRun.envelope.runId),
+      children: database.authority.runs.listChildren(ocrRun.envelope.runId).map(child => ({ workflow: child.envelope.workflow, lifecycle: child.lifecycle, failures: database.authority.failures.listByRun(child.envelope.runId) })) }));
     approveOcrReview(env, ocrRun, readings);
     for (let step = 0; database.authority.runs.get(parentRun.envelope.runId)?.lifecycle.state !== "terminal"; step += 1) {
       assert.ok(step < 20, "batch must settle");
