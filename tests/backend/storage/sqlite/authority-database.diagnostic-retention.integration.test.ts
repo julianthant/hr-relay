@@ -30,8 +30,6 @@ async function setup() {
   return { fixture, capture, path };
 }
 
-// A peer connection keeps the run's queued row and writes it back just before the sweeper's nth write
-// lock: the run is active again, as a delegation refresh would leave it.
 function peerRequeue(fixture: Awaited<ReturnType<typeof trustWorld>>, runId: string) {
   const peer = new DatabaseSync(fixture.profile.path);
   const row = peer.prepare("SELECT * FROM runs WHERE id = ?").get(runId);
@@ -165,7 +163,6 @@ it("keeps a requeued run's remaining shared bytes when a later due bundle is pur
     fixture.cancel(requeued, 843);
     fixture.cancel(finished, 844);
     fixture.world.clock.advanceWall(31 * DAY_MS);
-    // Lock 3 follows every byte removal of the owner on this code; on per-attachment removal it fell between them.
     peer.beforeLock(3);
 
     fixture.database.sweepOrdinaryDiagnostics(fixture.world.clock.now().toISOString());

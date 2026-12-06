@@ -53,10 +53,8 @@ const BULK_COMMAND = uuidOf(943);
 const RETIRED_OPERATION_BUNDLE = uuidOf(946), CAPTURE_SESSION = uuidOf(947);
 const SCREENSHOT = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aIJ0AAAAASUVORK5CYII=", "base64");
 const CONSOLE = '{"summary":"synthetic capture"}';
-// Control envelopes carry no stored value; every other envelope type the stream contract declares is driven below.
 const CONTROL_ENVELOPES = new Set(["hello", "reset-required", "health"]);
 const PAYLOAD_ENVELOPES = DashboardStreamEnvelopeSchema.options.map(option => option.shape.type.value).filter(type => !CONTROL_ENVELOPES.has(type));
-// Routes whose registered fixture this sweep cannot reach; each still serves no sentinel.
 const UNREACHED_BY_FIXTURE: Readonly<Record<string, string>> = {
   "/api/v1/runs/:runId/ocr/commands/:commandId": "neither fixture run is an OCR run",
   "/api/v1/runs/:runId/ocr/pages/:sourcePage": "neither fixture run is an OCR run",
@@ -120,7 +118,6 @@ async function seedCaptureBundles(database: import("../../../../../src/backend/s
   return { sharedArtifactId: shared.id, retiredArtifactId: retiredOnly.id };
 }
 
-/** One registered run and one run of a workflow this build lacks, its subject, admission, start plan, gate and worker pool planted. */
 function seedMixedRuns(database: import("../../../../../src/backend/storage/sqlite/authority-database.js").AuthorityDatabase,
   clock: ReturnType<typeof manualClock>, config: Readonly<{ configFingerprint: string; configSnapshotId: string }>) {
   const withConfig = (run: RunRecord, input = run.input) => RunRecordSchema.parse({ ...run, input,
@@ -167,7 +164,6 @@ function seedMixedRuns(database: import("../../../../../src/backend/storage/sqli
   timeline.emit(runQueuedSpanEvent({ run: registered, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Registered fixture run" }));
   timeline.emit(runQueuedSpanEvent({ run: retired, actorId: LOCAL_OPERATOR_ACTOR_ID, title: TITLE, subtitle: SUBTITLE }));
   timeline.emit(runQueuedSpanEvent({ run: ended, actorId: LOCAL_OPERATOR_ACTOR_ID, title: TITLE, subtitle: SUBTITLE }));
-  // A terminal retired run whose receipt warning quotes a stored dry-run sample.
   assert.equal(testRunService(database, clock).transition({ commandId: uuidOf(939), runId: ended.envelope.runId, expectedVersion: ended.version,
     lifecycle: { state: "terminal", outcome: "cancelled", endedAt: NOW } }).state, "applied");
   database.authority.evidenceReceipts.insert({ ...receiptWithWarningsOf({ seed: 923, workflow: RETIRED_WORKFLOW, summaries: [`Sweepsentinel sample: emplId = ${INPUT_ID}`] }),
@@ -176,7 +172,6 @@ function seedMixedRuns(database: import("../../../../../src/backend/storage/sqli
   return { registered, retired, ended };
 }
 
-/** A second retired run, admitted after the stream opened so the day sends it as a change. */
 function seedLaterRetiredRun(database: import("../../../../../src/backend/storage/sqlite/authority-database.js").AuthorityDatabase,
   clock: ReturnType<typeof manualClock>, config: Readonly<{ configFingerprint: string; configSnapshotId: string }>): RunRecord {
   const base = runRecordOf({ seed: 922, workflow: RETIRED_WORKFLOW, enqueuedAt: NOW });
@@ -191,7 +186,6 @@ function seedLaterRetiredRun(database: import("../../../../../src/backend/storag
   return later;
 }
 
-/** Read envelopes through the last complete SSE frame in the accumulated stream. */
 function envelopesOf(text: string): readonly Readonly<{ type: string; text: string }>[] {
   const lastBoundary = text.lastIndexOf("\n\n");
   if (lastBoundary === -1) return [];
@@ -213,7 +207,6 @@ it("waits for the terminating blank line before parsing an SSE envelope", () => 
   assert.deepEqual(envelopesOf(`${dataLine}\n`).map(({ type }) => type), ["hello", "snapshot"]);
 });
 
-/** Read the dashboard stream until `done` holds for what arrived, or the deadline passes. */
 async function readStream(url: string, done: (text: string) => boolean, afterOpen: () => Promise<void>): Promise<string> {
   const abort = new AbortController();
   const deadline = setTimeout(() => abort.abort(), 20_000);
@@ -333,7 +326,6 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
     if (match !== null) leaks.push(`${where} (${String(status)}) serves "${match[0]}"`);
   };
 
-  // Each notice, the committed note and the later run's change arrive while the stream is open.
   const notices = [
     { kind: "gate-opened", runId: retiredRunId, workflowId: RETIRED_WORKFLOW, gateId: GATE },
     { kind: "command-refused", commandId: REFUSED_GATE, outcome: "rejected" },
@@ -374,7 +366,6 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
   const notificationIds = [...JSON.stringify(notifications).matchAll(/"notificationId":"([^"]+)"/gu)].map(([, id]) => id);
   assert.ok(notificationIds.length >= notices.length, "the inbox lists every driven notice");
   const population: unknown = await (await fetch(`${origin}/api/v1/reports/activity/population?from=${DAY}&to=${DAY}`)).json();
-  // The population snapshot token, not the nested selection token.
   const populationToken = /"(ap1\.[^"]+)"/u.exec(JSON.stringify(population))?.[1] ?? "absent";
 
   const parameters: Readonly<Record<string, readonly string[]>> = {
@@ -398,10 +389,8 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
     "/api/v1/runs/:runId/rerun-values": ["expectedVersion=1"],
     "/api/v1/runs/:runId/ocr/pages/:sourcePage": ["revision=1"],
   };
-  // The route table, not a hand list: a GET added later is swept by construction.
   const paths = [...new Set(app.routes.filter(route => route.method === "GET" && route.path !== "/events/v1").map(route => route.path))];
   assert.ok(paths.length > 40, `the sweep enumerates the composed route table (${String(paths.length)} GETs)`);
-  // A request reaches its fixture when it answers 2xx with the registered run or worker command its parameters name.
   const markers = [registered.envelope.runId, REGISTERED_WORKER, REGISTERED_BUNDLE];
   const reached = new Set<string>();
   const answers = new Map<string, string[]>();
@@ -424,7 +413,6 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
     }
   }
 
-  // POST exports read the same search snapshot the GET served.
   const searchPage = CrossDateSearchPageSchema.parse(JSON.parse(served.get("GET /api/v1/search?q=")?.body ?? "{}"));
   const selection = { kind: "search", query: { q: "", facets: {} }, snapshot: { ...searchPage.snapshot, generatedAt: searchPage.generatedAt } };
   for (const format of ["csv", "diagnostic"]) {
@@ -434,7 +422,6 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
     inspect(`POST /api/v1/exports/search ${format}`, response.status, body);
     assert.equal(response.status, 200, `search metadata ${format} export answers: ${body.slice(0, 300)}`);
   }
-  // Sweep reads advance the authority generation, so the downloads take a population snapshot of their own.
   const fresh = /"(ap1\.[^"]+)"/u.exec(await (await fetch(`${origin}/api/v1/reports/activity/population?${range}`)).text())?.[1] ?? "absent";
   for (const download of ["/selected", ".csv"]) {
     const where = `GET /api/v1/reports/activity/population${download}?${range}&snapshot=${fresh}`;

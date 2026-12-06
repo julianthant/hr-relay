@@ -12,7 +12,6 @@ import type { AuthorityDatabase } from "../../../storage/sqlite/authority-databa
 
 type Resolve = (workflowId: string) => AnyWorkflowDescriptor | undefined;
 
-/** The systems a workflow and its delegated children open, the set the worker's execution registry admits. */
 function workflowSystems(resolve: Resolve, workflowId: string, systems = new Set<string>(), seen = new Set<string>()): Set<string> {
   const descriptor = resolve(workflowId);
   if (descriptor === undefined || seen.has(workflowId)) return systems;
@@ -22,7 +21,6 @@ function workflowSystems(resolve: Resolve, workflowId: string, systems = new Set
   return systems;
 }
 
-/** The browser controls the dashboard has sent a worker and not yet heard back from. */
 export function createBrowserControlAdmissions() {
   const open = new Map<string, number>();
   return Object.freeze({
@@ -38,11 +36,6 @@ export function createBrowserControlAdmissions() {
   });
 }
 
-/**
- * Server-owned authority for a worker's shared-browser tab or profile discard. The worker must be running and hold either
- * a claimed run, whose retained settings launch the tab, or a browser control the dashboard sent it and still awaits,
- * which uses the active settings. `identity` names that claim or control: the server compares it again after a tab wait.
- */
 export function authorizeWorkflowBrowser(input: Readonly<{
   snapshot(): readonly WorkerMemberView[];
   controlAdmitted(workerId: WorkerId): boolean;
@@ -62,7 +55,6 @@ export function authorizeWorkflowBrowser(input: Readonly<{
       if (!input.controlAdmitted(workerId)) throw new Error("Shared browser worker holds no claim and no admitted control");
       return { config: activeSettingsConfig(input.database.authority), identity: "control" };
     }
-    // Retained snapshots are immutable, so the claim and its settings need no shared read.
     const snapshot = ConfigSnapshotRecordSchema.parse(selectRunSettings(input.database.authority, claimed.run.envelope));
     if (sha256Hex(canonicalJsonStringify(snapshot.config)) !== snapshot.fingerprint) throw new Error("Shared browser run settings are unavailable");
     return { config: StoredConfigSchema.parse(snapshot.config), identity: claims.map(claim => claim.key).join("|") };

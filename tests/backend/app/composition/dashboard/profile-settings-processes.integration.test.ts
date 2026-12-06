@@ -55,7 +55,6 @@ it("leaves a Settings worker commit in the WAL while the dashboard read host own
   assert.equal(result.state, "applied");
   assert.ok(database.authority.commands.get(commandId), "the active database sees the committed command");
 
-  // The immutable view of this fixture reads only the main file, without replaying its WAL.
   const file = pathToFileURL(profile.path);
   file.search = "mode=ro&immutable=1";
   const main = new DatabaseSync(file.href, { readOnly: true });

@@ -18,7 +18,6 @@ import { readStoredRunTitle, storedWorkflowView } from "./stored-run-read.js";
 type ActivityRun = ReturnType<AuthorityDatabase["readActivityRuns"]>[number];
 type ActivitySummaryRun = Omit<ActivityPopulationRun, "shape"> & Pick<RunRecord["envelope"], "shape">;
 
-/** A zone change can shift a local date by at most two days; inspect that bounded edge so it cannot hide a run as zero. */
 function shiftActivityDay(value:string,days:number):string {
   const date=new Date(`${value}T00:00:00.000Z`);
   date.setUTCDate(date.getUTCDate()+days);
@@ -36,7 +35,6 @@ function* activityRunPages(database: AuthorityDatabase, from: string, to: string
   const lower = shiftActivityDay(from, -2), upper = shiftActivityDay(to, 2), limit = 4;
   const inRange = (rows: ActivityRun[]) => rows.filter(row => {
       const { workflow, enqueuedAt } = row.run.envelope;
-      // Separations uses canonical person evidence from inline runs as well.
       if (timeZone === PACIFIC_TIME_ZONE && workflow !== "separations" && !row.topLevel) return false;
       const enqueuedDay = reportDayOf(enqueuedAt);
       const storedDayIsInRange = row.localDay >= from && row.localDay <= to;

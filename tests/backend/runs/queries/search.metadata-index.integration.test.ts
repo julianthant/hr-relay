@@ -85,7 +85,6 @@ it("cold and post-mutation pages read only selected run JSON with large unrelate
       for (let seed = 2001; seed < 2501; seed++) f.db.authority.runs.enqueue(runRecordOf({ seed, workflow: "unrelated-workflow" }));
       for (let seed = 2501; seed < 2505; seed++) f.db.authority.runs.enqueue(runRecordOf({ seed, workflow: "selected-workflow" }));
     });
-    // Fresh authority admission occurs before the first interactive query; no search cache is warmed.
     f.reopen();
     // eslint-disable-next-line @typescript-eslint/unbound-method -- observer restores the original database receiver with call().
     const original = DatabaseSync.prototype.prepare;
@@ -111,7 +110,6 @@ it("cold and post-mutation pages read only selected run JSON with large unrelate
       const next = search.search({ q: "selected-workflow", limit: 2, cursor: first.nextCursor.value });
       const nextReads=observed.reduce((n,row)=>n+row.rows,0);
       assert.equal(next.results.length, 2); assert.equal(nextReads, 2);
-      // Negative control: the same observer catches a deliberately widened reader.
       const raw = new DatabaseSync(f.path);
       try {
         observed.length = 0; raw.prepare("SELECT * FROM runs").all();
@@ -282,7 +280,6 @@ it("counts only the requested scope toward the 10000 metadata bound", async () =
     } finally { raw.close(); }
     for(let publication=f.db.rebuildRunSearchIndex({restart:true,limit:500});publication.state!=="published";publication=f.db.rebuildRunSearchIndex({limit:500}))assert.equal(publication.state,"building");
     f.reopen();
-    // A too-broad selection must stop before any raw source JSON is materialized.
     // eslint-disable-next-line @typescript-eslint/unbound-method -- preserve the database receiver in this observer.
     const prepare=DatabaseSync.prototype.prepare;
     const spy=vi.spyOn(DatabaseSync.prototype,"prepare").mockImplementation(function(this:DatabaseSync,sql:string){
@@ -338,7 +335,6 @@ it("refuses a build-prefix hole whose later build rows a peer logs on different 
       const build = raw.prepare("UPDATE run_search SET metadata_json=json_set(metadata_json,'$.buildGeneration',?) WHERE run_id=?");
       raw.exec("BEGIN");
       build.run(progress.sourceGeneration,runRecordOf({seed:4403}).envelope.runId);
-      // Unrelated entries push the second build row onto the next page.
       raw.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?)
         INSERT INTO authority_changes(table_name,row_key,op,keys_json) SELECT 'commands',json_array('filler-'||i),'update',json_array('command:filler-'||i) FROM n`).run(CHANGE_LOG_PAGE_ENTRIES);
       build.run(progress.sourceGeneration,runRecordOf({seed:4404}).envelope.runId);

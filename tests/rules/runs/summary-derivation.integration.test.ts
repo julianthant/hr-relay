@@ -116,7 +116,7 @@ describe("canonical activity person", () => {
     ] as const;
 
     for(const fixture of cases) {
-      if(fixture.run===undefined)continue; // Missing IDs are proved through the real database below.
+      if(fixture.run===undefined)continue;
       if(fixture.reason==="run-result-identity-mismatch")assert.throws(()=>deriveCanonicalPerson(fixture.run,fixture.result??null),/summary-result-identity-mismatch/u);
       else assert.deepEqual(deriveCanonicalPerson(fixture.run,fixture.result??null),{state:"unavailable",reason:"canonical-result-unavailable"},fixture.name);
     }

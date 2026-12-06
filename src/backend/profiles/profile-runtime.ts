@@ -55,7 +55,6 @@ interface ProfileRuntimeDependencies extends ProfileStorageDependencies {
   }>) => { prepare(): Promise<void>; prepareShutdown(): Promise<void> };
 }
 
-/** The profile runtime's worker pool, or none before the dashboard composition builds it (then no worker process exists). */
 type ProfileWorkerPool = Pick<WorkerPool, "snapshot" | "stopAll">;
 
 export interface ProfileCommandActivity {
@@ -87,7 +86,6 @@ export function composeProfileActivity(input: Readonly<{
   };
   const busy = (includeCommands = true) => activeCustodyCounts(observe(includeCommands)) !== undefined;
   return Object.freeze({
-    /** The same holds hasUnquiescedWork tests, under the shutdown filter once shutdown is requested. */
     busyReason(requestedProfileId: string): string {
       if (requestedProfileId !== profileId) throw new Error("profile-resource-owner-mismatch");
       return drain?.state === "pending" ? "busy-drain-pending" : custodyHoldsReason(observe());
@@ -128,7 +126,6 @@ export function composeProfileActivity(input: Readonly<{
             requireLifecycleApplied(input.lifecycle.pause({ commandId: randomUUID(), runId: run.envelope.runId, expectedVersion: run.version }));
           }
         });
-        // Each child finishes or parks its run and its exit settles it; stopAll owns every wait.
         if ("state" in input.supervisor) {
           if (busy(false)) throw new Error("profile-resource-closure-unproved");
         } else requireStoppedPool(await input.supervisor.stopAll("shutdown"));
@@ -156,7 +153,6 @@ export function composeProfileActivity(input: Readonly<{
             if (current.state !== 'present') throw new Error('profile-run-custody-unavailable');
             if (current.run.lifecycle.state === 'terminal' || current.run.lifecycle.state === 'parked-write') continue;
             if (current.run.cancelRequested === true) continue;
-            // Logout cancels a claimed run that stands alone; any other run pauses, so never-claimed work and run graphs resume after the next sign-in.
             const standalone = current.run.envelope.parent === undefined
               && input.database.authority.runs.listChildren(current.run.envelope.runId).every(child => child.lifecycle.state === 'terminal');
             if (runClaim(current.run) !== undefined && standalone) requireLifecycleApplied(input.lifecycle.transition({ commandId: randomUUID(), runId: current.run.envelope.runId,
@@ -166,7 +162,6 @@ export function composeProfileActivity(input: Readonly<{
           } catch (error) { failures.push(error); }
         }
       } catch (error) { failures.push(error); }
-      // Paused claims settle at their worker's next step boundary before it exits; stopAll owns every wait, as on shutdown.
       try {
         pending.push('state' in input.supervisor
           ? (busy(false) ? Promise.reject(new Error('profile-resource-closure-unproved')) : Promise.resolve())
@@ -374,20 +369,16 @@ export function composeProfileRuntime(dependencies: ProfileRuntimeDependencies, 
     ...(input.onboardingDuo === undefined ? {} : { onboardingDuo: input.onboardingDuo }),
     idleFence: { withIdleProfile: (profileId, body) => {
       const entry = resources.get(profileId)?.ordinary;
-      // A log out still draining this profile is a wait, not a lost session.
       if (entry?.logoutDrain?.state === "pending" || entry?.logoutDrain?.state === "busy") throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_BUSY", { busyCounts: logout.busyCounts(profileId) });
       if (entry === undefined || entry.state !== "open" || entry.preparation !== undefined) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
       const owned = initializeOwners(profileId, entry.admission), context = owned.context, activity = owned.activity;
       if (context === undefined || activity === undefined) throw new RuntimeCustodyUncertainError([new Error("profile-resource-custody-unavailable")]);
-      // The proof and body's hold share one write transaction, so no claim, enqueue or lease commits between them. The swap runs
-      // after this commits, synchronously and under the hold, which every session, context and guarded transaction refuses.
       try {
         return context.database.withAuthorityTransaction(() => {
           activity.assertDuoSwitchIdle(profileId);
           return body();
         });
       } catch (error) {
-        // A held writer lock refuses before the proof runs, so nothing changed and the switch can retry.
         if (error instanceof AuthorityWriterBusyError) throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_BUSY");
         throw error;
       }
@@ -448,7 +439,6 @@ export function composeProfileRuntime(dependencies: ProfileRuntimeDependencies, 
       if (entry === undefined || entry.supervision.state !== "constructing" || entry.activity !== undefined) throw new Error("profile-supervisor-owner-mismatch");
       entry.supervision = { state: "bound", owner: supervisor };
     },
-    /** §6 settlement for one observed exit; during a logout the logout's own settlement covers the runs and leases. */
     workerExited(owner: RuntimeAdmission, member: WorkerPoolMember): void {
       const profileId = owner.profileBinding.profileId, entry = resources.get(profileId)?.ordinary;
       if (entry === undefined || entry.admission !== owner || entry.context === undefined || entry.supervision.state !== "bound") throw new Error("profile-exit-owner-mismatch");

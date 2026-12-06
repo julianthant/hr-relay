@@ -13,7 +13,6 @@ import { systemClock } from "../../src/rules/time/clock.js";
 
 const SCAN_LIMIT_MS = 100;
 const BARRIER_TIMEOUT_MS = 10_000;
-// The worker moves 0 to 1 after opening the snapshot. The host releases it with 2.
 const SCAN_STATE = 0;
 const SCAN_PAUSE_US = 1;
 const CopyProfileSchema = z.enum(["staging", "development"]);
@@ -76,7 +75,6 @@ export function notificationScanBarrier() {
 export const NOTIFICATION_SCAN_BENCH_ENTRY = new URL(import.meta.url);
 runReadLaneWorker();
 
-/** The uncached host round trip, minus the deliberate barrier hold, bounds the transaction including commit. */
 export async function measureNotificationScan(admission: RuntimeAdmission, database: AuthorityDatabase, runs: number) {
   const reader = createTrustRunReader(database);
   const [target] = database.authority.runs.listPage({ offset: 0, limit: 1 });

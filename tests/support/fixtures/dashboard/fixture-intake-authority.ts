@@ -10,7 +10,6 @@ import { createTransactionHistory } from "../../../../src/backend/storage/sqlite
 import { registerQueueRoutes } from "../../../../src/backend/transports/http/routes/queue.js";
 import { sqliteRunReader } from "../../helpers/canonical-run-reader.js";
 import { createBoundProfileFixture, type BoundProfileStorageFixture } from "../../helpers/admission-fixture.js";
-/** Disposable production Intake pipeline. Surrounding dashboard reads use the named fixture server. */
 import { Hono } from "hono";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -105,7 +104,6 @@ export async function createIntakeAuthority(profileFixture: () => Promise<BoundP
   registerQueueRoutes(app, { queue: { day: day => { runtime.projection.ingestFromTimeline(); return runtime.projection.buildDashboardDayWire(day); } },
     startPlans: { plan: forbidden, previewWarnings: forbidden },
   });
-  // This harness starts no executing worker.
   const commands: DashboardCommandService = {
     execute: request => runtime.kernel.execute(request),
     submit: async request => runtime.kernel.execute(request),

@@ -412,11 +412,9 @@ it.each([
     "needs-duo": servedModules.filter(({ descriptor }) => hasBrowsers(descriptor.id)).length } });
 });
 
-/** The header status each seeded state must draw. */
 const HEADER_STATUS: Record<string, string> = { queued: "Queued", running: "Running", cancelling: "Cancelling", "needs-duo": NEEDS_DUO_LABEL,
   paused: "Paused", waiting: "Review", succeeded: "Done", failed: "Failed", cancelled: "Cancelled", "needs-review": "Write parked" };
 
-/** Every generated run reads as a real one: its recorded setup leads its Logs in order, its state card follows, and the header says its state. */
 async function expectTimelines(client: ReturnType<typeof createDashboardClient>, generated: readonly RunRecord[],
   rows: ReadonlyMap<string, Awaited<ReturnType<typeof client.dashboardDay>>["queueSurfaces"][number]>) {
   const panels = new Map<string, Awaited<ReturnType<typeof client.runPanels>>[number]>();
@@ -447,7 +445,6 @@ async function expectTimelines(client: ReturnType<typeof createDashboardClient>,
     assert.ok(descriptor !== undefined, name);
     const noted = steps.flatMap((step, index) => descriptor.timeline.some(group => group.label === step.title) ? [{ index, title: step.title }] : []);
     expect(steps.map(step => step.title), name).not.toContain("Run note");
-    // Every started step has a row under its displayed group, in group order.
     const spanless = new Set<string>(descriptorRuntimeNodes(descriptor).filter(node => node.kind === "gate" || node.kind === "child-run").map(node => node.id));
     const order = projectRunTimeline(descriptor.timeline).filter(group => group.nodes.some(node => !spanless.has(node.id)));
     const positions = noted.map(note => order.findIndex(group => group.label === note.title));
@@ -455,7 +452,6 @@ async function expectTimelines(client: ReturnType<typeof createDashboardClient>,
     expect(positions.every(position => position >= 0), name).toBe(true);
     expect([...positions].sort((left, right) => left - right), name).toEqual(positions);
     if (state === "succeeded") expect(new Set(noted.map(note => note.title)).size, name).toBe(order.length);
-    // Each recorded step is its own row with its title, state and time, even when several share one group.
     const stepRows = steps.flatMap(step => step.entries.flatMap(entry => entry.kind === "note" && / · (Done|Running)$/u.test(entry.message) ? [entry] : []));
     expect(stepRows.every(row => row.time !== "—"), name).toBe(true);
     if (state === "succeeded") expect(stepRows.length, name).toBe(descriptor.timeline.flatMap(group => group.nodes).filter(node => !spanless.has(node.id)).length);
@@ -468,7 +464,6 @@ async function expectTimelines(client: ReturnType<typeof createDashboardClient>,
     else expect(cards, name).toHaveLength(expected);
     if (state === "paused") {
       expect(cards[0]?.title, name).toBe("Run paused");
-      // The pause is recorded after the last finished step, never at the run's start.
       const clock = (time: string | undefined) => Date.parse(`2000-01-01 ${time ?? ""}`);
       const pauseAt = clock(steps[cards[0]?.index ?? -1]?.time);
       const lastRow = stepRows.at(-1);
@@ -482,7 +477,6 @@ async function expectTimelines(client: ReturnType<typeof createDashboardClient>,
   expect(generated.filter(run => run.lifecycle.state === "parked-write").map(run => run.envelope.workflow)).toEqual(["separations"]);
 }
 
-/** Today's sample queue and Sessions show every live state, and every action on them is refused or stays on the card. */
 async function expectLiveSamples(client: ReturnType<typeof createDashboardClient>, generated: readonly RunRecord[], preflight: { mock: { calls: unknown[] } }, clock: Clock) {
   const today = searchPartitionDay(clock.now());
   const live = generated.filter(row => row.displayName?.includes(" today ") === true);
@@ -502,7 +496,6 @@ async function expectLiveSamples(client: ReturnType<typeof createDashboardClient
   expect(new Set(rows.map(row => row.status))).toEqual(new Set(["queued", "running", "cancelling", "awaiting-approval", "blocked", "done", "failed", "cancelled"]));
   for (const workflowId of served) {
     const statuses = rows.filter(row => row.workflowId === workflowId).map(row => row.status);
-    // A browserless workflow has no Duo wait, so it shows exactly one Running row.
     expect(statuses.filter(status => status === "running"), workflowId).toHaveLength(1);
     for (const status of ["queued", "cancelling", "done", "failed", "cancelled"]) expect(statuses, workflowId).toContain(status);
     expect(live.some(row => row.envelope.workflow === workflowId && row.displayName?.endsWith(" needs-duo") === true), workflowId).toBe(hasBrowsers(workflowId));
@@ -522,7 +515,6 @@ async function expectLiveSamples(client: ReturnType<typeof createDashboardClient
   expect(sessions.workers.map(worker => worker.id)).toEqual(expect.arrayContaining(cards.map(card => card.workerId)));
   expect(sessions.workers.find(worker => worker.workflowId === "ucpath-check")?.workflow).toBe("Check in UCPath");
   expect(new Set(cards.map(card => card.state))).toEqual(new Set(["running", "idle", "waiting", "starting", "failed"]));
-  // A stopping worker reads as a real one does: still running its cancelled step, with the stop pending.
   const stopping = cards.filter(card => card.directive === "stop");
   expect(stopping.length).toBeGreaterThan(0);
   for (const card of stopping) {
@@ -550,7 +542,6 @@ async function expectLiveSamples(client: ReturnType<typeof createDashboardClient
       expect(await client.rerunValues(target)).toEqual({ state: "refused", code: "sample-run" });
     }));
   }
-  // The review card's own answers are refused too, before any resolver reads the sample's intent.
   const underReview = live.find(row => row.lifecycle.state === "parked-write");
   assert.ok(underReview?.lifecycle.state === "parked-write");
   for (const type of ["recheck-write", "resolve-write-absent"] as const) {
@@ -577,7 +568,6 @@ async function expectLiveSamples(client: ReturnType<typeof createDashboardClient
     rerunSource: { runId: running.envelope.runId, expectedVersion: running.version, intent: "rerun", selectedStepKeys: ["all"] } })).rejects.toMatchObject({ status: 409, code: "SAMPLE_RUN_REFUSED" });
   expect(preflight.mock.calls).toHaveLength(preflights);
 
-  // Stop on a running card and close on an idle one each remove the card from the served Sessions.
   const scope = { actorId: "local-operator", client, authority: {}, dayRequest: {} };
   const executor = new CommandExecutor(() => scope);
   let snapshot = day;

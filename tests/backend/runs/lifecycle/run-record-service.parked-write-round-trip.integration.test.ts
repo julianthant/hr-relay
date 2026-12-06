@@ -50,7 +50,6 @@ describe("post-fence park → typed outcome arm → typed operator resolution", 
     const resumed = harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
     assert.ok(resumed && resumed.lifecycle.state === "terminal");
     assert.equal(resumed.envelope.startAt, WRITE_FIXTURE_NODE_ID);
-    // The read proof is durable as the transaction outcome.
     const checkpoint = harness.database.authority.runCheckpoints.latest(
       WRITE_FIXTURE_WORKFLOW_ID,
       parked.envelope.itemId,
@@ -189,7 +188,6 @@ describe("post-fence park → typed outcome arm → typed operator resolution", 
     const retained = parkedIntent(harness.database);
     assert.ok(retained.status === "parked" && retained.currentAttemptId === intent.currentAttemptId && retained.recheck === undefined);
 
-    // Change the failure code in the isolated fixture while keeping its run and parked attempt intact.
     {
       using raw = new DatabaseSync(harness.profile.path);
       const guard = raw.prepare("SELECT sql FROM sqlite_schema WHERE name = 'run_failures_evidence'").get();

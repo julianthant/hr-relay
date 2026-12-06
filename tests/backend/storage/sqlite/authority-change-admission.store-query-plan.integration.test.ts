@@ -12,7 +12,6 @@ function normalizeSql(sql: string): string {
 
 const COMMAND_GROUP_READ = /^SELECT id, request_json, parent_id FROM commands WHERE id IN \(SELECT value FROM json_each\(\?1\)\) OR parent_id IN \(SELECT value FROM json_each\(\?1\)\)/u;
 
-/** The sorted command ids each scoped command-group read is bound to while `work` runs, in call order. */
 function commandGroupBindings(work: () => unknown): readonly (readonly string[])[] {
   const bindings: string[][] = [];
   const all = Object.getOwnPropertyDescriptor(StatementSync.prototype, "all");

@@ -25,7 +25,6 @@ const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { vi.restoreAllMocks(); for (const close of cleanups.splice(0).reverse()) await close(); });
 const { openCurrentWorld, takeBackup } = createBackupFixtures(cleanups, clock);
 
-/** A copy that serves an imported archive, and a worker's own connection committing to the same store. */
 async function importedCopy() {
   const source = await openCurrentWorld(), copy = await openCurrentWorld();
   const configSnapshotId = ConfigSnapshotIdSchema.parse(randomUUID());

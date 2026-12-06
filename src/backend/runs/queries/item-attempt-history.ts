@@ -116,14 +116,12 @@ function selectedAbsentOf(runId: string) {
   return { state: "absent" as const, disposition: "absent" as const, runId };
 }
 
-/** Reads same-item lifecycle authority from one generation-bound snapshot. */
 export function createItemAttemptHistoryQuery(input: {
   readonly database: AuthorityDatabase;
   readonly reader: Pick<RunRecordService, "read">;
   readonly descriptors: { resolve(workflowId: string): unknown };
 }) {
   const { database, reader, descriptors } = input;
-  // A retired workflow's runs are served under the neutral ID; only the stored-run boundary sees the stored one.
   const servedWorkflow = (workflowId: WorkflowId) => {
     const view = storedWorkflowView(id => descriptors.resolve(id), workflowId);
     return view.state === "registered" ? workflowId : view.workflowId;

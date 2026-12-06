@@ -8,7 +8,6 @@ import { createBoundProfileFixture } from "../../../support/helpers/admission-fi
 
 type Custody = ReturnType<AuthorityDatabase["readProfileResourceCustody"]>;
 
-/** Signs in on a real bound profile and counts every full custody reading the shutdown takes; closure readings are the ones prepareCurrent takes. */
 async function shutdownWith(closureReading: (reading: Custody, index: number) => Custody) {
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-16T08:00:00.000Z"));
   const runtime = composeProfileRuntime({ admission: f.machine, clock, hostFacts: { primaryDisplay: null } });

@@ -13,7 +13,7 @@ export function bindPreviewRunRead(deps: RunDetailQueryDeps, store: PreviewStore
   const lanes: DashboardReadLanes = {
     ready: Promise.resolve(),
     status: () => ({ walPeakBytes: 0, checkpoints: [], restarts: 0, retryPending: false, bootMs: [] }),
-    close: () => Promise.resolve(), // Preview startup owns and closes the underlying connections.
+    close: () => Promise.resolve(),
     read: async (definition, args, options) => {
       options?.signal?.throwIfAborted();
       if (definition.run === undefined) throw new Error("preview-read-lane-requires-atomic-read");

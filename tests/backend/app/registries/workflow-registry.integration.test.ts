@@ -41,8 +41,6 @@ function definitionEntryIds(definition: typeof WORKFLOW_DEFINITIONS[number]["def
 
 describe("workflow definition registry conformance", () => {
   it("derives the converted population from the one module tuple and refuses a mismatched compiler identity", () => {
-    // Every definition-backed module in the one tuple, in tuple order — the
-    // two acceptance workflows and each converted chunk harness.
     expect(WORKFLOW_DEFINITIONS.map(({ descriptor }) => String(descriptor.id)))
       .toEqual(WORKFLOW_MODULES.filter((module) => "definition" in module).map(({ descriptor }) => String(descriptor.id)));
     expect(WORKFLOW_DEFINITIONS.map(({ descriptor }) => String(descriptor.id)))
@@ -82,12 +80,8 @@ describe("workflow definition registry conformance", () => {
         label: group.label,
         nodes: group.nodes.map(({ id }) => String(id)),
       })), String(descriptor.id)).toEqual(expectedGroups);
-      // Tuple order is presentation authority; the compiled graph is
-      // dependency-topological. Both must contain the exact same tasks.
       expect(descriptor.nodes.map(({ id }) => String(id)).toSorted(), String(descriptor.id))
         .toEqual(expectedTaskIds.toSorted());
-      // Transaction nodes deliberately project a beat for each task contract;
-      // membership stays one workflow entry per graph node.
       expect([...new Set(workflowProjections(descriptor).steps.map(({ nodeId }) => String(nodeId)))]
         .toSorted(), String(descriptor.id)).toEqual(expectedTaskIds.toSorted());
     }
@@ -200,7 +194,6 @@ describe("workflow definition registry conformance", () => {
 
 {
 
-/** Real SQLite summary consumers through their independently composed HTTP/read ports. */
 describe("composed Activity and Queue boundaries", () => {
   it("serves JSON and CSV from the same bounded Activity query and pages Queue independently", async () => {
     const f = await foundationFixture();

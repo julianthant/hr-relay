@@ -131,7 +131,6 @@ it("sweeps diagnostics and requests log pruning daily on an unref'd timer and cl
     timeline = startTimeline(fixture);
     clearInterval(timeline.timelineTimer);
     assert.equal(timeline.diagnosticRetentionTimer.hasRef(), false);
-    // Debug entries keep 7 days, so the startup prune already covers the 30-day-old one; the 30-day note is still inside its window.
     const [startup, ...later] = logs.prunes();
     assert.deepEqual(later, []);
     assert.ok(startup?.kind === "prune" && startup.debugBefore !== undefined && startup.timelineBefore !== undefined);

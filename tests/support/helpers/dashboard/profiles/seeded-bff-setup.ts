@@ -45,26 +45,17 @@ export interface SeededServer {
   readonly baseUrl: string;
   readonly day: string;
   readonly runIds: Readonly<Record<string, string>>;
-  /** Drives scripted runs through the real executor; present only when started with `scriptedRuns`. */
   readonly scripted: ScriptedExecutor;
-  /** One real event at a time on the running server; each returns after the projection has taken it. */
   readonly drive: SeededDrive;
   close(): Promise<void>;
 }
 
 export interface SeededDrive {
-  /** The seeded queued run is claimed and moved to running; answers its run id. */
   startQueuedRun(): string;
-  /** The same start, seen between two production polls: the claim span is folded, the later
-   * transitions are not reconciled, so the run's detail is ahead of its queue row. */
   startQueuedRunAheadOfItsRow(): string;
-  /** The running run's open task span ends; answers its run id. */
   finishRunningStep(): string;
-  /** The running Person Lookup run takes the parked-gate lifecycle at its task node `cross-verify`; answers its run id. */
   parkRunningRunAtGate(): string;
-  /** The running run gets a note and nothing else: no span event, so no queue row moves; answers its run id. */
   addRunningNote(message: string): string;
-  /** A notification is published through the inbox and reaches every open stream. Product app only. */
   publishNotification(sibling?: true): Promise<void>;
 }
 
@@ -112,8 +103,6 @@ seedDateNavigation: typeof DateNavigationServerTypes.seedDateNavigation;
       res.end(Buffer.from(await response.arrayBuffer()));
       return;
     }
-    // SSE and other streaming bodies must be piped, not buffered — awaiting the
-    // full body of an open event stream would never resolve.
     const reader = response.body.getReader();
     const pump = async (): Promise<void> => {
       for (;;) {
@@ -128,10 +117,8 @@ seedDateNavigation: typeof DateNavigationServerTypes.seedDateNavigation;
   }
 
   async function startSeededServer(
-    input: Readonly<{ distDir: string; bundle: MockBundleProof; dateNavigation?: boolean; /** Opt-in: serve the production workflow catalog. */ productApp?: boolean; /** Opt-in, with productApp: Runs of the scripted workflows execute on a script the test holds. */ scriptedRuns?: boolean; /** Opt-in: ordinary settings save for real and ride the stream. */ liveSettings?: boolean; prepareSelection?: (context:{database:AuthorityDatabase;clock:Clock;root:string}) => Promise<Pick<DashboardAppDeps,"activity"|"search"|"xlsxExports"|"searchMetadataExports"> | undefined> }>,
+    input: Readonly<{ distDir: string; bundle: MockBundleProof; dateNavigation?: boolean;   productApp?: boolean;   scriptedRuns?: boolean;   liveSettings?: boolean; prepareSelection?: (context:{database:AuthorityDatabase;clock:Clock;root:string}) => Promise<Pick<DashboardAppDeps,"activity"|"search"|"xlsxExports"|"searchMetadataExports"> | undefined> }>,
   ): Promise<SeededServer> {
-    // Ref frontend-backend-integration: the same working-tree proof the fixture adapter demands —
-    // asserted before any temp root, database or port exists.
     assertServedBundle(input.distDir, input.bundle);
     const held: { profile?: Awaited<ReturnType<typeof createBoundProfileFixture>>; database?: AuthorityDatabase; server?: Server; services?: ReturnType<typeof composeFixtureServices>; workers?: Map<string, WorkerActivity>; primary?: unknown } = {};
     retainedSeededFixtureOwners.add(held);
@@ -143,7 +130,6 @@ seedDateNavigation: typeof DateNavigationServerTypes.seedDateNavigation;
     try { database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 1000, migrationOwner: "mock-seeded-bff" }, clock); }
     catch (error) { held.primary = error; throw retainAuthoritySourceClosure([error], { admission: held }); }
     held.database = database;
-    // Log rows reach the real log files at publish, so the projection, watcher and Run Detail read what production reads.
     const { installationId, profileId } = database.getMeta();
     if (installationId === undefined || profileId === undefined) throw new Error("seeded-log-profile-unbound");
     const logFiles = openLogDatabases(profile.path, stateRoot);
@@ -221,7 +207,6 @@ seedDateNavigation: typeof DateNavigationServerTypes.seedDateNavigation;
       pid: 4242,
     });
 
-    // Scripted runs publish only through the production timeline watcher, composed below.
     const spans: ReturnType<typeof createTimelineEmitter> = input.scriptedRuns === true ? timelineWriter : Object.freeze({
       emit: (event: unknown): void => {
         timelineWriter.emit(event);
@@ -243,7 +228,6 @@ seedDateNavigation: typeof DateNavigationServerTypes.seedDateNavigation;
       scripting: input.scriptedRuns === true ? { profilePath: profile.path, reportWorker: (workerId, activity) => { workers.set(workerId, activity); } } : undefined});
     held.services = services;
     const { app, hub, scripted, notificationInbox } = services;
-    // Refresh the Queue and process facts after the drive commits.
     const settle = <Result>(result: Result): Result => {
       projection.ingestAuthority();
       projection.ingestFromTimeline();
@@ -275,7 +259,6 @@ seedDateNavigation: typeof DateNavigationServerTypes.seedDateNavigation;
     const server: Server = createServer((req, res) => {
       void (async (): Promise<void> => {
         const url = new URL(req.url ?? "/", "http://127.0.0.1");
-        // The real session needs a profile registry, keychain and Duo; the seeded app is served a fixed signed-in state.
         if (url.pathname === "/api/v1/profile/state") {
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify(FIXTURE_ACTIVE_PROFILE_STATE));

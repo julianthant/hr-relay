@@ -19,7 +19,6 @@ const AUDIT_BY_RUN = /\bFROM run_references AS reference JOIN command_audits AS 
 const AUDIT_BY_CHANGED_RUNS = /\bFROM runs AS run\s+WHERE run\.id IN \(SELECT value FROM json_each\(\?\)\)[\s\S]+FROM run_references AS reference JOIN command_audits AS audit[^\n]+\s+WHERE reference\.run_id = run\.id\b/u;
 const scopedAudit = (sql: string) => AUDIT_BY_RUN.test(sql) || AUDIT_BY_CHANGED_RUNS.test(sql);
 const wholeStore = (sql: string) => WHOLE_STORE.test(sql) && !scopedAudit(sql);
-/** The reader's change cursor and its revalidation of the peer's durable evidence row. */
 const LOG_READ = /\bFROM authority_changes WHERE seq>\?/u;
 const PEER_ROW = /^SELECT \* FROM run_evidence WHERE cursor=\?$/u;
 const evidenceRun = runRecordOf({ seed: 7 });

@@ -8,7 +8,6 @@ import { executeSettingsCommand } from "../../../../../src/backend/runs/commands
 import { createSettingsApplicationExecutor } from "../../../../../src/backend/runs/commands/settings-service.js";
 
 import { readSettings } from "../../../../../src/backend/runtime/settings/settings-runtime.js";
-/** Private launch fixture: real SQLite, planner, command kernel, projection and controlled executor. */
 
 import { readFile } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";

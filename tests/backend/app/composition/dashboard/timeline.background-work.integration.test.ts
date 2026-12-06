@@ -721,7 +721,6 @@ it("polls only changed projection inputs, including peer commits, lease expiry a
     expect(projection.generation()).toBe(generation);
     expect(projection.cursor()).not.toBe(beforeRace);
 
-    // The lane's paired history and native snapshots mismatch on one poll: the projection stays live and the next check reads again.
     let mismatched = false;
     poll.mockClear();
     poll.mockImplementationOnce((_read, now) => pollBackground(() => {

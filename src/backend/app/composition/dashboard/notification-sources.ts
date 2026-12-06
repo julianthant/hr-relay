@@ -24,7 +24,6 @@ const NotificationSourceReadSchema = z.strictObject({
   diagnostics: z.array(z.literal("NOTIFICATION_RECEIPT_MISSING")),
 });
 
-/** Private canonical evidence is narrowed here to closed events, never passed to the day wire. */
 export function* scanNotificationSources(database: AuthorityDatabase, reader: Pick<RunRecordService, "list">, unpublishedOnly = false,
   elapsed: Pick<Clock, "monotonicMs"> = systemClock): Generator<void, NotificationSourceRead, void> {
   let deadline = elapsed.monotonicMs() + 8;
@@ -39,7 +38,6 @@ export function* scanNotificationSources(database: AuthorityDatabase, reader: Pi
   const diagnostics: "NOTIFICATION_RECEIPT_MISSING"[] = [];
   const publications = database.authority.notificationPublications.list();
   yield* yieldIfDue();
-  // A failure already published as run-failed keeps that publication; a mismatch never adds a second alert for it.
   const publishedFailed = new Set(publications.flatMap(source => source.event.kind === "run-failed" ? [source.event.failureId] : []));
   const repeated = new Map(publications.flatMap(source => source.event.kind === "repeating-failure" ? [[source.event.failureId, source.event] as const] : []));
   const consumeFailure = (input: unknown, run: RunRecord) => {
@@ -57,7 +55,6 @@ export function* scanNotificationSources(database: AuthorityDatabase, reader: Pi
   };
   let cursor: Parameters<RunRecordService["list"]>[0]["cursor"];
   do {
-    // The lane proves the scan's tables unchanged, so a commit to unrelated tables can advance the cursor generation.
     if (unpublishedOnly && cursor !== undefined) cursor = { ...cursor, generation: database.getMeta().authorityGeneration };
     const page = reader.list({ disposition: "live", limit: unpublishedOnly ? 12 : 1000, ...(cursor === undefined ? {} : { cursor }) });
     if (page.state === "refused") throw new Error("notification-scan-cursor-stale");
@@ -77,7 +74,6 @@ export function* scanNotificationSources(database: AuthorityDatabase, reader: Pi
   const groups = new Map<string, number>();
   for (const failure of [...failures.values()].sort((a, b) => a.occurredAt.localeCompare(b.occurredAt) || a.failureId.localeCompare(b.failureId))) {
     const shared = { runId: failure.runId, workflowId: failure.workflowId, failureId: failure.failureId, failureFingerprint: failure.fingerprint };
-    // One alert per failure: a subject mismatch is the more specific notice of the same failure.
     const mismatch = !publishedFailed.has(failure.failureId) && (failure.code === "SUBJECT_MISMATCH" || (failure.subject?.expected !== undefined && failure.subject.observed !== undefined));
     result.push(observation(mismatch ? { kind: "subject-mismatch", ...shared } : { kind: "run-failed", ...shared, code: failure.code }, failure.failureId, failure.occurredAt));
     const fingerprint = sha256Hex(canonicalJsonStringify({ workflow: failure.workflowId, step: failure.nodeId ?? failure.taskId ?? null, code: failure.code }));
@@ -99,7 +95,6 @@ export function* scanNotificationSources(database: AuthorityDatabase, reader: Pi
 export const notificationSourceScan = defineLaneRead(import.meta.url, "notification-source-scan", {
   lane: "navigation", priority: "background", source: "native", sourceProof: "per-read", args: z.strictObject({}), tables: NOTIFICATION_SOURCE_TABLES,
   chunks({ native }) {
-    // Publication and run membership belong to the native inbox, including on profile copies.
     return scanNotificationSources(native, createTrustRunReader(native), true);
   },
 });
@@ -108,7 +103,6 @@ export function createLaneNotificationSourceReader(lanes: Pick<DashboardReadLane
   let diagnostics: NotificationSourceRead["diagnostics"] | undefined;
   return async () => {
     const previous = diagnostics;
-    // A failed reply may have populated the lane cache without delivering the result.
     diagnostics = undefined;
     const reply = await lanes.read(notificationSourceScan, {}, { signal }).catch((error: unknown) => {
       if (signal?.aborted === true && error === signal.reason) return;
@@ -130,7 +124,6 @@ const lastRead = new WeakMap<AuthorityDatabase, ReturnType<AuthorityDatabase["ca
   diagnostics: NotificationSourceRead["diagnostics"];
 }>();
 
-/** Compositions without a read host, such as seeded services, read the same sources on their own snapshot. */
 export function readNotificationSources(database: AuthorityDatabase, reader: Pick<RunRecordService, "list">): NotificationSourceRead {
   const prior = lastRead.get(database);
   const { position, read } = database.withAuthorityReadSnapshot(() => {

@@ -320,7 +320,6 @@ it("serves run routes and the stream panel through the composed navigation lane"
   const readCaptures = captures.readRunCaptureAvailability;
   vi.spyOn(captures, "readRunCaptureAvailability").mockImplementation((...args) =>
     inCapture.run(true, () => readCaptures(...args)));
-  // Main's background composition fold reads authority on this thread by design; a fold reached from an HTTP request or a panel read is still guarded.
   const inRequest = new AsyncLocalStorage<boolean>();
   vi.spyOn(Server.prototype, "emit").mockImplementation(function (this: Server, event: string | symbol, ...args: unknown[]) {
     const forward = () => EventEmitter.prototype.emit.call(this, event, ...args);
@@ -343,7 +342,6 @@ it("serves run routes and the stream panel through the composed navigation lane"
   };
   const readSnapshot = database.withAuthorityReadSnapshot.bind(database);
   vi.spyOn(database, "withAuthorityReadSnapshot").mockImplementation(read => {
-    // A panel read is guarded even when a background fold started it.
     const guarded = inPanel.getStore() === true || (guardHttp && inBackgroundFold.getStore() !== true);
     if (guarded && inCapture.getStore() !== true) refuse();
     return readSnapshot(read);
@@ -387,7 +385,6 @@ it("serves run routes and the stream panel through the composed navigation lane"
     seen += decoder.decode(chunk.value, { stream: true });
   }
   probePanel = () => { database.withAuthorityReadSnapshot(() => undefined); };
-  // A new run on the open day: main's background fold publishes a snapshot, which re-reads the open run panel.
   const admittedId = randomUUID();
   transactionGuard.mockImplementation(transact);
   transact(({ runs, runStateFacts }) => {
@@ -400,10 +397,8 @@ it("serves run routes and the stream panel through the composed navigation lane"
   probePanel = undefined;
   stream.abort();
   await reader.cancel().catch(() => undefined);
-  // No request-triggered fold was refused above; the one below degrades main, so it runs last.
   assert.notEqual(main.health().state, "degraded");
   guardHttp = true;
-  // Counted around the synchronous fold, so a concurrent background refusal cannot land in it.
   let foldRefusals: number | undefined;
   vi.spyOn(runDetails, "readRunAttemptHistoryBody").mockImplementationOnce(() => {
     const before = refused;

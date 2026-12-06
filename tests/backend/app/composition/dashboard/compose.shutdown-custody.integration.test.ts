@@ -88,7 +88,6 @@ it.each(["Pause all and quit", "SIGINT during logout"] as const)("%s closes and 
       const slow = slowReads();
       interrupt("SIGINT");
       const [response] = await Promise.all([logout.catch((error: unknown) => {
-        // The listener may close this connection while the admitted logout finishes.
         if (!(error instanceof TypeError && error.cause instanceof Error && "code" in error.cause && error.cause.code === "UND_ERR_SOCKET")) throw error;
       }), stopped]);
       if (response) assert.equal(PublicProfileStateSchema.parse(await response.json()).state, "signed-out");
@@ -101,7 +100,6 @@ it.each(["Pause all and quit", "SIGINT during logout"] as const)("%s closes and 
     assert.ok(log.state === "present" && log.records.some(record => record.payload.kind === "debug"
       && record.payload.event.code === "read-snapshot" && record.payload.event.durationMs === 51));
     assert.ok(readdirSync(join(f.stateRoot, "backups", "authority")).some(name => name.endsWith(".shutdown.sqlite.manifest.json")));
-    // The navigation lane starts with the runtime, and search after it; every lane that started released its store before the backup.
     assert.ok(laneSources.retained >= 1);
     assert.equal(laneSources.released, laneSources.retained);
   } finally {

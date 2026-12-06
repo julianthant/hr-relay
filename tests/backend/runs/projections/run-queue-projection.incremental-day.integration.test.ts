@@ -235,7 +235,6 @@ it("shares the parent's review lookup with its member links within each rebuilt 
   const memberRow = patched.queueSurfaces.find(row => row.runId === member.runId);
   assert.ok(parentRow && memberRow?.parent);
   assert.equal(memberRow.parent.panelKind, parentRow.panelKind);
-  // One read supplies the row and one admits the current review evidence.
   assert.equal(warmReads.filter(id => id === target.runId).length, 2);
 });
 

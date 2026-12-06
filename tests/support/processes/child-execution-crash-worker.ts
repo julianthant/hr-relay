@@ -105,7 +105,6 @@ stage = "compose";
   assert.equal(report.closure, "proved");
   admission.release();
   machine.release();
-  // A worker never closes its lifetime listener; exiting releases it.
   process.send?.({ kind: "terminal", closure: report.closure, done: report.outcomes.filter(outcome => outcome.state === "done").length },
     () => { process.exit(); });
 } catch (error) {

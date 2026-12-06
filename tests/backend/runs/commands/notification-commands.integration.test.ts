@@ -13,7 +13,6 @@ const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
 const { _afterEachFixture0, ACTOR, record, harness, command } = createNotificationInboxTestWorld(profileFixtures.create);
 
-/** Clears exactly these rows at these versions, as the bell sends it. */
 const clear = (members: readonly (readonly [string, number])[], actorId = ACTOR) => {
   const sorted = [...members].sort(([x], [y]) => x < y ? -1 : 1).map(([notificationId, expectedVersion]) => ({ notificationId, expectedVersion }));
   return { ...command("notification-clear", 1), target: { actorId, members: sorted, matchingCount: sorted.length } };
@@ -60,7 +59,6 @@ describe("clearing notifications", () => {
 
   it("refuses to clear a notice still waiting on the operator and keeps its state and count", async () => {
     const { database, kernel } = await harness();
-    // A storage notice whose concern cannot be read is still standing: nothing proves it handled.
     const standing = randomUUID();
     database.authority.notifications.create(record({ notificationId: standing, dedupeFingerprint: "3".repeat(64), trigger: "storage", title: "Storage needs attention", count: 4, links: [{ kind: "storage", diagnosticFingerprint: "d".repeat(64) }] }));
     const before = database.authority.notifications.get(standing);

@@ -13,7 +13,6 @@ const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
 afterEach(() => { vi.restoreAllMocks(); });
 
-/** A statement only the whole-store check prepares: its walk over every run row. */
 const WHOLE_STORE_COVERAGE = "SELECT * FROM runs ORDER BY id";
 
 function prepared(work: () => void): readonly string[] {
@@ -45,7 +44,6 @@ async function store(runs = 3) {
   for (let seed = 1; seed <= runs; seed += 1) writer.authority.runs.enqueue(runRecordOf({ seed, workflow: "person-lookup" }));
   const peer = open("change-log-peer");
   const runIds = z.array(z.object({ id: z.string() })).parse(new DatabaseSync(profile.path, { readOnly: true }).prepare("SELECT id FROM runs ORDER BY id").all()).map(({ id }) => id);
-  /** One raw connection's committed edit, as another process writes it. */
   const raw = (sql: string, ...values: string[]) => {
     const database = new DatabaseSync(profile.path);
     try { database.exec("PRAGMA foreign_keys=OFF"); database.prepare(sql).run(...values); } finally { database.close(); }
@@ -102,7 +100,6 @@ describe("authority change log reader", () => {
       const trigger = CHANGE_LOG_MIGRATION.statements.find(statement => statement.startsWith("CREATE TRIGGER run_search_change_update "));
       assert.ok(trigger);
       f.raw(trigger);
-      // The schema matches again, but the edit made while the trigger was gone left no entry: only the whole-store check finds it.
       let refused: string | undefined;
       assert.ok(prepared(() => { refused = refusal(() => f.peer.summaryWorkflows()); }).includes(WHOLE_STORE_COVERAGE));
       assert.match(refused ?? "", /run-search-index-rebuild-required/u);
@@ -181,7 +178,6 @@ describe("authority change log reader", () => {
       };
       f.raw(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<10010)
         INSERT INTO authority_changes(table_name,row_key,op,keys_json) SELECT 'notifications','["absent"]','update','[]' FROM n`);
-      // The seeding writes pruned at this instant already; the next prune is due a minute later.
       f.clock.advanceWall(60_000);
       f.writer.authority.runs.enqueue(runRecordOf({ seed: 50, workflow: "person-lookup" }));
       const pruned = floor();
@@ -214,7 +210,6 @@ describe("authority change log reader", () => {
       const fill = (entries: number) => f.raw(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<${entries})
         INSERT INTO authority_changes(table_name,row_key,op,keys_json) SELECT 'notifications','["absent"]','update','[]' FROM n`);
       fill(20_000);
-      // An enqueue inside the same minute does not prune; it measures how many entries one enqueue appends.
       const measured = high();
       f.writer.authority.runs.enqueue(runRecordOf({ seed: 59, workflow: "person-lookup" }));
       const appended = high() - measured;
@@ -224,7 +219,6 @@ describe("authority change log reader", () => {
       try {
         snapshot.exec("BEGIN");
         const before = count(snapshot, "SELECT count(*) AS n FROM authority_changes");
-        // After the next enqueue the floor lands exactly on the peer's cursor: every entry above it must survive.
         fill(10_000 - appended);
         f.clock.advanceWall(60_000);
         f.writer.authority.runs.enqueue(runRecordOf({ seed: 60, workflow: "person-lookup" }));

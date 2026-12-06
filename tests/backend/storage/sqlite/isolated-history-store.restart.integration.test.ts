@@ -106,7 +106,6 @@ it("reopens both histories after the copy stops mid-run with a checkpoint for an
   expect(() => checkStagedHistory(copy.authorityPath, historyArchivePath(copy.stateRoot), copy.admission.profileBinding))
     .toThrow("isolated-history-local-id-collision: run_checkpoints");
 
-  // Reopen the committed state at the crash boundary, before the run can settle.
   copy.closeDatabase();
   const reopened = AuthorityDatabase.open(copy.admission, {
     path: copy.authorityPath, busyTimeoutMs: 250, migrationOwner: "isolated-history-restart",

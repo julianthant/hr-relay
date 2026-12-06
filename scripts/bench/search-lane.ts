@@ -66,7 +66,6 @@ async function timedHttp(origin: string, path: string, init?: RequestInit) {
   } finally { clearInterval(timer); }
 }
 
-/** The same socket-level scenario runs in CI with a signed-in synthetic profile. */
 export async function measureSearchLaneHttp(input: Parameters<typeof composeShell>[0] & { readLanes: DashboardReadLanes }, repeats: number) {
   const [{ composeShell }, { registerShellRoutes }, { startDashboardHttpServer }, { failureStatus }] = await Promise.all([
     import("../../src/backend/app/composition/dashboard/shell.js"),

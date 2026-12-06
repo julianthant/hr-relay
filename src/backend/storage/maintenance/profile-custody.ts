@@ -14,7 +14,6 @@ type CredentialMembershipCustody = ReturnType<AuthorityDatabase["readProfileReso
 export type BrowserProfileCustody = Pick<CredentialMembershipCustody, "slots" | "configSnapshots">;
 
 export function configuredBrowserRoots(root: string, custody: BrowserProfileCustody, savedBrowserRoot: string): string[] {
-  // Unreferenced historical snapshots carry paths, not custody of another profile's files.
   const historical = custody.configSnapshots.map(snapshot => snapshot.config.paths.browserProfileRoot).filter(path => {
     const child = relative(root, path);
     return child !== "" && child !== ".." && !child.startsWith(`..${sep}`) && !isAbsolute(child);
@@ -27,7 +26,6 @@ export function retainedBrowserProfiles(root: string, custody: BrowserProfileCus
   const profiles = new Map<string, RetainedBrowserProfile>();
   for (const path of configuredBrowserRoots(root, custody, savedBrowserRoot)) assertBrowserRoot(root, path);
   const profileRoot = join(root, "browsers");
-  // Worker profiles are the deterministic w<ordinal>/<system> folders that exist on disk.
   for (const slot of custody.slots) for (const system of BrowserSystemIdSchema.options) {
     const profileDirectory = browserClosure.workerDirectory({ profileRoot, slotOrdinal: slot.ordinal, system });
     if (fileStatus(profileDirectory, true) === undefined) continue;
@@ -74,7 +72,6 @@ export function assertCredentialCopyResourcesClosed(facts: ReturnType<AuthorityD
     || facts.runs.some(run => run.lifecycle.state !== "terminal")) throw new Error("credential-maintenance-custody-unproved");
 }
 
-/** Logout keeps paused runs for the next sign-in; everything else closes as for a credential copy. */
 export function assertLogoutResourcesClosed(facts: ReturnType<AuthorityDatabase["readProfileResourceCustody"]>) {
   assertCredentialCopyResourcesClosed({ ...facts, runs: facts.runs.filter(run => run.pause?.state !== "paused") });
 }

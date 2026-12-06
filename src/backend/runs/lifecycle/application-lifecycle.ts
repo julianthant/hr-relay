@@ -41,7 +41,6 @@ export function createApplicationLifecycle(input: Readonly<{
     scheduled = undefined;
     try {
       snapshot();
-      // A Resume during the quit released its hold: the quit is over, even if another hold has since closed admission.
       if (input.database.authority.runs.quitAdmission() === undefined) return;
       const ready = input.database.readApplicationActivity("non-terminal-runs")
         .every(run => run.lifecycle.state === "parked-write" || runClaim(run) === undefined && run.pause?.state === "paused");

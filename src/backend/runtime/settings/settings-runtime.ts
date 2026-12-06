@@ -16,7 +16,6 @@ import { randomUUID } from "node:crypto";
 import { resolvePersonPreferences } from "../../../models/config/person-preferences.js";
 import { createKeepAwake, type KeepAwakeOptions } from "./keep-awake.js";
 
-/** SQLite is the sole ordinary authority. Revision one exists only before durable settings history. */
 export function readSettings(repositories: AuthorityRepositories): SettingsFileRecord {
   const current = repositories.settingsCurrent.get();
   if (current === undefined) {
@@ -45,7 +44,6 @@ export function readSettings(repositories: AuthorityRepositories): SettingsFileR
   });
 }
 
-/** Boot must not replace a missing active generation when durable Settings or snapshot history remains. */
 export function readBootSettings(repositories: AuthorityRepositories): SettingsFileRecord {
   const record = readSettings(repositories);
   if (repositories.runtimeConfig.get() === undefined
@@ -71,7 +69,6 @@ export function readAdmittedProfileIdentity(machine: RuntimeAdmission, admission
   return ProfileIdentitySchema.parse({ profileId, sessionEpoch: registry.sessionGeneration, displayName: person.timekeeperName, initials: person.timekeeperInitials });
 }
 
-/** Credentials are read at next use; SQLite history never gates availability. */
 export function createCredentialSecretSource(store: Pick<CredentialStore, "read">, identity?: () => ProfileIdentity) {
   return Object.freeze({ read: () => ({ ...store.read(), ...(identity === undefined ? {} : { profileIdentity: identity() }) }) });
 }
@@ -118,20 +115,17 @@ export function createSettingsRuntimeReader(input: Readonly<{
   });
 }
 
-/** The saved record against the active identity. Pure, so a store part read elsewhere resolves here with the host's facts. */
 export function settingsRuntimeStatus(input: Readonly<{ hostFacts: HostConfigFacts; clock: Clock; runtimeStoragePair?: AdmittedRuntimeStoragePair }>,
   record: SettingsFileRecord, active: SettingsRuntimeIdentity): SettingsRuntimeStatus {
   return settingsRuntimeStatusOf(record, active, resolveConfigWithProvenance(record.settings, input.hostFacts, input.clock, input.runtimeStoragePair).fingerprint);
 }
 
-/** The saved record against the active identity, given the record's resolved fingerprint. */
 export function settingsRuntimeStatusOf(record: SettingsFileRecord, active: SettingsRuntimeIdentity, resolvedFingerprint: string): SettingsRuntimeStatus {
   const persisted = settingsRuntimeIdentity(record, resolvedFingerprint);
   return SettingsRuntimeStatusSchema.parse(canonicalJsonStringify(persisted) === canonicalJsonStringify(active)
     ? { state: "current", identity: active } : { state: "restart-required", active, persisted });
 }
 
-/** The caller's SQLite transaction excludes concurrent settings application. */
 export function withCurrentSettings<Result>(
   repositories: AuthorityRepositories,
   expected: Readonly<{ revision: number; settingsFingerprint: string }>,
@@ -144,7 +138,6 @@ export function withCurrentSettings<Result>(
   return work();
 }
 
-/** Dashboard reads follow the committed active identity; saved-only changes remain explicit. */
 export function activeSettingsRuntimeIdentity(repositories: AuthorityRepositories): SettingsRuntimeIdentity {
  const active = repositories.runtimeConfig.get();
  if (active === undefined) throw new Error("settings-runtime-active-missing");
@@ -155,7 +148,6 @@ export function activeSettingsConfig(repositories: AuthorityRepositories) {
  return StoredConfigSchema.parse(selectActiveRunSettings(repositories).config);
 }
 
-/** The profile cancellation registry drains this observer before closing its authority. */
 export function startSettingsKeepAwake(input: KeepAwakeOptions & Readonly<{
   database: AuthorityDatabase;
 }>) {
@@ -165,7 +157,6 @@ export function startSettingsKeepAwake(input: KeepAwakeOptions & Readonly<{
   let lastObservation: { key: string; needed: boolean } | undefined;
   const observe = async (): Promise<void> => {
     if (closing !== undefined) return;
-    // A peer commit during the snapshot leaves this key stale, so the next tick reads again.
     const key = JSON.stringify(database.changeKey());
     if (lastObservation?.key !== key) {
       const needed = database.withAuthorityReadSnapshot(() => {

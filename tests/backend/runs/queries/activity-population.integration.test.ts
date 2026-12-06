@@ -37,7 +37,6 @@ import { ActivityPopulationSelectionSchema } from "../../../../src/models/dashbo
 import { DASHBOARD_SLICE_READS_ENTRY, heldActivityRead, sliceBarrier } from "../../../support/fixtures/backend/dashboard-slice-reads.js";
 import { SERVER_REGISTRY } from "../../../../src/backend/app/registries/workflow-registry.js";
 
-// The dashboard read lane resolves against the production registry; direct reads must agree with it.
 const registered = { resolve: (id: string) => SERVER_REGISTRY[id]?.descriptor };
 
 const range = { from: "2026-10-01", to: "2026-10-01" };
@@ -205,7 +204,6 @@ describe("selected Analytics population", () => {
     f.database.authority.runStateFacts.admit(run.envelope.runId,
       { kind: "admitted", actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Synthetic admitted title", subtitle: null });
     f.publish();
-    // Admit the fixture's writes before tracing the population's source queries.
     f.database.summaryWorkflows();
     const { value, statements } = traceSqliteStatements(() => f.service.read(range));
     expect(value.population.map(row => row.title)).toEqual(["Synthetic admitted title"]);
@@ -296,7 +294,6 @@ describe("selected Analytics population", () => {
         payload: { kind: "span", event },
       }));
     }
-    // Admit the raw fixture writes before tracing the report's source queries.
     f.database.summaryWorkflows();
     const { value: report, statements } = traceSqliteStatements(() => queryActivitySummaries(f.database, { from: "2026-10-01", to: "2026-10-02", generatedAt: at }, {
       descriptors: { resolve: workflow => workflow === "person-lookup" ? personLookupDescriptor : undefined },

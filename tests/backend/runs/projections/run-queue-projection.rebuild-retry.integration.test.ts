@@ -357,7 +357,6 @@ it("shares an unchanged day across a GET and stream connects and refreshes it wh
       const connection = await hub.connect({ day: DAY });
       const snapshot = connection.initial.find(event => event.type === "snapshot");
       assert.ok(snapshot);
-      // Each fresh connection mints its own cursor; the reused day is stamped with it.
       assert.equal(JSON.stringify(snapshot.payload), JSON.stringify({ ...firstWire, snapshotCursor: snapshot.cursor }));
       connection.close();
     }

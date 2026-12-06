@@ -75,7 +75,6 @@ it("uses the real fixed-1GiB repository boundary once per unique digest and publ
     const prepared = await f.service.prepare(f.request());
     const unit = 32 * 1024 * 1024;
     for (let index = 0; index < 32; index++) {
-      // Strict metadata isolates admission arithmetic; the physical-cap proof uses real captured files.
       const attachment = DiagnosticAttachmentSchema.parse({ kind: "screenshot", artifactId: randomUUID(), digest: String(index + 1).padStart(64, "0"),
         byteLength: index === 31 ? unit - f.request().attachments[0].bytes.byteLength : unit,
         mediaType: "image/png" as const, width: 1, height: 1, sensitivity: "restricted" });

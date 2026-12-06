@@ -181,7 +181,6 @@ it("refuses Pause all when a scalar terminal state conceals a queued run", async
   }
 });
 
-/** A Pause all and quit accepted over one claimed run that has not reached its step boundary and one queued run. */
 async function pendingQuitWorld(queueError?: Error) {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   cleanups.push(() => { vi.useRealTimers(); });
@@ -273,7 +272,6 @@ it("does not quit for a released Pause all and quit when a logout hold takes adm
   const paused = f.database.authority.runs.get(waiting.envelope.runId); assert.ok(paused?.pause?.state === "paused");
   assert.equal(f.service.resumePaused({ commandId: "a1000000-0000-4000-8000-000000000011", runId: waiting.envelope.runId, expectedVersion: paused.version }).state, "applied");
 
-  // Logout takes admission and quiesces every run before the quit observer polls again.
   f.database.authority.runs.holdAdmission({ commandId: "a1000000-0000-4000-8000-000000000012", runtimeGeneration: runtime.generation, reason: "logout" });
   const resumed = f.database.authority.runs.get(waiting.envelope.runId); assert.ok(resumed);
   assert.equal(f.service.pause({ commandId: "a1000000-0000-4000-8000-000000000013", runId: waiting.envelope.runId, expectedVersion: resumed.version }).state, "applied");
@@ -303,7 +301,6 @@ it("withdraws every pending pause and ends the quit when the operator resumes al
   }
   assert.equal(f.database.authority.runs.admission().state, "open");
   assert.deepEqual([lifecycle.snapshot().state, lifecycle.snapshot().pause], ["ready", "running"]);
-  // The worker that already stopped its step for the withdrawn pause releases the run unpaused.
   assert.equal(acknowledgeStuck("a1000000-0000-4000-8000-000000000014"), "applied");
   const released = f.database.authority.runs.get(stuck.envelope.runId); assert.ok(released);
   assert.deepEqual([released.lifecycle.state, released.pause], ["queued", undefined]);
