@@ -275,7 +275,7 @@ it.each([[0, false], [1, true]] as const)("edits a review hosted on a parent row
   await act(async () => changeInput(host, "contact.name", "Hosted Edit")); await saveEdits();
   assert.deepEqual(h.commands.map(request => request.family === "ocr-review" ? request.target.runId : request.family), disabled ? [] : [SOURCE_RUN_ID]);
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.disabled, disabled);
-  assert.equal(button(host, "Approve records").disabled, disabled);
+  assert.equal(host.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')[1]?.disabled, disabled);
 });
 
 it("coalesces existing-record edits, confirms revision readback before approval and freezes approved inputs", async () => {
