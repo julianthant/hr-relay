@@ -623,7 +623,6 @@
     "tests/support/processes/credential-source-retention-worker.ts": 2,
     "tests/support/processes/startup-upgrade-retention-cases.ts": 1,
     "tests/workflows/crm-doc-download/workflow.integration.test.ts": 1,
-    "tests/workflows/emergency-contact/workflow.member-retry.integration.test.ts": 2,
     "tests/workflows/i9-check-start/workflow.integration.test.ts": 2,
     "tests/workflows/i9-check/workflow.manual-entry.integration.test.ts": 1,
     "tests/workflows/person-lookup/workflow.scenarios.integration.test.ts": 1,
