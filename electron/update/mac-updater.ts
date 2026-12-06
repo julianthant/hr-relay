@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { macBundleIdentity, MacUpdateLaunchSchema } from "./mac-installer.js";
-import { installedMacBundle, MacUpdateLocationError, macReleaseUrl, prepareMacUpdate, ReleaseUnavailableError, type StagedMacUpdate } from "./mac-release.js";
+import { carriesLoopbackFeedMarker, installedMacBundle, MacUpdateLocationError, macReleaseUrl, prepareMacUpdate, ReleaseUnavailableError, type StagedMacUpdate } from "./mac-release.js";
 import { clearMacUpdateMarker, writeMacUpdateMarker } from "./mac-update-marker.js";
 
 export { reportMacUpdateReady, UPDATE_READY_SWITCH, UPDATE_ROLLBACK_SWITCH } from "./mac-installer.js";
@@ -78,7 +78,7 @@ export class MacUpdater {
     if (process.arch !== "arm64" && process.arch !== "x64") return;
     const { executable, version, resources } = this.#host;
     const { signal } = this.#cancel;
-    const releaseUrl = macReleaseUrl(process.argv);
+    const releaseUrl = macReleaseUrl({ argv: process.argv, loopbackFeed: await carriesLoopbackFeedMarker(resources) });
     const bundle = await installedMacBundle(executable, version, signal);
     const installedIdentity = await macBundleIdentity(bundle);
     const publicKey = createPublicKey(await readFile(join(resources, "release-signing-ed25519.pub.pem")));

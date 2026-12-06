@@ -17,9 +17,10 @@ const BUNDLE_ID = "io.github.julianthant.hr-relay";
 const RELEASE_URL = "https://github.com/julianthant/hr-relay/releases/latest/download/";
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "[::1]", "localhost"]);
 const UPDATE_FEED_SWITCH = "--relay-update-feed=";
+export const LOOPBACK_FEED_MARKER = "loopback-update-feed";
 
 export type MacArchitecture = "arm64" | "x64";
-type FetchAsset = (url: URL, options: { signal: AbortSignal }) => Promise<Response>;
+type FetchAsset = (url: URL, options: { signal: AbortSignal; redirect: RequestRedirect }) => Promise<Response>;
 interface ReleaseSource {
   readonly fetchAsset: FetchAsset;
   readonly releaseUrl: URL;
@@ -34,7 +35,18 @@ export interface StagedMacUpdate {
 export class MacUpdateLocationError extends Error {}
 export class ReleaseUnavailableError extends Error {}
 
-export function macReleaseUrl(argv: readonly string[]): URL {
+export async function carriesLoopbackFeedMarker(resources: string): Promise<boolean> {
+  try {
+    await access(join(resources, LOOPBACK_FEED_MARKER));
+    return true;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+export function macReleaseUrl({ argv, loopbackFeed }: { argv: readonly string[]; loopbackFeed: boolean }): URL {
+  if (!loopbackFeed) return new URL(RELEASE_URL);
   const feeds = argv.filter(arg => arg.startsWith(UPDATE_FEED_SWITCH)).map(arg => arg.slice(UPDATE_FEED_SWITCH.length));
   if (feeds.length > 1) throw new Error(`${UPDATE_FEED_SWITCH} was given more than once`);
   const [feed] = feeds;
@@ -92,10 +104,12 @@ async function releaseBody({ fetchAsset, releaseUrl, signal }: ReleaseSource, as
   let response: Response;
   try {
     const deadline = AbortSignal.timeout(timeout);
-    response = await fetchAsset(new URL(asset, releaseUrl), { signal: signal === undefined ? deadline : AbortSignal.any([signal, deadline]) });
+    response = await fetchAsset(new URL(asset, releaseUrl), { signal: signal === undefined ? deadline : AbortSignal.any([signal, deadline]),
+      redirect: LOOPBACK_HOSTS.has(releaseUrl.hostname) ? "manual" : "follow" });
   } catch (cause) {
     throw new ReleaseUnavailableError("Relay releases could not be reached.", { cause });
   }
+  if (response.status >= 300 && response.status < 400) throw new Error(`The loopback update feed redirected ${asset} (${response.status})`);
   if (response.status === 404) throw new ReleaseUnavailableError("The latest release has no Mac update assets yet.");
   if (!response.ok || response.body === null) throw new Error(`Release download failed for ${asset} (${response.status})`);
   return response.body;

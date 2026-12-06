@@ -35,9 +35,10 @@ version fails to start. If the installer is interrupted, Relay reports the versi
 launch. If Relay is running from a disk image or another read-only location, it has to move to a
 writable Applications folder first.
 
-To test an update, I launch the packaged app's executable with `--relay-update-feed=<url>`, where
-the URL is a loopback `http` feed ending in `/`, such as `http://127.0.0.1:8123/`. Relay refuses any
-other feed, and the
+To test an update, I launch a test package's executable with `--relay-update-feed=<url>`, where
+the URL is a loopback `http` feed ending in `/`, such as `http://127.0.0.1:8123/`. Only packages that
+carry the `loopback-update-feed` resource read the switch; release packages keep the GitHub feed.
+Relay refuses any other feed and any redirect from it, and the
 feed's manifest must still verify against the app's bundled key. Development CI uploads
 `mac-update-pair-arm64` for packaging changes: build 1 trusts a key made for that run, and build 2
 carries the manifest that key signed.
