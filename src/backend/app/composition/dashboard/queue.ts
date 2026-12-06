@@ -31,8 +31,7 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
   const changeKey = database.trackAuthorityTables(["runs", "run_batches", "worker_pools"], "poll-hint");
   const commandsHint = database.trackAuthorityTables(["commands"], "poll-hint");
   const validateCommands = database.trackAuthorityTables(["commands"]);
-  const runEvidenceRevision = database.trackAuthorityTables(["run_state_facts", "run_checkpoints", "gate_results", "run_failures", "run_receipts", "deleted_runs",
-    "ocr_review_revisions", "ocr_approved_snapshots"], "poll-hint");
+  const workerTablesKey = database.trackAuthorityTables(["run_batches", "worker_pools"], "poll-hint");
   let assistantRuns: { revision: number; ids: ReadonlySet<string>; validated: boolean } | undefined;
   const assistantStarted = (runId: string, validate: boolean): boolean => {
     const revision = commandsHint();
@@ -47,7 +46,6 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
     aggregateMemberRetryAvailable: run => aggregateMemberRetryAvailable(database.authority, input.reader, run, id => descriptors.resolve(id)),
     queueParents: envelopes => database.authority.dependencies.parents(envelopes),
     requiresDaySnapshot: queueDaySnapshotRun,
-    runEvidenceRevision,
     recordMembers: (run, children) => database.withAuthorityReadSnapshot(() => readQueueRecordMembers(database.authority, input.reader,
       run, children, id => descriptors.resolve(id))),
     reviewAvailable: runId => database.withAuthorityReadSnapshot(() => {
@@ -73,6 +71,7 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
     getFailure: (failureId) => database.authority.failures.get(failureId),
     writeInFlight: runId => database.authority.writeIntents.listByRun(runId).some(intent => intent.status === "attempting"),
     changeKey,
+    workerTablesKey,
     checkDaySources: (day, previous) => database.checkQueueDaySources(day, previous),
     nextDuoLeaseExpiry: nowMs => database.nextDuoLeaseExpiry(nowMs),
     delegationWait: runId => database.authority.dependencies.waitState(runId),

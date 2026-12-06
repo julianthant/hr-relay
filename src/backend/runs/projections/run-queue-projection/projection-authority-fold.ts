@@ -22,7 +22,7 @@ interface QueueAuthorityFoldDeps {
 
 interface QueueAuthorityFoldPorts {
   /** Publishes the runs one ingest changed. */
-  changed(runIds: readonly string[]): void;
+  changed(runIds: readonly string[], evidenceRunIds: readonly string[]): void;
   /** Rebaselines worker authority inside the rebuild's snapshot. */
   rebaseline(): void;
   /** Drops the previous generation's cached days and published rows. */
@@ -102,7 +102,7 @@ export class QueueAuthorityFold {
           return;
         }
         this.#position = change.position;
-        if (change.runIds.length > 0 && this.#deps.replica !== true) this.#ports.changed(change.runIds);
+        if (change.runIds.length > 0 && this.#deps.replica !== true) this.#ports.changed(change.runIds, change.evidenceRunIds);
       });
       this.#markFold(before);
     } catch (error) {

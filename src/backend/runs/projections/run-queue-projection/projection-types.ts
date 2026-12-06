@@ -39,7 +39,6 @@ export interface QueueProjectionReadDeps {
     aggregateMemberRetryAvailable?(run: RunRecord): boolean;
     queueParents(envelopes: readonly RunRecord["envelope"][]): ReadonlyMap<string, QueueParent | null>;
     readonly requiresDaySnapshot?: (run: RunRecord) => boolean;
-    readonly runEvidenceRevision?: () => number | undefined;
     delegationWait?(runId: string): DelegationWaitState | null;
     reviewAvailable?(runId: string): boolean;
     recordMembers?(run: RunRecord, children: readonly RunRecord[]): QueueRecordMembers | undefined;
@@ -55,6 +54,7 @@ export interface QueueProjectionReadDeps {
     heldDuoLeases?(workerId: string): readonly { system: BrowserSystemId; since: IsoInstant }[];
     writeInFlight?(runId: string): boolean;
     changeKey?(): number | undefined;
+    workerTablesKey?(): number | undefined;
     checkDaySources?: CheckQueueDaySources;
     nextDuoLeaseExpiry?(nowMs: number): number;
 

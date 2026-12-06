@@ -7,7 +7,7 @@ import { IsoInstantSchema, LocalDateSchema, ProjectionCursorSchema, RunIdSchema,
 import { ProjectionDegradedError } from "../../commands/refusals.js";
 import type { FoldCursor, RunQueueProjectionHealth } from "./projection-types.js";
 
-const PublishedSurfaceSchema = z.strictObject({ runId: RunIdSchema, status: QueueStatusSchema, startedAt: IsoInstantSchema, row: z.string().min(2).optional() });
+const PublishedSurfaceSchema = z.strictObject({ runId: RunIdSchema, status: QueueStatusSchema, startedAt: IsoInstantSchema });
 export type PublishedSurface = z.infer<typeof PublishedSurfaceSchema>;
 
 const QueueRowBasisSchema = z.strictObject({ runId: RunIdSchema, status: QueueStatusSchema,
@@ -147,7 +147,7 @@ export class QueueDayReads {
     const wire = this.projection.buildDay(day);
     const built = this.projection.buildCount() > builds;
     const body = laneDayBody(wire, { position: this.projection.baseline().position, built,
-      surfaces: wire.queueSurfaces.map(surface => ({ runId: surface.runId, status: surface.status, startedAt: surface.startedAt, row: JSON.stringify(surface) })) });
+      surfaces: wire.queueSurfaces.map(({ runId, status, startedAt }) => ({ runId, status, startedAt })) });
     return { wire, body };
   }
 }

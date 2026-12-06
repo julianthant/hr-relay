@@ -62,7 +62,6 @@ function countDayWireParses<Result>(work: () => Result): { readonly value: Resul
   }
 }
 
-/** The spy's own negative control: it must see a parse it knows happened. */
 function assertSpyObserves(day: DashboardDayWire): void {
   const probe = countDayWireParses(() => DashboardDayWireSchema.parse(day));
   assert.equal(probe.parses, 1, "the day-wire parse spy is not installed; a zero below would prove nothing");
@@ -88,8 +87,6 @@ describe("applyDashboardDayPatch splices one row", () => {
     assert.equal(next.queueSurfaces[1].rowRevision, 4, "the target row carries the patch's revision");
     assert.equal(String(next.queueSurfaces[1].runId), RUN_IDS[1]);
 
-    // The whole point of dropping the parse: untouched rows keep their identity,
-    // so a `memo`'d row component below can actually skip.
     assert.equal(next.queueSurfaces[0], day.queueSurfaces[0]);
     assert.equal(next.queueSurfaces[2], day.queueSurfaces[2]);
     assert.equal(next.monthCounts, day.monthCounts);

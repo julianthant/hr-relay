@@ -11,8 +11,7 @@ export interface BackgroundWorkerFacts {
   leases: Map<string, { system: BrowserSystemId; since: IsoInstant }[]>;
 }
 
-type StoredBatches = readonly { sessionId: string; version: number }[];
-interface StoredFacts { readonly storeJson: string; readonly claimedIds: readonly string[]; readonly batches: StoredBatches }
+interface WorkerTables { readonly json: string; readonly batchVersions: ReadonlyMap<string, number> }
 
 export interface LiveRunFacts { readonly sum: bigint; readonly claimedIds: readonly string[] }
 
@@ -28,7 +27,7 @@ export function liveRunFactsOf(runs: readonly RunRecord[]): LiveRunFacts {
     claimedIds: runs.filter(run => runClaim(run) !== undefined).map(run => run.envelope.runId).sort() };
 }
 
-function storedFacts(authority: QueueProjectionReadDeps["authority"], runs: LiveRunFacts): StoredFacts {
+function workerTables(authority: QueueProjectionReadDeps["authority"]): WorkerTables {
   const pools = authority.listWorkerPools().map((pool) => ({
     workflowId: pool.workflow,
     desiredWorkers: pool.desiredWorkers,
@@ -37,7 +36,25 @@ function storedFacts(authority: QueueProjectionReadDeps["authority"], runs: Live
     plannedAt: pool.plannedAt,
   }));
   const batches = authority.listRunBatches().map(({ sessionId, version }) => ({ sessionId, version })).sort((a, b) => a.sessionId.localeCompare(b.sessionId));
-  return { storeJson: JSON.stringify({ pools, batches, runs: runs.sum.toString(16) }), claimedIds: runs.claimedIds, batches };
+  return { json: JSON.stringify({ pools, batches }), batchVersions: new Map(batches.map(({ sessionId, version }) => [sessionId, version])) };
+}
+
+interface StoredCache { runs?: { key: number; facts: LiveRunFacts }; tables?: { key: number } & WorkerTables }
+
+function cachedRunFacts(deps: QueueProjectionReadDeps, cache: StoredCache): LiveRunFacts {
+  const key = deps.authority.changeKey?.();
+  if (key !== undefined && cache.runs?.key === key) return cache.runs.facts;
+  const facts = liveRunFactsOf(listCanonicalRuns(deps.reader, "live"));
+  if (key !== undefined) cache.runs = { key, facts };
+  return facts;
+}
+
+function cachedWorkerTables(authority: QueueProjectionReadDeps["authority"], cache: StoredCache): WorkerTables {
+  const key = authority.workerTablesKey?.();
+  if (key !== undefined && cache.tables?.key === key) return cache.tables;
+  const tables = workerTables(authority);
+  if (key !== undefined) cache.tables = { key, ...tables };
+  return tables;
 }
 
 function liveFacts(authority: QueueProjectionReadDeps["authority"], claimedIds: readonly string[]): string {
@@ -56,7 +73,7 @@ export class QueueWorkerAuthority {
   #background?: BackgroundWorkerFacts;
   #foreground?: { fingerprint: string };
   #publishedBatchVersions: ReadonlyMap<string, number> = new Map();
-  #storedCanonical: ({ key: number } & StoredFacts) | undefined;
+  readonly #stored: StoredCache = {};
 
   constructor(deps: QueueProjectionReadDeps) {
     this.#deps = deps;
@@ -128,16 +145,10 @@ export class QueueWorkerAuthority {
   }
 
   #captureStored(canonicalRuns?: LiveRunFacts, publishBatches = true): string {
-    const authority = this.#deps.authority;
-    const key = authority.changeKey?.();
-    let built: StoredFacts | undefined = canonicalRuns === undefined && key !== undefined && this.#storedCanonical?.key === key ? this.#storedCanonical : undefined;
-    if (built === undefined) {
-      built = storedFacts(authority, canonicalRuns ?? liveRunFactsOf(listCanonicalRuns(this.#deps.reader, "live")));
-      if (key !== undefined) this.#storedCanonical = { key, ...built };
-    }
-    const fingerprint = liveFacts(authority, built.claimedIds) + built.storeJson;
-    if (publishBatches) this.#publishedBatchVersions = new Map(built.batches.map(({ sessionId, version }) => [sessionId, version]));
-    return fingerprint;
+    const runs = canonicalRuns ?? cachedRunFacts(this.#deps, this.#stored);
+    const tables = cachedWorkerTables(this.#deps.authority, this.#stored);
+    if (publishBatches) this.#publishedBatchVersions = tables.batchVersions;
+    return liveFacts(this.#deps.authority, runs.claimedIds) + tables.json + runs.sum.toString(16);
   }
 
   #captureBackground(facts: BackgroundWorkerFacts): string {

@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { QueueSurfaceWireSchema, type QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
+import type { QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
 import { isQueueTopLevel } from "../../../../models/dashboard/queue-parent.js";
 import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
 import { DashboardDayPatchSchema } from "../../../../models/dashboard/subscription.js";
@@ -70,7 +70,8 @@ class PublicationRunIndex {
       const former = this.runs.get(id);
       if (heartbeatFreeRow(former) !== heartbeatFreeRow(run)) moved = true;
       else if (run !== undefined && former !== undefined && former.version !== run.version) {
-        if (runClaim(former) !== undefined && runClaim(run) !== undefined) heartbeats.push(id);
+        const before = runClaim(former), after = runClaim(run);
+        if (before !== undefined && after !== undefined && before.heartbeatAt !== after.heartbeatAt) heartbeats.push(id);
         else moved = true;
       }
       this.#replace(id, run);
@@ -182,26 +183,6 @@ function scopedPublicationRead(deps: QueueProjectionReadDeps, index: Publication
   return { byId: index.runs, children, read, affected, fold: true };
 }
 
-function ancestorOnOtherDay(run: RunRecord, runs: ReadonlyMap<string, RunRecord>): boolean {
-  const day = searchPartitionDay(new Date(run.envelope.enqueuedAt));
-  for (let holder = run; holder.envelope.parent !== undefined;) {
-    const parent = runs.get(holder.envelope.parent.runId);
-    if (parent === undefined || searchPartitionDay(new Date(parent.envelope.enqueuedAt)) !== day) return true;
-    holder = parent;
-  }
-  return false;
-}
-
-function restampedRow(held: string, run: RunRecord): object | undefined {
-  const row = QueueSurfaceWireSchema.parse(JSON.parse(held));
-  if (row.actions.some(action => action.kind === "command" && action.checkTarget !== undefined)) return undefined;
-  const expectedVersion = run.version;
-  return { ...row, rowRevision: expectedVersion, updatedAt: run.updatedAt,
-    ...(row.pauseControl === undefined ? {} : { pauseControl: { ...row.pauseControl, expectedVersion } }),
-    actions: row.actions.map(action => action.kind === "command" ? { ...action, expectedVersion }
-      : action.navigate.kind === "rerun" ? { ...action, navigate: { ...action.navigate, expectedVersion } } : action) };
-}
-
 function markDependentRows(pass: PublicationPass, children: readonly RunRecord[], affected: ReadonlySet<string>): void {
   if (children.some(child => !affected.has(child.envelope.runId))) pass.dependentRowsChanged = true;
 }
@@ -227,7 +208,6 @@ interface QueuePublicationPorts {
 export class QueuePublications {
   readonly #rows = new Map<string, { status: QueueSurfaceWire["status"]; surface?: string }>();
   #index?: PublicationRunIndex;
-  #evidence?: number;
   readonly #deps: QueueProjectionReadDeps;
   readonly #workers: QueueWorkerAuthority;
   readonly #ports: QueuePublicationPorts;
@@ -240,7 +220,6 @@ export class QueuePublications {
 
   clear(): void {
     this.#rows.clear();
-    this.#evidence = undefined;
   }
 
   rebaseline(): LiveRunFacts {
@@ -256,10 +235,8 @@ export class QueuePublications {
   }
 
   recordDay(day: string, surfaces: readonly PublishedSurface[]): void {
-    for (const { runId, status, startedAt, row } of surfaces) {
-      if (searchPartitionDay(new Date(startedAt)) !== day) continue;
-      if (row !== undefined) this.#rows.set(runId, { status, surface: row });
-      else if (this.#rows.get(runId)?.status !== status) this.#rows.set(runId, { status });
+    for (const { runId, status, startedAt } of surfaces) {
+      if (this.#rows.get(runId)?.status !== status && searchPartitionDay(new Date(startedAt)) === day) this.#rows.set(runId, { status });
     }
   }
 
@@ -276,20 +253,17 @@ export class QueuePublications {
     });
   }
 
-  foldChanges(runIds: readonly string[]): RunQueueProjectionChange[] {
+  foldChanges(runIds: readonly string[], evidenceRunIds: readonly string[]): RunQueueProjectionChange[] {
     const index = this.#index ??= new PublicationRunIndex(listCanonicalRuns(this.#deps.reader, "live"));
     const { requiresDaySnapshot } = this.#deps.authority;
     const hadDaySnapshot = index.someRunOrChild(runIds, requiresDaySnapshot);
     const { affected, moved, heartbeats } = index.refresh(runIds, this.#deps.reader);
     const pass = new PublicationPass(false);
     if (hadDaySnapshot || index.someRunOrChild(affected, requiresDaySnapshot)) {
-      const evidence = this.#deps.authority.runEvidenceRevision?.();
-      const served = moved || evidence === undefined || evidence !== this.#evidence;
-      this.#evidence = evidence;
-      if (served) {
+      if (moved || evidenceRunIds.some(id => affected.has(id))) {
         for (const id of affected) this.#rows.delete(id);
         pass.snapshotNeeded = true;
-      } else this.#restampHeartbeats(pass, index, heartbeats);
+      } else this.#advanceHeartbeats(pass, index, heartbeats);
     } else {
       const scope = scopedPublicationRead(this.#deps, index, affected);
       for (const id of affected) this.#refresh(pass, id, scope);
@@ -297,19 +271,13 @@ export class QueuePublications {
     return this.#publish(pass, () => index.facts(), false);
   }
 
-  #restampHeartbeats(pass: PublicationPass, index: PublicationRunIndex, heartbeats: readonly string[]): void {
+  #advanceHeartbeats(pass: PublicationPass, index: PublicationRunIndex, heartbeats: readonly string[]): void {
     pass.heartbeat = true;
     for (const id of heartbeats) {
-      const run = index.runs.get(id), held = this.#rows.get(id);
-      const replacement = run === undefined || held?.surface === undefined || ancestorOnOtherDay(run, index.runs) ? undefined : restampedRow(held.surface, run);
-      if (run === undefined || held === undefined || replacement === undefined) {
-        this.#rows.delete(id);
-        pass.snapshotNeeded = true;
-        continue;
-      }
-      const patch = DashboardDayPatchSchema.parse({ operation: "replace-queue-surface", target: { runId: id, rowRevision: run.version }, replacement });
-      this.#rows.set(id, { status: held.status, surface: JSON.stringify(replacement) });
-      pass.patches.push({ day: searchPartitionDay(new Date(run.envelope.enqueuedAt)), patch });
+      const run = index.runs.get(id);
+      if (run === undefined) continue;
+      pass.patches.push({ day: searchPartitionDay(new Date(run.envelope.enqueuedAt)), patch: DashboardDayPatchSchema.parse({
+        operation: "advance-queue-revision", target: { runId: id, rowRevision: run.version }, updatedAt: run.updatedAt }) });
     }
   }
 
@@ -327,11 +295,11 @@ export class QueuePublications {
       pass.batchChanged = true;
       pass.snapshotNeeded = true;
     }
-    const countNeutral = previous === undefined ? pass.heartbeat : !isQueueTopLevel(replacement) || previous.status === replacement.status;
+    const countNeutral = previous !== undefined && (!isQueueTopLevel(replacement) || previous.status === replacement.status);
     const surface = JSON.stringify(replacement);
     this.#rows.set(runId, { status: replacement.status, surface });
     if (previous?.surface === surface) return;
-    if (!pass.heartbeat) markDependentRows(pass, children, scope.affected);
+    markDependentRows(pass, children, scope.affected);
     if (crossesDay(run, day, scope)) pass.crossDay = true;
     if (pass.crossDay) pass.snapshotNeeded = true;
     if (!countNeutral) {
