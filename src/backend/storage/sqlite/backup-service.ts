@@ -61,7 +61,7 @@ export type AuthorityBackupSource = Pick<
   "getMeta" | "getSourceDatabaseIdentity" | "onlineBackupTo"
 >;
 
-// Read-only WAL connections can create SQLite companions and cannot remove them on close.
+// Read-only SQLite WAL connections can create and leave sidecar files.
 function removeReadOnlyInspectionCompanions(backupPath: string): void {
   const walPath = `${backupPath}-wal`;
   if (existsSync(walPath)) {
@@ -177,17 +177,11 @@ export function verifyBackupManifestAtPath(admissionInput: RuntimeAdmission, man
   return verifyManifest(admissionInput, manifestPathInput);
 }
 
-/** Verifies the bytes asynchronously and runs the SQLite inspection on a worker thread. */
 export function verifyBackupManifestOffThread(admissionInput: RuntimeAdmission, manifestPathInput: string,
   options: Readonly<{ signal?: AbortSignal }>): Promise<VerifiedBackup> {
   return verifyManifest(admissionInput, manifestPathInput, options);
 }
 
-/**
- * Reads another person's backup, checked against `source` with the same identity and inspection checks as verifyBackupManifestAtPath.
- * The verified copy admission holds the backup file; the manifest digest is proved on the private snapshot that the inspection and
- * `read` use. Nothing next to the backup is written or removed.
- */
 export function readVerifiedBackupManifestAtPath<T>(admissionInput: RuntimeAdmission, manifestPathInput: string,
   source: Extract<AuthorityBackupExpectedSource, { kind: "profile" }>,
   read: (database: Parameters<typeof inspectOpenDatabase>[0], manifest: AuthorityBackupManifest, timelinePath?: string) => T): VerifiedBackup & Readonly<{ value: T }> {
@@ -373,7 +367,7 @@ export function reconcileBackupsAfterBrowserClosure(browserClosure: ProfileBrows
         admission.machine.assertOfflineMaintenance(operation);
       };
       assertHeld();
-      reconcileAbandonedBackups(admission.stateRoot, assertHeld, () => AuthorityDatabase.readProfileMaintenanceInventory(admission).upgrades);
+      reconcileAbandonedBackups(admission.stateRoot, assertHeld, () => AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission).upgrades);
     },
   };
 }
@@ -432,7 +426,6 @@ function reconcileAbandonedBackups(root: string, assertHeld: () => void, readUpg
 
   const claimed = new Set<string>();
   if (unpaired.length > 0) {
-    // A missing manifest cannot make a recorded upgrade backup eligible for cleanup.
     for (const record of readUpgrades()) {
       if (record.phase === "settled") claimed.add(basename(record.backup.manifestPath, ".manifest.json"));
     }
@@ -585,12 +578,10 @@ export class AuthorityBackupService {
     }
   }
 
-  /** Resolves whether the profile had no live log writer, so no committed evidence can be in transit to it. */
   async #snapshotProfile(stateCopy: string, logRoot: string): Promise<boolean> {
     const root = this.#admission.stateRoot, path = join(root, "state.db");
     const writer = activeLogWriter(path);
     if (writer === undefined && this.#purpose === "in-session") throw new Error("backup-log-writer-unavailable");
-    // The stopped source already proves that its authority files did not change, including its WAL companions.
     using state = writer === undefined ? undefined : openReadOnlyDatabase(path, 250);
     const version = (db: NonNullable<typeof state>) => db.prepare("PRAGMA data_version").get()?.data_version;
     const before = state === undefined ? this.#source.getMeta().authorityGeneration : version(state);
@@ -722,7 +713,6 @@ export class AuthorityBackupService {
         ...(logFiles === undefined ? {} : { logFiles }),
         verification,
       });
-      // The one read of the final bytes: they must still be the bytes that were inspected.
       await verifyBackupBytesAtPath(finalBackupPath, manifest);
       if (manifest.manifestVersion === 4) await verifyBackupLogFiles(finalBackupPath, manifest);
       const manifestFileName = `${backupFileName}.manifest.json`, manifestText = `${canonicalJsonStringify(manifest)}\n`;
@@ -730,7 +720,6 @@ export class AuthorityBackupService {
       fsyncPath(temporaryManifestPath);
       if (readFileSync(temporaryManifestPath, "utf8") !== manifestText) throw new Error("backup-manifest-readback-mismatch");
       this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory);
-      // A backup counts only once its manifest exists, so it is published last.
       finalManifestPath = join(this.#directory, manifestFileName);
       renameSync(temporaryManifestPath, finalManifestPath);
       finalPaths.push(finalManifestPath);

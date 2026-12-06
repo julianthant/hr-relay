@@ -98,12 +98,12 @@ export class OfflineSpanRootRepairService {
       const request = SpanRootRepairRequestSchema.parse(input);
       await probeStoppedProfileBrowsersClosed(stopped,this.#clock,this.#browserClosure);
 
-      const before = AuthorityDatabase.inspectAuthorityReadIdentityReadOnly(
+      const before = AuthorityDatabase.stopped.inspectAuthorityReadIdentityReadOnly(
         stopped,
         this.#authorityPath,
         this.#busyTimeoutMs,
       );
-      const database = AuthorityDatabase.openStoppedSpanRootRepair(stopped, {
+      const database = AuthorityDatabase.stopped.openStoppedSpanRootRepair(stopped, {
         path: this.#authorityPath,
         busyTimeoutMs: this.#busyTimeoutMs,
         migrationOwner: "span-root-repair",

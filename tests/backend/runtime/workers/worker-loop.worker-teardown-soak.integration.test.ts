@@ -35,7 +35,6 @@ import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-ad
 
 const ACTIVE_STATES = new Set(["claimed", "validating", "running"]);
 
-/** The measured soak shape, restated in ref execution-and-sessions's as-built paragraph. */
 const SOAK_WORKERS = 3;
 const SOAK_RUNS = 30;
 
@@ -112,7 +111,6 @@ describe("graceful teardown with a run in flight", () => {
 
     assert.deepEqual(sessions.closeReasons(), ["poisoned"]);
 
-    // Keep the dead worker claim until recovery decides the uncertain write outcome.
     const stranded = database.authority.runs.get(runId);
     assert.ok(stranded !== undefined);
     assert.ok(ACTIVE_STATES.has(stranded.lifecycle.state), `expected an active row, got ${stranded.lifecycle.state}`);
@@ -150,7 +148,6 @@ interface TeardownFactory {
   readonly closes: () => readonly string[];
 }
 
-/** Sessions whose close can be made to fail per system, by name. */
 function teardownFactory(closeFailsFor: readonly string[] = []): TeardownFactory {
   let opens = 0;
   const closes: string[] = [];
@@ -176,7 +173,6 @@ function teardownFactory(closeFailsFor: readonly string[] = []): TeardownFactory
             authenticate: async (): Promise<"logged-in"> => "logged-in",
           },
           async reset(): Promise<void> {
-            // the neutral reset always succeeds in this fixture
           },
           async close(): Promise<BrowserSessionCloseProof> {
             if (closeFailsFor.includes(input.system)) {
@@ -213,7 +209,6 @@ describe("worker-stop waits behind in-flight callbacks", () => {
     const factory = teardownFactory();
     const sessions = await teardownManager(factory);
 
-    // A settled crm lease leaves a warm resource; ucpath then goes in-flight.
     await sessions.withDriver(CRM_REUSE, "prod", NEVER_ABORTS, async () => "crm-read");
     let releaseOperation = (): void => undefined;
     const mayFinish = new Promise<void>((resolve) => {
@@ -236,13 +231,10 @@ describe("worker-stop waits behind in-flight callbacks", () => {
 
     assert.ok(!factory.closes().includes("ucpath"), "worker-stop closed a session that was still in use");
 
-    // A second concurrent teardown is a CALLER bug, not a retry: two closers
-    // would each observe half the sessions and each report success.
     await assert.rejects(
       sessions.closeAll("worker-stop"),
       /browser sessions are already closing for worker-stop/,
     );
-    // And no new lease may start once teardown began.
     await assert.rejects(
       sessions.withDriver(CRM_REUSE, "prod", NEVER_ABORTS, async () => "must not run"),
       /cannot start while worker sessions are closing for worker-stop/,
@@ -261,7 +253,6 @@ describe("poison-close paths survive teardown", () => {
     const factory = teardownFactory(["ucpath", "crm"]);
     const sessions = await teardownManager(factory);
 
-    // Preserve task and close errors separately; an unproven close blocks session reuse.
     await assert.rejects(
       sessions.withDriver(UCPATH_REUSE, "prod", NEVER_ABORTS, () =>
         Promise.reject(new Error("injected task failure"))),
@@ -272,15 +263,12 @@ describe("poison-close paths survive teardown", () => {
         && error.errors.some((failure: unknown) =>
           failure instanceof Error && /injected ucpath close failure/.test(failure.message)),
     );
-    // Retained and poisoned — never erased from ownership.
     assert.deepEqual(sessions.activeSystems(), ["ucpath"]);
     await assert.rejects(
       sessions.withDriver(UCPATH_REUSE, "prod", NEVER_ABORTS, async () => "must not run"),
       /ucpath browser session has an unresolved failed-close proof/,
     );
 
-    // A second system is opened and also cannot prove closure. Worker-stop must
-    // report BOTH, not the first one it tripped over.
     const crmFactory = teardownFactory(["crm"]);
     const crmSessions = await teardownManager(crmFactory);
     await assert.rejects(
@@ -297,8 +285,6 @@ describe("poison-close paths survive teardown", () => {
         && error.errors.every((failure: unknown) =>
           failure instanceof Error && /injected ucpath close failure/.test(failure.message)),
     );
-    // Still retained after a failed worker-stop: an unprovable close is a
-    // standing fact about this machine, not an event that expires.
     assert.deepEqual(sessions.activeSystems(), ["ucpath"]);
     assert.deepEqual(factory.closes(), []);
   });
@@ -334,7 +320,6 @@ describe("bounded multi-worker soak over one authority database", () => {
     const reports = await Promise.all(harnesses.map(({ deps }) => runWorkerLoop(deps)));
     const elapsedMs = performance.now() - startedAtMs;
 
-    // Every run executed exactly once, by exactly one worker, to `done`.
     const executed = reports.flatMap((report) => report.outcomes.map(({ runId }) => runId));
     assert.equal(new Set(executed).size, executed.length, "a run was executed twice under the soak");
     assert.deepEqual([...executed].sort(), [...enqueued].sort());
@@ -344,12 +329,9 @@ describe("bounded multi-worker soak over one authority database", () => {
       assert.ok(report.outcomes.length > 0, `${report.workerId} never claimed anything`);
     }
 
-    // Ref execution-and-sessions's first two rows, measured rather than asserted in the abstract:
-    // never two rows per worker, and never fewer than the whole fleet at work.
     assert.ok(samples > 100, `only ${String(samples)} claim samples were taken`);
     assert.equal(maxWorkersHoldingWork, SOAK_WORKERS);
 
-    // No orphaned claims, no requeues, no second claim generation.
     assert.deepEqual([...activeClaimsByWorker(database).keys()], []);
     const records = database.authority.runs.listByWorkflow(WORKFLOW_ID);
     assert.equal(records.length, SOAK_RUNS);
@@ -361,24 +343,19 @@ describe("bounded multi-worker soak over one authority database", () => {
     }
 
 
-    const inspection = AuthorityDatabase.inspectExistingReadOnly(authority.path);
+    const inspection = AuthorityDatabase.stopped.inspectExistingReadOnly(authority.path);
     assert.equal(inspection.invariants.state, "valid");
     assert.deepEqual(inspection.invariants.violations, []);
     assert.equal(inspection.quickCheck, "ok");
     assert.equal(inspection.foreignKeyViolations, 0);
-    // A read-only workflow fences nothing and journals nothing to the ledger,
-    // and every `done` run retains exactly one immutable same-row completion.
     assert.equal(inspection.counts.unresolvedWriteIntents, 0);
     assert.equal("durableOutbox" in inspection.counts, false);
     assert.equal(inspection.counts.pendingCommands, 0);
     assert.equal("runTerminalOutbox" in inspection.counts, false);
     assert.equal(database.authority.runs.listByWorkflow(TEARDOWN_WORKFLOW).filter((run) => run.completion?.kind === "done").length, SOAK_RUNS);
 
-    // The real database query proves read-only execution created no transactions.
     assert.deepEqual(createTransactionHistory(database.authority).query({ from: "0001-01-01", to: "9999-12-31" }).rows, []);
 
-    // Recorded in ref execution-and-sessions's as-built paragraph; printed so a regression in
-    // the soak's cost is visible in the run rather than only in the wall clock.
     assert.ok(
       elapsedMs > 0 && Number.isFinite(elapsedMs),
       `soak: ${String(SOAK_WORKERS)} workers x ${String(SOAK_RUNS)} runs in ${elapsedMs.toFixed(0)}ms`,

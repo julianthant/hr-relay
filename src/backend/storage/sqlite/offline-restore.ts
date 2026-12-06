@@ -107,11 +107,8 @@ export const OfflineRestoreOptionsSchema = z.strictObject({
 export interface OfflineRestoreFileOperations {
   copyFile(source: string, destination: string): void;
   atomicReplace(source: string, destination: string): void;
-  /** File-system boundary used for reversible companion displacement and rollback. */
   readonly renamePath?: (source: string, destination: string) => void;
-  /** File-system boundary used only after restored bytes are durable elsewhere. */
   readonly removePath?: (path: string) => void;
-  /** Test seam for post-swap durability failures; production uses fsync. */
   readonly syncPath?: (path: string) => void;
 }
 
@@ -255,7 +252,7 @@ function cleanupStagedPaths(
   return Object.freeze(failures);
 }
 
-function restoreCandidateConfig(admission: RuntimeAdmission, facts: ReturnType<typeof AuthorityDatabase.readRestoreCandidateInventory>, clock: Clock) {
+function restoreCandidateConfig(admission: RuntimeAdmission, facts: ReturnType<typeof AuthorityDatabase.stopped.readRestoreCandidateInventory>, clock: Clock) {
   const settings = facts.settingsAuthority.state === "never-initialized" ? undefined : facts.settingsAuthority.record;
   const active = settings?.active;
   const snapshot = active == null ? undefined : facts.configSnapshots.find(row => row.configSnapshotId === active.configSnapshotId);
@@ -345,7 +342,7 @@ export class OfflineAuthorityRestoreService {
             withReadonlyAuthoritySnapshot(verified.backupPath, sourceFences.assertPreservedBy);
             const copy = admission.verifiedReadOnlyCopy(verified.backupPath, verified.manifest.sha256);
             let candidateFailure: { error: unknown } | undefined;
-            try { restoreCandidateConfig(admission, AuthorityDatabase.readRestoreCandidateInventory(admission, copy, verified.backupPath, operation), this.#clock); }
+            try { restoreCandidateConfig(admission, AuthorityDatabase.stopped.readRestoreCandidateInventory(admission, copy, verified.backupPath, operation), this.#clock); }
             catch (error) { candidateFailure = { error }; }
             if (candidateFailure !== undefined && hasUnprovedSourceClosure(candidateFailure.error)) throw retainAuthoritySourceClosure([candidateFailure.error], { admission: { admission, copy }, restore: operation });
             copy.release(); if (candidateFailure !== undefined) throw candidateFailure.error;
@@ -410,7 +407,7 @@ export class OfflineAuthorityRestoreService {
     const request = OfflineRestoreRequestSchema.parse(input);
     const profile = admission.restore.captureProfileRestore(restoreAdmission);
     assertProfileRestoreDatabaseBinding(this.#authorityPath, profile.binding);
-    const sourceDatabaseIdentity = AuthorityDatabase.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource());
+    const sourceDatabaseIdentity = AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource());
     const sourceFences = proofs.use(captureSnapshotWriteFences(this.#authorityPath));
     if (!existsSync(this.#authorityPath) || statSync(this.#authorityPath).size === 0) {
       throw new Error(`suspect authority database ${this.#authorityPath} is missing or empty`);
@@ -472,7 +469,7 @@ export class OfflineAuthorityRestoreService {
             );
           }
 
-          const candidate = AuthorityDatabase.readRestoreCandidateInventory(admission, stagedAdmission, stagedPath, restoreAdmission);
+          const candidate = AuthorityDatabase.stopped.readRestoreCandidateInventory(admission, stagedAdmission, stagedPath, restoreAdmission);
           const config = restoreCandidateConfig(admission, candidate, this.#clock);
           await probeRetainedBrowsersClosed({ admission, custody: candidate, config, browserClosure: this.#browserClosure, clock: this.#clock, signal: new AbortController().signal });
           let projectionRebuilt = false;

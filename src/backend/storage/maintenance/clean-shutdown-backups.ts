@@ -37,18 +37,16 @@ function assertFilesUnchanged(files: readonly ReturnType<typeof inventoryFileIde
 
 type CheckedShutdownBackup = VerifiedBackup & { files: ReturnType<typeof inventoryFileIdentity>[] };
 
-// Bytes that match the manifest written after their one full inspection are the bytes that passed it; repair inspects again before use.
 async function checkedShutdownBackup(admission: RuntimeAdmission, manifestPath: string): Promise<VerifiedBackup> {
   const manifest = parseBackupManifestFile(manifestPath), binding = admission.profileBinding;
   if (manifest.installationId !== binding.installationId || manifest.profileId !== binding.profileId
-    || manifest.sourceDatabaseIdentity !== AuthorityDatabase.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource())) throw new Error("shutdown-backup-retention-foreign");
+    || manifest.sourceDatabaseIdentity !== AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource())) throw new Error("shutdown-backup-retention-foreign");
   const backupPath = join(dirname(manifestPath), manifest.backupFileName);
   await verifyBackupBytesAtPath(backupPath, manifest);
   await verifyBackupLogFiles(backupPath, manifest);
   return { manifestPath, backupPath, manifest };
 }
 
-// `known` holds backups already checked in this same quit; an unchanged file identity lets them stand without another read.
 async function shutdownBackups(admission: RuntimeAdmission, known: readonly CheckedShutdownBackup[] = []) {
   const directory = join(admission.stateRoot, "backups", "authority");
   const checked: CheckedShutdownBackup[] = [];
@@ -68,7 +66,6 @@ async function shutdownBackups(admission: RuntimeAdmission, known: readonly Chec
 
 type BackupOrder = Pick<CheckedShutdownBackup["manifest"], "createdAt" | "authorityGeneration">;
 
-// A clock correction can make time and generation disagree. Retirement needs agreement and at least one strict advance.
 function isProvenNewer(candidate: BackupOrder, older: BackupOrder): boolean {
   const time = Date.parse(candidate.createdAt) - Date.parse(older.createdAt);
   const generation = candidate.authorityGeneration - older.authorityGeneration;
@@ -91,7 +88,7 @@ export async function resumeShutdownBackupRetirement(input: RuntimeAdmission, _c
     const manifest = AuthorityBackupManifestSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)));
     const binding = admission.profileBinding;
     if (basename(path) !== `${manifest.backupFileName}.manifest.json${Retiring}` || manifest.installationId !== binding.installationId
-      || manifest.profileId !== binding.profileId || manifest.sourceDatabaseIdentity !== AuthorityDatabase.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource())
+      || manifest.profileId !== binding.profileId || manifest.sourceDatabaseIdentity !== AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource())
       || !hasThreeNewerBackups(current, manifest)) throw new Error("shutdown-backup-retirement-unproved");
     const backupPath = join(directory, manifest.backupFileName);
     if (manifest.logFiles !== undefined) {
@@ -128,13 +125,11 @@ export async function resumeShutdownBackupRetirement(input: RuntimeAdmission, _c
   }
 }
 
-/** `fresh` is the backup this same quit created and verified; nothing older is removed without it. */
 export async function retainCleanShutdownBackups(input: RuntimeAdmission, clock: Clock, fresh: VerifiedBackup): Promise<void> {
   const admission = requireRuntimeAdmission(input), directory = join(admission.stateRoot, "backups", "authority");
   admission.upgrade.assertAuthorityBackupWrite(directory);
   await resumeShutdownBackupRetirement(admission, clock);
   assertMaintenanceCustodyAvailable("backup-retirement");
-  // The fresh backup is byte-checked again here: its files may have changed since the backup request verified them.
   const checked = await shutdownBackups(admission);
   const verified = checked.find(value => value.manifestPath === fresh.manifestPath && value.backupPath === fresh.backupPath);
   if (verified === undefined || canonicalJsonStringify(verified.manifest) !== canonicalJsonStringify(fresh.manifest)

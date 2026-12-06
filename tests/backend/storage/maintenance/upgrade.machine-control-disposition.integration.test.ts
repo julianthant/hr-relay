@@ -133,7 +133,7 @@ function assertCanonicalCredentialConversion(f: Awaited<ReturnType<typeof priorF
   assert.equal(createHash("sha256").update(sqlBytes).digest("hex"), manifest.sha256);
   assert.equal(sqlBytes.length, manifest.byteSize);
   assert.equal(manifest.installationId, head.key.installationId); assert.equal(manifest.profileId, f.profileId);
-  assert.equal(manifest.sourceDatabaseIdentity, AuthorityDatabase.sourceDatabaseIdentity({ kind: "profile", binding: { installationId: head.key.installationId, profileId: f.profileId } }));
+  assert.equal(manifest.sourceDatabaseIdentity, AuthorityDatabase.stopped.sourceDatabaseIdentity({ kind: "profile", binding: { installationId: head.key.installationId, profileId: f.profileId } }));
   assert.equal(manifest.authorityContentFingerprint, f.sourceInspection.authorityContentFingerprint);
   assert.equal(manifest.authorityGeneration, f.sourceInspection.authorityGeneration);
   assert.equal(manifest.schemaVersion, f.sourceInspection.schemaVersion);
@@ -152,7 +152,7 @@ function assertCanonicalCredentialConversion(f: Awaited<ReturnType<typeof priorF
   assert.equal(archivedInspection.schemaVersion, f.sourceInspection.schemaVersion);
   assert.equal(archivedInspection.authorityGeneration, f.sourceInspection.authorityGeneration);
   assert.equal(archivedInspection.authorityContentFingerprint, f.sourceInspection.authorityContentFingerprint);
-  assert.equal(AuthorityDatabase.sourceDatabaseIdentity({ kind: "profile", binding: {
+  assert.equal(AuthorityDatabase.stopped.sourceDatabaseIdentity({ kind: "profile", binding: {
     installationId: z.uuid().parse(archivedInspection.installationId), profileId: z.uuid().parse(archivedInspection.profileId) } }), manifest.sourceDatabaseIdentity);
   for (const path of [manifestPath, sqlPath, join(directory, `${id}.receipt.json`)]) assert.equal(nativeFs.statSync(path).mode & 0o7777, 0o600);
   const secrets = [f.originalKey, historicalIncompleteProfileFields.email, historicalIncompleteProfileFields.password, ...f.originalTokens];
@@ -529,7 +529,7 @@ it("issues only finite read-only stopped-control inventory and preserves databas
     assert.equal(source.schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
     assert.equal(source.binding.profileId, f.profileId);
     source.assertHeld();
-    const facts = AuthorityDatabase.readProfileMaintenanceInventory(admission);
+    const facts = AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission);
     assert.equal(facts.authorityGeneration, 0);
     assert.deepEqual(facts.runs, []);
     assert.deepEqual(facts.writeIntents, []);
@@ -563,7 +563,7 @@ it.each(["control", "database"] as const)("revokes the genuine stopped inventory
   let admission: RuntimeAdmission | undefined;
   try {
     admission = RuntimeAdmission.forStoppedControlInventory(f.upgrade.profileInventory(f.profileId));
-    assert.equal(AuthorityDatabase.readProfileMaintenanceInventory(admission).authorityGeneration, 0);
+    assert.equal(AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission).authorityGeneration, 0);
     const path = target === "control" ? f.controlPath : f.path, substitute = `${path}.substitute`;
     writeFileSync(substitute, readFileSync(path), { mode: 0o600 }); renameSync(substitute, path);
     assert.throws(() => admission?.assertLive(), target === "control"

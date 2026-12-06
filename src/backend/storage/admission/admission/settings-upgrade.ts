@@ -33,7 +33,7 @@ async function qualifyStoppedProtectedSettingsUpgrade(self: RuntimeAdmission, in
     self.machine.assertOfflineMaintenance(operation);
     assertStoppedBackupClosure(closure, self, operation);
     const backup = verifyStoppedBackupManifestAtPath(self, backupManifestPath).manifest;
-    const source = AuthorityDatabase.inspectStoppedUpgrade(self, join(recordOf(self).stateRoot, "state.db"), processLockRoot, clock);
+    const source = AuthorityDatabase.stopped.inspectStoppedUpgrade(self, join(recordOf(self).stateRoot, "state.db"), processLockRoot, clock);
     if (backup.schemaVersion !== source.schemaVersion || backup.authorityGeneration !== source.authorityGeneration
       || backup.authorityContentFingerprint !== source.authorityContentFingerprint) throw new Error("protected-settings-upgrade-backup-mismatch");
     return { sourceFingerprint: source.authorityContentFingerprint, backupSha256: backup.sha256 };

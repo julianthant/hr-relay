@@ -276,8 +276,6 @@ afterEach(_afterEachFixture0);
   { label: "raw-read-hostile-code", marker: "SYNTHETIC_READ_FAILURE", event: "read", field: "span corpus", code: "SYNTHETIC_ERRNO_NEVER_REAL" },
   { label: "schema-key", marker: "/private/SYNTHETIC_SECRET_NEVER_REAL/10999999", event: "schema-key", field: "strict span schema" },
   { label: "schema-field", marker: "SYNTHETIC_SECRET_NEVER_REAL", event: "schema-field", field: "notRunReason" },
-  // CLI isolation fixes stateRoot to the anchor's direct .tracker child;
-  // only doctor/browser options can express intermediate relative components.
   ...(boundary === "cli-json" ? [] : [
     { label: "nested-root", marker: "SYNTHETIC_SECRET_NEVER_REAL_10999999", event: "nested-root", field: "path component 1" },
   ]),
@@ -333,7 +331,6 @@ afterEach(_afterEachFixture0);
 
     };
     writer.emit(queued);
-    // Task spans live only in timeline.db, which the doctor never reads; the run's own span end is the other span row in state.db's run_evidence.
     if (event === "task") writer.emit({
       ...common, t: "span.ended", kind: "run", spanPath: e.traceId, outcome: "cancelled",
     });
@@ -376,7 +373,7 @@ afterEach(_afterEachFixture0);
         } finally { raw.close(); }
     }
     if ("code" in testCase) {
-      vi.spyOn(AuthorityDatabase_m2, "inspectTimelineReadOnly").mockImplementation(() => {
+      vi.spyOn(AuthorityDatabase_m2.stopped, "inspectTimelineReadOnly").mockImplementation(() => {
         throw Object.assign(new Error(`${marker} /private/synthetic-home/person-documents 10999999`), { code: testCase.code });
       });
       syncBuiltinESMExports();

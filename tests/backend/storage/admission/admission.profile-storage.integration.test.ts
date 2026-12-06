@@ -56,7 +56,6 @@ it("checks mounted dashboard registry evidence without synchronous filesystem re
       return Reflect.apply(read, fs, args);
     });
     syncBuiltinESMExports();
-    // The fixture has more than eight present evidence paths per request, so 32 requests exceed Koffi's 256-call capacity.
     const reads = Array.from({ length: 32 }, () => f.machine.machine.withDashboardRegistryProof(check));
     try { await Promise.all(reads); }
     finally {
@@ -205,7 +204,7 @@ it("rejects fabricated pending operations and modified persisted setup fields be
     const setup = f.machine.profiles.admitProfile(claim);
     assert.throws(() => AuthorityDatabase.open(setup, { path: join(setup.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "test" }), /profile-bound-authority-required/u);
     assert.throws(() => setup.checks.assertAuthorityDatabase(":memory:"), /outside admission/u);
-    AuthorityDatabase.initializeProfile(setup);
+    AuthorityDatabase.stopped.initializeProfile(setup);
     setup.release();
     const path = join(f.machine.stateRoot, "machine", "operations", `${operation.operationId}.json`);
     const bytes = readFileSync(path);
@@ -718,7 +717,7 @@ it("refuses foreign stopped diagnostic references before deleting any retained s
   try {
     copyFileSync(foreign.path,f.path);
     const bytes=readFileSync(f.path);
-    assert.throws(()=>AuthorityDatabase.reclaimStoppedDiagnostics(stopped,f.path,
+    assert.throws(()=>AuthorityDatabase.stopped.reclaimStoppedDiagnostics(stopped,f.path,
       join(f.workspace,rebuildRuntimeIsolation.processLockRoot),systemClock,operation), /profile-maintenance-binding-mismatch/u);
     assert.deepEqual(fs.readdirSync(root).sort(),before);
     assert.deepEqual(readFileSync(f.path),bytes);

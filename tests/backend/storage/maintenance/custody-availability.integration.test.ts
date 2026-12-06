@@ -158,7 +158,7 @@ it("refuses a readable Windows restore before retaining suspect copies or changi
     }, async (path, restoreOperation) => {
       const staged = f.admission.stoppedRestoreProjection(path, restoreOperation);
       try {
-        const copy = AuthorityDatabase.openStoppedRestoreProjection(staged, { path, busyTimeoutMs: 250, migrationOwner: "restore-refusal-projection" }, clock);
+        const copy = AuthorityDatabase.stopped.openStoppedRestoreProjection(staged, { path, busyTimeoutMs: 250, migrationOwner: "restore-refusal-projection" }, clock);
         copy.close();
       } finally { staged.release(); }
     }, clock, undefined, boundProfileCredentials(f.admission));

@@ -122,13 +122,12 @@ async function inspectReadySource(self: RuntimeAdmission, inspection: Inspection
   };
   const { AuthorityDatabase } = await import("../../sqlite/authority-database.js");
   assertUnpublishedSource();
-  // Close the first inspection copy before the browser and backup inventory stages.
-  const before = AuthorityDatabase.inspectStoppedUpgrade(admission, source.path, source.processLockRoot, clock, "reader");
+  const before = AuthorityDatabase.stopped.inspectStoppedUpgrade(admission, source.path, source.processLockRoot, clock, "reader");
   const { readStoppedProfileUpgradeInventory, readStoppedProfileLayoutInventory, probeStoppedProfileBrowsersClosed } = await import("../../maintenance/profile-inventory.js");
   assertUnpublishedSource();
   await probeStoppedProfileBrowsersClosed(admission, clock, browserClosure);
   (purpose === "layout" ? readStoppedProfileLayoutInventory : readStoppedProfileUpgradeInventory)({ machine: self, admission, clock, hostFacts, browserClosure });
-  const after = AuthorityDatabase.inspectStoppedUpgrade(admission, source.path, source.processLockRoot, clock);
+  const after = AuthorityDatabase.stopped.inspectStoppedUpgrade(admission, source.path, source.processLockRoot, clock);
   if (before.schemaVersion !== source.schemaVersion || before.authorityGeneration !== after.authorityGeneration
     || before.authorityContentFingerprint !== after.authorityContentFingerprint) throw new Error("profile-stopped-upgrade-source-changed");
   return before.authorityContentFingerprint;
@@ -212,7 +211,7 @@ async function completeStartupUpgradeLogout(self: RuntimeAdmission): Promise<voi
   if (operation?.settlement === undefined || upgrade?.purpose !== "startup") return;
   assertMaintenanceCustodyAvailable("schema-upgrade");
   const { AuthorityDatabase } = await import("../../sqlite/authority-database.js");
-  const conversion = await AuthorityDatabase.prepareStartupLogoutConversion(self, operation);
+  const conversion = await AuthorityDatabase.stopped.prepareStartupLogoutConversion(self, operation);
   if (conversion !== undefined) upgrade.capture.settleLogout(conversion);
 }
 

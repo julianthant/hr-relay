@@ -12,8 +12,7 @@ import { backupStoppedAuthority } from "./upgrade.js";
 export async function upgradeEvidenceSchemas(admission: RuntimeAdmission, descriptors: readonly AnyWorkflowDescriptor[], browserClosure: ProfileBrowserClosure,
   operation: OfflineMaintenanceOperation, clock: Clock, processLockRoot: string): Promise<"current" | "upgraded"> {
   let result: "current" | "upgraded" = "current";
-  let plan = AuthorityDatabase.inspectEvidenceSchemaUpgrade(admission, descriptors);
-  // Each pending conversion is published behind its own verified backup of the source it converts.
+  let plan = AuthorityDatabase.stopped.inspectEvidenceSchemaUpgrade(admission, descriptors);
   for (;;) {
     for (const record of plan.records) {
       const reference = record.backup.manifestPath;
@@ -43,9 +42,9 @@ export async function upgradeEvidenceSchemas(admission: RuntimeAdmission, descri
     const backup = verifyStoppedBackupManifestAtPath(admission, join(admission.stateRoot, "backups", "authority", `${manifest.backupFileName}.manifest.json`));
     assertStoppedBackupClosure(closure, admission, operation);
     await admission.upgrade.qualifyStoppedProtectedSettingsUpgrade({ closure, operation, clock, processLockRoot, backupManifestPath: backup.manifestPath });
-    AuthorityDatabase.convertEvidenceSchemas(admission, descriptors, processLockRoot, clock, plan.inspection.authorityContentFingerprint, backup, verifyStoppedBackupManifestAtPath);
+    AuthorityDatabase.stopped.convertEvidenceSchemas(admission, descriptors, processLockRoot, clock, plan.inspection.authorityContentFingerprint, backup, verifyStoppedBackupManifestAtPath);
     assertStoppedBackupClosure(closure, admission, operation);
-    plan = AuthorityDatabase.inspectEvidenceSchemaUpgrade(admission, descriptors);
+    plan = AuthorityDatabase.stopped.inspectEvidenceSchemaUpgrade(admission, descriptors);
     if (plan.pending.some(pending => pending.id === conversion.id))
       throw new Error("evidence-schema-conversion-readback-missing");
     result = "upgraded";

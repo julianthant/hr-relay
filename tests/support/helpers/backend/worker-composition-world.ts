@@ -236,7 +236,6 @@ export function createWorkerCompositionTestWorld() {
     const diagnosticCodes: Set<string>[] = [];
     const message = z.strictObject({ state: z.enum(["ready", "report", "failed"]), detail: z.string() });
     const fixture = owner(repoRoot), expected = statSync(fixture.path), database = open(repoRoot, clock);
-    // The dashboard keeps the state WAL open until its workers have stopped.
     using _controllerDatabase = { [Symbol.dispose]: () => database.close() };
     const active = database.authority.runtimeConfig.get(); assert.ok(active);
     const settingsRevision = readSettings(database.authority).revision;
@@ -289,7 +288,7 @@ export function createWorkerCompositionTestWorld() {
         const codes = [...diagnosticCodes[index] ?? []].join(", ");
         assert.equal(value.stopped, "idle", `Worker ${index + 1} stopped as ${value.stopped} with diagnostics ${codes}`);
         assert.equal(value.pid, children[index]?.pid); assert.equal(value.profileId, fixture.admission.profileBinding.profileId);
-        assert.equal(value.databaseIdentity, AuthorityDatabase.sourceDatabaseIdentity(fixture.admission.upgrade.authorityBackupExpectedSource()));
+        assert.equal(value.databaseIdentity, AuthorityDatabase.stopped.sourceDatabaseIdentity(fixture.admission.upgrade.authorityBackupExpectedSource()));
         assert.equal(value.device, expected.dev); assert.equal(value.inode, expected.ino);
         assert.equal(value.configFingerprint, active.configFingerprint); assert.equal(value.settingsRevision, settingsRevision);
         return value;

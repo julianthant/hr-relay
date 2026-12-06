@@ -293,7 +293,7 @@ it("grants a ready predecessor's stopped upgrade, migration and authority backup
     assert.equal(ready.upgrade.assertReadyStoppedProfileUpgradeOwner(fixture.machine), "manual");
     assert.throws(() => ready.upgrade.assertReadyStoppedProfileLayoutOwner(fixture.machine), { message: stoppedUpgradeOwnerRequired });
     assert.equal(ready.upgrade.profileMaintenanceSchemaVersion(), 8);
-    const source = AuthorityDatabase.inspectStoppedUpgrade(ready, fixture.path, fixture.processLockRoot, systemClock);
+    const source = AuthorityDatabase.stopped.inspectStoppedUpgrade(ready, fixture.path, fixture.processLockRoot, systemClock);
     assert.equal(ready.upgrade.assertProfileMigration(fixture.path, 8, source.authorityContentFingerprint), "ready");
     ready.upgrade.assertStoppedProfileUpgrade(fixture.path, fixture.processLockRoot);
     ready.upgrade.assertStoppedAuthorityBackup(fixture.path, fixture.processLockRoot);
@@ -440,7 +440,6 @@ it("grants stopped control and incomplete-publication inventory to the issued ow
       const inventory = maintenance.forStoppedIncompleteProfileInventory(fixture.profileId);
       try { inventory.assertStoppedIncompleteProfileInventory(); }
       finally { inventory.release(); }
-      // Reclassification obtains the registration from its inventory under the same installation lease.
       await maintenance.reclassifyIncompleteProfileAsDraft(fixture.profileId);
       assert.equal(maintenance.readProfileRegistry().profiles.length, 0);
     } finally { maintenance.release(); }

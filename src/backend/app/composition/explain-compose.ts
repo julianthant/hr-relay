@@ -91,11 +91,11 @@ export function composeExplainRuntime(input: ExplainComposeInput): string {
     }
     const selected = captureSelectedProfileStorage(admission);
     const person = admission.profiles.admitProfile(selected.profileId);
-    let stored: ReturnType<typeof AuthorityDatabase.inspectTimelinePageReadOnly>;
+    let stored: ReturnType<typeof AuthorityDatabase.stopped.inspectTimelinePageReadOnly>;
     try {
       selected.assertCurrent();
       person.assertProfileRuntime();
-      stored = AuthorityDatabase.inspectTimelinePageReadOnly(person, selected.authorityPath, options.request, options.pages);
+      stored = AuthorityDatabase.stopped.inspectTimelinePageReadOnly(person, selected.authorityPath, options.request, options.pages);
       selected.assertCurrent();
     } catch (error) {
       if (hasUnprovedSourceClosure(error)) {
@@ -118,7 +118,6 @@ export function composeExplainRuntime(input: ExplainComposeInput): string {
 
   const bundleIndex = flags.indexOf("--bundle");
   if (bundleIndex !== -1) {
-    // Bundle export packages retained diagnostics; it cannot manufacture a missing capture.
     throw new Error(
       "--bundle needs the ref operator-trust §2.2 diagnostic capture slice, which is not wired; refusing to "
       + "export a diagnostic package that would be missing the evidence its manifest claims",
@@ -170,7 +169,6 @@ export function composeExplainRuntime(input: ExplainComposeInput): string {
   return output;
 }
 
-/** Resolve either identity form, then assemble the view from authority. */
 type ReadExplainDebug = (runId: string) => ReturnType<typeof readDashboardLogPage>;
 
 export function explainRunFrom(database: AuthorityDatabase, identity: string, debug?: ReadExplainDebug): ReturnType<typeof buildExplainRunView> {

@@ -39,7 +39,7 @@ type LogoutSource = Readonly<{
   inspectOpen(): NativeInspection;
   openInspection: OpenLogoutInspection;
   openSettlement: OpenLogoutSettlement;
-  readInventory: typeof AuthorityDatabase.readProfileMaintenanceInventory;
+  readInventory: typeof AuthorityDatabase.stopped.readProfileMaintenanceInventory;
 }>;
 
 type LogoutRequest = Readonly<{

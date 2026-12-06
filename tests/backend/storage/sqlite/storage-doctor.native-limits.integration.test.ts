@@ -17,7 +17,6 @@ it.each([
   const fixture = await createBoundProfileFixture(), { workspace, path, admission } = fixture;
   try {
     AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "native-doctor-limit" }).close();
-    // The byte limit and strict row validation both apply on the read-only inspection path.
     const raw = new DatabaseSync(path, { enableForeignKeyConstraints: false });
     try {
       raw.exec("BEGIN IMMEDIATE");
@@ -39,7 +38,7 @@ it.each([
       raw.exec("PRAGMA wal_checkpoint(TRUNCATE)");
     } finally { raw.close(); }
     const before = readFileSync(path);
-    assert.throws(() => AuthorityDatabase.inspectTimelineReadOnly(admission, path, () => {}), (error: unknown) =>
+    assert.throws(() => AuthorityDatabase.stopped.inspectTimelineReadOnly(admission, path, () => {}), (error: unknown) =>
       error instanceof TimelineRecordError && error.message === limit.summary);
     const report = await doctorAuthorityStorage(admission, { stateRootTrustAnchor: workspace,
       stateRoot: admission.stateRoot, authorityPath: path,
