@@ -655,11 +655,24 @@
         "src/backend/storage/sqlite/authority-database/fixed-layout-activation.ts",
         "src/backend/storage/sqlite/authority-database/flat-archive-inventory.ts",
         "src/backend/storage/sqlite/authority-database/flat-queued-run-cancellation.ts",
+        "src/backend/storage/sqlite/authority-database/pending-logout.ts",
+        "src/backend/storage/sqlite/authority-database/read-only-inspections.ts",
+        "src/backend/storage/sqlite/authority-database/recovery-evidence-inspections.ts",
         "src/backend/storage/sqlite/authority-database/registered-person-startup.ts",
         "src/backend/storage/sqlite/authority-database/stopped-inventories.ts",
         "src/backend/storage/sqlite/authority-database/stopped-upgrades.ts"
       ],
       "privateImporters": ["src/backend/storage/sqlite/authority-database.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/pending-logout-custody.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database.ts",
+        "src/backend/storage/sqlite/authority-database/pending-logout.ts"
+      ],
       "frozenImports": []
     },
     {
