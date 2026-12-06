@@ -173,7 +173,7 @@ it("refuses profile effects after logout starts while retaining existing drain c
     assert.equal(f.session.logOut(active.token, { at: "2026-09-06T12:01:00.000Z" }).state, "cancelling");
     assert.throws(() => f.machine.admitProfile(claim), /profile-storage-claim-unavailable/u);
     child.assertLive();
-    assert.throws(() => child.assertCredentialRead(), /profile-storage-claim-generation-changed/u);
+    assert.throws(() => child.checks.assertCredentialRead(), /profile-storage-claim-generation-changed/u);
     assert.throws(() => observeCredentialPresence(store, child), { code: "CREDENTIAL_UNAVAILABLE" });
     assert.throws(() => child.assertWritable(), /profile-storage-claim-generation-changed/u);
     assert.throws(() => AuthorityDatabase.open(child, { path: join(child.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "test" }), /profile-storage-claim-generation-changed/u);
@@ -204,7 +204,7 @@ it("rejects fabricated pending operations and modified persisted setup fields be
     const claim = operation.profileId;
     const setup = f.machine.admitProfile(claim);
     assert.throws(() => AuthorityDatabase.open(setup, { path: join(setup.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "test" }), /profile-bound-authority-required/u);
-    assert.throws(() => setup.assertAuthorityDatabase(":memory:"), /outside admission/u);
+    assert.throws(() => setup.checks.assertAuthorityDatabase(":memory:"), /outside admission/u);
     AuthorityDatabase.initializeProfile(setup);
     setup.release();
     const path = join(f.machine.stateRoot, "machine", "operations", `${operation.operationId}.json`);
@@ -275,9 +275,9 @@ it("binds real pending logout snapshots to the exact native operation and refuse
         assert.throws(() => f.machine.forStoppedLogoutSettlement(child, LogoutOperationSchema.parse({ ...operation, operationId: randomUUID() }), restore));
         const stopped = f.machine.forStoppedLogoutSettlement(child, operation, restore);
         try {
-          assert.throws(() => stopped.assertCredentialRead(), /profile-settlement-credential-read-refused/u);
+          assert.throws(() => stopped.checks.assertCredentialRead(), /profile-settlement-credential-read-refused/u);
           const copy = stopped.capturePendingLogoutSnapshot();
-          try { copy.admission.assertReadOnlyAuthorityDatabase(copy.snapshot.path); assert.notEqual(copy.snapshot.path, join(child.stateRoot, "state.db")); }
+          try { copy.admission.checks.assertReadOnlyAuthorityDatabase(copy.snapshot.path); assert.notEqual(copy.snapshot.path, join(child.stateRoot, "state.db")); }
           finally { copy.dispose(); }
           restore.release(); assert.throws(() => stopped.capturePendingLogoutSnapshot(), /offline-maintenance-unissued/u);
         } finally { stopped.release(); }
@@ -599,8 +599,8 @@ it("revokes setup effects when its captured session generation changes but keeps
     const path = join(setup.stateRoot, "state.db"), before = readFileSync(path);
     f.registry.advanceSession(null);
     setup.assertLive();
-    for (const effect of [() => setup.assertReadable(), () => setup.assertWritable(), () => setup.assertCredentialRead(),
-      () => setup.assertAuthorityDatabase(path)]) assert.throws(effect, /profile-storage-claim-generation-changed/u);
+    for (const effect of [() => setup.assertReadable(), () => setup.assertWritable(), () => setup.checks.assertCredentialRead(),
+      () => setup.checks.assertAuthorityDatabase(path)]) assert.throws(effect, /profile-storage-claim-generation-changed/u);
     assert.deepEqual(readFileSync(path), before);
     setup.release();
   } finally { await f.cleanup(); }
@@ -629,9 +629,9 @@ it("keeps runtime reads out of stopped maintenance and permits only its explicit
       assert.deepEqual(f.machine.readProfileRegistry(), registry);
       const stopped = admission.forStoppedMaintenance(operation);
       try {
-        stopped.assertReadOnlyAuthorityDatabase(path);
+        stopped.checks.assertReadOnlyAuthorityDatabase(path);
         assert.throws(() => stopped.assertWritable(), /profile-settlement-runtime-refused/u);
-        assert.throws(() => stopped.assertCredentialRead(), /profile-settlement-credential-read-refused/u);
+        assert.throws(() => stopped.checks.assertCredentialRead(), /profile-settlement-credential-read-refused/u);
       } finally { stopped.release(); }
     } finally { operation.release(); }
     store.read();
@@ -645,11 +645,11 @@ it("binds stopped profile inspection to its selected epoch and exact native oper
   const stopped=f.machine.admitStoppedProfile(id,first);
   const before=readFileSync(f.path);
   try {
-    stopped.assertReadOnlyAuthorityDatabase(f.path);
+    stopped.checks.assertReadOnlyAuthorityDatabase(f.path);
     assert.throws(()=>stopped.assertWritable(), /profile-settlement-runtime-refused/u);
     first.release();
     const second=f.machine.acquireOfflineMaintenance();
-    try { assert.throws(()=>stopped.assertReadOnlyAuthorityDatabase(f.path), /offline-maintenance-unissued/u); }
+    try { assert.throws(()=>stopped.checks.assertReadOnlyAuthorityDatabase(f.path), /offline-maintenance-unissued/u); }
     finally { second.release(); }
     createProfileRegistry(f.machine).advanceSession(null);
     const signedOut=f.machine.acquireOfflineMaintenance();
@@ -657,11 +657,11 @@ it("binds stopped profile inspection to its selected epoch and exact native oper
       assert.throws(()=>f.machine.admitStoppedProfile(id,signedOut), /profile-session-not-current/u);
       const backup=f.machine.admitStoppedProfileBackup(id,signedOut);
       try {
-        backup.assertReadOnlyAuthorityDatabase(f.path);
+        backup.checks.assertReadOnlyAuthorityDatabase(f.path);
         assert.throws(()=>backup.assertWritable(), /profile-settlement-runtime-refused/u);
         assert.throws(()=>backup.assertProfileRuntime(), /profile-bound-authority-required/u);
         signedOut.release();
-        assert.throws(()=>backup.assertReadOnlyAuthorityDatabase(f.path), /offline-maintenance-unissued/u);
+        assert.throws(()=>backup.checks.assertReadOnlyAuthorityDatabase(f.path), /offline-maintenance-unissued/u);
       } finally { backup.release(); }
     }
     finally { signedOut.release(); }
@@ -685,7 +685,7 @@ it("repairs a stopped ready peer without granting runtime access or touching a p
     stopped.assertStoppedStartupRecoveryDatabase(f.path);
     assert.throws(() => stopped.assertProfileRuntime(), /profile-bound-authority-required/u);
     assert.throws(() => stopped.assertWritable(), /profile-settlement-runtime-refused/u);
-    assert.throws(() => stopped.assertCredentialRead(), /profile-settlement-credential-read-refused/u);
+    assert.throws(() => stopped.checks.assertCredentialRead(), /profile-settlement-credential-read-refused/u);
     assert.throws(() => f.machine.admitStoppedProfileRepair(draft.profileId, maintenance), /profile-repair-registration-required/u);
     assert.throws(() => f.machine.beginProfileSignUp({ emailKey: "c".repeat(64), firstName: "Foreign", lastName: "Peer",
       createdAt: IsoInstantSchema.parse("2026-10-01T12:00:00.000Z"), commandFingerprint: "d".repeat(64) }), /offline-maintenance-busy/u);

@@ -73,13 +73,13 @@ closureIt("archives raw native6 bytes without login or person adoption and exclu
   const admission = await acquireFlatArchiveFixture(f.workspace, f.lifetime);
   const installationId = admission.locator.installationId;
   try {
-    assert.equal(admission.isFlatBackup(), true);
+    assert.equal(admission.checks.isFlatBackup(), true);
     assert.throws(() => admission.profileBinding, /profile-bound-authority-required/u);
     assert.throws(() => admission.assertWritable(), /flat-backup-runtime-refused/u);
-    assert.throws(() => admission.assertExclusive(), /flat-backup-exclusive-refused/u);
-    assert.throws(() => admission.assertProfileInitialization(), /profile-initialization-authority-required/u);
+    assert.throws(() => admission.checks.assertExclusive(), /flat-backup-exclusive-refused/u);
+    assert.throws(() => admission.checks.assertProfileInitialization(), /profile-initialization-authority-required/u);
     assert.throws(() => admission.assertReadyStoppedProfileUpgradeOwner(admission), /profile-stopped-upgrade-owner-required/u);
-    assert.throws(() => admission.assertArtifactRoot(f.artifact), /flat-backup-artifact-refused/u);
+    assert.throws(() => admission.checks.assertArtifactRoot(f.artifact), /flat-backup-artifact-refused/u);
     assert.throws(() => admission.assertProfileMigration(f.databasePath, 6), /profile-initialization-authority-required/u);
     assert.throws(() => AuthorityDatabase.upgradeStopped(admission, f.databasePath, f.processLockRoot, systemClock), /flat-backup-upgrade-refused/u);
     const preparation = vi.spyOn(profileBrowserClosure, "probeClosed");

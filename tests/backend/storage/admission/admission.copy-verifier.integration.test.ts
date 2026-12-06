@@ -50,7 +50,7 @@ it.each(modes)("%s binds a read-only admission to the matching copy digest", asy
   await assert.rejects(async () => owner[method](path, "0".repeat(64)), /inspected copy digest changed/u);
   const copy = await owner[method](path, sha256);
   try {
-    copy.assertReadOnlyAuthorityDatabase(path);
+    copy.checks.assertReadOnlyAuthorityDatabase(path);
     assert.throws(() => copy.assertWritable());
   } finally { copy.release(); }
 });

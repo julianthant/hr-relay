@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
+test.use({ scenario: "everyday" });
+
 const FRAMES = join(import.meta.dirname, ".output/analytics-frames");
 
 for (const viewport of DESKTOP_VIEWPORTS) {
@@ -28,6 +30,13 @@ for (const viewport of DESKTOP_VIEWPORTS) {
         expect(await dashboard.pageHeading(label).evaluate(el => getComputedStyle(el).outlineStyle)).toBe("none");
       }
     });
+  });
+}
+
+// On the real backend this drilldown read a stale report snapshot (409) in CI, so its frames stay on the hand-built world.
+for (const viewport of DESKTOP_VIEWPORTS) {
+  test.describe(`analytics drilldown at ${String(viewport.width)}x${String(viewport.height)}`, () => {
+    test.use({ viewport, scenario: "live-lifecycle" });
 
     test("frames: the drilldown and a run that cannot load", async ({ dashboard, failures, page }) => {
       failures.allow(SEEDED_PREFERENCE_WRITE, "the seeded backend cannot save the chosen workflow");

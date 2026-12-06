@@ -10,7 +10,8 @@ import { ApplicationAdmissionHoldSchema, ApplicationAdmissionReleaseSchema, type
 import type { AuthorityConnection, AuthorityDelegationOperations } from "./connection.js";
 
 type RunAdmissionConnection = Pick<AuthorityConnection, "admissionHoldsIndexed" | "now" | "prepare" | "readProjectedAdmission" | "readRecord"
-  | "runRows" | "runtimeConfigGeneration" | "withAuthorityTransaction"> & Readonly<{
+  | "runtimeConfigGeneration" | "withAuthorityTransaction"> & Readonly<{
+  runRows: Pick<AuthorityConnection["runRows"], "nextItemAttempt" | "nextWorkflowRunNumber" | "read" | "write">;
   delegation: Readonly<{ lifecycleJournal: Pick<AuthorityDelegationOperations["lifecycleJournal"], "insertAudit" | "insertCommand"> }>;
 }>;
 type Runs = AuthorityRepositories["runs"];

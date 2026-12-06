@@ -6,11 +6,11 @@ import { importWorkbook } from "../../src/rules/spreadsheets/workbook-io.js";
 import { DESKTOP_VIEWPORTS, type DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { holdDashboardSkeletonRead, openWithColdSettingsHold, SKELETON_READ_HOLD_MS } from "../support/helpers/dashboard/smoke/hold-dashboard-skeleton-read.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
+test.use({ scenario: "live-lifecycle" });
 
 const SKELETON = '[data-slot="skeleton"]';
 const SHEETS = 'section[aria-label="Spreadsheets"]';
-const RUN_PANEL = '[aria-label="Selected run logs"]';
-const QUEUE = '[aria-label="Queue"]';
+const RUN_PANEL = '[aria-label="Selected run logs"]', QUEUE = '[aria-label="Queue"]';
 const RUN_LOADING = `${RUN_PANEL} div:has(> [aria-label="Loading logs"])`;
 const RUN_SETTLED = `${RUN_PANEL} [role="region"][aria-label="Run logs"]`;
 const QUEUE_LOADING = `${QUEUE} [aria-label="Loading queue"]`;

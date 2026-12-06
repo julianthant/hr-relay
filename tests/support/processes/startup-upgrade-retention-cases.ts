@@ -240,7 +240,7 @@ export async function runStartupUpgradeRetentionCase(input: { scenario: string; 
   try { await upgradeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null }); } catch (error) { failure = error; }
   assert.ok(failure instanceof RegisteredPersonUpgradeRefusedError);
   if (keyFault) { assert.ok(descriptor !== undefined); assert.equal(closeAttempts, 1); }
-  else { assert.ok(exclusive); exclusive.assertExclusive(); assert.equal(acquisitions, bindingFault ? 1 : 2); }
+  else { assert.ok(exclusive); exclusive.checks.assertExclusive(); assert.equal(acquisitions, bindingFault ? 1 : 2); }
   assert.ok(operation);
   const retainedOperation: OfflineMaintenanceOperation = operation;
   assert.equal(isOfflineMaintenanceOperationActive(retainedOperation), true);
@@ -287,14 +287,14 @@ export async function runStartupUpgradeRetentionCase(input: { scenario: string; 
   }
   assert.deepEqual(tree(profile.stateRoot), before); assert.deepEqual(fs.readFileSync(profile.path), databaseBefore); assert.deepEqual(fs.readFileSync(keyPath), keyBytes);
   assert.equal(fs.existsSync(join(profile.stateRoot, "backups")), false);
-  if (exclusive !== undefined) { const owner: RuntimeAdmission = exclusive; owner.assertExclusive(); assert.throws(() => owner.release(), error => hasUnprovedSourceClosure(error)); }
+  if (exclusive !== undefined) { const owner: RuntimeAdmission = exclusive; owner.checks.assertExclusive(); assert.throws(() => owner.release(), error => hasUnprovedSourceClosure(error)); }
   assert.throws(() => acquireSharedRuntimeAdmission(workspace, lifetime));
   assert.throws(() => lifetime.beginOfflineMaintenance(workspace));
   for (let attempt = 0; attempt < 2; attempt++) {
     await assert.rejects(lifetime.close(), error => hasUnprovedSourceClosure(error) && chain(error).has(injected));
     lifetime.assertHeld();
     if (operation !== undefined) { const held: OfflineMaintenanceOperation = operation; assert.equal(isOfflineMaintenanceOperationActive(held), true); assert.throws(() => held.assertHeld(), error => hasUnprovedSourceClosure(error) && chain(error).has(injected)); }
-    if (exclusive !== undefined) exclusive.assertExclusive();
+    if (exclusive !== undefined) exclusive.checks.assertExclusive();
     await assert.rejects(async () => {
       const successor = await RuntimeLifetimeLock.acquire(lifetime.port); retained.add(successor);
     }, RuntimeAlreadyRunningError);

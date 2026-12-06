@@ -265,7 +265,7 @@ it("requires the same actual profile credential owner for canonical offline rest
     assert.throws(() => credentials.read());
     const fresh = f.machine.admitProfile(profileId);
     try {
-      assert.doesNotThrow(() => fresh.assertCredentialRead());
+      assert.doesNotThrow(() => fresh.checks.assertCredentialRead());
       const store = createCredentialStore({ admission: fresh, stateRoot: fresh.stateRoot,
         });
       assert.deepEqual(store.read(), recordBefore);

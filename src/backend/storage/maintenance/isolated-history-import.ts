@@ -20,7 +20,7 @@ function stageHistory(admission: RuntimeAdmission) {
   return { stage, path, local, binding,
     validate() { checkStagedHistory(local, stage, binding); },
     publish() {
-      admission.assertExclusive();
+      admission.checks.assertExclusive();
       fsyncPath(stage);
       replacePrivateFile(stage, historyArchivePath(admission.stateRoot));
       fsyncPath(directory);
@@ -50,7 +50,7 @@ export async function withStagedHistory<T>(admission: RuntimeAdmission,
 /** The selected copy owns the staged archive. Its native authority is a read source only. */
 export async function seedIsolatedHistory(admission: RuntimeAdmission, profile: "development" | "staging", seed: CopyHistorySeed) {
   if (profile !== "development" && profile !== "staging") throw new Error("copy-seed-destination-refused");
-  admission.assertExclusive();
+  admission.checks.assertExclusive();
   admission.assertProfileRuntime();
   const workspace = applicationDataWorkspace(undefined, profile), lifetime = admission.lifetime;
   if (!(lifetime instanceof RuntimeLifetimeLock) || lifetime.port !== runtimeProfiles[profile].lockPort
@@ -65,7 +65,7 @@ export async function seedIsolatedHistory(admission: RuntimeAdmission, profile: 
 /** Preview runs stay in the same read-only archive as copy samples, outside worker authority. */
 export async function seedPreviewHistory(admission: RuntimeAdmission, workspace: string, seed: CopyHistorySeed) {
   validatePreviewStoreDirectory(workspace);
-  admission.assertExclusive();
+  admission.checks.assertExclusive();
   admission.assertProfileRuntime();
   const lifetime = admission.lifetime;
   if (!(lifetime instanceof RuntimeLifetimeLock)
