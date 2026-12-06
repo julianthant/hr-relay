@@ -2,7 +2,8 @@ import type { DatabaseSync } from "node:sqlite";
 import { RunCheckpointRecordSchema } from "../../../../models/workflow/checkpoint.js";
 import { changeLogHighWater, readAuthorityChanges } from "../authority-change-admission.js";
 import {
-  assertRefreshedReceiptSettlement, assertTerminalEvidenceOwner, authenticatedPublicationDeletion, readConfirmationPublication, readDelegationRefreshCommands, readTimelineRun,
+  assertConfirmationPublication, assertRefreshedReceiptSettlement, assertTerminalEvidenceOwner, authenticatedPublicationDeletion, readConfirmationPublication,
+  readDelegationRefreshCommands, readTimelineRun,
 } from "../authority-run-evidence.js";
 import { insertNativeCommand, settleNativeCommand } from "../command-record-row.js";
 import { createRunCheckpointReads } from "../run-checkpoint-reads.js";
@@ -15,6 +16,7 @@ import type { AuthorityConnection, AuthorityNativeReads } from "./connection.js"
 export function bindNativeReads(database: DatabaseSync, parseNativeRow: AuthorityConnection["parseNativeRow"]): AuthorityNativeReads {
   return Object.freeze({
     appendRunStateFact: appendRunStateFact.bind(undefined, database),
+    assertConfirmationPublication: assertConfirmationPublication.bind(undefined, database),
     assertRefreshedReceiptSettlement: assertRefreshedReceiptSettlement.bind(undefined, database),
     assertTerminalEvidenceOwner: assertTerminalEvidenceOwner.bind(undefined, database),
     authenticatedPublicationDeletion: authenticatedPublicationDeletion.bind(undefined, database),
