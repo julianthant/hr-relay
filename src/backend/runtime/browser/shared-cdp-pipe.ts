@@ -47,6 +47,19 @@ interface RoutedCommand {
 }
 
 const MAX_BROWSER_SESSIONS = 4;
+const RequestEvent = z.looseObject({ method: z.enum(["Network.requestWillBeSent", "Fetch.requestPaused"]),
+  params: z.looseObject({ request: z.looseObject({}) }) });
+
+/**
+ * The dashboard's own Playwright session observes every tab's network events and prints them under its protocol
+ * diagnostics. A request body can carry a submitted credential, so it never reaches that session.
+ */
+function withoutRequestBody(value: object): object {
+  const event = RequestEvent.safeParse(value);
+  if (!event.success) return value;
+  const { postData: _data, postDataEntries: _entries, ...request } = event.data.params.request;
+  return { ...event.data, params: { ...event.data.params, request } };
+}
 // Network cookie and cache commands act on the whole browser context; only the page-scoped cookie read is kept, and filtered.
 const CONTEXT_WIDE_NETWORK = new Set(["Network.clearBrowserCache", "Network.clearBrowserCookies", "Network.deleteCookies",
   "Network.getAllCookies", "Network.setCookie", "Network.setCookies"]);
@@ -157,7 +170,7 @@ class SharedCdpPipe {
     }
     const sessionId = message.sessionId;
     const scope = sessionId === undefined ? undefined : this.#ownedSessions.get(sessionId);
-    if (scope === undefined) { this.host.onmessage?.(value); return; }
+    if (scope === undefined) { this.host.onmessage?.(withoutRequestBody(value)); return; }
     if (message.method === "Target.attachedToTarget") this.#observeAttach(scope, message);
     else if (message.method === "Target.detachedFromTarget") {
       this.#observeDetach(scope, Session.parse(message.params).sessionId);

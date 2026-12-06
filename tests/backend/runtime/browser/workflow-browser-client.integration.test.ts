@@ -152,7 +152,10 @@ it("submits the guarded login across the production host and worker bootstraps w
   assert.equal(title, "Other system", "the other system's tab is untouched");
   assert.ok(ipcCarriedPassword, "the password crossed the worker IPC pipe");
   assert.ok(host.output.join("").includes("pw:"), "the backend's requested Playwright diagnostics were active");
-  for (const line of [...host.output, ...worker.output]) assert.equal(line.includes(PASSWORD), false, `password leaked into: ${line.slice(0, 80)}`);
+  for (const [name, output] of [["backend", host.output], ["worker", worker.output]] as const) {
+    const text = output.join(""), at = text.indexOf(PASSWORD);
+    assert.equal(at, -1, `password leaked into ${name} output: ${text.slice(Math.max(0, at - 200), at).replaceAll(/\s+/gu, " ")}`);
+  }
   assert.deepEqual(worker.output, [], "the worker process printed no diagnostics");
 }, 120_000);
 
