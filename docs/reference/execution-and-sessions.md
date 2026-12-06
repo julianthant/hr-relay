@@ -426,8 +426,9 @@ aggregated cleanup preserves the runtime error.
 `src/backend/app/composition/dashboard/shutdown-custody.ts` owns shutdown ordering. The dashboard
 composition drains the supervisor with `pool.stopAll("shutdown")` and requires a stopped pool. The supervisor uses the ordinary graceful stop and
 escalation policy, then observes owned child exits. Failure to observe exit is a shutdown failure.
-Run recovery follows an observed child exit even if log reconciliation fails. The reconciliation
-failure still refuses custody. On uncertain dashboard shutdown, Relay reports the named refusal
+Run recovery follows an observed child exit once the worker's shared-browser tabs are proved
+closed, even if log reconciliation fails. A tab closure failure holds the worker's runs and leases.
+Either failure still refuses custody. On uncertain dashboard shutdown, Relay reports the named refusal
 and exits nonzero. Each surviving worker keeps its inherited listener until it exits.
 Closing the supervisor cancels its timers and returns any remaining live-child evidence for the
 structured fault sink. The dashboard closes its database before releasing its process lock and
@@ -605,9 +606,9 @@ gets one replacement. A crash with a durable claim settles that run and can trig
 replacement, bounded by the queue. A reported missing run or OCR authority refusal holds the slot
 against automatic replacement, and automatic starts use a healthy stopped slot instead. A ready,
 queued cancellation settles through the canonical transition before browser preparation or a
-claim, and the same selection then continues to the next eligible run. A member that faults
-before it reports ready and has no observed exit fails its start with `WORKER_EXIT_UNOBSERVED`
-when the observation window closes.
+claim. That claim pass commits the cancellation alone, and the worker claims again at once. A
+member that faults before it reports ready and has no observed exit fails its start with
+`WORKER_EXIT_UNOBSERVED` when the observation window closes.
 
 A run waiting on a join or held by Pause does not keep a worker warm. The pool retires excess idle workers after 30 seconds
 and keeps one worker warm per workflow for up to five minutes after its last run. Retirement uses

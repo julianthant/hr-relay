@@ -35,3 +35,20 @@ it("refuses a claim whose run is missing from authority before preparing executi
     resolveExecution: () => assert.fail("the run is missing from authority"),
   }), { code: "RUN_READ_UNAVAILABLE" });
 });
+
+it("claims runnable work right after a claim pass that only settled a queued cancellation", async () => {
+  const { authority: { database }, deps } = await loopHarness();
+  database.authority.runs.enqueue(personLookupQueuedRun());
+  let passes = 0;
+  const reached = new Error("runnable work was claimed");
+  await assert.rejects(runWorkerLoop({
+    ...deps,
+    claimNext: async (request, sessions) => {
+      passes += 1;
+      if (passes === 1) return { state: "refused", refusal: { reason: "none-eligible", cancellationSettled: true } };
+      return await deps.claimNext(request, sessions);
+    },
+    resolveExecution: () => { throw reached; },
+  }), error => error === reached);
+  assert.equal(passes, 2);
+});

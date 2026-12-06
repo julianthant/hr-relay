@@ -25,10 +25,7 @@ export function claimSettlingCancellations(service: LifecycleService, repositori
     settleQueuedCancellation(service, repositories, run, selection.now);
     pass.settled = true;
   };
-  let outcome = selection.claim(prepare);
-  while (pass.settled && outcome.state === "refused" && outcome.refusal.reason === "none-eligible") {
-    pass.settled = false;
-    outcome = selection.claim(prepare);
-  }
-  return outcome;
+  const outcome = selection.claim(prepare);
+  return pass.settled && outcome.state === "refused" && outcome.refusal.reason === "none-eligible"
+    ? { state: "refused", refusal: { reason: "none-eligible", cancellationSettled: true } } : outcome;
 }

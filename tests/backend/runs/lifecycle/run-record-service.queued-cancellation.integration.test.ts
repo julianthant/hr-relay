@@ -12,7 +12,7 @@ import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run
 const world = createRunExecutorTestWorld();
 afterEach(world.cleanup);
 
-it("settles a queued cancellation after a child crash and claims the next runnable run in the same selection", async () => {
+it("settles a queued cancellation after a child crash in its own claim pass, so the next run's refused preparation cannot roll it back", async () => {
   const { root: { descriptor }, modules } = childPolicyModules("cascade");
   const h = await world.executorHarness({ descriptor, stores: plan1Stores });
   const { database, clock, path, profile } = h.authority;
@@ -39,10 +39,14 @@ it("settles a queued cancellation after a child crash and claims the next runnab
     claim: { workerId, claimGeneration: child.claimGeneration }, now }, lock));
   const next = execution.start(descriptor, { emplId: "10800001", text: "next", mode: "ok" }, { dryRun: false });
   const prepared: string[] = [];
-  const claimed = requireLifecycleApplied(claim(run => { prepared.push(run.envelope.runId); }));
-  assert.equal(claimed.envelope.runId, next.envelope.runId);
-  assert.deepEqual(prepared, [next.envelope.runId], "cancelled work must not enter preparation");
+  const refusePreparation = (run: { envelope: { runId: string } }): never => { prepared.push(run.envelope.runId); throw new Error("next-run-preparation-refused"); };
+  assert.deepEqual(database.withAuthorityTransaction(() => claim(refusePreparation)),
+    { state: "refused", refusal: { reason: "none-eligible", cancellationSettled: true } });
+  assert.deepEqual(prepared, [], "cancelled work must not enter preparation");
+  assert.throws(() => database.withAuthorityTransaction(() => claim(refusePreparation)), /next-run-preparation-refused/);
+  assert.deepEqual(prepared, [next.envelope.runId]);
   const settled = database.authority.runs.get(root.envelope.runId);
   assert.deepEqual(settled?.lifecycle, { state: "terminal", outcome: "cancelled", endedAt: now });
   assert.equal(settled?.claimGeneration, queuedParent.claimGeneration);
+  assert.equal(requireLifecycleApplied(claim()).envelope.runId, next.envelope.runId);
 });
