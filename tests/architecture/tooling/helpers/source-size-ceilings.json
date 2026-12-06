@@ -103,7 +103,7 @@
     "src/backend/systems/kuali/driver/interpreter.ts": 1675,
     "src/backend/systems/new-kronos/driver/interpreter.ts": 904,
     "src/backend/systems/new-kronos/driver/ui-registry.ts": 754,
-    "src/backend/systems/ucpath/driver/person-org-operation.ts": 904,
+    "src/backend/systems/ucpath/driver/person-org-operation.ts": 571,
     "src/backend/systems/ucpath/driver/person-org-ui-registry.ts": 470,
     "src/backend/systems/ucpath/driver/smart-hr-fake.ts": 436,
     "src/backend/systems/ucpath/driver/smart-hr-operation.ts": 683,
