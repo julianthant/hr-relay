@@ -1692,7 +1692,6 @@
     "tests/backend/app/composition/storage-compose.startup-repair.integration.test.ts": 1,
     "tests/backend/assistant/scenarios/save-decision-authority.ts": 1,
     "tests/backend/runs/commands/start-plan-service.integration.test.ts": 1,
-    "tests/backend/runs/lifecycle/run-record-service.delegation-policy.integration.test.ts": 1,
     "tests/backend/runs/provenance/task-provenance.person-lookup-task-bindings.test.ts": 1,
     "tests/backend/runs/queries/run-detail.identity-gate-section.integration.test.ts": 1,
     "tests/backend/runs/queries/run-detail.timeline-evidence.integration.test.ts": 1,

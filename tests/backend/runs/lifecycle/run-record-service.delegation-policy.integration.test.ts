@@ -1,26 +1,13 @@
 import { recordHistoricalRecover } from "../../../support/helpers/backend/record-historical-recover.js";
-import { assertDelegationWriteRecoveryRefusals } from "../../../support/helpers/backend/delegation-config-refusals.js";
-import { DelegationInvocationRequestSchema } from "../../../../src/backend/storage/sqlite/delegation-contracts.js";
-import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
-import * as delegationAdmission from "../../../../src/backend/runs/lifecycle/delegation-admission.js";
-import { delegationConfigResources } from "../../../support/helpers/backend/delegation-config-resources.js";
-import * as delegationAuthority from "../../../../src/backend/storage/sqlite/delegation-authority.js";
 import * as commandRows from "../../../../src/backend/storage/sqlite/command-record-row.js";
-import { DatabaseSync } from "node:sqlite";
-import { syntheticDatabasePath } from "../../../support/helpers/synthetic-database-admission.js";
-import { runRecordColumns } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { withBoundRunConfigFingerprint } from "../../../../src/backend/runtime/workers/worker-sessions.js";
-import { DelegationEdgeIdSchema, FingerprintSchema, ItemIdSchema, PositiveIntSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
-import { bindWorkflowDelegationTargets, descriptorRuntimeNodes, workflowProjections } from "../../../../src/workflow-kit/workflow.js";
+import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { runClaim, type RunRecord } from "../../../../src/models/run/record.js";
 import assert from "node:assert/strict";
 import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../../../../src/models/failures/error-catalog.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
 import { randomUUID } from "node:crypto";
 import { afterEach, it, vi } from "vitest";
-import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
-import { executeSettingsCommand } from "../../../../src/backend/runs/commands/settings-command.js";
-import { createSettingsApplicationExecutor } from "../../../../src/backend/runs/commands/settings-service.js";
 import { workerRunLifecyclePort } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { delegatedCandidateEligible } from "../../../../src/backend/runs/lifecycle/run-claim-admission.js";
 import { authenticateDescendantHome } from "../../../../src/backend/storage/sqlite/delegation-authority.js";
@@ -28,310 +15,29 @@ import { createDurableChildRunExecutor } from "../../../../src/backend/runtime/e
 import { executeClaimedRun } from "../../../../src/backend/runtime/execution/run-executor.js";
 import { reconcileExitedWorker } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
-import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
-import { deriveSettingsPatchFingerprint, SETTINGS_SCHEMA_HASH, type SettingsPatch } from "../../../../src/models/config/settings.js";
-import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { RunResultRecordSchema, terminalEvidenceResult } from "../../../../src/models/run/result.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
-import { childContinuationModules, childContinuationRoot, childExecutionModules, childExecutionRoot, childPolicyModules, childUnawaitedModules } from "../../../support/fixtures/child-execution-workflows.js";
-import { plan1Stores, plan1Contract, plan1TransientFailureStores } from "../../../support/fixtures/plan1-operation-workflows.js";
-import { UUID_4 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { plan1Stores, plan1TransientFailureStores } from "../../../support/fixtures/plan1-operation-workflows.js";
 import { testAdmittedWorker, testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
 import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
-import { createCredentialStore } from "../../../support/helpers/synthetic-storage-admission.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
+import { createDelegationFixture, terminal } from "../../../support/helpers/backend/delegation-policy-world.js";
 
 const world = createRunExecutorTestWorld();
 afterEach(world.cleanup);
 
-function terminal(run: RunRecord, outcome: "cancelled" | "done" | "failed"): void {
-  assert.ok(run.lifecycle.state === "terminal");
-  assert.equal(run.lifecycle.outcome, outcome);
-}
-
-async function fixture(policy: "cascade" | "independent", unawaited = false, continuation = false, stores = plan1Stores, observeExecution?: (run: RunRecord) => void, nested = false,
-  protectedChild?: ReturnType<typeof childPolicyModules>) {
-  const { root: compiled, modules } = protectedChild ?? (nested ? { root: childExecutionRoot, modules: childExecutionModules } : continuation ? { root: childContinuationRoot, modules: childContinuationModules }
-    : unawaited ? childUnawaitedModules(policy) : childPolicyModules(policy));
-  bindWorkflowDelegationTargets(modules.map(module => module.descriptor));
-  assert.equal(plan1Contract.effect, "read");
-  for (const module of modules) {
-    assert.ok(descriptorRuntimeNodes(module.descriptor).every(node => node.kind !== "transaction"));
-    assert.deepEqual(workflowProjections(module.descriptor).systems, []);
-  }
-  const h = await world.executorHarness({ descriptor: compiled.descriptor, stores });
-  const { database, clock, path, stateRoot } = h.authority;
-  const patch = { "actor.label": { set: "Synthetic operator" } } as const;
-  assert.equal(executeSettingsCommand({ authority: database, clock, ids: { uuid: randomUUID },
-    settings: createSettingsApplicationExecutor(settings => resolveConfigWithProvenance(settings, hostConfigFacts({}), clock,
-      { stateRoot, artifactRoot: h.authority.profile.admission.artifactRoot }),
-      createCredentialStore({ stateRoot })) }, {
-    commandId: randomUUID(), family: "settings", type: "apply-settings", source: "settings-surface",
-    requestedBy: "local-operator", requestedAt: clock.now().toISOString(), target: { expectedRevision: 1 },
-    payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch },
-  }).state, "applied");
-  const applySettings = (patch: SettingsPatch) => {
-    const active = database.authority.runtimeConfig.get(); assert.ok(active);
-    const result = executeSettingsCommand({ authority: database, clock, ids: { uuid: randomUUID },
-      settings: createSettingsApplicationExecutor(settings => resolveConfigWithProvenance(settings, hostConfigFacts({}), clock,
-      { stateRoot, artifactRoot: h.authority.profile.admission.artifactRoot }),
-        createCredentialStore({ stateRoot })) }, {
-      commandId: randomUUID(), family: "settings", type: "apply-settings", source: "person-preferences",
-      requestedBy: "local-operator", requestedAt: clock.now().toISOString(), target: { expectedRevision: active.settingsRevision },
-      payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch },
-    });
-    assert.equal(result.state, "applied", JSON.stringify(result));
-    const changed = database.authority.runtimeConfig.get(); assert.ok(changed);
-    assert.equal(changed.settingsRevision, active.settingsRevision + 1);
-    assert.notEqual(changed.configSnapshotId, active.configSnapshotId);
-    return changed;
-  };
-  const execution = canonicalChildExecution(h.deps, database, path, id => modules.find(module => module.descriptor.id === id)?.descriptor,
-    undefined, { resources: (_reader, run) => { observeExecution?.(run); return {}; } });
-  const root = execution.start(compiled.descriptor, { emplId: "10800000", text: "same", mode: "ok" }, { dryRun: false,
-    ...(protectedChild === undefined ? {} : { protectedSubmissionBindings: [{ kind: "test-data-local", sourceId: UUID_4,
-      inputPath: "emplId", name: "personLookupCanaryEid" }] }) });
-  const currentRoot = () => { const run = database.authority.runs.get(root.envelope.runId); assert.ok(run); return run; };
-  const child = () => { const children = database.authority.runs.listChildren(root.envelope.runId); assert.equal(children.length, 1); assert.ok(children[0]); return children[0]; };
-  const cancel = () => CommandRequestSchema.parse({ commandId: randomUUID(), family: "run", type: "cancel", source: "dashboard",
-    requestedBy: "local-operator", requestedAt: clock.now().toISOString(), target: { runId: root.envelope.runId, expectedVersion: currentRoot().version } });
-  return { ...h.authority, deps: h.deps, execution, root, currentRoot, child, cancel, modules, applySettings };
-}
-
-it("keeps the exact parent snapshot after a real apply-settings workflow selection save rotates the active UUID", async () => {
-  let saves = 0;
-  const f = await fixture("cascade", false, false, plan1Stores, run => {
-    if (saves > 0) return;
-    assert.equal(run.lifecycle.state, "claimed");
-    assert.equal(run.envelope.runId, f.root.envelope.runId);
-    const active = f.applySettings({ "preferences.selectedWorkflowId": { set: f.root.envelope.workflow } });
-    assert.equal(active.configFingerprint, run.envelope.configFingerprint);
-    assert.notEqual(active.configSnapshotId, run.envelope.configSnapshotId);
-    saves++;
-  });
-  const pinned = f.root.envelope;
-  assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "yielded-delegation",
-    JSON.stringify(f.database.authority.failures.listByRun(pinned.runId)));
-  assert.equal(saves, 1);
-  const child = f.child();
-  const invocations = f.database.authority.lifecycleJournal.listDelegationInvocations(pinned.runId);
-  assert.equal(invocations.length, 1);
-  for (const identity of [f.currentRoot().envelope, child.envelope, ...invocations.map(row => DelegationInvocationRequestSchema.parse(row.request))]) {
-    assert.equal(identity.configSnapshotId, pinned.configSnapshotId);
-    assert.equal(identity.configFingerprint, pinned.configFingerprint);
-  }
-  assert.equal(f.database.authority.failures.listByRun(pinned.runId).length, 0);
-  for (const runId of [pinned.runId, child.envelope.runId]) {
-    assert.equal(f.database.authority.writeIntents.listByRun(runId).length, 0);
-  }
-  assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "done");
-  assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "done");
-  terminal(f.currentRoot(), "done");
-});
-
-it("keeps child resources and preflight on A while a genuinely changed Settings config gives a new root B", async () => {
-  let saves = 0;
-  const f = await fixture("cascade", false, false, plan1Stores, run => {
-    if (saves > 0) return;
-    const snapshot = f.database.authority.configSnapshots.get(run.envelope.configSnapshotId); assert.ok(snapshot);
-    const active = f.applySettings({ "timeouts.taskMs": { set: snapshot.config.timeouts.taskMs + 1000 } });
-    assert.notEqual(active.configFingerprint, run.envelope.configFingerprint);
-    saves++;
-  });
-  const snapshotA = f.database.authority.configSnapshots.get(f.root.envelope.configSnapshotId); assert.ok(snapshotA);
-  assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "yielded-delegation");
-  assert.equal(saves, 1);
-  const child = f.child();
-  const rootModule = f.modules.find(module => module.descriptor.id === f.root.envelope.workflow); assert.ok(rootModule);
-  const newRoot = f.execution.start(rootModule.descriptor, { emplId: "10800001", text: "new", mode: "ok" }, { dryRun: false });
-  const active = f.database.authority.runtimeConfig.get(); assert.ok(active);
-  assert.equal(newRoot.envelope.configSnapshotId, active.configSnapshotId);
-  assert.equal(newRoot.envelope.configFingerprint, active.configFingerprint);
-  for (const identity of [f.currentRoot().envelope, child.envelope,
-    ...f.database.authority.lifecycleJournal.listDelegationInvocations(f.root.envelope.runId).map(row => DelegationInvocationRequestSchema.parse(row.request))]) {
-    assert.equal(identity.configSnapshotId, snapshotA.configSnapshotId);
-    assert.equal(identity.configFingerprint, snapshotA.fingerprint);
-  }
-  const resources = await delegationConfigResources({ database: f.database, deps: f.deps, admission: f.profile.admission,
-    descriptor: rootModule.descriptor, resolve: id => f.modules.find(module => module.descriptor.id === id)?.descriptor });
-  try {
-    const selectedA = await resources.observe(child, world.SIGNAL);
-    const selectedB = await resources.observe(newRoot, world.SIGNAL);
-    assert.equal(selectedA.taskDeadlineMs, snapshotA.config.timeouts.taskMs);
-    assert.equal(selectedB.taskDeadlineMs, snapshotA.config.timeouts.taskMs + 1000);
-    assert.deepEqual(resources.observations, [
-      { snapshotId: snapshotA.configSnapshotId, fingerprint: snapshotA.fingerprint, taskMs: selectedA.taskDeadlineMs },
-      { snapshotId: active.configSnapshotId, fingerprint: active.configFingerprint, taskMs: selectedB.taskDeadlineMs },
-    ]);
-  } finally { await resources.stop(); }
-});
-
-it("refuses missing, tampered and mismatched retained config without publishing partial children", async () => {
-  const f = await fixture("cascade");
-  const snapshot = f.database.authority.configSnapshots.get(f.root.envelope.configSnapshotId); assert.ok(snapshot);
-  const native = f.execution.lifecycle.admitDelegation.bind(f.execution.lifecycle);
-  let refusals = 0;
-  f.execution.lifecycle.admitDelegation = (batch, plans) => {
-    const generation = f.database.getMeta().authorityGeneration;
-    assert.throws(() => native({ ...batch, run: { ...batch.run, version: PositiveIntSchema.parse(batch.run.version + 1) } }, plans),
-      /delegation-parent-claim-stale/u);
-    const other = f.modules.find(module => module.descriptor.id !== batch.descriptor.id); assert.ok(other);
-    assert.throws(() => native({ ...batch, descriptor: other.descriptor }, plans), /delegation-owner-binding-mismatch/u);
-    assert.throws(() => native({ ...batch, leaves: batch.leaves.map(leaf => ({ ...leaf,
-      scope: { ...leaf.scope, input: { emplId: "10800000", text: "tampered", mode: "ok" } } })) }, plans),
-      /delegation-scope-input-mismatch/u);
-    assert.throws(() => native(batch, plans.map(plan => ({ ...plan, edgeId: DelegationEdgeIdSchema.parse("invalid") }))),
-      /delegation-plan-mismatch/u);
-    assert.equal(f.database.getMeta().authorityGeneration, generation);
-    const raw = new DatabaseSync(syntheticDatabasePath(f.database));
-    raw.exec("PRAGMA foreign_keys=OFF");
-    const triggers = ["settings_snapshots_retained", "settings_snapshots_immutable", "settings_snapshots_no_replace"].map(name => {
-      const sql = raw.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?").get(name)?.sql;
-      assert.ok(typeof sql === "string");
-      return { name, sql };
-    });
-    const restore = () => raw.prepare("INSERT OR REPLACE INTO settings_snapshots (id,revision,fingerprint,payload_json,captured_at) VALUES (?,?,?,?,?)")
-      .run(snapshot.configSnapshotId, snapshot.revision, snapshot.fingerprint, JSON.stringify(snapshot), snapshot.capturedAt);
-    try {
-      for (const trigger of triggers) raw.exec(`DROP TRIGGER "${trigger.name}"`);
-      for (const invalid of ["missing", "tampered", "mismatched"] as const) {
-        if (invalid === "missing") raw.prepare("DELETE FROM settings_snapshots WHERE id=?").run(snapshot.configSnapshotId);
-        else {
-          const config = { ...snapshot.config, timeouts: { ...snapshot.config.timeouts, taskMs: snapshot.config.timeouts.taskMs + 1000 } };
-          const fingerprint = invalid === "tampered" ? snapshot.fingerprint : sha256Hex(canonicalJsonStringify(config));
-          raw.prepare("UPDATE settings_snapshots SET fingerprint=?,payload_json=? WHERE id=?")
-            .run(fingerprint, JSON.stringify({ ...snapshot, config, fingerprint }), snapshot.configSnapshotId);
-        }
-        const generation = f.database.getMeta().authorityGeneration;
-        assert.throws(() => native(batch, plans), error => {
-          assert.ok(error instanceof delegationAdmission.DelegationConfigUnavailableError);
-          assert.equal(error.code, "DELEGATION_CONFIG_UNAVAILABLE");
-          assert.ok(error.cause instanceof Error);
-          return true;
-        });
-        assert.equal(f.database.getMeta().authorityGeneration, generation);
-        assert.deepEqual(f.database.authority.runs.listChildren(f.root.envelope.runId), []);
-        assert.deepEqual(f.database.authority.delegationManifests.listByParentRun(f.root.envelope.runId), []);
-        assert.deepEqual(f.database.authority.lifecycleJournal.listDelegationInvocations(f.root.envelope.runId), []);
-        assert.deepEqual(f.database.authority.dependencies.listByParentRun(f.root.envelope.runId), []);
-        refusals++;
-        restore();
-      }
-    } finally {
-      try { restore(); for (const trigger of triggers) raw.exec(trigger.sql); }
-      finally { raw.close(); }
-    }
-    return native(batch, plans);
-  };
-  assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "yielded-delegation",
-    JSON.stringify(f.database.authority.failures.listByRun(f.root.envelope.runId)));
-  assert.equal(refusals, 3);
-  assert.equal(f.database.authority.runs.listChildren(f.root.envelope.runId).length, 1);
-});
-
-it("refuses copying a protected value to another field during delegation admission", async () => {
-  let admitting = false;
-  const workflow = childPolicyModules("cascade", "inline", input => admitting ? { ...input, text: input.emplId } : input);
-  const f = await fixture("cascade", false, false, plan1Stores, undefined, false, workflow);
-  const runId = f.root.envelope.runId;
-  const admit = f.execution.lifecycle.admitDelegation.bind(f.execution.lifecycle);
-  const refusal = vi.spyOn(f.execution.lifecycle, "admitDelegation").mockImplementationOnce((batch, plans) => {
-    admitting = true;
-    return admit(batch, plans);
-  });
-
-  assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "failed");
-  assert.equal(refusal.mock.calls.length, 1);
-  const result = refusal.mock.results[0];
-  assert.ok(result?.type === "throw");
-  const cause: unknown = result.value;
-  assert.ok(cause instanceof Error);
-  assert.equal(cause.message, "delegation-protected-input-mapping-unavailable");
-  assert.deepEqual(f.database.authority.runs.listChildren(runId), []);
-  assert.deepEqual(f.database.authority.delegationManifests.listByParentRun(runId), []);
-  assert.deepEqual(f.database.authority.lifecycleJournal.listDelegationInvocations(runId), []);
-  assert.deepEqual(f.database.authority.dependencies.listByParentRun(runId), []);
-});
-
-it("refuses replacing a protected value in the same field during delegation admission", async () => {
-  let admitting = false;
-  const workflow = childPolicyModules("cascade", "inline", input => admitting ? { ...input, emplId: "10800001" } : input);
-  const f = await fixture("cascade", false, false, plan1Stores, undefined, false, workflow);
-  const runId = f.root.envelope.runId;
-  const admit = f.execution.lifecycle.admitDelegation.bind(f.execution.lifecycle);
-  const refusal = vi.spyOn(f.execution.lifecycle, "admitDelegation").mockImplementationOnce((batch, plans) => {
-    admitting = true;
-    return admit(batch, plans);
-  });
-
-  assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "failed");
-  assert.equal(refusal.mock.calls.length, 1);
-  const result = refusal.mock.results[0];
-  assert.ok(result?.type === "throw");
-  const cause: unknown = result.value;
-  assert.ok(cause instanceof Error);
-  assert.equal(cause.message, "delegation-protected-input-mismatch");
-  assert.deepEqual(f.database.authority.runs.listChildren(runId), []);
-  assert.deepEqual(f.database.authority.delegationManifests.listByParentRun(runId), []);
-  assert.deepEqual(f.database.authority.lifecycleJournal.listDelegationInvocations(runId), []);
-  assert.deepEqual(f.database.authority.dependencies.listByParentRun(runId), []);
-});
-
-it("refuses attempting and UNKNOWN parked parent writes at delegation admission without partial publication", async () => {
-  const f = await fixture("cascade");
-  const native = delegationAdmission.admitDelegation;
-  let observed = 0;
-  const probe = vi.spyOn(delegationAdmission, "admitDelegation").mockImplementationOnce((...args) => {
-    assertDelegationWriteRecoveryRefusals(native, ...args);
-    observed++;
-    return native(...args);
-  });
-  try {
-    assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "yielded-delegation");
-    assert.equal(observed, 1);
-  } finally { probe.mockRestore(); }
-});
-
-it("pins nested and later sibling admissions to A across real Settings rotations between admissions", async () => {
-  const f = await fixture("cascade", false, false, plan1Stores, undefined, true);
-  const pinned = f.root.envelope;
-  assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "yielded-delegation");
-  const nested = f.child();
-  assert.equal(f.applySettings({ "preferences.selectedWorkflowId": { set: nested.envelope.workflow } }).configFingerprint, pinned.configFingerprint);
-  assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "yielded-delegation");
-  assert.equal(f.database.authority.runs.listChildren(nested.envelope.runId).length, 1);
-  assert.equal(f.applySettings({ "preferences.selectedWorkflowId": { set: pinned.workflow } }).configFingerprint, pinned.configFingerprint);
-  const completed = await f.execution.execute(f.root, world.SIGNAL);
-  assert.ok(completed.run); terminal(completed.run, "done");
-  const children = f.database.authority.runs.listChildren(pinned.runId);
-  assert.equal(children.length, 2);
-  const descendants = [...children, ...f.database.authority.runs.listChildren(nested.envelope.runId)];
-  assert.equal(descendants.length, 3);
-  for (const run of [f.currentRoot(), ...descendants]) {
-    assert.equal(run.envelope.configSnapshotId, pinned.configSnapshotId);
-    assert.equal(run.envelope.configFingerprint, pinned.configFingerprint);
-    assert.equal(f.database.authority.writeIntents.listByRun(run.envelope.runId).length, 0);
-    assert.deepEqual(f.database.authority.failures.listByRun(run.envelope.runId), []);
-    for (const row of f.database.authority.lifecycleJournal.listDelegationInvocations(run.envelope.runId)) {
-      const invocation = DelegationInvocationRequestSchema.parse(row.request);
-      assert.equal(invocation.configSnapshotId, pinned.configSnapshotId);
-      assert.equal(invocation.configFingerprint, pinned.configFingerprint);
-    }
-  }
-});
-
-function exitWorker(f: Awaited<ReturnType<typeof fixture>>, workerId: string): void {
+function exitWorker(f: Awaited<ReturnType<typeof createDelegationFixture>>, workerId: string): void {
   reconcileExitedWorker({ machine: f.profile.machine, admission: f.profile.admission, database: f.database, clock: f.clock,
     lifecycle: f.execution.lifecycle, lock: parentLock(f), workerId });
 }
 
-function parentLock(f: Awaited<ReturnType<typeof fixture>>): RuntimeLifetimeLock {
+function parentLock(f: Awaited<ReturnType<typeof createDelegationFixture>>): RuntimeLifetimeLock {
   const lock = f.profile.machine.lifetime; assert.ok(lock instanceof RuntimeLifetimeLock);
   return lock;
 }
 
-function interruptNextOwnedRun(f: Awaited<ReturnType<typeof fixture>>, expected: RunRecord): RunRecord {
+function interruptNextOwnedRun(f: Awaited<ReturnType<typeof createDelegationFixture>>, expected: RunRecord): RunRecord {
   const owner = testWorkerLifetime(f.database, f.root.envelope.workflow, 1);
   const active = f.database.authority.runtimeConfig.get(); assert.ok(active);
   const claimed = f.execution.lifecycle.claimNext({ commandId: randomUUID(), workflow: f.root.envelope.workflow,
@@ -350,7 +56,7 @@ function interruptNextOwnedRun(f: Awaited<ReturnType<typeof fixture>>, expected:
 }
 
 it("authenticates a genuine delegated child at claim and execution boundaries and refuses absent root session or manifests", async () => {
-  const f = await fixture("cascade");
+  const f = await createDelegationFixture(world, { policy: "cascade" });
   assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "yielded-delegation");
   const root = f.currentRoot(), child = f.child();
   assert.ok(root.sessionId);
@@ -384,41 +90,8 @@ it("authenticates a genuine delegated child at claim and execution boundaries an
   assert.equal(completed.outcome.state, "done");
 });
 
-function reactivateConfig(f: Awaited<ReturnType<typeof fixture>>, actorLabel?: string): void {
-  const active = f.database.authority.runtimeConfig.get(); assert.ok(active);
-  const prior = f.database.authority.configSnapshots.get(active.configSnapshotId); assert.ok(prior);
-  const config = actorLabel === undefined ? prior.config : { ...prior.config, actor: { ...prior.config.actor, label: actorLabel } };
-  const configSnapshotId = randomUUID(), configFingerprint = sha256Hex(canonicalJsonStringify(config));
-  f.database.withAuthorityTransaction(repositories => {
-    repositories.configSnapshots.insert({ ...prior, configSnapshotId, config, fingerprint: configFingerprint });
-    repositories.runtimeConfig.activate({ settingsRevision: active.settingsRevision, settingsFingerprint: active.settingsFingerprint,
-      configFingerprint, activatedAt: f.clock.now().toISOString(), configSnapshotId });
-  });
-}
-
-it("admits delegation after a restart re-activates the same config under a new snapshot id", async () => {
-  const f = await fixture("cascade");
-  reactivateConfig(f);
-  const outcome = (await f.execution.step(f.root, world.SIGNAL)).outcome;
-  assert.equal(outcome.state, "yielded-delegation", outcome.state === "failed" ? String(f.database.authority.failures.get(outcome.failureId)?.summary) : outcome.state);
-  assert.equal(f.child().envelope.parent?.runId, f.root.envelope.runId);
-  assert.equal(f.child().envelope.configSnapshotId, f.root.envelope.configSnapshotId);
-});
-
-it("keeps the parent snapshot when the active config fingerprint changed after the parent was queued", async () => {
-  const f = await fixture("cascade");
-  reactivateConfig(f, "Changed operator");
-  const outcome = (await f.execution.step(f.root, world.SIGNAL)).outcome;
-  assert.equal(outcome.state, "yielded-delegation", JSON.stringify(outcome));
-  const child = f.child();
-  assert.equal(child.envelope.configSnapshotId, f.root.envelope.configSnapshotId);
-  assert.equal(child.envelope.configFingerprint, f.root.envelope.configFingerprint);
-  assert.notEqual(f.database.authority.runtimeConfig.get()?.configFingerprint, child.envelope.configFingerprint);
-  assert.equal(f.database.authority.failures.listByRun(f.root.envelope.runId).length, 0);
-});
-
 it("authenticates each sibling issuance once during native child eligibility without mutating authority", async () => {
-  const f = await fixture("cascade", false, true);
+  const f = await createDelegationFixture(world, { policy: "cascade", continuation: true });
   assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "yielded-delegation");
   const children = f.database.authority.runs.listChildren(f.root.envelope.runId);
   assert.equal(children.length, 2);
@@ -444,7 +117,7 @@ it("authenticates each sibling issuance once during native child eligibility wit
 });
 
 it("retries only the failed member of a mixed group after equivalent runtime reactivation", async () => {
-  const f = await fixture("cascade", false, true);
+  const f = await createDelegationFixture(world, { policy: "cascade", continuation: true });
   assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "yielded-delegation");
   const first = await f.execution.step(f.root, world.SIGNAL);
   const second = await f.execution.step(f.root, world.SIGNAL);
@@ -488,7 +161,7 @@ it("retries only the failed member of a mixed group after equivalent runtime rea
 for (const parentOutcome of ["failed", "interrupted"] as const) it(`keeps exact child issuance valid when its ${parentOutcome} parent recovers then pauses and resumes before the child claim`, async () => {
   const calls = new Map<string, number>();
   const stores = plan1TransientFailureStores(input => calls.set(input.emplId, (calls.get(input.emplId) ?? 0) + 1));
-  const f = await fixture("cascade", false, true, stores);
+  const f = await createDelegationFixture(world, { policy: "cascade", continuation: true, stores });
   assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "yielded-delegation");
   const outcomes = [await f.execution.step(f.root, world.SIGNAL), await f.execution.step(f.root, world.SIGNAL)];
   assert.deepEqual(outcomes.map(entry => entry.outcome.state).sort(), ["done", "failed"]);
@@ -529,7 +202,7 @@ for (const parentOutcome of ["failed", "interrupted"] as const) it(`keeps exact 
   assert.equal(f.database.authority.runs.listByItem({ workflow: doneChild.envelope.workflow, itemId: doneChild.envelope.itemId }).length, 1);
 });
 
-async function executeAfterCompletedChild(f: Awaited<ReturnType<typeof fixture>>, after: () => void) {
+async function executeAfterCompletedChild(f: Awaited<ReturnType<typeof createDelegationFixture>>, after: () => void) {
   assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "yielded-delegation");
   assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "done");
   const owner = testWorkerLifetime(f.database, f.root.envelope.workflow, 1), runtime = f.database.authority.runtimeConfig.get();
@@ -544,7 +217,7 @@ async function executeAfterCompletedChild(f: Awaited<ReturnType<typeof fixture>>
   return executeClaimedParent(f, claimed.run, after);
 }
 
-async function executeClaimedParent(f: Awaited<ReturnType<typeof fixture>>, claimed: RunRecord, after: () => void) {
+async function executeClaimedParent(f: Awaited<ReturnType<typeof createDelegationFixture>>, claimed: RunRecord, after: () => void) {
   const owner = testWorkerLifetime(f.database, f.root.envelope.workflow, 1);
   const descriptor = f.modules.find(module => module.descriptor.id === f.root.envelope.workflow)?.descriptor;
   assert.ok(descriptor);
@@ -569,7 +242,7 @@ async function executeClaimedParent(f: Awaited<ReturnType<typeof fixture>>, clai
 }
 
 it("requests cancellation on both a claimed anchor and claimed member without settling either", async () => {
-  const f = await fixture("cascade", true);
+  const f = await createDelegationFixture(world, { policy: "cascade", unawaited: true });
   const parentOwner = testAdmittedWorker(f.database, f.clock, { path: f.path, workflow: f.root.envelope.workflow,
     poolIndex: 1, browserSystems: [] });
   const childOwner = testAdmittedWorker(f.database, f.clock, { path: f.path, workflow: f.root.envelope.workflow,
@@ -609,7 +282,7 @@ it("requests cancellation on both a claimed anchor and claimed member without se
 });
 
 it("freshly claims an independent queued child after its other physical parent's worker exits", async () => {
-  const f = await fixture("independent", true);
+  const f = await createDelegationFixture(world, { policy: "independent", unawaited: true });
   const parentOwner = testAdmittedWorker(f.database, f.clock, { path: f.path, workflow: f.root.envelope.workflow,
     poolIndex: 1, browserSystems: [] });
   const childOwner = testAdmittedWorker(f.database, f.clock, { path: f.path, workflow: f.root.envelope.workflow,
@@ -660,7 +333,7 @@ it("freshly claims an independent queued child after its other physical parent's
 
 for (const policy of ["cascade", "independent"] as const) {
   it(`fences the actual parent after child await when its worker exits with ${policy} policy`, async () => {
-    const f = await fixture(policy);
+    const f = await createDelegationFixture(world, { policy });
     let retained: RunRecord | undefined;
     let childResult: ReturnType<typeof f.database.authority.runResults.get>;
     const outcome = await executeAfterCompletedChild(f, () => {
@@ -680,12 +353,11 @@ for (const policy of ["cascade", "independent"] as const) {
     assert.deepEqual(f.database.authority.runResults.get(f.child().envelope.runId), childResult);
     assert.equal(f.database.authority.runs.listChildren(f.root.envelope.runId).length, 1);
     assert.equal(f.database.authority.writeIntents.listByRun(f.root.envelope.runId).length, 0);
-    assert.deepEqual(f.database.authority.runResults.get(f.child().envelope.runId), childResult);
   });
 }
 
 it("refuses the real child return after its registered profile session epoch advances", async () => {
-  const f = await fixture("independent");
+  const f = await createDelegationFixture(world, { policy: "independent" });
   const registry = createProfileRegistry(f.profile.machine);
   const initial = registry.read();
   let retained: RunRecord | undefined;
@@ -731,7 +403,7 @@ it("refuses the real child return after its registered profile session epoch adv
 
 for (const policy of ["cascade", "independent"] as const) {
   it(`authenticates actual operator cancellation with the authored ${policy} child policy`, async () => {
-    const f = await fixture(policy);
+    const f = await createDelegationFixture(world, { policy });
     assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "yielded-delegation");
     const originalChild = f.child(), source = f.cancel();
     assert.equal(originalChild.lifecycle.state, "queued");
@@ -762,7 +434,7 @@ for (const policy of ["cascade", "independent"] as const) {
 }
 
 it("refuses a retained pending cancellation source without the actual canonical dispatch scope", async () => {
-  const f = await fixture("cascade");
+  const f = await createDelegationFixture(world, { policy: "cascade" });
   assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "yielded-delegation");
   const child = f.child(), request = f.cancel();
   f.database.withAuthorityTransaction(repositories => { repositories.commands.insert(request); });
@@ -780,7 +452,7 @@ it("refuses a retained pending cancellation source without the actual canonical 
 });
 
 it("refuses a real awaited child outcome after canonical cancellation revokes the original parent claim", async () => {
-  const f = await fixture("cascade");
+  const f = await createDelegationFixture(world, { policy: "cascade" });
   assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "yielded-delegation");
   const completed = await f.execution.step(f.root, world.SIGNAL);
   assert.equal(completed.outcome.state, "done");
@@ -827,7 +499,7 @@ it("refuses a real awaited child outcome after canonical cancellation revokes th
 });
 
 it("refuses a truly interrupted child without inventing a terminal result or replacing completed siblings", async () => {
-  const f = await fixture("cascade", false, true);
+  const f = await createDelegationFixture(world, { policy: "cascade", continuation: true });
   assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "yielded-delegation");
   const first = await f.execution.step(f.root, world.SIGNAL); assert.equal(first.outcome.state, "done");
   const done = f.database.authority.runs.get(first.run.envelope.runId); assert.ok(done);
@@ -846,7 +518,7 @@ it("refuses a truly interrupted child without inventing a terminal result or rep
 });
 
 it("returns a typed refusal and rolls back parent recovery when a failed child item has independent active work", async () => {
-  const f = await fixture("cascade", false, true);
+  const f = await createDelegationFixture(world, { policy: "cascade", continuation: true });
   assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "yielded-delegation");
   const members = [await f.execution.step(f.root, world.SIGNAL), await f.execution.step(f.root, world.SIGNAL)];
   assert.deepEqual(members.map(member => member.outcome.state).sort(), ["done", "failed"]);
@@ -864,154 +536,4 @@ it("returns a typed refusal and rolls back parent recovery when a failed child i
   assert.deepEqual(f.modules.map(module => f.database.authority.runs.listByWorkflow(module.descriptor.id)), before);
   assert.deepEqual(f.database.authority.runs.listChildren(source.envelope.runId), children);
   assert.deepEqual(f.currentRoot(), source);
-});
-
-
-it("claims a delegated child through the worker home and refuses changed physical parent evidence", async () => {
-  const f = await fixture("cascade");
-  assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "yielded-delegation");
-  const child = f.child(), owner = testWorkerLifetime(f.database, f.root.envelope.workflow, 1);
-  const runtime = f.database.authority.runtimeConfig.get(); assert.ok(runtime);
-  const claim = () => f.execution.lifecycle.claimNext({ commandId: randomUUID(), workflow: f.root.envelope.workflow,
-    workerId: owner.workerId, runtimeConfig: { generation: runtime.generation,
-      settingsRevision: runtime.settingsRevision, settingsFingerprint: runtime.settingsFingerprint, configFingerprint: runtime.configFingerprint } });
-  const peer = new DatabaseSync(f.path);
-  try {
-    peer.prepare("UPDATE runs SET parent_id=NULL WHERE id=?").run(child.envelope.runId);
-    assert.throws(claim, /parent_id.*whole-record JSON/u);
-  } finally {
-    peer.prepare("UPDATE runs SET parent_id=? WHERE id=?").run(f.root.envelope.runId, child.envelope.runId);
-    peer.close();
-  }
-  const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
-  try {
-    const claimed = claim();
-    assert.ok(claimed.state === "applied" && "run" in claimed);
-    assert.equal(claimed.run.envelope.runId, child.envelope.runId);
-    assert.ok(prepare.mock.calls.every(([sql]) => !/^\s*SELECT \* FROM runs WHERE state='queued'/u.test(sql)),
-      "delegated claims must not load the global queue");
-  } finally { prepare.mockRestore(); }
-});
-
-it("refuses a foreign-home queued run whose ancestry exceeds the claim depth", async () => {
-  const f = await fixture("cascade");
-  const foreignWorker = f.modules.find(module => module.descriptor.id !== f.root.envelope.workflow);
-  assert.ok(foreignWorker);
-  const workflow = foreignWorker.descriptor.id;
-  const { workerId } = testAdmittedWorker(f.database, f.clock, { path: f.path, workflow, poolIndex: 1, browserSystems: [] });
-  const runtime = f.database.authority.runtimeConfig.get(); assert.ok(runtime);
-  const { runNumber: _runNumber, ...template } = f.root;
-  const raw = new DatabaseSync(f.path);
-  try {
-    const parentLink = (runId: typeof template.envelope.runId) => ({ runId, tracePrefix: template.envelope.traceId, edgeId: DelegationEdgeIdSchema.parse("test-child") });
-    const append = (parent?: typeof template.envelope.runId) => {
-      const id = RunIdSchema.parse(randomUUID());
-      const row = runRecordColumns({ ...template, envelope: { ...template.envelope,
-        runId: id, itemId: ItemIdSchema.parse(randomUUID()), priority: "interactive",
-        ...(parent === undefined ? {} : { parent: parentLink(parent) }),
-      } });
-      const keys = Object.keys(row);
-      raw.prepare(`INSERT INTO runs (${keys.join(",")}) VALUES (${keys.map(() => "?").join(",")})`).run(...Object.values(row));
-      return id;
-    };
-    let parent = template.envelope.runId;
-    for (let level = 1; level < 16; level += 1) parent = append(parent);
-    const extraRoot = append();
-    const claim = () => f.execution.lifecycle.claimNext({ commandId: randomUUID(), workflow, workerId,
-      runtimeConfig: { generation: runtime.generation, settingsRevision: runtime.settingsRevision,
-        settingsFingerprint: runtime.settingsFingerprint, configFingerprint: runtime.configFingerprint } });
-    assert.deepEqual(claim(), { state: "refused", refusal: { reason: "none-eligible" } });
-    raw.prepare("UPDATE runs SET parent_id=?,envelope_json=json_set(envelope_json,'$.parent',json(?)) WHERE id=?")
-      .run(extraRoot, JSON.stringify(parentLink(extraRoot)), template.envelope.runId);
-    assert.throws(claim, /delegation-ancestry-cycle-or-depth/u);
-  } finally { raw.close(); }
-});
-
-it("keeps idle claims off same-home terminal history after warming and a journal gap", async () => {
-  const f = await fixture("cascade");
-  assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "yielded-delegation");
-  assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "done");
-  assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "done");
-  terminal(f.currentRoot(), "done");
-  terminal(f.child(), "done");
-  const workflow = f.root.envelope.workflow, { workerId } = testWorkerLifetime(f.database, workflow, 1);
-  const runtime = f.database.authority.runtimeConfig.get(); assert.ok(runtime);
-  const idle = () => assert.deepEqual(f.execution.lifecycle.claimNext({ commandId: randomUUID(), workflow, workerId,
-    runtimeConfig: { generation: runtime.generation, settingsRevision: runtime.settingsRevision,
-      settingsFingerprint: runtime.settingsFingerprint, configFingerprint: runtime.configFingerprint } }), { state: "refused", refusal: { reason: "none-eligible" } });
-  idle();
-  const raw = new DatabaseSync(f.path);
-  const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
-  try {
-    idle();
-    const warmQueries = prepare.mock.calls.map(([sql]) => sql);
-    raw.prepare("UPDATE runs SET updated_at=updated_at WHERE id=?").run(f.root.envelope.runId);
-    raw.exec("DELETE FROM authority_changes WHERE seq=(SELECT max(seq) FROM authority_changes)");
-    prepare.mockClear();
-    idle();
-    const gapQueries = prepare.mock.calls.map(([sql]) => sql);
-    for (const queries of [warmQueries, gapQueries]) {
-      assert.ok(queries.every(sql => !/WITH RECURSIVE home\(id\)|SELECT \* FROM runs ORDER BY id/u.test(sql)),
-        "idle claims must not walk or decode retained history");
-    }
-  } finally { prepare.mockRestore(); raw.close(); }
-});
-
-it("reuses native group authentication only within a current execution observation and refuses fresh mutation or tampering", async () => {
-  const authenticate = vi.spyOn(delegationAuthority, "authenticateDelegationGroup"), f = await fixture("cascade");
-  assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "yielded-delegation");
-  const child = f.child(), owner = testWorkerLifetime(f.database, f.root.envelope.workflow, 1);
-  const runtime = f.database.authority.runtimeConfig.get(); assert.ok(runtime);
-  const claimed = f.execution.lifecycle.claimNext({ commandId: randomUUID(), workflow: f.root.envelope.workflow,
-    workerId: owner.workerId, runtimeConfig: { generation: runtime.generation,
-      settingsRevision: runtime.settingsRevision, settingsFingerprint: runtime.settingsFingerprint, configFingerprint: runtime.configFingerprint } });
-  assert.ok(claimed.state === "applied" && "run" in claimed);
-  assert.equal(claimed.run.envelope.runId, child.envelope.runId);
-  const request = { runId: child.envelope.runId, claim: { workerId: owner.workerId, claimGeneration: claimed.run.claimGeneration } };
-  authenticate.mockClear();
-  try {
-    f.database.withAuthorityTransaction(() => {
-      f.database.runLifecycle.assertCurrentExecution(request);
-      assert.equal(authenticate.mock.calls.length, 1);
-      f.database.runLifecycle.assertCurrentExecution(request);
-      assert.equal(authenticate.mock.calls.length, 2);
-    });
-    authenticate.mockClear();
-    f.database.withAuthorityReadSnapshot(() => {
-      f.database.runLifecycle.assertCurrentExecution(request);
-      f.database.runLifecycle.assertCurrentExecution(request);
-      assert.equal(authenticate.mock.calls.length, 1);
-      const manifest = f.database.authority.delegationManifests.listByParentRun(f.root.envelope.runId)[0]; assert.ok(manifest);
-      const group = f.database.authority.dependencies.authenticateGroup(manifest);
-      group.children.splice(0);
-      assert.equal(f.database.authority.dependencies.authenticateGroup(manifest).children.length, 1);
-    });
-    authenticate.mockClear();
-    f.database.runLifecycle.assertCurrentExecution(request);
-    f.database.runLifecycle.assertCurrentExecution(request);
-    assert.equal(authenticate.mock.calls.length, 2);
-    assert.throws(() => f.database.runLifecycle.assertCurrentExecution({ ...request, claim: { ...request.claim,
-      claimGeneration: request.claim.claimGeneration + 1 } }), /worker-execution-lost/u);
-    const rollback = new Error("rollback native observation mutation");
-    assert.throws(() => f.database.withAuthorityTransaction(() => {
-      f.database.runLifecycle.assertCurrentExecution(request);
-      assert.equal(f.execution.kernel.execute(f.cancel()).state, "applied");
-      assert.throws(() => f.database.runLifecycle.assertCurrentExecution(request), /worker-execution-lost/u);
-      throw rollback;
-    }), error => error === rollback);
-    assert.equal(f.currentRoot().cancelRequested, undefined);
-    f.database.runLifecycle.assertCurrentExecution(request);
-    const invocation = f.database.authority.lifecycleJournal.listDelegationInvocations(f.root.envelope.runId)[0]; assert.ok(invocation);
-    const raw = new DatabaseSync(syntheticDatabasePath(f.database));
-    const digest = raw.prepare("SELECT request_digest FROM commands WHERE id=?").get(invocation.commandId)?.request_digest;
-    assert.ok(typeof digest === "string");
-    try {
-      raw.prepare("UPDATE commands SET request_digest=? WHERE id=?").run("0".repeat(64), invocation.commandId);
-      assert.throws(() => f.database.runLifecycle.assertCurrentExecution(request), /command-row-identity-mismatch/u);
-    } finally {
-      raw.prepare("UPDATE commands SET request_digest=? WHERE id=?").run(digest, invocation.commandId);
-      raw.close();
-    }
-    f.database.runLifecycle.assertCurrentExecution(request);
-  } finally { authenticate.mockRestore(); }
 });
