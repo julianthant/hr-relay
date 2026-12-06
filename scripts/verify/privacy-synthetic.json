@@ -806,7 +806,7 @@
       "rule": "account-email",
       "sha256": "be91887a61e48964628a14b0783f3729af2fad695edcf0fd7d339b7870b76ee9",
       "paths": [
-        "tests/backend/runtime/browser/onboarding-duo-provider.test.ts"
+        "tests/backend/runtime/browser/onboarding-duo-provider.portal.test.ts"
       ]
     },
     {
@@ -1058,7 +1058,7 @@
       "paths": [
         "src/backend/runtime/browser/onboarding-duo-provider.ts",
         "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts",
-        "tests/backend/runtime/browser/onboarding-duo-provider.test.ts",
+        "tests/backend/runtime/browser/onboarding-duo-provider.portal.test.ts",
         "tests/backend/systems/browser-shared/ucsd-sso.integration.test.ts"
       ]
     },
@@ -1192,7 +1192,8 @@
         "src/models/trust/failure.ts",
         "tests/backend/runs/explain/explain-run.integration.test.ts",
         "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts",
-        "tests/backend/runtime/browser/onboarding-duo-provider.test.ts",
+        "tests/backend/runtime/browser/onboarding-duo-provider.diagnostics.test.ts",
+        "tests/backend/runtime/browser/onboarding-duo-provider.portal.test.ts",
         "tests/backend/runtime/execution/run-failure.test.ts",
         "tests/backend/storage/events/note-timeline-writer.run-executor.integration.test.ts",
         "tests/backend/systems/browser-shared/login-contract.test.ts",
