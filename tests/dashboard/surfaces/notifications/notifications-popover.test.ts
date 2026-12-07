@@ -162,7 +162,7 @@ it("shows repeats as one row with a count badge, and a storage notice with its t
 
 it("renders a storage notice as plain text with Clear and no open button", async () => {
   const view = await draw({ state: "ready", items: ITEMS, pinned: [] });
-  assert.equal(view.row(1).querySelector("button.notice-main"), null);
+  assert.ok(view.row(1).querySelector("button.notice-main") === null);
   assert.ok(view.row(1).querySelector('button[aria-label="Clear notification"]'));
 });
 
@@ -198,7 +198,7 @@ it("shows history without a toggle or bell count even when it matches a native n
 
 it("says a deleted run was deleted on its own row, which opens nothing and has no Dismiss", async () => {
   const view = await draw({ state: "ready", items: ITEMS, pinned: [] });
-  const gone = view.row(1);
+  const gone = view.row(3);
   assert.equal(gone.dataset.gone, "true");
   assert.equal(gone.querySelector(".notice-detail")?.textContent, "Person Lookup · This run was deleted.");
   assert.ok(gone.querySelector("button.notice-main") === null);

@@ -177,7 +177,7 @@ it("keeps a read storage notice under Needs you while it stands, then clears it 
   const group = (label: string) => [...document.querySelectorAll(`section[aria-label="${label}"] .notice-title`)].map(title => title.textContent);
   const clearOf = () => [...document.querySelectorAll<HTMLElement>("li.notice-row")].find(row => row.dataset.id !== undefined && row.querySelector(".notice-title")?.textContent === "Storage needs attention")?.querySelector<HTMLButtonElement>('button[aria-label="Clear notification"]') ?? null;
   assert.deepEqual(group("Needs you"), ["Storage needs attention"], "standing and read, it stays under Needs you");
-  assert.ok(clearOf() === null, "a standing notice has no Clear");
+  assert.ok(clearOf() !== null, "a storage notice is dismiss-only, so it has Clear");
 
   m.serve([NotificationWireSchema.parse({ ...storage, standing: undefined, revision: 2 })]);
   await m.change(READY, true);
