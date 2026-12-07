@@ -318,4 +318,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           BUGS_FILE: ${{ runner.temp }}/bugs.json
-        run: node --import tsx scripts/test/ci-plan.ts file-bugs "$(jq -cn --arg file "$BUGS_FILE" '{bugsFile: $file}')"
+        run: |
+          payload=$(jq -cn --arg file "$BUGS_FILE" '{bugsFile: $file}')
+          node --import tsx scripts/test/ci-plan.ts file-bugs "$payload"
