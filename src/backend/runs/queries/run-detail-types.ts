@@ -125,6 +125,5 @@ export interface RunDetailQueryDeps {
   readonly captures?: DiagnosticBundleQueryDeps & Readonly<{
     authority: DiagnosticBundleQueryDeps["authority"]
       & Pick<AuthorityRepositories["diagnosticBundles"], "listByRun">;
-    withReadProof?: <T>(read: () => T) => Promise<T>;
   }>;
 }

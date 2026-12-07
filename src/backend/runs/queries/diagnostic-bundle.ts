@@ -1,23 +1,12 @@
 import { requireTrustRun } from "../trust/run-reader.js";
 import type { registeredRunReader } from "./stored-run-read.js";
-
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import {
-  DiagnosticBundleWireSchema,
-  type DiagnosticBundleWire,
-} from "../../../models/dashboard/diagnostic-bundle.js";
+import { DiagnosticBundleWireSchema, type DiagnosticBundleWire } from "../../../models/dashboard/diagnostic-bundle.js";
 import { ArtifactRefSchema, type ArtifactRef } from "../../../models/artifacts/artifacts.js";
 import { ArtifactIdSchema, DiagnosticBundleIdSchema } from "../../../rules/identity/ids.js";
 import { deriveDiagnosticContentDigest } from "../../../models/trust/diagnostic-capture.js";
-import {
-  DiagnosticBundleSchema,
-  type DiagnosticBundle,
-} from "../../../models/trust/diagnostic.js";
-import {
-  VerifiedArtifactOperationalError,
-  type ServerVerifiedArtifactReader,
-  type VerifiedByteLease,
-} from "../../storage/artifacts/server-verified-artifact-reader.js";
+import { DiagnosticBundleSchema, type DiagnosticBundle } from "../../../models/trust/diagnostic.js";
+import { VerifiedArtifactOperationalError, type ServerVerifiedArtifactReader, type VerifiedByteLease } from "../../storage/artifacts/server-verified-artifact-reader.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { DiagnosticAttachmentStorageRecordSchema } from "../../storage/sqlite/storage-records.js";
 import { DiagnosticBundleBytesMissingError, DiagnosticBundleCorruptError, TargetNotFoundError, SectionUnavailableError } from "../commands/refusals.js";
@@ -35,6 +24,7 @@ export interface DiagnosticBundleQueryDeps {
   readonly runReader?: ReturnType<typeof registeredRunReader>;
   readonly authority: Pick<AuthorityRepositories["diagnosticBundles"], "get" | "listAttachments">;
   readonly artifactReader: ServerVerifiedArtifactReader;
+  readonly withReadProof?: <T>(read: () => T) => Promise<T>;
 }
 
 function corrupt(bundleId: string, message: string, cause?: unknown): never {
@@ -153,24 +143,15 @@ function verifyAttachmentIndex(
 
 export interface DiagnosticBundleReadback {
   readonly wire: DiagnosticBundleWire;
-  /** Canonical JSON over the durable row, never reconstructed by the browser. */
   readonly manifest: string;
 }
 
-/** Bytes read through one already-verified bundle attachment, never a loose artifact id. */
 export interface DiagnosticBundleAttachmentReadback {
   readonly ref: ArtifactRef;
   readonly lease: VerifiedByteLease;
 }
 
-export async function readDiagnosticBundle(
-  deps: DiagnosticBundleQueryDeps,
-  bundleIdInput: unknown,
-  verificationPass?: ArtifactVerificationPass,
-  signal?: AbortSignal,
-): Promise<DiagnosticBundleReadback> {
-  const pass = verificationPass ?? createArtifactVerificationPass(deps.artifactReader, signal);
-  const bundleId = DiagnosticBundleIdSchema.parse(bundleIdInput);
+function readExactBundle(deps: DiagnosticBundleQueryDeps, bundleId: string, signal: AbortSignal | undefined): DiagnosticBundle {
   let stored: DiagnosticBundle | undefined;
   try {
     stored = deps.authority.get(bundleId);
@@ -189,13 +170,31 @@ export async function readDiagnosticBundle(
   if (bundle.bundleId !== bundleId) {
     corrupt(bundleId, "durable authority identity mismatch");
   }
-  requireTrustRun(deps.runReader, bundle.runId);
-  verifyContentIdentity(bundle);
+  return bundle;
+}
+
+function checkAttachmentIndex(deps: DiagnosticBundleQueryDeps, bundle: DiagnosticBundle): void {
   try {
-    verifyAttachmentIndex(bundle, deps.authority.listAttachments(bundleId));
+    verifyAttachmentIndex(bundle, deps.authority.listAttachments(bundle.bundleId));
   } catch (error: unknown) {
-    normalizeCorruption(bundleId, "the attachment index could not be verified", error);
+    normalizeCorruption(bundle.bundleId, "the attachment index could not be verified", error);
   }
+}
+
+export async function readDiagnosticBundle(deps: DiagnosticBundleQueryDeps, bundleIdInput: unknown,
+  verificationPass?: ArtifactVerificationPass, signal?: AbortSignal): Promise<DiagnosticBundleReadback> {
+  const pass = verificationPass ?? createArtifactVerificationPass(deps.artifactReader, signal);
+  const bundleId = DiagnosticBundleIdSchema.parse(bundleIdInput);
+  const { withReadProof } = deps;
+  const read = () => readExactBundle(deps, bundleId, signal);
+  const bundle = withReadProof === undefined ? read() : await withReadProof(read);
+  const checkRun = () => requireTrustRun(deps.runReader, bundle.runId);
+  if (withReadProof === undefined) checkRun();
+  else await withReadProof(checkRun);
+  verifyContentIdentity(bundle);
+  const checkIndex = () => checkAttachmentIndex(deps, bundle);
+  if (withReadProof === undefined) checkIndex();
+  else await withReadProof(checkIndex);
   const verificationResults = await Promise.all(bundle.attachments.map(async (attachment): Promise<
     Readonly<{ state: "verified" }> | Readonly<{ state: "failed"; error: unknown }>
   > => {
@@ -236,8 +235,10 @@ export async function readDiagnosticBundle(
     );
   }
 
-  requireTrustRun(deps.runReader, bundle.runId);
-  const current = deps.authority.get(bundleId);
+  if (withReadProof === undefined) checkRun();
+  else await withReadProof(checkRun);
+  const readCurrent = () => deps.authority.get(bundleId);
+  const current = withReadProof === undefined ? readCurrent() : await withReadProof(readCurrent);
   if (current === undefined) throw new TargetNotFoundError(`diagnostic bundle ${bundleId} was removed during verification`);
   const { availability: marker, ...retained } = current;
   if (marker?.state === "purged" && canonicalJsonStringify(retained) === canonicalJsonStringify(bundle)) {
@@ -276,7 +277,6 @@ export async function readDiagnosticBundle(
   }
 }
 
-// Verify attachment membership and bytes again across the interval before preparing the response.
 export async function readDiagnosticBundleAttachment(
   deps: DiagnosticBundleQueryDeps,
   bundleIdInput: unknown,
@@ -335,7 +335,6 @@ export async function readDiagnosticBundleAttachment(
 }
 
 
-/** Generic byte URLs still need a live run membership; shared bytes alone grant nothing. */
 export async function prepareLiveDiagnosticArtifactLease(
   deps: DiagnosticBundleQueryDeps & Readonly<{
     authority: DiagnosticBundleQueryDeps["authority"] & Pick<AuthorityRepositories["diagnosticBundles"], "findByArtifact">;

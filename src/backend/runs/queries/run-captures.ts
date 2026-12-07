@@ -115,25 +115,24 @@ async function verifyRunCaptures(
   signal?: AbortSignal,
 ): Promise<RunCaptureInspection> {
   const { captures } = deps;
-  const listed = await withCaptureReadProof(deps, signal, () => {
-    requireTrustRun(deps.runReader, runId);
-    return captures === undefined ? [] : readCaptureIndex(captures, runId);
-  });
+  const withReadProof = <T>(read: () => T) => withCaptureReadProof(deps, signal, read);
+  await withReadProof(() => requireTrustRun(deps.runReader, runId));
   if (captures === undefined) {
     return { state: "absent", reason: "this composition wires no diagnostic capture authority" };
   }
+  const listed = await withReadProof(() => readCaptureIndex(captures, runId));
   const verified: DiagnosticBundle[] = [];
   const verificationPass = createArtifactVerificationPass(captures.artifactReader, signal);
   for (const bundle of listed) {
     if (bundle.availability?.state === "purged") continue;
     let readback: Awaited<ReturnType<typeof readDiagnosticBundle>>;
     try {
-      readback = await readDiagnosticBundle({ ...captures, runReader: deps.runReader }, bundle.bundleId, verificationPass, signal);
+      readback = await readDiagnosticBundle({ ...captures, runReader: deps.runReader, withReadProof }, bundle.bundleId, verificationPass, signal);
     } catch (error: unknown) {
       if (signal?.aborted === true && error === signal.reason) throw error;
-      requireTrustRun(deps.runReader, runId);
+      await withReadProof(() => requireTrustRun(deps.runReader, runId));
       if (error instanceof VerifiedArtifactOperationalError) throw error;
-      if (checkListedBundle(captures, runId, bundle) === "purged") continue;
+      if (await withReadProof(() => checkListedBundle(captures, runId, bundle)) === "purged") continue;
       if (error instanceof DiagnosticBundleBytesMissingError) throw error;
       captureCorrupt(runId, `bundle ${bundle.bundleId} failed exact verification`, error);
     }
@@ -145,7 +144,7 @@ async function verifyRunCaptures(
   }
   const artifacts = new Map<string, RunCaptureAccumulator>();
   for (const bundle of verified) {
-    const current = checkListedBundle(captures, runId, bundle);
+    const current = await withReadProof(() => checkListedBundle(captures, runId, bundle));
     if (current === "purged") continue;
     if (current !== "retained") captureCorrupt(runId, `bundle ${bundle.bundleId} changed after verification`);
     const field = (key: string): unknown => {

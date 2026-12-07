@@ -35,7 +35,7 @@
     "src/backend/runs/provenance/task-provenance.ts": 453,
     "src/backend/runs/queries/activity-analytics.ts": 398,
     "src/backend/runs/queries/data.ts": 301,
-    "src/backend/runs/queries/diagnostic-bundle.ts": 418,
+    "src/backend/runs/queries/diagnostic-bundle.ts": 417,
     "src/backend/runs/queries/explorer-review-spec.ts": 478,
     "src/backend/runs/queries/explorer.ts": 746,
     "src/backend/runs/queries/ocr-record-members.ts": 486,
