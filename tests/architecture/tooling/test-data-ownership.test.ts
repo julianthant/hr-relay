@@ -39,7 +39,6 @@ const SHARED_RESOURCE_HARNESSES = new Set([
   "tests/support/fixtures/storage/retained-historical-data.ts",
   "tests/support/fixtures/storage/historical-run-schema.ts",
   "tests/support/fixtures/storage/older-build-authority.ts",
-  "tests/support/fixtures/backend/dashboard-lane-entry-probe.ts",
 ]);
 const SHARED_ROOTS = ["tests/support/fixtures", "tests/support/helpers"];
 const CROSS_TIER_ROOTS = ["tests", "scripts", "src"];
