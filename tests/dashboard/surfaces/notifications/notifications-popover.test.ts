@@ -67,7 +67,7 @@ it("keeps a standing notice under Needs you and archive rows out of Earlier, and
   const items = [item("storage", { kind: "storage", title: "Storage needs attention", tone: "warning", read: true, standing: true }), item("old", { read: true }), item("archive", { read: true, readOnlyHistory: true })];
   const view = await draw({ state: "ready", items, pinned: [] });
   assert.deepEqual(view.groups(), [["Needs you", ["storage"]], ["Earlier", ["old"]], ["History", ["archive"]]]);
-  assert.ok(view.row(0).querySelector('button[aria-label="Clear notification"]') === null);
+  assert.ok(view.row(0).querySelector('button[aria-label="Clear notification"]') !== null, "a storage notice is dismiss-only, so it has Clear");
   const clear = view.row(1).querySelector<HTMLButtonElement>('button[aria-label="Clear notification"]');
   assert(clear, "an Earlier row has Clear");
   await act(async () => clear.focus());
@@ -160,6 +160,12 @@ it("shows repeats as one row with a count badge, and a storage notice with its t
   assert.equal(storage.querySelector(".notice-detail")?.textContent, "Relay could not save everything.");
 });
 
+it("renders a storage notice as plain text with Clear and no open button", async () => {
+  const view = await draw({ state: "ready", items: ITEMS, pinned: [] });
+  assert.equal(view.row(1).querySelector("button.notice-main"), null);
+  assert.ok(view.row(1).querySelector('button[aria-label="Clear notification"]'));
+});
+
 it("opens a row, toggles its read state from the row, and marks all read", async () => {
   const view = await draw({ state: "ready", items: ITEMS, pinned: [] });
   await act(async () => view.row(0).querySelector<HTMLButtonElement>("button.notice-main")?.click());
@@ -192,7 +198,7 @@ it("shows history without a toggle or bell count even when it matches a native n
 
 it("says a deleted run was deleted on its own row, which opens nothing and has no Dismiss", async () => {
   const view = await draw({ state: "ready", items: ITEMS, pinned: [] });
-  const gone = view.row(3);
+  const gone = view.row(1);
   assert.equal(gone.dataset.gone, "true");
   assert.equal(gone.querySelector(".notice-detail")?.textContent, "Person Lookup · This run was deleted.");
   assert.ok(gone.querySelector("button.notice-main") === null);

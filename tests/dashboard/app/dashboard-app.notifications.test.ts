@@ -210,9 +210,9 @@ it("mounts served inbox controls and reports only the served search authority to
   await vi.waitFor(() => assert(queries.includes("local-operator")));
   await vi.waitFor(() => assert(document.body.textContent?.includes("Exact served subject")));
 });
-it("opens a storage notice in Settings > General instead of refusing it", async () => {
+it("shows a storage notice as dismiss-only text that opens nothing", async () => {
   const { app } = createFixtureBff();
-  const rows = NotificationWireSchema.array().parse([{ kind: "notification", notificationId: "00000000-0000-4000-8000-000000000111", actorId: "local-operator", channel: "ping", count: 213, publicationId: "a".repeat(64), trigger: "storage", readState: "read", state: "read", severity: "warning", title: "Storage needs attention", occurredAt: "2026-08-03T17:00:00Z", revision: 1, context: { state: "not-applicable" }, sourceEvent: { state: "available", kind: "storage-degraded" }, link: { kind: "storage" } }]);
+  const rows = NotificationWireSchema.array().parse([{ kind: "notification", notificationId: "00000000-0000-4000-8000-000000000111", actorId: "local-operator", channel: "ping", count: 213, publicationId: "a".repeat(64), trigger: "storage", readState: "read", state: "read", severity: "warning", title: "Storage needs attention", occurredAt: "2026-08-03T17:00:00Z", revision: 1, context: { state: "storage", concern: "backup" }, sourceEvent: { state: "available", kind: "storage-degraded" }, link: { kind: "storage" } }]);
   const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     const path = new URL(url).pathname;
     if (path === "/api/v1/notifications") return Response.json(rows);
@@ -230,11 +230,11 @@ it("opens a storage notice in Settings > General instead of refusing it", async 
   const row = document.querySelector<HTMLElement>("li.notice-row"); assert(row);
   assert.equal(row.querySelector(".notice-count")?.textContent, "213 times213", "the count is a badge beside a one-line title");
   assert.equal(row.querySelector(".notice-title")?.textContent, "Storage needs attention", "a storage notice leads with its title");
-  const open = row.querySelector<HTMLButtonElement>("button.notice-main"); assert(open);
-  await act(async () => { open.click(); await new Promise(resolve => setTimeout(resolve, 30)); });
-  assert.equal(new URLSearchParams(location.search).get("settings"), "general");
+  assert.equal(row.querySelector("button.notice-main"), null, "a storage notice is not a button");
+  assert.equal(row.querySelector(".notice-detail")?.textContent, "Relay found a backup it could not verify and made a fresh one.");
+  assert.equal(new URLSearchParams(location.search).get("settings"), null);
+  assert.ok(row.querySelector('button[aria-label="Clear notification"]'), "it can be dismissed");
   assert.equal(document.body.textContent?.includes(notificationTargetUnavailable()), false);
-  assert.ok(document.querySelector("li.notice-row") === null);
 });
 
 it("admits a canonical Separations historical target while Person Lookup and Separations are both served", async () => {

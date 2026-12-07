@@ -27,7 +27,7 @@ export type NotificationItem = Readonly<{
   standing?: true;
 }>;
 /** Whether the person can clear the item now: not while it still waits on them, and never a read-only history notice. */
-export const itemClearable = (item: NotificationItem) => item.standing !== true && item.readOnlyHistory !== true;
+export const itemClearable = (item: NotificationItem) => (item.standing !== true || item.kind === "storage") && item.readOnlyHistory !== true;
 
 /** Whole minutes, hours, then days since `at`. */
 export function notificationAge(at: string, nowIso: string): string {
