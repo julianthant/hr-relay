@@ -3,7 +3,7 @@ import { debugFailureOutcomes } from "../../../../models/events/debug-report.js"
 import type { DashboardApp } from "./api-types.js";
 import { wireError } from "./failure-status.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
-import { ReadLaneReadError } from "../../../storage/sqlite/dashboard-read-protocol.js";
+import { ReadLaneReadError } from "../../../storage/sqlite/dashboard-read-host.js";
 import { DashboardClientDisconnectedError } from "../http-server.js";
 
 interface RequestDiagnostics { correlationId: string; emit?: (correlationId: string) => Promise<void> }

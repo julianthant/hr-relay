@@ -151,6 +151,14 @@ export class ReadLaneClosedError extends Error {
   readonly code = "read-lane-closed";
   constructor() { super("read-lane-closed"); this.name = "ReadLaneClosedError"; }
 }
+
+function cataloguedReadCause(error: Error): ReadCauseCode | undefined {
+  const code = "code" in error ? error.code : undefined;
+  if (code === "SCHEMA_INVALID") return code;
+  if (code === "DASHBOARD_READ_FAILED" || code === "INTERNAL_FAILURE") return undefined;
+  return ErrorCatalogCodeSchema.safeParse(code).data;
+}
+
 export class ReadLaneReadError extends Error {
   constructor(message: string, readonly code?: ReadCauseCode) { super(message); this.name = "ReadLaneReadError"; }
 
@@ -160,12 +168,12 @@ export class ReadLaneReadError extends Error {
     let first: ReadCauseCode | undefined;
     while (pending.length > 0 && seen.size < 16) {
       const cause = pending.shift();
+      if (cause instanceof z.ZodError) return "SCHEMA_INVALID";
       if (!(cause instanceof Error) || seen.has(cause)) continue;
       seen.add(cause);
-      const code = "code" in cause ? cause.code : undefined;
-      if (cause instanceof z.ZodError || code === "SCHEMA_INVALID") return "SCHEMA_INVALID";
-      const parsed = ErrorCatalogCodeSchema.safeParse(code);
-      if (first === undefined && parsed.success && parsed.data !== "DASHBOARD_READ_FAILED" && parsed.data !== "INTERNAL_FAILURE") first = parsed.data;
+      const code = cataloguedReadCause(cause);
+      if (code === "SCHEMA_INVALID") return code;
+      first ??= code;
       pending.push(cause.cause);
       if (cause instanceof AggregateError) pending.push(...(cause.errors as readonly unknown[]));
     }

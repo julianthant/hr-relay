@@ -3,7 +3,7 @@ import { WireErrorSchema } from "../../../../models/dashboard/primitives.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import type { DebugEventEmitter } from "../../../logs/debug-events.js";
 import { appendLocalDebug } from "../../../storage/events/local-debug-log.js";
-import { ReadLaneReadError } from "../../../storage/sqlite/dashboard-read-protocol.js";
+import { ReadLaneReadError } from "../../../storage/sqlite/dashboard-read-host.js";
 
 export type ReadFailureCause = "ROW_READ_DEADLINE_EXCEEDED" | "ROW_REFUSAL_UNDESCRIBED" | "SCHEMA_INVALID";
 

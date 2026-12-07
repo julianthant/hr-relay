@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
 import { z } from "zod";
-import { ReadLaneReadError } from "../../../../src/backend/storage/sqlite/dashboard-read-protocol.js";
+import { ReadLaneReadError } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 
 const schemaError = new z.ZodError([]);
 const catalogError = Object.assign(new Error("catalogued error"), { code: "STORAGE_PROFILE_NEWER_VERSION" });

@@ -61,9 +61,10 @@ describe("HTTP terminal diagnostics", () => {
     const { app, records, writer } = fixture(false, lines);
     app.get("/malformed-thrown", () => { throw new Error("PRIVATE_THROWN_CAUSE"); });
     app.onError((_error, c) => {
-      afterRequestOutcome(c.req.raw, async correlationId => {
-        await writer.emit({ category: "http", phase: "failed", area: "request", code: "STORAGE_PROFILE_NEWER_VERSION",
+      afterRequestOutcome(c.req.raw, correlationId => {
+        writer.emit({ category: "http", phase: "failed", area: "request", code: "STORAGE_PROFILE_NEWER_VERSION",
           reason: "request-cause", correlationId });
+        return Promise.resolve();
       });
       return new Response("PRIVATE_BODY", { status: 502, headers: { "content-type": "application/json" } });
     });

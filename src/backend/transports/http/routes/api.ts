@@ -24,7 +24,7 @@ import { composeDataQueries } from "../../../app/composition/dashboard/data.js";
 import { withEmergencyTimelineWriter } from "../../../logs/emergency-faults.js";
 import { createDebugEventWriter } from "../../../logs/debug-events.js";
 import { serializeTokenedErrorCauses } from "../../../../models/failures/error-origins.js";
-import { ReadLaneReadError } from "../../../storage/sqlite/dashboard-read-protocol.js";
+import { ReadLaneReadError } from "../../../storage/sqlite/dashboard-read-host.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { dashboardReportAccepted, DashboardErrorReportSchema } from "../../../../models/events/debug-report.js";
 import { Hono } from "hono";
