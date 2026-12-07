@@ -41,6 +41,7 @@ interface Generation<TabType extends Tab> {
   active: number;
   state: "accepting" | "retired";
   closing?: Promise<void>;
+  halted?: true;
 }
 
 type LaunchSettings = Readonly<{ features: Readonly<{ duoWebAuthn: boolean }>; paths: Readonly<{ duoExtensionDir: string }> }>;
@@ -104,15 +105,21 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
     if (gen.closing !== undefined) return gen.closing;
     const { profile } = gen;
     profile.idle?.cancel();
-    gen.closing = gen.browser.then(
+    gen.halted = true;
+    const closing = gen.browser.then(
       browser => browser.close(),
       () => undefined,
     ).then(() => {
       if (profile.current === gen) delete profile.current;
       this.#notify();
+    }, (error: unknown) => {
+      delete gen.closing;
+      this.#notify();
+      throw error;
     });
+    gen.closing = closing;
     this.#notify();
-    return gen.closing;
+    return closing;
   }
 
   #start(profile: Profile<TabType>, request: TabRequest<Settings>): Generation<TabType> {
@@ -131,7 +138,7 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
     delete slot.owner;
     gen.active -= 1;
     this.#notify();
-    if (gen.active !== 0 || gen.closing !== undefined || profile.current !== gen) return;
+    if (gen.active !== 0 || gen.halted === true || profile.current !== gen) return;
     if (gen.state === "retired") { void this.#stop(gen).catch(error => this.#options.onFault?.(error)); return; }
     profile.idle = this.#options.scheduler.schedule(this.#options.clock.monotonicMs() + IDLE_MS, () => {
       if (profile.current === gen && gen.active === 0) void this.#stop(gen).catch(error => this.#options.onFault?.(error));
@@ -146,8 +153,8 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
       throw new Error("Shared browser tab waits on the requesting worker's own attachment");
     }
     if (request.profile !== undefined) return this.#profiles[request.profile];
-    if (sharedOwner === undefined || shared.current?.closing !== undefined || overflowOwner !== undefined
-      || overflow.resetting !== undefined || overflow.current?.closing !== undefined) return shared;
+    if (sharedOwner === undefined || shared.current?.halted === true || overflowOwner !== undefined
+      || overflow.resetting !== undefined || overflow.current?.halted === true) return shared;
     return overflow;
   }
 
@@ -158,7 +165,7 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
       const profile = this.#chooseProfile(request);
       if (profile.resetting) { await this.#wait(request.signal); continue; }
       const gen = profile.current ?? this.#start(profile, request);
-      if (gen.closing !== undefined) { await gen.closing; continue; }
+      if (gen.halted === true) { await this.#stop(gen); continue; }
       const slots = gen.tabs.get(request.system) ?? [];
       const slot = freeSlot(gen, request, slots);
       if (slot === undefined) {
@@ -188,11 +195,11 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
     try {
       const browser = await gen.browser;
       request.signal.throwIfAborted();
-      if (gen.closing !== undefined) throw new Error("Shared browser disconnected");
+      if (gen.halted === true) throw new Error("Shared browser disconnected");
       if (slot.tab === undefined || slot.tab.isClosed()) slot.tab = await this.#openTab(gen, browser, request.signal);
       page = slot.tab;
       request.signal.throwIfAborted();
-      if (gen.closing !== undefined) throw new Error("Shared browser disconnected");
+      if (gen.halted === true) throw new Error("Shared browser disconnected");
     } catch (error) {
       if (!request.signal.aborted) gen.state = "retired";
       this.#free(gen, slot);
@@ -200,14 +207,14 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
     }
     let releasing: Promise<void> | undefined, retiring = false;
     const assertCurrent = (): void => {
-      if (retiring || gen.profile.current !== gen || gen.closing !== undefined || page.isClosed()) {
+      if (retiring || gen.profile.current !== gen || gen.halted === true || page.isClosed()) {
         throw new Error("Shared browser tab attachment is no longer current");
       }
     };
     const release = (input: Readonly<{ closeTab: boolean; browserLost?: boolean }>): Promise<void> => {
       retiring = true;
       return releasing ??= Promise.resolve().then(async () => {
-        if (input.browserLost === true || gen.closing !== undefined) await this.#stop(gen);
+        if (input.browserLost === true || gen.halted === true) await this.#stop(gen);
         else await this.#closeTab(page, input.closeTab);
         this.#free(gen, slot);
       }).then(undefined, (error: unknown) => { releasing = undefined; throw error; });
@@ -222,8 +229,8 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
       const abort = () => {
         const reason: unknown = signal.reason;
         reject(reason instanceof Error ? reason : new Error("Shared browser tab open was cancelled", { cause: reason }));
-        void opening.then(page => gen.closing === undefined ? this.#closeTab(page, true) : undefined)
-          .catch((error: unknown) => { if (gen.closing === undefined) { gen.state = "retired"; this.#options.onFault?.(error); } });
+        void opening.then(page => gen.halted === true ? undefined : this.#closeTab(page, true))
+          .catch((error: unknown) => { if (gen.halted !== true) { gen.state = "retired"; this.#options.onFault?.(error); } });
       };
       signal.addEventListener("abort", abort, { once: true });
       opening.then(page => { signal.removeEventListener("abort", abort); resolve(page); },
@@ -241,7 +248,7 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
     const profile = this.#profiles[kind];
     if (this.#stopped || profile.resetting !== undefined) throw new Error("Shared browser profile is in use");
     const gen = profile.current;
-    if (gen !== undefined && gen.active !== 0 && gen.closing === undefined) return gen.browser.then(browser => browser.clearDuoState());
+    if (gen !== undefined && gen.active !== 0 && gen.halted !== true) return gen.browser.then(browser => browser.clearDuoState());
     return profile.resetting = Promise.resolve().then(async () => {
       if (profile.current !== undefined) await this.#stop(profile.current);
       await discardProfile();

@@ -37,7 +37,9 @@ interface Scope {
   /** Browser sessions the worker opened for page CDP sessions; filtered like the root. */
   readonly browserSessions: Set<string>;
   readonly pending: Set<Promise<void>>;
+  readonly detached: Set<string>;
   revoke?: Promise<"detached" | "browser-lost">;
+  retiring?: true;
 }
 
 interface RoutedCommand {
@@ -177,7 +179,7 @@ class SharedCdpPipe {
   }
 
   #deliver(scope: Scope, message: Message): void {
-    if (scope.revoke !== undefined) return;
+    if (scope.retiring === true) return;
     if (message.sessionId !== scope.root) scope.deliver(message);
     else {
       const { sessionId: _root, ...fromRoot } = message;
@@ -246,13 +248,15 @@ class SharedCdpPipe {
 
   async #revoke(scope: Scope): Promise<"detached" | "browser-lost"> {
     await Promise.all(scope.pending);
-    try {
-      for (const sessionId of [...scope.browserSessions, scope.root]) if (await this.#detach(sessionId) === "browser-lost") return "browser-lost";
-      return "detached";
-    } finally {
-      this.#scopes.delete(scope.root);
-      for (const session of [scope.root, ...scope.browserSessions, ...scope.sessions.keys()]) this.#ownedSessions.delete(session);
+    let outcome: "detached" | "browser-lost" = "detached";
+    for (const sessionId of [...scope.browserSessions, scope.root]) {
+      if (scope.detached.has(sessionId)) continue;
+      if (await this.#detach(sessionId) === "browser-lost") { outcome = "browser-lost"; break; }
+      scope.detached.add(sessionId);
     }
+    this.#scopes.delete(scope.root);
+    for (const session of [scope.root, ...scope.browserSessions, ...scope.sessions.keys()]) this.#ownedSessions.delete(session);
+    return outcome;
   }
 
   /** Removes the matching cookies over private request ids, whose replies never reach the dashboard's Playwright session or its diagnostics. */
@@ -276,17 +280,21 @@ class SharedCdpPipe {
   async attach(input: Readonly<{ targetId: string; cookieHost(): string; deliver(message: object): void; disconnected(): void }>) {
     const response = await this.#request({ method: "Target.attachToBrowserTarget" });
     const { sessionId: root } = Session.parse(response.result);
-    const scope: Scope = { ...input, root, sessions: new Map(), browserSessions: new Set(), pending: new Set() };
+    const scope: Scope = { ...input, root, sessions: new Map(), browserSessions: new Set(), pending: new Set(), detached: new Set() };
     this.#scopes.set(root, scope);
     this.#ownedSessions.set(root, scope);
     return Object.freeze({
       send: (command: Command): void => {
-        if (scope.revoke !== undefined || this.#closed) throw new Error("Shared browser CDP attachment closed");
+        if (scope.retiring === true || this.#closed) throw new Error("Shared browser CDP attachment closed");
         const task = this.#dispatch(scope, command);
         scope.pending.add(task);
         void task.then(() => scope.pending.delete(task), () => scope.pending.delete(task));
       },
-      close: (): Promise<"detached" | "browser-lost"> => scope.revoke ??= Promise.resolve().then(() => this.#revoke(scope)),
+      close: (): Promise<"detached" | "browser-lost"> => {
+        scope.retiring = true;
+        return scope.revoke ??= Promise.resolve().then(() => this.#revoke(scope))
+          .then(undefined, (error: unknown) => { delete scope.revoke; throw error; });
+      },
     });
   }
 

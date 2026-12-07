@@ -70,9 +70,10 @@ export async function provisionWorkflowDuo(input: DuoCeremonyScope & Readonly<{
 }>): Promise<Readonly<{ assertCurrent(): void; stop(): Promise<void> }>> {
   const { context, config, source } = input;
   let stopped = false;
-  let failure: Error | undefined;
+  let failure: Error | undefined, brokerStop: Error | undefined;
   const current = (): void => {
     input.assertOwner(); source.assertCurrent();
+    if (brokerStop !== undefined) throw brokerStop;
     if (failure !== undefined) throw failure;
     if (stopped) throw new Error("duo-session-revoked");
   };
@@ -91,7 +92,7 @@ export async function provisionWorkflowDuo(input: DuoCeremonyScope & Readonly<{
   let stopping: Promise<void> | undefined;
   const stopWorker = (): Promise<void> => stopping ??= call("stop").then(() => undefined, async (error: unknown) => {
     // A broker that still answers refused the stop; one that cannot answer lost its in-memory ceremony with its worker or Chromium.
-    if (await worker.evaluate(() => true).then(() => true, () => false)) throw error;
+    if (await worker.evaluate(() => true).then(() => true, () => false)) { stopping = undefined; throw error; }
   });
   const halted = Promise.withResolvers<void>();
   let answered = false;
@@ -140,7 +141,7 @@ export async function provisionWorkflowDuo(input: DuoCeremonyScope & Readonly<{
   })().catch(async error => {
     if (!stopped || hasUnprovedSourceClosure(error)) failure = error instanceof Error ? error : new Error("duo-signing-unavailable", { cause: error });
     try { await stopWorker(); }
-    catch (stopError) { failure = new AggregateError([error, stopError], "duo-broker-stop-unproved", { cause: stopError }); }
+    catch (stopError) { brokerStop = new AggregateError([error, stopError], "duo-broker-stop-unproved", { cause: stopError }); }
   });
   return Object.freeze({ assertCurrent: current, async stop() {
     stopped = true;

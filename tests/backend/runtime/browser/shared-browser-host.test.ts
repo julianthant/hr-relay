@@ -12,9 +12,11 @@ function fakeTab(): FakeTab {
 function browserSessionInterface(openTab: () => Promise<FakeTab> = async () => fakeTab()) {
   const clock = manualClock(new Date("2026-12-04T12:00:00.000Z"));
   const deadlines = new Map<number, () => void>();
-  const processes: { crash(): void; closed: boolean; duoCleared: number }[] = [], launched: boolean[] = [];
+  const processes: { crash(): void; closed: boolean; duoCleared: number }[] = [], launched: boolean[] = [], faults: unknown[] = [];
+  const control = { closeFailures: 0 };
   const host = createSharedBrowserHost({
     clock,
+    onFault: error => { faults.push(error); },
     scheduler: { schedule(deadline, callback) {
       deadlines.set(deadline, callback);
       return { cancel() { deadlines.delete(deadline); } };
@@ -27,13 +29,16 @@ function browserSessionInterface(openTab: () => Promise<FakeTab> = async () => f
       return {
         openTab,
         async clearDuoState() { process.duoCleared++; },
-        async close() { process.crash(); },
+        async close() {
+          if (control.closeFailures > 0) { control.closeFailures -= 1; throw new Error("synthetic browser close failure"); }
+          process.crash();
+        },
         onDisconnect(callback) { disconnect = callback; },
       };
     },
   });
   const signal = new AbortController().signal;
-  return { host, processes, launched, deadlines, clock, request: { browserMode: "headless", signal, fingerprint: "test-identity", signIn: "sign-in-one", acquireMs: 60_000, owner: "worker-one",
+  return { host, processes, launched, deadlines, clock, control, faults, request: { browserMode: "headless", signal, fingerprint: "test-identity", signIn: "sign-in-one", acquireMs: 60_000, owner: "worker-one",
     config: { features: { duoWebAuthn: true }, paths: { duoExtensionDir: "extension" } } } as const };
 }
 
@@ -234,6 +239,22 @@ it("retries a failed tab release, keeps the attachment refused meanwhile and fre
     await lease.release({ closeTab: true });
     assert.equal(tab.isClosed(), true);
     const next = await host.acquire({ ...request, owner: "worker-two", system: "onbase" });
+    await next.release({ closeTab: true });
+  } finally { await host.close(); }
+});
+
+it("retries a failed browser stop after a crash and launches a fresh process once the stop is proved", async () => {
+  const { host, processes, control, faults, request } = browserSessionInterface();
+  try {
+    const lease = await host.acquire({ ...request, system: "onbase" });
+    control.closeFailures = 1;
+    processes[0]?.crash();
+    for (let turn = 0; turn < 10 && faults.length === 0; turn++) await new Promise<void>(resolve => { setImmediate(resolve); });
+    assert.equal(faults.length, 1, "the failed stop is reported");
+    assert.throws(lease.assertCurrent, /no longer current/u);
+    await lease.release({ closeTab: true, browserLost: true });
+    const next = await host.acquire({ ...request, owner: "worker-two", system: "onbase" });
+    assert.equal(processes.length, 2);
     await next.release({ closeTab: true });
   } finally { await host.close(); }
 });

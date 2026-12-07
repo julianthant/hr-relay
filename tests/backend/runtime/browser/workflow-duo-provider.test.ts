@@ -134,6 +134,28 @@ describe("backend workflow Duo bridge", () => {
     const w = world({ failStop: true }); const owner = await w.open();
     await assert.rejects(owner.stop(), /duo-broker-stop-unproved/u);
   });
+  it("retries a refused broker stop and settles once a later stop is proved", async () => {
+    const w = world(); const owner = await w.open();
+    const stop = w.broker.owner.stop.bind(w.broker.owner);
+    let refusals = 1;
+    w.broker.owner.stop = () => { if (refusals > 0) { refusals -= 1; throw new Error("synthetic stop refused"); } stop(); };
+    await assert.rejects(owner.stop(), /duo-broker-stop-unproved/u);
+    await owner.stop();
+    await w.stopped;
+  });
+  it("drops a pump's failed broker stop once a later stop is proved", async () => {
+    const w = world();
+    const stop = w.broker.owner.stop.bind(w.broker.owner);
+    let refusals = 1;
+    w.broker.owner.stop = () => { if (refusals > 0) { refusals -= 1; throw new Error("synthetic stop refused"); } stop(); };
+    const owner = await w.open(); w.drift(); w.request();
+    const brokerStopRefused = () => { try { owner.assertCurrent(); return false; } catch (error) { return error instanceof AggregateError; } };
+    for (let turn = 0; turn < 50 && !brokerStopRefused(); turn++) await new Promise<void>(resolve => { setImmediate(resolve); });
+    assert.equal(refusals, 0, "the pump attempted its broker stop");
+    assert.throws(owner.assertCurrent, /duo-broker-stop-unproved/u);
+    await owner.stop();
+    await w.stopped;
+  });
 });
 
 it("accepts exact IDs without visible names and matching short/email aliases for exact and resident requests", async () => {
