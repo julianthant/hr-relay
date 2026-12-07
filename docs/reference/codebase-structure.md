@@ -288,7 +288,7 @@ lists every registration by hand; no dashboard entry imports it.
 `src/models/workflow/delegated-record.ts` owns stable review-owner/record references and their child histories.
 `src/backend/runs/queries/ocr-record-members.ts` binds OCR records to authenticated original delegation scope and projects Queue lines.
 `src/dashboard/surfaces/run-detail/review/review.tsx` owns the shared record cards, served OCR review and mock review adapter;
-`state/review-wiring-adapter.ts` owns its lazy exact-run reads. Workflow mocks supply their own data and editing rules to the same cards.
+`state/review-wiring-adapter.ts` owns its lazy exact-run reads, and its private `state/ocr-review-command-state.ts` keeps each OCR run's draft, command attempt and owed row refresh while Records is closed. Workflow mocks supply their own data and editing rules to the same cards.
 
 The child-only `src/workflows/ocr/` and `src/workflows/ocr-page/` folders use the same layout.
 Their indexes generate production child modules and task stores; OCR delegates page readings to

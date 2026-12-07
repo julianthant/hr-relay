@@ -23,7 +23,7 @@ const client = createDashboardClient({ baseUrl: "http://sessions.test", fetchImp
 const scope: CommandExecutionScope = { actorId: "local-operator", client, authority: {}, dayRequest: {} };
 const executor = new CommandExecutor(() => scope);
 const binding = (day: SessionCommandBinding["dayState"]["day"]): SessionCommandBinding => ({ client, executor, scope, day: FIXTURE_DAY_WIRE.day, now: () => FIXTURE_NOW,
-  dayState: { rows: createRowStore(), subscribePublications: () => () => {}, request: scope.dayRequest, day, connection: { state: "connecting" }, refresh() {} } });
+  dayState: { rows: createRowStore(), queueRowRevision: () => undefined, subscribeQueueRows: () => () => undefined, subscribePublications: () => () => {}, request: scope.dayRequest, day, connection: { state: "connecting" }, refresh() {} } });
 
 let root: Root | undefined;
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); });
