@@ -387,7 +387,10 @@ submit, rechecks all staged effects, and returns only a fresh complete persisted
 plan. The commit task then supplies its claim to the mandatory native verifier.
 
 The production member authenticates the operator-approved OCR snapshot and native child lineage
-before contact acquisition. Dry runs stop after preparation without a write intent or Save click.
+before contact acquisition. The Emergency Contact OCR form has no country box, so the approved contact
+never carries a country and the plan always uses United States. Preparation requires a country in
+the plan. The permanent Save key binds the raw approved effect, without the plan default. Dry runs stop after preparation or proof of the existing
+contact, without a write intent or Save click.
 Real mode captures the submit boundary and durably fences one Save, then requires an independent
 complete persisted-set comparison and `ucpath/verify-emergency-contact-plan` before settlement.
 Post-fence uncertainty parks as `UNKNOWN` without automatic retry. The production page adapter
@@ -500,6 +503,8 @@ read-only children keep ordinary typed output under the parent's dry-run flag.
 
 `executeDryRun` in `src/backend/runtime/writes/write-sequencer.ts` probes before staging.
 An already-present probe produces an honest preview without a prepare or subject observation.
+The backend Logs response marks that stage exercised. Its detail names UCPath or OnBase when the
+commit task belongs to one of them, and stays generic for any other system. #2553 owns the operator-visible rows.
 The would-prepare arm stages the page and observes the subject under the retained lease.
 Refused or uncertain real-path conditions also refuse preview.
 The preview creates no write intent or fence and invokes no commit implementation.
