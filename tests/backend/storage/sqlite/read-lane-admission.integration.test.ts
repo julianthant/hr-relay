@@ -42,3 +42,31 @@ it("opens a lane on the owner's proved image without another stored run scan", a
     } finally { prepare.mockRestore(); }
   });
 });
+
+it.each(["changed", "missing"] as const)("scans the stored runs when the startup proof is %s", async (state) => {
+  await withStoredRun((start, runId) => {
+    const request = { ...start };
+    if (state === "missing") Reflect.deleteProperty(request, "startupProof");
+    else {
+      using raw = new DatabaseSync(start.path);
+      expect(raw.prepare("UPDATE runs SET id=id WHERE id=?").run(runId).changes).toBe(1);
+    }
+    const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+    try {
+      expect(openRun(request, runId)).toBe(true);
+      expect(prepare.mock.calls.map(([sql]) => sql)).toContain("SELECT * FROM runs ORDER BY id");
+    } finally { prepare.mockRestore(); }
+  });
+});
+
+it("scans and refuses a retained run altered after the owner proved its startup image", async () => {
+  await withStoredRun((start, runId) => {
+    using raw = new DatabaseSync(start.path);
+    expect(raw.prepare("UPDATE runs SET envelope_json='{}' WHERE id=?").run(runId).changes).toBe(1);
+    const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+    try {
+      expect(() => openRun(start, runId)).toThrow(/failed to open authority database/u);
+      expect(prepare.mock.calls.map(([sql]) => sql)).toContain("SELECT * FROM runs ORDER BY id");
+    } finally { prepare.mockRestore(); }
+  });
+});
