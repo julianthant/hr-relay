@@ -82,7 +82,8 @@ export function authorityHarness(runId: string, at: string) {
     const binding: DashboardCommandBinding = {
       scope, executor: new CommandExecutor(() => scope), feedback: outcome => { h.outcomes.push(outcome); },
       authority: { epoch, catalog: [], now: () => at, today: day, day, selection: { route: { start: false }, workflowId: "separations" },
-        dayState: { subscribePublications: () => () => undefined, request: scope.dayRequest, day: { state: "loaded", value: FIXTURE_DAY_WIRE },
+        dayState: { queueRowRevision: () => undefined, subscribeQueueRows: () => () => undefined,
+          subscribePublications: () => () => undefined, request: scope.dayRequest, day: { state: "loaded", value: FIXTURE_DAY_WIRE },
           connection: { state: "live" }, rows, refresh: () => { h.refreshed++; } } },
     };
     function Probe({ selected }: { selected: LogSelection }) {
