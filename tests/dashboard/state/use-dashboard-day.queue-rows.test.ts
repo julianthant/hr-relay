@@ -18,7 +18,7 @@ afterEach(async () => {
   mounted = undefined;
 });
 
-type Signals = { readonly signals: QueueRowSignal[]; readonly late: QueueRowSignal[]; subscribeLate: () => void };
+type Signals = { readonly signals: QueueRowSignal[]; readonly late: QueueRowSignal[]; unsubscribe: () => void; subscribeLate: () => void };
 
 function queueRowWorld(strict: boolean) {
   const days: ((frame: DashboardDayWire) => void)[] = [];
@@ -29,9 +29,10 @@ function queueRowWorld(strict: boolean) {
   const seen: Signals[] = [];
   function Child({ subscribe }: { subscribe: DashboardDayState["subscribeQueueRows"] }) {
     useEffect(() => {
-      const watch: Signals = { signals: [], late: [], subscribeLate: () => { subscribe(signal => watch.late.push(signal)); } };
+      let stop = () => undefined;
+      const watch: Signals = { signals: [], late: [], unsubscribe: () => stop(), subscribeLate: () => { subscribe(signal => watch.late.push(signal)); } };
       seen.push(watch);
-      return subscribe(signal => watch.signals.push(signal));
+      stop = subscribe(signal => watch.signals.push(signal));
     }, [subscribe]);
     return null;
   }
@@ -58,6 +59,16 @@ it.each(["replaced", "unmounted"] as const)("retires a request without a day whe
   assert.deepEqual(watch.signals, ["retired"]);
   watch.subscribeLate();
   assert.deepEqual(watch.late, ["retired"]);
+});
+
+it("stops delivering queue row signals after unsubscribe", async () => {
+  const world = queueRowWorld(false);
+  await world.render(FIXTURE_DAY_WIRE.day);
+  const watch = world.seen.at(-1);
+  assert.ok(watch);
+  watch.unsubscribe();
+  await world.render(undefined);
+  assert.deepEqual(watch.signals, []);
 });
 
 it("keeps a watch attached through StrictMode effect replay of the same request", async () => {
