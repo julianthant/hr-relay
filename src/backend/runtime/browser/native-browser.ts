@@ -88,7 +88,7 @@ function spawnOwnedChromium(input: Parameters<PersistentContextLauncher["launch"
 }
 
 async function launchOwnedChromium(input: Parameters<PersistentContextLauncher["launch"]>[0]): Promise<BrowserContext> {
-  const { chromium } = await import("playwright");
+  const { chromium } = await import("playwright").catch((cause: unknown) => { throw new ChromiumSpawnRefusedError(cause); });
   const { child, timeoutMs } = spawnOwnedChromium(input, chromium);
   let exited = false, spawned = false, profileInUse = false, diagnosticTail = "";
   const closed = new Promise<void>(resolve => { child.once("close", () => resolve()); });
