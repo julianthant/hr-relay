@@ -3,7 +3,7 @@ import { copyFileSync, cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createNotificationCompositionTestWorld } from "../../../../support/helpers/backend/notification-composition-world.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../../../src/models/failures/error-catalog.js";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { createLaneNotificationSourceReader, NOTIFICATION_SOURCE_TABLES, readNotificationSources, scanNotificationSources } from "../../../../../src/backend/app/composition/dashboard/notification-sources.js";
 import { createTrustNotifications } from "../../../../../src/backend/app/composition/dashboard/notifications.js";
 import { createNotificationObserver } from "../../../../../src/backend/runs/notifications/observation.js";
@@ -322,6 +322,23 @@ it("does not report a missing completion receipt for queued or dry-run success",
     const before = f.db.getMeta();
     expect(readNotificationSources(f.db)).toEqual({ observations: [], diagnostics: [] });
     expect(f.db.getMeta()).toEqual(before);
+  } finally { await f.close(); }
+});
+
+it("scans only runs that can notify and keeps the notification set for every run state", async () => {
+  const f = await fixture();
+  try {
+    const queued = seedRun(f, runRecordOf({ seed: 93, lifecycle: { state: "queued" } }));
+    const parked = seedRun(f, runRecordOf({ seed: 94, lifecycle: { state: "parked-gate", gateId: "confirm", parkedAt: f.clock.now().toISOString(), resumeAt: "collect" } }));
+    const dry = seedPersonLookupExitRun(f.db, { dryRun: true }).run;
+    const done = seedPersonLookupExitRun(f.db).run;
+    f.db.authority.evidenceReceipts.insert(receiptOf(done, 8));
+    const listed = f.db.authority.runs.listNotificationSourcePage({ offset: 0, limit: 100 }).map(run => run.envelope.runId).sort();
+    expect(listed).toEqual([parked.envelope.runId, done.envelope.runId].sort());
+    expect(listed).not.toContain(queued.envelope.runId);
+    expect(listed).not.toContain(dry.envelope.runId);
+    expect(f.db.authority.runs.listNotificationSourcePage({ offset: 1, limit: 1 })).toHaveLength(1);
+    expect(readNotificationSources(f.db).observations.map(row => row.event.kind).sort()).toEqual(["gate-opened", "verified-done"]);
   } finally { await f.close(); }
 });
 
