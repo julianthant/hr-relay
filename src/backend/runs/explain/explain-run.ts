@@ -22,7 +22,6 @@ import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js
 import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { RemediationActionSchema } from "../../../models/trust/failure.js";
 
-/* ── the view ────────────────────────────────────────────────────────────── */
 
 const AbsenceSchema = z.strictObject({ state: z.literal("absent"), reason: z.string().min(1) });
 
@@ -113,7 +112,6 @@ export const ExplainRunViewSchema = z.strictObject({
 });
 export type ExplainRunView = z.infer<typeof ExplainRunViewSchema>;
 
-/* ── assembly ────────────────────────────────────────────────────────────── */
 
 export interface ExplainRunEvidence {
   readonly run: RunRecord;
@@ -126,14 +124,12 @@ export interface ExplainRunEvidence {
   readonly receipt?: RunEvidenceReceipt;
   readonly nodeIds: readonly string[];
   readonly dependencies: readonly { readonly nodeId: string; readonly state: string }[];
-  /** Absent until the command projection exposes a by-run query (see below). */
   readonly commandHistory?: readonly string[];
   readonly debugEvents?: ExplainRunView["debugEvents"];
 }
 
 type Remediation = z.infer<typeof RemediationActionSchema>;
 
-/** Causes reach an operator as codes and class names only: no stack text, paths, URLs or field values. */
 export function debugRecordForOperator<T extends { readonly payload: { readonly kind: string } }>(record: T): T {
   if (record.payload.kind !== "debug") return record;
   const { stack: _stack, message, ...event } = (record.payload as unknown as { event: { stack?: string; message?: string } }).event;
@@ -248,7 +244,6 @@ export function buildExplainRunView(evidence: ExplainRunEvidence, getRun?: (id: 
     ? undefined
     : projectReceiptForOperator(evidence.receipt);
   const receipt = receiptProjection?.state === "available" ? receiptProjection.value : undefined;
-  // Names come from the stored record: the protected projection drops debug text.
   const causes = evidence.failure === undefined ? { codes: [], classes: [] } : failureCauseNames(evidence.failure);
   const protectedInput = retainedRunProtectedBindings(evidence.run).length > 0;
   const failure = evidence.failure === undefined
@@ -302,7 +297,6 @@ export function buildExplainRunView(evidence: ExplainRunEvidence, getRun?: (id: 
           sameFingerprintSeen: Math.max(1, evidence.sameFingerprintSeen ?? 1),
           causeCodes: causes.codes,
           causeClasses: causes.classes,
-          // The protected projection drops debug. The refusal is closed vocabulary, so explain keeps it.
           ...(evidence.failure?.debug?.signInRefusal === undefined
             ? {}
             : { signInRefusal: evidence.failure.debug.signInRefusal }),
@@ -377,7 +371,6 @@ export function buildExplainRunView(evidence: ExplainRunEvidence, getRun?: (id: 
   }, run, getRun);
 }
 
-/* ── rendering ───────────────────────────────────────────────────────────── */
 
 function section(title: string, lines: readonly string[]): readonly string[] {
   return [`  ${title}`, ...(lines.length === 0 ? ["    (none)"] : lines.map((line) => `    ${line}`)), ""];

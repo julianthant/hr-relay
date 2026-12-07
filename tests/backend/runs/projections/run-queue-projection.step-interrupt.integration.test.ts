@@ -17,7 +17,6 @@ const workerId = "person-lookup-worker-1";
 const at = instantOffsetOf(0);
 const PAUSE_REQUESTED = { origin: "operator", state: "requested", commandId: uuidOf(90), requestedAt: at } as const;
 
-/** Runs the write-in-flight fact through the authority port, as production composes it from the write intents. */
 function setWritesInFlight(w: DashboardWorld, runIds: readonly string[]): void {
   Object.assign(w.authority, { writeInFlight: (runId: string) => runIds.includes(runId) });
 }

@@ -47,12 +47,9 @@ export function authenticateStoredParkedWriteRecheck(
 }
 
 export const JsonRowSchema = z.strictObject({ payload_json: z.string() });
-// Notes are the timeline's high-volume stream; storage inspection never reads them, nor a predecessor store's debug rows.
 export const INSPECTED_TIMELINE_KINDS = "kind NOT IN ('debug','note')";
 
-/** How stored runs and commands are read; a stopped store below the custody schema reads both through the predecessor readers. */
 export type StoredReaders = Readonly<{ run: (raw: unknown) => PredecessorRunRecord; command: (raw: unknown) => ReturnType<typeof commandFromRow>;
-  /** A lifecycle request in the current grammar, for checks that parse it with a current request schema. */
   lifecycleRequest: (operation: string, request: unknown) => unknown }>;
 export const CURRENT_READERS: StoredReaders = { run: runRecordFromRow, command: raw => commandFromRow(raw), lifecycleRequest: (_operation, request) => request };
 export const PREDECESSOR_CUSTODY_READERS: StoredReaders = { run: predecessorCustodyRunFromRow, command: predecessorCommandFromRow, lifecycleRequest: predecessorLifecycleRequest };
@@ -218,7 +215,6 @@ export function assertTimelineOwner(database: DatabaseSync, record: TimelineAppe
         || facts.instance !== run.envelope.resolvedInstance[facts.system] || run.envelope.dryRun) {
         throw refuse("confirmed-history-run-mismatch");
       }
-      // The resolver validates all exact proof/output/attempt references before append.
       reconstructConfirmedOperation(timelineEvidenceRepositories(database, read), record);
     }
     if (record.payload.kind === "checkpoint-replayed" || record.payload.kind === "checkpoint-recorded") {

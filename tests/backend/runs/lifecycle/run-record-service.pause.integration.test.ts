@@ -88,7 +88,6 @@ it("withdraws a requested pause on Resume and keeps the claim and envelope of th
   assert.deepEqual(resumed.envelope, pausing.envelope);
   assert.equal(resumed.version, pausing.version + 1);
   assert.deepEqual(f.database.authority.runs.get(resumed.envelope.runId), resumed);
-  // The journal records the withdrawal as a pause change, never as a Resume, and a replay reads it back as stored.
   const journaled = f.database.authority.lifecycleJournal.getCommand(withdrawal.commandId);
   assert.ok(journaled !== undefined && "kind" in journaled && journaled.kind === "run-lifecycle");
   assert.equal(journaled.operation, "pause");

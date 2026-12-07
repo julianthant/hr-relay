@@ -58,11 +58,9 @@ export class ApplicationAdmissionRefusedError extends Error {
 
 export const ApplicationAdmissionHoldSchema = z.strictObject({ commandId: CommandIdSchema,
   runtimeGeneration: PositiveIntSchema, reason: z.enum(["update", "shutdown", "logout"]) });
-/** Ends one Pause all and quit hold of the same runtime generation, so a quit that does not complete leaves admission open. */
 export const ApplicationAdmissionReleaseSchema = z.strictObject({ commandId: CommandIdSchema,
   runtimeGeneration: PositiveIntSchema, releases: CommandIdSchema });
 export const ApplicationAdmissionRequestSchema = z.union([ApplicationAdmissionHoldSchema, ApplicationAdmissionReleaseSchema]);
-/** Whether runs may be admitted; a hold names the command that closed admission and why. */
 export type RunAdmission = Readonly<{ state: "open" } | { state: "draining"; commandId: string; hold: "quit" | ApplicationAdmissionHold["reason"] }>;
 type ApplicationAdmissionHold = z.infer<typeof ApplicationAdmissionHoldSchema>;
 
@@ -75,9 +73,7 @@ export const RunClaimRequestSchema = z.strictObject({
   workflow: WorkflowIdSchema,
   workerId: WorkerIdSchema,
   now: IsoInstantSchema,
-  /** Production workers bind the claim to the config they resolved at boot. */
   configFingerprint: FingerprintSchema.optional(),
-  /** Dashboard-activated generation observed by this worker at boot. */
   runtimeConfig: RuntimeConfigClaimTokenSchema.optional(),
 }).superRefine((request, context) => {
   const hasFingerprint = request.configFingerprint !== undefined;
@@ -116,7 +112,6 @@ export const RunHeartbeatRequestSchema = z.strictObject({
 
 export const RunHeartbeatOutcomeSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("renewed"), run: RunRecordSchema }),
-  /** The claim is gone — recovered, reassigned, or terminalized by someone else. */
   z.strictObject({ state: z.literal("lost"), message: z.string().min(1) }),
 ]);
 export type RunHeartbeatOutcome = z.infer<typeof RunHeartbeatOutcomeSchema>;
@@ -124,7 +119,6 @@ export type RunHeartbeatOutcome = z.infer<typeof RunHeartbeatOutcomeSchema>;
 export const RunTransitionRequestSchema = z.strictObject({
   runId: RunIdSchema,
   expectedVersion: PositiveIntSchema,
-  /** Required for any transition a claim-holding worker drives. */
   claim: RunClaimTokenSchema.optional(),
   lifecycle: RunLifecycleSchema,
   now: IsoInstantSchema,
@@ -135,7 +129,6 @@ export const RunRequeueRequestSchema = z.strictObject({
   expectedVersion: PositiveIntSchema,
   claim: RunClaimTokenSchema.optional(),
   cause: RequeueCauseSchema,
-  /** Retry backoff; the row stays unclaimable until this instant. */
   notBefore: IsoInstantSchema.optional(),
   now: IsoInstantSchema,
 });
@@ -163,7 +156,6 @@ export const RunInjectPatchesRequestSchema = z.strictObject({
   now: IsoInstantSchema,
 });
 
-// Presentation sets or (null) clears the display name; it changes no execution authority.
 export const RunPresentationRequestSchema = z.strictObject({
   runId: RunIdSchema,
   expectedVersion: PositiveIntSchema,
@@ -358,14 +350,11 @@ export const RunItemQuerySchema = z.strictObject({
   itemId: ItemIdSchema,
 });
 
-/* ── start plans (ref frontend-backend-integration ) ───────────────────────────────────────────── */
 
 export const StartPlanConsumeRequestSchema = z.strictObject({
   startPlanId: StartPlanIdSchema,
-  // A consume increments storage once but its public proof retains the reviewed pre-consume revision.
   expectedVersion: PositiveIntSchema,
   commandId: CommandIdSchema,
-  /** Re-checked against the stored plan; a changed descriptor/config/input refuses. */
   descriptorFingerprint: FingerprintSchema,
   configFingerprint: FingerprintSchema,
   ingressSchemaHash: FingerprintSchema,
@@ -376,7 +365,6 @@ export const StartPlanConsumeRequestSchema = z.strictObject({
 
 export const StartPlanConsumeOutcomeSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("consumed"), plan: StartPlanRecordSchema }),
-  /** The same command consuming the same plan again — idempotent, not a second start. */
   z.strictObject({ state: z.literal("already-consumed"), plan: StartPlanRecordSchema }),
   z.strictObject({
     state: z.literal("refused"),
@@ -386,9 +374,7 @@ export const StartPlanConsumeOutcomeSchema = z.discriminatedUnion("state", [
 ]);
 export type StartPlanConsumeOutcome = z.infer<typeof StartPlanConsumeOutcomeSchema>;
 
-/* ── worker pools ── */
 
-// Pool version 0 means no declaration row; it is a legitimate CAS basis, not a missing version.
 export const WorkerPoolPlanRequestSchema = z.strictObject({
   workflow: WorkflowIdSchema,
   expectedVersion: NonNegativeIntSchema,
@@ -402,7 +388,6 @@ export const WorkerPoolPlanOutcomeSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("applied"), pool: WorkerPoolRecordSchema }),
   z.strictObject({
     state: z.literal("conflict"),
-    /** 0 when the workflow has no pool row — the basis the caller should have cited. */
     currentVersion: NonNegativeIntSchema,
     message: z.string().min(1),
   }),
