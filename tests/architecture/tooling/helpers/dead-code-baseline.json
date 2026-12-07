@@ -61,7 +61,6 @@
     "src/backend/storage/sqlite/read-lane-admission.ts": 2,
     "src/backend/storage/sqlite/recovery-contracts.ts": 4,
     "src/backend/storage/sqlite/run-terminal-contracts.ts": 2,
-    "src/backend/storage/sqlite/storage-doctor.ts": 1,
     "src/backend/storage/sqlite/storage-records.ts": 3,
     "src/backend/storage/sqlite/worker-custody-predecessor.ts": 1,
     "src/backend/storage/sqlite/write-commit-contracts.ts": 1,

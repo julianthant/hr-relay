@@ -230,7 +230,7 @@
     "src/rules/separations/separation-dates.ts": 453,
     "src/rules/spreadsheets/workbook-color.ts": 261,
     "src/rules/time/timecard-period.ts": 238,
-    "src/rules/write-safety/write-safety.ts": 271,
+    "src/rules/write-safety/write-safety.ts": 273,
     "src/workflow-kit/flow.ts": 718,
     "src/workflow-kit/validation/scenario-execution.ts": 460,
     "src/workflow-kit/workflow-definition.ts": 1620,

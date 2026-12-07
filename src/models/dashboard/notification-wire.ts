@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { shortFailureText } from "../failures/error-catalog.js";
 import { NotificationRecordSchema, NotificationTriggerSchema } from "../notifications/notifications.js";
-import { NotificationTriggerEventSchema, projectNotificationTrigger } from "../../rules/notifications/notification-triggers.js";
+import { NotificationTriggerEventSchema, StorageHealthConcernSchema, projectNotificationTrigger } from "../../rules/notifications/notification-triggers.js";
 import { sha256Hex } from "../../rules/validation/sha256.js";
 import {
   ActorIdSchema,

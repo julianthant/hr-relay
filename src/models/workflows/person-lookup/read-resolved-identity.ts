@@ -6,7 +6,7 @@ import { SearchPersonMatchOutputSchema } from "../../systems/ucpath/search-perso
 import { CrmDiscoveredRecordSchema, CrmDiscoveryOutputSchema } from "../../systems/crm/search-onboarding-records.js";
 import { PersonLookupInput } from "./input.js";
 
-export const PersonLookupCrmStateSchema = z.enum(["Found", "Not found", "Not checked", "Check failed"]);
+const PersonLookupCrmStateSchema = z.enum(["Found", "Not found", "Not checked", "Check failed"]);
 
 export const ResolvedIdentitySchema = z.strictObject({
   shouldCheckCrm: z.boolean(),
