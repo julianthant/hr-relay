@@ -207,6 +207,17 @@ export class WorkerLaunchUncertainError extends RuntimeCustodyUncertainError {
   }
 }
 
+function readWorkerStartup(input: WorkerComposeInput, env: NodeJS.ProcessEnv) {
+  const clock = input.clock ?? systemClock;
+  const ids = input.ids ?? systemIdFactory;
+  const repoRoot = input.repoRoot ?? process.cwd();
+  const build = z.object({ version: z.string() }).parse(JSON.parse(readBuildFile(join(repoRoot, "package.json"), "utf8"))).version;
+  const write = input.write ?? ((line: string): void => { process.stdout.write(`${line}\n`); });
+  const log = input.log ?? lineTaskLogger(write, clock);
+  const heartbeatIntervalMs = input.heartbeatIntervalMs ?? WORKER_HEARTBEAT_INTERVAL_MS;
+  return { clock, ids, repoRoot, build, write, log, heartbeatIntervalMs, hostFacts: hostConfigFacts(env) };
+}
+
 export async function composeWorkerRuntime(input: WorkerComposeInput): Promise<WorkerLoopReport> {
   if (!(input.lifetimeLock instanceof RuntimeLifetimeLock) && !(input.lifetimeLock instanceof WorkerRuntimeLifetimeLock)) throw new Error("worker-runtime-lifetime-lock-required");
   input.lifetimeLock.assertHeld();
@@ -233,21 +244,10 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   const { descriptor, systems, resolveDescriptor } = execution;
   const machine = requireRuntimeAdmission(input.admission);
   if (machine.lifetime !== input.lifetimeLock) throw new Error("runtime-lifetime-admission-mismatch");
-  const clock = input.clock ?? systemClock;
-  const ids = input.ids ?? systemIdFactory;
-  const repoRoot = input.repoRoot ?? process.cwd();
-  const write = input.write ?? ((line: string): void => {
-    process.stdout.write(`${line}\n`);
-  });
-  const log = input.log ?? lineTaskLogger(write, clock);
-  const heartbeatIntervalMs = input.heartbeatIntervalMs ?? WORKER_HEARTBEAT_INTERVAL_MS;
   let channelFailure: unknown;
-  const { selected, hostFacts, stateRoot, admission, protectedAuthority, assertCurrent, assertBrowserRoot, slowOperations, resolveSettings,
-    database, workerId, stopController, logChannel, loggingRepository, debugEvents, removeLogPublisher } = acquireWorkerProfileSlot({
-    machine, workflowId, poolIndex, launch, clock, injected: input, closeDatabase,
-    startup: () => ({ build: z.object({ version: z.string() }).parse(JSON.parse(readBuildFile(join(repoRoot, "package.json"), "utf8"))).version,
-      hostFacts: hostConfigFacts(env) }),
-    onChannelFailure: error => { channelFailure = error; } });
+  const { startup: { clock, ids, repoRoot, write, log, heartbeatIntervalMs, hostFacts }, selected, stateRoot, admission, protectedAuthority,
+    assertCurrent, assertBrowserRoot, slowOperations, resolveSettings, database, workerId, stopController, logChannel, loggingRepository, debugEvents, removeLogPublisher } = acquireWorkerProfileSlot({
+    machine, workflowId, poolIndex, launch, readStartup: () => readWorkerStartup(input, env), injected: input, closeDatabase, onChannelFailure: error => { channelFailure = error; } });
   let runtimeError: unknown, closureFailure: unknown;
   const cleanupErrors: unknown[] = [];
   let runtimeReport: WorkerLoopReport | undefined;
