@@ -9,6 +9,8 @@ import { StartPlanRequestSchema, StartPlanWireSchema } from "../start-plan.js";
 import { AssistantAcceptedTurnSchema, AssistantApprovalModeSchema } from "./edits.js";
 import { ReplyLabelSchema } from "./shared.js";
 
+export const AssistantRunActionSchema = z.enum(["pause", "resume", "cancel"]);
+
 /** At most this many rows in one proposal or session. */
 export const ASSISTANT_START_ROWS_MAX = 20;
 /** What one planned row shows, derived on the server from the planned canonical input, never from model text. */
@@ -50,7 +52,7 @@ export const AssistantProposalOperationSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("rerun"), runId: RunIdSchema, expectedVersion: PositiveIntSchema, selectedStepKeys: StartPlanRequestSchema.shape.selectedStepKeys.unwrap(),
     reviewed: FingerprintSchema, ...DuplicateReviewFields }),
   z.discriminatedUnion("action", [
-    z.strictObject({ ...RunActionFields, action: z.enum(["pause", "resume", "cancel"]) }),
+    z.strictObject({ ...RunActionFields, action: AssistantRunActionSchema }),
     z.strictObject({ ...RunActionFields, action: z.literal("recheck-write"), check: SaveCheckEvidenceSchema, reviewed: FingerprintSchema }),
   ]),
 ]);

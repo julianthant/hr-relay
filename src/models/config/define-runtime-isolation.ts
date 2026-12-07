@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export const DashboardFrontendModeSchema = z.enum(["vite-dev", "built-bundle"]);
+
 export const RuntimeProfileSchema = z.enum(["production", "staging", "development"]);
 export type RuntimeProfile = z.infer<typeof RuntimeProfileSchema>;
 export const runtimeProfiles = Object.freeze({

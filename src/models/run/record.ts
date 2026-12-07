@@ -25,6 +25,7 @@ import { SchemaBoundCanonicalValueSchema } from "../validation/schema-bound-valu
 import { VerdictKeySchema } from "../workflow/presentation.js";
 import { PredecessorRunEnvelopeSchema, RunEnvelopeSchema } from "./envelope.js";
 import type { DependencyRecord } from "../../rules/workflow/dependencies.js";
+import { GateSourceKindSchema } from "../workflow/gates.js";
 
 /** The outcome union; `cancelled`, `discarded`, `interrupted` and `superseded` are first-class outcomes. */
 export const RunOutcomeSchema = z.enum([
@@ -81,7 +82,7 @@ export const RunLifecycleSchema = z.discriminatedUnion("state", [
     resumeAt: NodeIdSchema,
     /** A source subscription is bound to retained run authority at the park boundary. */
     sourceBinding: z.strictObject({
-      kind: z.enum(["workflow", "external"]),
+      kind: GateSourceKindSchema,
       sourceId: z.string().min(1),
       correlationKey: z.string().min(1),
       correlationDigest: FingerprintSchema,
@@ -222,7 +223,6 @@ export const RunInputStorageSchema = z.strictObject({
   ingressSchemaHash: FingerprintSchema,
 });
 export type RunInputStorage = z.infer<typeof RunInputStorageSchema>;
-
 
 export const RunPauseSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("requested"), commandId: z.uuid(), requestedAt: IsoInstantSchema }),

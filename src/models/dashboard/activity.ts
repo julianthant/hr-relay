@@ -15,6 +15,10 @@ import { DashboardWireVersionSchema } from "./primitives.js";
 import { QueueStatusSchema, TERMINAL_QUEUE_STATUSES } from "./projection.js";
 import { isValidActivityTimeZone } from "../../rules/activity/activity-time-zone.js";
 import { ACTIVITY_VOLUME_MAX_YEAR_BUCKETS, ActivityVolumeInstantSchema, chooseActivityVolumeGranularity } from "../../rules/activity/activity-volume.js";
+import { RunReceiptResultSchema } from "../trust/evidence.js";
+export const ActivitySortDirectionSchema = z.enum(["ascending", "descending"]);
+export const ActivityMetricSchema = z.enum(["completed", "outstanding", "failed", "timed"]);
+export const ActivitySortColumnSchema = z.enum(["name", "duration"]);
 
 export { ACTIVITY_VOLUME_MAX_YEAR_BUCKETS, ACTIVITY_VOLUME_WEEK_STARTS_ON, ActivityVolumeInstantSchema } from "../../rules/activity/activity-volume.js";
 
@@ -28,14 +32,12 @@ export const ActivityOutcomeSchema = z.enum([
 
 /** Lower median of terminal durations. Absent uses the same sentence as `durations.medianMs`. */
 export const ACTIVITY_MEDIAN_ABSENT_REASON = "no terminal run in range carries both a start and an end instant";
-
 export const ActivityOutcomeSplitSchema = z.strictObject({
   done: z.number().int().nonnegative(),
   failed: z.number().int().nonnegative(),
   attention: z.number().int().nonnegative(),
 });
 export type ActivityOutcomeSplit = z.infer<typeof ActivityOutcomeSplitSchema>;
-
 export const ActivityMedianDurationSchema = z.strictObject({
   measuredRuns: z.number().int().nonnegative(),
   medianMs: z.discriminatedUnion("state", [
@@ -68,7 +70,6 @@ export const ActivityFailureStepSchema = z.discriminatedUnion("state", [
   }),
 ]);
 export type ActivityFailureStep = z.infer<typeof ActivityFailureStepSchema>;
-
 export const ActivityDayTotalSchema = z.strictObject({
   day: z.iso.date(),
   runs: z.number().int().nonnegative(),
@@ -81,7 +82,6 @@ export const ActivityDayTotalSchema = z.strictObject({
   }
 });
 export type ActivityDayTotal = z.infer<typeof ActivityDayTotalSchema>;
-
 const CategoryIdSchema = z.string().regex(/^[a-z][a-z0-9-]*$/);
 
 /** A run whose workflow is no longer registered still happened and still counts: the report says the label and category are unavailable, rather than inventing a title. */
@@ -644,7 +644,7 @@ export const ActivityPopulationRunSchema = z.strictObject({
   runId: RunIdSchema, workflowId: z.string().min(1), title: z.string().min(1), attempt: z.number().int().positive(),
   parentRunId: RunIdSchema.nullable(), shape: z.enum(["single", "preview", "operation"]),
   day: z.iso.date(), status: QueueStatusSchema, terminal: z.boolean(), durationMs: z.number().nonnegative().nullable(),
-  readback: z.boolean().nullable(), receiptResult: z.enum(["verified-done", "done-with-warnings", "failed", "cancelled", "partial"]).nullable(), warningCount: z.number().int().nonnegative().nullable(),
+  readback: z.boolean().nullable(), receiptResult: RunReceiptResultSchema.nullable(), warningCount: z.number().int().nonnegative().nullable(),
 });
 export const ActivitySuccessfulTimingSchema = z.strictObject({ workflowId: z.string().min(1), totalMs: z.number().nonnegative().nullable(), measured: z.number().int().nonnegative(), unmeasured: z.number().int().nonnegative() });
 export const ActivityPopulationTokenSchema = z.string().regex(/^ap1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u).max(4096);
@@ -660,8 +660,8 @@ export const ActivityPopulationSelectionSchema = z.strictObject({
     context.addIssue({ code: "custom", message: "Analytics population must contain every selected run exactly once" });
 });
 export const ActivityPopulationBrowseSchema = z.strictObject({
-  metric: z.enum(["completed", "outstanding", "failed", "timed"]), workflow: z.string().min(1).optional(),
-  query: z.string().optional(), sort: z.strictObject({ column: z.enum(["name", "duration"]), direction: z.enum(["ascending", "descending"]) }).optional(),
+  metric: ActivityMetricSchema, workflow: z.string().min(1).optional(),
+  query: z.string().optional(), sort: z.strictObject({ column: ActivitySortColumnSchema, direction: ActivitySortDirectionSchema }).optional(),
   page: z.number().int().nonnegative(), run: RunIdSchema.optional(),
 });
 export const ActivityPopulationBrowseResultSchema = z.strictObject({

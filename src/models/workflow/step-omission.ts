@@ -9,7 +9,7 @@ import { OCR_MANUAL_DOCUMENT_EXAMPLE, OCR_MANUAL_PAGE_EXAMPLE, parseManualOcrDoc
 import type { RuntimeScope } from "./graph.js";
 import { TimelineCategoryKeySchema } from "./presentation.js";
 import { ValueFieldPathSchema } from "./rerun-values.js";
-
+export const OperationWritePhaseSchema = z.enum(["prepare", "commit"]);
 const FieldKeySchema = z.string().regex(/^[a-z][a-zA-Z0-9]*$/u, "an omission field key is a camelCase identifier");
 
 const FieldBase = {
@@ -286,7 +286,7 @@ export const StartRowMemberSchema = z.strictObject({
   workflow: z.string().min(1).optional(),
   step: TimelineCategoryKeySchema,
   nodes: z.array(z.string().min(1)).min(1).optional(),
-  phase: z.enum(["prepare", "commit"]).optional(),
+  phase: OperationWritePhaseSchema.optional(),
 });
 export type StartRowMember = z.infer<typeof StartRowMemberSchema>;
 /** The whole step a row's switch and typed values address. */

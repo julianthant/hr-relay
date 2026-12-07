@@ -35,14 +35,15 @@ import {
   WorkflowIdSchema,
   WriteBindingProofIdSchema,
 } from "../../rules/identity/ids.js";
-import { ContractFieldPathSchema } from "../task/task-contract.js";
+import { ContractFieldPathSchema, FreshnessOverridePolicySchema, FactProvenanceSourceSchema } from "../task/task-contract.js";
 import { TimelineCategoryKeySchema } from "../workflow/presentation.js";
-import { RunEvidenceReceiptSchema } from "../trust/evidence.js";
+import { RunEvidenceReceiptSchema, RunReceiptResultSchema } from "../trust/evidence.js";
 import {
   FailureCauseSchema,
   RemediationActionSchema,
   SubjectEvidenceWireSchema,
   WriteStateSchema,
+  FailureActionOperationSchema,
 } from "../trust/failure.js";
 import {
   PanelKindSchema,
@@ -59,6 +60,9 @@ import { NotePageSchema, ObservedLogRowWireSchema } from "./run-detail/logs.js";
 import { ParkedWriteDetailWireSchema } from "./run-detail/parked-write.js";
 import { NativeRunEventWireSchema, TimelineWireSchema, TypedValueMarkSchema } from "./run-detail/timeline.js";
 import { refineDecisionActions } from "./run-detail/decision-actions.js";
+import { OperatorGateResolutionSchema } from "../workflow/gates.js";
+import { ObservedDataDirectionSchema } from "../workflow/operation-action-identity.js";
+import { WorkbookRowResolutionReasonSchema } from "../processing/workbooks/read-result.js";
 
 export * from "./run-detail/captures.js";
 export * from "./run-detail/identity-gate.js";
@@ -78,7 +82,6 @@ export {
   type TimelineUsesTypedWire,
   type TypedValueMark,
 } from "./run-detail/timeline.js";
-
 const RunIdentityWireSchema = z.strictObject({
   runId: RunIdSchema,
   parentRunId: RunIdSchema.optional(),
@@ -96,14 +99,14 @@ const RunIdentityWireSchema = z.strictObject({
 export const GateDecisionWireSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("absent"), reason: z.string().min(1) }),
   z.strictObject({ state: z.literal("open"), gateId: NoteIdSchema, nodeId: NodeIdSchema.optional(), label: z.string().min(1), openedAt: IsoInstantSchema, revision: RecordRevisionSchema, decision: RunDecisionWireSchema.optional() }),
-  z.strictObject({ state: z.literal("resolved"), gateId: NoteIdSchema, nodeId: NodeIdSchema.optional(), label: z.string().min(1), resolution: z.enum(["approved", "rejected"]), resolvedBy: ActorIdSchema, resolvedAt: IsoInstantSchema, revision: RecordRevisionSchema, answer: DecisionAnswerWireSchema.optional() }),
+  z.strictObject({ state: z.literal("resolved"), gateId: NoteIdSchema, nodeId: NodeIdSchema.optional(), label: z.string().min(1), resolution: OperatorGateResolutionSchema, resolvedBy: ActorIdSchema, resolvedAt: IsoInstantSchema, revision: RecordRevisionSchema, answer: DecisionAnswerWireSchema.optional() }),
 ]);
 /** A REHEARSAL's terminal outcome: `rehearsal` states that this run's terminal record is a dry-run PREVIEW, so nothing downstream reads it as a completed workflow. */
 export const OutcomeWireSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("absent"), reason: z.string().min(1) }),
   z.strictObject({
     state: z.literal("terminal"),
-    result: z.enum(["verified-done", "done-with-warnings", "failed", "cancelled", "partial"]),
+    result: RunReceiptResultSchema,
     completedAt: IsoInstantSchema,
     rehearsal: z.literal(true).optional(),
   }).superRefine((outcome, context) => {
@@ -134,7 +137,6 @@ export function sectionsForPanelKind(
 ): readonly z.infer<typeof RunDetailSectionSchema>[] {
   return RunDetailSectionSchema.options.filter((section) => sectionsCompatible(panelKind, [section]));
 }
-
 export const RunDetailWireSchema = z.strictObject({
   runId: RunIdSchema,
   rowRevision: RowRevisionSchema,
@@ -203,7 +205,6 @@ export const RunDetailWireSchema = z.strictObject({
     });
   }
 });
-
 const ReviewRecordWireSchema = z.strictObject({
   recordId: ReviewRecordIdSchema,
   runId: RunIdSchema,
@@ -238,7 +239,6 @@ export const ReviewPageSchema = z.strictObject({
   const ids = page.records.map(({ recordId }) => recordId);
   if (new Set(ids).size !== ids.length) context.addIssue({ code: "custom", path: ["records"], message: "review record ids must be unique" });
 });
-
 export type ReviewPage = z.infer<typeof ReviewPageSchema>;
 
 export const OcrCommandResultWireSchema = z.union([
@@ -297,14 +297,14 @@ const ContextDataOriginSchema = z.strictObject({
   nodeId: NodeIdSchema,
   /** The node's display label — what the timeline calls the same step. */
   step: z.string().min(1),
-  dir: z.enum(["read", "write"]),
+  dir: ObservedDataDirectionSchema,
   system: BrowserSystemIdSchema.optional(),
 });
 
 /** The REUSE bound this value is recorded under — `maxAge` and `override` from the producing read contract's own policy, resolved at this entry's exact field path. */
 const ContextDataFreshnessSchema = z.strictObject({
   maxAge: z.union([z.number().int().nonnegative(), z.literal("unbounded")]),
-  override: z.enum(["forbidden", "audited"]),
+  override: FreshnessOverridePolicySchema,
   feeds: z.array(z.strictObject({ nodeId: NodeIdSchema, label: z.string().min(1) })),
 });
 
@@ -319,7 +319,7 @@ export const ContextDataSectionSchema = z.strictObject({
     checkpoint: ContextDataCheckpointSchema,
     valueState: z.enum(["present", "absent", "redacted", "malformed"]),
     observedAt: IsoInstantSchema.optional(),
-    source: z.enum(["live", "derived", "operator"]).optional(),
+    source: FactProvenanceSourceSchema.optional(),
     correctedAt: IsoInstantSchema.optional(),
     assertedStep: TimelineCategoryKeySchema.optional(),
     typedMark: TypedValueMarkSchema.optional(),
@@ -424,7 +424,7 @@ export const FailureDetailWireSchema = z.strictObject({
   }).optional(),
   action: z.strictObject({
     elementId: ElementIdSchema.optional(),
-    operation: z.enum(["goto", "wait", "read", "fill", "click", "choose", "commit"]).optional(),
+    operation: FailureActionOperationSchema.optional(),
     sequence: z.number().int().positive().optional(),
   }).optional(),
   causeChain: z.array(FailureCauseSchema).min(1),
@@ -471,7 +471,7 @@ export const WorkbookReferenceRowCandidateWireSchema = z.strictObject({
 export const RunWorkbookReferenceChoiceWireSchema = z.strictObject({
   native: NativeRunEventWireSchema,
   libraryId: z.string().min(1), typeId: z.string().min(1), referenceDigest: FingerprintSchema,
-  key: z.string().min(1), reason: z.enum(["row-missing", "row-ambiguous"]),
+  key: z.string().min(1), reason: WorkbookRowResolutionReasonSchema,
   resolution: z.discriminatedUnion("state", [
     z.strictObject({ state: z.literal("unavailable"), code: z.literal("WORKBOOK_ROW_CHOICE_UNAVAILABLE"), candidates: z.tuple([]) }),
     z.strictObject({ state: z.literal("available"), target: WorkbookReferenceRowChoiceTargetSchema,

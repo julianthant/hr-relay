@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ArtifactIdSchema, FingerprintSchema } from "../../rules/identity/ids.js";
 import { WireErrorSchema } from "./primitives.js";
+import { CapturedImageMediaTypeSchema } from "../trust/diagnostic.js";
 
 const ArtifactBaseSchema = z.strictObject({
   artifactId: ArtifactIdSchema,
@@ -13,7 +14,7 @@ const ArtifactBaseSchema = z.strictObject({
 export const ArtifactRefWireSchema = z.discriminatedUnion("mediaKind", [
   ArtifactBaseSchema.extend({
     mediaKind: z.literal("image"),
-    mediaType: z.enum(["image/png", "image/jpeg"]),
+    mediaType: CapturedImageMediaTypeSchema,
     width: z.number().int().positive(),
     height: z.number().int().positive(),
   }),

@@ -7,6 +7,7 @@ import { HostConfigFactsSchema } from "../config/host-display.js";
 import { PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsNameSchema, ProtectedSettingsReadbackSchema, ProtectedStoreEntriesSchema } from "../config/protected-settings.js";
 import { FingerprintSchema, PositiveIntSchema } from "../../rules/identity/ids.js";
 import { EditableSettingsSectionIdSchema, SettingsControlSchema, deploymentLeafSchema, catalogKeyForEditorPath, settingsControlFor, settingsSectionFor } from "./settings-catalog.js";
+import { ConfigProvenanceSchema } from "../config/provenance.js";
 export { EditableSettingsPathSchema, EditableSettingsSectionIdSchema } from "./settings-catalog.js";
 export type { EditableSettingsPath, EditableSettingsSectionId } from "./settings-catalog.js";
 
@@ -24,7 +25,7 @@ export const EditableSettingsLeafWireSchema = z.strictObject({
   label: z.string().min(1), description: z.string().min(1),
   effectiveValue: EditorValueSchema.optional(), activeValue: EditorValueSchema.optional(),
   defaultValue: EditorValueSchema.optional(), settingsValue: EditorValueSchema.optional(),
-  source: z.enum(["settings", "default"]),
+  source: ConfigProvenanceSchema,
   editable: z.literal(true), validity: z.enum(["valid", "unset"]),
   sensitivity: z.literal("ordinary"), sourceClass: z.literal("ordinary-settings"),
   activationScope: z.enum(["new-runs", "next-idle"]),

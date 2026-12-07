@@ -19,6 +19,7 @@ import { importedArtifactFromRow } from "../imported-artifacts.js";
 import { isNativeOrdinaryTable, nativeOrdinaryRecordFromRow, type NativeOrdinaryTable } from "../native-record-row.js";
 import { runRecordFromRow } from "../run-record-row.js";
 import { readRunSettlementRow } from "../run-settlement-row.js";
+import { StoredArtifactKindSchema } from "../../../../models/config/authority.js";
 
 type NativeWrite = <Outcome extends Readonly<{ result: unknown; changes: number }>>(
   table: AuthorityTableName, operation: () => Outcome,
@@ -76,7 +77,7 @@ function parseNativeRecord<Schema extends z.ZodType>(
 }
 
 function readArtifact(row: unknown) {
-  const kind = z.object({ kind: z.enum(["imported", "generated", "extracted"]) }).parse(row).kind;
+  const kind = z.object({ kind: StoredArtifactKindSchema }).parse(row).kind;
   return kind === "imported" ? importedArtifactFromRow(row) : kind === "generated" ? generatedArtifactFromRow(row) : extractedArtifactFromRow(row);
 }
 

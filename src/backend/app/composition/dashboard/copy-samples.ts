@@ -22,7 +22,7 @@ export const CopySampleSessionSchema = z.strictObject({
   workflow: WorkflowIdSchema, ordinal: PositiveIntSchema.refine(ordinal => ordinal > SAMPLE_WORKER_ORDINAL_FLOOR, "sample worker ordinal too low"),
   state: z.enum(["idle", "busy", "waiting", "starting", "stopping", "stopped"]),
   runId: RunIdSchema.optional(), startedAt: IsoInstantSchema,
-  browsers: z.array(z.strictObject({ system: BrowserSystemIdSchema, health: z.enum(["starting", "authenticated", "unknown"]), duo: z.boolean() })),
+  browsers: z.array(z.strictObject({ system: BrowserSystemIdSchema, health: WorkerBrowserObservationSchema.shape.health.exclude(["failed", "closed"]), duo: z.boolean() })),
 }).refine(session => (session.state === "busy" || session.state === "stopping") === (session.runId !== undefined), "a busy or stopping sample worker names its run");
 export type CopySampleSession = z.input<typeof CopySampleSessionSchema>;
 

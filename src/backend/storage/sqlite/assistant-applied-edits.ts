@@ -4,6 +4,7 @@ import { EditableWorkbookWireSchema, WorkbookIdSchema } from "../../../models/da
 import { AssistantAcceptedTurnSchema, AssistantValueSourceSchema } from "../../../models/dashboard/assistant.js";
 import { ActorIdSchema, FingerprintSchema, IsoInstantSchema, PositiveIntSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
+import { NotificationReadStateSchema } from "../../../models/notifications/notifications.js";
 
 export const ASSISTANT_APPLIED_EDITS_TABLE = "assistant_applied_edits";
 
@@ -18,7 +19,7 @@ export const ASSISTANT_APPLIED_EDITS_STATEMENTS = [
 ];
 
 const SettingValue = z.union([z.strictObject({ set: JsonValueSchema }), z.strictObject({ clear: z.literal(true) })]);
-const NoticeValue = z.strictObject({ status: z.enum(["read", "unread"]),
+const NoticeValue = z.strictObject({ status: NotificationReadStateSchema,
   snooze: z.discriminatedUnion("state", [z.strictObject({ state: z.literal("not-snoozed") }),
     z.strictObject({ state: z.literal("snoozed"), until: IsoInstantSchema })]) });
 const WorkbookRevision = z.strictObject({ version: PositiveIntSchema, revision: PositiveIntSchema });

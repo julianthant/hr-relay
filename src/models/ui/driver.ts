@@ -9,6 +9,9 @@ import type {
 } from "../../rules/identity/ids.js";
 import type { Fingerprint, PositiveInt } from "../../rules/identity/ids.js";
 
+export const UiObservationAuthoritySchema = z.enum(["subject", "completion", "page-state"]);
+export const UiObservationValueTypeSchema = z.enum(["eid", "text"]);
+
 declare const mutationCapabilityBrand: unique symbol;
 
 /** Created only by the fenced write sequencer; the brand symbol is declare-only, so the runtime registry in `mutation-capability.ts` makes a token unforgeable through a module-private WeakSet. */

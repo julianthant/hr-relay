@@ -9,7 +9,8 @@ import {
   PositiveIntSchema,
   RunIdSchema,
 } from "../../rules/identity/ids.js";
-
+export const NotificationChannelSchema = z.enum(["ping", "inbox"]);
+export const NotificationReadStateSchema = z.enum(["unread", "read"]);
 export const NotificationTriggerSchema = z.enum([
   "failed",
   "gate-waiting",
@@ -20,7 +21,6 @@ export const NotificationTriggerSchema = z.enum([
   "backfill-gap",
   "command",
 ]);
-
 const NotificationLinkSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("run"), runId: RunIdSchema }),
   z.strictObject({ kind: z.literal("failure"), failureId: FailureIdSchema, runId: RunIdSchema }),
@@ -40,8 +40,8 @@ export const NotificationRecordSchema = z.strictObject({
   actorId: ActorIdSchema,
   dedupeFingerprint: FingerprintSchema,
   trigger: NotificationTriggerSchema,
-  channel: z.enum(["ping", "inbox"]),
-  status: z.enum(["unread", "read"]),
+  channel: NotificationChannelSchema,
+  status: NotificationReadStateSchema,
   snooze: NotificationSnoozeSchema,
   title: z.string().min(1).max(160),
   summary: z.string().min(1).max(1_000),
@@ -115,7 +115,7 @@ export const NotificationFoldRequestSchema = z.strictObject({
 export const NotificationStateRequestSchema = z.strictObject({
   notificationId: NotificationIdSchema,
   expectedVersion: PositiveIntSchema,
-  status: z.enum(["unread", "read"]),
+  status: NotificationReadStateSchema,
   snooze: NotificationSnoozeSchema,
   /** Present only to clear the row; otherwise the row keeps its clearedAt. */
   clearedAt: IsoInstantSchema.optional(),

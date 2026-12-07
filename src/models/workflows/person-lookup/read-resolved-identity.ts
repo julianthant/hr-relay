@@ -6,6 +6,8 @@ import { SearchPersonMatchOutputSchema } from "../../systems/ucpath/search-perso
 import { CrmDiscoveredRecordSchema, CrmDiscoveryOutputSchema } from "../../systems/crm/search-onboarding-records.js";
 import { PersonLookupInput } from "./input.js";
 
+export const PersonLookupCrmStateSchema = z.enum(["Found", "Not found", "Not checked", "Check failed"]);
+
 export const ResolvedIdentitySchema = z.strictObject({
   shouldCheckCrm: z.boolean(),
   ucpathFound: z.boolean(),
@@ -15,7 +17,7 @@ export const ResolvedIdentitySchema = z.strictObject({
   unselectedCrmRecords: z.array(CrmDiscoveredRecordSchema).nullable(),
   selected: UcpathCandidateSchema.nullable(), crmRecord: CrmDiscoveredRecordSchema.nullable(),
   candidateEids: z.array(EidSchema), recoveryEid: EidSchema.nullable(),
-  crmState: z.enum(["Found", "Not found", "Not checked", "Check failed"]),
+  crmState: PersonLookupCrmStateSchema,
   method: z.enum(["ucpath", "eid-match", "date-match", "crm-only", "multiple-matches", "no-match", "match"]),
 });
 export type ResolvedIdentity = z.output<typeof ResolvedIdentitySchema>;

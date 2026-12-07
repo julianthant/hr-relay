@@ -8,6 +8,9 @@ import {
   OperationTransformIdSchema,
   OperationValueIdSchema,
   SnapshotWorkflowValueReferenceSchema,
+  ActionProtectionRefusalReasonSchema,
+  ActionProducerInputStateSchema,
+  ObservedDataDirectionSchema,
 } from "../../models/workflow/operation-action-identity.js";
 export { DeclaredActionIdentitySchema } from "../../models/workflow/operation-action-identity.js";
 export type { DeclaredActionIdentity } from "../../models/workflow/operation-action-identity.js";
@@ -35,7 +38,7 @@ import {
 } from "../../models/workflow/checkpoint.js";
 
 export const DataPointSchema = z.strictObject({
-  direction: z.enum(["read", "write"]),
+  direction: ObservedDataDirectionSchema,
   field: ContractFieldPathSchema,
   value: JsonValueSchema,
   aliases: z.array(DataObservationAliasSchema).optional(),
@@ -60,7 +63,7 @@ export const ActionValueProducerSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("task-output"), entryId: NodeIdSchema, path: ContractFieldPathSchema, source: DeclaredActionIdentitySchema.optional() }),
   z.strictObject({ kind: z.literal("transformation"), transformId: OperationTransformIdSchema, path: ContractFieldPathSchema,
     inputs: z.array(z.strictObject({ inputId: OperationValueIdSchema, source: SnapshotWorkflowValueReferenceSchema, childResults: z.array(OperationChildResultReferenceSchema).max(256).optional(), identities: z.array(DeclaredActionIdentitySchema),
-      state: z.enum(["retained", "definition-source", "unavailable"]), reason: z.literal("exact-input-occurrence-not-retained").optional() }).superRefine((input, context) => {
+      state: ActionProducerInputStateSchema, reason: z.literal("exact-input-occurrence-not-retained").optional() }).superRefine((input, context) => {
       if (input.state === "unavailable" ? input.identities.length !== 0 || input.reason === undefined
         : input.reason !== undefined || (input.state === "retained" ? input.identities.length === 0 : input.identities.length !== 0)) context.addIssue({ code: "custom", message: "transformation input lineage contradicts its state" });
     })).optional() }),
@@ -69,7 +72,7 @@ export const ActionValueProducerSchema = z.discriminatedUnion("kind", [
 
 /** Exact local value when safe, otherwise the retained protected-source identity. */
 export const ActionConsumedValueSchema = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("withheld"), reason: z.enum(["protection-unresolved", "classification-required"]) }),
+  z.strictObject({ state: z.literal("withheld"), reason: ActionProtectionRefusalReasonSchema }),
   z.strictObject({ state: z.literal("observed"), value: JsonValueSchema }),
   z.strictObject({ state: z.literal("redacted"), binding: ProtectedInputBindingSchema }),
 ]);

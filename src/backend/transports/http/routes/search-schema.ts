@@ -9,6 +9,7 @@ import {
   CrossDateSearchSystemFacetSchema,
   CrossDateSearchWorkflowFacetSchema,
   type CrossDateSearchQuery,
+  CrossDateSearchEvidenceFacetSchema,
 } from "../../../../models/dashboard/search.js";
 
 const PositiveIntegerTextSchema = z.string().regex(/^[1-9]\d*$/).transform(Number);
@@ -21,7 +22,7 @@ const CrossDateSearchRouteQuerySchema = z.strictObject({
   day: z.iso.date().optional(),
   from:z.iso.date().optional(),to:z.iso.date().optional(),subject:z.string().trim().min(1).max(160).optional(),
   actor:ActorIdSchema.optional(),version:PositiveIntegerTextSchema.optional(),failure:ErrorCodeSchema.optional(),
-  evidence:z.enum(["receipt","failure","diagnostic","none"]).optional(),
+  evidence:CrossDateSearchEvidenceFacetSchema.optional(),
   state: CrossDateSearchStateFacetSchema.optional(),
   shape: CrossDateSearchShapeFacetSchema.optional(),
   dryRun: DryRunTextSchema.optional(),

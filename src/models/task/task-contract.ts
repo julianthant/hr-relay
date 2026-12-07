@@ -27,7 +27,10 @@ import {
   WriteSafetyRuntimeSchema,
 } from "./write-safety.js";
 import type { CanonicalJsonSchema, ReadTaskReference, WriteSafety } from "./write-safety.js";
-
+export const SubjectBindingTimingSchema = z.enum(["before-subject-read", "after-prepare-before-fence"]);
+export const FreshnessOverridePolicySchema = z.enum(["forbidden", "audited"]);
+export const FactProvenanceSourceSchema = z.enum(["live", "derived", "operator"]);
+export const ContractFieldSideSchema = z.enum(["input", "output"]);
 export {
   BrowserSystemIdSchema,
   ProviderCapabilityIdSchema,
@@ -42,7 +45,6 @@ export type {
   TaskStoreId,
 } from "../../rules/identity/ids.js";
 export { auditContractBoundarySchema } from "../validation/contract-boundary.js";
-
 export const TaskEffectSchema = z.enum(["read", "prepare", "commit"]);
 export const TaskErrorCodeSchema = z.union([
   z.string().regex(
@@ -61,18 +63,18 @@ export const FreshnessLimitSchema = z.union([
 ]);
 export const FreshnessPolicySchema = z.strictObject({
   defaultMaxAgeMs: FreshnessLimitSchema,
-  defaultOverride: z.enum(["forbidden", "audited"]).optional(),
+  defaultOverride: FreshnessOverridePolicySchema.optional(),
   byField: z.array(z.strictObject({
     path: ContractFieldPathSchema,
     maxAgeMs: FreshnessLimitSchema,
-    override: z.enum(["forbidden", "audited"]).optional(),
+    override: FreshnessOverridePolicySchema.optional(),
   })).optional(),
 });
 export const ProvenancePolicySchema = z.strictObject({
-  default: z.enum(["live", "derived"]),
+  default: FactProvenanceSourceSchema.exclude(["operator"]),
   byField: z.array(z.strictObject({
     path: ContractFieldPathSchema,
-    source: z.enum(["live", "derived"]),
+    source: FactProvenanceSourceSchema.exclude(["operator"]),
   })).optional(),
 }).superRefine((policy, context) => {
   const seen = new Map<string, "live" | "derived">();
@@ -105,7 +107,7 @@ export const SubjectBindingSpecSchema = z.discriminatedUnion("kind", [
     }),
     observe: ObservationIdSchema,
     match: z.enum(["normalized-exact-eid", "normalized-exact-name", "eid-and-name"]),
-    requiredAt: z.enum(["before-subject-read", "after-prepare-before-fence"]),
+    requiredAt: SubjectBindingTimingSchema,
   }),
   z.strictObject({
     kind: z.literal("artifact"),
@@ -115,7 +117,7 @@ export const SubjectBindingSpecSchema = z.discriminatedUnion("kind", [
     }),
     observe: ObservationIdSchema,
     match: z.literal("exact"),
-    requiredAt: z.enum(["before-subject-read", "after-prepare-before-fence"]),
+    requiredAt: SubjectBindingTimingSchema,
   }),
 ]);
 export const TaskContractResolutionCorpusSchema = z.strictObject({
@@ -125,7 +127,6 @@ export const TaskContractResolutionCorpusSchema = z.strictObject({
     effect: TaskEffectSchema,
   })),
 });
-
 export type TaskEffect = z.infer<typeof TaskEffectSchema>;
 export type TaskErrorCode = z.infer<typeof TaskErrorCodeSchema>;
 export type ContractFieldPath = z.infer<typeof ContractFieldPathSchema>;
@@ -247,7 +248,6 @@ type ReadTaskDefinitionShape = Omit<
   ReadTaskContract<TaskId, z.ZodType, z.ZodType, ErrorCodes>,
   "output" | "example"
 > & Readonly<{ output: z.ZodType; example: unknown }>;
-
 const RuntimeZodSchema = z.custom<z.ZodType>(
   (value) => value instanceof z.ZodType,
   "expected a Zod schema",

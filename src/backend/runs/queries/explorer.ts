@@ -16,7 +16,6 @@ import { ContractFieldPathSchema } from "../../../models/task/task-contract.js";
 import { contractSchemaLeaves } from "../../../models/validation/contract-boundary.js";
 import type { AnyTaskContract } from "../../../models/task/task-contract.js";
 import type { Clock } from "../../../rules/time/clock.js";
-import { z } from "zod";
 import {
   ExplorerFreshnessWireSchema,
   ExplorerProvenanceWireSchema,
@@ -53,6 +52,7 @@ import {
 } from "../../../workflow-kit/validation/source-layout.js";
 import type { IntakeProjection } from "../../../models/intake/projection.js";
 import type { PendingImplBindings } from "../../../workflow-kit/validation/impl-bindings.js";
+import { DetailDisplayKindSchema } from "../../../models/workflow/presentation.js";
 
 /** One registered workflow module, as this query needs to see it. */
 export interface ExplorerModuleView {
@@ -88,7 +88,6 @@ export interface ExplorerQueryDeps {
 const SCENARIO_DIRECTORY = "tests/scenario";
 
 
-const DetailDisplaySchema = z.enum(["text", "eid", "date", "count", "badge", "person-name"]);
 
 // Source evidence belongs to the executing module tree, not repoRoot, which may name a temporary runtime root.
 export const EXPLORER_SOURCE_ROOT = resolve(import.meta.dirname, "..", "..", "..", "..");
@@ -633,7 +632,7 @@ function workflowWire(
           key: detail.key,
           label: detail.label,
           fieldPath: ContractFieldPathSchema.parse(detail.source.fieldPath),
-          display: DetailDisplaySchema.parse(detail.display),
+          display: DetailDisplayKindSchema.parse(detail.display),
         }] : []),
       editableFields: editDataFields
         .filter((field) => field.nodeId === String(node.id))

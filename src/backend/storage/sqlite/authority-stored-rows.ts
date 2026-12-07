@@ -4,7 +4,7 @@ import { SETTINGS_RECORD_CONVERSION_VERSION } from "./settings-record-conversion
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { z } from "zod";
 import { CHANGE_LOG_SCHEMA_VERSION, RunReferenceSourceSchema, currentRowKey, expectedRunReferences } from "./authority-change-log.js";
-import { AuthorityTableNameSchema, RUN_REFERENCES_TABLE, type AuthorityTableName } from "../../../models/config/authority.js";
+import { AuthorityTableNameSchema, RUN_REFERENCES_TABLE, type AuthorityTableName, StoredArtifactKindSchema } from "../../../models/config/authority.js";
 import { AssistantActionRecordSchema,AssistantChatRecordSchema } from "../../../models/profiles/assistant-authorization.js";
 import { PredecessorRunRecordSchema } from "../../../models/run/record.js";
 import { RunResultRecordSchema } from "../../../models/run/result.js";
@@ -448,7 +448,7 @@ export function validateStoredRow(context: StoredRowContext, table: RowValidated
         else if (table === "debug_events") assertTimelineOwner(database,debugEventFromRow(raw),false,read,context.timelineOwnerInSnapshot);
         else if (table === "run_evidence") assertTimelineOwner(database,timelineEventFromRow(raw),false,read,context.timelineOwnerInSnapshot);
         else if (table === "artifacts") {
-          const {kind} = z.object({kind:z.enum(["imported","generated","extracted"])}).parse(raw);
+          const {kind} = z.object({kind:StoredArtifactKindSchema}).parse(raw);
           if (kind === "imported") importedArtifactFromRow(raw);
           else if (kind === "generated") generatedArtifactFromRow(raw);
           else if (expectedSchemaVersion < 12) {

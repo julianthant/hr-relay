@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { WorkerActivitySchema, WorkerDirectiveSchema, WorkerParentMessageSchema } from "../../../runtime/workers/worker-messages.js";
+import { WorkerActivitySchema, WorkerDirectiveSchema, WorkerStopReasonSchema } from "../../../runtime/workers/worker-messages.js";
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
-import { WorkerBrowserObservationSchema, WorkerSetupRefusalCodeSchema } from "../../../../models/run/worker-control.js";
+import { WorkerBrowserObservationSchema, WorkerSetupRefusalCodeSchema, WorkerHeldReasonSchema, WorkerMemberStateSchema, WorkerExitSettlementSchema } from "../../../../models/run/worker-control.js";
 import { WorkerPoolMemberSchema, WorkerSlotRecordSchema } from "../../../../models/run/worker-slot.js";
 import { ErrorCatalogCodeSchema } from "../../../../models/failures/error-catalog.js";
 import { BrowserSystemIdSchema, IsoInstantSchema, WorkflowIdSchema } from "../../../../rules/identity/ids.js";
@@ -10,9 +10,9 @@ import type { CopySamples } from "./copy-samples.js";
 
 const WORKFLOW_IDS = Object.freeze(READABLE_WORKFLOW_MODULES.map(module => module.descriptor.id));
 
-const exitBase = { code: z.number().int().nullable(), signal: z.string().nullable(), at: z.string().min(1), settlement: z.enum(["settled", "failed"]) };
+const exitBase = { code: z.number().int().nullable(), signal: z.string().nullable(), at: z.string().min(1), settlement: WorkerExitSettlementSchema };
 const WorkerExitFactSchema = z.discriminatedUnion("outcome", [
-  z.strictObject({ ...exitBase, outcome: z.literal("stopped"), reason: WorkerParentMessageSchema.options[0].shape.reason.optional() }),
+  z.strictObject({ ...exitBase, outcome: z.literal("stopped"), reason: WorkerStopReasonSchema.optional() }),
   z.strictObject({ ...exitBase, outcome: z.literal("crashed"), failureCode: ErrorCatalogCodeSchema.optional() }),
   z.strictObject({ ...exitBase, outcome: z.literal("setup-refused"), failureCode: WorkerSetupRefusalCodeSchema }),
 ]);
@@ -21,7 +21,7 @@ const WorkerMemberViewSchema = z.strictObject({
   member: WorkerPoolMemberSchema,
   lifetimeId: z.string().min(1),
   version: z.number().int().nonnegative(),
-  state: z.enum(["starting", "running", "stopping", "exited"]),
+  state: WorkerMemberStateSchema,
   directive: WorkerDirectiveSchema,
   pid: z.number().int().positive().optional(),
   startedAt: z.string().min(1),
@@ -29,7 +29,7 @@ const WorkerMemberViewSchema = z.strictObject({
   browsers: z.array(WorkerBrowserObservationSchema),
   browserSystems: z.array(BrowserSystemIdSchema).optional(),
   exit: WorkerExitFactSchema.optional(),
-  held: z.enum(["exit-unobserved", "kill-undelivered"]).optional(),
+  held: WorkerHeldReasonSchema.optional(),
 });
 const ProcessFactsSchema = z.strictObject({ workers: z.array(WorkerMemberViewSchema), startupPending: z.array(WorkflowIdSchema),
   sampleSessions: z.array(z.strictObject({ slot: WorkerSlotRecordSchema,

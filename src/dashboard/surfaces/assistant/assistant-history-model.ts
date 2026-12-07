@@ -11,7 +11,7 @@ import type { HubChat, HubChatsPort } from '../shell/hub-shell-model.js';
 import { assistantNeeds } from '../shell/assistant-launcher-model.js';
 import type { AssistantMessage, AssistantState } from './assistant-model.js';
 import { replyText } from './assistant-reply-parts-model.js';
-
+import { AssistantMessageRoleSchema } from "../../../models/dashboard/assistant/edits.js";
 /** The stored caption of a card from before typed yes; restored history shows that the card is gone instead. */
 export const ASSISTANT_PROPOSAL_CAPTION = 'Review this proposal. No action has been applied.';
 const RESTORED_PROPOSAL = 'This earlier request is no longer available. Ask again.';
@@ -23,7 +23,7 @@ const OLD_KEY = 'relay-assistant-history:';
 const WATCH_SEEN_KEY = 'relay-assistant-watch-seen:';
 
 // The old tab history, read once for its forward conversion.
-const OldMessage = z.strictObject({ id: z.string().max(100), role: z.enum(['operator', 'assistant']), text: z.string().max(8000),
+const OldMessage = z.strictObject({ id: z.string().max(100), role: AssistantMessageRoleSchema, text: z.string().max(8000),
   code: z.enum(Object.keys(ASSISTANT_FAILURES) as [AssistantFailureCode, ...AssistantFailureCode[]]).optional(),
   sources: z.array(z.strictObject({ id: z.string().max(140), title: z.string().max(500), excerpt: z.string().max(4000), version: z.string().max(200) })).max(8).optional() });
 const OldTranscript = z.strictObject({ draft: z.string().max(4000), composer: z.string().max(4000), messages: z.array(OldMessage).max(200),

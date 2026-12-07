@@ -1,9 +1,10 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { SpanNotRunReasonSchema, SpanOutcomeWireSchema } from "../../../models/events/types.js";
+import { SpanOutcomeWireSchema } from "../../../models/events/types.js";
 import type { PredecessorRunRecord } from "../../../models/run/record.js";
 import { ActorIdSchema, IsoInstantSchema, PositiveIntSchema, RunIdSchema, WorkerIdSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+import { TerminalNotRunReasonSchema as SpanNotRunReasonSchema } from "../../../models/run/result.js";
 
 export const RUN_STATE_FACTS_SCHEMA_VERSION = 54;
 

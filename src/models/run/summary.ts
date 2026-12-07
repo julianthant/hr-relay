@@ -6,6 +6,8 @@ import { z } from "zod";
 import { RunIdSchema, IsoInstantSchema, FingerprintSchema } from "../../rules/identity/ids.js";
 import { RunRecordSchema, RunLifecycleSchema } from "./record.js";
 import { QueueParentSchema } from "../dashboard/queue-parent.js";
+import { RunPrioritySchema } from "./envelope.js";
+import { RowShapeSchema } from "../workflow/presentation.js";
 
 export const DelegationWaitStateSchema = z.strictObject({ nodeId: z.string().min(1), state: z.enum(["running", "blocked"]) });
 export type DelegationWaitState = z.infer<typeof DelegationWaitStateSchema>;
@@ -21,7 +23,7 @@ export const RunSummarySchema = z.strictObject({
   dependencyRunIds:z.array(RunIdSchema), completionClass:z.string().nullable(), failureTransient:z.boolean().nullable(),
   createdAt: IsoInstantSchema, updatedAt: IsoInstantSchema, lifecycle: RunLifecycleSchema,
   delegationWait: DelegationWaitStateSchema.nullable(),
-  priority: z.enum(["interactive", "bulk"]), shape: z.enum(["single", "preview", "operation", "operation-member"]),
+  priority: RunPrioritySchema, shape: RowShapeSchema,
   parent: QueueParentSchema.nullable(), attempt: z.number().int().positive(),
   sourceGeneration: z.number().int().nonnegative(), sourceDigest: FingerprintSchema,
   warningCount: z.number().int().nonnegative().nullable(),

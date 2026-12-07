@@ -1,4 +1,4 @@
-import { HistoricalWorkbookWriteAuthoritySchema, parseHistoricalWorkbookReference, HistoricalWorkbookReferenceProjectionSchema } from "./workbooks-historical.js";
+import { HistoricalWorkbookWriteAuthoritySchema, parseHistoricalWorkbookReference, HistoricalWorkbookReferenceProjectionSchema, WorkbookReferenceRowStateSchema } from "./workbooks-historical.js";
 import { deriveSchemaHash, schemaBoundValueSchema, type SchemaBoundCanonicalValue } from "../validation/schema-bound-value.js";
 import { JsonValueSchema } from "../../rules/validation/canonical-json.js";
 import { z } from "zod";
@@ -7,6 +7,7 @@ import { IsoInstantSchema, RunIdSchema, LOCAL_OPERATOR_ACTOR_ID, FingerprintSche
 import { deepFreeze } from "../../rules/validation/immutability.js";
 import { IntakeCommandRequestSchema, CommandResultSchema } from "../../rules/commands/commands.js";
 import { populatedSpreadsheetValue, workbookSizeIssue } from "../../rules/spreadsheets/workbook-size.js";
+export const WorkbookReceiptStateSchema = z.enum(["applied", "resolve-required", "refused"]);
 export const WorkbookIdSchema = z.string().min(1);
 export const WorkbookRevisionSchema = z.number().int().positive();
 const NameSchema = z.string().refine(value => value.trim().length > 0);
@@ -204,7 +205,7 @@ export const WorkbookCellChangeSchema = z.strictObject({ sheetId: WorkbookIdSche
   fieldId: z.string(), key: z.string().optional(), oldValue: WorkbookCellValueWireSchema, newValue: WorkbookCellValueWireSchema });
 export const WorkbookOperationReceiptSchema = z.strictObject({
   operationId: WorkbookIdSchema, sequence: z.number().int().positive(), libraryId: WorkbookIdSchema,
-  key: z.string().optional(), state: z.enum(['applied', 'resolve-required', 'refused']), version: z.number().int().positive(),
+  key: z.string().optional(), state: WorkbookReceiptStateSchema, version: z.number().int().positive(),
   reason: z.enum(['missing-key', 'duplicate-key', 'operator-edited', 'stale-selection', 'version-conflict', 'invalid', 'sync-ambiguous', 'metadata-unsupported']).optional(),
   candidates: z.array(z.strictObject({ sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema })),
   changes: z.array(WorkbookCellChangeSchema), source: WorkbookWriteSourceSchema, at: IsoInstantSchema,
@@ -227,7 +228,7 @@ export const WorkbookReferenceLookupSchema = z.union([WorkbookReferenceRequestSc
 export type WorkbookReferenceLookup = z.infer<typeof WorkbookReferenceLookupSchema>;
 export const WorkbookReferenceSnapshotSchema = z.strictObject({ libraryId: WorkbookIdSchema, version: WorkbookRevisionSchema,
   worksheets: z.array(z.strictObject({ sheetId: WorkbookIdSchema, name: NameSchema })).min(1),
-  type: WorkbookReferenceTypeSchema, rows: z.array(z.strictObject({ key: z.string(), state: z.enum(['matched', 'missing', 'ambiguous']),
+  type: WorkbookReferenceTypeSchema, rows: z.array(z.strictObject({ key: z.string(), state: WorkbookReferenceRowStateSchema,
     matches: z.array(z.strictObject({ sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema, values: WorkbookCellValuesSchema })) })) });
 type ReferenceSelection = z.infer<typeof WorkbookReferenceSelectionSchema>;
 type ReferenceSnapshot = z.infer<typeof WorkbookReferenceSnapshotSchema>;
@@ -239,7 +240,6 @@ function referenceMembershipMatches(request: ReferenceSelection, snapshot: Refer
     && snapshot.rows.every(row => row.matches.every(match => match.sheetId === request.sheetId
       && Object.keys(match.values).length === request.fields.length && request.fields.every(field => Object.hasOwn(match.values, field))));
 }
-
 export const RunWorkbookReferenceSchema = z.strictObject({ request: WorkbookReferenceRequestSchema, snapshot: WorkbookReferenceSnapshotSchema })
   .superRefine(({ request, snapshot }, ctx) => {
     const picked = request.selectedRow;

@@ -18,7 +18,7 @@ import type { AssistantPluginDeps } from "./plugins/registry.js";
 import type { AssistantReferenceTable } from "./references.js";
 import { assistantFailurePart, assistantSessionPart } from "./replies.js";
 import { assistantProposalParts, type AssistantTypedProposals } from "./typed-proposals.js";
-
+import { AssistantRunActionSchema } from "../../models/dashboard/assistant/proposals.js";
 const text = z.string().min(1).max(400);
 const workflow = z.string().min(1).max(80);
 const staticEntries = z.array(text).min(1).max(20);
@@ -27,7 +27,7 @@ const Parameters = z.strictObject({ steps: z.array(z.union([
   z.strictObject({ kind: z.literal("session"), workflow, entry: text }),
   z.strictObject({ kind: z.literal("start"), workflow, entries: z.union([staticEntries, z.strictObject({ peopleFrom: z.number().int().min(1).max(5) })]), dryRun: z.boolean() }),
   z.strictObject({ kind: z.literal("rerun"), run: referenceSchema("R"), dryRun: z.boolean() }),
-  z.strictObject({ kind: z.literal("action"), run: referenceSchema("R"), action: z.enum(["pause", "resume", "cancel"]) }),
+  z.strictObject({ kind: z.literal("action"), run: referenceSchema("R"), action: AssistantRunActionSchema }),
   z.strictObject({ kind: z.literal("action"), run: referenceSchema("R"), action: z.literal("answer-save"), checkFrom: z.number().int().min(1).max(5) }),
 ])).min(1) });
 const output = z.strictObject({ status: z.literal("proposed") });

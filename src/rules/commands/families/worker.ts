@@ -2,6 +2,7 @@ import { z } from "zod";
 import { SchemaBoundCanonicalValueSchema } from "../../../models/validation/schema-bound-value.js";
 import { ActorIdSchema, BrowserSessionIdSchema, CommandIdSchema, FingerprintSchema, IsoInstantSchema, ItemIdSchema, NodeIdSchema, NonNegativeIntSchema, PositiveIntSchema, RunIdSchema, TaskIdSchema, TraceIdSchema, WorkerIdSchema, WorkflowIdSchema, WriteAttemptIdSchema, WriteIntentIdSchema } from "../../identity/ids.js";
 import { CommandEnvelopeFields } from "./envelope.js";
+import { WorkerBrowserCommandKindSchema } from "../../../models/run/worker-control.js";
 
 // Pool CAS uses row versions; zero means unplanned, never a lease version or patch cursor.
 const WorkerPoolVersionTargetSchema = z.strictObject({
@@ -63,5 +64,5 @@ export const WorkerBrowserCommandRequestSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...CommandEnvelopeFields, family: z.literal("worker-browser"), type: z.literal("plan-worker-count"), target: WorkerPoolVersionTargetSchema, payload: z.strictObject({ desiredWorkers: WorkerCountSchema }) }),
   z.strictObject({ ...CommandEnvelopeFields, family: z.literal("worker-browser"), type: z.literal("spawn-worker"), target: WorkerPoolVersionTargetSchema, payload: z.strictObject({ workerId: WorkerIdSchema }) }),
   z.strictObject({ ...CommandEnvelopeFields, family: z.literal("worker-browser"), type: z.enum(["pause-worker", "resume-worker"]), target: WorkerMemberControlTargetSchema }),
-  z.strictObject({ ...CommandEnvelopeFields, family: z.literal("worker-browser"), type: z.enum(["refresh-browser", "reopen-browser"]), target: WorkerMemberTargetSchema.extend({ lifetimeId: z.uuid(), browserSessionId: BrowserSessionIdSchema }) }),
+  z.strictObject({ ...CommandEnvelopeFields, family: z.literal("worker-browser"), type: WorkerBrowserCommandKindSchema, target: WorkerMemberTargetSchema.extend({ lifetimeId: z.uuid(), browserSessionId: BrowserSessionIdSchema }) }),
 ]);

@@ -20,13 +20,8 @@ import {
 } from "../../rules/identity/ids.js";
 import { SchemaBoundCanonicalValueSchema } from "../validation/schema-bound-value.js";
 import { StepOmissionsSchema, type StepOmissions } from "../workflow/step-omission.js";
-import {
-  BrowserPresentationModeSchema,
-  InstanceSelectionSchema,
-  RunPrioritySchema,
-  RunShapeSchema,
-  RunRecoveryModeSchema,
-} from "./envelope.js";
+import { BrowserPresentationModeSchema, InstanceSelectionSchema, RunPrioritySchema, RunRecoveryModeSchema } from "./envelope.js";
+import { RowShapeSchema as RunShapeSchema } from "../workflow/presentation.js";
 
 /** Why a submission cannot become a run. Every arm is a state the operator can act on. */
 export { StartRefusalCodeSchema, type StartRefusalCode } from "./start-refusal.js";

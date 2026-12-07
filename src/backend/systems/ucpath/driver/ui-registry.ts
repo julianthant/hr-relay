@@ -39,6 +39,7 @@ import { UCPATH_PERSON_ORG_ROWS } from "./person-org-ui-registry.js";
 import { UCPATH_SMART_HR_TEMPLATE_ROWS } from "./smart-hr-template-ui-registry.js";
 import { UCPATH_SMART_HR_SEARCH_ROWS } from "./smart-hr-search-ui-registry.js";
 import { UCPATH_SMART_HR_RECEIPT_ROWS } from "./smart-hr-receipt-ui-registry.js";
+import { UiObservationAuthoritySchema, UiObservationValueTypeSchema } from "../../../../models/ui/driver.js";
 
 const SelectorKeySchema = z.string().regex(/^[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*\(\)$/);
 const UiPortContextSchema = z.enum([
@@ -80,7 +81,7 @@ const StateEvidenceRuleSchema = z.strictObject({
 const ObservationRecipeSchema = z.strictObject({
   kind: z.literal("element-text"),
   element: ElementIdSchema,
-  valueType: z.enum(["eid", "text"]),
+  valueType: UiObservationValueTypeSchema,
 });
 
 const ScreenDefinitionSchema = z.strictObject({
@@ -130,9 +131,9 @@ const ObservationDefinitionSchema = z.strictObject({
   label: z.string().min(1),
   searchTerms: z.array(z.string().min(1)).min(1),
   sensitivity: UiSensitivitySchema,
-  valueType: z.enum(["eid", "text"]),
+  valueType: UiObservationValueTypeSchema,
   read: ObservationRecipeSchema,
-  authoritativeFor: z.array(z.enum(["subject", "completion", "page-state"])).min(1),
+  authoritativeFor: z.array(UiObservationAuthoritySchema).min(1),
   verification: UiVerificationSchema,
 });
 
@@ -275,7 +276,6 @@ export const UCPATH_UI_REGISTRY = deepFreeze(UiRegistrySchema.parse({
     ...UCPATH_SMART_HR_SEARCH_ROWS.scenarios,
   ],
 }));
-
 
 export function auditUcpathUiRegistry(registryInput: unknown = UCPATH_UI_REGISTRY): readonly string[] {
   const result = UiRegistrySchema.safeParse(registryInput);

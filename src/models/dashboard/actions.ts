@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { WriteIntentIdSchema, WriteAttemptIdSchema, FingerprintSchema } from "../../rules/identity/ids.js";
 import { ParkedWriteCheckTargetSchema, WorkbookRowChoiceTargetSchema, WorkbookReferenceRowChoiceTargetSchema } from "../../rules/commands/commands.js";
+import { OperatorGateResolutionSchema } from "../workflow/gates.js";
 
 export const ActionPlacementSchema = z.enum(["footer", "banner", "outcome", "menu", "data", "review"]);
 export const ActionIntentSchema = z.enum(["primary", "neutral", "destructive", "violet", "success", "info", "warning"]);
@@ -50,7 +51,7 @@ export const ActionDescriptorWireSchema = z.discriminatedUnion("kind", [
     expectedVersion: z.number().int().positive(),
     confirm: ActionConfirmWireSchema.optional(),
     /** the typed resolution this gate option records (`resolve-gate` only) */
-    resolution: z.enum(["approved", "rejected"]).optional(),
+    resolution: OperatorGateResolutionSchema.optional(),
     /** The parked intent and original write occurrence. */
     writeTarget: ActionWriteTargetSchema.optional(),
     /** The idle worker and held run authority for `check-parked-write`. */

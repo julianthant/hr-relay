@@ -5,6 +5,7 @@ import { directIdentifierDisplay } from "../redaction/redaction.js";
 import { KualiTransactionNumberSchema } from "../../models/ui/kuali-separation-document.js";
 import type { UcpathTerminationProof } from "../../models/ui/ucpath-smart-hr-termination.js";
 import { UcpathApprovalStatusSchema } from "../../models/ui/ucpath-ss-smart-hr.js";
+import { TerminationReceiptDispositionSchema } from "../../models/write-safety/write-resolution.js";
 
 /** PeopleSoft renders and accepts `MM/DD/YYYY` on Smart HR date fields. */
 export const UcpathUsDateSchema = z.string().regex(
@@ -41,7 +42,7 @@ export const TerminationReceiptSchema = z.strictObject({
   /** The name UCPath's own detail page showed for this transaction's subject. */
   displayedName: z.string().min(1),
     /* Whether this run filed it, found it already there — or never touched UCPath and carries the number the operator typed when omitting that step. */
-  disposition: z.enum(["committed", "already-present", "operator-asserted"]),
+  disposition: TerminationReceiptDispositionSchema,
 });
 export type TerminationReceipt = z.infer<typeof TerminationReceiptSchema>;
 

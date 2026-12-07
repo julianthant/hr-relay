@@ -5,7 +5,6 @@ import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/r
 import * as notificationInbox from "../../../../../src/backend/runs/notifications/inbox.js";
 import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run-queued-span.js";
 import { readRunCaptureSection } from "../../../../../src/backend/runs/queries/run-captures.js";
-import { SectionNameSchema } from "../../../../../src/backend/runs/queries/run-read.js";
 import * as api from "../../../../../src/backend/transports/http/routes/api.js";
 import { createContentAddressedArtifactWriter } from "../../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
@@ -33,6 +32,7 @@ import { releaseAdmissionFixtures } from "../../../../support/helpers/admission-
 import { createDashboardPortTestWorld } from "../../../../support/helpers/backend/dashboard-port-world.js";
 import { receiptWithWarningsOf, runRecordOf, uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupQueuedRun } from "../../../../support/helpers/phase1f-executor-harness.js";
+import { RunDetailSectionSchema as SectionNameSchema } from "../../../../../src/models/dashboard/primitives.js";
 
 const dashboard = createDashboardPortTestWorld(() => vi.restoreAllMocks(), releaseAdmissionFixtures);
 afterEach(dashboard.cleanup);

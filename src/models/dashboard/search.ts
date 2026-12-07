@@ -11,10 +11,11 @@ import {
   BrowserSystemIdSchema,
   ErrorCodeSchema,
 } from "../../rules/identity/ids.js";
-import { RunPrioritySchema, RunShapeSchema } from "../run/envelope.js";
+import { RunPrioritySchema } from "../run/envelope.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
 import { DashboardWireVersionSchema } from "./primitives.js";
-
+import { RowShapeSchema as RunShapeSchema } from "../workflow/presentation.js";
+export const CrossDateSearchEvidenceFacetSchema = z.enum(["receipt", "failure", "diagnostic", "none"]);
 export const CrossDateSearchScopeSchema = z.enum(["all", "run", "trace", "workflow", "subject", "actor"]);
 export const CROSS_DATE_SEARCH_PAGE_LIMIT = 50;
 export const CROSS_DATE_SEARCH_QUERY_LIMIT = 160;
@@ -25,7 +26,6 @@ export const CrossDateSearchStateFacetSchema = z.enum(["queued", "claimed", "val
 export const CrossDateSearchShapeFacetSchema = RunShapeSchema;
 export const CrossDateSearchDryRunFacetSchema = z.boolean();
 export const CrossDateSearchSystemFacetSchema = BrowserSystemIdSchema;
-
 export const CrossDateSearchFacetsSchema = z.strictObject({
   workflow: CrossDateSearchWorkflowFacetSchema.optional(),
   day: z.iso.date().optional(),
@@ -35,7 +35,7 @@ export const CrossDateSearchFacetsSchema = z.strictObject({
   actor: ActorIdSchema.optional(),
   version: PositiveIntSchema.optional(),
   failure: ErrorCodeSchema.optional(),
-  evidence: z.enum(["receipt", "failure", "diagnostic", "none"]).optional(),
+  evidence: CrossDateSearchEvidenceFacetSchema.optional(),
   state: CrossDateSearchStateFacetSchema.optional(),
   shape: CrossDateSearchShapeFacetSchema.optional(),
   dryRun: CrossDateSearchDryRunFacetSchema.optional(),
@@ -115,7 +115,7 @@ export const SearchCoverageSchema = z.strictObject({
 });
 
 export const CrossDateSearchMatchSchema = z.strictObject({
-  field: z.enum(["run", "trace", "workflow", "subject", "actor"]),
+  field: CrossDateSearchScopeSchema.exclude(["all"]),
   strength: z.enum(["exact", "prefix", "contains"]),
 });
 export type CrossDateSearchMatch = z.infer<typeof CrossDateSearchMatchSchema>;

@@ -1,18 +1,13 @@
 import { default as assert } from "node:assert/strict";
 import { describe } from "vitest";
 import { it } from "vitest";
-import { SpanNotRunReasonSchema as ExecutorNotRunReasonSchema } from "../../../src/backend/logs/span-emitter.js";
 import { ExecutorSpanEventSchema } from "../../../src/backend/logs/span-emitter.js";
-import { SpanOutcomeSchema } from "../../../src/backend/logs/span-emitter.js";
 import { TimelineNotRunReasonSchema } from "../../../src/models/dashboard/run-detail.js";
 import { NoteWireSchema } from "../../../src/models/events/types.js";
-import { SpanBrowserSystemSchema } from "../../../src/models/events/types.js";
 import { SpanDataClassificationSchema } from "../../../src/models/events/types.js";
 import { SpanEventWireSchema } from "../../../src/models/events/types.js";
 import { SpanFieldPathSchema } from "../../../src/models/events/types.js";
-import { SpanNotRunReasonSchema } from "../../../src/models/events/types.js";
 import { SpanOutcomeWireSchema } from "../../../src/models/events/types.js";
-import { SpanRequeueCauseSchema } from "../../../src/models/events/types.js";
 import { SpanTaskIdSchema } from "../../../src/models/events/types.js";
 import { projectNoteForOperator } from "../../../src/models/events/types.js";
 import { RequeueCauseSchema } from "../../../src/models/run/record.js";
@@ -67,11 +62,18 @@ describe("span wire leaf parity with the domain vocabulary", () => {
       assert.equal(SpanTaskIdSchema.safeParse(task).success, false);
     }
   });
-  it("pins the leaf's restated enums to their domain owners", () => {
-    assert.deepEqual(SpanBrowserSystemSchema.options, BrowserSystemIdSchema.options);
-    assert.deepEqual(SpanRequeueCauseSchema.options, RequeueCauseSchema.options);
-    assert.deepEqual(SpanOutcomeWireSchema.options, SpanOutcomeSchema.options);
-
+  it("admits every shared browser system, requeue cause and span outcome at the event boundaries", () => {
+    for (const system of BrowserSystemIdSchema.options) {
+      SpanEventWireSchema.parse({ ...QUEUED, resolvedInstance: { [system]: "prod" } });
+    }
+    for (const cause of RequeueCauseSchema.options) {
+      SpanEventWireSchema.parse({ t: "run.requeued", kind: "run", ...BASE, ...RUN_IDENTITY, cause, nextAttempt: 2 });
+    }
+    for (const outcome of SpanOutcomeWireSchema.options) {
+      const event = { t: "span.ended", kind: "task", ts: BASE.ts, workflow: BASE.workflow, ...RUN_IDENTITY, outcome };
+      ExecutorSpanEventSchema.parse(event);
+      SpanEventWireSchema.parse({ ...event, pid: BASE.pid });
+    }
     assert.deepEqual(SpanDataClassificationSchema.options, DataClassificationSchema.options);
     assert.equal(SpanTaskIdSchema.parse("workflow:separations/match-identity"), "workflow:separations/match-identity");
     for (const id of ["workbooks/read-result", "workbooks/read-reference"]) assert.equal(SpanTaskIdSchema.parse(id), TaskIdSchema.parse(id));
@@ -85,10 +87,12 @@ describe("span wire leaf parity with the domain vocabulary", () => {
   });
 
   it("pins ONE not-run vocabulary across the durable result, the span, and the timeline", () => {
-
-    assert.deepEqual(SpanNotRunReasonSchema.options, TerminalNotRunReasonSchema.options);
-    assert.deepEqual(ExecutorNotRunReasonSchema.options, TerminalNotRunReasonSchema.options);
     assert.deepEqual(TimelineNotRunReasonSchema.options, TerminalNotRunReasonSchema.options);
+    for (const notRunReason of TerminalNotRunReasonSchema.options) {
+      const event = { t: "span.ended", kind: "task", ts: BASE.ts, workflow: BASE.workflow, ...RUN_IDENTITY, outcome: "skipped", notRunReason };
+      ExecutorSpanEventSchema.parse(event);
+      SpanEventWireSchema.parse({ ...event, pid: BASE.pid });
+    }
   });
 
   it("carries a not-run reason ONLY on a skipped task span", () => {

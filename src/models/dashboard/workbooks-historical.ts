@@ -4,6 +4,8 @@ import { schemaBoundValueSchema, type SchemaBoundCanonicalValue } from "../valid
 import { z } from "zod";
 import { FingerprintSchema, IsoInstantSchema, RunIdSchema } from "../../rules/identity/ids.js";
 
+export const WorkbookReferenceRowStateSchema = z.enum(["matched", "missing", "ambiguous"]);
+
 export const HISTORICAL_WORKBOOK_SCHEMA_HASHES = Object.freeze({
   keyed: FingerprintSchema.parse("bb13aafcb41e28b291bd51f4b9a803f6fabcbd71a6b92cf2a036a3d0c1cc6bac"),
   all: FingerprintSchema.parse("a6278c40db9223757b28b00d0e975a3bf6f58e2d4444b527a4d2b04e5680d419"),
@@ -65,7 +67,7 @@ const WorkbookSelectedRowReferenceRequestSchema = WorkbookSelectedRowReferenceRe
 { message: 'selected workbook rows require an explicit library and version' });
 const WorkbookReferenceSnapshotSchema = z.strictObject({ libraryId: WorkbookIdSchema, version: z.number().int().positive(),
   worksheets: z.array(z.strictObject({ sheetId: WorkbookIdSchema, name: NameSchema })).min(1),
-  type: WorkbookReferenceTypeSchema, rows: z.array(z.strictObject({ key: z.string(), state: z.enum(['matched', 'missing', 'ambiguous']),
+  type: WorkbookReferenceTypeSchema, rows: z.array(z.strictObject({ key: z.string(), state: WorkbookReferenceRowStateSchema,
     matches: z.array(z.strictObject({ sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema, values: z.record(FieldSchema, WorkbookCellValueWireSchema) })) })) });
 type HistoricalKeyed = z.infer<typeof WorkbookReferenceRequestSchema>;
 type HistoricalSnapshot = z.infer<typeof WorkbookReferenceSnapshotSchema>;

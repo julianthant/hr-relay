@@ -4,16 +4,17 @@ import { FingerprintSchema, IsoInstantSchema, NodeIdSchema, PositiveIntSchema, R
   TaskIdSchema, WorkflowIdSchema, WriteIntentIdSchema } from "../../rules/identity/ids.js";
 import { FactProvenanceSchema } from "../workflow/checkpoint.js";
 import { RerunValueMappingSchema } from "../workflow/rerun-values.js";
-import { StepOmissionsSchema } from "../workflow/step-omission.js";
+import { StepOmissionsSchema, OperationWritePhaseSchema } from "../workflow/step-omission.js";
 import { BrowserPresentationModeSchema, RunPrioritySchema } from "../run/envelope.js";
 import { WorkbookIdSchema } from "./workbooks.js";
+import { DurableWriteDispositionSchema } from "../write-safety/write-resolution.js";
 
 export const RerunValuesRequestSchema = z.strictObject({ runId: RunIdSchema, expectedVersion: PositiveIntSchema });
 const CompletionStateSchema = z.enum(["completed", "failed", "unfinished"]);
 const NodeCompletionSchema = z.strictObject({
   nodeId: NodeIdSchema,
   /** A child transaction node's prepare or commit phase; a Start row can show each on its own. */
-  phase: z.enum(["prepare", "commit"]).optional(),
+  phase: OperationWritePhaseSchema.optional(),
   state: CompletionStateSchema,
   reason: z.enum(["checkpoint", "gate-result", "settled-transaction", "delegation-settled", "previewed", "prepared", "already-present",
     "condition-skipped", "failure", "incomplete-execution", "operator-asserted", "step-omitted", "not-recorded"]),
@@ -63,7 +64,7 @@ export const RerunValuesSnapshotSchema = z.strictObject({
   transactions: z.array(z.strictObject({
     stepKey: z.string().min(1), nodeId: NodeIdSchema, taskId: TaskIdSchema,
     writeIntentId: WriteIntentIdSchema, evidenceDigest: FingerprintSchema,
-    disposition: z.enum(["committed", "observed-present"]),
+    disposition: DurableWriteDispositionSchema,
     /** True only for the source run's own committed receipt; prior observations and other runs' linked proof are false. */
     filedBySource: z.boolean(),
   })),

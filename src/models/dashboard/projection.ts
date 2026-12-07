@@ -5,7 +5,7 @@ import { ErrorCatalogCodeSchema } from "../failures/error-catalog.js";
 import { PreflightRefusalCodeSchema } from "../preflight/preflight-contract.js";
 import { z } from "zod";
 import { WorkerPoolMemberSchema, WorkerSlotRecordSchema } from "../run/worker-slot.js";
-import { WorkerSetupRefusalCodeSchema } from "../run/worker-control.js";
+import { WorkerSetupRefusalCodeSchema, WorkerWaitActivitySchema } from "../run/worker-control.js";
 /** The two worker vocabularies are IMPORTED, not mirrored; the queue's priority enum is a copy only because the envelope module reaches a checkpoint module. */
 import { ActionDescriptorWireSchema } from "./actions.js";
 import { RunSessionOriginSchema } from "../run/session.js";
@@ -34,21 +34,22 @@ import {
   RunAppVersionSchema,
   RunDetailSectionSchema,
 } from "./primitives.js";
-
+import { RunStepStateSchema } from "./run-detail/timeline.js";
+import { RunPrioritySchema } from "../run/envelope.js";
+import { RunOutcomeToneSchema } from "../workflow/presentation.js";
+import { RuntimeInstanceSchema } from "../config/instance.js";
 export const ResolvedInstanceSchema = z.strictObject({
   system: BrowserSystemIdSchema,
-  instance: z.enum(["prod", "test"]),
+  instance: RuntimeInstanceSchema,
 });
-
 export const QueueStatusSchema = z.enum([
   "queued", "running", "cancelling", "blocked", "awaiting-approval", "done", "failed", "cancelled", "partial",
 ]);
-
 const PipelineStepWireSchema = z.strictObject({
   id: z.string().regex(/^[a-z][a-z0-9-]*$/),
   label: z.string().min(1),
     /* The SAME vocabulary the run-detail timeline step carries, less its `replayed` arm (a replayed node emits no span, so no chip measures it). */
-  state: z.enum(["pending", "active", "done", "failed", "skipped", "blocked", "cancelled"]),
+  state: RunStepStateSchema,
     /* Sum before rounding; unmeasured categories have no duration, never zero. */
   durationSec: z.number().int().nonnegative().optional(),
     /* The largest execution count of a member node, present only at two or more; absence means no member reran. */
@@ -146,7 +147,6 @@ export type QueueRecordMember = QueueRecordMembers["members"][number];
 export type QueueMemberTarget = z.infer<typeof QueueMemberTargetSchema>;
 
 /** The run's scheduling class, read from the run envelope (its one home); a deliberate MIRROR kept member-for-member identical by the mirror joint. */
-export const QueuePrioritySchema = z.enum(["interactive", "bulk"]);
 
 const QueueSessionWireSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("present"), sessionId: RunSessionIdSchema,
@@ -170,7 +170,7 @@ export const RunWarningsWireSchema = z.discriminatedUnion("state", [
 
 export const QueueBusinessOutcomeSchema = z.strictObject({
   label: z.string().min(1),
-  tone: z.enum(["success", "warning", "neutral"]),
+  tone: RunOutcomeToneSchema,
 });
 export type QueueBusinessOutcome = z.infer<typeof QueueBusinessOutcomeSchema>;
 
@@ -225,7 +225,7 @@ const QueueBaseFields = {
     expectedVersion: PositiveIntSchema, command: z.enum(["pause", "resume"]).optional() }).optional(),
   interrupt: StepInterruptWireSchema.optional(),
     /* The scheduling class, read from the run envelope (its one home) exactly as `dryRun` is; there is no absent arm and there must never be one. */
-  priority: QueuePrioritySchema,
+  priority: RunPrioritySchema,
     /* This run's ORDINAL within its workflow — the footer's `#N`; durable and assigned at enqueue, never derived from a row's position in a day's page. */
   runNumber: z.discriminatedUnion("state", [
     z.strictObject({ state: z.literal("present"), value: PositiveIntSchema }),
@@ -482,7 +482,7 @@ export const WorkerCardWireSchema = z.strictObject({
   browsers: z.array(WorkerBrowserWireSchema),
   /** Failed cards only: the exited member's sessions as last observed. */
   lastBrowsers: z.array(WorkerBrowserWireSchema).optional(),
-  waitingActivity: z.enum(["acquiring", "authenticating", "closing"]).optional(),
+  waitingActivity: WorkerWaitActivitySchema.optional(),
   /** Present while this idle worker waits out a preflight refusal. */
   refusal: z.strictObject({
     code: PreflightRefusalCodeSchema,

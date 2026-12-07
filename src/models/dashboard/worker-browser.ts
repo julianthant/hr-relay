@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { BrowserSessionIdSchema, BrowserSystemIdSchema, FingerprintSchema, IsoInstantSchema } from "../../rules/identity/ids.js";
+import { BrowserPresentationModeSchema } from "../run/envelope.js";
+import { WorkerBrowserObservationSchema } from "../run/worker-control.js";
 
 /** Current session identity plus dated resource-owner observation. Historical spans
  * without an observation remain explicitly unverified; URLs and private profile paths are not served. */
@@ -8,8 +10,8 @@ export const WorkerBrowserWireSchema = z.strictObject({
   system: BrowserSystemIdSchema,
   openedAt: IsoInstantSchema,
   observation: z.discriminatedUnion("state", [
-    z.strictObject({ state: z.literal("present"), health: z.enum(["starting", "authenticated", "unknown", "failed"]), observedAt: IsoInstantSchema,
-      instance: z.string().optional(), browserMode: z.enum(["headed", "headless"]), configFingerprint: FingerprintSchema }),
+    z.strictObject({ state: z.literal("present"), health: WorkerBrowserObservationSchema.shape.health.exclude(["closed"]), observedAt: IsoInstantSchema,
+      instance: z.string().optional(), browserMode: BrowserPresentationModeSchema, configFingerprint: FingerprintSchema }),
     z.strictObject({ state: z.literal("unavailable"), reason: z.string().min(1) }),
   ]).optional(),
   /** needs-duo: this worker holds the live Duo lease for the system; signed-out is never served without recorded authentication history. */

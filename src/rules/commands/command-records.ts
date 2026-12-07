@@ -9,6 +9,8 @@ import { RowRevisionSchema } from "../../models/dashboard/primitives.js";
 import type { CommandResult, DashboardCommandRequest } from "./commands.js";
 import { CommandRequestSchema } from "./families/request.js";
 import { ParkedWriteCheckAcknowledgementSchema } from "./families/worker.js";
+import { RunLifecycleOperationSchema } from "../../models/run/lifecycle-command.js";
+import { RunOutcomeSchema } from "../../models/run/record.js";
 
 export const CommandTargetReferenceSchema = z.discriminatedUnion("family", [
   z.strictObject({ family: z.literal("ocr-review"), runId: RunIdSchema }),
@@ -219,30 +221,6 @@ export const CommandAuditRecordSchema = z.strictObject({
     || intent.resolution.resolvedAt !== audit.completedAt) context.addIssue({code:"custom",path:["writeResolution"],message:"applied resolution requires its complete immutable settlement acknowledgement"});
 });
 
-export const RunLifecycleCommandOperationSchema = z.enum([
-  "application-admission",
-  "delegation-invocation",
-  "delegation-admission",
-  "delegation-settlement",
-  "delegation-retry",
-  "delegation-refresh",
-  "create",
-  "claim-next",
-  "transition",
-  "recover-crash",
-  "renew-claim",
-  "worker-transition",
-  "pause",
-  "resume",
-  "acknowledge-pause",
-  "terminalize",
-  "requeue",
-  "retry",
-  "recover",
-  "delete",
-  "purge",
-  "clear-history",
-]);
 
 export const RunLifecycleCommandFenceSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("none") }),
@@ -263,7 +241,7 @@ export const RunLifecycleCommandFenceSchema = z.discriminatedUnion("kind", [
 export const RunLifecycleCommandRecordSchema = z.strictObject({
   kind: z.literal("run-lifecycle"),
   commandId: CommandIdSchema,
-  operation: RunLifecycleCommandOperationSchema,
+  operation: RunLifecycleOperationSchema,
   requestFingerprint: FingerprintSchema,
   request: JsonValueSchema,
   fence: RunLifecycleCommandFenceSchema,
@@ -274,7 +252,7 @@ export const RunLifecycleCommandResultIdentitySchema = z.discriminatedUnion("kin
   z.strictObject({ kind: z.literal("application"), runtimeGeneration: PositiveIntSchema }),
   z.strictObject({ kind: z.literal("run"), runId: RunIdSchema, appliedVersion: PositiveIntSchema,
     continuation: RunContinuationSchema.optional(),
-    terminal: z.strictObject({ outcome: z.enum(["cancelled", "discarded", "superseded"]), endedAt: IsoInstantSchema }).optional(),
+    terminal: z.strictObject({ outcome: RunOutcomeSchema.extract(["cancelled", "discarded", "superseded"]), endedAt: IsoInstantSchema }).optional(),
   }),
   z.strictObject({ kind: z.literal("deletion"), runIds: z.array(RunIdSchema).min(1) }),
   z.strictObject({ kind: z.literal("history-deletion"), runIds: z.array(RunIdSchema) }),

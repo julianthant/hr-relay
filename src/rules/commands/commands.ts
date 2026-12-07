@@ -34,13 +34,7 @@ export { OcrReviewCommandRequestSchema } from "./families/ocr-review.js";
 export { NotificationCommandRequestSchema } from "./families/notification.js";
 export { WorkflowBatchCommandRequestSchema } from "./families/workflow-batch.js";
 export { FailureResolutionCommandSchema, type FailureResolutionCommand } from "./families/failure-resolution.js";
-export {
-  AuthorityCommandAuditRecordSchema, AuthorityCommandRecordSchema, CommandAuditRecordSchema,
-  CommandTargetReferenceSchema, CommandRejectionCodeSchema, NotificationCommandReceiptSchema,
-  CommandResultSchema, commandNoChangeResultMatches, RunWorkerStartupFailureSchema, type RunWorkerStartupFailure,
-  RunLifecycleCommandOperationSchema, RunLifecycleCommandFenceSchema, RunLifecycleCommandRecordSchema,
-  RunLifecycleCommandResultIdentitySchema, RunLifecycleCommandAuditRecordSchema,
-} from "./command-records.js";
+export { AuthorityCommandAuditRecordSchema, AuthorityCommandRecordSchema, CommandAuditRecordSchema, CommandTargetReferenceSchema, CommandRejectionCodeSchema, NotificationCommandReceiptSchema, CommandResultSchema, commandNoChangeResultMatches, RunWorkerStartupFailureSchema, type RunWorkerStartupFailure, RunLifecycleCommandFenceSchema, RunLifecycleCommandRecordSchema, RunLifecycleCommandResultIdentitySchema, RunLifecycleCommandAuditRecordSchema } from "./command-records.js";
 export {
   BulkRunCommandRequestSchema, BulkRunCommandOutcomeSchema, BulkRunCommandResponseSchema,
   BulkRunCommandAcceptanceRecordSchema, BulkParentCommandRecordSchema, StoredAuthorityCommandRecordSchema,

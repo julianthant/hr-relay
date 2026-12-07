@@ -20,7 +20,7 @@ import * as servedRunProjection from "../../../src/backend/runs/projections/serv
 import { availableSections,readRunDetail,readRunSection } from "../../../src/backend/runs/queries/run-detail.js";
 import { createCrossDateSearchService } from "../../../src/backend/runs/queries/search.js";
 import { ActionCommandKeySchema } from "../../../src/models/dashboard/actions.js";
-import { DashboardDayWireSchema,QueuePrioritySchema,QueueStatusSchema,QueueSurfaceWireSchema } from "../../../src/models/dashboard/projection.js";
+import { DashboardDayWireSchema, QueueStatusSchema, QueueSurfaceWireSchema } from "../../../src/models/dashboard/projection.js";
 import { CrossDateSearchResultSchema } from "../../../src/models/dashboard/search.js";
 import { searchPartitionDay } from "../../../src/models/dashboard/search-calendar.js";
 import { bindRunWorkbookReference } from "../../../src/models/dashboard/workbooks.js";
@@ -29,7 +29,7 @@ ParkedWriteDetailWireSchema,
 ParkedWriteSubjectEvidenceSchema,
 RunDetailSectionResponseSchema,
 } from "../../../src/models/dashboard/run-detail.js";
-import { RunPrioritySchema } from "../../../src/models/run/envelope.js";
+import { RunPrioritySchema, RunPrioritySchema as QueuePrioritySchema } from "../../../src/models/run/envelope.js";
 import { RunOutcomeSchema,RunRecordSchema,RunStateSchema,type RunRecord } from "../../../src/models/run/record.js";
 import { deriveDiagnosticContentDigest } from "../../../src/models/trust/diagnostic-capture.js";
 import { DiagnosticBundleSchema } from "../../../src/models/trust/diagnostic.js";

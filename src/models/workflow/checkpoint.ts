@@ -3,7 +3,7 @@ import { z } from "zod";
 import { DataObservationOriginsSchema, observationLeafPaths } from "../events/data-observation-origin.js";
 import { JsonValueSchema } from "../../rules/validation/canonical-json.js";
 import { TransactionOutcomeSchema } from "../../rules/write-safety/write-safety-primitives.js";
-import { ContractFieldPathSchema, type FreshnessPolicy } from "../task/task-contract.js";
+import { ContractFieldPathSchema, type FreshnessPolicy, FactProvenanceSourceSchema } from "../task/task-contract.js";
 import {
   FingerprintSchema, IsoInstantSchema, ItemIdSchema,
   NodeIdSchema, type NodeId, PositiveIntSchema, RunIdSchema,
@@ -17,7 +17,7 @@ import { DeclaredActionIdentitySchema } from "./operation-action-identity.js";
 /** Field-level fact provenance: `originalObservedAt` is the oldest contributing live capture, so a pure transform cannot refresh its inputs. */
 export const FactProvenanceSchema = z.strictObject({
   path: ContractFieldPathSchema,
-  source: z.enum(["live", "derived", "operator"]),
+  source: FactProvenanceSourceSchema,
   observedAt: IsoInstantSchema,
   originalObservedAt: IsoInstantSchema,
   /** Present only for an operator correction (ref workflow-model #3). */

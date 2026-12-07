@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { ArtifactIdSchema, DiagnosticBundleIdSchema, RunIdSchema } from "../../../../rules/identity/ids.js";
-import { SectionNameSchema } from "../../../runs/queries/run-read.js";
 import { rawRouteQuery, RunSectionQuerySchema } from "./request-parameters.js";
 import type { TrustRouteDeps } from "./trust-types.js";
 
@@ -18,6 +17,7 @@ import { DiagnosticBundleBytesMissingError, SectionUnavailableError } from "../.
 
 import { verifiedByteResponse } from "./verified-byte-response.js";
 import type { DashboardApp } from "./api-types.js";
+import { RunDetailSectionSchema as SectionNameSchema } from "../../../../models/dashboard/primitives.js";
 
 const BundlePathSchema = z.strictObject({ bundleId: DiagnosticBundleIdSchema });
 const BundleAttachmentPathSchema = BundlePathSchema.extend({ artifactId: ArtifactIdSchema });

@@ -8,8 +8,8 @@ import {
   deriveIdentityEvidenceDigest,
 } from "./identity-evidence.js";
 import type { IdentityEvidencePacket } from "./identity-evidence.js";
-
-const IdentityApprovalChoiceSchema = z.enum([
+import { NameSimilarityTierSchema } from "../matching/name-match.js";
+export const IdentityApprovalChoiceSchema = z.enum([
   /** The EID the run checked — the document's own, or the one it was given. */
   "checked",
   /** The EID the document's NAME resolves to, when that is a different person. */
@@ -42,7 +42,7 @@ export const ApprovedIdentitySubjectSchema = z.strictObject({
   evidenceDigest: FingerprintSchema,
   /** The name UCPath displayed for the checked EID, carried onto the receipt. */
   ucpathName: z.string().min(1),
-  nameTier: z.enum(["same", "similar", "different"]),
+  nameTier: NameSimilarityTierSchema,
   approvalShape: IdentityApprovalShapeSchema,
 });
 
@@ -53,7 +53,7 @@ const VerifiedIdentitySubjectSchema = z.strictObject({
   emplId: EidSchema,
   evidenceDigest: FingerprintSchema,
   ucpathName: z.string().min(1),
-  nameTier: z.enum(["same", "similar", "different"]),
+  nameTier: NameSimilarityTierSchema,
 });
 export const ResolvedIdentitySubjectSchema = z.discriminatedUnion("authority", [
   ApprovedIdentitySubjectSchema,

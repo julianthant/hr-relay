@@ -3,7 +3,7 @@ import { z } from "zod";
 import { IsoInstantSchema, ProviderCapabilityIdSchema, taskId } from "../../../rules/identity/ids.js";
 import { CanonicalRelationshipSchema, ContactFieldIdSchema, NormalizationRuleIdSchema } from "../../../rules/normalization/contact-rules.js";
 import { GeocodeConfidenceSchema } from "../../../rules/normalization/geocode.js";
-import { ProviderUnavailableReasonSchema } from "../../providers/providers.js";
+import { ProviderUnavailableReasonSchema, GeocoderProviderIdSchema } from "../../providers/providers.js";
 import { DataClassificationSchema } from "../../../rules/redaction/redaction.js";
 import { defineTaskContract } from "../../task/task-contract.js";
 
@@ -52,7 +52,7 @@ export const NormalizationChangeSchema = z.strictObject({
   source: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("rule"), ruleId: NormalizationRuleIdSchema }),
     z.strictObject({
-      kind: z.enum(["census", "nominatim"]),
+      kind: GeocoderProviderIdSchema,
       observedAt: IsoInstantSchema,
       confidence: GeocodeConfidenceSchema,
     }),

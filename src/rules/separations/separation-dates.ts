@@ -10,6 +10,7 @@ import {
   SeparationDateSchema,
   shiftMonths,
 } from "../time/separation-calendar.js";
+export const SeparationDeterminingLeaveSchema = z.enum(["sick", "holiday"]);
 
 export const SEPARATION_PLAN_REFUSAL_CODES = [
   /** The form carries no employee name; nothing downstream can search on one. */
@@ -38,7 +39,6 @@ export const TimecardWindowSchema = z.strictObject({
   end: SeparationDateSchema,
 });
 type TimecardWindow = z.infer<typeof TimecardWindowSchema>;
-
 export const SeparationPlanSchema = z.strictObject({
   documentNumber: z.string().min(1),
   /** `Last, First` exactly as the separation form renders it. */
@@ -85,7 +85,7 @@ export const ReconciledSeparationDatesSchema = z.strictObject({
   firstHolidayDate: SeparationDateSchema.nullable(),
   latestHolidayDate: SeparationDateSchema.nullable(),
     /* Which leave day, if any, MOVED the separation date past the last day worked; `null` when leave changed nothing, which is the ordinary case and is stated rather than inferred. */
-  separationDeterminingLeave: z.enum(["sick", "holiday"]).nullable(),
+  separationDeterminingLeave: SeparationDeterminingLeaveSchema.nullable(),
     /* Surface uncounted pay codes verbatim for operator review. */
   unclassifiedPayCodes: z.array(z.string().min(1)),
   /** The UCPath transaction's Initiator Comments, composed from the above. */

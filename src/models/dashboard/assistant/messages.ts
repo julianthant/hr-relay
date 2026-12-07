@@ -11,7 +11,7 @@ import { QueueStatusSchema, TERMINAL_QUEUE_STATUSES } from "../projection.js";
 import { CrossDateSearchQuerySchema } from "../search.js";
 import { WorkbookCellChangeSchema, WorkbookIdSchema, WorkbookRevisionSchema } from "../workbooks.js";
 import { ASSISTANT_ATTACHMENTS_PER_SEND, AssistantUserContentPartSchema } from "./attachments.js";
-import { AssistantAcceptedTurnSchema, AssistantDeliverySchema, AssistantMessageKindSchema, AssistantRequestSchema, AssistantStoredMessageSchema, AssistantTurnQueueSchema } from "./edits.js";
+import { AssistantAcceptedTurnSchema, AssistantDeliverySchema, AssistantMessageKindSchema, AssistantRequestSchema, AssistantStoredMessageSchema, AssistantTurnQueueSchema, AssistantMessageRoleSchema } from "./edits.js";
 import { ASSISTANT_START_ROWS_MAX } from "./proposals.js";
 import { DisplayText, FailureCode, ReplyLabelSchema } from "./shared.js";
 
@@ -112,7 +112,7 @@ export const AssistantConversationRecordSchema = z.strictObject({
 });
 export type AssistantConversationRecord = z.infer<typeof AssistantConversationRecordSchema>;
 export const AssistantMessageRecordSchema = z.strictObject({
-  id: z.uuid(), conversationId: z.uuid(), ordinal: z.number().int().min(1), role: z.enum(["operator", "assistant"]), kind: AssistantMessageKindSchema,
+  id: z.uuid(), conversationId: z.uuid(), ordinal: z.number().int().min(1), role: AssistantMessageRoleSchema, kind: AssistantMessageKindSchema,
   modelText: z.string().max(16_000).nullable(), subjectRef: AssistantRequestSchema.shape.subjectRef.unwrap().nullable(), actionId: z.uuid().nullable(),
   delivery: AssistantDeliverySchema, code: FailureCode.nullable(), text: DisplayText, createdAt: z.iso.datetime(), updatedAt: z.iso.datetime(),
 }).refine(value => (value.kind === "inert") === (value.modelText === null)
@@ -133,7 +133,7 @@ const AssistantConversationViewSchema = z.strictObject({
 });
 const Target = { conversationId: z.uuid() };
 const Cas = { ...Target, expectedRevision: Revision };
-const AssistantImportMessageSchema = z.strictObject({ messageId: z.uuid(), role: z.enum(["operator", "assistant"]), text: DisplayText });
+const AssistantImportMessageSchema = z.strictObject({ messageId: z.uuid(), role: AssistantMessageRoleSchema, text: DisplayText });
 export const AssistantHistoryOperationSchema = z.discriminatedUnion("operation", [
   z.strictObject({ operation: z.literal("create"), ...Target, title: Title }),
   z.strictObject({ operation: z.literal("rename"), ...Cas, title: Title }),

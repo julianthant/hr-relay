@@ -7,8 +7,9 @@ import { UcpathCreateTermination } from "../systems/ucpath/create-termination.js
 import { UcpathDeletePendingTerminations } from "../systems/ucpath/delete-pending-terminations.js";
 import { FingerprintSchema, NonNegativeIntSchema } from "../../rules/identity/ids.js";
 import { directIdentifierDisplay } from "../../rules/redaction/redaction.js";
-import { LedgerCompletionKindSchema, LedgerProofSourceSchema } from "../../rules/runs/ledger-primitives.js";
 import { deriveSchemaHash } from "../validation/schema-bound-value.js";
+import { RuntimeInstanceSchema } from "../config/instance.js";
+import { WriteCompletionKindSchema as LedgerCompletionKindSchema, CommittedWriteProofSourceSchema as LedgerProofSourceSchema } from "../write-safety/write-resolution.js";
 
 /** The native delivery cursor when its owner remains present. */
 export const LedgerLinePointerSchema = z.strictObject({ system: z.string().min(1), date: z.iso.date(), sequence: NonNegativeIntSchema });
@@ -26,7 +27,7 @@ export type LedgerColumn = z.infer<typeof LedgerColumnSchema>;
 
 export const ResolvedLedgerLineWireSchema = z.strictObject({
   state: z.literal("resolved"), pointer: LedgerPointerSchema,
-  system: z.string().min(1), instance: z.enum(["prod", "test"]),
+  system: z.string().min(1), instance: RuntimeInstanceSchema,
   idempotencyKeyDigest: PublicTransactionKeyDigestSchema,
   completionKind: LedgerCompletionKindSchema, proofSource: LedgerProofSourceSchema,
   confirmedAt: z.iso.datetime({ offset: true }), action: LedgerColumnSchema, confirmation: LedgerColumnSchema,
@@ -207,4 +208,3 @@ export function resolveLedgerLine(
     confirmation: disclosure === "public" ? readDeclaredColumn(entry, "confirmation") : { state: "absent", reason: disclosure === "protected" ? "protected transaction details withheld" : "original transaction disclosure classification unavailable after authenticated run deletion" },
   });
 }
-

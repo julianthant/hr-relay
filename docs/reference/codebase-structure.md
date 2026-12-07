@@ -78,6 +78,11 @@ verified backup and canonical replacement before runtime composition.
 
 ## Source tree
 
+Shared run lifecycle operation names and basic control verbs live in
+`src/models/run/lifecycle-command.ts`. Write evidence, receipt and resolution vocabularies live in
+`src/models/write-safety/write-resolution.ts`. Queue, Run Detail and the worker runtime share
+worker lifecycle enums from `src/models/run/worker-control.ts`.
+
 ```text
 src/
 ├── backend/{accounts,app,assistant,logs,processing,profiles,runs,runtime,storage,systems,

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { shortFailureText } from "../failures/error-catalog.js";
-import { NotificationRecordSchema, NotificationTriggerSchema } from "../notifications/notifications.js";
+import { NotificationRecordSchema, NotificationTriggerSchema, NotificationChannelSchema, NotificationReadStateSchema } from "../notifications/notifications.js";
 import { NotificationTriggerEventSchema, StorageHealthConcernSchema, projectNotificationTrigger } from "../../rules/notifications/notification-triggers.js";
 import { sha256Hex } from "../../rules/validation/sha256.js";
 import {
@@ -14,6 +14,7 @@ import {
   RunIdSchema,
 } from "../../rules/identity/ids.js";
 import { RowRevisionSchema } from "./primitives.js";
+export const NotificationSeveritySchema = z.enum(["info", "warning", "error"]);
 
 /** Durable notification row → wire: severity orders by what the operator must DO, and `snoozed` wins the state only while the snooze is still in force. */
 export function notificationWireOf(
@@ -111,7 +112,6 @@ const NotificationLinkWireSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("failure"), runId: RunIdSchema, failureId: FailureIdSchema }),
   z.strictObject({ kind: z.literal("storage") }),
 ]);
-
 export const NotificationDisplayContextSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("storage"), concern: StorageHealthConcernSchema }),
   z.strictObject({ state: z.literal("available"), workflow: z.string().min(1), subject: z.string().min(1) }),
@@ -146,14 +146,14 @@ const StandardNotificationWireSchema = z.strictObject({
   group: StorageNotificationGroupSchema.optional(),
   kind: z.literal("notification"),
   readOnlyHistory: z.literal(true).optional(),
-  channel: z.enum(["ping", "inbox"]),
+  channel: NotificationChannelSchema,
   count: PositiveIntSchema,
   publicationId: FingerprintSchema,
   trigger: NotificationTriggerSchema.exclude(["backfill-gap", "command"]),
-  readState: z.enum(["read", "unread"]),
+  readState: NotificationReadStateSchema,
   notificationId: NotificationIdSchema,
   actorId: ActorIdSchema,
-  severity: z.enum(["info", "warning", "error"]),
+  severity: NotificationSeveritySchema,
   title: z.string().min(1),
   summary: z.string().min(1).max(1_000).optional(),
   state: z.enum(["unread", "read", "snoozed"]),
@@ -174,10 +174,10 @@ const CommandNotificationWireSchema = z.strictObject({
   channel: z.literal("ping"),
   count: PositiveIntSchema,
   publicationId: FingerprintSchema,
-  readState: z.enum(["read", "unread"]),
+  readState: NotificationReadStateSchema,
   notificationId: NotificationIdSchema,
   actorId: ActorIdSchema,
-  severity: z.enum(["warning", "error"]),
+  severity: NotificationSeveritySchema.exclude(["info"]),
   title: z.string().min(1),
   summary: z.string().min(1).max(1_000),
   state: z.enum(["unread", "read", "snoozed"]),

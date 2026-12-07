@@ -431,7 +431,8 @@ must resolve a nonempty production file set. A literal name, comment, or unused 
 executable enforcement.
 
 `one-home-enums` scans literal Zod enum sets across source modules. Share the owning schema
-across process and wire boundaries and derive narrower readers from that schema.
+across process and wire boundaries and derive narrower readers from that schema. Each exception
+names one declaration, its literal set and the reason it must stay independent or protected.
 
 `smoke-config` keeps `test:smoke` on the seeded Playwright config, limits it to the gallery and smoke
 projects under `tests/smoke`, and rejects live dashboard ports and direct workflow starts in smoke sources.

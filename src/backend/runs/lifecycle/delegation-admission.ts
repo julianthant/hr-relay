@@ -17,7 +17,7 @@ import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { delegationInvocationCommandId } from "../../../rules/commands/lifecycle-command-id.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { DelegationReadReuseSchema, DelegationManifestSchema, DependencyRecordSchema } from "../../../rules/workflow/dependencies.js";
-import { RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema, RunLifecycleCommandFenceSchema, RunLifecycleCommandOperationSchema } from "../../../rules/commands/commands.js";
+import { RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema, RunLifecycleCommandFenceSchema } from "../../../rules/commands/commands.js";
 import { DelegationAdmissionRequestSchema, DelegationInvocationRequestSchema, DelegationRefreshRequestSchema } from "../../storage/sqlite/delegation-contracts.js";
 import { allowsMultiChildStepOmissions, authenticateOriginalDelegationGroup, currentDelegationManifests, readDelegationScopeEvidence } from "../../storage/sqlite/delegation-authority.js";
 import { delegationAccountingExecution } from "../../storage/sqlite/delegation-retry-authority.js";
@@ -41,12 +41,12 @@ import { observationLeafPaths, readObservationPath, resolveObservationOrigin } f
 import { DelegationManifestIdSchema, DependencyIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { delegatedStepOmissions } from "../../../models/workflow/step-omission.js";
+import { RunLifecycleOperationSchema as RunLifecycleCommandOperationSchema } from "../../../models/run/lifecycle-command.js";
 
 class DelegationTargetActiveError extends Error { readonly code = "RUN_DELEGATION_TARGET_ACTIVE"; }
 export class DelegationConfigUnavailableError extends Error { readonly code = "DELEGATION_CONFIG_UNAVAILABLE";
   constructor(cause: unknown) { super(ERROR_CATALOG.DELEGATION_CONFIG_UNAVAILABLE.text, { cause }); }
 }
-
 type Journal = z.infer<typeof RunLifecycleCommandRecordSchema>;
 type JournalResult = z.infer<typeof RunLifecycleCommandAuditRecordSchema>["result"];
 type Inspection = Readonly<{ state: "new"; command: Journal }> | Readonly<{ state: "divergent" }>

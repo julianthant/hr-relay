@@ -1,7 +1,7 @@
 import { LogAppendReceiptSchema } from "../../storage/events/log-mutations.js";
 import { z } from "zod";
 import { WorkerRefusalStandingSchema } from "../../../models/preflight/preflight-contract.js";
-import { WorkerBrowserObservationSchema, WorkerSetupRefusalCodeSchema } from "../../../models/run/worker-control.js";
+import { WorkerBrowserObservationSchema, WorkerSetupRefusalCodeSchema, WorkerWaitActivitySchema, WorkerBrowserCommandKindSchema } from "../../../models/run/worker-control.js";
 import { ErrorCatalogCodeSchema } from "../../../models/failures/error-catalog.js";
 import { BrowserSessionIdSchema, BrowserSystemIdSchema, IsoInstantSchema, RunIdSchema, WorkerIdSchema } from "../../../rules/identity/ids.js";
 import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
@@ -24,7 +24,7 @@ export const WorkerLogAckSchema = z.discriminatedUnion("kind", [
 export type WorkerLogAck = z.infer<typeof WorkerLogAckSchema>;
 
 export const WorkerControlRequestSchema = z.discriminatedUnion("type", [
-  z.strictObject({ type: z.enum(["refresh-browser", "reopen-browser"]), browserSessionId: BrowserSessionIdSchema }),
+  z.strictObject({ type: WorkerBrowserCommandKindSchema, browserSessionId: BrowserSessionIdSchema }),
   z.strictObject({ type: z.literal("check-parked-write"), command: JsonValueSchema }),
   z.strictObject({ type: z.literal("close-for-removal") }),
 ]);
@@ -38,7 +38,7 @@ export type WorkerReplyOutcome = z.infer<typeof WorkerReplyOutcomeSchema>;
 
 export const WorkerActivitySchema = z.strictObject({
   state: z.enum(["idle", "busy", "waiting", "paused"]), runId: RunIdSchema.optional(),
-  waiting: z.enum(["acquiring", "authenticating", "closing"]).optional(),
+  waiting: WorkerWaitActivitySchema.optional(),
   refusal: WorkerRefusalStandingSchema.optional(),
 }).refine(activity => activity.state === "busy" ? activity.runId !== undefined : activity.runId === undefined || activity.state === "waiting", "worker-activity-run-binding-invalid")
   .refine(activity => activity.waiting === undefined || activity.state === "waiting", "worker-activity-waiting-invalid")

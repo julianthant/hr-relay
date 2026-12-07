@@ -7,7 +7,6 @@ import { RunClaimTokenSchema } from "../../../models/run/worker.js";
 
 
 
-
 import { ParkedWriteResolutionBindingSchema } from "../../../rules/write-safety/write-safety.js";
 
 import { z } from "zod";
@@ -46,6 +45,7 @@ import {
   FailureTerminalizationRequestSchema,
   SuccessTerminalizationRequestSchema,
 } from "./run-terminal-contracts.js";
+import { ParkedWriteResolutionDecisionSchema } from "../../../models/write-safety/write-resolution.js";
 
 
 export class ApplicationAdmissionRefusedError extends Error {
@@ -248,7 +248,7 @@ export const CanonicalWriteResolutionTransitionRequestSchema = z.strictObject({
       writeIntentId: WriteIntentIdSchema, generation: PositiveIntSchema,
       writeAttemptId: WriteAttemptIdSchema, bindingProofDigest: FingerprintSchema }),
     z.strictObject({kind:z.literal("recovery"),writeIntentId:WriteIntentIdSchema,generation:PositiveIntSchema,
-      writeAttemptId:WriteAttemptIdSchema,bindingProofDigest:FingerprintSchema,decision:z.enum(["present","absent"])}),
+      writeAttemptId:WriteAttemptIdSchema,bindingProofDigest:FingerprintSchema,decision:ParkedWriteResolutionDecisionSchema}),
   ]),
   evidenceFingerprint: FingerprintSchema.optional(),
   startAt: NodeIdSchema,

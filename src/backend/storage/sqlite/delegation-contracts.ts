@@ -2,7 +2,7 @@ import { z } from "zod";
 import { DelegationReadReuseSchema, RefreshedRunSettlementSchema } from "../../../rules/workflow/dependencies.js";
 import { CommandIdSchema, DelegationEdgeIdSchema, DelegationManifestIdSchema, DependencyIdSchema, FingerprintSchema, GateIdSchema, IsoInstantSchema, ItemIdSchema, NodeIdSchema, PositiveIntSchema, RunIdSchema, StableRecordIdSchema, WorkflowIdSchema, WorkerIdSchema, WriteAttemptIdSchema, WriteIntentIdSchema } from "../../../rules/identity/ids.js";
 import { DelegationTerminalDependencySchema } from "../../../models/run/result.js";
-import { DelegationPolicySchema } from "../../../models/workflow/delegation-policy.js";
+import { DelegationPolicySchema, DelegationJoinSchema, DelegationCardinalitySchema } from "../../../models/workflow/delegation-policy.js";
 
 export const DelegationScopeEvidenceSchema = z.array(z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("delegation"), nodeId: NodeIdSchema, receipt: DelegationTerminalDependencySchema }),
@@ -29,8 +29,8 @@ export const DelegationInvocationRequestSchema = z.strictObject({
   configSnapshotId: z.uuid(),
   configFingerprint: FingerprintSchema,
   dryRun: z.boolean(),
-  cardinality: z.enum(["one", "many"]),
-  join: z.enum(["one", "all", "all-settled", "none"]),
+  cardinality: DelegationCardinalitySchema,
+  join: DelegationJoinSchema,
   policy: DelegationPolicySchema,
   planFingerprint: FingerprintSchema,
   children: z.array(z.strictObject({ reuse: DelegationReadReuseSchema.optional(), childItemId: ItemIdSchema, canonicalInputFingerprint: FingerprintSchema, sourceRecordIds: z.array(StableRecordIdSchema).min(1).optional() })),

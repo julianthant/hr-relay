@@ -25,12 +25,12 @@ import { projectTransactionOutcome, type RuntimeFlowNode, type RuntimeScope } fr
 import { TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety-primitives.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { currentBuildId } from "../build-id.js";
+import { WriteBindingStateSchema } from "../../../models/write-safety/write-resolution.js";
 
 export type TransactionRuntimeNode = Extract<RuntimeFlowNode, { kind: "transaction" }>;
 
 /** The durable-state readers a binding evaluation needs; nothing writes here. */
 export type WriteBindingRepositories = Pick<AuthorityRepositories, "runCheckpoints" | "gateResults" | "runs">;
-
 
 export const WriteResolutionArmSchema = z.enum([
   "recovery-probe",
@@ -79,7 +79,7 @@ class UnprovedRetiredTargetError extends WriteCommitInputRebuildError {
 export const WriteBindingCheckResultSchema = z.strictObject({
   check: WriteBindingCheckSchema,
   // Not-evaluated means a prerequisite moved; it never counts as held.
-  state: z.enum(["held", "moved", "not-evaluated"]),
+  state: WriteBindingStateSchema,
   detail: z.string().min(1),
   rederiveFailure: WriteCommitInputRebuildFailureSchema.optional(),
 });

@@ -19,17 +19,17 @@ import {
 import type { JobSummaryClassification } from "./job-summary-classification.js";
 import { SeparationWritePlanSchema } from "./write-plan.js";
 import type { SeparationWritePlan } from "./write-plan.js";
+import { UcpathEmployeeStatusSchema } from "../../models/systems/ucpath/search-person-org.js";
 
 /** Retain the source of the EID being checked. */
 export const IdentityEidSourceSchema = z.enum(["document-eid", "canonical-eid", "name-resolved", "operator-entered"]);
 type IdentityEidSource = z.infer<typeof IdentityEidSourceSchema>;
-
 const IdentityCandidateSchema = z.strictObject({
   eid: EidSchema,
   name: z.string().min(1),
   department: z.string().min(1),
   jobTitle: z.string().min(1),
-  employeeStatus: z.enum(["active", "inactive", "terminated", "unknown"]),
+  employeeStatus: UcpathEmployeeStatusSchema,
 });
 type IdentityCandidate = z.infer<typeof IdentityCandidateSchema>;
 

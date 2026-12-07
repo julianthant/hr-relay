@@ -6,7 +6,7 @@ import { extractedArtifactFromRow } from "./extracted-artifact-row.js";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { DeletedRunRecordSchema, type RunDeleteInput } from "../../../models/run/deleted-run.js";
-import { AUTHORITY_TABLE_REGISTRY } from "../../../models/config/authority.js";
+import { AUTHORITY_TABLE_REGISTRY, StoredArtifactKindSchema } from "../../../models/config/authority.js";
 import { artifactReferencesIn, deletionArtifactReferenceMatcher } from "./artifact-references.js";
 import { DiagnosticBundleSchema } from "../../../models/trust/diagnostic.js";
 import { RunCheckpointRecordSchema } from "../../../models/workflow/checkpoint.js";
@@ -146,7 +146,7 @@ export function prepareNativeRunDeletion(database: DatabaseSync, run: Predecesso
         continue;
       }
       if (table === "artifacts") {
-        const {kind} = z.object({kind:z.enum(["imported","generated","extracted"])}).parse(raw);
+        const {kind} = z.object({kind:StoredArtifactKindSchema}).parse(raw);
         checkRetained(kind === "imported" ? importedArtifactFromRow(raw) : kind === "generated" ? generatedArtifactFromRow(raw) : extractedArtifactFromRow(raw));
         continue;
       }

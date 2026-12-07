@@ -26,7 +26,7 @@ import {
 } from "../../rules/identity/ids.js";
 import type { Fingerprint } from "../../rules/identity/ids.js";
 import { FailureTerminalAuthorizationRecordSchema } from "./terminal-authorization.js";
-import { RunRecordSchema, type PredecessorRunRecord, type RunRecord } from "./record.js";
+import { RunRecordSchema, type PredecessorRunRecord, type RunRecord, RunOutcomeSchema } from "./record.js";
 import { DelegationManifestSchema, RefreshedRunSettlementSchema, delegationJoinDisposition } from "../../rules/workflow/dependencies.js";
 import { childRunOutcomeSchema, DelegationManifestRefSchema } from "../workflow/graph.js";
 import { FailureRecordSchema, type FailureRecord } from "../trust/failure.js";
@@ -34,6 +34,7 @@ import { deriveSchemaHash, SchemaBoundCanonicalValueSchema } from "../validation
 import { sha256Hex } from "../../rules/validation/sha256.js";
 import { RunCheckpointRecordSchema } from "../workflow/checkpoint.js";
 import { GateResultRecordSchema, deriveGateResultCheckpointFingerprint, type GateResultRecord } from "../workflow/gates.js";
+import { DelegationCancellationActorSchema } from "../workflow/delegation-policy.js";
 
 export const TerminalNotRunReasonSchema = z.enum([
   "condition-false",
@@ -164,7 +165,7 @@ export const DelegationTerminalEvidenceSchema = z.strictObject({
     parentRunId: RunIdSchema, edgeId: DelegationEdgeIdSchema, invocationCommandId: CommandIdSchema,
     manifest: DelegationManifestSchema,
     children: z.array(z.strictObject({ run: z.lazy(() => RunRecordSchema), result: z.lazy(() => RunResultRecordSchema),
-      cancellation: z.strictObject({ cancelledBy: z.enum(["operator", "parent", "kernel"]), reason: z.string().min(1) }).optional() })),
+      cancellation: z.strictObject({ cancelledBy: DelegationCancellationActorSchema, reason: z.string().min(1) }).optional() })),
   });
 export type DelegationTerminalEvidence = z.infer<typeof DelegationTerminalEvidenceSchema>;
 
@@ -273,7 +274,6 @@ export function readRunPreviewResult(result: Pick<RunResultRecord, "resultSchema
   return decoder.parse(result.result.value);
 }
 
-
 export const RunTerminalEvidenceResultSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("failed-evidence"),
@@ -282,7 +282,7 @@ export const RunTerminalEvidenceResultSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("lifecycle-evidence"),
-    outcome: z.enum(["cancelled", "discarded", "superseded"]),
+    outcome: RunOutcomeSchema.extract(["cancelled", "discarded", "superseded"]),
     commandId: CommandIdSchema,
     auditId: CommandAuditIdSchema,
     requestFingerprint: FingerprintSchema,

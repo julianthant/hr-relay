@@ -60,6 +60,7 @@ import type { buildIdentity, readJobs } from "../identity-check/step.js";
 import type { buildTimecard } from "../kronos-timecard/step.js";
 import type { buildExtraction } from "../kuali-extraction/step.js";
 import type { buildTermination } from "../ucpath-transaction/step.js";
+import { VerifiedWriteDispositionSchema } from "../../../../models/write-safety/write-resolution.js";
 type Author = WorkflowAuthor<typeof SeparationsInput>;
 type Extraction = ReturnType<typeof buildExtraction>;
 type Jobs = ReturnType<typeof readJobs>;
@@ -275,7 +276,6 @@ export const finalizeKualiNode = kualiFinalizationEntries.transaction(FINALIZE_N
   probeToFenceMaxMs: 45_000,
 });
 
-
 /** Off: the Kuali document was finalized by hand; nothing is read or saved. */
 export const KUALI_FINALIZATION_OMISSION: StepManualDeclaration = {
   form: { fields: [] },
@@ -350,7 +350,7 @@ export const SeparationsKualiFinalizationResultSchema = z.strictObject({
     departmentCode: z.string().min(1),
   }),
   finalization: z.strictObject({
-    disposition: z.enum(["committed", "already-present"]),
+    disposition: VerifiedWriteDispositionSchema,
     proof: KualiSavedFinalizationProofSchema,
   }),
 });

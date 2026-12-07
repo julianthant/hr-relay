@@ -16,12 +16,7 @@ import { CanonicalCrashRecoveryRequestSchema, type RunClaimToken } from "../../.
 import type { DelegationPlan } from "../../../models/workflow/delegation.js";
 import type { AnyWorkflowRef } from "../../../models/workflow/graph.js";
 import { retainedRunProtectedBindings,valueFreeProtectedData } from "../../../models/write-safety/protected-input.js";
-import {
-RunLifecycleCommandAuditRecordSchema,
-RunLifecycleCommandFenceSchema,
-RunLifecycleCommandRecordSchema,
-type RunLifecycleCommandOperationSchema,
-} from "../../../rules/commands/commands.js";
+import { RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandFenceSchema, RunLifecycleCommandRecordSchema } from "../../../rules/commands/commands.js";
 import { deriveItemId,deriveTraceId,lifecycleCommandId,type IdFactory } from "../../../rules/identity/identifiers.js";
 import {
 CommandIdSchema,
@@ -74,6 +69,7 @@ import { journalRun, refused, requireLifecycleApplied, RunLifecycleRefusedError 
 import { approvalBuildId, parentRefreshAuthorization, recordAdmission, recover as recoverRun, requeue as requeueRun, retry as retryRun } from "./run-recovery.js";
 import { cancelClaim, terminalDependencyRefusal, terminalize as terminalizeRun } from "./run-terminalization.js";
 import { claimSettlingCancellations } from "./queued-cancellation.js";
+import { type RunLifecycleOperationSchema as RunLifecycleCommandOperationSchema } from "../../../models/run/lifecycle-command.js";
 const TERMINAL_SELF_EDGE_REFUSAL = "terminal has no self-edge; a settled outcome is settled";
 
 export const CreateRunRequestSchema = CanonicalCreateRunRequestSchema;

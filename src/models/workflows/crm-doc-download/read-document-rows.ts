@@ -6,6 +6,7 @@ import { FingerprintSchema, taskId } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { CrmWorksheetPersonSchema } from "./documents.js";
+import { WorkbookRowResolutionReasonSchema } from "../../processing/workbooks/read-result.js";
 
 const snapshot = RunWorkbookReferenceSchema.shape.snapshot;
 const retainedRow = snapshot.shape.rows.element;
@@ -28,7 +29,7 @@ export const CrmDocumentRowCapturedCandidateSchema = CrmDocumentRowCandidateSche
 });
 export const CrmDocumentRowResolutionSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("resolved"), selected: CrmDocumentRowCandidateSchema }),
-  z.strictObject({ state: z.literal("resolve-required"), reason: z.enum(["row-missing", "row-ambiguous"]), candidates: CrmDocumentRowCapturedCandidateSchema.array() })
+  z.strictObject({ state: z.literal("resolve-required"), reason: WorkbookRowResolutionReasonSchema, candidates: CrmDocumentRowCapturedCandidateSchema.array() })
     .refine(value => value.reason === "row-missing" ? value.candidates.length === 0 : value.candidates.length > 1),
 ]);
 export const CrmDocumentRowsSchema = z.strictObject({
