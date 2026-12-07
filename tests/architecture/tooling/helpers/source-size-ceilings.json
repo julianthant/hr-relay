@@ -466,7 +466,7 @@
     "src/dashboard/kit/sections/containers.tsx#ContainersSection": 292,
     "src/dashboard/kit/sections/forms.tsx#FormsSection": 281,
     "src/dashboard/kit/sections/overlays.tsx#OverlaysSection": 213,
-    "src/dashboard/state/inbox-wiring-adapter.ts#useInboxWiring": 224,
+    "src/dashboard/state/inbox-wiring-adapter.ts#useInboxWiring": 223,
     "src/dashboard/state/run-wiring-adapter.ts#useRunWiring": 418,
     "src/dashboard/state/spreadsheet-wiring-adapter.ts#createSpreadsheetWiringAdapter": 303,
     "src/dashboard/surfaces/assistant/assistant-controller-model.ts#createAssistantController": 325,
