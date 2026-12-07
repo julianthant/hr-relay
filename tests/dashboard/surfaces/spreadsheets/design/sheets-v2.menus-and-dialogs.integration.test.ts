@@ -129,14 +129,10 @@ it('sends a SharePoint import with the link and name', async () => {
   assert.deepEqual(wiring.adapter.importSharePoint?.mock.calls.at(-1), [{ source: 'sharepoint', url: LINK, name: 'Roster 2' }]);
 });
 
-const ticks = () => act(async () => { await vi.advanceTimersByTimeAsync(4000); });
 const deleteKeys = async () => {
   await openMenu('Keys.xlsx');
   await click(byText('[role="menuitem"]', 'Delete'));
-  vi.useFakeTimers();
   await click(byText('button', 'Delete spreadsheet'));
-  await ticks();
-  vi.useRealTimers();
 };
 
 it('says an uncertain change is not confirmed, not that it failed', async () => {
@@ -144,8 +140,8 @@ it('says an uncertain change is not confirmed, not that it failed', async () => 
   wiring.adapter.settleLibrary = vi.fn(async () => ({ state: 'uncertain', message: 'Library change not confirmed.' }));
   await render();
   await deleteKeys();
-  assert.deepEqual(wiring.adapter.changeLibrary?.mock.calls.map(call => call[1]), [{ kind: 'remove' }]);
-  assert.equal(wiring.adapter.settleLibrary?.mock.calls.length, 3);
+  assert.deepEqual(wiring.adapter.changeLibrary?.mock.calls.map(call => call[1] as unknown), [{ kind: 'remove' }]);
+  assert.deepEqual(wiring.adapter.settleLibrary?.mock.calls, [['keys']]);
   const text = document.body.textContent ?? '';
   assert.match(text, /Not confirmed yet/u); assert.doesNotMatch(text, /Couldn't save the change/u);
 });
@@ -173,5 +169,5 @@ it('settles an earlier unconfirmed change before sending the next one', async ()
   await render();
   await click(host.querySelector('button[aria-label="Pin Keys.xlsx"]'));
   assert.deepEqual(wiring.adapter.settleLibrary?.mock.calls, [['keys']]);
-  assert.deepEqual(wiring.adapter.changeLibrary?.mock.calls.map(call => call[1]), [{ kind: 'pin' }]);
+  assert.deepEqual(wiring.adapter.changeLibrary?.mock.calls.map(call => call[1] as unknown), [{ kind: 'pin' }]);
 });

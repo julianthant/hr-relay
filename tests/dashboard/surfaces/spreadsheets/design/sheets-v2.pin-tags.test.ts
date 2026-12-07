@@ -25,7 +25,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   wiring.changeLibrary = vi.fn(async () => ({ state: 'confirmed' }));
   wiring.catalog = [make('roster', 'Roster.xlsx', { pinned: true, tags: ['Fall'] }), make('keys', 'Keys.xlsx', { pinned: false, tags: [] })];
-  wiring.adapter = { changeLibrary: (...args: unknown[]) => wiring.changeLibrary(...args), snapshot: () => ({ catalog: wiring.catalog, pendingLibraries: [] }) };
+  wiring.adapter = { get changeLibrary() { return wiring.changeLibrary; }, snapshot: () => ({ catalog: wiring.catalog, pendingLibraries: [] }) };
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; host.remove(); document.body.innerHTML = ''; vi.unstubAllGlobals(); });
@@ -161,6 +161,6 @@ it('sends a second tag change after the first and keeps the newest shown', async
   assert.equal(wiring.changeLibrary.mock.calls.length, 1);
   assert.doesNotMatch(row(), /Fall/u);
   await act(async () => first.resolve({ state: 'confirmed' }));
-  assert.deepEqual(wiring.changeLibrary.mock.calls.map(call => call[1]), [{ kind: 'set-tags', tags: ['Fall'] }, { kind: 'set-tags', tags: [] }]);
+  assert.deepEqual(wiring.changeLibrary.mock.calls.map(call => call[1] as unknown), [{ kind: 'set-tags', tags: ['Fall'] }, { kind: 'set-tags', tags: [] }]);
   assert.doesNotMatch(row(), /Fall/u);
 });

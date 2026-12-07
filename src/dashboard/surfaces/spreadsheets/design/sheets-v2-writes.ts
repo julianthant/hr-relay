@@ -77,8 +77,6 @@ export function copyMapping(adapter: Adapter, id: string, worksheet: string): Pr
   return turn;
 }
 
-const CHECK_WAITS_MS = [500, 1000, 2000];
-
 async function settleEarlier(adapter: Adapter, id: string): Promise<LibraryChangeResult | undefined> {
   await writesOf(adapter).library.get(id);
   return adapter.snapshot().pendingLibraries.includes(id) ? adapter.settleLibrary(id) : undefined;
@@ -87,19 +85,14 @@ async function settleEarlier(adapter: Adapter, id: string): Promise<LibraryChang
 async function sendChange(adapter: Adapter, id: string, change: WorkbookLibraryAction['change']): Promise<LibraryChangeResult> {
   const entry = adapter.snapshot().catalog.find(item => item.libraryId === id);
   if (!entry) return { state: 'refused', message: 'The library changed. Refresh it and review the action again.' };
-  let result = await adapter.changeLibrary(entry, change);
-  for (const wait of CHECK_WAITS_MS) {
-    if (result.state !== 'uncertain') break;
-    await new Promise(resolve => setTimeout(resolve, wait));
-    result = await adapter.settleLibrary(id);
-  }
-  return result;
+  const result = await adapter.changeLibrary(entry, change);
+  return result.state === 'uncertain' ? adapter.settleLibrary(id) : result;
 }
 
 export function writeLibrary(adapter: Adapter, id: string, change: WorkbookLibraryAction['change']): Promise<LibraryChangeResult> {
   const writes = writesOf(adapter);
   const turn = settleEarlier(adapter, id).then(earlier => earlier?.state === 'uncertain' ? earlier : sendChange(adapter, id, change));
-  writes.library.set(id, turn.catch(() => undefined));
+  writes.library.set(id, turn);
   return turn;
 }
 
