@@ -34,10 +34,11 @@ interface Scope {
   readonly disconnected: () => void;
   readonly cookieHost: () => string;
   readonly sessions: Map<string, string>;
-  /** Browser sessions the worker opened for page CDP sessions; filtered like the root. */
   readonly browserSessions: Set<string>;
   readonly pending: Set<Promise<void>>;
+  readonly detached: Set<string>;
   revoke?: Promise<"detached" | "browser-lost">;
+  retiring?: true;
 }
 
 interface RoutedCommand {
@@ -47,17 +48,11 @@ interface RoutedCommand {
 }
 
 const MAX_BROWSER_SESSIONS = 4;
-/**
- * The dashboard's own Playwright session only opens, sizes and closes tabs, and prints what it receives under its protocol
- * diagnostics. Events that carry page data (requests, headers, cookies, bodies, console output) never reach that session.
- */
 const HOST_WITHHELD = /^(?:Audits|Fetch|Log|Network)\.|^Runtime\.(?:consoleAPICalled|exceptionThrown)$/u;
-// Network cookie and cache commands act on the whole browser context; only the page-scoped cookie read is kept, and filtered.
 const CONTEXT_WIDE_NETWORK = new Set(["Network.clearBrowserCache", "Network.clearBrowserCookies", "Network.deleteCookies",
   "Network.getAllCookies", "Network.setCookie", "Network.setCookies"]);
 const COOKIE_READS = new Set(["Storage.getCookies", "Network.getCookies"]);
 const Cookies = z.array(z.record(z.string(), JsonValueSchema));
-// The fields that name a stored cookie, so a replacement with a past expiry removes exactly that cookie.
 const COOKIE_KEY = ["name", "domain", "path", "secure", "httpOnly", "sameSite", "partitionKey"] as const;
 
 function ownsTarget(scope: Scope, target: unknown): boolean {
@@ -177,7 +172,7 @@ class SharedCdpPipe {
   }
 
   #deliver(scope: Scope, message: Message): void {
-    if (scope.revoke !== undefined) return;
+    if (scope.retiring === true) return;
     if (message.sessionId !== scope.root) scope.deliver(message);
     else {
       const { sessionId: _root, ...fromRoot } = message;
@@ -234,7 +229,6 @@ class SharedCdpPipe {
     }
   }
 
-  /** A pipe that closed, also under a pending reply, took every session with it: the caller settles on the native close proof. */
   async #detach(sessionId: string): Promise<"detached" | "browser-lost"> {
     if (this.#closed) return "browser-lost";
     let response: Message;
@@ -246,16 +240,17 @@ class SharedCdpPipe {
 
   async #revoke(scope: Scope): Promise<"detached" | "browser-lost"> {
     await Promise.all(scope.pending);
-    try {
-      for (const sessionId of [...scope.browserSessions, scope.root]) if (await this.#detach(sessionId) === "browser-lost") return "browser-lost";
-      return "detached";
-    } finally {
-      this.#scopes.delete(scope.root);
-      for (const session of [scope.root, ...scope.browserSessions, ...scope.sessions.keys()]) this.#ownedSessions.delete(session);
+    let outcome: "detached" | "browser-lost" = "detached";
+    for (const sessionId of [...scope.browserSessions, scope.root]) {
+      if (scope.detached.has(sessionId)) continue;
+      if (await this.#detach(sessionId) === "browser-lost") { outcome = "browser-lost"; break; }
+      scope.detached.add(sessionId);
     }
+    this.#scopes.delete(scope.root);
+    for (const session of [scope.root, ...scope.browserSessions, ...scope.sessions.keys()]) this.#ownedSessions.delete(session);
+    return outcome;
   }
 
-  /** Removes the matching cookies over private request ids, whose replies never reach the dashboard's Playwright session or its diagnostics. */
   async deleteCookies(domain: RegExp): Promise<void> {
     const matching = async () => {
       const { result, error } = await this.#request({ method: "Storage.getCookies" });
@@ -276,17 +271,21 @@ class SharedCdpPipe {
   async attach(input: Readonly<{ targetId: string; cookieHost(): string; deliver(message: object): void; disconnected(): void }>) {
     const response = await this.#request({ method: "Target.attachToBrowserTarget" });
     const { sessionId: root } = Session.parse(response.result);
-    const scope: Scope = { ...input, root, sessions: new Map(), browserSessions: new Set(), pending: new Set() };
+    const scope: Scope = { ...input, root, sessions: new Map(), browserSessions: new Set(), pending: new Set(), detached: new Set() };
     this.#scopes.set(root, scope);
     this.#ownedSessions.set(root, scope);
     return Object.freeze({
       send: (command: Command): void => {
-        if (scope.revoke !== undefined || this.#closed) throw new Error("Shared browser CDP attachment closed");
+        if (scope.retiring === true || this.#closed) throw new Error("Shared browser CDP attachment closed");
         const task = this.#dispatch(scope, command);
         scope.pending.add(task);
         void task.then(() => scope.pending.delete(task), () => scope.pending.delete(task));
       },
-      close: (): Promise<"detached" | "browser-lost"> => scope.revoke ??= Promise.resolve().then(() => this.#revoke(scope)),
+      close: (): Promise<"detached" | "browser-lost"> => {
+        scope.retiring = true;
+        return scope.revoke ??= Promise.resolve().then(() => this.#revoke(scope))
+          .then(undefined, (error: unknown) => { delete scope.revoke; throw error; });
+      },
     });
   }
 
