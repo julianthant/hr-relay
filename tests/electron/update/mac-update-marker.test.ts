@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { macBundleExecutable } from "../../../electron/update/mac-release.js";
-import { macUpdateMarkerPath, macUpdateStartup, MAC_UPDATE_INSTALL_WINDOW_MS } from "../../../electron/update/mac-update-marker.js";
+import { macUpdateMarkerPath, macUpdateStartup, MAC_UPDATE_INSTALL_WINDOW_MS, requireMacUpdateMarker } from "../../../electron/update/mac-update-marker.js";
 import { machineMonotonicMs, systemClock } from "../../../src/rules/time/clock.js";
 
 let userData: string;
@@ -44,6 +44,19 @@ it("admits only the trial holding the live install token", async () => {
   expect(macUpdateStartup(userData, `1234:${randomUUID()}`)).toBe("blocked");
   expect(macUpdateStartup(userData, `1234:${token}`)).toBe("trial");
   expect(await readFile(macUpdateMarkerPath(userData), "utf8")).toContain(token);
+});
+
+it("covers 18.5 minutes of install ownership and refuses the marker at 20 minutes", async () => {
+  const readinessAddress = `1234:${token}`;
+  await mark({ startedAt: systemClock.nowMs() - (18 * 60_000 + 30_000) });
+  expect(macUpdateStartup(userData)).toBe("blocked");
+  expect(macUpdateStartup(userData, readinessAddress)).toBe("trial");
+  expect(() => requireMacUpdateMarker(userData, token)).not.toThrow();
+  expect(await readFile(macUpdateMarkerPath(userData), "utf8")).toContain(token);
+
+  await mark({ startedAt: systemClock.nowMs() - 20 * 60_000 });
+  expect(() => requireMacUpdateMarker(userData, token)).toThrow("The Mac installer handoff is not current.");
+  await expectRecovery(readinessAddress);
 });
 
 it.each([
