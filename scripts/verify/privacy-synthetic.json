@@ -1131,7 +1131,7 @@
         "src/models/config/schema.ts",
         "src/models/trust/failure.ts",
         "tests/backend/runs/explain/explain-run.integration.test.ts",
-        "tests/backend/runtime/browser/browser-session-factory.integration.test.ts",
+        "tests/backend/runtime/browser/browser-session-factory.screenshot.integration.test.ts",
         "tests/backend/runtime/execution/run-failure.test.ts",
         "tests/backend/systems/browser-shared/authenticated-application.test.ts",
         "tests/backend/systems/browser-shared/login-contract.test.ts",

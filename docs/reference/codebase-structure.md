@@ -64,7 +64,7 @@ Briefs, receipts, and task evidence live in the main checkout's gitignored `.wor
 
 `src/backend/runs/queries/activity-timing.ts` owns successful-root timing shared by the Analytics summary and population producers. `src/backend/runs/queries/activity-analytics.ts` assembles the Activity report, including volume, outcome splits, failure-step counts and median duration.
 
-`src/backend/runs/queries/storage.ts` owns the composition-scoped verified backup observation and compact bootstrap projection; `src/backend/storage/sqlite/storage-doctor.ts` owns backup verification and the ordered storage health-cause classification.
+`src/backend/runs/queries/storage.ts` owns the composition-scoped verified backup observation and compact bootstrap projection; `src/backend/storage/sqlite/storage-doctor.ts` owns backup verification. Its private `storage-span-reconciliation.ts` owns span reconciliation, the doctor's observation-changed error and the ordered storage health-cause classification, and its private `span-stream-validation.ts` folds span streams into run roots.
 
 `src/models/dashboard/workbook-library.ts` owns spreadsheet catalogue and action wire shapes.
 `src/backend/storage/sqlite/workbook-library.ts` names the `WorkbookLibrary` repository interface used by the authority.
@@ -392,6 +392,11 @@ Module behaviour tests mirror their source owners. For example, worker loop and 
 tests live under `tests/backend/runtime/workers/`, and backup, doctor, and restore
 tests live under `tests/backend/storage/sqlite/`.
 Shared fixtures, fresh-authority builders, and child-process entrypoints live under `tests/support/`.
+
+In `tests/backend/runtime/browser/`, `browser-session-factory.integration.test.ts` covers
+worker session acquisition, authentication, reset, and closure.
+`browser-session-factory.screenshot.integration.test.ts` covers screenshot admission, capture,
+and failures during frame changes.
 
 In `tests/backend/systems/browser-shared/`, `ucsd-sso.integration.test.ts` covers form submission
 and system login recipes, `ucsd-sso.discovery.integration.test.ts` covers sign-in stage discovery,
