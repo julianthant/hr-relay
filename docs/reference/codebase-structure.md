@@ -288,7 +288,7 @@ lists every registration by hand; no dashboard entry imports it.
 `src/models/workflow/delegated-record.ts` owns stable review-owner/record references and their child histories.
 `src/backend/runs/queries/ocr-record-members.ts` binds OCR records to authenticated original delegation scope and projects Queue lines.
 `src/dashboard/surfaces/run-detail/review/review.tsx` owns the shared record cards, served OCR review and mock review adapter;
-`state/review-wiring-adapter.ts` owns its lazy exact-run reads. Workflow mocks supply their own data and editing rules to the same cards.
+`state/review-wiring-adapter.ts` owns its lazy exact-run reads, and its private `state/ocr-review-command-state.ts` keeps each OCR run's draft, command attempt and owed row refresh while Records is closed. Workflow mocks supply their own data and editing rules to the same cards.
 
 The child-only `src/workflows/ocr/` and `src/workflows/ocr-page/` folders use the same layout.
 Their indexes generate production child modules and task stores; OCR delegates page readings to
@@ -344,6 +344,7 @@ sit beside their owning families. Shared packages and renderer code do not load 
 | Path | Ownership and entry |
 | --- | --- |
 | `tests/architecture/` | Repository invariants enter through the Vitest architecture project and `npm run test:architecture`. |
+| `tests/architecture/app/` | Environment ownership and secure runner admission enter through `secrets-single-source.test.ts`. `runner-source-discovery.test.ts` covers the package-declared executable closure. |
 | `tests/architecture/dashboard/` | Dashboard contracts include `dashboard-wire-boundary.test.ts` for the browser import and schema boundary. |
 | `tests/architecture/logs/` | Log privacy and diagnostics are checked through `redaction-surface-scan.test.ts` and `terminal-failures.test.ts`. |
 | `tests/architecture/logs/helpers/` | Log guards import `redaction-surface-audit.ts` for scanner probes and `assistant-tool-egress.ts` for assistant output checks. |

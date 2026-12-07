@@ -541,7 +541,11 @@ The manifest proves unsafe added catches, changed guarded bodies/handlers/finall
 comments require re-review; deleted, empty, duplicate or overcounted pins fail. Outside comments and
 insertions preserve the allowance. This guarantees exact statement identity; changes to callers,
 helpers or imports outside the span can still change meaning and need ordinary code review.
-`runner-invocation-audit.ts` walks the bounded local executable import, re-export, and require closure of each package-declared runner and refuses chains, unresolved or escaping modules, and over-bound walks.
+
+`runner-source-discovery.ts` walks the local executable import, re-export, and require closure of
+package-declared Vite configs. It refuses shell chains, unresolved or escaping modules, and
+closures beyond the file or character limit. `runner-invocation-audit.ts` traces admitted runner
+bindings and verifies the bootstrap wrapper, selector, and admission order.
 
 ### 5.2 Gate and scope guards
 
