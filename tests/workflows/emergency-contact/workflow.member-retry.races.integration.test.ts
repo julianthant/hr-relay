@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { it } from "vitest";
 import { runClaim } from "../../../src/models/run/record.js";
+import type { RunId } from "../../../src/rules/identity/ids.js";
 import { DiagnosticBundleSchema } from "../../../src/models/trust/diagnostic.js";
 import { CanonicalTerminalizeRequestSchema } from "../../../src/backend/storage/sqlite/run-store-contracts.js";
 import { runStatePresentation } from "../../../src/backend/runs/projections/run-state-presentation.js";
@@ -41,10 +42,10 @@ function assertAccountingAtAdmission(f: Fixture, original: ReturnType<Fixture["c
 }
 
 function assertRaceResult(f: Fixture,
-  { report, claimed, logs }: { report: Awaited<ReturnType<typeof runWorkerLoop>>; claimed: string[]; logs: ReturnType<typeof captureLogs> },
+  { report, claimed, logs }: { report: Awaited<ReturnType<typeof runWorkerLoop>>; claimed: RunId[]; logs: ReturnType<typeof captureLogs> },
   { previous, retry, originalChildren, originalEnvelope, originalRows }: {
     previous: ReturnType<typeof failed>; retry: ReturnType<Fixture["runCommand"]>;
-    originalChildren: { runId: string; bytes: string }[]; originalEnvelope: string; originalRows: ReturnType<typeof originalBytes>;
+    originalChildren: { runId: RunId; bytes: string }[]; originalEnvelope: string; originalRows: ReturnType<typeof originalBytes>;
   }) {
   assert.deepEqual(report.outcomes.map(outcome => outcome.state), ["abandoned", "yielded-delegation", "done", "done"], "the replacement yields to its OnBase child, which files, then re-enters");
   const saves = f.children().flatMap(child => f.database.authority.writeIntents.listByRun(child.envelope.runId));
@@ -243,7 +244,7 @@ it.each([
     transactionDepth += 1;
     try { return transaction(work); } finally { transactionDepth -= 1; }
   };
-  const claimed: string[] = [], logs = captureLogs(f.database);
+  const claimed: RunId[] = [], logs = captureLogs(f.database);
   const debugEvents = createDebugEventWriter({ repository: f.database.authority.timelineEvents, clock: f.clock, build: "test" });
   let report: Awaited<ReturnType<typeof runWorkerLoop>>;
   try {
