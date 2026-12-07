@@ -38,7 +38,7 @@ function createQueueRowRevisions() {
       queueRowRevision: (runId: string): number | undefined => latest?.queueSurfaces.find(surface => surface.runId === runId)?.rowRevision,
       subscribeQueueRows: (listener: (signal: QueueRowSignal) => void) => {
         if (retired) { listener("retired"); return () => undefined; }
-        listeners.add(listener); return () => { listeners.delete(listener); };
+        listeners.add(listener); return () => { queueMicrotask(() => queueMicrotask(() => { listeners.delete(listener); })); };
       },
     },
   };
