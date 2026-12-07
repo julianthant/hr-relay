@@ -13,7 +13,7 @@ import type { DashboardCommandBinding } from "../../../src/dashboard/app/dashboa
 import { RowRevisionSchema } from "../../../src/models/dashboard/primitives.js";
 import type { LogSelection } from "../../../src/dashboard/surfaces/run-detail/logs/log-selection-model.js";
 import { AT, GATE_NODE, NOTE, RUN, detail, identityFixtures, page, selection } from "../../support/helpers/dashboard/run-wiring-logs-fixtures.js";
-import { TipClient, commandBindingFixture, refused, serveRows } from "../../support/helpers/dashboard/run-wiring-logs-harness.js";
+import { TipClient, commandBindingFixture, serveRows } from "../../support/helpers/dashboard/run-wiring-logs-harness.js";
 import { mountRunWiring } from "../../support/helpers/dashboard/run-wiring-harness.js";
 
 const mount = mountRunWiring();
