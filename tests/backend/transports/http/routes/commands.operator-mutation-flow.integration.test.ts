@@ -12,6 +12,7 @@ import { SETTINGS_SCHEMA_HASH,deriveSettingsPatchFingerprint } from "../../../..
 import { UNWIRED_INTAKE_SERVICE } from "../../../../support/fixtures/intake-kernel-seams.js";
 import { UUID_4 } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { DAY } from "../../../../support/helpers/backend/dashboard-harness.js";
+import { debugRecords } from "../../../../support/helpers/backend/http-route-logs.js";
 
 describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
 
@@ -257,7 +258,6 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
   it("executes a bulk cancel as N CAS-bound children and answers the per-run vector", async () => {
     const h = await harness();
 
-    // Three real runs through the real plan -> start doors, one per subject.
     const startRun = async (eid: string, commandId: string): Promise<string> => {
       const planResponse = await h.app.request("/api/v1/start-plans", {
         method: "POST",
@@ -299,8 +299,6 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
       return (run as { version: number }).version;
     };
 
-    // runC is cancelled up front so its bulk child exercises the REFUSED arm
-    // through the same kernel precondition a single press would hit.
     const soloCancel = await h.app.request("/api/v1/commands", {
       method: "POST",
       headers: OPERATOR_JSON_HEADERS,
@@ -316,8 +314,6 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
     });
     assert.equal((await json(soloCancel)).state, "applied");
 
-    // Whole-request refusals reach NO target: an empty batch, a duplicated
-    // target.
     const envelope = {
       commandId: "1a000000-0000-4000-8000-00000000000b",
       requestedAt: "2020-01-01T00:00:00.000Z",
@@ -351,8 +347,6 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
     assert.equal(duplicated.payload.state, "refused");
     assert.match(String(duplicated.payload.message), /more than once/);
 
-    // The mixed vector: one applied, one conflict (stale version, with the
-    // server's currentVersion), one refused by the kernel's own precondition.
     const bulkBody = {
       ...envelope,
       targets: [
@@ -393,8 +387,6 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
     assert.equal(acceptedParent?.request.requestedBy, "local-operator");
     assert.equal(acceptedParent?.request.source, "dashboard");
 
-    // Re-delivering the SAME bulk envelope replays the applied child rather
-    // than filing a second cancel: the child ids are derived, not minted.
     h.clock.advanceWall(1_000);
     const replay = await postBulk(bulkBody);
     assert.equal(replay.payload.state, "vector");
@@ -498,15 +490,16 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
     const children = failureBody.targets.map(({ runId }) => deriveBulkChildCommandId(failureBody.bulkCommandId, runId));
     const raw = new DatabaseSync(join(h.stateRoot, "state.db"));
     try {
-      // Any schema object the store did not create refuses every read until the schema matches again. The first child's cancel
-      // commits before the read that follows it refuses, so the bulk stops there and reports that child errored.
       raw.exec(`CREATE TRIGGER synthetic_child_failure BEFORE INSERT ON command_audits WHEN NEW.command_id = '${children[1]}' BEGIN SELECT RAISE(ABORT, 'synthetic-child-audit-failure'); END`);
+      const reported = debugRecords(h).length;
       const refused = await postBulk(failureBody);
       assert.equal(refused.payload.requestedCount, 3);
       assert.deepEqual((refused.payload.results as Record<string, unknown>[]).map(({ outcome, detail }) => ({ outcome, detail })),
-        [{ outcome: "errored", detail: "run-search-index-rebuild-required" }]);
+        [{ outcome: "applied", detail: "cancel recorded" }, { outcome: "errored", detail: `command ${children[1]} failed and its outcome could not be recorded` }]);
+      assert.ok(debugRecords(h).slice(reported).some(({ payload }) => payload.kind === "debug" && payload.event.code === "COMMAND_QUEUE_PUBLICATION_FAILED"),
+        "the first child keeps its recorded outcome and its refused Queue publication is reported");
       assert.deepEqual(children.map(id => [h.database.authority.commands.get(id) !== undefined, h.database.authority.commandAudits.findByCommand(id) !== undefined]),
-        [[true, true], [false, false], [false, false]]);
+        [[true, true], [true, false], [false, false]]);
       assert.deepEqual(failureBody.targets.map(({ runId }) => versionOf(runId)), failureBody.targets.map(({ expectedVersion }, index) => expectedVersion + (index === 0 ? 1 : 0)));
       raw.exec("DROP TRIGGER synthetic_child_failure");
       const resumed = await postBulk(failureBody);
