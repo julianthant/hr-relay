@@ -18,7 +18,7 @@ async function pausedParentWithRetriedMember() {
   assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "failed");
   const middleId = f.database.authority.runs.listChildren(f.run.envelope.runId)[0]?.envelope.runId; assert.ok(middleId);
   const failed = f.database.authority.runs.listChildren(middleId)[0]; assert.ok(failed?.lifecycle.state === "terminal");
-  const command = (type: "pause" | "resume" | "retry" | "stop", runId: string) => {
+  const command = (type: "pause" | "resume" | "retry" | "cancel", runId: string) => {
     const target = f.database.authority.runs.get(runId); assert.ok(target);
     return f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type, source: "dashboard", requestedBy: "local-operator",
       requestedAt: f.clock.now().toISOString(), target: { runId, expectedVersion: target.version } });
@@ -39,12 +39,12 @@ async function pausedParentWithRetriedMember() {
 
 it("withholds Resume with its catalogued reason while a retried member runs and serves it once the member settles", async () => {
   const { f, command, middleId, projection, resumeUnavailable } = await pausedParentWithRetriedMember();
-  assert.equal(resumeUnavailable(), true);
   const waiting = projection.queueSurface(middleId);
   assert.equal(waiting?.pauseControl?.state, "paused");
   assert.equal(waiting.pauseControl.command, undefined);
   assert.ok(!waiting.actions.some(action => action.kind === "command" && action.command === "resume"));
   assert.deepEqual(waiting.liveMessage, { state: "present", value: RESUME_AWAITS_RETRIES });
+  assert.equal(resumeUnavailable(), true);
   assert.equal(command("resume", middleId).state, "rejected");
 
   assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "done");
@@ -59,7 +59,7 @@ it("withholds Resume with its catalogued reason while a retried member runs and 
 
 it("drops the retry wait reason once the paused parent is stopped", async () => {
   const { command, middleId, projection } = await pausedParentWithRetriedMember();
-  assert.equal(command("stop", middleId).state, "applied");
+  assert.equal(command("cancel", middleId).state, "applied");
   projection.ingestAuthority();
   const stopping = projection.queueSurface(middleId);
   assert.ok(stopping !== undefined);
