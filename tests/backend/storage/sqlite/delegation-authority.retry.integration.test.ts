@@ -64,12 +64,12 @@ it("replays the parent's retained receipt through the member history after a Ret
 
 function countingInvocationReads(f: Fixture) {
   const journal = f.database.authority.lifecycleJournal;
-  let reads = 0;
+  const reads = new Map<string, number>();
   const repositories = { ...f.database.authority, lifecycleJournal: { ...journal, findDelegationInvocation: (manifestId: string) => {
-    reads += 1;
+    reads.set(manifestId, (reads.get(manifestId) ?? 0) + 1);
     return journal.findDelegationInvocation(manifestId);
   } } };
-  return { repositories, count: (read: () => unknown) => { reads = 0; read(); return reads; } };
+  return { repositories, count: (read: () => unknown) => { reads.clear(); read(); return new Map(reads); } };
 }
 
 it("reads each candidate invocation once while selecting a node's delegation evidence", async () => {
@@ -77,12 +77,13 @@ it("reads each candidate invocation once while selecting a node's delegation evi
   const done = await f.execution.execute(f.run, world.SIGNAL);
   assert.equal(done.run?.lifecycle.state === "terminal" && done.run.lifecycle.outcome, "done");
   const parentRunId = f.run.envelope.runId, { repositories, count } = countingInvocationReads(f);
-  const candidates = currentDelegationManifests(repositories, parentRunId).length;
-  assert.equal(candidates, 2);
+  const candidates = currentDelegationManifests(f.database.authority, parentRunId).map(manifest => String(manifest.manifestId));
+  assert.equal(candidates.length, 2);
   const evidence = readDelegationEvidence(f.database.authority, parentRunId, "left");
-  const authentication = count(() => {
-    currentDelegationManifests(repositories, parentRunId);
-    readDelegationInvocationEvidence(repositories, evidence.invocationCommandId);
-  });
-  assert.equal(count(() => assert.deepEqual(readDelegationEvidence(repositories, parentRunId, "left"), evidence)), authentication + candidates);
+  const authentication = count(() => readDelegationInvocationEvidence(repositories, evidence.invocationCommandId));
+  const observation = count(() => assert.deepEqual(readDelegationEvidence(repositories, parentRunId, "left"), evidence));
+  const selection = [...new Set([...authentication.keys(), ...observation.keys()])].sort()
+    .map(manifestId => [manifestId, (observation.get(manifestId) ?? 0) - (authentication.get(manifestId) ?? 0)]);
+  assert.deepEqual(selection, [...new Set([...authentication.keys(), ...candidates])].sort()
+    .map(manifestId => [manifestId, candidates.includes(manifestId) ? 1 : 0]));
 });
