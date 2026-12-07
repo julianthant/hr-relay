@@ -100,7 +100,7 @@ const COMBINATION = {
   unread: popover("Only unread notifications", POPOVER_MANY, {}, { show: "unread" }),
   "all-read": popover("Unread chosen with everything read", notificationsReady(NOTICE_BY_TONE.positive), {}, { show: "unread" }),
   gone: popover("A notice whose run was deleted", notificationsReady(POPOVER_GONE)),
-  "history-gap": popover("Notification history is incomplete", POPOVER_FEW, {}, { notice: "Notification history is incomplete. Missing completion receipts." }),
+  "history-gap": popover("Notification history is incomplete", POPOVER_FEW, {}, { notice: "Some earlier notifications could not be loaded." }),
 } satisfies Record<string, Story>;
 
 type BellState = "read" | "unread" | "loading" | "unavailable";
