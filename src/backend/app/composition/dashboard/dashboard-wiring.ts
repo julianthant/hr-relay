@@ -183,7 +183,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     admission,
   });
   await artifactReader.ready;
-  const { intakeParser, intakeProjections, trustReads, runDetailDeps } = composeWriteSafety({ database, lifecycle, history, reader, stateRoot, projection, workerMembers, artifacts, artifactReader, readLanes, waitForLogBatch: logWriter.waitForPending, timeline: openMainThreadTimelineLog(history.authority.timelineEvents, stateRoot, admission.profileBinding, close => startupCleanups.push(requiredClosure(close))),
+  const { intakeParser, intakeProjections, trustReads, runDetailDeps } = composeWriteSafety({ admission, database, lifecycle, history, reader, stateRoot, projection, workerMembers, artifacts, artifactReader, readLanes, waitForLogBatch: logWriter.waitForPending, timeline: openMainThreadTimelineLog(history.authority.timelineEvents, stateRoot, admission.profileBinding, close => startupCleanups.push(requiredClosure(close))),
     operatorName: () => { assertCurrent(); return readAdmittedProfileIdentity(machineAdmission, admission).displayName; } });
   const explorerBoundary = composeExplorer({ clock, descriptorSetHash: setHash });
 

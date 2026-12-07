@@ -67,7 +67,6 @@ function captureArtifactRef(runId: string, attachment: DiagnosticBundle["attachm
   }
 }
 
-/** Recheck the exact bundle, including a retention marker committed after the run index was listed. */
 function checkListedBundle(
   captures: NonNullable<RunCaptureQueryDeps["captures"]>,
   runId: string,
@@ -82,21 +81,21 @@ function checkListedBundle(
   return availability?.state === "purged" ? "purged" : "retained";
 }
 
-async function verifyRunCaptures(
-  deps: RunCaptureQueryDeps,
-  runId: string,
-  signal?: AbortSignal,
-): Promise<RunCaptureInspection> {
-  if (deps.captures === undefined) {
-    return { state: "absent", reason: "this composition wires no diagnostic capture authority" };
-  }
+async function withCaptureReadProof<T>(deps: RunCaptureQueryDeps, signal: AbortSignal | undefined, read: () => T): Promise<T> {
+  const admittedRead = () => {
+    signal?.throwIfAborted();
+    return read();
+  };
+  return deps.captures?.withReadProof === undefined ? admittedRead() : deps.captures.withReadProof(admittedRead);
+}
+
+function readCaptureIndex(captures: NonNullable<RunCaptureQueryDeps["captures"]>, runId: string): readonly DiagnosticBundle[] {
   let listed: readonly DiagnosticBundle[];
   try {
-    listed = deps.captures.authority.listByRun(runId).map((bundle) => DiagnosticBundleSchema.parse(bundle));
+    listed = captures.authority.listByRun(runId).map((bundle) => DiagnosticBundleSchema.parse(bundle));
   } catch (error: unknown) {
     captureCorrupt(runId, "the run-indexed bundle set could not be read", error);
   }
-  // Validate the entire run index before opening any artifact bytes.
   const bundleIds = new Set<string>();
   for (const bundle of listed) {
     if (bundle.runId !== runId) {
@@ -107,18 +106,34 @@ async function verifyRunCaptures(
     }
     bundleIds.add(bundle.bundleId);
   }
+  return listed;
+}
+
+async function verifyRunCaptures(
+  deps: RunCaptureQueryDeps,
+  runId: string,
+  signal?: AbortSignal,
+): Promise<RunCaptureInspection> {
+  const { captures } = deps;
+  const listed = await withCaptureReadProof(deps, signal, () => {
+    requireTrustRun(deps.runReader, runId);
+    return captures === undefined ? [] : readCaptureIndex(captures, runId);
+  });
+  if (captures === undefined) {
+    return { state: "absent", reason: "this composition wires no diagnostic capture authority" };
+  }
   const verified: DiagnosticBundle[] = [];
-  const verificationPass = createArtifactVerificationPass(deps.captures.artifactReader, signal);
+  const verificationPass = createArtifactVerificationPass(captures.artifactReader, signal);
   for (const bundle of listed) {
     if (bundle.availability?.state === "purged") continue;
     let readback: Awaited<ReturnType<typeof readDiagnosticBundle>>;
     try {
-      readback = await readDiagnosticBundle({ ...deps.captures, runReader: deps.runReader }, bundle.bundleId, verificationPass, signal);
+      readback = await readDiagnosticBundle({ ...captures, runReader: deps.runReader }, bundle.bundleId, verificationPass, signal);
     } catch (error: unknown) {
       if (signal?.aborted === true && error === signal.reason) throw error;
       requireTrustRun(deps.runReader, runId);
       if (error instanceof VerifiedArtifactOperationalError) throw error;
-      if (checkListedBundle(deps.captures, runId, bundle) === "purged") continue;
+      if (checkListedBundle(captures, runId, bundle) === "purged") continue;
       if (error instanceof DiagnosticBundleBytesMissingError) throw error;
       captureCorrupt(runId, `bundle ${bundle.bundleId} failed exact verification`, error);
     }
@@ -130,7 +145,7 @@ async function verifyRunCaptures(
   }
   const artifacts = new Map<string, RunCaptureAccumulator>();
   for (const bundle of verified) {
-    const current = checkListedBundle(deps.captures, runId, bundle);
+    const current = checkListedBundle(captures, runId, bundle);
     if (current === "purged") continue;
     if (current !== "retained") captureCorrupt(runId, `bundle ${bundle.bundleId} changed after verification`);
     const field = (key: string): unknown => {
@@ -166,14 +181,12 @@ async function verifyRunCaptures(
   return { state: "available", artifacts: Object.freeze(projected) };
 }
 
-/** Verify initial capture availability, preserving named capture failures on the detail wire. */
 export async function readRunCaptureAvailability(
   deps: RunCaptureQueryDeps,
   runId: string,
   signal?: AbortSignal,
 ): Promise<RunCaptureAvailabilityWire> {
   RunIdSchema.parse(runId);
-  requireTrustRun(deps.runReader, runId);
   let inspected: RunCaptureInspection;
   try {
     inspected = await verifyRunCaptures(deps, runId, signal);
@@ -191,19 +204,17 @@ export async function readRunCaptureAvailability(
     }
     throw error;
   }
-  requireTrustRun(deps.runReader, runId);
+  await withCaptureReadProof(deps, signal, () => requireTrustRun(deps.runReader, runId));
   const captures: RunCaptureAvailabilityWire = inspected.state === "available"
     ? { state: "available", artifactCount: inspected.artifacts.length }
     : inspected;
   return captures;
 }
 
-/** Read one capture section through its trust-owned admission and verification. */
 export async function readRunCaptureSection(deps: RunCaptureQueryDeps & Pick<RunDetailQueryDeps, "canonical" | "descriptors">,
   runId: string, signal?: AbortSignal): Promise<RunDetailSectionResponse> {
-  requireTrustRun(deps.runReader, runId);
   const inspected = await verifyRunCaptures(deps, runId, signal);
-  const run = requireTrustRun(deps.runReader, runId);
+  const run = await withCaptureReadProof(deps, signal, () => requireTrustRun(deps.runReader, runId));
   if (inspected.state === "absent") {
     throw new SectionUnavailableError(`section captures is not available for run ${runId}: ${inspected.reason}`);
   }

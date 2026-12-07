@@ -40,9 +40,9 @@ function depsOf(current: DashboardWorld): RunDetailQueryDeps {
 async function capturePanelFixture() {
   const current = await world();
   queuedEventOf(current, { seed: 1 });
-  const runId = uuidOf(1);
-  const run = current.authority.getRun(runId);
+  const run = current.authority.getRun(uuidOf(1));
   assert.ok(run);
+  const { runId } = run.envelope;
   const at = current.clock.now().toISOString();
   const content = {
     runId, origin: { kind: "operator-request", requestedBy: LOCAL_OPERATOR_ACTOR_ID },
@@ -65,7 +65,7 @@ async function capturePanelFixture() {
     authority: {
       listByRun: () => { indexesReadWithProof.push(underProof); return [bundle]; },
       get: () => bundle,
-      listAttachments: () => bundle.attachments.map(attachment => ({ bundleId: bundle.bundleId, attachment, createdAt: at })),
+      listAttachments: () => bundle.attachments.map(attachment => ({ bundleId: bundle.bundleId, attachment, createdAt: bundle.createdAt })),
     },
     artifactReader: {
       verify: async () => {},
@@ -81,7 +81,7 @@ describe("Run Detail capture admission", () => {
     const started = Promise.withResolvers<void>();
     const verified = Promise.withResolvers<void>();
     const signal = new AbortController().signal;
-    const deps = { ...depsOf(current), captures: { ...captures, artifactReader: {
+    const deps: RunDetailQueryDeps = { ...depsOf(current), captures: { ...captures, artifactReader: {
       ...captures.artifactReader,
       verify: async (artifact, verifyingSignal) => {
         started.resolve();
