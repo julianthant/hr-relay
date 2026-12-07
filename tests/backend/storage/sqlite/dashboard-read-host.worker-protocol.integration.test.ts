@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chmodSync, copyFileSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { Worker } from "node:worker_threads";
 import { afterEach, it, vi } from "vitest";
+import { workerBootstrapEnvironment } from "../../../../src/models/config/secrets.js";
+import { workerExecArgv } from "../../../../src/backend/app/host/backend-entry.js";
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
@@ -12,7 +15,8 @@ import type { RuntimeAdmission } from "../../../../src/backend/storage/admission
 import { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { createDashboardBackgroundReader } from "../../../../src/backend/storage/sqlite/dashboard-background-read-worker.js";
-import { createDashboardReadHost } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
+import { createDashboardReadHost, ReadLaneClosedError } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
+import { prepareReadLaneStart } from "../../../../src/backend/storage/sqlite/read-lane-admission.js";
 import { ConfigSnapshotIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { importProfileLibrary } from "../../../../scripts/profiles/profile-copy.js";
@@ -36,6 +40,7 @@ afterEach(async () => {
 });
 
 const COMPOSED_ENTRY = new URL("../../../../src/backend/app/composition/dashboard/read-lane-entry.js", import.meta.url);
+const DEFAULT_ENTRY = new URL("../../../../src/backend/storage/sqlite/dashboard-read-lane.js", import.meta.url);
 const ENTRIES = [["Relay's lane entry", undefined], ["composition's lane entry", COMPOSED_ENTRY]] as const;
 
 function navigationHost(admission: RuntimeAdmission, database: AuthorityDatabase, entry: URL | undefined) {
@@ -66,7 +71,7 @@ it.each(ENTRIES)("refuses a start on the wrong protocol by name through %s, and 
   await assert.rejects(reader.read(page()), /read-lane-protocol-mismatch/u);
 });
 
-it.each(ENTRIES)("serves reads through %s on read-only connections while another connection holds the write lock", async (_name, entry) => {
+it.each(ENTRIES)("serves reads through %s without changing the store's files while another connection holds the write lock", async (_name, entry) => {
   const { fixture, lanes, reader } = await laneWorld(entry);
   await lanes.ready;
   await reader.read(page());
@@ -79,7 +84,7 @@ it.each(ENTRIES)("serves reads through %s on read-only connections while another
   writer.exec("ROLLBACK");
 });
 
-(process.platform === "win32" ? it.skip : it).each(ENTRIES)("refuses a read through %s once the store is replaced, and serves again once it returns", async (_name, entry) => {
+(process.platform === "win32" ? it.skip : it).each(ENTRIES)("refuses a reply from %s at the host once the store is replaced, and serves again once it returns", async (_name, entry) => {
   const { fixture, lanes, reader } = await laneWorld(entry);
   await lanes.ready;
   await reader.read(page());
@@ -87,12 +92,49 @@ it.each(ENTRIES)("serves reads through %s on read-only connections while another
   renameSync(fixture.path, held);
   copyFileSync(held, fixture.path);
   chmodSync(fixture.path, 0o600);
-  try { await assert.rejects(reader.read(page()), /profile-database-open-source-changed/u); }
+  try {
+    await assert.rejects(reader.read(page()), (error: unknown) => error instanceof Error && error.constructor === Error
+      && error.message === "profile-database-open-source-changed");
+  }
   finally {
     unlinkSync(fixture.path);
     renameSync(held, fixture.path);
   }
   assert.deepEqual((await reader.read(page())).records, []);
+});
+
+(process.platform === "win32" ? it.skip : it).each(ENTRIES)("refuses a start in the worker on %s when the store was replaced after the host prepared it", async (_name, entry) => {
+  const fixture = await openBoundDatabaseFixture("read-lane-worker-protocol");
+  cleanups.push(() => fixture.close());
+  const start = prepareReadLaneStart(fixture.profile.admission, fixture.database, "navigation");
+  const held = `${fixture.path}.held`;
+  renameSync(fixture.path, held);
+  copyFileSync(held, fixture.path);
+  chmodSync(fixture.path, 0o600);
+  try {
+    const worker = new Worker(entry ?? DEFAULT_ENTRY, { workerData: { start, gate: new Int32Array(new SharedArrayBuffer(4)), clock: "host" },
+      execArgv: workerExecArgv(), env: workerBootstrapEnvironment() });
+    const failure = await new Promise<unknown>(resolve => worker.once("error", resolve));
+    assert.ok(failure instanceof Error);
+    assert.equal(failure.message, "profile-database-open-source-changed");
+  } finally {
+    unlinkSync(fixture.path);
+    renameSync(held, fixture.path);
+  }
+});
+
+it.each(ENTRIES)("reports one boot and no restart through %s, then closes its lane gracefully and refuses reads after", async (_name, entry) => {
+  const { lanes, reader } = await laneWorld(entry);
+  await lanes.ready;
+  await reader.read(page());
+  const status = lanes.status();
+  assert.equal(status.bootMs.length, 1);
+  assert.equal(status.restarts, 0);
+  assert.equal(status.retryPending, false);
+  const forced: Error[] = [];
+  await lanes.close(error => { forced.push(error); });
+  assert.deepEqual(forced, []);
+  await assert.rejects(reader.read(page()), ReadLaneClosedError);
 });
 
 async function archivedProfile() {
