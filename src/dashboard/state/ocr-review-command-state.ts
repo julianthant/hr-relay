@@ -3,7 +3,7 @@ import type { DashboardClient } from "../client/index.js";
 import type { DashboardDayState, QueueRowSignal } from "./use-dashboard-day.js";
 import type { ReviewPage } from "../../models/dashboard/run-detail.js";
 import type { CommandRequest } from "../../rules/commands/commands.js";
-import { createRowWait } from "./run-wiring-adapter.js";
+import { createRowWait } from "./row-wait.js";
 
 export type ReviewDraft = { revision: number; fields: Record<string, Record<string, string>>; includes: Record<string, boolean> };
 export type ReviewCapture = Pick<ReviewDraft, "fields" | "includes">;

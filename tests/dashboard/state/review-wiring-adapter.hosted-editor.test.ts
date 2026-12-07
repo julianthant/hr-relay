@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, it, vi } from "vitest";
 import { reviewMemory } from "../../../src/dashboard/state/ocr-review-command-state.js";
-import { ROW_REVISION_WAIT_MS } from "../../../src/dashboard/state/run-wiring-adapter.js";
+import { ROW_REVISION_WAIT_MS } from "../../../src/dashboard/state/row-wait.js";
 import { LocalDateSchema } from "../../../src/rules/identity/ids.js";
 import { FIXTURE_DAY_WIRE } from "../../support/fixtures/dashboard/fixture-queue.js";
 import { SOURCE_RUN_ID } from "../../support/fixtures/ocr/source-pages.js";

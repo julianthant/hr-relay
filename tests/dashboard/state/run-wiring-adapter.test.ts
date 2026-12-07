@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, it, vi } from "vitest";
 import { createDashboardClient, type DashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../src/dashboard/state/client-context.js";
 import { readRunLogs } from "../../../src/dashboard/state/run-log-adapter.js";
-import { projectRunLogs, useRunWiring, ROW_REVISION_WAIT_MS } from "../../../src/dashboard/state/run-wiring-adapter.js";
+import { projectRunLogs, useRunWiring } from "../../../src/dashboard/state/run-wiring-adapter.js";
+import { ROW_REVISION_WAIT_MS } from "../../../src/dashboard/state/row-wait.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../src/models/failures/error-catalog.js";
 import { LogSample } from "../../../src/dashboard/surfaces/run-detail/logs/log-sample.js";
 import { LogPreview } from "../../support/fixtures/dashboard/log-preview/log-preview.js";
@@ -75,7 +76,6 @@ function identityFixtures(...args: Parameters<typeof createIdentityCeremonyFixtu
 function clientFor(read: (path: string, signal?: AbortSignal | null) => unknown) {
   return createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (input, init) => Response.json(await read(new URL(String(input)).pathname, init?.signal)) });
 }
-/** The writers behind the stores the fixtures hand out, so a test can stream a panel into the store a binding reads. */
 const writers = new WeakMap<RowStore, RowStoreWriter>();
 function openStore(): RowStoreWriter { const writer = createRowStore(); writers.set(writer, writer); return writer; }
 function serveRows(rows: RowStore, client: Parameters<typeof serveRunPanel>[1], runId: string, panel?: RunPanel) {
@@ -100,7 +100,6 @@ function commandBindingFixture() {
 let root: Root | undefined;
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0)); vi.stubGlobal("cancelAnimationFrame", clearTimeout); vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }); });
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); window.history.replaceState(null, "", "/"); vi.unstubAllGlobals(); });
-// LogActionButton's Tooltip needs the app's provider; the bare renders here have none.
 const TipClient = (props: ComponentProps<typeof DashboardClientProvider>) => createElement(TooltipProvider, null, createElement(DashboardClientProvider, props));
 async function mount(element: ReturnType<typeof createElement>) { const host = document.createElement("div"); document.body.append(host); root = createRoot(host); await act(async () => root?.render(element)); }
 
@@ -368,7 +367,6 @@ describe("served Logs wiring", () => {
     assert.equal(original.section, "failure");
     if (original.section !== "failure" || original.payload.state !== "available") throw new Error("failure fixture unavailable");
     const source = original.payload.value;
-    // An unknown write serves no retry, so its decision offers none (failureDecision drops it the same way).
     const unretryableDecision = source.decision === undefined ? undefined
       : { ...source.decision, options: source.decision.options.filter(option => option.send.via !== "action" || option.send.actionKey !== source.retry?.key) };
     const failure = RunDetailSectionResponseSchema.parse({ section: "failure", payload: { state: "available", value: { ...source, retry: undefined, decision: unretryableDecision,
@@ -431,7 +429,6 @@ describe("served Logs wiring", () => {
     try {
       await act(async () => state?.replay?.());
       assert.equal(sent.length, 2); assert.deepEqual(sent[1], envelope); assert.equal(feedback.at(-1)?.kind, "confirmed"); assert.equal(refreshed, 0);
-      // The row never arrives: the day is reopened once the wait ends, not before.
       await act(async () => { vi.advanceTimersByTime(ROW_REVISION_WAIT_MS - 1); }); assert.equal(refreshed, 0);
       await act(async () => { vi.advanceTimersByTime(1); }); assert.equal(refreshed, 1);
     } finally { vi.useRealTimers(); }
@@ -480,7 +477,6 @@ describe("served Logs wiring", () => {
     try {
       await act(async () => replay.click());
       assert.equal(outcomes.at(-1)?.kind, "confirmed"); assert.equal(refreshed, 0); assert.deepEqual(sent[1], envelope);
-      // A replacement authority takes the editor before the row arrives: the settled command's timeout reopens nothing for it.
       const replacement: DashboardCommandBinding = { ...binding, scope: { ...scope } };
       await act(async () => root?.render(createElement(TipClient, { client, children: createElement(DashboardCommandBindingProvider, { binding: replacement,
         children: createElement(LogSample, { selection: selected }) }) })));
@@ -916,7 +912,6 @@ describe("served Logs wiring", () => {
     function Probe({ activeBinding }: { activeBinding: DashboardCommandBinding }) { current = useRunWiring(client, selected, activeBinding); return null; }
     await mount(createElement(Probe, { activeBinding: binding }));
     assert.equal(current?.state, "loaded");
-    // The replacing authority streams its own panels; nothing the old store held is shown under it.
     const rows = openStore();
     const next: DashboardCommandBinding = { ...binding,
       scope: replacement === "scope" ? { ...binding.scope, actorId: "other-operator" } : binding.scope,
@@ -924,7 +919,6 @@ describe("served Logs wiring", () => {
         epoch: replacement === "epoch" ? { ...binding.authority.epoch } : binding.authority.epoch,
         dayState: { ...binding.authority.dayState, rows, ...(replacement === "day-request" ? { request: {} } : {}) } } };
     await act(async () => root?.render(createElement(Probe, { activeBinding: next })));
-    // A new day or day request under the same sign-in keeps the loaded logs it already held; a new sign-in or actor keeps none.
     if (replacement === "epoch" || replacement === "scope") { assert.equal(current?.state, "loading"); assert.equal(current?.snapshot, undefined); }
     await serveRows(rows, served, RUN);
     assert.equal(current?.state, "loaded"); assert.equal(current?.snapshot?.detail.runId, RUN);

@@ -70,8 +70,7 @@ export function useDashboardDay(day: string | undefined, authorityEpoch?: object
   useEffect(() => {
     let active = true;
     queueRows.open();
-    let shown = request.kept;
-    let stream = {};
+    let shown = request.kept, stream = {};
     let value: DashboardDayState = { request, stream, day: loadingWith(shown), connection: { state: "connecting" }, rows, refresh, subscribePublications, ...queueRows.read };
     let opened = false;
     const owns = (): boolean => active && activeRequest.current === request;
