@@ -95,12 +95,20 @@ async function drainLogout(f: Awaited<ReturnType<typeof fixture>>) {
   return run;
 }
 
-it("pauses a never-claimed queued run on logout instead of cancelling it", async () => {
+it.each(["shutdown", "sign-out"] as const)("records %s when pausing a queued run", async origin => {
   const f = await fixture();
   try {
     enqueueQueuedRun(f);
-    const run = await drainLogout(f);
+    const pool = heldPool([]); pool.release();
+    const activity = composeProfileActivity({ ...f.input, supervisor: pool.pool });
+    if (origin === "shutdown") activity.requestShutdown(f.profileId);
+    else activity.requestCancellation(f.profileId);
+    await activity.awaitCancellation();
+    assert.equal(activity.hasUnquiescedWork(f.profileId), false);
+    const run = f.context.database.authority.runs.get(QUEUED_RUN.envelope.runId); assert.ok(run);
     assert.equal(run.lifecycle.state, "queued"); assert.equal(run.pause?.state, "paused");
+    const pause = run.pause; assert.ok(pause);
+    assert.equal(Reflect.get(pause, "origin"), origin);
   } finally { await f.cleanup(); }
 });
 
