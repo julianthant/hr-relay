@@ -191,13 +191,12 @@ function listDelegationInvocations(connection: JournalConnection, parentRunId: s
           ?.filter(other => other.operation === "delegation-invocation").length !== 1)) throw new Error("delegation-invocation-ambiguous");
         return lifecycleCommandFromRow(entry.row);
       });
-    const rows = connection.prepare(`SELECT candidate.*, CASE WHEN ? THEN EXISTS (SELECT 1 FROM commands other
-          WHERE other.family='run-lifecycle' AND other.id<>candidate.id
-            AND json_extract(other.request_json,'$.operation')='delegation-invocation'
-            AND json_extract(other.request_json,'$.request.manifestId')=json_extract(candidate.request_json,'$.request.manifestId')
-        ) ELSE 0 END AS ambiguous FROM commands candidate WHERE candidate.family='run-lifecycle'
-          AND json_extract(candidate.request_json,'$.operation')='delegation-invocation' AND json_extract(candidate.request_json,'$.request.runId')=?
-        ORDER BY candidate.id`).all(Number(checked), parentRunId);
+    const rows = connection.prepare(`WITH invocations AS NOT MATERIALIZED (SELECT * FROM commands
+          WHERE family='run-lifecycle' AND json_extract(request_json,'$.operation')='delegation-invocation')
+        SELECT candidate.*, CASE WHEN ? THEN EXISTS (SELECT 1 FROM invocations other WHERE other.id<>candidate.id
+          AND json_extract(other.request_json,'$.request.manifestId')=json_extract(candidate.request_json,'$.request.manifestId')
+        ) ELSE 0 END AS ambiguous FROM invocations candidate
+        WHERE json_extract(candidate.request_json,'$.request.runId')=? ORDER BY candidate.id`).all(Number(checked), parentRunId);
     return rows.map(row => {
       const { ambiguous, ...candidate } = InvocationMatchRowSchema.parse(row);
       if (ambiguous === 1) throw new Error("delegation-invocation-ambiguous");
