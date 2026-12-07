@@ -388,6 +388,7 @@ export function workerPauseCommandId(workerId: string, run: Pick<RunRecord, "env
 export function resumeDelegatedDescendants(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: CommandRequest, parentRunId: string): VersionChange[] {
   return repositories.runs.listChildren(parentRunId).flatMap(child => {
     const { envelope: { runId }, lifecycle, cancelRequested, pause, version } = child;
+    repositories.dependencies.lifecycleEdgeForChild(parentRunId, runId);
     const resumable = pause !== undefined && lifecycle.state !== "terminal" && lifecycle.state !== "parked-write" && cancelRequested !== true
       && !repositories.commands.listRunPauses(runId).some(source => lifecycleCommandId("operator-pause", source.commandId) === pause.commandId)
       && !repositories.workerSlots.list().some(slot => workerPauseCommandId(slot.workerId, child) === pause.commandId)

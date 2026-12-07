@@ -185,7 +185,7 @@ function dispatchActive(
               : lifecycleCommandId("operator-pause", request.commandId),
             ...request.target,
           }));
-          const descendants = request.type === "resume" && repositories.commands.parentId(request.commandId) === null
+          const descendants = request.type === "resume" && repositories.commands.parentId(request.commandId) === null && !request.source.startsWith("assistant") && repositories.assistantAuthorization.actionByCommand(request.commandId) === undefined
             ? resumeDelegatedDescendants(dependencies, repositories, request, next.envelope.runId) : [];
           const changes = [{ target: runTarget(next.envelope.runId), before: current.version, after: next.version }, ...descendants];
           return applied(request, changes.map(change => change.target), changes);

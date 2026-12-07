@@ -80,7 +80,7 @@ async function delegatedBatch() {
     return claimed.run;
   };
   return { rootId, cascadeId, independentId, run, pause, operator, step, claimNext, workerId: delegated.claim.workerId,
-    lifecycle: execution.lifecycle, commands: database.authority.commands, kernel: execution.kernel };
+    lifecycle: execution.lifecycle, runs: database.authority.runs, commands: database.authority.commands, kernel: execution.kernel };
 }
 
 describe("Resume on a batch root clears its delegated children's restart pauses", () => {
@@ -152,6 +152,35 @@ describe("Resume on a batch root clears its delegated children's restart pauses"
     assert.equal(batch.run(batch.cascadeId).version, held.version);
     assert.ok(result.state === "applied" && !result.affectedTargets.some(target =>
       target.family === "run" && target.runId === batch.cascadeId));
+  });
+
+  it("a confirmed Assistant Resume changes only the run it named", async () => {
+    const batch = await delegatedBatch();
+    for (const runId of [batch.rootId, batch.cascadeId]) batch.pause(runId, randomUUID());
+
+    const result = batch.kernel.execute({ commandId: randomUUID(), requestedAt: NOW, requestedBy: "local-operator", source: "assistant",
+      family: "run", type: "resume", target: { runId: batch.rootId, expectedVersion: batch.run(batch.rootId).version } });
+
+    assert.ok(result.state === "applied", JSON.stringify(result));
+    assert.deepEqual(result.affectedTargets, [{ family: "run", runId: batch.rootId }]);
+    assert.equal(batch.run(batch.rootId).pause, undefined);
+    assert.equal(batch.run(batch.cascadeId).pause?.state, "paused");
+  });
+
+  it("refuses the whole batch Resume when a paused child's link to its parent cannot be proved", async () => {
+    const batch = await delegatedBatch();
+    const member = batch.run(batch.independentId);
+    const foreignId = randomUUID();
+    const foreign = { envelope: { ...member.envelope, runId: foreignId, itemId: deriveItemId(member.envelope.workflow, "10899999"),
+      traceId: `${member.envelope.traceId.slice(0, -4)}ffff` }, input: member.input, lifecycle: { state: "queued" },
+    claimGeneration: 0, version: 1, createdAt: member.createdAt, updatedAt: member.updatedAt };
+    assert.equal(batch.runs.enqueue(foreign).state, "inserted");
+    for (const runId of [batch.rootId, batch.cascadeId, foreignId]) batch.pause(runId, randomUUID());
+    const before = [batch.rootId, batch.cascadeId, foreignId].map(runId => batch.run(runId));
+
+    assert.throws(() => batch.operator("resume", batch.rootId), /delegation-child-membership-unavailable/u);
+
+    assert.deepEqual([batch.rootId, batch.cascadeId, foreignId].map(runId => batch.run(runId)), before);
   });
 
   it("keeps exact-membership bulk Resume outcomes independent of each other", async () => {
