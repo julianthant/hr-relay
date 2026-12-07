@@ -171,6 +171,7 @@ export function createDashboardClient(input: Readonly<{
         }
         return state;
       };
+      // The Web Lock holds other tabs until the successor proof is published to origin storage.
       return rotating ? settle() : withProofLock(settle);
     };
     try { return await (rotating ? withProofLock(dispatch) : dispatch()); }

@@ -169,8 +169,9 @@ it("logs population failure metadata without retaining the caught value and serv
   assert.equal(diagnostic.payload.event.reason, "operation-failed");
   assert.equal(diagnostic.payload.event.route, "/api/v1/reports/activity/population");
   const correlationId = diagnostic.payload.event.correlationId;
-  assert.ok(events.some(row => row.payload.kind === "debug" && row.payload.event.reason === "request-cause"
-    && row.payload.event.code === "ERR_SQLITE_ERROR" && row.payload.event.correlationId === correlationId));
+  const causeIndex = events.findIndex(row => row.payload.kind === "debug" && row.payload.event.reason === "request-cause"
+    && row.payload.event.code === "ERR_SQLITE_ERROR" && row.payload.event.correlationId === correlationId);
+  assert.ok(causeIndex > events.indexOf(diagnostic), "the correlated cause must follow the visible request outcome");
   assert.equal(JSON.stringify(diagnostic).includes(detail), false);
 });
 
