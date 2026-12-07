@@ -295,7 +295,7 @@ dispatches bypass the draft limit.
 Select the union for mixed changes. Development uses fast affected integration selection when integration applies. Drafts select only affected unit files among the test suites. Staging PRs from `development` execute the portable plan plus perf and smoke.
 Hotfix and manual releases also select native work. Production accepts `staging` and `hotfix/*` pull request heads. Operator manual releases select all routine
 native suites. Machine-readable docs count as configuration. Release authorization belongs to the
-root check rules. Protected branch pushes do not repeat CI, except that a push to `development` runs the affected tests its merged head's fast run did not schedule.
+root check rules. Protected branch pushes do not repeat CI, except that a push to `development` runs every eligible affected test of its first-parent merge delta.
 
 All three event entries use per-PR/manual-branch workflow concurrency with cancellation enabled;
 Development metadata runs in a separate group from fast checks, so edits do not cancel fast checks. New pushes supersede older runs for the

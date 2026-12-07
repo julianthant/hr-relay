@@ -317,6 +317,18 @@ describe("merge delta tests", () => {
     expect(planMergeDelta(root, head, head)).toEqual([]);
   });
 
+  it("drops a path the merged tree excludes and keeps the eligible path beside it", () => {
+    const { root, write, commit } = fixture();
+    write("src/source.ts", "export const value = 1;");
+    write(name("kept"), 'import "../src/source.js";');
+    const base = commit();
+    write(native, `import "${relative(dirname(native), "src/source.js")}";`);
+    write("src/source.ts", "export const value = 2;");
+    const head = commit();
+
+    expect(planMergeDelta(root, base, head)).toEqual([[name("kept")]]);
+  });
+
   it("packs the delta into shards of the timing budget", () => {
     const { root, write, commit } = fixture({ [name("a")]: 250, [name("b")]: 250, [name("c")]: 40 });
     for (const letter of "abc") write(name(letter), "");
