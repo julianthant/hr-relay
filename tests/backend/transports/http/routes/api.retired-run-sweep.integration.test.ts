@@ -47,7 +47,7 @@ const INPUT_ID = "10611004";
 const SENTINELS = /sweepsentinel|retired-sweep-workflow|10611004/iu;
 const DAY = searchPartitionDay(new Date(NOW));
 const APPLIED_GATE = uuidOf(931), REFUSED_GATE = uuidOf(932), RETIRED_WORKER = uuidOf(935), REGISTERED_WORKER = uuidOf(936);
-const REGISTERED_RESUME = uuidOf(948);
+const PAUSE_REGISTERED = uuidOf(948), REGISTERED_RESUME = uuidOf(949);
 const REGISTERED_GATE = "registered-fixture-gate";
 const REGISTERED_BUNDLE = uuidOf(941), RETIRED_BUNDLE = uuidOf(942);
 const BULK_COMMAND = uuidOf(943);
@@ -66,11 +66,6 @@ const UNREACHED_BY_FIXTURE: Readonly<Record<string, string>> = {
 function workerCommand(commandId: string, workflowId: string) {
   return { commandId, requestedAt: NOW, requestedBy: "local-operator", source: "dashboard", family: "worker-browser", type: "plan-worker-count",
     target: { workflowId, expectedVersion: 0 }, payload: { desiredWorkers: 1 } };
-}
-
-function resumeCommand(commandId: string, runId: string, expectedVersion: number) {
-  return { commandId, requestedAt: NOW, requestedBy: "local-operator", source: "dashboard", family: "run", type: "resume",
-    target: { runId, expectedVersion } } as const;
 }
 
 function gateCommand(commandId: string, runId: string) {
@@ -164,11 +159,6 @@ function seedMixedRuns(database: import("../../../../../src/backend/storage/sqli
       repositories.commandAudits.insert({ auditId: uuidOf(auditId), request, completedAt: NOW, versionChanges: [], affectedDependencyIds: [],
         result: { state: "rejected", commandId, code: "invalid-state", message: "The pool plan changed" } });
     }
-    const resume = resumeCommand(REGISTERED_RESUME, registered.envelope.runId, registered.version);
-    repositories.commands.insert(resume);
-    repositories.commandAudits.insert({ auditId: uuidOf(949), request: resume, completedAt: NOW,
-      versionChanges: [{ target: { family: "run", runId: registered.envelope.runId }, before: registered.version, after: registered.version + 1 }],
-      affectedDependencyIds: [], result: { state: "applied", commandId: REGISTERED_RESUME, affectedTargets: [{ family: "run", runId: registered.envelope.runId }] } });
     admitFixtureSlot(repositories, RETIRED_WORKFLOW, 1, NOW);
   });
   const timeline = createTimelineEmitter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
@@ -336,6 +326,19 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
     const match = SENTINELS.exec(body);
     if (match !== null) leaks.push(`${where} (${String(status)}) serves "${match[0]}"`);
   };
+
+  const operate = async (commandId: string, type: "pause" | "resume") => {
+    const expectedVersion = database.authority.runs.get(registered.envelope.runId)?.version;
+    assert.ok(expectedVersion !== undefined);
+    const response = await fetch(`${origin}/api/v1/commands`, { method: "POST", headers: { origin, "content-type": "application/json" },
+      body: JSON.stringify({ commandId, requestedAt: NOW, requestedBy: LOCAL_OPERATOR_ACTOR_ID, source: "dashboard", family: "run", type,
+        target: { runId: registered.envelope.runId, expectedVersion } }) });
+    const body = await response.text();
+    assert.equal(response.status, 200, `${type} answers: ${body.slice(0, 300)}`);
+    assert.match(body, /"state":"applied"/u, `${type} applies: ${body.slice(0, 300)}`);
+  };
+  await operate(PAUSE_REGISTERED, "pause");
+  await operate(REGISTERED_RESUME, "resume");
 
   const notices = [
     { kind: "gate-opened", runId: retiredRunId, workflowId: RETIRED_WORKFLOW, gateId: GATE },
