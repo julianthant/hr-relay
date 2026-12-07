@@ -328,10 +328,10 @@ it("does not report a missing completion receipt for queued or dry-run success",
 it("scans only runs that can notify and keeps the notification set for every run state", async () => {
   const f = await fixture();
   try {
-    const queued = seedRun(f, runRecordOf({ seed: 93, lifecycle: { state: "queued" } }));
     const parked = seedRun(f, runRecordOf({ seed: 94, lifecycle: { state: "parked-gate", gateId: "confirm", parkedAt: f.clock.now().toISOString(), resumeAt: "collect" } }));
     const done = seedPersonLookupExitRun(f.db).run;
     f.db.authority.evidenceReceipts.insert(receiptOf(done, 8));
+    const queued = seedRun(f, runRecordOf({ seed: 93, lifecycle: { state: "queued" } }));
     const listed = f.db.authority.runs.listNotificationSourcePage({ offset: 0, limit: 100 }).map(run => run.envelope.runId).sort();
     expect(listed).toEqual([parked.envelope.runId, done.envelope.runId].sort());
     expect(listed).not.toContain(queued.envelope.runId);
