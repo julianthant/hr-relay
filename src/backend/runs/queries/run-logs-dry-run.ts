@@ -39,7 +39,7 @@ function stageState(step: PreviewStep): "exercised" | "unavailable" | "skipped" 
   return step.state === "unavailable" ? "unavailable" : "exercised";
 }
 
-function stageDetail(step: PreviewStep, node: RuntimeNode | undefined, stopped: ReadonlySet<string>): string {
+function stageDetail(step: PreviewStep, node: RuntimeNode | undefined, stopped: ReadonlySet<string | undefined>): string {
   switch (step.state) {
     case "delegation-preview": return "Previewed child changes without saving.";
     case "publication-preview": return "Prepared and checked without saving.";

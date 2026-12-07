@@ -165,7 +165,7 @@ it("emergency-contact/exact-existing-effect — uses actual protected presence a
   assert.ok(f.ports.every(port => !port.actions.some(action => /^(fill|demote|add)/u.test(action))));
   f.assertNoWrites();
 });
-it("emergency-contact/already-present-logs — Logs count a satisfied UCPath Save and OnBase Import as done and name the system", async () => {
+it("Logs count a satisfied UCPath Save and OnBase Import as done and name the system", async () => {
   const rows = UcpathContactPageSnapshotSchema.parse(fixture.page).rows;
   rows[0] = { ...rows[0], primary: false };
   rows[1] = { ...matchingPrimaryRow("United States"), rowIndex: 1 };

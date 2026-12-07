@@ -128,7 +128,7 @@
     "src/backend/runs/queries/run-detail/receipts-failures.ts": 2,
     "src/backend/runs/queries/run-detail/typed-values.ts": 1,
     "src/backend/runs/queries/run-detail/ucpath-findings.ts": 1,
-    "src/backend/runs/queries/run-logs.ts": 4,
+    "src/backend/runs/queries/run-logs.ts": 3,
     "src/backend/runs/queries/run-retry.ts": 2,
     "src/backend/runs/queries/run-timeline-compatibility.ts": 2,
     "src/backend/runs/queries/search.ts": 1,
