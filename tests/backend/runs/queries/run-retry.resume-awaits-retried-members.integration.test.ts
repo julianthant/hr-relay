@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { afterEach, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, it, vi } from "vitest";
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
 import { createApplicationLifecycle } from "../../../../src/backend/runs/lifecycle/application-lifecycle.js";
 import { childExecutionParallelRoot as root, childExecutionParallelModules as modules, childWaitModules } from "../../../support/fixtures/child-execution-workflows.js";
@@ -56,6 +57,35 @@ it("withholds Resume with its catalogued reason while a retried member runs and 
   assert.ok(settled.actions.some(action => action.kind === "command" && action.command === "resume"));
   assert.deepEqual(settled.liveMessage, { state: "present", value: "Pause recorded. Resume to continue." });
   assert.equal(command("resume", middleId).state, "applied");
+});
+
+it("reads only related lifecycle commands when checking whether a paused parent can resume", async () => {
+  const { f, resumeUnavailable } = await pausedParentWithRetriedMember();
+  const unrelated = f.execution.start(root.descriptor, { emplId: "10800001", text: "parallel", mode: "ok" }, { dryRun: true });
+  const unrelatedOrigin = f.database.authority.lifecycleJournal.findRunOrigin(unrelated.envelope.runId);
+  assert.ok(unrelatedOrigin);
+  f.database.dashboard.summaryWorkflows();
+
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
+  const prepare = DatabaseSync.prototype.prepare;
+  const returnedCommandIds = new Set<unknown>();
+  const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function(this: DatabaseSync, sql: string) {
+    const statement = prepare.call(this, sql);
+    if (/\bAS lookup_json\b/u.test(sql)) {
+      const all = statement.all.bind(statement);
+      vi.spyOn(statement, "all").mockImplementation((...parameters) => {
+        const rows = all(...parameters);
+        for (const row of rows) returnedCommandIds.add(row.id);
+        return rows;
+      });
+    }
+    return statement;
+  });
+  try {
+    assert.equal(resumeUnavailable(), true);
+    assert.ok(returnedCommandIds.size > 0);
+    assert.ok(!returnedCommandIds.has(unrelatedOrigin.commandId));
+  } finally { spy.mockRestore(); }
 });
 
 it("drops the retry wait reason while a Stop waits on the claimed retried member", async () => {
