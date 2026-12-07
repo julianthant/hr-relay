@@ -3,8 +3,7 @@ import { delegationChildInputFingerprint } from "../../../models/workflow/delega
 import { valueFreeProtectedData } from "../../../models/write-safety/protected-input.js";
 import { OcrApprovalReferenceSchema, OcrResultSchema } from "../../../models/workflows/ocr/result.js";
 import { OcrCanonicalInputSchema } from "../../../models/workflows/ocr/input.js";
-import { PreManualOcrReviewCheckpointSchema, RetainedOcrReviewSeedSchema, RetainedOcrArtifactRosterSeedSchema,
-  type OcrReviewSeed } from "../../../models/workflows/ocr/review-seed.js";
+import { PreManualOcrReviewCheckpointSchema, RetainedOcrReviewSeedSchema, RetainedOcrArtifactRosterSeedSchema, type OcrReviewSeed } from "../../../models/workflows/ocr/review-seed.js";
 import { OcrPageWorkflowInputSchema } from "../../../models/workflows/ocr-page/input.js";
 import { ReadOcrReviewSeed } from "../../../models/workflows/ocr/read-review-seed.js";
 import { DelegationRefreshRequestSchema } from "../../storage/sqlite/delegation-contracts.js";
@@ -327,6 +326,7 @@ export function readOcrQueueMembers(repositories: AuthorityRepositories, reader:
   return readOcrRecordPresentation(repositories,reader,runId,resolve,true);
 }
 
+/** The person's row opens the logs of a delegated child that needs an operator decision. */
 function heldMemberChild(repositories: AuthorityRepositories, member: RunRecord) {
   if (member.lifecycle.state === "terminal") return undefined;
   for (const { group } of repositories.dependencies.groups(member.envelope.runId)) for (const child of group.children) {
