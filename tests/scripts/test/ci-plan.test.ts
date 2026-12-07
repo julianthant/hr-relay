@@ -346,7 +346,7 @@ describe("filing past-cap Bugs", () => {
       bugs, summary,
       create: async bug => {
         calls.push(bug.body);
-        const status = statuses[bug.body === "Bug creation was rejected." ? "summary" : bug.body]?.shift() ?? 201;
+        const status = statuses[bug.title === summary.title ? "summary" : bug.body]?.shift() ?? 201;
         if (status === 201) created.push(bug);
         return { status, retryAfterSeconds: status === 403 ? 2 : undefined };
       },
