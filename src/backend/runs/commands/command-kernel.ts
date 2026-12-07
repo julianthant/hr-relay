@@ -29,7 +29,7 @@ import { executeResolveGate } from "./gate-command.js";
 import { executeIntake, type IntakeProjectionResolver } from "./intake-commands.js";
 import { executeNotification, notificationCommandReceipt } from "./notification-commands.js";
 import { lifecycleRun, requireDescriptorMatchesEnvelope, requireOcrReviewDescriptor, requireRun, requireStoredRunWorkflow, type WorkflowDescriptorResolver } from "./run-command-context.js";
-import { executeBump, executeCancel, executeDelete, executePresentation, executeRetry } from "./run-lifecycle-commands.js";
+import { applicationPauseCommandId, executeBump, executeCancel, executeDelete, executePresentation, executeRetry, resumeDelegatedDescendants } from "./run-lifecycle-commands.js";
 import { executeSettings, executeSettingsCommand, type SettingsApplicationExecutor, type SettingsCommitted } from "./settings-command.js";
 import { executeStartRun, readStartPlan, type RunConfigIdentity } from "./start-command.js";
 import { requiresOcrForStart } from "../start/ocr-readiness.js";
@@ -78,15 +78,12 @@ export interface CommandKernelDependencies {
   readonly assistantRevalidate?: (command: CommandRequest) => void;
   readonly failureResolution?: Readonly<{execute:typeof executeFailureResolution}>;
   readonly commandNotices?: Pick<NotificationInbox, "record">;
-
-
 }
 
 export interface CommandKernel {
   assistantAvailability(): ReturnType<typeof commandAssistantAvailability>;
   assistantManifest(): z.infer<typeof AssistantActionManifestSchema>;
   execute(input: unknown, parentCommandId?: string): CommandResult;
-
   executeStart(input: unknown): Promise<CommandResult>;
   executeWorkerPool(input: unknown, planOnly?: boolean): Promise<CommandResult>;
   executeAssistantModelPreference(input: unknown): Promise<CommandResult>;
@@ -139,7 +136,7 @@ function dispatchActive(
         if (run.lifecycle.state === "parked-write") continue;
         requireStoredRunWorkflow(dependencies, request, run);
         const next = lifecycleRun(request, dependencies.lifecycle.pause({
-          commandId: lifecycleCommandId("application-pause", { commandId: request.commandId, runId: run.envelope.runId }),
+          commandId: applicationPauseCommandId(repositories, request, run),
           runId: run.envelope.runId, expectedVersion: run.version,
         }));
         changes.push({ target: runTarget(run.envelope.runId), before: run.version, after: next.version });
@@ -188,7 +185,10 @@ function dispatchActive(
               : lifecycleCommandId("operator-pause", request.commandId),
             ...request.target,
           }));
-          return applied(request, [runTarget(next.envelope.runId)], [{ target: runTarget(next.envelope.runId), before: current.version, after: next.version }]);
+          const descendants = request.type === "resume" && current.envelope.parent === undefined && current.pause !== undefined && repositories.commands.parentId(request.commandId) === null && !request.source.startsWith("assistant") && repositories.assistantAuthorization.actionByCommand(request.commandId) === undefined
+            ? resumeDelegatedDescendants(dependencies, repositories, request, { parentRunId: next.envelope.runId, rootPauseId: current.pause.commandId }) : [];
+          const changes = [{ target: runTarget(next.envelope.runId), before: current.version, after: next.version }, ...descendants];
+          return applied(request, changes.map(change => change.target), changes);
         }
         case "retry":
           repositories.runtimeConfig.requireSettingsCurrent();
