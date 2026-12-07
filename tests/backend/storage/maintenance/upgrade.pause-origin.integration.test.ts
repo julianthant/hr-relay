@@ -106,6 +106,10 @@ it.each([
   const oldSnapshot = backup.prepare("SELECT * FROM run_results").get();
   assert.ok(oldSnapshot);
   assert.throws(() => runSettlementContext(oldSnapshot));
+  const priorPause = runSettlementContext(oldSnapshot, manifest.schemaVersion).pause;
+  assert.ok(priorPause);
+  assert.equal(priorPause.state, "paused");
+  assert.equal(Object.hasOwn(priorPause, "origin"), false);
   {
     using readback = new DatabaseSync(world.authorityPath);
     assert.deepEqual(retainedEvidence(readback), evidence);

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { confirmationPublicationFromRow, reconstructConfirmedOperation, type ConfirmationPublication } from "../../../models/events/confirmed-operation.js";
 import { timelineAppendContent, timelineCheckpointReference, type TimelineAppend } from "../../../models/events/timeline.js";
 import { completionFromAuthorization } from "../../../models/run/completion.js";
-import { PredecessorRunRecordSchema, type PredecessorRunRecord } from "../../../models/run/record.js";
+import type { PredecessorRunRecord } from "../../../models/run/record.js";
 import { RunResultRecordSchema, createRunTerminalEvidenceResult, deriveTerminalFailureDigest, terminalEvidenceResult, type RunResultRecord } from "../../../models/run/result.js";
 import { CanonicalCrashRecoveryRequestSchema } from "../../../models/run/worker.js";
 import { AuthorityCommandAuditRecordSchema, AuthorityCommandRecordSchema, RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema } from "../../../rules/commands/commands.js";
@@ -298,7 +298,7 @@ export function assertRefreshedReceiptSettlement(database: DatabaseSync, record:
   if (database.prepare("SELECT 1 FROM run_results WHERE run_id=? AND settlement_version<? LIMIT 1").get(record.runId,version) === undefined) return;
   const raw = readRunSettlementRow(database,record.runId,version);
   if (raw === undefined) throw authorityIntegrityError("receipt-settlement-unavailable");
-  const run = schemaVersion < BUILD_ID_ENVELOPE_SCHEMA_VERSION ? runSettlementContext(raw, PredecessorRunRecordSchema) : runSettlementContext(raw);
+  const run = runSettlementContext(raw, schemaVersion);
   if (record.receiptId !== deriveEvidenceReceiptId(record.runId,record.attempt,version)
     || record.workflowId !== run.envelope.workflow || record.traceId !== run.envelope.traceId || record.attempt !== run.envelope.attempt
     || record.descriptorFingerprint !== run.envelope.contractFingerprint || record.configFingerprint !== run.envelope.configFingerprint
@@ -326,7 +326,7 @@ export function assertTerminalEvidenceOwner(database: DatabaseSync, record: RunR
       runResults: { getSettlement: (runId, version) => {
         const row = readRunSettlementRow(database,runId,version);
         if (row === undefined) return undefined;
-        const result = RunResultRecordSchema.parse(nativeOrdinaryRecordFromRow("run_results",row,schemaVersion)), terminal = schemaVersion < BUILD_ID_ENVELOPE_SCHEMA_VERSION ? runSettlementContext(row, PredecessorRunRecordSchema) : runSettlementContext(row);
+        const result = RunResultRecordSchema.parse(nativeOrdinaryRecordFromRow("run_results",row,schemaVersion)), terminal = runSettlementContext(row, schemaVersion);
         assertTerminalEvidenceOwner(database,result,read,terminal,path,schemaVersion);
         return { run: terminal, result };
       } },

@@ -670,7 +670,9 @@ preserves existing chats and messages. A chat with no queue history starts with 
 Schema 59 promotes each spreadsheet's selected content, preserves its Sync key witnesses and retires the named snapshot and revision history tables. The stopped upgrade refuses unsettled workbook operations and lists the ID and state of each active run with a historical spreadsheet reference. Settle the listed runs in the existing dashboard before upgrading. Terminal run references and settled workbook operation receipts keep their original bytes.
 
 Schema 60 records why a run was paused. The stopped upgrade marks existing pauses as operator
-pauses so they stay held after startup.
+pauses so they stay held after startup. It also marks pauses embedded in retained terminal
+snapshots, including those in isolated history. The upgrade restores the terminal snapshot's
+immutability trigger in the same transaction. Result payloads and command audits keep their bytes.
 
 Schema 58 admits the original write intent and confirmation publication IDs on a checkpoint that reuses a committed write. The stopped upgrade preserves existing checkpoint and receipt bytes.
 Before an upgrade from a supported split-log schema, stopped backup sealing verifies the copied log pair against the predecessor authority. Ordinary backup sealing checks the current schema.
