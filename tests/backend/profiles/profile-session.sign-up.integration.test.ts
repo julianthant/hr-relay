@@ -4,9 +4,12 @@ import { BOUND_FIXTURE_SIGN_IN, readyProfileOnboarding, syntheticOnboardingDuo, 
 import { createProfileSessionWorld } from "../../support/helpers/backend/profile-session-world.js";
 
 it.each(["Finish", "Cancel"] as const)("keeps sign-up unpublished and preserves its draft while %s waits for browser closure", async action => {
-  const world = await createProfileSessionWorld();
-  onTestFinished(() => world.close());
   const closing = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const world = await createProfileSessionWorld();
+  onTestFinished(() => {
+    release.resolve();
+    return world.close();
+  });
   const session = world.open({ onboardingDuo: {
     ...syntheticOnboardingDuo(),
     async closeBrowser() {
