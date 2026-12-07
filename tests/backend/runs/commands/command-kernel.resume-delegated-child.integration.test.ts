@@ -406,7 +406,16 @@ describe("Resume on a batch root clears its delegated children's restart pauses"
     } });
     assert.ok(claimed.state === "applied" && "run" in claimed);
     assert.equal(claimed.run.envelope.runId, retried.envelope.runId);
-    assert.equal(claimed.run.lifecycle.state, "running");
+    const claim = { workerId, claimGeneration: claimed.run.claimGeneration };
+    const now = clock.now().toISOString();
+    let active = claimed.run;
+    for (const state of ["validating", "running"] as const) {
+      active = requireLifecycleApplied(execution.lifecycle.workerTransition({
+        commandId: randomUUID(), runId: active.envelope.runId, expectedVersion: active.version, claim,
+        lifecycle: { state, workerId, claimedAt: now, heartbeatAt: now },
+      }));
+    }
+    assert.equal(active.lifecycle.state, "running");
     const paused = run(retryOwnerId);
     assert.equal(paused.pause?.state, "paused");
 
