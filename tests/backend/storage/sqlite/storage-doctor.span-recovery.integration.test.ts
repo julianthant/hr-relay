@@ -9,7 +9,6 @@ import { dirname, join } from "node:path";
 import { DatabaseSync, StatementSync } from "node:sqlite";
 import { describe, it, vi } from "vitest";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
-import { AuthorityDatabase as RealAuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { SpanAuthorityRunRootSchema, doctorAuthorityStorage } from "../../../../src/backend/storage/sqlite/index.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import {
@@ -386,9 +385,9 @@ describe("fail-closed degraded boot and read-only doctor", () => {
       replacement.prepare("UPDATE database_states SET authority_generation=authority_generation+1,updated_at=?,search_state='invalid',search_generation=NULL WHERE id=1").run(NOW);
       replacement.exec("COMMIT");
     } finally { replacement.close(); }
-    const inspectSpanAuthority = RealAuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly.bind(RealAuthorityDatabase);
+    const inspectSpanAuthority = AuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly.bind(AuthorityDatabase);
     let restoredOriginal = false;
-    const probe = vi.spyOn(RealAuthorityDatabase.stopped, "inspectSpanRunAuthorityReadOnly").mockImplementation(
+    const probe = vi.spyOn(AuthorityDatabase.stopped, "inspectSpanRunAuthorityReadOnly").mockImplementation(
       (admission, path, runIds, busyTimeoutMs) => {
         const snapshot = inspectSpanAuthority(admission, path, runIds, busyTimeoutMs);
         if (runIds.length > 0) {
