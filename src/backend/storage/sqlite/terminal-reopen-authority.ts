@@ -1,45 +1,36 @@
 import type { RunQueuedWire, SpanEventWire } from "../../../models/events/types.js";
-import type { readDelegationRefreshCommands } from "./authority-run-evidence.js";
-import { DelegationRefreshRequestSchema } from "./delegation-contracts.js";
+import type { readTerminalReopenEvidence } from "./delegation-refresh-rows.js";
 
-type TerminalReopen = Readonly<{ recordedAtMs: number; claimGeneration: number }>;
-export type TerminalReopens = ReadonlyMap<string, readonly TerminalReopen[]>;
+type TerminalReopenEvidence = ReturnType<typeof readTerminalReopenEvidence>;
+type TerminalReopenGrant = Readonly<{ appliedVersion: number; claimGeneration: number; closedAtMs: number; closedClaimGeneration: number | undefined }>;
+export type TerminalReopens = ReadonlyMap<string, readonly TerminalReopenGrant[]>;
+export type ClosedRunSegment = Readonly<{ endedAtMs: number; claimGeneration: number | undefined }>;
+type SpanEvent = Exclude<SpanEventWire, RunQueuedWire>;
 
-function terminalReopensOf(commands: ReturnType<typeof readDelegationRefreshCommands>): TerminalReopen[] {
-  return commands.flatMap((command) => {
-    const request = DelegationRefreshRequestSchema.parse(command.request);
-    return request.phase === "admit" && request.previous.kind === "terminal"
-      ? [{ recordedAtMs: Date.parse(command.recordedAt), claimGeneration: request.claimGeneration }] : [];
-  }).sort((left, right) => left.recordedAtMs - right.recordedAtMs);
+function terminalReopenGrants(evidence: TerminalReopenEvidence): TerminalReopenGrant[] {
+  return evidence.flatMap(({ request, audit, closed }) => {
+    if (request.phase !== "admit" || request.previous.kind !== "terminal" || closed?.lifecycle.state !== "terminal") return [];
+    const applied = audit?.result.kind === "run" && audit.result.runId === request.runId
+      && audit.result.appliedVersion === request.expectedVersion + 1 && request.previous.appliedVersion <= request.expectedVersion;
+    return applied ? [{ appliedVersion: audit.result.appliedVersion, claimGeneration: request.claimGeneration,
+      closedAtMs: Date.parse(closed.lifecycle.endedAt), closedClaimGeneration: closed.completion?.claim.claimGeneration }] : [];
+  }).sort((left, right) => left.appliedVersion - right.appliedVersion);
 }
 
-export function loadTerminalReopens(memo: Map<string, readonly TerminalReopen[]>, event: Exclude<SpanEventWire, RunQueuedWire>,
-  pending: TerminalReopen[], refreshes?: (runId: string) => ReturnType<typeof readDelegationRefreshCommands>): void {
-  if (refreshes === undefined || event.t !== "span.ended" || event.kind !== "run" || memo.has(event.runId)) return;
-  const loaded = terminalReopensOf(refreshes(event.runId));
-  memo.set(event.runId, loaded);
-  pending.push(...loaded);
+export function loadTerminalReopens(memo: Map<string, readonly TerminalReopenGrant[]>, event: SpanEvent,
+  read?: (runId: string) => TerminalReopenEvidence): void {
+  if (read === undefined || event.t !== "span.ended" || event.kind !== "run" || memo.has(event.runId)) return;
+  memo.set(event.runId, terminalReopenGrants(read(event.runId)));
 }
 
-export function pendingTerminalReopens(reopens: TerminalReopens, runId: string): TerminalReopen[] {
-  return [...reopens.get(runId) ?? []];
-}
-
-function claimGenerationOf(event: Exclude<SpanEventWire, RunQueuedWire>, rootPrefix: string): number | undefined {
-  if (event.t === "run.claimed" || (event.t === "span.ended" && event.kind === "run")) return event.claimGeneration;
-  const path = "spanPath" in event && event.spanPath.startsWith(rootPrefix) ? event.spanPath.slice(rootPrefix.length) : "";
-  const generation = /^[^/#]+#([1-9]\d*)\.[1-9]\d*(?:\/|$)/u.exec(path)?.[1];
-  return generation === undefined ? undefined : Number(generation);
-}
-
-export function consumeTerminalReopen(pending: TerminalReopen[], window: Readonly<{ endedAtMs: number; eventAtMs: number }>,
-  event: Exclude<SpanEventWire, RunQueuedWire>, rootPrefix: string): boolean {
-  if ((event.t === "span.started" || event.t === "span.ended") && event.kind === "task") return false;
-  const index = pending.findIndex(reopen => reopen.recordedAtMs >= window.endedAtMs && reopen.recordedAtMs <= window.eventAtMs);
-  const reopen = pending[index];
-  if (reopen === undefined) return false;
-  const generation = claimGenerationOf(event, rootPrefix);
-  if (generation !== undefined && generation <= reopen.claimGeneration) return false;
-  pending.splice(0, index + 1);
-  return true;
+export function consumeTerminalReopen(reopens: TerminalReopens, consumed: Set<number>, closed: ClosedRunSegment | undefined,
+  event: SpanEvent): "reopened" | "cancelled" | undefined {
+  if (closed === undefined) return undefined;
+  const grant = (reopens.get(event.runId) ?? []).find(candidate => !consumed.has(candidate.appliedVersion)
+    && candidate.closedAtMs === closed.endedAtMs && candidate.closedClaimGeneration === closed.claimGeneration);
+  if (grant === undefined) return undefined;
+  const outcome = event.t === "run.claimed" && event.claimGeneration !== undefined && event.claimGeneration > grant.claimGeneration ? "reopened"
+    : event.t === "span.ended" && event.kind === "run" && event.claimGeneration === undefined && event.outcome === "cancelled" ? "cancelled" : undefined;
+  if (outcome !== undefined) consumed.add(grant.appliedVersion);
+  return outcome;
 }

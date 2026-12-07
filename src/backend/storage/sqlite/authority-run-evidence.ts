@@ -28,6 +28,7 @@ import { CommandAuditIdSchema, FailureIdSchema, PositiveIntSchema, RunIdSchema }
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import { authenticateDelegationRefresh } from "./delegation-refresh.js";
+import { readDelegationRefreshRecords } from "./delegation-refresh-rows.js";
 import { BUILD_ID_ENVELOPE_SCHEMA_VERSION, CURRENT_AUTHORITY_SCHEMA_VERSION, WORKER_CUSTODY_SCHEMA_VERSION } from "./migrations.js";
 import { FailureTerminalizationRequestSchema, SuccessTerminalizationRequestSchema } from "./run-terminal-contracts.js";
 import { authorityIntegrityError } from "./authority-errors.js";
@@ -291,10 +292,7 @@ export function authenticateStoredResolutionAudit(database: DatabaseSync,input:u
 }
 
 export function readDelegationRefreshCommands(database: DatabaseSync, runId: string, read: StoredReaders = CURRENT_READERS) {
-  return database.prepare(`SELECT * FROM commands WHERE family='run-lifecycle'
-    AND json_extract(request_json,'$.operation')='delegation-refresh'
-    AND json_extract(request_json,'$.request.runId')=? ORDER BY id`).all(RunIdSchema.parse(runId))
-    .map(row => RunLifecycleCommandRecordSchema.parse(read.command(row)));
+  return readDelegationRefreshRecords(database, runId, read.command).map(record => record.command);
 }
 
 export function assertRefreshedReceiptSettlement(database: DatabaseSync, record: RunEvidenceReceipt, row: unknown, schemaVersion = CURRENT_AUTHORITY_SCHEMA_VERSION): void {

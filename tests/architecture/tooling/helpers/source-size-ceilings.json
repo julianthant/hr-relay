@@ -77,7 +77,7 @@
     "src/backend/storage/sqlite/assistant-history.ts": 562,
     "src/backend/storage/sqlite/authority-inspection.ts": 340,
     "src/backend/storage/sqlite/authority-repositories.ts": 494,
-    "src/backend/storage/sqlite/authority-run-evidence.ts": 429,
+    "src/backend/storage/sqlite/authority-run-evidence.ts": 427,
     "src/backend/storage/sqlite/authority-stopped-reads.ts": 392,
     "src/backend/storage/sqlite/authority-stored-rows.ts": 517,
     "src/backend/storage/sqlite/backup-service.ts": 758,
