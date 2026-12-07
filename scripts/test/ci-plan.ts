@@ -186,7 +186,7 @@ if (isDirectExecution(import.meta.url)) {
       process.stderr.write(`Could not file ${bug.title}. Red files:\n${files.join("\n")}\n`);
     }
     result = { files, filed: sent };
-  } } else if (command === "publish") result = publishTimings(input, JSON.parse(outcomes ?? ""));
+  } else if (command === "publish") result = publishTimings(input, JSON.parse(outcomes ?? ""));
   else if (command === "unit-proof" || command === "proofs" || command === "verify") {
     const plan = input;
     const results: unknown = JSON.parse(outcomes ?? "");
