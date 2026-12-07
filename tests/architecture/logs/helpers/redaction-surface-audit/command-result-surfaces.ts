@@ -1,6 +1,7 @@
 import { IntakeCommandResultWireSchema } from "../../../../../src/models/dashboard/workbooks.js";
 import { OcrCommandResultWireSchema } from "../../../../../src/models/dashboard/run-detail.js";
 import { WorkerCommandResultWireSchema } from "../../../../../src/models/dashboard/worker-command-result.js";
+import { ResumeCommandResultWireSchema } from "../../../../../src/models/dashboard/resume-command-result.js";
 import type { RedactionSurface, SurfaceLeafOrigin } from "./surface-contract.js";
 
 export const commandResultCatalog: {
@@ -14,6 +15,7 @@ export const commandResultCatalog: {
     { id: "wire/intake-command-result", egress: "operator-loopback", module: "src/models/dashboard/workbooks.ts", schema: IntakeCommandResultWireSchema },
     { id: "wire/ocr-command-result", egress: "operator-loopback", module: "src/models/dashboard/run-detail.ts", schema: OcrCommandResultWireSchema },
     { id: "wire/worker-command-result", egress: "operator-loopback", module: "src/models/dashboard/worker-command-result.ts", schema: WorkerCommandResultWireSchema },
+    { id: "wire/resume-command-result", egress: "operator-loopback", module: "src/models/dashboard/resume-command-result.ts", schema: ResumeCommandResultWireSchema },
   ],
   origins: {
     ocr: [

@@ -47,6 +47,7 @@ const INPUT_ID = "10611004";
 const SENTINELS = /sweepsentinel|retired-sweep-workflow|10611004/iu;
 const DAY = searchPartitionDay(new Date(NOW));
 const APPLIED_GATE = uuidOf(931), REFUSED_GATE = uuidOf(932), RETIRED_WORKER = uuidOf(935), REGISTERED_WORKER = uuidOf(936);
+const PAUSE_REGISTERED = uuidOf(948), REGISTERED_RESUME = uuidOf(949);
 const REGISTERED_GATE = "registered-fixture-gate";
 const REGISTERED_BUNDLE = uuidOf(941), RETIRED_BUNDLE = uuidOf(942);
 const BULK_COMMAND = uuidOf(943);
@@ -326,6 +327,19 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
     if (match !== null) leaks.push(`${where} (${String(status)}) serves "${match[0]}"`);
   };
 
+  const operate = async (commandId: string, type: "pause" | "resume") => {
+    const expectedVersion = database.authority.runs.get(registered.envelope.runId)?.version;
+    assert.ok(expectedVersion !== undefined);
+    const response = await fetch(`${origin}/api/v1/commands`, { method: "POST", headers: { origin, "content-type": "application/json" },
+      body: JSON.stringify({ commandId, requestedAt: NOW, requestedBy: LOCAL_OPERATOR_ACTOR_ID, source: "dashboard", family: "run", type,
+        target: { runId: registered.envelope.runId, expectedVersion } }) });
+    const body = await response.text();
+    assert.equal(response.status, 200, `${type} answers: ${body.slice(0, 300)}`);
+    assert.match(body, /"state":"applied"/u, `${type} applies: ${body.slice(0, 300)}`);
+  };
+  await operate(PAUSE_REGISTERED, "pause");
+  await operate(REGISTERED_RESUME, "resume");
+
   const notices = [
     { kind: "gate-opened", runId: retiredRunId, workflowId: RETIRED_WORKFLOW, gateId: GATE },
     { kind: "command-refused", commandId: REFUSED_GATE, outcome: "rejected" },
@@ -372,7 +386,7 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
     runId: [retiredRunId, registered.envelope.runId],
     section: SectionNameSchema.options,
     notificationId: notificationIds,
-    commandId: [REFUSED_GATE, APPLIED_GATE, RETIRED_WORKER, REGISTERED_WORKER],
+    commandId: [REFUSED_GATE, APPLIED_GATE, RETIRED_WORKER, REGISTERED_WORKER, REGISTERED_RESUME],
     sessionId: [UUID_5], libraryId: [UUID_5], versionId: [UUID_5], version: ["1"], attemptId: [UUID_5], conversationId: [UUID_5],
     bundleId: [REGISTERED_BUNDLE, RETIRED_BUNDLE, RETIRED_OPERATION_BUNDLE], artifactId: [UUID_5, sharedArtifactId, retiredArtifactId], operationId: [UUID_5], sourcePage: ["1"],
   };
@@ -391,7 +405,7 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
   };
   const paths = [...new Set(app.routes.filter(route => route.method === "GET" && route.path !== "/events/v1").map(route => route.path))];
   assert.ok(paths.length > 40, `the sweep enumerates the composed route table (${String(paths.length)} GETs)`);
-  const markers = [registered.envelope.runId, REGISTERED_WORKER, REGISTERED_BUNDLE];
+  const markers = [registered.envelope.runId, REGISTERED_WORKER, REGISTERED_BUNDLE, REGISTERED_RESUME];
   const reached = new Set<string>();
   const answers = new Map<string, string[]>();
   for (const path of paths) {

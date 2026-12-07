@@ -1,5 +1,6 @@
 import { createItemAttemptHistoryQuery } from "../../../../src/backend/runs/queries/item-attempt-history.js";
 import { createWorkerCommandResultQuery } from "../../../../src/backend/runs/queries/worker-command-result.js";
+import { createResumeCommandResultQuery } from "../../../../src/backend/runs/queries/resume-command-result.js";
 import { createPreflightReportService } from "../../../../src/backend/runtime/preflight/report-service.js";
 import { AUTHORITY_DERIVED_TABLES } from "../../../../src/models/config/authority.js";
 import type { TimelineAppend } from "../../../../src/models/events/timeline.js";
@@ -14,7 +15,7 @@ import { createComposedDashboardReadHost } from "../../../../src/backend/app/com
 import { queryAssistantUsage } from "../../../../src/backend/assistant/usage-counts.js";
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
-import { createProtectedSettingsRuntimeReader } from "../../../../src/backend/runtime/settings/settings-runtime.js";
+import { createProtectedSettingsRuntimeReader, readSettings } from "../../../../src/backend/runtime/settings/settings-runtime.js";
 import { createBoundProfileFixture, boundProfileCredentials, type BoundProfileStorageFixture } from "../admission-fixture.js";
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import { ActorIdSchema as PublicationActorIdSchema, ConfigSnapshotIdSchema } from "../../../../src/rules/identity/ids.js";
@@ -42,15 +43,13 @@ import { createCrossDateSearchService } from "../../../../src/backend/runs/queri
 import { readRunPanel } from "../../../../src/backend/runs/queries/run-detail.js";
 import { buildSettingsEditor } from "../../../../src/backend/runs/queries/settings-editor.js";
 import { createReceiptService } from "../../../../src/backend/runs/trust/receipt-service.js";
-import { readSettings } from "../../../../src/backend/runtime/settings/settings-runtime.js";
 import { createContentAddressedArtifactWriter } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { createServerVerifiedArtifactReader,type ServerVerifiedArtifactReader } from "../../../../src/backend/storage/artifacts/server-verified-artifact-reader.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { type DashboardHttpServer } from "../../../../src/backend/transports/http/http-server.js";
-import type { RequestIdentityCheckpoint } from "../../../../src/backend/transports/http/request-identity.js";
-import { createSoloRequestIdentityCheckpoint } from "../../../../src/backend/transports/http/request-identity.js";
+import { createSoloRequestIdentityCheckpoint, type RequestIdentityCheckpoint } from "../../../../src/backend/transports/http/request-identity.js";
 import { createDashboardApp,type DashboardAppDeps } from "../../../../src/backend/transports/http/routes/api.js";
 import { createDashboardStreamHub,type DashboardStreamHub, type DashboardStreamHubDeps } from "../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import type { ArtifactRef } from "../../../../src/models/artifacts/artifacts.js";
@@ -442,6 +441,7 @@ export async function harness(options: {
     ...(options.notifications === undefined ? {} : { notifications: options.notifications(database) }),
     intakeCommandResult: createIntakeCommandResultQuery(database),
     workerCommandResult: createWorkerCommandResultQuery(database, { resolve: () => true }),
+    resumeCommandResult: createResumeCommandResultQuery(database),
     workbooks: { library: workbookLibrary, workflows: options.workbookWorkflows ?? [fixtureDescriptor],
       withReadPosition: serve => database.withAuthorityReadSnapshot(() => serve(database.changes.capturedChangeKey().changeLogSeq)) },
     bootstrap: {

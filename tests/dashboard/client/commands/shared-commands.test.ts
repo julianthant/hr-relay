@@ -66,3 +66,14 @@ it("accepts a worker startup failure only on commands that ensure a worker", () 
   for (const type of ["resume", "retry"]) assert.deepEqual(checkedCommandResult(run(type), result), result);
   for (const type of ["pause", "cancel", "recover-run"]) assert.throws(() => checkedCommandResult(run(type), result));
 });
+
+it.each(["applied", "already-applied"] as const)("admits a batch Resume's %s result naming its resumed child", state => {
+  const run = (type: "pause" | "resume") => CommandRequestSchema.parse({ commandId: UUID_1, requestedAt: NOW, requestedBy: "local-operator",
+    source: "dashboard", family: "run", type, target: { runId: UUID_2, expectedVersion: 1 } });
+  const root = { family: "run", runId: UUID_2 }, child = { family: "run", runId: UUID_1 };
+  const result = { state, commandId: UUID_1, affectedTargets: [root, child] };
+  assert.deepEqual(checkedCommandResult(run("resume"), result), result);
+  assert.throws(() => checkedCommandResult(run("pause"), result));
+  assert.throws(() => checkedCommandResult(run("resume"), { ...result, affectedTargets: [child] }));
+  assert.throws(() => checkedCommandResult(run("resume"), { ...result, affectedTargets: [root, child, child] }));
+});

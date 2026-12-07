@@ -1,5 +1,5 @@
 import "../../../storage/sqlite/dashboard-background-read-worker.js";
-import { runReadLaneWorker } from "../../../storage/sqlite/dashboard-read-host.js";
+import { runReadLaneWorker } from "../../../storage/sqlite/dashboard-read-lane-worker.js";
 
 runReadLaneWorker(new Map<string, () => Promise<unknown>>([
   [import.meta.resolve("../../../runs/queries/bootstrap.js"), () => import("../../../runs/queries/bootstrap.js")],
