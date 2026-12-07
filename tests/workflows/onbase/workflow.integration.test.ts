@@ -21,6 +21,7 @@ import { handOffStepOmissions } from "../../../src/dashboard/surfaces/run-start/
 import { startRowsOf } from "../../../src/dashboard/surfaces/run-start/run-steps-model.js";
 import { ONBASE_EXAMPLE_INPUT, OnbaseInputSchema, OnbaseTargetSchema } from "../../../src/models/systems/onbase/import-document.js";
 import { OnbaseCommitImport } from "../../../src/models/systems/onbase/upload-import.js";
+import { RunDryRunPreviewResultSchema } from "../../../src/models/run/result.js";
 import type { StepOmissions } from "../../../src/models/workflow/step-omission.js";
 import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
 import type { AnyWorkflowDescriptor } from "../../../src/workflow-kit/workflow.js";
@@ -35,16 +36,18 @@ const world = createRunExecutorTestWorld();
 afterEach(world.cleanup);
 type StartSelection = Pick<Parameters<ReturnType<typeof canonicalChildExecution>["start"]>[2], "selectedStepKeys" | "stepOmissions">;
 
-async function runOnbase(mode: "dry-run" | "committed" | "lost-acknowledgement", selection?: StartSelection | { internalOmissions: StepOmissions },
+async function runOnbase(mode: "dry-run" | "already-filed" | "committed" | "lost-acknowledgement", selection?: StartSelection | { internalOmissions: StepOmissions },
   descriptor: AnyWorkflowDescriptor = onbaseModule.descriptor) {
   const pdf = await PDFDocument.create({ updateMetadata: false }); pdf.addPage([100, 200]); pdf.addPage([300, 400]);
-  const bytes = await pdf.save(), page = fakeOnbasePage({ lostClick: mode === "lost-acknowledgement" });
+  const bytes = await pdf.save();
+  const saved = mode === "already-filed" ? [{ id: "900001", eid: ONBASE_EXAMPLE_INPUT.ucpathId, bytes: await extractOnbasePage(bytes, 2) }] : undefined;
+  const page = fakeOnbasePage({ lostClick: mode === "lost-acknowledgement", saved });
   const sessions = sessionFactoryHarness({ onbase: () => createOnbaseDriver(() => undefined, page.page, harness.authority.clock) });
   const harness = await world.executorHarness({ descriptor, sessions });
   const { database, clock, path, stateRoot } = harness.authority;
   const input = OnbaseInputSchema.parse({ ...ONBASE_EXAMPLE_INPUT, sourcePage: 2,
     document: { ...ONBASE_EXAMPLE_INPUT.document, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length } });
-  const dryRun = mode === "dry-run";
+  const dryRun = mode === "dry-run" || mode === "already-filed";
   const sequencer = createWriteSequencer({ lifecycle: harness.deps.lifecycle, stores: harness.deps.stores, authority: database, sessions: harness.manager,
     emitter: harness.emitter.emitter, clock, ids: harness.deps.ids, scheduler: harness.scheduler, taskDeadlineMs: 60000, operator: "local-operator", log: harness.deps.log });
   let sourceOpens = 0;
@@ -53,7 +56,6 @@ async function runOnbase(mode: "dry-run" | "committed" | "lost-acknowledgement",
     open: async () => { sourceOpens++; return Readable.from([bytes]); },
     put: async () => { throw new Error("unexpected artifact write"); },
   } }, database, path, resolve);
-  // Dashboard Start requires a running step. Exercise both omissions together at the executor's queued-run boundary.
   const queued = selection !== undefined && "internalOmissions" in selection ? (() => {
     const config = database.authority.runtimeConfig.get();
     assert.ok(config);
@@ -106,6 +108,27 @@ function omittedReceipt(descriptor: AnyWorkflowDescriptor, fixture: Awaited<Retu
 it("onbase/dry-run — runs the registered child through the real executor and stops after preparation", () => runOnbase("dry-run"));
 it("onbase/committed — runs one import through the real executor and sequencer with a durable result", () => runOnbase("committed"));
 it("onbase/unknown — parks a lost Import acknowledgement without another click", () => runOnbase("lost-acknowledgement"));
+
+it("shows a dry run whose page OnBase already holds as done and already filed in Logs", async () => {
+  const { run, runId, stored, database, clock, stateRoot, resolve, reader, profile, actions } = await runOnbase("already-filed");
+  assert.ok(run && stored);
+  assert.ok(actions.includes("download:900001") && !actions.includes("upload"));
+  const preview = RunDryRunPreviewResultSchema.parse(stored.result.value).steps.find(step => step.nodeId === "import-document");
+  assert.ok(preview?.state === "transaction-preview");
+  assert.deepEqual({ probe: preview.preview.probe.state, outcome: preview.preview.outcome }, { probe: "present", outcome: { state: "already-present", proofSource: "live-probe" } });
+  using logs = bindFixtureLogFiles(database, profile, true);
+  const timeline = { ...database.authority.timelineEvents, ...logs.reader }, descriptors = { resolve };
+  const projection = createOperatorProjection({ database, timeline, stateRoot, clock, reader, appVersion: "0.1.0",
+    descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(database.authority), descriptors });
+  projection.ingestFromTimeline();
+  const deps = createOperatorRunDetail({ database, timeline, stateRoot, projection, runReader: reader, canonical: { database, reader, descriptors } });
+  const dryRunPreview = buildRunLogsWhole(deps, runId, projection.runFold(runId), run).payload.dryRunPreview;
+  assert.ok(dryRunPreview?.state === "available");
+  const stage = dryRunPreview.stages.find(entry => entry.id === "import-document");
+  assert.ok(stage);
+  assert.deepEqual({ state: stage.state, submitNotClicked: stage.submitNotClicked }, { state: "exercised", submitNotClicked: undefined });
+  assert.ok(stage.detail.startsWith("Already filed in OnBase; the import was not staged."));
+});
 
 it("records an import done outside Relay without preparing it or creating a write intent", async () => {
   const fixture = await runOnbase("committed", {

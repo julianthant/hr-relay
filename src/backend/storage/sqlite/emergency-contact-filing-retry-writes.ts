@@ -3,14 +3,21 @@ import type { RunResultRecord } from "../../../models/run/result.js";
 import { EmergencyContactMemberResultSchema } from "../../../models/workflows/emergency-contact/result.js";
 import { OnbaseWorkflowCanonicalInputSchema } from "../../../models/workflows/onbase/input.js";
 import { onbaseImportKey } from "../../../models/systems/onbase/import-document.js";
+import type { UcpathContactEffect } from "../../../models/systems/ucpath/emergency-contacts.js";
 import { UcpathSaveEmergencyContact } from "../../../models/systems/ucpath/save-emergency-contact.js";
-import { type approvedEmergencyContact, contactEffect } from "../../../rules/ucpath/emergency-contact.js";
+import { type approvedEmergencyContact, contactEffect, defaultEmergencyContactCountry } from "../../../rules/ucpath/emergency-contact.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { deriveIdempotencyKeyDigest, TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 import { continuationEvidenceDigest, RunContinuationRefusedError, validateRunContinuation } from "./run-continuation.js";
 
 const same = (left: unknown, right: unknown) => canonicalJsonStringify(left ?? null) === canonicalJsonStringify(right ?? null);
+
+function assertRetainedContactEffect(saved: UcpathContactEffect, approved: UcpathContactEffect): void {
+  if (![approved, defaultEmergencyContactCountry(approved)].some(effect => same(saved, effect))) {
+    throw new RunContinuationRefusedError("finished-emergency-contact-filing-save-binding-mismatch");
+  }
+}
 
 export function proveRetainedContactSave(repositories: AuthorityRepositories, { run, result }: { run: RunRecord; result: RunResultRecord },
   contact: ReturnType<typeof approvedEmergencyContact>) {
@@ -26,10 +33,11 @@ export function proveRetainedContactSave(repositories: AuthorityRepositories, { 
   const proof = UcpathSaveEmergencyContact.writeSafety.completion.proofSchema.parse(intent.completionProof.value);
   if (verified.disposition !== "committed" || completed?.outcome.state !== "committed" || !same(
     [completed.runId, completed.runAttempt, completed.writeIntentId, completed.generation, completed.bindingProofDigest,
-      completed.outcome.confirmedAt, completed.outcome.completionProof, verified.proof, verified.confirmedAt, proof.emplId, proof.effect],
+      completed.outcome.confirmedAt, completed.outcome.completionProof, verified.proof, verified.confirmedAt, proof.emplId],
     [runId, attempt, intent.writeIntentId, intent.generation, intent.bindingProofDigest, intent.confirmedAt, intent.completionProof,
-      intent.completionProof, intent.confirmedAt, contact.emplId, contactEffect(contact)]))
+      intent.completionProof, intent.confirmedAt, contact.emplId]))
     throw new RunContinuationRefusedError("finished-emergency-contact-filing-save-binding-mismatch");
+  assertRetainedContactEffect(proof.effect, contactEffect(contact));
   if (run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done"
     && !same(EmergencyContactMemberResultSchema.parse(result.result.value), { disposition: "committed", proof })) throw new RunContinuationRefusedError("finished-emergency-contact-filing-save-result-mismatch");
   return { checkpoint: { runId, workflowId: workflow, itemId, nodeId: checkpoint.nodeId, attempt,
