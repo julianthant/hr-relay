@@ -1,7 +1,7 @@
 import { dirname } from "node:path";
 import { appendEmergencyFault, withEmergencyTimelineWriter } from "../../../logs/emergency-faults.js";
 import { createDebugEventWriter } from "../../../logs/debug-events.js";
-import type { captureSelectedProfileStorage } from "../../../profiles/profile-runtime.js";
+import { captureSelectedProfileStorage } from "../../../profiles/profile-runtime.js";
 import { createWorkerLogChannel } from "../../../runtime/workers/worker-child-channel.js";
 import { readSettings, requireCurrentSettings, withCurrentSettings } from "../../../runtime/settings/settings-runtime.js";
 import { type RuntimeAdmission } from "../../../storage/admission/admission.js";
@@ -28,12 +28,11 @@ type ProtectedAuthority = ReturnType<typeof createCredentialStore>;
 
 interface WorkerProfileSlotRequest {
   readonly machine: RuntimeAdmission;
-  readonly selected: SelectedProfileStorage;
   readonly workflowId: WorkflowId;
   readonly poolIndex: PositiveInt;
   readonly launch: Readonly<{ workerId: WorkerId; ordinal: PositiveInt; profileId: string; sessionGeneration: number }> | undefined;
   readonly clock: Clock;
-  readonly build: string;
+  readonly startup: () => Readonly<{ build: string; hostFacts: HostConfigFacts }>;
   readonly injected: Readonly<{ openDatabase?: WorkerAuthorityOpener }>;
   readonly closeDatabase: (database: AuthorityDatabase) => void;
   readonly onChannelFailure: (error: unknown) => void;
@@ -42,6 +41,7 @@ interface WorkerProfileSlotRequest {
 interface SlotBinding {
   readonly request: WorkerProfileSlotRequest;
   readonly selected: SelectedProfileStorage;
+  readonly build: string;
   readonly admission: RuntimeAdmission;
   readonly protectedAuthority: ProtectedAuthority;
   readonly stateRoot: string;
@@ -51,16 +51,18 @@ interface SlotBinding {
 }
 
 export function acquireWorkerProfileSlot(request: WorkerProfileSlotRequest) {
-  const { machine, clock, selected } = request;
+  const { machine, clock } = request;
+  const selected = captureSelectedProfileStorage(machine);
+  const { build, hostFacts } = request.startup();
   const stateRoot = dirname(selected.authorityPath);
   const authorityPath = selected.authorityPath;
   const { admission, protectedAuthority } = issueProfileAdmission(machine, selected, stateRoot);
   const assertCurrent = (): void => withOperationProof(() => admission.assertProfileRuntime());
   const assertBrowserRoot = (root: string): void => { assertCurrent(); assertProfileBrowserRoot(admission, root); };
   const slowOperations = createSlowOperationEvents("worker", clock);
-  const bound = bindWorkerSlot({ request, selected, admission, protectedAuthority, stateRoot, authorityPath, assertCurrent, slowOperations });
-  const resolveSettings = (hostFacts: HostConfigFacts) => resolveProfileSettings({ database: bound.database, admission, clock, assertBrowserRoot }, hostFacts);
-  return { stateRoot, admission, protectedAuthority, assertCurrent, assertBrowserRoot, slowOperations, resolveSettings, ...bound };
+  const bound = bindWorkerSlot({ request, selected, build, admission, protectedAuthority, stateRoot, authorityPath, assertCurrent, slowOperations });
+  const resolveSettings = () => resolveProfileSettings({ database: bound.database, admission, clock, assertBrowserRoot }, hostFacts);
+  return { selected, hostFacts, stateRoot, admission, protectedAuthority, assertCurrent, assertBrowserRoot, slowOperations, resolveSettings, ...bound };
 }
 
 function resolveProfileSettings(profile: Readonly<{ database: AuthorityDatabase; admission: RuntimeAdmission; clock: Clock;
@@ -109,8 +111,8 @@ function issueProfileAdmission(machine: RuntimeAdmission, selected: SelectedProf
 }
 
 function bindWorkerSlot(binding: SlotBinding) {
-  const { request, selected, admission, assertCurrent, stateRoot } = binding;
-  const { machine, launch, clock, build } = request;
+  const { request, selected, build, admission, assertCurrent, stateRoot } = binding;
+  const { machine, launch, clock } = request;
   let opened: AuthorityDatabase | undefined;
   try {
     assertCurrent();
@@ -145,7 +147,7 @@ function bindWorkerSlot(binding: SlotBinding) {
 }
 
 function openWorkerAuthority(binding: SlotBinding): AuthorityDatabase {
-  const { request: { clock, build }, admission, protectedAuthority, slowOperations, stateRoot } = binding;
+  const { request: { clock }, build, admission, protectedAuthority, slowOperations, stateRoot } = binding;
   try {
     return (binding.request.injected.openDatabase ?? ((options, openClock) => AuthorityDatabase.open(admission, options, openClock,
       undefined, undefined, undefined, protectedAuthority, slowOperations.hook)))(
