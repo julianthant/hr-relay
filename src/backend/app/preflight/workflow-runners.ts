@@ -15,7 +15,6 @@ function result(check: PreflightRunner["check"], ready: boolean, summary: string
     : { check, state: "unhealthy", summary, impact: "The selected capability cannot run until this prerequisite is verified." });
 }
 
-/** Read-only leaf detectors. Selection, deadlines, severity and remedies belong to the registry. */
 export function createWorkflowPreflightRunners(input: RuntimePreflightRunnerInput): readonly PreflightRunner[] {
   return requiredPreflightChecks(input.scope.requestedCapabilities).flatMap(check => {
     const spec = PREFLIGHT_CHECKS.find(candidate => candidate.id === check);

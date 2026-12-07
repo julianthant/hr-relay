@@ -20,7 +20,6 @@ const WorkbookDigestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
 const WorkbookReferenceSchema = z.looseObject({ workbookDigest: WorkbookDigestSchema });
 const WorkbookPayloadRowSchema = z.strictObject({ digest: WorkbookDigestSchema, payload_json: z.string() });
 const workbookCacheCharacters = 32 * 1024 * 1024;
-/** Reads a stored row's payload back into the record it was written from; the caller parses it strictly. */
 function withWorkbook(database: DatabaseSync, json: string): Record<string, unknown> {
   const { workbookDigest, ...envelope } = WorkbookReferenceSchema.parse(JSON.parse(json));
   const row = database.prepare('SELECT payload_json FROM workbook_payloads WHERE digest=?').get(workbookDigest);
@@ -28,10 +27,8 @@ function withWorkbook(database: DatabaseSync, json: string): Record<string, unkn
   return { ...envelope, workbook: JSON.parse(z.strictObject({ payload_json: z.string() }).parse(row).payload_json) };
 }
 const savedPayloadJson = (database: DatabaseSync, record: SavedWorkbook) => payloadJson(database, encodeSavedWorkbook(record));
-/** Reads a stored row's payload into the record it was written from. */
 type PayloadReader = (json: string) => Record<string, unknown>;
 type SavedWorkbookReader = (json: string) => SavedWorkbook;
-/** Before schema 38 each row embeds its workbook. */
 const embeddedPayload: PayloadReader = json => z.record(z.string(), z.unknown()).parse(JSON.parse(json));
 
 const SnapshotRowSchema = z.strictObject({ id: z.string(), workbook_id: z.string(), payload_json: z.string() });
@@ -135,7 +132,6 @@ function writeCurrentWorkbook(database: DatabaseSync, input: Readonly<{
   return changes + 1;
 }
 
-/** Today's workbook operation queue. A null receipt_json is queued. */
 export type WorkbookOperationState = 'queued' | z.infer<typeof WorkbookOperationReceiptSchema>['state'];
 type WorkbookOperationPhase = 'absent' | WorkbookOperationState;
 type WorkbookOperationEvent = 'enqueue-same' | 'enqueue-other' | 'settle' | 'bind-resolution';
@@ -154,13 +150,11 @@ for (const phase of ['absent', 'queued', 'applied', 'resolve-required', 'refused
   if (WORKBOOK_OPERATION_TRANSITIONS[phase] === undefined) throw new Error(`workbook-operation-table-incomplete:${phase}`);
 }
 
-/** A stored row's JSON characters, counting the workbook payload its digest names. */
 function storedCharacters(database: DatabaseSync, json: string): number {
   const { workbookDigest } = WorkbookReferenceSchema.parse(JSON.parse(json));
   const row = z.strictObject({ size: z.number().int() }).parse(database.prepare('SELECT length(payload_json) AS size FROM workbook_payloads WHERE digest=?').get(workbookDigest));
   return json.length + row.size;
 }
-/** Least recently used entries, kept while their stored JSON totals at most `limit` characters. */
 function storedSizeCache<Value extends Readonly<{ characters: number }>>(limit: number) {
   const entries = new Map<string, Value>();
   let size = 0;
@@ -190,7 +184,6 @@ type WorkbookLibraryRepositoryDeps = Readonly<{
   mutate<T>(work: () => Readonly<{ result: T; changes: number }>): T;
   read<T>(work: () => T): T;
   changeKey?(): Readonly<{ authorityGeneration: number; dataVersion: number; totalChanges: number }> | undefined;
-  /** Stored JSON characters retained in the decode cache; 32 Mi characters by default. */
   decodedCacheCharacters?: number;
 }>;
 
@@ -224,7 +217,7 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps): Workboo
       return previous.record;
     }
     const record = fromRow(readSaved, row);
-    // Frozen Dates still have setters; each cell read gets its own Date.
+    // Date setters can still change a frozen Date's time value.
     const frozen = deepFreeze({ ...record, workbook: { ...record.workbook,
       sheets: record.workbook.sheets.map(sheet => ({ ...sheet, rows: sheet.rows.map(row => ({ ...row,
         cells: row.cells.map(cell => {
@@ -545,7 +538,6 @@ function predecessorBaseline(database: DatabaseSync, live: SavedWorkbook) {
   return baseline;
 }
 
-/** Proves the predecessor's live ownership and extracts its captured row keys before the journal's snapshots disappear. */
 function replayPredecessorMaster(database: DatabaseSync, before: SavedWorkbook) {
   const id = before.libraryId;
   let record = encodeSavedWorkbook(predecessorBaseline(database, before)), ownership = WorkbookOwnershipSchema.parse({}), typeId = 'general';
@@ -600,7 +592,6 @@ function promotePredecessorWorkbook(database: DatabaseSync, before: SavedWorkboo
   database.prepare('UPDATE workbook_library_state SET payload_json=? WHERE id=?').run(canonicalJsonStringify(WorkbookLibraryStateSchema.parse(state)), id);
 }
 
-/** Runs transactionally after adding the sync context column and before dropping the predecessor tables. */
 export function migrateWorkbookCurrentContent(database: DatabaseSync, now: string) {
   if (database.prepare('SELECT 1 FROM workbook_operations WHERE receipt_json IS NULL LIMIT 1').get() !== undefined)
     throw new Error('workbook-no-versions-unsettled-operation');
@@ -621,7 +612,6 @@ function validateWorkbookPayload(raw: unknown) {
   return { digest, characters: json.length, workbook };
 }
 
-/** Payloads and references read in one transaction see the same immutable image. Keep every envelope check. */
 function workbookInspectionReaders(database: DatabaseSync) {
   type NativeWorkbook = ReturnType<typeof decodeEditableWorkbook>;
   type InspectedPayload = ReturnType<typeof validateWorkbookPayload> & { native?: NativeWorkbook };
@@ -659,7 +649,6 @@ function workbookInspectionReaders(database: DatabaseSync) {
   };
 }
 
-/** Validates the library in the stored schema's layout. */
 export function validateWorkbookLibrary(database: DatabaseSync, options: Readonly<{ version?: number; payloadDigests?: ReadonlySet<string> }> = {}): number {
   const { version = WORKBOOK_NO_VERSIONS_SCHEMA_VERSION, payloadDigests } = options;
   const layout = { master: version >= 13, catalog: version >= 18, pinTags: version >= 30, syncStatus: version >= 36,

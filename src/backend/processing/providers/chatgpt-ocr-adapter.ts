@@ -28,7 +28,6 @@ class InvalidOcrResponseError extends ChatGptAccountError {
   constructor(readonly reason: string) { super("CHATGPT_OCR_INVALID"); }
 }
 
-/** Shared read operation; it issues no provider execution identity, task context or checkpoint. */
 export function createChatGptOcrPageReader(deps: ChatGptOcrPageDependencies) {
   return Object.freeze({ async readPage(inputValue: unknown, signal: AbortSignal) {
     return deps.account.withOcrOperation(async operation => {

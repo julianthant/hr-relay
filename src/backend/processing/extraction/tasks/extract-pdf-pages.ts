@@ -6,7 +6,6 @@ import {
   PDF_PAGE_LIMIT,
 } from "../../../../models/processing/extraction/extract-pdf-pages.js";
 
-// The pinned 2× render scale preserves small handwriting and deterministic output.
 const RENDER_SCALE = 2;
 const PAGE_MEDIA_TYPE = "image/png";
 
@@ -29,7 +28,7 @@ export const extractPdfPagesTask = defineTask(ExtractPdfPages, {
     const { pdf } = await import("pdf-to-img");
     let document;
     try {
-      // A fresh copy: pdfjs detaches what it is given.
+      // PDF.js may transfer ownership of the input typed array to its worker.
       document = await pdf(new Uint8Array(bytes), { scale: RENDER_SCALE });
     } catch (error) {
       return ctx.fail(
@@ -48,8 +47,6 @@ export const extractPdfPagesTask = defineTask(ExtractPdfPages, {
       return ctx.fail("page-out-of-range", `page window ${String(from)}–${String(to)} runs backwards`);
     }
     if (to > pageCount) {
-      // Refused, never clamped: an operator asking for pages past the end has
-      // miscounted, and quietly returning fewer would hide it.
       return ctx.fail(
         "page-out-of-range",
         `pages ${String(from)}–${String(to)} were requested but the document has ${String(pageCount)}`,

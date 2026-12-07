@@ -64,7 +64,6 @@ it("keeps decoded rows within their stored-size budget inside and across change 
   const service = createWorkbookLibraryService({ repository: open(), clock: manualClock(new Date(savedAt)), sync: unexpectedWorkbookSync });
   const [first, second] = ["First.xlsx", "Other.xlsx"].map(name => service.create({ name, themes: [], hasFormulas: false,
     sheets: [{ id: "people", name: "People", width: 1, hidden: [], headerRow: 1, rows: [{ id: "header", cells: [{ value: "x".repeat(16 * 1024) }] }] }] }).libraryId);
-  // A row's stored size counts the workbook it names.
   const largest = Number(database.prepare(`SELECT max(length(r.payload_json)+length(p.payload_json)) AS size FROM workbook_library r
     JOIN workbook_payloads p ON p.digest=json_extract(r.payload_json,'$.workbookDigest')`).get()?.size);
   const rereadFirst = (repository: ReturnType<typeof open>) => {
