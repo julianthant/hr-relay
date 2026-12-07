@@ -120,80 +120,83 @@ function verifyPreservedDirectory(directory: Parameters<typeof sameDirectoryIden
     [name, String(file.dev), String(file.ino), String(file.size), ...(name.endsWith("-shm") ? [] : [String(fileModified(file)), String(fileChanged(file))])])]);
 }
 
+type TimelineRecoveryEvidence = ReturnType<typeof readTimelineAuthoritySnapshot>["recoveryEvidence"];
+type PreservedRecoveryEvidence = ReturnType<typeof readPreservedRecoveryEvidence>;
+type PreservedRun = PreservedRecoveryEvidence["runs"][number];
+type DisplacedFinding = { state: "missing" | "restore-loss"; runId: string; possibleExternalWrite?: true };
+
+function indexCurrentRuns(currentEvidence: NonNullable<TimelineRecoveryEvidence>) {
+  return {
+    retained: new Map(currentEvidence.runs.map((run) => [run.runId, run])),
+    deleted: new Map(currentEvidence.deleted.map((run) => [run.runId, run])),
+  };
+}
+
+function ownerCoversRun(owner: NonNullable<TimelineRecoveryEvidence>["runs"][number], run: PreservedRun): boolean {
+  return owner.version >= run.version
+    && run.attemptIds.every((id) => owner.attemptIds.some((attemptId) => attemptId === id))
+    && run.confirmations.every((digest) => owner.confirmations.includes(digest));
+}
+
+function recordDisplacedRun(current: ReturnType<typeof indexCurrentRuns>, findings: Map<string, DisplacedFinding>, run: PreservedRun): void {
+  const tombstone = current.deleted.get(run.runId);
+  if (tombstone !== undefined) {
+    if (tombstone.workflow !== run.workflow || tombstone.traceId !== run.traceId) {
+      throw new SafeSpanCorpusError("preserved authority conflicts with a current deletion identity");
+    }
+    return;
+  }
+  const owner = current.retained.get(run.runId);
+  if (owner !== undefined && (owner.workflow !== run.workflow || owner.traceId !== run.traceId)) {
+    throw new SafeSpanCorpusError("preserved authority conflicts with a current run identity");
+  }
+  if (owner !== undefined && ownerCoversRun(owner, run)) return;
+  const prior = findings.get(run.runId);
+  findings.set(run.runId, { state: owner === undefined ? "missing" : "restore-loss", runId: run.runId,
+    ...(run.possibleExternalWrite || prior?.possibleExternalWrite === true ? { possibleExternalWrite: true as const } : {}) });
+}
+
 export function displacedAuthorityProblems(currentEvidence: TimelineRecoveryEvidence, paths: readonly string[],
   read: (path: string) => PreservedRecoveryEvidence) {
   if (currentEvidence === undefined) throw new SafeSpanCorpusError("current recovery evidence was not inspected");
-  const retained = new Map(currentEvidence.runs.map((run) => [run.runId, run]));
-  const deleted = new Map(currentEvidence.deleted.map((run) => [run.runId, run]));
-  const findings = new Map<string, { state: "missing" | "restore-loss"; runId: string; possibleExternalWrite?: true }>();
+  const current = indexCurrentRuns(currentEvidence);
+  const findings = new Map<string, DisplacedFinding>();
   for (const path of paths) {
-    for (const run of read(path).runs) {
-      const tombstone = deleted.get(run.runId);
-      if (tombstone !== undefined) {
-        if (tombstone.workflow !== run.workflow || tombstone.traceId !== run.traceId) {
-          throw new SafeSpanCorpusError("preserved authority conflicts with a current deletion identity");
-        }
-        continue;
-      }
-      const owner = retained.get(run.runId);
-      if (owner !== undefined && (owner.workflow !== run.workflow || owner.traceId !== run.traceId)) {
-        throw new SafeSpanCorpusError("preserved authority conflicts with a current run identity");
-      }
-      if (owner !== undefined && owner.version >= run.version
-        && run.attemptIds.every((id) => owner.attemptIds.some((attemptId) => attemptId === id))
-        && run.confirmations.every((digest) => owner.confirmations.includes(digest))) continue;
-      const prior = findings.get(run.runId);
-      findings.set(run.runId, { state: owner === undefined ? "missing" : "restore-loss", runId: run.runId,
-        ...(run.possibleExternalWrite || prior?.possibleExternalWrite === true ? { possibleExternalWrite: true as const } : {}) });
-    }
+    for (const run of read(path).runs) recordDisplacedRun(current, findings, run);
   }
   return [...findings.values()];
 }
 
-type TimelineRecoveryEvidence = ReturnType<typeof readTimelineAuthoritySnapshot>["recoveryEvidence"];
-type PreservedRecoveryEvidence = ReturnType<typeof readPreservedRecoveryEvidence>;
 type SpanCorpus = Pick<ReturnType<typeof timelineAuthorityCorpus>, "roots" | "authorityContentFingerprint" | "authorityGeneration">;
-
-export function reconcileSpanAuthority(
-  authorityPath: string,
-  readCorpus: () => { corpus: SpanCorpus; displaced: ReturnType<typeof displacedAuthorityProblems> },
-  readRuns: (roots: readonly SpanAuthorityRunRoot[]) => SpanAuthorityReadSnapshot,
-): Readonly<{
+type DisplacedProblems = ReturnType<typeof displacedAuthorityProblems>;
+type SpanAuthorityOutcome = Readonly<{
   reconciliation: z.infer<typeof SpanAuthorityReconciliationSchema>;
   tombstoneOrdinalFindings?: SpanAuthorityReadSnapshot["tombstoneOrdinalFindings"];
   authorityIdentity?: Readonly<{ authorityGeneration: number; authorityContentFingerprint: string }>;
-}> {
-  let corpus: SpanCorpus, displaced: ReturnType<typeof displacedAuthorityProblems>;
-  try {
-    ({ corpus, displaced } = readCorpus());
-  } catch (error) {
-    return { reconciliation: spanSourceFailure(error) };
-  }
+}>;
 
-  let snapshot: ReturnType<typeof AuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly>;
-  try {
-    snapshot = readRuns(corpus.roots);
-  } catch (error) {
-    foldedCause(error);
-    return {
-      reconciliation: SpanAuthorityReconciliationSchema.parse({
-        state: "unavailable",
-        cause: {
-          code: "span-authority-unavailable",
-          summary: `authority ${basename(authorityPath)} could not reconcile span run IDs (${errnoCode(error)})`,
-        },
-      }),
-    };
-  }
-  if (snapshot.authorityGeneration !== corpus.authorityGeneration
-    || snapshot.authorityContentFingerprint !== corpus.authorityContentFingerprint) {
-    if (snapshot.authorityGeneration > corpus.authorityGeneration) {
-      throw new StorageDoctorObservationChangedError({ cause: { initial: authorityIdentityOf(corpus), final: authorityIdentityOf(snapshot) } });
-    }
-    return { reconciliation: SpanAuthorityReconciliationSchema.parse({ state: "unavailable",
-      cause: { code: "span-authority-unavailable", summary: "timeline and run authority changed between read snapshots; inspect again" },
-    }) };
-  }
+function spanAuthorityUnavailable(summary: string) {
+  return SpanAuthorityReconciliationSchema.parse({ state: "unavailable", cause: { code: "span-authority-unavailable", summary } });
+}
+
+function spanAuthorityProblems(snapshot: SpanAuthorityReadSnapshot, displaced: DisplacedProblems) {
+  const resolutions = snapshot.resolutions;
+  const malformedResolutionKeys = new Set(resolutions.flatMap((resolution) =>
+    resolution.state === "malformed" ? [`${resolution.table}\0${resolution.runId}`] : []));
+  return snapshot.malformedRecords.length > 0
+    ? [
+        ...resolutions.filter((resolution) => resolution.state === "malformed"),
+        ...snapshot.malformedRecords.filter((record) => !malformedResolutionKeys.has(
+          `${record.source === "current" ? "runs" : "archived_runs"}\0${record.recordKey}`)),
+      ]
+    : [
+        ...resolutions.filter((resolution) => resolution.state === "missing" || resolution.state === "malformed"),
+        ...snapshot.missingSpanRunIds.map((runId) => ({ state: "missing-span" as const, runId })),
+        ...displaced,
+      ];
+}
+
+function reconciledSpanAuthority(corpus: SpanCorpus, snapshot: SpanAuthorityReadSnapshot, displaced: DisplacedProblems): SpanAuthorityOutcome {
   const resolutions = snapshot.resolutions;
   const liveRunCount = resolutions.filter(({ state }) => state === "live").length;
   const deleted = resolutions.flatMap((resolution) => resolution.state === "deleted"
@@ -206,19 +209,7 @@ export function reconcileSpanAuthority(
       deletedAt: resolution.deletedAt,
     }]
     : []);
-  const malformedResolutionKeys = new Set(resolutions.flatMap((resolution) =>
-    resolution.state === "malformed" ? [`${resolution.table}\0${resolution.runId}`] : []));
-  const problems = snapshot.malformedRecords.length > 0
-    ? [
-        ...resolutions.filter((resolution) => resolution.state === "malformed"),
-        ...snapshot.malformedRecords.filter((record) => !malformedResolutionKeys.has(
-          `${record.source === "current" ? "runs" : "archived_runs"}\0${record.recordKey}`)),
-      ]
-    : [
-        ...resolutions.filter((resolution) => resolution.state === "missing" || resolution.state === "malformed"),
-        ...snapshot.missingSpanRunIds.map((runId) => ({ state: "missing-span" as const, runId })),
-        ...displaced,
-      ];
+  const problems = spanAuthorityProblems(snapshot, displaced);
   return {
     tombstoneOrdinalFindings: snapshot.tombstoneOrdinalFindings,
     reconciliation: SpanAuthorityReconciliationSchema.parse(problems.length === 0
@@ -229,6 +220,34 @@ export function reconcileSpanAuthority(
       authorityContentFingerprint: snapshot.authorityContentFingerprint,
     },
   };
+}
+
+export function reconcileSpanAuthority(
+  authorityPath: string,
+  readCorpus: () => { corpus: SpanCorpus; displaced: DisplacedProblems },
+  readRuns: (roots: readonly SpanAuthorityRunRoot[]) => SpanAuthorityReadSnapshot,
+): SpanAuthorityOutcome {
+  let corpus: SpanCorpus, displaced: DisplacedProblems;
+  try {
+    ({ corpus, displaced } = readCorpus());
+  } catch (error) {
+    return { reconciliation: spanSourceFailure(error) };
+  }
+  let snapshot: SpanAuthorityReadSnapshot;
+  try {
+    snapshot = readRuns(corpus.roots);
+  } catch (error) {
+    foldedCause(error);
+    return { reconciliation: spanAuthorityUnavailable(`authority ${basename(authorityPath)} could not reconcile span run IDs (${errnoCode(error)})`) };
+  }
+  if (snapshot.authorityGeneration !== corpus.authorityGeneration
+    || snapshot.authorityContentFingerprint !== corpus.authorityContentFingerprint) {
+    if (snapshot.authorityGeneration > corpus.authorityGeneration) {
+      throw new StorageDoctorObservationChangedError({ cause: { initial: authorityIdentityOf(corpus), final: authorityIdentityOf(snapshot) } });
+    }
+    return { reconciliation: spanAuthorityUnavailable("timeline and run authority changed between read snapshots; inspect again") };
+  }
+  return reconciledSpanAuthority(corpus, snapshot, displaced);
 }
 export function authorityIdentityOf(input: AuthorityReadIdentity): AuthorityReadIdentity {
   return {
