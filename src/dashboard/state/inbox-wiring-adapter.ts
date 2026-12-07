@@ -12,6 +12,7 @@ import type { NotificationTriggerEvent } from "../../rules/notifications/notific
 import { NotificationCommandReceiptSchema, NotificationCommandRequestSchema } from "../../rules/commands/commands.js";
 import { ERROR_CATALOG, createErrorCatalogFailure, formatErrorCatalogFailure, shortFailureText } from "../../models/failures/error-catalog.js";
 import { verifyShellCommandEffect } from "../app/commands/command-dispatch.js";
+import { storageNoticeDetail } from "./storage-notice-text.js";
 import { notificationAge, type NotificationControl, type NotificationDestination, type NotificationItem, type NotificationsState } from "../surfaces/notifications/notifications-view-model.js";
 
 const policies = {
@@ -26,15 +27,6 @@ const policies = {
   "command-unknown": { trigger: "command", tone: "danger", detail: "Relay could not confirm whether this finished. Open it to check before trying again." },
   "bulk-incomplete": { trigger: "command", tone: "warning", detail: "Some items in this batch were not done. Open it to see each one." },
 } as const satisfies Readonly<Record<Exclude<NotificationTriggerEvent["kind"], "backfill-gap">, { trigger: string; tone: NotificationItem["tone"]; detail: string }>>;
-
-const storageDetails = {
-  "disk-space": "Relay checked free disk space and found it low.",
-  "wal-growth": "Relay found its database log growing and compacted it.",
-  "integrity-check": "Relay checked its saved data and found a problem; it uses its last good backup.",
-  "backup": "Relay found a backup it could not verify and made a fresh one.",
-  "outbox-stalled": "Relay found a stalled save queue and restarted it.",
-  "lease-stalled": "Relay found a stalled session lock and released it.",
-} as const;
 
 export const inboxMessage = (code: "DASHBOARD_READ_FAILED" | "NOTIFICATION_SOURCE_UNAVAILABLE" | "NOTIFICATION_OBSERVATION_FAILED" | "NOTIFICATION_COMMAND_PENDING" | "NOTIFICATION_TARGET_UNAVAILABLE" | "NOTIFICATION_REFRESH_PENDING") => formatErrorCatalogFailure(createErrorCatalogFailure(code, {})).text;
 
@@ -69,8 +61,7 @@ function notificationDetail(row: Exclude<NotificationWire, { kind: "backfill-gap
   const source = row.sourceEvent;
   if (row.summary !== undefined && (source?.state === "available" ? source.kind === "run-failed"
     : row.trigger === "failed" && Object.values(ERROR_CATALOG).some(entry => shortFailureText(entry.text) === row.summary))) return row.summary;
-  if (row.context.state === "storage") return storageDetails[row.context.concern];
-  return notificationPolicy(row)?.detail;
+  return storageNoticeDetail(row.context) ?? notificationPolicy(row)?.detail;
 }
 
 type ListedRow = Exclude<NotificationWire, { kind: "backfill-gap" }>;
