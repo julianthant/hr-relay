@@ -10,8 +10,9 @@ import { runSettlementContext } from "./run-settlement-row.js";
 import { createRunStateFacts, type RunStepFact } from "./run-state-facts.js";
 
 type SpanEvent = Exclude<SpanEventWire, RunQueuedWire>;
-type RunEnd = Readonly<{ endedAtMs: number; outcome: string; claimGeneration: number | undefined }>;
-type SegmentClaim = Readonly<{ generation: number; atMs: number; attempt: number; workerId: string; joinSteps: RunStepFact[] }>;
+type RunEnd = Readonly<{ endedAtMs: number; outcome: string; claimGeneration: number | undefined; workerId: string | undefined;
+  failureId: string | undefined }>;
+type SegmentClaim = Readonly<{ generation: number; atMs: number; untilMs: number; attempt: number; workerId: string; joinSteps: RunStepFact[] }>;
 type Settled = RunEnd & Readonly<{ version: number; runClaimGeneration: number }>;
 type TerminalSegment = Readonly<{ end: Settled | undefined; reopen: readonly SegmentClaim[] | undefined }>;
 export type TerminalSegments = readonly TerminalSegment[];
@@ -24,16 +25,28 @@ function auditOf(database: DatabaseSync, commandId: string) {
   return audit !== undefined && "kind" in audit && audit.kind === "run-lifecycle" ? audit : undefined;
 }
 
+type LifecycleEvidence = Readonly<{ commandId: string; auditId: string; appliedVersion: number; outcome: string }>;
+type TerminalRun = ReturnType<typeof runSettlementContext>;
+
+function appliedCancellation(database: DatabaseSync, run: TerminalRun, evidence: LifecycleEvidence): boolean {
+  const row = database.prepare("SELECT * FROM commands WHERE id=?").get(evidence.commandId);
+  const audit = auditOf(database, evidence.commandId);
+  if (row === undefined || audit?.result.kind !== "run" || run.lifecycle.state !== "terminal") return false;
+  const command = RunLifecycleCommandRecordSchema.parse(commandFromRow(row));
+  const result = audit.result, lifecycle = run.lifecycle;
+  return [canonicalJsonStringify(audit.request) === canonicalJsonStringify(command), audit.auditId === evidence.auditId,
+    result.runId === run.envelope.runId, result.appliedVersion === run.version, evidence.appliedVersion === run.version,
+    evidence.outcome === lifecycle.outcome, result.terminal?.outcome === lifecycle.outcome, result.terminal?.endedAt === lifecycle.endedAt].every(Boolean);
+}
+
 function settledEnd(database: DatabaseSync, row: unknown): Settled | undefined {
   const run = runSettlementContext(row);
   if (run.lifecycle.state !== "terminal") return undefined;
   const evidence = terminalEvidenceResult(RunResultRecordSchema.parse(nativeOrdinaryRecordFromRow("run_results", row)));
-  if (evidence?.kind === "lifecycle-evidence") {
-    const audit = auditOf(database, evidence.commandId);
-    if (audit?.auditId !== evidence.auditId || audit.result.kind !== "run" || audit.result.appliedVersion !== run.version) return undefined;
-  }
+  if (evidence?.kind === "lifecycle-evidence" && !appliedCancellation(database, run, evidence)) return undefined;
   return { version: run.version, runClaimGeneration: run.claimGeneration, endedAtMs: Date.parse(run.lifecycle.endedAt),
-    outcome: run.lifecycle.outcome, claimGeneration: run.completion?.claim.claimGeneration };
+    outcome: run.lifecycle.outcome, claimGeneration: run.completion?.claim.claimGeneration, workerId: run.completion?.claim.workerId,
+    failureId: run.lifecycle.outcome === "failed" ? run.lifecycle.failureId : undefined };
 }
 
 function appliedRefreshes(database: DatabaseSync, runId: string): Map<number, number> {
@@ -54,7 +67,7 @@ function appliedRefreshes(database: DatabaseSync, runId: string): Map<number, nu
 function reopenedClaims(claims: readonly SegmentClaim[], settled: Settled, next: Settled | undefined, refreshedAtMs: number) {
   const owned = claims.filter(claim => claim.generation > settled.runClaimGeneration
     && (next === undefined || claim.generation <= next.runClaimGeneration && claim.atMs <= next.endedAtMs) && claim.atMs >= refreshedAtMs);
-  const complete = next === undefined || settled.runClaimGeneration + owned.length === next.runClaimGeneration;
+  const complete = next === undefined || settled.runClaimGeneration + owned.length === next.runClaimGeneration && next.endedAtMs >= refreshedAtMs;
   return complete && owned.every((claim, index) => claim.generation === settled.runClaimGeneration + index + 1) ? owned : undefined;
 }
 
@@ -62,7 +75,9 @@ function readClaimFacts(database: DatabaseSync, runId: string): SegmentClaim[] {
   const claims: SegmentClaim[] = [];
   for (const { fact } of createRunStateFacts(database).list(runId)) {
     if (fact.kind === "claimed") {
-      claims.push({ generation: claims.length + 1, atMs: Date.parse(fact.at), attempt: fact.attempt, workerId: fact.workerId, joinSteps: [] });
+      const atMs = Date.parse(fact.at), previous = claims.at(-1);
+      if (previous !== undefined) claims[claims.length - 1] = { ...previous, untilMs: atMs };
+      claims.push({ generation: claims.length + 1, atMs, untilMs: Number.POSITIVE_INFINITY, attempt: fact.attempt, workerId: fact.workerId, joinSteps: [] });
     } else if ((fact.kind === "step-started" || fact.kind === "step-finished") && fact.execution.includes("#join-")) {
       claims.at(-1)?.joinSteps.push(fact);
     }
@@ -89,7 +104,7 @@ export function loadTerminalSegments(memo: Map<string, TerminalSegments>, runId:
 
 function matchesEnd(segment: TerminalSegment | undefined, end: RunEnd): boolean {
   return segment?.end !== undefined && segment.end.endedAtMs === end.endedAtMs && segment.end.outcome === end.outcome
-    && segment.end.claimGeneration === end.claimGeneration;
+    && segment.end.claimGeneration === end.claimGeneration && segment.end.workerId === end.workerId && segment.end.failureId === end.failureId;
 }
 
 function pathGeneration(event: SpanEvent, rootPrefix: string): number | undefined {
@@ -109,8 +124,9 @@ function claimedBy(claims: readonly SegmentClaim[], event: SpanEvent, rootPrefix
   const atMs = Date.parse(event.ts);
   if (event.t === "run.claimed") return claims.some(claim => claim.generation === event.claimGeneration && claim.atMs === atMs
     && claim.workerId === event.workerId && claim.attempt === event.attempt);
+  if (event.t !== "data.observed" && !((event.t === "span.started" || event.t === "span.ended") && event.kind === "task")) return false;
   const generation = pathGeneration(event, rootPrefix);
-  return "attempt" in event && claims.some(claim => claim.atMs <= atMs && claim.attempt === event.attempt
+  return "attempt" in event && claims.some(claim => claim.atMs <= atMs && atMs < claim.untilMs && claim.attempt === event.attempt
     && (claim.generation === generation || claim.joinSteps.some(fact => matchesJoinStep(event, fact))));
 }
 
@@ -124,11 +140,9 @@ export function admitAfterTerminal(segments: TerminalSegments | undefined, state
 }
 
 export function lacksReopenedClaim(segments: TerminalSegments | undefined, state: TerminalReopenState, event: SpanEvent, rootPrefix: string): boolean {
-  if (!state.refreshed || state.closed === undefined) return false;
-  const requiresClaim = event.t === "run.claimed" || event.t === "data.observed"
-    || ((event.t === "span.started" || event.t === "span.ended") && event.kind === "task");
+  if (!state.refreshed || state.closed === undefined || event.t === "run.requeued" || event.t === "span.ended" && event.kind === "run") return false;
   const claims = segments?.[state.closed.index]?.reopen;
-  return requiresClaim && (claims === undefined || !claimedBy(claims, event, rootPrefix));
+  return claims === undefined || !claimedBy(claims, event, rootPrefix);
 }
 
 export function closeRunSegment(segments: TerminalSegments | undefined, state: TerminalReopenState, end: RunEnd): boolean {

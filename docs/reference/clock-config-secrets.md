@@ -909,9 +909,11 @@ A run's terminal run span closes its stream. A native `run.requeued` reopens it.
 accepts a late failed task end from the failed claim's process. A `delegation-refresh` reopens
 the stream when the closed run end matches its retained settlement and the refresh has an applied
 audit from that settlement. A `run.claimed` must match its retained claim fact. Later task spans
-and observations must belong to a claim recorded after the refresh. Delegation join spans use the
-matching step facts written under that claim. The next run end must match the next retained
-settlement. Start readiness reads refresh evidence only when a native event follows a terminal
+and observations must belong to a claim recorded after the refresh and before the next claim.
+Delegation join spans use the matching step facts written under that claim. Other event kinds
+after the refresh stay flagged. The next run end must match the next retained settlement,
+including its worker and failure, and a run end without a claim needs the applied cancellation
+audit. Start readiness reads refresh evidence only when a native event follows a terminal
 span. The `authority.health` remediation names `storage doctor` and `storage repair-span-root`.
 
 ## Fiscal dates

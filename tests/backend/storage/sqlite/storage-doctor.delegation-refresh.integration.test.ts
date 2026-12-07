@@ -148,6 +148,17 @@ function removeRefreshAudit(f: Fixture, runId: string) {
   } finally { write.close(); }
 }
 
+function rewriteLastRunEnd(f: Fixture, runId: string, path: string, value: string) {
+  const write = new DatabaseSync(f.path);
+  try {
+    const trigger = z.object({ sql: z.string() }).parse(write.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='run_evidence_immutable'").get());
+    write.exec("DROP TRIGGER run_evidence_immutable");
+    assert.equal(write.prepare(`UPDATE run_evidence SET payload_json=json_set(payload_json,?,?) WHERE cursor=(SELECT max(cursor) FROM run_evidence
+      WHERE run_id=? AND kind='span.ended' AND json_extract(payload_json,'$.payload.event.kind')='run')`).run(path, value, runId).changes, 1);
+    write.exec(trigger.sql);
+  } finally { write.close(); }
+}
+
 function reconstructRoot(f: Fixture, runId: string) {
   const read = new DatabaseSync(f.path, { readOnly: true });
   const [root, last, trigger] = (() => {
@@ -270,6 +281,9 @@ it.each([
   ["an observation from an unclaimed generation", (f: Fixture, run: RunRecord) => memberObservation(f, run, run.claimGeneration + 2)],
   ["a delegation join span without a retained step", (_f: Fixture, run: RunRecord) => ({ t: "span.started", kind: "task", name: "Members",
     spanPath: `${run.envelope.traceId}/members#join-${randomUUID()}`, parentSpanPath: run.envelope.traceId })],
+  ["a root gate with no retained gate transition", () => ({ t: "gate.opened", gate: "review" })],
+  ["a write fence with no retained fence", (_f: Fixture, run: RunRecord) => ({ t: "transaction.fenced", node: "members", taskId: plan1Contract.id,
+    spanPath: `${run.envelope.traceId}/members#${String(run.claimGeneration + 1)}.1`, parentSpanPath: run.envelope.traceId })],
 ])("degrades span authority for %s after an authentic reopen", async (_title, late) => {
   const { f, waiting } = await cancellableWaitingParent();
   recordClaimFact(f, waiting);
@@ -278,6 +292,26 @@ it.each([
   emitNative(f, waiting, late(f, waiting));
   publishLogFiles(f);
   assertMalformedRun(await doctor(f), waiting.envelope.runId);
+});
+
+it("degrades span authority for an observation from a released generation after its successor claim", async () => {
+  const { f, waiting } = await cancellableWaitingParent();
+  recordClaimFact(f, waiting);
+  emitNative(f, waiting, memberObservation(f, waiting, waiting.claimGeneration + 1));
+  assert.equal((await doctor(f)).spanAuthority.state, "reconciled");
+  recordClaimFact(f, waiting);
+  emitNative(f, waiting, memberObservation(f, waiting, waiting.claimGeneration + 1));
+  publishLogFiles(f);
+  assertMalformedRun(await doctor(f), waiting.envelope.runId);
+});
+
+it.each([
+  ["worker", "$.payload.event.workerId", "fixture-other-worker"],
+  ["failure", "$.payload.event.failureId", randomUUID()],
+])("degrades span authority for a refreshed parent's run end with another %s identity", async (_identity, path, value) => {
+  const { f, parent } = await refreshedObservingParent();
+  rewriteLastRunEnd(f, parent.envelope.runId, path, value);
+  assertMalformedRun(await doctor(f), parent.envelope.runId);
 });
 
 it("degrades span authority when a refresh admission keeps its outcome mirror but loses its audit row", async () => {
