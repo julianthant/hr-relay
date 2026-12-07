@@ -207,7 +207,7 @@ function groupForProjection(repositories: AuthorityRepositories, manifest: Deleg
   return (memo === undefined ? undefined : memoizedDelegationGroup(memo, manifest)) ?? repositories.dependencies.authenticateGroup(manifest);
 }
 
-export function readDelegationEvidence(repositories: AuthorityRepositories, parentRunId: string, nodeId: string, scopePath = new Set<string>()) {
+export function readDelegationEvidence(repositories: AuthorityRepositories, parentRunId: string, nodeId: string, scopePath = new Set<string>()): z.infer<typeof DelegationTerminalEvidenceSchema> {
   const parent = repositories.runs.get(parentRunId);
   if (parent === undefined) throw new Error("delegation-parent-unavailable");
   const invocationBatch = readCurrentDelegationManifests(repositories, parentRunId);
