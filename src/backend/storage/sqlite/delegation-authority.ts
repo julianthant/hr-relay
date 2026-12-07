@@ -213,11 +213,7 @@ function groupForProjection(repositories: AuthorityRepositories, manifest: Deleg
 export function readDelegationEvidence(repositories: AuthorityRepositories, parentRunId: string, nodeId: string, scopePath = new Set<string>()) {
   const parent = repositories.runs.get(parentRunId);
   if (parent === undefined) throw new Error("delegation-parent-unavailable");
-  const selected = currentDelegationManifests(repositories,parentRunId).flatMap(manifest => {
-    const command = repositories.lifecycleJournal.findDelegationInvocation(manifest.manifestId);
-    return command?.request !== undefined && DelegationInvocationRequestSchema.parse(command.request).nodeId === nodeId ? [command] : [];
-  });
-  const commandId = selected.length === 1 ? selected[0]?.commandId : undefined;
+  const commandId = currentDelegationHeads(repositories,parentRunId).get(nodeId)?.command.commandId;
   if (commandId === undefined) throw new Error("delegation-invocation-authority-unavailable");
   const evidence = readDelegationInvocationEvidence(repositories, commandId, scopePath);
   if (evidence.parentRunId !== parentRunId || evidence.nodeId !== nodeId) throw new Error("delegation-invocation-binding-mismatch");
@@ -332,7 +328,11 @@ export function retainedDelegationManifests(repositories: AuthorityRepositories,
 }
 
 export function currentDelegationManifests(repositories: AuthorityRepositories, parentRunId: string, throughVersion = Number.POSITIVE_INFINITY): readonly DelegationManifest[] {
-  const groups = new Map<string,DelegationManifest[]>();
+  return [...currentDelegationHeads(repositories, parentRunId, throughVersion).values()].map(head => head.manifest);
+}
+
+function currentDelegationHeads(repositories: AuthorityRepositories, parentRunId: string, throughVersion = Number.POSITIVE_INFINITY) {
+  const groups = new Map<string,{ manifest: DelegationManifest; command: NonNullable<ReturnType<AuthorityRepositories["lifecycleJournal"]["findDelegationInvocation"]>> }[]>();
   for (const manifest of retainedDelegationManifests(repositories, parentRunId)) {
     const command = repositories.lifecycleJournal.findDelegationInvocation(manifest.manifestId);
     const audit = command === undefined ? undefined : repositories.lifecycleJournal.findAuditByCommand(command.commandId);
@@ -340,15 +340,15 @@ export function currentDelegationManifests(repositories: AuthorityRepositories, 
     if (audit.result.appliedVersion <= throughVersion) {
       const invocation = DelegationInvocationRequestSchema.parse(command.request);
       const entries = groups.get(invocation.nodeId) ?? [];
-      entries.push(manifest); groups.set(invocation.nodeId,entries);
+      entries.push({ manifest, command }); groups.set(invocation.nodeId,entries);
     }
   }
-  return [...groups.values()].map(manifests => {
-    const referenced = new Set(manifests.flatMap(manifest => manifest.revision === undefined ? [] : [manifest.revision.previousManifestId]));
-    const heads = manifests.filter(manifest => !referenced.has(manifest.manifestId));
+  return new Map([...groups].map(([nodeId, entries]) => {
+    const referenced = new Set(entries.flatMap(({ manifest }) => manifest.revision === undefined ? [] : [manifest.revision.previousManifestId]));
+    const heads = entries.filter(({ manifest }) => !referenced.has(manifest.manifestId));
     if (heads.length !== 1 || heads[0] === undefined) throw new Error("delegation-revision-chain-unavailable");
-    const visited = new Set<string>(), byId = new Map(manifests.map(manifest => [String(manifest.manifestId),manifest]));
-    let current: DelegationManifest | undefined = heads[0];
+    const visited = new Set<string>(), byId = new Map(entries.map(({ manifest }) => [String(manifest.manifestId),manifest]));
+    let current: DelegationManifest | undefined = heads[0].manifest;
     while (current !== undefined) {
       if (visited.has(current.manifestId)) throw new Error("delegation-revision-cycle");
       visited.add(current.manifestId);
@@ -357,9 +357,9 @@ export function currentDelegationManifests(repositories: AuthorityRepositories, 
       current = byId.get(previousId);
       if (current === undefined) throw new Error("delegation-revision-predecessor-unavailable");
     }
-    if (visited.size !== manifests.length) throw new Error("delegation-revision-chain-unavailable");
-    return heads[0];
-  });
+    if (visited.size !== entries.length) throw new Error("delegation-revision-chain-unavailable");
+    return [nodeId, heads[0]] as const;
+  }));
 }
 
 export function selectDelegationGroupForChild<Group extends { manifest: DelegationManifest; group: { children: readonly { history: readonly string[] }[] } }>(
