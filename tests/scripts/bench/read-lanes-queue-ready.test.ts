@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import { transformSync } from "esbuild";
 import { afterEach, expect, it, vi } from "vitest";
 import { armG4QueueClick, readG4QueueClick } from "../../../scripts/bench/read-lanes-queue-ready.js";
 
@@ -91,4 +94,22 @@ it("keeps a genuinely late target frame when the driver observes the page earlie
   const click = await reading;
   expect(click.end - click.start).toBeGreaterThan(800);
   expect(click.driverObservedAt - click.start).toBeLessThan(100);
+});
+
+it("arms the serialized pointer callback without the TypeScript loader's Node helpers", () => {
+  const source = readFileSync(new URL("../../../scripts/bench/read-lanes-queue-ready.ts", import.meta.url), "utf8");
+  const compiled = transformSync(source, { loader: "ts", format: "cjs", target: "esnext", keepNames: true }).code;
+  const loaded: { exports: Record<string, unknown> } = { exports: {} };
+  runInNewContext(compiled, { module: loaded, exports: loaded.exports });
+  const arm = loaded.exports.armG4QueueClick;
+  if (typeof arm !== "function") throw new Error("Missing browser callback");
+  const node = { addEventListener(_name: string, pointerUp: () => void) { pointerUp(); } };
+  const page = {
+    node, target: { day: targetDay, readySelector, timeout: 1_000 },
+    window: { fetch }, performance: { timeOrigin: 0, now: () => 0 },
+    requestAnimationFrame: () => 1, setTimeout: () => 1, clearTimeout: () => undefined,
+  };
+
+  expect(() => runInNewContext(`(${Function.prototype.toString.call(arm)})(node, target)`, page)).not.toThrow();
+  expect(page.window).toHaveProperty("relayG4Click", 0);
 });

@@ -15,36 +15,38 @@ export function armG4QueueClick(node: Element, { day, readySelector, timeout }: 
     const originalFetch = window.fetch;
     let streamReady = false;
     let frameId: number;
-    const observeFetch: typeof window.fetch = (input, init) => {
-      const response = originalFetch.call(window, input, init);
-      const url = new URL(input instanceof Request ? input.url : input, location.href);
-      const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
-      if (url.origin === location.origin && url.pathname === "/events/v1" &&
-          url.searchParams.get("topics")?.split(",")[0] === "dashboard-day:" + day && headers.get("accept") === "text/event-stream") {
-        void response.then(reply => { streamReady ||= reply.ok; }, () => undefined);
-      }
-      return response;
-    };
-    const finish = () => {
-      clearTimeout(readyDeadline);
-      cancelAnimationFrame(frameId);
-      if (window.fetch === observeFetch) window.fetch = originalFetch;
-    };
-    const watchFrame = () => {
-      const target = new URLSearchParams(location.search).get("day") === day;
-      const row = streamReady && target ? document.querySelector(readySelector) : null;
-      const box = row?.getBoundingClientRect();
-      if (row !== null && box !== undefined && box.width > 0 && box.height > 0 && getComputedStyle(row).visibility === "visible") {
-        ready.resolve(performance.timeOrigin + performance.now());
-        finish();
-      } else frameId = requestAnimationFrame(watchFrame);
+    const probe = {
+      fetch(input: RequestInfo | URL, init?: RequestInit) {
+        const response = originalFetch.call(window, input, init);
+        const url = new URL(input instanceof Request ? input.url : input, location.href);
+        const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+        if (url.origin === location.origin && url.pathname === "/events/v1" &&
+            url.searchParams.get("topics")?.split(",")[0] === "dashboard-day:" + day && headers.get("accept") === "text/event-stream") {
+          void response.then(reply => { streamReady ||= reply.ok; }, () => undefined);
+        }
+        return response;
+      },
+      finish() {
+        clearTimeout(readyDeadline);
+        cancelAnimationFrame(frameId);
+        if (window.fetch === probe.fetch) window.fetch = originalFetch;
+      },
+      watchFrame() {
+        const target = new URLSearchParams(location.search).get("day") === day;
+        const row = streamReady && target ? document.querySelector(readySelector) : null;
+        const box = row?.getBoundingClientRect();
+        if (row !== null && box !== undefined && box.width > 0 && box.height > 0 && getComputedStyle(row).visibility === "visible") {
+          ready.resolve(performance.timeOrigin + performance.now());
+          probe.finish();
+        } else frameId = requestAnimationFrame(probe.watchFrame);
+      },
     };
     const readyDeadline = setTimeout(() => {
-      finish();
+      probe.finish();
       ready.reject(new Error("read-lanes-g4-queue-ready-timeout"));
     }, timeout);
-    window.fetch = observeFetch;
-    frameId = requestAnimationFrame(watchFrame);
+    window.fetch = probe.fetch;
+    frameId = requestAnimationFrame(probe.watchFrame);
     started.resolve();
   }, { once: true });
 }
