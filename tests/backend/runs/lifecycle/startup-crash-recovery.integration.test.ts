@@ -45,6 +45,27 @@ it("retains an explicitly paused previous-day queue through startup", async () =
   assert.deepEqual(f.database.authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID), notifications);
 });
 
+it("keeps a previous-day queue resumed across another start before a worker claims it", async () => {
+  const f = await world.fixture();
+  const run = world.created(f.service, { ...f.request, dryRun: true });
+  const { runId } = run.envelope;
+  const paused = requireLifecycleApplied(f.service.pause({ commandId: randomUUID(), runId, expectedVersion: run.version, origin: "shutdown" }));
+  f.clock.advanceWall(24 * 60 * 60 * 1000);
+  const start = () => {
+    reconcileStartupCrash({ ...f, lifecycle: f.service, lock: f.lifetime });
+    resumeSystemPausedRuns(f.database, f.service);
+  };
+  start();
+  const resumed = f.database.authority.runs.get(runId); assert.ok(resumed);
+  assert.equal(resumed.lifecycle.state, "queued");
+  assert.equal(resumed.pause, undefined);
+  assert.equal(resumed.version, paused.version + 1);
+  const audit = f.database.authority.lifecycleJournal.findRunResume(runId); assert.ok(audit);
+  start();
+  assert.deepEqual(f.database.authority.runs.get(runId), resumed);
+  assert.deepEqual(f.database.authority.lifecycleJournal.findRunResume(runId), audit);
+});
+
 for (const mode of ["none", "attempting", "parked"] as const) it(`recovers an interrupted run with ${mode} write state and releases its resources once`, async () => {
   const f = await world.interruptedFixture(), now = f.clock.now().toISOString();
   const workerId = f.recoveryRequest.claim.workerId;

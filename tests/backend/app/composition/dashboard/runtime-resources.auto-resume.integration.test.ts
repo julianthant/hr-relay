@@ -10,7 +10,7 @@ import { requireLifecycleApplied, RunRecordService } from "../../../../../src/ba
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
-import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
+import { BOUND_FIXTURE_SIGN_IN, createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 
@@ -21,7 +21,7 @@ it("resumes shutdown and sign-out pauses when the signed-in dashboard starts", a
   let dashboard: Awaited<ReturnType<typeof composeDashboardRuntime>> | undefined;
   try {
     for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
-    const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+    const active = runtime.storage.session.signIn({ ...BOUND_FIXTURE_SIGN_IN, at: clock.now().toISOString() });
     assert.ok(active.state === "active");
     const { database } = runtime.storage.selectedContext(active.token);
     const config = database.authority.runtimeConfig.get(); assert.ok(config);
