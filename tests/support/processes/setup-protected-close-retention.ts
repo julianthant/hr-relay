@@ -69,7 +69,7 @@ async function assertSetupOwner({ owner, successors, fault, proveSource }: {
   owner: Awaited<ReturnType<typeof RuntimeLifetimeLock.acquire>>;
   successors: Awaited<ReturnType<typeof RuntimeLifetimeLock.acquire>>[];
   fault: Error;
-  proveSource(): void;
+  proveSource: () => void;
 }) {
   proveSource();
   for (let attempt = 0; attempt < 2; attempt++) {

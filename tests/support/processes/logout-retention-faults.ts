@@ -16,8 +16,8 @@ import { OldBuildRuntimeArtifactsError } from "../../../src/backend/storage/admi
 
 const retainedOwners = new Set<object>();
 
-export async function runLogoutFaultCase(world: LogoutRetentionWorld) {
-  const { scenario, workspace, profileId, root, operations, fields, runtime } = world;
+function prepareFaultLogout(world: LogoutRetentionWorld) {
+  const { operations, fields, runtime } = world;
   const cold = fs.readdirSync(operations).some(name => name.endsWith(".json"));
   const active = cold ? undefined : runtime.storage.session.signIn(fields);
   if (active !== undefined && active.state !== "active") throw new Error("logout fixture sign-in refused");
@@ -38,6 +38,12 @@ export async function runLogoutFaultCase(world: LogoutRetentionWorld) {
       assert.throws(() => context.protectedSecrets.read()); assert.throws(() => runtime.storage.selectedContext(active.token));
     }
   };
+  return { browserRoot, publication, startLogout };
+}
+
+export async function runLogoutFaultCase(world: LogoutRetentionWorld) {
+  const { scenario, workspace, profileId, root } = world;
+  const { browserRoot, publication, startLogout } = prepareFaultLogout(world);
   if (scenario === "logout-browser-busy" || scenario === "logout-browser-unproved") return proveBrowserClosureRefusal(world, startLogout);
   const liveProcess = await forkLogoutRetentionChild(world);
   await using _nestedProcessClosure = { async [Symbol.asyncDispose]() {
@@ -98,12 +104,12 @@ type LogoutBoundary = {
   world: LogoutRetentionWorld;
   browserRoot: string | undefined;
   liveProcess: Awaited<ReturnType<typeof forkLogoutRetentionChild>>;
-  observationRefused(): boolean;
+  observationRefused: () => boolean;
   publication: ReturnType<typeof observeLogoutPublication>;
 };
 
 async function proveLogoutBoundary({ world, browserRoot, liveProcess, observationRefused, publication }: LogoutBoundary) {
-  const { scenario, workspace, profileId, root, controller, runtime, machine, operationPath, retainedRegistry, readOperation } = world;
+  const { scenario, profileId, root, controller, runtime, machine, operationPath, retainedRegistry, readOperation } = world;
   if (scenario === "logout-browser-root") { assert.ok(browserRoot); fs.symlinkSync(join(root, "profiles", profileId, "credentials"), browserRoot, "dir"); }
   if (scenario === "logout-key-replacement") {
     const key = join(root, "machine", "credential-keys", `${profileId}.json`);
@@ -170,7 +176,7 @@ async function proveBrowserClosureRefusal({ scenario, profileId, root, controlle
   const refusal = scenario === "logout-browser-busy" ? new BrowserProfileStillClosingError(new Error("synthetic native busy"))
     : new NativeBrowserClosureUnprovedError([new Error("synthetic native close unproved")]);
   let probes = 0;
-  profileBrowserClosure.probeClosed = async (profiles, _timing, _clock, _signal, owner) => {
+  profileBrowserClosure.probeClosed = async (...[profiles, , , , owner]) => {
     probes++; assert.deepEqual(profiles, []); assert.ok(owner instanceof RuntimeAdmission);
     assert.equal(owner.stateRoot, join(root, "profiles", profileId));
     assert.equal(owner.lifetime, controller);
