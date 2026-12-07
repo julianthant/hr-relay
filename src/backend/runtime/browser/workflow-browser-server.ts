@@ -58,6 +58,7 @@ type Attachment<Tab extends HostTab> = Readonly<{
   duo?: Promise<Readonly<{ stop(): Promise<void> }>>;
   admit?: () => void;
   closing?: Promise<void>;
+  retiring?: true;
 };
 
 type Options<Tab extends HostTab> = Readonly<{
@@ -170,6 +171,7 @@ class WorkerBrowserPeer<Tab extends HostTab> {
 
   #release(id: string, closeTab: boolean): Promise<void> {
     const entry = this.#get(id);
+    entry.retiring = true;
     return entry.closing ??= closeProved(entry, closeTab, this.#services.options)
       .then(() => { this.#owned.delete(id); }, (error: unknown) => { delete entry.closing; throw error; });
   }
@@ -182,7 +184,7 @@ class WorkerBrowserPeer<Tab extends HostTab> {
       signal.throwIfAborted();
       options.admission.assertProfileRuntime();
       entry.lease.assertCurrent();
-      if (entry.closing !== undefined || options.authorize(peer.workerId, entry.system).identity !== identity) {
+      if (entry.retiring === true || options.authorize(peer.workerId, entry.system).identity !== identity) {
         throw new Error("Shared browser login claim changed while waiting");
       }
       this.#login = { id, system: entry.system, identity, release };
@@ -192,7 +194,7 @@ class WorkerBrowserPeer<Tab extends HostTab> {
   #releaseLogin(id: string): void {
     const login = this.#login;
     if (login?.id !== id) throw new Error("Unknown shared browser login");
-    if ([...this.#owned.values()].some(entry => entry.system === login.system && (entry.closing !== undefined || entry.duo !== undefined))) {
+    if ([...this.#owned.values()].some(entry => entry.system === login.system && (entry.retiring === true || entry.duo !== undefined))) {
       throw new BrowserSessionClosureUnprovedError([], "Shared browser login activity remains");
     }
     this.#login = undefined;
@@ -250,7 +252,7 @@ class WorkerBrowserPeer<Tab extends HostTab> {
     else if (operation.type === "release") await this.#release(operation.attachment, operation.closeTab);
     else {
       const entry = this.#get(operation.attachment);
-      if (entry.closing !== undefined) throw new Error("Shared browser attachment is closing");
+      if (entry.retiring === true) throw new Error("Shared browser attachment is closing");
       if (operation.type === "start-duo") {
         const { options, peer } = this.#services;
         if (this.#login?.system !== entry.system || this.#login.identity !== options.authorize(peer.workerId, entry.system).identity) {
@@ -270,7 +272,7 @@ class WorkerBrowserPeer<Tab extends HostTab> {
       const request = BrowserHostRequest.parse(raw);
       if (request.kind === "workflow-browser-send") {
         const entry = this.#get(request.attachment);
-        if (entry.closing === undefined) entry.connection.send(request.command);
+        if (entry.retiring !== true) entry.connection.send(request.command);
         return;
       }
       if (request.kind === "workflow-browser-cancel") { this.#pending.get(request.id)?.abort(); return; }
@@ -300,7 +302,7 @@ class WorkerBrowserPeer<Tab extends HostTab> {
       if (failures.length > 0) throw new BrowserSessionClosureUnprovedError(failures, "Worker exited without a shared tab detachment proof");
       this.#login?.release();
       this.#login = undefined;
-    }).catch((error: unknown) => { this.#cleanup = undefined; throw error; });
+    }).then(undefined, (error: unknown) => { this.#cleanup = undefined; throw error; });
   }
 }
 

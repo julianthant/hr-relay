@@ -198,18 +198,19 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
       this.#free(gen, slot);
       throw error;
     }
-    let releasing: Promise<void> | undefined;
+    let releasing: Promise<void> | undefined, retiring = false;
     const assertCurrent = (): void => {
-      if (releasing !== undefined || gen.profile.current !== gen || gen.closing !== undefined || page.isClosed()) {
+      if (retiring || gen.profile.current !== gen || gen.closing !== undefined || page.isClosed()) {
         throw new Error("Shared browser tab attachment is no longer current");
       }
     };
     const release = (input: Readonly<{ closeTab: boolean; browserLost?: boolean }>): Promise<void> => {
+      retiring = true;
       return releasing ??= Promise.resolve().then(async () => {
         if (input.browserLost === true || gen.closing !== undefined) await this.#stop(gen);
         else await this.#closeTab(page, input.closeTab);
         this.#free(gen, slot);
-      });
+      }).then(undefined, (error: unknown) => { releasing = undefined; throw error; });
     };
     return Object.freeze({ tab: page, profile: gen.profile.kind, assertCurrent, release });
   }

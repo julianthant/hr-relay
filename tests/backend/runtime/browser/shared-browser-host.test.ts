@@ -220,3 +220,20 @@ it("clears only Duo's state for a fresh-profile recovery while another worker ho
     assert.deepEqual([discarded, processes[0]?.closed], [1, true], "an unused profile is deleted whole");
   } finally { await host.close(); }
 });
+
+it("retries a failed tab release, keeps the attachment refused meanwhile and frees the slot once the close is proved", async () => {
+  let failClose = true;
+  const tab = fakeTab(), close = tab.close.bind(tab);
+  tab.close = async () => { if (failClose) throw new Error("synthetic tab closure failure"); await close(); };
+  const { host, request } = browserSessionInterface(async () => tab);
+  try {
+    const lease = await host.acquire({ ...request, system: "onbase" });
+    await assert.rejects(lease.release({ closeTab: true }), /synthetic tab closure failure/u);
+    assert.throws(lease.assertCurrent, /no longer current/u);
+    failClose = false;
+    await lease.release({ closeTab: true });
+    assert.equal(tab.isClosed(), true);
+    const next = await host.acquire({ ...request, owner: "worker-two", system: "onbase" });
+    await next.release({ closeTab: true });
+  } finally { await host.close(); }
+});

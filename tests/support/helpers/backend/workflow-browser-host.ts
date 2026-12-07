@@ -24,19 +24,15 @@ export const open = (system: "onbase" | "crm" | "ucpath"): BrowserHostOperation 
 export const settle = () => new Promise<void>(resolve => { setImmediate(resolve); });
 export const settleAll = async () => { for (let turn = 0; turn < 10; turn++) await settle(); };
 
-export function fakeHost(sessionAcquireMs?: number, defaultWorkers = 1) {
-  const clock = manualClock(new Date("2026-12-05T12:00:00.000Z"));
-  const deadlines = new Set<{ at: number; run(): void }>(), faults: unknown[] = [];
-  const launches: { profileDirectory: string; closed: boolean; crash(): void }[] = [];
-  const discarded: string[] = [];
-  const attachments: { tab: FakeTab; closed: boolean; disconnected(): void }[] = [];
-  const duo: { scope: DuoCeremonyScope; stops: number }[] = [];
-  const resolved = resolveConfigWithProvenance({}, hostConfigFacts({}), clock).config;
-  const config = { ...resolved, timeouts: { ...resolved.timeouts, sessionAcquireMs: sessionAcquireMs ?? resolved.timeouts.sessionAcquireMs } };
-  const control: { attachCalls: number; attach?: () => Promise<void>; closeTab(tab: FakeTab): Promise<void>; scope: ReadonlySet<BrowserSystemId>; closeBrowser?: () => Promise<void>;
-    detach: "detached" | "browser-lost"; identity: string | undefined; lease: DuoCeremonyLeaseRecord | undefined; install?: () => Promise<void>; stopDuo?: () => Promise<void>; clearDuo?: () => Promise<void>; discardProfile?: () => Promise<void>; discards: number } = {
-    attachCalls: 0, async closeTab(tab) { await tab.close(); }, scope: new Set(["crm", "onbase", "ucpath"]), detach: "detached", identity: "claim-one", lease: undefined, discards: 0 };
-  const chrome: WorkflowBrowserChromium<FakeTab> = {
+type Launch = { profileDirectory: string; closed: boolean; crash(): void };
+type Attached = { tab: FakeTab; closed: boolean; disconnected(): void };
+type DuoStart = { scope: DuoCeremonyScope; stops: number };
+type HostControl = { attachCalls: number; attach?: () => Promise<void>; closeTab(tab: FakeTab): Promise<void>; scope: ReadonlySet<BrowserSystemId>; closeBrowser?: () => Promise<void>;
+  detach: "detached" | "browser-lost"; identity: string | undefined; lease: DuoCeremonyLeaseRecord | undefined; install?: () => Promise<void>; stopDuo?: () => Promise<void>; clearDuo?: () => Promise<void>; discardProfile?: () => Promise<void>; discards: number };
+type HostRecords = { control: HostControl; launches: Launch[]; attachments: Attached[]; duo: DuoStart[]; discarded: string[] };
+
+function fakeChromium({ control, launches, attachments, duo, discarded }: HostRecords): WorkflowBrowserChromium<FakeTab> {
+  return {
     profileDirectory: profile => profile === "shared" ? PROFILE : OVERFLOW_PROFILE,
     signIn: () => "sign-in-one",
     async launch(_mode, _config, profile: "shared" | "ucpath-overflow" = "shared") {
@@ -67,8 +63,18 @@ export function fakeHost(sessionAcquireMs?: number, defaultWorkers = 1) {
     },
     async closeTab(tab, closeMain) { if (closeMain) await control.closeTab(tab); },
   };
+}
+
+export function fakeHost(sessionAcquireMs?: number, defaultWorkers = 1) {
+  const clock = manualClock(new Date("2026-12-05T12:00:00.000Z"));
+  const deadlines = new Set<{ at: number; run(): void }>(), faults: unknown[] = [];
+  const records: HostRecords = { launches: [], attachments: [], duo: [], discarded: [],
+    control: { attachCalls: 0, async closeTab(tab) { await tab.close(); }, scope: new Set(["crm", "onbase", "ucpath"]), detach: "detached", identity: "claim-one", lease: undefined, discards: 0 } };
+  const { control } = records;
+  const resolved = resolveConfigWithProvenance({}, hostConfigFacts({}), clock).config;
+  const config = { ...resolved, timeouts: { ...resolved.timeouts, sessionAcquireMs: sessionAcquireMs ?? resolved.timeouts.sessionAcquireMs } };
   const scheduler = { schedule(at: number, run: () => void) { const entry = { at, run }; deadlines.add(entry); return { cancel() { deadlines.delete(entry); } }; } };
-  const server = serveWorkflowBrowser({ chrome, admission: { assertProfileRuntime() {} }, acquireLogin: createParentLoginMutex(),
+  const server = serveWorkflowBrowser({ chrome: fakeChromium(records), admission: { assertProfileRuntime() {} }, acquireLogin: createParentLoginMutex(),
     config: { browser: { closeProofMs: 1_000 }, timeouts: { sessionAcquireMs: 5_000 }, concurrency: { defaultWorkers } }, clock, scheduler,
     leases: { get: () => control.lease }, duo: { identity: () => FINGERPRINT }, onFault: error => { faults.push(error); },
     authorize(workerId, system) {
@@ -79,7 +85,7 @@ export function fakeHost(sessionAcquireMs?: number, defaultWorkers = 1) {
     clock.advanceMonotonic(ms);
     for (const deadline of [...deadlines]) if (deadline.at <= clock.monotonicMs()) { deadlines.delete(deadline); deadline.run(); }
   };
-  return { server, control, launches, attachments, discarded, duo, faults, expire, scheduler, clock, navigationMs: config.timeouts.navigationMs };
+  return { server, control, launches: records.launches, attachments: records.attachments, discarded: records.discarded, duo: records.duo, faults, expire, scheduler, clock, navigationMs: config.timeouts.navigationMs };
 }
 
 export function workerPipe(server: ReturnType<typeof fakeHost>["server"], workerId = "worker-one") {
