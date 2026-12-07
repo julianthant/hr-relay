@@ -3,7 +3,7 @@
   "files": {
     "scripts/bench/footprint-bench.ts": 693,
     "scripts/bench/idle-three-tab.ts": 301,
-    "scripts/bench/read-lanes.ts": 648,
+    "scripts/bench/read-lanes.ts": 632,
     "scripts/dev/relay.ts": 369,
     "scripts/profiles/seed-copy.ts": 489,
     "scripts/proof/accounts-upgrade-receipt.ts": 485,
@@ -399,8 +399,8 @@
     "tests/workflows/onboarding/workflow.integration.test.ts": 619
   },
   "functions": {
-    "scripts/bench/read-lanes.ts#measureG4": 265,
-    "scripts/bench/read-lanes.ts#measureG4.<anonymous>[2]": 220,
+    "scripts/bench/read-lanes.ts#measureG4": 248,
+    "scripts/bench/read-lanes.ts#measureG4.<anonymous>[2]": 203,
     "src/backend/accounts/chatgpt-account-service.ts#createChatGptAccountService": 959,
     "src/backend/app/composition/dashboard/dashboard-wiring.ts#composeDashboardRuntimeStartup": 486,
     "src/backend/app/composition/dashboard/profile-session-routes.ts#composeDashboardApplication": 510,
