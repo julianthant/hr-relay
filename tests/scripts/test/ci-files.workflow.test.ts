@@ -1,42 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, matchesGlob } from "node:path";
+import { readdirSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { describe, expect, it, vi } from "vitest";
-import { ciPlanSchema, createCiPlan, hasTimingArtifact, registeredTimingWorkflows, timingRunIds } from "../../../scripts/test/ci-plan.js";
-import { LINUX_NATIVE_FILES, NATIVE_FILES, SERIAL_FILES, SERIAL_STORAGE_FILES, selectCiFiles } from "../../../scripts/test/ci-files.js";
-import type { CiPlan } from "../../../scripts/test/ci-plan.js";
-import { dialogsShareShape } from "../../support/helpers/dashboard/smoke/state-rules.js";
+import { describe, expect, it } from "vitest";
+import {
+  expression, filters, job, jobNames, load, planFor, portableResults, selectUsingAdapter, summary, workflowSources,
+} from "../../support/helpers/scripts/workflow-steps.js";
 
-const load = (name: string) => readFileSync(new URL(`../../../.github/workflows/${name}.yml`, import.meta.url), "utf8");
-const development = load("development");
-const full = load("full");
-const pr = load("pr");
-const staging = load("staging");
-const production = load("production");
-const checks = load("checks");
-const filters = { shared: "true", unit: "false", integration: "false", architecture: "false", smoke: "false" };
-const none = { core: false, shardCount: 0, shards: [] as string[][] };
-const planFor = (workflow: "fast" | "portable" | "release", extra: Record<string, unknown> = {}) => createCiPlan({
-  workflow, event: "pull_request", base: workflow === "fast" ? "development" : workflow === "portable" ? "staging" : "main",
-  head: workflow === "fast" ? "task/ci/test" : workflow === "portable" ? "development" : "hotfix/x", draft: false, filters,
-  ...(workflow === "fast" ? { affected: none } : {}), ...extra,
-});
-const portableResults = { changes: { result: "success" }, lint: { result: "success" }, static: { result: "success" }, privacy: { result: "success" },
-  ubuntu: { result: "success" }, integration: { result: "success" }, architecture: { result: "success" },
-  perf: { result: "success" }, smoke: { result: "success" } };
-const releaseResults = { ...portableResults, macos: { result: "success" },
-  "unit-proofs": { result: "success" } };
-
-function job(workflow: string, name: string): string {
-  const body = workflow.split(`\n  ${name}:\n`)[1]?.split(/\n {2}[\w-]+:\n/u)[0];
-  assert.ok(body, `Missing workflow job ${name}`);
-  return body;
-}
-const jobNames = (workflow: string) => [...(workflow.split("\njobs:\n")[1] ?? "").matchAll(/^ {2}([\w-]+):$/gmu)].map(match => match[1]);
-
+const { development, full, pr, staging, production, checks } = workflowSources;
 const taskBranch = "task/ci/demo";
 
 describe("development task push", () => {
@@ -63,11 +34,11 @@ describe("development task push", () => {
   });
 
   it("selects task-branch push shards like a pull request, refuses other pushes", () => {
-    expect(selectUsingAdapter("fast", "push", "", "task/ci/push", filters))
-      .toEqual(selectUsingAdapter("fast", "pull_request", "development", "task/ci/test", filters));
-    expect(() => selectUsingAdapter("fast", "push", "", "fix/ci", filters)).toThrow("Push CI runs only fast checks on task branches.");
+    expect(selectUsingAdapter("fast", "push", { head: "task/ci/push" }, filters))
+      .toEqual(selectUsingAdapter("fast", "pull_request", { base: "development", head: "task/ci/test" }, filters));
+    expect(() => selectUsingAdapter("fast", "push", { head: "fix/ci" }, filters)).toThrow("Push CI runs only fast checks on task branches.");
     const affected = { core: true, shardCount: 9, shards: [["tests/a.integration.test.ts"], ["tests/b.integration.test.ts"]] };
-    expect(selectUsingAdapter("fast", "push", "", "task/ci/push", filters, false, affected).ubuntu.include.slice(5))
+    expect(selectUsingAdapter("fast", "push", { head: "task/ci/push", affected }, filters).ubuntu.include.slice(5))
       .toEqual(affected.shards.map((files, i) => ({ suite: "integration", shard: i + 1, shards: 2, files })));
     const select = job(checks, "changes").split("id: affected")[1]?.split("\n      - ")[0] ?? "";
     expect(select).toContain("if: inputs.kind == 'fast'");
@@ -93,16 +64,15 @@ describe("development task push", () => {
     { draft: true, markdown: false, count: 7 },
     { draft: false, markdown: true, count: 5 },
   ])("starts $count runner jobs for draft=$draft markdown=$markdown and no affected tests", ({ draft, markdown, count }) => {
-    const plan = selectUsingAdapter("fast", "pull_request", "development", "task/ci/test",
-      { ...filters, shared: markdown ? "false" : "true" }, draft);
+    const plan = selectUsingAdapter("fast", "pull_request", { base: "development", head: "task/ci/test", draft }, { ...filters, shared: markdown ? "false" : "true" });
     const needs = { changes: { result: "success", outputs: { plan: JSON.stringify(plan) } } };
     const started = jobNames(checks).filter(name => {
       const condition = job(checks, name).match(/^ {4}if: (.+)$/mu)?.[1];
       return !condition || expression(condition, needs, {}, "fast");
     });
     expect(started).toEqual(["changes", ...(!draft ? ["lint"] : []), "static", "privacy", ...(!markdown ? ["ubuntu"] : [])]);
-    // The required result runs in the calling workflow.
-    const runners = started.reduce((total, name) => total + (name === "ubuntu" ? plan.ubuntu.include.length : 1), 1);
+    const callerResultRunners = 1;
+    const runners = started.reduce((total, name) => total + (name === "ubuntu" ? plan.ubuntu.include.length : 1), callerResultRunners);
     expect(runners).toBe(count);
     expect(plan.ubuntu.include.map(row => row.suite)).toEqual(markdown ? [] : draft
       ? ["unit", "unit", "unit"] : ["unit", "unit", "unit", "architecture", "architecture"]);
@@ -115,13 +85,14 @@ describe("development task push", () => {
   ])("rejects failed, cancelled, skipped and missing proofs in $resultJob", ({ workflow, resultJob, needed }) => {
     const skipped = { result: "skipped" };
     for (const plan of [planFor("fast"), planFor("fast", { draft: true }),
-      selectUsingAdapter("fast", "push", "", taskBranch, { ...filters, smoke: "true" })]) {
+      selectUsingAdapter("fast", "push", { head: taskBranch }, { ...filters, smoke: "true" })]) {
       const positive = { ...portableResults, lint: plan.lint ? portableResults.lint : skipped,
         integration: skipped, architecture: skipped, macos: skipped, "unit-proofs": skipped,
         unit: skipped, perf: skipped, smoke: plan.smoke ? portableResults.smoke : skipped };
-      const run = (result: string, outcomes: Record<string, { result: string }>) => summary(workflow, resultJob, plan,
-        { [needed]: { result, outputs: { plan: JSON.stringify(plan), results: JSON.stringify(outcomes) } }, "package-paths": { result: "success", outputs: { changed: "false" } }, "mac-package": skipped },
-        { ref_name: taskBranch, event_name: "pull_request", head_ref: "fix/ci-pr", event: { action: "opened" } });
+      const run = (result: string, outcomes: Record<string, { result: string }>) => summary(workflow, resultJob, plan, {
+        outcomes: { [needed]: { result, outputs: { plan: JSON.stringify(plan), results: JSON.stringify(outcomes) } }, "package-paths": { result: "success", outputs: { changed: "false" } }, "mac-package": skipped },
+        context: { ref_name: taskBranch, event_name: "pull_request", head_ref: "fix/ci-pr", event: { action: "opened" } },
+      });
       expect(run("success", positive)).toBe("success");
       for (const result of ["failure", "cancelled"]) {
         expect(run(result, positive)).toBe("failure");
@@ -137,59 +108,6 @@ describe("development task push", () => {
       expect(run("success", missing)).toBe("failure");
     }
   });
-
-  it("rejects an independent gallery story that draws a cross-story dialog reference", async () => {
-    const page = {
-      viewportSize: () => ({ width: 1280, height: 720 }),
-      evaluate: vi.fn().mockResolvedValue([{ kind: "dialog:custom", variant: null, shape: {} }]),
-      context: vi.fn(), url: vi.fn(),
-    };
-    await expect(dialogsShareShape({
-      page, storyId: "queue/status/queued", story: { title: "Queued", render: () => null }, dialogShapes: new Map(),
-    })).rejects.toThrow("queue/status/queued draws dialog:custom with a cross-story reference");
-  });
-
-  it("runs the shared smoke command for browser inputs on task pushes", () => {
-    const filter = job(checks, "changes").match(/^ {12}smoke:\n((?: {14}- '[^'\n]+'\n)+)/mu)?.[1];
-    assert.ok(filter);
-    expect(job(checks, "changes")).toContain("predicate-quantifier: every");
-    const patterns = [...filter.matchAll(/- '([^']+)'/gu)].map(([, pattern]) => pattern);
-    const matches = (file: string) => patterns.every(pattern => pattern.startsWith("!")
-      ? !matchesGlob(file, pattern.slice(1)) : matchesGlob(file, pattern));
-    for (const file of ["tests/smoke/dashboard.smoke.ts", "tests/smoke/dashboard-states.gallery.ts", "tests/smoke/gallery/index.html",
-      "playwright.smoke.config.ts", ".github/workflows/checks.yml", "tests/support/helpers/dashboard/smoke/stories/catalogue.ts",
-      "tests/support/helpers/dashboard/served-fixtures/seeded-bff.ts", "tests/support/fixtures/dashboard/fixture-day.ts",
-      "tests/support/fixtures/operator-command-fixtures.ts", "tests/support/helpers/synthetic-storage-admission.ts",
-      "tsconfig.json", ".node-version", "scripts/build/windows-observer-policy.ts", "vite.dashboard.config.ts", "src/dashboard/index.html",
-      "tests/support/helpers/credential-keychain-fake.ts"]) {
-      expect(matches(file), file).toBe(true);
-    }
-    for (const file of ["README.md", "tests/smoke/README.md", "tests/scripts/test/ci-plan.test.ts"]) {
-      expect(matches(file), file).toBe(false);
-    }
-
-    const body = job(checks, "smoke");
-    const changes = job(checks, "changes");
-    expect(changes).toContain("smoke-matrix: ${{ steps.smoke-matrix.outputs.matrix }}");
-    expect(changes).toContain("python3 tests/support/helpers/dashboard/smoke/smoke-lanes.py matrix");
-    expect(body).toContain("matrix: ${{ fromJSON(needs.changes.outputs.smoke-matrix) }}");
-    expect(body).toContain("SLOTS: ${{ strategy.job-total }}");
-    expect(body).toContain('run: npm run test:smoke -- --test-list "$RUNNER_TEMP/smoke-tests.txt"');
-    expect(body).toContain("-f tests/support/helpers/dashboard/smoke/verify-shard.jq");
-    const condition = body.match(/^ {4}if: (.+)$/mu)?.[1];
-    assert.ok(condition);
-    for (const [file, expected] of [
-      ["src/backend/runtime/workers/worker-ipc-router.ts", false],
-      ["src/dashboard/index.html", true],
-      ["tests/support/helpers/dashboard/smoke/smoke-fixtures.ts", true],
-      ["src/backend/transports/http/routes/shell.ts", true],
-    ] as const) {
-      const plan = selectUsingAdapter("fast", "push", "", taskBranch, { ...filters, smoke: String(matches(file)) });
-      expect(plan.smoke, file).toBe(expected);
-      expect(expression(condition, { changes: { outputs: { plan: JSON.stringify(plan) } } }, {}, "fast"), file).toBe(expected);
-    }
-  });
-
 });
 
 describe("development pull requests", () => {
@@ -284,153 +202,26 @@ describe("staging push full run", () => {
     const push = { event_name: "push", ref: "refs/heads/staging" };
     const ok = { "full-checks": { result: "success", outputs: { "coverage-result": "success" } },
       codeql: { result: "success" }, dependencies: { result: "success" } };
-    const plan = selectUsingAdapter("full", "push", "", "staging", {});
-    expect(summary(full, "full", plan, ok, push)).toBe("success");
+    const plan = selectUsingAdapter("full", "push", { head: "staging" }, {});
+    expect(summary(full, "full", plan, { outcomes: ok, context: push })).toBe("success");
     for (const name of ["full-checks", "codeql", "dependencies"] as const) {
       for (const result of ["failure", "cancelled", "skipped"]) {
-        expect(summary(full, "full", plan, { ...ok, [name]: { ...ok[name], result } }, push)).toBe("failure");
+        expect(summary(full, "full", plan, { outcomes: { ...ok, [name]: { ...ok[name], result } }, context: push })).toBe("failure");
       }
     }
     for (const result of ["failure", "cancelled", "skipped", ""]) {
       const checks = { result: "success", outputs: { "coverage-result": result } };
-      expect(summary(full, "full", plan, { ...ok, "full-checks": checks }, push)).toBe("failure");
+      expect(summary(full, "full", plan, { outcomes: { ...ok, "full-checks": checks }, context: push })).toBe("failure");
     }
-    expect(summary(full, "full", plan, { ...ok, "full-checks": { result: "success", outputs: {} } }, push)).toBe("failure");
-    expect(selectUsingAdapter("full", "workflow_dispatch", "", "staging", {})).toEqual(plan);
+    expect(summary(full, "full", plan, { outcomes: { ...ok, "full-checks": { result: "success", outputs: {} } }, context: push })).toBe("failure");
+    expect(selectUsingAdapter("full", "workflow_dispatch", { head: "staging" }, {})).toEqual(plan);
     for (const head of ["development", "main", "task/ci/demo"]) {
-      expect(() => selectUsingAdapter("full", "push", "", head, {})).toThrow("staging push or dispatch");
+      expect(() => selectUsingAdapter("full", "push", { head }, {})).toThrow("staging push or dispatch");
     }
   });
 });
 
-function expression(value: string, needs: unknown, context: Record<string, unknown>, kind = "portable"): unknown {
-  return runInNewContext(value.replace(/\$\{\{(.*?)\}\}/gu, "$1").replaceAll("needs.*.result", "Object.values(needs).map(need => need.result)").replace(/\.([\w]+-[\w-]+)/gu, '["$1"]'), {
-    needs, github: context, inputs: { kind }, fromJSON: JSON.parse, toJSON: JSON.stringify, always: () => true, cancelled: () => false,
-    contains: (items: unknown[], item: string) => items.includes(item),
-    startsWith: (value: string, prefix: string) => value.startsWith(prefix),
-  });
-}
-
-function summary(workflow: string, name: string, plan: CiPlan, outcomes: Record<string, { result: string; outputs?: Record<string, string> }>,
-  context: Record<string, unknown> = { event_name: "pull_request", head_ref: "staging" }): string {
-  const skipped = { result: "skipped" };
-  const needs = { macos: skipped, "unit-proofs": skipped, ...outcomes, changes: { ...outcomes.changes, outputs: { plan: JSON.stringify(plan) } } };
-  const body = job(workflow, name);
-  const condition = body.match(/^ {4}if: (.+)$/mu)?.[1];
-  assert.ok(condition);
-  if (!expression(condition, needs, context, plan.workflow)) return "skipped";
-  const proof = body.split("\n      - name: Require every fast proof\n")[1] ?? body;
-  const env = Object.fromEntries([...proof.matchAll(/^ {10}([A-Z_]+): (.+)$/gmu)].map(([, key, value]) => [key,
-    value.replace(/\$\{\{(.*?)\}\}/gu, (_, code: string) => String(expression(code, needs, context, plan.workflow))) ]));
-  const verify = [...proof.matchAll(/^ {8}run: (.+)$/gmu)].map((match) => match[1]).find((line) => line.includes("ci-plan.ts verify"));
-  const script = verify
-    ?? proof.match(/^ {8}run: \|\n((?: {10}[^\n]*\n|\n)+)/mu)?.[1]
-    ?? body.match(/^ {8}run: (.+)$/mu)?.[1] ?? body.match(/^ {6}- run: (.+)$/mu)?.[1];
-  assert.ok(script);
-  const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
-    env: { ...process.env, ...env }, encoding: "utf8",
-  });
-  expect(result.error).toBeUndefined();
-  expect(result.signal).toBeNull();
-  return result.status === 0 ? "success" : "failure";
-}
-
-function selectUsingAdapter(kind: "fast" | "portable" | "release" | "full", event: string, base: string, head: string, selectedFilters: Record<string, string>, draft = false, affected = none): CiPlan {
-  const source = job(checks, "changes").match(/ {8}id: select[\s\S]*? {10}script: \|\n((?: {12}[^\n]*\n|\n)+)/u)?.[1];
-  assert.ok(source);
-  const outputs: Record<string, string> = {};
-  runInNewContext(source.replace(/^ {12}/gmu, ""), {
-    require: () => ({ execFileSync: (_node: string, args: string[]) => JSON.stringify(createCiPlan(JSON.parse(args[4] ?? ""))) }),
-    context: { eventName: event, ref: `refs/heads/${head || "main"}`, payload: event === "pull_request" ? { pull_request: { base: { ref: base }, head: { ref: head }, draft } } : {} },
-    process: { env: { FILTERS: JSON.stringify(selectedFilters), KIND: kind, ...(kind === "fast" ? { AFFECTED: JSON.stringify(affected) } : {}) } },
-    core: { setOutput: (key: string, value: string) => { outputs[key] = value; } },
-  });
-  expect(Object.keys(outputs)).toEqual(["plan"]);
-  return ciPlanSchema.parse(JSON.parse(outputs.plan));
-}
-
-function publication(workflow: string, plan: CiPlan, outcomes: Record<string, { result: string }>): string {
-  const source = job(workflow, "unit").match(/ {8}id: publish[\s\S]*? {8}run: \|\n((?: {10}[^\n]*\n|\n)+)/u)?.[1];
-  assert.ok(source, "unit must run the shipped publication decision");
-  const directory = mkdtempSync(join(tmpdir(), "relay-ci-publish-"));
-  const output = join(directory, "github-output");
-  try {
-    const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", source.replace(/^ {10}/gmu, "")], {
-      env: { ...process.env, PLAN: JSON.stringify(plan), RESULTS: JSON.stringify(outcomes), GITHUB_OUTPUT: output },
-      encoding: "utf8",
-    });
-    expect(result.error).toBeUndefined();
-    expect(result.status).toBe(0);
-    return readFileSync(output, "utf8");
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-}
-
-function uploadGate(workflow: string, upload: string, succeeded: boolean): boolean {
-  const step = job(workflow, "unit").split("\n      - uses: actions/upload-artifact@v7\n").find((part) => part.includes("name: ci-timings"));
-  assert.ok(step, "unit must upload ci-timings");
-  const condition = step.match(/^ {8}if: (.+)$/mu)?.[1];
-  assert.ok(condition);
-  const code = condition.replace(/^\$\{\{\s*/u, "").replace(/\s*\}\}$/u, "");
-  return Boolean(runInNewContext(code, { success: () => succeeded, steps: { publish: { outputs: { upload } } } }));
-}
-
-async function discoverTimings(workflows: { id: number; path: string }[], emptyHistory = false, failAt = "", warning = vi.fn()) {
-  const source = job(checks, "changes").match(/ {8}id: timings[\s\S]*? {10}script: \|\n((?: {12}[^\n]*\n|\n)+)/u)?.[1];
-  assert.ok(source);
-  const queried: number[] = [];
-  const artifacts: number[] = [];
-  const output: Record<string, string> = {};
-  const policies: Record<string, (input: unknown) => unknown> = {
-    workflows: registeredTimingWorkflows, history: timingRunIds, artifact: hasTimingArtifact,
-  };
-  await runInNewContext(`(async () => {${source.replace(/^ {12}/gmu, "")}\n})()`, {
-    require: () => ({ execFileSync: (_node: string, args: string[]) => {
-      const policy = policies[args[3] ?? ""];
-      assert.ok(policy);
-      return JSON.stringify(policy(JSON.parse(args[4] ?? "")));
-    } }),
-    context: { repo: { owner: "owner", repo: "relay" }, runId: 99 },
-    github: {
-      paginate: async (operation: string, args: { run_id?: number }) => {
-        if (failAt === operation) throw new Error(`API ${operation} failed`);
-        if (operation === "workflows") return workflows;
-        assert.equal(operation, "artifacts");
-        assert.ok(args.run_id);
-        artifacts.push(args.run_id);
-        return [{ name: "ci-timings", expired: args.run_id === 30 }];
-      },
-      rest: { actions: { listRepoWorkflows: "workflows", listWorkflowRunArtifacts: "artifacts",
-        listWorkflowRuns: async ({ workflow_id }: { workflow_id: number }) => {
-          if (failAt === "runs") throw new Error("API runs failed");
-          queried.push(workflow_id);
-          assert.ok(workflows.some(row => row.id === workflow_id), "Must not query an unregistered workflow");
-          return { data: { workflow_runs: emptyHistory ? [] : workflow_id === 1
-            ? [{ id: 10, created_at: "2026-11-01T00:00:00Z", conclusion: "success" }]
-            : [{ id: 30, created_at: "2026-11-03T00:00:00Z", conclusion: "success" },
-              { id: 20, created_at: "2026-11-02T00:00:00Z", conclusion: "success" },
-              { id: 99, created_at: "2026-11-04T00:00:00Z", conclusion: "success" }] } };
-        } } },
-    },
-    core: { info: () => undefined, warning, setOutput: (key: string, value: string) => { output[key] = value; } },
-  });
-  return { queried, artifacts, output };
-}
-
 describe("separate event and admitted proof workflows", () => {
-  it("pins every setup-node step to the Node 26 version file", () => {
-    expect(readFileSync(new URL("../../../.node-version", import.meta.url), "utf8")).toBe("26\n");
-    for (const name of readdirSync(new URL("../../../.github/workflows/", import.meta.url))) {
-      if (!name.endsWith(".yml")) continue;
-      const body = readFileSync(new URL(`../../../.github/workflows/${name}`, import.meta.url), "utf8");
-      const uses = body.match(/uses: actions\/setup-node@/gu)?.length ?? 0;
-      const pins = body.match(/node-version-file: \.node-version/gu)?.length ?? 0;
-      expect(pins, name).toBe(uses);
-      expect(body, name).not.toContain("node-version-file: package.json");
-    }
-  });
-
   it("keeps the expected entry and reusable workflows", () => {
     expect(readdirSync(new URL("../../../.github/workflows/", import.meta.url)).filter(name => /\.ya?ml$/u.test(name)).sort()).toEqual([
       "checks.yml", "development.yml", "full.yml", "pr.yml", "production.yml", "release.yml", "staging.yml",
@@ -464,200 +255,10 @@ describe("separate event and admitted proof workflows", () => {
     expect(job(checks, "static")).not.toContain("npm run lint");
   });
 
-  it("uses small runners for selection, metadata, and workflow results", () => {
-    for (const [workflow, name] of [
-      [checks, "changes"], [development, "development"], [pr, "metadata"], [pr, "non-task-result"], [full, "full"],
-      [staging, "staging"], [production, "production"],
-    ]) expect(job(workflow, name)).toContain("runs-on: ubuntu-slim");
-  });
-
-  it.each(["perf", "smoke"])("runs %s separately on Ubuntu with the integration-shard setup", name => {
-    const body = job(checks, name);
-    expect(body).toContain(`name: ${name}`);
-    expect(body).toContain("runs-on: ubuntu-latest");
-    expect(body).toContain("needs: changes");
-    expect(body).toContain("timeout-minutes: 20");
-    for (const setup of ["actions/checkout@v7", "actions/setup-node@v7", "node-version-file: .node-version",
-      "cache: npm", "run: npm ci", "actions/cache@v6",
-      "path: ~/.cache/ms-playwright", "key: ${{ runner.os }}-${{ runner.arch }}-playwright-chromium-${{ hashFiles('package-lock.json') }}",
-      "run: npx playwright install chromium", "run: npm run web:build", "mktemp -d /dev/shm/relay-tmp.XXXXXX",
-      String.raw`printf 'TMPDIR=%s\nTEMP=%s\nTMP=%s\n' "$dir" "$dir" "$dir" >> "$GITHUB_ENV"`]) {
-      expect(body).toContain(setup);
-    }
-    if (name === "smoke") expect(body).toContain("run: npm run build:observer-policy");
-    expect(body).toContain(`run: npm run test:${name}`);
-    const condition = body.match(/^ {4}if: (.+)$/mu)?.[1];
-    assert.ok(condition);
-    for (const workflow of ["portable", "release"] as const) {
-      for (const draft of [false, true]) {
-        const plan = planFor(workflow, { draft, filters: { ...filters, shared: "false" } });
-        expect(expression(condition, { changes: { outputs: { plan: JSON.stringify(plan) } } }, {})).toBe(!draft);
-      }
-    }
-    const manual = selectUsingAdapter("release", "workflow_dispatch", "", "", {});
-    expect(expression(condition, { changes: { outputs: { plan: JSON.stringify(manual) } } }, {})).toBe(false);
-  });
-
-  it("collects coverage on existing Full shards and merges it without a second test pass", () => {
-    const directory = new URL("../../../.github/workflows/", import.meta.url);
-    for (const file of readdirSync(directory, { withFileTypes: true })) {
-      if (!file.isFile() || !/\.ya?ml$/u.test(file.name)) continue;
-      const workflow = readFileSync(new URL(file.name, directory), "utf8");
-      expect(workflow).not.toContain("test:coverage");
-      if (file.name !== "checks.yml") expect(workflow).not.toContain("--coverage");
-    }
-    const coverage = job(checks, "coverage");
-    const condition = coverage.match(/^ {4}if: (.+)$/mu)?.[1];
-    assert.ok(condition);
-    for (const kind of ["fast", "portable", "release", "full"]) {
-      expect(expression(condition, {}, {}, kind)).toBe(kind === "full");
-      for (const shard of ["ubuntu", "macos"]) {
-        const body = job(checks, shard);
-        const flags = body.match(/^ {6}COVERAGE_FLAGS: (.+)$/mu)?.[1];
-        assert.ok(flags);
-        expect(expression(flags, {}, {}, kind)).toBe(kind === "full"
-          ? "--coverage --no-coverage.thresholds --coverage.reporter=json" : "");
-        expect(body).toContain("coverage-final.json");
-        expect(body).toContain("if: inputs.kind == 'full'");
-      }
-    }
-    expect(coverage).toContain("needs: [changes, ubuntu, macos]");
-    expect(coverage).toContain("pattern: coverage-*");
-    expect(coverage).toContain('scripts/ci/full-coverage.ts "$RUNNER_TEMP/full-coverage" "$PLAN"');
-    expect(coverage).not.toContain("npm run test:");
-    expect(checks).toContain("value: ${{ jobs.coverage.result }}");
-    expect(jobNames(checks)).not.toContain("release-batch");
-  });
-
-  it.each(["portable", "release"] as const)("requires perf and smoke through the shipped %s gate and publication shell", workflow => {
-    const positive = workflow === "portable" ? portableResults : releaseResults;
-    const plan = planFor(workflow);
-    for (const name of ["perf", "smoke"]) {
-      for (const result of ["failure", "cancelled", "skipped"]) {
-        const outcomes = { ...positive, [name]: { result } };
-        expect(summary(checks, "unit", plan, outcomes)).toBe("failure");
-        expect(publication(checks, plan, outcomes)).toBe("upload=false\n");
-      }
-      const missing: Record<string, { result: string }> = { ...positive };
-      delete missing[name];
-      expect(summary(checks, "unit", plan, missing)).toBe("failure");
-    }
-    const draft = planFor(workflow, { draft: true });
-    const skipped = { ...positive, perf: { result: "skipped" }, smoke: { result: "skipped" } };
-    expect(summary(checks, "unit", draft, skipped)).toBe("success");
-    for (const name of ["perf", "smoke"]) {
-      expect(summary(checks, "unit", draft, { ...skipped, [name]: { result: "success" } })).toBe("failure");
-    }
-  });
-
-  it("executes each entry's actual shared selection adapter", () => {
-    expect(selectUsingAdapter("portable", "pull_request", "staging", "development", filters)).toEqual(planFor("portable"));
-    expect(selectUsingAdapter("portable", "pull_request", "main", "staging", filters)).toEqual(planFor("portable"));
-    expect(selectUsingAdapter("release", "pull_request", "main", "staging", filters).fullRelease).toBe(false);
-    expect(selectUsingAdapter("release", "pull_request", "main", "fix/other", filters).fullRelease).toBe(false);
-    expect(selectUsingAdapter("full", "push", "", "staging", {})).toMatchObject({ workflow: "full", fullRelease: true, perf: true, smoke: true, testJobs: 40 });
-    expect(selectUsingAdapter("full", "workflow_dispatch", "", "staging", {})).toMatchObject({ workflow: "full", fullRelease: true, testJobs: 40 });
-    expect(selectUsingAdapter("release", "pull_request", "main", "hotfix/x", filters)).toEqual(planFor("release", { head: "hotfix/x" }));
-    expect(planFor("release", { head: "hotfix/x" }).fullRelease).toBe(true);
-    expect(selectUsingAdapter("release", "workflow_dispatch", "", "", {})).toMatchObject({ perf: false, smoke: false });
-    expect(selectUsingAdapter("release", "workflow_dispatch", "", "", {}).testJobs).toBe(40);
-    expect(selectUsingAdapter("release", "pull_request", "main", "staging", { ...filters, shared: "false" }).testJobs).toBe(0);
-    expect(() => selectUsingAdapter("portable", "pull_request", "staging", "development", {})).toThrow();
-  });
-
-  it("retains explicit budgets and complete inner/outer fences without nested admission", () => {
-    for (const workflow of [checks]) {
-      expect(workflow).not.toContain("group: ci-runners");
-      expect(workflow).toContain('RELAY_TEST_RAM_MB: "2048"');
-      expect(workflow).toContain('RELAY_TEST_TIME_SCALE: "2.5"');
-      expect(job(workflow, "changes")).toContain("scripts/test/ci-plan.ts', 'plan'");
-      expect(job(workflow, "unit")).toContain("!cancelled()");
-      expect(job(workflow, "unit")).not.toContain("train");
-      expect(workflow).not.toMatch(/^ {2}timings:$/mu);
-      expect(job(workflow, "unit")).toContain('scripts/test/ci-plan.ts proofs "$PLAN" "$RESULTS"');
-      expect(job(workflow, "unit")).toContain("scripts/test/ci-files.ts durations");
-      expect(job(workflow, "unit")).toContain("name: ci-timings");
-      expect(job(workflow, "unit")).toContain('scripts/test/ci-plan.ts verify "$PLAN" "$RESULTS"');
-      expect(job(workflow, "unit").match(/actions\/checkout@v7/gu)).toHaveLength(1);
-      expect(job(workflow, "unit").match(/run: npm ci/gu)).toHaveLength(1);
-    }
-    expect(job(checks, "unit")).toContain("needs: [changes, lint, static, privacy, ubuntu, integration, architecture, macos, coverage, unit-proofs, perf, smoke]");
-    expect(job(checks, "unit")).not.toMatch(/^ {4}needs:.*\btimings\b/mu);
-    expect(job(staging, "staging")).toContain("needs: [names, checks, full-proof]");
-    expect(job(production, "production")).toContain("needs: [checks, codeql, dependencies, full-proof]");
-  });
-
-  it("retains native/bootstrap budgets, post-failure groups and exact file membership", () => {
-    const body = job(checks, "macos");
-    expect(body).toContain("timeout-minutes: 30");
-    expect(body).toContain("fail-fast: false");
-    expect(body).toContain("scripts/test/chromium-preflight.ts");
-    const steps = body.split(/\n {6}- /u).filter(step => step.includes("scripts/test/ci-run.sh"));
-    expect(steps).toHaveLength(4);
-    for (const step of steps) expect(step).toContain("!cancelled()");
-    expect(steps.map(step => step.match(/scripts\/test\/ci-run\.sh (\S+ \S+) "\$SLICE"/u)?.[1]))
-      .toEqual(["integration serial", "integration storage", "unit native", "integration native"]);
-    expect(steps[1]).toContain('integration storage "$SLICE" --maxWorkers=1 --no-file-parallelism');
-    const native = planFor("release").macos.include.filter(row => row.suite === "native");
-    const all = [...new Set([...NATIVE_FILES, ...SERIAL_FILES, ...SERIAL_STORAGE_FILES])];
-    for (const project of ["unit", "integration"] as const) {
-      const pinned = all.filter(file => file.endsWith(".integration.test.ts") === (project === "integration"));
-      const listed = [`tests/portable${project === "integration" ? ".integration" : ""}.test.ts`, ...pinned];
-      expect(selectCiFiles(listed, project, "ubuntu", 1, 1, {})).toEqual([listed[0], ...pinned.filter(file => LINUX_NATIVE_FILES.includes(file))].sort());
-      const [storage, ...otherGroups] = (["storage", "native", "serial"] as const).map(group => native.flatMap(({ shard, shards }) =>
-        selectCiFiles(listed, project, group, shard, shards, {})));
-      expect([storage, ...otherGroups].flat().sort()).toEqual(pinned.sort());
-      if (project === "integration") expect(storage).toEqual(expect.arrayContaining(["copy-signin", "seed-copy"]
-        .map(name => `tests/scripts/profiles/${name}.integration.test.ts`)));
-    }
-  });
-
-  it.each(["portable", "release"] as const)("executes the actual final unit shell and rejects incomplete %s pipelines", workflow => {
-    const source = checks;
-    const plan = planFor(workflow);
-    const positive = workflow === "portable" ? portableResults : releaseResults;
-    expect(summary(source, "unit", plan, positive)).toBe("success");
-    for (const result of ["failure", "cancelled"]) {
-      expect(summary(source, "unit", plan, { ...positive, ubuntu: { result } })).toBe("failure");
-    }
-    expect(summary(source, "unit", plan, { ...positive, static: { result: "failure" } })).toBe("failure");
-    expect(summary(source, "unit", plan, { ...positive, changes: { result: "failure" } })).toBe("failure");
-  });
-
-  it.each(["portable", "release"] as const)("uploads ci-timings only after every %s proof passes", workflow => {
-    const source = checks;
-    const plan = planFor(workflow);
-    const positive = workflow === "portable" ? portableResults : releaseResults;
-    expect(publication(source, plan, positive)).toBe("upload=true\n");
-    expect(publication(source, plan, { ...positive, static: { result: "failure" } })).toBe("upload=false\n");
-    expect(publication(source, plan, { ...positive, static: { result: "cancelled" } })).toBe("upload=false\n");
-    expect(uploadGate(source, "true", true)).toBe(true);
-    expect(uploadGate(source, "false", true)).toBe(false);
-    expect(uploadGate(source, "true", false)).toBe(false);
-    const omitted = planFor(workflow, { filters: { ...filters, shared: "false" } });
-    const quiet = { ...releaseResults, ubuntu: { result: "skipped" }, macos: { result: "skipped" } };
-    expect(publication(source, omitted, quiet)).toBe("upload=false\n");
-  });
-
-  it("requires both selected native groups and preserves legitimate work omissions", () => {
-    const plan = planFor("release");
-    expect(summary(checks, "integration", plan, releaseResults)).toBe("success");
-    for (const platform of ["macos"]) {
-      for (const result of ["failure", "cancelled", "skipped"]) {
-        expect(summary(checks, "integration", plan, { ...releaseResults, [platform]: { result } })).toBe("failure");
-      }
-    }
-    const omitted = planFor("release", { filters: { ...filters, shared: "false" } });
-    const outcomes = { ...releaseResults, ubuntu: { result: "skipped" }, macos: { result: "skipped" } };
-    expect(summary(checks, "unit", omitted, outcomes)).toBe("success");
-    expect(summary(production, "production", omitted, { checks: { result: "success" }, codeql: { result: "skipped" }, dependencies: { result: "success" }, "full-proof": { result: "success" } })).toBe("success");
-  });
-
   it("runs codeql on hotfix pull requests and main pushes, dependencies on main pull requests, and both in the full run", () => {
     const codeql = job(production, "codeql").match(/^ {4}if: \$\{\{ (.+) \}\}$/mu)?.[1];
     assert.ok(codeql);
-    const runsCodeql = (event_name: string, head_ref: string) => runInNewContext(codeql, { github: { event_name, head_ref },
-      startsWith: (value: string, prefix: string) => value.startsWith(prefix) }) as boolean;
+    const runsCodeql = (event_name: string, head_ref: string) => expression(codeql, {}, { event_name, head_ref });
     expect(runsCodeql("pull_request", "hotfix/x-y")).toBe(true);
     expect(runsCodeql("push", "")).toBe(true);
     expect(runsCodeql("pull_request", "staging")).toBe(false);
@@ -684,7 +285,7 @@ describe("separate event and admitted proof workflows", () => {
     { event_name: "workflow_dispatch", head_ref: "", checks: "failure", expected: "failure" },
     ...["failure", "cancelled", "skipped", ""].map(checks => ({ event_name: "pull_request", head_ref: "staging", checks, expected: "failure" })),
   ])("runs the production gate ($event_name/$head_ref/$checks)", ({ event_name, head_ref, checks: result, expected }) => {
-    expect(summary(production, "production", planFor("release"), { ...productionOk, checks: { result } }, { event_name, head_ref })).toBe(expected);
+    expect(summary(production, "production", planFor("release"), { outcomes: { ...productionOk, checks: { result } }, context: { event_name, head_ref } })).toBe(expected);
   });
 
   it.each([
@@ -695,9 +296,9 @@ describe("separate event and admitted proof workflows", () => {
   ])("requires $name for a $head_ref pull request and ignores the skipped $other", ({ head_ref, name, other }) => {
     const context = { event_name: "pull_request", head_ref };
     const ok = { ...productionOk, [other]: { result: "skipped" } };
-    expect(summary(production, "production", planFor("release"), ok, context)).toBe("success");
+    expect(summary(production, "production", planFor("release"), { outcomes: ok, context })).toBe("success");
     for (const result of ["failure", "cancelled", "skipped"]) {
-      expect(summary(production, "production", planFor("release"), { ...ok, [name]: { result } }, context)).toBe("failure");
+      expect(summary(production, "production", planFor("release"), { outcomes: { ...ok, [name]: { result } }, context })).toBe("failure");
     }
   });
 
@@ -718,39 +319,17 @@ describe("separate event and admitted proof workflows", () => {
 
   it("skips the production gate on a push to main", () => {
     const skipped = { checks: { result: "skipped" }, codeql: { result: "success" }, dependencies: { result: "skipped" }, "full-proof": { result: "skipped" } };
-    expect(summary(production, "production", planFor("release"), skipped, { event_name: "push", head_ref: "" })).toBe("skipped");
+    expect(summary(production, "production", planFor("release"), { outcomes: skipped, context: { event_name: "push", head_ref: "" } })).toBe("skipped");
   });
 
   it.each(["failure", "cancelled"])("fails the staging gate when a needed job is %s", result => {
     const pull = { event_name: "pull_request", event: { action: "synchronize" } };
     const plan = planFor("portable");
     const ok = { names: { result: "success" }, checks: { result: "success" }, "full-proof": { result: "success" } };
-    expect(summary(staging, "staging", plan, ok, pull)).toBe("success");
-    expect(summary(staging, "staging", plan, { ...ok, checks: { result } }, pull)).toBe("failure");
-    expect(summary(staging, "staging", plan, { ...ok, names: { result }, checks: { result: "skipped" } }, pull)).toBe("failure");
-    expect(summary(staging, "staging", plan, { ...ok, "full-proof": { result } }, pull)).toBe("failure");
-  });
-
-});
-
-describe("shared timing discovery adapters", () => {
-  const stagingWorkflow = { id: 1, path: ".github/workflows/staging.yml" };
-  it("uses one policy and handles an unregistered new release workflow without a 404 query", async () => {
-    expect(await discoverTimings([stagingWorkflow])).toEqual({ queried: [1], artifacts: [10], output: { run: "10" } });
-    expect(await discoverTimings([stagingWorkflow, { id: 2, path: ".github/workflows/production.yml" }]))
-      .toEqual({ queried: [1, 2], artifacts: [30, 20], output: { run: "20" } });
-  });
-
-  it("uses committed timings for absent reports and rejects invalid timing policy inputs", async () => {
-    expect(await discoverTimings([])).toEqual({ queried: [], artifacts: [], output: {} });
-    expect(await discoverTimings([stagingWorkflow], true)).toEqual({ queried: [1], artifacts: [], output: {} });
-    await expect(discoverTimings([{ ...stagingWorkflow, id: 0 }])).rejects.toThrow(/too_small/u);
-  });
-
-  it.each(["workflows", "runs", "artifacts"])("uses committed timings when the %s request fails", async failAt => {
-    const warning = vi.fn();
-    expect((await discoverTimings([stagingWorkflow], false, failAt, warning)).output).toEqual({});
-    expect(warning).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("using committed file timings."));
+    expect(summary(staging, "staging", plan, { outcomes: ok, context: pull })).toBe("success");
+    expect(summary(staging, "staging", plan, { outcomes: { ...ok, checks: { result } }, context: pull })).toBe("failure");
+    expect(summary(staging, "staging", plan, { outcomes: { ...ok, names: { result }, checks: { result: "skipped" } }, context: pull })).toBe("failure");
+    expect(summary(staging, "staging", plan, { outcomes: { ...ok, "full-proof": { result } }, context: pull })).toBe("failure");
   });
 });
 

@@ -380,7 +380,6 @@
     "tests/support/fixtures/integration/separations-run-fixtures.ts": 1,
     "tests/support/fixtures/phase1c-contract-fixtures.ts": 3,
     "tests/support/fixtures/plan1-operation-workflows.ts": 2,
-    "tests/support/fixtures/receipt-run-fixtures.ts": 11,
     "tests/support/fixtures/start-step-omission-fixtures.ts": 1,
     "tests/support/fixtures/storage/historical-flat-profile-fixture.ts": 1,
     "tests/support/fixtures/storage/older-build-authority.ts": 2,
