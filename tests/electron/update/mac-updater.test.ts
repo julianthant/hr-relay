@@ -6,10 +6,11 @@ import { setImmediate } from "node:timers/promises";
 import { net } from "electron";
 import { afterEach, expect, it, vi } from "vitest";
 import { signReleaseManifest } from "../../../electron/release/release-signing.js";
-import { installedMacBundle, MacUpdateLocationError } from "../../../electron/update/mac-release.js";
+import { installedMacBundle, MacStageCleanupError, MacUpdateLocationError } from "../../../electron/update/mac-release.js";
 import { MacUpdater } from "../../../electron/update/mac-updater.js";
 
 const asar = vi.hoisted(() => ({ electron: false }));
+const stage = vi.hoisted(() => ({ busy: false, unpacking: undefined as PromiseWithResolvers<void> | undefined, hold: undefined as Promise<void> | undefined }));
 vi.mock("electron", () => ({ net: { fetch: vi.fn() } }));
 vi.mock(import("node:fs"), async importOriginal => {
   const fs = await importOriginal();
@@ -20,6 +21,7 @@ vi.mock(import("node:fs"), async importOriginal => {
     }
   };
   return { ...fs, rmSync: (path: Parameters<typeof fs.rmSync>[0], options?: Parameters<typeof fs.rmSync>[1]) => {
+    if (stage.busy && String(path).includes(".relay-update-")) throw Object.assign(new Error("EBUSY: update stage is busy"), { code: "EBUSY" });
     refuseAsar(path);
     fs.rmSync(path, options);
   }, promises: { ...fs.promises, rm: async (path: Parameters<typeof fs.promises.rm>[0], options?: Parameters<typeof fs.promises.rm>[1]) => {
@@ -42,6 +44,8 @@ vi.mock(import("../../../electron/update/mac-release.js"), async importOriginal 
         const resources = join(directory, "Relay.app", "Contents", "Resources");
         await mkdir(resources, { recursive: true });
         await writeFile(join(resources, "app.asar"), "archive");
+        stage.unpacking?.resolve();
+        await stage.hold;
       },
     }),
   };
@@ -49,6 +53,7 @@ vi.mock(import("../../../electron/update/mac-release.js"), async importOriginal 
 
 afterEach(() => {
   asar.electron = false;
+  Object.assign(stage, { busy: false, unpacking: undefined, hold: undefined });
   vi.unstubAllGlobals();
   vi.resetAllMocks();
 });
@@ -152,6 +157,31 @@ it("removes the entire uninstalled stage on shutdown when it contains app.asar",
     expect(await readdir(root)).toEqual(["Relay.app"]);
   } finally {
     asar.electron = false;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  { scenario: "preparation finishes", unpack: async () => undefined, reported: /EBUSY: update stage is busy/u },
+  { scenario: "preparation fails", unpack: async () => { throw new Error("codesign rejected the bundle"); }, reported: MacStageCleanupError },
+])("reports a stage it cannot remove when Quit lands as $scenario", async ({ unpack, reported }) => {
+  const root = await mkdtemp(join(tmpdir(), "relay-mac-busy-stage-"));
+  try {
+    const { updater, answer, response } = await stagedRelease(root);
+    vi.stubGlobal("fetch", async (url: URL) => response(url));
+    vi.mocked(net).fetch.mockImplementation(async input => response(typeof input === "string" ? input : input.url));
+    const hold = Promise.withResolvers<void>();
+    stage.unpacking = Promise.withResolvers<void>();
+    stage.hold = hold.promise.then(unpack);
+    updater.check();
+    await stage.unpacking.promise;
+    stage.busy = true;
+    const shutdown = updater.finishShutdown(false);
+    hold.resolve();
+    await shutdown;
+    await expect(answer).rejects.toThrow(reported);
+  } finally {
+    stage.busy = false;
     await rm(root, { recursive: true, force: true });
   }
 });

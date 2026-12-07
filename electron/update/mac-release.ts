@@ -30,6 +30,7 @@ export interface StagedMacUpdate {
 
 export class MacUpdateLocationError extends Error {}
 export class ReleaseUnavailableError extends Error {}
+export class MacStageCleanupError extends AggregateError {}
 
 export function macBundleExecutable(bundle: string): string {
   return join(bundle, "Contents", "MacOS", "Relay");
@@ -170,7 +171,8 @@ export async function prepareMacUpdate({ installedBundle, installedVersion, arch
     await rm(archive);
     return { installedBundle, directory, version: verified.version };
   } catch (error) {
-    removeMacStage(directory);
+    try { removeMacStage(directory); }
+    catch (cleanup) { throw new MacStageCleanupError([error, cleanup], `The Mac update stage ${directory} could not be removed: ${String(cleanup)}`); }
     throw error;
   }
 }
