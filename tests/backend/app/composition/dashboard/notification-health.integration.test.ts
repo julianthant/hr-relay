@@ -179,6 +179,12 @@ describe("canonical notification producers", () => {
       const startObserver = () => createTrustNotifications({ admission: syntheticStateRoot(f.root), database: f.db,
         clock: f.clock, ids, reader: f.reader, stateRoot: f.root });
       let { observer, inbox } = startObserver();
+      const backupActiveAtPublication: (boolean | undefined)[] = [];
+      inbox.onPublication(({ event }) => {
+        if (event.kind === "storage-degraded" && event.concern === "backup") {
+          backupActiveAtPublication.push(f.db.authority.notificationHealth.get("backup")?.active);
+        }
+      });
       const observe = async () => {
         f.clock.advanceWall(60_000);
         await observer.observe();
@@ -186,6 +192,7 @@ describe("canonical notification producers", () => {
       };
       writeFileSync(first, "not a manifest");
       expect(await observe()).toBe(1);
+      expect(backupActiveAtPublication).toEqual([undefined]);
       expect(await observe()).toBe(1);
       rmSync(first);
       expect(await observe()).toBe(1);
