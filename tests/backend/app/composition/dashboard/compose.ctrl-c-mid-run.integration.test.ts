@@ -241,16 +241,15 @@ async function startIdleWorkers(post: Awaited<ReturnType<typeof startDashboard>>
 }
 
 it("an idle Person Lookup worker claims and starts a task within two seconds of admission", async () => {
-  const { f, barrier, child, exited, post, origin, credential, diagnostics } = await startDashboard(false, "queue-day-get-overtaken");
+  const { f, barrier, child, exited, markers, post, origin, credential, diagnostics } = await startDashboard(false, "queue-day-get-overtaken");
   const headers = { "x-relay-session": credential };
-  const connected = Promise.withResolvers<number>();
   let queue: DashboardDayWire | undefined;
+  let streamStatus: number | undefined;
   let streamFailure: Error | undefined;
   let stream: { close(): void } | undefined;
-  const fail = (error: Error) => { streamFailure = error; connected.reject(error); };
   const transport = createDashboardTransport({ baseUrl: origin, profileHeaders: () => headers, async fetchImpl(url, init) {
     const response = await fetch(url, init);
-    connected.resolve(response.status);
+    streamStatus = response.status;
     return response;
   } });
   try {
@@ -279,19 +278,20 @@ it("an idle Person Lookup worker claims and starts a task within two seconds of 
       const instant = milestone.get(run.runId, kind, kind)?.instant;
       return typeof instant === "string" ? instant : undefined;
     };
-    const queuedAt = await until(() => at("run.queued"), "the queued run milestone", diagnostics, 40_000);
-    stream = subscribeDashboardDay({
+    const status = () => queue?.queueSurfaces.find(row => row.runId === run.runId)?.status;
+    const observeQueue = (queuedAt: string) => subscribeDashboardDay({
       day: localDatePart(new Date(queuedAt)), transport,
       onDay: value => { queue = value; },
-      onState: state => { if (state.state === "stopped" && state.error !== undefined) fail(state.error); },
-      schedule: () => { fail(new Error("Queue day stream requested a reconnect")); return () => undefined; },
+      onState: state => { if (state.state === "stopped" && state.error !== undefined) streamFailure = state.error; },
+      schedule: () => { streamFailure = new Error("Queue day stream requested a reconnect"); return () => undefined; },
     });
-    assert.equal(await connected.promise, 200);
-    const status = () => queue?.queueSurfaces.find(row => row.runId === run.runId)?.status;
     const firstTask = await until(() => {
       if (streamFailure !== undefined) throw streamFailure;
+      if (streamStatus !== undefined) assert.equal(streamStatus, 200);
+      const queuedAt = at("run.queued");
+      if (stream === undefined && queuedAt !== undefined && markers().some(name => name.startsWith("entered-"))) stream = observeQueue(queuedAt);
       return status() === "running" ? at("span.started") : undefined;
-    }, "the first task span and running Queue row", diagnostics, 40_000);
+    }, "the held first task and running Queue row", diagnostics, 40_000);
     const queued = at("run.queued"), claimed = at("run.claimed");
     assert.ok(queued !== undefined && claimed !== undefined);
     const claimMs = Date.parse(claimed) - Date.parse(queued);
@@ -299,6 +299,7 @@ it("an idle Person Lookup worker claims and starts a task within two seconds of 
     const timing = JSON.stringify({ queued, claimed, firstTask, claimMs, firstTaskMs });
     assert.ok(0 <= claimMs && claimMs <= firstTaskMs && firstTaskMs <= 2_000, timing);
 
+    assert.equal(streamStatus, 200, timing);
     assert.equal(status(), "running", timing);
     process.stdout.write(`Person Lookup startup ${timing}\n`);
   } finally {
