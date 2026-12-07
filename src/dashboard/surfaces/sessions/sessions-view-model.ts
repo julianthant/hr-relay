@@ -26,8 +26,6 @@ export type SessionWorker = Readonly<{
   elapsed?: string;
   timeline?: readonly SessionNode[];
   problem?: string;
-  /** A settled worker with no current run: listed under "ended" and left out of the counts; Restart stays on it. */
-  ended?: true;
   note?: string;
   /** Shown in the browser area when no session row applies; the default is "No browser sessions open". */
   browsersNote?: string;
@@ -72,8 +70,7 @@ export function sessionStateColor(state: SessionWorkerState): string {
 }
 export function sessionTallies(workers: readonly SessionWorker[]): readonly { state: SessionWorkerState; count: number }[] {
   const order: readonly SessionWorkerState[] = ["running", "starting", "idle", "waiting", "paused", "stopped", "failed", "unavailable"];
-  const live = workers.filter(worker => worker.ended !== true);
-  return order.map(state => ({ state, count: live.filter(worker => worker.state === state).length }))
+  return order.map(state => ({ state, count: workers.filter(worker => worker.state === state).length }))
     .filter(tally => tally.count > 0 || ["running", "starting", "idle"].includes(tally.state));
 }
 export function sessionWorkerLifetimeKey(card: WorkerCardWire): string {
@@ -92,17 +89,16 @@ export function sessionsFromDay(day: DashboardDayWire, catalog: readonly Workflo
     if (registration === undefined) return sessionsUnavailable({ code: "SESSION_WORKFLOW_UNREGISTERED", workflowId: card.workflowId });
     const currentRun = card.currentRun;
     const settled = card.state === "failed";
+    if (settled && currentRun.state !== "present") continue;
     const lastRun = card.lastRun?.state === "present" ? card.lastRun : undefined;
-    // A settled worker keeps the run it last claimed, so its card shows the step it ended on.
-    const runId = currentRun.state === "present" ? currentRun.runId : settled ? lastRun?.runId : undefined;
+    const runId = currentRun.state === "present" ? currentRun.runId : undefined;
     const row = runId === undefined ? undefined : day.queueSurfaces.find(run => run.runId === runId && run.workflowId === card.workflowId);
     const timelineUnavailable = runId === undefined ? currentRun.state === "absent" ? currentRun.reason : undefined
       : card.timeline?.state === "unavailable" ? TIMELINE_REASON[card.timeline.reason]
       : row === undefined ? TIMELINE_REASON["run-not-in-day"]
       : row.pipeline.length === 0 ? TIMELINE_REASON["no-steps-recorded"]
       : row.pipeline.some(step => step.state === "skipped" || step.state === "cancelled") ? TIMELINE_REASON["timeline-incompatible"] : undefined;
-    const frozenNode = settled && lastRun?.step !== undefined && lastRun.step.state !== "done" ? lastRun.step.nodeId : undefined;
-    const atStep = (step: QueueSurfaceWire["pipeline"][number]) => step.state === "active" || step.id === frozenNode && step.state === "pending";
+    const atStep = (step: QueueSurfaceWire["pipeline"][number]) => step.state === "active";
     const timeline: SessionNode[] | undefined = timelineUnavailable === undefined ? row?.pipeline.map(step => ({ id: step.id, label: step.label,
       state: step.state === "done" ? "completed" : step.state === "blocked" ? "waiting" : atStep(step) && (card.state === "paused" || settled && card.stopReason !== "crashed") ? "paused"
         : atStep(step) && settled ? "failed"
@@ -119,7 +115,7 @@ export function sessionsFromDay(day: DashboardDayWire, catalog: readonly Workflo
     const state = card.state === "failed" && (card.stopReason === "operator" || card.stopReason === "shutdown") ? "stopped" : card.state;
     const note = workerDirectiveNote(card) ?? (card.waitingActivity === undefined ? undefined : WAITING_LINE[card.waitingActivity]);
     workers.push({ id: card.workerId, label: `Worker ${card.member.ordinal}`, workflowId: card.workflowId, workflow: registration.label,
-      authority: card, state, ...(settled && currentRun.state !== "present" ? { ended: true as const } : {}),
+      authority: card, state,
       ...(row === undefined ? {} : { subject: row.title }),
       action: recordGone ? card.stopReason === undefined ? RUNLESS_LINE.failed : SETTLED_LINE[card.stopReason] : settled ? stepLabel ?? "Last step unknown" : row?.liveMessage.state === "present" ? row.liveMessage.value : stepLabel
         ?? RUNLESS_LINE[card.state],
