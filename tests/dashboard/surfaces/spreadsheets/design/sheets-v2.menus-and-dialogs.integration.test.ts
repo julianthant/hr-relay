@@ -26,6 +26,7 @@ beforeEach(() => {
   wiring.adapter = { changeLibrary: vi.fn(async () => ({ state: 'confirmed' })), cloneLibrary: vi.fn(async () => ({ state: 'confirmed' })), importSharePoint: vi.fn(async () => ({ state: 'confirmed' })) };
   wiring.adapter.refreshCatalog = vi.fn(async () => ({ state: 'ready', catalog: wiring.catalog }));
   wiring.pending = [];
+  wiring.adapter.snapshot = vi.fn(() => ({ catalog: wiring.catalog, pendingLibraries: wiring.pending }));
   wiring.catalog = [make('roster', 'Roster.xlsx', { pinned: true, linked: true }), make('keys', 'Keys.xlsx')];
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
@@ -70,13 +71,11 @@ it('shows each served sync state under the SharePoint link and offers Retry sync
     make('new', 'New.xlsx', { linked: true, sync: sync({}) }),
     make('local', 'Local.xlsx'),
   ];
-  wiring.adapter.snapshot = vi.fn(() => ({ pendingLibraries: [] }));
   await render();
   const status = (name: string) => host.querySelector(`li[aria-label="${name}"] [data-sync]`)?.textContent?.trim();
   assert.match(status('Ok.xlsx') ?? '', /^Synced Nov 2/u);
   assert.equal(status('Run.xlsx'), 'Syncing…');
   assert.equal(status('Bad.xlsx'), 'Sync failed');
-  // Focusing the failed status says why in the catalog's plain sentence, never the code; a code outside the sync set gets the generic sync sentence.
   const why = async (name: string) => {
     await act(async () => { host.querySelector<HTMLElement>(`li[aria-label="${name}"] [data-sync]`)?.focus(); });
     await act(async () => { await new Promise(done => setTimeout(done, 700)); });
@@ -130,40 +129,49 @@ it('sends a SharePoint import with the link and name', async () => {
   assert.deepEqual(wiring.adapter.importSharePoint?.mock.calls.at(-1), [{ source: 'sharepoint', url: LINK, name: 'Roster 2' }]);
 });
 
-it('says an uncertain change is not confirmed, not that it failed', async () => {
-  wiring.adapter.changeLibrary = vi.fn(async () => ({ state: 'uncertain', message: 'Library change not confirmed.' }));
-  await render();
+const ticks = () => act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+const deleteKeys = async () => {
   await openMenu('Keys.xlsx');
   await click(byText('[role="menuitem"]', 'Delete'));
+  vi.useFakeTimers();
   await click(byText('button', 'Delete spreadsheet'));
-  assert.deepEqual(wiring.adapter.changeLibrary?.mock.calls.at(-1)?.[1], { kind: 'remove' });
+  await ticks();
+  vi.useRealTimers();
+};
+
+it('says an uncertain change is not confirmed, not that it failed', async () => {
+  wiring.adapter.changeLibrary = vi.fn(async () => ({ state: 'uncertain', message: 'Library change not confirmed.' }));
+  wiring.adapter.settleLibrary = vi.fn(async () => ({ state: 'uncertain', message: 'Library change not confirmed.' }));
+  await render();
+  await deleteKeys();
+  assert.deepEqual(wiring.adapter.changeLibrary?.mock.calls.map(call => call[1]), [{ kind: 'remove' }]);
+  assert.equal(wiring.adapter.settleLibrary?.mock.calls.length, 3);
   const text = document.body.textContent ?? '';
   assert.match(text, /Not confirmed yet/u); assert.doesNotMatch(text, /Couldn't save the change/u);
 });
 
-it('shows a pending change and its Check result on the opened spreadsheet', async () => {
-  wiring.pending = ['keys'];
+it('checks an uncertain change by itself and stays quiet once it is confirmed', async () => {
+  wiring.adapter.changeLibrary = vi.fn(async () => ({ state: 'uncertain', message: 'Library change not confirmed.' }));
   wiring.adapter.settleLibrary = vi.fn(async () => ({ state: 'confirmed' }));
-  wiring.adapter.snapshot = vi.fn(() => ({ pendingLibraries: ['keys'] }));
   await render();
-  await click(host.querySelector('li[aria-label="Keys.xlsx"]'));
-  assert.match(host.textContent ?? '', /The change to Keys\.xlsx isn't confirmed yet\./u);
-  await click(byText('button', 'Check result'));
-  assert.deepEqual(wiring.adapter.settleLibrary?.mock.calls.at(-1), ['keys']);
+  await deleteKeys();
+  assert.deepEqual(wiring.adapter.settleLibrary?.mock.calls, [['keys']]);
+  assert.doesNotMatch(document.body.textContent ?? '', /confirmed/u);
 });
 
-it('reports a recorded change from Check result as recorded and clears its sync marker', async () => {
-  wiring.pending = ['roster'];
-  wiring.adapter.settleLibrary = vi.fn(async () => ({ state: 'recorded', message: 'The library has changed again.' }));
-  wiring.adapter.snapshot = vi.fn(() => ({ pendingLibraries: ['roster'] }));
-  wiring.adapter.changeLibrary = vi.fn(async () => ({ state: 'uncertain', message: 'Library change not confirmed.' }));
+it('shows no pending line or Check result on the list or the opened spreadsheet', async () => {
+  wiring.pending = ['keys'];
   await render();
-  await openMenu('Roster.xlsx'); await click(byText('[role="menuitem"]', 'Sync now'));
+  assert.doesNotMatch(host.textContent ?? '', /confirmed yet|Check result/u);
+  await click(host.querySelector('li[aria-label="Keys.xlsx"]'));
+  assert.doesNotMatch(host.textContent ?? '', /confirmed yet|Check result/u);
+});
+
+it('settles an earlier unconfirmed change before sending the next one', async () => {
+  wiring.pending = ['keys'];
+  wiring.adapter.settleLibrary = vi.fn(async () => { wiring.pending = []; return { state: 'confirmed' }; });
   await render();
-  assert.match(host.textContent ?? '', /Syncing Roster\.xlsx isn't confirmed yet\./u);
-  await click(byText('button', 'Check result'));
-  const text = document.body.textContent ?? '';
-  assert.match(text, /The sync was recorded/u); assert.doesNotMatch(text, /The sync is not confirmed yet/u);
-  await render();
-  assert.match(host.textContent ?? '', /The change to Roster\.xlsx isn't confirmed yet\./u);
+  await click(host.querySelector('button[aria-label="Pin Keys.xlsx"]'));
+  assert.deepEqual(wiring.adapter.settleLibrary?.mock.calls, [['keys']]);
+  assert.deepEqual(wiring.adapter.changeLibrary?.mock.calls.map(call => call[1]), [{ kind: 'pin' }]);
 });

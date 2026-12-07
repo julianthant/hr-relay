@@ -7,13 +7,13 @@ import { WorkbookLibraryEntrySchema } from '../../../../../src/models/dashboard/
 import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
 import { addTag, sheetOf, tagsOf } from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2-model.js';
 
-const wiring = vi.hoisted(() => ({ changeLibrary: undefined as unknown as ReturnType<typeof vi.fn>, catalog: [] as unknown[] }));
+const wiring = vi.hoisted(() => ({ changeLibrary: undefined as unknown as ReturnType<typeof vi.fn>, catalog: [] as unknown[], adapter: {} }));
 const make = (libraryId: string, name: string, state: { pinned: boolean; tags: string[]; origin?: unknown }) => WorkbookLibraryEntrySchema.parse({ libraryId, version: 1, name, updatedAt: '2026-11-01T00:00:00Z', rowCount: 1,
   worksheets: [{ id: 'people', name: 'People' }], metadata: { typeId: 't', sharePoint: null },
   type: { id: 't', name: 'Roster', keyFieldId: 'email', fields: ['email'], defaultWorkbookId: 'roster' },
   state: { libraryId, revision: 1, removed: false, origin: state.origin ?? { kind: 'local' }, pinned: state.pinned, tags: state.tags } });
 vi.mock('../../../../../src/dashboard/state/spreadsheet-wiring-adapter.js', () => ({
-  useSpreadsheetWiringAdapter: () => ({ adapter: { changeLibrary: wiring.changeLibrary }, catalog: wiring.catalog, compatibility: undefined, catalogLoading: false,
+  useSpreadsheetWiringAdapter: () => ({ adapter: wiring.adapter, catalog: wiring.catalog, compatibility: undefined, catalogLoading: false,
     catalogError: undefined, openError: undefined, draft: undefined, pendingLibraries: [] }),
 }));
 const { SheetsV2 } = await import('../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2.js');
@@ -25,6 +25,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   wiring.changeLibrary = vi.fn(async () => ({ state: 'confirmed' }));
   wiring.catalog = [make('roster', 'Roster.xlsx', { pinned: true, tags: ['Fall'] }), make('keys', 'Keys.xlsx', { pinned: false, tags: [] })];
+  wiring.adapter = { changeLibrary: (...args: unknown[]) => wiring.changeLibrary(...args), snapshot: () => ({ catalog: wiring.catalog, pendingLibraries: [] }) };
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; host.remove(); document.body.innerHTML = ''; vi.unstubAllGlobals(); });
@@ -120,4 +121,46 @@ it('shows a toast when the command is refused', async () => {
   await render();
   await click(host.querySelector('button[aria-label="Pin Keys.xlsx"]'));
   assert.match(document.body.textContent ?? '', /Couldn't save the change/u);
+});
+
+const row = () => host.querySelector('li[aria-label="Keys.xlsx"]')?.textContent ?? '';
+const addFall = async () => {
+  await click(host.querySelector('button[aria-label="Add a tag to Keys.xlsx"]'));
+  await click(byText('[role="menuitemcheckbox"]', 'Fall'));
+};
+
+it('shows a tag at once and says nothing when it saves', async () => {
+  const answer = Promise.withResolvers<{ state: string }>();
+  wiring.changeLibrary = vi.fn(() => answer.promise);
+  await render();
+  await addFall();
+  assert.match(row(), /Fall/u);
+  wiring.catalog = [make('roster', 'Roster.xlsx', { pinned: true, tags: ['Fall'] }), make('keys', 'Keys.xlsx', { pinned: false, tags: ['Fall'] })];
+  await act(async () => answer.resolve({ state: 'confirmed' }));
+  assert.match(row(), /Fall/u);
+  assert.doesNotMatch(document.body.textContent ?? '', /Couldn't|confirmed/u);
+});
+
+it('reverts the tag and shows a toast when the save is refused', async () => {
+  const answer = Promise.withResolvers<{ state: string; message: string }>();
+  wiring.changeLibrary = vi.fn(() => answer.promise);
+  await render();
+  await addFall();
+  assert.match(row(), /Fall/u);
+  await act(async () => answer.resolve({ state: 'refused', message: 'The library changed.' }));
+  assert.doesNotMatch(row(), /Fall/u);
+  assert.match(document.body.textContent ?? '', /Couldn't save the tags/u);
+});
+
+it('sends a second tag change after the first and keeps the newest shown', async () => {
+  const first = Promise.withResolvers<{ state: string }>();
+  wiring.changeLibrary = vi.fn().mockReturnValueOnce(first.promise).mockReturnValue(new Promise(() => {}));
+  await render();
+  await addFall();
+  await click(byText('[role="menuitemcheckbox"]', 'Fall'));
+  assert.equal(wiring.changeLibrary.mock.calls.length, 1);
+  assert.doesNotMatch(row(), /Fall/u);
+  await act(async () => first.resolve({ state: 'confirmed' }));
+  assert.deepEqual(wiring.changeLibrary.mock.calls.map(call => call[1]), [{ kind: 'set-tags', tags: ['Fall'] }, { kind: 'set-tags', tags: [] }]);
+  assert.doesNotMatch(row(), /Fall/u);
 });

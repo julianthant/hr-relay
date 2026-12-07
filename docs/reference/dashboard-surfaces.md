@@ -593,6 +593,10 @@ Origin-wide browser preferences are never read or adopted.
 
 Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows a worksheet picker, searchable grid and a Columns panel. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
 
+A tag change shows at once and saves in order. If it is refused or stays unconfirmed, the served
+tags return and a toast says why. The page checks an unconfirmed library change by reading its
+result, without sending it again, and checks it again before the next change to that spreadsheet.
+
 Add to library saves a local workbook with its prepared columns and draft tags in one request.
 If the result is unconfirmed, choosing Add to library again retries the original request with
 the same import ID so the workbook appears only once.
