@@ -271,7 +271,7 @@ describe("Emergency Contact filing presentation", () => {
     const rows = UcpathContactPageSnapshotSchema.parse(contactPage.page).rows;
     rows[0] = { ...rows[0], primary: false };
     rows[1] = { rowIndex: 1, name: desired.name, relationship: desired.relationship, primary: true, phone: desired.phone ?? "",
-      sameAddressAsEmployee: false, address: desired.address.kind === "explicit" ? desired.address.fields : null };
+      sameAddressAsEmployee: false, address: desired.address.kind === "explicit" ? { ...desired.address.fields, country: "United States" } : null };
     f.persistence.set(input.emplId, createDeterministicContactPersistence(UcpathContactPageSnapshotSchema.parse({ ...contactPage.page,
       displayedEid: input.emplId, displayedName: input.expectedName, rows }), () => f.clock.now().toISOString()));
     f.filing.next.unavailable = 2;

@@ -308,7 +308,7 @@ export function createEmergencyContactRetryWorld() {
       const rows = UcpathContactPageSnapshotSchema.parse(fixture.page).rows;
       rows[0] = { ...rows[0], primary: false };
       rows[1] = { rowIndex: 1, name: desired.name, relationship: desired.relationship, primary: true, phone: desired.phone ?? "",
-        sameAddressAsEmployee: false, address: desired.address.kind === "explicit" ? desired.address.fields : null };
+        sameAddressAsEmployee: false, address: desired.address.kind === "explicit" ? { ...desired.address.fields, country: "United States" } : null };
       live.persistence.set(input.emplId, createDeterministicContactPersistence(UcpathContactPageSnapshotSchema.parse({ ...fixture.page,
         displayedEid: input.emplId, displayedName: input.expectedName, rows }), live.now));
     }

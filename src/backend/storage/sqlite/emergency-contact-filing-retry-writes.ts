@@ -4,7 +4,7 @@ import { EmergencyContactMemberResultSchema } from "../../../models/workflows/em
 import { OnbaseWorkflowCanonicalInputSchema } from "../../../models/workflows/onbase/input.js";
 import { onbaseImportKey } from "../../../models/systems/onbase/import-document.js";
 import { UcpathSaveEmergencyContact } from "../../../models/systems/ucpath/save-emergency-contact.js";
-import { type approvedEmergencyContact, contactEffect } from "../../../rules/ucpath/emergency-contact.js";
+import { type approvedEmergencyContact, contactEffect, defaultEmergencyContactCountry } from "../../../rules/ucpath/emergency-contact.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { deriveIdempotencyKeyDigest, TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
@@ -24,11 +24,13 @@ export function proveRetainedContactSave(repositories: AuthorityRepositories, { 
     || !same([intents.length, intent.runId, intent.runAttempt, intent.itemId, intent.workflowId, intent.system], [1, runId, attempt, itemId, workflow, "ucpath"])) throw new RunContinuationRefusedError("finished-emergency-contact-filing-save-unproved");
   const verified = TransactionOutcomeSchema.parse(checkpoint.output.value), completed = repositories.writeAttempts.get(intent.currentAttemptId);
   const proof = UcpathSaveEmergencyContact.writeSafety.completion.proofSchema.parse(intent.completionProof.value);
+  const approvedEffect = contactEffect(contact);
   if (verified.disposition !== "committed" || completed?.outcome.state !== "committed" || !same(
     [completed.runId, completed.runAttempt, completed.writeIntentId, completed.generation, completed.bindingProofDigest,
-      completed.outcome.confirmedAt, completed.outcome.completionProof, verified.proof, verified.confirmedAt, proof.emplId, proof.effect],
+      completed.outcome.confirmedAt, completed.outcome.completionProof, verified.proof, verified.confirmedAt, proof.emplId],
     [runId, attempt, intent.writeIntentId, intent.generation, intent.bindingProofDigest, intent.confirmedAt, intent.completionProof,
-      intent.completionProof, intent.confirmedAt, contact.emplId, contactEffect(contact)]))
+      intent.completionProof, intent.confirmedAt, contact.emplId])
+    || ![approvedEffect, defaultEmergencyContactCountry(approvedEffect)].some(effect => same(proof.effect, effect)))
     throw new RunContinuationRefusedError("finished-emergency-contact-filing-save-binding-mismatch");
   if (run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done"
     && !same(EmergencyContactMemberResultSchema.parse(result.result.value), { disposition: "committed", proof })) throw new RunContinuationRefusedError("finished-emergency-contact-filing-save-result-mismatch");

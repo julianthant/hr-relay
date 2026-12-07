@@ -8,7 +8,7 @@ import { createNoteTimelineWriter } from "../../../src/backend/storage/events/no
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
 import { ucpathDriver } from "../../../src/backend/systems/ucpath/driver-declaration.js";
 import { createDeterministicUcpathContactPage } from "../../../src/backend/systems/ucpath/driver/contact-fake.js";
-import { interpretContactPage } from "../../../src/backend/systems/ucpath/driver/contact-operation.js";
+import { interpretContactPage, stageContactPlanWithPort } from "../../../src/backend/systems/ucpath/driver/contact-operation.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../src/backend/systems/ucpath/driver/fake.js";
 import { ucpathSession } from "../../../src/backend/systems/ucpath/session-provider.js";
 import { probeEmergencyContactTask } from "../../../src/backend/systems/ucpath/tasks/match-emergency-contact-plan.js";
@@ -189,6 +189,15 @@ it("previews Save and filing when the form omits the country of an exact US prim
   assert.deepEqual(preview.steps.filter(entry => entry.state === "delegation-preview").map(entry => entry.nodeId), ["onbase-filing"]);
   assert.ok(f.ports.every(port => !port.actions.some(action => /^(fill|demote|add)/u.test(action))));
   f.assertNoWrites();
+});
+it("refuses to stage a contact plan whose country is missing before changing any row", async () => {
+  const page = UcpathContactPageSnapshotSchema.parse(fixture.page);
+  const port = createDeterministicUcpathContactPage({ initial: page });
+  const plan = planEmergencyContact(interpretContactPage(page, contact), desired);
+  assert.ok(plan.state === "prepare" && plan.effect.address.kind === "explicit");
+  assert.equal(plan.effect.address.fields.country, null);
+  await assert.rejects(stageContactPlanWithPort(port, contact, plan), /contact-plan-refused/u);
+  assert.ok(port.actions.every(action => action === "snapshot"));
 });
 it.each([
   { label: "a non-US country", reason: "contact-conflict", rows: [matchingPrimaryRow("Canada")] },

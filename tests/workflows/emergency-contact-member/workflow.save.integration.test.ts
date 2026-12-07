@@ -32,6 +32,8 @@ afterEach(world.cleanup);
 const { memberFixture } = world;
 const contact = approvedEmergencyContact(EMERGENCY_CONTACT_MEMBER_EXAMPLE.record);
 const desired = contactEffect(contact);
+assert.ok(desired.address.kind === "explicit");
+desired.address.fields.country = "United States";
 
 function receiptFor(f: Awaited<ReturnType<typeof memberFixture>>) {
   return createReceiptService({ database: f.database, runReader: f.execution.lifecycle, descriptors: [compiled.descriptor] })

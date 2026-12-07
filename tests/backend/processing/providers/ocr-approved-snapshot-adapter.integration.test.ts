@@ -340,6 +340,8 @@ it("previews a nonempty parent through ordinary OCR, selected child preparations
   assert.equal(filing.imports(), 0, "a dry run never clicks Import");
   for (const member of members) {
     const input = EmergencyContactMemberInputSchema.parse(member.input.parsed.value), desired = contactEffect(approvedEmergencyContact(input.record));
+    assert.ok(desired.address.kind === "explicit");
+    desired.address.fields.country = "United States";
     assert.ok(input.record.assertedEid);
     const pages = ports.get(input.record.assertedEid) ?? [], port = pages[0]; assert.ok(port);
     assert.ok(port.actions.includes("demote-primary:0") && port.actions.includes("fill-fields:1") && port.actions.includes("fill-name:1"));
