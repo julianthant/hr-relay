@@ -35,6 +35,7 @@ it.each(["identical", "missing", "changed"] as const)("inspects Readiness with a
       const startupProof = state === "missing" ? undefined : snapshot.startupProof;
       const report = inspectReadinessSnapshot({ path: snapshot.path, startupProof, busyTimeoutMs: 100 });
       assert.ok(report.authority.state === "healthy");
+      assert.ok(report.authority.inspection);
       assert.equal(prepare.mock.calls.some(([sql]) => sql === "SELECT * FROM runs ORDER BY id"), state !== "identical");
       assert.equal(report.authority.inspection.authorityContentFingerprint === snapshot.startupProof.inspection.authorityContentFingerprint, state !== "changed");
     } finally { prepare.mockRestore(); }
