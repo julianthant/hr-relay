@@ -61,10 +61,12 @@ it("withholds Resume with its catalogued reason while a retried member runs and 
 it("drops the retry wait reason while a Stop waits on the claimed retried member", async () => {
   const { f, command, middleId, projection } = await pausedParentWithRetriedMember();
   const retried = f.database.authority.runs.listChildren(middleId).find(child => child.lifecycle.state !== "terminal"); assert.ok(retried);
-  const descriptor = f.modules.find(module => module.descriptor.id === retried.envelope.workflow)?.descriptor; assert.ok(descriptor);
+  const descriptor = f.modules.find(module => module.descriptor.id === f.run.envelope.workflow)?.descriptor; assert.ok(descriptor);
   const ports = testWorkerPorts(f.database, f.clock, { path: f.path, descriptor, poolIndex: 1 });
   const { workerId } = testWorkerLifetime(f.database, descriptor.id, 1);
-  assert.equal(ports.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId }).state, "applied");
+  const claimed = ports.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId });
+  assert.ok(claimed.state === "applied" && "run" in claimed);
+  assert.equal(claimed.run.envelope.runId, retried.envelope.runId);
   assert.equal(command("cancel", middleId).state, "applied");
   const stopping = f.database.authority.runs.get(middleId);
   assert.ok(stopping !== undefined && stopping.lifecycle.state !== "terminal");

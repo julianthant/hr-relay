@@ -154,11 +154,11 @@ it('renders the wait reason on an operation with inline members while Resume is 
   const source = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.surfaceKind === 'operation' && row.memberRunIds.length === 3);
   assert(source?.surfaceKind === 'operation');
   const members = FIXTURE_DAY_WIRE.queueSurfaces.filter(row => source.memberRunIds.includes(row.runId));
-  const resume = { key: 'resume', kind: 'command', command: 'resume', expectedVersion: 7, label: 'Resume', intent: 'neutral', icon: 'resume', placement: ['footer'] };
+  const resume = { key: 'resume', kind: 'command', command: 'resume', expectedVersion: source.rowRevision, label: 'Resume', intent: 'neutral', icon: 'resume', placement: ['footer'] };
   const render = (held: boolean) => {
     const surface = QueueSurfaceWireSchema.parse({ ...source, status: 'queued', endedAt: absent,
       liveMessage: { state: 'present', value: held ? RESUME_AWAITS_RETRIES : 'Pause recorded. Resume to continue.' },
-      pauseControl: held ? { state: 'paused', expectedVersion: 7 } : { state: 'paused', expectedVersion: 7, command: 'resume' },
+      pauseControl: held ? { state: 'paused', expectedVersion: source.rowRevision } : { state: 'paused', expectedVersion: source.rowRevision, command: 'resume' },
       actions: held ? [] : [resume] });
     const host = document.createElement('div');
     host.innerHTML = renderToStaticMarkup(createElement(QueueRow, { surface, members, actionsOf: candidate => candidate.actions,
