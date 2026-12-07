@@ -4,10 +4,11 @@ import { z } from "zod";
 import { systemClock } from "../../../rules/time/clock.js";
 import { existingDatabaseLocation } from "./authority-connection.js";
 import { AuthoritySnapshotChangedError } from "./authority-errors.js";
-import { CheckpointRowSchema, definitions, GATE_FLAG, GATE_LENGTH, LANE_COUNT, LaneDataSchema, laneIndex, laneReadId, readingAt, readLaneSlices, RequestSchema,
+import { CheckpointRowSchema, definitions, LaneDataSchema, laneGate, laneReadId, readLaneSlices, RequestSchema,
   type LaneReadContext, type LaneReadDefinition, type LaneReadMessage, type LaneReply, type LaneWarmContext, type ReadPosition } from "./dashboard-read-protocol.js";
 import { admitReadLane, openReadLane, readLaneLogSources } from "./read-lane-admission.js";
 
+const { GATE_FLAG, GATE_LENGTH, LANE_COUNT, laneIndex, readingAt } = laneGate;
 const LANE_BUSY_TIMEOUT_MS = 250;
 const LANE_TRANSACTION_EXIT_CODE = 70;
 const LANE_FAILURE_EXIT_CODE = 71;

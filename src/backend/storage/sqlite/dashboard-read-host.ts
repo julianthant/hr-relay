@@ -1,7 +1,6 @@
 import { watch, type FSWatcher } from "node:fs";
 import { basename, dirname } from "node:path";
 import { Worker } from "node:worker_threads";
-import type { z } from "zod";
 import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -12,41 +11,18 @@ import { fileStatus, sameDirectory } from "../file-identity.js";
 import { AuthoritySnapshotChangedError } from "./authority-errors.js";
 import type { AuthorityDatabase } from "./authority-database.js";
 import { backendEntry, workerExecArgv } from "../../app/host/backend-entry.js";
-import { definitions, GATE_FLAG, GATE_LENGTH, laneIndex, readingAt, ReplySchema, type CheckpointRowSchema, type CheckpointSpanSchema,
-  type LaneReadDefinition, type LaneReadMessage, type LaneReply, type LaneRequest, type ReadPosition } from "./dashboard-read-protocol.js";
+import { definitions, laneGate, ReadLaneClosedError, ReadLaneReadError, ReadLaneRestartedError, ReadLaneStartError, ReadSupersededError, ReplySchema,
+  type LaneReadCheckpoint, type LaneReadDefinition, type LaneReadMessage, type LaneReply, type LaneRequest, type ReadPosition } from "./dashboard-read-protocol.js";
 import { prepareReadLaneStart, readLaneSourceIdentity, type ReadLaneName, type ReadLaneStart } from "./read-lane-admission.js";
 
-export { defineLaneRead } from "./dashboard-read-protocol.js";
+export { defineLaneRead, ReadLaneClosedError, ReadLaneReadError, ReadLaneRestartedError, ReadLaneStartError, ReadSupersededError } from "./dashboard-read-protocol.js";
 export type { LaneReadContext, LaneReadDefinition, LaneWarmContext, ReadPosition } from "./dashboard-read-protocol.js";
 
+const { GATE_FLAG, GATE_LENGTH, laneIndex, readingAt } = laneGate;
 const LANE_RESTART_LIMIT = 3;
 const LANE_CLOSE_GRACE_MS = 2_000;
 const LANE_EXIT_PROOF_MS = 5_000;
 export const WAL_CHECKPOINT_DEFAULTS: Readonly<{ thresholdBytes: number; minRetryMs: number; maxRetryMs: number }> = Object.freeze({ thresholdBytes: 4 * 1024 * 1024, minRetryMs: 250, maxRetryMs: 2_000 });
-
-export class ReadSupersededError extends Error {
-  readonly code = "READ_SUPERSEDED";
-  constructor() { super("read-superseded"); this.name = "ReadSupersededError"; }
-}
-export class ReadLaneStartError extends Error {
-  constructor(cause: unknown, readonly exited: Promise<void>) {
-    super(cause instanceof Error ? cause.message : "read-lane-start-failed", { cause });
-    this.name = "ReadLaneStartError";
-  }
-}
-
-export class ReadLaneRestartedError extends Error {
-  readonly code = "READ_LANE_RESTARTED";
-  constructor(cause?: unknown) { super("read-lane-restarted", { cause }); this.name = "ReadLaneRestartedError"; }
-}
-export class ReadLaneClosedError extends Error {
-  readonly code = "read-lane-closed";
-  constructor() { super("read-lane-closed"); this.name = "ReadLaneClosedError"; }
-}
-export class ReadLaneReadError extends Error {
-  constructor(message: string) { super(message); this.name = "ReadLaneReadError"; }
-}
-
 
 export interface DashboardReadReply {
   readonly body: string;
@@ -225,7 +201,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
   const observeWal = () => {
     if (!checkpointing && retryTimer === undefined && walBytes() > policy.thresholdBytes) beginCheckpoint();
   };
-  function finishCheckpoint(row: (z.infer<typeof CheckpointRowSchema> & z.infer<typeof CheckpointSpanSchema>) | undefined) {
+  function finishCheckpoint(row: LaneReadCheckpoint | undefined) {
     checkpointing = false;
     const after = walBytes();
     if (row !== undefined) checkpoints.push(Object.freeze({ atMs: clock.nowMs(), ...row, walBytesAfter: after }));

@@ -93,11 +93,14 @@ export function defineLaneRead<Args, Result>(module: string, name: string, spec:
   return definition;
 }
 
-export const LANE_COUNT = ReadLaneNameSchema.options.length;
-export const GATE_FLAG = 0;
-export const GATE_LENGTH = 1 + LANE_COUNT;
-export const laneIndex = (name: ReadLaneName) => ReadLaneNameSchema.options.indexOf(name);
-export const readingAt = (lane: number) => 1 + lane;
+const LANE_COUNT = ReadLaneNameSchema.options.length;
+export const laneGate = Object.freeze({
+  LANE_COUNT,
+  GATE_FLAG: 0,
+  GATE_LENGTH: 1 + LANE_COUNT,
+  laneIndex: (name: ReadLaneName) => ReadLaneNameSchema.options.indexOf(name),
+  readingAt: (lane: number) => 1 + lane,
+});
 
 export const RequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("read"), id: z.number().int().positive(), beginSeq: z.number().int().nonnegative(), module: z.string().min(1), name: z.string().min(1), key: z.string().min(1), args: z.unknown(),
@@ -110,7 +113,8 @@ export type LaneRequest = z.infer<typeof RequestSchema>;
 export type LaneReadMessage = Extract<LaneRequest, { kind: "read" }>;
 export const LaneDataSchema = z.strictObject({ start: z.unknown(), gate: z.instanceof(Int32Array), clock: z.enum(["system", "host"]) });
 export const CheckpointRowSchema = z.strictObject({ busy: z.number().int(), log: z.number().int(), checkpointed: z.number().int() });
-export const CheckpointSpanSchema = z.strictObject({ startedAtMs: z.number(), finishedAtMs: z.number() });
+const CheckpointSpanSchema = z.strictObject({ startedAtMs: z.number(), finishedAtMs: z.number() });
+export type LaneReadCheckpoint = z.infer<typeof CheckpointRowSchema> & z.infer<typeof CheckpointSpanSchema>;
 const ReadIdsSchema = z.array(z.number().int().positive()).min(1);
 export const ReplySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("ready") }),
@@ -123,3 +127,26 @@ export const ReplySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("checkpoint-failed"), id: z.number().int().positive(), message: z.string().min(1) }),
 ]);
 export type LaneReply = z.infer<typeof ReplySchema>;
+
+export class ReadSupersededError extends Error {
+  readonly code = "READ_SUPERSEDED";
+  constructor() { super("read-superseded"); this.name = "ReadSupersededError"; }
+}
+export class ReadLaneStartError extends Error {
+  constructor(cause: unknown, readonly exited: Promise<void>) {
+    super(cause instanceof Error ? cause.message : "read-lane-start-failed", { cause });
+    this.name = "ReadLaneStartError";
+  }
+}
+
+export class ReadLaneRestartedError extends Error {
+  readonly code = "READ_LANE_RESTARTED";
+  constructor(cause?: unknown) { super("read-lane-restarted", { cause }); this.name = "ReadLaneRestartedError"; }
+}
+export class ReadLaneClosedError extends Error {
+  readonly code = "read-lane-closed";
+  constructor() { super("read-lane-closed"); this.name = "ReadLaneClosedError"; }
+}
+export class ReadLaneReadError extends Error {
+  constructor(message: string) { super(message); this.name = "ReadLaneReadError"; }
+}
