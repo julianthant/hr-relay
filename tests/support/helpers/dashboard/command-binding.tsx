@@ -30,7 +30,7 @@ export function FixtureCommandBinding({ children, actorId, requestKey = 0, nowIs
     const bootstrap = epoch.bootstrap;
     const authority: DashboardAuthority = Object.freeze({ epoch, catalog: [], now: () => bootstrap.serverClock.now,
       today: day.today, day: day.today,
-      dayState: { rows: rows ?? createRowStore(), subscribePublications: () => { throw new Error("fixture publications are not served"); }, request: day.request, day: { state: "loaded" as const, value: day.wire }, connection: stopped ? { state: "stopped" as const } : { state: "connecting" as const }, refresh: () => { throw new Error("fixture day refresh is not served"); } },
+      dayState: { rows: rows ?? createRowStore(), queueRowRevision: () => undefined, subscribeQueueRows: () => () => undefined, subscribePublications: () => { throw new Error("fixture publications are not served"); }, request: day.request, day: { state: "loaded" as const, value: day.wire }, connection: stopped ? { state: "stopped" as const } : { state: "connecting" as const }, refresh: () => { throw new Error("fixture day refresh is not served"); } },
       selection: { route: { start: false }, workflowId: "" },
     });
     return Object.freeze({ authority, executor, scope: day.scope, feedback: feedback ?? (() => undefined) });

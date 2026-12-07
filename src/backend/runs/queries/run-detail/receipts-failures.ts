@@ -18,9 +18,8 @@ import { z } from "zod";
 import {
   FailureDetailWireSchema,
   RunDetailSectionResponseSchema,
-  type RunDetailSectionResponse,
+  type FailureDetailWire, type RunDetailSectionResponse,
 } from "../../../../models/dashboard/run-detail.js";
-import type { FailureDetailWire } from "../../../../models/dashboard/run-detail.js";
 import type { RunDecisionWire } from "../../../../models/dashboard/run-decision.js";
 import { projectDecision } from "../../decisions/project-decision.js";
 import {
@@ -37,7 +36,7 @@ import { requireTrustRun, assertTrustEvidenceIdentity } from "../../trust/run-re
 import { DiagnosticBundleCorruptError } from "../../commands/refusals.js";
 import { availableSections, runWorkflowAvailable } from "./availability.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/projection.js";
-
+import { finishedEmergencyContactFilingAncestors } from "../../../storage/sqlite/emergency-contact-filing-retry.js";
 export type ReceiptFailureSection = "receipt" | "failure";
 
 export function buildReceiptFailureSection(
@@ -150,11 +149,10 @@ function failureRetry(deps: RunDetailQueryDeps, run: RunRecord, failure: Failure
   const canonical = deps.canonical;
   if (canonical === undefined || failure.writeState !== "not-attempted") return undefined;
   return canonical.database.withAuthorityReadSnapshot(() => {
-    const descriptor = canonical.descriptors.resolve(run.envelope.workflow);
-    const source = canonical.reader.read(run.envelope.runId);
     const repositories = canonical.database.authority;
-    if (descriptor === undefined || descriptor.version !== run.envelope.descriptorVersion
-      || descriptor.contractFingerprint !== run.envelope.contractFingerprint
+    if (finishedEmergencyContactFilingAncestors(repositories, run) !== undefined) return undefined;
+    const descriptor = canonical.descriptors.resolve(run.envelope.workflow), source = canonical.reader.read(run.envelope.runId);
+    if (descriptor === undefined || hasRunDescriptorDrift(run, descriptor)
       || source.state !== "present" || source.disposition !== "live"
       || run.input.parsed?.value === undefined || repositories.runs.admission().state !== "open"
       || repositories.writeIntents.listByRun(run.envelope.runId).length > 0) return undefined;

@@ -460,7 +460,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
       const previous = custodyUnchanged;
       custodyUnchanged = undefined;
       if (previous?.()) { custodyUnchanged = previous; return; }
-      const unchanged = owner.observeDashboardReadCustody(start.path);
+      const unchanged = owner.checks.observeDashboardReadCustody(start.path);
       admit(start);
       if (unchanged?.()) custodyUnchanged = unchanged;
     };

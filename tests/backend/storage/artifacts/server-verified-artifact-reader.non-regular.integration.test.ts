@@ -26,7 +26,7 @@ it.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
 
       const workspace = ${JSON.stringify(workspace)};
       const artifactRoot = join(workspace, "artifacts");
-      const admission = RuntimeAdmission.syntheticRoots(join(workspace, "state"), artifactRoot);
+      const admission = RuntimeAdmission.issue.syntheticRoots(join(workspace, "state"), artifactRoot);
       const writer = createContentAddressedArtifactWriter({ admission });
       const ref = await writer.put(Uint8Array.of(1), { mediaType: "application/octet-stream" });
       const path = join(artifactRoot, ref.sha256 + ".artifact");

@@ -63,7 +63,7 @@ it("ten ticks re-render no part of a collapsed Sessions panel", async () => {
   const client = createDashboardClient({ baseUrl: "http://sessions.test", fetchImpl: async () => { throw new Error("no request is expected"); } });
   const scope: CommandExecutionScope = { actorId: "local-operator", client, authority: {}, dayRequest: {} };
   const binding = { client, executor: new CommandExecutor(() => scope), scope, day: FIXTURE_DAY_WIRE.day, now: () => FIXTURE_NOW,
-    dayState: { rows: createRowStore(), subscribePublications: () => () => {}, request: scope.dayRequest, day: { state: "loaded" as const, value: FIXTURE_DAY_WIRE }, connection: { state: "live" as const }, refresh() {} } };
+    dayState: { rows: createRowStore(), queueRowRevision: () => undefined, subscribeQueueRows: () => () => undefined, subscribePublications: () => () => {}, request: scope.dayRequest, day: { state: "loaded" as const, value: FIXTURE_DAY_WIRE }, connection: { state: "live" as const }, refresh() {} } };
   const served = launchWorkflows(parseWorkflows(FIXTURE_START_PICKER_BOOTSTRAP.workflows));
   const catalog = buildWorkflowCatalog(served, servedFixtureSources(served));
   const clock = createServedClock(FIXTURE_NOW);
@@ -117,7 +117,7 @@ it("ten ticks re-render neither an open Sessions panel nor its worker cards, whi
   const elapsed = () => [...host.querySelectorAll("article footer > span:first-child")].map(span => span.textContent).join("|");
   for (const day of [FIXTURE_DAY_WIRE, { ...FIXTURE_DAY_WIRE, workerCards: [], unavailableWorkerCards: [] }]) {
     const binding = { client, executor: new CommandExecutor(() => scope), scope, day: FIXTURE_DAY_WIRE.day, now: () => FIXTURE_NOW,
-      dayState: { rows: createRowStore(), subscribePublications: () => () => {}, request: scope.dayRequest, day: { state: "loaded" as const, value: day }, connection: { state: "live" as const }, refresh() {} } };
+      dayState: { rows: createRowStore(), queueRowRevision: () => undefined, subscribeQueueRows: () => () => undefined, subscribePublications: () => () => {}, request: scope.dayRequest, day: { state: "loaded" as const, value: day }, connection: { state: "live" as const }, refresh() {} } };
     await act(async () => root?.render(createElement(ServedClockContext.Provider, { value: clock }, createElement(TooltipProvider, null, createElement(ToastProvider, null,
       createElement(SessionPanel, { catalog, binding, open: true, onOpenChange() {} }))))));
     await act(async () => {});

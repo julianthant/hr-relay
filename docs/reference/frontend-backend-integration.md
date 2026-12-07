@@ -229,8 +229,9 @@ parent can join it or qualifies for an authenticated read-only refresh from revi
 Queue rows, linked-run chips and detail select the same panel kind from authenticated review availability.
 Logs renders it in the header and dispatches the existing `run/retry` command through the shared
 executor. The action binds the exact child revision;
-readback verifies the immutable source and one replacement's native `retryOf` and parent identities,
-including the exact parent target when the retry advances its version.
+readback verifies the immutable source and the replacement's native `retryOf` and parent identities.
+If the reply includes a parent target, it must match the parent named by both attempts. Concurrent
+retries for different members each read their own attempt details.
 After a lost reply, the retained exact command may be replayed after the action disappears if the
 original failed child and revision still match. A root run or changed revision cannot use that path.
 Successful, replaced, paused, approved and uncertain-write children have no retry action. The native
