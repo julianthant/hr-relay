@@ -107,11 +107,10 @@ it('pins every pipeline step title and tone', () => {
 const headerSurface = surfaceWith({ status: 'done', dryRun: true, resolvedInstances: [{ system: 'ucpath', instance: 'test' }],
   warnings: { state: 'present', count: 2, first: 'Check the record' } });
 
-it('pins the four header chip tones', () => {
+it('pins the header chip tones', () => {
   const view = rowPresentation(headerSurface);
   const quiet = 'border-[color:var(--ds-recess-border)] bg-[var(--ds-recess-bg)]';
   assert.equal(tone(view.chips.workflow), classes(`${quiet} text-[color:var(--ds-recess-fg-quiet)]`));
-  assert.equal(tone(view.chips.rehearsal?.className), classes(`${quiet} text-[color:var(--ds-rehearsal-fg)]`));
   assert.equal(tone(view.chips.test?.className), classes('border-[color:var(--ds-info-border)] bg-[var(--ds-info-bg)] text-[color:var(--ds-info-fg)]'));
   assert.equal(view.chips.warning?.title, 'Check the record');
   assert.equal(view.chips.warning?.count, 2);
@@ -124,7 +123,8 @@ it('renders the projected header chips on the row', () => {
   const chip = (text: string) => [...host.querySelectorAll('span')].find(node => node.textContent === text);
   const view = rowPresentation(headerSurface);
   assert.equal(chip('Person Lookup')?.className, view.chips.workflow);
-  assert.equal(chip('dry run')?.className, view.chips.rehearsal?.className);
+  assert.equal(chip('Dry run')?.getAttribute('title'), view.chips.rehearsal?.title);
+  assert.ok(chip('Dry run')?.querySelector('svg'));
   assert.equal(chip('test')?.className, view.chips.test?.className);
   assert.equal(host.querySelector('[title="Check the record"]')?.className, view.chips.warning?.className);
 });

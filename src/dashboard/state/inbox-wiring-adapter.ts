@@ -48,7 +48,6 @@ export function notificationTargetMatches(row: NotificationWire, target: Notific
   if (row.kind !== "notification") return false;
   const link = row.link;
   if (target.kind === "storage") return link?.kind === "storage";
-  // The server sends a delegated run to its host run and names the linked run beside it.
   if (target.kind === "run") return target.linkedRunId === undefined ? link?.kind === "run" && link.runId === target.runId
     : (link?.kind === "run" || link?.kind === "failure") && link.runId === target.linkedRunId;
   if (target.kind === "failure") return link?.kind === "failure" && link.runId === target.runId && link.failureId === target.failureId;
@@ -68,18 +67,13 @@ const linkedRun = (row: ListedRow) => row.kind === "notification" && row.link !=
 const repeatingNotice = (row: ListedRow) => row.kind === "notification" && row.trigger === "repeating";
 const historyKey = (row: ListedRow, key: string) => row.readOnlyHistory === true ? `history\u0000${key}` : key;
 
-/** Repeats fold into one item. A failure repeats across runs: the same workflow, person and failure text. Every other event repeats
- * for one run, or for storage. */
 function foldKey(row: ListedRow): string | undefined {
   if (row.kind !== "notification" || row.link === undefined) return undefined;
   if (row.link.kind === "storage") return `${row.trigger}\u0000${row.title}\u0000storage`;
-  // Unavailable workflows share one label, so their failures fold per run.
   if (row.trigger === "failed" && row.context.state === "available" && row.context.workflow !== UNAVAILABLE_WORKFLOW_LABEL) return `failed\u0000${row.title}\u0000${row.context.workflow}\u0000${row.context.subject}\u0000${notificationDetail(row) ?? ""}`;
   return `${row.trigger}\u0000${row.title}\u0000${row.link.runId}`;
 }
 
-/** The rows each item stands for, newest item first; an item shows its first row. A "Repeating failure" notice joins the failure of
- * the run it names instead of standing beside it. */
 export function foldRows(served: readonly NotificationWire[]): readonly (readonly ListedRow[])[] {
   const rows = served.flatMap(row => row.kind === "backfill-gap" ? [] : [row]);
   const failures = new Map<string, string>();
@@ -107,7 +101,6 @@ function notificationItem(row: Exclude<NotificationWire, { kind: "backfill-gap" 
   const tone = policy?.tone ?? (row.severity === "error" ? "danger" : row.severity === "warning" ? "warning" : "info");
   return { id: row.notificationId, title: row.title, tone,
       kind: command ? "command" as const : row.link?.kind === "storage" ? "storage" as const : "run" as const,
-      // Notices the server marks as commands carry their own priority; error and warning notices still need the operator.
       priority: command ? row.priority : tone === "danger" || tone === "warning",
       subject: context.state === "available" ? context.subject : "",
       workflow: context.state === "available" || context.state === "workflow-only" ? context.workflow : "",
@@ -121,18 +114,15 @@ function notificationItem(row: Exclude<NotificationWire, { kind: "backfill-gap" 
     };
 }
 
-/** Whether a row was cleared at or after the revision it is listed at; a newer revision is a repeat and lists again. */
 const clearedRow = (row: NotificationWire, cleared: ReadonlyMap<string, number>) => {
   const at = cleared.get(row.notificationId);
   return at !== undefined && row.kind !== "backfill-gap" && row.revision <= at;
 };
-/** The rows the panel shows: the listed rows the person has not cleared. */
 const shownRows = (rows: readonly NotificationWire[], cleared: ReadonlyMap<string, number> = new Map()) => rows.filter(row => !clearedRow(row, cleared));
 
 export function inboxProjection(rows: readonly NotificationWire[], nowIso: string, gone: ReadonlySet<string> = new Set(), cleared: ReadonlyMap<string, number> = new Map()): { state: NotificationsState; needsYou: number } {
   const items = foldRows(shownRows(rows, cleared)).map((group): NotificationItem => {
     const shown = notificationItem(group[0], nowIso);
-    // A repeating notice says the failure repeats; it is not one more failure.
     const counted = group.filter(row => row === group[0] || !repeatingNotice(row)).reduce((sum, row) => sum + (row.kind === "notification" ? row.count : 1), 0);
     return { ...shown, read: group.every(row => row.readState === "read"), ...(counted > 1 ? { count: counted } : {}), ...(group.some(row => gone.has(row.notificationId)) ? { gone: true } : {}),
       ...(group.some(row => row.standing === true) ? { standing: true as const } : {}) };
@@ -147,16 +137,11 @@ export interface InboxWiring {
   readonly state: NotificationsState;
   readonly notice: string;
   control(id: string, action: NotificationControl | "snooze" | "unsnooze"): Promise<boolean>;
-  /** Whether the item's controls may act now: a served row is display-only until its rows and status are current. */
   canAct(id: string): boolean;
-  /** Whether the item may be cleared now: only while its rows and status are current on a live stream. */
   canClear(id: string): boolean;
   readAll(): Promise<void>;
-  /** Clears the item and every row it stands for; the item leaves at once and comes back if Relay refuses. */
   clear(id: string): Promise<boolean>;
-  /** Clears every clearable item the tab lists; standing and history items stay. */
   clearAll(show: "all" | "unread"): Promise<void>;
-  /** Delivers each distinct publication once, as the item it adds; snapshots never deliver. */
   onPublication(listener: (arrival: InboxArrival) => void): () => void;
   open(item: NotificationItem, navigate: (target: NotificationDestination, opened: () => void, refused: (message: string) => void) => void, opened: () => void, refused: (message: string) => void): void;
 }
@@ -165,10 +150,8 @@ const NO_UPSERTS: readonly NotificationWire[] = Object.freeze([]);
 const noStatus = (): HeldNotificationStatus | undefined => undefined;
 const noList = () => undefined;
 
-/** The inbox follows the stream's notification list and overlays confirmed command readbacks. */
 export function useInboxWiring({ client, enabled, binding }: { client: DashboardClient; enabled: boolean; binding: DashboardCommandBinding }): InboxWiring {
   const dayState = binding.authority.dayState;
-  // Commands run in the app's active scope; the inbox's own rows are keyed by the day stream it reads, which may be another day's.
   const request = useMemo(() => ({ client, enabled, scope: binding.scope, stream: dayState.stream ?? dayState.request }), [client, enabled, binding.scope, dayState.stream, dayState.request]);
   const store = dayState.rows;
   const status = useSyncExternalStore(listener => store.subscribe(listener), () => store.notificationStatus(), noStatus);
@@ -178,9 +161,7 @@ export function useInboxWiring({ client, enabled, binding }: { client: Dashboard
   const [upserts, setUpserts] = useState<{ request: typeof request; rows: readonly NotificationWire[] }>();
   const [commandNotice, setCommandNotice] = useState<{ request: typeof request; text: string }>();
   const [publicationNotice, setPublicationNotice] = useState<{ request: typeof request; text: string }>();
-  /** Items whose run the server answered as deleted when the operator opened them. */
   const [gone, setGone] = useState<{ request: typeof request; ids: ReadonlySet<string> }>();
-  /** Clear hides listed revisions while pending and committed revisions after confirmation. */
   const [cleared, setCleared] = useState<{ request: typeof request; ids: ReadonlyMap<string, number> }>();
   const clearedIds = cleared?.request === request ? cleared.ids : undefined;
   const clearedRef = useRef(clearedIds); clearedRef.current = clearedIds;
@@ -190,7 +171,6 @@ export function useInboxWiring({ client, enabled, binding }: { client: Dashboard
     : overlays.reduce(upsertListedRow, baseRows), [baseRows, overlays]);
   const consistent = rows !== undefined;
   const usable = enabled && consistent && list?.unavailable === false && status !== undefined && !status.unavailable;
-  // A reconnect may report itself live before delivering its own list and status.
   const clearsNow = usable && list?.stale !== true && status?.stale !== true && day.state === "loaded" && dayState.connection.state === "live";
   const current = useRef({ request, binding, usable, clearsNow }); current.current = { request, binding, usable, clearsNow };
   const rowsRef = useRef(rows); rowsRef.current = rows;
@@ -205,7 +185,6 @@ export function useInboxWiring({ client, enabled, binding }: { client: Dashboard
     const receipt = NotificationCommandReceiptSchema.parse(evidence);
     const revisions = new Map(receipt.changes.map(change => [change.notificationId, change.revision]));
     const changed = (rowsRef.current ?? NO_UPSERTS).flatMap(row => {
-      // The stream supplies aggregate state when a row represents several storage notices.
       if (row.kind === "backfill-gap" || row.readOnlyHistory === true || row.actorId !== receipt.actorId
         || row.kind === "notification" && row.group !== undefined) return [];
       const revision = revisions.get(row.notificationId);
@@ -228,7 +207,6 @@ export function useInboxWiring({ client, enabled, binding }: { client: Dashboard
       if (current.current.request !== request || publication.actorId !== request.scope.actorId || delivered.has(publication.sourceId)) return;
       delivered.add(publication.sourceId);
       const row = publication.notification;
-      // Replay gaps record a stream resnapshot; the inbox still has its durable rows.
       if (row.kind === "backfill-gap" || row.state === "snoozed") return;
       const arrival = { sourceId: publication.sourceId, item: notificationItem(row, current.current.binding.authority.now()) };
       for (const listener of arrivalListeners.current) listener(arrival);
@@ -244,19 +222,15 @@ export function useInboxWiring({ client, enabled, binding }: { client: Dashboard
     clearedRef.current = new Map([...(clearedRef.current ?? [])].filter(([id]) => !ids.has(id)));
     setCleared({ request, ids: clearedRef.current });
   };
-  /** An unresolved notification command of this actor, for any of these rows or for any row when none are named. */
   const heldAttempt = (ids?: ReadonlySet<string>) => current.current.binding.executor.retainedAttempts().find(attempt => !("targets" in attempt.request) && attempt.request.family === "notification"
     && attempt.request.target.actorId === request.scope.actorId && attemptUnresolved(attempt)
     && (ids === undefined || ("members" in attempt.request.target ? attempt.request.target.members.some(entry => ids.has(entry.notificationId)) : ids.has(attempt.request.target.notificationId))));
-  /** Each durable row a listed row stands for, at its listed revision. */
   const durableRows = (row: NotificationWire): readonly (readonly [string, number])[] => row.kind === "backfill-gap" ? []
     : row.kind === "notification" && row.group !== undefined ? row.group.members.map(member => [member.notificationId, member.revision] as const) : [[row.notificationId, row.revision] as const];
-  const clearable = (row: NotificationWire) => row.kind !== "backfill-gap" && row.readOnlyHistory !== true && row.standing !== true;
-  /** The items this render shows. A clear names only these rows at these revisions; a row published since is not on screen yet. */
+  const clearable = (row: NotificationWire) => row.kind !== "backfill-gap" && row.readOnlyHistory !== true && !(row.kind === "command" && row.standing === true);
+  const sweepable = (row: NotificationWire) => clearable(row) && row.kind !== "backfill-gap" && row.standing !== true;
   const shownGroups = foldRows(shownRows(rows ?? [], clearedIds));
-  /** What clearing these items sends, without rows a clear from this same render already took. */
   const clearEntries = (groups: readonly (readonly NotificationWire[])[]) => groups.flatMap(group => group.flatMap(durableRows)).filter(([id, revision]) => (clearedRef.current?.get(id) ?? -1) < revision);
-  /** One command clears exactly these rows at their listed revisions, or none of them. */
   const sendClear = async (entries: readonly (readonly [string, number])[]): Promise<boolean> => {
     const owner = current.current.binding;
     hide(entries);
@@ -282,7 +256,6 @@ export function useInboxWiring({ client, enabled, binding }: { client: Dashboard
     if (row?.kind !== "notification" || row.actorId !== request.scope.actorId) { setCommandNotice({ request, text: inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE") }); return false; }
     if (row.readOnlyHistory === true) return false;
     const owner = current.current.binding;
-    // Marking an item read marks every unread row it stands for.
     const group = action === "read" ? foldRows(shownRows(rowsRef.current ?? [], clearedRef.current)).find(members => members.includes(row)) ?? [] : [];
     const repeats = group.flatMap(other => other.kind === "notification" && other !== row && other.readState !== "read" ? [{ notificationId: other.notificationId, revision: other.revision }] : []);
     const members = [...(row.group?.members ?? [{ notificationId: id, revision: row.revision }]), ...repeats];
@@ -294,7 +267,6 @@ export function useInboxWiring({ client, enabled, binding }: { client: Dashboard
     }
     setCommandNotice({ request, text: inboxMessage("NOTIFICATION_COMMAND_PENDING") });
     let outcome: Awaited<ReturnType<typeof owner.executor.execute>> | undefined;
-    // A group acts on every durable member it holds.
     for (const member of members) {
       const command = NotificationCommandRequestSchema.parse({ commandId: crypto.randomUUID(), requestedAt: owner.authority.now(), requestedBy: request.scope.actorId,
         source: "dashboard", family: "notification", type: `notification-${action}`, target: { notificationId: member.notificationId, actorId: request.scope.actorId, expectedVersion: member.revision } });
@@ -307,14 +279,12 @@ export function useInboxWiring({ client, enabled, binding }: { client: Dashboard
           }
           else {
             setCommandNotice({ request, text: outcome.feedback.text }); owner.feedback(outcome);
-            // The held row is older than the server's; only a new day snapshot carries the current one.
             if (outcome.kind === "conflict") dayState.refresh();
           }
         } });
       if (outcome.kind !== "confirmed") break;
     }
     if (outcome === undefined) return false;
-    // A command that settles after the inbox moved to another day of the same authority leaves that day's rows behind it.
     const replacement = current.current;
     if (replacement.request !== request && replacement.request.enabled && replacement.request.client === client
       && replacement.binding.scope.client === owner.scope.client && replacement.binding.scope.actorId === owner.scope.actorId
@@ -337,7 +307,6 @@ export function useInboxWiring({ client, enabled, binding }: { client: Dashboard
     canClear: () => clearsNow,
     clear: async id => {
       if (current.current.request !== request || !current.current.clearsNow) return false;
-      // Clearing an item clears every row it stands for: its repeats and a storage group's members.
       const group = shownGroups.find(members => members.some(row => row.notificationId === id));
       if (group === undefined) { setCommandNotice({ request, text: inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE") }); return false; }
       if (!group.every(clearable)) return false;
@@ -348,8 +317,7 @@ export function useInboxWiring({ client, enabled, binding }: { client: Dashboard
     clearAll: async show => {
       if (current.current.request !== request || !current.current.clearsNow) return;
       if (heldAttempt() !== undefined) { setCommandNotice({ request, text: inboxMessage("NOTIFICATION_COMMAND_PENDING") }); return; }
-      // Whole displayed items only: a standing item stays whole, and Unread clears every row of an item with any unread row.
-      const entries = clearEntries(shownGroups.filter(group => group.every(clearable)
+      const entries = clearEntries(shownGroups.filter(group => group.every(sweepable)
         && (show === "all" || group.some(row => row.readState === "unread"))));
       if (entries.length > 0) await sendClear(entries);
     },

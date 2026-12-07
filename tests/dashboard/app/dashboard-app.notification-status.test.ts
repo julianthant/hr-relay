@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-// The inbox mounted in the app, fed snapshot and rows-only change envelopes through the production day subscription.
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -31,13 +30,11 @@ const statusRow = (value: typeof READY | typeof UNAVAILABLE) => ({ model: "notif
 const listRow = (value: readonly NotificationWire[]) => ({ model: "notification-list", key: "local-operator", value: { state: "available", value } });
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
 
-/** The app on `?day=`, its day stream answered by envelopes the test pushes; every other read is the fixture BFF's. */
 async function mount(day: string = FIXTURE_DAY_WIRE.day, bulkOutcome?: BulkBatchOutcome, others: readonly NotificationWire[] = []) {
   const { app } = createFixtureBff();
   const opened: { day: string; lastEventId: string | undefined; push: (envelope: unknown) => void; end: () => void }[] = [];
   const commands: string[] = [];
   const requested: string[] = [];
-  /** The row the server can deliver on the stream after accepting a command. */
   let served: NotificationWire | undefined = NOTIFICATION;
   let rest = [...others];
   const cleared: string[] = [];
@@ -79,7 +76,6 @@ async function mount(day: string = FIXTURE_DAY_WIRE.day, bulkOutcome?: BulkBatch
     children: createElement(DashboardApp, { workflowComposition: () => bulkOutcome === undefined ? PRODUCT_WORKFLOW_COMPOSITION : { ...PRODUCT_WORKFLOW_COMPOSITION, harness: { bulkOutcome } } }) })); });
   await settle();
   const stream = () => { const last = opened.at(-1); assert(last, "the app opened no day stream"); return last; };
-  /** hello, the snapshot with the status row the server read, then `health: live`. */
   const greet = async (status: typeof READY | typeof UNAVAILABLE) => {
     const { day: streamed, push } = stream();
     await act(async () => {
@@ -90,7 +86,6 @@ async function mount(day: string = FIXTURE_DAY_WIRE.day, bulkOutcome?: BulkBatch
     });
     await settle();
   };
-  /** The stream ends and one resumes from the held cursor: hello then live, with its handoff change still waiting on a panel read. */
   const resume = async () => {
     const before = opened.length;
     await act(async () => { stream().end(); });
@@ -104,7 +99,6 @@ async function mount(day: string = FIXTURE_DAY_WIRE.day, bulkOutcome?: BulkBatch
     await settle();
   };
   let cursor = 1;
-  /** A rows-only change carrying the status row, as the hub sends when the status moves or its retry reads it. */
   const change = async (status: typeof READY | typeof UNAVAILABLE, handoff = false, rows = listedByServer()) => {
     const after = `pc:${cursor}`; cursor += 1;
     await act(async () => { stream().push({ type: "change", topic: "dashboard-day", cursor: `pc:${cursor}`, after, position: 0,
@@ -115,7 +109,6 @@ async function mount(day: string = FIXTURE_DAY_WIRE.day, bulkOutcome?: BulkBatch
     const bell = host.querySelector<HTMLButtonElement>('button[aria-label^="Notifications,"]'); assert(bell, host.querySelector('button[aria-label^="Notifications"]')?.getAttribute("aria-label") ?? "no bell");
     await act(async () => bell.click()); await settle();
   };
-  /** A snapshot at a new cursor and then a publication of `row`, delivered together so React renders them in one batch. */
   const snapshotThenPublication = async (row: NotificationWire) => {
     const { day: streamed, push } = stream();
     const snapshotAt = `pc:${cursor + 1}`, publishedAt = `pc:${cursor + 2}`; cursor += 2;
@@ -168,7 +161,7 @@ it("clears only the chosen notice through the served command, and a fresh served
   assert.deepEqual(m.listed(), ["Served subject"], "the server's fresh list keeps it cleared");
 });
 
-it("keeps a read storage notice under Needs you while it stands, then clears it from Earlier once resolved, and a fresh served read omits it", async () => {
+it("keeps a read storage notice under Needs you while it stands, clears it there, and a fresh served read omits it", async () => {
   const storage = NotificationWireSchema.parse({ ...NOTIFICATION, notificationId: "00000000-0000-4000-8000-000000000444", publicationId: "e".repeat(64), trigger: "storage",
     severity: "warning", title: "Storage needs attention", readState: "read", state: "read", link: { kind: "storage" }, context: { state: "unavailable" }, standing: true });
   const m = await mount(FIXTURE_DAY_WIRE.day, undefined, [storage]);
@@ -177,13 +170,8 @@ it("keeps a read storage notice under Needs you while it stands, then clears it 
   const group = (label: string) => [...document.querySelectorAll(`section[aria-label="${label}"] .notice-title`)].map(title => title.textContent);
   const clearOf = () => [...document.querySelectorAll<HTMLElement>("li.notice-row")].find(row => row.dataset.id !== undefined && row.querySelector(".notice-title")?.textContent === "Storage needs attention")?.querySelector<HTMLButtonElement>('button[aria-label="Clear notification"]') ?? null;
   assert.deepEqual(group("Needs you"), ["Storage needs attention"], "standing and read, it stays under Needs you");
-  assert.ok(clearOf() === null, "a standing notice has no Clear");
-
-  m.serve([NotificationWireSchema.parse({ ...storage, standing: undefined, revision: 2 })]);
-  await m.change(READY, true);
-  assert.deepEqual(group("Earlier").includes("Storage needs attention"), true, "resolved, it lists under Earlier");
   const clear = clearOf();
-  assert(clear, "a resolved storage notice can be cleared");
+  assert(clear, "a standing storage notice can be cleared");
   await act(async () => clear.click()); await settle();
   assert.deepEqual(m.cleared, [storage.notificationId], "the served command names the storage notice");
   await m.change(READY, true);

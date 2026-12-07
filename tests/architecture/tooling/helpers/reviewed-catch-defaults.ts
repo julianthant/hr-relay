@@ -140,11 +140,11 @@ export const REVIEWED_CATCH_DEFAULTS = [
   },
   {
     "path": "src/backend/app/composition/dashboard/notification-health.ts",
-    "reason": "A failed backup verification sets the failed-backup boolean that triggers an explicit failed health notification; it never claims a healthy read, and an aborted pass rethrows before the boolean is set.",
+    "reason": "A failed backup verification flags that manifest for an explicit failed health notification. An aborted pass rethrows before recording a failure.",
     "statements": [
       {
         "kind": "try",
-        "sha256": "88801849a4e5cd6d76928dd2b9711be9bcfcb989e3a65e43ce897c74dc200f48",
+        "sha256": "f4b0f0707ff4a0d73fd18c83bca64cef9b6b684cc4d5cb71cf4bf1667c8c6e2e",
         "occurrences": 1
       }
     ]
@@ -369,12 +369,12 @@ export const REVIEWED_CATCH_DEFAULTS = [
     ]
   },
   {
-    "path": "src/backend/assistant/service.ts",
+    "path": "src/backend/app/composition/dashboard/queue.ts",
     "reason": "Only the typed AssistantToolRefusal from a stale or missing session run drops that chip's live status and Stop; the stored chip label still renders. It grants no command, claim or Stop. Every other session-read failure propagates.",
     "statements": [
       {
         "kind": "try",
-        "sha256": "706f004aad168d8ea07eee1c789847ba7c8f72475788dad35e924d88ef49ccdb",
+        "sha256": "a046a7cb2c03a36c81c4b4f0a39a02c628b7103e9429b4ab4439a25d3d3ca4a3",
         "occurrences": 1
       }
     ]
