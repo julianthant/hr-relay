@@ -306,14 +306,16 @@ jobs:
             ], { encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 }));
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             if (failed === 0) core.setFailed('Past-cap tests failed without a failed test report.');
-            for (const { title, file, message } of bugs) {
-              const created = await github.rest.issues.create({
-                ...context.repo, title, type: 'Bug',
-                body: [
-                  `Outcome: ${file} passes on development.`,
-                  `Evidence: it failed in the past-cap run ${runUrl} on ${context.sha}, which the task run did not cover.`,
-                  '', '```', message.slice(0, 4000), '```',
-                ].join('\n'),
-              });
-              core.info(`Filed ${created.data.html_url}`);
-            }
+            require('node:fs').writeFileSync(`${process.env.RUNNER_TEMP}/bugs.json`, JSON.stringify(bugs.map(({ title, file, message }) => ({
+              title,
+              body: [
+                `Outcome: ${file} passes on development.`,
+                `Evidence: it failed in the past-cap run ${runUrl} on ${context.sha}, which no earlier run executed.`,
+                '', '```', message.slice(0, 4000), '```',
+              ].join('\n'),
+            }))));
+      - name: File the Bugs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BUGS_FILE: ${{ runner.temp }}/bugs.json
+        run: node --import tsx scripts/test/ci-plan.ts file-bugs "$(jq -cn --arg file "$BUGS_FILE" '{bugsFile: $file}')"

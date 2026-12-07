@@ -191,6 +191,44 @@ export function pastCapFailures(input: unknown): { file: string; message: string
   return [...failed].map(([file, message]) => ({ file, message })).sort((a, b) => a.file.localeCompare(b.file));
 }
 
+type Bug = { title: string; body: string };
+type CreateResult = { status: number; retryAfterSeconds?: number };
+const retryableStatuses = [403, 429];
+const bugRetries = 3;
+const bugPauseMs = 1000;
+
+async function fileBug(bug: Bug, create: (bug: Bug) => Promise<CreateResult>, sleep: (ms: number) => Promise<void>): Promise<boolean> {
+  for (let attempt = 0; ; attempt++) {
+    const { status, retryAfterSeconds } = await create(bug);
+    if (status === 201) return true;
+    if (!retryableStatuses.includes(status) || attempt === bugRetries) return false;
+    await sleep(Math.max(bugPauseMs, (retryAfterSeconds ?? 0) * 1000));
+  }
+}
+
+export async function fileBugs(input: {
+  bugs: readonly Bug[]; create: (bug: Bug) => Promise<CreateResult>; sleep: (ms: number) => Promise<void>;
+}): Promise<{ filed: string[]; unfiled: string[] }> {
+  const filed: string[] = [];
+  const unfiled: string[] = [];
+  for (const [index, bug] of input.bugs.entries()) {
+    if (index > 0) await input.sleep(bugPauseMs);
+    (await fileBug(bug, input.create, input.sleep) ? filed : unfiled).push(bug.title);
+  }
+  return { filed, unfiled };
+}
+
+async function createIssue(bug: Bug): Promise<CreateResult> {
+  const response = await fetch(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/issues`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${process.env.GITHUB_TOKEN}`, accept: "application/vnd.github+json" },
+    body: JSON.stringify({ title: bug.title, body: bug.body, type: "Bug" }),
+  });
+  const reset = Number(response.headers.get("x-ratelimit-reset"));
+  const retryAfter = Number(response.headers.get("retry-after"));
+  return { status: response.status, retryAfterSeconds: retryAfter > 0 ? retryAfter : reset > 0 ? Math.max(0, reset - Date.now() / 1000) : undefined };
+}
+
 if (isDirectExecution(import.meta.url)) {
   const [command, payload, outcomes] = process.argv.slice(2);
   const input: unknown = JSON.parse(payload ?? "");
@@ -203,7 +241,13 @@ if (isDirectExecution(import.meta.url)) {
     const { reportsDir, ...rest } = z.object({ reportsDir: z.string() }).passthrough().parse(input);
     result = pastCapBugs({ ...rest, reports: readPastCapReports(reportsDir) });
   }
-  else if (command === "publish") result = publishTimings(input, JSON.parse(outcomes ?? ""));
+  else if (command === "file-bugs") {
+    const { bugsFile } = z.object({ bugsFile: z.string() }).parse(input);
+    const bugs = z.array(z.object({ title: z.string(), body: z.string() })).parse(JSON.parse(readFileSync(bugsFile, "utf8")));
+    const outcome = await fileBugs({ bugs, create: createIssue, sleep: ms => new Promise(resolve => setTimeout(resolve, ms)) });
+    if (outcome.unfiled.length > 0) process.exitCode = 1;
+    result = outcome;
+  } else if (command === "publish") result = publishTimings(input, JSON.parse(outcomes ?? ""));
   else if (command === "unit-proof" || command === "proofs" || command === "verify") {
     const plan = input;
     const results: unknown = JSON.parse(outcomes ?? "");

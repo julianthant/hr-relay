@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import ts from "typescript";
 import { z } from "zod";
@@ -159,15 +159,14 @@ function readDurations(root: string): Readonly<Record<string, number>> {
   return durationsSchema.parse(JSON.parse(readFileSync(join(root, "scripts/test/ci-durations.json"), "utf8")));
 }
 
-const recordedSchema = z.object({ scheduled: z.array(z.string()), pastCap: z.array(z.string()) });
+const recordedSchema = z.object({ scheduled: z.array(z.string()) });
 
 export function planUncovered(root: string, base: string, head: string, recordedPath?: string): string[][] {
   const delta = createAffectedTestsPlanner(root)(base, head, 0).pastCap;
   if (recordedPath === undefined) return pack(delta, readDurations(root));
   const recorded = recordedSchema.parse(JSON.parse(readFileSync(recordedPath, "utf8")));
   const ran = new Set(recorded.scheduled);
-  const files = new Set([...delta.filter(file => !ran.has(file)), ...recorded.pastCap.filter(file => existsSync(join(root, file)))]);
-  return pack([...files], readDurations(root));
+  return pack(delta.filter(file => !ran.has(file)), readDurations(root));
 }
 
 export function createAffectedTestsPlanner(root: string): (base: string, head: string, limit?: number) => AffectedTestsPlan {

@@ -41,7 +41,7 @@ describe("affected integration job summary", () => {
     });
 
     expect(readFileSync(output, "utf8")).toBe(`plan=${JSON.stringify(scheduled)}\n`);
-    expect(JSON.parse(readFileSync(pastCapFile, "utf8"))).toEqual({ scheduled: draft ? [] : scheduled.shards.flat(), pastCap });
+    expect(JSON.parse(readFileSync(pastCapFile, "utf8"))).toEqual({ scheduled: draft ? [] : scheduled.shards.flat() });
     expect(existsSync(jobSummary) ? readFileSync(jobSummary, "utf8") : null).toBe(summary);
   });
 });
@@ -316,16 +316,17 @@ describe("uncovered tests after a merge", () => {
     expect(planUncovered(root, head, head)).toEqual([]);
   });
 
-  it("keeps the recorded tail and adds a test the head's run could not have scheduled", () => {
+  it("runs the merge delta minus the recorded scheduled files, whatever the recorded tail was", () => {
+    const native = "tests/backend/app/composition/storage-compose.integration.test.ts";
     const { root, write, commit } = fixture({ [name("a")]: 250, [name("b")]: 250, [name("c")]: 40 });
     write("src/source.ts", "export const value = 1;");
-    for (const letter of "abc") write(name(letter), 'import "../src/source.js";');
+    for (const file of [name("a"), name("b"), name("c"), native]) write(file, `import "${relative(dirname(file), "src/source.js")}";`);
     const base = commit();
     write(name("late"), 'import "../src/source.js";');
     write("src/source.ts", "export const value = 2;");
     const head = commit();
     const recorded = join(root, "recorded.json");
-    writeFileSync(recorded, JSON.stringify({ scheduled: [name("a")], pastCap: [name("b"), name("c"), "tests/gone.integration.test.ts"] }));
+    writeFileSync(recorded, JSON.stringify({ scheduled: [name("a")] }));
 
     expect(planUncovered(root, base, head, recorded).flat().sort()).toEqual([name("b"), name("c"), name("late")]);
   });

@@ -33,7 +33,8 @@ describe("development push past-cap run", () => {
     expect(bugs).toContain("reportsDir: 'reports', openTitles");
     expect(bugs).toContain("github.rest.issues.listForRepo");
     expect(bugs).not.toContain("search.issues");
-    expect(bugs).toContain("type: 'Bug'");
+    expect(bugs).toContain("scripts/test/ci-plan.ts file-bugs");
+    expect(bugs).toContain("github.token");
   });
 
   it("keeps a development push run from being cancelled by the next merge", () => {

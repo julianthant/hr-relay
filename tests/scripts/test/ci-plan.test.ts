@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { createCiPlan, hasTimingArtifact, pastCapBugs, pastCapFailures, publishTimings, registeredTimingWorkflows, timingRunIds, verifyCiResults, verifyProofs, verifyUnitProof } from "../../../scripts/test/ci-plan.js";
+import { createCiPlan, fileBugs, hasTimingArtifact, pastCapBugs, pastCapFailures, publishTimings, registeredTimingWorkflows, timingRunIds, verifyCiResults, verifyProofs, verifyUnitProof } from "../../../scripts/test/ci-plan.js";
 
 const filters = { shared: "true", unit: "false", integration: "false", architecture: "false", smoke: "false" };
 const none = { core: false, shardCount: 0, shards: [] };
@@ -332,5 +332,42 @@ describe("past-cap failures", () => {
     const { failed, bugs } = pastCapBugs({ root: "/work", reports, openTitles });
     expect(failed).toBe(80);
     expect(bugs.map(bug => bug.file).sort()).toEqual(names.slice(5).sort());
+  });
+});
+
+describe("filing past-cap Bugs", () => {
+  const bugs = ["a", "b", "c"].map(letter => ({ title: `ci / past-cap: ${letter}`, body: letter }));
+  const run = async (statuses: Record<string, number[]>) => {
+    const calls: string[] = [];
+    const sleeps: number[] = [];
+    const outcome = await fileBugs({
+      bugs,
+      create: async bug => {
+        calls.push(bug.body);
+        const next = statuses[bug.body]?.shift() ?? 201;
+        return { status: next, retryAfterSeconds: next === 403 ? 2 : undefined };
+      },
+      sleep: async ms => { sleeps.push(ms); },
+    });
+    return { calls, sleeps, outcome };
+  };
+
+  it("waits out a rate-limited request, retries it and files the rest", async () => {
+    const { calls, sleeps, outcome } = await run({ b: [403] });
+    expect(calls).toEqual(["a", "b", "b", "c"]);
+    expect(sleeps).toEqual([1000, 2000, 1000]);
+    expect(outcome).toEqual({ filed: bugs.map(bug => bug.title), unfiled: [] });
+  });
+
+  it("gives up on one Bug after its retries and still files the next", async () => {
+    const { calls, outcome } = await run({ b: [403, 429, 403, 403] });
+    expect(calls).toEqual(["a", "b", "b", "b", "b", "c"]);
+    expect(outcome).toEqual({ filed: [bugs[0]?.title, bugs[2]?.title], unfiled: [bugs[1]?.title] });
+  });
+
+  it("does not retry a rejected request that is not rate limiting", async () => {
+    const { calls, outcome } = await run({ a: [422] });
+    expect(calls).toEqual(["a", "b", "c"]);
+    expect(outcome.unfiled).toEqual([bugs[0]?.title]);
   });
 });
