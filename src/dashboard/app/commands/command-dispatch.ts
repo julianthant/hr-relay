@@ -9,7 +9,7 @@ import { isTerminalQueueStatus } from "../../../models/dashboard/projection.js";
 import { isQueueMember } from "../../../models/dashboard/queue-parent.js";
 import type { CommandReadbackVerification } from "./command-executor.js";
 import { lifecycleCommandId } from "../../../rules/commands/lifecycle-command-id.js";
-import { verifyRunTreeReadback } from "./run-tree-readback.js";
+import { verifyResumeReadback, verifyRunTreeReadback } from "./run-tree-readback.js";
 import { systemClock } from "../../../rules/time/clock.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import type { ActionTarget } from "../../surfaces/shared/actions/actions.js";
@@ -456,7 +456,7 @@ export async function verifyShellCommandEffect(
     const matches = request.type === "pause" ? root.pause?.commandId === commandId
       : root.pause === undefined && root.rowRevision > request.target.expectedVersion;
     if (root.rowRevision < request.target.expectedVersion || !matches) return mismatch(root);
-    return request.type === "pause" ? { state: "matched", evidence: root } : tree(row => row.pause === undefined);
+    return request.type === "pause" ? { state: "matched", evidence: root } : verifyResumeReadback({ client, request, root, affected, readRow, unreadable: () => [...snapshots.values()] });
   }
   if (request.type === "bump") return root.rowRevision >= request.target.expectedVersion && root.priority === "interactive"
     ? { state: "matched", evidence: root } : mismatch(root);

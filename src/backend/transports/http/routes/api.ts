@@ -160,6 +160,7 @@ export function createDashboardApp(deps: DashboardAppDeps): DashboardApp {
     intake: deps.intake, resolveIdentityGateAnswer: (answer, journaled) => resolveIdentityGateAnswer(deps.runDetail, answer, journaled),
     resolveGateArmAnswer: (answer, journaled) => resolveGateArmAnswer(deps.runDetail, answer, journaled),
     ...(deps.workerCommandResult === undefined ? {} : { workerCommandResult: deps.workerCommandResult }),
+    ...(deps.resumeCommandResult === undefined ? {} : { resumeCommandResult: deps.resumeCommandResult }),
     ...(deps.refuseSampleCommand === undefined ? {} : { refuseSampleCommand: deps.refuseSampleCommand }) });
   if (deps.staticBundle !== undefined) app.use("*", staticBundleHandler(deps.staticBundle));
 

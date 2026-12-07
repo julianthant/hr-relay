@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { afterEach, describe, it } from "vitest";
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
 import { lifecycleCommandId, requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { createResumeCommandResultQuery } from "../../../../src/backend/runs/queries/resume-command-result.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/presentation.js";
 import { deriveBulkChildCommand } from "../../../../src/rules/commands/command-groups.js";
 import { stopPauseCommandId } from "../../../../src/rules/commands/lifecycle-command-id.js";
@@ -99,7 +100,7 @@ async function delegatedBatch() {
     return claimed.run;
   };
   return { rootId, cascadeId, independentId, run, pause, stopPause, pauseAll, operator, step, claimNext, workerId: delegated.claim.workerId,
-    lifecycle: execution.lifecycle, runs: database.authority.runs, commands: database.authority.commands, kernel: execution.kernel };
+    lifecycle: execution.lifecycle, runs: database.authority.runs, commands: database.authority.commands, kernel: execution.kernel, database };
 }
 
 async function nestedBatch() {
@@ -149,6 +150,31 @@ describe("Resume on a batch root clears its delegated children's restart pauses"
     const claimed = [await batch.step(), await batch.step(), await batch.step()];
     assert.deepEqual(new Set(claimed), new Set([batch.rootId, batch.cascadeId, batch.independentId]));
     assert.ok(claimed.indexOf(batch.independentId) < claimed.indexOf(batch.rootId));
+  });
+
+  it("serves Resume evidence naming exactly the runs one batch Resume changed", async () => {
+    const batch = await delegatedBatch();
+    batch.operator("pause", batch.independentId);
+    batch.stopPause([batch.rootId, batch.cascadeId]);
+    const before = new Map([batch.rootId, batch.cascadeId].map(runId => [runId, batch.run(runId).version]));
+    const command = (type: "pause" | "resume", runId: string) => {
+      const commandId = randomUUID();
+      const result = batch.kernel.execute({ commandId, requestedAt: NOW, requestedBy: "local-operator", source: "dashboard",
+        family: "run", type, target: { runId, expectedVersion: batch.run(runId).version } });
+      assert.equal(result.state, "applied", JSON.stringify(result));
+      return commandId;
+    };
+    const read = createResumeCommandResultQuery(batch.database);
+
+    const resumeId = command("resume", batch.rootId);
+    const evidence = read(resumeId);
+
+    assert.ok(evidence.state === "recorded", JSON.stringify(evidence));
+    assert.deepEqual(evidence.target, { runId: batch.rootId, expectedVersion: before.get(batch.rootId) });
+    assert.deepEqual(new Map(evidence.changes.map(change => [change.runId, change.before])), before);
+    for (const change of evidence.changes) assert.ok(change.after > change.before && change.after <= batch.run(change.runId).version, change.runId);
+    assert.deepEqual(read(randomUUID()), { state: "unavailable" });
+    assert.deepEqual(read(command("pause", batch.rootId)), { state: "unavailable" });
   });
 
   it("a child held by Pause all resumes with its batch", async () => {
