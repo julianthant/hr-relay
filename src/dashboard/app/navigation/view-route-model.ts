@@ -4,7 +4,7 @@ import { QueueMemberSelectionSchema } from "../../../models/dashboard/projection
 import { RunIdSchema, FailureIdSchema } from "../../../rules/identity/ids.js";
 import { RerunValuesRequestSchema } from "../../../models/dashboard/rerun-values.js";
 import type { AppRouteState } from "./url-state.js";
-import { ActivitySortDirectionSchema, ActivityMetricSchema, ActivitySortColumnSchema } from "../../../models/dashboard/activity.js";
+import { ActivitySortDirectionSchema, ActivityMetricSchema, ActivitySortColumnSchema } from "../../../models/dashboard/activity-browse.js";
 
 const identity = z.string().max(200);
 const stage = z.enum(["Input", "Steps", "Start"]);

@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { ActorIdSchema, FingerprintSchema, IsoInstantSchema, NonNegativeIntSchema, PositiveIntSchema, ErrorCodeSchema, RunIdSchema, WorkflowIdSchema } from "../../rules/identity/ids.js";
-import { SearchMetadataSchema, CrossDateSearchStateFacetSchema, CrossDateSearchShapeFacetSchema, CrossDateSearchSystemFacetSchema, CrossDateSearchScopeSchema, CrossDateSearchEvidenceFacetSchema } from "./search.js";
+import {
+  SearchMetadataSchema, CrossDateSearchStateFacetSchema, CrossDateSearchShapeFacetSchema,
+  CrossDateSearchSystemFacetSchema, CrossDateSearchScopeSchema, CrossDateSearchEvidenceFacetSchema,
+} from "./search.js";
 import { SubjectProjectionSpecRuntimeSchema } from "../workflow/presentation.js";
 
 /** Public declared projection addresses; no source values or value-derived identities. */

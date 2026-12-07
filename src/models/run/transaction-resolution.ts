@@ -9,7 +9,7 @@ import { FingerprintSchema, NonNegativeIntSchema } from "../../rules/identity/id
 import { directIdentifierDisplay } from "../../rules/redaction/redaction.js";
 import { deriveSchemaHash } from "../validation/schema-bound-value.js";
 import { RuntimeInstanceSchema } from "../config/instance.js";
-import { WriteCompletionKindSchema as LedgerCompletionKindSchema, CommittedWriteProofSourceSchema as LedgerProofSourceSchema } from "../write-safety/write-resolution.js";
+import { WriteCompletionKindSchema, CommittedWriteProofSourceSchema } from "../write-safety/write-resolution.js";
 
 /** The native delivery cursor when its owner remains present. */
 export const LedgerLinePointerSchema = z.strictObject({ system: z.string().min(1), date: z.iso.date(), sequence: NonNegativeIntSchema });
@@ -29,7 +29,7 @@ export const ResolvedLedgerLineWireSchema = z.strictObject({
   state: z.literal("resolved"), pointer: LedgerPointerSchema,
   system: z.string().min(1), instance: RuntimeInstanceSchema,
   idempotencyKeyDigest: PublicTransactionKeyDigestSchema,
-  completionKind: LedgerCompletionKindSchema, proofSource: LedgerProofSourceSchema,
+  completionKind: WriteCompletionKindSchema, proofSource: CommittedWriteProofSourceSchema,
   confirmedAt: z.iso.datetime({ offset: true }), action: LedgerColumnSchema, confirmation: LedgerColumnSchema,
 });
 export type ResolvedLedgerLineWire = z.infer<typeof ResolvedLedgerLineWireSchema>;
@@ -183,8 +183,8 @@ interface LedgerEntryFacts {
   readonly system: string;
   readonly instance: "prod" | "test";
   readonly idempotencyKeyDigest: string;
-  readonly completionKind: z.infer<typeof LedgerCompletionKindSchema>;
-  readonly proofSource: z.infer<typeof LedgerProofSourceSchema>;
+  readonly completionKind: z.infer<typeof WriteCompletionKindSchema>;
+  readonly proofSource: z.infer<typeof CommittedWriteProofSourceSchema>;
   readonly confirmedAt: string;
   readonly proof: Readonly<{ schemaHash: string; value: unknown }>;
 }

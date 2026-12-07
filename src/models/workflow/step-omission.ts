@@ -1,4 +1,5 @@
 /** Manual entry: the operator types the values a step's reading would yield; produced nodes are rebuilt from them, skipped nodes do not run, and every other node of the step still runs. */
+import { OperationWritePhaseSchema } from "../task/contract-vocabulary.js";
 import { z } from "zod";
 import type { JsonObject, JsonValue } from "../../rules/validation/canonical-json.js";
 import { JsonValueSchema } from "../../rules/validation/canonical-json.js";
@@ -9,7 +10,6 @@ import { OCR_MANUAL_DOCUMENT_EXAMPLE, OCR_MANUAL_PAGE_EXAMPLE, parseManualOcrDoc
 import type { RuntimeScope } from "./graph.js";
 import { TimelineCategoryKeySchema } from "./presentation.js";
 import { ValueFieldPathSchema } from "./rerun-values.js";
-export const OperationWritePhaseSchema = z.enum(["prepare", "commit"]);
 const FieldKeySchema = z.string().regex(/^[a-z][a-zA-Z0-9]*$/u, "an omission field key is a camelCase identifier");
 
 const FieldBase = {

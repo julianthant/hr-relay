@@ -1,9 +1,12 @@
 import { z } from "zod";
 import { ErrorCatalogCodeSchema, type ErrorCatalogCode } from "../../../../models/failures/error-catalog.js";
-import { WorkerBrowserObservationSchema, WorkerSetupRefusalCodeSchema, WorkerHeldReasonSchema, WorkerMemberStateSchema, WorkerExitSettlementSchema } from "../../../../models/run/worker-control.js";
+import {
+  WorkerBrowserObservationSchema, WorkerSetupRefusalCodeSchema, WorkerHeldReasonSchema,
+  WorkerMemberStateSchema, WorkerExitSettlementSchema, WorkerDirectiveSchema,
+} from "../../../../models/run/worker-control.js";
 import { WorkerPoolMemberSchema } from "../../../../models/run/worker-slot.js";
 import { BrowserSystemIdSchema, IsoInstantSchema, RunIdSchema } from "../../../../rules/identity/ids.js";
-import { WorkerActivitySchema, WorkerDirectiveSchema, WorkerStopReasonSchema } from "../../../runtime/workers/worker-messages.js";
+import { WorkerActivitySchema, WorkerStopReasonSchema } from "../../../runtime/workers/worker-messages.js";
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import { readStoredRunWorkflow } from "../stored-run-read.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
@@ -23,7 +26,7 @@ import { ItemAttemptHistoryRequestSchema, type ItemAttemptHistoryRequest, type I
 import { OcrReviewRefusedError } from "../../../processing/ocr/review-authority.js";
 import { ProtectedSubjectDisplayRefusedError } from "../../start/protected-input.js";
 import { WorkbookLibraryError } from "../../../workbooks/workbook-library-error.js";
-import { RunDetailSectionSchema as SectionNameSchema } from "../../../../models/dashboard/primitives.js";
+import { RunDetailSectionSchema } from "../../../../models/dashboard/primitives.js";
 
 export const PANEL_SECTIONS = ["captures", "identity-gate", "parked-write", "failure", "workbook-writes"] as const;
 
@@ -50,7 +53,7 @@ type ProcessFacts = z.output<typeof ProcessFactsSchema>;
 const RunPanelTargetSchema = z.strictObject({ runId: RunIdSchema, captures: RunCaptureAvailabilityWireSchema });
 const RunReadRequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("detail"), runId: RunIdSchema, captures: RunCaptureAvailabilityWireSchema }),
-  z.strictObject({ kind: z.literal("section"), runId: RunIdSchema, section: SectionNameSchema, cursor: z.string().optional() }),
+  z.strictObject({ kind: z.literal("section"), runId: RunIdSchema, section: RunDetailSectionSchema, cursor: z.string().optional() }),
   RunPanelTargetSchema.extend({ kind: z.literal("panel") }),
   z.strictObject({ kind: z.literal("panels"), targets: z.array(RunPanelTargetSchema).min(1).max(RUN_PANEL_BATCH_LIMIT) }),
   z.strictObject({ kind: z.literal("log-search"), runId: RunIdSchema, query: RunLogSearchQuerySchema }),

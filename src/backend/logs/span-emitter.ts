@@ -1,7 +1,7 @@
 
 import { z } from "zod";
 import { DataObservationOriginsSchema } from "../../models/events/data-observation-origin.js";
-import { WorkerExecutionSpanKindSchema, SpanOutcomeWireSchema, TransactionSubjectMatchSchema } from "../../models/events/types.js";
+import { WorkerExecutionSpanKindSchema, TransactionSubjectMatchSchema } from "../../models/events/types.js";
 import { DiagnosticSafetyVersionSchema } from "../../models/trust/failure.js";
 import {
   BrowserSessionIdSchema,
@@ -27,9 +27,8 @@ import type {
 } from "../../rules/identity/ids.js";
 import { ContractFieldPathSchema } from "../../models/task/task-contract.js";
 import { RedactedFieldSchema } from "../../rules/redaction/redaction.js";
-import { RequeueCauseSchema } from "../../models/run/record.js";
 import { ObservedDataDirectionSchema } from "../../models/workflow/operation-action-identity.js";
-import { TerminalNotRunReasonSchema } from "../../models/run/result.js";
+import { SpanOutcomeWireSchema, RequeueCauseSchema, TerminalNotRunReasonSchema } from "../../models/run/lifecycle-vocabulary.js";
 
 const SpanPathSchema = z.string().min(1);
 

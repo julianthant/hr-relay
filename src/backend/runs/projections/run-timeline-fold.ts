@@ -1,9 +1,10 @@
 import { z } from "zod";
-import { SpanEventWireSchema, type RunQueuedWire, type SpanEventWire, SpanOutcomeWireSchema } from "../../../models/events/types.js";
+import { SpanEventWireSchema, type RunQueuedWire, type SpanEventWire } from "../../../models/events/types.js";
 import type { TimelineLine } from "../../storage/events/timeline-reader.js";
 import { nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
-import { RunOutcomeSchema } from "../../../models/run/record.js";
-import { TerminalNotRunReasonSchema as SpanNotRunReasonSchema } from "../../../models/run/result.js";
+import {
+  SpanOutcomeWireSchema, RunOutcomeSchema, TerminalNotRunReasonSchema,
+} from "../../../models/run/lifecycle-vocabulary.js";
 
 const TaskSpanFoldSchema = z.strictObject({
   nativeEventId: z.uuid().optional(),
@@ -15,7 +16,7 @@ const TaskSpanFoldSchema = z.strictObject({
   endedAt: z.iso.datetime({ offset: true }).optional(),
   outcome: SpanOutcomeWireSchema.optional(),
 
-  notRunReason: SpanNotRunReasonSchema.optional(),
+  notRunReason: TerminalNotRunReasonSchema.optional(),
 });
 
 const RunFoldRecordSchema = z.strictObject({

@@ -26,20 +26,13 @@ import { VerdictKeySchema } from "../workflow/presentation.js";
 import { PredecessorRunEnvelopeSchema, RunEnvelopeSchema } from "./envelope.js";
 import type { DependencyRecord } from "../../rules/workflow/dependencies.js";
 import { GateSourceKindSchema } from "../workflow/gates.js";
+import { RunOutcomeSchema, RequeueCauseSchema } from "./lifecycle-vocabulary.js";
 
 /** The outcome union; `cancelled`, `discarded`, `interrupted` and `superseded` are first-class outcomes. */
-export const RunOutcomeSchema = z.enum([
-  "done",
-  "failed",
-  "cancelled",
-  "discarded",
-  "interrupted",
-  "superseded",
-]);
+export { RunOutcomeSchema } from "./lifecycle-vocabulary.js";
 export type RunOutcome = z.infer<typeof RunOutcomeSchema>;
 
 /** Why a queued row is queued — a requeue is never indistinguishable from a first enqueue. */
-export const RequeueCauseSchema = z.enum(["reassign", "bump", "recovery", "provider-capacity"]);
 export type RequeueCause = z.infer<typeof RequeueCauseSchema>;
 
 /** The lifecycle discriminants, as a value — the `tasks.state` column's domain. */

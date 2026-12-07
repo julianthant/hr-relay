@@ -9,12 +9,12 @@ import {
   TraceIdSchema,
 } from "../../../rules/identity/ids.js";
 import { TimelineCategoryKeySchema } from "../../workflow/presentation.js";
-import { TerminalNotRunReasonSchema as SpanNotRunReasonSchema } from "../../run/result.js";
 
 import { RunStepStateSchema } from "../primitives.js";
+import { TerminalNotRunReasonSchema } from "../../run/lifecycle-vocabulary.js";
 
 /** The closed `not-run` reasons a conditional node can record — the SAME vocabulary the durable result uses; the timeline never invents a third value. */
-export const TimelineNotRunReasonSchema = SpanNotRunReasonSchema;
+export const TimelineNotRunReasonSchema = TerminalNotRunReasonSchema;
 
 /** How long ONE step took, or why that is not a number: the executor's own span measurement for the SAME `(attempt, spanPath)` identity, never a wall-clock reconstruction. */
 const TimelineDurationSchema = z.discriminatedUnion("state", [

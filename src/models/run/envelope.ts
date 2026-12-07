@@ -18,8 +18,8 @@ import {
 import { CheckpointPatchSchema, FreshnessOverrideSchema } from "../workflow/checkpoint.js";
 import { JsonValueSchema } from "../../rules/validation/canonical-json.js";
 import { StepOmissionsSchema } from "../workflow/step-omission.js";
-import { RowShapeSchema } from "../workflow/presentation.js";
 import { RuntimeInstanceSchema } from "../config/instance.js";
+import { RowShapeSchema } from "../workflow/presentation-vocabulary.js";
 
 export type SystemInstance = z.infer<typeof RuntimeInstanceSchema>;
 

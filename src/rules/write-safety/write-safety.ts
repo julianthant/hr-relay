@@ -39,7 +39,6 @@ import {
   SubjectEvidenceSchema,
   WriteParkCodeSchema,
 } from "./write-safety-primitives.js";
-import { ParkedWriteResolutionDecisionSchema } from "../../models/write-safety/write-resolution.js";
 export {
   NegativeSettlementPolicySchema,
   probeVerdictSchema,
@@ -47,6 +46,7 @@ export {
   TransactionOutcomeSchema,
 } from "./write-safety-primitives.js";
 export type { TransactionOutcome } from "./write-safety-primitives.js";
+
 const SpanPathSchema = z.string().regex(
   /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)+$/,
   "span path must be slash-delimited kebab-case",
@@ -134,7 +134,7 @@ export const ParkedWriteResolutionBindingSchema = z.strictObject({
   runId: RunIdSchema,
   runAttempt: PositiveIntSchema,
   expectedRunVersion: PositiveIntSchema,
-  decision: ParkedWriteResolutionDecisionSchema,
+  decision: z.enum(["present", "absent"]),
   resolvedAt: IsoInstantSchema,
 });
 export type ParkedWriteResolutionBinding = z.infer<typeof ParkedWriteResolutionBindingSchema>;

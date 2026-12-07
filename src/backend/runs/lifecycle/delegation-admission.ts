@@ -41,19 +41,19 @@ import { observationLeafPaths, readObservationPath, resolveObservationOrigin } f
 import { DelegationManifestIdSchema, DependencyIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { delegatedStepOmissions } from "../../../models/workflow/step-omission.js";
-import { RunLifecycleOperationSchema as RunLifecycleCommandOperationSchema } from "../../../models/run/lifecycle-command.js";
 
 class DelegationTargetActiveError extends Error { readonly code = "RUN_DELEGATION_TARGET_ACTIVE"; }
 export class DelegationConfigUnavailableError extends Error { readonly code = "DELEGATION_CONFIG_UNAVAILABLE";
   constructor(cause: unknown) { super(ERROR_CATALOG.DELEGATION_CONFIG_UNAVAILABLE.text, { cause }); }
 }
+
 type Journal = z.infer<typeof RunLifecycleCommandRecordSchema>;
 type JournalResult = z.infer<typeof RunLifecycleCommandAuditRecordSchema>["result"];
 type Inspection = Readonly<{ state: "new"; command: Journal }> | Readonly<{ state: "divergent" }>
   | Readonly<{ state: "replay"; command: Journal; result: JournalResult }>;
 interface AdmissionLifecycle {
   create(request: CreateRunRequest, publication: RunQueuedPublication): RunRecord;
-  inspectJournal(repositories: AuthorityRepositories, operation: z.infer<typeof RunLifecycleCommandOperationSchema>, request: unknown,
+  inspectJournal(repositories: AuthorityRepositories, operation: Journal["operation"], request: unknown,
     fence: z.input<typeof RunLifecycleCommandFenceSchema>): Inspection;
   recordJournal(repositories: AuthorityRepositories, command: Journal, result: JournalResult): void;
   release(request: unknown): RunRecoveryOutcome;

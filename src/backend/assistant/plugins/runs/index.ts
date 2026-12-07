@@ -10,8 +10,8 @@ import { AssistantToolRefusal, referenceSchema, type AssistantPlugin, type Assis
 import type { AssistantPluginDeps } from "../registry.js";
 import { RunStepStateSchema } from "../../../../models/dashboard/primitives.js";
 import { OperatorGateResolutionSchema } from "../../../../models/workflow/gates.js";
-import { RunReceiptResultSchema } from "../../../../models/trust/evidence.js";
-import { TerminalNotRunReasonSchema as SpanNotRunReasonSchema } from "../../../../models/run/result.js";
+import { RunReceiptResultSchema } from "../../../../models/trust/receipt-vocabulary.js";
+import { TerminalNotRunReasonSchema } from "../../../../models/run/lifecycle-vocabulary.js";
 
 const RunRow = z.strictObject({
   run: referenceSchema("R"), person: referenceSchema("P").nullable(), workflow: WorkflowIdSchema, status: CrossDateSearchStateFacetSchema,
@@ -45,7 +45,7 @@ export function runsPlugin(deps: AssistantPluginDeps, workflowLabel: (id: string
   });
   const Logs = z.strictObject({ total: z.number().int().nonnegative(), steps: z.array(z.strictObject({
     at: z.iso.datetime(), label: z.string(), stepLabel: z.string(), state: RunStepStateSchema,
-    skipped: SpanNotRunReasonSchema.nullable() })) });
+    skipped: TerminalNotRunReasonSchema.nullable() })) });
   /** A pinned reference (the selected run) refuses once its row has moved on, before any fact is read out. */
   const currentDetail = (token: string, context: AssistantToolContext) => {
     const entry = context.references.resolve(token, ["R"]), detail = deps.runDetail(entry.target);

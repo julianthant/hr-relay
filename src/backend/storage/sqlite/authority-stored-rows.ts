@@ -1,10 +1,11 @@
 import { workerSlotFromRow } from "./worker-slots.js";
+import { validateStoredArtifactRow } from "./authority-artifact-row.js";
 import { CURRENT_RUN_SETTLEMENT_SQL, runSettlementContext } from "./run-settlement-row.js";
 import { SETTINGS_RECORD_CONVERSION_VERSION } from "./settings-record-conversion.js";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { z } from "zod";
 import { CHANGE_LOG_SCHEMA_VERSION, RunReferenceSourceSchema, currentRowKey, expectedRunReferences } from "./authority-change-log.js";
-import { AuthorityTableNameSchema, RUN_REFERENCES_TABLE, type AuthorityTableName, StoredArtifactKindSchema } from "../../../models/config/authority.js";
+import { AuthorityTableNameSchema, RUN_REFERENCES_TABLE, type AuthorityTableName } from "../../../models/config/authority.js";
 import { AssistantActionRecordSchema,AssistantChatRecordSchema } from "../../../models/profiles/assistant-authorization.js";
 import { PredecessorRunRecordSchema } from "../../../models/run/record.js";
 import { RunResultRecordSchema } from "../../../models/run/result.js";
@@ -13,9 +14,6 @@ import { BulkParentCommandRecordSchema } from "../../../rules/commands/commands.
 import { createAssistantModelPreferenceRepository } from "./assistant-model-preference.js";
 import { convertPredecessorCommandRowState } from "./command-record-row.js";
 import { deletedRunFromRow } from "./deleted-run-row.js";
-import { extractedArtifactFromRow } from "./extracted-artifact-row.js";
-import { generatedArtifactFromRow } from "./generated-artifacts.js";
-import { importedArtifactFromRow } from "./imported-artifacts.js";
 import { isNativeOrdinaryTable, nativeOrdinaryRecordFromRow } from "./native-record-row.js";
 import { assertPredecessorWorkerHistory, isPredecessorWorkerHistory, predecessorWorkerSlotFromRow } from "./worker-custody-predecessor.js";
 import { withoutNativeRecordReadMemo } from "./run-record-row.js";
@@ -447,17 +445,7 @@ export function validateStoredRow(context: StoredRowContext, table: RowValidated
         else if (table === "timeline_events") assertTimelineOwner(database,(expectedSchemaVersion < DEBUG_EVENTS_MIGRATION.version ? predecessorTimelineEventFromRow : timelineEventFromRow)(raw),false,read,context.timelineOwnerInSnapshot);
         else if (table === "debug_events") assertTimelineOwner(database,debugEventFromRow(raw),false,read,context.timelineOwnerInSnapshot);
         else if (table === "run_evidence") assertTimelineOwner(database,timelineEventFromRow(raw),false,read,context.timelineOwnerInSnapshot);
-        else if (table === "artifacts") {
-          const {kind} = z.object({kind:StoredArtifactKindSchema}).parse(raw);
-          if (kind === "imported") importedArtifactFromRow(raw);
-          else if (kind === "generated") generatedArtifactFromRow(raw);
-          else if (expectedSchemaVersion < 12) {
-            const row = z.object({ id: z.string(), payload_json: z.string() }).parse(raw);
-            const extraction: unknown = JSON.parse(row.payload_json);
-            extractedArtifactFromRow({ ...raw, payload_json: canonicalJsonStringify({ binding: "unbound-source",
-              extractionId: row.id, extraction }) });
-          } else extractedArtifactFromRow(raw);
-        } else if (table === "command_audits" && predecessorCustody && isPredecessorWorkerHistory(database.prepare("SELECT * FROM commands WHERE id=?").get(String(raw.command_id)))) {
+        else if (table === "artifacts") validateStoredArtifactRow(raw, expectedSchemaVersion); else if (table === "command_audits" && predecessorCustody && isPredecessorWorkerHistory(database.prepare("SELECT * FROM commands WHERE id=?").get(String(raw.command_id)))) {
           assertPredecessorWorkerHistory(database.prepare("SELECT * FROM commands WHERE id=?").get(String(raw.command_id)), raw);
         } else if (isNativeOrdinaryTable(table)) {
           let inspected = convertPreferences(table, raw);

@@ -84,6 +84,17 @@ Shared run lifecycle operation names and basic control verbs live in
 worker lifecycle enums from `src/models/run/worker-control.ts`.
 Separations shares its identity approval choices through
 `src/models/workflows/separations/identity-approval-choice.ts`.
+The run, task, presentation, receipt, notification, storage, and workbook models keep shared enum
+schemas in `lifecycle-vocabulary.ts`, `contract-vocabulary.ts`, `presentation-vocabulary.ts`,
+`receipt-vocabulary.ts`, `notification-vocabulary.ts`, `storage-vocabulary.ts`, and
+`workbook-vocabulary.ts` in their respective folders. The dashboard keeps Activity browse validation
+in `activity-browse.ts`, Explorer task policy in `explorer-task-policy.ts`, and notification display
+context in `notification-display-context.ts`. `notification-state.ts` owns notification state changes.
+Trust models use `action-write-proof.ts` for durable action proofs and
+`dry-run-receipt-expectations.ts` for receipt expectations.
+`assistant-history-import.ts` validates the older tab history before import. Under SQLite,
+`authority-artifact-row.ts` validates stored artifact rows, and `storage-doctor-span-health.ts`
+summarizes span and authority reconciliation.
 
 ```text
 src/

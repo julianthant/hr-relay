@@ -10,7 +10,7 @@ import type { CommandResult, DashboardCommandRequest } from "./commands.js";
 import { CommandRequestSchema } from "./families/request.js";
 import { ParkedWriteCheckAcknowledgementSchema } from "./families/worker.js";
 import { RunLifecycleOperationSchema } from "../../models/run/lifecycle-command.js";
-import { RunOutcomeSchema } from "../../models/run/record.js";
+import { RunOutcomeSchema } from "../../models/run/lifecycle-vocabulary.js";
 
 export const CommandTargetReferenceSchema = z.discriminatedUnion("family", [
   z.strictObject({ family: z.literal("ocr-review"), runId: RunIdSchema }),

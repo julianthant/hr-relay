@@ -3,7 +3,7 @@ import { z } from "zod";
 import { NodeIdSchema, ScenarioIdSchema } from "../../rules/identity/ids.js";
 import type { NodeId } from "../../rules/identity/ids.js";
 import type { RuntimeFlowNode } from "../../models/workflow/graph.js";
-import { CoveragePointKindSchema } from "../../models/workflow/presentation.js";
+import { CoveragePointKindSchema } from "../../models/workflow/presentation-vocabulary.js";
 
 
 export const GraphCoveragePointSchema = z.strictObject({

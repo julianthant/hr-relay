@@ -430,7 +430,8 @@ case; a negative control establishes that the actual guard rejects the defect. A
 must resolve a nonempty production file set. A literal name, comment, or unused function is not
 executable enforcement.
 
-`one-home-enums` scans literal Zod enum sets across source modules. Share the owning schema
+`one-home-enums` scans literal Zod enum sets across source modules, including options declared
+as module-level constant arrays. Share the owning schema
 across process and wire boundaries and derive narrower readers from that schema. Each exception
 names one declaration, its literal set and the reason it must stay independent or protected.
 

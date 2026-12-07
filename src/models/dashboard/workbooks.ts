@@ -1,4 +1,4 @@
-import { HistoricalWorkbookWriteAuthoritySchema, parseHistoricalWorkbookReference, HistoricalWorkbookReferenceProjectionSchema, WorkbookReferenceRowStateSchema } from "./workbooks-historical.js";
+import { HistoricalWorkbookWriteAuthoritySchema, parseHistoricalWorkbookReference, HistoricalWorkbookReferenceProjectionSchema } from "./workbooks-historical.js";
 import { deriveSchemaHash, schemaBoundValueSchema, type SchemaBoundCanonicalValue } from "../validation/schema-bound-value.js";
 import { JsonValueSchema } from "../../rules/validation/canonical-json.js";
 import { z } from "zod";
@@ -7,11 +7,11 @@ import { IsoInstantSchema, RunIdSchema, LOCAL_OPERATOR_ACTOR_ID, FingerprintSche
 import { deepFreeze } from "../../rules/validation/immutability.js";
 import { IntakeCommandRequestSchema, CommandResultSchema } from "../../rules/commands/commands.js";
 import { populatedSpreadsheetValue, workbookSizeIssue } from "../../rules/spreadsheets/workbook-size.js";
-export const WorkbookReceiptStateSchema = z.enum(["applied", "resolve-required", "refused"]);
-export const WorkbookIdSchema = z.string().min(1);
-export const WorkbookRevisionSchema = z.number().int().positive();
-const NameSchema = z.string().refine(value => value.trim().length > 0);
-const IndexSchema = z.number().int().nonnegative();
+import {
+  WorkbookReceiptStateSchema, WorkbookIdSchema, WorkbookRevisionSchema, NameSchema, IndexSchema,
+  WorkbookMappedBasisSchema, WorkbookReferenceRowStateSchema, CustomRosterFieldIdSchema,
+} from "./workbook-vocabulary.js";
+export { CustomRosterFieldIdSchema, WorkbookReceiptStateSchema, WorkbookIdSchema, WorkbookRevisionSchema, WorkbookMappedBasisSchema } from "./workbook-vocabulary.js";
 const ColorSchema = z.strictObject({ argb: z.string().regex(/^(?:[a-f\d]{6}|[a-f\d]{8})$/iu).optional(), theme: IndexSchema.optional(), indexed: IndexSchema.optional(), tint: z.number().min(-1).max(1).optional() });
 const FontSchema = z.strictObject({ name: z.string().optional(), size: z.number().finite().optional(), family: z.number().finite().optional(), scheme: z.enum(['minor', 'major', 'none']).optional(), charset: z.number().finite().optional(), color: ColorSchema.optional(), bold: z.boolean().optional(), italic: z.boolean().optional(), underline: z.union([z.boolean(), z.enum(['none', 'single', 'double', 'singleAccounting', 'doubleAccounting'])]).optional(), vertAlign: z.enum(['superscript', 'subscript']).optional(), strike: z.boolean().optional(), outline: z.boolean().optional() });
 const RichTextSchema = z.array(z.strictObject({ text: z.string(), font: FontSchema.optional() }));
@@ -21,9 +21,8 @@ const FillSchema = z.union([
   z.strictObject({ type: z.literal("gradient"), gradient: z.literal("angle"), degree: z.number().finite(), stops: StopsSchema }),
   z.strictObject({ type: z.literal("gradient"), gradient: z.literal("path"), center: z.strictObject({ left: z.number().min(0).max(1), top: z.number().min(0).max(1) }), stops: StopsSchema }),
 ]);
-export const CustomRosterFieldIdSchema = z.string().regex(/^roster\.[a-zA-Z][a-zA-Z\d]*$/u);
 const FieldSchema = z.string().refine(value => CANONICAL_FIELD_IDS.some(id => id === value) || CustomRosterFieldIdSchema.safeParse(value).success);
-const BindingSchema = z.strictObject({ id: WorkbookIdSchema, sourceColumn: IndexSchema.nullable(), sourceHeader: z.string(), fieldId: FieldSchema.nullable(), basis: z.enum(["header", "values", "manual", "unmapped"]) });
+const BindingSchema = z.strictObject({ id: WorkbookIdSchema, sourceColumn: IndexSchema.nullable(), sourceHeader: z.string(), fieldId: FieldSchema.nullable(), basis: WorkbookMappedBasisSchema });
 const PrimitiveCellSchema = z.union([z.string(), z.number().finite(), z.boolean(), z.null()]);
 const DateCellWireSchema = z.strictObject({ type: z.literal("date"), value: IsoInstantSchema });
 function workbookSchema<Value extends z.ZodType>(value: Value) {
@@ -240,6 +239,7 @@ function referenceMembershipMatches(request: ReferenceSelection, snapshot: Refer
     && snapshot.rows.every(row => row.matches.every(match => match.sheetId === request.sheetId
       && Object.keys(match.values).length === request.fields.length && request.fields.every(field => Object.hasOwn(match.values, field))));
 }
+
 export const RunWorkbookReferenceSchema = z.strictObject({ request: WorkbookReferenceRequestSchema, snapshot: WorkbookReferenceSnapshotSchema })
   .superRefine(({ request, snapshot }, ctx) => {
     const picked = request.selectedRow;

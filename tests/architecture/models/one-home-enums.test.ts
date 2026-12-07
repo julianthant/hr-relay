@@ -27,11 +27,8 @@ function scopeOf(node: ts.Node): string {
   return names.join(".");
 }
 
-function literalSet(node: ts.Node): string[] | undefined {
-  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return undefined;
-  const { name, expression } = node.expression;
-  if (name.text !== "enum" || !ts.isIdentifier(expression) || expression.text !== "z") return undefined;
-  let input = node.arguments[0];
+function literalOptions(argument: ts.Expression | undefined): string[] | undefined {
+  let input = argument;
   while (input && (ts.isAsExpression(input) || ts.isSatisfiesExpression(input) || ts.isParenthesizedExpression(input))) {
     input = input.expression;
   }
@@ -41,11 +38,36 @@ function literalSet(node: ts.Node): string[] | undefined {
   return [...new Set(values.map((value) => value.text))].sort();
 }
 
+function literalTuples(source: ts.SourceFile): ReadonlyMap<string, string[]> {
+  const tuples = new Map<string, string[]>();
+  for (const statement of source.statements) {
+    if (!ts.isVariableStatement(statement) || (statement.declarationList.flags & ts.NodeFlags.Const) === 0) continue;
+    for (const declaration of statement.declarationList.declarations) {
+      const values = literalOptions(declaration.initializer);
+      if (ts.isIdentifier(declaration.name) && values?.length) tuples.set(declaration.name.text, values);
+    }
+  }
+  return tuples;
+}
+
+function literalSet(node: ts.Node, tuples: ReadonlyMap<string, string[]>): string[] | undefined {
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return undefined;
+  const { name, expression } = node.expression;
+  if (name.text !== "enum" || !ts.isIdentifier(expression) || expression.text !== "z") return undefined;
+  const argument = node.arguments[0];
+  if (!argument || !ts.isIdentifier(argument)) return literalOptions(argument);
+  for (let scope: ts.Node | undefined = node.parent; scope; scope = scope.parent) {
+    if (ts.isFunctionLike(scope) || ts.isBlock(scope)) return undefined;
+  }
+  return tuples.get(argument.text);
+}
+
 function declarations(file: string, content: string): Declaration[] {
   const source = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
+  const tuples = literalTuples(source);
   const found: Declaration[] = [];
   function visit(node: ts.Node): void {
-    const values = literalSet(node);
+    const values = literalSet(node, tuples);
     if (values?.length) {
       const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
       found.push({ file, scope: scopeOf(node), line: line + 1, values });
@@ -106,6 +128,14 @@ describe("one home per boundary enum", () => {
       ...declarations("reader.ts", 'import { State } from "./writer.js"; const Read = State.extract(["exited"]);'),
     ];
     assert.deepEqual(duplicateEnums(found, []), []);
+  });
+
+  it("finds matching options declared in a module-level constant", () => {
+    const found = [
+      ...declarations("writer.ts", 'const States = ["starting", "exited"] as const; const State = z.enum(States);'),
+      ...declarations("reader.ts", 'const Copy = z.enum(["exited", "starting"]);'),
+    ];
+    assert.match(duplicateEnums(found, []).join("\n"), /writer\.ts:1.*reader\.ts:1/u);
   });
 
   it("checks that an exception still matches its exact declaration", () => {

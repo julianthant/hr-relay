@@ -1,12 +1,9 @@
-/** The plain-data presentation/policy vocabularies a descriptor carries; every one of these is a CLOSED union, never a free string. */
 import { z } from "zod";
-import { ContractFieldPathSchema, ContractFieldSideSchema } from "../task/task-contract.js";
+import { ContractFieldPathSchema } from "../task/task-contract.js";
 import { BrowserSystemIdSchema, NodeIdSchema, slugSchema, TaskIdSchema } from "../../rules/identity/ids.js";
 import { ChildVisibilitySchema } from "./delegation-policy.js";
-export const DetailDisplayKindSchema = z.enum(["text", "eid", "date", "count", "badge", "person-name"]);
-export const CoveragePointKindSchema = z.enum(["branch-case", "gate", "delegation", "transaction"]);
-export const GateResolverKindSchema = z.enum(["operator", "children-terminal", "external"]);
-export const RunOutcomeToneSchema = z.enum(["success", "warning", "neutral"]);
+import { ContractFieldSideSchema } from "../task/contract-vocabulary.js";
+import { DetailDisplayKindSchema, GateResolverKindSchema, RunOutcomeToneSchema, RowShapeSchema } from "./presentation-vocabulary.js";
 
 /** Compile-time icon union; the dashboard's icon map is exhaustive, so a name added here without a component fails to compile rather than rendering a hole. */
 export const ICON_NAMES = [
@@ -15,6 +12,7 @@ export const ICON_NAMES = [
 ] as const;
 export const IconNameSchema = z.enum(ICON_NAMES);
 export type IconName = z.infer<typeof IconNameSchema>;
+
 export const WorkflowCategorySchema = z.enum([
   "search", "onboarding", "separation", "documents", "timekeeping", "operations",
 ]);
@@ -31,9 +29,8 @@ export type WorkflowCode = z.infer<typeof WorkflowCodeSchema>;
 export const InputSubjectSchema = z.enum(["eid", "name", "email", "document", "none"]);
 export type InputSubject = z.infer<typeof InputSubjectSchema>;
 
-/** Ref dashboard-surfaces's queue row model. `by-input` defers the shape to a per-run resolution. */
-export const RowShapeSchema = z.enum(["single", "preview", "operation", "operation-member"]);
 export type RowShape = z.infer<typeof RowShapeSchema>;
+
 export const SurfaceShapeSchema = z.union([
   z.strictObject({ shape: RowShapeSchema }),
   z.strictObject({ resolveShape: z.literal("by-input") }),
@@ -47,6 +44,7 @@ export const VerdictKeySchema = z.string().regex(
   "verdict key must be kebab-case",
 );
 export type VerdictKey = z.infer<typeof VerdictKeySchema>;
+
 export const VerdictDefinitionSchema = z.strictObject({
   key: VerdictKeySchema,
   label: z.string().min(1),
@@ -57,8 +55,10 @@ export const VerdictDefinitionSchema = z.strictObject({
 export type VerdictDefinition = z.infer<typeof VerdictDefinitionSchema>;
 
 /* ── command / action policy (ref dashboard-surfaces ) ───────────────────────────────── */
+
 export const EnqueuePolicySchema = z.enum(["reject-active", "supersede-active", "allow-parallel"]);
 export type EnqueuePolicy = z.infer<typeof EnqueuePolicySchema>;
+
 export const CommandActionIdSchema = z.enum([
   "retry", "restart", "cancel", "bump", "rename", "delete",
   "edit-checkpoint", "recheck-write", "resolve-write-absent",

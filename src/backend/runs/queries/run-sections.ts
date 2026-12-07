@@ -18,7 +18,7 @@ import { buildOcrReviewSection } from "./ocr-review.js";
 import { buildRunWorkbookSection } from "../workbooks.js";
 import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
-import { RunDetailSectionSchema as SectionNameSchema } from "../../../models/dashboard/primitives.js";
+import { RunDetailSectionSchema } from "../../../models/dashboard/primitives.js";
 
 export async function readRunSection(
   deps: RunDetailQueryDeps,
@@ -28,7 +28,7 @@ export async function readRunSection(
   signal?: AbortSignal,
 ): Promise<ServedRunProjection<RunDetailSectionResponse>> {
   RunIdSchema.parse(runId);
-  const section = SectionNameSchema.parse(sectionInput);
+  const section = RunDetailSectionSchema.parse(sectionInput);
   if (section === "captures") return serveSection(deps, runId, await readRunCaptureSection(deps, runId, signal));
   return buildRunSection(deps, runId, section, cursorInput);
 }
@@ -40,7 +40,7 @@ export function buildRunSection(
   cursorInput?: string,
   noteScanCache?: RunNoteScanCache,
 ): ServedRunProjection<RunDetailSectionResponse> {
-  const section = SectionNameSchema.parse(sectionInput);
+  const section = RunDetailSectionSchema.parse(sectionInput);
   return serveSection(deps, runId, projectSection(deps, runId, section, cursorInput, noteScanCache));
 }
 

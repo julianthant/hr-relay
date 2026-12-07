@@ -52,7 +52,7 @@ import {
 } from "../../../workflow-kit/validation/source-layout.js";
 import type { IntakeProjection } from "../../../models/intake/projection.js";
 import type { PendingImplBindings } from "../../../workflow-kit/validation/impl-bindings.js";
-import { DetailDisplayKindSchema } from "../../../models/workflow/presentation.js";
+import { DetailDisplayKindSchema } from "../../../models/workflow/presentation-vocabulary.js";
 
 /** One registered workflow module, as this query needs to see it. */
 export interface ExplorerModuleView {

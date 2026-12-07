@@ -26,7 +26,7 @@ import {
 } from "../../rules/identity/ids.js";
 import type { Fingerprint } from "../../rules/identity/ids.js";
 import { FailureTerminalAuthorizationRecordSchema } from "./terminal-authorization.js";
-import { RunRecordSchema, type PredecessorRunRecord, type RunRecord, RunOutcomeSchema } from "./record.js";
+import { RunRecordSchema, type PredecessorRunRecord, type RunRecord } from "./record.js";
 import { DelegationManifestSchema, RefreshedRunSettlementSchema, delegationJoinDisposition } from "../../rules/workflow/dependencies.js";
 import { childRunOutcomeSchema, DelegationManifestRefSchema } from "../workflow/graph.js";
 import { FailureRecordSchema, type FailureRecord } from "../trust/failure.js";
@@ -35,16 +35,8 @@ import { sha256Hex } from "../../rules/validation/sha256.js";
 import { RunCheckpointRecordSchema } from "../workflow/checkpoint.js";
 import { GateResultRecordSchema, deriveGateResultCheckpointFingerprint, type GateResultRecord } from "../workflow/gates.js";
 import { DelegationCancellationActorSchema } from "../workflow/delegation-policy.js";
+import { RunOutcomeSchema, TerminalNotRunReasonSchema } from "./lifecycle-vocabulary.js";
 
-export const TerminalNotRunReasonSchema = z.enum([
-  "condition-false",
-  "branch-not-selected",
-    /* ONE vocabulary across result, span and timeline: an omitted step's producer-rebuilt node is `operator-asserted` on its span and the `asserted` arm in the terminal record. */
-  "operator-asserted",
-    /** A transaction, or a task no producer rebuilds, in a step the operator omitted. */
-  "step-omitted",
-  "required-evidence-unavailable",
-]);
 
 export const ResolvedTerminalDependencySchema = z.strictObject({
   state: z.literal("resolved"),
@@ -104,7 +96,7 @@ export const DelegationTerminalMemberSchema = z.strictObject({
   attempt: PositiveIntSchema, descriptorVersion: PositiveIntSchema,
   contractFingerprint: FingerprintSchema, resultSchemaHash: FingerprintSchema,
   resultDigest: FingerprintSchema, dependencyDigest: FingerprintSchema,
-  lifecycle: z.enum(["done", "failed", "cancelled"]),
+  lifecycle: RunOutcomeSchema.extract(["done", "failed", "cancelled"]),
 });
 
 export const DelegationTerminalDependencySchema = z.strictObject({

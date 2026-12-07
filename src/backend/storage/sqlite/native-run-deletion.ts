@@ -6,7 +6,7 @@ import { extractedArtifactFromRow } from "./extracted-artifact-row.js";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { DeletedRunRecordSchema, type RunDeleteInput } from "../../../models/run/deleted-run.js";
-import { AUTHORITY_TABLE_REGISTRY, StoredArtifactKindSchema } from "../../../models/config/authority.js";
+import { AUTHORITY_TABLE_REGISTRY } from "../../../models/config/authority.js";
 import { artifactReferencesIn, deletionArtifactReferenceMatcher } from "./artifact-references.js";
 import { DiagnosticBundleSchema } from "../../../models/trust/diagnostic.js";
 import { RunCheckpointRecordSchema } from "../../../models/workflow/checkpoint.js";
@@ -20,6 +20,7 @@ import { commandFromRow, convertPredecessorCommandRowState } from "./command-rec
 import { assertPredecessorWorkerHistory, isPredecessorWorkerHistory, predecessorCommandFromRow, predecessorCustodyRunRow } from "./worker-custody-predecessor.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { DeletionFilesSchema, deletedRunFromRow, type DeletionFileSchema } from "./deleted-run-row.js";
+import { StoredArtifactKindSchema } from "../../../models/storage/storage-vocabulary.js";
 
 export class RunDeletionRefusedError extends Error {
   constructor(readonly reason: "shared-checkpoint" | "unresolved-write") {

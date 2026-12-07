@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { NodeIdSchema, WorkflowIdSchema } from "../../rules/identity/ids.js";
-import { ContractFieldPathSchema, ContractFieldSideSchema } from "../task/task-contract.js";
+import { ContractFieldPathSchema } from "../task/task-contract.js";
 import { OperatorFieldDisplaySchema } from "./presentation.js";
+import { ContractFieldSideSchema } from "../task/contract-vocabulary.js";
 
 const ReviewIdSchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u);
 const ReviewTextSchema = z.string().trim().min(1);

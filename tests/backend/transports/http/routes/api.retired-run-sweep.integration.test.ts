@@ -32,7 +32,7 @@ import { releaseAdmissionFixtures } from "../../../../support/helpers/admission-
 import { createDashboardPortTestWorld } from "../../../../support/helpers/backend/dashboard-port-world.js";
 import { receiptWithWarningsOf, runRecordOf, uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupQueuedRun } from "../../../../support/helpers/phase1f-executor-harness.js";
-import { RunDetailSectionSchema as SectionNameSchema } from "../../../../../src/models/dashboard/primitives.js";
+import { RunDetailSectionSchema } from "../../../../../src/models/dashboard/primitives.js";
 
 const dashboard = createDashboardPortTestWorld(() => vi.restoreAllMocks(), releaseAdmissionFixtures);
 afterEach(dashboard.cleanup);
@@ -384,7 +384,7 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
 
   const parameters: Readonly<Record<string, readonly string[]>> = {
     runId: [retiredRunId, registered.envelope.runId],
-    section: SectionNameSchema.options,
+    section: RunDetailSectionSchema.options,
     notificationId: notificationIds,
     commandId: [REFUSED_GATE, APPLIED_GATE, RETIRED_WORKER, REGISTERED_WORKER, REGISTERED_RESUME],
     sessionId: [UUID_5], libraryId: [UUID_5], versionId: [UUID_5], version: ["1"], attemptId: [UUID_5], conversationId: [UUID_5],

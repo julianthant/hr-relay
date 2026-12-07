@@ -1,12 +1,15 @@
 import { QueueParentSchema } from "./queue-parent.js";
+import { ApplicationPauseStateSchema } from "./application-lifecycle.js";
+import { BasicRunCommandKindSchema } from "../run/lifecycle-command.js";
 import { DelegatedRecordRefSchema } from "../workflow/delegated-record.js";
-import { RunOutcomeSchema, RunPauseSchema } from "../run/record.js";
+import { RunPauseSchema } from "../run/record.js";
 import { ErrorCatalogCodeSchema } from "../failures/error-catalog.js";
 import { PreflightRefusalCodeSchema } from "../preflight/preflight-contract.js";
 import { z } from "zod";
 import { WorkerPoolMemberSchema, WorkerSlotRecordSchema } from "../run/worker-slot.js";
-import { WorkerSetupRefusalCodeSchema, WorkerWaitActivitySchema } from "../run/worker-control.js";
-/** The two worker vocabularies are IMPORTED, not mirrored; the queue's priority enum is a copy only because the envelope module reaches a checkpoint module. */
+import {
+  WorkerSetupRefusalCodeSchema, WorkerWaitActivitySchema, WorkerDirectiveSchema, WorkerStandingPhaseSchema,
+} from "../run/worker-control.js";
 import { ActionDescriptorWireSchema } from "./actions.js";
 import { RunSessionOriginSchema } from "../run/session.js";
 import { WorkerBrowserRequirementsWireSchema, WorkerBrowserWireSchema } from "./worker-browser.js";
@@ -28,27 +31,25 @@ import {
   RunSessionIdSchema,
 } from "../../rules/identity/ids.js";
 import {
-  PanelKindSchema,
-  ProjectionGenerationSchema,
-  RowRevisionSchema,
-  RunAppVersionSchema,
-  RunDetailSectionSchema,
-  RunStepStateSchema,
+  PanelKindSchema, ProjectionGenerationSchema, RowRevisionSchema, RunAppVersionSchema,
+  RunDetailSectionSchema, RunStepStateSchema,
 } from "./primitives.js";
 import { RunPrioritySchema } from "../run/envelope.js";
-import { RunOutcomeToneSchema } from "../workflow/presentation.js";
 import { RuntimeInstanceSchema } from "../config/instance.js";
+import { RunOutcomeSchema } from "../run/lifecycle-vocabulary.js";
+import { RunOutcomeToneSchema, RowShapeSchema } from "../workflow/presentation-vocabulary.js";
 export const ResolvedInstanceSchema = z.strictObject({
   system: BrowserSystemIdSchema,
   instance: RuntimeInstanceSchema,
 });
+
 export const QueueStatusSchema = z.enum([
   "queued", "running", "cancelling", "blocked", "awaiting-approval", "done", "failed", "cancelled", "partial",
 ]);
+
 const PipelineStepWireSchema = z.strictObject({
   id: z.string().regex(/^[a-z][a-z0-9-]*$/),
   label: z.string().min(1),
-    /* The SAME vocabulary the run-detail timeline step carries, less its `replayed` arm (a replayed node emits no span, so no chip measures it). */
   state: RunStepStateSchema,
     /* Sum before rounding; unmeasured categories have no duration, never zero. */
   durationSec: z.number().int().nonnegative().optional(),
@@ -146,7 +147,6 @@ export type QueueRecordMembers = z.infer<typeof QueueRecordMembersSchema>;
 export type QueueRecordMember = QueueRecordMembers["members"][number];
 export type QueueMemberTarget = z.infer<typeof QueueMemberTargetSchema>;
 
-/** The run's scheduling class, read from the run envelope (its one home); a deliberate MIRROR kept member-for-member identical by the mirror joint. */
 
 const QueueSessionWireSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("present"), sessionId: RunSessionIdSchema,
@@ -221,10 +221,9 @@ const QueueBaseFields = {
     /* Whether this run is a REHEARSAL, read from the one envelope home of the flag; there is no absent arm and there must never be one. */
   dryRun: z.boolean(),
   pause: RunPauseSchema.optional(),
-  pauseControl: z.strictObject({ state: z.enum(["running", "pause-pending", "paused", "unavailable"]),
-    expectedVersion: PositiveIntSchema, command: z.enum(["pause", "resume"]).optional() }).optional(),
+  pauseControl: z.strictObject({ state: z.enum([...ApplicationPauseStateSchema.options, "unavailable"]),
+    expectedVersion: PositiveIntSchema, command: BasicRunCommandKindSchema.extract(["pause", "resume"]).optional() }).optional(),
   interrupt: StepInterruptWireSchema.optional(),
-    /* The scheduling class, read from the run envelope (its one home) exactly as `dryRun` is; there is no absent arm and there must never be one. */
   priority: RunPrioritySchema,
     /* This run's ORDINAL within its workflow — the footer's `#N`; durable and assigned at enqueue, never derived from a row's position in a day's page. */
   runNumber: z.discriminatedUnion("state", [
@@ -365,7 +364,7 @@ function refineLinkedRuns(
 const baseFields = { ...QueueBaseFields, session: QueueSessionWireSchema };
 const regular = z.strictObject({
   ...baseFields,
-  surfaceKind: z.enum(["single", "preview"]),
+  surfaceKind: RowShapeSchema.extract(["single", "preview"]),
 }).superRefine((surface, context) => {
   refineEndedAt(surface, context);
   refineGateOpenedAt(surface, context);
@@ -461,10 +460,10 @@ export const WorkerCardWireSchema = z.strictObject({
   sample: z.literal(true).optional(),
   /** The one workflow this worker claims for (ref execution-and-sessions ) — from its slot, never guessed. */
   workflowId: WorkflowIdSchema,
-  state: z.enum(["running", "starting", "idle", "waiting", "paused", "failed"]),
+  state: WorkerStandingPhaseSchema,
   controls: WorkerControlWireSchema.optional(),
   /** What the operator last ASKED of this worker; `run` is the un-directed state. */
-  directive: z.enum(["run", "pause", "stop"]),
+  directive: z.enum([...WorkerDirectiveSchema.options, "stop"]),
   /** The spawn instant; for a member that never started, when its slot was planned. */
   startedAt: IsoInstantSchema,
   /** Present iff the member exited — the observed exit instant, never `now`. */

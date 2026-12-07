@@ -10,7 +10,10 @@ import {
   PageStateIdSchema,
 } from "../identity/ids.js";
 import { SchemaBoundEvidenceValueSchema } from "../../models/validation/schema-bound-value.js";
-import { DurableWriteDispositionSchema, AlreadyPresentProofSourceSchema, WriteSubjectIdentifierKindSchema, CommittedWriteProofSourceSchema } from "../../models/write-safety/write-resolution.js";
+import {
+  DurableWriteDispositionSchema, AlreadyPresentProofSourceSchema, WriteSubjectIdentifierKindSchema,
+  CommittedWriteProofSourceSchema,
+} from "../../models/write-safety/write-resolution.js";
 
 /** The identity a write is fenced against; it lives in the browser-safe half because a descriptor closure has to be able to hash a schema that embeds it. */
 export const SubjectEvidenceSchema = z.discriminatedUnion("kind", [

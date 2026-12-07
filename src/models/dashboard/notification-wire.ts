@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { shortFailureText } from "../failures/error-catalog.js";
-import { NotificationRecordSchema, NotificationTriggerSchema, NotificationChannelSchema, NotificationReadStateSchema } from "../notifications/notifications.js";
-import { NotificationTriggerEventSchema, StorageHealthConcernSchema, projectNotificationTrigger } from "../../rules/notifications/notification-triggers.js";
+import { NotificationRecordSchema, NotificationTriggerSchema } from "../notifications/notifications.js";
+import { NotificationTriggerEventSchema, projectNotificationTrigger } from "../../rules/notifications/notification-triggers.js";
 import { sha256Hex } from "../../rules/validation/sha256.js";
 import {
   ActorIdSchema,
@@ -14,7 +14,12 @@ import {
   RunIdSchema,
 } from "../../rules/identity/ids.js";
 import { RowRevisionSchema } from "./primitives.js";
-export const NotificationSeveritySchema = z.enum(["info", "warning", "error"]);
+import {
+  NotificationChannelSchema, NotificationReadStateSchema, NotificationSeveritySchema,
+  NotificationWireStateSchema,
+} from "../notifications/notification-vocabulary.js";
+import { NotificationDisplayContextSchema, type NotificationDisplayContext } from "./notification-display-context.js";
+export { NotificationDisplayContextSchema, type NotificationDisplayContext } from "./notification-display-context.js";
 
 /** Durable notification row → wire: severity orders by what the operator must DO, and `snoozed` wins the state only while the snooze is still in force. */
 export function notificationWireOf(
@@ -112,14 +117,6 @@ const NotificationLinkWireSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("failure"), runId: RunIdSchema, failureId: FailureIdSchema }),
   z.strictObject({ kind: z.literal("storage") }),
 ]);
-export const NotificationDisplayContextSchema = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("storage"), concern: StorageHealthConcernSchema }),
-  z.strictObject({ state: z.literal("available"), workflow: z.string().min(1), subject: z.string().min(1) }),
-  z.strictObject({ state: z.literal("workflow-only"), workflow: z.string().min(1) }),
-  z.strictObject({ state: z.literal("unavailable") }),
-  z.strictObject({ state: z.literal("not-applicable") }),
-]);
-export type NotificationDisplayContext = z.infer<typeof NotificationDisplayContextSchema>;
 
 const NotificationSourceEventWireSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("available"), kind: z.enum(NotificationTriggerEventSchema.options.map(option => option.shape.kind.value) as [string, ...string[]]) }),
@@ -156,7 +153,7 @@ const StandardNotificationWireSchema = z.strictObject({
   severity: NotificationSeveritySchema,
   title: z.string().min(1),
   summary: z.string().min(1).max(1_000).optional(),
-  state: z.enum(["unread", "read", "snoozed"]),
+  state: NotificationWireStateSchema,
   snoozedUntil: IsoInstantSchema.optional(),
   occurredAt: IsoInstantSchema,
   revision: RowRevisionSchema,
@@ -180,7 +177,7 @@ const CommandNotificationWireSchema = z.strictObject({
   severity: NotificationSeveritySchema.exclude(["info"]),
   title: z.string().min(1),
   summary: z.string().min(1).max(1_000),
-  state: z.enum(["unread", "read", "snoozed"]),
+  state: NotificationWireStateSchema,
   snoozedUntil: IsoInstantSchema.optional(),
   occurredAt: IsoInstantSchema,
   revision: RowRevisionSchema,

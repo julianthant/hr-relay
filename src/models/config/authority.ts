@@ -15,11 +15,10 @@ import {
   PositiveIntSchema,
   RunIdSchema,
 } from "../../rules/identity/ids.js";
-export const AuthorityTableClassificationSchema = z.enum(["authority", "projection"]);
-export const StoredArtifactKindSchema = z.enum(["imported", "generated", "extracted"]);
 
 export const ASSISTANT_PHASE_ONE_TABLES = Object.freeze(["assistant_proposals", "assistant_proposal_rows", "assistant_session_claims"] as const);
 export const ASSISTANT_CHAIN_TABLES = Object.freeze(["assistant_chains", "assistant_chain_steps"] as const);
+
 export const AuthorityTableNameSchema = z.enum([
   "assistant_model_preference",
   "database_states",
@@ -83,6 +82,7 @@ export const CHANGE_TRACKING_TABLES = deepFreeze([CHANGE_LOG_TABLE, RUN_REFERENC
 export const RUN_SEARCH_FTS_TABLES = deepFreeze(["run_search_fts", "run_search_fts_config", "run_search_fts_content",
   "run_search_fts_data", "run_search_fts_docsize", "run_search_fts_idx"] as const);
 export const AUTHORITY_DERIVED_TABLES = deepFreeze([...CHANGE_TRACKING_TABLES, ...RUN_SEARCH_FTS_TABLES] as const);
+
 export const ProjectionTableNameSchema = z.enum([]);
 
 export const TableNameSchema = z.union([AuthorityTableNameSchema, ProjectionTableNameSchema]);

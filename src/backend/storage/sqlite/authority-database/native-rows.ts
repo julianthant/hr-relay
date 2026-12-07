@@ -19,7 +19,7 @@ import { importedArtifactFromRow } from "../imported-artifacts.js";
 import { isNativeOrdinaryTable, nativeOrdinaryRecordFromRow, type NativeOrdinaryTable } from "../native-record-row.js";
 import { runRecordFromRow } from "../run-record-row.js";
 import { readRunSettlementRow } from "../run-settlement-row.js";
-import { StoredArtifactKindSchema } from "../../../../models/config/authority.js";
+import { StoredArtifactKindSchema } from "../../../../models/storage/storage-vocabulary.js";
 
 type NativeWrite = <Outcome extends Readonly<{ result: unknown; changes: number }>>(
   table: AuthorityTableName, operation: () => Outcome,

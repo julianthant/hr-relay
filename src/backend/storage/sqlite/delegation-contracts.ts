@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DelegationReadReuseSchema, RefreshedRunSettlementSchema } from "../../../rules/workflow/dependencies.js";
+import { DelegationReadReuseSchema, RefreshedRunSettlementSchema, DependencyRecordSchema } from "../../../rules/workflow/dependencies.js";
 import { CommandIdSchema, DelegationEdgeIdSchema, DelegationManifestIdSchema, DependencyIdSchema, FingerprintSchema, GateIdSchema, IsoInstantSchema, ItemIdSchema, NodeIdSchema, PositiveIntSchema, RunIdSchema, StableRecordIdSchema, WorkflowIdSchema, WorkerIdSchema, WriteAttemptIdSchema, WriteIntentIdSchema } from "../../../rules/identity/ids.js";
 import { DelegationTerminalDependencySchema } from "../../../models/run/result.js";
 import { DelegationPolicySchema, DelegationJoinSchema, DelegationCardinalitySchema } from "../../../models/workflow/delegation-policy.js";
@@ -53,7 +53,7 @@ export const DelegationSettlementRequestSchema = z.strictObject({
   runId: RunIdSchema,
   childAttempt: PositiveIntSchema,
   resultDigest: FingerprintSchema,
-  state: z.enum(["satisfied", "failed", "cancelled"]),
+  state: DependencyRecordSchema.shape.state.exclude(["active"]),
   now: IsoInstantSchema,
   settlement: RefreshedRunSettlementSchema.optional(),
 });

@@ -54,7 +54,10 @@ import { applicationDataWorkspace, runtimeProfile } from "../../config/runtime-i
 import { composeProfileRuntime } from "../profile-runtime.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
 import { registerProfileAccountRoutes } from "./profile-account-routes.js";
-import { PackageVersionSchema, docsDemoRefuses, docsDemoRegistryBinding, type DashboardComposeInput, type DashboardRuntime } from "./runtime-contracts.js";
+import {
+  PackageVersionSchema, docsDemoRefuses, docsDemoRegistryBinding, type DashboardComposeInput,
+  type DashboardRuntime,
+} from "./runtime-contracts.js";
 import { composeDashboardRuntime } from "./runtime-startup.js";
 import { composeApplicationStop,retainPublicFailureCustody } from "./shutdown-custody.js";
 

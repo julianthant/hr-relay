@@ -7,12 +7,8 @@ import { NoteWireSchema } from "../../../src/models/events/types.js";
 import { SpanDataClassificationSchema } from "../../../src/models/events/types.js";
 import { SpanEventWireSchema } from "../../../src/models/events/types.js";
 import { SpanFieldPathSchema } from "../../../src/models/events/types.js";
-import { SpanOutcomeWireSchema } from "../../../src/models/events/types.js";
 import { SpanTaskIdSchema } from "../../../src/models/events/types.js";
 import { projectNoteForOperator } from "../../../src/models/events/types.js";
-import { RequeueCauseSchema } from "../../../src/models/run/record.js";
-import { RunOutcomeSchema } from "../../../src/models/run/record.js";
-import { TerminalNotRunReasonSchema } from "../../../src/models/run/result.js";
 import { ContractFieldPathSchema } from "../../../src/models/task/task-contract.js";
 import { CURRENT_DIAGNOSTIC_SAFETY_VERSION } from "../../../src/models/trust/failure.js";
 import { BrowserSystemIdSchema } from "../../../src/rules/identity/ids.js";
@@ -21,6 +17,9 @@ import { ServiceSystemIdSchema } from "../../../src/rules/identity/ids.js";
 import { z } from "zod";
 import { DataClassificationSchema } from "../../../src/rules/redaction/redaction.js";
 import { redactValue } from "../../../src/rules/redaction/redaction.js";
+import {
+  SpanOutcomeWireSchema, RequeueCauseSchema, RunOutcomeSchema, TerminalNotRunReasonSchema,
+} from "../../../src/models/run/lifecycle-vocabulary.js";
 
 {
 

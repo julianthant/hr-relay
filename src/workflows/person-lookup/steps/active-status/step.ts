@@ -3,7 +3,9 @@ import { CrmDiscoveryOutputSchema } from "../../../../models/systems/crm/search-
 import { SearchPersonOrg } from "../../../../models/systems/ucpath/search-person-org.js";
 import type { StepManualDeclaration } from "../../../../models/workflow/step-omission.js";
 import { PersonLookupInput } from "../../../../models/workflows/person-lookup/input.js";
-import { ActiveStatusOutcomeSchema, ReadActiveStatus, PersonLookupUcpathStateSchema } from "../../../../models/workflows/person-lookup/read-active-status.js";
+import {
+  ActiveStatusOutcomeSchema, ReadActiveStatus, PersonLookupUcpathStateSchema,
+} from "../../../../models/workflows/person-lookup/read-active-status.js";
 import { ResolvedIdentitySchema } from "../../../../models/workflows/person-lookup/read-resolved-identity.js";
 import { derivePersonLookupOutcome, typedPersonLookupOutcome } from "../../../../rules/matching/person-lookup.js";
 import type { WorkflowAuthor, WorkflowDefinition } from "../../../../workflow-kit/workflow-definition.js";
@@ -16,7 +18,7 @@ export const RECOVERY_NODE = "crm-only-recovery";
 export const ACTIVE_STATUS_NODE = "active-status";
 
 const ActiveStatusFactsSchema = z.strictObject({
-  state: z.enum(["active", "inactive"]), hrStatus: z.string().nullable(), startDate: z.string().nullable(), endDate: z.string().nullable(),
+  state: ActiveStatusOutcomeSchema.shape.state.extract(["active", "inactive"]), hrStatus: z.string().nullable(), startDate: z.string().nullable(), endDate: z.string().nullable(),
   terminationReason: z.string().nullable(), ucpath: PersonLookupUcpathStateSchema,
 });
 

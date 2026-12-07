@@ -27,10 +27,16 @@ import {
   WriteSafetyRuntimeSchema,
 } from "./write-safety.js";
 import type { CanonicalJsonSchema, ReadTaskReference, WriteSafety } from "./write-safety.js";
-export const SubjectBindingTimingSchema = z.enum(["before-subject-read", "after-prepare-before-fence"]);
-export const FreshnessOverridePolicySchema = z.enum(["forbidden", "audited"]);
-export const FactProvenanceSourceSchema = z.enum(["live", "derived", "operator"]);
-export const ContractFieldSideSchema = z.enum(["input", "output"]);
+import {
+  SubjectBindingTimingSchema,
+  PersonSubjectIdentitySchema,
+  ArtifactSubjectIdentitySchema,
+  PersonSubjectMatchSchema,
+  ArtifactSubjectMatchSchema,
+  TaskEffectSchema,
+} from "./contract-vocabulary.js";
+import { ContractFieldPathSchema, FreshnessPolicySchema, ProvenancePolicySchema } from "./contract-vocabulary.js";
+export { ContractFieldPathSchema, FreshnessLimitSchema, FreshnessPolicySchema, ProvenancePolicySchema } from "./contract-vocabulary.js";
 export {
   BrowserSystemIdSchema,
   ProviderCapabilityIdSchema,
@@ -45,7 +51,8 @@ export type {
   TaskStoreId,
 } from "../../rules/identity/ids.js";
 export { auditContractBoundarySchema } from "../validation/contract-boundary.js";
-export const TaskEffectSchema = z.enum(["read", "prepare", "commit"]);
+
+export { TaskEffectSchema } from "./contract-vocabulary.js";
 export const TaskErrorCodeSchema = z.union([
   z.string().regex(
     /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/,
@@ -53,46 +60,7 @@ export const TaskErrorCodeSchema = z.union([
   ),
   ErrorCatalogCodeSchema,
 ]);
-export const ContractFieldPathSchema = z.string().regex(
-  /^[a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9]*)*$/,
-  "contract field path must be a dot-delimited object path",
-).brand<"ContractFieldPath">();
-export const FreshnessLimitSchema = z.union([
-  z.number().int().nonnegative().finite(),
-  z.literal(Number.POSITIVE_INFINITY),
-]);
-export const FreshnessPolicySchema = z.strictObject({
-  defaultMaxAgeMs: FreshnessLimitSchema,
-  defaultOverride: FreshnessOverridePolicySchema.optional(),
-  byField: z.array(z.strictObject({
-    path: ContractFieldPathSchema,
-    maxAgeMs: FreshnessLimitSchema,
-    override: FreshnessOverridePolicySchema.optional(),
-  })).optional(),
-});
-export const ProvenancePolicySchema = z.strictObject({
-  default: FactProvenanceSourceSchema.exclude(["operator"]),
-  byField: z.array(z.strictObject({
-    path: ContractFieldPathSchema,
-    source: FactProvenanceSourceSchema.exclude(["operator"]),
-  })).optional(),
-}).superRefine((policy, context) => {
-  const seen = new Map<string, "live" | "derived">();
-  for (const [index, rule] of (policy.byField ?? []).entries()) {
-    const previous = seen.get(rule.path);
-    if (previous !== undefined) {
-      context.addIssue({
-        code: "custom",
-        path: ["byField", index, "path"],
-        message: previous === rule.source
-          ? `duplicate provenance rule for ${rule.path}`
-          : `conflicting provenance rules for ${rule.path}: ${previous} and ${rule.source}`,
-      });
-    } else {
-      seen.set(rule.path, rule.source);
-    }
-  }
-});
+
 export const SubjectBindingSpecSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("none"),
@@ -103,20 +71,20 @@ export const SubjectBindingSpecSchema = z.discriminatedUnion("kind", [
     kind: z.literal("person"),
     expected: z.strictObject({
       fromInput: ContractFieldPathSchema,
-      identity: z.enum(["eid", "name", "eid-and-name"]),
+      identity: PersonSubjectIdentitySchema,
     }),
     observe: ObservationIdSchema,
-    match: z.enum(["normalized-exact-eid", "normalized-exact-name", "eid-and-name"]),
+    match: PersonSubjectMatchSchema,
     requiredAt: SubjectBindingTimingSchema,
   }),
   z.strictObject({
     kind: z.literal("artifact"),
     expected: z.strictObject({
       fromInput: ContractFieldPathSchema,
-      identity: z.enum(["artifact-id", "sha256", "document-id"]),
+      identity: ArtifactSubjectIdentitySchema,
     }),
     observe: ObservationIdSchema,
-    match: z.literal("exact"),
+    match: ArtifactSubjectMatchSchema,
     requiredAt: SubjectBindingTimingSchema,
   }),
 ]);
@@ -127,6 +95,7 @@ export const TaskContractResolutionCorpusSchema = z.strictObject({
     effect: TaskEffectSchema,
   })),
 });
+
 export type TaskEffect = z.infer<typeof TaskEffectSchema>;
 export type TaskErrorCode = z.infer<typeof TaskErrorCodeSchema>;
 export type ContractFieldPath = z.infer<typeof ContractFieldPathSchema>;
@@ -248,6 +217,7 @@ type ReadTaskDefinitionShape = Omit<
   ReadTaskContract<TaskId, z.ZodType, z.ZodType, ErrorCodes>,
   "output" | "example"
 > & Readonly<{ output: z.ZodType; example: unknown }>;
+
 const RuntimeZodSchema = z.custom<z.ZodType>(
   (value) => value instanceof z.ZodType,
   "expected a Zod schema",

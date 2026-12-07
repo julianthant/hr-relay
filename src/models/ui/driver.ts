@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { UiEffectSchema } from "./contracts.js";
 import { BrowserSystemIdSchema, ElementIdSchema, PageStateIdSchema } from "../../rules/identity/ids.js";
 import type {
   BrowserSystemId,
@@ -28,7 +29,7 @@ export const PageStateProofSchema = z.strictObject({
 });
 export const UiActionProofSchema = z.strictObject({
   elementId: ElementIdSchema,
-  effect: z.enum(["navigate", "prepare", "external-commit"]),
+  effect: UiEffectSchema.exclude(["observe"]),
   performed: z.literal(true),
 });
 

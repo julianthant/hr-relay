@@ -1,4 +1,5 @@
 /** The Activity report wire: a rendering of the ONE run/queue projection over a date range, not a second counting path. */
+import { RunOutcomeSchema } from "../run/lifecycle-vocabulary.js";
 import { z } from "zod";
 import {
   BrowserSystemIdSchema,
@@ -15,10 +16,10 @@ import { DashboardWireVersionSchema } from "./primitives.js";
 import { QueueStatusSchema, TERMINAL_QUEUE_STATUSES } from "./projection.js";
 import { isValidActivityTimeZone } from "../../rules/activity/activity-time-zone.js";
 import { ACTIVITY_VOLUME_MAX_YEAR_BUCKETS, ActivityVolumeInstantSchema, chooseActivityVolumeGranularity } from "../../rules/activity/activity-volume.js";
-import { RunReceiptResultSchema } from "../trust/evidence.js";
-export const ActivitySortDirectionSchema = z.enum(["ascending", "descending"]);
-export const ActivityMetricSchema = z.enum(["completed", "outstanding", "failed", "timed"]);
-export const ActivitySortColumnSchema = z.enum(["name", "duration"]);
+import { RowShapeSchema } from "../workflow/presentation-vocabulary.js";
+import { RunReceiptResultSchema } from "../trust/receipt-vocabulary.js";
+import { ActivityPopulationBrowseSchema } from "./activity-browse.js";
+export { ActivityPopulationBrowseSchema } from "./activity-browse.js";
 
 export { ACTIVITY_VOLUME_MAX_YEAR_BUCKETS, ACTIVITY_VOLUME_WEEK_STARTS_ON, ActivityVolumeInstantSchema } from "../../rules/activity/activity-volume.js";
 
@@ -26,18 +27,18 @@ export { ACTIVITY_VOLUME_MAX_YEAR_BUCKETS, ACTIVITY_VOLUME_WEEK_STARTS_ON, Activ
 export const ACTIVITY_SAMPLE_LIMIT = 5;
 
 /** The durable terminal outcomes ref workflow-model closes over. */
-export const ActivityOutcomeSchema = z.enum([
-  "done", "failed", "cancelled", "partial", "superseded", "discarded", "interrupted",
-]);
+export const ActivityOutcomeSchema = z.enum([...RunOutcomeSchema.options, "partial"]);
 
 /** Lower median of terminal durations. Absent uses the same sentence as `durations.medianMs`. */
 export const ACTIVITY_MEDIAN_ABSENT_REASON = "no terminal run in range carries both a start and an end instant";
+
 export const ActivityOutcomeSplitSchema = z.strictObject({
   done: z.number().int().nonnegative(),
   failed: z.number().int().nonnegative(),
   attention: z.number().int().nonnegative(),
 });
 export type ActivityOutcomeSplit = z.infer<typeof ActivityOutcomeSplitSchema>;
+
 export const ActivityMedianDurationSchema = z.strictObject({
   measuredRuns: z.number().int().nonnegative(),
   medianMs: z.discriminatedUnion("state", [
@@ -70,6 +71,7 @@ export const ActivityFailureStepSchema = z.discriminatedUnion("state", [
   }),
 ]);
 export type ActivityFailureStep = z.infer<typeof ActivityFailureStepSchema>;
+
 export const ActivityDayTotalSchema = z.strictObject({
   day: z.iso.date(),
   runs: z.number().int().nonnegative(),
@@ -82,6 +84,7 @@ export const ActivityDayTotalSchema = z.strictObject({
   }
 });
 export type ActivityDayTotal = z.infer<typeof ActivityDayTotalSchema>;
+
 const CategoryIdSchema = z.string().regex(/^[a-z][a-z0-9-]*$/);
 
 /** A run whose workflow is no longer registered still happened and still counts: the report says the label and category are unavailable, rather than inventing a title. */
@@ -642,7 +645,7 @@ export type ActivityReportSelection = z.infer<typeof ActivityReportSelectionSche
 export const ActivityPopulationRangeSchema = z.strictObject({ from: z.iso.date(), to: z.iso.date() }).refine(range => range.from <= range.to);
 export const ActivityPopulationRunSchema = z.strictObject({
   runId: RunIdSchema, workflowId: z.string().min(1), title: z.string().min(1), attempt: z.number().int().positive(),
-  parentRunId: RunIdSchema.nullable(), shape: z.enum(["single", "preview", "operation"]),
+  parentRunId: RunIdSchema.nullable(), shape: RowShapeSchema.exclude(["operation-member"]),
   day: z.iso.date(), status: QueueStatusSchema, terminal: z.boolean(), durationMs: z.number().nonnegative().nullable(),
   readback: z.boolean().nullable(), receiptResult: RunReceiptResultSchema.nullable(), warningCount: z.number().int().nonnegative().nullable(),
 });
@@ -658,11 +661,6 @@ export const ActivityPopulationSelectionSchema = z.strictObject({
     context.addIssue({ code: "custom", message: "Analytics population must belong to its exact report snapshot" });
   if (selection.population.length !== selection.report.totalRuns || new Set(selection.population.map(row => row.runId)).size !== selection.population.length)
     context.addIssue({ code: "custom", message: "Analytics population must contain every selected run exactly once" });
-});
-export const ActivityPopulationBrowseSchema = z.strictObject({
-  metric: ActivityMetricSchema, workflow: z.string().min(1).optional(),
-  query: z.string().optional(), sort: z.strictObject({ column: ActivitySortColumnSchema, direction: ActivitySortDirectionSchema }).optional(),
-  page: z.number().int().nonnegative(), run: RunIdSchema.optional(),
 });
 export const ActivityPopulationBrowseResultSchema = z.strictObject({
   identity: z.strictObject({ from: z.iso.date(), to: z.iso.date(), token: ActivityPopulationTokenSchema, browse: ActivityPopulationBrowseSchema, digest: FingerprintSchema }),

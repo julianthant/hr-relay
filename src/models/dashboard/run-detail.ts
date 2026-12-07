@@ -35,14 +35,10 @@ import {
   WorkflowIdSchema,
   WriteBindingProofIdSchema,
 } from "../../rules/identity/ids.js";
-import { ContractFieldPathSchema, FreshnessOverridePolicySchema, FactProvenanceSourceSchema } from "../task/task-contract.js";
 import { TimelineCategoryKeySchema } from "../workflow/presentation.js";
-import { RunEvidenceReceiptSchema, RunReceiptResultSchema } from "../trust/evidence.js";
+import { RunEvidenceReceiptSchema } from "../trust/evidence.js";
 import {
-  FailureCauseSchema,
-  RemediationActionSchema,
-  SubjectEvidenceWireSchema,
-  WriteStateSchema,
+  FailureCauseSchema, RemediationActionSchema, SubjectEvidenceWireSchema, WriteStateSchema,
   FailureActionOperationSchema,
 } from "../trust/failure.js";
 import {
@@ -63,6 +59,8 @@ import { refineDecisionActions } from "./run-detail/decision-actions.js";
 import { OperatorGateResolutionSchema } from "../workflow/gates.js";
 import { ObservedDataDirectionSchema } from "../workflow/operation-action-identity.js";
 import { WorkbookRowResolutionReasonSchema } from "../processing/workbooks/read-result.js";
+import { ContractFieldPathSchema, FreshnessOverridePolicySchema, FactProvenanceSourceSchema } from "../task/contract-vocabulary.js";
+import { RunReceiptResultSchema } from "../trust/receipt-vocabulary.js";
 
 export * from "./run-detail/captures.js";
 export * from "./run-detail/identity-gate.js";
@@ -82,6 +80,7 @@ export {
   type TimelineUsesTypedWire,
   type TypedValueMark,
 } from "./run-detail/timeline.js";
+
 const RunIdentityWireSchema = z.strictObject({
   runId: RunIdSchema,
   parentRunId: RunIdSchema.optional(),
@@ -95,7 +94,6 @@ const RunIdentityWireSchema = z.strictObject({
   attempt: z.number().int().positive(),
 });
 
-/** The `resolved` arm carries the APPROVER: `resolvedBy` is REQUIRED and safe to require, because the arm is newly reachable and no stored record predates the field. */
 export const GateDecisionWireSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("absent"), reason: z.string().min(1) }),
   z.strictObject({ state: z.literal("open"), gateId: NoteIdSchema, nodeId: NodeIdSchema.optional(), label: z.string().min(1), openedAt: IsoInstantSchema, revision: RecordRevisionSchema, decision: RunDecisionWireSchema.optional() }),
@@ -137,6 +135,7 @@ export function sectionsForPanelKind(
 ): readonly z.infer<typeof RunDetailSectionSchema>[] {
   return RunDetailSectionSchema.options.filter((section) => sectionsCompatible(panelKind, [section]));
 }
+
 export const RunDetailWireSchema = z.strictObject({
   runId: RunIdSchema,
   rowRevision: RowRevisionSchema,
@@ -205,6 +204,7 @@ export const RunDetailWireSchema = z.strictObject({
     });
   }
 });
+
 const ReviewRecordWireSchema = z.strictObject({
   recordId: ReviewRecordIdSchema,
   runId: RunIdSchema,
@@ -239,6 +239,7 @@ export const ReviewPageSchema = z.strictObject({
   const ids = page.records.map(({ recordId }) => recordId);
   if (new Set(ids).size !== ids.length) context.addIssue({ code: "custom", path: ["records"], message: "review record ids must be unique" });
 });
+
 export type ReviewPage = z.infer<typeof ReviewPageSchema>;
 
 export const OcrCommandResultWireSchema = z.union([
@@ -292,7 +293,6 @@ const ContextDataCheckpointSchema = z.discriminatedUnion("state", [
   }),
 ]);
 
-/** WHERE a ledger value came from: the step that recorded it, whether it READ or WROTE it, and the system against it; every leaf is DECLARED, not sniffed. */
 const ContextDataOriginSchema = z.strictObject({
   nodeId: NodeIdSchema,
   /** The node's display label — what the timeline calls the same step. */

@@ -3,13 +3,14 @@ import { z } from "zod";
 import { EidSchema, FingerprintSchema, type Fingerprint } from "../identity/ids.js";
 import { maskEidsInText, maskedEid } from "../redaction/redaction.js";
 import {
-  IdentityApprovalShapeSchema,
-  IdentityEvidencePacketSchema,
-  deriveIdentityEvidenceDigest,
+  IdentityEvidencePacketSchema, deriveIdentityEvidenceDigest,
 } from "./identity-evidence.js";
 import type { IdentityEvidencePacket } from "./identity-evidence.js";
 import { NameSimilarityTierSchema } from "../matching/name-match.js";
-import { IdentityApprovalChoiceSchema } from "../../models/workflows/separations/identity-approval-choice.js";
+import {
+  IdentityApprovalChoiceSchema,
+  IdentityApprovalShapeSchema,
+} from "../../models/workflows/separations/identity-approval-choice.js";
 type IdentityApprovalChoice = z.infer<typeof IdentityApprovalChoiceSchema>;
 
 export const IdentityApprovalResultSchema = z.discriminatedUnion("decision", [

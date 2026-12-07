@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import {
-  ASSISTANT_FAILURES, ASSISTANT_HISTORY_BODY_MAX_BYTES, ASSISTANT_HISTORY_METADATA_MAX_UNITS, AssistantModelPreferenceViewSchema, type AssistantM1ConversationWire, type AssistantFailureCode,
-  type AssistantHistoryOperation, type AssistantHistoryResult, type AssistantRunWatchEvent, type AssistantHistoryView, type AssistantModelPreferenceView, type AssistantReceipt,
+  ASSISTANT_FAILURES, ASSISTANT_HISTORY_BODY_MAX_BYTES, ASSISTANT_HISTORY_METADATA_MAX_UNITS,
+  AssistantModelPreferenceViewSchema, type AssistantM1ConversationWire,
+  type AssistantHistoryOperation, type AssistantHistoryResult, type AssistantRunWatchEvent, type AssistantHistoryView,
+  type AssistantModelPreferenceView, type AssistantReceipt,
 } from '../../../models/dashboard/assistant.js';
-import { AssistantMessageRoleSchema } from '../../../models/dashboard/primitives.js';
 import { deriveStableUuid } from '../../../rules/identity/stable-uuid.js';
 import { systemClock } from '../../../rules/time/clock.js';
 import type { AssistantQueries } from '../../client/index.js';
@@ -12,6 +13,8 @@ import type { HubChat, HubChatsPort } from '../shell/hub-shell-model.js';
 import { assistantNeeds } from '../shell/assistant-launcher-model.js';
 import type { AssistantMessage, AssistantState } from './assistant-model.js';
 import { replyText } from './assistant-reply-parts-model.js';
+import { OldData, type OldTranscript } from './assistant-history-import.js';
+
 /** The stored caption of a card from before typed yes; restored history shows that the card is gone instead. */
 export const ASSISTANT_PROPOSAL_CAPTION = 'Review this proposal. No action has been applied.';
 const RESTORED_PROPOSAL = 'This earlier request is no longer available. Ask again.';
@@ -21,19 +24,7 @@ const IMPORT_NOTICES = { 'unknown': "The previous request's outcome is unknown. 
 const IMPORT_NAMESPACE = 'relay-assistant-history-import';
 const OLD_KEY = 'relay-assistant-history:';
 const WATCH_SEEN_KEY = 'relay-assistant-watch-seen:';
-// The old tab history, read once for its forward conversion.
-const OldMessage = z.strictObject({ id: z.string().max(100), role: AssistantMessageRoleSchema, text: z.string().max(8000),
-  code: z.enum(Object.keys(ASSISTANT_FAILURES) as [AssistantFailureCode, ...AssistantFailureCode[]]).optional(),
-  sources: z.array(z.strictObject({ id: z.string().max(140), title: z.string().max(500), excerpt: z.string().max(4000), version: z.string().max(200) })).max(8).optional() });
-const OldTranscript = z.strictObject({ draft: z.string().max(4000), composer: z.string().max(4000), messages: z.array(OldMessage).max(200),
-  sequence: z.number().int().nonnegative(), interrupted: z.boolean(), proposalExpired: z.boolean() });
-const OldData = z.strictObject({ format: z.literal(1), profileId: z.uuid(),
-  chats: z.array(z.strictObject({ id: z.uuid(), title: z.string().min(1).max(200), minutes: z.number().nonnegative(), group: z.enum(['Today', 'Yesterday', 'Earlier']) })).max(20),
-  selected: z.string().max(100).optional(), transcripts: z.record(z.string(), OldTranscript),
-}).refine(value => new Set(value.chats.map(chat => chat.id)).size === value.chats.length
-  && (value.selected === undefined || value.chats.some(chat => chat.id === value.selected))
-  && Object.keys(value.transcripts).every(id => value.chats.some(chat => chat.id === id)));
-type OldData = z.infer<typeof OldData>;
+
 type Import = Extract<AssistantHistoryOperation, { operation: 'import' }>;
 
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;

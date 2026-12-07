@@ -4,10 +4,12 @@ import { FingerprintSchema, IsoInstantSchema, NodeIdSchema, PositiveIntSchema, R
   TaskIdSchema, WorkflowIdSchema, WriteIntentIdSchema } from "../../rules/identity/ids.js";
 import { FactProvenanceSchema } from "../workflow/checkpoint.js";
 import { RerunValueMappingSchema } from "../workflow/rerun-values.js";
-import { StepOmissionsSchema, OperationWritePhaseSchema } from "../workflow/step-omission.js";
+import { StepOmissionsSchema } from "../workflow/step-omission.js";
+import { OperationWritePhaseSchema } from "../task/contract-vocabulary.js";
 import { BrowserPresentationModeSchema, RunPrioritySchema } from "../run/envelope.js";
 import { WorkbookIdSchema } from "./workbooks.js";
 import { DurableWriteDispositionSchema } from "../write-safety/write-resolution.js";
+import { RunOutcomeSchema } from "../run/lifecycle-vocabulary.js";
 
 export const RerunValuesRequestSchema = z.strictObject({ runId: RunIdSchema, expectedVersion: PositiveIntSchema });
 const CompletionStateSchema = z.enum(["completed", "failed", "unfinished"]);
@@ -45,7 +47,7 @@ export const RerunValuesSnapshotSchema = z.strictObject({
   source: z.strictObject({
     runId: RunIdSchema, version: PositiveIntSchema, workflow: WorkflowIdSchema,
     descriptorVersion: PositiveIntSchema, contractFingerprint: FingerprintSchema,
-    outcome: z.enum(["done", "failed", "interrupted", "cancelled"]),
+    outcome: RunOutcomeSchema.extract(["done", "failed", "interrupted", "cancelled"]),
     /** How the source ran; a rerun keeps it, and is refused without a browser mode. */
     dryRun: z.boolean(), priority: RunPrioritySchema, browserMode: BrowserPresentationModeSchema.optional(),
   }),

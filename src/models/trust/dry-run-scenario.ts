@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TransactionSubjectMatchSchema } from "../events/types.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import {
   ErrorCodeSchema,
@@ -11,10 +12,10 @@ import {
 } from "../../rules/identity/ids.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
 import { sha256Hex } from "../../rules/validation/sha256.js";
-import { ObligationIdSchema } from "./evidence-obligations.js";
 import { DryRunSubjectLabelSchema } from "./dry-run-scenario-result.js";
-import { VerificationVerdictSchema, RunReceiptResultSchema, RunReceiptConfidenceSchema } from "./evidence.js";
 import { AlreadyPresentProofSourceSchema } from "../write-safety/write-resolution.js";
+import { DryRunReceiptExpectationSchema, LiveReadReceiptExpectationSchema } from "./dry-run-receipt-expectations.js";
+export { DryRunReceiptExpectationSchema, LiveReadReceiptExpectationSchema } from "./dry-run-receipt-expectations.js";
 
 /** What a manifest case's subject IS, across every workflow that has a dry-run pair; the vocabulary is one closed list because the runner, the corpus and the evaluator must agree. */
 export const DryRunSubjectKindSchema = z.enum([
@@ -34,11 +35,13 @@ export const DryRunSubjectKindSchema = z.enum([
     // `person-lookup` — the transaction-free `live-read` arm: one search by EID.
   "search-by-eid",
 ]);
+
 export const DryRunWriteSafetyCountsSchema = z.strictObject({
   writeIntents: z.number().int().nonnegative(),
   writeAttempts: z.number().int().nonnegative(),
   confirmedOperations: z.number().int().nonnegative(),
 });
+
 const CheckpointKeyPartSchema = z.enum([
   "workflow",
   "item",
@@ -58,26 +61,6 @@ export const DryRunGateExpectationSchema = z.strictObject({
   gate: NodeIdSchema,
   decision: slugSchema("dry-run gate decision must be kebab-case"),
   resolvedBy: slugSchema("dry-run gate resolver must be kebab-case"),
-});
-
-const ReceiptVerificationExpectationSchema = z.array(z.strictObject({
-  obligation: ObligationIdSchema,
-  verdict: VerificationVerdictSchema,
-  mandatory: z.boolean(),
-})).min(1);
-
-/** A rehearsal derives `partial` / `unknown`, never `verified`. */
-export const DryRunReceiptExpectationSchema = z.strictObject({
-  result: RunReceiptResultSchema.extract(["partial", "done-with-warnings", "failed", "cancelled"]),
-  confidence: RunReceiptConfidenceSchema.exclude(["verified"]),
-  verification: ReceiptVerificationExpectationSchema,
-});
-
-/** A transaction-free live read previews no write, so its receipt may truthfully reach `verified-done` / `verified` when its task evidence supports that verdict. */
-export const LiveReadReceiptExpectationSchema = z.strictObject({
-  result: RunReceiptResultSchema,
-  confidence: RunReceiptConfidenceSchema,
-  verification: ReceiptVerificationExpectationSchema,
 });
 
 export const DryRunTerminalExpectationSchema = z.discriminatedUnion("lifecycle", [
@@ -100,7 +83,7 @@ export const DryRunTerminalExpectationSchema = z.discriminatedUnion("lifecycle",
 export const DryRunPreviewExpectationSchema = z.discriminatedUnion("outcome", [
   z.strictObject({
     outcome: z.literal("would-prepare"),
-    subject: z.enum(["match", "not-observed"]),
+    subject: TransactionSubjectMatchSchema.exclude(["mismatch", "unscoped"]),
     staged: z.boolean(),
   }),
   z.strictObject({

@@ -1,4 +1,9 @@
-import { OperationChildResultIdentitySchema, OperationChildResultReferenceSchema, OperationInputLineageSchema, SnapshotWorkflowValueReferenceSchema, DeclaredActionReasonSchema, ActionProtectionRefusalReasonSchema, DeclaredActionStateSchema, ActionProducerInputStateSchema, ObservedDataDirectionSchema } from "../workflow/operation-action-identity.js";
+import {
+  OperationChildResultIdentitySchema, OperationChildResultReferenceSchema, OperationInputLineageSchema,
+  SnapshotWorkflowValueReferenceSchema, DeclaredActionReasonSchema,
+  ActionProtectionRefusalReasonSchema, DeclaredActionStateSchema, ActionProducerInputStateSchema,
+  ObservedDataDirectionSchema,
+} from "../workflow/operation-action-identity.js";
 import { z } from "zod";
 import { DataObservationOriginsSchema } from "./data-observation-origin.js";
 import { ConfirmedActionEventSchema } from "./confirmed-action.js";
@@ -6,11 +11,10 @@ import { DiagnosticSafetyVersionSchema } from "../trust/failure.js";
 import { DataClassificationSchema, refineLocalEvidenceTransformPair } from "../../rules/redaction/redaction-policy.js";
 import { RunRecoveryModeSchema, RunPrioritySchema } from "../run/envelope.js";
 import { ProtectedInputBindingSchema, PublicProtectedInputMarkerSchema } from "../write-safety/protected-input.js";
-import { TerminalNotRunReasonSchema } from "../run/result.js";
-import { RequeueCauseSchema } from "../run/record.js";
 import { BrowserSystemIdSchema } from "../../rules/identity/ids.js";
-import { RowShapeSchema } from "../workflow/presentation.js";
 import { RuntimeInstanceSchema } from "../config/instance.js";
+import { TerminalNotRunReasonSchema, RequeueCauseSchema, SpanOutcomeWireSchema } from "../run/lifecycle-vocabulary.js";
+import { RowShapeSchema } from "../workflow/presentation-vocabulary.js";
 
 export const RunActionKindSchema = z.enum(["opened", "clicked", "typed", "selected", "checked", "set", "cleared", "pressed", "read", "computed", "verified", "branched", "joined", "gated", "delegated", "session", "screenshot"]);
 export const WorkerExecutionSpanKindSchema = z.enum(["worker", "browser"]);
@@ -20,7 +24,6 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const HEX64_PATTERN = /^[0-9a-f]{64}$/;
 const TRACE_PATTERN = /^[a-z0-9]{2,4}-(?:[01][0-9]|2[0-3])[0-5][0-9][0-5][0-9]-[0-9a-f]{4}$/;
-/** `TaskIdSchema`'s grammar, restated (this leaf imports nothing but zod). */
 const TASK_ID_PATTERN =
   /^(?:(?:ucpath|crm|onbase|kuali|servicenow|i9|new-kronos|old-kronos|sharepoint|extraction|normalization|ocr|roster|workbooks)|workflow:[a-z0-9]+(?:-[a-z0-9]+)*)\/[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** `ContractFieldPathSchema`'s grammar, restated. */
@@ -46,10 +49,6 @@ const JsonValueWireSchema: z.ZodType<unknown> = z.lazy(() => z.union([
   z.record(z.string(), JsonValueWireSchema),
 ]));
 
-/** Ref dashboard-surfaces's outcome union; `skipped` is a task-span outcome. */
-export const SpanOutcomeWireSchema = z.enum([
-  "done", "failed", "cancelled", "discarded", "skipped", "interrupted", "superseded",
-]);
 export type SpanOutcomeWire = z.infer<typeof SpanOutcomeWireSchema>;
 
 const BaseFields = {

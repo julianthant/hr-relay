@@ -1,7 +1,10 @@
 import { LogAppendReceiptSchema } from "../../storage/events/log-mutations.js";
 import { z } from "zod";
 import { WorkerRefusalStandingSchema } from "../../../models/preflight/preflight-contract.js";
-import { WorkerBrowserObservationSchema, WorkerSetupRefusalCodeSchema, WorkerWaitActivitySchema, WorkerBrowserCommandKindSchema } from "../../../models/run/worker-control.js";
+import {
+  WorkerBrowserObservationSchema, WorkerSetupRefusalCodeSchema, WorkerWaitActivitySchema,
+  WorkerBrowserCommandKindSchema,
+} from "../../../models/run/worker-control.js";
 import { ErrorCatalogCodeSchema } from "../../../models/failures/error-catalog.js";
 import { BrowserSessionIdSchema, BrowserSystemIdSchema, IsoInstantSchema, RunIdSchema, WorkerIdSchema } from "../../../rules/identity/ids.js";
 import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
@@ -58,8 +61,6 @@ export const WorkerChildMessageSchema = z.discriminatedUnion("kind", [
 ]);
 export type WorkerChildMessage = z.infer<typeof WorkerChildMessageSchema>;
 
-export const WorkerDirectiveSchema = z.enum(["run", "pause"]);
-export type WorkerDirective = z.infer<typeof WorkerDirectiveSchema>;
 
 const requestIdentity = { requestId: z.uuid(), sequence: z.number().int().positive() };
 export const WorkerStopReasonSchema = z.enum(["operator", "shutdown", "logout", "reset", "remove", "fault", "idle"]);

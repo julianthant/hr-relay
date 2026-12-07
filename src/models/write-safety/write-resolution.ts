@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-export const ParkedWriteResolutionDecisionSchema = z.enum(["present", "absent"]);
 export const VerifiedWriteDispositionSchema = z.enum(["committed", "already-present"]);
 export const TerminationReceiptDispositionSchema = z.enum([...VerifiedWriteDispositionSchema.options, "operator-asserted"]);
 export const DurableWriteDispositionSchema = z.enum(["committed", "observed-present"]);

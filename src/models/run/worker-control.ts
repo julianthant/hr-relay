@@ -3,6 +3,9 @@ import { bindErrorOrigin } from "../failures/error-origins.js";
 import { BrowserSessionIdSchema, BrowserSystemIdSchema, FingerprintSchema, IsoInstantSchema, PositiveIntSchema, WorkerIdSchema } from "../../rules/identity/ids.js";
 import { BrowserPresentationModeSchema } from "./envelope.js";
 
+export const WorkerStandingPhaseSchema = z.enum(["starting", "running", "idle", "waiting", "paused", "failed"]);
+export const WorkerDirectiveSchema = z.enum(["run", "pause"]);
+export type WorkerDirective = z.infer<typeof WorkerDirectiveSchema>;
 export const WorkerWaitActivitySchema = z.enum(["acquiring", "authenticating", "closing"]);
 export const WorkerHeldReasonSchema = z.enum(["exit-unobserved", "kill-undelivered"]);
 export const WorkerMemberStateSchema = z.enum(["starting", "running", "stopping", "exited"]);

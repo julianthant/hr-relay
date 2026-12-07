@@ -1,4 +1,5 @@
 /** Contact normalization advice retains its rule/provider provenance for operator review. */
+import { EvidenceTransformSchema } from "../../../rules/redaction/redaction-policy.js";
 import { z } from "zod";
 import { IsoInstantSchema, ProviderCapabilityIdSchema, taskId } from "../../../rules/identity/ids.js";
 import { CanonicalRelationshipSchema, ContactFieldIdSchema, NormalizationRuleIdSchema } from "../../../rules/normalization/contact-rules.js";
@@ -33,7 +34,7 @@ export const RedactedContactValueSchema = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("transformed"),
     classification: DataClassificationSchema,
-    transform: z.enum(["digest", "last4", "basename", "count"]),
+    transform: EvidenceTransformSchema.exclude(["drop", "allow"]),
     value: z.union([z.string(), z.number().int().nonnegative()]),
   }),
   z.strictObject({

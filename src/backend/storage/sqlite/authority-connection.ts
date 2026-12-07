@@ -1,10 +1,11 @@
 import type { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
-import { CHANGE_TRACKING_TABLES, RUN_SEARCH_FTS_TABLES, AuthorityTableNameSchema, ProjectionTableNameSchema, type TableName, AuthorityTableClassificationSchema } from "../../../models/config/authority.js";
+import { CHANGE_TRACKING_TABLES, RUN_SEARCH_FTS_TABLES, AuthorityTableNameSchema, ProjectionTableNameSchema, type TableName } from "../../../models/config/authority.js";
 import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { CHANGE_LOG_SCHEMA_VERSION } from "./authority-change-log.js";
 import { RUN_SEARCH_FTS_SCHEMA_VERSION } from "./run-search-fts.js";
+import { AuthorityTableClassificationSchema } from "../../../models/storage/storage-vocabulary.js";
 
 export const AuthorityDatabaseOpenModeSchema = z.enum([
   "read-write",

@@ -21,7 +21,10 @@ import {
   deriveIdempotencyKeyDigest,
 } from "../write-safety/write-safety.js";
 import { RuntimeInstanceSchema } from "../../models/config/instance.js";
-import { WriteCompletionKindSchema as LedgerCompletionKindSchema, CommittedWriteProofSourceSchema as LedgerProofSourceSchema } from "../../models/write-safety/write-resolution.js";
+import {
+  WriteCompletionKindSchema,
+  CommittedWriteProofSourceSchema,
+} from "../../models/write-safety/write-resolution.js";
 
 const OptionalSubjectEvidenceSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("absent") }),
@@ -42,8 +45,8 @@ export const LedgerEntryPayloadSchema = z.strictObject({
   writeIntentId: WriteIntentIdSchema,
   intentGeneration: PositiveIntSchema,
   proof: SchemaBoundCanonicalValueSchema,
-  completionKind: LedgerCompletionKindSchema,
-  proofSource: LedgerProofSourceSchema,
+  completionKind: WriteCompletionKindSchema,
+  proofSource: CommittedWriteProofSourceSchema,
   bindingProofDigest: FingerprintSchema,
   subject: OptionalSubjectEvidenceSchema,
   runId: RunIdSchema,

@@ -14,7 +14,7 @@ import {
 import { RunPrioritySchema } from "../run/envelope.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
 import { DashboardWireVersionSchema } from "./primitives.js";
-import { RowShapeSchema as RunShapeSchema } from "../workflow/presentation.js";
+import { RowShapeSchema } from "../workflow/presentation-vocabulary.js";
 export const CrossDateSearchEvidenceFacetSchema = z.enum(["receipt", "failure", "diagnostic", "none"]);
 export const CrossDateSearchScopeSchema = z.enum(["all", "run", "trace", "workflow", "subject", "actor"]);
 export const CROSS_DATE_SEARCH_PAGE_LIMIT = 50;
@@ -23,9 +23,10 @@ export const CROSS_DATE_SEARCH_QUERY_LIMIT = 160;
 /** Registered/historical workflows and supported metadata only. */
 export const CrossDateSearchWorkflowFacetSchema = WorkflowIdSchema;
 export const CrossDateSearchStateFacetSchema = z.enum(["queued", "claimed", "validating", "running", "parked-gate", "parked-write", "done", "failed", "cancelled", "discarded", "superseded", "interrupted"]);
-export const CrossDateSearchShapeFacetSchema = RunShapeSchema;
+export const CrossDateSearchShapeFacetSchema = RowShapeSchema;
 export const CrossDateSearchDryRunFacetSchema = z.boolean();
 export const CrossDateSearchSystemFacetSchema = BrowserSystemIdSchema;
+
 export const CrossDateSearchFacetsSchema = z.strictObject({
   workflow: CrossDateSearchWorkflowFacetSchema.optional(),
   day: z.iso.date().optional(),
@@ -120,7 +121,6 @@ export const CrossDateSearchMatchSchema = z.strictObject({
 });
 export type CrossDateSearchMatch = z.infer<typeof CrossDateSearchMatchSchema>;
 
-/** The one rank vocabulary shared by authority selection and wire validation. */
 export const CROSS_DATE_SEARCH_MATCH_ORDER: readonly CrossDateSearchMatch[] = deepFreeze(
   (["exact", "prefix", "contains"] as const).flatMap(strength =>
     (["run", "trace", "workflow", "subject", "actor"] as const).map(field => ({ field, strength }))),

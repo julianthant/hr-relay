@@ -27,7 +27,7 @@ import type { DelegationEdgeId, FailureId, ItemId, NodeId, RunId, StableRecordId
 import type { RetryPolicy } from "../sessions/session.js";
 import type { DelegationPolicy } from "./delegation-policy.js";
 import type { NodeCondition } from "./node-condition.js";
-import { DelegationCancellationActorSchema } from "./delegation-policy.js";
+import { DelegationCancellationSchema } from "./delegation-policy.js";
 
 /** The proof type a commit contract's completion arm produces. */
 export type ProofOf<C extends AnyCommitTaskContract> =
@@ -71,6 +71,7 @@ export interface ExternalGateSource<EventSchema extends z.ZodType> {
   readonly event: EventSchema;
   readonly correlationKey: string;
 }
+
 export const GraphNodeKindSchema = z.enum([
   "task", "transaction", "branch", "parallel", "child-run", "gate",
 ]);
@@ -233,8 +234,7 @@ export function childRunOutcomeSchema<ResultSchema extends z.ZodType>(result: Re
     z.strictObject({
       state: z.literal("cancelled"),
       ...identity,
-      reason: z.string().min(1),
-      cancelledBy: DelegationCancellationActorSchema,
+      ...DelegationCancellationSchema.shape,
     }),
     z.strictObject({
       state: z.literal("blocked"),

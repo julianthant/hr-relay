@@ -23,3 +23,8 @@ export type ChildCancelPolicy = z.infer<typeof ChildCancelPolicySchema>;
 export type ChildRetryPolicy = z.infer<typeof ChildRetryPolicySchema>;
 export type ChildVisibility = z.infer<typeof ChildVisibilitySchema>;
 export type DelegationPolicy = z.infer<typeof DelegationPolicySchema>;
+
+export const DelegationCancellationSchema = z.strictObject({
+  reason: z.string().min(1),
+  cancelledBy: DelegationCancellationActorSchema,
+});

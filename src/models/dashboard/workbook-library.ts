@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../failures/error-catalog.js";
 import { IsoInstantSchema, RunIdSchema, WorkflowIdSchema, DateOnlySchema, CommandIdSchema } from "../../rules/identity/ids.js";
-import { WorkbookIdSchema, WorkbookRevisionSchema, WorkbookMetadataSchema, WorkbookTypeSchema, EditableWorkbookWireSchema, WorkbookLinkSchema, WorkbookImportRequestSchema } from "./workbooks.js";
+import { WorkbookIdSchema, WorkbookRevisionSchema, WorkbookMetadataSchema, WorkbookTypeSchema, EditableWorkbookWireSchema, WorkbookLinkSchema, WorkbookImportRequestSchema, WorkbookMappedBasisSchema } from "./workbooks.js";
 import { SPREADSHEET_FIELDS } from "../fields/workbook-fields.js";
 import { WorkbookRowSubjectSchema } from "../processing/workbooks/read-result.js";
 export const WorkbookSourceSelectionSchema = z.strictObject({
@@ -62,7 +62,7 @@ const WorkbookCoverageSchema = z.strictObject({
   missingFields: z.array(KnownWorkbookFieldSchema), duplicateFields: z.array(KnownWorkbookFieldSchema),
 });
 export const WorkbookMappedFieldSchema = z.strictObject({ fieldId: z.string().min(1),
-  column: z.number().int().nonnegative(), basis: z.enum(["header", "values", "manual"]) });
+  column: z.number().int().nonnegative(), basis: WorkbookMappedBasisSchema.exclude(["unmapped"]) });
 export function workbookFieldCoverage(requiredFields: readonly string[], mappedFields: readonly string[]) {
   const missingFields = requiredFields.filter(field => !mappedFields.includes(field));
   const duplicateFields = requiredFields.filter(field => mappedFields.filter(mapped => mapped === field).length > 1);

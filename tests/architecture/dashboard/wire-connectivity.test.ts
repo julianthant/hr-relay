@@ -29,7 +29,7 @@ ParkedWriteDetailWireSchema,
 ParkedWriteSubjectEvidenceSchema,
 RunDetailSectionResponseSchema,
 } from "../../../src/models/dashboard/run-detail.js";
-import { RunPrioritySchema, RunPrioritySchema as QueuePrioritySchema } from "../../../src/models/run/envelope.js";
+import { RunPrioritySchema } from "../../../src/models/run/envelope.js";
 import { RunOutcomeSchema,RunRecordSchema,RunStateSchema,type RunRecord } from "../../../src/models/run/record.js";
 import { deriveDiagnosticContentDigest } from "../../../src/models/trust/diagnostic-capture.js";
 import { DiagnosticBundleSchema } from "../../../src/models/trust/diagnostic.js";
@@ -614,7 +614,7 @@ describe("wire connectivity — declared arms, served arms, and the manifest bet
         // The browser-safe scheduling enum must match the server contract without importing its Node dependencies.
         name: "run priority",
         durable: RunPrioritySchema,
-        wire: QueuePrioritySchema,
+        wire: RunPrioritySchema,
       },
     ] as const;
 

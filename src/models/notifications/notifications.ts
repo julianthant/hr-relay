@@ -9,8 +9,11 @@ import {
   PositiveIntSchema,
   RunIdSchema,
 } from "../../rules/identity/ids.js";
-export const NotificationChannelSchema = z.enum(["ping", "inbox"]);
-export const NotificationReadStateSchema = z.enum(["unread", "read"]);
+import { NotificationChannelSchema, NotificationReadStateSchema } from "./notification-vocabulary.js";
+import { NotificationSnoozeSchema } from "./notification-state.js";
+export { NotificationStateRequestSchema } from "./notification-state.js";
+
+
 export const NotificationTriggerSchema = z.enum([
   "failed",
   "gate-waiting",
@@ -21,6 +24,7 @@ export const NotificationTriggerSchema = z.enum([
   "backfill-gap",
   "command",
 ]);
+
 const NotificationLinkSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("run"), runId: RunIdSchema }),
   z.strictObject({ kind: z.literal("failure"), failureId: FailureIdSchema, runId: RunIdSchema }),
@@ -28,11 +32,6 @@ const NotificationLinkSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("recovery"), commandId: CommandIdSchema }),
   z.strictObject({ kind: z.literal("command-result"), commandId: CommandIdSchema }),
   z.strictObject({ kind: z.literal("bulk-result"), bulkCommandId: CommandIdSchema }),
-]);
-
-const NotificationSnoozeSchema = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("not-snoozed") }),
-  z.strictObject({ state: z.literal("snoozed"), until: IsoInstantSchema }),
 ]);
 
 export const NotificationRecordSchema = z.strictObject({
@@ -110,16 +109,6 @@ export const NotificationFoldRequestSchema = z.strictObject({
   seenAt: IsoInstantSchema,
   title: z.string().min(1).max(160),
   summary: z.string().min(1).max(1_000),
-});
-
-export const NotificationStateRequestSchema = z.strictObject({
-  notificationId: NotificationIdSchema,
-  expectedVersion: PositiveIntSchema,
-  status: NotificationReadStateSchema,
-  snooze: NotificationSnoozeSchema,
-  /** Present only to clear the row; otherwise the row keeps its clearedAt. */
-  clearedAt: IsoInstantSchema.optional(),
-  updatedAt: IsoInstantSchema,
 });
 
 export const NotificationRecordOutcomeSchema = z.discriminatedUnion("state", [

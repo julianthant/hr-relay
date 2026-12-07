@@ -16,7 +16,10 @@ import { CanonicalCrashRecoveryRequestSchema, type RunClaimToken } from "../../.
 import type { DelegationPlan } from "../../../models/workflow/delegation.js";
 import type { AnyWorkflowRef } from "../../../models/workflow/graph.js";
 import { retainedRunProtectedBindings,valueFreeProtectedData } from "../../../models/write-safety/protected-input.js";
-import { RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandFenceSchema, RunLifecycleCommandRecordSchema } from "../../../rules/commands/commands.js";
+import {
+  RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandFenceSchema,
+  RunLifecycleCommandRecordSchema,
+} from "../../../rules/commands/commands.js";
 import { deriveItemId,deriveTraceId,lifecycleCommandId,type IdFactory } from "../../../rules/identity/identifiers.js";
 import {
 CommandIdSchema,

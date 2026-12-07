@@ -7,7 +7,7 @@ import { RunIdSchema, IsoInstantSchema, FingerprintSchema } from "../../rules/id
 import { RunRecordSchema, RunLifecycleSchema } from "./record.js";
 import { QueueParentSchema } from "../dashboard/queue-parent.js";
 import { RunPrioritySchema } from "./envelope.js";
-import { RowShapeSchema } from "../workflow/presentation.js";
+import { RowShapeSchema } from "../workflow/presentation-vocabulary.js";
 
 export const DelegationWaitStateSchema = z.strictObject({ nodeId: z.string().min(1), state: z.enum(["running", "blocked"]) });
 export type DelegationWaitState = z.infer<typeof DelegationWaitStateSchema>;

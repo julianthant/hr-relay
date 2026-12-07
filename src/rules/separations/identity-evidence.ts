@@ -1,4 +1,5 @@
 import { SeparationsProtectedInputBindingsSchema, type ProtectedInputBinding } from "../../models/write-safety/protected-input.js";
+import { IdentityApprovalShapeSchema } from "../../models/workflows/separations/identity-approval-choice.js";
 /** The identity-approval **decision packet** — everything needed to decide without leaving the dashboard, as a pure fold over facts the run already read. */
 import { z } from "zod";
 import { canonicalJsonStringify } from "../validation/canonical-json.js";
@@ -24,6 +25,7 @@ import { UcpathEmployeeStatusSchema } from "../../models/systems/ucpath/search-p
 /** Retain the source of the EID being checked. */
 export const IdentityEidSourceSchema = z.enum(["document-eid", "canonical-eid", "name-resolved", "operator-entered"]);
 type IdentityEidSource = z.infer<typeof IdentityEidSourceSchema>;
+
 const IdentityCandidateSchema = z.strictObject({
   eid: EidSchema,
   name: z.string().min(1),
@@ -76,11 +78,6 @@ const IdentityNameSearchSchema = z.discriminatedUnion("status", [
   }),
 ]);
 
-export const IdentityApprovalShapeSchema = z.enum([
-  "one-click",
-  "choose-a-candidate",
-  "type-the-eid",
-]);
 type IdentityApprovalShape = z.infer<typeof IdentityApprovalShapeSchema>;
 
 export const IdentityEvidencePacketSchema = z.strictObject({

@@ -1,34 +1,18 @@
-import { PublicTransactionKeyDigestSchema } from "../write-safety/protected-input.js";
 import { z } from "zod";
 import {
-  ActorIdSchema,
-  ArtifactIdSchema,
-  BrowserSystemIdSchema,
-  CommandIdSchema,
-  ErrorCodeSchema,
-  EvidenceEntryIdSchema,
-  EvidenceReceiptIdSchema,
-  EvidenceRefSchema,
-  FailureIdSchema,
-  FingerprintSchema,
-  GateIdSchema,
-  IsoInstantSchema,
-  PositiveIntSchema,
-  RunIdSchema,
-  TaskIdSchema,
-  TraceIdSchema,
-  WorkflowIdSchema,
+  ActorIdSchema, ArtifactIdSchema, CommandIdSchema, ErrorCodeSchema, EvidenceEntryIdSchema,
+  EvidenceReceiptIdSchema, EvidenceRefSchema, FailureIdSchema, FingerprintSchema, GateIdSchema,
+  IsoInstantSchema, PositiveIntSchema, RunIdSchema, TaskIdSchema, TraceIdSchema, WorkflowIdSchema,
   WriteBindingProofIdSchema,
 } from "../../rules/identity/ids.js";
 import { RedactedFieldSchema } from "../../rules/redaction/redaction.js";
 import { TimelineCategoryKeySchema } from "../workflow/presentation.js";
 import { WriteStateSchema } from "./failure.js";
 import { GateDecisionOutcomeSchema } from "./gate-decisions.js";
-import { WriteProofSourceSchema, WriteCompletionKindSchema } from "../write-safety/write-resolution.js";
 import { GateSourceKindSchema } from "../workflow/gates.js";
-export const VerificationVerdictSchema = z.enum(["verified", "present", "absent", "unknown", "ambiguous"]);
-export const RunReceiptResultSchema = z.enum(["verified-done", "done-with-warnings", "failed", "cancelled", "partial"]);
-export const RunReceiptConfidenceSchema = z.enum(["verified", "partial", "unknown"]);
+import { VerificationVerdictSchema, RunReceiptResultSchema, RunReceiptConfidenceSchema } from "./receipt-vocabulary.js";
+import { ActionWriteProofSchema } from "./action-write-proof.js";
+export { ActionWriteProofSchema, type ActionWriteProof } from "./action-write-proof.js";
 const EvidenceSourceSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("input"), inputFingerprint: FingerprintSchema }),
   z.strictObject({ kind: z.literal("system"), taskId: TaskIdSchema, observedAt: IsoInstantSchema }),
@@ -72,10 +56,12 @@ const EvidenceFactFields = {
   mandatory: z.boolean(),
   source: EvidenceSourceSchema,
 } as const;
+
 export const EvidenceFactSchema = z.discriminatedUnion("state", [
   z.strictObject({ ...EvidenceFactFields, state: z.literal("satisfied"), value: RedactedFieldSchema }),
   z.strictObject({ ...EvidenceFactFields, state: z.literal("unresolved"), reason: z.string().min(1) }),
 ]);
+
 export const DecisionEvidenceSchema = z.strictObject({
   id: EvidenceEntryIdSchema,
     /* The assertion arm adds its own closed kind: it is not a `branch` (no controller chose anything) and emphatically not a `gate` (nobody approved an observation). */
@@ -85,16 +71,6 @@ export const DecisionEvidenceSchema = z.strictObject({
   evidence: z.array(EvidenceRefSchema).min(1),
 });
 
-/** What PROVED a commit — the fenced write's durable completion evidence, carried BESIDE the action it proves; every field is read from a durable authority row or the contract's own declaration. */
-export const ActionWriteProofSchema = z.strictObject({
-  system: BrowserSystemIdSchema,
-  idempotencyKeyDigest: PublicTransactionKeyDigestSchema,
-  completion: WriteCompletionKindSchema,
-  proofSource: WriteProofSourceSchema,
-  values: z.array(RedactedFieldSchema).min(1),
-  recordedAt: IsoInstantSchema,
-});
-export type ActionWriteProof = z.infer<typeof ActionWriteProofSchema>;
 export const ActionEvidenceSchema = z.strictObject({
   id: EvidenceEntryIdSchema,
   taskId: TaskIdSchema,
@@ -115,6 +91,7 @@ export const ActionEvidenceSchema = z.strictObject({
     context.addIssue({ code: "custom", path: ["proved"], message: "only a commit action proves a write; a read or prepare carries no completion proof" });
   }
 });
+
 export const VerificationEvidenceSchema = z.strictObject({
   id: EvidenceEntryIdSchema,
   obligation: z.string().regex(/^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/),
@@ -126,6 +103,7 @@ export const VerificationEvidenceSchema = z.strictObject({
     context.addIssue({ code: "custom", path: ["evidence"], message: "verified obligations require evidence" });
   }
 });
+
 export const ReuseEvidenceSchema = z.strictObject({
   id: EvidenceEntryIdSchema,
   kind: z.enum(["fresh-live", "checkpoint", "corrected", "prior-proof"]),

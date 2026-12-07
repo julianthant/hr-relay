@@ -1,7 +1,9 @@
 import { z } from "zod";
-import { AuthorityTableNameSchema, ProjectionTableNameSchema, RETIRED_WORKBOOK_TABLES, AuthorityTableClassificationSchema } from "../../../models/config/authority.js";
+import { AuthorityTableNameSchema, ProjectionTableNameSchema, RETIRED_WORKBOOK_TABLES } from "../../../models/config/authority.js";
 import { ConfigSnapshotIdSchema, FingerprintSchema, ItemIdSchema, IsoInstantSchema, PositiveIntSchema, RunIdSchema, TraceIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
-import { InstanceSelectionSchema, RunPrioritySchema } from "../../../models/run/envelope.js";
+import {
+  InstanceSelectionSchema, RunPrioritySchema,
+} from "../../../models/run/envelope.js";
 import { AUTHORITY_APPLICATION_ID, BOUND_AUTHORITY_SCHEMA_VERSIONS, CURRENT_AUTHORITY_SCHEMA_VERSION, RECOGNIZED_AUTHORITY_SCHEMA_VERSIONS, SUPPORTED_STOPPED_AUTHORITY_SCHEMA_VERSIONS, UNBOUND_PREDECESSOR_AUTHORITY_SCHEMA_VERSIONS } from "../../../models/config/authority-schema-versions.js";
 import {
   AuthorityInspectionSummarySchema,
@@ -24,7 +26,8 @@ import {
 } from "../../../models/storage/storage-status.js";
 import { LOG_DATABASE_CUTOVER_VERSION, RETIRED_STATE_LOG_TABLES, WORKER_CUSTODY_DROPPED_TABLES } from "./migrations.js";
 import { RETIRED_ASSISTANT_GRANT_TABLE } from "./assistant-grant-retirement.js";
-import { RowShapeSchema as RunShapeSchema } from "../../../models/workflow/presentation.js";
+import { AuthorityTableClassificationSchema } from "../../../models/storage/storage-vocabulary.js";
+import { RowShapeSchema } from "../../../models/workflow/presentation-vocabulary.js";
 
 const NonNegativeIntSchema = z.number().int().nonnegative();
 const BackupSchemaVersionSchema = z.literal(RECOGNIZED_AUTHORITY_SCHEMA_VERSIONS);
@@ -160,7 +163,7 @@ export const SpanAuthorityRunRootSchema = z.strictObject({
   traceId: TraceIdSchema,
   spanPath: z.string().min(1),
   parentRunId: RunIdSchema.optional(),
-  shape: RunShapeSchema,
+  shape: RowShapeSchema,
   priority: RunPrioritySchema,
   dryRun: z.boolean(),
   retryOf: RunIdSchema.optional(),

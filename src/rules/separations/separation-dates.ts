@@ -39,6 +39,7 @@ export const TimecardWindowSchema = z.strictObject({
   end: SeparationDateSchema,
 });
 type TimecardWindow = z.infer<typeof TimecardWindowSchema>;
+
 export const SeparationPlanSchema = z.strictObject({
   documentNumber: z.string().min(1),
   /** `Last, First` exactly as the separation form renders it. */
@@ -63,7 +64,6 @@ const SeparationPlanResolutionSchema = z.discriminatedUnion("state", [
 ]);
 type SeparationPlanResolution = z.infer<typeof SeparationPlanResolutionSchema>;
 
-/** Where a reconciled date came from — the wording a Kuali comment names as its authority. */
 export const SeparationDateSourceSchema = z.enum(["kronos-timesheet", "operator"]);
 type SeparationDateSource = z.infer<typeof SeparationDateSourceSchema>;
 

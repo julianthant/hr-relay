@@ -52,7 +52,7 @@ import { projectRunTimeline } from "../../../workflow-kit/workflow-definition.js
 import { RunPanelBatchIdsSchema, RunPanelBatchSchema } from "../../../models/dashboard/run-panel-batch.js";
 import { withOperationProof } from "../../storage/configuration/credential-safe-file.js";
 import { hasRunDetailReadLane, LanePanelSchema, LanePanelsSchema, PANEL_SECTIONS, readWholePanelLogs, requestRunRead } from "./run-detail/read-lane.js";
-import { RunDetailSectionSchema as SectionNameSchema } from "../../../models/dashboard/primitives.js";
+import { RunDetailSectionSchema } from "../../../models/dashboard/primitives.js";
 
 export { bindRunDetailReadLane, readRunAttemptHistoryBody } from "./run-detail/read-lane.js";
 export { availableSections } from "./run-detail/availability.js";
@@ -561,7 +561,7 @@ export async function readRunLogSearchBody(deps: RunDetailQueryDeps, runId: stri
 export async function readRunSectionBody(deps: RunDetailQueryDeps, runId: string, sectionInput: string,
   cursor?: string, signal?: AbortSignal, tab?: string): Promise<string> {
   RunIdSchema.parse(runId);
-  const section = SectionNameSchema.parse(sectionInput);
+  const section = RunDetailSectionSchema.parse(sectionInput);
   const body = section === "captures" ? undefined : await requestRunRead(deps, {
     kind: "section", runId, section, ...(cursor === undefined ? {} : { cursor }),
   }, signal, tab);

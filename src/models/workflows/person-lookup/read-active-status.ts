@@ -3,7 +3,7 @@ import { z } from "zod";
 import { taskId } from "../../../rules/identity/ids.js";
 import { defineTaskContract } from "../../task/task-contract.js";
 import { PersonLookupInput } from "./input.js";
-import { ResolvedIdentitySchema, PersonLookupCrmStateSchema } from "./read-resolved-identity.js";
+import { ResolvedIdentitySchema } from "./read-resolved-identity.js";
 import { SearchPersonOrgOutputSchema } from "../../systems/ucpath/search-person-org.js";
 import { SearchPersonMatchOutputSchema } from "../../systems/ucpath/search-person-match.js";
 
@@ -11,7 +11,7 @@ export const PersonLookupUcpathStateSchema = z.enum(["Found", "Not found"]);
 
 export const PersonLookupDetailSchema = z.strictObject({
   search: z.string(), name: z.string().nullable(), eid: z.string().nullable(), department: z.string().nullable(),
-  hrStatus: z.string().nullable(), ucpath: PersonLookupUcpathStateSchema, crm: PersonLookupCrmStateSchema,
+  hrStatus: z.string().nullable(), ucpath: PersonLookupUcpathStateSchema, crm: ResolvedIdentitySchema.shape.crmState,
   startDate: z.string().nullable(), endDate: z.string().nullable(), terminationReason: z.string().nullable(),
   foundInUcpath: z.boolean().nullable(), matchedEid: z.string().nullable(), matchedName: z.string().nullable(),
 });

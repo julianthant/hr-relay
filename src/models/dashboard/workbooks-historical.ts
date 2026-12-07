@@ -4,7 +4,7 @@ import { schemaBoundValueSchema, type SchemaBoundCanonicalValue } from "../valid
 import { z } from "zod";
 import { FingerprintSchema, IsoInstantSchema, RunIdSchema } from "../../rules/identity/ids.js";
 
-export const WorkbookReferenceRowStateSchema = z.enum(["matched", "missing", "ambiguous"]);
+import { WorkbookReferenceRowStateSchema } from "./workbook-vocabulary.js";
 
 export const HISTORICAL_WORKBOOK_SCHEMA_HASHES = Object.freeze({
   keyed: FingerprintSchema.parse("bb13aafcb41e28b291bd51f4b9a803f6fabcbd71a6b92cf2a036a3d0c1cc6bac"),

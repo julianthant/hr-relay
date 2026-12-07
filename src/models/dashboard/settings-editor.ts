@@ -6,7 +6,10 @@ import { isRetiredSettingsPath, SettingsPatchSchema, SettingsRuntimeStatusSchema
 import { HostConfigFactsSchema } from "../config/host-display.js";
 import { PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsNameSchema, ProtectedSettingsReadbackSchema, ProtectedStoreEntriesSchema } from "../config/protected-settings.js";
 import { FingerprintSchema, PositiveIntSchema } from "../../rules/identity/ids.js";
-import { EditableSettingsSectionIdSchema, SettingsControlSchema, deploymentLeafSchema, catalogKeyForEditorPath, settingsControlFor, settingsSectionFor } from "./settings-catalog.js";
+import {
+  EditableSettingsSectionIdSchema, SettingsControlSchema, deploymentLeafSchema,
+  catalogKeyForEditorPath, settingsControlFor, settingsSectionFor, ScalarSettingsControlKindSchema,
+} from "./settings-catalog.js";
 import { ConfigProvenanceSchema } from "../config/provenance.js";
 export { EditableSettingsPathSchema, EditableSettingsSectionIdSchema } from "./settings-catalog.js";
 export type { EditableSettingsPath, EditableSettingsSectionId } from "./settings-catalog.js";
@@ -20,7 +23,7 @@ const requiredEditorMembership = new Set(requiredEditorKeys);
 export const EditableSettingsLeafWireSchema = z.strictObject({
   path: z.string().min(1),
   catalogKey: z.string().min(1),
-  input: z.enum(["text", "number", "boolean", "date", "path", "url", "object", "models"]),
+  input: z.enum([...ScalarSettingsControlKindSchema.options, "object", "models"]),
   control: SettingsControlSchema,
   label: z.string().min(1), description: z.string().min(1),
   effectiveValue: EditorValueSchema.optional(), activeValue: EditorValueSchema.optional(),

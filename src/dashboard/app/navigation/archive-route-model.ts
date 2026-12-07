@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { RunOutcomeSchema } from "../../../models/run/record.js";
+import { RunOutcomeSchema } from "../../../models/run/lifecycle-vocabulary.js";
 const RouteVersionSchema = z.strictObject({ major: z.number().int().positive(), minor: z.number().int().nonnegative() });
 const ArchiveRouteFiltersSchema = z.strictObject({
   workflow: z.string().min(1).max(160).optional(), title: z.string().max(160).optional(),
