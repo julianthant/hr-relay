@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import { composeSelectedProfileStorage } from "../../../../src/backend/app/composition/profile-runtime.js";
-import { composeWorkerRuntime } from "../../../../src/backend/app/composition/worker-compose.js";
+import { composeWorkerRuntime, type WorkerComposeInput } from "../../../../src/backend/app/composition/worker-compose.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
@@ -13,6 +13,7 @@ import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/ma
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthoritySchemaVersionError } from "../../../../src/backend/storage/sqlite/authority-errors.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/models/config/authority-schema-versions.js";
+import { HOST_PRIMARY_DISPLAY_ENV } from "../../../../src/models/config/host-display.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { admitFixtureSlot } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
@@ -167,6 +168,45 @@ it("records the startup database fault when the injected opener cannot be read",
     const log = readLocalDebugLog(dirname(profile.path));
     assert.equal(log.state, "present");
     assert.ok(JSON.stringify(log.records).includes("DATABASE_WRITER_UNAVAILABLE"));
+    profile.machine.assertLive();
+    profile.lifetime.assertHeld();
+  } finally {
+    await profile.close();
+  }
+});
+
+const STARTUP_READS: ReadonlySet<PropertyKey> = new Set(["clock", "ids", "repoRoot", "write", "log", "heartbeatIntervalMs", "openDatabase", HOST_PRIMARY_DISPLAY_ENV]);
+
+function recording<T extends object>(target: T, reads: PropertyKey[]): T {
+  return new Proxy(target, {
+    get: (object, property) => {
+      if (STARTUP_READS.has(property)) reads.push(property);
+      return Reflect.get(object, property);
+    },
+  });
+}
+
+it.each([
+  { stop: "stale", name: "reads no startup option before a stale selection refuses", message: "profile-session-stale", expected: [] },
+  { stop: "build", name: "reads only clock, ids and repoRoot before missing build metadata refuses",
+    message: /package\.json/u, expected: ["clock", "ids", "repoRoot"] },
+  { stop: "open", name: "reads startup options in base order up to the injected authority opener", message: "injected-opener-refused",
+    expected: ["clock", "ids", "repoRoot", "write", "log", "heartbeatIntervalMs", HOST_PRIMARY_DISPLAY_ENV, "openDatabase"] },
+] as const)("$name", async ({ stop, message, expected }) => {
+  const profile = await createBoundProfileFixture(stop === "stale" ? { pending: "onboarding" } : {});
+  const reads: PropertyKey[] = [];
+  try {
+    if (stop === "open") copyFileSync("package.json", join(profile.workspace, "package.json"));
+    const options: WorkerComposeInput = {
+      lifetimeLock: profile.lifetime, admission: profile.machine, isolation: rebuildRuntimeIsolation,
+      repoRoot: profile.workspace, clock: manualClock(new Date("2026-10-21T12:00:00.000Z")), env: recording({}, reads),
+      args: ["person-lookup", "--pool-index", "1"],
+      openDatabase: () => { throw new Error("injected-opener-refused"); },
+      createSessionFactory: () => { throw new Error("startup refusal must precede browser setup"); },
+    };
+    await assert.rejects(composeWorkerRuntime(recording(options, reads)), { message });
+    const first = reads.indexOf("clock");
+    assert.deepEqual(first === -1 ? [] : reads.slice(first), expected);
     profile.machine.assertLive();
     profile.lifetime.assertHeld();
   } finally {
