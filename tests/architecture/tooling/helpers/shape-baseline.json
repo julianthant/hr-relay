@@ -631,10 +631,10 @@
     "tests/workflows/separations/workflow.name-search-safety.test.ts": 1
   },
   "eslint/max-depth": {
-    "scripts/bench/footprint-bench.ts": 15,
-    "scripts/bench/notification-scan.ts": 5,
+    "scripts/bench/footprint-bench.ts": 12,
+    "scripts/bench/notification-scan.ts": 3,
     "scripts/bench/queue-day.ts": 8,
-    "scripts/bench/read-lanes.ts": 20,
+    "scripts/bench/read-lanes.ts": 13,
     "scripts/bench/run-detail-lane.ts": 10,
     "scripts/bench/search-lane.ts": 8,
     "scripts/bench/settings-editor.ts": 4,
@@ -907,7 +907,7 @@
   },
   "eslint/max-lines-per-function": {
     "electron/main.ts": 1,
-    "scripts/bench/footprint-bench.ts": 3,
+    "scripts/bench/footprint-bench.ts": 2,
     "scripts/bench/idle-three-tab.ts": 1,
     "scripts/bench/queue-day.ts": 1,
     "scripts/bench/read-lanes.ts": 5,
