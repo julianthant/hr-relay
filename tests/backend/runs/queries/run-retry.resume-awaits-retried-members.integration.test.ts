@@ -61,7 +61,9 @@ it("withholds Resume with its catalogued reason while a retried member runs and 
 
 it("reads only related lifecycle commands when checking whether a paused parent can resume", async () => {
   const { f, resumeUnavailable } = await pausedParentWithRetriedMember();
-  const unrelated = f.execution.start(root.descriptor, { emplId: "10800001", text: "parallel", mode: "ok" }, { dryRun: true });
+  const descriptor = f.modules.find(module => module.descriptor.id === f.run.envelope.workflow)?.descriptor;
+  assert.ok(descriptor);
+  const unrelated = f.execution.start(descriptor, { emplId: "10800001", text: "parallel", mode: "ok" }, { dryRun: true });
   const unrelatedOrigin = f.database.authority.lifecycleJournal.findRunOrigin(unrelated.envelope.runId);
   assert.ok(unrelatedOrigin);
   f.database.dashboard.summaryWorkflows();
