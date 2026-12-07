@@ -108,27 +108,6 @@ describe("separate event and admitted proof workflows", () => {
     expect(() => expectNodeVersionPins(malformed, "malformed.yml")).toThrow("malformed.yml setup-node step 2");
   });
 
-  it("runs codeql on hotfix pull requests and main pushes, dependencies on main pull requests, and both in the full run", () => {
-    const codeql = job(production, "codeql").match(/^ {4}if: \$\{\{ (.+) \}\}$/mu)?.[1];
-    assert.ok(codeql);
-    const runsCodeql = (event_name: string, head_ref: string) => runInNewContext(codeql, { github: { event_name, head_ref },
-      startsWith: (value: string, prefix: string) => value.startsWith(prefix) }) as boolean;
-    expect(runsCodeql("pull_request", "hotfix/x-y")).toBe(true);
-    expect(runsCodeql("push", "")).toBe(true);
-    expect(runsCodeql("pull_request", "staging")).toBe(false);
-    expect(runsCodeql("workflow_dispatch", "")).toBe(false);
-    for (const workflow of [production, full]) {
-      expect(job(workflow, "codeql")).toContain("security-events: write");
-      expect(job(workflow, "codeql")).toContain("github/codeql-action/init@v4");
-      expect(job(workflow, "codeql")).toContain("github/codeql-action/analyze@v4");
-      expect(job(workflow, "dependencies")).toContain("run: npm audit --omit=dev --audit-level=high");
-    }
-    expect(job(production, "dependencies")).toContain("if: ${{ github.event_name == 'pull_request' }}");
-    expect(job(production, "checks")).toContain("if: ${{ github.event_name != 'push' }}");
-    expect(job(production, "production")).toContain("github.event_name != 'push'");
-    expect(staging).not.toMatch(/codeql|npm audit/u);
-  });
-
   it("executes each entry's actual shared selection adapter", () => {
     expect(selectUsingAdapter("portable", "pull_request", { base: "staging", head: "development" }, filters)).toEqual(planFor("portable"));
     expect(selectUsingAdapter("portable", "pull_request", { base: "main", head: "staging" }, filters)).toEqual(planFor("portable"));

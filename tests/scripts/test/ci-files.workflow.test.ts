@@ -8,7 +8,6 @@ import {
 } from "../../support/helpers/scripts/workflow-steps.js";
 
 const { development, full, pr, staging, production, checks } = workflowSources;
-
 const taskBranch = "task/ci/demo";
 
 describe("development task push", () => {
@@ -72,8 +71,8 @@ describe("development task push", () => {
       return !condition || expression(condition, needs, {}, "fast");
     });
     expect(started).toEqual(["changes", ...(!draft ? ["lint"] : []), "static", "privacy", ...(!markdown ? ["ubuntu"] : [])]);
-    // The required result runs in the calling workflow.
-    const runners = started.reduce((total, name) => total + (name === "ubuntu" ? plan.ubuntu.include.length : 1), 1);
+    const callerResultRunners = 1;
+    const runners = started.reduce((total, name) => total + (name === "ubuntu" ? plan.ubuntu.include.length : 1), callerResultRunners);
     expect(runners).toBe(count);
     expect(plan.ubuntu.include.map(row => row.suite)).toEqual(markdown ? [] : draft
       ? ["unit", "unit", "unit"] : ["unit", "unit", "unit", "architecture", "architecture"]);
@@ -254,6 +253,26 @@ describe("separate event and admitted proof workflows", () => {
     expect(job(checks, "lint")).toContain("if: ${{ fromJSON(needs.changes.outputs.plan).lint }}");
     expect(job(checks, "static")).toContain("run: npm run typecheck");
     expect(job(checks, "static")).not.toContain("npm run lint");
+  });
+
+  it("runs codeql on hotfix pull requests and main pushes, dependencies on main pull requests, and both in the full run", () => {
+    const codeql = job(production, "codeql").match(/^ {4}if: \$\{\{ (.+) \}\}$/mu)?.[1];
+    assert.ok(codeql);
+    const runsCodeql = (event_name: string, head_ref: string) => expression(codeql, {}, { event_name, head_ref });
+    expect(runsCodeql("pull_request", "hotfix/x-y")).toBe(true);
+    expect(runsCodeql("push", "")).toBe(true);
+    expect(runsCodeql("pull_request", "staging")).toBe(false);
+    expect(runsCodeql("workflow_dispatch", "")).toBe(false);
+    for (const workflow of [production, full]) {
+      expect(job(workflow, "codeql")).toContain("security-events: write");
+      expect(job(workflow, "codeql")).toContain("github/codeql-action/init@v4");
+      expect(job(workflow, "codeql")).toContain("github/codeql-action/analyze@v4");
+      expect(job(workflow, "dependencies")).toContain("run: npm audit --omit=dev --audit-level=high");
+    }
+    expect(job(production, "dependencies")).toContain("if: ${{ github.event_name == 'pull_request' }}");
+    expect(job(production, "checks")).toContain("if: ${{ github.event_name != 'push' }}");
+    expect(job(production, "production")).toContain("github.event_name != 'push'");
+    expect(staging).not.toMatch(/codeql|npm audit/u);
   });
 
   const productionOk = { checks: { result: "success" }, codeql: { result: "success" }, dependencies: { result: "success" }, "full-proof": { result: "success" } };
