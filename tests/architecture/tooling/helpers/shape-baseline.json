@@ -556,7 +556,6 @@
     "tests/dashboard/app/dashboard-app.assistant-reply-links.test.ts": 1,
     "tests/dashboard/app/dashboard-app.run-panel.test.ts": 2,
     "tests/dashboard/state/inbox-wiring-adapter.test.ts": 1,
-    "tests/dashboard/state/run-wiring-adapter.test.ts": 3,
     "tests/dashboard/surfaces/run-detail/log-panel.test.ts": 1,
     "tests/dashboard/surfaces/run-detail/logs/log-sample.test.ts": 1,
     "tests/dashboard/surfaces/sessions/session-panel.feedback.test.ts": 1,
@@ -619,7 +618,7 @@
     "tests/support/helpers/timeline-write-fixture.ts": 2,
     "tests/support/helpers/ucpath-findings-page.ts": 1,
     "tests/support/processes/browser-root-retention.ts": 1,
-    "tests/support/processes/credential-source-retention-worker.ts": 2,
+    "tests/support/processes/credential-source-retention-worker.ts": 1,
     "tests/support/processes/startup-upgrade-retention-cases.ts": 1,
     "tests/workflows/crm-doc-download/workflow.integration.test.ts": 1,
     "tests/workflows/i9-check-start/workflow.integration.test.ts": 2,
@@ -897,7 +896,6 @@
     "tests/support/helpers/timeline-write-fixture.ts": 6,
     "tests/support/private-temp.integration.test.ts": 3,
     "tests/support/processes/browser-root-retention.ts": 3,
-    "tests/support/processes/credential-source-retention-worker.ts": 2,
     "tests/support/processes/duo-credential-worker.ts": 1,
     "tests/support/processes/ec-member-retry-controller.ts": 6,
     "tests/support/processes/owner-image-close-retention.ts": 1,
@@ -1481,7 +1479,7 @@
     "tests/support/helpers/workflow/flow-task-fixtures.ts": 1,
     "tests/support/helpers/workflow/omission-definition-fixtures.ts": 1,
     "tests/support/processes/browser-root-retention.ts": 2,
-    "tests/support/processes/credential-source-retention-worker.ts": 4,
+    "tests/support/processes/credential-source-retention-worker.ts": 2,
     "tests/support/processes/startup-upgrade-retention-cases.ts": 2
   },
   "eslint/max-nested-callbacks": {
@@ -1706,7 +1704,6 @@
     "tests/backend/systems/ucpath/driver/workforce-job-summary-operation.test.ts": 1,
     "tests/backend/transports/http/routes/commands.bff-flow.integration.test.ts": 1,
     "tests/backend/workbooks/workbook-library-service.master.integration.test.ts": 1,
-    "tests/dashboard/state/run-wiring-adapter.authority.test.ts": 1,
     "tests/dashboard/state/run-wiring-adapter.step-state.test.ts": 1,
     "tests/dashboard/surfaces/intake/intake-command-model.integration.test.ts": 1,
     "tests/dashboard/surfaces/run-start/run-checks.preflight-scope.integration.test.ts": 1,
@@ -1759,7 +1756,7 @@
     "tests/support/helpers/synthetic-storage-admission.ts": 2,
     "tests/support/helpers/timeline-write-fixture.ts": 1,
     "tests/support/helpers/ucpath-findings-page.ts": 1,
-    "tests/support/processes/credential-source-retention-worker.ts": 2
+    "tests/support/processes/credential-source-retention-worker.ts": 1
   },
   "import/max-dependencies": {
     "src/backend/app/bootstrap/secure-env-bootstrap.ts": 1,

@@ -107,6 +107,36 @@ it("continues startup and logs the error when removing the interrupted stage fai
   }
 });
 
+it("removes a dead helper's stage holding app.asar with ASAR archives read as files", async () => {
+  const resources = join(directory, "previous.app", "Contents", "Resources");
+  await mkdir(directory, { mode: 0o700 });
+  await mkdir(resources, { recursive: true });
+  await writeFile(join(resources, "app.asar"), "archive");
+  const child = spawn(process.execPath, ["-e", "process.exit(1)"]);
+  if (child.pid === undefined) throw new Error("Could not start the fixture updater helper.");
+  await once(child, "exit");
+  await mark({ helperPid: child.pid });
+  const remove = fs.rmSync;
+  const removal = vi.spyOn(fs, "rmSync").mockImplementation((path, options) => {
+    if (path === directory && process.noAsar !== true) {
+      throw Object.assign(new Error(`ENOTEMPTY: directory not empty, rmdir '${resources}'`), { code: "ENOTEMPTY" });
+    }
+    remove(path, options);
+  });
+  const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  syncBuiltinESMExports();
+  try {
+    await expectRecovery();
+    expect(stderr).not.toHaveBeenCalledWith(expect.stringContaining("Mac update stage cleanup failed"));
+    await expect(stat(directory)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(process.noAsar).toBeUndefined();
+  } finally {
+    stderr.mockRestore();
+    removal.mockRestore();
+    syncBuiltinESMExports();
+  }
+});
+
 it("recovers across a reboot even when the helper PID has been reused", async () => {
   await mark({ monotonicStart: machineMonotonicMs() + 60_000 });
   await expectRecovery();
