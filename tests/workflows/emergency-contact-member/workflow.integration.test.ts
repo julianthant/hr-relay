@@ -44,7 +44,7 @@ const approved = EMERGENCY_CONTACT_MEMBER_EXAMPLE;
 const contact = approvedEmergencyContact(approved.record);
 const desired = contactEffect(contact);
 
-async function memberFixture(options: { rows?: UcpathContactPageSnapshot["rows"]; dryRun?: boolean; unknownProbe?: boolean; captureFailure?: boolean; priorWrite?: "attempting" | "parked"; advanceBetweenEntriesMs?: number; sourcePage?: number | null } = {}) {
+async function memberFixture(options: { rows?: UcpathContactPageSnapshot["rows"]; approvedCountry?: string; dryRun?: boolean; unknownProbe?: boolean; captureFailure?: boolean; priorWrite?: "attempting" | "parked"; advanceBetweenEntriesMs?: number; sourcePage?: number | null } = {}) {
   const browser = defineBrowserStore("ucpath", ucpathDriver, ucpathSession, { readContacts: readEmergencyContactsTask,
     stageContact: stageEmergencyContactTask, probeContact: probeEmergencyContactTask, verifyContact: verifyEmergencyContactTask, saveContact: saveEmergencyContactTask });
   const service = defineServiceStore("ocr", { readRecord: readApprovedOcrRecordTask });
@@ -74,17 +74,21 @@ async function memberFixture(options: { rows?: UcpathContactPageSnapshot["rows"]
     sessions: h.manager, emitter: h.deps.emitter, clock, ids: { uuid: randomUUID }, scheduler: h.scheduler, taskDeadlineMs: 60_000,
     operator: "local-operator", log: h.deps.log });
   const taskNotes = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock });
+  const record = options.approvedCountry === undefined ? approved.record : { ...approved.record, fields: { ...approved.record.fields,
+    answers: [...approved.record.fields.answers,
+      { state: "read" as const, path: "contact.country", raw: options.approvedCountry, value: options.approvedCountry, confidence: 1 }],
+  } };
   const execution = canonicalChildExecution({ ...h.deps, taskNotes, writeSequencer: sequencer, artifacts: filing.artifacts, providers: {
     configSnapshots: database.authority.configSnapshots, idFactory: { next: () => randomUUID() }, adapters: {
       "ocr.approved-snapshot": { capability: "ocr.approved-snapshot", async invoke(_request, options) {
         providerCalls++;
-        return { response: { state: "produced", value: { schemaHash: deriveSchemaHash(OcrApprovalReadResultSchema, "output"), value: { state: "record", record: approved.record } } },
+        return { response: { state: "produced", value: { schemaHash: deriveSchemaHash(OcrApprovalReadResultSchema, "output"), value: { state: "record", record } } },
           evidence: { summary: "Synthetic isolated approved member", capturedAt: IsoInstantSchema.parse(clock.now().toISOString()), providerRequestId: options.requestId } };
       } },
     },
   } }, database, path, id => id === compiled.descriptor.id ? compiled.descriptor : id === "onbase" ? onbaseModule.descriptor : undefined);
   const prior = options.priorWrite === undefined ? undefined : seedUnknownContactWrite(database, { ...contact, plan: planEmergencyContact(interpretContactPage(page, contact), desired) }, clock.now().toISOString(), options.priorWrite === "parked");
-  const run = execution.start(compiled.descriptor, { ...approved, document: filing.document, sourcePage: options.sourcePage === undefined ? 2 : options.sourcePage }, { dryRun: options.dryRun ?? true });
+  const run = execution.start(compiled.descriptor, { ...approved, record, document: filing.document, sourcePage: options.sourcePage === undefined ? 2 : options.sourcePage }, { dryRun: options.dryRun ?? true });
   let result: Awaited<ReturnType<typeof execution.execute>>;
   if (options.advanceBetweenEntriesMs === undefined) result = await execution.execute(run, world.SIGNAL);
   else {
@@ -128,6 +132,7 @@ it("emergency-contact/dry-run — previews ordered primary demotion and addition
   assert.equal(step.preview.outcome.state, "would-prepare");
   assert.ok(f.captures.some(page => page.observation === "persisted" && page.rows[0]?.primary));
   assert.ok(f.captures.some(page => page.observation === "staged" && page.rows[0]?.primary === false && page.rows[1]?.primary));
+  assert.ok(f.captures.some(page => page.observation === "staged" && page.rows[1]?.address?.country === "United States"));
   assert.ok(f.ports.some(port => port.actions.includes("demote-primary:0")));
   f.assertNoWrites();
 });
@@ -154,9 +159,8 @@ it("emergency-contact/unambiguous-addition — prepares the approved primary wit
 it("emergency-contact/exact-existing-effect — uses actual protected presence and skips preparation", async () => {
   const rows = UcpathContactPageSnapshotSchema.parse(fixture.page).rows;
   rows[0] = { ...rows[0], primary: false };
-  rows[1] = { rowIndex: 1, name: desired.name, relationship: desired.relationship, primary: true, phone: desired.phone ?? "", sameAddressAsEmployee: false,
-    address: desired.address.kind === "explicit" ? desired.address.fields : null };
-  const f = await memberFixture({ rows });
+  rows[1] = { ...matchingPrimaryRow("Canada"), rowIndex: 1 };
+  const f = await memberFixture({ rows, approvedCountry: "Canada" });
   assert.deepEqual(f.failures, []);
   const step = f.preview().steps.find(step => step.state === "transaction-preview");
   assert.ok(step?.state === "transaction-preview");
@@ -164,13 +168,19 @@ it("emergency-contact/exact-existing-effect — uses actual protected presence a
   assert.ok(f.ports.every(port => !port.actions.some(action => /^(fill|demote|add)/u.test(action))));
   f.assertNoWrites();
 });
-it("previews Save and filing for an existing primary whose saved country is absent from the approved form", async () => {
+
+function matchingPrimaryRow(country: string): UcpathContactPageSnapshot["rows"][number] {
+  assert.ok(desired.address.kind === "explicit");
+  return {
+    rowIndex: 0, name: desired.name, relationship: desired.relationship, primary: true, phone: desired.phone ?? "",
+    sameAddressAsEmployee: false, address: { ...desired.address.fields, country },
+  };
+}
+
+it("previews Save and filing when the form omits the country of an exact US primary", async () => {
   assert.ok(desired.address.kind === "explicit");
   assert.equal(desired.address.fields.country, null);
-  const f = await memberFixture({ rows: [{
-    rowIndex: 0, name: desired.name, relationship: desired.relationship, primary: true, phone: desired.phone ?? "",
-    sameAddressAsEmployee: false, address: { ...desired.address.fields, country: "USA" },
-  }] });
+  const f = await memberFixture({ rows: [matchingPrimaryRow("United States")] });
   assert.deepEqual(f.failures.map(failure => ({ code: failure.code, node: failure.nodeId })), []);
   const preview = f.preview();
   const step = preview.steps.find(entry => entry.state === "transaction-preview");
@@ -180,11 +190,26 @@ it("previews Save and filing for an existing primary whose saved country is abse
   assert.ok(f.ports.every(port => !port.actions.some(action => /^(fill|demote|add)/u.test(action))));
   f.assertNoWrites();
 });
+it.each([
+  { label: "a non-US country", reason: "contact-conflict", rows: [matchingPrimaryRow("Canada")] },
+  { label: "two possible matches", reason: "ambiguous-contact", rows: [matchingPrimaryRow("United States"),
+    { ...matchingPrimaryRow("United States"), rowIndex: 1, primary: false }] },
+  { label: "a different phone", reason: "contact-conflict", rows: [{ ...matchingPrimaryRow("United States"), phone: "2025550101" }] },
+])("refuses a saved contact set with $label when the form omits the country", async ({ rows, reason }) => {
+  const f = await memberFixture({ rows });
+  assert.equal(f.failures[0]?.code, "CONTACT_PLAN_REFUSED");
+  assert.equal(f.failures[0]?.nodeId, "contact-plan");
+  assert.ok(f.failures[0]?.summary.includes(reason));
+  assert.deepEqual(f.children, []);
+  assert.ok(f.ports.every(port => !port.actions.some(action => /^(fill|demote|add)/u.test(action))));
+  f.assertNoWrites();
+});
 it("emergency-contact/conflict-refused — refuses multiple primaries before preparation", async () => {
   const rows = UcpathContactPageSnapshotSchema.parse(fixture.page).rows;
   rows[1] = { ...rows[0], rowIndex: 1, name: "Another Primary" };
   const f = await memberFixture({ rows });
   assert.equal(f.failures[0]?.code, "CONTACT_PLAN_REFUSED");
+  assert.match(f.failures[0]?.summary ?? "", /multiple-primary-contacts/u);
   assert.deepEqual(f.children, [], "a refused Save admits no filing child");
   assert.ok(f.ports.every(port => !port.actions.some(action => /^(fill|demote|add)/u.test(action))));
   f.assertNoWrites();
