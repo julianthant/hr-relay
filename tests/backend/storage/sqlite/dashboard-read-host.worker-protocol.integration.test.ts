@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { chmodSync, copyFileSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
+import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
+import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { acquireRuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
@@ -10,9 +12,12 @@ import { createCredentialStore } from "../../../../src/backend/storage/configura
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { createDashboardBackgroundReader } from "../../../../src/backend/storage/sqlite/dashboard-background-read-worker.js";
 import { createDashboardReadHost } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { importProfileLibrary } from "../../../../scripts/profiles/profile-copy.js";
+import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { createBoundProfileFixture, openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
+import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { createBackupFixtures } from "../../../support/helpers/storage/backup-fixtures.js";
 import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-logs.js";
 
@@ -94,11 +99,11 @@ async function archivedProfile() {
   const source = await openCurrentWorld();
   const destination = await createBoundProfileFixture();
   cleanups.push(() => destination.close());
-  const notes = (database: AuthorityDatabase, message: string) => createNoteTimelineWriter({ repository: database.authority.timelineEvents,
+  const note = (database: AuthorityDatabase, message: string) => createNoteTimelineWriter({ repository: database.authority.timelineEvents,
     clock: systemClock }).emitNote({ workflow: "person-lookup", address: { workerId: "worker-1", spanPath: "worker-1" }, level: "step", message });
   {
     using _logs = bindFixtureLogFiles(source.database, { path: source.authorityPath, stateRoot: source.stateRoot, admission: source.admission });
-    notes(source.database, "archived note");
+    note(source.database, "archived note");
   }
   await takeBackup(source);
   const binding = destination.admission.profileBinding;
@@ -114,7 +119,11 @@ async function archivedProfile() {
   const database = AuthorityDatabase.open(admission, { path: destination.path, busyTimeoutMs: 250, migrationOwner: "read-lane-worker-protocol" },
     systemClock, undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: admission.stateRoot }));
   cleanups.push(() => { database.close(); });
-  notes(database, "native note");
+  if (database.authority.runtimeConfig.get() === undefined) database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+  const nativeRun = runRecordOf({ seed: 861, enqueuedAt: systemClock.now().toISOString() });
+  database.authority.runs.enqueue(nativeRun);
+  createTimelineEmitter({ repository: database.authority.timelineEvents, clock: systemClock }).emit(
+    runQueuedSpanEvent({ run: nativeRun, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Native after copy" }));
   const history = database.history.dashboardHistory();
   return { admission, database, offset: history.history.timelineCursorOffset(),
     expected: history.authority.timelineEvents.page({ after: 0, limit: 1000 }) };
