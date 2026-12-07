@@ -8,10 +8,14 @@ import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-qu
 import { bindRunDetailReadLane, readRunDetail, readRunPanel, readRunSection, type RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
+import { VerifiedArtifactSourceMissingError } from "../../../../src/backend/storage/artifacts/server-verified-artifact-reader.js";
 import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 import { openLogDatabases, openTimelineLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { RunPanelSchema } from "../../../../src/models/dashboard/subscription.js";
+import { DiagnosticBundleSchema } from "../../../../src/models/trust/diagnostic.js";
+import { deriveDiagnosticContentDigest } from "../../../../src/models/trust/diagnostic-capture.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
+import { HASH_B } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { queuedEventOf, uuidOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
 import { makeLogFoldedWorld } from "../../../support/helpers/backend/log-folded-world.js";
 import { trustWorld } from "../../../support/helpers/backend/trust-authority-fixture.js";
@@ -32,6 +36,130 @@ function depsOf(current: DashboardWorld): RunDetailQueryDeps {
     descriptors: { resolve: () => undefined },
   };
 }
+
+async function capturePanelFixture() {
+  const current = await world();
+  queuedEventOf(current, { seed: 1 });
+  const run = current.authority.getRun(uuidOf(1));
+  assert.ok(run);
+  const { runId } = run.envelope;
+  const at = current.clock.now().toISOString();
+  const content = {
+    runId, origin: { kind: "operator-request", requestedBy: LOCAL_OPERATOR_ACTOR_ID },
+    configFingerprint: run.envelope.configFingerprint, descriptorFingerprint: run.envelope.contractFingerprint,
+    redaction: { fields: [], warnings: [] },
+    attachments: [{ kind: "screenshot", artifactId: uuidOf(3), mediaType: "image/png", byteLength: 1,
+      digest: HASH_B, width: 1, height: 1, sensitivity: "restricted" }],
+  };
+  const bundle = DiagnosticBundleSchema.parse({ ...content, bundleId: uuidOf(4), createdAt: at,
+    contentDigest: deriveDiagnosticContentDigest({ ...content, capturedAt: at }),
+    retention: { kind: "ordinary", purgeAfter: at } });
+  const indexesReadWithProof: boolean[] = [];
+  const exactReadsWithProof: { method: "bundle" | "attachments"; underProof: boolean }[] = [];
+  let underProof = false;
+  const captures: NonNullable<RunDetailQueryDeps["captures"]> = {
+    async withReadProof(read) {
+      await Promise.resolve();
+      underProof = true;
+      try { return read(); } finally { underProof = false; }
+    },
+    authority: {
+      listByRun: () => { indexesReadWithProof.push(underProof); return [bundle]; },
+      get: () => { exactReadsWithProof.push({ method: "bundle", underProof }); return bundle; },
+      listAttachments: () => {
+        exactReadsWithProof.push({ method: "attachments", underProof });
+        return bundle.attachments.map(attachment => ({ bundleId: bundle.bundleId, attachment, createdAt: bundle.createdAt }));
+      },
+    },
+    artifactReader: {
+      verify: async () => {},
+      prepare: async () => assert.fail("panel read cannot prepare an artifact download"),
+    },
+  };
+  return { current, runId, bundle, captures, indexesReadWithProof, exactReadsWithProof };
+}
+
+describe("Run Detail capture admission", () => {
+  it("admits indexed captures under read proof and verifies their bytes before publishing the panel", async () => {
+    const { current, runId, bundle, captures, indexesReadWithProof, exactReadsWithProof } = await capturePanelFixture();
+    const started = Promise.withResolvers<void>();
+    const verified = Promise.withResolvers<void>();
+    const signal = new AbortController().signal;
+    const deps: RunDetailQueryDeps = { ...depsOf(current), captures: { ...captures, artifactReader: {
+      ...captures.artifactReader,
+      verify: async (artifact, verifyingSignal) => {
+        started.resolve();
+        assert.deepEqual(artifact, { id: bundle.attachments[0]?.artifactId, sha256: HASH_B, bytes: 1, mediaType: "image/png" });
+        assert.equal(verifyingSignal, signal);
+        await verified.promise;
+      },
+    } } };
+    const pending = readRunPanel(deps, runId, signal);
+    try {
+      await Promise.race([started.promise, pending]);
+      assert.deepEqual(indexesReadWithProof, [true]);
+      assert.deepEqual(exactReadsWithProof, [
+        { method: "bundle", underProof: true },
+        { method: "attachments", underProof: true },
+      ]);
+    } finally {
+      verified.resolve();
+      await pending;
+    }
+    const panel = await pending;
+    assert.deepEqual(panel.detail.captures, { state: "available", artifactCount: 1 });
+    assert.ok(panel.sections.some(section => section.section === "captures"));
+    assert.deepEqual(indexesReadWithProof, [true, true]);
+    assert.ok(exactReadsWithProof.length > 2);
+    assert.ok(exactReadsWithProof.every(read => read.underProof));
+  });
+
+  it.each([
+    ["exact manifest changes", "DIAGNOSTIC_BUNDLE_CORRUPT"],
+    ["bytes are missing", "DIAGNOSTIC_BUNDLE_BYTES_MISSING"],
+  ])("preserves the capture refusal when %s", async (failure, code) => {
+    const { current, runId, bundle, captures } = await capturePanelFixture();
+    let checkedBytes = false;
+    const deps = { ...depsOf(current), captures: { ...captures,
+      authority: { ...captures.authority,
+        get: () => checkedBytes && failure === "exact manifest changes"
+          ? { ...bundle, retention: { kind: "pinned" as const, reason: "write-recovery" as const } } : bundle },
+      artifactReader: { ...captures.artifactReader, verify: async () => {
+        checkedBytes = true;
+        if (failure === "bytes are missing") throw new VerifiedArtifactSourceMissingError();
+      } },
+    } };
+    const panel = await readRunPanel(deps, runId, new AbortController().signal);
+    assert.equal(panel.detail.captures?.state, "error");
+    assert.equal(panel.detail.captures.code, code);
+    assert.equal(panel.sections.some(section => section.section === "captures"), false);
+  });
+
+  it("refuses a run removed while capture bytes are being verified", async () => {
+    const { current, runId, captures } = await capturePanelFixture();
+    let currentRun = true;
+    const deps: RunDetailQueryDeps = { ...depsOf(current), runReader: { ...current.runReader,
+      read: id => currentRun ? current.runReader.read(id) : { state: "absent", runId },
+    }, captures: { ...captures, artifactReader: { ...captures.artifactReader, verify: async () => { currentRun = false; } } } };
+    await assert.rejects(readRunPanel(deps, runId, new AbortController().signal), /absent from canonical authority/u);
+  });
+
+  it("stops before the capture index or bytes when admission is cancelled", async () => {
+    const { current, runId, captures, indexesReadWithProof } = await capturePanelFixture();
+    const controller = new AbortController();
+    const reason = new Error("capture read cancelled during admission");
+    const deps: RunDetailQueryDeps = { ...depsOf(current), captures: { ...captures,
+      async withReadProof(read) {
+        await Promise.resolve();
+        controller.abort(reason);
+        return read();
+      },
+      artifactReader: { ...captures.artifactReader, verify: async () => assert.fail("cancelled capture opened bytes") },
+    } };
+    await assert.rejects(readRunPanel(deps, runId, controller.signal), error => error === reason);
+    assert.deepEqual(indexesReadWithProof, []);
+  });
+});
 
 describe("the run panel read", () => {
   it("is the detail, every log page joined into one, and the routes' own values", async () => {

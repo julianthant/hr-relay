@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readdirSync, readFileSync, existsSync, renameSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
-import type { BrowserContext } from "playwright";
+import { chromium as playwrightChromium, type BrowserContext } from "playwright";
 import { it, vi } from "vitest";
 import { BrowserRootUnavailableError, createBrowserRoots, profileReservations } from "../../../src/backend/storage/browser-roots.js";
 import { BrowserRootsSchema, WORKFLOW_BROWSER_DIRECTORY } from "../../../src/backend/storage/browser-root-contract.js";
@@ -23,6 +23,44 @@ import { FINGERPRINT, settleAll, workerPipe } from "../../support/helpers/backen
 import { member, running, world } from "../../support/helpers/backend/worker-pool-world.js";
 import { fixtureDuoSigningSource } from "../../support/helpers/browser/duo-signing.js";
 import { protectedSecretSource } from "../../support/helpers/protected-secret-source.js";
+
+it.each(["missing", "invalid"] as const)("settles worker exit and admits another start after a %s Chromium executable", async failure => {
+  const f = await createBoundProfileFixture(), clock = systemClock;
+  const executable = vi.spyOn(playwrightChromium, "executablePath")
+    .mockReturnValue(failure === "missing" ? join(f.stateRoot, "missing-chromium", "chrome") : "\0");
+  const defaults = resolveConfigWithProvenance({}, hostConfigFacts({}), clock).config;
+  const config = { ...defaults, features: { ...defaults.features, duoWebAuthn: false },
+    paths: { ...defaults.paths, browserProfileRoot: join(f.stateRoot, "browser-profiles") } };
+  const server = createWorkflowBrowserServer({ admission: f.admission, config, clock, scheduler: createTimeoutDeadlineScheduler(clock),
+    duo: fixtureDuoSigningSource(), secrets: protectedSecretSource(), acquireLogin: createParentLoginMutex(),
+    leases: { get: () => undefined }, authorize: () => ({ config, identity: "synthetic-claim" }), onFault() {} });
+  const directory = join(config.paths.browserProfileRoot, WORKFLOW_BROWSER_DIRECTORY);
+  const child = workerPipe(server), w = world();
+  child.raw();
+  let completed = false;
+  try {
+    const { port } = await running(w);
+    port.port.reconcileExit = () => reconcileExitEffects(child.release(), undefined);
+    const refused = await child.request({ type: "open", system: "onbase", browserMode: "headless", fingerprint: FINGERPRINT, profileDirectory: directory });
+    child.kill();
+    port.exit(1, null);
+    await settleAll();
+    assert.equal(w.pool.snapshot()[0]?.exit?.settlement, "settled");
+    assert.equal(w.settled.length, 1);
+    assert.ok(refused.kind === "workflow-browser-refused" && refused.reason === "unavailable");
+    assert.equal(profileReservations.has(directory), false);
+    const root = createBrowserRoots(f.admission).inventory().roots.find(row => row.owner.kind === "workflow-host");
+    assert.equal(root?.launch.state, "closed");
+    const { view } = await running(w);
+    assert.equal(view.state, "running");
+    assert.equal(w.ports.length, 2);
+    await server.close();
+    completed = true;
+  } finally {
+    executable.mockRestore();
+    await f.close().then(undefined, (error: unknown) => { if (completed || !hasUnprovedSourceClosure(error)) throw error; });
+  }
+});
 
 for (const foreign of [false, true]) it(`recovers only the exact owned nested native source under real registry/lifetime custody (foreign=${foreign})`, async () => {
   const f = await createBoundProfileFixture({ pending: "onboarding" });
