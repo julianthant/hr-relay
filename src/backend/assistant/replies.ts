@@ -25,7 +25,9 @@ const fingerprint = (value: unknown) => sha256Hex(canonicalJsonStringify(value))
 function refuse(code: "ASSISTANT_INVALID" | "ASSISTANT_READ_STALE" | "ASSISTANT_READ_UNAVAILABLE" | "ASSISTANT_LIMIT" = "ASSISTANT_READ_UNAVAILABLE"): never { throw new AssistantToolRefusal(code); }
 const parts = (input: unknown) => deepFreeze(AssistantReplyPartsSchema.parse(input));
 
-// The tool result sent to the model carries only status. The destination belongs to its current reply.
+export const AssistantSessionReadSchema = z.strictObject({ session: AssistantSessionViewSchema, interrupted: z.boolean() }).nullable();
+export type AssistantSessionRead = (part: z.infer<typeof AssistantSessionPartSchema>, signal?: AbortSignal) => Promise<z.infer<typeof AssistantSessionReadSchema>>;
+
 const replyNavigation = new WeakMap<AssistantToolContext, AssistantDataTarget>();
 export function setAssistantNavigation(context: AssistantToolContext, input: z.input<typeof AssistantDataTargetSchema>): void {
   const target = deepFreeze(AssistantDataTargetSchema.parse(input)), prior = replyNavigation.get(context);
@@ -50,7 +52,6 @@ export function assistantPersonTarget(row: RunRecord): Extract<AssistantDataTarg
   return { kind: "person", identityRef: personIdentity(row) };
 }
 
-/** The caller supplies a current admitted canonical row, never a model-provided identity or a protected-subject flag. */
 export function assistantPersonBinding(table: AssistantReferenceTable, reference: string, row: RunRecord): ServerReplyBinding {
   const entry = table.resolve(reference, ["P", "E"]), identityRef = personIdentity(row, entry);
   const binding: ServerReplyBinding = { kind: "target", reference, entry, value: entry.display, rowRevision: row.version, run: structuredClone(row), target: { kind: "person", identityRef } };
@@ -78,11 +79,10 @@ function bindingInline(binding: ServerReplyBinding, table: AssistantReferenceTab
   } else if (target.kind === "run") {
     if (row === undefined || entry.kind !== "R" || entry.target !== row.envelope.runId || target.runId !== row.envelope.runId
       || target.day !== searchPartitionDay(new Date(row.envelope.enqueuedAt))) refuse("ASSISTANT_READ_STALE");
-  } else refuse(); // queue links come only from assistantListParts
+  } else refuse();
   return AssistantInlineSchema.parse({ kind: "link", label: protectedSubject ? "Protected test subject" : binding.value, target });
 }
 
-/** Model text is literal wording; only context-owned handles can insert server-authored facts. */
 export function resolveAssistantReply(modelText: string, table: AssistantReferenceTable, bindings: readonly ServerReplyBinding[]): readonly AssistantReplyPart[] {
   z.string().min(1).max(8000).parse(modelText);
   const facts = new Map<string, AssistantInline>();
@@ -136,7 +136,6 @@ export function assistantSessionPart(row: RunRecord, workflowLabel: string) {
     label: protectedSubjectDisplay(row.input.parsed.protectedBindings, () => ({ title: row.displayName ?? workflowLabel })).title, meta: deriveRunStatus(row) }));
 }
 
-/** Fresh projection only. Integration must prove owned read-session provenance before offering Stop through the dashboard command client. */
 export function readAssistantSession(part: z.infer<typeof AssistantSessionPartSchema>, readCurrent: (runId: string) => Readonly<{ run: RunRecord; surface: QueueSurfaceWire }> | undefined) {
   const stored = AssistantSessionPartSchema.parse(part), current = readCurrent(stored.runId);
   if (current === undefined) return refuse();
