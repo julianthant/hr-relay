@@ -3,10 +3,12 @@ import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import type { RunResultRecord } from "../../../../src/models/run/result.js";
-import { childExecutionParallelRoot as root, childExecutionParallelModules as modules } from "../../../support/fixtures/child-execution-workflows.js";
-import { plan1TransientFailureStores } from "../../../support/fixtures/plan1-operation-workflows.js";
+import { childExecutionParallelRoot as root, childExecutionParallelModules as modules, childRevisedMembershipModules } from "../../../support/fixtures/child-execution-workflows.js";
+import { plan1ControlledFailureStores, plan1TransientFailureStores } from "../../../support/fixtures/plan1-operation-workflows.js";
 import { createDelegationExecutionWorld } from "../../../support/helpers/backend/delegation-execution-world.js";
-import { currentDelegationManifests, readDelegationEvidence, readDelegationInvocationEvidence } from "../../../../src/backend/storage/sqlite/delegation-authority.js";
+import { readDelegationEvidence, readDelegationInvocationEvidence } from "../../../../src/backend/storage/sqlite/delegation-authority.js";
+import { DelegationInvocationRequestSchema } from "../../../../src/backend/storage/sqlite/delegation-contracts.js";
+import { runLifecycleRequestFingerprint } from "../../../../src/backend/storage/sqlite/native-lifecycle-request.js";
 
 const world = createDelegationExecutionWorld({ root, modules });
 afterEach(world.cleanup);
@@ -65,25 +67,98 @@ it("replays the parent's retained receipt through the member history after a Ret
 function countingInvocationReads(f: Fixture) {
   const journal = f.database.authority.lifecycleJournal;
   const reads = new Map<string, number>();
-  const repositories = { ...f.database.authority, lifecycleJournal: { ...journal, findDelegationInvocation: (manifestId: string) => {
-    reads.set(manifestId, (reads.get(manifestId) ?? 0) + 1);
-    return journal.findDelegationInvocation(manifestId);
-  } } };
-  return { repositories, count: (read: () => unknown) => { reads.clear(); read(); return new Map(reads); } };
+  const count = <Command extends { commandId: string }>(command: Command): Command => {
+    reads.set(command.commandId, (reads.get(command.commandId) ?? 0) + 1);
+    return command;
+  };
+  const lifecycleJournal: typeof journal = { ...journal,
+    listDelegationInvocations: parentRunId => journal.listDelegationInvocations(parentRunId).map(count),
+    findDelegationInvocation: manifestId => {
+      const command = journal.findDelegationInvocation(manifestId);
+      return command === undefined ? undefined : count(command);
+    },
+    getCommand: commandId => {
+      const command = journal.getCommand(commandId);
+      return command !== undefined && "kind" in command && command.kind === "run-lifecycle" && command.operation === "delegation-invocation"
+        ? count(command) : command;
+    },
+  };
+  return { repositories: { ...f.database.authority, lifecycleJournal }, reads };
 }
 
-it("reads each candidate invocation once while selecting a node's delegation evidence", async () => {
+it("reads each candidate invocation once across a cold parent and node evidence observation", async () => {
   const f = await world.fixture();
   const done = await f.execution.execute(f.run, world.SIGNAL);
   assert.equal(done.run?.lifecycle.state === "terminal" && done.run.lifecycle.outcome, "done");
-  const parentRunId = f.run.envelope.runId, { repositories, count } = countingInvocationReads(f);
-  const candidates = currentDelegationManifests(f.database.authority, parentRunId).map(manifest => String(manifest.manifestId));
+  const parentRunId = f.run.envelope.runId;
+  const candidates = f.database.authority.lifecycleJournal.listDelegationInvocations(parentRunId);
   assert.equal(candidates.length, 2);
-  const evidence = readDelegationEvidence(f.database.authority, parentRunId, "left");
-  const authentication = count(() => readDelegationInvocationEvidence(repositories, evidence.invocationCommandId));
-  const observation = count(() => assert.deepEqual(readDelegationEvidence(repositories, parentRunId, "left"), evidence));
-  const selection = [...new Set([...authentication.keys(), ...observation.keys()])].sort()
-    .map(manifestId => [manifestId, (observation.get(manifestId) ?? 0) - (authentication.get(manifestId) ?? 0)]);
-  assert.deepEqual(selection, [...new Set([...authentication.keys(), ...candidates])].sort()
-    .map(manifestId => [manifestId, candidates.includes(manifestId) ? 1 : 0]));
+  const selected = candidates.map(command => DelegationInvocationRequestSchema.parse(command.request)).find(request => request.nodeId === "left");
+  assert.ok(selected);
+  const { repositories, reads } = countingInvocationReads(f);
+  const evidence = readDelegationEvidence(repositories, parentRunId, "left");
+  assert.deepEqual(reads, new Map(candidates.map(command => [command.commandId, 1])));
+  assert.equal(evidence.invocationCommandId, selected.commandId);
+  assert.equal(evidence.manifest.manifestId, selected.manifestId);
+  assert.equal(evidence.parentRunId, parentRunId);
+  assert.equal(evidence.nodeId, "left");
+  assert.equal(evidence.children[0]?.run.envelope.runId, edgeChild(f, "left").envelope.runId);
+});
+
+it("reads each invocation once when evidence authenticates its revision predecessor and scope", async () => {
+  let fail = true;
+  const f = await world.fixture(plan1ControlledFailureStores(input => fail && input.mode === "fail"), "fail", childRevisedMembershipModules);
+  await f.execution.execute(f.run, world.SIGNAL);
+  await f.execution.execute(f.run, world.SIGNAL);
+  const parentRunId = f.run.envelope.runId;
+  const previous = f.database.authority.lifecycleJournal.listDelegationInvocations(parentRunId)
+    .map(command => DelegationInvocationRequestSchema.parse(command.request)).find(request => request.nodeId === "lookups");
+  assert.ok(previous);
+  const failed = f.database.authority.runs.listChildren(parentRunId).find(child => child.envelope.parent?.edgeId === "pages"
+    && child.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed");
+  assert.ok(failed);
+  fail = false;
+  assert.equal(f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "retry", source: "dashboard", requestedBy: "local-operator",
+    requestedAt: f.clock.now().toISOString(), target: { runId: failed.envelope.runId, expectedVersion: failed.version } }).state, "applied");
+  const done = await f.execution.execute(f.run, world.SIGNAL);
+  assert.equal(done.run?.completion?.kind, "done");
+  const candidates = f.database.authority.lifecycleJournal.listDelegationInvocations(parentRunId);
+  assert.equal(candidates.length, 3);
+  const selected = candidates.map(command => DelegationInvocationRequestSchema.parse(command.request))
+    .find(request => request.revision?.previousInvocationCommandId === previous.commandId);
+  assert.ok(selected);
+  const { repositories, reads } = countingInvocationReads(f);
+  const evidence = readDelegationEvidence(repositories, parentRunId, "lookups");
+  assert.deepEqual(reads, new Map(candidates.map(command => [command.commandId, 1])));
+  assert.equal(evidence.invocationCommandId, selected.commandId);
+  assert.equal(evidence.manifest.manifestId, selected.manifestId);
+  assert.equal(evidence.manifest.revision?.previousManifestId, previous.manifestId);
+  assert.equal(evidence.children.length, 2);
+  for (const manifestId of [selected.manifestId, previous.manifestId]) {
+    assert.throws(() => readDelegationEvidence(f.database.authority, parentRunId, "lookups", new Set([manifestId])), /delegation-scope-cycle/u);
+  }
+});
+
+it.each([
+  ["a foreign parent's duplicate invocation", /delegation-invocation-ambiguous/u],
+  ["a parent invocation for an unretained manifest", /delegation-group-incomplete/u],
+] as const)("refuses %s during delegation evidence selection", async (fault, refusal) => {
+  const f = await world.fixture();
+  await f.execution.execute(f.run, world.SIGNAL);
+  const { lifecycleJournal } = f.database.authority, parentRunId = f.run.envelope.runId;
+  const commands = lifecycleJournal.listDelegationInvocations(parentRunId);
+  const original = commands.find(command => DelegationInvocationRequestSchema.parse(command.request).nodeId === "left");
+  assert.ok(original);
+  const foreign = fault === "a foreign parent's duplicate invocation", commandId = randomUUID();
+  const request = DelegationInvocationRequestSchema.parse({ ...DelegationInvocationRequestSchema.parse(original.request), commandId,
+    ...(foreign ? { runId: edgeChild(f, "right").envelope.runId } : { manifestId: randomUUID() }) });
+  const extra = { ...original, commandId, request, requestFingerprint: runLifecycleRequestFingerprint(original.operation, request) };
+  f.database.withAuthorityTransaction(repositories => {
+    assert.equal(repositories.lifecycleJournal.insertCommand(extra).state, "inserted");
+  });
+  if (foreign) assert.deepEqual(lifecycleJournal.listDelegationInvocations(parentRunId), commands);
+  assert.throws(() => readDelegationEvidence(f.database.authority, parentRunId, "left"), refusal);
+  f.database.withAuthorityReadSnapshot(() => {
+    assert.throws(() => readDelegationEvidence(f.database.authority, parentRunId, "left"), refusal);
+  });
 });
