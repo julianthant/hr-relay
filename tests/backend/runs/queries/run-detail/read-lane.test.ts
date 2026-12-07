@@ -7,14 +7,15 @@ import { WorkerStopReasonSchema, type WorkerStopReason } from "../../../../../sr
 import type { WorkerMemberView } from "../../../../../src/backend/runtime/workers/worker-pool.js";
 import type { LaneReadContext } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { WorkerSlotRecordSchema, workerPoolMember } from "../../../../../src/models/run/worker-slot.js";
-import { IsoInstantSchema } from "../../../../../src/rules/identity/ids.js";
+import { IsoInstantSchema, RunIdSchema } from "../../../../../src/rules/identity/ids.js";
 import { QUEUED_RUN } from "../../../../support/fixtures/phase1f-run-fixtures.js";
 
 const STARTED = IsoInstantSchema.parse("2026-12-07T10:13:37.000Z");
 const EXITED = IsoInstantSchema.parse("2026-12-07T10:20:14.000Z");
+const runId = RunIdSchema.parse(QUEUED_RUN.envelope.runId);
 const slot = WorkerSlotRecordSchema.parse({ workerId: "emergency-contact-worker-1", workflow: "emergency-contact",
   ordinal: 1, poolIndex: 1, paused: false, retiredAt: null, createdAt: STARTED, updatedAt: STARTED });
-const served = { runId: QUEUED_RUN.envelope.runId, served: "detail" };
+const served = { runId, served: "detail" };
 const projectDetail = ((): unknown => served) as unknown as typeof buildRunDetail;
 const lane = defineRunDetailLaneRead(import.meta.url, projectDetail, () => ({ deps: {} as RunDetailQueryDeps, update: () => undefined }));
 
@@ -25,11 +26,12 @@ function stoppedWorker(reason: WorkerStopReason): WorkerMemberView {
 }
 
 function readDetail(workers: readonly WorkerMemberView[]): unknown {
+  const processFacts: unknown = JSON.parse(JSON.stringify({ operatorName: "Development Operator", workers }));
   const context = {
-    history: {}, processFacts: JSON.parse(JSON.stringify({ operatorName: "Development Operator", workers })),
+    history: {}, processFacts,
     logs: { timeline: () => ({ withReadSnapshot: <T>(read: () => T): T => read(), highWaterMark: () => 0 }) },
   } as unknown as LaneReadContext;
-  return lane.run(context, { kind: "detail", runId: QUEUED_RUN.envelope.runId, captures: { state: "absent", reason: "no-captures" } });
+  return lane.run(context, { kind: "detail", runId, captures: { state: "absent", reason: "no-captures" } });
 }
 
 describe("the run-detail lane read while a worker has exited", () => {
