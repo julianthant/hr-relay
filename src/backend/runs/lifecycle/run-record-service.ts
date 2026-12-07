@@ -731,11 +731,10 @@ export class RunRecordService {
         repositories.runs.releaseQuitAdmission({ commandId: lifecycleCommandId("quit-admission-release", request.commandId),
           runtimeGeneration: runtime.generation, releases: admission.commandId });
       }
-      const pauseRequest = { requestedAt: now, commandId: request.commandId, origin: request.origin ?? "operator" };
       const result = repositories.runs.setPause({ runId: request.runId, expectedVersion: request.expectedVersion, now,
         ...(operation === "resume" && !accountingResume && !withdrawn ? { continuation: captureRunContinuation(repositories, current) } : {}),
-        pause: next.interrupt === "paused" ? { ...pauseRequest, state: "paused", pausedAt: now }
-          : next.interrupt === "pause-requested" ? { ...pauseRequest, state: "requested" } : undefined },
+        pause: next.interrupt === "paused" ? { state: "paused", requestedAt: now, pausedAt: now, commandId: request.commandId, origin: request.origin ?? "operator" }
+          : next.interrupt === "pause-requested" ? { state: "requested", requestedAt: now, commandId: request.commandId, origin: request.origin ?? "operator" } : undefined },
         accountingResume ? resumeAuthorization : undefined);
       if (result.state === "conflict") return refused({ reason: "conflict", currentVersion: result.currentVersion });
       this.recordJournal(repositories, journal.command, journalRun(result.run));

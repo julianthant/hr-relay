@@ -423,7 +423,7 @@ export function restoreSchema22WorkerCustodyFixture(database: DatabaseSync): voi
   restoreSchema56LogTables(database);
   restoreSchema53ActorSources(database);
   dropRunSearchFts(database);
-  database.exec("ALTER TABLE run_search DROP COLUMN ocr_subject_terms");
+  database.exec("ALTER TABLE run_search DROP COLUMN ocr_subject_terms; UPDATE runs SET lifecycle_json=json_remove(lifecycle_json,'$.pause.origin') WHERE pause_state IS NOT NULL");
   // The dependency table goes back to its old DDL in place, so the comparison below keeps its rows.
   dropListIndexObjects(database);
   embedWorkbookPayloads(database);
