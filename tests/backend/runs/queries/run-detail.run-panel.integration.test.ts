@@ -55,6 +55,7 @@ async function capturePanelFixture() {
     contentDigest: deriveDiagnosticContentDigest({ ...content, capturedAt: at }),
     retention: { kind: "ordinary", purgeAfter: at } });
   const indexesReadWithProof: boolean[] = [];
+  const exactReadsWithProof: { method: "bundle" | "attachments"; underProof: boolean }[] = [];
   let underProof = false;
   const captures: NonNullable<RunDetailQueryDeps["captures"]> = {
     async withReadProof(read) {
@@ -64,20 +65,23 @@ async function capturePanelFixture() {
     },
     authority: {
       listByRun: () => { indexesReadWithProof.push(underProof); return [bundle]; },
-      get: () => bundle,
-      listAttachments: () => bundle.attachments.map(attachment => ({ bundleId: bundle.bundleId, attachment, createdAt: bundle.createdAt })),
+      get: () => { exactReadsWithProof.push({ method: "bundle", underProof }); return bundle; },
+      listAttachments: () => {
+        exactReadsWithProof.push({ method: "attachments", underProof });
+        return bundle.attachments.map(attachment => ({ bundleId: bundle.bundleId, attachment, createdAt: bundle.createdAt }));
+      },
     },
     artifactReader: {
       verify: async () => {},
       prepare: async () => assert.fail("panel read cannot prepare an artifact download"),
     },
   };
-  return { current, runId, bundle, captures, indexesReadWithProof };
+  return { current, runId, bundle, captures, indexesReadWithProof, exactReadsWithProof };
 }
 
 describe("Run Detail capture admission", () => {
   it("admits indexed captures under read proof and verifies their bytes before publishing the panel", async () => {
-    const { current, runId, bundle, captures, indexesReadWithProof } = await capturePanelFixture();
+    const { current, runId, bundle, captures, indexesReadWithProof, exactReadsWithProof } = await capturePanelFixture();
     const started = Promise.withResolvers<void>();
     const verified = Promise.withResolvers<void>();
     const signal = new AbortController().signal;
@@ -94,6 +98,10 @@ describe("Run Detail capture admission", () => {
     try {
       await Promise.race([started.promise, pending]);
       assert.deepEqual(indexesReadWithProof, [true]);
+      assert.deepEqual(exactReadsWithProof, [
+        { method: "bundle", underProof: true },
+        { method: "attachments", underProof: true },
+      ]);
     } finally {
       verified.resolve();
       await pending;
@@ -102,6 +110,8 @@ describe("Run Detail capture admission", () => {
     assert.deepEqual(panel.detail.captures, { state: "available", artifactCount: 1 });
     assert.ok(panel.sections.some(section => section.section === "captures"));
     assert.deepEqual(indexesReadWithProof, [true, true]);
+    assert.ok(exactReadsWithProof.length > 2);
+    assert.ok(exactReadsWithProof.every(read => read.underProof));
   });
 
   it.each([
