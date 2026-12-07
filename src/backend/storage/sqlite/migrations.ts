@@ -244,7 +244,7 @@ export const SCHEMA_37_QUERY_INDEXES = deepFreeze({
     serves: "lifecycle commands by request run: delegation refreshes and invocations, gate transitions, cancellation sources" },
   commands_outcome_run_idx: { on: "commands(family,json_extract(outcome_json,'$.result.runId'))",
     serves: "lifecycle commands by outcome run: the terminal evidence owner, resumes, continuation and root origins" },
-  commands_target_run_idx: { on: "commands(family,json_extract(request_json,'$.target.runId'))", serves: "commands.listRunResumes and listRunBumpCommands" },
+  commands_target_run_idx: { on: "commands(family,json_extract(request_json,'$.target.runId'))", serves: "commands.listRunResumes, listRunBumpCommands and listRunPauses" },
   commands_target_idx: { on: "commands(family,target_id)", serves: "lifecycleJournal.listDelegationAdmissions and findDelegationOwner" },
   commands_runtime_generation_idx: { on: "commands(family,json_extract(request_json,'$.request.runtimeGeneration'))",
     serves: "the application admission and quit holds read on every claim" },

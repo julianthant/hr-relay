@@ -3,6 +3,7 @@ import { RunDetailSectionResponseSchema, RunDetailWireSchema, RunLogSearchQueryS
   type RunDetailSectionResponse, type RunDetailWire, type RunLogSearchResponse } from "../../../models/dashboard/run-detail.js";
 import { ArtifactIdSchema, DiagnosticBundleIdSchema } from "../../../rules/identity/ids.js";
 import { RunPanelBatchIdsSchema, RunPanelBatchSchema } from "../../../models/dashboard/run-panel-batch.js";
+import { ResumeCommandResultWireSchema, type ResumeCommandResultWire } from "../../../models/dashboard/resume-command-result.js";
 import { DashboardClientError } from "../errors.js";
 import { parseOrThrow } from "./query-parse.js";
 import type { DashboardTransport } from "../transport.js";
@@ -24,20 +25,17 @@ export interface DetailQueries {
   runSection(runId: string, section: string, cursor?: string, signal?: AbortSignal, hostedRunIds?: readonly string[]): Promise<RunDetailSectionResponse>;
   searchRunLogs?(runId: string, query: string, signal: AbortSignal): Promise<RunLogSearchResponse>;
 
-  /** Bounded same-item attempt history, pinned to this exact selected run. */
   itemAttemptHistory(
     runId: string,
     options?: Readonly<{ limit?: number; cursor?: string; signal?: AbortSignal }>,
   ): Promise<ItemAttemptHistoryResponse>;
 
-  /** The browser downloads the server's canonical durable manifest; no UI reconstruction. */
   diagnosticBundleManifestUrl(bundleId: string): string;
 
-  /** One exact indexed attachment, scoped to the bundle the operator inspected. */
   diagnosticBundleAttachmentUrl(bundleId: string, artifactId: string): string;
 
-  /** One verified capture ref's byte resource. */
   artifactUrl(artifactId: string): string;
+  resumeCommandResult(commandId: string, signal?: AbortSignal): Promise<ResumeCommandResultWire>;
 
 }
 
@@ -149,6 +147,15 @@ export function createDetailQueries(transport: DashboardTransport): DetailQuerie
     artifactUrl(artifactId: string): string {
       const parsedArtifactId = ArtifactIdSchema.parse(artifactId);
       return transport.resolveUrl(`/artifacts/v1/${encodeURIComponent(parsedArtifactId)}`);
+    },
+
+    async resumeCommandResult(commandId: string, signal?: AbortSignal): Promise<ResumeCommandResultWire> {
+      const path = `/api/v1/run-commands/${encodeURIComponent(commandId)}/resume-result`;
+      const result = parseOrThrow(ResumeCommandResultWireSchema, `GET ${path}`, await transport.requestJson(path, signal === undefined ? undefined : { signal }));
+      if (result.state === "recorded" && result.commandId !== commandId) {
+        throw new DashboardClientError({ kind: "schema", code: "RESUME_COMMAND_IDENTITY_MISMATCH", message: `GET ${path}: resume result names another command` });
+      }
+      return result;
     },
 
 

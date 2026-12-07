@@ -22,37 +22,28 @@ import {
   runPanelSnapshot, sameHeldOccurrence, type RowIdentity, type RunLogAuthority, type RunLogSnapshot,
 } from "./run-log-adapter.js";
 import { identityRefusalReason } from "./run-log-notes.js";
+import { createRowWait } from "./row-wait.js";
 
 export { projectRunLogs };
 
 export type RunWiringState = Readonly<{ state: "loading" | "loaded" | "failed"; snapshot?: RunLogSnapshot; error?: string; retryable?: boolean; diagnostic?: unknown }>;
 
-/** The failed state of a panel the server refused, worded as the route's refusal was. */
 function refusedPanelState(error: Extract<RunPanel, { state: "refused" }>["error"]): RunWiringState {
   if (error.code === "LOGS_IDENTITY_REFUSED") return { state: "failed", retryable: false, diagnostic: error, error: identityRefusalReason(undefined) };
   const catalog = error.code === "RUN_LOG_DISPLAY_VALUE_UNMAPPED" ? "RUN_LOG_DISPLAY_VALUE_UNMAPPED" : "DASHBOARD_READ_FAILED";
   return { state: "failed", retryable: error.retryable, diagnostic: error, error: formatErrorCatalogFailure(createErrorCatalogFailure(catalog, {})).text };
 }
 
-/** What the run panel shows for the row: nothing yet, a refusal as the route would have answered it, a panel
- * that has not caught up with the row, or the validated composite. */
 function streamedRunState(client: Pick<DashboardClient, "artifactUrl">, authority: RunLogAuthority, row: RowIdentity, panel: RunPanel | undefined, behind: boolean): RunWiringState {
   if (panel === undefined) return keptRunLogsState(client, authority, row) ?? { state: "loading" };
   if (panel.state === "refused") return refusedPanelState(panel.error);
   try {
-    // A panel the stream delivered below its own day's row is invalid whatever row is rendered: the row on screen may
-    // still be the older one the panel matches.
     if (behind) throw new RunLogIdentityError("RUN_DETAIL_IDENTITY_MISMATCH");
     const snapshot = runPanelSnapshot(row, panel);
-    // Logs projects this snapshot while it renders; a panel the projection refuses fails here, inside the subscribed
-    // panel, so the next valid value replaces it.
     projectRunLogs(snapshot, client);
     if (snapshot.detail.rowRevision >= row.rowRevision) return { state: "loaded", snapshot };
-    // A panel the row moved ahead of is catching up.
     return { state: "loading", snapshot };
   } catch (cause) {
-    // A panel that fails a check is failed whatever the row's revision, until the stream replaces it; only a validated
-    // older panel is loading. A log page the checks cannot read fails here too, not in the Logs error boundary.
     if (cause instanceof RunLogIdentityError) return { state: "failed", retryable: false, diagnostic: cause, error: identityRefusalReason(cause) };
     return { state: "failed", retryable: false, diagnostic: cause, error: formatErrorCatalogFailure(createErrorCatalogFailure("DASHBOARD_READ_FAILED", {})).text };
   }
@@ -67,16 +58,13 @@ interface GateCommandOwner {
   readonly scope: CommandExecutionScope | undefined;
 }
 
-/** Shows the served confirmation for a decision and calls `onConfirmed` only when the operator confirms it. */
 export type RunWiringConfirm = (pending: PendingCommand, onConfirmed: () => void) => void;
 
-/** `source` is the failure id or identity gate ref whose served correction prepared this start. */
 interface CorrectionLaunch { readonly envelope: DashboardCommandRequest; readonly sourceVersion: number; readonly source: string; readonly plan: StartPlanWire }
 const correctionLaunches = new WeakMap<CommandExecutionScope, Map<string, CorrectionLaunch>>();
 
 type RunCommandState = "pending" | "uncertain" | "refused" | "settled";
 
-/** The Logs decision card's command state, read from the shared outcome. A landed command whose target moved on stays refused. */
 export function runCommandState(view: CommandAttemptView): RunCommandState {
   switch (view.view) {
     case "pending": return "pending";
@@ -86,39 +74,15 @@ export function runCommandState(view: CommandAttemptView): RunCommandState {
   }
 }
 
-/** A settled command refreshes the day when it landed, or when one of the two workbook resolves was refused. */
 export function runCommandRefreshesDay(view: CommandAttemptView, type: string): boolean {
   return view.view === "landed" || (view.view === "rejected" || view.view === "call-refused")
     && (type === "resolve-workbook-row" || type === "resolve-workbook-reference-row");
 }
 
-/** How long a landed command waits for the stream to carry its row before the day is reopened. */
-export const ROW_REVISION_WAIT_MS = 5000;
-
-/** The row version a command acted on, when its target names one for this run. `expectedRevision` belongs to a document
- * (such as an OCR review), not to the run row, so it names no row to wait for. */
 export function commandRowRevision(envelope: DashboardCommandRequest, runId: string): number | undefined {
   const target: unknown = "target" in envelope ? envelope.target : undefined;
   if (typeof target !== "object" || target === null || !("runId" in target) || target.runId !== runId || !("expectedVersion" in target)) return undefined;
   return typeof target.expectedVersion === "number" ? target.expectedVersion : undefined;
-}
-
-/** A landed command waits for its row past the revision it acted on. The row may already be there (stream first); a row that
- * never arrives reopens the day rather than assuming the command took effect. */
-export function createRowWait(ms = ROW_REVISION_WAIT_MS) {
-  let timer: ReturnType<typeof setTimeout> | undefined, past = 0;
-  const stop = () => { clearTimeout(timer); timer = undefined; };
-  return {
-    /** `reopen` is the original command owner's; it is dropped with the wait when that owner is replaced. */
-    wait(actedOn: number, held: number, reopen: () => void) {
-      stop();
-      if (held > actedOn) return;
-      past = actedOn;
-      timer = setTimeout(() => { timer = undefined; reopen(); }, ms);
-    },
-    observe(held: number) { if (timer !== undefined && held > past) stop(); },
-    stop,
-  };
 }
 
 export function useRunWiring(client: DashboardClient, selection: LogSelection, binding: DashboardCommandBinding | undefined, confirm?: RunWiringConfirm) {
@@ -127,7 +91,6 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
   const subscribeRows = useCallback((listener: () => void) => rows?.subscribe(listener) ?? (() => undefined), [rows]);
   const panel = useSyncExternalStore(subscribeRows, () => rows?.runPanel(row.runId));
   const authority = useMemo<RunLogAuthority>(() => ({ epoch: binding?.authority.epoch, actorId: binding?.scope.actorId }), [binding?.authority.epoch, binding?.scope.actorId]);
-  // A day frame re-serves the row as a new object; only its identity and revision change what the panel shows.
   const { runId, attempt, traceId, workflowId, rowRevision } = row;
   const behind = panel !== undefined && rows?.deliveredBehindRow(panel) === true;
   const value = useMemo(() => streamedRunState(client, authority, { runId, attempt, traceId, workflowId, rowRevision }, panel, behind), [client, authority, runId, attempt, traceId, workflowId, rowRevision, panel, behind]);
@@ -304,10 +267,6 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
     commandRef.current = { owner: commandOwner, envelope, state: "pending" };
     void send(envelope);
   }, [commandOwner, send]);
-  // A decision needs the admitted day and a panel level with its queue row. While the day is loading, Logs shows a kept,
-  // display-only row, and the stream delivers a panel before the day it came with. A panel ahead of the queue row is
-  // shown, but every answer is checked against the row's revision. In either case no answer is offered, and a
-  // confirmation opened earlier sends nothing.
   const answerable = workflowAvailable && value.state === "loaded" && value.snapshot?.detail.rowRevision.valueOf() === row.rowRevision.valueOf()
     && binding?.authority.dayState.day.state === "loaded";
   const currentAnswerable = useRef(answerable);
@@ -336,7 +295,6 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
     if (composed.state === "ready") dispatchIfDecisionCurrent.current(DashboardCommandRequestSchema.parse(composed.request));
   }, [value.state, binding, batchRetry, row]);
   const preparingCorrection = useRef(false);
-  /** The served option this answer names, or undefined when the decision no longer serves it. */
   const servedOption = (decision: Readonly<{ options: readonly DecisionOptionWire[] }> | undefined, option: DecisionOptionWire) => decision?.options.find(candidate => candidate.id === option.id);
   const onDecision = useCallback((id: string, picked: DecisionOptionWire, answer: LogDecisionAnswer) => {
     if (!currentAnswerable.current || value.state !== "loaded" || value.snapshot === undefined || binding === undefined || (commandRef.current?.owner === commandOwner && commandBlocksDecision(commandRef.current))) return;
@@ -471,7 +429,6 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
     if (descriptor?.kind !== "command") return;
     const typed = option.input?.kind === "candidate" && answer.typed !== undefined ? lookupTyped(option.input.table, answer.typed) : undefined;
     if (typed !== undefined) {
-      // A typed Employee ID is looked up by a run that replaces this one; it never answers the gate.
       const correction = gate.correction;
       if (correction === undefined || correction.expectedVersion !== row.rowRevision || launch === undefined || confirm === undefined || preparingCorrection.current) return;
       preparingCorrection.current = true;

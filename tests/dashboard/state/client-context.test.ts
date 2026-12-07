@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe,it } from "vitest";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { FIXTURE_EDITABLE_SETTINGS,FIXTURE_STORAGE_DOCTOR } from "../../support/helpers/dashboard/mock-world/fixture-day.js";
@@ -48,4 +49,11 @@ describe("released surface fixtures", () => {
     assert.equal(new Set(ids).size, ids.length);
     assert.deepEqual(ids.toSorted(), ["queue-day", "run-open-gate", "run-failed", "run-running", "run-done", "run-queued", "run-parked-write", "run-group", "run-member", "start-run", "intake-mapping", "intake-review", "intake-manifest", "intake-rerun", "explorer-graph", "explorer-transaction", "catalog-search", "activity-report", "activity-report-unavailable", "settings"].toSorted());
   });
+});
+
+it("keeps surfaces on the one provided client without constructing a client, transport, fetch or stream", () => {
+  const sources = readdirSync("src/dashboard/surfaces", { recursive: true, encoding: "utf8" }).filter(file => /\.tsx?$/u.test(file));
+  const offenders = sources.filter(file => /createDashboardClient\(|\bfetch\(|new EventSource\(|new WebSocket\(/u.test(readFileSync(`src/dashboard/surfaces/${file}`, "utf8")));
+  assert.ok(sources.length > 0);
+  assert.deepEqual(offenders, []);
 });

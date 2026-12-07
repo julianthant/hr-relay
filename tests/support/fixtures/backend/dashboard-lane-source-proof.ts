@@ -1,7 +1,8 @@
 import { chmodSync, copyFileSync, renameSync, unlinkSync } from "node:fs";
 import { z } from "zod";
 import "../../../../src/backend/storage/sqlite/dashboard-background-read-worker.js";
-import { defineLaneRead, runReadLaneWorker } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
+import { defineLaneRead } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
+import { runReadLaneWorker } from "../../../../src/backend/storage/sqlite/dashboard-read-lane-worker.js";
 
 const held = (path: string) => `${path}.held`;
 /** Swaps the store for a byte copy at the same path, so its file identity changes; open connections keep the original. */

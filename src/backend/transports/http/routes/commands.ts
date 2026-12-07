@@ -59,6 +59,11 @@ export function registerCommandsRoutes(app: DashboardApp, deps: CommandsRouteDep
     if (deps.workerCommandResult === undefined) throw new Error("worker-command-result-unavailable");
     return c.json(deps.workerCommandResult(commandId));
   });
+  app.get("/api/v1/run-commands/:commandId/resume-result", c => {
+    const { commandId } = WorkerCommandPathSchema.parse(c.req.param());
+    if (deps.resumeCommandResult === undefined) throw new Error("resume-command-result-unavailable");
+    return c.json(deps.resumeCommandResult(commandId));
+  });
 
   app.post("/api/v1/commands/bulk", async (c) => {
     const body = await readCommandJson(c.req);
