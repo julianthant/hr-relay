@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, it } from "vitest";
+import { afterEach, it, vi } from "vitest";
 import { z } from "zod";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
@@ -16,6 +16,16 @@ import { doctorAuthorityStorage } from "../../../../src/backend/storage/sqlite/s
 import { childRevisedMembershipModules, childSettledObservationModules } from "../../../support/fixtures/child-execution-workflows.js";
 import { Plan1CanonicalInput, Plan1Input, Plan1Output, plan1ControlledFailureStores, plan1Leaf, plan1Stores } from "../../../support/fixtures/plan1-operation-workflows.js";
 import { createDelegationExecutionWorld } from "../../../support/helpers/backend/delegation-execution-world.js";
+import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-logs.js";
+
+const segmentReads = vi.hoisted(() => ({ count: 0 }));
+vi.mock("../../../../src/backend/storage/sqlite/terminal-reopen-authority.js", async (load) => {
+  const actual = await load<typeof import("../../../../src/backend/storage/sqlite/terminal-reopen-authority.js")>();
+  return { ...actual, readTerminalSegments: (...args: Parameters<typeof actual.readTerminalSegments>) => {
+    segmentReads.count += 1;
+    return actual.readTerminalSegments(...args);
+  } };
+});
 
 const independentRoot = compileWorkflow(defineWorkflow({ id: "fixture-child-settled-observation", code: "fso", version: 1, label: "Synthetic review",
   icon: "Search", category: "operations", input: Plan1Input, canonicalInput: Plan1CanonicalInput, inputSubject: "eid", surface: { shape: "single" },
@@ -40,11 +50,17 @@ function command(f: Fixture, type: "retry" | "cancel", run: RunRecord) {
     requestedAt: f.clock.now().toISOString(), target: { runId: run.envelope.runId, expectedVersion: run.version } });
 }
 
+function doctorOptions(f: Fixture) {
+  return { stateRootTrustAnchor: dirname(f.stateRoot), stateRoot: f.stateRoot, authorityPath: f.path,
+    backupDirectory: join(f.stateRoot, "backups", "authority"), busyTimeoutMs: 250 };
+}
+
 function doctor(f: Fixture) {
-  return doctorAuthorityStorage(f.profile.admission, {
-    stateRootTrustAnchor: dirname(f.stateRoot), stateRoot: f.stateRoot, authorityPath: f.path,
-    backupDirectory: join(f.stateRoot, "backups", "authority"), busyTimeoutMs: 250,
-  }, f.clock);
+  return doctorAuthorityStorage(f.profile.admission, doctorOptions(f), f.clock);
+}
+
+function publishLogFiles(f: Fixture) {
+  bindFixtureLogFiles(f.database, { path: f.path, stateRoot: f.stateRoot, admission: f.profile.admission }, true).close();
 }
 
 function parentEvidence(f: Fixture, runId: string) {
@@ -97,11 +113,27 @@ function admitUnappliedRefresh(f: Fixture, parent: RunRecord, completedVersion: 
     requestFingerprint: sha256Hex(`hrauto:run-lifecycle-command:v1\0delegation-refresh\0${canonicalJsonStringify(request)}`), recordedAt: now }));
 }
 
-function recordClaimFact(f: Fixture, run: RunRecord) {
+function recordClaimFact(f: Fixture, run: RunRecord, at = f.clock.now()) {
   const write = new DatabaseSync(f.path);
   try {
     write.prepare("INSERT INTO run_state_facts(run_id,payload_json) VALUES(?,?)").run(run.envelope.runId, canonicalJsonStringify({
-      kind: "claimed", workerId: "fixture-worker", attempt: run.envelope.attempt, at: f.clock.now().toISOString() }));
+      kind: "claimed", workerId: "fixture-worker", attempt: run.envelope.attempt, at: at.toISOString() }));
+  } finally { write.close(); }
+}
+
+function memberTaskStart(run: RunRecord, claimGeneration: number) {
+  const { traceId } = run.envelope;
+  return { t: "span.started", kind: "task", name: "Members", spanPath: `${traceId}/members#${String(claimGeneration)}.1`, parentSpanPath: traceId };
+}
+
+function removeRefreshAudit(f: Fixture, runId: string) {
+  const write = new DatabaseSync(f.path);
+  try {
+    const trigger = z.object({ sql: z.string() }).parse(write.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='command_audits_retained'").get());
+    write.exec("DROP TRIGGER command_audits_retained");
+    assert.equal(write.prepare(`DELETE FROM command_audits WHERE command_id IN (SELECT id FROM commands WHERE target_id=?
+      AND json_extract(request_json,'$.operation')='delegation-refresh' AND json_extract(request_json,'$.request.phase')='admit')`).run(runId).changes, 1);
+    write.exec(trigger.sql);
   } finally { write.close(); }
 }
 
@@ -132,12 +164,15 @@ async function assertMalformedAfterTerminal(f: Fixture, run: RunRecord, event: R
   const { runId } = run.envelope;
   emitNative(f, run, event);
   before();
-  const report = await doctor(f);
+  assertMalformedRun(await doctor(f), runId);
+}
+
+function assertMalformedRun(report: Awaited<ReturnType<typeof doctor>>, runId: string) {
   assert.equal(report.spanAuthority.state, "degraded", JSON.stringify(report.spanAuthority));
   const problem = report.spanAuthority.state === "degraded"
     ? report.spanAuthority.problems.find(entry => entry.state === "malformed" && entry.runId === runId) : undefined;
   assert.ok(problem?.state === "malformed");
-  assert.match(problem.summary, /appears after its terminal run span/u);
+  assert.match(problem.summary, /appears after its terminal run span|does not match its retained settlement/u);
 }
 
 async function refreshedObservingParent() {
@@ -158,8 +193,9 @@ async function refreshedObservingParent() {
   return { f, parent };
 }
 
-it("reconciles span authority after a member Retry refreshes a finished parent that observes data again", async () => {
+it("reconciles span authority and its timeline log after a member Retry refreshes a finished parent that observes data again", async () => {
   const { f } = await refreshedObservingParent();
+  publishLogFiles(f);
   const report = await doctor(f);
   assert.equal(report.spanAuthority.state, "reconciled", JSON.stringify(report.spanAuthority));
 });
@@ -201,7 +237,36 @@ it("degrades span authority for a claimed later generation after a refresh admis
 it.each([
   ["a run end from an unclaimed later generation", (run: RunRecord) => ({ t: "span.ended", kind: "run", outcome: "done", claimGeneration: run.claimGeneration + 1 })],
   ["a claimless run end that is not a cancellation", () => ({ t: "span.ended", kind: "run", outcome: "done" })],
+  ["a claimless cancelled run end with no retained cancellation", () => ({ t: "span.ended", kind: "run", outcome: "cancelled" })],
 ])("degrades span authority for %s while a member Retry refresh waits", async (_title, late) => {
   const { f, waiting } = await cancellableWaitingParent();
   await assertMalformedAfterTerminal(f, waiting, late(waiting));
+});
+
+it("degrades span authority for an observation stamped before the claim of its generation", async () => {
+  const { f, waiting } = await cancellableWaitingParent();
+  emitNative(f, waiting, memberTaskStart(waiting, waiting.claimGeneration + 1));
+  recordClaimFact(f, waiting, new Date(f.clock.now().getTime() + 1000));
+  assertMalformedRun(await doctor(f), waiting.envelope.runId);
+});
+
+it("degrades span authority for a run end from the closed generation after an authentic reopen", async () => {
+  const { f, waiting } = await cancellableWaitingParent();
+  recordClaimFact(f, waiting);
+  emitNative(f, waiting, memberTaskStart(waiting, waiting.claimGeneration + 1));
+  emitNative(f, waiting, { t: "span.ended", kind: "run", outcome: "done", claimGeneration: waiting.claimGeneration });
+  assertMalformedRun(await doctor(f), waiting.envelope.runId);
+});
+
+it("degrades span authority when a refresh admission keeps its outcome mirror but loses its audit row", async () => {
+  const { f, parent } = await refreshedObservingParent();
+  removeRefreshAudit(f, parent.envelope.runId);
+  assertMalformedRun(await doctor(f), parent.envelope.runId);
+});
+
+it("reads no post-terminal evidence for readiness over finished runs with no later events", async () => {
+  const { f } = await finishedRevisedParent();
+  segmentReads.count = 0;
+  await doctorAuthorityStorage(f.profile.admission, doctorOptions(f), f.clock, undefined, undefined, true);
+  assert.equal(segmentReads.count, 0);
 });
