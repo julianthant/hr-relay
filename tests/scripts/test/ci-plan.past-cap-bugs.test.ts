@@ -41,7 +41,7 @@ describe("filing past-cap Bugs", () => {
     expect(outcome).toEqual({ filed: [], summarized: [], unfiled: bugs.map(bug => bug.title) });
   });
 
-  it.each([
+  it.each<{ headers: Record<string, string>; delay: number | undefined }>([
     { headers: { "retry-after": "7", "x-ratelimit-remaining": "9", "x-ratelimit-reset": "2800" }, delay: 7 },
     { headers: { "x-ratelimit-remaining": "5", "x-ratelimit-reset": "2800" }, delay: undefined },
     { headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1030" }, delay: 30 },
