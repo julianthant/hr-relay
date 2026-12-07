@@ -299,7 +299,9 @@ it("degrades span authority for an observation from a released generation after 
   recordClaimFact(f, waiting);
   emitNative(f, waiting, memberObservation(f, waiting, waiting.claimGeneration + 1));
   assert.equal((await doctor(f)).spanAuthority.state, "reconciled");
+  f.clock.advanceWall(1_000);
   recordClaimFact(f, waiting);
+  f.clock.advanceWall(1_000);
   emitNative(f, waiting, memberObservation(f, waiting, waiting.claimGeneration + 1));
   publishLogFiles(f);
   assertMalformedRun(await doctor(f), waiting.envelope.runId);

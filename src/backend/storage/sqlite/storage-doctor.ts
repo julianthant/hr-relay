@@ -144,8 +144,7 @@ function validateRunEventAgainstRoot(
   }
   if (event.t === "span.ended" && event.kind === "run") {
     root.terminal = true;
-    if (!closeRunSegment(segments, root.reopenState, { endedAtMs: timestampMs, outcome: event.outcome,
-      claimGeneration: event.claimGeneration, workerId: event.workerId, failureId: event.failureId })) issue("does not match its retained settlement");
+    if (!closeRunSegment(segments, root.reopenState, { endedAtMs: timestampMs, outcome: event.outcome, claimGeneration: event.claimGeneration, workerId: event.workerId, failureId: event.failureId })) issue("does not match its retained settlement");
     if (native && event.outcome === "failed" && event.failureId !== undefined && event.claimGeneration !== undefined) {
       root.priorFailedRunEnd = {
         pid: event.pid,

@@ -25,14 +25,19 @@ function auditOf(database: DatabaseSync, commandId: string) {
   return audit !== undefined && "kind" in audit && audit.kind === "run-lifecycle" ? audit : undefined;
 }
 
+function lifecycleCommands(database: DatabaseSync, runId: string, commandId: string | null) {
+  return database.prepare(`SELECT * FROM commands WHERE family='run-lifecycle' AND target_id=?
+    AND (id=? OR json_extract(request_json,'$.operation')='delegation-refresh') ORDER BY id`).all(runId, commandId)
+    .map(row => RunLifecycleCommandRecordSchema.parse(commandFromRow(row)));
+}
+
 type LifecycleEvidence = Readonly<{ commandId: string; auditId: string; appliedVersion: number; outcome: string }>;
 type TerminalRun = ReturnType<typeof runSettlementContext>;
 
 function appliedCancellation(database: DatabaseSync, run: TerminalRun, evidence: LifecycleEvidence): boolean {
-  const row = database.prepare("SELECT * FROM commands WHERE id=?").get(evidence.commandId);
+  const command = lifecycleCommands(database, run.envelope.runId, evidence.commandId).find(entry => entry.commandId === evidence.commandId);
   const audit = auditOf(database, evidence.commandId);
-  if (row === undefined || audit?.result.kind !== "run" || run.lifecycle.state !== "terminal") return false;
-  const command = RunLifecycleCommandRecordSchema.parse(commandFromRow(row));
+  if (command === undefined || audit?.result.kind !== "run" || run.lifecycle.state !== "terminal") return false;
   const result = audit.result, lifecycle = run.lifecycle;
   return [canonicalJsonStringify(audit.request) === canonicalJsonStringify(command), audit.auditId === evidence.auditId,
     result.runId === run.envelope.runId, result.appliedVersion === run.version, evidence.appliedVersion === run.version,
@@ -51,9 +56,7 @@ function settledEnd(database: DatabaseSync, row: unknown): Settled | undefined {
 
 function appliedRefreshes(database: DatabaseSync, runId: string): Map<number, number> {
   const applied = new Map<number, number>();
-  for (const row of database.prepare(`SELECT * FROM commands WHERE family='run-lifecycle' AND target_id=?
-    AND json_extract(request_json,'$.operation')='delegation-refresh' ORDER BY id`).all(runId)) {
-    const command = RunLifecycleCommandRecordSchema.parse(commandFromRow(row));
+  for (const command of lifecycleCommands(database, runId, null)) {
     const request = DelegationRefreshRequestSchema.parse(command.request);
     const audit = auditOf(database, command.commandId);
     if (request.phase !== "admit" || request.previous.kind !== "terminal" || audit?.result.kind !== "run"
@@ -126,7 +129,7 @@ function claimedBy(claims: readonly SegmentClaim[], event: SpanEvent, rootPrefix
     && claim.workerId === event.workerId && claim.attempt === event.attempt);
   if (event.t !== "data.observed" && !((event.t === "span.started" || event.t === "span.ended") && event.kind === "task")) return false;
   const generation = pathGeneration(event, rootPrefix);
-  return "attempt" in event && claims.some(claim => claim.atMs <= atMs && atMs < claim.untilMs && claim.attempt === event.attempt
+  return "attempt" in event && claims.some(claim => claim.atMs <= atMs && atMs <= claim.untilMs && claim.attempt === event.attempt
     && (claim.generation === generation || claim.joinSteps.some(fact => matchesJoinStep(event, fact))));
 }
 
