@@ -8,7 +8,7 @@ import { OnbaseCommitImport } from "../../../models/systems/onbase/upload-import
 import { TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety.js";
 import { deriveRunStatus, panelKindOf } from "../../../rules/runs/run-status.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import { childTerminalSettlement } from "../../storage/sqlite/delegation-authority.js";
+import { childTerminalSettlement } from "../../storage/sqlite/delegation-retry-lineage.js";
 import { finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { ocrChildRetryAvailable } from "../lifecycle/ocr-review-authority.js";

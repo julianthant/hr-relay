@@ -10,7 +10,8 @@ function sameResource(a: AsyncResource<ApplicationLifecycle>, b: AsyncResource<A
 }
 
 function changePending(value: ApplicationLifecycle): boolean {
-  return value.state !== "ready" || value.pause === "pause-pending" || value.update === "pending";
+  return value.state !== "ready" || value.pause === "pause-pending" || value.update === "pending"
+    || value.targets.some(target => target.pause?.state === "paused");
 }
 
 export function useApplicationLifecycle(client: DashboardClient, authority: object) {

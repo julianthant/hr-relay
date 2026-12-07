@@ -101,9 +101,36 @@ jobs:
           du -sk "$proof_root/Relay.app"
           stat -f '%z bytes %N' "${package}.dmg" "${package}.zip"
 
+  mac-update-pair:
+    name: macOS update pair (arm64)
+    needs: package-paths
+    if: needs.package-paths.outputs.changed == 'true'
+    runs-on: macos-26
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - name: Build two arm64 packages signed for one update
+        run: npm run app:package:mac:update-pair
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac-update-pair-arm64
+          path: dist/mac-update-pair/
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
   development:
     name: ${{ startsWith(github.ref_name, 'task/') && 'development' || 'Task branch gate' }}
-    needs: [checks, docs, package-paths, mac-package]
+    needs: [checks, docs, package-paths, mac-package, mac-update-pair]
     if: ${{ !cancelled() && startsWith(github.ref_name, 'task/') }}
     runs-on: ubuntu-slim
     steps:
@@ -127,11 +154,12 @@ jobs:
           PACKAGE_PATHS_RESULT: ${{ needs.package-paths.result }}
           PACKAGE_CHANGED: ${{ needs.package-paths.outputs.changed }}
           MAC_PACKAGE_RESULT: ${{ needs.mac-package.result }}
+          MAC_UPDATE_PAIR_RESULT: ${{ needs.mac-update-pair.result }}
         run: |
           test "$CHECKS_RESULT" = success
           node --import tsx scripts/test/ci-plan.ts verify "$PLAN" "$RESULTS"
           test "$PACKAGE_PATHS_RESULT" = success
-          case "$PACKAGE_CHANGED:$MAC_PACKAGE_RESULT" in
-            true:success | false:skipped) ;;
+          case "$PACKAGE_CHANGED:$MAC_PACKAGE_RESULT:$MAC_UPDATE_PAIR_RESULT" in
+            true:success:success | false:skipped:skipped) ;;
             *) echo "::error::Expected a passing macOS package proof for packaging changes"; exit 1 ;;
           esac

@@ -20,6 +20,7 @@ This map names the current source, test, and documentation owners. Relay runs lo
 | `docs/guard-inventory.json` | Guard owners and reasons. |
 | `electron/` | Electron shell (`npm run app`): one sandboxed dashboard window, single-instance lock, and the Node 26 sidecar backend started from the published `dist/backend` generation (`npm run build:backend`) and stopped through its IPC stop receipt. |
 | `scripts/build/mac-package.ts` | `npm run app:package:mac` writes ad-hoc-signed arm64 and x64 DMG and ZIP artifacts to `dist/mac-package` with a prebuilt backend generation, Node 26, and pinned Chromium. |
+| `scripts/build/mac-update-pair.ts` | `npm run app:package:mac:update-pair` builds two arm64 packages that bundle a one-run Ed25519 key and signs build 2's manifest with it in `dist/mac-update-pair/`, for loopback update tests. |
 | `fast-duo/` | Dashboard-owned Chromium enrollment and backend-signed workflow login runtimes. |
 | `scripts/` | Development, build, test, and release commands enter through the root `package.json` scripts. |
 | `scripts/bench/` | Local performance probes use `queue-day.ts`, `read-lanes.ts`, and the other entry scripts listed in `README.md`. |
@@ -63,7 +64,7 @@ Briefs, receipts, and task evidence live in the main checkout's gitignored `.wor
 
 `src/backend/runs/queries/activity-timing.ts` owns successful-root timing shared by the Analytics summary and population producers. `src/backend/runs/queries/activity-analytics.ts` assembles the Activity report, including volume, outcome splits, failure-step counts and median duration.
 
-`src/backend/runs/queries/storage.ts` owns the composition-scoped verified backup observation and compact bootstrap projection; `src/backend/storage/sqlite/storage-doctor.ts` owns backup verification and the ordered storage health-cause classification.
+`src/backend/runs/queries/storage.ts` owns the composition-scoped verified backup observation and compact bootstrap projection; `src/backend/storage/sqlite/storage-doctor.ts` owns backup verification. Its private `storage-span-reconciliation.ts` owns span reconciliation, the doctor's observation-changed error and the ordered storage health-cause classification, and its private `span-stream-validation.ts` folds span streams into run roots.
 
 `src/models/dashboard/workbook-library.ts` owns spreadsheet catalogue and action wire shapes.
 `src/backend/storage/sqlite/workbook-library.ts` names the `WorkbookLibrary` repository interface used by the authority.
@@ -392,6 +393,11 @@ tests live under `tests/backend/runtime/workers/`, and backup, doctor, and resto
 tests live under `tests/backend/storage/sqlite/`.
 Shared fixtures, fresh-authority builders, and child-process entrypoints live under `tests/support/`.
 
+In `tests/backend/runtime/browser/`, `browser-session-factory.integration.test.ts` covers
+worker session acquisition, authentication, reset, and closure.
+`browser-session-factory.screenshot.integration.test.ts` covers screenshot admission, capture,
+and failures during frame changes.
+
 In `tests/backend/systems/browser-shared/`, `ucsd-sso.integration.test.ts` covers form submission
 and system login recipes, `ucsd-sso.discovery.integration.test.ts` covers sign-in stage discovery,
 and `authenticated-application.integration.test.ts` covers final application proof.
@@ -487,9 +493,9 @@ Task contract modules follow each task ID suffix: Emergency Contact uses `models
 `src/backend/storage/sqlite/run-state-facts.ts` owns confirmed admission, claim and step records.
 `src/backend/runs/projections/run-state-presentation.ts` joins those records for Queue, worker cards and notifications.
 
-`src/backend/storage/sqlite/delegation-refresh.ts` owns same-row read-only parent refresh admission, accepted retry cohorts and their native wakeup evidence. The workflow factory also proves aggregate accounting boundaries for parents with writing children and no own effects. `delegation-authority.ts` authenticates envelope-preserving manual Resume, current member accounting and strict unwritten-member Retry. The run service admits descriptor authority and reports synchronous parent version changes through the command audit; dependency reconciliation settles the cohort. The native journal reads Resume separately from continuation issuance. The executor reuses retained upstream evidence and publishes fresh accounting at the current claim generation.
+`src/backend/storage/sqlite/delegation-refresh.ts` owns same-row read-only parent refresh admission, accepted retry cohorts and their native wakeup evidence. The workflow factory also proves aggregate accounting boundaries for parents with writing children and no own effects. `delegation-retry-authority.ts` authenticates current member accounting, the Retry pause and strict unwritten-member Retry; `delegation-retry-lineage.ts` authenticates envelope-preserving manual Resume and each member's retry lineage. The run service admits descriptor authority and reports synchronous parent version changes through the command audit; dependency reconciliation settles the cohort. The native journal reads Resume separately from continuation issuance. The executor reuses retained upstream evidence and publishes fresh accounting at the current claim generation.
 
-`src/backend/storage/sqlite/delegation-authority.ts` owns current and retained membership selection, revision/reuse custody and scoped authentication proofs. `src/rules/commands/lifecycle-command-id.ts` owns deterministic initial and revised invocation identities shared by factories and native admission.
+`src/backend/storage/sqlite/delegation-authority.ts` owns revision and reuse custody and scoped authentication proofs. Its private `delegation-current-manifests.ts` selects retained membership and revision heads and carries checked invocation rows through one receipt observation. `delegation-retry-lineage.ts` resolves retry history, replacement binding, operator command sources and child terminal settlement, and `delegation-retry-authority.ts` prepares member Retry. `src/rules/commands/lifecycle-command-id.ts` owns deterministic initial and revised invocation identities shared by factories and native admission.
 
 `app/composition/dashboard/assistant.ts` adapts the dashboard's query owners into the assistant plugin dependencies. `dashboard-wiring.ts` composes them with the selected profile's currentness check. `src/backend/storage/sqlite/assistant-history.ts` owns the conversation and message tables, their migration, acceptance and settlement, decision captions, imports, startup settlement and expiry. `dashboard/surfaces/assistant/assistant-history-model.ts` is the browser's async client and cache of the served history: chat list, drafts, restored transcripts without action or verification authority, and the one-time import of the old tab history.
 The authority database binds `createAssistantM1HistoryRepository` for structured payloads, accepted-turn accounting, and reply correlation. Dashboard composition binds the service that reads and settles that history.
