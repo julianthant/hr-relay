@@ -25,7 +25,8 @@ import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import { childTerminalSettlement, readDelegationInvocationEvidence, readDelegationScopeEvidence } from "../../storage/sqlite/delegation-authority.js";
+import { readDelegationInvocationEvidence, readDelegationScopeEvidence } from "../../storage/sqlite/delegation-authority.js";
+import { childTerminalSettlement } from "../../storage/sqlite/delegation-retry-lineage.js";
 import { authenticateOcrOperator, ocrReviewDescriptor, readOcrReviewAuthority, readOcrReviewCheckpointSeed, readOcrSnapshotsAuthority } from "../lifecycle/ocr-review-authority.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import type { RunRecordService } from "../lifecycle/run-record-service.js";
@@ -326,7 +327,6 @@ export function readOcrQueueMembers(repositories: AuthorityRepositories, reader:
   return readOcrRecordPresentation(repositories,reader,runId,resolve,true);
 }
 
-/** The person's row opens the logs of a delegated child that needs an operator decision. */
 function heldMemberChild(repositories: AuthorityRepositories, member: RunRecord) {
   if (member.lifecycle.state === "terminal") return undefined;
   for (const { group } of repositories.dependencies.groups(member.envelope.runId)) for (const child of group.children) {

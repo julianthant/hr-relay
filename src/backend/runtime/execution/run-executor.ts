@@ -1,6 +1,6 @@
 import { deliverSettlementDiagnostic, flushSettlementDiagnostics } from "./settlement-diagnostics.js";
 import { WorkerLogChannelError } from "../../storage/events/log-mutations.js";
-import { authenticateDelegationRetryPause, delegationAccountingExecution } from "../../storage/sqlite/delegation-authority.js";
+import { authenticateDelegationRetryPause, delegationAccountingExecution } from "../../storage/sqlite/delegation-retry-authority.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { RunClaimTokenSchema } from "../../../models/run/worker.js";
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
