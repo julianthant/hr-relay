@@ -27,7 +27,8 @@ export const settleAll = async () => { for (let turn = 0; turn < 10; turn++) awa
 type Launch = { profileDirectory: string; closed: boolean; crash(): void };
 type Attached = { tab: FakeTab; closed: boolean; disconnected(): void };
 type DuoStart = { scope: DuoCeremonyScope; stops: number };
-type HostControl = { attachCalls: number; attach?: () => Promise<void>; closeTab(tab: FakeTab): Promise<void>; scope: ReadonlySet<BrowserSystemId>; closeBrowser?: () => Promise<void>;
+type HostControl = { attachCalls: number; attach?: () => Promise<void>; openTab?: () => Promise<void>; closeTab(tab: FakeTab): Promise<void>;
+  closeConnection?: () => Promise<void>; scope: ReadonlySet<BrowserSystemId>; closeBrowser?: () => Promise<void>;
   detach: "detached" | "browser-lost"; identity: string | undefined; lease: DuoCeremonyLeaseRecord | undefined; install?: () => Promise<void>; stopDuo?: () => Promise<void>; clearDuo?: () => Promise<void>; discardProfile?: () => Promise<void>; discards: number };
 type HostRecords = { control: HostControl; launches: Launch[]; attachments: Attached[]; duo: DuoStart[]; discarded: string[] };
 
@@ -40,7 +41,7 @@ function fakeChromium({ control, launches, attachments, duo, discarded }: HostRe
       let lost: () => void = () => undefined;
       const browser = { profileDirectory, closed: false, crash() { lost(); } };
       launches.push(browser);
-      return { openTab: async () => fakeTab(profileDirectory), async clearDuoState() { await control.clearDuo?.(); },
+      return { async openTab() { await control.openTab?.(); return fakeTab(profileDirectory); }, async clearDuoState() { await control.clearDuo?.(); },
         async close() { await control.closeBrowser?.(); browser.closed = true; }, onDisconnect(callback) { lost = callback; } };
     },
     async attach(tab, input) {
@@ -48,7 +49,7 @@ function fakeChromium({ control, launches, attachments, duo, discarded }: HostRe
       await control.attach?.();
       const entry = { tab, closed: false, disconnected: input.disconnected };
       attachments.push(entry);
-      return { revision: 1, send() {}, async close() { entry.closed = true; return control.detach; } };
+      return { revision: 1, send() {}, async close() { await control.closeConnection?.(); entry.closed = true; return control.detach; } };
     },
     async startDuo(_tab, _config, scope) {
       const entry = { scope, stops: 0 };
