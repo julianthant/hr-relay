@@ -53,8 +53,7 @@ export function resolutionCommand(overrides: Record<string, unknown> = {}) {
     payload: { action: "resolve" }, ...overrides });
 }
 
-/** The production HTTP route/admission/kernel; unrelated routes deliberately have no fixture. */
-export function resolutionApp(f: Awaited<ReturnType<typeof resolutionFixture>>) {
+export function resolutionApp(f: Awaited<ReturnType<typeof resolutionFixture>>, overrides: Partial<DashboardAppDeps> = {}) {
   return createDashboardApp({
     ...composeActivity({ database: f.db, clock: f.clock, descriptors: { resolve: id => id === personLookupDescriptor.id ? personLookupDescriptor : undefined }, ledger: createTransactionHistory(f.db.authority) }),
     requestIdentity: createSoloRequestIdentityCheckpoint({ id: "local-operator", label: "Local operator" }),
@@ -65,6 +64,7 @@ export function resolutionApp(f: Awaited<ReturnType<typeof resolutionFixture>>) 
     intake: UNWIRED_INTAKE_SERVICE,
     commands: { submit: async (request: unknown) => f.kernel.execute(request) },
     runDetail: resolutionReadDeps(f),
+    ...overrides,
   } as unknown as DashboardAppDeps);
 }
 

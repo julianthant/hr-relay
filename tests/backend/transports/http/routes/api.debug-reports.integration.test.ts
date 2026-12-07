@@ -53,6 +53,27 @@ it("links a dashboard report to a known run and leaves absent run identities unl
   } finally { await f.dispose(); }
 });
 
+it.each([
+  { message: "debug-report-identity-conflict: synthetic", reason: "debug-report-identity-conflict" },
+  { message: "quillan-petra-123456789: synthetic", reason: "cause-unavailable" },
+])("logs a failed dashboard report as $reason, passing only fixed recorder tokens", async ({ message, reason }) => {
+  const f = await resolutionFixture();
+  try {
+    const logs = captureLogs(f.db);
+    const app = resolutionApp(f, { debugReportRunReader: { read: () => { throw new Error(message); } } });
+    const response = await app.request("http://localhost/api/v1/debug/errors", {
+      method: "POST", headers: { origin: "http://localhost", host: "localhost", "content-type": "application/json" },
+      body: JSON.stringify({ reportId: randomUUID(), clientId: "browser", release: "test", route: "/", surface: "app",
+        code: "DASHBOARD_UNHANDLED_ERROR", message: "Synthetic failure", runId: f.run.envelope.runId }),
+    });
+    assert.equal(response.status, 500);
+    const causes = logs.debug().flatMap(row => row.payload.kind === "debug" && row.payload.event.category === "http"
+      && row.payload.event.message === "Error" ? [row.payload.event] : []);
+    assert.deepEqual(causes.map(event => [event.reason, event.code]), [[reason, "INTERNAL_FAILURE"]]);
+    assert.equal(/quillan|petra|123456789|synthetic/iu.test(JSON.stringify(causes)), false);
+  } finally { await f.dispose(); }
+});
+
 it("records a debug report at 64 KiB and refuses one extra byte before JSON parsing", async () => {
   const f = await resolutionFixture();
   try {

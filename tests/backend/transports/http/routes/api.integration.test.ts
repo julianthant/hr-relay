@@ -56,13 +56,13 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
   });
 
   it.each([
-    { error: () => new Error("quillan-petra-123456789: fictional private record"), code: "ROW_REFUSAL_UNDESCRIBED", label: "empty" },
-    { error: () => new RangeError("quillan-petra-123456789"), code: "ROW_REFUSAL_UNDESCRIBED", label: "untyped" },
-    { error: () => Object.assign(new Error("quillan-petra-123456789"), { code: "ERR_SQLITE_ERROR", errcode: 5 }), code: "ROW_REFUSAL_UNDESCRIBED", label: "native SQLite" },
-    { error: () => Object.assign(new Error("quillan-petra-123456789"), { code: "ERR_SQLITE_ERROR" }), code: "ROW_REFUSAL_UNDESCRIBED", label: "unapproved token" },
-    { error: () => Object.assign(new Error("PRIVATE_MESSAGE"), { code: "PRIVATE_RUNTIME_TOKEN" }), code: "ROW_REFUSAL_UNDESCRIBED", label: "private lookalike" },
-    { error: () => new Error("PRIVATE_MESSAGE", { cause: new z.ZodError([]) }), code: "SCHEMA_INVALID", label: "nested schema" },
-  ])("names the $label request cause without its message's leading token", async ({ error, code }) => {
+    { error: () => new Error("quillan-petra-123456789: fictional private record"), code: "ROW_REFUSAL_UNDESCRIBED", label: "empty", rows: 1 },
+    { error: () => new RangeError("quillan-petra-123456789"), code: "ROW_REFUSAL_UNDESCRIBED", label: "untyped", rows: 1 },
+    { error: () => Object.assign(new Error("quillan-petra-123456789"), { code: "ERR_SQLITE_ERROR", errcode: 5 }), code: "ROW_REFUSAL_UNDESCRIBED", label: "native SQLite", rows: 1 },
+    { error: () => Object.assign(new Error("quillan-petra-123456789"), { code: "ERR_SQLITE_ERROR" }), code: "ROW_REFUSAL_UNDESCRIBED", label: "unapproved token", rows: 1 },
+    { error: () => Object.assign(new Error("PRIVATE_MESSAGE"), { code: "PRIVATE_RUNTIME_TOKEN" }), code: "ROW_REFUSAL_UNDESCRIBED", label: "private lookalike", rows: 1 },
+    { error: () => new Error("PRIVATE_MESSAGE", { cause: new z.ZodError([]) }), code: "SCHEMA_INVALID", label: "nested schema", rows: 2 },
+  ])("names the $label request cause without its message's leading token", async ({ error, code, rows }) => {
     const h = await harness();
     const logs = { debug: () => faultAuthoritySnapshot(h).debug };
     h.database.authority.runs.enqueue(personLookupQueuedRun({ runId: UUID_4 }));
@@ -73,9 +73,41 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
     const outcome = events.find(event => event.reason === "operation-failed");
     assert.ok(outcome);
     const causes = events.filter(event => event.reason === "request-cause");
-    assert.deepEqual(causes.map(event => [event.code, event.correlationId]), [[code, outcome.correlationId]]);
+    assert.deepEqual(causes.map(event => [event.code, event.correlationId]), Array.from({ length: rows }, () => [code, outcome.correlationId]));
     assert.doesNotMatch(JSON.stringify(events), /PRIVATE_/u);
     assert.equal(/quillan|petra|123456789/iu.test(JSON.stringify(events)), false);
+  });
+
+  it("keeps the inner class and frames of a wrapped generic read under one correlation ID", async () => {
+    const inner = new RangeError("quillan-petra-123456789");
+    inner.stack = "RangeError: private record\n    at fold (/private/project/src/backend/runs/queries/run-detail.ts:57:3)";
+    const h = await harness();
+    const logs = { debug: () => faultAuthoritySnapshot(h).debug };
+    h.database.authority.runs.enqueue(personLookupQueuedRun({ runId: UUID_4 }));
+    vi.spyOn(h.projection, "runFold").mockImplementation(() => { throw new Error("wrapper", { cause: inner }); });
+    assert.equal((await h.app.request(`/api/v1/runs/${UUID_4}`)).status, 500);
+    const events = logs.debug().flatMap(record => record.payload.kind === "debug" ? [record.payload.event] : []);
+    const outcome = events.find(event => event.reason === "operation-failed");
+    assert.ok(outcome);
+    const causes = events.filter(event => event.reason === "request-cause");
+    assert.deepEqual(causes.map(event => [event.message, event.code, event.correlationId]),
+      [["Error", "ROW_REFUSAL_UNDESCRIBED", outcome.correlationId], ["RangeError", "ROW_REFUSAL_UNDESCRIBED", outcome.correlationId]]);
+    assert.equal(causes[1]?.stack, "RangeError\n    at src/backend/runs/queries/run-detail.ts:57:3");
+    assert.equal(/quillan|petra|123456789/iu.test(JSON.stringify(events)), false);
+  });
+
+  it.each([
+    { thrown: { code: "ERR_SQLITE_ERROR", errcode: 5 }, code: "sqlite-errcode-5" },
+    { thrown: { code: "PRIVATE_RUNTIME_TOKEN" }, code: "INTERNAL_FAILURE" },
+  ])("codes a failing command POST row as $code", async ({ thrown, code }) => {
+    const h = await harness({ startPlans: real => ({ ...real,
+      previewWarnings: () => { throw Object.assign(new Error("quillan-petra-123456789"), thrown); } }) });
+    const logs = { debug: () => faultAuthoritySnapshot(h).debug };
+    const response = await h.app.request("/api/v1/rerun-warnings", { method: "POST", headers: OPERATOR_JSON_HEADERS, body: "{}" });
+    assert.equal(response.status, 500);
+    const events = logs.debug().flatMap(record => record.payload.kind === "debug" ? [record.payload.event] : []);
+    assert.deepEqual(events.filter(event => event.reason === "request-cause").map(event => event.code), [code]);
+    assert.equal(/quillan|petra|123456789|PRIVATE_/iu.test(JSON.stringify(events)), false);
   });
 
   it("answers a day read whose history snapshot moved with a retryable 503 and names the cause", async () => {

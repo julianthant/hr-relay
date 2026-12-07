@@ -2,6 +2,7 @@ import { channel } from "node:diagnostics_channel";
 import { z } from "zod";
 import type { AuthorityTableName } from "../../../models/config/authority.js";
 import { ErrorCatalogCodeSchema } from "../../../models/failures/error-catalog.js";
+import { serializeErrorCauses } from "../../../models/failures/error-origins.js";
 import type { AuthorityDatabase } from "./authority-database.js";
 import { ReadLaneNameSchema, type ReadLaneName, type ReadLaneStart, type readLaneLogSources } from "./read-lane-admission.js";
 
@@ -152,11 +153,15 @@ export class ReadLaneClosedError extends Error {
   constructor() { super("read-lane-closed"); this.name = "ReadLaneClosedError"; }
 }
 
-function cataloguedReadCause(error: Error): ReadCauseCode | undefined {
-  const code = "code" in error ? error.code : undefined;
+function approvedReadCause(code: unknown): ReadCauseCode | undefined {
   if (code === "SCHEMA_INVALID") return code;
   if (code === "DASHBOARD_READ_FAILED" || code === "INTERNAL_FAILURE") return undefined;
   return ErrorCatalogCodeSchema.safeParse(code).data;
+}
+
+function cataloguedReadCause(error: Error): ReadCauseCode | undefined {
+  const own = approvedReadCause("code" in error ? error.code : undefined);
+  return own ?? approvedReadCause(serializeErrorCauses(error)[0]?.code);
 }
 
 export class ReadLaneReadError extends Error {

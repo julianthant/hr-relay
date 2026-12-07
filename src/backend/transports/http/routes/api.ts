@@ -25,7 +25,7 @@ import { withEmergencyTimelineWriter } from "../../../logs/emergency-faults.js";
 import { createDebugEventWriter } from "../../../logs/debug-events.js";
 import { serializeTokenedErrorCauses } from "../../../../models/failures/error-origins.js";
 import { ReadLaneReadError } from "../../../storage/sqlite/dashboard-read-host.js";
-import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
+import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../../../../models/failures/error-catalog.js";
 import { dashboardReportAccepted, DashboardErrorReportSchema } from "../../../../models/events/debug-report.js";
 import { Hono } from "hono";
 
@@ -49,6 +49,18 @@ function genericReadFailure(method: string, code: unknown, disconnected: boolean
   return (method === "GET" || method === "HEAD") && !disconnected && (code === "DASHBOARD_READ_FAILED" || code === "INTERNAL_FAILURE");
 }
 
+const approvedRowCode = (code: string): boolean => code === "INTERNAL_FAILURE" || code === "SCHEMA_INVALID" || ErrorCatalogCodeSchema.safeParse(code).success;
+
+function requestRowCode({ code, reason }: ReturnType<typeof serializeTokenedErrorCauses>[number]): string {
+  if (code !== "INTERNAL_FAILURE" && approvedRowCode(code)) return code;
+  if (reason !== "cause-unavailable") return reason;
+  return code === "ERR_SQLITE_ERROR" ? code : "INTERNAL_FAILURE";
+}
+
+function debugReportRowCode({ code }: ReturnType<typeof serializeTokenedErrorCauses>[number]): string {
+  return approvedRowCode(code) ? code : "INTERNAL_FAILURE";
+}
+
 export function createDashboardApp(deps: DashboardAppDeps): DashboardApp {
   const app = new Hono<{ Variables: { requestActorId: ReturnType<RequestIdentityCheckpoint["identify"]> } }>();
   const debugEvents = deps.debugEvents ?? createDebugEventWriter({ repository: withEmergencyTimelineWriter(deps.runDetail.timeline, { stateRoot: deps.runDetail.stateRoot, clock: deps.bootstrap.clock, build: deps.bootstrap.appVersion }), clock: deps.bootstrap.clock, build: deps.bootstrap.appVersion });
@@ -62,15 +74,15 @@ export function createDashboardApp(deps: DashboardAppDeps): DashboardApp {
         const causes = serializeTokenedErrorCauses(error);
         const disconnected = causes.some(cause => cause.reason === "request-disconnected");
         const debugReportFailed = c.req.method === "POST" && c.req.path === "/api/v1/debug/errors";
-        const code = ReadLaneReadError.causeCode(error);
-        const diagnosticRows = genericReadFailure(c.req.method, body.code, disconnected) ? causes.slice(0, 1) : causes;
+        const readCode = genericReadFailure(c.req.method, body.code, disconnected) ? ReadLaneReadError.causeCode(error) : undefined;
+        const rowCode = debugReportFailed ? debugReportRowCode : requestRowCode;
         afterRequestOutcome(c.req.raw, async correlationId => {
-          await Promise.all(diagnosticRows.map(cause => {
+          await Promise.all(causes.map(cause => {
             const reportCause = cause.token !== undefined && debugReportCauseTokens.has(cause.token) ? cause.token : cause.reason;
             const reason = debugReportFailed ? reportCause : "request-cause";
             return debugEvents.emit({ category: "http", phase: "failed", correlationId, area: "request", reason,
               ...(debugReportFailed ? { method: "POST", route: "/api/v1/debug/errors" } : {}),
-              ...(disconnected ? {} : { status }), code, message: cause.name, stack: cause.stack });
+              ...(disconnected ? {} : { status }), code: readCode ?? rowCode(cause), message: cause.name, stack: cause.stack });
           }));
         });
       } catch {
