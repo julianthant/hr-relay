@@ -195,7 +195,7 @@ it.each(["Pause all and quit", "SIGINT"] as const)("%s closes the store and the 
     const quit = await post("commands", { commandId: randomUUID(), requestedAt: now,
       requestedBy: "local-operator", source: "dashboard", family: "application", type: "pause-all-and-quit",
       target: { runtimeGeneration: state.runtimeGeneration }, payload: { targets, confirmed: true } }, credential);
-    const quitResult = await quit.json();
+    const quitResult: unknown = await quit.json();
     assert.equal(quit.status, 200, JSON.stringify(quitResult));
     assert.equal(CommandResultSchema.parse(quitResult).state, "applied", JSON.stringify(quitResult));
   } else assert.equal(child.kill("SIGINT"), true);
