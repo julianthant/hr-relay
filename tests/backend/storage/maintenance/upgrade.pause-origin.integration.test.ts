@@ -11,6 +11,7 @@ import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/author
 import { verifyBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { runRecordFromRow } from "../../../../src/backend/storage/sqlite/run-record-row.js";
+import { runSettlementContext } from "../../../../src/backend/storage/sqlite/run-settlement-row.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
@@ -27,6 +28,13 @@ function runService(database: AuthorityDatabase) {
     publishQueued: () => { throw new Error("upgrade must reuse the existing run"); } });
 }
 
+function retainedEvidence(database: DatabaseSync) {
+  const { terminal_run_json: terminal, ...result } = database.prepare("SELECT * FROM run_results").get() ?? {};
+  assert.equal(typeof terminal, "string");
+  const audit = database.prepare("SELECT * FROM command_audits ORDER BY id").all();
+  return { result, audit };
+}
+
 it.each([
   { changed: "nothing", field: null, value: null },
   { changed: "the pause origin", field: "$.pause.origin", value: "shutdown" },
@@ -38,20 +46,34 @@ it.each([
   assert.equal(world.database.authority.runs.enqueue(run).state, "inserted");
   const { runId } = run.envelope;
   const commandId = randomUUID();
-  const paused = requireLifecycleApplied(runService(world.database).pause({ commandId, runId, expectedVersion: run.version }));
+  const service = runService(world.database);
+  const paused = requireLifecycleApplied(service.pause({ commandId, runId, expectedVersion: run.version }));
   const originalAudit = world.database.authority.lifecycleJournal.findAuditByCommand(commandId);
   assert.ok(originalAudit);
+  const upcoming = runRecordOf({ seed: 709, enqueuedAt: NOW });
+  const terminalId = upcoming.envelope.runId;
+  assert.equal(world.database.authority.runs.enqueue(upcoming).state, "inserted");
+  const beforeCancel = requireLifecycleApplied(service.pause({ commandId: randomUUID(), runId: terminalId, expectedVersion: upcoming.version }));
+  const terminal = requireLifecycleApplied(service.transition({ commandId: randomUUID(), runId: terminalId, expectedVersion: beforeCancel.version,
+    lifecycle: { state: "terminal", outcome: "cancelled", endedAt: NOW } }));
+  assert.equal(terminal.pause?.origin, "operator");
   world.closeDatabase();
 
-  {
+  const legacyEvidence = (() => {
     using predecessor = new DatabaseSync(world.authorityPath);
+    const guard = predecessor.prepare("SELECT sql FROM sqlite_schema WHERE name='run_results_immutable'").get()?.sql;
+    assert.equal(typeof guard, "string");
     predecessor.exec(`BEGIN EXCLUSIVE;
       UPDATE runs SET lifecycle_json=json_remove(lifecycle_json,'$.pause.origin') WHERE pause_state IS NOT NULL;
+      DROP TRIGGER run_results_immutable;
+      UPDATE run_results SET terminal_run_json=json_remove(terminal_run_json,'$.pause.origin');
+      ${String(guard)};
       UPDATE database_states SET schema_version=59;
       PRAGMA user_version=59;
       COMMIT`);
-    assert.throws(() => runRecordFromRow(predecessor.prepare("SELECT * FROM runs").get()));
-  }
+    assert.throws(() => runRecordFromRow(predecessor.prepare("SELECT * FROM runs WHERE id=?").get(runId)));
+    return { ...retainedEvidence(predecessor), guard };
+  })();
 
   let mutated = false;
   const upgrade = upgradeProfileAtStartup(profileBrowserClosure, world.machine, world.admission.profileBinding.profileId,
@@ -76,9 +98,21 @@ it.each([
   const { backupPath, manifest } = await verifyBackupManifestAtPath(world.admission, join(world.backupDirectory, manifests[0]));
   assert.equal(manifest.schemaVersion, 59);
   using backup = new DatabaseSync(backupPath, { readOnly: true });
-  const legacy = backup.prepare("SELECT pause_state AS state, json_extract(lifecycle_json,'$.pause.origin') AS origin FROM runs").get();
+  const legacy = backup.prepare("SELECT pause_state AS state, json_extract(lifecycle_json,'$.pause.origin') AS origin FROM runs WHERE id=?").get(runId);
   assert.equal(legacy?.state, "paused");
   assert.equal(legacy?.origin, null);
+  const { guard, ...evidence } = legacyEvidence;
+  assert.deepEqual(retainedEvidence(backup), evidence);
+  const oldSnapshot = backup.prepare("SELECT * FROM run_results").get();
+  assert.ok(oldSnapshot);
+  assert.throws(() => runSettlementContext(oldSnapshot));
+  {
+    using readback = new DatabaseSync(world.authorityPath);
+    assert.deepEqual(retainedEvidence(readback), evidence);
+    assert.deepEqual(runSettlementContext(readback.prepare("SELECT * FROM run_results").get()), terminal);
+    assert.equal(readback.prepare("SELECT sql FROM sqlite_schema WHERE name='run_results_immutable'").get()?.sql, guard);
+    assert.throws(() => readback.exec("UPDATE run_results SET terminal_run_json=terminal_run_json"), /retained-evidence-immutable/);
+  }
 
   const upgraded = AuthorityDatabase.open(world.admission, { path: world.authorityPath, busyTimeoutMs: 250,
     migrationOwner: "backup-test" }, clock, undefined, undefined, undefined, world.credentials);
