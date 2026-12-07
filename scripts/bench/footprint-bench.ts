@@ -1,5 +1,4 @@
 import { execFile, execFileSync, fork } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { arch, availableParallelism, loadavg, release, tmpdir } from "node:os";
@@ -10,7 +9,6 @@ import { parseArgs, promisify } from "node:util";
 import { z } from "zod";
 import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import { RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
-import { LOCAL_OPERATOR_ACTOR_ID } from "../../src/rules/identity/ids.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import type { OwnedBrowserProcess } from "../../src/backend/runtime/browser/native-browser.js";
 import type { Page } from "playwright";
@@ -202,22 +200,14 @@ async function admitCopy(workspace: string, retainClone: () => void) {
   const { acquireRuntimeLifetimeLock } = await import("../../src/backend/storage/admission/lifetime-lock.js");
   const { acquireEntrypointAdmission } = await import("../../src/backend/storage/admission/bootstrap-admission.js");
   const { openReadOnlyDatabase } = await import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js");
-  const { AuthorityDatabase } = await import("../../src/backend/storage/sqlite/authority-database.js");
-  const { createCredentialStore } = await import("../../src/backend/storage/configuration/credential-store.js");
-  const { resolveConfigWithProvenance } = await import("../../src/backend/app/config/resolve.js");
   const { hostConfigFacts } = await import("../../src/models/config/host-display.js");
   const { hostAwareResolutionEnvironment } = await import("../../src/models/config/secrets.js");
   const { probePrimaryDisplay } = await import("../../src/backend/app/host/primary-display.js");
   const { upgradeRegisteredPersonStores } = await import("../../src/backend/app/composition/startup-person-stores.js");
-  const { readBootSettings } = await import("../../src/backend/runtime/settings/settings-runtime.js");
-  const { createSettingsApplicationExecutor } = await import("../../src/backend/runs/commands/settings-service.js");
-  const { executeSettingsCommand } = await import("../../src/backend/runs/commands/settings-command.js");
-  const { systemIdFactory } = await import("../../src/rules/identity/identifiers.js");
-  const { deriveSettingsPatchFingerprint, mergeSettingsPatch, SettingsPatchSchema } = await import("../../src/models/config/settings.js");
+  const { rebaseCloneSettings } = await import("../verify/disposable-clone-settings.js");
   const lock = await acquireRuntimeLifetimeLock(ports.lockPort);
   try {
     const host = hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay));
-    // Admission requires the current schema, so prepare each disposable copy outside the timed launch.
     await upgradeRegisteredPersonStores(workspace, lock, host);
     const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
     try {
@@ -227,7 +217,6 @@ async function admitCopy(workspace: string, retainClone: () => void) {
         || row.registration.onboardingCompletion === undefined) throw new Error("footprint-development-sign-in-required");
       const person = machine.profiles.admitProfile(row.profileId);
       try {
-        if (![person.stateRoot, person.artifactRoot].every(root => within(workspace, root))) throw new Error("footprint-clone-root-refused");
         const path = join(person.stateRoot, "state.db");
         const existing = openReadOnlyDatabase(path, 250);
         let logTarget: { runId: string; day: string };
@@ -242,46 +231,8 @@ async function admitCopy(workspace: string, retainClone: () => void) {
           logTarget = z.strictObject({ runId: z.uuid(), day: z.iso.date() }).parse(latest);
         } finally { existing.close(); }
 
-        const credentials = createCredentialStore({ admission: person, stateRoot: person.stateRoot });
-        const authority = AuthorityDatabase.open(person, { path, busyTimeoutMs: 5000, migrationOwner: "footprint-bench" },
-          systemClock, undefined, undefined, undefined, credentials);
-        try {
-          const pair = { stateRoot: person.stateRoot, artifactRoot: person.artifactRoot };
-          const resolveSettings = (settings: unknown) => resolveConfigWithProvenance(settings, host, systemClock, pair);
-          const saved = readBootSettings(authority.authority);
-          const outside = (["reportsDir", "downloadsDir", "onboardingDocsDir", "i9CheckTrackerPath"] as const).filter(key => {
-            const location = saved.settings.paths?.[key];
-            return location !== undefined && !within(workspace, location);
-          });
-          const patch = outside.length > 0 ? SettingsPatchSchema.parse(Object.fromEntries(outside.map(key => [`paths.${key}`, { clear: true }]))) : undefined;
-          authority.withAuthorityTransaction(repositories => {
-            if (repositories.runtimeConfig.get() === undefined) throw new Error("footprint-active-settings-required");
-            const admission = repositories.runs.admission();
-            if (admission.state === "draining" && admission.hold !== "shutdown") throw new Error("footprint-development-admission-held");
-            const candidate = patch === undefined ? saved.settings : mergeSettingsPatch(saved.settings, patch);
-            const { config, fingerprint, provenance, preferences, preferencesFingerprint } = resolveSettings(candidate);
-            const { duoExtensionDir: _extension, ...writablePaths } = config.paths;
-            if (Object.values(writablePaths).some(location => !within(workspace, location))) throw new Error("footprint-external-settings-path-refused");
-            const configSnapshotId = randomUUID(), at = systemClock.now().toISOString();
-            repositories.configSnapshots.insert({ configSnapshotId, revision: saved.revision, config, fingerprint, provenance, preferences,
-              preferencesFingerprint, capturedAt: at, capturedBy: LOCAL_OPERATOR_ACTOR_ID });
-            repositories.runtimeConfig.activate({ settingsRevision: saved.revision, settingsFingerprint: saved.settingsFingerprint,
-              configSnapshotId, configFingerprint: fingerprint, activatedAt: at });
-          });
-          if (patch !== undefined) {
-            const applied = executeSettingsCommand({ authority,
-              settings: createSettingsApplicationExecutor(resolveSettings, credentials), clock: systemClock, ids: systemIdFactory }, {
-              commandId: randomUUID(), requestedAt: systemClock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID,
-              source: "settings-surface", family: "settings", type: "apply-settings", target: { expectedRevision: saved.revision },
-              payload: { settingsSchemaHash: saved.settingsSchemaHash, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch },
-            });
-            if (applied.state !== "applied") {
-              process.stderr.write(`Clone path reset: ${applied.state}\n`);
-              throw new Error("footprint-clone-output-path-reset-refused");
-            }
-            process.stderr.write(`Clone output paths reset: ${outside.join(", ")}\n`);
-          }
-        } finally { authority.close(); }
+        const reset = rebaseCloneSettings({ person, workspace, host, owner: "footprint" });
+        if (reset.length > 0) process.stderr.write(`Clone output paths reset: ${reset.join(", ")}\n`);
         return { profileId: row.profileId, logTarget };
       } finally { person.release(); }
     } finally { machine.release(); }
@@ -296,7 +247,6 @@ async function admitCopy(workspace: string, retainClone: () => void) {
 const serveBuild = fileURLToPath(new URL("../../dist/footprint-bench", import.meta.url));
 let builtServe = "";
 
-/** The bundled serve child, with its launch seams applied at build time; workers start from the regular backend build. */
 async function buildServe() {
   const { buildBackend, buildRelay } = await import("../build/backend.js");
   const { BACKEND_BUILD_DIR } = await import("../../src/backend/app/host/backend-entry.js");
@@ -309,7 +259,6 @@ async function buildServe() {
 async function serveSource(workspace: string) {
   const hook = registerHooks({ load(url, context, next) {
     const loaded = next(url, context);
-    // A seam module without string source fails the seam check instead of loading unpatched.
     const source = typeof loaded.source === "string" ? loaded.source : "";
     const patched = applyLaunchSeams(JSON.stringify(workspace), url, source);
     return patched === source ? loaded : { ...loaded, source: patched };
