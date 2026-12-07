@@ -8,7 +8,8 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
 import { z } from "zod";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
-import { doctorAuthorityStorage, StorageDoctorObservationChangedError } from "../../../../src/backend/storage/sqlite/storage-doctor.js";
+import { createReadonlyAuthoritySnapshot, withActiveAuthorityObservation } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
+import { doctorAuthorityStorage, inspectReadinessSnapshot, StorageDoctorObservationChangedError } from "../../../../src/backend/storage/sqlite/storage-doctor.js";
 import { AuthorityHealthPreflightRunner } from "../../../../src/backend/storage/sqlite/authority-health-runner.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { createCredentialDoctorFixtures } from "../../../support/helpers/credential-doctor-fixtures.js";
@@ -22,6 +23,19 @@ const context = { signal: new AbortController().signal, timeoutMs: 10_000, deadl
 const SNAPSHOT_DIRECTORY = /relay-readonly-authority-/u;
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
+
+it("reuses the inspection for the owner's identical private readiness image", async () => {
+  const f = await fixture();
+  await withActiveAuthorityObservation(f.options.authorityPath, f.database.backup, async () => {
+    const snapshot = createReadonlyAuthoritySnapshot(f.options.authorityPath);
+    const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+    try {
+      const report = inspectReadinessSnapshot({ ...snapshot, busyTimeoutMs: 100 });
+      assert.equal(report.authority.state, "healthy");
+      assert.ok(!prepare.mock.calls.some(([sql]) => sql === "SELECT * FROM runs ORDER BY id"));
+    } finally { prepare.mockRestore(); }
+  });
+});
 
 function journalWrite(f: Fixture): void {
   f.database.authority.notifications.create({ notificationId: randomUUID(), actorId: "local-operator", dedupeFingerprint: randomUUID().replaceAll("-", "").padEnd(64, "e"),
