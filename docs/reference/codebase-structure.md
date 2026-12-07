@@ -345,6 +345,7 @@ sit beside their owning families. Shared packages and renderer code do not load 
 | Path | Ownership and entry |
 | --- | --- |
 | `tests/architecture/` | Repository invariants enter through the Vitest architecture project and `npm run test:architecture`. |
+| `tests/architecture/app/` | Environment ownership and secure runner admission enter through `secrets-single-source.test.ts`. `runner-source-discovery.test.ts` covers the package-declared executable closure. |
 | `tests/architecture/dashboard/` | Dashboard contracts include `dashboard-wire-boundary.test.ts` for the browser import and schema boundary. |
 | `tests/architecture/logs/` | Log privacy and diagnostics are checked through `redaction-surface-scan.test.ts` and `terminal-failures.test.ts`. |
 | `tests/architecture/logs/helpers/` | Log guards import `redaction-surface-audit.ts` for scanner probes and `assistant-tool-egress.ts` for assistant output checks. |
