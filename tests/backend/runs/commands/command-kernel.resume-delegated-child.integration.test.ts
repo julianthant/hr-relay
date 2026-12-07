@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { Hono } from "hono";
 import { afterEach, describe, it } from "vitest";
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
+import { createDashboardCommandService } from "../../../../src/backend/runs/commands/command-service.js";
 import { lifecycleCommandId, requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { createResumeCommandResultQuery } from "../../../../src/backend/runs/queries/resume-command-result.js";
+import type { DashboardApp } from "../../../../src/backend/transports/http/routes/api.js";
+import { registerCommandsRoutes } from "../../../../src/backend/transports/http/routes/commands.js";
+import { operatorMutationIngressGuard } from "../../../../src/backend/transports/http/routes/operator-mutation-ingress.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/presentation.js";
 import { deriveBulkChildCommand } from "../../../../src/rules/commands/command-groups.js";
 import { stopPauseCommandId } from "../../../../src/rules/commands/lifecycle-command-id.js";
@@ -16,12 +21,13 @@ import { AssistantAcceptedTurnSchema } from "../../../../src/models/dashboard/as
 import { assistantM1HistoryFixture } from "../../../support/helpers/assistant-m1-history-fixture.js";
 import { typedProposalFixture } from "../../../support/helpers/assistant-typed-proposals.js";
 import { deriveItemId } from "../../../../src/rules/identity/identifiers.js";
-import { EidSchema } from "../../../../src/rules/identity/ids.js";
+import { EidSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { defineWorkflowRole } from "../../../../src/workflow-kit/validation/module-role.js";
 import { compileWorkflow, defineWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 import { childMixedPolicyModules, childMixedPolicyRoot, childWaitModules } from "../../../support/fixtures/child-execution-workflows.js";
 import { NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { Plan1CanonicalInput, Plan1Input, plan1Stores, plan1TransientFailureStores } from "../../../support/fixtures/plan1-operation-workflows.js";
+import { testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
 import { createDelegationExecutionWorld } from "../../../support/helpers/backend/delegation-execution-world.js";
 import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
@@ -381,6 +387,65 @@ describe("Resume on a batch root clears its delegated children's restart pauses"
     }
     assert.equal(run(retryOwnerId).pause, undefined);
     assert.deepEqual([rootId, pageId].map(runId => run(runId)), held);
+  });
+
+  it("returns the catalogued refusal from a direct Resume POST while a retried member is running", async () => {
+    const { clock, database, execution, operator, root, run, step, retryOwnerId } = await nestedBatch();
+    const failed = await step();
+    assert.equal(failed.outcome.state, "failed");
+    assert.equal(operator("retry", failed.run.envelope.runId).state, "applied");
+    const retried = database.authority.runs.listChildren(retryOwnerId).find(page => page.envelope.retryOf === failed.run.envelope.runId);
+    assert.ok(retried);
+    const runtime = database.authority.runtimeConfig.get();
+    assert.ok(runtime);
+    const workflow = root.envelope.workflow;
+    const { workerId } = testWorkerLifetime(database, workflow, 1);
+    const claimed = execution.lifecycle.claimNext({ commandId: randomUUID(), workflow, workerId, runtimeConfig: {
+      generation: runtime.generation, settingsRevision: runtime.settingsRevision,
+      settingsFingerprint: runtime.settingsFingerprint, configFingerprint: runtime.configFingerprint,
+    } });
+    assert.ok(claimed.state === "applied" && "run" in claimed);
+    assert.equal(claimed.run.envelope.runId, retried.envelope.runId);
+    const claim = { workerId, claimGeneration: claimed.run.claimGeneration };
+    const now = clock.now().toISOString();
+    let active = claimed.run;
+    for (const state of ["validating", "running"] as const) {
+      active = requireLifecycleApplied(execution.lifecycle.workerTransition({
+        commandId: randomUUID(), runId: active.envelope.runId, expectedVersion: active.version, claim,
+        lifecycle: { state, workerId, claimedAt: now, heartbeatAt: now },
+      }));
+    }
+    assert.equal(active.lifecycle.state, "running");
+    const paused = run(retryOwnerId);
+    assert.equal(paused.pause?.state, "paused");
+
+    const forbidden = (): never => { throw new Error("unexpected Resume side effect"); };
+    const commands = createDashboardCommandService({
+      kernel: execution.kernel, projection: { ingestAuthority: forbidden, refreshRun: forbidden },
+    });
+    const app: DashboardApp = new Hono();
+    app.use("/api/v1/commands", operatorMutationIngressGuard, async (c, next) => {
+      c.set("requestActorId", LOCAL_OPERATOR_ACTOR_ID);
+      await next();
+    });
+    registerCommandsRoutes(app, {
+      clock, commands, commandJournal: database.authority.commands, resolveWriteCommand: request => request,
+      protectedCommandAcceptedAt: forbidden, bulkCommandAcceptances: { withTransaction: forbidden },
+      intake: { prepare: async () => undefined }, resolveIdentityGateAnswer: forbidden, resolveGateArmAnswer: forbidden,
+    });
+    const commandId = randomUUID();
+    const response = await app.request("http://localhost/api/v1/commands", { method: "POST",
+      headers: { host: "localhost", origin: "http://localhost", "content-type": "application/json" },
+      body: JSON.stringify({ commandId, family: "run", type: "resume", source: "dashboard",
+        requestedBy: LOCAL_OPERATOR_ACTOR_ID, requestedAt: clock.now().toISOString(),
+        target: { runId: retryOwnerId, expectedVersion: paused.version } }),
+    });
+    assert.equal(response.status, 422, await response.clone().text());
+    assert.deepEqual(await response.json(), {
+      state: "rejected", commandId, code: "RUN_RESUME_AWAITS_RETRIED_MEMBERS",
+      message: "Retried members are still running. Resume when they finish.",
+    });
+    assert.deepEqual(run(retryOwnerId), paused);
   });
 
   it.each(["pending", "settled"] as const)("keeps the nested retry's own Resume available when the page retry is %s", async retryState => {
