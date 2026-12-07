@@ -8,6 +8,8 @@ import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/l
 import { reconcileStartupCrash, StartupCrashRecoveryRefusedError } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { requireLifecycleApplied, resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 
 const world = createRunRecordServiceTestWorld();
 afterEach(async () => { await world.cleanup(); vi.restoreAllMocks(); });
@@ -115,6 +117,23 @@ it.each(["attempting", "parked"] as const)("keeps the %s write and its attempt p
   assert.equal(f.database.authority.lifecycleJournal.findRunResume(runId), undefined);
   assert.deepEqual(f.database.authority.writeIntents.get(intent.writeIntentId), intent);
   assert.deepEqual(f.database.authority.writeAttempts.get(intent.currentAttemptId), attempt);
+});
+
+it.each(["attempting", "parked"] as const)("skips a settled system pause whose durable write is %s", async mode => {
+  const f = await world.interruptedFixture();
+  const { runId } = f.run.envelope, now = f.clock.now().toISOString();
+  const intent = mode === "parked"
+    ? world.parkedWriteIntent(f.database, f.run, { writeIntentId: randomUUID(), code: "unknown", message: "Synthetic unresolved write" })
+    : await attemptingOwnedWrite({ database: f.database, fence: async input => f.database.authority.writeIntents.fenceAttempt(input) }, f.run);
+  const paused = RunRecordSchema.parse({ ...f.run, lifecycle: { state: "queued" },
+    pause: { state: "paused", origin: "shutdown", commandId: randomUUID(), requestedAt: now, pausedAt: now } });
+  const database: Pick<AuthorityDatabase, "withAuthorityTransaction"> = {
+    withAuthorityTransaction: work => f.database.withAuthorityTransaction(repositories =>
+      work({ ...repositories, runs: { ...repositories.runs, listByPauseState: () => [paused] } })),
+  };
+  resumeSystemPausedRuns(database, { resumePaused: () => assert.fail("unresolved write must not dispatch Resume") });
+  assert.deepEqual(f.database.authority.writeIntents.get(intent.writeIntentId), intent);
+  assert.equal(f.database.authority.lifecycleJournal.findRunResume(runId), undefined);
 });
 
 it("refuses other unfinished write states and rolls back all cleanup", async () => {

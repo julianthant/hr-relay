@@ -15,7 +15,7 @@ export function hasStartupResume(repositories: Pick<AuthorityRepositories, "life
   return audit?.result.kind === "run" && audit.request.commandId === startupResumeCommandId(runId, audit.result.appliedVersion - 1);
 }
 
-export function resumeSystemPausedRuns(database: AuthorityDatabase, lifecycle: Pick<RunRecordService, "resumePaused">): void {
+export function resumeSystemPausedRuns(database: Pick<AuthorityDatabase, "withAuthorityTransaction">, lifecycle: Pick<RunRecordService, "resumePaused">): void {
   database.withAuthorityTransaction(repositories => {
     for (const run of repositories.runs.listByPauseState("paused")) {
       const { pause, envelope: { runId }, version } = run;
