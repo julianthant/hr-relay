@@ -36,7 +36,7 @@ function StoryCommandBinding({ children, rows }: { children: ReactNode; rows: Ro
     const epoch = Object.freeze({ client, bootstrap: BOOTSTRAP });
     const request = Object.freeze({ client, revision: 0 });
     const authority: DashboardAuthority = Object.freeze({ epoch, catalog: [], now: () => BOOTSTRAP.serverClock.now, today: "2026-08-03", day: "2026-08-03",
-      dayState: { rows, request, day: LOADING, connection: { state: "connecting" as const }, subscribePublications: () => noop, refresh: noop },
+      dayState: { rows, request, day: LOADING, connection: { state: "connecting" as const }, queueRowRevision: () => undefined, subscribeQueueRows: () => () => undefined, subscribePublications: () => noop, refresh: noop },
       selection: { route: { start: false }, workflowId: "" } });
     return Object.freeze({ authority, executor, scope: Object.freeze({ actorId: ActorIdSchema.parse(ACTOR), client, authority: epoch, dayRequest: request }), feedback: noop });
   }, [client, executor, rows]);

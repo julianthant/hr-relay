@@ -33,6 +33,7 @@ This map names the current source, test, and documentation owners. Relay runs lo
 | `src/backend/` | Backend services and runtime composition enter through `app/composition/runtime-composition.ts`. |
 | `src/dashboard/` | The browser entry renders the operator app from `app/main.tsx`. |
 | `tests/` | Tests, fixtures, helpers, and process entrypoints. |
+| `tests/support/processes/` | The credential source retention worker validates the fake keychain and IPC before loading its private case modules. Logout cases delegate to fixture seeding, fault injection, and restart readback. The nested logout process reuses the guarded worker entry. |
 
 `npm run build:observer-policy` prepares the ignored Windows observer policy artifact under
 `node_modules/.cache/relay/`; runtime package prehooks and the Vitest/Vite configs call it. [Guards and tests](guards-and-tests.md#contract-fingerprints-and-build-id)
@@ -288,7 +289,7 @@ lists every registration by hand; no dashboard entry imports it.
 `src/models/workflow/delegated-record.ts` owns stable review-owner/record references and their child histories.
 `src/backend/runs/queries/ocr-record-members.ts` binds OCR records to authenticated original delegation scope and projects Queue lines.
 `src/dashboard/surfaces/run-detail/review/review.tsx` owns the shared record cards, served OCR review and mock review adapter;
-`state/review-wiring-adapter.ts` owns its lazy exact-run reads. Workflow mocks supply their own data and editing rules to the same cards.
+`state/review-wiring-adapter.ts` owns its lazy exact-run reads, and its private `state/ocr-review-command-state.ts` keeps each OCR run's draft, command attempt and owed row refresh while Records is closed. Workflow mocks supply their own data and editing rules to the same cards.
 
 The child-only `src/workflows/ocr/` and `src/workflows/ocr-page/` folders use the same layout.
 Their indexes generate production child modules and task stores; OCR delegates page readings to
@@ -344,16 +345,18 @@ sit beside their owning families. Shared packages and renderer code do not load 
 | Path | Ownership and entry |
 | --- | --- |
 | `tests/architecture/` | Repository invariants enter through the Vitest architecture project and `npm run test:architecture`. |
+| `tests/architecture/app/` | Environment ownership and secure runner admission enter through `secrets-single-source.test.ts`. `runner-source-discovery.test.ts` covers the package-declared executable closure. |
 | `tests/architecture/dashboard/` | Dashboard contracts include `dashboard-wire-boundary.test.ts` for the browser import and schema boundary. |
 | `tests/architecture/logs/` | Log privacy and diagnostics are checked through `redaction-surface-scan.test.ts` and `terminal-failures.test.ts`. |
 | `tests/architecture/logs/helpers/` | Log guards import `redaction-surface-audit.ts` for scanner probes and `assistant-tool-egress.ts` for assistant output checks. |
 | `tests/architecture/logs/helpers/redaction-surface-audit/` | The redaction audit uses private schema, custody, settings, census and canary modules. Catalogs own declarations for Assistant, workbook and intake, command results, Run Detail, run start, Queue and stream, workflow definitions, operator administration, reporting, run evidence, and notifications. The notification catalog derives publication origins. The Assistant plugin registry test uses the schema walker directly. |
-| `tests/architecture/runs/` | Run invariants include `operator-mutation-admission.test.ts` for command ingress and `atomic-write-outbox.test.ts` for settlement. |
+| `tests/architecture/runs/` | Run invariants include `operator-mutation-admission.test.ts` for command ingress and `atomic-write-outbox.test.ts` for settlement. `control-command-single-path.test.ts` checks the command journal and transaction path. `control-command-audit-reads.test.ts` exercises the allowed audit-read exceptions. |
 | `tests/architecture/runtime/` | Runtime guards include `driver-lease-boundary.test.ts` for driver access and `bounded-task-deadline.test.ts` for execution budgets. |
 | `tests/architecture/storage/` | Storage guards cover SQLite table and transaction ownership, authority boundaries, lifecycle SQL, and recovery. Start with `table-sql-owner.test.ts` for table and transaction ownership. |
 | `tests/architecture/tooling/` | Repository tooling guards include `guard-manifest.test.ts` for coverage and `folder-guides.test.ts` for navigation. |
 | `tests/architecture/tooling/helpers/` | Tooling guard helpers. `development-ratchet.ts` reads the development baseline and rejects per-entry and per-group increases for `source-size-ceilings.test.ts` and `shape-lint.test.ts`. |
 | `tests/architecture/workflow-kit/` | Workflow definition guards include `descriptor-coverage.test.ts` and `strict-boundary-schemas.test.ts`. |
+| `tests/workflows/emergency-contact/` | Member Retry integration cases cover settlement history and refusal in `workflow.member-retry.integration.test.ts` and races around join, settlement and publication in `workflow.member-retry.races.integration.test.ts`. Both suites use the fixture hooks and assertions in `workflow.member-retry-fixture.ts`. |
 
 The [root codebase instructions](../../AGENTS.md#project-overview) own test naming and source mirroring.
 The resulting layout is:
@@ -435,6 +438,7 @@ shared contact expansion. Its fixture-backed selectors are pending live read-onl
 
 `tests/support/helpers/dashboard/mock-world/` holds fixture servers and the sample dashboard composition.
 `tests/support/fixtures/dashboard/workflow-mocks/` holds the sample workflow runs, Queue, review and Records models.
+`tests/support/fixtures/dashboard/log-preview/log-decision-fixture.ts` assembles the ordered sample Logs catalog from fixture groups in the same folder.
 Fixture servers that serve built frontend files validate the regular dashboard bundle.
 The state gallery is under `tests/smoke/`.
 `tests/perf/` holds dashboard performance checks. `tests/types/` holds compile-time inputs and their checks.
