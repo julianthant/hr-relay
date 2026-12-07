@@ -186,12 +186,14 @@ it("Pause all and quit closes the store and the next start resumes its queued dr
   await until(() => output().includes("UNCLAIMED FIXTURE WORKER") || undefined, "the unclaimed worker to start", diagnostics);
   const state = ApplicationLifecycleSchema.parse(await (await fetch(`${origin}/api/v1/application-lifecycle`,
     { headers: { "x-relay-session": credential } })).json());
-  const [target] = state.targets; assert.ok(target);
+  const targets = state.targets.map(({ runId, expectedVersion }) => ({ runId, expectedVersion }));
+  const [target] = targets; assert.ok(target);
   const quit = await post("commands", { commandId: randomUUID(), requestedAt: now,
     requestedBy: "local-operator", source: "dashboard", family: "application", type: "pause-all-and-quit",
-    target: { runtimeGeneration: state.runtimeGeneration }, payload: { targets: state.targets, confirmed: true } }, credential);
-  assert.equal(quit.status, 200);
-  assert.equal(CommandResultSchema.parse(await quit.json()).state, "applied");
+    target: { runtimeGeneration: state.runtimeGeneration }, payload: { targets, confirmed: true } }, credential);
+  const quitResult = await quit.json();
+  assert.equal(quit.status, 200, JSON.stringify(quitResult));
+  assert.equal(CommandResultSchema.parse(quitResult).state, "applied", JSON.stringify(quitResult));
   assert.deepEqual(await exited, { code: 0, signal: null }, diagnostics());
   assert.match(output(), /"phase":"closing store"/u);
   assert.match(output(), /"phase":"done"/u);
