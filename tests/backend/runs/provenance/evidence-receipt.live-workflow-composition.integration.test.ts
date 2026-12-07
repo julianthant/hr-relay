@@ -10,16 +10,18 @@ import type { RunEvidenceReceipt } from "../../../../src/models/trust/evidence.j
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { WriteIntentRecordSchema,deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-safety.js";
 import {
-EXIT_CRM_RECORD_ID,
-EXIT_RUN_ID,
-EXIT_TRACE_ID,
-KUALI_CONFIRMED_AT,
-KUALI_DOCUMENT_NUMBER,
-KUALI_EID,
-KUALI_INTENT_ID,
-KUALI_RUN_ID,
-kualiReceiptEvidence,
-seedPersonLookupExitRun,
+  KUALI_CONFIRMED_AT,
+  KUALI_DOCUMENT_NUMBER,
+  KUALI_EID,
+  KUALI_INTENT_ID,
+  KUALI_RUN_ID,
+  kualiReceiptEvidence,
+} from "../../../support/fixtures/kuali-receipt-fixture.js";
+import {
+  EXIT_CRM_RECORD_ID,
+  EXIT_RUN_ID,
+  EXIT_TRACE_ID,
+  seedPersonLookupExitRun,
 } from "../../../support/fixtures/receipt-run-fixtures.js";
 import { personLookupDescriptor,separationsKualiFinalizationDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";

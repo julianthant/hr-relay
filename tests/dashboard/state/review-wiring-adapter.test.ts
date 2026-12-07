@@ -1,48 +1,22 @@
-import { CommandExecutor } from "../../../src/dashboard/app/commands/command-executor.js";
-import type { DashboardCommandBinding } from "../../../src/dashboard/app/dashboard-app-model.js";
-import { CommandRequestSchema, CommandResultSchema, type CommandRequest, type CommandResult } from "../../../src/rules/commands/commands.js";
-import { OcrReviewRevisionSchema, OcrApprovedSnapshotSchema, ocrReviewDigest } from "../../../src/models/ocr/review.js";
-import { FIXTURE_BOOTSTRAP } from "../../support/fixtures/dashboard/fixture-bootstrap.js";
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement, useState } from "react";
+import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, it, vi } from "vitest";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
-import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../src/dashboard/state/client-context.js";
+import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
 import { readRunReview } from "../../../src/dashboard/state/review-wiring-adapter.js";
 import { ROW_REVISION_WAIT_MS } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { RunReview } from "../../../src/dashboard/surfaces/run-detail/review/review.js";
-import { correctedOcrRecord } from "../../../src/dashboard/surfaces/run-detail/review/review-model.js";
 import { QueueSurfaceWireSchema, type QueueSurfaceWire } from "../../../src/models/dashboard/projection.js";
-import { ReviewPageSchema, RunDetailWireSchema } from "../../../src/models/dashboard/run-detail.js";
-import { FIXTURE_DAY_WIRE } from "../../support/fixtures/dashboard/fixture-queue.js";
 import { ocrReviewPageFixture } from "../../support/fixtures/dashboard/ocr-review.js";
 import { SOURCE_RUN_ID } from "../../support/fixtures/ocr/source-pages.js";
 import { RunIdSchema } from "../../../src/rules/identity/ids.js";
-import { createRowStore } from "../../../src/dashboard/client/index.js";
+import { button, changeInput, detail, editorWorld, hostedReviewRow, mountEditorHost, parentRow, saveEdits, selection, stubEditorGlobals } from "../../support/helpers/dashboard/ocr-review-editor-world.js";
 
 let root: Root | undefined;
-beforeEach(() => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0));
-  vi.stubGlobal("cancelAnimationFrame", clearTimeout);
-});
+beforeEach(stubEditorGlobals);
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); vi.useRealTimers(); vi.unstubAllGlobals(); });
-
-function selection(revision = 1) {
-  const base = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.surfaceKind === "single"); assert.ok(base);
-  return { row: QueueSurfaceWireSchema.parse({ ...base, runId: SOURCE_RUN_ID, workflowId: "ocr", parent: null,
-    status: "running", title: "Synthetic source", rowRevision: revision, actions: [], panelKind: "review", availableSections: ["logs", "review"],
-    endedAt: { state: "absent", reason: "Running" }, gateOpenedAt: { state: "absent", reason: "No gate" } }), workflowLabel: "OCR" };
-}
-function detail(selected = selection()) {
-  const row = selected.row;
-  return RunDetailWireSchema.parse({ runId: row.runId, rowRevision: row.rowRevision, panelKind: "review",
-    header: { runId: row.runId, workflowId: row.workflowId, traceId: row.traceId, title: row.title, status: row.status, attempt: row.attempt },
-    timeline: { steps: [], events: [] }, gate: { state: "absent", reason: "No gate" }, outcome: { state: "absent", reason: "Running" },
-    context: { dataFacts: 0, evidenceFacts: 0, attempts: 1 }, availableSections: ["logs", "review"] });
-}
 
 it("opens the exact stable record, retains operator focus on refresh, and retries a changed source image", async () => {
   let revision = 1;
@@ -113,10 +87,6 @@ it("focuses a newly selected run even when the same document record ID appears i
   await vi.waitFor(() => assert.ok(document.activeElement?.hasAttribute("data-ocr-review-heading")));
 });
 
-function parentRow() {
-  const base = selection();
-  return { ...base, row: QueueSurfaceWireSchema.parse({ ...base.row, runId: "00000000-0000-4000-8000-000000000996", workflowId: "oath-upload" }) };
-}
 const parentClient = (parent: ReturnType<typeof parentRow>) => createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async input => Response.json(
   String(input).endsWith("/review") ? { section: "review", payload: ocrReviewPageFixture(SOURCE_RUN_ID) } : detail(parent)) });
 
@@ -132,19 +102,10 @@ it("refuses a review payload for a run the row neither is nor hosts", async () =
   await assert.rejects(readRunReview(parentClient(parent), parent, new AbortController().signal), /IDENTITY_MISMATCH/u);
 });
 
-function hostedReviewRow(parent: ReturnType<typeof parentRow>): QueueSurfaceWire {
-  const base = selection();
-  return QueueSurfaceWireSchema.parse({ ...base.row, runId: SOURCE_RUN_ID, workflowId: "ocr",
-    parent: { runId: parent.row.runId, visibility: "hidden-unless-failed", partitionDay: "2026-11-18", workflowId: "oath-upload", label: "Oath upload", panelKind: "run", status: "running", title: "Oath upload" } });
-}
-
 async function mountParentRecords(parent: ReturnType<typeof parentRow>, hosted: QueueSurfaceWire) {
-  const world = editorWorld();
-  const day = { ...FIXTURE_DAY_WIRE, queueSurfaces: [...FIXTURE_DAY_WIRE.queueSurfaces, hosted] };
-  const binding: DashboardCommandBinding = { ...world.binding, authority: { ...world.binding.authority, dayState: { ...world.binding.authority.dayState, day: { state: "loaded", value: day } } } };
+  const world = editorWorld(false, true, { parent, lag: 0, surface: hosted });
   const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-  await act(async () => root?.render(createElement(DashboardClientProvider, { client: parentClient(parent), children: createElement(DashboardCommandBindingProvider, { binding,
-    children: createElement(RunReview, { selection: parent }) }) })));
+  await act(async () => root?.render(createElement(world.Harness)));
   return host;
 }
 
@@ -166,109 +127,7 @@ it.each(["inline", "without a served review section"] as const)("refuses the hos
   assert.equal(host.querySelectorAll("[data-review-record-id]").length, 0);
 });
 
-function editorWorld(unknownOnce = false, delegated = true) {
-  let runVersion = 1;
-  let page = ocrReviewPageFixture(); assert.ok(page.ocr);
-  page = ReviewPageSchema.parse({ ...page, ocr: { ...page.ocr, editing: { state: "available", runVersion },
-    ...(delegated ? { approval: { runId: page.runId, gateId: "approve-records", expectedVersion: runVersion } } : {}) } });
-  const commands: CommandRequest[] = [], recorded = new Map<string, { request: CommandRequest; result: CommandResult }>();
-  let loseReply = unknownOnce;
-  let recordedLookup: "recorded" | "missing" | "mismatched-request" | "mismatched-result" = "recorded";
-  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
-    const path = new URL(url).pathname;
-    if (init?.method === "POST") {
-      const body = init.body; assert.ok(typeof body === "string");
-      const request = CommandRequestSchema.parse(JSON.parse(body)); commands.push(request);
-      assert.ok(page.ocr);
-      if (request.family === "ocr-review") {
-        assert.equal(request.target.expectedRevision, page.ocr.revision.revision);
-        if (request.type === "add-ocr-record") throw new Error("unexpected add-ocr-record");
-        const revision = OcrReviewRevisionSchema.parse({ ...page.ocr.revision, revision: request.target.expectedRevision + 1,
-          id: `${page.runId}#${request.target.expectedRevision + 1}`, createdAt: request.requestedAt, origin: { kind: "command", commandId: request.commandId },
-          records: page.ocr.revision.records.map(record => {
-            if (record.recordId !== request.payload.recordId) return record;
-            if (request.type !== "correct-ocr-record") return { ...record, discarded: request.type === "discard-ocr-record" };
-            const { pages, ...fields } = request.payload;
-            return { ...record, ...fields, ...(record.provenance === undefined ? {} : {
-              provenance: { ...record.provenance, pages: pages ?? record.provenance.pages } }) };
-          }) });
-        runVersion++;
-        page = ReviewPageSchema.parse({ ...page, ocr: { ...page.ocr, revision, digest: ocrReviewDigest(revision), editing: { state: "available", runVersion },
-          ...(delegated ? { approval: { runId: page.runId, gateId: "approve-records", expectedVersion: runVersion } } : {}) } });
-      } else {
-        assert.ok(request.family === "gate" && request.payload.ocrApproval);
-        const approved = request.payload.ocrApproval;
-        const snapshot = OcrApprovedSnapshotSchema.parse({ snapshotId: request.commandId, sourceRunId: page.runId, revision: approved.expectedRevision,
-          reviewDigest: approved.reviewDigest, selectedRecordIds: approved.selectedRecordIds,
-          records: approved.selectedRecordIds.map(id => page.ocr?.revision.records.find(record => record.recordId === id)), approvedBy: request.requestedBy, approvedAt: request.requestedAt });
-        runVersion++;
-        const { approval: _approval, ...review } = page.ocr;
-        page = ReviewPageSchema.parse({ ...page, ocr: { ...review, approvedSnapshots: [snapshot], editing: { state: "unavailable", reason: "approved" } } });
-      }
-      // The stream carries the row the command moved; the editor waits for it instead of reopening the day.
-      setTimeout(() => { if (!refreshPaused) refresh(); }, 0);
-      const result = CommandResultSchema.parse({ state: "applied", commandId: request.commandId, affectedTargets: [request.family === "gate" ? { family: "gate", runId: page.runId, gateId: request.target.gateId } : { family: "ocr-review", runId: page.runId }, { family: "run", runId: page.runId }] });
-      recorded.set(request.commandId, { request, result });
-      if (loseReply) { loseReply = false; throw new TypeError("Synthetic lost response after commit"); }
-      return Response.json(result);
-    }
-    if (path.endsWith("/review")) return Response.json({ section: "review", payload: page });
-    if (path.includes("/ocr/commands/")) {
-      const value = recorded.get(path.split("/").at(-1) ?? "");
-      return Response.json(value === undefined || recordedLookup === "missing" ? { state: "unavailable" } : { state: "recorded",
-        request: recordedLookup === "mismatched-request" ? { ...value.request, requestedAt: "2030-01-01T00:00:00.000Z" } : value.request,
-        result: recordedLookup === "mismatched-result" ? { ...value.result, commandId: "00000000-0000-4000-8000-000000000996" } : value.result });
-    }
-    return Response.json(detail(selection(runVersion)));
-  } });
-  const epoch = { client, bootstrap: FIXTURE_BOOTSTRAP }, day = FIXTURE_DAY_WIRE.day;
-  const dayRequest = { client, day, epoch };
-  const scope = { actorId: "local-operator", client, authority: epoch, dayRequest };
-  let refresh: () => void = () => undefined;
-  let refreshPaused = false;
-  let dayRefreshes = 0;
-  const binding: DashboardCommandBinding = { scope, executor: new CommandExecutor(() => scope), feedback: () => undefined,
-    authority: { epoch, catalog: [], now: () => FIXTURE_BOOTSTRAP.serverClock.now, today: day, day,
-      dayState: { rows: createRowStore(), request: dayRequest, day: { state: "loaded", value: FIXTURE_DAY_WIRE }, connection: { state: "connecting" },
-        refresh: () => { dayRefreshes++; if (!refreshPaused) refresh(); }, subscribePublications: () => () => undefined }, selection: { route: { start: false }, workflowId: "ocr" } } };
-  function Harness() {
-    const [revision, setRevision] = useState(runVersion);
-    refresh = () => setRevision(runVersion);
-    return createElement(DashboardClientProvider, { client, children: createElement(DashboardCommandBindingProvider, { binding,
-      children: createElement(RunReview, { selection: selection(revision) }) }) });
-  }
-  return { client, binding, commands, Harness, dayRefreshes: () => dayRefreshes, page: () => page, pauseRefresh: () => { refreshPaused = true; },
-    recordedLookup: (mode: typeof recordedLookup) => { recordedLookup = mode; },
-    resumeRefresh: () => { refreshPaused = false; refresh(); }, externalChange: (values: Readonly<Record<string, string>> = {}) => {
-    assert.ok(page.ocr);
-    const previous = page, review = page.ocr, nextRevision = review.revision.revision + 1;
-    const revision = OcrReviewRevisionSchema.parse({ ...review.revision, revision: nextRevision, id: `${page.runId}#${nextRevision}`,
-      origin: { kind: "command", commandId: crypto.randomUUID() }, records: review.revision.records.map((record, index) => index === 0
-        ? { ...record, ...correctedOcrRecord(previous, record.recordId, values) } : record) });
-    runVersion++;
-    page = ReviewPageSchema.parse({ ...page, ocr: { ...review, revision, digest: ocrReviewDigest(revision), editing: { state: "available", runVersion },
-      ...(delegated ? { approval: { runId: page.runId, gateId: "approve-records", expectedVersion: runVersion } } : {}) } });
-    refresh();
-  } };
-}
-
-async function mountEditor(h: ReturnType<typeof editorWorld>) {
-  vi.useFakeTimers();
-  const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-  await act(async () => root?.render(createElement(h.Harness)));
-  await vi.waitFor(() => assert.ok(host.querySelector<HTMLInputElement>('input[name="contact.name"]')));
-  return host;
-}
-function changeInput(host: HTMLElement, key: string, value: string) {
-  const input = host.querySelector<HTMLInputElement>(`input[name="${key}"]`); assert.ok(input);
-  const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value"); assert.ok(descriptor !== undefined && typeof descriptor.set === "function");
-  descriptor.set.call(input, value);
-  input.dispatchEvent(new Event("input", { bubbles: true }));
-}
-async function saveEdits() { await act(async () => { await vi.advanceTimersByTimeAsync(450); await vi.advanceTimersByTimeAsync(10); }); }
-function button(host: HTMLElement, label: string) {
-  const target = [...host.querySelectorAll("button")].find(button => button.textContent === label); assert.ok(target); return target;
-}
+const mountEditor = (h: ReturnType<typeof editorWorld>) => mountEditorHost(h, host => (root = createRoot(host)));
 
 it("does not offer Add record on an emergency-contact review", async () => {
   const host = await mountEditor(editorWorld());
@@ -318,7 +177,6 @@ it("retains an uncertain save across remount and checks its original command wit
   await act(async () => button(host, "Check result").click());
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.disabled, false);
   assert.equal(h.commands.length, 1);
-  // The row the lost reply moved has already arrived; checking the result waits on no newer row and reopens no day.
   await act(async () => { await vi.advanceTimersByTimeAsync(ROW_REVISION_WAIT_MS * 2); });
   assert.equal(h.dayRefreshes(), 0);
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.value, "Retained Edit");
@@ -342,7 +200,7 @@ it("recovers a superseded uncertain save through historical proof and explicit d
   await saveEdits();
   assert.ok(button(host, "Discard local changes"));
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.value, "Retained Original Edit");
-  assert.deepEqual(h.binding.executor.retainedAttempts()[0].request, original);
+  assert.deepEqual(h.executor.retainedAttempts()[0].request, original);
   await act(async () => button(host, "Discard local changes").click()); await saveEdits();
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.value, "Later Native Edit");
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.disabled, false);

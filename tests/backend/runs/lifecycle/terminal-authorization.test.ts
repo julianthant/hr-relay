@@ -7,7 +7,7 @@ import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { RunResultRecordSchema } from "../../../../src/models/run/result.js";
 import { LATER,NOW,UUID_6,UUID_7 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN,RUN_ID,WORKER_ID } from "../../../support/fixtures/phase1f-run-fixtures.js";
-import { kualiReceiptEvidence } from "../../../support/fixtures/receipt-run-fixtures.js";
+import { kualiReceiptEvidence } from "../../../support/fixtures/kuali-receipt-fixture.js";
 
 const RUNNING_RUN = RunRecordSchema.parse({
   ...QUEUED_RUN,
