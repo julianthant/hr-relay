@@ -4,8 +4,9 @@ import { join } from "node:path";
 import type { BrowserContext } from "playwright";
 import { it, vi } from "vitest";
 import { BrowserRootUnavailableError, createBrowserRoots, profileReservations } from "../../../src/backend/storage/browser-roots.js";
-import { BrowserRootsSchema } from "../../../src/backend/storage/browser-root-contract.js";
-import { AuthoritySourceClosureUnprovedError, hasUnprovedSourceClosure } from "../../../src/backend/storage/source-closure.js";
+import { BrowserRootsSchema, WORKFLOW_BROWSER_DIRECTORY } from "../../../src/backend/storage/browser-root-contract.js";
+import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
+import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery, hasUnprovedSourceClosure } from "../../../src/backend/storage/source-closure.js";
 import { createNativeBrowserProbe, DEFAULT_BROWSER_LAUNCHER } from "../../../src/backend/runtime/browser/native-browser.js";
 import { createParentLoginMutex } from "../../../src/backend/runtime/browser/parent-login-mutex.js";
 import { createTimeoutDeadlineScheduler } from "../../../src/backend/runtime/scheduling/timeout-deadline-scheduler.js";
@@ -13,7 +14,6 @@ import { workflowChromium } from "../../../src/backend/runtime/browser/workflow-
 import { createWorkflowBrowserServer } from "../../../src/backend/runtime/browser/workflow-browser-server.js";
 import { createSharedCdpPipe } from "../../../src/backend/runtime/browser/shared-cdp-pipe.js";
 import { reconcileExitEffects } from "../../../src/backend/runtime/workers/worker-pool-settlement.js";
-import { WORKFLOW_BROWSER_DIRECTORY } from "../../../src/backend/storage/browser-root-contract.js";
 import { resolveConfigWithProvenance } from "../../../src/backend/app/config/resolve.js";
 import { hostConfigFacts } from "../../../src/models/config/host-display.js";
 import { SignUpOperationSchema } from "../../../src/models/profiles/profile.js";
@@ -94,6 +94,10 @@ for (const foreign of [false, true]) it(`recovers only the exact owned nested na
 
 it("keeps a workflow-host launch unknown until native closure is proved, then closes that exact reserved launch", async () => {
   const f = await createBoundProfileFixture(), clock = systemClock;
+  const unrelated = await RuntimeLifetimeLock.acquire(0), unrelatedRecovery = createBrowserSourceRecovery();
+  const unrelatedFailure = new AuthoritySourceClosureUnprovedError([new Error("synthetic unrelated source remains open")]);
+  unrelated.retainSourceClosure(unrelatedFailure);
+  unrelatedRecovery.retain(unrelatedFailure);
   let permitStop = false, refuseProbeStop = true, stops = 0, launches = 0;
   const mock = vi.spyOn(DEFAULT_BROWSER_LAUNCHER, "launch").mockImplementation(async input => {
     const listeners: (() => void)[] = [];
@@ -146,9 +150,10 @@ it("keeps a workflow-host launch unknown until native closure is proved, then cl
     assert.equal(profileReservations.has(directory), false);
     assert.equal(existsSync(directory), true);
     assert.equal(createBrowserRoots(f.admission).inventory().roots.find(root => root.owner.kind === "workflow-host")?.launch.state, "closed");
+    assert.throws(() => { unrelated.assertSourceCustody(); }, error => error === unrelatedFailure);
   } finally {
     mock.mockRestore();
-    await f.close();
+    await Promise.all([f.close(), unrelatedRecovery.prove(() => unrelated.close())]);
   }
 });
 
