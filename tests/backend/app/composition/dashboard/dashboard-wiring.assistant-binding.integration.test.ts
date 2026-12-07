@@ -18,6 +18,7 @@ import { CommandResultSchema } from "../../../../../src/rules/commands/commands.
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.js";
 import { completedResponseStream } from "../../../../support/helpers/chatgpt-response-stream.js";
 import { EXECUTOR_EID } from "../../../../support/helpers/phase1f-executor-harness.js";
+import { WRITE_FIXTURE_EID } from "../../../../support/fixtures/write-sequencer-fixtures.js";
 import { ScriptedWorkerChild } from "../../../../support/helpers/backend/fake-worker-port.js";
 import { AssistantTransportRequestSchema, clientDoor, send, withServedAssistant, type ServedAssistantFixture } from "../../../../support/helpers/backend/served-assistant.js";
 
@@ -185,7 +186,7 @@ it("excludes a start's own runs from the duplicate guard only for the command th
   await withServedAssistant(async ({ clock, origin, post }) => {
     const { guard } = composedOptions().starts, workflowId = "person-lookup";
     const own = await startPlannedRun(origin, post, clock, EXECUTOR_EID);
-    const other = await startPlannedRun(origin, post, clock, "10873699");
+    const other = await startPlannedRun(origin, post, clock, WRITE_FIXTURE_EID);
     const both = [...own.runIds, ...other.runIds].sort();
     const listed = (applying?: { commandId: string; startPlanId: string }) => guard.runs(workflowId, applying)
       .map(row => row.envelope.runId).filter(id => both.includes(id)).sort();
