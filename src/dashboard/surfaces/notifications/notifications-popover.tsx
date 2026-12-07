@@ -43,7 +43,7 @@ function NoticeRow({ item, handlers }: { item: NotificationItem; handlers: RowHa
     <span className="notice-detail">{[item.workflow, item.gone ? "This run was deleted." : item.detail].filter(part => part !== "").join(" · ")}</span>
   </>;
   return <li className="notice-row" data-id={item.id} data-unread={!item.read || undefined} data-gone={item.gone || undefined} data-clearable={itemClearable(item) || undefined} data-read-only-history={item.readOnlyHistory}>
-    {item.gone ? <div className="notice-main">{text}</div>
+    {item.gone || item.kind === "storage" ? <div className="notice-main">{text}</div>
       : <button type="button" className={cn("notice-main", dsFocus)} onClick={() => handlers.onOpen(item)} disabled={!enabled}>{text}</button>}
     {item.readOnlyHistory !== true && <span className="notice-action">
       <RowAction label={item.read ? "Mark as unread" : "Mark as read"} icon={item.read ? <Mail aria-hidden className={dsIcon.md} /> : <MailOpen aria-hidden className={dsIcon.md} />}

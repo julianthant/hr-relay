@@ -12,6 +12,7 @@ import type { NotificationTriggerEvent } from "../../rules/notifications/notific
 import { NotificationCommandReceiptSchema, NotificationCommandRequestSchema } from "../../rules/commands/commands.js";
 import { ERROR_CATALOG, createErrorCatalogFailure, formatErrorCatalogFailure, shortFailureText } from "../../models/failures/error-catalog.js";
 import { verifyShellCommandEffect } from "../app/commands/command-dispatch.js";
+import { storageNoticeDetail } from "./storage-notice-text.js";
 import { notificationAge, type NotificationControl, type NotificationDestination, type NotificationItem, type NotificationsState } from "../surfaces/notifications/notifications-view-model.js";
 
 const policies = {
@@ -28,7 +29,6 @@ const policies = {
 } as const satisfies Readonly<Record<Exclude<NotificationTriggerEvent["kind"], "backfill-gap">, { trigger: string; tone: NotificationItem["tone"]; detail: string }>>;
 
 export const inboxMessage = (code: "DASHBOARD_READ_FAILED" | "NOTIFICATION_SOURCE_UNAVAILABLE" | "NOTIFICATION_OBSERVATION_FAILED" | "NOTIFICATION_COMMAND_PENDING" | "NOTIFICATION_TARGET_UNAVAILABLE" | "NOTIFICATION_REFRESH_PENDING") => formatErrorCatalogFailure(createErrorCatalogFailure(code, {})).text;
-
 export function notificationPolicy(row: NotificationWire) {
   if (row.kind === "backfill-gap") return undefined;
   const source = row.sourceEvent;
@@ -59,7 +59,7 @@ function notificationDetail(row: Exclude<NotificationWire, { kind: "backfill-gap
   const source = row.sourceEvent;
   if (row.summary !== undefined && (source?.state === "available" ? source.kind === "run-failed"
     : row.trigger === "failed" && Object.values(ERROR_CATALOG).some(entry => shortFailureText(entry.text) === row.summary))) return row.summary;
-  return notificationPolicy(row)?.detail;
+  return storageNoticeDetail(row.context) ?? notificationPolicy(row)?.detail;
 }
 
 type ListedRow = Exclude<NotificationWire, { kind: "backfill-gap" }>;
