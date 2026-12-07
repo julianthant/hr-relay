@@ -324,4 +324,22 @@ describe('compact run headers', () => {
     container.innerHTML = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
     assert.equal(container.querySelectorAll('[aria-label="Full dry-run preview"]').length, 1);
   });
+
+  it('lists a system completion as a Done row and keeps the count and Not clicked row', () => {
+    const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
+    const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
+    const dryRunPreview = DryRunPreviewWireSchema.parse({ state: 'available', coverage: 'full', stages: [
+      { id: 'ucpath-save', label: 'Save contacts', state: 'exercised', detail: 'Already in UCPath; the form was not staged.' },
+      { id: 'onbase-import', label: 'File in OnBase', state: 'exercised', detail: 'Already filed in OnBase; the import was not staged.' },
+      { id: 'submit', label: 'Submit', state: 'exercised', detail: 'Submit was not clicked.', submitNotClicked: true }] });
+    useRunWiring.mockReturnValue({ state: 'loaded', snapshot: { detail: { header: { title: 'Retained run' }, availableSections: ['logs'] }, logs: { dryRunPreview }, unavailableEvidence: [] } });
+    projectRunLogs.mockReturnValue({ steps: [], timeline: [] });
+    const container = document.createElement('div');
+    container.innerHTML = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
+    const text = container.querySelector('[aria-label="Full dry-run preview"]')?.textContent ?? '';
+    assert.match(text, /Already in UCPath; the form was not staged\.Done/);
+    assert.match(text, /Already filed in OnBase; the import was not staged\.Done/);
+    assert.match(text, /Not clicked/);
+    assert.match(text, /3 of 3 steps exercised/);
+  });
 });

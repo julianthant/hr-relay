@@ -91,9 +91,10 @@ function MemberStatusCell({ view, record, onOpenMember }: {
   view: ReturnType<typeof queueMemberPresentation>; record?: RecordMember; onOpenMember?: QueueHandlers["onOpenMember"];
 }) {
   const filing = record?.filing;
+  const saveLabel = filing?.saveLabel === "Already present" ? undefined : filing?.saveLabel;
   return <td className={cn(dsText.meta, "border-b border-[color:var(--ds-border-subtle)] px-[var(--ds-space-base)] py-[var(--ds-space-tight)] text-right",
     filing === undefined && ["w-px whitespace-nowrap", view.tone])}>
-    <span className={filing === undefined ? undefined : view.tone} aria-label={filing?.saveLabel ?? view.statusAccessibleLabel}>{filing?.saveLabel ?? view.statusLabel}</span>
+    <span className={filing === undefined ? undefined : view.tone} aria-label={saveLabel ?? view.statusAccessibleLabel}>{saveLabel ?? view.statusLabel}</span>
     {record !== undefined && filing !== undefined && <FilingStatus record={record} filing={filing} onOpenMember={onOpenMember} />}
     {view.native?.surface.workflowUnavailable === true && <span className="ml-2">{UNAVAILABLE_WORKFLOW_LABEL}</span>}
   </td>;
