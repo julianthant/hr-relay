@@ -175,7 +175,7 @@ describe("same-item attempt history", () => {
     const base = runRecordOf({ seed: 501, attempt: 1 });
     const run = RunRecordSchema.parse({ ...base, envelope: { ...base.envelope, itemId } });
     world.database.authority.runs.enqueue(run);
-    Object.defineProperty(world.database, "listItemAttemptHistorySources", {
+    Object.defineProperty(world.database.dashboard, "listItemAttemptHistorySources", {
       value: () => ({
         counts:{live:1,deleted:1},live:[run],deleted:[DeletedRunRecordSchema.parse({runId:run.envelope.runId,
           workflow:run.envelope.workflow,itemId:run.envelope.itemId,attempt:run.envelope.attempt,runNumber:null,
