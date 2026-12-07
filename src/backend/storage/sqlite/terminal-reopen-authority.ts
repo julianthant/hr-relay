@@ -1,56 +1,114 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { RunQueuedWire, SpanEventWire } from "../../../models/events/types.js";
-import { commandFromRow, readDelegationRefreshRecords } from "./command-record-row.js";
+import { RunResultRecordSchema, terminalEvidenceResult } from "../../../models/run/result.js";
+import { AuthorityCommandAuditRecordSchema, RunLifecycleCommandRecordSchema } from "../../../rules/commands/commands.js";
+import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+import { commandFromRow } from "./command-record-row.js";
 import { DelegationRefreshRequestSchema } from "./delegation-contracts.js";
-import { readRunSettlementRow, runSettlementContext } from "./run-settlement-row.js";
+import { nativeOrdinaryRecordFromRow } from "./native-record-row.js";
+import { runSettlementContext } from "./run-settlement-row.js";
 import { createRunStateFacts } from "./run-state-facts.js";
 
-type TerminalReopenGrant = Readonly<{ appliedVersion: number; claimGeneration: number; issuedThrough: number;
-  closedAtMs: number; closedClaimGeneration: number | undefined }>;
-export type TerminalReopens = ReadonlyMap<string, readonly TerminalReopenGrant[]>;
-export type TerminalReopenState = { closed: Readonly<{ endedAtMs: number; claimGeneration: number | undefined }> | undefined; readonly consumed: Set<number> };
 type SpanEvent = Exclude<SpanEventWire, RunQueuedWire>;
+type RunEnd = Readonly<{ endedAtMs: number; outcome: string; claimGeneration: number | undefined }>;
+type SegmentClaim = Readonly<{ generation: number; atMs: number; attempt: number; workerId: string }>;
+type Settled = RunEnd & Readonly<{ version: number; runClaimGeneration: number }>;
+type TerminalSegment = Readonly<{ end: Settled | undefined; reopen: readonly SegmentClaim[] | undefined }>;
+export type TerminalSegments = readonly TerminalSegment[];
+export type TerminalReopens = ReadonlyMap<string, TerminalSegments>;
+export type TerminalReopenState = { closed: (RunEnd & Readonly<{ index: number }>) | undefined; ends: number; refreshed: boolean };
 
-export function readTerminalReopenEvidence(database: DatabaseSync, runId: string): TerminalReopenGrant[] {
-  const issuedThrough = createRunStateFacts(database).list(runId).filter(row => row.fact.kind === "claimed").length;
-  return readDelegationRefreshRecords(database, runId, row => commandFromRow(row)).flatMap(({ command, audit }) => {
+function auditOf(database: DatabaseSync, commandId: string) {
+  const row = database.prepare("SELECT * FROM command_audits WHERE command_id=?").get(commandId);
+  const audit = row === undefined ? undefined : AuthorityCommandAuditRecordSchema.parse(nativeOrdinaryRecordFromRow("command_audits", row));
+  return audit !== undefined && "kind" in audit && audit.kind === "run-lifecycle" ? audit : undefined;
+}
+
+function settledEnd(database: DatabaseSync, row: unknown): Settled | undefined {
+  const run = runSettlementContext(row);
+  if (run.lifecycle.state !== "terminal") return undefined;
+  const evidence = terminalEvidenceResult(RunResultRecordSchema.parse(nativeOrdinaryRecordFromRow("run_results", row)));
+  if (evidence?.kind === "lifecycle-evidence") {
+    const audit = auditOf(database, evidence.commandId);
+    if (audit?.auditId !== evidence.auditId || audit.result.kind !== "run" || audit.result.appliedVersion !== run.version) return undefined;
+  }
+  return { version: run.version, runClaimGeneration: run.claimGeneration, endedAtMs: Date.parse(run.lifecycle.endedAt),
+    outcome: run.lifecycle.outcome, claimGeneration: run.completion?.claim.claimGeneration };
+}
+
+function appliedRefreshes(database: DatabaseSync, runId: string): Map<number, number> {
+  const applied = new Map<number, number>();
+  for (const row of database.prepare(`SELECT * FROM commands WHERE family='run-lifecycle' AND target_id=?
+    AND json_extract(request_json,'$.operation')='delegation-refresh' ORDER BY id`).all(runId)) {
+    const command = RunLifecycleCommandRecordSchema.parse(commandFromRow(row));
     const request = DelegationRefreshRequestSchema.parse(command.request);
-    const result = audit?.result;
-    if (request.phase !== "admit" || request.previous.kind !== "terminal" || result?.kind !== "run" || result.runId !== request.runId
-      || result.appliedVersion !== request.expectedVersion + 1 || request.previous.appliedVersion > request.expectedVersion) return [];
-    const settlement = readRunSettlementRow(database, request.runId, request.previous.appliedVersion);
-    const closed = settlement === undefined ? undefined : runSettlementContext(settlement);
-    return closed?.lifecycle.state === "terminal" ? [{ appliedVersion: result.appliedVersion, claimGeneration: request.claimGeneration, issuedThrough,
-      closedAtMs: Date.parse(closed.lifecycle.endedAt), closedClaimGeneration: closed.completion?.claim.claimGeneration }] : [];
-  }).sort((left, right) => left.appliedVersion - right.appliedVersion);
+    const audit = auditOf(database, command.commandId);
+    if (request.phase !== "admit" || request.previous.kind !== "terminal" || audit?.result.kind !== "run"
+      || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command) || audit.result.runId !== request.runId
+      || audit.result.appliedVersion !== request.expectedVersion + 1) continue;
+    applied.set(request.previous.appliedVersion, Date.parse(audit.completedAt));
+  }
+  return applied;
 }
 
-export function loadTerminalReopens(memo: Map<string, readonly TerminalReopenGrant[]>, runId: string, event: SpanEvent,
-  read?: (runId: string) => readonly TerminalReopenGrant[]): void {
-  if (read === undefined || event.t !== "span.ended" || event.kind !== "run" || memo.has(runId)) return;
-  memo.set(runId, read(runId));
+function reopenedClaims(claims: readonly SegmentClaim[], settled: Settled, next: Settled | undefined, refreshedAtMs: number) {
+  const owned = claims.filter(claim => claim.generation > settled.runClaimGeneration
+    && (next === undefined || claim.generation <= next.runClaimGeneration && claim.atMs <= next.endedAtMs) && claim.atMs >= refreshedAtMs);
+  const complete = next === undefined || settled.runClaimGeneration + owned.length === next.runClaimGeneration;
+  return complete && owned.every((claim, index) => claim.generation === settled.runClaimGeneration + index + 1) ? owned : undefined;
 }
 
-function claimGenerationOf(event: SpanEvent, rootPrefix: string): number | undefined {
-  if (event.t === "span.ended" && event.kind === "run") return event.claimGeneration;
+export function readTerminalSegments(database: DatabaseSync, runId: string): TerminalSegments {
+  const settled = database.prepare("SELECT * FROM run_results WHERE run_id=? ORDER BY settlement_version").all(runId)
+    .map(row => settledEnd(database, row));
+  const refreshes = appliedRefreshes(database, runId);
+  const claims = createRunStateFacts(database).list(runId).flatMap(({ fact }) => fact.kind === "claimed" ? [fact] : [])
+    .map((fact, index) => ({ generation: index + 1, atMs: Date.parse(fact.at), attempt: fact.attempt, workerId: fact.workerId }));
+  return settled.map((end, index) => {
+    const refreshedAtMs = end === undefined ? undefined : refreshes.get(end.version);
+    return { end, reopen: end === undefined || refreshedAtMs === undefined ? undefined
+      : reopenedClaims(claims, end, settled[index + 1], refreshedAtMs) };
+  });
+}
+
+export function loadTerminalSegments(memo: Map<string, TerminalSegments>, runId: string, read: ((runId: string) => TerminalSegments) | undefined,
+  due: boolean): void {
+  if (due && read !== undefined && !memo.has(runId)) memo.set(runId, read(runId));
+}
+
+function matchesEnd(segment: TerminalSegment | undefined, end: RunEnd): boolean {
+  return segment?.end !== undefined && segment.end.endedAtMs === end.endedAtMs && segment.end.outcome === end.outcome
+    && segment.end.claimGeneration === end.claimGeneration;
+}
+
+function pathGeneration(event: SpanEvent, rootPrefix: string): number | undefined {
   const path = "spanPath" in event && event.spanPath.startsWith(rootPrefix) ? event.spanPath.slice(rootPrefix.length) : "";
   const generation = /^[^/#]+#([1-9]\d*)\.[1-9]\d*(?:\/|$)/u.exec(path)?.[1];
   return generation === undefined ? undefined : Number(generation);
 }
 
-export function admitAfterTerminal(grants: readonly TerminalReopenGrant[], state: TerminalReopenState, event: SpanEvent,
-  rootPrefix: string): "reopened" | "cancelled" | undefined {
+function claimedBy(claims: readonly SegmentClaim[], event: SpanEvent, rootPrefix: string): boolean {
+  const atMs = Date.parse(event.ts);
+  if (event.t === "run.claimed") return claims.some(claim => claim.generation === event.claimGeneration && claim.atMs === atMs
+    && claim.workerId === event.workerId && claim.attempt === event.attempt);
+  const generation = pathGeneration(event, rootPrefix);
+  return "attempt" in event && claims.some(claim => claim.generation === generation && claim.atMs <= atMs && claim.attempt === event.attempt);
+}
+
+export function admitAfterTerminal(segments: TerminalSegments | undefined, state: TerminalReopenState, event: SpanEvent, rootPrefix: string): boolean {
   const { closed } = state;
-  const grant = closed === undefined ? undefined : grants.find(candidate => !state.consumed.has(candidate.appliedVersion)
-    && candidate.closedAtMs === closed.endedAtMs && candidate.closedClaimGeneration === closed.claimGeneration);
-  if (grant === undefined) return undefined;
-  if (event.t === "span.ended" && event.kind === "run" && event.claimGeneration === undefined) {
-    if (event.outcome !== "cancelled") return undefined;
-    state.consumed.add(grant.appliedVersion);
-    return "cancelled";
-  }
-  const generation = claimGenerationOf(event, rootPrefix);
-  if (generation === undefined || generation <= grant.claimGeneration || generation > grant.issuedThrough) return undefined;
-  state.consumed.add(grant.appliedVersion);
-  return "reopened";
+  const segment = closed === undefined ? undefined : segments?.[closed.index];
+  if (closed === undefined || !matchesEnd(segment, closed) || segment?.reopen === undefined) return false;
+  const admitted = event.t === "span.ended" && event.kind === "run" || claimedBy(segment.reopen, event, rootPrefix);
+  if (admitted) state.refreshed = true;
+  return admitted;
+}
+
+export function closeRunSegment(segments: TerminalSegments | undefined, state: TerminalReopenState, end: RunEnd): boolean {
+  const index = state.ends;
+  const verified = !state.refreshed || matchesEnd(segments?.[index], end);
+  state.ends = index + 1;
+  state.refreshed = false;
+  state.closed = { ...end, index };
+  return verified;
 }

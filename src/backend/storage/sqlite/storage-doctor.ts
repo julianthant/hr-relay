@@ -36,7 +36,7 @@ import { visitTimelineLogSpans } from "./profile-local-databases.js";
 import { inspectDoctorOffThread, type AuthorityIdentityRead, type AuthorityReadIdentity, type ReadinessSnapshotRequest } from "./storage-doctor-worker.js";
 import { withAdmittedChangePosition } from "./admitted-change-position.js";
 import { inspectAuthorityReadIdentityReadOnly, inspectExistingDatabaseReadOnly, inspectSpanRunAuthorityReadOnly, withDirectReaderAdmission } from "./authority-stopped-reads.js";
-import { admitAfterTerminal, loadTerminalReopens, type TerminalReopenState, type TerminalReopens } from "./terminal-reopen-authority.js";
+import { admitAfterTerminal, closeRunSegment, loadTerminalSegments, type TerminalReopenState, type TerminalReopens, type TerminalSegments } from "./terminal-reopen-authority.js";
 
 export const StorageDoctorOptionsSchema = z.strictObject({
   stateRootTrustAnchor: z.string().min(1),
@@ -130,9 +130,10 @@ function validateRunEventAgainstRoot(
     && taskPath?.[2] === String(failedEnd.claimGeneration) && NodeIdSchema.safeParse(taskPath[1]).success
     && PositiveIntSchema.safeParse(Number(taskPath[3])).success
     && timestampMs >= failedEnd.priorTimestampMs && timestampMs <= root.lastTimestampMs;
-  const reopen = native && root.terminal ? admitAfterTerminal(root.reopens.get(root.queued.runId) ?? [], root.reopenState, event, rootPrefix) : undefined;
-  if (native && (event.t === "run.requeued" || reopen === "reopened")) root.terminal = false;
-  if (root.terminal && !lateFailedTaskEnd && reopen === undefined) issue("appears after its terminal run span");
+  const segments = root.reopens.get(root.queued.runId);
+  const admitted = native && root.terminal && !lateFailedTaskEnd && event.t !== "run.requeued" && admitAfterTerminal(segments, root.reopenState, event, rootPrefix);
+  if (native && (event.t === "run.requeued" || admitted)) root.terminal = false;
+  if (root.terminal && !lateFailedTaskEnd) issue("appears after its terminal run span");
   if (!lateFailedTaskEnd && timestampMs < root.lastTimestampMs) issue("precedes the prior run event timestamp");
   if (key !== undefined && event.t === "span.started") {
     if (root.taskSpans.has(key)) addStreamIssue(root, `task span at ${location} opens twice`);
@@ -143,7 +144,7 @@ function validateRunEventAgainstRoot(
   }
   if (event.t === "span.ended" && event.kind === "run") {
     root.terminal = true;
-    root.reopenState.closed = { endedAtMs: timestampMs, claimGeneration: event.claimGeneration };
+    if (!closeRunSegment(segments, root.reopenState, { endedAtMs: timestampMs, outcome: event.outcome, claimGeneration: event.claimGeneration })) issue("does not match its retained settlement");
     if (native && event.outcome === "failed" && event.failureId !== undefined && event.claimGeneration !== undefined) {
       root.priorFailedRunEnd = {
         pid: event.pid,
@@ -214,15 +215,17 @@ function immutableSpanRoot(root: MutableSpanAuthorityRoot): SpanAuthorityRunRoot
   });
 }
 
-function spanAuthorityFold(sidecar = false, known?: TerminalReopens) {
-  const reopens = new Map(known);
+function spanAuthorityFold(sidecar = false, known?: TerminalReopens, eager = false) {
+  const reopens = new Map<string, TerminalSegments>(known);
   const roots: MutableSpanAuthorityRoot[] = [];
   const firstRoot = new Map<string, MutableSpanAuthorityRoot>();
   const attempts = new Map<string, number>();
   const pending = new Map<string, number>();
   const validate = (root: MutableSpanAuthorityRoot, row: TimelineEventRecord, refreshes?: Parameters<TimelineAuthorityVisit>[2]): void => {
     if (row.payload.kind !== "span" || row.payload.event.t === "run.queued") return;
-    loadTerminalReopens(reopens, root.queued.runId, row.payload.event, refreshes);
+    const event = row.payload.event;
+    loadTerminalSegments(reopens, root.queued.runId, refreshes, row.source.kind === "native" && event.t !== "run.requeued"
+      && (root.terminal || eager && event.t === "span.ended" && event.kind === "run"));
     validateRunEventAgainstRoot(root, row.payload.event, `timeline:${row.workflow}:${row.retentionDate}`,
       row.cursor, attempts, row.source.kind === "native");
   };
@@ -242,7 +245,7 @@ function spanAuthorityFold(sidecar = false, known?: TerminalReopens) {
       streamIssues: [],
       lastTimestampMs: Date.parse(event.ts),
       terminal: false,
-      reopens, reopenState: { closed: undefined, consumed: new Set() },
+      reopens, reopenState: { closed: undefined, ends: 0, refreshed: false },
       priorFailedRunEnd: undefined,
       taskSpans: new Map(),
     };
@@ -287,7 +290,7 @@ function timelineAuthorityCorpus(admission: RuntimeAdmission, authorityPath: str
   { includeRecoveryEvidence, includeLogDiagnostics }: Readonly<{ includeRecoveryEvidence: boolean; includeLogDiagnostics: boolean }>) {
   const file = fileStatus(authorityPath);
   if (!file.isFile() || file.isSymbolicLink()) throw new SafeSpanCorpusError("timeline authority is not a regular no-follow file");
-  const authority = spanAuthorityFold();
+  const authority = spanAuthorityFold(false, undefined, includeLogDiagnostics);
   const snapshot = AuthorityDatabase.stopped.inspectTimelineReadOnly(admission, authorityPath, authority.visit, busyTimeoutMs, includeRecoveryEvidence);
   const after = fileStatus(authorityPath);
   if (file.dev !== after.dev || file.ino !== after.ino) throw new SafeSpanCorpusError("timeline authority file changed identity during inspection");

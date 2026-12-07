@@ -204,14 +204,3 @@ export function assertAssistantM1CommandIdentity(input: unknown, request: unknow
     throw new CommandIdentityConflictError();
   }
 }
-
-const OutcomeColumnSchema = z.object({ outcome_json: z.string().nullable() });
-export function readDelegationRefreshRecords(database: DatabaseSync, runId: string, readCommand: (row: unknown) => unknown) {
-  return database.prepare(`SELECT * FROM commands WHERE family='run-lifecycle'
-    AND json_extract(request_json,'$.operation')='delegation-refresh'
-    AND json_extract(request_json,'$.request.runId')=? ORDER BY id`).all(runId).map(row => {
-    const command = RunLifecycleCommandRecordSchema.parse(readCommand(row));
-    const { outcome_json: outcome } = OutcomeColumnSchema.parse(row);
-    return { command, audit: outcome === null ? undefined : RunLifecycleCommandAuditRecordSchema.parse(JSON.parse(outcome) as unknown) };
-  });
-}

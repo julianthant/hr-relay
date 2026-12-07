@@ -13,7 +13,7 @@ import { deriveStableUuid,lifecycleCommandId } from "../../../rules/identity/ide
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { DelegationManifestSchema } from "../../../rules/workflow/dependencies.js";
 import { authenticateAuditedParkedWriteResolution,authenticateParkedWriteRecheck,authenticateParkedWriteResolution } from "../../../rules/write-safety/parked-resolution.js";
-import { NativeCommandAuditSchema, commandFromRow, readDelegationRefreshRecords, settledRunDeletionIds } from "./command-record-row.js";
+import { NativeCommandAuditSchema, commandFromRow, settledRunDeletionIds } from "./command-record-row.js";
 import { deletedRunFromRow } from "./deleted-run-row.js";
 import { nativeOrdinaryRecordFromRow } from "./native-record-row.js";
 import { predecessorCommandFromRow, predecessorCustodyRunFromRow, predecessorCustodyRunRow, predecessorLifecycleRequest } from "./worker-custody-predecessor.js";
@@ -291,7 +291,10 @@ export function authenticateStoredResolutionAudit(database: DatabaseSync,input:u
 }
 
 export function readDelegationRefreshCommands(database: DatabaseSync, runId: string, read: StoredReaders = CURRENT_READERS) {
-  return readDelegationRefreshRecords(database, RunIdSchema.parse(runId), read.command).map(record => record.command);
+  return database.prepare(`SELECT * FROM commands WHERE family='run-lifecycle'
+    AND json_extract(request_json,'$.operation')='delegation-refresh'
+    AND json_extract(request_json,'$.request.runId')=? ORDER BY id`).all(RunIdSchema.parse(runId))
+    .map(row => RunLifecycleCommandRecordSchema.parse(read.command(row)));
 }
 
 export function assertRefreshedReceiptSettlement(database: DatabaseSync, record: RunEvidenceReceipt, row: unknown, schemaVersion = CURRENT_AUTHORITY_SCHEMA_VERSION): void {

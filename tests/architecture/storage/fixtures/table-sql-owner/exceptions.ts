@@ -129,7 +129,7 @@ export const EXTRA_SQL = {
   [`${SQLITE}authority-run-evidence.ts`]: {
     reason: "Authenticates retained run evidence against commands, checkpoints, and durable write receipts.",
     tables: {
-      command_audits: 6, commands: 7, deleted_runs: 2, run_checkpoints: 1, run_delegations: 1, run_failures: 1,
+      command_audits: 6, commands: 8, deleted_runs: 2, run_checkpoints: 1, run_delegations: 1, run_failures: 1,
       run_results: 1, runs: 4, write_attempts: 3, write_intents: 3,
     },
     dynamic: "0f92fa8f8566a93bbe93514d68010a2e5ffc128da6fe697748fdfa72b79c028b",
@@ -166,9 +166,8 @@ export const EXTRA_SQL = {
   [`${SQLITE}backup-service.ts`]: {
     reason: "Reads upgrade records when resolving the compatible backup generation.", tables: { database_upgrades: 1 },
   },
-  [`${SQLITE}command-record-row.ts`]: {
-    reason: "Keeps command lifecycle row reads and settlement together.", tables: { commands: 5 },
-  },
+  [`${SQLITE}command-record-row.ts`]: { reason: "Keeps command lifecycle row reads and settlement together.", tables: { commands: 4 } },
+  [`${SQLITE}terminal-reopen-authority.ts`]: { reason: "Reads a run's settlements, refresh audits and claim facts for the doctor's post-terminal checks.", tables: { command_audits: 1, commands: 1, run_results: 1 } },
   [`${SQLITE}exclusive-session-leases.ts`]: {
     reason: "Verifies the acquiring worker and its run before changing exclusive lease custody.",
     tables: { runs: 1, worker_slots: 3 },
