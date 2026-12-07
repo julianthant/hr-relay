@@ -22,14 +22,18 @@ export interface DashboardDayState {
 }
 
 function createQueueRowRevisions() {
-  let latest: DashboardDayWire | undefined, retired = false;
+  let latest: DashboardDayWire | undefined, retired = false, holders = 0;
   const listeners = new Set<(signal: QueueRowSignal) => void>();
   const publish = (frame: DashboardDayWire | undefined, signal: QueueRowSignal): void => { latest = frame; for (const listener of [...listeners]) listener(signal); };
+  const retire = (): void => {
+    if (holders > 0 || retired) return;
+    retired = true; publish(undefined, "retired"); listeners.clear();
+  };
   return {
-    open: (): void => { retired = false; },
+    hold: (): void => { holders++; },
+    release: (): void => { holders--; queueMicrotask(retire); },
     deliver: (frame: DashboardDayWire): void => publish(frame, "row"),
     invalidate: (): void => publish(undefined, "row"),
-    retire: (): void => { retired = true; publish(undefined, "retired"); listeners.clear(); },
     read: {
       queueRowRevision: (runId: string): number | undefined => latest?.queueSurfaces.find(surface => surface.runId === runId)?.rowRevision,
       subscribeQueueRows: (listener: (signal: QueueRowSignal) => void) => {
@@ -69,14 +73,14 @@ export function useDashboardDay(day: string | undefined, authorityEpoch?: object
   const [result, setResult] = useState<{ request: typeof request; value: DashboardDayState }>();
   useEffect(() => {
     let active = true;
-    queueRows.open();
+    queueRows.hold();
     let shown = request.kept, stream = {};
     let value: DashboardDayState = { request, stream, day: loadingWith(shown), connection: { state: "connecting" }, rows, refresh, subscribePublications, ...queueRows.read };
     let opened = false;
     const owns = (): boolean => active && activeRequest.current === request;
     const publish = (): void => { if (active) setResult({ request, value }); };
     publish();
-    if (day === undefined) return () => { active = false; };
+    if (day === undefined) return () => { active = false; queueRows.release(); };
     let subscription: { close: () => void } | undefined;
     queueMicrotask(() => { if (!active) return; subscription = subscriptionRef.current = client.subscribeDay({
       day, rows, ...(selectedRun.current === undefined ? {} : { run: selectedRun.current }),
@@ -115,7 +119,7 @@ export function useDashboardDay(day: string | undefined, authorityEpoch?: object
         publish();
       },
     }); });
-    return () => { active = false; subscription?.close(); subscriptionRef.current = undefined; queueRows.retire(); };
+    return () => { active = false; subscription?.close(); subscriptionRef.current = undefined; queueRows.release(); };
   }, [client, day, actorId, authorityEpoch, request, refresh, subscribePublications, rows, queueRows]);
   useEffect(() => { subscriptionRef.current?.select(run); }, [run]);
   const current = result?.request === request ? result.value : { request, day: loadingWith(request.kept), connection: { state: "connecting" as const }, rows, refresh, subscribePublications, ...queueRows.read };

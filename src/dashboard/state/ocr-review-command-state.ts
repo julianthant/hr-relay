@@ -116,7 +116,9 @@ export function bindReviewOwner(owner: ReviewScope, binding: DashboardCommandBin
   for (const sibling of ownerMemories(owner).values()) {
     if (sibling.scope !== scope) continue;
     sibling.binding = binding;
-    if (hasReviewDraft(sibling.draft)) watchReviewRow(sibling, binding.authority.dayState, () => resume(sibling));
+    if (!hasReviewDraft(sibling.draft)) continue;
+    watchReviewRow(sibling, binding.authority.dayState, () => resume(sibling));
+    resume(sibling);
   }
 }
 
