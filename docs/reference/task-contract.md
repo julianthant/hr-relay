@@ -387,7 +387,10 @@ submit, rechecks all staged effects, and returns only a fresh complete persisted
 plan. The commit task then supplies its claim to the mandatory native verifier.
 
 The production member authenticates the operator-approved OCR snapshot and native child lineage
-before contact acquisition. Dry runs stop after preparation without a write intent or Save click.
+before contact acquisition. The plan uses United States when the approved OCR contact has no country
+and preserves an explicit country. Preparation requires a country in the plan. The permanent Save
+key binds the original approved effect. Dry runs stop after preparation or proof of the existing
+contact, without a write intent or Save click.
 Real mode captures the submit boundary and durably fences one Save, then requires an independent
 complete persisted-set comparison and `ucpath/verify-emergency-contact-plan` before settlement.
 Post-fence uncertainty parks as `UNKNOWN` without automatic retry. The production page adapter
