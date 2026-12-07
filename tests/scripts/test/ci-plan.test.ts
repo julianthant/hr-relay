@@ -336,38 +336,42 @@ describe("past-cap failures", () => {
 });
 
 describe("filing past-cap Bugs", () => {
-  const bugs = ["a", "b", "c"].map(letter => ({ title: `ci / past-cap: ${letter}`, body: letter }));
+  const bugs = ["a", "b", "c", "d"].map(letter => ({ title: `ci / past-cap: tests/${letter}.integration.test.ts`, body: letter }));
+  const summary = { title: "ci / past-cap: summary", intro: "Bug creation was rejected." };
   const run = async (statuses: Record<string, number[]>) => {
     const calls: string[] = [];
     const sleeps: number[] = [];
+    const created: { title: string; body: string }[] = [];
     const outcome = await fileBugs({
-      bugs,
+      bugs, summary,
       create: async bug => {
         calls.push(bug.body);
-        const next = statuses[bug.body]?.shift() ?? 201;
-        return { status: next, retryAfterSeconds: next === 403 ? 2 : undefined };
+        const status = statuses[bug.body === "Bug creation was rejected." ? "summary" : bug.body]?.shift() ?? 201;
+        if (status === 201) created.push(bug);
+        return { status, retryAfterSeconds: status === 403 ? 2 : undefined };
       },
       sleep: async ms => { sleeps.push(ms); },
     });
-    return { calls, sleeps, outcome };
+    return { calls, sleeps, created, outcome };
   };
 
   it("waits out a rate-limited request, retries it and files the rest", async () => {
     const { calls, sleeps, outcome } = await run({ b: [403] });
-    expect(calls).toEqual(["a", "b", "b", "c"]);
-    expect(sleeps).toEqual([1000, 2000, 1000]);
-    expect(outcome).toEqual({ filed: bugs.map(bug => bug.title), unfiled: [] });
+    expect(calls).toEqual(["a", "b", "b", "c", "d"]);
+    expect(sleeps).toEqual([1000, 2000, 1000, 1000]);
+    expect(outcome).toEqual({ filed: bugs.map(bug => bug.title), summarized: [], unfiled: [] });
   });
 
-  it("gives up on one Bug after its retries and still files the next", async () => {
-    const { calls, outcome } = await run({ b: [403, 429, 403, 403] });
-    expect(calls).toEqual(["a", "b", "b", "b", "b", "c"]);
-    expect(outcome).toEqual({ filed: [bugs[0]?.title, bugs[2]?.title], unfiled: [bugs[1]?.title] });
+  it("files one summary naming the rejected file and every file still waiting", async () => {
+    const { created, outcome } = await run({ b: [403, 429, 403, 403] });
+    expect(outcome.filed).toEqual([bugs[0]?.title]);
+    expect(outcome.summarized).toEqual(bugs.slice(1).map(bug => bug.title));
+    expect(created.map(bug => bug.title)).toEqual([bugs[0]?.title, summary.title]);
+    expect(created[1]?.body).toBe(["Bug creation was rejected.", "", "- tests/b.integration.test.ts", "- tests/c.integration.test.ts", "- tests/d.integration.test.ts"].join("\n"));
   });
 
-  it("does not retry a rejected request that is not rate limiting", async () => {
-    const { calls, outcome } = await run({ a: [422] });
-    expect(calls).toEqual(["a", "b", "c"]);
-    expect(outcome.unfiled).toEqual([bugs[0]?.title]);
+  it("reports the outstanding files as unfiled when the summary is rejected too", async () => {
+    const { outcome } = await run({ a: [422], summary: [422] });
+    expect(outcome).toEqual({ filed: [], summarized: [], unfiled: bugs.map(bug => bug.title) });
   });
 });

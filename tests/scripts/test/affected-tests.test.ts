@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createAffectedTestsPlanner, planUncovered } from "../../../scripts/test/affected-tests.js";
+import { createAffectedTestsPlanner, planMergeDelta } from "../../../scripts/test/affected-tests.js";
 
 const roots: string[] = [];
 const nothingOmitted = { pastCap: [], excluded: [] };
@@ -34,14 +34,12 @@ describe("affected integration job summary", () => {
     const output = join(root, "output");
     const jobSummary = join(root, "summary");
     const scheduled = { core: false, shardCount: 1, shards: [["tests/scheduled.integration.test.ts"]] };
-    const pastCapFile = join(root, "past-cap.json");
     execFileSync(process.execPath, ["-e", script], {
       input: JSON.stringify({ ...scheduled, pastCap, excluded }),
-      env: { ...process.env, DRAFT: String(draft), PAST_CAP_FILE: pastCapFile, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: jobSummary },
+      env: { ...process.env, DRAFT: String(draft), GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: jobSummary },
     });
 
     expect(readFileSync(output, "utf8")).toBe(`plan=${JSON.stringify(scheduled)}\n`);
-    expect(JSON.parse(readFileSync(pastCapFile, "utf8"))).toEqual({ scheduled: draft ? [] : scheduled.shards.flat() });
     expect(existsSync(jobSummary) ? readFileSync(jobSummary, "utf8") : null).toBe(summary);
   });
 });
@@ -302,22 +300,11 @@ describe("affected integration tests", () => {
   });
 });
 
-describe("uncovered tests after a merge", () => {
+describe("merge delta tests", () => {
   const name = (letter: string) => `tests/${letter}.integration.test.ts`;
+  const native = "tests/backend/app/composition/storage-compose.integration.test.ts";
 
-  it("runs every affected test when the merged head recorded nothing", () => {
-    const { root, write, commit } = fixture();
-    write("tests/changed.integration.test.ts", "");
-    const base = commit();
-    write("tests/changed.integration.test.ts", "export const fixture = 1;");
-    const head = commit();
-
-    expect(planUncovered(root, base, head)).toEqual([["tests/changed.integration.test.ts"]]);
-    expect(planUncovered(root, head, head)).toEqual([]);
-  });
-
-  it("runs the merge delta minus the recorded scheduled files, whatever the recorded tail was", () => {
-    const native = "tests/backend/app/composition/storage-compose.integration.test.ts";
+  it("runs every eligible test the merge affects, with no recorded fast run to consult", () => {
     const { root, write, commit } = fixture({ [name("a")]: 250, [name("b")]: 250, [name("c")]: 40 });
     write("src/source.ts", "export const value = 1;");
     for (const file of [name("a"), name("b"), name("c"), native]) write(file, `import "${relative(dirname(file), "src/source.js")}";`);
@@ -325,9 +312,18 @@ describe("uncovered tests after a merge", () => {
     write(name("late"), 'import "../src/source.js";');
     write("src/source.ts", "export const value = 2;");
     const head = commit();
-    const recorded = join(root, "recorded.json");
-    writeFileSync(recorded, JSON.stringify({ scheduled: [name("a")] }));
 
-    expect(planUncovered(root, base, head, recorded).flat().sort()).toEqual([name("b"), name("c"), name("late")]);
+    expect(planMergeDelta(root, base, head).flat().sort()).toEqual([name("a"), name("b"), name("c"), name("late")]);
+    expect(planMergeDelta(root, head, head)).toEqual([]);
+  });
+
+  it("packs the delta into shards of the timing budget", () => {
+    const { root, write, commit } = fixture({ [name("a")]: 250, [name("b")]: 250, [name("c")]: 40 });
+    for (const letter of "abc") write(name(letter), "");
+    const base = commit();
+    for (const letter of "abc") write(name(letter), "export const changed = 1;");
+    const head = commit();
+
+    expect(planMergeDelta(root, base, head)).toEqual([[name("a")], [name("b"), name("c")]]);
   });
 });

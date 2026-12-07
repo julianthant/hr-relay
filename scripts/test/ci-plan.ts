@@ -208,15 +208,23 @@ async function fileBug(bug: Bug, create: (bug: Bug) => Promise<CreateResult>, sl
 }
 
 export async function fileBugs(input: {
-  bugs: readonly Bug[]; create: (bug: Bug) => Promise<CreateResult>; sleep: (ms: number) => Promise<void>;
-}): Promise<{ filed: string[]; unfiled: string[] }> {
+  bugs: readonly Bug[]; summary: { title: string; intro: string };
+  create: (bug: Bug) => Promise<CreateResult>; sleep: (ms: number) => Promise<void>;
+}): Promise<{ filed: string[]; summarized: string[]; unfiled: string[] }> {
   const filed: string[] = [];
-  const unfiled: string[] = [];
   for (const [index, bug] of input.bugs.entries()) {
     if (index > 0) await input.sleep(bugPauseMs);
-    (await fileBug(bug, input.create, input.sleep) ? filed : unfiled).push(bug.title);
+    if (await fileBug(bug, input.create, input.sleep)) {
+      filed.push(bug.title);
+      continue;
+    }
+    const remaining = input.bugs.slice(index).map(rest => rest.title);
+    await input.sleep(bugPauseMs);
+    const body = [input.summary.intro, "", ...remaining.map(title => `- ${title.replace(/^ci \/ past-cap: /u, "")}`)].join("\n");
+    const summarized = await fileBug({ title: input.summary.title, body }, input.create, input.sleep);
+    return { filed, summarized: summarized ? remaining : [], unfiled: summarized ? [] : remaining };
   }
-  return { filed, unfiled };
+  return { filed, summarized: [], unfiled: [] };
 }
 
 function createIssue(repo: string): (bug: Bug) => Promise<CreateResult> {
@@ -246,8 +254,10 @@ if (isDirectExecution(import.meta.url)) {
   }
   else if (command === "file-bugs") {
     const { bugsFile, repo } = z.object({ bugsFile: z.string(), repo: z.string() }).parse(input);
-    const bugs = z.array(z.object({ title: z.string(), body: z.string() })).parse(JSON.parse(readFileSync(bugsFile, "utf8")));
-    const outcome = await fileBugs({ bugs, create: createIssue(repo), sleep: ms => new Promise(resolve => setTimeout(resolve, ms)) });
+    const bugSchema = z.object({ title: z.string(), body: z.string() });
+    const { bugs, summary } = z.object({ bugs: z.array(bugSchema), summary: z.object({ title: z.string(), intro: z.string() }) })
+      .parse(JSON.parse(readFileSync(bugsFile, "utf8")));
+    const outcome = await fileBugs({ bugs, summary, create: createIssue(repo), sleep: ms => new Promise(resolve => setTimeout(resolve, ms)) });
     if (outcome.unfiled.length > 0) process.exitCode = 1;
     result = outcome;
   } else if (command === "publish") result = publishTimings(input, JSON.parse(outcomes ?? ""));

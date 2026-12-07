@@ -183,43 +183,11 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
-      - name: Find the fast run of the merged head
-        id: source
-        if: github.ref_name == 'development'
-        uses: actions/github-script@v9
-        with:
-          script: |
-            const { execFileSync } = require('node:child_process');
-            const head_sha = execFileSync('git', ['rev-parse', '--verify', 'HEAD^2'], { encoding: 'utf8' }).trim();
-            const runs = await github.paginate(github.rest.actions.listWorkflowRunsForRepo, {
-              ...context.repo, head_sha, status: 'success', per_page: 100,
-            });
-            for (const { id } of runs.sort((a, b) => b.id - a.id)) {
-              const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
-                ...context.repo, run_id: id, per_page: 100,
-              });
-              if (artifacts.some(({ name, expired }) => name === 'past-cap-files' && !expired)) {
-                core.setOutput('run', String(id));
-                return;
-              }
-            }
-            core.warning(`No retained past-cap-files artifact for merged head ${head_sha}; running every test the merge affects.`);
-      - uses: actions/download-artifact@v8
-        if: steps.source.outputs.run != ''
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ steps.source.outputs.run }}
-          name: past-cap-files
-          path: ${{ runner.temp }}/past-cap
       - id: plan
-        env:
-          LIST: ${{ runner.temp }}/past-cap/past-cap.json
         run: |
           base=HEAD^1
-          recorded=()
           if [ "$GITHUB_REF_NAME" != development ]; then base=$(git merge-base origin/development HEAD); fi
-          if [ -f "$LIST" ]; then recorded=("$LIST"); fi
-          shards=$(node --import tsx scripts/test/affected-tests.ts "$base" HEAD --uncovered "${recorded[@]}")
+          shards=$(node --import tsx scripts/test/affected-tests.ts "$base" HEAD --merge-delta)
           matrix=$(jq -c '. as $s | {include: [range(0; length) as $i | {shard: ($i + 1), shards: ($s | length), files: $s[$i]}]}' <<< "$shards")
           count=$(jq 'length' <<< "$shards")
           echo "$count past-cap shards"
@@ -306,14 +274,20 @@ jobs:
             ], { encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 }));
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             if (failed === 0) core.setFailed('Past-cap tests failed without a failed test report.');
-            require('node:fs').writeFileSync(`${process.env.RUNNER_TEMP}/bugs.json`, JSON.stringify(bugs.map(({ title, file, message }) => ({
-              title,
-              body: [
-                `Outcome: ${file} passes on development.`,
-                `Evidence: it failed in the past-cap run ${runUrl} on ${context.sha}, which no earlier run executed.`,
-                '', '```', message.slice(0, 4000), '```',
-              ].join('\n'),
-            }))));
+            require('node:fs').writeFileSync(`${process.env.RUNNER_TEMP}/bugs.json`, JSON.stringify({
+              bugs: bugs.map(({ title, file, message }) => ({
+                title,
+                body: [
+                  `Outcome: ${file} passes on development.`,
+                  `Evidence: it failed in the past-cap run ${runUrl} on ${context.sha}.`,
+                  '', '```', message.slice(0, 4000), '```',
+                ].join('\n'),
+              })),
+              summary: {
+                title: `ci / past-cap: red files not filed one by one in run ${context.runId}`,
+                intro: `GitHub rejected Bug creation in the past-cap run ${runUrl} on ${context.sha}. These files are red and have no Bug of their own:`,
+              },
+            }));
       - name: File the Bugs
         env:
           GH_TOKEN: ${{ github.token }}

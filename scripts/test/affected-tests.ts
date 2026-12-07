@@ -159,14 +159,8 @@ function readDurations(root: string): Readonly<Record<string, number>> {
   return durationsSchema.parse(JSON.parse(readFileSync(join(root, "scripts/test/ci-durations.json"), "utf8")));
 }
 
-const recordedSchema = z.object({ scheduled: z.array(z.string()) });
-
-export function planUncovered(root: string, base: string, head: string, recordedPath?: string): string[][] {
-  const delta = createAffectedTestsPlanner(root)(base, head, 0).pastCap;
-  if (recordedPath === undefined) return pack(delta, readDurations(root));
-  const recorded = recordedSchema.parse(JSON.parse(readFileSync(recordedPath, "utf8")));
-  const ran = new Set(recorded.scheduled);
-  return pack(delta.filter(file => !ran.has(file)), readDurations(root));
+export function planMergeDelta(root: string, base: string, head: string): string[][] {
+  return pack(createAffectedTestsPlanner(root)(base, head, 0).pastCap, readDurations(root));
 }
 
 export function createAffectedTestsPlanner(root: string): (base: string, head: string, limit?: number) => AffectedTestsPlan {
@@ -286,11 +280,11 @@ export function createAffectedTestsPlanner(root: string): (base: string, head: s
 }
 
 if (isDirectExecution(import.meta.url)) {
-  const [base, head, flag, recorded, ...extra] = process.argv.slice(2);
-  const uncovered = flag === "--uncovered" && extra.length === 0;
-  if (!base || !head || (flag !== undefined && !uncovered) || (flag === undefined && recorded !== undefined)) {
-    throw new Error("Usage: affected-tests <base-ref> <head-ref> [--uncovered [recorded-file]]");
+  const [base, head, flag, ...extra] = process.argv.slice(2);
+  const mergeDelta = flag === "--merge-delta";
+  if (!base || !head || extra.length > 0 || (flag !== undefined && !mergeDelta)) {
+    throw new Error("Usage: affected-tests <base-ref> <head-ref> [--merge-delta]");
   }
-  const output = uncovered ? planUncovered(process.cwd(), base, head, recorded) : createAffectedTestsPlanner(process.cwd())(base, head);
+  const output = mergeDelta ? planMergeDelta(process.cwd(), base, head) : createAffectedTestsPlanner(process.cwd())(base, head);
   process.stdout.write(JSON.stringify(output) + "\n");
 }
