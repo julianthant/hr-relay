@@ -41,10 +41,9 @@ Read the [README](README.md) and the [terminology reference](docs/reference/term
 
 ### Code shape
 
-Give each file one job. Split by responsibility. To stay within an owned file's size ceiling, move an existing responsibility
-to a new private file in the same directory without asking. Preserve validation and error handling, keep all ceilings in force,
-and keep the file behind the module interface. Register it under the guard-enumeration allowance in [PR instructions](#pr-instructions).
-List the new file in the PR body. Ask for a ruling before splitting into another directory or adding a public interface.
+Give each file one job. For size, split an owned file by responsibility into a new private file in the same directory without asking.
+Keep validation, error handling, all ceilings and the module boundary. [Register](#pr-instructions) and list the new file in the PR body.
+Ask for a ruling before splitting into another directory or adding a public interface.
 Keep new factories thin. Define their inner functions at module level and pass dependencies as a parameter.
 Use `it.each` for repeated cases. Keep test payloads in `tests/support/fixtures/`. Keep one route group per transport file.
 
@@ -148,12 +147,9 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
   - Update paths in guard entries for moved files or symbols, preserving their fingerprints.
   - Remove exception entries made stale by the change, such as entries in `untwinned-sources.json`.
   - Add a folder guide if a guard requires it. Restate existing rules only.
-  - Size ceilings are absolute. If a move puts its destination or an importer over its ceiling,
-    split that file by responsibility into private files in the same directory as described under
-    [Code shape](#code-shape).
-  - Resolve cycles caused by the move by moving an unchanged dependency with its callers or extracting one shared function. Both count as move-only.
-  - After applying the split and cycle rules as needed, close the ticket as not planned only if
-    the move still requires a weaker guard, a higher size ceiling or a new public interface.
+  - Size ceilings are absolute. If a move puts its destination or an importer over budget, split it as in [Code shape](#code-shape).
+  - Fix move cycles by moving an unchanged dependency with its callers or extracting one shared function. Both count as move-only.
+  - After needed splits and cycle fixes, close as not planned only if a weaker guard, higher ceiling or new public interface is still needed.
 - When changing a catch you may re-pin its fingerprint and explanation in `reviewed-catch-defaults.ts`. Preserve its guard, reason and count.
 - Open the milestone's `development` to `staging` PR once its Features merge. The push to `staging` runs the full run.
 - Release only on the operator's go. Use the [release command](scripts/release/README.md) to merge `staging` into `main`,
