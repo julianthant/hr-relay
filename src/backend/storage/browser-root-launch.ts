@@ -26,6 +26,13 @@ type Registry = Readonly<{
   retain(errors: readonly unknown[]): AuthoritySourceClosureUnprovedError;
 }>;
 type NativeProof = Readonly<{ probe: BrowserProfileProbeOptions; assertOwner(): void; close(): Promise<void> }>;
+const workflowDirectories = new WeakMap<BrowserRootLaunch, () => void>();
+
+export function captureWorkflowHostDirectory(launch: BrowserRootLaunch): void {
+  const capture = workflowDirectories.get(launch);
+  if (capture === undefined) throw new BrowserRootUnavailableError();
+  capture();
+}
 
 function observeDirectory(path: string): DirectoryIdentity {
   const status = fileStatus(path, true);
@@ -86,10 +93,15 @@ async function recoverSignup(launch: Launch, registry: Registry, proof: NativePr
 export function bindBrowserRootLaunch(launch: Launch, registry: Registry): BrowserRootLaunch & Readonly<{ input: BrowserRootLaunchInput }> {
   const { row } = launch;
   let directory: DirectoryIdentity | undefined;
-  return Object.freeze({
+  const captureDirectory = () => {
+    const current = observeDirectory(launch.input.profileDirectory);
+    if (directory !== undefined && !sameDirectory(current, directory)) throw new BrowserRootUnavailableError();
+    directory ??= current;
+  };
+  const handle = Object.freeze({
     input: Object.freeze(launch.input), launchId: row.launch.launchId, generation: row.launch.generation,
     opened() {
-      if (row.owner.kind === "workflow-host") directory = observeDirectory(launch.input.profileDirectory);
+      if (row.owner.kind === "workflow-host") captureDirectory();
       transitionLaunch(registry, "opened");
     },
     closing() { transitionLaunch(registry, "closing"); },
@@ -106,4 +118,11 @@ export function bindBrowserRootLaunch(launch: Launch, registry: Registry): Brows
       throw new BrowserRootUnavailableError();
     },
   });
+  if (row.owner.kind === "workflow-host") workflowDirectories.set(handle, () => {
+    registry.assertCurrent();
+    registry.assertRow();
+    registry.assertReserved();
+    captureDirectory();
+  });
+  return handle;
 }

@@ -10,6 +10,12 @@ const WAIT_HEARTBEAT_MS = 5_000;
 
 export type BrowserHostProfile = "shared" | "ucpath-overflow";
 
+export class UncertainHostedBrowserLaunch extends BrowserSessionClosureUnprovedError {
+  constructor(error: unknown, readonly recover: () => Promise<void>) {
+    super([error], "Shared Chromium launch closure is unproved", { cause: error });
+  }
+}
+
 interface Tab {
   isClosed(): boolean;
   close(options: { runBeforeUnload: false }): Promise<void>;
@@ -121,7 +127,7 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
     gen.halted = true;
     const closing = gen.browser.then(
       browser => browser.close(recover),
-      refuseUnprovedSource,
+      (error: unknown) => error instanceof UncertainHostedBrowserLaunch ? error.recover() : refuseUnprovedSource(error),
     ).then(() => {
       gen.closed = true;
       gen.closure.resolve();
@@ -294,7 +300,7 @@ function tabLease<TabType extends Tab>(gen: Generation<TabType>, slot: TabSlot<T
       slot.retiring = true;
       return releasing ??= Promise.resolve().then(async () => {
         if (input.browserLost !== true && gen.halted !== true) {
-          await opening.then(() => undefined, refuseUnprovedSource);
+          await opening.then(() => undefined, (error: unknown) => error instanceof UncertainHostedBrowserLaunch ? actions.stop(true) : refuseUnprovedSource(error));
           if (gen.halted !== true && slot.tab !== undefined) await actions.closeTab(slot.tab, input.closeTab);
         }
         if (input.browserLost === true || gen.halted === true || gen.state === "retired" && gen.active === 1) await actions.stop();

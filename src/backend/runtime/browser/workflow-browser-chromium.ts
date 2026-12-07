@@ -8,18 +8,18 @@ import type { Clock } from "../../../rules/time/clock.js";
 import type { RuntimeAdmission } from "../../storage/admission/admission.js";
 import { WORKFLOW_BROWSER_DIRECTORY, WORKFLOW_UCPATH_BROWSER_DIRECTORY } from "../../storage/browser-root-contract.js";
 import {
-  assertPrivateProfilePath, createBrowserRoots, profileReservations, type BrowserRootLaunch, type BrowserRootLaunchInput,
+  assertPrivateProfilePath, captureWorkflowHostDirectory, createBrowserRoots, profileReservations, type BrowserRootLaunch, type BrowserRootLaunchInput,
 } from "../../storage/browser-roots.js";
 import type { DuoSigningSource } from "../../storage/configuration/duo-signing.js";
 import { assertFastDuoReady, browserSignInFingerprint, DuoProvisioningError } from "./browser-session-factory.js";
 import { deleteOwnedExtension, stageFastDuoExtension } from "./fast-duo-extension.js";
 import {
-  chromiumProfileInUse, closeContextWithProof, createNativeBrowserProbe, DEFAULT_BROWSER_LAUNCHER,
+  closeContextWithProof, createNativeBrowserProbe, DEFAULT_BROWSER_LAUNCHER,
   observeContextLifecycle, type BrowserDeadlineScheduler, type OwnedBrowserProcess,
 } from "./native-browser.js";
 import { fitNativeWindow } from "./native-viewport.js";
 import type { createSharedCdpPipe } from "./shared-cdp-pipe.js";
-import type { BrowserHostProfile } from "./shared-browser-host.js";
+import { UncertainHostedBrowserLaunch, type BrowserHostProfile } from "./shared-browser-host.js";
 import { provisionWorkflowDuo, workflowExtensionTabId, type DuoCeremonyScope } from "./workflow-duo-provider.js";
 
 type CdpPipe = ReturnType<typeof createSharedCdpPipe>;
@@ -130,18 +130,21 @@ interface LaunchState {
   readonly tabs: WeakMap<Page, NativeTab>;
 }
 type OpenedChromium = Readonly<{ context: BrowserContext; pipe: CdpPipe; process: OwnedBrowserProcess }>;
+type ChromiumCloseState = "closing" | "uncertain";
 
 async function openChromium(options: Options, state: LaunchState) {
   const { custody, mode, profileDirectory } = state, { config } = options;
   const extensionDirectory = join(profileDirectory, "relay-extension");
   let process: OwnedBrowserProcess | undefined, pipe: CdpPipe | undefined;
-  let context: BrowserContext;
+  let context: BrowserContext | undefined, launched = false;
   try {
     mkdirSync(profileDirectory, { recursive: true, mode: 0o700 });
     if (config.features.duoWebAuthn) {
       deleteOwnedExtension(config.paths.browserProfileRoot, extensionDirectory);
       stageFastDuoExtension(config.paths.duoExtensionDir, extensionDirectory, "workflow");
     }
+    captureWorkflowHostDirectory(custody);
+    launched = true;
     context = await DEFAULT_BROWSER_LAUNCHER.launch({
       profileDirectory, extensionDirectory,
       headless: mode === "headless", acceptDownloads: false, downloadsPath: config.paths.downloadsDir,
@@ -152,14 +155,22 @@ async function openChromium(options: Options, state: LaunchState) {
     if (process === undefined || pipe === undefined) throw new Error("Shared Chromium ownership is unavailable");
     custody.opened();
   } catch (error) {
-    if (chromiumProfileInUse(error) || process?.exited() === true) {
-      custody.closing();
-      custody.closed();
-      profileReservations.delete(profileDirectory);
-    } else custody.uncertain(error);
+    if (launched && (process?.exited() !== true || context !== undefined)) refuseLaunch(custody, error, process === undefined ? undefined
+      : chromiumCloser(options, state, { process, context }, "uncertain"));
+    custody.closing();
+    custody.closed();
+    profileReservations.delete(profileDirectory);
     throw error;
   }
   return hostBrowser(options, state, { context, pipe, process });
+}
+
+function refuseLaunch(custody: BrowserRootLaunch, error: unknown, recover: (() => Promise<void>) | undefined): never {
+  try { return custody.uncertain(error); }
+  catch (failure) {
+    if (recover === undefined) throw failure;
+    throw new UncertainHostedBrowserLaunch(failure, recover);
+  }
 }
 
 function hostBrowser(options: Options, state: LaunchState, opened: OpenedChromium) {
@@ -183,16 +194,19 @@ function hostBrowser(options: Options, state: LaunchState, opened: OpenedChromiu
   };
 }
 
-function chromiumCloser(options: Options, { custody, profileDirectory }: LaunchState, { context, process }: OpenedChromium) {
+function chromiumCloser(options: Options, { custody, profileDirectory }: LaunchState,
+  { context, process }: Readonly<{ context: BrowserContext | undefined; process: OwnedBrowserProcess }>, initial: ChromiumCloseState = "closing") {
   const { clock, scheduler, config } = options, closeProofMs = config.browser.closeProofMs;
-  const lifecycle = observeContextLifecycle(context);
+  const lifecycle = context === undefined ? undefined : observeContextLifecycle(context);
   const probe = createNativeBrowserProbe({ clock, scheduler, closeProofMs, launchTimeoutMs: config.timeouts.sessionAcquireMs, signal: new AbortController().signal });
   const proveClosed = async (graceful?: true) => {
     if (!process.exited()) await process.stop(closeProofMs, graceful);
-    if (!lifecycle.closed()) await closeContextWithProof({ clock, scheduler, closeProofMs }, context, lifecycle, "workflow-host", "worker-stop");
-    if (!process.exited() || context.pages().some(page => !page.isClosed())) throw new Error("Shared Chromium closure is unproved");
+    if (context !== undefined && lifecycle?.closed() === false) {
+      await closeContextWithProof({ clock, scheduler, closeProofMs }, context, lifecycle, "workflow-host", "worker-stop");
+    }
+    if (!process.exited() || context?.pages().some(page => !page.isClosed()) === true) throw new Error("Shared Chromium closure is unproved");
   };
-  let attempt: Promise<void> | undefined, phase: "closing" | "uncertain" = "closing";
+  let attempt: Promise<void> | undefined, phase = initial;
   const assertReservation = () => {
     if (!profileReservations.has(profileDirectory)) throw new Error("Shared browser launch lost its profile reservation");
   };

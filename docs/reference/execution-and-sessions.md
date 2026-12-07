@@ -747,9 +747,10 @@ closure refuses with `BROWSER_CLOSURE_UNPROVED` and retains the actual owner and
 Stopped current-profile backup refuses any registered root whose launch is not closed or whose
 native closure remains pending. A verified empty registry permits backup without an OS census.
 
-An uncertain workflow-host launch keeps its profile reservation. Recovery uses the original
-process and context, takes a fresh native observation under that reservation, and publishes
-closure only for the same launch and directory. The profile directory is retained.
+An uncertain workflow-host start or close keeps its profile reservation. Recovery uses the
+original process and any acquired context, takes a fresh native observation under that
+reservation, and publishes closure only for the same launch and directory. The profile
+directory is retained.
 
 Retained settings roots and authenticated verification scratch paths have distinct membership.
 An absent directory is released only when the exact completed cleanup already proves owned context

@@ -27,7 +27,7 @@ import { fsyncPath, privatePathRejects, replacePrivateFile, writePrivateStage } 
 import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery, hasUnprovedSourceClosure, retainAuthoritySourceClosure, retainUnprovedSourceOwners } from "./source-closure.js";
 import { bindBrowserRootLaunch, BrowserRootUnavailableError } from "./browser-root-launch.js";
 
-export { BrowserRootUnavailableError } from "./browser-root-launch.js";
+export { BrowserRootUnavailableError, captureWorkflowHostDirectory } from "./browser-root-launch.js";
 
 export const PROFILE_CUSTODY_UNAVAILABLE_TEXT = "Browser profile custody is unavailable. The browser cannot open until its current profile revision is admitted.";
 export class ProfileCustodyUnavailableError extends Error {

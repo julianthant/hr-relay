@@ -279,3 +279,20 @@ it("keeps the last lease until a browser retired during setup is proved closed",
   await next.release({ closeTab: true });
   await host.close();
 });
+
+it("closes a retired generation when its two remaining leases release together", async () => {
+  const { host, processes, request } = browserSessionInterface();
+  const [first, second] = await Promise.all([
+    host.acquire({ ...request, system: "onbase" }),
+    host.acquire({ ...request, owner: "worker-two", system: "crm" }),
+  ]);
+  const waiting = Promise.withResolvers<void>();
+  const replacement = host.acquire({ ...request, owner: "worker-three", system: "onbase", fingerprint: "replacement", waiting: waiting.resolve });
+  await waiting.promise;
+  await Promise.all([first.release({ closeTab: true }), second.release({ closeTab: true })]);
+  assert.equal(processes[0]?.closed, true);
+  const lease = await replacement;
+  assert.equal(processes.length, 2);
+  await lease.release({ closeTab: true });
+  await host.close();
+});
