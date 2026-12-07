@@ -278,7 +278,6 @@
     "tests/backend/assistant/scenarios/chains.ts": 478,
     "tests/backend/assistant/service.m1.integration.test.ts": 752,
     "tests/backend/logs/diagnostics/run-diagnostic-capture.integration.test.ts": 706,
-    "tests/backend/profiles/profile-session.integration.test.ts": 1153,
     "tests/backend/profiles/profile-session.onboarding-native-recovery.integration.test.ts": 776,
     "tests/backend/runs/commands/command-kernel.intake-command-arms.integration.test.ts": 665,
     "tests/backend/runs/exports/operator-xlsx-export-service.integration.test.ts": 658,
