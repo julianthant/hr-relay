@@ -18,7 +18,7 @@ export const SQLITE_BOUNDARY_PATHS = Object.freeze([
   "isolated-history-store.ts", "log-database-maintenance.ts", "log-database-reconcile.ts", "native-run-deletion.ts",
   "notification-publications.ts", "pre-build-run-deletion.ts", "worker-custody-migration.ts", "ocr-review.ts",
   "profile-local-databases.ts", "readonly-authority-snapshot.ts", "run-checkpoint-reads.ts", "run-record-row.ts", "run-search-index.ts",
-  "run-settlement-row.ts", "run-state-facts.ts", "run-summaries.ts", "settings-activation.ts", "settings-storage.ts",
+  "run-settlement-row.ts", "run-state-facts.ts", "run-summaries.ts", "settings-activation.ts", "settings-storage.ts", "terminal-reopen-authority.ts",
   "timeline-repository.ts", "transaction-selection.ts", "workbook-library-repository.ts", "workbook-migrations.ts",
   "workbook-storage-shared.ts", "worker-slots.ts",
 ].map(file => SQLITE + file));
@@ -166,9 +166,8 @@ export const EXTRA_SQL = {
   [`${SQLITE}backup-service.ts`]: {
     reason: "Reads upgrade records when resolving the compatible backup generation.", tables: { database_upgrades: 1 },
   },
-  [`${SQLITE}command-record-row.ts`]: {
-    reason: "Keeps command lifecycle row reads and settlement together.", tables: { commands: 4 },
-  },
+  [`${SQLITE}command-record-row.ts`]: { reason: "Keeps command lifecycle row reads and settlement together.", tables: { commands: 4 } },
+  [`${SQLITE}terminal-reopen-authority.ts`]: { reason: "Reads a run's settlements, refresh audits and claim facts for the doctor's post-terminal checks.", tables: { command_audits: 1, commands: 1, run_results: 1 } },
   [`${SQLITE}exclusive-session-leases.ts`]: {
     reason: "Verifies the acquiring worker and its run before changing exclusive lease custody.",
     tables: { runs: 1, worker_slots: 3 },

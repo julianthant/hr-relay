@@ -123,7 +123,6 @@ routeForCrossDateSearchResult,
 type AppRouteState
 } from "./navigation/url-state.js";
 
-/** Dialogs off the first screen load after it is revealed, so their code stays out of the entry bundle. */
 const runLaunchHost = preloadable(() => import("../surfaces/run-start/run-launch.js").then(module => module.RunLaunchHost));
 const renameRunDialog = preloadable(() => import("../surfaces/run-detail/identity/run-identity.js").then(module => module.RenameRunDialog));
 const RunLaunchHost = runLaunchHost.Component;
@@ -164,14 +163,11 @@ interface LoadedAppProps {
 }
 
 
-/** A stored command result opens its run through the same validated served navigation as a run notice. */
-/** The queue shows a kept copy of this day while it reloads: a small spinner, after the skeleton wait. */
 export function KeptDayMark() {
   return <span data-queue-stale className="inline-flex size-4 items-center justify-center"><DelayedSpinner /></span>;
 }
 
 function commandResultRun(destination: NotificationDestination): NotificationDestination | undefined {
-  // A storage notice opens Settings > General, where storage lives.
   if (destination.kind === "storage") return { kind: "settings", section: "general" };
   if (destination.kind !== "command-result") return destination;
   const request = destination.request;
@@ -201,8 +197,6 @@ export function LoadedApp({
   order,
   onSort,
 }: LoadedAppProps) {
-  /** THE clock. The server's instant is the authority; the browser contributes
- * only the monotonic time since that instant arrived, and every live elapsed */
   const client = useDashboardClient();
   const firstScreenRevealed = useContext(FirstScreenRevealedContext);
   useEffect(() => {
@@ -214,7 +208,6 @@ export function LoadedApp({
   const application = lifecycle.resource.state === "loaded" ? lifecycle.resource.value : undefined;
   const [quitRequested, setQuitRequested] = useState(false);
   const clock = useMemo(() => createServedClock(boot.serverClock.now), [boot.serverClock.now]);
-  // The app renders on a new day; timed views tick on their own.
   const today = useClockView(clock, boot.serverClock.now, now => serverLocalDay({ ...boot.serverClock, now }));
   const nowIso = clock.now();
   const dateSelection = resolveDateSelection(route.day, today);
@@ -228,16 +221,12 @@ export function LoadedApp({
   const dataSources = workflowComposition.dataSources ?? workflowComposition.sources;
   const hasServedWorkflows = workflowComposition.servedDay ?? Object.values(dataSources).some(servesWorkflowRuns);
   const dayRequested = (hasServedWorkflows || workflowComposition.sessionsHarness === undefined) && dateSelection.state === "valid" ? day : undefined;
-  // A run whose Logs the harness preview draws reads no panel; every other selected run rides the day's first connection, so a
-  // cold link opens one stream. The preview covers every row with `logsChildRows`, else top-level rows only: there the row is
-  // looked up in the day on screen a moment ago, or the kept frame, and an unknown one waits for the day to name it.
   const knownRows = useRef<readonly QueueSurfaceWire[] | undefined>(undefined);
   const logPreview = workflowComposition.harness?.LogPreview === undefined ? "none" : workflowComposition.harness.logsChildRows === true ? "all" : "top-level";
   const priorRows = knownRows.current ?? (dayRequested === undefined ? undefined : keptDayFrame(client, authorityEpoch, boot.actor.id, dayRequested)?.queueSurfaces);
   const panelRow = route.run === undefined || logPreview !== "top-level" ? undefined : priorRows?.find(row => row.runId === route.run);
   const panelRun = logPreview === "none" || panelRow !== undefined && panelRow.parent !== null ? route.run : undefined;
   const dayState = useDashboardDay(dayRequested, authorityEpoch, boot.actor.id, panelRun);
-  // A queue date that opens no day stream, such as a future or malformed link, leaves the served inbox a stream of today.
   const inboxDay = dayRequested === undefined && workflowComposition.harness?.useInbox === undefined ? today : undefined;
   const inboxDayState = useDashboardDay(inboxDay, authorityEpoch, boot.actor.id);
   const dayResource = dayState.day;
@@ -249,7 +238,6 @@ export function LoadedApp({
   }, [dayResource]);
 
   const dayWire = dayResource.state === "loaded" && dayResource.value.day === day ? dayResource.value : undefined;
-  // The queue, rail counts and labels may show a kept copy of this day while it reloads; every decision reads `dayWire`.
   const keptDay = dayResource.state === "loading" && dayResource.kept?.value.day === day ? dayResource.kept.value : undefined;
   const shownDay = dayWire ?? keptDay;
   knownRows.current = shownDay?.queueSurfaces;
@@ -265,15 +253,12 @@ export function LoadedApp({
   const shownQueueRows = workflowSurfaces ?? NO_QUEUE_ROWS;
   const queueRows = dayWire === undefined ? NO_QUEUE_ROWS : shownQueueRows;
   const selectedRow = dayWire === undefined ? undefined : shownRunRows?.find(row => row.runId === route.run);
-  // A stream reset names a new day stream, so the row held from before it is never shown again.
   const dayStream = dayState.stream ?? dayState.request;
   const logIdentity = useMemo(() => ({ client, authorityEpoch, actorId: boot.actor.id, day, runId: route.run, dayStream }), [client, authorityEpoch, boot.actor.id, day, route.run, dayStream]);
   const retainedLogRow = useRef<{ identity: object; row: QueueSurfaceWire } | undefined>(undefined);
   if (selectedRow !== undefined) retainedLogRow.current = { identity: logIdentity, row: selectedRow };
   else if (dayResource.state !== "loading" || retainedLogRow.current?.identity !== logIdentity) retainedLogRow.current = undefined;
-  // Back to a kept day with its run open shows that run's kept row; its logs stay display-only until the day is fresh.
   const heldLogRow = selectedRow === undefined && dayResource.state === "loading" ? retainedLogRow.current?.row ?? shownRunRows?.find(row => row.runId === route.run) : undefined;
-  // A held row carries no command authority: its actions are dropped and Logs gets no action handler until the day is fresh.
   const heldLogView = useMemo(() => heldLogRow === undefined ? undefined : { ...heldLogRow, actions: [] }, [heldLogRow]);
   const logRow = selectedRow ?? heldLogView;
   const requestedWorkflowId = (selectedRow === undefined ? undefined : queueScopeWorkflow(selectedRow, shownRunRows ?? NO_QUEUE_ROWS)) ?? route.view?.workflow;
@@ -298,13 +283,10 @@ export function LoadedApp({
   }, [servedOpenStart, launch.rerunInOneClick, setRoute]);
   const canStartRun = useCallback((id: string) => workflowCatalog.some(entry => entry.id === id && entry.served !== undefined && entry.launch.state === "served"), [workflowCatalog]);
   const openRerun = launch.openRerun;
-  /** A one-click rerun still queuing has no dialog to block the page; opening another launch would drop it. */
   const rerunQueuing = launch.rerunInOneClick;
 
   const [pendingCommand, setPendingCommand] = useState<(PendingCommand & { readonly scope: CommandExecutionScope; readonly onConfirmed?: () => void }) | null>(null);
-  /** the run whose name is being edited; `null` while the dialog is shut */
   const [pendingRename, setPendingRename] = useState<(PendingRename & { readonly scope: CommandExecutionScope }) | null>(null);
-  /** Keep partial batch results until dismissed so every outcome can be read. */
   const [bulkReview, setBulkReview] = useState(false);
   const [openedBulk, setOpenedBulk] = useState<BulkBatchOutcome | null>(null);
   const [noticeRead, setNoticeRead] = useState<ReadonlySet<string>>(() => new Set());
@@ -326,7 +308,6 @@ export function LoadedApp({
     return () => { if (currentCommandScope.current === commandScope) currentCommandScope.current = undefined; };
   }, [commandScope]);
   const commandFeedback = useCallback((outcome: CommandOutcome): void => {
-    // An unknown outcome is settled by its readback and the served day; the operator sees only the result.
     if (commandAttemptView(outcome).view === "unknown") return;
     if (outcome.kind === "confirmed") {
       const request = executor.retainedAttempts().find(attempt => attempt.request.commandId === outcome.commandId)?.request;
@@ -335,7 +316,7 @@ export function LoadedApp({
       return;
     }
     const original = executor.retainedAttempts().find(attempt => attempt.request.commandId === outcome.commandId)?.request;
-    if (original?.family === "settings" && (original.type === "apply-settings" || original.type === "apply-protected-settings")) return; // the Settings models toast these
+    if (original?.family === "settings" && (original.type === "apply-settings" || original.type === "apply-protected-settings")) return;
     if (outcome.kind === "refused" && outcome.feedback.code === "SAMPLE_RUN_REFUSED") toast(sampleRunRefusalToast());
     else toast(original?.family === "start" && (outcome.kind === "refused" || outcome.kind === "conflict")
       ? runStartRefusalToast(outcome.feedback.text) : { tone: outcome.kind === "conflict" ? "warning" : "danger", title: outcome.feedback.text });
@@ -417,7 +398,6 @@ export function LoadedApp({
     [shownDay, activeWorkflowId, unavailableRunScopes],
   );
 
-  /** Use the status vocabulary for filter text so labels and empty states agree. */
   const queueFilterScope = useMemo((): QueueFilterScope | undefined => {
     if (filter.length === 0 || filter.includes("all")) return undefined;
     if (filter.length === 1 && filter[0] === "needsYou") return { kind: "needsYou" };
@@ -505,7 +485,6 @@ export function LoadedApp({
       ...routeForCrossDateSearchResult(current, { runId, partitionDay }), section, view: { ...current.view, queueMember: undefined } })));
     if (target.kind === "run") { open(target.runId, target.day, target.section); return; }
     if (target.kind === "person") {
-      // The search index names the Lookup run's day.
       const { runId } = target.identityRef, origin = routeRef.current;
       const current = () => request === assistantNavigation.current && routeRef.current === origin && currentCommandScope.current === commandScope;
       const unavailable = () => { if (current()) toast({ tone: "danger", title: "Run unavailable", description: notificationTargetUnavailable() }); };
@@ -564,7 +543,6 @@ export function LoadedApp({
             const verified = outcome.children?.[index];
             if (verified?.kind === "confirmed") return { ...child, detail: "Command confirmed." };
             if (child.outcome === "applied") return { outcome: "errored", runId: child.runId, commandId: child.commandId, detail: verified !== undefined && commandAttemptView(verified).view !== "unknown" ? verified.feedback.text : "Not confirmed yet." };
-            // An unknown child keeps its Open control for the run's own recovery; its row never shows the internal sentence.
             return { ...child, detail: verified === undefined ? formatErrorCatalogFailure(createErrorCatalogFailure("COMMAND_REFUSED", {})).text
               : commandAttemptView(verified).view === "unknown" ? "Not confirmed yet." : verified.feedback.text };
           }) };
@@ -598,7 +576,7 @@ export function LoadedApp({
     return confirmed;
   }, [commandScope, commandFeedback, executor, client, day, dayWire, workflowLabelOf, activeWorkflowId, clock, toast, setRoute]);
 
-  const pausedRuns = application?.targets.filter(target => target.pause?.state === "paused" && target.pauseUnavailable !== true) ?? [];
+  const pausedRuns = application?.targets.filter(target => target.pause?.state === "paused" && target.pauseUnavailable !== true && target.resumeUnavailable !== true) ?? [];
   const resumeAll = () => {
     if (application === undefined || application.state !== "ready" || applicationBusy || quitting) return;
     const envelope = { commandId: crypto.randomUUID(), requestedAt: clock.now(), requestedBy: boot.actor.id, source: "dashboard" };
@@ -644,7 +622,6 @@ export function LoadedApp({
         else if (action.navigate.runId !== undefined) selectRun(action.navigate.runId);
         return;
       }
-      /* Rename collects a value before confirmation and requires the projected run’s identity. */
       if (action.command === "rename") {
         const surface = dayWire?.queueSurfaces.find((row) => String(row.runId) === target.runId);
         if (surface === undefined) {
@@ -680,7 +657,6 @@ export function LoadedApp({
           commandId,
           requestedAt,
           triggerElement,
-          // Use the served row identity; missing rows must not receive invented titles.
           subject: surface?.title ?? `run ${target.runId}`,
           traceId: surface?.traceId ?? target.runId,
           workflowLabel: workflowLabelOf(String(surface?.workflowId ?? activeWorkflowId)),
@@ -705,8 +681,6 @@ export function LoadedApp({
   }, [runAction, freshLogRunId]);
   const logAction = selectedRow === undefined ? undefined : runLogAction;
 
-  /** Keyboard traversal must follow the same drawn order and attention bands. */
-  /** Keep handler identity stable so unchanged callbacks do not defeat queue memoization. */
   const setBatchGrouping = useCallback(async (batch: QueueBatch, groupInQueue: boolean): Promise<void> => {
     const retained = executor.retainedAttempts().find(attempt => attempt.scope.actorId === commandScope.actorId && attemptUnresolved(attempt)
       && !("targets" in attempt.request) && attempt.request.family === "workflow-batch" && attempt.request.target.batchId === batch.id);
@@ -757,7 +731,6 @@ export function LoadedApp({
   useGlobalKeys({
     queueVisible: activeTakeover(route) === "none" && dayWire !== undefined,
     onStartRun: openStart,
-    // A preview queue is not the served queue; its rows must not move the hidden served selection.
     visibleQueueKeys: keyboardOrder,
     workflowIds: workflowCatalog.map(workflow => workflow.id), onWorkflow: selectWorkflow,
     attentionQueueKeys: keyboardAttention,
@@ -766,13 +739,10 @@ export function LoadedApp({
   });
 
   const ready = !hasServedWorkflows || dayResource.state === "loaded" || dayResource.state === "failed";
-  // One resolution of "which takeover owns the main region", so the JSX below
-  // cannot disagree with a link that carries more than one key.
   const takeover = activeTakeover(route);
 
   const closeTakeoverTo = useTakeoverCloseFocus(takeover, setRoute);
 
-  /** Settings navigation creates history so Back returns to the previous view. */
   const [sessionsOpen, setSessionsOpen] = useViewState("sessions", false);
   const [logoutOpen, setLogoutOpen] = useState(false);
   const openSettings = useCallback((section = "", settingsTarget?: string): void => {
@@ -847,7 +817,6 @@ export function LoadedApp({
   const inbox = harnessInbox ?? servedInbox;
   const shownRecovery: readonly CommandRecoveryEntry[] = workflowComposition.harness?.unknownCommand ? [...recoveryEntries, workflowComposition.harness.unknownCommand] : recoveryEntries;
   const commandNotices: readonly NotificationItem[] = [
-    // A command whose outcome is unknown still waits on the operator, so it cannot be cleared.
     ...shownRecovery.map((entry): NotificationItem => ({ id: `command:${entry.inFlightKey}`, kind: "command", priority: true, standing: true, title: recoveryTitle(entry), subject: "", workflow: "",
       detail: recoveryDetail(entry), tone: "warning", age: "Just now", read: false, action: "", destination: { kind: "none" } })),
     ...commandResults.map((entry): NotificationItem => ({ id: `command-result:${entry.id}`, kind: "command", priority: true, title: commandResultTitle(entry), subject: "", workflow: "",
@@ -855,7 +824,6 @@ export function LoadedApp({
       action: entry.settlement.reason === "conflict" ? "Refresh row" : "Open run", destination: { kind: "local-command-result", id: entry.id } })),
     ...(bulkOutcome === null ? [] : [bulkResultNotice(bulkOutcome)]),
   ].filter(notice => !noticeCleared.has(notice.id));
-  // Local command notices are not server rows: their read state lives here, never in the served inbox.
   const localNoticeIds = new Set(commandNotices.map(notice => notice.id));
   const openInbox: InboxWiring["open"] = (item, navigate, opened, refused) => localNoticeIds.has(item.id) ? navigate(item.destination, opened, refused) : inbox.open(item, navigate, opened, refused);
   const railInbox = { ...inbox, open: openInbox, canAct: (id: string) => localNoticeIds.has(id) || inbox.canAct(id), canClear: (id: string) => localNoticeIds.has(id) || inbox.canClear(id),
@@ -996,12 +964,10 @@ export function LoadedApp({
 
       <main
         id={DASHBOARD_MAIN_REGION_ID}
-        // This is a programmatic focus target, never a keyboard tab stop.
         tabIndex={-1}
         className="flex min-h-0 min-w-0 flex-1 flex-col"
       >
         <DashboardPageBoundary resetKey={JSON.stringify(route)} onRecover={() => setRoute({ start: false }, "replace")}>
-        {/* Show unreachable authority on every view; backup warnings do not stop work. */}
         {}
         <StorageNotice
           key={JSON.stringify([activeTakeover(route), route.settings, route.run, route.intake, route.explore])}
@@ -1018,7 +984,6 @@ export function LoadedApp({
 
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
 
-          {/* Intake is a durable workspace; leaving it must not discard mapping progress. */}
           <DashboardTakeovers deleteAccount={deleteAccount} accountPage={accountPage} onOpenRun={selectRun} useActivityReport={workflowComposition.useActivityReport} today={today} workflowSources={workflowComposition.sources} takeover={takeover} route={route} setRoute={setRoute} boot={boot}
             client={client} workflowCatalog={workflowCatalog} activeWorkflowId={activeWorkflowId}
             workflowLabelOf={workflowLabelOf} supportsDryRun={startWorkflow?.inputRun.state === "present" && startWorkflow.inputRun.surface.supportsDryRun === true}
@@ -1125,7 +1090,6 @@ export function LoadedApp({
             setRoute(routeForStartedRun(routeRef.current));
           });
         }}
-        /* Follow the picker’s workflow into intake; panel scope must not choose the mapping target. */
         onOpenIntake={(intakeWorkflowId, intakeSessionId) => {
           if (!setActiveWorkflowId(intakeWorkflowId)) return;
           setRoute({ ...route, intake: intakeSessionId });
@@ -1135,7 +1099,6 @@ export function LoadedApp({
 
       <QuitDialog requested={quitRequested} canQuit={application?.state === "ready" && application.pause !== "pause-pending" && application.quitUnavailable !== true && !applicationBusy && !quitting} onDismiss={() => setQuitRequested(false)} onQuit={quitApplication} />
 
-      {/* Destructive commands use their served blast-radius confirmation before dispatch. */}
       <ConfirmCommandDialog
         pending={pendingCommand}
         onCancel={() => setPendingCommand(null)}
@@ -1152,7 +1115,6 @@ export function LoadedApp({
         }}
       />
 
-      {/* Rename uses the projected row version; stale drafts must not overwrite newer names. */}
       <Suspense fallback={null}><RenameRunDialog
         pending={pendingRename}
         onCancel={() => setPendingRename(null)}

@@ -41,14 +41,20 @@ sole reviewer, allows self-review, and admits tags matching `v*` with no branch 
 approval. Dry-run tags use an ephemeral signing key and upload verification artifacts to the
 workflow run without requiring production approval.
 
+`Development` builds the Mac packages on `task/**` pushes that change packaging paths. Its
+`macOS update pair (arm64)` job uploads `mac-update-pair-arm64` for 14 days: two arm64 builds that
+trust a key generated in that run and carry the loopback feed marker, and build 2's manifest signed
+with it. The key's private half
+never leaves the run, and the release trust key is untouched.
+
 The fast plan selects lint, static (typecheck and build), privacy, three unit shards, two
 architecture shards and the integration shards `scripts/test/affected-tests.ts` selects (at most
 eight five-minute shards). Task pushes run all four smoke lanes when changes match the dashboard,
 selected BFF routes and stream handling, or smoke tests, fixtures, helpers and build configuration.
 Full runs always select all four lanes. Non-Task drafts keep plan, static, privacy and selected unit
-shards. Path filters may omit unit and architecture suites, including all suites for Markdown-only
-changes. The `development` result verifies successful selected shards, exactly skipped omitted work
-and all mandatory checks.
+shards. On task pushes, changes to `AGENTS.md` or `CLAUDE.md` select both architecture shards.
+Other Markdown-only changes skip the test suites. The `development` result verifies successful
+selected shards, exactly skipped omitted work and all mandatory checks.
 
 Task pushes and non-Task development pull requests also run the `docs` job: `npm run docs:check`
 lints `README.md` and `docs/**/*.md` and checks their relative links. The `development` result
