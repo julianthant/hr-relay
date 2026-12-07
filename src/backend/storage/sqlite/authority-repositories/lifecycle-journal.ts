@@ -17,6 +17,7 @@ type JournalConnection = Pick<AuthorityConnection, "assertCommandIdentity" | "au
 }>;
 type LifecycleCommand = z.infer<typeof RunLifecycleCommandRecordSchema>;
 type LifecycleAudit = z.infer<typeof RunLifecycleCommandAuditRecordSchema>;
+const InvocationMatchRowSchema = z.looseObject({ ambiguous: z.literal([0, 1]) });
 
 function lifecycleCommandOrder(left: LifecycleLookupRow, right: LifecycleLookupRow): number {
   return left.commandId < right.commandId ? -1 : left.commandId > right.commandId ? 1 : 0;
@@ -46,7 +47,6 @@ function findAuditByCommand(connection: JournalConnection, commandId: string) {
   });
 }
 
-/** The lifecycle audit recorded for exactly this command; undefined when none or another request owns it. */
 function auditOfCommand(connection: JournalConnection, command: LifecycleCommand): LifecycleAudit | undefined {
   const audit = findAuditByCommand(connection, command.commandId);
   if (audit === undefined || !("kind" in audit) || audit.kind !== "run-lifecycle"
@@ -103,7 +103,6 @@ function findContinuationIssue(connection: JournalConnection, runId: string, app
 
 type ParentHold = Readonly<{ runId: string; sourceCommandId: string; appliedVersion: number }>;
 
-/** Whether `audit` records `command` applied to the held run at the hold's version. */
 function pauseAuditApplied(audit: ReturnType<typeof findAuditByCommand>, command: LifecycleCommand, hold: ParentHold): boolean {
   return audit !== undefined && "kind" in audit
     && audit.kind === "run-lifecycle" && audit.result.kind === "run" && audit.result.runId === hold.runId && audit.result.appliedVersion === hold.appliedVersion
@@ -130,7 +129,6 @@ function findDelegationParentHold(connection: JournalConnection, hold: ParentHol
   return undefined;
 }
 
-/** At most one stored command may answer `ambiguity`; a second one is corrupt history. */
 function onlyCommand(rows: readonly unknown[], ambiguity: string): LifecycleCommand | undefined {
   if (rows.length > 1) throw new Error(ambiguity);
   return rows[0] === undefined ? undefined : lifecycleCommandFromRow(rows[0]);
@@ -184,18 +182,28 @@ function listDelegationRefreshes(connection: JournalConnection, runId: string) {
       .sort(lifecycleCommandOrder).map(entry => lifecycleCommandFromRow(entry.row));
 }
 
-function listDelegationInvocations(connection: JournalConnection, parentRunId: string) {
-  return connection.readDelegationInvocations(`parent:${parentRunId}`, () => {
+function listDelegationInvocations(connection: JournalConnection, parentRunId: string, checked = false) {
+  return connection.readDelegationInvocations(`${checked ? "checked" : "parent"}:${parentRunId}`, () => {
     const projected = connection.projectedLifecycleRows(parentRunId);
-    const rows = projected === undefined ? connection.prepare(`SELECT * FROM commands WHERE family='run-lifecycle'
-            AND json_extract(request_json,'$.operation')='delegation-invocation'
-            AND json_extract(request_json,'$.request.runId')=? ORDER BY id`).all(parentRunId)
-      : projected.filter(entry => entry.operation === "delegation-invocation" && entry.requestRunId === parentRunId)
-        .sort(lifecycleCommandOrder).map(entry => entry.row);
-    return rows.map(row => lifecycleCommandFromRow(row));
+    if (projected !== undefined) return projected.filter(entry => entry.operation === "delegation-invocation" && entry.requestRunId === parentRunId)
+      .sort(lifecycleCommandOrder).map(entry => {
+        if (checked && (entry.manifestId === null || connection.projectedLifecycleRows(entry.manifestId, "manifest")
+          ?.filter(other => other.operation === "delegation-invocation").length !== 1)) throw new Error("delegation-invocation-ambiguous");
+        return lifecycleCommandFromRow(entry.row);
+      });
+    const rows = connection.prepare(`WITH invocations AS NOT MATERIALIZED (SELECT * FROM commands
+          WHERE family='run-lifecycle' AND json_extract(request_json,'$.operation')='delegation-invocation')
+        SELECT candidate.*, CASE WHEN ? THEN EXISTS (SELECT 1 FROM invocations other WHERE other.id<>candidate.id
+          AND json_extract(other.request_json,'$.request.manifestId')=json_extract(candidate.request_json,'$.request.manifestId')
+        ) ELSE 0 END AS ambiguous FROM invocations candidate
+        WHERE json_extract(candidate.request_json,'$.request.runId')=? ORDER BY candidate.id`).all(Number(checked), parentRunId);
+    return rows.map(row => {
+      const { ambiguous, ...candidate } = InvocationMatchRowSchema.parse(row);
+      if (ambiguous === 1) throw new Error("delegation-invocation-ambiguous");
+      return lifecycleCommandFromRow(candidate);
+    });
   });
 }
-
 function findDelegationInvocation(connection: JournalConnection, manifestId: string) {
   return connection.readDelegationInvocations(`manifest:${manifestId}`, () => {
     const projected = connection.projectedLifecycleRows(manifestId, "manifest");
@@ -208,7 +216,6 @@ function findDelegationInvocation(connection: JournalConnection, manifestId: str
     return command === undefined ? [] : [command];
   })[0];
 }
-
 function listDelegationAdmissions(connection: JournalConnection, runId: string, claimGeneration: number) {
   const projected = connection.projectedLifecycleRows(runId);
   const rows = projected === undefined ? connection.prepare(`SELECT * FROM commands WHERE family='run-lifecycle' AND target_id=?
@@ -280,6 +287,7 @@ export function createLifecycleJournalRepository(connection: JournalConnection):
     findCancellation: (runId: string) => findCancellation(connection, runId),
     listDelegationRefreshes: (runId: string) => listDelegationRefreshes(connection, runId),
     listDelegationInvocations: (parentRunId: string) => listDelegationInvocations(connection, parentRunId),
+    listCheckedDelegationInvocations: (parentRunId: string) => listDelegationInvocations(connection, parentRunId, true),
     findDelegationInvocation: (manifestId: string) => findDelegationInvocation(connection, manifestId),
     listDelegationAdmissions: (runId: string, claimGeneration: number) => listDelegationAdmissions(connection, runId, claimGeneration),
     findDelegationOwner: (runId: string, claimGeneration: number, throughVersion: number) => findDelegationOwner(connection, { runId, claimGeneration, throughVersion }),

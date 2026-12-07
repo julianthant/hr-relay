@@ -28,8 +28,10 @@ beforeEach(() => {
   projectRunLogs.mockReturnValue({ steps: [], timeline });
 });
 
-function render(state: "running" | "pause-pending" | "paused" | "unavailable", interrupt?: StepInterruptWire): string {
-  const row = QueueSurfaceWireSchema.parse({ ...running, pauseControl: { state, expectedVersion: running.rowRevision },
+function render(state: "running" | "pause-pending" | "paused" | "unavailable", interrupt?: StepInterruptWire, withheld?: string): string {
+  const row = QueueSurfaceWireSchema.parse({ ...running,
+    pauseControl: { state, expectedVersion: running.rowRevision, ...(state === "paused" && withheld === undefined ? { command: "resume" } : {}) },
+    ...(withheld === undefined ? {} : { liveMessage: { state: "present", value: withheld } }),
     ...(interrupt === undefined ? {} : { interrupt }) });
   return renderToStaticMarkup(createElement(TooltipProvider, null, createElement(LogSample, { selection: { row, workflowLabel: "Person Lookup" } })));
 }
@@ -49,6 +51,13 @@ describe("Logs timeline shows the served pause control and interrupt", () => {
     assert.doesNotMatch(both, /will restart/u);
   });
   it("records a completed pause", () => {
+    assert.match(render("paused"), /Pause recorded\. Resume to continue\./u);
+  });
+  it("gives a paused run whose Resume is withheld the served wait reason instead of the Resume prompt", () => {
+    const wait = "Retried members are still running. Resume when they finish.";
+    const held = render("paused", undefined, wait);
+    assert.match(held, /Retried members are still running\. Resume when they finish\./u);
+    assert.doesNotMatch(held, /Pause recorded/u);
     assert.match(render("paused"), /Pause recorded\. Resume to continue\./u);
   });
 });
