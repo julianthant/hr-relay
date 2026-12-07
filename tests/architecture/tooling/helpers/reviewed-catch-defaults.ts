@@ -369,12 +369,12 @@ export const REVIEWED_CATCH_DEFAULTS = [
     ]
   },
   {
-    "path": "src/backend/assistant/service.ts",
+    "path": "src/backend/app/composition/dashboard/queue.ts",
     "reason": "Only the typed AssistantToolRefusal from a stale or missing session run drops that chip's live status and Stop; the stored chip label still renders. It grants no command, claim or Stop. Every other session-read failure propagates.",
     "statements": [
       {
         "kind": "try",
-        "sha256": "706f004aad168d8ea07eee1c789847ba7c8f72475788dad35e924d88ef49ccdb",
+        "sha256": "a046a7cb2c03a36c81c4b4f0a39a02c628b7103e9429b4ab4439a25d3d3ca4a3",
         "occurrences": 1
       }
     ]
