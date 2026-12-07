@@ -128,9 +128,11 @@ async function launchOwnedChromium(input: Parameters<PersistentContextLauncher["
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = () => new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error("DUO_SETUP_OPEN_FAILED")), timeoutMs); });
   const stopped = () => exit.then(async () => { await closed; throw new Error(profileInUse ? PROFILE_IN_USE_MESSAGES[0] : "DUO_SETUP_OPEN_FAILED", birthFailure === undefined ? undefined : { cause: birthFailure }); });
-  if (child.pid === undefined) return await Promise.race([stopped(), timeout()]).finally(() => clearTimeout(timer));
-  const writePipe = child.stdio[3], readPipe = child.stdio[4];
-  if (!(writePipe instanceof Writable) || !(readPipe instanceof Readable)) throw new Error("DUO_SETUP_OPEN_FAILED");
+  const writePipe = child.stdio?.[3], readPipe = child.stdio?.[4];
+  if (!(writePipe instanceof Writable) || !(readPipe instanceof Readable)) {
+    if (child.pid !== undefined) throw new Error("DUO_SETUP_OPEN_FAILED");
+    return await Promise.race([stopped(), timeout()]).finally(() => clearTimeout(timer));
+  }
   const transport: ConnectOverCDPTransport = {
     send(message) { writePipe.write(JSON.stringify(message) + "\0"); },
     close() { writePipe.end(); readPipe.destroy(); },
