@@ -28,6 +28,10 @@ import { doctorAuthorityStorage } from "../../../../src/backend/storage/sqlite/s
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { upgradeProfileAtStartup, upgradeReadyProfileStorage } from "../../../../src/backend/storage/maintenance/upgrade.js";
 import { hostFacts, readyBoundEight } from "../../../support/helpers/storage/ready-bound-upgrade.js";
+import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { runRecordColumns, runRecordFromRow } from "../../../../src/backend/storage/sqlite/run-record-row.js";
+import { RunRecordBeforePauseOriginSchema } from "../../../../src/models/run/record.js";
+import { resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 
 const NOW = "2026-09-06T20:00:00.000Z";
 const CLOCK = manualClock(new Date(NOW));
@@ -383,10 +387,13 @@ describe("backup log copy and state snapshot order", () => {
     } finally { await writer.close(); }
   });
 
-  it("seals a split-log predecessor only for a stopped schema upgrade backup", async () => {
+  it("upgrades a stopped schema-59 copy and keeps its legacy pauses held after startup Resume", async () => {
     const world = await openCurrentWorld();
-    const predecessor = CURRENT_AUTHORITY_SCHEMA_VERSION - 1;
+    const predecessor = 59;
     const { installationId, profileId } = world.admission.profileBinding;
+    const source = runRecordOf({ seed: 708, enqueuedAt: NOW });
+    const pause = { state: "paused", commandId: randomUUID(), requestedAt: NOW, pausedAt: NOW };
+    const legacy = RunRecordBeforePauseOriginSchema.parse({ ...source, pause, version: source.version + 1 });
     world.closeDatabase();
     for (const suffix of ["", "-shm", "-wal", "-journal"]) rmSync(world.authorityPath + suffix, { force: true });
     {
@@ -398,6 +405,12 @@ describe("backup log copy and state snapshot order", () => {
       database.prepare(`INSERT INTO database_states (id, schema_version, authority_generation, updated_at,
         search_generation, search_state, installation_id, profile_id) VALUES (1, ?, 0, ?, 0, 'ready', ?, ?)`)
         .run(predecessor, NOW, installationId, profileId);
+      database.prepare("INSERT INTO settings_snapshots(id,revision,fingerprint,payload_json,captured_at) VALUES(?,?,?,?,?)")
+        .run(CONFIG_SNAPSHOT.configSnapshotId, CONFIG_SNAPSHOT.revision, CONFIG_SNAPSHOT.fingerprint, JSON.stringify(CONFIG_SNAPSHOT), CONFIG_SNAPSHOT.capturedAt);
+      const columns = runRecordColumns(legacy, RunRecordBeforePauseOriginSchema);
+      const keys = Object.keys(columns);
+      database.prepare(`INSERT INTO runs(${keys.join(",")}) VALUES(${keys.map(() => "?").join(",")})`).run(...Object.values(columns));
+      assert.throws(() => runRecordFromRow(database.prepare("SELECT * FROM runs").get()));
     }
     chmodSync(world.authorityPath, 0o600);
     const ordinaryLogs = join(world.workspace, "ordinary-stopped-logs");
@@ -411,9 +424,22 @@ describe("backup log copy and state snapshot order", () => {
     assert.equal(report.toSchemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
     const manifests = readdirSync(world.backupDirectory).filter(name => name.endsWith(".manifest.json"));
     assert.equal(manifests.length, 1);
-    const { manifest } = await verifyBackupManifestAtPath(world.admission, join(world.backupDirectory, manifests[0]));
+    const { backupPath, manifest } = await verifyBackupManifestAtPath(world.admission, join(world.backupDirectory, manifests[0]));
     assert.ok("logFiles" in manifest && manifest.logFiles);
     assert.equal(manifest.schemaVersion, predecessor);
+    using backup = new DatabaseSync(backupPath, { readOnly: true });
+    assert.equal(backup.prepare("SELECT json_extract(lifecycle_json,'$.pause.origin') AS origin FROM runs").get()?.origin, null);
+
+    const upgraded = AuthorityDatabase.open(world.admission, { path: world.authorityPath, busyTimeoutMs: 250,
+      migrationOwner: "backup-test" }, CLOCK, undefined, undefined, undefined, world.credentials);
+    try {
+      const { runId } = legacy.envelope;
+      const lifecycle = new RunRecordService({ database: upgraded, clock: CLOCK, ids: { uuid: randomUUID },
+        publishQueued: () => { throw new Error("startup must reuse the existing run"); } });
+      resumeSystemPausedRuns(upgraded, lifecycle);
+      assert.deepEqual(upgraded.authority.runs.get(runId), { ...legacy, pause: { ...pause, origin: "operator" } });
+      assert.equal(upgraded.authority.lifecycleJournal.findRunResume(runId), undefined);
+    } finally { upgraded.close(); }
   });
 
   it("replays undelivered evidence into a stopped backup's copy without touching the live log", async () => {

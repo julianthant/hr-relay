@@ -4,7 +4,7 @@ import { it } from "vitest";
 import { applyAuthorityMigrationsAfter } from "../../../../src/backend/storage/sqlite/authority-upgrades.js";
 import { AssistantAppliedEditRowSchema } from "../../../../src/backend/storage/sqlite/assistant-applied-edits.js";
 import { runRecordColumns } from "../../../../src/backend/storage/sqlite/run-record-row.js";
-import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/models/config/authority-schema-versions.js";
+import { WORKBOOK_NO_VERSIONS_SCHEMA_VERSION } from "../../../../src/models/config/authority-schema-versions.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { createWorkbookLibraryRepository } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
 import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
@@ -15,7 +15,7 @@ import { historicalWorkbookReference, predecessorWorkbookEdits } from "../../../
 
 const originalAt = "2026-11-01T00:00:00.000Z";
 const upgradeAt = "2026-12-04T01:00:00.000Z";
-const sourceVersion = CURRENT_AUTHORITY_SCHEMA_VERSION - 1;
+const sourceVersion = WORKBOOK_NO_VERSIONS_SCHEMA_VERSION - 1;
 
 function predecessor() {
   const database = new DatabaseSync(":memory:");

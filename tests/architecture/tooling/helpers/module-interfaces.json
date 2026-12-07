@@ -632,7 +632,8 @@
       "private": [
         "src/backend/runs/lifecycle/queued-cancellation.ts",
         "src/backend/runs/lifecycle/run-recovery.ts",
-        "src/backend/runs/lifecycle/run-terminalization.ts"
+        "src/backend/runs/lifecycle/run-terminalization.ts",
+        "src/backend/runs/lifecycle/system-paused-runs.ts"
       ],
       "privateImporters": ["src/backend/runs/lifecycle/run-record-service.ts"],
       "frozenImports": []
@@ -1295,6 +1296,7 @@
         "src/backend/runs/lifecycle/delegation-admission.ts",
         "src/backend/runs/lifecycle/ocr-review-authority.ts",
         "src/backend/runs/lifecycle/run-record-service.ts",
+        "src/backend/runs/lifecycle/system-paused-runs.ts",
         "src/backend/runs/queries/emergency-contact-filing-presentation.ts",
         "src/backend/runs/queries/ocr-record-members.ts",
         "src/backend/runs/queries/run-retry.ts",

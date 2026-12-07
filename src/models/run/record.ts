@@ -223,10 +223,12 @@ export const RunInputStorageSchema = z.strictObject({
 });
 export type RunInputStorage = z.infer<typeof RunInputStorageSchema>;
 
-
+const RequestedPauseSchema = z.strictObject({ state: z.literal("requested"), commandId: z.uuid(), requestedAt: IsoInstantSchema });
+const SettledPauseSchema = RequestedPauseSchema.extend({ state: z.literal("paused"), pausedAt: IsoInstantSchema });
+export const RunPauseOriginSchema = z.enum(["operator", "shutdown", "sign-out"]);
 export const RunPauseSchema = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("requested"), commandId: z.uuid(), requestedAt: IsoInstantSchema }),
-  z.strictObject({ state: z.literal("paused"), commandId: z.uuid(), requestedAt: IsoInstantSchema, pausedAt: IsoInstantSchema }),
+  RequestedPauseSchema.extend({ origin: RunPauseOriginSchema }),
+  SettledPauseSchema.extend({ origin: RunPauseOriginSchema }),
 ]);
 export type RunPause = z.infer<typeof RunPauseSchema>;
 
@@ -249,17 +251,15 @@ const RunRecordBaseSchema = z.strictObject({
   cancelRequested: z.literal(true).optional(),
     /** The errorSummary a Relay-requested cancel settles with; absent when the operator cancelled. */
   cancelSummary: z.string().min(1).optional(),
-  pause: RunPauseSchema.optional(),
+  pause: z.discriminatedUnion("state", [RequestedPauseSchema, SettledPauseSchema]).optional(),
   delegationRefresh: RunDelegationRefreshSchema.optional(),
     /** Operator-assigned label over a stable id; never identity. */
   displayName: RunDisplayNameSchema.optional(),
-    /* The app build this run was enqueued under, stamped once and never rewritten; optional because it is read forward, never back-filled. */
   appVersion: AppVersionSchema.optional(),
     /* This run's ordinal within its workflow — the queue footer's `#N`, assigned once at enqueue and never rewritten; optional because it is read forward. */
   runNumber: PositiveIntSchema.optional(),
     /* The dashboard-started GROUP this run belongs to, stamped at the fan-out transaction and never rewritten; optional because it is read forward. */
   sessionId: RunSessionIdSchema.optional(),
-  /** Optimistic-concurrency token every command target carries. */
   version: PositiveIntSchema,
   createdAt: IsoInstantSchema,
   updatedAt: IsoInstantSchema,
@@ -313,11 +313,11 @@ function refineRunCompletion(run: RefinedRunRecord, context: z.RefinementCtx): v
     || (completion.kind === "failed" && run.lifecycle.failureId !== completion.failureId)) {
     context.addIssue({ code: "custom", path: ["completion"], message: "completion does not bind the exact terminal consequence" });
   }
-
 }
 
 const RunRecordShapeSchema = RunRecordBaseSchema.extend({ completion: RunCompletionSchema.optional() });
-export const RunRecordSchema = RunRecordShapeSchema.superRefine(refineRunRecord);
+export const RunRecordSchema = RunRecordShapeSchema.extend({ pause: RunPauseSchema.optional() }).superRefine(refineRunRecord);
+export const RunRecordBeforePauseOriginSchema = RunRecordShapeSchema.superRefine(refineRunRecord);
 /** A pre-22 run. A build id already stored is kept; the upgrade does not insert one. */
 export const PredecessorRunRecordSchema = RunRecordShapeSchema.extend({ envelope: PredecessorRunEnvelopeSchema })
   .superRefine(refineRunRecord);

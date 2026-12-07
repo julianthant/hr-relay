@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { PredecessorRunRecordSchema, RunRecordSchema, runClaim, runTransitionViolation, type PredecessorRunRecord, type RunRecord } from "../../../models/run/record.js";
+import { PredecessorRunRecordSchema, RunRecordBeforePauseOriginSchema, RunRecordSchema, runClaim, runTransitionViolation, type PredecessorRunRecord, type RunRecord } from "../../../models/run/record.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
 import { interruptTransition } from "../../../rules/runs/run-interrupt.js";
@@ -130,9 +130,8 @@ export function requireTimelineRunOwner(workflow: TimelineAppend["workflow"], ru
   return run;
 }
 
-/** Reads a run stored before envelopes carried a build id, for the stopped upgrade that deletes it. */
-export function predecessorRunRecordFromRow(input: unknown): PredecessorRunRecord {
-  return readRunRow(RowSchema.parse(input), PredecessorRunRecordSchema);
+export function predecessorRunRecordFromRow(input: unknown, requireBuildId = false): PredecessorRunRecord {
+  return readRunRow(RowSchema.parse(input), requireBuildId ? RunRecordBeforePauseOriginSchema : PredecessorRunRecordSchema);
 }
 
 function readRunRow<Record extends PredecessorRunRecord>(row: z.infer<typeof RowSchema>, schema: z.ZodType<Record>): Record {

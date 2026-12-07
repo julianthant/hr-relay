@@ -38,8 +38,8 @@ import {
   RequeueCauseSchema,
   RunLifecycleSchema,
   RunInputStorageSchema,
-  RunRecordSchema,
-  RunStateSchema,
+  RunPauseOriginSchema,
+  RunRecordSchema, RunStateSchema,
 } from "../../../models/run/record.js";
 import { RunRecordRefusalSchema } from "../../../models/config/authority.js";
 import {
@@ -67,7 +67,7 @@ export type RunAdmission = Readonly<{ state: "open" } | { state: "draining"; com
 type ApplicationAdmissionHold = z.infer<typeof ApplicationAdmissionHoldSchema>;
 
 export const CanonicalPauseRequestSchema = z.strictObject({ commandId: CommandIdSchema, runId: RunIdSchema,
-  expectedVersion: PositiveIntSchema });
+  expectedVersion: PositiveIntSchema, origin: RunPauseOriginSchema.optional() });
 export const CanonicalAcknowledgePauseRequestSchema = z.strictObject({ commandId: CommandIdSchema, runId: RunIdSchema,
   claim: RunClaimTokenSchema });
 

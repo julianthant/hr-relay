@@ -78,7 +78,6 @@ const TERMINAL_SELF_EDGE_REFUSAL = "terminal has no self-edge; a settled outcome
 
 export const CreateRunRequestSchema = CanonicalCreateRunRequestSchema;
 export type CreateRunRequest = z.input<typeof CreateRunRequestSchema>;
-
 export type RelatedRunChange = Readonly<{ runId: RunRecord["envelope"]["runId"]; before: number; after: number }>;
 
 export type RunMutationOutcome =
@@ -122,7 +121,7 @@ export function runContinuationPort(service: RunRecordService): RunContinuationP
 
 export { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 export { requireLifecycleApplied, RunLifecycleRefusedError } from "./run-lifecycle-outcome.js";
-
+export { resumeSystemPausedRuns } from "./system-paused-runs.js";
 export function ownerLostRefusal(error: unknown): unknown {
   return error instanceof WorkerControlRefusal && error.message === "worker-execution-lost"
     ? new RunLifecycleRefusedError(refused({ reason: "lost" }), { cause: error }) : error;
@@ -732,10 +731,11 @@ export class RunRecordService {
         repositories.runs.releaseQuitAdmission({ commandId: lifecycleCommandId("quit-admission-release", request.commandId),
           runtimeGeneration: runtime.generation, releases: admission.commandId });
       }
+      const pauseRequest = { requestedAt: now, commandId: request.commandId, origin: request.origin ?? "operator" };
       const result = repositories.runs.setPause({ runId: request.runId, expectedVersion: request.expectedVersion, now,
         ...(operation === "resume" && !accountingResume && !withdrawn ? { continuation: captureRunContinuation(repositories, current) } : {}),
-        pause: next.interrupt === "paused" ? { state: "paused", requestedAt: now, pausedAt: now, commandId: request.commandId }
-          : next.interrupt === "pause-requested" ? { state: "requested", requestedAt: now, commandId: request.commandId } : undefined },
+        pause: next.interrupt === "paused" ? { ...pauseRequest, state: "paused", pausedAt: now }
+          : next.interrupt === "pause-requested" ? { ...pauseRequest, state: "requested" } : undefined },
         accountingResume ? resumeAuthorization : undefined);
       if (result.state === "conflict") return refused({ reason: "conflict", currentVersion: result.currentVersion });
       this.recordJournal(repositories, journal.command, journalRun(result.run));

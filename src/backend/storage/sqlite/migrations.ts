@@ -27,17 +27,18 @@ import {
   isSupportedStoppedAuthoritySchemaVersion,
   isUpgradeableAuthoritySchemaVersion,
   LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION,
+  RUN_PAUSE_ORIGIN_SCHEMA_VERSION,
   type OpenableAuthoritySchemaVersion,
 } from "../../../models/config/authority-schema-versions.js";
 
 export {
   AUTHORITY_APPLICATION_ID,
-  BASELINE_FROM_AUTHORITY_SCHEMA_VERSIONS,
   BOUND_AUTHORITY_SCHEMA_VERSIONS,
   CURRENT_AUTHORITY_SCHEMA_VERSION,
   EVIDENCE_SCHEMA_UPGRADE_VERSIONS,
   MAINTENANCE_AUTHORITY_SCHEMA_VERSIONS,
   RECOGNIZED_AUTHORITY_SCHEMA_VERSIONS,
+  RUN_PAUSE_ORIGIN_SCHEMA_VERSION,
   SUPPORTED_STOPPED_AUTHORITY_SCHEMA_VERSIONS,
   UNBOUND_PREDECESSOR_AUTHORITY_SCHEMA_VERSIONS,
   isCurrentAuthoritySchemaVersion,
@@ -1336,6 +1337,9 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
   RUN_EVIDENCE_MIGRATION,
   { version: 58, statements: ["SELECT 'reused-write-checkpoint-link:v1'"] },
   WORKBOOK_NO_VERSIONS_MIGRATION,
+  { version: RUN_PAUSE_ORIGIN_SCHEMA_VERSION, statements: [
+    "UPDATE runs SET lifecycle_json=json_insert(lifecycle_json,'$.pause.origin','operator') WHERE pause_state IS NOT NULL",
+  ] },
 ]);
 
 export function deriveAuthorityUpgradePlanDigest(fromSchemaVersion: number, sourceContentFingerprint: string,

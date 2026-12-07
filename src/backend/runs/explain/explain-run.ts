@@ -148,9 +148,9 @@ function nextSafeAction(
   const { lifecycle } = run;
   const pending = pendingInterruptOf(run);
   if ((pending === "paused" || pending === "pause-requested") && lifecycle.state !== "parked-write") {
-    return pending === "paused"
-      ? "Paused (a shutdown pauses every unfinished run). It does not resume by itself, not even at the next start; Resume or Cancel it from Logs."
-      : "A pause is requested; the worker stops it after the current step. Then Resume or Cancel it from Logs.";
+    return pending === "pause-requested" ? "A pause is requested; the worker stops it after the current step. Then Resume or Cancel it from Logs."
+      : run.pause?.origin === "operator" ? "Paused by you. It does not resume by itself. Resume or Cancel it from Logs."
+      : `Paused for ${run.pause?.origin === "shutdown" ? "shutdown" : "sign-out"}. Relay resumes eligible work at the next start, after recovery.`;
   }
   switch (lifecycle.state) {
     case "terminal": {

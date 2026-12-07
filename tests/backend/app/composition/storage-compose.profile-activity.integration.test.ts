@@ -107,8 +107,7 @@ it.each(["shutdown", "sign-out"] as const)("records %s when pausing a queued run
     assert.equal(activity.hasUnquiescedWork(f.profileId), false);
     const run = f.context.database.authority.runs.get(QUEUED_RUN.envelope.runId); assert.ok(run);
     assert.equal(run.lifecycle.state, "queued"); assert.equal(run.pause?.state, "paused");
-    const pause = run.pause; assert.ok(pause);
-    assert.equal(Reflect.get(pause, "origin"), origin);
+    assert.equal(run.pause?.origin, origin);
   } finally { await f.cleanup(); }
 });
 

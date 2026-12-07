@@ -54,7 +54,7 @@
     "src/backend/storage/sqlite/backup-service.ts": 1,
     "src/backend/storage/sqlite/generated-artifacts.ts": 1,
     "src/backend/storage/sqlite/index.ts": 10,
-    "src/backend/storage/sqlite/migrations.ts": 11,
+    "src/backend/storage/sqlite/migrations.ts": 10,
     "src/backend/storage/sqlite/notification-publications.ts": 1,
     "src/backend/storage/sqlite/ocr-review.ts": 2,
     "src/backend/storage/sqlite/offline-restore.ts": 1,

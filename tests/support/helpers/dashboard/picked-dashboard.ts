@@ -41,7 +41,7 @@ export function pickedRunWorld(state: PickedRunState) {
     : pending ? { action: "pause" as const, step: "cancel" as const } : undefined;
   const interruptLabel = servedInterruptLabel(interrupt);
   const row = QueueSurfaceWireSchema.parse({ ...original, ...(safety ? { workflowId: separationsDescriptor.id, descriptorHash: separationsDescriptor.contractFingerprint, traceId: "sp-095200-0002" } : {}), status, pauseControl, dryRun: state === "dry-run",
-    ...(paused || pending ? { pause: { state: paused ? "paused" : "requested", commandId: uuidOf(963), requestedAt: FIXTURE_NOW, ...(paused ? { pausedAt: FIXTURE_NOW } : {}) } } : {}),
+    ...(paused || pending ? { pause: { origin: "operator", state: paused ? "paused" : "requested", commandId: uuidOf(963), requestedAt: FIXTURE_NOW, ...(paused ? { pausedAt: FIXTURE_NOW } : {}) } } : {}),
     ...(interrupt === undefined ? {} : { interrupt }),
     pipeline: safety ? [{ id: categoryKey, label: UCPATH_TRANSACTION_STEP.label, state: status === "done" ? "done" : status === "failed" ? "failed" : unknownWrite ? "blocked" : "active" }] : original.pipeline.map(stage => ({ ...stage, state: status === "failed" && stage.state === "active" ? "failed" : stage.state })),
     endedAt: terminal ? { state: "present", value: FIXTURE_NOW } : { state: "absent", reason: "The run is not terminal." },

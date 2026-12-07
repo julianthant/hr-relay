@@ -93,7 +93,7 @@ describe("stopped worker toast", () => {
   it("stays quiet while a worker can still take the run, or nothing waits", () => {
     assert.deepEqual(stoppedWorkerToasts(day(undefined), label), []);
     assert.deepEqual(stoppedWorkerToasts(day("crashed", []), label), []);
-    const paused = queued.map(row => ({ ...row, pause: { state: "paused", commandId: "00000000-0000-4000-8000-000000000123", requestedAt: FIXTURE_NOW, pausedAt: FIXTURE_NOW } }));
+    const paused = queued.map(row => ({ ...row, pause: { origin: "operator", state: "paused", commandId: "00000000-0000-4000-8000-000000000123", requestedAt: FIXTURE_NOW, pausedAt: FIXTURE_NOW } }));
     assert.deepEqual(stoppedWorkerToasts(day("crashed", DashboardDayWireSchema.shape.queueSurfaces.parse(paused)), label), []);
   });
 

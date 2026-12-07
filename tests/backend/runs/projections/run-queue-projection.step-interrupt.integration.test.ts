@@ -15,7 +15,7 @@ afterEach(cleanup);
 
 const workerId = "person-lookup-worker-1";
 const at = instantOffsetOf(0);
-const PAUSE_REQUESTED = { state: "requested", commandId: uuidOf(90), requestedAt: at } as const;
+const PAUSE_REQUESTED = { origin: "operator", state: "requested", commandId: uuidOf(90), requestedAt: at } as const;
 
 /** Runs the write-in-flight fact through the authority port, as production composes it from the write intents. */
 function setWritesInFlight(w: DashboardWorld, runIds: readonly string[]): void {
@@ -87,7 +87,7 @@ describe("served step interrupt", () => {
     queuedEventOf(w, { seed: 2, descriptor: personLookupDescriptor });
     const paused = w.authority.getRun(uuidOf(1));
     assert.ok(paused);
-    w.authority.put({ ...paused, pause: RunPauseSchema.parse({ state: "paused", commandId: uuidOf(90), requestedAt: at, pausedAt: at }) });
+    w.authority.put({ ...paused, pause: RunPauseSchema.parse({ origin: "operator", state: "paused", commandId: uuidOf(90), requestedAt: at, pausedAt: at }) });
     w.projection.rebuildFromTimeline();
     assert.equal(rowOf(w, 1)?.interrupt, undefined);
     assert.equal(rowOf(w, 2)?.interrupt, undefined);

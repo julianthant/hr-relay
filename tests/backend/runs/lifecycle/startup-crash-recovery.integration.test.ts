@@ -7,6 +7,7 @@ import { attemptingOwnedWrite } from "../../../support/helpers/backend/worker-li
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { reconcileStartupCrash, StartupCrashRecoveryRefusedError } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
+import { requireLifecycleApplied, resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 
 const world = createRunRecordServiceTestWorld();
 afterEach(async () => { await world.cleanup(); vi.restoreAllMocks(); });
@@ -71,6 +72,28 @@ for (const mode of ["none", "attempting", "parked"] as const) it(`recovers an in
   reconcile();
   assert.deepEqual(f.database.authority.runs.get(f.run.envelope.runId), recovered);
   assert.deepEqual(f.database.authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID), notifications);
+});
+
+it.each(["attempting", "parked"] as const)("keeps the %s write and its attempt parked through startup Resume", async mode => {
+  const f = await world.interruptedFixture();
+  const { runId } = f.run.envelope;
+  const intent = mode === "parked"
+    ? world.parkedWriteIntent(f.database, f.run, { writeIntentId: randomUUID(), code: "unknown", message: "Synthetic unresolved write" })
+    : await attemptingOwnedWrite({ database: f.database, fence: async input => f.database.authority.writeIntents.fenceAttempt(input) }, f.run);
+  const attempt = f.database.authority.writeAttempts.get(intent.currentAttemptId); assert.ok(attempt);
+  const pause = requireLifecycleApplied(f.service.pause({ commandId: randomUUID(), runId, expectedVersion: f.run.version, origin: "shutdown" }));
+  assert.equal(pause.pause?.origin, "shutdown");
+
+  reconcileStartupCrash({ ...f, lifecycle: f.service });
+  const recovered = f.database.authority.runs.get(runId); assert.ok(recovered);
+  assert.equal(recovered.lifecycle.state, "parked-write");
+  resumeSystemPausedRuns(f.database, f.service);
+  resumeSystemPausedRuns(f.database, f.service);
+
+  assert.deepEqual(f.database.authority.runs.get(runId), recovered);
+  assert.equal(f.database.authority.lifecycleJournal.findRunResume(runId), undefined);
+  assert.deepEqual(f.database.authority.writeIntents.get(intent.writeIntentId), intent);
+  assert.deepEqual(f.database.authority.writeAttempts.get(intent.currentAttemptId), attempt);
 });
 
 it("refuses other unfinished write states and rolls back all cleanup", async () => {

@@ -28,7 +28,7 @@ import { CommandAuditIdSchema, FailureIdSchema, PositiveIntSchema, RunIdSchema }
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import { authenticateDelegationRefresh } from "./delegation-refresh.js";
-import { BUILD_ID_ENVELOPE_SCHEMA_VERSION, CURRENT_AUTHORITY_SCHEMA_VERSION, WORKER_CUSTODY_SCHEMA_VERSION } from "./migrations.js";
+import { BUILD_ID_ENVELOPE_SCHEMA_VERSION, CURRENT_AUTHORITY_SCHEMA_VERSION, RUN_PAUSE_ORIGIN_SCHEMA_VERSION, WORKER_CUSTODY_SCHEMA_VERSION } from "./migrations.js";
 import { FailureTerminalizationRequestSchema, SuccessTerminalizationRequestSchema } from "./run-terminal-contracts.js";
 import { authorityIntegrityError } from "./authority-errors.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
@@ -406,9 +406,9 @@ export function assertTerminalEvidenceOwner(database: DatabaseSync, record: RunR
   if (canonicalJsonStringify(createRunTerminalEvidenceResult(run,evidence)) !== canonicalJsonStringify(record)) throw authorityIntegrityError("terminal-evidence-result-mismatch");
 }
 
-/** Reads runs at a stopped store's own schema; envelopes before 22 carry no build id and are never given one. */
 export function inspectionRunReader(expectedSchemaVersion: number): (raw: unknown) => PredecessorRunRecord {
-  const strict = expectedSchemaVersion >= BUILD_ID_ENVELOPE_SCHEMA_VERSION ? runRecordFromRow : predecessorRunRecordFromRow;
+  if (expectedSchemaVersion >= RUN_PAUSE_ORIGIN_SCHEMA_VERSION) return runRecordFromRow;
+  const strict = (raw: unknown) => predecessorRunRecordFromRow(raw, expectedSchemaVersion >= BUILD_ID_ENVELOPE_SCHEMA_VERSION);
   const read = expectedSchemaVersion >= WORKER_CUSTODY_SCHEMA_VERSION ? strict : (raw: unknown) => strict(predecessorCustodyRunRow(raw));
   return expectedSchemaVersion >= 15 ? read : (raw: unknown) => {
     const row = z.record(z.string(), z.unknown()).parse(raw);

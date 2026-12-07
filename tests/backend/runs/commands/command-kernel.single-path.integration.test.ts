@@ -278,6 +278,19 @@ describe("control-command-single-path", () => {
     } finally { await h.dispose(); }
   });
 
+  it.each([{ type: "pause-all", origin: "operator" }, { type: "pause-all-and-quit", origin: "shutdown" }] as const)("stores the $origin origin for $type", async ({ type, origin }) => {
+    const { database, kernel } = await createHarness();
+    const runtime = database.authority.runtimeConfig.get(); assert.ok(runtime);
+    const { envelope, version } = QUEUED_RUN;
+    assert.equal(database.authority.runs.enqueue({ ...QUEUED_RUN, envelope: { ...envelope,
+      configFingerprint: runtime.configFingerprint, configSnapshotId: runtime.configSnapshotId } }).state, "inserted");
+    const result = kernel.execute({ family: "application", type, commandId: nextCommandId(), requestedAt: NOW,
+      requestedBy: "local-operator", source: "dashboard", target: { runtimeGeneration: runtime.generation },
+      payload: { targets: [{ runId: envelope.runId, expectedVersion: version }], ...(type === "pause-all-and-quit" ? { confirmed: true } : {}) } });
+    assert.equal(result.state, "applied");
+    assert.equal(database.authority.runs.get(envelope.runId)?.pause?.origin, origin);
+  });
+
   it("CASes every run verb against the caller's version — presentation included", async () => {
     const harness = await createHarness();
     assert.equal(harness.database.authority.runs.enqueue({ ...QUEUED_RUN, envelope: { ...QUEUED_RUN.envelope,

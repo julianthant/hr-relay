@@ -16,7 +16,7 @@ import { appendEmergencyFault, withEmergencyTimelineWriter } from "../../../logs
 import { importAvailableBootDiagnostics } from "../../../storage/events/local-debug-log.js";
 import { startLogWriter,type LogWriter } from "../../../storage/events/log-writer.js";
 import { runQueuedSpanEvent } from "../../../runs/commands/run-queued-span.js";
-import { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
+import { resumeSystemPausedRuns, RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import { reconcileStartupCrash } from "../../../runs/lifecycle/startup-crash-recovery.js";
 import { backendEntry } from "../../host/backend-entry.js";
 import { activeSettingsRuntimeIdentity,readBootSettings,startSettingsKeepAwake } from "../../../runtime/settings/settings-runtime.js";
@@ -280,10 +280,9 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     },
   });
   try {
-    reconcileStartupCrash({ machine: machineAdmission, admission, database, lifecycle, lock: input.lifetimeLock,
-      clock });
-  }
-  catch (error) {
+    reconcileStartupCrash({ machine: machineAdmission, admission, database, lifecycle, lock: input.lifetimeLock, clock });
+    resumeSystemPausedRuns(database, lifecycle);
+  } catch (error) {
     if (error instanceof AuthoritySourceClosureUnprovedError) custody.failedClosures.push(error);
     throw error;
   }
