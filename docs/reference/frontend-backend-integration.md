@@ -9,8 +9,9 @@ the pauses that the same restart, sign-out or Pause all placed on its delegated 
 delegated run changes only that run. Its result lists the batch run and every delegated run
 it resumed, and the dashboard confirms that each one is no longer paused before reporting success.
 An Assistant Resume changes only the run it names. Bulk Resume applies to its submitted targets.
-A Pause or Worker Pause applied directly to a delegated run stays in effect. A run whose child retry requires operator
-Resume keeps its own Resume control. Use it after the replacement has settled.
+A Pause or Worker Pause applied directly to a delegated run stays in effect. When a child retry
+requires operator Resume, the parent offers it after the replacement settles. An early Resume
+returns `RUN_RESUME_AWAITS_RETRIED_MEMBERS`.
 Application pause commands attempt to refresh every
 affected Queue run before handing off a committed quit. The backend reports refresh faults and the
 quit observer still checks the active quit hold and run readiness. Queue producers retain the
