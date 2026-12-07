@@ -159,8 +159,7 @@ function worldBinding(state: WorldState, { epoch, executor, scope, dayState }: H
       selection: { route: { start: false }, workflowId: "ocr" } } };
 }
 
-function dayHost(state: WorldState, client: DashboardClient, executor: CommandExecutor) {
-  const epoch = { client, bootstrap: FIXTURE_BOOTSTRAP };
+function dayHost(state: WorldState, { client, executor, epoch }: Pick<HostParts, "client" | "executor" | "epoch">) {
   return function DayHost() {
     const [, setTick] = useState(0), [churned, setChurned] = useState(0);
     state.show = () => setTick(value => value + 1);
@@ -209,8 +208,9 @@ export function editorWorld(unknownOnce = false, delegated = true, hosted?: Host
     show: () => undefined, churn: () => undefined, refreshPaused: false, dayRefreshes: 0, day: FIXTURE_DAY_WIRE.day, open: true, streams: [] };
   const initial = state.page.ocr; assert.ok(initial);
   state.page = editablePage(state, initial);
-  const client = worldClient(state), executor = new CommandExecutor(() => state.scope), DayHost = dayHost(state, client, executor);
-  return { client, executor, commands: state.commands, dayRefreshes: () => state.dayRefreshes, page: () => state.page,
+  const client = worldClient(state), executor = new CommandExecutor(() => state.scope), epoch = { client, bootstrap: FIXTURE_BOOTSTRAP };
+  const DayHost = dayHost(state, { client, executor, epoch });
+  return { client, executor, epoch, actor: ACTOR, commands: state.commands, dayRefreshes: () => state.dayRefreshes, page: () => state.page,
     Harness: () => createElement(DashboardClientProvider, { client, children: createElement(DayHost) }),
     pauseRefresh: () => { state.refreshPaused = true; }, recordedLookup: (mode: RecordedLookup) => { state.lookup = mode; },
     holdReplies: () => holdReplies(state), resumeRefresh: () => { state.refreshPaused = false; deliverDay(state); }, serveStaleDay: () => serveFrames(state), churnBinding: () => state.churn(),

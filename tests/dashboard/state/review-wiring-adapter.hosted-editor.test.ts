@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, it, vi } from "vitest";
+import { reviewMemory } from "../../../src/dashboard/state/ocr-review-command-state.js";
 import { ROW_REVISION_WAIT_MS } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { LocalDateSchema } from "../../../src/rules/identity/ids.js";
 import { FIXTURE_DAY_WIRE } from "../../support/fixtures/dashboard/fixture-queue.js";
@@ -105,7 +106,7 @@ it.each(["reply-first", "advance-first"] as const)("finishes footer Discard for 
   assert.equal(h.dayRefreshes(), 0);
 });
 
-it.each(["refresh", "day-round-trip"] as const)("saves a closed review's remaining record only under the binding reopened after a %s", async replacement => {
+it.each(["refresh", "day-round-trip"] as const)("finishes a closed review's footer Discard under the same-day request that replaces it after a %s", async replacement => {
   const h = hostedWorld(), shown = await mountEditor(h);
   const release = h.holdReplies();
   h.pauseRefresh();
@@ -116,28 +117,55 @@ it.each(["refresh", "day-round-trip"] as const)("saves a closed review's remaini
   await saveEdits();
   if (replacement === "refresh") await passDeadline();
   else { await act(async () => h.switchDay(OTHER_DAY)); await act(async () => h.switchDay(FIXTURE_DAY_WIRE.day)); }
+  await saveEdits();
+  assert.equal(h.commands.length, 1);
   await act(async () => h.resumeRefresh());
   await saveEdits();
   await passDeadline();
-  assert.equal(h.commands.length, 1);
+  assert.deepEqual(h.commands.map(request => request.type), ["discard-ocr-record", "discard-ocr-record"]);
+  assert.equal(discardedRecords(h), 2);
   assert.equal(h.dayRefreshes(), replacement === "refresh" ? 1 : 0);
   await records(h, true);
   await saveEdits();
-  assert.deepEqual(h.commands.map(request => request.type), ["discard-ocr-record", "discard-ocr-record"]);
-  assert.equal(discardedRecords(h), 2);
+  assert.equal(h.commands.length, 2);
   assert.equal(hasButton(shown, "Discard local changes"), false);
 });
 
-it("releases a closed review's row refresh when the dashboard switches day before the deadline", async () => {
+it.each(["after", "before"] as const)("settles and forgets a closed review's row watch when its day request retires %s the confirming reply", async reply => {
   const h = hostedWorld(), shown = await mountEditor(h);
+  const release = h.holdReplies();
   h.pauseRefresh();
   await act(async () => changeInput(shown, "contact.name", "Day A Edit"));
   await saveEdits();
   assert.equal(h.commands.length, 1);
+  if (reply === "after") { await act(async () => release()); await saveEdits(); }
   await records(h, false);
   await act(async () => h.switchDay(OTHER_DAY));
+  if (reply === "before") { await act(async () => release()); await saveEdits(); }
   await passDeadline();
   assert.equal(h.dayRefreshes(), 0);
+  const held = reviewMemory({ client: h.client, runId: SOURCE_RUN_ID, epoch: h.epoch, actor: h.actor, day: FIXTURE_DAY_WIRE.day });
+  assert.equal(held.confirmed, undefined);
+  assert.equal(held.watch, undefined);
+});
+
+it("refreshes once when a reset live request first serves the pre-save row after the deadline", async () => {
+  const h = hostedWorld(), shown = await mountEditor(h);
+  const release = h.holdReplies();
+  h.pauseRefresh();
+  await act(async () => changeInput(shown, "contact.name", "Reset Correction"));
+  await saveEdits();
+  await records(h, false);
+  await act(async () => h.resetStream());
+  await act(async () => release());
+  await saveEdits();
+  await passDeadline();
+  assert.equal(h.dayRefreshes(), 0);
+  await act(async () => h.serveStaleDay());
+  assert.equal(h.dayRefreshes(), 1);
+  await passDeadline();
+  assert.deepEqual(runTargets(h), [SOURCE_RUN_ID]);
+  assert.equal(h.dayRefreshes(), 1);
 });
 
 it.each(["reset", "failed"] as const)("holds a closed review's debounced save while the day stream is %s", async stream => {
