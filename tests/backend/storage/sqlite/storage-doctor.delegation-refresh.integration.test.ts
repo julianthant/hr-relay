@@ -3,7 +3,11 @@ import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, it } from "vitest";
+import { z } from "zod";
 import type { RunRecord } from "../../../../src/models/run/record.js";
+import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
+import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
+import { localDatePart } from "../../../../src/rules/time/clock.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/presentation.js";
 import { defineWorkflowRole } from "../../../../src/workflow-kit/validation/module-role.js";
 import { compileWorkflow, composeWorkflowModule, defineWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
@@ -29,6 +33,7 @@ const world = createDelegationExecutionWorld(childSettledObservationModules);
 afterEach(world.cleanup);
 
 type Fixture = Awaited<ReturnType<typeof world.fixture>>;
+const StoredRootSchema = z.object({ payload: z.object({ event: z.looseObject({ workflow: z.string(), ts: z.string() }) }) });
 
 function command(f: Fixture, type: "retry" | "cancel", run: RunRecord) {
   return f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type, source: "dashboard", requestedBy: "local-operator",
@@ -61,12 +66,63 @@ async function finishedRevisedParent() {
   return { f, parent, completedVersion: parent.completion.expectedVersion, recover: () => { fail = false; } };
 }
 
-async function assertMalformedLateEnd(f: Fixture, run: RunRecord, claimGeneration: number) {
+async function cancellableWaitingParent() {
+  const f = await world.fixture(plan1ControlledFailureStores(() => true), "fail", independentModules);
+  await f.execution.execute(f.run, world.SIGNAL);
+  await f.execution.step(f.run, world.SIGNAL);
+  const parent = f.database.authority.runs.get(f.run.envelope.runId);
+  assert.ok(parent?.completion?.kind === "done");
+  const [child] = f.database.authority.runs.listChildren(parent.envelope.runId);
+  assert.ok(child?.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed");
+  assert.equal(command(f, "retry", child).state, "applied");
+  const waiting = f.database.authority.runs.get(parent.envelope.runId);
+  assert.ok(waiting?.delegationRefresh?.phase === "waiting");
+  return { f, waiting };
+}
+
+function emitNative(f: Fixture, run: RunRecord, event: Readonly<Record<string, unknown>>) {
   const { runId, attempt, traceId, workflow } = run.envelope;
   createTimelineEmitter({ repository: f.database.authority.timelineEvents, clock: f.clock, pid: 4242 }).emit({
-    workflow, runId, attempt, traceId, t: "span.ended", kind: "run", ts: f.clock.now().toISOString(), spanPath: traceId,
-    claimGeneration, outcome: "done",
+    workflow, runId, attempt, traceId, ts: f.clock.now().toISOString(), spanPath: traceId, ...event,
   });
+}
+
+function admitUnappliedRefresh(f: Fixture, parent: RunRecord, completedVersion: number) {
+  const now = f.clock.now().toISOString();
+  const request = { commandId: randomUUID(), runId: parent.envelope.runId, expectedVersion: parent.version,
+    definitionFingerprint: parent.envelope.contractFingerprint, claimGeneration: parent.claimGeneration, phase: "admit",
+    retryCommandId: randomUUID(), nodeId: "pages", previous: { kind: "terminal", appliedVersion: completedVersion + 1 } };
+  f.database.withAuthorityTransaction(repositories => repositories.lifecycleJournal.insertCommand({ kind: "run-lifecycle",
+    operation: "delegation-refresh", commandId: request.commandId, request, fence: { kind: "version", expectedVersion: parent.version },
+    requestFingerprint: sha256Hex(`hrauto:run-lifecycle-command:v1\0delegation-refresh\0${canonicalJsonStringify(request)}`), recordedAt: now }));
+}
+
+function reconstructRoot(f: Fixture, runId: string) {
+  const read = new DatabaseSync(f.path, { readOnly: true });
+  const [root, last, trigger] = (() => {
+    try {
+      return [read.prepare("SELECT cursor, payload_json FROM run_evidence WHERE run_id=? AND kind='run.queued'").get(runId),
+        read.prepare("SELECT max(cursor) AS cursor FROM run_evidence").get(),
+        read.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='run_evidence_retained'").get()];
+    } finally { read.close(); }
+  })();
+  const queued = StoredRootSchema.parse(JSON.parse(String(root?.payload_json))).payload.event;
+  const now = f.clock.now();
+  f.database.authority.timelineEvents.append({ schemaVersion: 1, eventId: randomUUID(), workflow: queued.workflow,
+    scope: { kind: "run", runId }, occurredAt: queued.ts, recordedAt: now.toISOString(), retentionDate: localDatePart(now),
+    source: { kind: "native" }, payload: { kind: "span", event: { ...queued, repair: { kind: "timeline-authority-reconstruction",
+      repairedAt: now.toISOString(), sourceAuthorityGeneration: 0, sourceAuthorityFingerprint: "0".repeat(64), priorCursor: Number(last?.cursor) } } } });
+  const write = new DatabaseSync(f.path);
+  try {
+    write.exec("DROP TRIGGER run_evidence_retained");
+    write.prepare("DELETE FROM run_evidence WHERE cursor=?").run(Number(root?.cursor));
+    write.exec(String(trigger?.sql));
+  } finally { write.close(); }
+}
+
+async function assertMalformedAfterTerminal(f: Fixture, run: RunRecord, event: Readonly<Record<string, unknown>>) {
+  const { runId } = run.envelope;
+  emitNative(f, run, event);
   const report = await doctor(f);
   assert.equal(report.spanAuthority.state, "degraded", JSON.stringify(report.spanAuthority));
   const problem = report.spanAuthority.state === "degraded"
@@ -75,7 +131,7 @@ async function assertMalformedLateEnd(f: Fixture, run: RunRecord, claimGeneratio
   assert.match(problem.summary, /appears after its terminal run span/u);
 }
 
-it("reconciles span authority after a member Retry refreshes a finished parent that observes data again", async () => {
+async function refreshedObservingParent() {
   const { f, parent, completedVersion, recover } = await finishedRevisedParent();
   const before = parentEvidence(f, parent.envelope.runId);
   const failed = f.database.authority.runs.listChildren(parent.envelope.runId).find(child => child.envelope.parent?.edgeId === "pages"
@@ -90,35 +146,52 @@ it("reconciles span authority after a member Retry refreshes a finished parent t
   assert.equal(before.at(-1), "span.ended:run");
   assert.ok(late.includes("data.observed"), JSON.stringify(late));
   assert.equal(late.at(-1), "span.ended:run");
+  return { f, parent };
+}
+
+it("reconciles span authority after a member Retry refreshes a finished parent that observes data again", async () => {
+  const { f } = await refreshedObservingParent();
+  const report = await doctor(f);
+  assert.equal(report.spanAuthority.state, "reconciled", JSON.stringify(report.spanAuthority));
+});
+
+it("reconciles a reconstructed run root replayed over a refreshed parent's retained stream", async () => {
+  const { f, parent } = await refreshedObservingParent();
+  reconstructRoot(f, parent.envelope.runId);
   const report = await doctor(f);
   assert.equal(report.spanAuthority.state, "reconciled", JSON.stringify(report.spanAuthority));
 });
 
 it("reconciles span authority after a finished parent is cancelled while its member Retry waits", async () => {
-  const f = await world.fixture(plan1ControlledFailureStores(() => true), "fail", independentModules);
-  await f.execution.execute(f.run, world.SIGNAL);
-  await f.execution.step(f.run, world.SIGNAL);
-  const parent = f.database.authority.runs.get(f.run.envelope.runId);
-  assert.ok(parent?.completion?.kind === "done");
-  const [child] = f.database.authority.runs.listChildren(parent.envelope.runId);
-  assert.ok(child?.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed");
-  assert.equal(command(f, "retry", child).state, "applied");
-  const waiting = f.database.authority.runs.get(parent.envelope.runId);
-  assert.ok(waiting?.delegationRefresh?.phase === "waiting");
+  const { f, waiting } = await cancellableWaitingParent();
   assert.equal(command(f, "cancel", waiting).state, "applied");
-  const cancelled = f.database.authority.runs.get(parent.envelope.runId);
+  const cancelled = f.database.authority.runs.get(waiting.envelope.runId);
   assert.ok(cancelled?.lifecycle.state === "terminal" && cancelled.lifecycle.outcome === "cancelled");
-  assert.deepEqual(parentEvidence(f, parent.envelope.runId).filter(entry => entry === "span.ended:run"), ["span.ended:run", "span.ended:run"]);
+  assert.deepEqual(parentEvidence(f, waiting.envelope.runId).filter(entry => entry === "span.ended:run"), ["span.ended:run", "span.ended:run"]);
   const report = await doctor(f);
   assert.equal(report.spanAuthority.state, "reconciled", JSON.stringify(report.spanAuthority));
 });
 
 it("degrades span authority for a run end after the terminal run span from the same claim", async () => {
   const { f, parent } = await finishedRevisedParent();
-  await assertMalformedLateEnd(f, parent, parent.claimGeneration);
+  await assertMalformedAfterTerminal(f, parent, { t: "span.ended", kind: "run", outcome: "done", claimGeneration: parent.claimGeneration });
 });
 
 it("degrades span authority for a later claim generation that no refresh issued", async () => {
   const { f, parent } = await finishedRevisedParent();
-  await assertMalformedLateEnd(f, parent, parent.claimGeneration + 1);
+  await assertMalformedAfterTerminal(f, parent, { t: "span.ended", kind: "run", outcome: "done", claimGeneration: parent.claimGeneration + 1 });
+});
+
+it("degrades span authority for a claim after a refresh admission that never applied", async () => {
+  const { f, parent, completedVersion } = await finishedRevisedParent();
+  admitUnappliedRefresh(f, parent, completedVersion);
+  await assertMalformedAfterTerminal(f, parent, { t: "run.claimed", workerId: "fixture-worker", claimGeneration: parent.claimGeneration + 1 });
+});
+
+it.each([
+  ["a run end from an unclaimed later generation", (run: RunRecord) => ({ t: "span.ended", kind: "run", outcome: "done", claimGeneration: run.claimGeneration + 1 })],
+  ["a claimless run end that is not a cancellation", () => ({ t: "span.ended", kind: "run", outcome: "done" })],
+])("degrades span authority for %s while a member Retry refresh waits", async (_title, late) => {
+  const { f, waiting } = await cancellableWaitingParent();
+  await assertMalformedAfterTerminal(f, waiting, late(waiting));
 });
