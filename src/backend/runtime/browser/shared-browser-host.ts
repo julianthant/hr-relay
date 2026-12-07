@@ -18,7 +18,7 @@ interface Tab {
 interface HostedBrowser<TabType extends Tab> {
   openTab(capture: (tab: TabType) => void): Promise<TabType>;
   clearDuoState(): Promise<void>;
-  close(): Promise<void>;
+  close(recover?: true): Promise<void>;
   onDisconnect(callback: () => void): void;
 }
 
@@ -114,13 +114,13 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
     });
   }
 
-  #stop(gen: Generation<TabType>): Promise<void> {
+  #stop(gen: Generation<TabType>, recover?: true): Promise<void> {
     if (gen.closing !== undefined) return gen.closing;
     const { profile } = gen;
     profile.idle?.cancel();
     gen.halted = true;
     const closing = gen.browser.then(
-      browser => browser.close(),
+      browser => browser.close(recover),
       refuseUnprovedSource,
     ).then(() => {
       gen.closed = true;
@@ -209,7 +209,7 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
     const { gen, slot } = await this.#reserve(request);
     const opening = this.#openTab(gen, slot, request.signal);
     const lease = tabLease(gen, slot, opening, {
-      stop: () => this.#stop(gen), free: () => this.#free(gen, slot), closeTab: (page, main) => this.#closeTab(page, main),
+      stop: recover => this.#stop(gen, recover), free: () => this.#free(gen, slot), closeTab: (page, main) => this.#closeTab(page, main),
     });
     capture?.(lease);
     try {
@@ -272,7 +272,7 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
 }
 
 function tabLease<TabType extends Tab>(gen: Generation<TabType>, slot: TabSlot<TabType>, opening: Promise<TabType>,
-  actions: Readonly<{ stop(): Promise<void>; free(): void; closeTab(tab: TabType, main: boolean): Promise<void> }>): BrowserTabLease {
+  actions: Readonly<{ stop(recover?: true): Promise<void>; free(): void; closeTab(tab: TabType, main: boolean): Promise<void> }>): BrowserTabLease {
   let releasing: Promise<void> | undefined, freed = false;
   const finish = () => { if (!freed) { freed = true; actions.free(); } };
   return Object.freeze({
@@ -288,7 +288,7 @@ function tabLease<TabType extends Tab>(gen: Generation<TabType>, slot: TabSlot<T
       gen.state = "retired";
       slot.retiring = true;
       if (liveSibling(gen, slot)) throw new BrowserSessionClosureUnprovedError([], "Finish or stop the other workers using this browser, then retry");
-      await actions.stop();
+      await actions.stop(true);
     },
     release(input) {
       if (freed || gen.closed === true) { finish(); return Promise.resolve(); }
@@ -315,8 +315,9 @@ export function refuseUnprovedSource(error: unknown): undefined {
 }
 
 export class CloseProofDeadline extends BrowserSessionClosureUnprovedError {}
-export function withinCloseProof(options: Readonly<{ clock: Clock; scheduler: BrowserDeadlineScheduler }>, work: Promise<void>, deadlineMs: number): Promise<void> {
-  return withinDeadline(options, { work, deadlineMs,
+export function withinCloseProof(options: Readonly<{ clock: Clock; scheduler: BrowserDeadlineScheduler; config: { browser: { closeProofMs: number } } }>,
+  work: Promise<void>): Promise<void> {
+  return withinDeadline(options, { work, deadlineMs: options.config.browser.closeProofMs,
     failure: () => new CloseProofDeadline([], "Shared browser tab close proof exceeded its deadline") });
 }
 

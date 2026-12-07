@@ -1,5 +1,5 @@
 import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
-import type { BrowserRootLaunchEvent } from "../../rules/sessions/browser-root-transition.js";
+import type { BrowserRootLaunchCallback, BrowserRootLaunchEvent } from "../../rules/sessions/browser-root-transition.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import type { BrowserRoot, StoppedBrowserRoot } from "./browser-root-contract.js";
 import type { BrowserProfileProbeOptions, BrowserRootLaunch, BrowserRootLaunchInput } from "./browser-roots.js";
@@ -33,6 +33,16 @@ function observeDirectory(path: string): DirectoryIdentity {
   return { device: status.dev, inode: status.ino };
 }
 
+function retainLaunchFailure(registry: Registry, errors: readonly unknown[]): AuthoritySourceClosureUnprovedError {
+  const failure = registry.retain(errors);
+  registry.recovery.retain(failure);
+  return failure;
+}
+
+function transitionLaunch(registry: Registry, type: BrowserRootLaunchCallback): void {
+  registry.transition({ type }, type === "opened" ? registry.assertCurrent : registry.assertHeld);
+}
+
 async function recoverHost(launch: Launch, registry: Registry, proof: NativeProof, directory: DirectoryIdentity | undefined): Promise<void> {
   const assertDirectory = () => {
     proof.assertOwner();
@@ -45,14 +55,13 @@ async function recoverHost(launch: Launch, registry: Registry, proof: NativeProo
     const assertCurrent = () => { assertDirectory(); registry.assertCurrent(); registry.assertRow(); };
     assertCurrent();
     const priorLaunchDigest = registry.digest();
-    await proof.close();
+    try { await proof.close(); }
+    catch (error) { throw retainLaunchFailure(registry, [error]); }
     assertCurrent();
     try { await registry.runProbe(proof.probe); }
     catch (error) {
       registry.recovery.observeSource(error);
-      const failure = registry.retain([error]);
-      registry.recovery.retain(failure);
-      throw failure;
+      throw retainLaunchFailure(registry, [error]);
     }
     assertCurrent();
     registry.transition({ type: "recover", launchDigest: priorLaunchDigest, observation: { phase: "observed", priorLaunchDigest } },
@@ -80,18 +89,15 @@ export function bindBrowserRootLaunch(launch: Launch, registry: Registry): Brows
   return Object.freeze({
     input: Object.freeze(launch.input), launchId: row.launch.launchId, generation: row.launch.generation,
     opened() {
-      if (row.owner.kind === "workflow-host") { registry.assertReserved(); directory = observeDirectory(launch.input.profileDirectory); }
-      registry.transition({ type: "opened" }, registry.assertCurrent);
+      if (row.owner.kind === "workflow-host") directory = observeDirectory(launch.input.profileDirectory);
+      transitionLaunch(registry, "opened");
     },
-    closing() { registry.transition({ type: "closing" }, registry.assertHeld); },
-    closed() { registry.transition({ type: "closed" }, registry.assertHeld); },
+    closing() { transitionLaunch(registry, "closing"); },
+    closed() { transitionLaunch(registry, "closed"); },
     uncertain(error: unknown): never {
-      const errors = [error];
-      try { registry.transition({ type: "uncertain" }, registry.assertHeld); }
-      catch (publication) { errors.push(publication); }
-      const failure = registry.retain(errors);
-      registry.recovery.retain(failure);
-      throw failure;
+      try { transitionLaunch(registry, "uncertain"); }
+      catch (publication) { throw retainLaunchFailure(registry, [error, publication]); }
+      throw retainLaunchFailure(registry, [error]);
     },
     async recover(probe: BrowserProfileProbeOptions, assertOwner: () => void, close: () => Promise<void>): Promise<void> {
       const proof = { probe, assertOwner, close };

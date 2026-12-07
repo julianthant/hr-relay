@@ -88,16 +88,17 @@ for (const foreign of [false, true]) it(`recovers only the exact owned nested na
 
 it("keeps a workflow-host launch unknown until native closure is proved, then closes that exact reserved launch", async () => {
   const f = await createBoundProfileFixture(), clock = systemClock;
-  let permitStop = false, stops = 0, launches = 0;
+  let permitStop = false, refuseProbeStop = true, stops = 0, launches = 0;
   const mock = vi.spyOn(DEFAULT_BROWSER_LAUNCHER, "launch").mockImplementation(async input => {
     const listeners: (() => void)[] = [];
     const original = ++launches === 1;
     let exited = false;
     const close = () => { for (const listener of listeners) listener(); };
     input.sharedPipe?.(createSharedCdpPipe({ send() {}, close() {} }));
-    input.ownedProcess?.({ exited: () => exited, onExit() {}, async stop() {
+    input.ownedProcess?.({ exited: () => exited, onExit() {}, async stop(_deadlineMs, graceful) {
       if (original) stops++;
       if (original && !permitStop) throw new Error("synthetic native stop refusal");
+      if (!original && graceful && refuseProbeStop) { refuseProbeStop = false; throw new Error("synthetic probe stop refusal"); }
       exited = true;
       close();
     } });
@@ -130,6 +131,9 @@ it("keeps a workflow-host launch unknown until native closure is proved, then cl
     assert.deepEqual(row()?.launch, { ...opened, state: "unknown" });
     rmdirSync(directory);
     renameSync(originalDirectory, directory);
+    await assert.rejects(browser.close(), hasUnprovedSourceClosure);
+    assert.deepEqual(row()?.launch, { ...opened, state: "unknown" });
+    assert.equal(profileReservations.has(directory), true);
     await browser.close();
     assert.equal(stops, 3);
     assert.deepEqual(row()?.launch, { ...opened, state: "closed" });

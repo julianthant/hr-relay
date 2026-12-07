@@ -192,18 +192,18 @@ function chromiumCloser(options: Options, { custody, profileDirectory }: LaunchS
     if (!lifecycle.closed()) await closeContextWithProof({ clock, scheduler, closeProofMs }, context, lifecycle, "workflow-host", "worker-stop");
     if (!process.exited() || context.pages().some(page => !page.isClosed())) throw new Error("Shared Chromium closure is unproved");
   };
-  let attempt: Promise<void> | undefined, uncertain = false;
+  let attempt: Promise<void> | undefined, phase: "closing" | "uncertain" = "closing";
   const assertReservation = () => {
     if (!profileReservations.has(profileDirectory)) throw new Error("Shared browser launch lost its profile reservation");
   };
-  return () => attempt ??= Promise.resolve().then(async () => {
-    if (uncertain) await custody.recover(probe, assertReservation, () => proveClosed());
+  return (recover?: true) => attempt ??= Promise.resolve().then(async () => {
+    if (phase === "uncertain") await custody.recover(probe, assertReservation, () => proveClosed());
     else {
       try {
         custody.closing();
-        await proveClosed(true);
+        await proveClosed(recover ? undefined : true);
         custody.closed();
-      } catch (error) { uncertain = true; custody.uncertain(error); }
+      } catch (error) { phase = "uncertain"; custody.uncertain(error); }
     }
     profileReservations.delete(profileDirectory);
   }).then(undefined, (error: unknown) => { attempt = undefined; throw error; });

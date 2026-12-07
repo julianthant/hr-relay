@@ -6,6 +6,7 @@ import { provisionWorkflowDuo } from "../../../../src/backend/runtime/browser/wo
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
+import { BrowserSessionClosureUnprovedError } from "../../../../src/workflow-kit/session.js";
 import type { DuoAssertionRequest } from "../../../../src/backend/storage/configuration/duo-signing.js";
 import { fixtureDuoSigningSource, fixtureWorkflowWorker } from "../../../support/helpers/browser/duo-signing.js";
 import { AuthoritySourceClosureUnprovedError, hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
@@ -44,8 +45,9 @@ function world(options: { noMatch?: boolean; noScope?: boolean; failSign?: boole
     async sign(request) { signed.push(request); if (options.failSign) throw new Error("duo-commit-uncertain");
       return { credentialId: request.credentialId, authenticatorData: "AQID", clientDataJSON: "AQID", signature: "AQID", userHandle: null, transport: "usb", signCount: 42 }; } });
   const context = { serviceWorkers: () => [broker.worker] } as unknown as BrowserContext;
-  const open = (signal?: AbortSignal) => provisionWorkflowDuo({ context, config, source, accountName: "alex@ucsd.edu", assertOwner() {},
-    assertSigningScope() { if (!scope) throw new Error("no current ceremony lease"); }, ...(signal === undefined ? {} : { signal }) });
+  const open = (signal?: AbortSignal, retainBroker?: (stop: () => Promise<void>) => void) => provisionWorkflowDuo({ context, config, source,
+    accountName: "alex@ucsd.edu", assertOwner() {}, assertSigningScope() { if (!scope) throw new Error("no current ceremony lease"); },
+    ...(signal === undefined ? {} : { signal }), ...(retainBroker === undefined ? {} : { retainBroker }) });
   const request = (accountNames = ["alex"], allowCredentials = ["AQID"]) => broker.request({ id: randomUUID(), request: { requestId: randomUUID(), origin: "https://test.duosecurity.com",
     rpId: "duosecurity.com", challenge: "AQID", allowCredentials, accountNames } });
   return { broker, signed, replies, replied, stopped, open, request, source, drift: () => { finalDrift = true; }, revoke: () => { scope = false; } };
@@ -145,15 +147,25 @@ describe("backend workflow Duo bridge", () => {
     await owner.stop();
     await w.stopped;
   });
-  it("revokes a ceremony when its install is abandoned before the broker replies", async () => {
+  it.each([false, true])("revokes an abandoned ceremony when its first stop is refused: %s", async refuseFirstStop => {
     const w = world(), abort = new AbortController();
     const entered = Promise.withResolvers<void>();
     const answer = Promise.withResolvers<void>();
+    const rollback = Promise.withResolvers<() => Promise<void>>();
+    const stop = w.broker.owner.stop.bind(w.broker.owner);
+    let rejectStop = refuseFirstStop;
+    w.broker.owner.stop = () => {
+      if (rejectStop) { rejectStop = false; throw new Error("synthetic stop refused"); }
+      stop();
+    };
     w.broker.owner.install = () => { entered.resolve(); return answer.promise; };
-    const opening = w.open(abort.signal);
+    const opening = w.open(abort.signal, rollback.resolve);
     await entered.promise;
     abort.abort();
-    await assert.rejects(opening, /duo-install-cancelled/u);
+    if (refuseFirstStop) {
+      await assert.rejects(opening, BrowserSessionClosureUnprovedError);
+      await (await rollback.promise)();
+    } else await assert.rejects(opening, /duo-install-cancelled/u);
     await w.stopped;
     answer.resolve();
   });

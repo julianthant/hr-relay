@@ -134,6 +134,26 @@ it("drains a sibling before native recovery and fences an old detachment that an
   await host.server.close();
 });
 
+it("settles a late proved detachment without retiring a live sibling's browser", async () => {
+  const host = fakeHost(), worker = workerPipe(host.server), sibling = workerPipe(host.server, "worker-two");
+  worker.raw();
+  sibling.raw();
+  assert.equal((await worker.request(open("onbase"))).kind, "workflow-browser-response");
+  assert.equal((await sibling.request(open("crm"))).kind, "workflow-browser-response");
+  const hung = Promise.withResolvers<void>();
+  host.control.closeConnection = () => hung.promise;
+  worker.kill();
+  const first = assert.rejects(worker.release(), BrowserSessionClosureUnprovedError);
+  await settleAll();
+  host.expire(1_000);
+  await first;
+  hung.resolve();
+  await settleAll();
+  await worker.release();
+  assert.equal(host.launches[0]?.closed, false);
+  await host.server.close();
+});
+
 it("keeps the signing source in settlement even after the browser-resident broker is proved closed", async () => {
   const host = fakeHost(), worker = workerPipe(host.server);
   worker.raw();
