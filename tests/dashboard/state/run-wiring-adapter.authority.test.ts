@@ -72,7 +72,7 @@ describe("served Logs decision authority", () => {
     const open = detailAt(selected, 3, { gate: { state: "open", gateId: NOTE, nodeId: "hire-review", label: "Review the hire", openedAt: AT, revision: 1, decision } });
     const [existing, newHire] = decision.options;
     assert.ok(existing && newHire);
-    let previous: Harness | undefined;
+    let previous: Awaited<ReturnType<typeof harness>> | undefined;
     async function answer(option: NonNullable<typeof existing>, picked: { candidate?: string }) {
       await act(async () => previous?.unmount());
       const sent: DashboardCommandRequest[] = [], requested: { pending: PendingCommand; onConfirmed: () => void }[] = [];

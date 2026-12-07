@@ -14,7 +14,7 @@ import { FIXTURE_BOOTSTRAP } from "../../fixtures/dashboard/fixture-bootstrap.js
 import { FIXTURE_DAY_WIRE } from "./mock-world/fixture-queue.js";
 import { serveRunPanel } from "./serve-run-panel.js";
 
-export function runWiringRoots(options: { animationFrames?: boolean; checkUnmount?: () => void } = {}) {
+function runWiringRoots(options: { animationFrames?: boolean; checkUnmount?: () => void }) {
   const mounted = new Set<() => void>();
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
