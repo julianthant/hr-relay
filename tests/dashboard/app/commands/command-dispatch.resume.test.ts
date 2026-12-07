@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { it } from "vitest";
 import { verifyShellCommandEffect } from "../../../../src/dashboard/app/commands/command-dispatch.js";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
-import type { QueueSurfaceWire } from "../../../../src/models/dashboard/projection.js";
 import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
+import { RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { FIXTURE_DAY_WIRE } from "../../../support/fixtures/dashboard/fixture-queue.js";
 
-const CHILD_ID = "88888888-8888-4888-8888-888888888888";
-const roots = FIXTURE_DAY_WIRE.queueSurfaces.filter(row => row.parent === null && row.pause === undefined);
+const CHILD_ID = RunIdSchema.parse("88888888-8888-4888-8888-888888888888");
+const roots = FIXTURE_DAY_WIRE.queueSurfaces.filter(row => row.parent === null && row.pause === undefined && row.surfaceKind === "single");
 const root = roots[0];
 const other = roots[1];
 assert.ok(root !== undefined && other !== undefined);
@@ -15,12 +15,14 @@ const pause = { state: "paused" as const, commandId: "99999999-9999-4999-8999-99
 
 function resumeWorld(childPaused: boolean) {
   assert.ok(root !== undefined && other !== undefined);
-  const resumedRoot: QueueSurfaceWire = { ...root, rowRevision: root.rowRevision + 1 };
-  const child: QueueSurfaceWire = { ...resumedRoot, runId: CHILD_ID, ...(childPaused ? { pause } : {}),
+  const resumedRoot = { ...root, rowRevision: root.rowRevision + 1, actions: [] };
+  const child = { ...resumedRoot, runId: CHILD_ID, ...(childPaused ? { pause } : {}),
     parent: { runId: root.runId, visibility: "inline", partitionDay: FIXTURE_DAY_WIRE.day, workflowId: root.workflowId,
       label: "Batch", title: "Batch", panelKind: "group", status: "running" } };
   const queueSurfaces = [resumedRoot, child, ...FIXTURE_DAY_WIRE.queueSurfaces.filter(row => row.runId !== root.runId)];
-  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async () => Response.json({ ...FIXTURE_DAY_WIRE, queueSurfaces }) });
+  const history = FIXTURE_DAY_WIRE.attemptHistory, rootEntry = history?.find(entry => entry.runId === root.runId);
+  const attemptHistory = history === undefined || rootEntry === undefined ? {} : { attemptHistory: [...history, { ...rootEntry, runId: CHILD_ID }] };
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async () => Response.json({ ...FIXTURE_DAY_WIRE, queueSurfaces, ...attemptHistory }) });
   const command = CommandRequestSchema.parse({ family: "run", type: "resume", commandId: "77777777-7777-4777-8777-777777777777", source: "queue",
     requestedBy: "local-operator", requestedAt: "2026-08-03T12:00:00.000Z", target: { runId: root.runId, expectedVersion: root.rowRevision } });
   return { client, command, rootTarget: { family: "run" as const, runId: root.runId }, childTarget: { family: "run" as const, runId: CHILD_ID } };
