@@ -31,10 +31,10 @@ export function prepareWriteSafety(input: Pick<ReturnType<typeof prepareDashboar
   return { writeResolution, artifacts };
 }
 
-export function composeWriteSafety(input: Pick<ReturnType<typeof prepareDashboardRuntime>, "database" | "lifecycle" | "stateRoot"> & { history: AuthorityDatabase; reader: RunRecordService; projection: ReturnType<typeof createOperatorProjection>; workerMembers: () => readonly WorkerMemberView[]; operatorName: () => string; artifacts: ReturnType<typeof createContentAddressedArtifactWriter>; artifactReader: ReturnType<typeof createServerVerifiedArtifactReader>;
+export function composeWriteSafety(input: Pick<ReturnType<typeof prepareDashboardRuntime>, "admission" | "database" | "lifecycle" | "stateRoot"> & { history: AuthorityDatabase; reader: RunRecordService; projection: ReturnType<typeof createOperatorProjection>; workerMembers: () => readonly WorkerMemberView[]; operatorName: () => string; artifacts: ReturnType<typeof createContentAddressedArtifactWriter>; artifactReader: ReturnType<typeof createServerVerifiedArtifactReader>;
   readLanes?: DashboardReadLanes; waitForLogBatch?: () => Promise<void>;
   timeline?: RunDetailQueryDeps["timeline"] }) {
-  const { database, lifecycle, stateRoot, projection, workerMembers, operatorName, artifacts, artifactReader } = input;
+  const { admission, database, lifecycle, stateRoot, projection, workerMembers, operatorName, artifacts, artifactReader } = input;
   const intakeParser = createIntakeParser({ artifacts });
   const intakeProjections = {
     resolve: (workflowId: string) => INTAKE_PROJECTIONS[workflowId],
@@ -53,7 +53,8 @@ export function composeWriteSafety(input: Pick<ReturnType<typeof prepareDashboar
     },
   };
   const { timeline } = input;
-  const runDetailDeps = createOperatorRunDetail({ stateRoot, projection, database: history, ...(timeline === undefined ? {} : { timeline }), workerMembers, operatorName, runReader: reader, canonical: { reader, database: history, descriptors: detailDescriptors }, trust: detailTrust, captures: historicalReads.captures });
+  const runDetailDeps = createOperatorRunDetail({ stateRoot, projection, database: history, ...(timeline === undefined ? {} : { timeline }), workerMembers, operatorName, runReader: reader, canonical: { reader, database: history, descriptors: detailDescriptors }, trust: detailTrust,
+    captures: { ...historicalReads.captures, withReadProof: read => admission.machine.withDashboardReadProof(read) } });
   if (input.readLanes !== undefined) bindRunDetailReadLane(runDetailDeps, input.readLanes, runDetailLane, input.waitForLogBatch);
 
   return { intakeParser, intakeProjections, trustReads, runDetailDeps };

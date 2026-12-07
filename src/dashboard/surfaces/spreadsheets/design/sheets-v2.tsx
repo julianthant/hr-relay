@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Loader2 } from 'lucide-react';
 import { useViewState } from '../../../app/navigation/view-route-model.js';
-import { closeDraft, copyMapping, dropImport, editMapping, importWorkbook, pendingImportName } from './sheets-v2-writes.js';
-import { EmptyState, FailureNotice, PageHeading, SearchInput, dsIcon, useToasts } from '../../../ds/ui.js';
+import { closeDraft, copyMapping, dropImport, editMapping, importWorkbook, pendingImportName, useShownTags, writeLibrary, writeTags } from './sheets-v2-writes.js';
+import { EmptyState, FailureNotice, PageHeading, SearchInput, useToasts } from '../../../ds/ui.js';
 import { useSpreadsheetWiringAdapter, type LibraryChangeResult } from '../../../state/spreadsheet-wiring-adapter.js';
-import type { WorkbookLibraryAction, WorkbookLibraryEntry } from '../../../../models/dashboard/workbook-library.js';
+import type { WorkbookLibraryAction } from '../../../../models/dashboard/workbook-library.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { TagFilter } from './sheets-v2-tagfilter.js';
 import { fieldsOf, newestFirst, operatorTags, sheetOf, tableOf, tagsOf, useImportDraft, workflowTags } from './sheets-v2-model.js';
@@ -19,7 +18,6 @@ import '../spreadsheet-library.css';
 
 const CREATED_ROWS = 8;
 
-/** The Spreadsheets page on the served library. */
 function unusableRowsNote(count: number) {
   return count > 0 ? `${count} ${count === 1 ? 'row has' : 'rows have'} no usable employee ID and will be read as missing.` : undefined;
 }
@@ -28,7 +26,7 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
   const { toast, dismiss } = useToasts();
   const [openId, setOpenId] = useViewState("spreadsheet", null);
   const wiring = useSpreadsheetWiringAdapter(true, openId, true);
-  const { adapter, catalog, compatibility, catalogLoading, catalogError, openError, draft, pendingLibraries } = wiring;
+  const { adapter, catalog, compatibility, catalogLoading, catalogError, openError, draft } = wiring;
   const [dialog, setDialog] = useState<{ kind: DialogKind; id: string }>();
   const { draft: importDraft, read: readImportDraft, update: setImportDraft } = useImportDraft(adapter);
   const [sharePoint, setSharePoint] = useState(false);
@@ -36,10 +34,10 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
   const [filter, setFilter] = useState<readonly string[]>([]);
   const [query, setQuery] = useState('');
 
-  const sheets = useMemo(() => catalog.filter(entry => entry.state.origin.kind !== 'unavailable' && !entry.state.removed).map(sheetOf), [catalog]);
+  const shownTags = useShownTags(adapter);
+  const sheets = useMemo(() => catalog.filter(entry => entry.state.origin.kind !== 'unavailable' && !entry.state.removed).map(sheetOf).map(sheet => ({ ...sheet, tags: shownTags.get(sheet.id) ?? sheet.tags })), [catalog, shownTags]);
   const fields = useMemo(() => compatibility ? fieldsOf(compatibility) : [], [compatibility]);
   const get = (id: string) => sheets.find(item => item.id === id);
-  const syncing = useRef(new Set<string>());
   const settled = async (work: Promise<LibraryChangeResult>, done?: string, failed = "Couldn't save the change") => {
     const result = await work;
     if (result.state === 'confirmed') { if (done) toast({ tone: 'success', title: done }); return true; }
@@ -48,12 +46,10 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
     else toast({ tone: 'success', key: 'sheets-recorded', title: 'Change recorded', description: result.message });
     return false;
   };
-  const change = (id: string, edit: WorkbookLibraryAction['change'], done?: string, failed?: string) => {
-    const entry = catalog.find(item => item.libraryId === id);
-    if (!entry) return Promise.resolve(false);
-    if (edit.kind !== 'sync') return settled(adapter.changeLibrary(entry, edit), done, failed);
-    syncing.current.add(id);
-    return settled(adapter.changeLibrary(entry, edit), done, failed).finally(() => { if (!adapter.snapshot().pendingLibraries.includes(id)) syncing.current.delete(id); });
+  const change = (id: string, edit: WorkbookLibraryAction['change'], done?: string, failed?: string) => settled(writeLibrary(adapter, id, edit), done, failed);
+  const setTags = async (id: string, tags: readonly string[]) => {
+    const result = await writeTags(adapter, id, tags);
+    if (result && result.state !== 'recorded') await settled(Promise.resolve(result), undefined, "Couldn't save the tags");
   };
   const menu = (id: string, action: MenuAction) => {
     const sheet = get(id);
@@ -64,7 +60,7 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
   };
   const bank = operatorTags(sheets);
   const rows: RowActions = { open: setOpenId, menu, logs: sheet => { if (sheet.run) onOpenRun?.(sheet.run.id, sheet.run.day); },
-    tags: (id, tags) => void change(id, { kind: 'set-tags', tags: [...tags] }), bank };
+    tags: (id, tags) => void setTags(id, tags), bank };
   const backAttempt = useRef<{ id: string; warning?: string }>(undefined);
   const resetBack = useCallback(() => {
     if (backAttempt.current?.warning) dismiss(backAttempt.current.warning);
@@ -137,17 +133,8 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
     if (result.state === 'confirmed') { toast({ tone: 'success', title: `Added ${request.name}` }); return true; }
     toast({ tone: 'danger', title: "Couldn't add the spreadsheet", description: result.message }); return false;
   };
-  const checkPending = async (id: string) => {
-    const result = await adapter.settleLibrary(id);
-    const what = syncing.current.has(id) ? 'The sync' : 'The change';
-    if (result.state === 'confirmed' || result.state === 'recorded') syncing.current.delete(id);
-    if (result.state === 'confirmed') toast({ tone: 'success', title: `${what} went through` });
-    else if (result.state === 'recorded') toast({ tone: 'success', key: 'sheets-pending', title: `${what} was recorded`, description: result.message });
-    else toast({ tone: 'danger', key: 'sheets-pending', title: `${what} is not confirmed yet`, description: result.message });
-  };
 
   const groups = { workflows: workflowTags(sheets), tags: operatorTags(sheets) };
-  // A selected tag no sheet carries any more drops out, so the filter can never hold a choice it has no entry to clear.
   const activeFilter = useMemo(() => filter.filter(tag => workflowTags(sheets).includes(tag) || operatorTags(sheets).includes(tag)), [filter, sheets]);
   const catalogSettled = !catalogLoading && !catalogError;
   useEffect(() => { if (catalogSettled && activeFilter.length !== filter.length) setFilter(activeFilter); }, [catalogSettled, activeFilter, filter]);
@@ -157,18 +144,15 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
   const open = openId ? get(openId) : undefined;
 
   const importMenu = <ImportMenu onFile={file => void pickFile(file)} onSharePoint={() => setSharePoint(true)} />;
-  const pending = pendingLibraries.map(id => catalog.find(item => item.libraryId === id)).filter(Boolean);
-  const pendingNote = (entries: readonly WorkbookLibraryEntry[]) => <span className="inline-flex min-h-6 items-center gap-2"><Loader2 aria-hidden className={`${dsIcon.md} animate-spin motion-reduce:animate-none`} />{entries.map(entry => <span key={entry.libraryId} className="inline-flex items-center gap-1">{syncing.current.has(entry.libraryId) ? `Syncing ${entry.name} isn't confirmed yet.` : `The change to ${entry.name} isn't confirmed yet.`}<V2Button look="line" onClick={() => void checkPending(entry.libraryId)}>Check result</V2Button></span>)}</span>;
   return <section aria-label="Spreadsheets" className="hub-sheets-library settings-compact-page min-w-0">
     {openId && open ? (<SheetDetail key={openId} sheet={open} onBack={back} onMenu={action => menu(openId, action)}>
-      {pendingLibraries.includes(openId) && open && <div className="mb-2">{pendingNote([catalog.filter(item => item.libraryId === openId)[0]])}</div>}
       {draft ? <SheetDetailGrid sheet={open} document={draft.document} fields={fields} onMap={(worksheet, patch) => void saveMapping(worksheet, patch)} onCopy={copyAll} copying={copying} />
         : openError ? <Grey className="ds-text-ui">This spreadsheet couldn't be opened. <V2Button look="plain" onClick={back}>Back</V2Button></Grey>
         : <SheetDetailGridSkeleton name={open.name} />}
     </SheetDetail>) : importDraft
     ? <DraftDetail draft={importDraft} bank={bank} fields={fields} adding={importDraft.adding === true} onChange={setImportDraft} onDiscard={discardDraft} onAdd={addDraft} />
     : <>
-      <PageHeading title="Spreadsheets" description={pending.length ? pendingNote(pending as WorkbookLibraryEntry[]) : undefined} actions={importMenu} />
+      <PageHeading title="Spreadsheets" actions={importMenu} />
       <div>{catalogError ? <FailureNotice sentence="Couldn't load spreadsheets." action={{ label: 'Retry', onClick: () => void adapter.refreshCatalog() }} />
         : catalogLoading ? <SheetsSkeleton />
         : sheets.length === 0 ? <EmptyState title="No spreadsheets yet" action={importMenu} />
