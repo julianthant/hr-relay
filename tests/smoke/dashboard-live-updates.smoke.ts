@@ -1,4 +1,3 @@
-/** Live-update smoke: the requests the dashboard makes after one server event. Each live-update ticket lowers the counts it covers. */
 import type { Page, TestInfo } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { RunDetailWireSchema } from "../../src/models/dashboard/run-detail.js";
@@ -14,11 +13,9 @@ import { SETTINGS_SCHEMA_HASH, deriveSettingsPatchFingerprint } from "../../src/
 
 test.use({ scenario: "live-lifecycle" });
 
-/** The once-a-second lifecycle poll is not caused by an event and is counted apart. */
 const LIFECYCLE_POLL = "/api/v1/application-lifecycle";
 const QUIET_MS = 1_000;
 
-/** Every API and stream request the page starts, as `METHOD path` with ids replaced. */
 function watchRequests(page: Page): string[] {
   const seen: string[] = [];
   page.on("request", request => {
@@ -30,7 +27,6 @@ function watchRequests(page: Page): string[] {
   return seen;
 }
 
-/** Resolves once no request has started for a full quiet window. */
 async function quiet(page: Page, seen: readonly string[], windowMs = QUIET_MS): Promise<void> {
   for (let count = -1; count !== seen.length;) {
     count = seen.length;
@@ -41,7 +37,6 @@ async function quiet(page: Page, seen: readonly string[], windowMs = QUIET_MS): 
 type RunEvent = "run starting" | "run starting, its row not yet reconciled" | "step finishing" | "gate parking";
 type View = "queue only" | "that run open" | "another run open";
 
-/** The status a queue row shows for a run parked at a gate. */
 const PARKED = "Review";
 
 const seededRun = (key: string) => (server: SeededServer): string => {
@@ -49,23 +44,18 @@ const seededRun = (key: string) => (server: SeededServer): string => {
   if (runId === undefined) throw new Error(`Missing seeded run: ${key}`);
   return runId;
 };
-/** `run` answers the run the event will move, before the page opens; `fire` is the event. */
-/** `shows` is the status the row must show before requests are counted. */
 const EVENTS: Record<RunEvent, { shows?: string; run(server: SeededServer): string; fire(server: SeededServer): string }> = {
   "run starting": { run: seededRun("queuedRun"), fire: server => server.drive.startQueuedRun() },
   "run starting, its row not yet reconciled": { run: seededRun("queuedRun"), fire: server => server.drive.startQueuedRunAheadOfItsRow() },
   "step finishing": { run: seededRun("runningRun"), fire: server => server.drive.finishRunningStep() },
-  // Person Lookup declares no gate: its running run takes the parked-gate lifecycle at a task node.
   "gate parking": { shows: PARKED, run: seededRun("runningRun"), fire: server => server.drive.parkRunningRunAtGate() },
 };
 
 const STREAM = "GET /events/v1";
 
-/** Requests in the quiet window after the event, sorted. The run panel reads from the stream, so every cell is none. */
 const NONE: Record<View, readonly string[]> = { "queue only": [], "that run open": [], "another run open": [] };
 const BASELINE: Record<RunEvent, Partial<Record<View, readonly string[]>>> = {
   "run starting": NONE,
-  // The panel may be ahead of its row; it is shown and the day is not read again.
   "run starting, its row not yet reconciled": NONE,
   "step finishing": NONE,
   "gate parking": NONE,
@@ -99,7 +89,6 @@ for (const event of Object.keys(BASELINE) as RunEvent[]) {
   }
 }
 
-/** The unread count the notification bell names. */
 async function unreadCount(page: Page): Promise<number> {
   const label = await page.getByRole("button", { name: /^Notifications, \d+ unread$/u }).getAttribute("aria-label") ?? "";
   return Number(/(\d+) unread/u.exec(label)?.[1] ?? Number.NaN);
@@ -130,13 +119,15 @@ test("notification row: hovering shows the read toggle and moves nothing", async
   const boxes = () => row.evaluate(node => [node, ...node.querySelectorAll(".notice-title, .notice-age, .notice-detail")].map(part => {
     const box = part.getBoundingClientRect(); return [box.x, box.y, box.width, box.height];
   }));
+  const toggle = row.getByRole("button", { name: /^Mark as (read|unread)$/u });
+  const remove = row.getByRole("button", { name: "Clear notification" });
   await page.mouse.move(0, 0);
-  await expect(row.locator(".notice-action")).toHaveCSS("opacity", "0");
+  await expect(toggle).toHaveCSS("opacity", "0");
+  await expect(remove).toHaveCSS("opacity", "1");
   const resting = await boxes();
   await row.hover();
-  await expect(row.locator(".notice-action")).toHaveCSS("opacity", "1");
+  await expect(toggle).toHaveCSS("opacity", "1");
   expect(await boxes()).toEqual(resting);
-  // The title, the count and the time share one line without overlapping.
   const [title, age] = await Promise.all([row.locator(".notice-title").boundingBox(), row.locator(".notice-age").boundingBox()]);
   expect(title !== null && age !== null && title.x + title.width <= age.x).toBe(true);
 });
@@ -157,7 +148,7 @@ test("notification row: Tab reaches the visible clear control and Enter clears i
   await page.keyboard.press("Tab");
   const clear = row.getByRole("button", { name: "Clear notification" });
   await expect(clear).toBeFocused();
-  await expect(row.locator(".notice-action")).toHaveCSS("opacity", "1");
+  await expect(clear).toHaveCSS("opacity", "1");
   const listedIds = async () => (await (await page.request.get(new URL("/api/v1/notifications", page.url()).href)).json() as { notificationId: string }[]).map(entry => entry.notificationId);
   const before = await listedIds();
   const cleared = await row.getAttribute("data-id");
@@ -172,8 +163,6 @@ test("notification row: Tab reaches the visible clear control and Enter clears i
   expect(after.every(id => before.includes(id))).toBe(true);
 });
 
-// A Work-Study run held at its first read goes on and the executor parks it at the gate the workflow declares.
-// The Work-Study queue holds this one run, so there is no other run to hold open beside it.
 const DECLARED_GATE_BASELINE: Partial<Record<View, readonly string[]>> = {
   "queue only": [],
   "that run open": [],
@@ -198,7 +187,6 @@ for (const view of Object.keys(DECLARED_GATE_BASELINE) as View[]) {
       });
       await Promise.all([dashboard.openRun(runId), handoff]);
     }
-    // The failed workflow-preference save reads Settings back up to 1.5 s apart; it must finish before counting.
     await quiet(page, seen, 2_000);
     seen.length = 0;
 
@@ -211,7 +199,6 @@ for (const view of Object.keys(DECLARED_GATE_BASELINE) as View[]) {
   });
 }
 
-/** Every API and stream request with its query, which {@link watchRequests} drops. */
 function watchRequestsWithQuery(page: Page): string[] {
   const seen: string[] = [];
   page.on("request", request => {
@@ -222,12 +209,8 @@ function watchRequestsWithQuery(page: Page): string[] {
   return seen;
 }
 
-/** The adapters' wait for a landed command's row (`ROW_REVISION_WAIT_MS`) and a margin: a fallback reopen would show inside it. */
 const ROW_WAIT_AND_MARGIN_MS = 6_500;
 
-// A landed command waits for its row on the stream instead of reopening the day. The same seeded command, Continue anyway on
-// a Work-Study run parked at its gate with that run open. Measured on the base adapters (CI run 45384851232, same test): the
-// press opened the stream once, with the run topic, and read the day not at all, as the day rides the stream's snapshot.
 const PRE_CHANGE = { stream: 1, day: 0 };
 const ANSWERED_GATE = { stream: PRE_CHANGE.stream - 1, day: PRE_CHANGE.day };
 scriptedTest("an answered gate: the row arrives on the stream and nothing reopens the day, not even after the fallback wait", async ({ dashboard, failures, page, seeded }) => {
@@ -260,15 +243,12 @@ scriptedTest("an answered gate: the row arrives on the stream and nothing reopen
   expect(seen.filter(entry => entry.startsWith("GET /api/v1/dashboard?day=")).length, "day reads after the press").toBe(ANSWERED_GATE.day);
 });
 
-/** One envelope a run-topic stream received, with its arrival time. */
 interface Received { readonly envelope: DashboardStreamEnvelope; readonly at: number }
 
-/** A second stream that names a run topic, opened with the page's own stream headers. The client does not ask for rows yet. */
 async function openRunTopic(headers: Record<string, string>, baseUrl: string, runId: string) {
   return openStream(headers, baseUrl, `dashboard-day:${SEEDED_DAY},run:${runId}`);
 }
 
-/** A second stream on these topics, opened with the page's own stream headers. */
 async function openStream(headers: Record<string, string>, baseUrl: string, topics: string) {
   const controller = new AbortController();
   const openedAt = performance.now();
@@ -297,7 +277,6 @@ async function openStream(headers: Record<string, string>, baseUrl: string, topi
   return { openedAt, received, close: () => controller.abort() };
 }
 
-/** Resolves once the stream has received nothing for a full quiet window. */
 async function streamQuiet(page: Page, received: readonly Received[]): Promise<void> {
   for (let count = -1; count !== received.length;) {
     count = received.length;
@@ -305,11 +284,9 @@ async function streamQuiet(page: Page, received: readonly Received[]): Promise<v
   }
 }
 
-/** `type` and, for envelopes that carry rows, the panel state of each row. */
 function shapeOf({ envelope }: Received): string {
   if (envelope.type !== "change" && envelope.type !== "snapshot") return envelope.type;
   const day = envelope.type === "change" && envelope.day !== undefined ? "+day" : "";
-  // The notification-status row rides every snapshot; the shapes below name the run panel only.
   return `${envelope.type}${day}[${envelope.rows.flatMap(row => row.model === "run-panel" ? [row.value.state] : []).join(",")}]`;
 }
 
@@ -320,9 +297,7 @@ function recordMs(testInfo: TestInfo, type: string, ms: number): void {
 
 type TopicView = "that run on the topic" | "another run on the topic";
 
-/** Envelopes a `run:<id>` connection receives after the event. Each row is read by the routes' own queries. */
 const TOPIC_BASELINE: Partial<Record<RunEvent, Record<TopicView, readonly string[]>>> = {
-  // The claim log refreshes the subscribed panel; the authority commit refreshes the day.
   "run starting": {
     "that run on the topic": ["change[available]", "snapshot[available]"],
     "another run on the topic": ["snapshot[available]"],
@@ -436,7 +411,6 @@ test("the open-gate run's refusal shows from the stream, with no run read and no
   expect(seen, "the queue keeps updating and the refused panel reads nothing").toEqual([]);
 });
 
-/** Ordinary settings save for real on this server, and each commit's settings row rides the stream. */
 const settingsTest = test.extend<{ seeded: SeededServer }>({
   // eslint-disable-next-line no-empty-pattern -- Playwright parses fixture dependencies from this pattern.
   seeded: async ({}, use) => {
@@ -449,9 +423,6 @@ const settingsTest = test.extend<{ seeded: SeededServer }>({
   },
 });
 
-/** Requests one settings switch press makes, sorted. Measured on the implementation base (CI run 45395467633, these tests on the
- * previous readback): 2 for each, the command and a re-read of Settings. The readback now joins the reply to the stream's row.
- * Readiness is not shown on the Settings page, so a setting it depends on reads no preflight here. */
 const SETTING_SAVES: Record<string, readonly string[]> = {
   Animations: ["POST /api/v1/commands"],
   "Prevent sleep while running": ["POST /api/v1/commands"],
@@ -495,7 +466,6 @@ for (const [label, expected] of Object.entries(SETTING_SAVES)) {
 
     const refusedAt = stream.received.length;
     const patch = { "preferences.preventSleepWhileRunning": { set: true } };
-    // A stale revision is refused; the server answers it as an error, which is the point.
     await seededRequestOver(seeded.baseUrl)("/api/v1/commands", { commandId: randomUUID(), requestedAt: SEEDED_NOW, requestedBy: "local-operator",
       source: "settings-surface", family: "settings", type: "apply-settings", target: { expectedRevision: 999 },
       payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch } }).catch(() => undefined);
