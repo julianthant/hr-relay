@@ -3,7 +3,7 @@ import { describe, it } from "vitest";
 import type { buildRunDetail } from "../../../../../src/backend/runs/queries/run-detail.js";
 import { defineRunDetailLaneRead } from "../../../../../src/backend/runs/queries/run-detail/read-lane.js";
 import type { RunDetailQueryDeps } from "../../../../../src/backend/runs/queries/run-detail-types.js";
-import type { WorkerStopReason } from "../../../../../src/backend/runtime/workers/worker-messages.js";
+import { WorkerStopReasonSchema, type WorkerStopReason } from "../../../../../src/backend/runtime/workers/worker-messages.js";
 import type { WorkerMemberView } from "../../../../../src/backend/runtime/workers/worker-pool.js";
 import type { LaneReadContext } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { WorkerSlotRecordSchema, workerPoolMember } from "../../../../../src/models/run/worker-slot.js";
@@ -35,5 +35,9 @@ function readDetail(workers: readonly WorkerMemberView[]): unknown {
 describe("the run-detail lane read while a worker has exited", () => {
   it("serves the run's detail after its worker exits for idle at the review gate", () => {
     assert.deepEqual(readDetail([stoppedWorker("idle")]), { state: "served", body: JSON.stringify(served) });
+  });
+
+  it.each(WorkerStopReasonSchema.options)("serves the run's detail after a worker stops for %s", reason => {
+    assert.deepEqual(readDetail([stoppedWorker(reason)]), { state: "served", body: JSON.stringify(served) });
   });
 });
