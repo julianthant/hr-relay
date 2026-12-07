@@ -6,7 +6,6 @@ import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../.
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { createLaneNotificationSourceReader, NOTIFICATION_SOURCE_TABLES, readNotificationSources, scanNotificationSources } from "../../../../../src/backend/app/composition/dashboard/notification-sources.js";
 import { createTrustNotifications } from "../../../../../src/backend/app/composition/dashboard/notifications.js";
-import { RunRecordService } from "../../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { createNotificationObserver } from "../../../../../src/backend/runs/notifications/observation.js";
 import type { RunRecord } from "../../../../../src/models/run/record.js";
 import { sequentialIdFactory } from "../../../../support/fixtures/phase1f-run-fixtures.js";
@@ -59,7 +58,7 @@ describe("canonical notification producers", () => {
     try {
       seedRun(f, runRecordOf({ seed: 1, lifecycle: { state: "parked-gate", gateId: "confirm", parkedAt: f.clock.now().toISOString(), resumeAt: "collect" } }));
       let fail = true, healthReads = 0, reads = 0;
-      const observer = createNotificationObserver({ read: () => ++reads === 1 ? readNotificationSources(f.db, f.reader) : { observations: [], diagnostics: [] }, health: async () => { healthReads += 1; }, inbox: { publish: async (event, source) => { if (fail) throw new Error("private publication error"); return f.inbox.publish(event, source); } } });
+      const observer = createNotificationObserver({ read: () => ++reads === 1 ? readNotificationSources(f.db) : { observations: [], diagnostics: [] }, health: async () => { healthReads += 1; }, inbox: { publish: async (event, source) => { if (fail) throw new Error("private publication error"); return f.inbox.publish(event, source); } } });
       await observer.observe(); expect(observer.status()).toEqual({ state: "failed", code: "NOTIFICATION_OBSERVATION_FAILED", pending: 1 }); expect(healthReads).toBe(1);
       fail = false; await observer.observe(); await observer.observe();
       expect(observer.status()).toEqual({ state: "ready", pending: 0 }); expect(f.inbox.list("local-operator")[0].count).toBe(1);
@@ -70,15 +69,11 @@ describe("canonical notification producers", () => {
     const f = await fixture();
     try {
       seedRun(f, runRecordOf({ seed: 1, lifecycle: { state: "parked-gate", gateId: "confirm", parkedAt: f.clock.now().toISOString(), resumeAt: "collect" } }));
-      const list = vi.spyOn(f.reader, "list");
-      const first = readNotificationSources(f.db, f.reader);
-      const reads = list.mock.calls.length;
+      const first = readNotificationSources(f.db);
       expect(first.observations).toHaveLength(1);
-      expect(readNotificationSources(f.db, f.reader)).toEqual({ observations: [], diagnostics: first.diagnostics });
-      expect(list).toHaveBeenCalledTimes(reads);
+      expect(readNotificationSources(f.db)).toEqual({ observations: [], diagnostics: first.diagnostics });
       seedRun(f, runRecordOf({ seed: 2, lifecycle: { state: "parked-gate", gateId: "confirm", parkedAt: f.clock.now().toISOString(), resumeAt: "collect" } }));
-      expect(readNotificationSources(f.db, f.reader).observations).toHaveLength(2);
-      expect(list.mock.calls.length).toBeGreaterThan(reads);
+      expect(readNotificationSources(f.db).observations).toHaveLength(2);
     } finally { await f.close(); }
   });
   it("reuses the scan across its own health writes and unrelated generation changes", async () => {
@@ -86,36 +81,13 @@ describe("canonical notification producers", () => {
     try {
       seedRun(f, runRecordOf({ seed: 1, lifecycle: { state: "parked-gate", gateId: "confirm",
         parkedAt: f.clock.now().toISOString(), resumeAt: "collect" } }));
-      const list = vi.spyOn(f.reader, "list");
-      expect(readNotificationSources(f.db, f.reader).observations).toHaveLength(1);
+      expect(readNotificationSources(f.db).observations).toHaveLength(1);
       const generation = f.db.getMeta().authorityGeneration;
       const now = f.clock.now().toISOString();
       f.db.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false,
         occurrence: 0, observedAt: now, createdAt: now, samples: [] }));
       expect(f.db.getMeta().authorityGeneration).toBeGreaterThan(generation);
-      expect(readNotificationSources(f.db, f.reader)).toEqual({ observations: [], diagnostics: [] });
-      expect(list).toHaveBeenCalledTimes(1);
-    } finally { await f.close(); }
-  });
-  it("fails the whole scan if a later canonical page refuses its cursor and starts over on the next tick", async () => {
-    const f = await fixture();
-    try {
-      for (const seed of [1, 2]) seedRun(f, runRecordOf({ seed, lifecycle: { state: "parked-gate", gateId: "confirm",
-        parkedAt: f.clock.now().toISOString(), resumeAt: "collect" } }));
-      const list = f.reader.list.bind(f.reader);
-      const expected = list({ disposition: "live", limit: 2 });
-      if (expected.state !== "listed") throw new Error("fixture run list refused");
-      const pages = vi.spyOn(f.reader, "list")
-        .mockImplementationOnce(input => list({ ...input, limit: 1 }))
-        .mockImplementationOnce(input => {
-          if (input.cursor === undefined) throw new Error("fixture expected a continuation cursor");
-          return list({ ...input, cursor: { ...input.cursor, generation: input.cursor.generation + 1 } });
-        });
-      expect(() => readNotificationSources(f.db, f.reader)).toThrow("notification-scan-cursor-stale");
-      expect(pages).toHaveBeenCalledTimes(2);
-      expect(readNotificationSources(f.db, f.reader).observations.map(item => item.event)).toEqual(
-        expected.rows.map(run => ({ kind: "gate-opened", runId: run.envelope.runId, workflowId: run.envelope.workflow, gateId: "confirm" })),
-      );
+      expect(readNotificationSources(f.db)).toEqual({ observations: [], diagnostics: [] });
     } finally { await f.close(); }
   });
   it("reuses the lane scan after an unrelated commit and delivers an intervening publication in failure order", async () => {
@@ -151,35 +123,26 @@ describe("canonical notification producers", () => {
       } finally { await lanes.close(); }
     } finally { await f.close(); }
   });
-  it("rebinds the canonical run cursor after a proved unrelated commit between scan pages", async () => {
+  it("pages the scan source runs across a proved unrelated commit between scan pages", async () => {
     const f = await fixture();
     try {
       const now = f.clock.now().toISOString();
       for (let seed = 1; seed <= 15; seed++) seedRun(f, runRecordOf({ seed, lifecycle: { state: "parked-gate", gateId: "confirm", parkedAt: now, resumeAt: "collect" } }));
       let elapsed = 0;
-      const list = vi.fn((input: Parameters<typeof f.reader.list>[0]) => {
-        elapsed += 8;
-        return f.reader.list(input);
-      });
-      const scan = scanNotificationSources(f.db, { list }, true, { monotonicMs: () => elapsed });
+      const scan = scanNotificationSources(f.db, true, { monotonicMs: () => elapsed += 8 });
       const before = f.db.withAuthorityReadSnapshot(() => {
         expect(scan.next().done).toBe(false);
         return f.db.changes.capturedChangeKey();
       });
-      expect(list).toHaveBeenCalledTimes(1);
       f.db.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false,
         occurrence: 0, observedAt: now, createdAt: now, samples: [] }));
-      let generation = 0;
       const advance = () => f.db.withAuthorityReadSnapshot(() => {
         expect(f.db.changes.readChangeInterval(before.changeLogSeq, NOTIFICATION_SOURCE_TABLES).clear).toBe(true);
-        generation = f.db.getMeta().authorityGeneration;
         return scan.next();
       });
       let next = advance();
       while (!next.done) next = advance();
       expect(next.value.observations).toHaveLength(15);
-      expect(list).toHaveBeenCalledTimes(2);
-      expect(list.mock.calls[1][0].cursor?.generation).toBe(generation);
     } finally { await f.close(); }
   });
   it("measures the G2-4 lane scenario with real seeded evidence and a queued interactive read", async () => {
@@ -188,7 +151,7 @@ describe("canonical notification producers", () => {
       failRun(f, 1, "REPEATED_TEST_FAILURE");
       const { run } = seedPersonLookupExitRun(f.db);
       f.db.authority.evidenceReceipts.insert(receiptOf(run, 3));
-      const [failed] = readNotificationSources(f.db, f.reader).observations.filter(item => item.event.kind === "run-failed");
+      const [failed] = readNotificationSources(f.db).observations.filter(item => item.event.kind === "run-failed");
       if (failed === undefined) throw new Error("fixture failure observation missing");
       await f.inbox.publish(failed.event, failed.source);
 
@@ -206,10 +169,10 @@ describe("canonical notification producers", () => {
     try {
       for (let seed = 10; seed <= 12; seed += 1) {
         failRun(f, seed, "REPEATED_TEST_FAILURE");
-        const before = readNotificationSources(f.db, f.reader);
+        const before = readNotificationSources(f.db);
         expect(before.observations.filter(item => item.event.kind === "repeating-failure")).toHaveLength(seed === 12 ? 1 : 0);
         for (const item of before.observations) await f.inbox.publish(item.event, item.source);
-        expect(readNotificationSources(f.db, f.reader)).toEqual(before);
+        expect(readNotificationSources(f.db)).toEqual(before);
       }
       const beforeRestart = f.inbox.list("local-operator");
       await createTrustNotifications({ database: f.db, clock: f.clock, ids: sequentialIdFactory("b"), reader: f.reader }).observer.observe();
@@ -222,12 +185,12 @@ describe("canonical notification producers", () => {
     try {
       for (let n = 1; n <= 4; n += 1) {
         failRun(f, n, "SUBJECT_MISMATCH");
-        const rows = readNotificationSources(f.db, f.reader).observations;
+        const rows = readNotificationSources(f.db).observations;
         expect(rows.filter(row => row.event.kind === "repeating-failure")).toHaveLength(Math.max(0, n - 2));
         for (const row of rows) await f.inbox.publish(row.event, row.source);
       }
       const rows = f.inbox.list("local-operator"); expect(rows.find(row => row.trigger === "repeating")?.count).toBe(2);
-      for (const row of readNotificationSources(f.db, f.reader).observations) await f.inbox.publish(row.event, row.source);
+      for (const row of readNotificationSources(f.db).observations) await f.inbox.publish(row.event, row.source);
       expect(f.inbox.list("local-operator").find(row => row.trigger === "repeating")?.count).toBe(2);
       expect(JSON.stringify(rows)).not.toContain(failureRecordOf({ seed: 1, code: "SUBJECT_MISMATCH" }).summary);
     } finally { await f.close(); }
@@ -236,11 +199,11 @@ describe("canonical notification producers", () => {
     const f = await fixture();
     try {
       failRun(f, 3, "SUBJECT_MISMATCH");
-      const [mismatch] = readNotificationSources(f.db, f.reader).observations;
+      const [mismatch] = readNotificationSources(f.db).observations;
       if (mismatch?.event.kind !== "subject-mismatch") throw new Error("fixture mismatch observation missing");
       const { kind: _kind, ...shared } = mismatch.event;
       await f.inbox.publish({ kind: "run-failed", ...shared, code: "SUBJECT_MISMATCH" }, { identity: sha256Hex(`notification-occurrence:run-failed:${mismatch.event.failureId}`), occurredAt: mismatch.source.occurredAt });
-      const upgraded = readNotificationSources(f.db, f.reader);
+      const upgraded = readNotificationSources(f.db);
       expect(upgraded.observations.map(row => row.event.kind)).toEqual(["run-failed"]);
       for (const row of upgraded.observations) await f.inbox.publish(row.event, row.source);
       expect(f.inbox.list("local-operator")).toHaveLength(1);
@@ -252,19 +215,19 @@ describe("canonical notification producers", () => {
       const queued = seedRun(f, runRecordOf({ seed: 5 }));
       expect(testRunService(f.db, f.clock).transition({ commandId: id(5), runId: queued.envelope.runId, expectedVersion: queued.version,
         lifecycle: { state: "terminal", outcome: "cancelled", endedAt: f.clock.now().toISOString() } }).state).toBe("applied");
-      expect(readNotificationSources(f.db, f.reader).observations).toEqual([]);
+      expect(readNotificationSources(f.db).observations).toEqual([]);
       failRun(f, 6, "SUBJECT_MISMATCH");
-      for (const row of readNotificationSources(f.db, f.reader).observations) await f.inbox.publish(row.event, row.source);
+      for (const row of readNotificationSources(f.db).observations) await f.inbox.publish(row.event, row.source);
       expect(f.inbox.list("local-operator").map(row => row.trigger)).toEqual(["failed"]);
     } finally { await f.close(); }
   });
   it("publishes only verified canonical receipts and refuses mismatched evidence", async () => {
     const f = await fixture();
     try {
-      expect(readNotificationSources(f.db, f.reader).observations).toEqual([]);
+      expect(readNotificationSources(f.db).observations).toEqual([]);
       const { run } = seedPersonLookupExitRun(f.db);
       f.db.authority.evidenceReceipts.insert(receiptOf(run, 1));
-      expect(readNotificationSources(f.db, f.reader).observations.map(row => row.event.kind)).toEqual(["verified-done"]);
+      expect(readNotificationSources(f.db).observations.map(row => row.event.kind)).toEqual(["verified-done"]);
     } finally { await f.close(); }
   });
   it("reads retained native failures and receipts across reopen without replay", async () => {
@@ -273,16 +236,15 @@ describe("canonical notification producers", () => {
       const { run } = seedPersonLookupExitRun(f.db);
       f.db.authority.evidenceReceipts.insert(receiptOf(run, 3));
       failRun(f, 3, "SUBJECT_MISMATCH");
-      const before = readNotificationSources(f.db, f.reader);
+      const before = readNotificationSources(f.db);
       expect(before.observations.map(row => row.event.kind)).toEqual(["verified-done", "subject-mismatch"]);
       for (const row of before.observations) await f.inbox.publish(row.event, row.source);
       const rows = f.inbox.list("local-operator");
       const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "notification-reopen" }, f.clock);
       try {
-        const reader = new RunRecordService({ database: reopened, clock: f.clock, ids: sequentialIdFactory("e"), publishQueued: () => {} });
-        expect(readNotificationSources(reopened, reader)).toEqual(before);
+        expect(readNotificationSources(reopened)).toEqual(before);
       } finally { reopened.close(); }
-      const after = readNotificationSources(f.db, f.reader);
+      const after = readNotificationSources(f.db);
       expect(after).toEqual(before);
       for (const row of after.observations) await f.inbox.publish(row.event, row.source);
       expect(f.inbox.list("local-operator")).toEqual(rows);
@@ -294,7 +256,7 @@ describe("canonical notification producers", () => {
       if (kind === "dry-run") {
         const { run } = seedPersonLookupExitRun(f.db, { dryRun: true });
         f.db.authority.evidenceReceipts.insert(receiptOf(run, 4));
-        expect(readNotificationSources(f.db, f.reader).observations).toEqual([]);
+        expect(readNotificationSources(f.db).observations).toEqual([]);
       } else {
         const run = kind === "missing" ? seedRun(f, runRecordOf({ seed: 4, lifecycle: { state: "queued" } })) : seedPersonLookupExitRun(f.db).run;
         if (kind === "missing") {
@@ -310,8 +272,8 @@ describe("canonical notification producers", () => {
           if (kind === "corrupt") expect(() => f.db.authority.evidenceReceipts.insert(receipt)).toThrow();
           else f.db.authority.evidenceReceipts.insert(receipt);
         }
-        if (kind === "mismatch") expect(() => readNotificationSources(f.db, f.reader)).toThrow(/NOTIFICATION_RECEIPT_IDENTITY_MISMATCH/);
-        else expect(readNotificationSources(f.db, f.reader).observations).toEqual([]);
+        if (kind === "mismatch") expect(() => readNotificationSources(f.db)).toThrow(/NOTIFICATION_RECEIPT_IDENTITY_MISMATCH/);
+        else expect(readNotificationSources(f.db).observations).toEqual([]);
         expect(f.inbox.list("local-operator")).toEqual([]);
       }
     } finally { await f.close(); }
@@ -327,12 +289,12 @@ it("reports a real successful run's missing completion receipt through observer 
     expect(f.db.authority.runResults.get(run.envelope.runId)).toBeDefined();
     expect(f.db.authority.evidenceReceipts.listByRun(run.envelope.runId)).toEqual([]);
     const before = f.db.getMeta();
-    const first = readNotificationSources(f.db, f.reader);
+    const first = readNotificationSources(f.db);
     expect.soft(first).toEqual({ observations: [], diagnostics: ["NOTIFICATION_RECEIPT_MISSING"] });
-    expect(readNotificationSources(f.db, f.reader)).toEqual(first);
+    expect(readNotificationSources(f.db)).toEqual(first);
     expect(f.db.getMeta()).toEqual(before);
     expect(f.db.authority.evidenceReceipts.listByRun(run.envelope.runId)).toEqual([]);
-    const observer = createNotificationObserver({ read: () => readNotificationSources(f.db, f.reader), inbox: f.inbox, health: async () => undefined });
+    const observer = createNotificationObserver({ read: () => readNotificationSources(f.db), inbox: f.inbox, health: async () => undefined });
     try {
       await observer.observe();
       expect.soft(observer.status()).toEqual({ state: "failed", code: "NOTIFICATION_RECEIPT_MISSING", pending: 1 });
@@ -344,7 +306,7 @@ it("reports a real successful run's missing completion receipt through observer 
       expect(observer.status()).toEqual({ state: "ready", pending: 0 });
       expect(f.inbox.list("local-operator").map(row => row.trigger)).toEqual(["verified-done"]);
       const settled = f.db.getMeta();
-      expect(readNotificationSources(f.db, f.reader).diagnostics).toEqual([]);
+      expect(readNotificationSources(f.db).diagnostics).toEqual([]);
       expect(f.db.getMeta()).toEqual(settled);
     } finally { await observer.stop(); }
   } finally { await f.close(); }
@@ -358,7 +320,7 @@ it("does not report a missing completion receipt for queued or dry-run success",
     expect(f.db.authority.evidenceReceipts.listByRun(queued.envelope.runId)).toEqual([]);
     expect(f.db.authority.evidenceReceipts.listByRun(run.envelope.runId)).toEqual([]);
     const before = f.db.getMeta();
-    expect(readNotificationSources(f.db, f.reader)).toEqual({ observations: [], diagnostics: [] });
+    expect(readNotificationSources(f.db)).toEqual({ observations: [], diagnostics: [] });
     expect(f.db.getMeta()).toEqual(before);
   } finally { await f.close(); }
 });

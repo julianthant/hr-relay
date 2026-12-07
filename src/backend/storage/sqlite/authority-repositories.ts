@@ -211,7 +211,6 @@ export interface AuthorityLifecycleHooks {
 
 export type SlowOperationHook = (operation: Readonly<{ name: string; durationMs: number }>) => void;
 
-
 type RunCheckpointRepository = Readonly<{
   insert(input: unknown): ImmutableInsertResult<RunCheckpointRecord>;
   get(...key: [workflowId: string, itemId: string, nodeId: string, attempt: number, claimGeneration: number, runId?: string]): RunCheckpointRecord | undefined;
@@ -265,6 +264,7 @@ export type RunRepository = Readonly<{
   listActiveOwners(workflow: string): readonly Readonly<{ workerId: string; runId: string }>[];
   listPage(input: Readonly<{ workflow?: string; offset: number; limit: number }>): readonly RunRecord[];
   listNonTerminal(): readonly RunRecord[];
+  listNotificationSourcePage(input: Readonly<{ offset: number; limit: number }>): readonly RunRecord[];
   countByTerminal(): Readonly<{ finished: number; active: number }>;
 
   listCurrentByWorkflow(workflow: string): readonly RunRecord[];
