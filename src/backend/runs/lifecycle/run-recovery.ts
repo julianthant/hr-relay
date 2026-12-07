@@ -16,7 +16,7 @@ import {
 import { currentBuildId } from "../../runtime/build-id.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import { prepareDelegationRetry } from "../../storage/sqlite/delegation-authority.js";
+import { prepareDelegationRetry } from "../../storage/sqlite/delegation-retry-authority.js";
 import { DelegationRetryRequestSchema } from "../../storage/sqlite/delegation-contracts.js";
 import { finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";

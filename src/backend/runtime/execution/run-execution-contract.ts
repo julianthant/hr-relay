@@ -1,4 +1,4 @@
-import type { delegationAccountingExecution } from "../../storage/sqlite/delegation-authority.js";
+import type { delegationAccountingExecution } from "../../storage/sqlite/delegation-retry-authority.js";
 import type { EvidenceSchemaReader } from "../../../models/storage/evidence-schema-admission.js";
 import type { RunClaimToken } from "../../../models/run/worker.js";
 import type { GateSourceRuntime } from "../gates/gate-source-runtime.js";

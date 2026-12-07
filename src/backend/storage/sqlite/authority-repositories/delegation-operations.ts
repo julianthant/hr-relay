@@ -1,9 +1,11 @@
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import {
-  assertDelegationReplacement, authenticateCancellationSource, authenticateDelegationDependency, authenticateDelegationGroup, childTerminalSettlement, currentDelegationManifests,
-  delegationEdgeForChild, lifecycleChildEdge, prepareDelegationRetry, readDelegationCancellation, readDelegationEvidence, readDelegationReadiness,
-  readDelegationWait, readDelegationWaitState, readQueueParents, retainedDelegationManifests,
+  authenticateCancellationSource, authenticateDelegationDependency, authenticateDelegationGroup, currentDelegationManifests, delegationEdgeForChild,
+  lifecycleChildEdge, readDelegationCancellation, readDelegationEvidence, readDelegationReadiness, readDelegationWait, readDelegationWaitState,
+  readQueueParents, retainedDelegationManifests,
 } from "../delegation-authority.js";
+import { prepareDelegationRetry } from "../delegation-retry-authority.js";
+import { assertDelegationReplacement, childTerminalSettlement } from "../delegation-retry-lineage.js";
 import { admitDelegationRefresh, settleDelegationRefresh } from "../delegation-refresh.js";
 import { AuthenticatedRunContinuation, continuationDelegationGroups } from "../run-continuation-delegation.js";
 import type { AuthorityDelegationOperations } from "./connection.js";
