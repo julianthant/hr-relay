@@ -173,7 +173,7 @@ const pastCapReportSchema = z.object({
 const pastCapInputSchema = z.object({ root: z.string().min(1), reports: z.array(pastCapReportSchema) });
 export function readPastCapReports(dir: string): unknown[] {
   return readdirSync(dir, { recursive: true, encoding: "utf8" }).filter(name => name.endsWith(".json"))
-    .map(name => JSON.parse(readFileSync(join(dir, name), "utf8")));
+    .map((name): unknown => JSON.parse(readFileSync(join(dir, name), "utf8")));
 }
 export function pastCapFailures(input: unknown): { file: string; message: string }[] {
   const { root, reports } = pastCapInputSchema.parse(input);

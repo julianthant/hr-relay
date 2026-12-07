@@ -20,8 +20,6 @@ const globalInputs = [
 const workflowExplorerTest = /^tests\/backend\/transports\/http\/routes\/explorer\.[^/]+\.integration\.test\.ts$/u;
 const workflowFacts = "src/backend/assistant/plugins/workflows/facts.json";
 const workflowFactsTest = "tests/backend/assistant/plugins/workflows/facts.integration.test.ts";
-// Predecessor-schema, table-inventory and run-state fact tests pin the authority schema, so they break on actor-source,
-// run-search or run-state fact changes many imports away.
 const schemaSources = new Set([
   "src/backend/storage/sqlite/authority-inspection.ts",
   "src/backend/storage/sqlite/migrations.ts",
@@ -54,7 +52,6 @@ const excludedTests = new Set([...NATIVE_FILES, ...SERIAL_FILES, ...SERIAL_STORA
 type FileTree = ReadonlyMap<string, string>;
 type Importers = ReadonlyMap<string, readonly string[]>;
 
-// Queue, Run Detail, stream and summary tests read run state through shared harnesses; rank them first so the shard limit keeps them.
 const runStateSources = new Set([
   "src/backend/runs/projections/run-queue-projection.ts",
   "src/backend/runs/projections/run-state-presentation.ts",
@@ -85,7 +82,6 @@ const runStateProjectionTests = [
 
 export type AffectedTestsPlan = {
   core: boolean;
-  // Count before the task shard limit, so replay can measure the full workload.
   shardCount: number;
   shards: string[][];
   pastCap: string[];
@@ -263,11 +259,9 @@ export function createAffectedTestsPlanner(root: string): (base: string, head: s
     if (changed.includes("src/backend/storage/sqlite/emergency-contact-filing-retry.ts")) {
       distances.set("tests/workflows/emergency-contact/workflow.stop-during-filing.integration.test.ts", 0);
     }
-    // Explorer and committed-facts tests assert whole workflow definitions but import them many hops away; rank them first so the shard limit keeps them.
     if (changed.some(file => file.startsWith("src/workflows/"))) {
       for (const file of files.keys()) if (workflowExplorerTest.test(file) || file === workflowFactsTest) distances.set(file, 0);
     }
-    // The facts test reads the committed file from disk, so no import edge selects it.
     if (changed.includes(workflowFacts) && files.has(workflowFactsTest)) distances.set(workflowFactsTest, 0);
     if (changed.some(file => schemaSources.has(file))) {
       for (const file of schemaPredecessorTests) if (files.has(file)) distances.set(file, 0);
