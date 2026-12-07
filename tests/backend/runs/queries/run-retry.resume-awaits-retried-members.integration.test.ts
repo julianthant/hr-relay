@@ -62,9 +62,12 @@ it("drops the retry wait reason while a Stop waits on the claimed retried member
   const { f, command, middleId, projection } = await pausedParentWithRetriedMember();
   const retried = f.database.authority.runs.listChildren(middleId).find(child => child.lifecycle.state !== "terminal"); assert.ok(retried);
   const descriptor = f.modules.find(module => module.descriptor.id === f.run.envelope.workflow)?.descriptor; assert.ok(descriptor);
-  const ports = testWorkerPorts(f.database, f.clock, { path: f.path, descriptor, poolIndex: 1 });
+  testWorkerPorts(f.database, f.clock, { path: f.path, descriptor, poolIndex: 1 });
   const { workerId } = testWorkerLifetime(f.database, descriptor.id, 1);
-  const claimed = ports.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId });
+  const runtime = f.database.authority.runtimeConfig.get(); assert.ok(runtime);
+  const claimed = f.execution.lifecycle.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId, runtimeConfig: {
+    generation: runtime.generation, settingsRevision: runtime.settingsRevision,
+    settingsFingerprint: runtime.settingsFingerprint, configFingerprint: runtime.configFingerprint } });
   assert.ok(claimed.state === "applied" && "run" in claimed);
   assert.equal(claimed.run.envelope.runId, retried.envelope.runId);
   assert.equal(command("cancel", middleId).state, "applied");
