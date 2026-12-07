@@ -141,8 +141,6 @@ type SettingsCurrentRepository = Readonly<{
   advance(input: unknown): SettingsCurrentRecord;
 }>;
 
-
-
 type DependencyRepository = Readonly<{
   authenticateGroup(manifest: DelegationManifest): ReturnType<typeof authenticateDelegationGroup>;
   snapshotMemo(repositories: AuthorityRepositories): DelegationAuthenticationMemo | undefined;
@@ -293,6 +291,7 @@ export type RunRepository = Readonly<{
 type FailureRepository = Readonly<{
   get(failureId: string): FailureRecord | undefined;
   listByRun(runId: string): readonly FailureRecord[];
+  listByRuns(runIds: readonly string[]): ReadonlyMap<string, readonly FailureRecord[]>;
   listByFingerprint(fingerprint: string): readonly FailureRecord[];
   countByFingerprint(fingerprint: string): number;
 }>;
@@ -315,6 +314,7 @@ type EvidenceReceiptRepository = Readonly<{
   insert(input: unknown): ImmutableInsertResult<RunEvidenceReceipt>;
   get(receiptId: string): RunEvidenceReceipt | undefined;
   findByRun(runId: string): RunEvidenceReceipt | undefined;
+  findByRuns(runIds: readonly string[]): ReadonlyMap<string, RunEvidenceReceipt>;
   listByRun(runId: string): readonly RunEvidenceReceipt[];
 }>;
 

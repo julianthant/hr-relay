@@ -89,6 +89,18 @@ function listFailures(connection: OutcomeConnection, sql: string, parameter: str
   return Object.freeze(rows.map((row) => connection.parseNativeRow("run_failures",row,FailureRecordSchema)));
 }
 
+function listFailuresByRuns(connection: OutcomeConnection, runIds: readonly string[]): ReadonlyMap<string, readonly FailureRecord[]> {
+  const grouped = new Map<string, FailureRecord[]>();
+  if (runIds.length === 0) return grouped;
+  const rows = connection.prepare("SELECT * FROM run_failures WHERE run_id IN (SELECT value FROM json_each(?)) ORDER BY created_at, id")
+    .all(JSON.stringify(runIds.map(runId => RunIdSchema.parse(runId))));
+  for (const row of rows) {
+    const failure = connection.parseNativeRow("run_failures", row, FailureRecordSchema);
+    grouped.set(failure.runId, [...grouped.get(failure.runId) ?? [], failure]);
+  }
+  return grouped;
+}
+
 function createFailureRepository(connection: OutcomeConnection): AuthorityRepositories["failures"] {
   return Object.freeze({
     get: (failureId: string) => connection.readRecord("run_failures", failureId, FailureRecordSchema),
@@ -96,6 +108,7 @@ function createFailureRepository(connection: OutcomeConnection): AuthorityReposi
       "SELECT * FROM run_failures WHERE run_id = ? ORDER BY created_at, id",
       RunIdSchema.parse(runId),
     ),
+    listByRuns: (runIds: readonly string[]) => listFailuresByRuns(connection, runIds),
     listByFingerprint: (fingerprint: string) => listFailures(connection,
       "SELECT * FROM run_failures WHERE fingerprint = ? ORDER BY created_at, id",
       FailureFingerprintSchema.parse(fingerprint),

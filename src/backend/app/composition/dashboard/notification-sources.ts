@@ -59,9 +59,12 @@ export function* scanNotificationSources(database: AuthorityDatabase, reader: Pi
     const page = reader.list({ disposition: "live", limit: unpublishedOnly ? 12 : 1000, ...(cursor === undefined ? {} : { cursor }) });
     if (page.state === "refused") throw new Error("notification-scan-cursor-stale");
     yield* yieldIfDue();
+    const runIds = page.rows.map(run => run.envelope.runId);
+    const pageFailures = database.authority.failures.listByRuns(runIds);
+    const pageReceipts = database.authority.evidenceReceipts.findByRuns(runIds);
     for (const run of page.rows) {
-      for (const failure of database.authority.failures.listByRun(run.envelope.runId)) consumeFailure(failure, run);
-      const receipt = database.authority.evidenceReceipts.findByRun(run.envelope.runId);
+      for (const failure of pageFailures.get(run.envelope.runId) ?? []) consumeFailure(failure, run);
+      const receipt = pageReceipts.get(run.envelope.runId);
       if (receipt !== undefined) consumeReceipt(receipt, run);
       const state = run.lifecycle;
       if (!run.envelope.dryRun && state.state === "terminal" && state.outcome === "done" && receipt === undefined) diagnostics.push("NOTIFICATION_RECEIPT_MISSING");

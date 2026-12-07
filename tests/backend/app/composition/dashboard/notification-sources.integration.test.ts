@@ -363,6 +363,23 @@ it("does not report a missing completion receipt for queued or dry-run success",
   } finally { await f.close(); }
 });
 
+it("batched failure and receipt reads match the per-run reads", async () => {
+  const f = await fixture();
+  try {
+    const queued = seedRun(f, runRecordOf({ seed: 92, lifecycle: { state: "queued" } }));
+    const { run } = seedPersonLookupExitRun(f.db);
+    f.db.authority.evidenceReceipts.insert(receiptOf(run, 6));
+    const ids = [queued.envelope.runId, run.envelope.runId];
+    const receipts = f.db.authority.evidenceReceipts.findByRuns(ids);
+    expect([...receipts.keys()]).toEqual([run.envelope.runId]);
+    expect(receipts.get(run.envelope.runId)).toEqual(f.db.authority.evidenceReceipts.findByRun(run.envelope.runId));
+    expect(f.db.authority.evidenceReceipts.findByRuns([])).toEqual(new Map());
+    const failures = f.db.authority.failures.listByRuns(ids);
+    for (const id of ids) expect(failures.get(id) ?? []).toEqual(f.db.authority.failures.listByRun(id));
+    expect(f.db.authority.failures.listByRuns([])).toEqual(new Map());
+  } finally { await f.close(); }
+});
+
 it("publishes through the real app lane entry in built-bundle dashboard composition", async () => {
   const world = createDashboardPortTestWorld(() => {}, () => {});
   const clock = manualClock(new Date("2026-09-10T20:00:00.000Z"));
