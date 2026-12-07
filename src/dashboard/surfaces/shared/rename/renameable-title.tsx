@@ -1,4 +1,4 @@
-import { useRef, useState, type HTMLAttributes } from "react";
+import { useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 import { Input } from "../../../ds/ui.js";
 import { cn } from "../../../lib/utils.js";
 
@@ -9,11 +9,13 @@ export function RenameableTitle({
   heading = false,
   className,
   inputClassName,
+  children,
   ...props
 }: Omit<HTMLAttributes<HTMLElement>, "onDoubleClick"> & {
   name: string;
   onRename?: (name: string) => void;
   heading?: boolean;
+  children?: ReactNode;
   inputClassName?: string;
 }) {
   const [draft, setDraft] = useState<string>();
@@ -61,7 +63,7 @@ export function RenameableTitle({
         setDraft(name);
       }}
     >
-      {name}
+      {children ?? name}
     </Tag>
   );
 }
