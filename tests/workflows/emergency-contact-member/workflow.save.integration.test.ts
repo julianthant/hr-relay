@@ -106,7 +106,6 @@ it("do-not-file-save — a run picked \"do not file\" commits its Save, admits n
   assert.equal(saved.proof.contacts.observation, "persisted");
   assert.deepEqual(f.children(), []);
   assert.equal(f.filing.imports(), 0);
-  // The filing step is unavailable in this fixture: a "do not file" member never reaches it.
   const unavailable = await memberFixture({ onbaseFiling: "skip", onbaseUnavailable: true });
   assert.deepEqual(unavailable.failures, []);
   assert.deepEqual(unavailable.children(), []);
@@ -198,7 +197,6 @@ it("keeps interrupted Save ownership until callback settlement, verifies and com
   assert.deepEqual(f.result.outcomes.map(outcome => outcome.state), ["abandoned"]);
   assert.equal(f.database.authority.runResults.get(f.run.envelope.runId), undefined);
   assert.notEqual(f.database.authority.runs.get(f.run.envelope.runId)?.lifecycle.state, "terminal");
-  // The controller recovers the abandoned claim when the interrupted worker exits.
   releaseSeededWriteOwners(f.database, f.clock.now().toISOString());
   const retry = f.execution.start(compiled.descriptor, f.member(`${"b".repeat(64)}#emergency-contact#2`, 1), { dryRun: false });
   await f.execution.execute(retry, world.SIGNAL);

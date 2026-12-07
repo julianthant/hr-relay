@@ -39,7 +39,6 @@ const UI_LABELS = new Map(buildUiTaskLinks().map(entry => [entry.id, entry]));
 
 const LEVEL_MAP = { error: "error", warn: "warning", waiting: "warning", step: "info", success: "info", debug: "info" } as const;
 
-/** One parseable line that the selected run owns, before the query assigns page sequence. */
 type RunAtRestNote = Readonly<{
   runId: string;
   attempt: number;
@@ -62,10 +61,8 @@ export type RunLogScanEntry =
       producer: RunLogProducer; historical?: boolean }>
   | Readonly<{ kind: "transaction-fenced"; line: TimelineLine; event: Extract<SpanEventWire, { t: "transaction.fenced" }>; producer: RunLogProducer }>;
 
-/** @deprecated Kept for callers of the combined notes + fence snapshot cache. */
 export type RunNoteScanEntry = RunLogScanEntry;
 
-// Page a run against one immutable combined-log snapshot so advancing cursors cannot mix reads.
 interface RunLogSnapshot {
   readonly id: string;
   readonly entries: readonly RunLogScanEntry[];
@@ -152,8 +149,6 @@ function assertRunLogIdentity(
       `${location} for run ${runId} names ${source} trace ${identity.traceId}, but authority trace is ${authority.envelope.traceId}`,
     );
   }
-  // Attempts are item-scoped and requeues advance them. The canonical row
-  // bounds history; a missing/stale fold cannot reduce the admitted range.
   const firstAttempt = 1;
   const lastAttempt = authority.envelope.attempt;
   if (identity.attempt < firstAttempt || identity.attempt > lastAttempt) {
@@ -173,7 +168,6 @@ function producerOf(
   const nodeId = event.t === "data.observed" ? event.nodeId : event.node;
   const matches = (descriptor?.dataOrigins ?? []).filter((origin) =>
     origin.nodeId === nodeId && origin.taskId === event.taskId);
-  // A retained run whose workflow this build lacks shows its evidence without values, like a drifted run.
   if (matches.length === 0 && (historical || descriptor === undefined)) {
     if (!event.spanPath.startsWith(`${event.traceId}/`) || nodeIdOfTaskSpanPath(event.spanPath) !== nodeId) {
       throw new LogIdentityRefusedError(`node ${nodeId} disagrees with the recorded span at ${line.file.path}:${String(line.lineNumber)}`);
@@ -214,7 +208,6 @@ function runNoteEntry(record: TimelineEventRecord, row: RunFoldRecord | undefine
   }
   if (!("runId" in note) || note.runId !== runId) return undefined;
   assertRunLogIdentity("note", note, line, runId, row, authority);
-  // Lease-end captures have no step to anchor in Logs.
   if (note.action?.kind === "screenshot" && note.action.targetId.endsWith(".browser-capture")) return undefined;
   return { kind: "note", line, note };
 }
@@ -263,14 +256,12 @@ function logLinesForRun(
   return scan();
 }
 
-/** Reapply current privacy rules when serving retained observations. */
 function retainedObservation(event: Extract<SpanEventWire, { t: "data.observed" }>): Extract<SpanEventWire, { t: "data.observed" }> {
   return { ...event, points: event.points.map((point) => ({ ...point,
     values: point.values.map((value) => maskObservedOcrSsn(RedactedFieldSchema.parse(value))),
   })) };
 }
 
-/** Run data retains every classified observation; Logs selects declared operator fields. */
 export function runDataObservationsForRun(
   deps: RunDetailQueryDeps,
   authority: RunRecord,
@@ -289,8 +280,7 @@ export function runDataObservationsForRun(
     assertRunLogIdentity("span", event, line, runId, row, authority);
     observed.push({ kind: "observed", line, event: retainedObservation(event), producer: producerOf(descriptor, event, line, historical) });
   }
-  // The projection already holds SQLite ingestion order. Stable sort keeps that
-  // order for equal observation clocks, including across different day files.
+  // Array.prototype.sort is stable (ECMA-262 since ES2019), so equal clocks keep SQLite ingestion order.
   observed.sort((left, right) => logInstantOf(left).localeCompare(logInstantOf(right)));
   return observed.map((entry, sequence) => ObservedLogRowWireSchema.parse(logRowOf(entry, sequence)));
 }
@@ -325,7 +315,6 @@ type ObservedOperatorField = Extract<NonNullable<z.infer<typeof ObservedLogRowWi
   { value: string }> & { point: ObservedDataPointWire };
 
 function historicalDisplayField(direction: "read" | "write", label: string, field: string): ObservedOperatorField {
-  // Both the displayed field and its projected point omit the original value.
   const value = "Unavailable for this historical run";
   return { direction, label, value, point: { direction, field, values: [{ key: field, value,
     state: "allowed", classification: "safe-diagnostic", transform: "allow" }] } };
@@ -475,7 +464,6 @@ function logRowOf(
   };
 }
 
-/** When the run failed on a read, the node's declared output fields it never observed in that attempt, carried on its last observed row. A read that observed nothing has no row to carry them. */
 function unreadReadFields(deps: RunDetailQueryDeps, authority: RunRecord, entries: readonly RunLogScanEntry[]) {
   const { lifecycle } = authority;
   if (lifecycle.state !== "terminal" || lifecycle.outcome !== "failed" || lifecycle.failureId === undefined) return undefined;
@@ -516,7 +504,6 @@ export function buildRunLogsSection(
   return logsPage(deps, runId, authority, row, snapshots.resume(runId, snapshotId), Number(offsetText), LOGS_PAGE_SIZE);
 }
 
-/** The whole log in one page, as every page of `buildRunLogsSection` joined; nothing is held for paging. */
 export function buildRunLogsWhole(
   deps: RunDetailQueryDeps,
   runId: string,

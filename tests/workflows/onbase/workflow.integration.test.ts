@@ -56,7 +56,6 @@ async function runOnbase(mode: "dry-run" | "already-filed" | "committed" | "lost
     open: async () => { sourceOpens++; return Readable.from([bytes]); },
     put: async () => { throw new Error("unexpected artifact write"); },
   } }, database, path, resolve);
-  // Dashboard Start requires a running step. Exercise both omissions together at the executor's queued-run boundary.
   const queued = selection !== undefined && "internalOmissions" in selection ? (() => {
     const config = database.authority.runtimeConfig.get();
     assert.ok(config);

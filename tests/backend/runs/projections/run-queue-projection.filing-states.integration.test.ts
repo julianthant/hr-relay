@@ -180,7 +180,6 @@ describe("Emergency Contact filing presentation", () => {
     const continued = continues ? source.envelope.runId : RunIdSchema.parse(randomUUID());
     const member = { ...source, envelope: { ...source.envelope, runId: RunIdSchema.parse(randomUUID()), continuation: RunContinuationSchema.parse({
       sources: [{ runId: continued, version: source.version, attempt: source.envelope.attempt, identityDigest: "a".repeat(64) }], checkpoints: [], gates: [] }) } };
-    // The replacement's retained groups are its source's, exactly as groups() merges a validated continuation.
     const repositories = { ...authority, dependencies: { ...authority.dependencies,
       groups: (runId, selection) => authority.dependencies.groups(runId === member.envelope.runId ? source.envelope.runId : runId, selection),
     } } satisfies typeof authority;
