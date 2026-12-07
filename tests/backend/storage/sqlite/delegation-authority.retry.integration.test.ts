@@ -73,6 +73,7 @@ function countingInvocationReads(f: Fixture) {
   };
   const lifecycleJournal: typeof journal = { ...journal,
     listDelegationInvocations: parentRunId => journal.listDelegationInvocations(parentRunId).map(count),
+    listCheckedDelegationInvocations: parentRunId => journal.listCheckedDelegationInvocations(parentRunId).map(count),
     findDelegationInvocation: manifestId => {
       const command = journal.findDelegationInvocation(manifestId);
       return command === undefined ? undefined : count(command);
@@ -173,7 +174,9 @@ it.each([
   });
   if (foreign) assert.deepEqual(lifecycleJournal.listDelegationInvocations(parentRunId), commands);
   assert.throws(() => readDelegationEvidence(f.database.authority, parentRunId, "left"), refusal);
+  f.database.dashboard.summaryWorkflows();
   f.database.withAuthorityReadSnapshot(() => {
+    f.database.dashboard.summaryWorkflows();
     assert.throws(() => readDelegationEvidence(f.database.authority, parentRunId, "left"), refusal);
   });
 });

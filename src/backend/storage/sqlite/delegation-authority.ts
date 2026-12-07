@@ -10,8 +10,7 @@ import { delegatedStepOmissions, type StepOmissionEntry } from "../../../models/
 import { retainedRunProtectedBindings, valueFreeProtectedData } from "../../../models/write-safety/protected-input.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
-import { delegationInvocationCommandId } from "../../../rules/commands/lifecycle-command-id.js";
-import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
+import { delegationInvocationCommandId, lifecycleCommandId } from "../../../rules/commands/lifecycle-command-id.js";
 import { delegationReadiness, type DelegationManifest, type DelegationReadiness, type DependencyRecord } from "../../../rules/workflow/dependencies.js";
 import { DelegationAdmissionRequestSchema, DelegationInvocationRequestSchema, DelegationScopeEvidenceSchema, DelegationSettlementRequestSchema } from "./delegation-contracts.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
@@ -20,6 +19,7 @@ import type { QueueParent } from "../../../models/dashboard/queue-parent.js";
 import { CancellationSourceSchema, CanonicalCreateRunRequestSchema, CanonicalRequeueRequestSchema, CanonicalWorkerTransitionRequestSchema } from "./run-store-contracts.js";
 import { finishedEmergencyContactFilingClaim } from "./emergency-contact-filing-retry.js";
 import { authenticateOperatorSource, childTerminalSettlement, readChildTerminalSettlement, manualRetryEvidence, readAppliedDelegationResume, resolveDelegationRetry } from "./delegation-retry-lineage.js";
+import { invocationJournalForObservation, readCurrentDelegationManifests, retainedDelegationManifestsFrom } from "./delegation-current-manifests.js";
 
 type OriginalDelegationMember = { entry: DelegationManifest["children"][number]; original: RunRecord; dependency: DependencyRecord };
 type OriginalDelegationProof = { parent: RunRecord; invocation: z.infer<typeof DelegationInvocationRequestSchema>; children: OriginalDelegationMember[] };
@@ -28,14 +28,12 @@ type DelegationGroupProof = { parent: RunRecord; invocation: OriginalDelegationP
     terminal: (Exclude<ReturnType<typeof readChildTerminalSettlement>, undefined> & { run: RunRecord }) | undefined;
   })[] };
 type MemoizedProofs<Proof> = Map<string, { manifest: string; proof: Proof }>;
-/** Successful authentications against one repositories object, each bound to the exact manifest or run it was authenticated for; a refused home is not kept. */
 export type DelegationAuthenticationMemo = { originals: MemoizedProofs<OriginalDelegationProof>; groups: MemoizedProofs<DelegationGroupProof>;
   roots: Map<string, { run: string; proof: RootRunProof }>; homes: Map<string, string>;
   parents: Map<string, ReadonlyMap<string, QueueParent>> };
 
 export const newDelegationAuthenticationMemo = (): DelegationAuthenticationMemo => ({ originals: new Map(), groups: new Map(), roots: new Map(), homes: new Map(), parents: new Map() });
 
-/** Authenticates against the open read snapshot's memo and copies the result out of it; outside a read snapshot the memo lasts for this one call. */
 function authenticated<Result>(repositories: AuthorityRepositories, authenticate: (memo: DelegationAuthenticationMemo) => Result): Result {
   const shared = repositories.dependencies.snapshotMemo(repositories);
   return shared === undefined ? authenticate(newDelegationAuthenticationMemo()) : structuredClone(authenticate(shared));
@@ -51,7 +49,6 @@ export function authenticateOriginalDelegationGroup(repositories: AuthorityRepos
   return authenticated(repositories,memo => authenticateOriginalGroup(repositories,manifest,scopePath,memo));
 }
 
-/** A caller that passes its own memo copies the proof itself. */
 export function authenticateDelegationGroup(repositories: AuthorityRepositories, manifest: DelegationManifest, scopePath = new Set<string>(),
   memo?: DelegationAuthenticationMemo): DelegationGroupProof {
   return memo === undefined ? authenticated(repositories,shared => authenticateGroup(repositories,manifest,scopePath,shared))
@@ -213,9 +210,17 @@ function groupForProjection(repositories: AuthorityRepositories, manifest: Deleg
 export function readDelegationEvidence(repositories: AuthorityRepositories, parentRunId: string, nodeId: string, scopePath = new Set<string>()) {
   const parent = repositories.runs.get(parentRunId);
   if (parent === undefined) throw new Error("delegation-parent-unavailable");
-  const commandId = currentDelegationHeads(repositories,parentRunId).get(nodeId)?.command.commandId;
+  const invocationBatch = readCurrentDelegationManifests(repositories, parentRunId);
+  const commandId = invocationBatch.heads.get(nodeId)?.command.commandId;
   if (commandId === undefined) throw new Error("delegation-invocation-authority-unavailable");
-  const evidence = readDelegationInvocationEvidence(repositories, commandId, scopePath);
+  const evidence = authenticated(repositories, memo => {
+    const observed: AuthorityRepositories = { ...repositories,
+      lifecycleJournal: invocationJournalForObservation(repositories.lifecycleJournal, invocationBatch),
+      dependencies: { ...repositories.dependencies, authenticateGroup: manifest => manifest.parentRunId === parentRunId
+        ? authenticateGroup(observed, manifest, new Set(), memo) : repositories.dependencies.authenticateGroup(manifest) },
+    };
+    return readInvocationEvidence(observed, commandId, scopePath, undefined, memo);
+  });
   if (evidence.parentRunId !== parentRunId || evidence.nodeId !== nodeId) throw new Error("delegation-invocation-binding-mismatch");
   return evidence;
 }
@@ -304,7 +309,6 @@ function authenticateHome(repositories: AuthorityRepositories, candidate: RunRec
     const selected = findDelegationGroupForChild(repositories, parent.envelope.runId, member.envelope.runId,
       manifest => groupForProjection(repositories, manifest));
     if (index === 0 && !selected.group.children.some(entry => entry.child.envelope.runId === member.envelope.runId)) throw new Error("delegation-dispatch-membership-unavailable");
-    // A cancelled child may settle cancellation or its own fenced write.
     if (parent.cancelRequested === true && selected.manifest.policy.cascadeCancel !== "independent"
       && (member.cancelRequested !== true || runClaim(member) !== undefined
         && !repositories.writeIntents.listByRun(member.envelope.runId).some(intent => (intent.status === "attempting" || intent.status === "committed" || intent.status === "parked")
@@ -314,52 +318,11 @@ function authenticateHome(repositories: AuthorityRepositories, candidate: RunRec
 }
 
 export function retainedDelegationManifests(repositories: AuthorityRepositories, parentRunId: string): readonly DelegationManifest[] {
-  const manifests = repositories.delegationManifests.listByParentRun(parentRunId);
-  const invocations = repositories.lifecycleJournal.listDelegationInvocations(parentRunId)
-    .map(command => DelegationInvocationRequestSchema.parse(command.request));
-  const dependencies = repositories.dependencies.listByParentRun(parentRunId);
-  const invoked = new Set(invocations.map(invocation => invocation.manifestId));
-  if (manifests.some(manifest => !invoked.has(manifest.manifestId))) throw new Error("delegation-invocation-authority-unavailable");
-  const members = new Map(manifests.map(manifest => [manifest.manifestId, new Set(manifest.children.map(child => child.dependencyId))]));
-  if (invocations.length !== manifests.length || dependencies.length !== manifests.reduce((count, manifest) => count + manifest.children.length, 0)
-    || invocations.some(invocation => !members.has(invocation.manifestId))
-    || dependencies.some(dependency => members.get(dependency.manifestId)?.has(dependency.dependencyId) !== true)) throw new Error("delegation-group-incomplete");
-  return manifests;
+  return retainedDelegationManifestsFrom(repositories, parentRunId, repositories.lifecycleJournal.listDelegationInvocations(parentRunId)).manifests;
 }
 
 export function currentDelegationManifests(repositories: AuthorityRepositories, parentRunId: string, throughVersion = Number.POSITIVE_INFINITY): readonly DelegationManifest[] {
-  return [...currentDelegationHeads(repositories, parentRunId, throughVersion).values()].map(head => head.manifest);
-}
-
-function currentDelegationHeads(repositories: AuthorityRepositories, parentRunId: string, throughVersion = Number.POSITIVE_INFINITY) {
-  const groups = new Map<string,{ manifest: DelegationManifest; command: NonNullable<ReturnType<AuthorityRepositories["lifecycleJournal"]["findDelegationInvocation"]>> }[]>();
-  for (const manifest of retainedDelegationManifests(repositories, parentRunId)) {
-    const command = repositories.lifecycleJournal.findDelegationInvocation(manifest.manifestId);
-    const audit = command === undefined ? undefined : repositories.lifecycleJournal.findAuditByCommand(command.commandId);
-    if (command === undefined || audit === undefined || !("kind" in audit) || audit.kind !== "run-lifecycle" || audit.result.kind !== "run") throw new Error("delegation-invocation-authority-unavailable");
-    if (audit.result.appliedVersion <= throughVersion) {
-      const invocation = DelegationInvocationRequestSchema.parse(command.request);
-      const entries = groups.get(invocation.nodeId) ?? [];
-      entries.push({ manifest, command }); groups.set(invocation.nodeId,entries);
-    }
-  }
-  return new Map([...groups].map(([nodeId, entries]) => {
-    const referenced = new Set(entries.flatMap(({ manifest }) => manifest.revision === undefined ? [] : [manifest.revision.previousManifestId]));
-    const heads = entries.filter(({ manifest }) => !referenced.has(manifest.manifestId));
-    if (heads.length !== 1 || heads[0] === undefined) throw new Error("delegation-revision-chain-unavailable");
-    const visited = new Set<string>(), byId = new Map(entries.map(({ manifest }) => [String(manifest.manifestId),manifest]));
-    let current: DelegationManifest | undefined = heads[0].manifest;
-    while (current !== undefined) {
-      if (visited.has(current.manifestId)) throw new Error("delegation-revision-cycle");
-      visited.add(current.manifestId);
-      if (current.revision === undefined) break;
-      const previousId: string = current.revision.previousManifestId;
-      current = byId.get(previousId);
-      if (current === undefined) throw new Error("delegation-revision-predecessor-unavailable");
-    }
-    if (visited.size !== entries.length) throw new Error("delegation-revision-chain-unavailable");
-    return [nodeId, heads[0]] as const;
-  }));
+  return [...readCurrentDelegationManifests(repositories, parentRunId, throughVersion).heads.values()].map(head => head.manifest);
 }
 
 export function selectDelegationGroupForChild<Group extends { manifest: DelegationManifest; group: { children: readonly { history: readonly string[] }[] } }>(
@@ -514,7 +477,6 @@ function assertOrdinaryChild(parent: RunRecord["envelope"], child: RunRecord["en
     || child.parent.tracePrefix !== parent.traceId) throw new Error("ordinary-tree-child-binding-mismatch");
 }
 
-/** Includes every physical sibling for each requested parent. */
 export function readQueueParents(repositories: AuthorityRepositories, envelopes: readonly RunRecord["envelope"][]) {
   const result = new Map<string, QueueParent | null>();
   const memo = repositories.dependencies.snapshotMemo(repositories);
@@ -613,7 +575,6 @@ export function readDelegationScopeEvidence(repositories: AuthorityRepositories,
   return authenticated(repositories, memo => readScopeEvidence(repositories, parent, references, scopePath, memo));
 }
 
-/** One memo per read snapshot or top-level authentication, so a group cited by several scope references is authenticated once. */
 function readScopeEvidence(repositories: AuthorityRepositories, parent: RunRecord, references: z.infer<typeof DelegationScopeEvidenceSchema>,
   scopePath: Set<string>, memo: DelegationAuthenticationMemo) {
   return references.map(reference => {
@@ -689,7 +650,6 @@ export function readDelegationCancellation(repositories: AuthorityRepositories, 
     || authored?.result.state !== "applied" || authored.result.commandId !== source.commandId || canonicalJsonStringify(authored.request) !== canonicalJsonStringify(source)
     || !authored.versionChanges.some(change => change.target.family === "run" && change.target.runId === runId
       && change.before === request.expectedVersion && change.after === appliedVersion)) throw new Error("delegation-child-cancellation-source-mismatch");
-  // The dashboard's Cancel sends no reason; the authenticated command still is the operator's cancel.
   return { cancelledBy: runId === request.cancellationSource.rootRunId ? "operator" as const : "parent" as const, reason: source.reason ?? OPERATOR_CANCEL_REASON };
 }
 

@@ -1273,6 +1273,13 @@
     },
     {
       "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/delegation-authority.ts"],
+      "private": ["src/backend/storage/sqlite/delegation-current-manifests.ts"],
+      "privateImporters": ["src/backend/storage/sqlite/delegation-authority.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/isolated-history-store.ts"],
       "private": ["src/backend/storage/sqlite/history-archive-admission.ts", "src/backend/storage/sqlite/isolated-history-identities.ts"],
       "privateImporters": ["src/backend/storage/sqlite/isolated-history-store.ts"],
