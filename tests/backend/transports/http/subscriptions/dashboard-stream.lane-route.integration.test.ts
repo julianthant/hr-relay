@@ -59,41 +59,42 @@ describe("a lane read's source proof", () => {
   });
 });
 
-it.each([["sqlite", "ERR_SQLITE_ERROR"], ["unknown", "ROW_READ_REJECTED"]] as const)
-  ("logs only an approved cause code from a %s lane read beside the stream refusal", async (kind, cause) => {
-    const fixture = await openBoundDatabaseFixture("read-lane-failure-code");
-    cleanups.push(() => fixture.close());
-    const lanes = createDashboardReadHost({ admission: fixture.profile.admission, database: fixture.database, clock: systemClock,
-      entry: LANE_SOURCE_PROOF_ENTRY });
-    cleanups.push(() => lanes.close());
-    await lanes.ready;
-    const world = await makeWorld();
-    cleanups.push(() => world.dispose());
-    const diagnostics: unknown[] = [];
-    const hub = createDashboardStreamHub({ projection: world.projection,
-      backfillGaps: { detected: () => assert.fail("unexpected backfill gap") },
-      readDiagnostics: { writer: { emit: event => diagnostics.push(event) }, onLoggingFault: () => assert.fail("unexpected logging fault") },
-      settings: { read: async () => { await lanes.read(refusedLaneRead, { kind }); return assert.fail("expected the read to refuse"); },
-        onChange: () => () => undefined },
-    });
-    cleanups.push(() => hub.close());
-    const connection = await hub.connect({ day: DAY });
-    const snapshot = connection.initial.find(envelope => envelope.type === "snapshot") ?? await connection.next();
-    assert.ok(snapshot?.type === "snapshot");
-    const row = snapshot.rows.find(candidate => candidate.model === "settings");
-    assert.ok(row?.value.state === "unavailable");
-    assert.equal(row.value.error.code, "DASHBOARD_READ_FAILED");
-    assert.equal(row.value.error.retryable, true);
-    const [outcome] = diagnostics;
-    assert.ok(outcome && typeof outcome === "object" && "correlationId" in outcome && typeof outcome.correlationId === "string");
-    assert.match(outcome.correlationId, /^[0-9a-f-]{36}$/u);
-    const shared = { category: "sse", phase: "failed", area: "settings", correlationId: outcome.correlationId };
-    assert.deepEqual(diagnostics, [
-      { ...shared, code: "DASHBOARD_READ_FAILED", reason: "row-read-refused" },
-      { ...shared, code: cause, reason: "row-read-cause" },
-    ]);
-    connection.close();
+it.each([
+  ["sqlite", "ERR_SQLITE_ERROR"], ["unknown", "ROW_READ_REJECTED"],
+] as const)("logs only an approved cause code from a %s lane read beside the stream refusal", async (kind, cause) => {
+  const fixture = await openBoundDatabaseFixture("read-lane-failure-code");
+  cleanups.push(() => fixture.close());
+  const lanes = createDashboardReadHost({ admission: fixture.profile.admission, database: fixture.database, clock: systemClock,
+    entry: LANE_SOURCE_PROOF_ENTRY });
+  cleanups.push(() => lanes.close());
+  await lanes.ready;
+  const world = await makeWorld();
+  cleanups.push(() => world.dispose());
+  const diagnostics: unknown[] = [];
+  const hub = createDashboardStreamHub({ projection: world.projection,
+    backfillGaps: { detected: () => assert.fail("unexpected backfill gap") },
+    readDiagnostics: { writer: { emit: event => diagnostics.push(event) }, onLoggingFault: () => assert.fail("unexpected logging fault") },
+    settings: { read: async () => { await lanes.read(refusedLaneRead, { kind }); return assert.fail("expected the read to refuse"); },
+      onChange: () => () => undefined },
   });
+  cleanups.push(() => hub.close());
+  const connection = await hub.connect({ day: DAY });
+  const snapshot = connection.initial.find(envelope => envelope.type === "snapshot") ?? await connection.next();
+  assert.ok(snapshot?.type === "snapshot");
+  const row = snapshot.rows.find(candidate => candidate.model === "settings");
+  assert.ok(row?.value.state === "unavailable");
+  assert.equal(row.value.error.code, "DASHBOARD_READ_FAILED");
+  assert.equal(row.value.error.retryable, true);
+  const [outcome] = diagnostics;
+  assert.ok(outcome && typeof outcome === "object" && "correlationId" in outcome && typeof outcome.correlationId === "string");
+  assert.match(outcome.correlationId, /^[0-9a-f-]{36}$/u);
+  const shared = { category: "sse", phase: "failed", area: "settings", correlationId: outcome.correlationId };
+  assert.deepEqual(diagnostics, [
+    { ...shared, code: "DASHBOARD_READ_FAILED", reason: "row-read-refused" },
+    { ...shared, code: cause, reason: "row-read-cause" },
+  ]);
+  connection.close();
+});
 
 describe("a lane read's warm step", () => {
   it("runs before the lane reports ready, once", async () => {
