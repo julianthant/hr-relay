@@ -97,6 +97,10 @@ node --import tsx scripts/bench/read-lanes.ts development --g4 --fresh-copy --sh
   --days <day-1,day-2> --workflow <workflow-id> --query <query> --g2 <g2-report.json> --log-push <private.json>
 ```
 
+Queue latency ends at the first visible, non-busy frame for the selected day after its
+stream responds successfully. Each sample in the JSON report also records when the driver
+observed readiness. The Queue p95 limit remains 800 ms.
+
 The private JSON contains
 `runId` and `day` for a retained terminal dry run in the development profile's
 native history. The benchmark verifies the run's panel on the public stream

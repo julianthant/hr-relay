@@ -152,6 +152,18 @@ afterEach_m0(_afterEachFixture1);
     } finally { await act_m0(async () => root.unmount()); host.remove(); }
   });
 
+  it_m0('keeps the header on one line with a truncating title and the actions on the right', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot_m0(host);
+    try {
+      await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, { title: 'A very long run title '.repeat(20), steps, timeline: [] }))));
+      const row = host.querySelector('header > div'); assert_m0(row);
+      assert_m0.doesNotMatch(row.className, /flex-wrap/);
+      assert_m0.match(row.querySelector('h2')?.className ?? '', /\btruncate\b/);
+      assert_m0.match(row.querySelector('h2 + span, h2 ~ span')?.className ?? '', /ml-auto/);
+    } finally { await act_m0(async () => root.unmount()); host.remove(); }
+  });
+
   it_m0('opens a served review from the header when no log step holds the decision', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot_m0(host); const review = vi.fn();

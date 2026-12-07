@@ -27,13 +27,12 @@ function stepTitle(step: PipelineStep): string {
   return `${step.label}${duration}${executions} (${step.state})`;
 }
 
-type RowChipTone = "neutral" | "info" | "warning" | "rehearsal";
+type RowChipTone = "neutral" | "info" | "warning";
 
 const ROW_CHIP_TONE: Record<RowChipTone, string> = {
   neutral: "border-[color:var(--ds-recess-border)] bg-[var(--ds-recess-bg)] text-[color:var(--ds-recess-fg-quiet)]",
   info: "border-[color:var(--ds-info-border)] bg-[var(--ds-info-bg)] text-[color:var(--ds-info-fg)]",
   warning: "border-[color:var(--ds-status-waiting-border)] bg-[var(--ds-status-waiting-bg)] text-[color:var(--ds-status-waiting-fg)]",
-  rehearsal: "border-[color:var(--ds-recess-border)] bg-[var(--ds-recess-bg)] text-[color:var(--ds-rehearsal-fg)]",
 };
 
 const rowChip = (tone: RowChipTone, extra?: string): string =>
@@ -87,7 +86,6 @@ const WORKFLOW_CHIP = rowChip("neutral", cn(dsText.caps, "tracking-[var(--ds-tra
 const CAPPED_CHIP = cn(dsText.caps, "!uppercase tracking-[var(--ds-tracking-caps)]");
 const TEST_CHIP = rowChip("info", CAPPED_CHIP);
 const BATCH_TEST_CHIP = rowChip("info");
-const REHEARSAL_CHIP = rowChip("rehearsal", CAPPED_CHIP);
 const WARNING_CHIP = rowChip("warning");
 const BATCH_COUNT_CHIP = rowChip("neutral");
 
@@ -110,7 +108,6 @@ function headerChips(surface: QueueSurfaceWire, status: ProposedStatus, batch: Q
       title: testInstanceHazardTitle(testSystems),
     },
     rehearsal: (batch === undefined ? surface.dryRun : batch.members.some(member => member.dryRun)) ? {
-      className: REHEARSAL_CHIP,
       title: batch === undefined ? "Dry run — this rehearsal reads the systems and writes nothing."
         : "Includes dry-run people — rehearsals read the systems and write nothing.",
     } : undefined,

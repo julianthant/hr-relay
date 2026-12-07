@@ -6,6 +6,7 @@ import { provisionWorkflowDuo } from "../../../../src/backend/runtime/browser/wo
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
+import { BrowserSessionClosureUnprovedError } from "../../../../src/workflow-kit/session.js";
 import type { DuoAssertionRequest } from "../../../../src/backend/storage/configuration/duo-signing.js";
 import { fixtureDuoSigningSource, fixtureWorkflowWorker } from "../../../support/helpers/browser/duo-signing.js";
 import { AuthoritySourceClosureUnprovedError, hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
@@ -44,8 +45,9 @@ function world(options: { noMatch?: boolean; noScope?: boolean; failSign?: boole
     async sign(request) { signed.push(request); if (options.failSign) throw new Error("duo-commit-uncertain");
       return { credentialId: request.credentialId, authenticatorData: "AQID", clientDataJSON: "AQID", signature: "AQID", userHandle: null, transport: "usb", signCount: 42 }; } });
   const context = { serviceWorkers: () => [broker.worker] } as unknown as BrowserContext;
-  const open = () => provisionWorkflowDuo({ context, config, source, accountName: "alex@ucsd.edu", assertOwner() {},
-    assertSigningScope() { if (!scope) throw new Error("no current ceremony lease"); } });
+  const open = (signal?: AbortSignal, retainBroker?: (stop: () => Promise<void>) => void) => provisionWorkflowDuo({ context, config, source,
+    accountName: "alex@ucsd.edu", assertOwner() {}, assertSigningScope() { if (!scope) throw new Error("no current ceremony lease"); },
+    ...(signal === undefined ? {} : { signal }), ...(retainBroker === undefined ? {} : { retainBroker }) });
   const request = (accountNames = ["alex"], allowCredentials = ["AQID"]) => broker.request({ id: randomUUID(), request: { requestId: randomUUID(), origin: "https://test.duosecurity.com",
     rpId: "duosecurity.com", challenge: "AQID", allowCredentials, accountNames } });
   return { broker, signed, replies, replied, stopped, open, request, source, drift: () => { finalDrift = true; }, revoke: () => { scope = false; } };
@@ -133,6 +135,61 @@ describe("backend workflow Duo bridge", () => {
   it("retains a broker-stop failure instead of reporting a clean shutdown", async () => {
     const w = world({ failStop: true }); const owner = await w.open();
     await assert.rejects(owner.stop(), /duo-broker-stop-unproved/u);
+  });
+  it("settles the broker stop when its extension worker has disappeared", async () => {
+    const w = world(), owner = await w.open();
+    const stop = w.broker.owner.stop.bind(w.broker.owner);
+    w.broker.owner.stop = () => {
+      stop();
+      Reflect.set(w.broker.worker, "evaluate", () => Promise.reject(new Error("synthetic worker gone")));
+      throw new Error("synthetic stop reply lost");
+    };
+    await owner.stop();
+    await w.stopped;
+  });
+  it.each([false, true])("revokes an abandoned ceremony when its first stop is refused: %s", async refuseFirstStop => {
+    const w = world(), abort = new AbortController();
+    const entered = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<void>();
+    const rollback = Promise.withResolvers<() => Promise<void>>();
+    const stop = w.broker.owner.stop.bind(w.broker.owner);
+    let rejectStop = refuseFirstStop;
+    w.broker.owner.stop = () => {
+      if (rejectStop) { rejectStop = false; throw new Error("synthetic stop refused"); }
+      stop();
+    };
+    w.broker.owner.install = () => { entered.resolve(); return answer.promise; };
+    const opening = w.open(abort.signal, rollback.resolve);
+    await entered.promise;
+    abort.abort();
+    if (refuseFirstStop) {
+      await assert.rejects(opening, BrowserSessionClosureUnprovedError);
+      await (await rollback.promise)();
+    } else await assert.rejects(opening, /duo-install-cancelled/u);
+    await w.stopped;
+    answer.resolve();
+  });
+  it("retries a refused broker stop and settles once a later stop is proved", async () => {
+    const w = world(); const owner = await w.open();
+    const stop = w.broker.owner.stop.bind(w.broker.owner);
+    let refusals = 1;
+    w.broker.owner.stop = () => { if (refusals > 0) { refusals -= 1; throw new Error("synthetic stop refused"); } stop(); };
+    await assert.rejects(owner.stop(), /duo-broker-stop-unproved/u);
+    await owner.stop();
+    await w.stopped;
+  });
+  it("drops a pump's failed broker stop once a later stop is proved", async () => {
+    const w = world();
+    const stop = w.broker.owner.stop.bind(w.broker.owner);
+    let refusals = 1;
+    w.broker.owner.stop = () => { if (refusals > 0) { refusals -= 1; throw new Error("synthetic stop refused"); } stop(); };
+    const owner = await w.open(); w.drift(); w.request();
+    const brokerStopRefused = () => { try { owner.assertCurrent(); return false; } catch (error) { return error instanceof AggregateError; } };
+    for (let turn = 0; turn < 50 && !brokerStopRefused(); turn++) await new Promise<void>(resolve => { setImmediate(resolve); });
+    assert.equal(refusals, 0, "the pump attempted its broker stop");
+    assert.throws(owner.assertCurrent, /duo-broker-stop-unproved/u);
+    await owner.stop();
+    await w.stopped;
   });
 });
 
