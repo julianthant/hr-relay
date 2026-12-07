@@ -141,7 +141,7 @@ export function DashboardApp({ workflowComposition = productWorkflowComposition,
       ) : account === undefined && session?.state === "active" || boot === undefined && bootstrap.state !== "failed" ? (
         <StartupLoading />
       ) : boot === undefined ? (
-        <BootFailure />
+        <BootFailure code={bootstrap.state === "failed" ? bootstrap.error.code : undefined} />
       ) : (
         <StartupLoading startDeadline={accountOwner?.startDeadline}><ViewNavigationProvider route={route} setRoute={setRoute}><DashboardPageBoundary resetKey={JSON.stringify(route)} onRecover={() => setRoute({ start: false }, "replace")}><LoadedApp
           preferences={preferences}
@@ -181,9 +181,11 @@ export function DashboardApp({ workflowComposition = productWorkflowComposition,
 
 
 
+const UNSERVED_START_FAILURE = "Relay did not say why. Wait a minute, then reload.";
+
 /** Boot is the one place a hard failure has nowhere else to go: without the boot
  * document the shell has no vocabulary to render. */
-function BootFailure() {
+function BootFailure({ code }: { code: string | undefined }) {
   return (
     <main
       data-mock-ready="failed"
@@ -192,6 +194,7 @@ function BootFailure() {
       <div className="w-full max-w-[560px]">
         <FailureNotice sentence="Couldn't start Relay."
           action={{ label: "Reload", onClick: () => window.location.reload() }} />
+        <p data-start-failure-cause="" className="mt-2 px-3 text-[12px] leading-[18px] text-ui-muted">{code === undefined ? UNSERVED_START_FAILURE : operatorFailureSentence(code)}</p>
       </div>
     </main>
   );

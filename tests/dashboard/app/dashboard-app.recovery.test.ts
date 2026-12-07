@@ -6,8 +6,9 @@ import { afterEach, it, vi } from "vitest";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { CommandExecutor, type CommandOutcome, type RetainedCommandAttempt } from "../../../src/dashboard/app/commands/command-executor.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
+import { DashboardClientError } from "../../../src/dashboard/client/errors.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
-import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../src/models/failures/error-catalog.js";
+import { ERROR_CATALOG, createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../src/models/failures/error-catalog.js";
 import { CommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { FIXTURE_BOOTSTRAP } from "../../support/fixtures/dashboard/fixture-bootstrap.js";
 import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
@@ -51,3 +52,23 @@ for (const state of ["pending", "uncertain", "confirmed", "refused", "conflict"]
     });
   }
 }
+
+it.each([
+  { name: "a served code", code: "DASHBOARD_READ_FAILED", line: ERROR_CATALOG.DASHBOARD_READ_FAILED.text },
+  { name: "no code", code: undefined, line: "Relay did not say why. Wait a minute, then reload." },
+])("a start that fails with $name says why under the notice", async ({ code, line }) => {
+  const { app } = createFixtureBff();
+  const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
+  const client = { ...transport, bootstrap: async () => { throw new DashboardClientError({ kind: "network", message: "down", ...(code === undefined ? {} : { code }) }); } };
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(DashboardClientProvider, { client,
+      children: createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION }) })));
+    assert.ok(host.textContent?.includes("Couldn't start Relay."));
+    assert.equal(host.querySelector("[data-start-failure-cause]")?.textContent, line);
+    assert.ok(host.textContent?.includes("Reload"));
+  } finally {
+    await act(async () => root.unmount()); host.remove();
+  }
+});
