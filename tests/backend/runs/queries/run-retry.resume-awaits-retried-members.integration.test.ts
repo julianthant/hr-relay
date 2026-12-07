@@ -63,7 +63,7 @@ it("reads only related lifecycle commands when checking whether a paused parent 
   const { f, resumeUnavailable } = await pausedParentWithRetriedMember();
   const descriptor = f.modules.find(module => module.descriptor.id === f.run.envelope.workflow)?.descriptor;
   assert.ok(descriptor);
-  const unrelated = f.execution.start(descriptor, { emplId: "10800001", text: "parallel", mode: "ok" }, { dryRun: true });
+  const unrelated = f.execution.start(descriptor, { emplId: "10800001", text: "parallel", mode: "ok" }, { dryRun: false });
   const unrelatedOrigin = f.database.authority.lifecycleJournal.findRunOrigin(unrelated.envelope.runId);
   assert.ok(unrelatedOrigin);
   f.database.dashboard.summaryWorkflows();
