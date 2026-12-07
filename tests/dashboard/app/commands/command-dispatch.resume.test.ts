@@ -16,7 +16,8 @@ assert.ok(root !== undefined && other !== undefined);
 const CHILD_VERSION = 4;
 const pause = { state: "paused" as const, commandId: "99999999-9999-4999-8999-999999999999", requestedAt: root.updatedAt, pausedAt: root.updatedAt };
 type Change = Readonly<{ runId: string; before: number; after: number }>;
-type World = Readonly<{ childPaused?: boolean; childRevision?: number; selected?: "root" | "child"; evidence?: readonly Change[] | "unavailable"; evidenceTarget?: string }>;
+type World = Readonly<{ childPaused?: boolean; childRevision?: number; selected?: "root" | "child";
+  evidence?: readonly Change[] | "unavailable"; evidenceTarget?: Readonly<{ runId?: string; expectedVersion?: number }> }>;
 
 const rootChange: Change = { runId: root.runId, before: root.rowRevision, after: root.rowRevision + 1 };
 const childChange: Change = { runId: CHILD_ID, before: CHILD_VERSION - 1, after: CHILD_VERSION };
@@ -35,7 +36,7 @@ function resumeWorld({ childPaused = false, childRevision = CHILD_VERSION, selec
   const attemptHistory = history === undefined || rootEntry === undefined ? {} : { attemptHistory: [...history, { ...rootEntry, runId: CHILD_ID }, { ...rootEntry, runId: GRANDCHILD_ID }] };
   const target = selected === "root" ? { runId: root.runId, expectedVersion: root.rowRevision } : { runId: CHILD_ID, expectedVersion: CHILD_VERSION - 1 };
   const served = evidence === "unavailable" ? { state: "unavailable" }
-    : { state: "recorded", commandId: COMMAND_ID, target: { ...target, runId: evidenceTarget ?? target.runId }, changes: evidence };
+    : { state: "recorded", commandId: COMMAND_ID, target: { ...target, ...evidenceTarget }, changes: evidence };
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url: string) =>
     Response.json(url.includes("/resume-result") ? served : { ...FIXTURE_DAY_WIRE, queueSurfaces, ...attemptHistory }) });
   const command = CommandRequestSchema.parse({ family: "run", type: "resume", commandId: COMMAND_ID, source: "queue",
@@ -68,8 +69,10 @@ it.each(REPLY_STATES.flatMap(state => [
   { state, name: "a batch Resume reporting a child the command never changed", world: { evidence: [rootChange] }, affected: [root.runId, CHILD_ID] },
   { state, name: "a batch Resume omitting a child it resumed", world: {}, affected: [root.runId] },
   { state, name: "a batch Resume whose evidence is unavailable", world: { evidence: "unavailable" }, affected: [root.runId, CHILD_ID] },
-  { state, name: "a batch Resume whose evidence targets another run", world: { evidenceTarget: other.runId }, affected: [root.runId, CHILD_ID] },
-  { state, name: "a batch Resume whose evidence starts at another version", world: { evidence: [{ ...rootChange, before: root.rowRevision - 1 }, childChange] }, affected: [root.runId, CHILD_ID] },
+  { state, name: "a batch Resume whose evidence targets another run", world: { evidenceTarget: { runId: other.runId },
+    evidence: [{ ...rootChange, runId: other.runId }, childChange] }, affected: [root.runId, CHILD_ID] },
+  { state, name: "a batch Resume whose evidence starts at another version", world: { evidenceTarget: { expectedVersion: rootChange.after },
+    evidence: [{ ...rootChange, before: rootChange.after, after: rootChange.after + 1 }, childChange] }, affected: [root.runId, CHILD_ID] },
   { state, name: "a batch Resume whose child still reads back paused", world: { childPaused: true }, affected: [root.runId, CHILD_ID] },
   { state, name: "a batch Resume whose child reads back before its recorded version", world: { childRevision: CHILD_VERSION - 1 }, affected: [root.runId, CHILD_ID] },
   { state, name: "a batch Resume naming a run outside the batch", world: { evidence: [rootChange, { ...childChange, runId: other.runId }] }, affected: [root.runId, other.runId] },
