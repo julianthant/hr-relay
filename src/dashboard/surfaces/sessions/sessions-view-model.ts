@@ -89,7 +89,7 @@ export function sessionsFromDay(day: DashboardDayWire, catalog: readonly Workflo
     if (registration === undefined) return sessionsUnavailable({ code: "SESSION_WORKFLOW_UNREGISTERED", workflowId: card.workflowId });
     const currentRun = card.currentRun;
     const settled = card.state === "failed";
-    if (settled && currentRun.state !== "present") continue;
+    if (settled && currentRun.state !== "present" && (card.stopReason === "operator" || card.stopReason === "shutdown" || card.stopReason === "crashed")) continue;
     const lastRun = card.lastRun?.state === "present" ? card.lastRun : undefined;
     const runId = currentRun.state === "present" ? currentRun.runId : undefined;
     const row = runId === undefined ? undefined : day.queueSurfaces.find(run => run.runId === runId && run.workflowId === card.workflowId);

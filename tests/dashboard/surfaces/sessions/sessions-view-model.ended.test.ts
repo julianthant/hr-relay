@@ -9,8 +9,9 @@ import { servedFixtureSources } from "../../../support/helpers/dashboard/mock-wo
 
 it("lists no settled worker that has no current run", () => {
   const day = FIXTURE_DAY_WIRE;
-  const [running, , starting, ended] = day.workerCards;
-  assert(ended.state === "failed" && ended.currentRun.state !== "present");
+  const [running, , starting, settled] = day.workerCards;
+  assert(settled.state === "failed" && settled.currentRun.state !== "present");
+  const ended = { ...settled, stopReason: "crashed" as const };
   const workflows = launchWorkflows(parseWorkflows(FIXTURE_START_PICKER_BOOTSTRAP.workflows));
   const catalog = buildWorkflowCatalog(workflows, servedFixtureSources(workflows));
   const view = sessionsFromDay({ ...day, workerCards: [running, ended, starting] }, catalog, FIXTURE_NOW);
@@ -19,6 +20,9 @@ it("lists no settled worker that has no current run", () => {
   const alone = sessionsFromDay({ ...day, workerCards: [ended] }, catalog, FIXTURE_NOW);
   assert(alone.state === "ready");
   assert.equal(alone.workers.length, 0);
+  const notStarted = sessionsFromDay({ ...day, workerCards: [{ ...settled, stopReason: "not-started" as const }] }, catalog, FIXTURE_NOW);
+  assert(notStarted.state === "ready");
+  assert.equal(notStarted.workers.length, 1);
 });
 
 it("shows a newly served worker as it starts and attaches its run and browsers when ready", () => {

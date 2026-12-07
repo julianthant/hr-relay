@@ -14,7 +14,7 @@ import { SessionPanelWithToasts, catalog, now, WORKER_ENTRY, dayWith, harness } 
 it("shows the served setup refusal on the Sessions card before any browser opens", () => {
   const base = dayWith();
   const day = DashboardDayWireSchema.parse({ ...base, workerCards: [{ ...base.workerCards[0], state: "failed",
-    stopReason: "setup-refused", failureCode: "DUO_READY_CREDENTIAL_REQUIRED", endedAt: now, browserRequirements: undefined, currentRun: { state: "present", runId: "00000000-0000-4000-8000-000000009999", traceId: "run-120000-9999" } }] });
+    stopReason: "setup-refused", failureCode: "DUO_READY_CREDENTIAL_REQUIRED", endedAt: now, browserRequirements: undefined }] });
   const view = sessionsFromDay(day, catalog, now);
   assert.equal(view.state, "ready");
   const [worker] = view.workers;
