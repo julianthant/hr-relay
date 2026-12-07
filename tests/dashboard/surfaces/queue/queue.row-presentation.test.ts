@@ -19,7 +19,6 @@ const PARKED_NOTE = 'Open the run to check the write.';
 
 const surfaceWith = (overrides: Record<string, unknown>): QueueSurfaceWire => QueueSurfaceWireSchema.parse({
   ...base, dryRun: false, resolvedInstances: [], warnings: absent, liveMessage: live, pipeline: [], linkedRuns: [],
-  // Only a settled run may carry an end instant.
   ...(isTerminalQueueStatus(String(overrides.status)) ? {} : { endedAt: absent }), ...overrides,
 });
 
@@ -30,7 +29,6 @@ function draw(surface: QueueSurfaceWire, actions: readonly ActionDescriptorWire[
   return host;
 }
 
-/** The colour classes only: layout classes may move, a tone may not. */
 const tone = (className: string | undefined): string => {
   assert(className);
   return className.split(' ').filter(name => /^(bg-|ring|border-\[color|border-transparent|text-ui-|text-\[color)/u.test(name)).sort().join(' ');
@@ -51,7 +49,6 @@ const ROWS: readonly { name: string; row: Record<string, unknown>; label: string
     chip: statusPill('parked', 'text-[color:var(--ds-status-parked-fg)]') },
   { name: 'running', row: { status: 'running' }, label: 'Running', subline: RUNNING_FG, chip: statusPill('running', 'text-ui-info') },
   { name: 'cancelling', row: { status: 'cancelling' }, label: 'Cancelling', subline: RUNNING_FG, chip: statusPill('running', RUNNING_FG) },
-  // A queued row with a live message reads as Starting unless it is paused.
   { name: 'queued and paused', row: { status: 'queued', pauseControl: paused }, label: 'Paused', subline: MUTED,
     chip: 'bg-transparent border-[color:var(--ds-status-queued-border)] text-[color:var(--ds-status-queued-fg)]' },
   { name: 'starting', row: { status: 'queued' }, label: 'Starting', subline: RUNNING_FG,
@@ -96,7 +93,6 @@ it('pins every pipeline step title and tone', () => {
     ['skipped', 'bg-[var(--ds-border-subtle)]', {}, 'Step skipped (skipped)'],
     ['cancelled', 'bg-[var(--ds-status-cancelled-mark)]', {}, 'Step cancelled (cancelled)'],
   ] as const;
-  // Paused holds the active segment still, so it carries only its table tone.
   const pipeline = steps.map(([state, , measured]) => ({ id: `step-${state}`, label: `Step ${state}`, state, ...measured }));
   const view = rowPresentation(surfaceWith({ status: 'running', pauseControl: paused, pipeline }));
   assert.deepEqual(view.steps.map(step => step.title), steps.map(step => step[3]));
@@ -150,4 +146,13 @@ it('withholds the parked note only while a withheld action is still served', () 
   assert.equal(note(), PARKED_NOTE);
   for (const key of ['rerun', 'delete', 'cancel', 'cancel-tree']) assert.equal(note(key), undefined, key);
   for (const key of ['rename', 'bump', 'check-parked-write', 'recheck-write', 'fail-read-back', 'retry-failed-step']) assert.equal(note(key), PARKED_NOTE, key);
+});
+
+it('keeps the served wait reason on a member-bearing row only while its Resume is withheld', () => {
+  const subline = (pauseControl: Record<string, unknown>) =>
+    rowPresentation(surfaceWith({ status: 'queued', pauseControl }), { membersVisible: true }).subline.text;
+  assert.equal(subline({ state: 'paused', expectedVersion: 1 }), live.value);
+  assert.equal(subline({ state: 'pause-pending', expectedVersion: 1 }), live.value);
+  assert.equal(subline({ state: 'paused', expectedVersion: 1, command: 'resume' }), undefined);
+  assert.equal(subline({ state: 'running', expectedVersion: 1, command: 'pause' }), undefined);
 });

@@ -179,7 +179,8 @@ function prepareRow(input: QueueRowInput) {
   const failedTerminalMembers = members.filter(member => member.lifecycle.state === "terminal" && member.lifecycle.outcome === "failed");
   const terminalMembers = members.filter(member => member.lifecycle.state === "terminal");
   const displayName = displayNameOf(run);
-  const resumeAwaitsRetries = pendingInterruptOf(run) !== "none" && deps.authority.resumeAwaitsRetriedMembers?.(queued.runId) === true;
+  const pendingInterrupt = pendingInterruptOf(run);
+  const resumeAwaitsRetries = (pendingInterrupt === "paused" || pendingInterrupt === "pause-requested") && deps.authority.resumeAwaitsRetriedMembers?.(queued.runId) === true;
   const pauseControl = pauseControlOf(run, descriptor, resumeAwaitsRetries);
   const claim = runClaim(run);
   const interrupt = claim === undefined ? undefined : stepInterruptOf(run, deps.authority.writeInFlight?.(queued.runId) === true);
