@@ -471,20 +471,34 @@ describe("required profile custody admission", () => {
       assert.notEqual(browserSignInFingerprint(config, protectedSecretSource({}), "ucpath", "prod"), fingerprint);
     });
   });
-  it("refuses an unavailable owner before profile creation, launch and secret access", async () => {
+  it("refuses unavailable ownership before reading credentials, profile creation or launch", async () => {
     await withTempRuntime(async ({ config }) => {
+      let secretReads = 0, launches = 0;
       const harness = fakeLauncher({ page: fakePage() });
-      let launches = 0;
       const factory = new PlaywrightWorkerSessionFactory({ ...mockBrowserRootPort(), config, isolation: rebuildRuntimeIsolation, clock: CLOCK,
         scheduler: NEVER_SCHEDULER, slotOrdinal: () => 1, newSessionId: () => SESSION_ID,
-        protectedSecrets: protectedSecretSource({}), bindings: recordingBindings(),
-        assertCurrent: () => undefined,
-      admitProfile: () => Promise.reject(new ProfileCustodyUnavailableError()),
-        launcher: { launch: input => { launches += 1; return harness.launcher.launch(input); } },
+        protectedSecrets: { read: () => { secretReads++; return protectedSecretSource({}).read(); } }, bindings: recordingBindings(),
+        assertCurrent: () => { throw new ProfileCustodyUnavailableError(); },
+        admitProfile: () => { throw new Error("unavailable owner must refuse before profile admission"); },
+        launcher: { launch: input => { launches++; return harness.launcher.launch(input); } },
       });
       await assert.rejects(factory.open(OPEN_INPUT), ProfileCustodyUnavailableError);
-      assert.equal(launches, 0);
-      assert.equal(existsSync(config.paths.browserProfileRoot), false);
+      assert.deepEqual({ secretReads, launches, profileCreated: existsSync(config.paths.browserProfileRoot) }, { secretReads: 0, launches: 0, profileCreated: false });
+    });
+  });
+  it("refuses unavailable ownership after fingerprinting before profile creation or launch", async () => {
+    await withTempRuntime(async ({ config }) => {
+      let secretReads = 0, launches = 0;
+      const harness = fakeLauncher({ page: fakePage() });
+      const factory = new PlaywrightWorkerSessionFactory({ ...mockBrowserRootPort(), config, isolation: rebuildRuntimeIsolation, clock: CLOCK,
+        scheduler: NEVER_SCHEDULER, slotOrdinal: () => 1, newSessionId: () => SESSION_ID,
+        protectedSecrets: { read: () => { secretReads++; return protectedSecretSource({}).read(); } }, bindings: recordingBindings(),
+        assertCurrent: () => undefined,
+        admitProfile: () => { throw new ProfileCustodyUnavailableError(); },
+        launcher: { launch: input => { launches++; return harness.launcher.launch(input); } },
+      });
+      await assert.rejects(factory.open(OPEN_INPUT), ProfileCustodyUnavailableError);
+      assert.deepEqual({ secretReads, launches, profileCreated: existsSync(config.paths.browserProfileRoot) }, { secretReads: 1, launches: 0, profileCreated: false });
     });
   });
   it("refuses a revision admitted for a different profile identity before launch", async () => {
