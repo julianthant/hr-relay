@@ -15,7 +15,6 @@ import type { IntakeParser } from "../../../workflow-kit/intake-parser.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { withCanonicalRunCommandScope } from "../../storage/sqlite/command-record-row.js";
-import { captureDelegationResume, delegationResumeCommandId } from "../../storage/sqlite/delegation-retry-lineage.js";
 import { executeFailureResolution } from "../lifecycle/failure-resolution.js";
 import { readOcrReviewAuthority, readOcrSnapshotsAuthority, reviseOcrReview } from "../lifecycle/ocr-review-authority.js";
 import { runTarget, type TargetReference, type VersionChange } from "../lifecycle/run-fan-out.js";
@@ -29,7 +28,8 @@ import { executeResolveGate } from "./gate-command.js";
 import { executeIntake, type IntakeProjectionResolver } from "./intake-commands.js";
 import { executeNotification, notificationCommandReceipt } from "./notification-commands.js";
 import { lifecycleRun, requireDescriptorMatchesEnvelope, requireOcrReviewDescriptor, requireRun, requireStoredRunWorkflow, type WorkflowDescriptorResolver } from "./run-command-context.js";
-import { applicationPauseCommandId, executeBump, executeCancel, executeDelete, executePresentation, executeRetry, resumeDelegatedDescendants } from "./run-lifecycle-commands.js";
+import { applicationPauseCommandId, executeBump, executeCancel, executeDelete, executePauseResume, executeRetry } from "./run-lifecycle-commands.js";
+import { executePresentation } from "./run-rename-command.js";
 import { executeSettings, executeSettingsCommand, type SettingsApplicationExecutor, type SettingsCommitted } from "./settings-command.js";
 import { executeStartRun, readStartPlan, type RunConfigIdentity } from "./start-command.js";
 import { requiresOcrForStart } from "../start/ocr-readiness.js";
@@ -174,22 +174,7 @@ function dispatchActive(
     case "run": {
       switch (request.type) {
         case "pause":
-        case "resume": {
-          const current = requireRun(repositories, request, request.target.runId);
-          if (current.version !== request.target.expectedVersion) conflict(request, current.version, "run version changed");
-          requireStoredRunWorkflow(dependencies, request, current);
-          const resumeEvidence = request.type === "resume" ? captureDelegationResume(repositories, current.envelope.runId) : [];
-          if (resumeEvidence === undefined) reject(request, "policy-refused", "Child retries must settle before resuming their parent.");
-          const next = lifecycleRun(request, dependencies.lifecycle[request.type === "pause" ? "pause" : "resumePaused"]({
-            commandId: request.type === "resume" ? delegationResumeCommandId(request.commandId, resumeEvidence)
-              : lifecycleCommandId("operator-pause", request.commandId),
-            ...request.target,
-          }));
-          const descendants = request.type === "resume" && current.envelope.parent === undefined && current.pause !== undefined && repositories.commands.parentId(request.commandId) === null && !request.source.startsWith("assistant") && repositories.assistantAuthorization.actionByCommand(request.commandId) === undefined
-            ? resumeDelegatedDescendants(dependencies, repositories, request, { parentRunId: next.envelope.runId, rootPauseId: current.pause.commandId }) : [];
-          const changes = [{ target: runTarget(next.envelope.runId), before: current.version, after: next.version }, ...descendants];
-          return applied(request, changes.map(change => change.target), changes);
-        }
+        case "resume": return executePauseResume(dependencies, repositories, request);
         case "retry":
           repositories.runtimeConfig.requireSettingsCurrent();
           return executeRetry(dependencies, repositories, request, now);
