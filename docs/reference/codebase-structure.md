@@ -105,6 +105,7 @@ in the same pull request.
 
 `storage/maintenance/account-deletion.ts` owns captured local-account erasure and startup continuation.
 `storage/maintenance/custody-availability.ts` owns the Windows maintenance refusal shared by backup/export, restore, retirement, upgrades, layout migration and ready-account deletion. Normal reads and initial profile cleanup remain outside that contract.
+`storage/browser-root-launch.ts` binds launch handles to the browser registry and owns their native closure recovery.
 `runtime/browser/native-browser-focus.ts` activates the exact owned Duo process and captured Relay return target on macOS and Windows.
 
 Paths in this table are relative to `src/backend/`.
