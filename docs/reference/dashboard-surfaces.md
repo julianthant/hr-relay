@@ -403,11 +403,13 @@ completion time and receipt.
 
 ## Notifications
 
-The bell names loading, unavailable, or unread count. Opening the inbox replaces the workflow list.
-The inbox has All/Unread tabs, a category filter (All updates, Needs you, Failed), Read all,
-individual read/unread controls, and exact destination actions. A row leads with the person or run (else
-the notice title) beside a status icon, with workflow and reason under it, and the age. Empty inbox, no failures, nothing needing attention, and all caught up are
-separate filtered states.
+The bell names loading, unavailable, or unread count and opens the inbox popover.
+The inbox has All/Unread tabs, Mark all read, Clear all, individual read/unread controls, and exact destination actions.
+A row leads with the person or run (else the notice title) beside a status icon, with workflow and reason under it, and the age.
+A row that can be cleared always shows its Clear button; the read/unread control appears on hover or focus. A cleared notice stays
+cleared after a reload until it repeats. Clearing a notice never changes its run, gate, write or storage state. Clear all skips notices
+still waiting on the operator. An unsettled recovery-command notice and read-only archive notices have no Clear.
+No notifications and no unread notifications are separate empty states.
 
 The rail reads one `InboxWiring`; the harness supplies sample notifications derived from current queue rows by `useNotificationsSampleInbox`, with read flags in memory. Read is separate from urgency resolution. Opening a valid target marks read and
 closes the popover; a target that cannot open raises a toast without navigating to an approximate workflow, and a deleted run says so
@@ -590,6 +592,10 @@ Origin-wide browser preferences are never read or adopted.
 ## Spreadsheets
 
 Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows a worksheet picker, searchable grid and a Columns panel. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
+
+A tag change shows at once and saves in order. If it is refused or stays unconfirmed, the served
+tags return and a toast says why. The page checks an unconfirmed library change by reading its
+result, without sending it again, and checks it again before the next change to that spreadsheet.
 
 Add to library saves a local workbook with its prepared columns and draft tags in one request.
 If the result is unconfirmed, choosing Add to library again retries the original request with

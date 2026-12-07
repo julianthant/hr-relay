@@ -7,7 +7,7 @@ import { SESSIONS_CONSOLE_ID } from "./sessions-context.js";
 import "./sessions.css";
 import { SESSION_STATE_LABELS, sessionTallies, type SessionControl, type SessionsViewState } from "./sessions-view-model.js";
 import type { SessionPreviewOperation } from "./session-preview-command-model.js";
-import { EndedWorkers, StartingCard, WorkerCard } from "./worker-card.js";
+import { StartingCard, WorkerCard } from "./worker-card.js";
 import { LoadingRegion, SkeletonText } from "../shared/loading/loading.js";
 
 /** The bar's counts: one quiet summary line. */
@@ -68,8 +68,6 @@ export function SessionsView({ data, open, onOpenChange, onControl, workflows = 
   };
   const actionable = data.state === "ready" && !data.stale;
   const all = data.state === "ready" ? data.workers : [];
-  const live = all.filter(worker => worker.ended !== true);
-  const ended = all.filter(worker => worker.ended === true);
   const onWorkerControl = (id: string, control: SessionControl) => { onControl(id, control); if (control === "remove") toggleRef.current?.focus(); };
   const pendingAdd = operations.add?.state === "pending" && operations.add.request.action === "add" ? operations.add.request : undefined;
   const adding = pendingAdd !== undefined;
@@ -95,8 +93,7 @@ export function SessionsView({ data, open, onOpenChange, onControl, workflows = 
       <div className="session-body-cards">
       {data.state === "ready" ? all.length || pendingAdd ? <div ref={stripRef} data-session-strip role="group" aria-label="Workers" tabIndex={0} className={cn("flex items-stretch gap-3 overflow-x-auto pb-1", dsFocus)}>
         {pendingAdd && <StartingCard workflow={pendingAddLabel ?? pendingAdd.workflow} count={pendingAdd.count} />}
-        {live.map(worker => <WorkerCard key={worker.id} countdown={idleCountdowns[worker.id]} worker={worker} operation={operations[worker.id]} disabled={!actionable} onControl={onWorkerControl} />)}
-        <EndedWorkers ended={ended} disabled={!actionable} operations={operations} onControl={onWorkerControl} />
+        {all.map(worker => <WorkerCard key={worker.id} countdown={idleCountdowns[worker.id]} worker={worker} operation={operations[worker.id]} disabled={!actionable} onControl={onWorkerControl} />)}
       </div> : <div className="flex min-h-32 flex-col items-center justify-center gap-2 text-center"><UsersRound aria-hidden className="size-5 text-ui-muted" /><h3 className="m-0 text-heading">No workers yet</h3><p className="m-0 text-body text-ui-secondary">Add workers to start processing runs.</p></div> : data.state === "loading" ? <SessionsSkeleton /> : <div role="alert" className="flex min-h-32 flex-col items-center justify-center gap-2 text-center"><h3 className="m-0 text-heading">Sessions unavailable</h3><p className="m-0 text-body text-ui-secondary">{data.reason}</p></div>}
       </div>
     </div>}

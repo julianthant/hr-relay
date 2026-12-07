@@ -103,7 +103,6 @@
     "src/dashboard/surfaces/run-detail/log-panel-model.ts": 1,
     "src/dashboard/surfaces/run-detail/logs/log-decision-model.ts": 1,
     "src/dashboard/surfaces/run-detail/logs/log-feed-model.ts": 1,
-    "src/dashboard/surfaces/run-detail/run-state-chips.tsx": 1,
     "src/dashboard/surfaces/run-start/run-checks-model.ts": 1,
     "src/dashboard/surfaces/run-start/run-launch-model.ts": 1,
     "src/dashboard/surfaces/run-start/run-start-model.ts": 4,

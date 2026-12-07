@@ -1,4 +1,3 @@
-/** Notification stories: the real bell, its popover and alert toasts on fixture notices, one story per popover state, tone, source, bell state and toast. */
 import { useEffect, useState } from "react";
 import { PanelLeft, Search } from "lucide-react";
 import { EmptyState, IconButton, Panel, PanelBody } from "../../../../../../src/dashboard/ds/ui.js";
@@ -15,11 +14,9 @@ import { StoryFrame } from "./story-frame.js";
 
 const noop = () => undefined;
 
-/** Raises the alert the rail raises when a notice arrives while the list is closed. */
 function AlertOnMount({ item }: { item: NotificationItem }) {
   const alert = useNotificationAlert(noop);
   const [mounted, setMounted] = useState(false);
-  // The rail raises an alert after its data answers; the toast host only hears alerts raised once it has mounted.
   useEffect(() => setMounted(true), []);
   useEffect(() => { if (mounted) alert(item, false); }, [alert, item, mounted]);
   return null;
@@ -32,7 +29,6 @@ const TOAST = {
   info: toast(NOTICE_BY_TONE.info, 'text=/^Relay repaired a saved file/'),
 } satisfies Record<NotificationItem["tone"], Story>;
 
-/** The bell's popover over the dashboard: the rail, the bell in its header, and an idle queue and Logs behind it. Clearing removes rows as the served inbox does. */
 function PopoverScene({ state: initialState, show: initial = "all", open = true, notice, collapsed = false }: { state: NotificationsState; show?: NotificationsShow; open?: boolean; notice?: string; collapsed?: boolean }) {
   const [show, setShow] = useState(initial);
   const [state, setState] = useState(initialState);
@@ -67,7 +63,6 @@ const KIND = {
   storage: kind(NOTICE_BY_KIND.storage), chatgpt: kind(NOTICE_BY_KIND.chatgpt), run: kind(NOTICE_BY_KIND.run), command: kind(NOTICE_BY_KIND.command),
 } satisfies Record<NotificationKind, Story>;
 
-/** The All / Unread filter at rest: a filled thumb sits under the first option and no option is ringed or filled itself. */
 const filterAtRest: NonNullable<Story["play"]> = async page => {
   const drawn = await page.locator(".ds-segment").evaluate(track => {
     const thumb = track.querySelector(".ds-segment-thumb")!.getBoundingClientRect();
@@ -82,7 +77,6 @@ const filterAtRest: NonNullable<Story["play"]> = async page => {
   if (!drawn.thumbFilled || !drawn.thumbUnderFirst || !drawn.optionsPlain) throw new Error(`the filter is not at rest: ${JSON.stringify(drawn)}`);
 };
 
-/** Hovering a row shows its actions in the time's slot; every text line box stays where it was. */
 const hoverKeepsText: NonNullable<Story["play"]> = async page => {
   const row = page.locator(".notice-row").first();
   const boxes = () => row.locator(".notice-title, .notice-detail").evaluateAll(lines => lines.map(line => {
@@ -100,7 +94,7 @@ const COMBINATION = {
   grouped: popover("The popover with many grouped notifications", POPOVER_MANY),
   long: popover("The popover with a long name, truncated on one line", POPOVER_LONG_NOTICES, { knownFailures: { "fits-viewport": "#751" } }),
   hover: popover("A row hovered: the read toggle and Clear take the time's place and nothing moves", POPOVER_MANY, { play: async page => { await filterAtRest(page); await hoverKeepsText(page); } }),
-  standing: popover("A notice still waiting on you, hovered: no Clear until it is handled", POPOVER_FEW, { play: async page => { await filterAtRest(page); await page.locator('.notice-row[data-id="popover-waiting"]').hover(); } }),
+  standing: popover("A notice still waiting on you, hovered: Clear removes the notice only", POPOVER_FEW, { play: async page => { await filterAtRest(page); await page.locator('.notice-row[data-id="popover-waiting"]').hover(); } }),
   cleared: popover("Everything cleared: only the notice still waiting on you stays", POPOVER_FEW, { play: page => page.getByRole("button", { name: "Clear all" }).click() }),
   "cleared-empty": popover("Everything cleared: the empty panel", notificationsReady(POPOVER_FAILED, POPOVER_DONE), { play: async page => { await page.getByRole("button", { name: "Clear all" }).click(); await filterAtRest(page); } }),
   unread: popover("Only unread notifications", POPOVER_MANY, {}, { show: "unread" }),
@@ -118,7 +112,6 @@ const BELL = {
   loading: bell("The bell while notifications load", "loading"), unavailable: bell("The bell when notifications cannot be read", "unavailable"),
 } satisfies Record<BellState, Story>;
 
-/** The count must sit clear of the search button beside it (below it when the sidebar is minimized). */
 const countClearOfSearch: NonNullable<Story["play"]> = async page => {
   const count = await page.locator(".notice-bell-count").boundingBox();
   const search = await page.getByRole("button", { name: "Search", exact: true }).boundingBox();

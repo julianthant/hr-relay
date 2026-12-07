@@ -1,5 +1,3 @@
-/* The bell's popover: a fixed header over one scrolling list. Rows keep one shape whatever is hovered; every line is one line and a long one truncates. */
-/* The bell is a rail button like Collapse sidebar and Search (size, resting, hover and focus come from the rail header); the count sits at its lower right and never changes the icon's box. */
 .workspace-rail-header .notice-bell.notice-bell { position: relative; }
 .workspace-rail-header .notice-bell.notice-bell[aria-expanded="true"] { background: var(--rail-hover-fill); color: var(--ui-primary); }
 .notice-bell-status { position: absolute; inset: 0; pointer-events: none; }
@@ -33,10 +31,11 @@
 .notice-unread { width: 6px; height: 6px; flex: none; margin-left: auto; border-radius: 9999px; background: var(--ui-info); }
 .notice-unread ~ .notice-age { margin-left: 0; padding-left: 0; }
 
-/* The time and the read toggle share one slot at the end of the title line. */
 .notice-age { flex: none; margin-left: auto; padding-left: 8px; white-space: nowrap; font-size: 12px; line-height: 20px; font-variant-numeric: tabular-nums; color: var(--ds-fg-muted); }
-.notice-action { position: absolute; top: 6px; right: 8px; display: flex; gap: 2px; opacity: 0; }
-.notice-row:hover .notice-action, .notice-row:focus-within .notice-action { opacity: 1; }
+.notice-row[data-clearable] .notice-head { padding-right: 24px; }
+.notice-action { position: absolute; top: 4px; right: 8px; display: flex; gap: 2px; }
+.notice-action > * { opacity: 0; }
+.notice-row:is(:hover, :focus-within) .notice-action > *, .notice-row[data-clearable] .notice-action > :last-child { opacity: 1; }
 .notice-row:not([data-read-only-history]):is(:hover, :focus-within) :is(.notice-age, .notice-unread) { visibility: hidden; }
 
 .notice-loading { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
