@@ -10,6 +10,7 @@ function startClick(timeout = 1_000) {
   vi.useFakeTimers();
   vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 200 })));
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => window.setTimeout(() => callback(performance.now()), 16));
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 20));
   document.body.innerHTML = '<button id="day"></button><section id="queue"><button data-queue-open></button></section>';
   history.replaceState(null, "", "/?day=2026-01-07");
@@ -74,4 +75,20 @@ it("times out if the requested day never presents a row", async () => {
   const missing = expect(readG4QueueClick()).rejects.toThrow("read-lanes-g4-queue-ready-timeout");
   await vi.advanceTimersByTimeAsync(96);
   await missing;
+});
+
+it("keeps a genuinely late target frame when the driver observes the page earlier", async () => {
+  const queue = startClick();
+  history.replaceState(null, "", "/?day=" + targetDay);
+  queue.setAttribute("aria-busy", "true");
+  await fetch(topic, { headers: { accept: "text/event-stream" } });
+
+  const reading = readG4QueueClick();
+  await vi.advanceTimersByTimeAsync(832);
+  queue.removeAttribute("aria-busy");
+  await vi.advanceTimersByTimeAsync(16);
+
+  const click = await reading;
+  expect(click.end - click.start).toBeGreaterThan(800);
+  expect(click.driverObservedAt - click.start).toBeLessThan(100);
 });
