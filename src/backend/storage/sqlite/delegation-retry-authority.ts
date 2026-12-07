@@ -45,7 +45,6 @@ export function authenticateDelegationRetryPause(repositories: AuthorityReposito
     })));
 }
 
-// A Retry hold over an already requested pause keeps that pause and is journaled without a version change.
 function retryHoldKeptPause(repositories: AuthorityRepositories, parent: RunRecord, holdId: string, admissionVersion: number): boolean {
   const command = repositories.lifecycleJournal.getCommand(holdId);
   if (command === undefined) return false;
