@@ -22,11 +22,11 @@
   border: 0; border-radius: 8px; background: transparent; text-align: left; font: inherit; color: inherit; cursor: pointer;
 }
 .notice-main:disabled, div.notice-main { cursor: default; }
-.notice-head { display: flex; min-width: 0; height: 20px; align-items: center; gap: 8px; }
-.notice-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 400; line-height: 20px; color: var(--ds-fg-secondary); }
+.notice-head { display: flex; min-width: 0; min-height: 20px; align-items: flex-start; gap: 8px; }
+.notice-title { min-width: 0; flex: 1; overflow-wrap: anywhere; font-size: 13px; font-weight: 400; line-height: 20px; color: var(--ds-fg-secondary); }
 .notice-row[data-unread] .notice-title { font-weight: 500; color: var(--ds-fg); }
 .notice-count { box-sizing: border-box; min-width: 20px; height: 18px; flex: none; padding: 0 6px; border-radius: 9999px; background: color-mix(in srgb, var(--ds-fg) 10%, transparent); color: var(--ds-fg-secondary); font-size: 11px; font-weight: 500; line-height: 18px; font-variant-numeric: tabular-nums; text-align: center; }
-.notice-detail { overflow: hidden; padding-left: 22px; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; color: var(--ds-fg-muted); }
+.notice-detail { padding-left: 22px; overflow-wrap: anywhere; font-size: 12px; line-height: 16px; color: var(--ds-fg-muted); }
 .notice-row[data-gone] .notice-title { color: var(--ds-fg-muted); }
 .notice-unread { width: 6px; height: 6px; flex: none; margin-left: auto; border-radius: 9999px; background: var(--ui-info); }
 .notice-unread ~ .notice-age { margin-left: 0; padding-left: 0; }
@@ -41,4 +41,4 @@
 .notice-loading { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
 .notice-message { margin: 0; padding: 16px 12px; font-size: 13px; line-height: 20px; color: var(--ds-fg-secondary); }
 .notice-empty { padding-block: 56px; }
-.notice-status { flex: none; margin: 0; padding: 8px 16px; border-top: 1px solid var(--ds-border-subtle); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; color: var(--ds-fg-muted); }
+.notice-status { flex: none; margin: 0; padding: 8px 16px; border-top: 1px solid var(--ds-border-subtle); overflow-wrap: anywhere; font-size: 12px; line-height: 16px; color: var(--ds-fg-muted); }
