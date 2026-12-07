@@ -159,6 +159,12 @@ it("shows repeats as one row with a count badge, and a storage notice with its t
   assert.equal(storage.querySelector(".notice-detail")?.textContent, "Relay could not save everything.");
 });
 
+it("renders a storage notice as plain text with Clear and no open button", async () => {
+  const view = await draw({ state: "ready", items: ITEMS, pinned: [] });
+  assert.ok(view.row(1).querySelector("button.notice-main") === null);
+  assert.ok(view.row(1).querySelector('button[aria-label="Clear notification"]'));
+});
+
 it("opens a row, toggles its read state from the row, and marks all read", async () => {
   const view = await draw({ state: "ready", items: ITEMS, pinned: [] });
   await act(async () => view.row(0).querySelector<HTMLButtonElement>("button.notice-main")?.click());
