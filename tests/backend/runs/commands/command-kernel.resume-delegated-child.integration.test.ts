@@ -5,6 +5,7 @@ import { createOperatorProjection } from "../../../../src/backend/app/compositio
 import { lifecycleCommandId, requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/presentation.js";
 import { deriveBulkChildCommand } from "../../../../src/rules/commands/command-groups.js";
+import { stopPauseCommandId } from "../../../../src/rules/commands/lifecycle-command-id.js";
 import { BulkRunCommandRequestSchema, CommandRequestSchema, deriveBulkRunCommandFingerprint } from "../../../../src/rules/commands/commands.js";
 import { checkedCommandResult } from "../../../../src/dashboard/client/commands/shared-commands.js";
 import { createAssistantReferenceTable } from "../../../../src/backend/assistant/references.js";
@@ -66,6 +67,17 @@ async function delegatedBatch() {
   };
   const pause = (runId: string, commandId: string) =>
     requireLifecycleApplied(execution.lifecycle.pause({ commandId, runId, expectedVersion: run(runId).version }));
+  const stopPause = (runIds: readonly string[], stopId = randomUUID()) => {
+    for (const runId of runIds) pause(runId, stopPauseCommandId(rootRunId => lifecycleCommandId("shutdown-pause", { stopId, runId: rootRunId }), run(runId), id => database.authority.runs.get(id)));
+  };
+  const pauseAll = () => {
+    const runtime = database.authority.runtimeConfig.get();
+    assert.ok(runtime);
+    const targets = database.authority.runs.listNonTerminal().map(record => ({ runId: record.envelope.runId, expectedVersion: record.version }));
+    const result = execution.kernel.execute({ commandId: randomUUID(), family: "application", type: "pause-all", requestedBy: "local-operator", source: "dashboard",
+      requestedAt: NOW, target: { runtimeGeneration: runtime.generation }, payload: { targets } });
+    assert.equal(result.state, "applied", JSON.stringify(result));
+  };
   const operator = (type: "pause" | "resume", runId: string) => {
     const result = execution.kernel.execute({ commandId: randomUUID(), requestedAt: NOW, requestedBy: "local-operator", source: "dashboard",
       family: "run", type, target: { runId, expectedVersion: run(runId).version } });
@@ -86,14 +98,46 @@ async function delegatedBatch() {
     assert.ok(claimed.state === "applied", JSON.stringify(claimed));
     return claimed.run;
   };
-  return { rootId, cascadeId, independentId, run, pause, operator, step, claimNext, workerId: delegated.claim.workerId,
+  return { rootId, cascadeId, independentId, run, pause, stopPause, pauseAll, operator, step, claimNext, workerId: delegated.claim.workerId,
     lifecycle: execution.lifecycle, runs: database.authority.runs, commands: database.authority.commands, kernel: execution.kernel };
+}
+
+async function nestedBatch() {
+  const f = await retryWorld.fixture(plan1TransientFailureStores(() => {}), "fail");
+  const { database, execution, run: root } = f;
+  const rootId = root.envelope.runId;
+  const run = (runId: string) => {
+    const current = database.authority.runs.get(runId);
+    assert.ok(current);
+    return current;
+  };
+  const stopId = randomUUID();
+  const pause = (runId: string) => requireLifecycleApplied(execution.lifecycle.pause({
+    commandId: stopPauseCommandId(rootRunId => lifecycleCommandId("shutdown-pause", { stopId, runId: rootRunId }), run(runId), id => database.authority.runs.get(id)),
+    runId, expectedVersion: run(runId).version,
+  }));
+  const operator = (type: "retry" | "resume", runId: string) => execution.kernel.execute({
+    commandId: randomUUID(), requestedAt: f.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
+    family: "run", type, target: { runId, expectedVersion: run(runId).version },
+  });
+  const step = () => execution.step(root, retryWorld.SIGNAL);
+  assert.equal((await step()).outcome.state, "yielded-delegation");
+  const members = database.authority.runs.listChildren(rootId);
+  const retryOwner = members.find(member => member.envelope.itemId === deriveItemId(manualRetry.middle.descriptor.id, "10800000"));
+  const sibling = members.find(member => member.envelope.itemId === deriveItemId(manualRetry.middle.descriptor.id, "10800001"));
+  assert.ok(retryOwner && sibling);
+  const retryOwnerId = retryOwner.envelope.runId, siblingId = sibling.envelope.runId;
+  pause(siblingId);
+  const delegated = await step();
+  assert.equal(delegated.run.envelope.runId, retryOwnerId);
+  assert.equal(delegated.outcome.state, "yielded-delegation");
+  return { ...f, root, rootId, run, pause, operator, step, retryOwnerId, siblingId };
 }
 
 describe("Resume on a batch root clears its delegated children's restart pauses", () => {
   it("one Resume after a restart makes the shutdown-paused child claimable", async () => {
     const batch = await delegatedBatch();
-    for (const runId of [batch.rootId, batch.cascadeId, batch.independentId]) batch.pause(runId, randomUUID());
+    batch.stopPause([batch.rootId, batch.cascadeId, batch.independentId]);
     assert.equal(batch.run(batch.cascadeId).pause?.state, "paused");
 
     batch.operator("resume", batch.rootId);
@@ -109,14 +153,13 @@ describe("Resume on a batch root clears its delegated children's restart pauses"
 
   it("a child held by Pause all resumes with its batch", async () => {
     const batch = await delegatedBatch();
-    const applicationCommandId = randomUUID();
-    for (const runId of [batch.rootId, batch.cascadeId]) {
-      batch.pause(runId, lifecycleCommandId("application-pause", { commandId: applicationCommandId, runId }));
-    }
+    batch.pauseAll();
+    assert.equal(batch.run(batch.cascadeId).pause?.state, "paused");
 
     const result = batch.operator("resume", batch.rootId);
 
     assert.equal(batch.run(batch.cascadeId).pause, undefined);
+    assert.equal(batch.run(batch.independentId).pause, undefined);
     assert.ok(result.state === "applied" && result.affectedTargets.some(target =>
       target.family === "run" && target.runId === batch.cascadeId));
   });
@@ -124,8 +167,7 @@ describe("Resume on a batch root clears its delegated children's restart pauses"
   it("a child the operator paused directly stays paused while its batch resumes", async () => {
     const batch = await delegatedBatch();
     batch.operator("pause", batch.independentId);
-    batch.pause(batch.rootId, randomUUID());
-    batch.pause(batch.cascadeId, randomUUID());
+    batch.stopPause([batch.rootId, batch.cascadeId]);
 
     batch.operator("resume", batch.rootId);
 
@@ -137,8 +179,7 @@ describe("Resume on a batch root clears its delegated children's restart pauses"
 
   it.each(["requested", "acknowledged"] as const)("keeps a child's %s Worker Pause while its batch resumes", async pauseState => {
     const batch = await delegatedBatch();
-    batch.pause(batch.rootId, randomUUID());
-    batch.pause(batch.independentId, randomUUID());
+    batch.stopPause([batch.rootId, batch.independentId]);
     const claimed = batch.claimNext();
     assert.equal(claimed.envelope.runId, batch.cascadeId);
     const claim = { workerId: batch.workerId, claimGeneration: claimed.claimGeneration };
@@ -163,7 +204,7 @@ describe("Resume on a batch root clears its delegated children's restart pauses"
 
   it("serves a batch Resume result and its replay that the dashboard client admits", async () => {
     const batch = await delegatedBatch();
-    for (const runId of [batch.rootId, batch.cascadeId, batch.independentId]) batch.pause(runId, randomUUID());
+    batch.stopPause([batch.rootId, batch.cascadeId, batch.independentId]);
     const request = CommandRequestSchema.parse({ commandId: randomUUID(), requestedAt: NOW, requestedBy: "local-operator", source: "dashboard",
       family: "run", type: "resume", target: { runId: batch.rootId, expectedVersion: batch.run(batch.rootId).version } });
 
@@ -181,8 +222,7 @@ describe("Resume on a batch root clears its delegated children's restart pauses"
 
   it("a confirmed Assistant Resume proposal changes only the run its card named", async () => {
     const batch = await delegatedBatch();
-    batch.pause(batch.rootId, randomUUID());
-    batch.pause(batch.cascadeId, randomUUID());
+    batch.stopPause([batch.rootId, batch.cascadeId]);
     const root = batch.run(batch.rootId), restartPaused = batch.run(batch.cascadeId);
     const storage = assistantM1HistoryFixture({ now: NOW, acceptedAt: NOW }), f = typedProposalFixture(storage, NOW);
     const chat = storage.create(), table = createAssistantReferenceTable(1);
@@ -238,7 +278,7 @@ describe("Resume on a batch root clears its delegated children's restart pauses"
       traceId: `${member.envelope.traceId.slice(0, -4)}ffff` }, input: member.input, lifecycle: { state: "queued" },
     claimGeneration: 0, version: 1, createdAt: member.createdAt, updatedAt: member.updatedAt };
     assert.equal(batch.runs.enqueue(foreign).state, "inserted");
-    for (const runId of [batch.rootId, batch.cascadeId, foreignId]) batch.pause(runId, randomUUID());
+    batch.stopPause([batch.rootId, batch.cascadeId, foreignId]);
     const before = [batch.rootId, batch.cascadeId, foreignId].map(runId => batch.run(runId));
 
     assert.throws(() => batch.operator("resume", batch.rootId), /delegation-child-membership-unavailable/u);
@@ -249,7 +289,7 @@ describe("Resume on a batch root clears its delegated children's restart pauses"
   it("keeps exact-membership bulk Resume outcomes independent of each other", async () => {
     const batch = await delegatedBatch();
     const runIds = [batch.rootId, batch.cascadeId, batch.independentId];
-    for (const runId of runIds) batch.pause(runId, randomUUID());
+    batch.stopPause(runIds);
     const bulkCommandId = randomUUID();
     const targets = runIds.slice(0, 2).map(runId => ({ runId, expectedVersion: batch.run(runId).version }));
     const request = BulkRunCommandRequestSchema.parse({ commandId: bulkCommandId, bulkCommandId, family: "run", type: "resume",
@@ -265,33 +305,56 @@ describe("Resume on a batch root clears its delegated children's restart pauses"
     assert.equal(batch.run(batch.independentId).pause?.state, "paused");
   });
 
+  it("keeps a child's earlier stop hold when its root is paused and resumed again", async () => {
+    const batch = await delegatedBatch();
+    batch.pauseAll();
+    const bulkCommandId = randomUUID();
+    const target = { runId: batch.rootId, expectedVersion: batch.run(batch.rootId).version };
+    const bulk = BulkRunCommandRequestSchema.parse({ commandId: bulkCommandId, bulkCommandId, family: "run", type: "resume",
+      source: "dashboard", requestedBy: "local-operator", requestedAt: NOW, mode: "best-effort", targets: [target] });
+    assert.equal(batch.commands.acceptBulk({ bulkCommandId, request: bulk, requestFingerprint: deriveBulkRunCommandFingerprint(bulk) }).state, "inserted");
+    assert.equal(batch.kernel.execute(deriveBulkChildCommand(bulk, target), bulkCommandId).state, "applied");
+    batch.operator("pause", batch.rootId);
+    const held = [batch.cascadeId, batch.independentId].map(runId => batch.run(runId));
+    assert.ok(held.every(record => record.pause?.state === "paused"));
+    const request = CommandRequestSchema.parse({ commandId: randomUUID(), requestedAt: NOW, requestedBy: "local-operator", source: "dashboard",
+      family: "run", type: "resume", target: { runId: batch.rootId, expectedVersion: batch.run(batch.rootId).version } });
+
+    const applied = batch.kernel.execute(request);
+    const replayed = batch.kernel.execute(request);
+
+    for (const result of [applied, replayed]) {
+      assert.ok(result.state === "applied" || result.state === "already-applied", JSON.stringify(result));
+      assert.deepEqual(result.affectedTargets, [{ family: "run", runId: batch.rootId }]);
+    }
+    assert.equal(batch.run(batch.rootId).pause, undefined);
+    assert.deepEqual([batch.cascadeId, batch.independentId].map(runId => batch.run(runId)), held);
+  });
+
+  it("resumes only the selected nested run when the operator resumes it directly", async () => {
+    const { database, execution, run, pause, retryOwnerId, rootId, clock } = await nestedBatch();
+    const [page] = database.authority.runs.listChildren(retryOwnerId);
+    assert.ok(page);
+    const pageId = page.envelope.runId;
+    for (const runId of [rootId, retryOwnerId, pageId]) pause(runId);
+    const held = [rootId, pageId].map(runId => run(runId));
+    const request = CommandRequestSchema.parse({ commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
+      family: "run", type: "resume", target: { runId: retryOwnerId, expectedVersion: run(retryOwnerId).version } });
+
+    const applied = execution.kernel.execute(request);
+    const replayed = execution.kernel.execute(request);
+
+    for (const result of [applied, replayed]) {
+      assert.ok(result.state === "applied" || result.state === "already-applied", JSON.stringify(result));
+      assert.deepEqual(result.affectedTargets, [{ family: "run", runId: retryOwnerId }]);
+    }
+    assert.equal(run(retryOwnerId).pause, undefined);
+    assert.deepEqual([rootId, pageId].map(runId => run(runId)), held);
+  });
+
   it.each(["pending", "settled"] as const)("keeps the nested retry's own Resume available when the page retry is %s", async retryState => {
-    const f = await retryWorld.fixture(plan1TransientFailureStores(() => {}), "fail");
-    const { database, execution, run: root } = f;
-    const rootId = root.envelope.runId;
-    const run = (runId: string) => {
-      const current = database.authority.runs.get(runId);
-      assert.ok(current);
-      return current;
-    };
-    const pause = (runId: string) => requireLifecycleApplied(execution.lifecycle.pause({
-      commandId: randomUUID(), runId, expectedVersion: run(runId).version,
-    }));
-    const operator = (type: "retry" | "resume", runId: string) => execution.kernel.execute({
-      commandId: randomUUID(), requestedAt: f.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
-      family: "run", type, target: { runId, expectedVersion: run(runId).version },
-    });
-    const step = () => execution.step(root, retryWorld.SIGNAL);
-    assert.equal((await step()).outcome.state, "yielded-delegation");
-    const members = database.authority.runs.listChildren(rootId);
-    const retryOwner = members.find(member => member.envelope.itemId === deriveItemId(manualRetry.middle.descriptor.id, "10800000"));
-    const sibling = members.find(member => member.envelope.itemId === deriveItemId(manualRetry.middle.descriptor.id, "10800001"));
-    assert.ok(retryOwner && sibling);
-    const retryOwnerId = retryOwner.envelope.runId, siblingId = sibling.envelope.runId;
-    pause(siblingId);
-    const delegated = await step();
-    assert.equal(delegated.run.envelope.runId, retryOwnerId);
-    assert.equal(delegated.outcome.state, "yielded-delegation");
+    const f = await nestedBatch();
+    const { database, execution, run, pause, operator, step, retryOwnerId, siblingId, rootId, root } = f;
     const failedPage = await step();
     assert.equal(failedPage.outcome.state, "failed");
     const retry = operator("retry", failedPage.run.envelope.runId);
