@@ -37,9 +37,9 @@ it("reads continuation issuance for several runs without rescanning the journal 
   const scans: string[] = [];
   const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function(this: DatabaseSync, sql: string) {
     const statement = original.call(this, sql);
-    if (/^SELECT/u.test(sql.trim()) && /\bcommands\b/u.test(sql)) {
+    if (/^(?:SELECT|WITH candidates)\b/u.test(sql.trim()) && /\bcommands\b/u.test(sql)) {
       const plan = original.call(this, `EXPLAIN QUERY PLAN ${sql}`).all();
-      if (/SCAN (?:main\.)?(?:commands|run_references)\b/u.test(JSON.stringify(plan))) scans.push(sql);
+      if (/SCAN (?:(?:main|history)\.)?(?:commands|run_references)\b/u.test(JSON.stringify(plan))) scans.push(sql);
     }
     return statement;
   });
