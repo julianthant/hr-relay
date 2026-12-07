@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { activityLaneRead } from "../../../../src/backend/app/composition/dashboard/activity.js";
 import { searchDocumentRead } from "../../../../src/backend/app/composition/dashboard/shell.js";
-import { defineLaneRead, runReadLaneWorker, type LaneReadContext } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
+import { defineLaneRead, type LaneReadContext } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
+import { runReadLaneWorker } from "../../../../src/backend/storage/sqlite/dashboard-read-lane-worker.js";
 
 function* holdFirstSlice<Result>(context: LaneReadContext, chunks: Generator<void, Result, void>): Generator<void, Result, void> {
   const first = chunks.next();

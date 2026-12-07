@@ -22,11 +22,12 @@ const cli = isMainThread && entry !== undefined && pathToFileURL(entry).href ===
 const profile = cli === undefined ? undefined : z.tuple([CopyProfileSchema]).parse(cli.positionals)[0];
 if (profile !== undefined) process.env[RUNTIME_PROFILE_ENV] = profile;
 
-const [{ notificationSourceScan }, { listCanonicalRuns }, { createTrustRunReader }, { createDashboardReadHost, defineLaneRead, runReadLaneWorker }] = await Promise.all([
+const [{ notificationSourceScan }, { listCanonicalRuns }, { createTrustRunReader }, { createDashboardReadHost, defineLaneRead }, { runReadLaneWorker }] = await Promise.all([
   import("../../src/backend/app/composition/dashboard/notification-sources.js"),
   import("../../src/backend/runs/queries/canonical-runs.js"),
   import("../../src/backend/runs/trust/canonical-reader.js"),
   import("../../src/backend/storage/sqlite/dashboard-read-host.js"),
+  import("../../src/backend/storage/sqlite/dashboard-read-lane-worker.js"),
 ]);
 
 export const notificationScanClick = defineLaneRead(import.meta.url, "notification-scan-click", {

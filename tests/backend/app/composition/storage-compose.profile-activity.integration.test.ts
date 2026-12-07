@@ -15,14 +15,16 @@ import { QUEUED_RUN, WORKFLOW_ID } from "../../../support/fixtures/phase1f-run-f
 import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { bindFixtureLogQueue } from "../../../support/helpers/storage/captured-logs.js";
+import { childExecutionModules, childExecutionRoot, childExecutionStores } from "../../../support/fixtures/child-execution-workflows.js";
+import { createDelegationExecutionWorld } from "../../../support/helpers/backend/delegation-execution-world.js";
 import { join } from "node:path";
 
 const AT = "2026-10-21T12:00:00.000Z";
 const member = { workflowId: "person-lookup", workerId: "person-lookup-worker-1", ordinal: 1, poolIndex: 1 };
 const live: WorkerMemberView = { member, lifetimeId: "aaaaaaaa-0001-4000-8000-000100000000", version: 0, state: "running", directive: "run", pid: 4242,
   startedAt: AT, activity: { state: "idle" }, browsers: [], exit: undefined, held: undefined };
+const delegatedWorld = createDelegationExecutionWorld({ root: childExecutionRoot, modules: childExecutionModules });
 
-/** A pool whose stopAll waits for the test to release it, then reports the given end state. */
 function heldPool(views: WorkerMemberView[], end: Partial<WorkerMemberView> = {}) {
   const stops: WorkerStopReason[] = [];
   let release = () => {};
@@ -207,4 +209,44 @@ for (const failure of ["none", "command"] as const) it(`shutdown awaits command 
       await assert.rejects(activity.awaitCancellation(), (error: unknown) => error instanceof AggregateError && error.errors.includes(commandFailure));
     }
   } finally { pool.release(); finishCommand(); await f.cleanup(); }
+});
+
+it.each(["shutdown", "logout"] as const)("%s pause IDs let one batch Resume make its child claimable", async stop => {
+  const batch = await delegatedWorld.fixture(childExecutionStores);
+  const { execution, run, database } = batch;
+  const delegated = await execution.step(run, delegatedWorld.SIGNAL);
+  assert.equal(delegated.outcome.state, "yielded-delegation");
+  const child = database.authority.runs.listChildren(run.envelope.runId)[0]; assert.ok(child);
+  const pool = heldPool([]); pool.release();
+  const profile = batch.profile;
+  const activity = composeProfileActivity({ admission: profile.admission, database, clock: batch.clock,
+    lifecycle: execution.lifecycle, supervisor: pool.pool });
+  try {
+    if (stop === "shutdown") activity.requestShutdown(profile.admission.profileBinding.profileId);
+    else activity.requestCancellation(profile.admission.profileBinding.profileId);
+    await activity.awaitCancellation();
+    const pausedRoot = database.authority.runs.get(run.envelope.runId);
+    const pausedChild = database.authority.runs.get(child.envelope.runId);
+    assert.ok(pausedRoot && pausedChild);
+    assert.equal(pausedRoot?.pause?.state, "paused");
+    assert.equal(pausedChild?.pause?.state, "paused");
+    if (stop === "shutdown") {
+      const active = database.authority.runtimeConfig.get(); assert.ok(active);
+      database.authority.runtimeConfig.activate({ settingsRevision: active.settingsRevision, settingsFingerprint: active.settingsFingerprint,
+        configSnapshotId: active.configSnapshotId, configFingerprint: active.configFingerprint, activatedAt: batch.clock.now().toISOString() });
+    }
+    const resumed = execution.kernel.execute({ commandId: randomUUID(), requestedAt: batch.clock.now().toISOString(),
+      requestedBy: "local-operator", source: "dashboard", family: "run", type: "resume",
+      target: { runId: run.envelope.runId, expectedVersion: pausedRoot.version } });
+    assert.equal(resumed.state, "applied", JSON.stringify(resumed));
+    assert.equal(database.authority.runs.get(run.envelope.runId)?.pause, undefined);
+    assert.equal(database.authority.runs.get(child.envelope.runId)?.pause, undefined);
+    const runtime = database.authority.runtimeConfig.get(); assert.ok(runtime);
+    const claim = execution.lifecycle.claimNext({ commandId: randomUUID(), workflow: run.envelope.workflow,
+      workerId: delegated.claim.workerId, runtimeConfig: { generation: runtime.generation, settingsRevision: runtime.settingsRevision,
+        settingsFingerprint: runtime.settingsFingerprint, configFingerprint: runtime.configFingerprint } });
+    assert.ok(claim.state === "applied" || claim.state === "applied-already", JSON.stringify(claim));
+    assert.ok("run" in claim);
+    assert.equal(claim.run.envelope.runId, child.envelope.runId);
+  } finally { await delegatedWorld.cleanup(); }
 });

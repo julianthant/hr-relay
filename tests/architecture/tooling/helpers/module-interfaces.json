@@ -817,6 +817,34 @@
     },
     {
       "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/dashboard-read-host.ts"],
+      "private": ["src/backend/storage/sqlite/dashboard-read-lane-worker.ts"],
+      "privateImporters": [
+        "scripts/bench/notification-scan.ts",
+        "src/backend/app/composition/dashboard/read-lane-entry.ts",
+        "src/backend/storage/sqlite/dashboard-read-lane.ts",
+        "tests/support/fixtures/backend/dashboard-lane-build-refused.ts",
+        "tests/support/fixtures/backend/dashboard-lane-reads.ts",
+        "tests/support/fixtures/backend/dashboard-lane-source-proof.ts",
+        "tests/support/fixtures/backend/dashboard-lane-warm-reads.ts",
+        "tests/support/fixtures/backend/dashboard-lane-warm-refused.ts",
+        "tests/support/fixtures/backend/dashboard-slice-reads.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/dashboard-read-host.ts"],
+      "private": ["src/backend/storage/sqlite/dashboard-read-protocol.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/dashboard-read-host.ts",
+        "src/backend/storage/sqlite/dashboard-read-lane-worker.ts",
+        "tests/support/helpers/backend/failure-pattern-lane-observer.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
       "private": ["src/backend/storage/sqlite/authority-database/activity-reads.ts"],
       "privateImporters": [
@@ -1264,6 +1292,7 @@
       "private": ["src/backend/storage/sqlite/delegation-retry-lineage.ts"],
       "privateImporters": [
         "src/backend/runs/commands/command-kernel.ts",
+        "src/backend/runs/commands/run-lifecycle-commands.ts",
         "src/backend/runs/lifecycle/delegation-admission.ts",
         "src/backend/runs/lifecycle/ocr-review-authority.ts",
         "src/backend/runs/lifecycle/run-record-service.ts",

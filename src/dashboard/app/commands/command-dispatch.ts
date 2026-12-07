@@ -9,6 +9,7 @@ import { isTerminalQueueStatus } from "../../../models/dashboard/projection.js";
 import { isQueueMember } from "../../../models/dashboard/queue-parent.js";
 import type { CommandReadbackVerification } from "./command-executor.js";
 import { lifecycleCommandId } from "../../../rules/commands/lifecycle-command-id.js";
+import { verifyResumeReadback, verifyRunTreeReadback } from "./run-tree-readback.js";
 import { systemClock } from "../../../rules/time/clock.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import type { ActionTarget } from "../../surfaces/shared/actions/actions.js";
@@ -447,34 +448,19 @@ export async function verifyShellCommandEffect(
     return root.rowRevision === request.target.expectedVersion + 1 && nameMatches
       ? { state: "matched", evidence: root } : mismatch(root);
   }
+  const affected = "affectedTargets" in reply ? reply.affectedTargets : [{ family: "run" as const, runId: request.target.runId }];
+  const tree = (settled: (row: QueueSurfaceWire) => boolean) => verifyRunTreeReadback({ readRow, root, affected, settled,
+    unreadable: () => [...snapshots.values()] });
   if (request.type === "pause" || request.type === "resume") {
     const commandId = lifecycleCommandId(`operator-${request.type}`, request.commandId);
     const matches = request.type === "pause" ? root.pause?.commandId === commandId
       : root.pause === undefined && root.rowRevision > request.target.expectedVersion;
-    return root.rowRevision >= request.target.expectedVersion && matches ? { state: "matched", evidence: root } : mismatch(root);
+    if (root.rowRevision < request.target.expectedVersion || !matches) return mismatch(root);
+    return request.type === "pause" ? { state: "matched", evidence: root } : verifyResumeReadback({ client, request, root, affected, readRow, unreadable: () => [...snapshots.values()] });
   }
   if (request.type === "bump") return root.rowRevision >= request.target.expectedVersion && root.priority === "interactive"
     ? { state: "matched", evidence: root } : mismatch(root);
   if (request.type !== "cancel") return mismatch(root);
-  const legal = new Map<string, QueueSurfaceWire>([[root.runId, root]]);
-  const affected = "affectedTargets" in reply ? reply.affectedTargets : [{ family: "run" as const, runId: request.target.runId }];
-  for (const target of affected) {
-    if (target.family !== "run") return mismatch(reply);
-    let descendant = await readRow(target.runId);
-    const path = new Map<string, QueueSurfaceWire>();
-    while (descendant !== undefined && !legal.has(descendant.runId)) {
-      const row = descendant;
-      if (path.has(row.runId) || row.parent === null) return mismatch([...path.values()]);
-      path.set(row.runId, row);
-      descendant = await readRow(row.parent.runId);
-    }
-    if (descendant === undefined) return mismatch([...snapshots.values()]);
-    for (const [runId, row] of path) legal.set(runId, row);
-  }
-  const matches = root.rowRevision > request.target.expectedVersion && affected.every(target => {
-    if (target.family !== "run") return false;
-    const row = legal.get(target.runId);
-    return row !== undefined && (row.status === "cancelled" || row.status === "cancelling");
-  });
-  return matches ? { state: "matched", evidence: [...legal.values()] } : mismatch([...legal.values()]);
+  const cancelled = await tree(row => row.status === "cancelled" || row.status === "cancelling");
+  return cancelled.state === "matched" && root.rowRevision <= request.target.expectedVersion ? mismatch(cancelled.evidence) : cancelled;
 }
