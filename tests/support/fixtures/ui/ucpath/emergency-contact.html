@@ -92,7 +92,6 @@ function render() {
     render();
   };
   const save = element('input', { id: '#ICSave', name: '#ICSave', type: 'button', value: 'Save' });
-  // Assumption until live proof: Save settles without a message and a new search exposes persisted rows.
   save.onclick = () => {
     state.saves++;
     sessionStorage.setItem('contact-fixture-saves', String(state.saves));
@@ -162,7 +161,8 @@ function openAddress(index) {
     node.value = state.rows[index].address?.[key] ?? '';
     address.append(node);
   }
-  const country = element('span', { id: 'DERIVED_ADDRESS_COUNTRY$36$' }, state.rows[index].address?.country ?? '');
+  const country = element('span', { id: 'DERIVED_ADDRESS_COUNTRY$36$' }, state.rows[index].address?.country
+    ?? (state.rows[index].name === '' && state.rows[index].relationship !== '' ? 'United States' : ''));
   address.append(country);
   for (const [key, label] of [['address3', 'Address 3'], ['county', 'County']]) {
     const node = element('input', { id: `DERIVED_ADDRESS_${key.toUpperCase()}`, 'aria-label': label });
