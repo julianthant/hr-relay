@@ -8,6 +8,8 @@ import type { StoppedControlProfileInventory } from "../installation.js";
 import type { OfflineMaintenanceOperation } from "../lifetime-lock.js";
 import { assertOfflineMaintenanceForProcessRoot } from "../process-root.js";
 import { recordOf, type IssueAdmission } from "./admission-record.js";
+import { flatStoreMembers } from "./flat-store.js";
+import { incompleteProfileMembers } from "./incomplete-profile.js";
 import { readLaneFacet } from "./liveness-scope.js";
 
 const RestoreCopyName = /^\.restore-[0-9a-f-]{36}\.sqlite\.tmp$/u;
@@ -126,6 +128,8 @@ export function createStopped(self: RuntimeAdmission, issue: IssueAdmission) {
     fixedLayoutActivation: () => fixedLayoutActivation(self),
     assertFixedLayoutDatabase: (path: string) => { assertFixedLayoutDatabase(self, path); },
     readStoppedControlCredentialInventorySource: (claim: StoppedControlProfileInventory) => readStoppedControlCredentialInventorySource(self, claim),
+    ...flatStoreMembers(self, issue),
+    ...incompleteProfileMembers(self, issue),
   };
   return Object.freeze(recordOf(self).scope === "read-lane" ? readLaneFacet(stopped) : stopped);
 }

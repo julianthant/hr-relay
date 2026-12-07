@@ -25,7 +25,7 @@ it(`continues a captured V1 browser journal at cold stopped startup after ${boun
   let stopped: RuntimeAdmission | undefined;
   const rename = fs.renameSync;
   let fired = false;
-  const machine = RuntimeAdmission.acquireMachine(workspace, "exclusive", lifetime), state = machine.stateRoot;
+  const machine = RuntimeAdmission.issue.acquireMachine(workspace, "exclusive", lifetime), state = machine.stateRoot;
   machine.release();
   const controlRoot = join(workspace, ".tracker", "control"), control = join(controlRoot, "profile-registry.json");
   const registry = join(state, "machine", "profiles.json"), marker = join(state, "machine", "profile-registry-version.json"), browsers = join(state, "machine", "browser-roots.json");
@@ -45,7 +45,7 @@ it(`continues a captured V1 browser journal at cold stopped startup after ${boun
     }
   }); syncBuiltinESMExports();
   try {
-    stopped = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime);
+    stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime);
     await assert.rejects(upgradeStoppedMachineControl(stopped, { plan: false, hostFacts: { primaryDisplay: null } }, systemClock, composeStoppedControlCredentialInventory, probe));
     fault.mockRestore(); syncBuiltinESMExports(); assert.equal(fired, true);
     stopped.release(); stopped = undefined;
@@ -64,8 +64,8 @@ it(`continues a captured V1 browser journal at cold stopped startup after ${boun
     const saved = fs.readdirSync(archives).filter(name => name.endsWith(".before.json")).map(name => ({ name, bytes: readFileSync(join(archives, name)), inode: fs.lstatSync(join(archives, name)).ino }));
     assert.equal(saved.length, 3);
     await lifetime.close(); lifetime = await RuntimeLifetimeLock.acquire(0);
-    stopped = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime);
-    assert.equal(await stopped.upgradeBrowserRoots(probe, systemClock), "deferred");
+    stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime);
+    assert.equal(await stopped.stopped.upgradeBrowserRoots(probe, systemClock), "deferred");
     const result = await upgradeStoppedMachineControl(stopped, { plan: false, hostFacts: { primaryDisplay: null } }, systemClock, composeStoppedControlCredentialInventory, probe);
     assert.equal(result.state, "upgraded"); assert.equal(result.profileCount, 0); assert.equal(existsSync(intent), false);
     assert.equal(BrowserRootsSchema.safeParse(read(browsers)).success, false);
@@ -74,9 +74,9 @@ it(`continues a captured V1 browser journal at cold stopped startup after ${boun
       assert.deepEqual(readFileSync(join(archives, savedFile.name)), savedFile.bytes);
       assert.equal(fs.lstatSync(join(archives, savedFile.name)).ino, savedFile.inode);
     }
-    assert.equal(await stopped.upgradeBrowserRoots(probe, systemClock), "upgraded");
+    assert.equal(await stopped.stopped.upgradeBrowserRoots(probe, systemClock), "upgraded");
     stopped.release(); stopped = undefined;
-    const currentMachine = RuntimeAdmission.acquireMachine(workspace, "exclusive", lifetime);
+    const currentMachine = RuntimeAdmission.issue.acquireMachine(workspace, "exclusive", lifetime);
     try { assert.deepEqual(currentMachine.readProfileRegistry().profiles, []); assert.equal(BrowserRootsSchema.parse(read(browsers)).schemaVersion, 3); }
     finally { currentMachine.release(); }
   } finally { fault.mockRestore(); syncBuiltinESMExports(); stopped?.release(); await lifetime.close(); rmSync(workspace, { recursive: true, force: true }); }

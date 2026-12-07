@@ -13,12 +13,8 @@ import type { RunEvidenceReceipt } from "../../../../src/models/trust/evidence.j
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { SeparationsKualiFinalizationCanonicalInput } from "../../../../src/workflows/separations/steps/kuali-finalization/step.js";
 import { HASH_B as CONFIG_FINGERPRINT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import {
-  EXIT_RUN_ID,
-  identityGateReceiptEvidence,
-  kualiReceiptEvidence,
-  seedPersonLookupExitRun,
-} from "../../../support/fixtures/receipt-run-fixtures.js";
+import { kualiReceiptEvidence } from "../../../support/fixtures/kuali-receipt-fixture.js";
+import { EXIT_RUN_ID, identityGateReceiptEvidence, seedPersonLookupExitRun } from "../../../support/fixtures/receipt-run-fixtures.js";
 import {
   closePersonLookupReceiptDatabase,
   openPersonLookupReceiptDatabase,

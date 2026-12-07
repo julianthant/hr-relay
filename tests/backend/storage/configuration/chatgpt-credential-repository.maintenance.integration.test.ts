@@ -71,7 +71,7 @@ it("SQLite backup, stopped upgrade and restore leave the current token authority
     const damagedBytes = readFileSync(profile.path);
     const detachedRoot = realpathSync(mkdtempSync(join(tmpdir(), "standalone-restore-context-")));
     const detachedArtifacts = join(detachedRoot, "artifacts"); mkdirSync(detachedArtifacts, { mode: 0o700 });
-    const detached = RuntimeAdmission.syntheticRoots(detachedRoot, detachedArtifacts);
+    const detached = RuntimeAdmission.issue.syntheticRoots(detachedRoot, detachedArtifacts);
     try {
       await withOfflineMaintenance(previous, operation => assert.rejects(restoreNewestPersonBackup(detached, operation, clock), {
         message: "runtime-admission: exclusive installation authority required",

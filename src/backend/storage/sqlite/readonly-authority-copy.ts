@@ -2,7 +2,7 @@ import { spawn, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import { windowsObserverPolicyPrelude } from "../windows-observer-policy.js";
 
-// Closing a source descriptor in the SQLite process releases that process's inode locks.
+// On POSIX, closing any descriptor for a file releases the process's POSIX locks on that file.
 const copySnapshotScript = `
 const { closeSync, constants, fstatSync, lstatSync, openSync, readSync, writeSync } = require("node:fs");
 const destinationPath = process.argv[1];

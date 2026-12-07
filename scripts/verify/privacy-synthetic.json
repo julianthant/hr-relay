@@ -494,6 +494,7 @@
         "tests/backend/profiles/profile-session.file-identities.integration.test.ts",
         "tests/backend/profiles/profile-session.integration.test.ts",
         "tests/backend/profiles/profile-session.logout-continuation.integration.test.ts",
+        "tests/backend/runs/commands/run-lifecycle-commands.integration.test.ts",
         "tests/backend/runs/commands/settings-service.integration.test.ts",
         "tests/backend/storage/admission/admission.pending-logout-inventory.integration.test.ts",
         "tests/backend/storage/admission/bootstrap-admission.integration.test.ts",
@@ -507,7 +508,7 @@
         "tests/backend/storage/maintenance/upgrade.worker-custody-boot.integration.test.ts",
         "tests/backend/storage/sqlite/offline-restore.profile-continuity.integration.test.ts",
         "tests/backend/storage/sqlite/storage-doctor.integration.test.ts",
-        "tests/dashboard/app/dashboard-app.test.ts",
+        "tests/dashboard/app/dashboard-app.public-profile.test.ts",
         "tests/dashboard/client/index.profile-session-client.test.ts",
         "tests/dashboard/client/index.profile-session-stale.test.ts",
         "tests/dashboard/surfaces/shell/onboarding-model.account-deletion.test.ts",
@@ -521,7 +522,7 @@
         "tests/support/helpers/backend/dashboard-port-world.ts",
         "tests/support/helpers/backend/public-profile-shell.ts",
         "tests/support/helpers/backend/start-admission-world.ts",
-        "tests/support/processes/credential-source-retention-worker.ts"
+        "tests/support/processes/logout-retention-cases.ts"
       ]
     },
     {
@@ -605,7 +606,7 @@
       "rule": "account-email",
       "sha256": "52a60cd1ea7108ee226b043c2c03aeac7014db8a641609ab373ee31802b5d3b4",
       "paths": [
-        "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts"
+        "tests/backend/runtime/browser/onboarding-duo-provider.recovery.integration.test.ts"
       ]
     },
     {
@@ -662,7 +663,7 @@
       "rule": "account-email",
       "sha256": "732c7a8b1686440b3eb2a6a8c4a280d0581b72abfe7aa7fe467aefafd4115f34",
       "paths": [
-        "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts"
+        "tests/backend/runtime/browser/onboarding-duo-provider.recovery.integration.test.ts"
       ]
     },
     {
@@ -1008,8 +1009,8 @@
         "src/backend/systems/new-kronos/session.ts",
         "src/models/config/schema.ts",
         "src/models/trust/failure.ts",
+        "tests/backend/systems/browser-shared/authenticated-application.integration.test.ts",
         "tests/backend/systems/browser-shared/authenticated-application.test.ts",
-        "tests/backend/systems/browser-shared/ucsd-sso.integration.test.ts",
         "tests/backend/systems/new-kronos/driver/interpreter.test.ts",
         "tests/support/fixtures/assistant-populated-schema7.json",
         "tests/support/fixtures/dashboard/settings-story-document.json"
@@ -1059,7 +1060,7 @@
         "src/backend/runtime/browser/onboarding-duo-provider.ts",
         "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts",
         "tests/backend/runtime/browser/onboarding-duo-provider.portal.test.ts",
-        "tests/backend/systems/browser-shared/ucsd-sso.integration.test.ts"
+        "tests/backend/systems/browser-shared/ucsd-sso.discovery.integration.test.ts"
       ]
     },
     {
@@ -1196,8 +1197,10 @@
         "tests/backend/runtime/browser/onboarding-duo-provider.portal.test.ts",
         "tests/backend/runtime/execution/run-failure.test.ts",
         "tests/backend/storage/events/note-timeline-writer.run-executor.integration.test.ts",
+        "tests/backend/systems/browser-shared/authenticated-application.integration.test.ts",
         "tests/backend/systems/browser-shared/login-contract.test.ts",
         "tests/backend/systems/browser-shared/ucsd-sso.current.test.ts",
+        "tests/backend/systems/browser-shared/ucsd-sso.discovery.integration.test.ts",
         "tests/backend/systems/browser-shared/ucsd-sso.integration.test.ts",
         "tests/backend/systems/browser-shared/ucsd-sso.test.ts",
         "tests/backend/systems/sharepoint/driver/interpreter.test.ts",
@@ -1257,14 +1260,14 @@
       "rule": "institution-tenant",
       "sha256": "d16591b41df119484d31ead2ce47f89e072972aa645428b27db2233ac19c2cf6",
       "paths": [
-        "tests/backend/systems/browser-shared/ucsd-sso.integration.test.ts"
+        "tests/backend/systems/browser-shared/authenticated-application.integration.test.ts"
       ]
     },
     {
       "rule": "institution-tenant",
       "sha256": "41a3412f3f4bee607ea7426fc6c0b944b453a3741cfbeb2b9599fac3c329bbe9",
       "paths": [
-        "tests/backend/systems/browser-shared/ucsd-sso.integration.test.ts"
+        "tests/backend/systems/browser-shared/authenticated-application.integration.test.ts"
       ]
     },
     {

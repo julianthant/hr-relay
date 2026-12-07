@@ -13,7 +13,7 @@ function syntheticAdmission() {
   roots.push(root);
   const stateRoot = join(root, "state"), artifactRoot = join(root, "artifacts");
   mkdirSync(stateRoot, { mode: 0o700 }); mkdirSync(artifactRoot, { mode: 0o700 });
-  return { admission: RuntimeAdmission.syntheticRoots(stateRoot, artifactRoot), statePath: join(stateRoot, "state.db") };
+  return { admission: RuntimeAdmission.issue.syntheticRoots(stateRoot, artifactRoot), statePath: join(stateRoot, "state.db") };
 }
 
 it("refuses a state-path walk on a released admission before the walk runs", () => {

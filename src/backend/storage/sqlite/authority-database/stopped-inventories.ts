@@ -82,14 +82,14 @@ function incompleteInventory(owner: RuntimeAdmission, database: DatabaseSync) {
     && counts.every(row => pristineTable(row) || INITIALIZATION_TABLES.has(row.table))
     && counts.every(row => !["settings", "commands", "command_audits"].includes(row.table) || row.count === 1)
     && initializationOnly(database);
-  owner.assertStoppedIncompleteProfileInventory();
+  owner.stopped.assertStoppedIncompleteProfileInventory();
   return Object.freeze({ authorityGeneration: inspection.authorityGeneration, counts, artifactReferenceCount, empty });
 }
 
 /** Counts a stopped incomplete profile's rows and whether only its initialization wrote any. */
 export function readIncompleteOnboardingInventory(admission: RuntimeAdmission) {
   const owner = requireRuntimeAdmission(admission), path = join(owner.stateRoot, "state.db");
-  owner.assertStoppedIncompleteProfileInventory();
+  owner.stopped.assertStoppedIncompleteProfileInventory();
   return withAuthorityDatabaseReadOnly(owner, path, database => incompleteInventory(owner, database));
 }
 

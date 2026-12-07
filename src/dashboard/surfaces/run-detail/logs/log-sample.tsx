@@ -2,7 +2,7 @@ import type { DryRunPreviewStage } from "./dry-run-preview-model.js";
 import { useCallback, useMemo } from "react";
 import { ArrowLeft, RotateCcw } from "lucide-react";
 import { LogActionButton } from "./log-action-button.js";
-import { MemberRunControls } from "./log-member-controls.js";
+import { FilingAttemptLinks, MemberRunControls } from "./log-member-controls.js";
 import type { DelegatedRecordRef } from "../../../../models/workflow/delegated-record.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../../models/failures/error-catalog.js";
 import { WorkerSetupRefusalCodeSchema } from "../../../../models/run/worker-control.js";
@@ -116,7 +116,10 @@ function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, review
   const recordCount = resource.snapshot?.detail.ocrRecordCount;
   const rerun = useMemo(() => rerunAction(selection, onAction), [selection, onAction]);
   const records = useMemo(() => reviewAvailable && recordCount !== undefined && onReview !== undefined ? { count: recordCount, open: onReview } : undefined, [reviewAvailable, recordCount, onReview]);
-  const headerActions = useMemo(() => <MemberRunControls selection={selection} onAction={onAction} />, [selection, onAction]);
+  const filingAttempts = resource.snapshot?.detail.filingAttempts;
+  const headerActions = useMemo(() => <>{filingAttempts !== undefined && <FilingAttemptLinks history={filingAttempts} runId={selection.row.runId} />}
+    <MemberRunControls selection={selection} onAction={onAction} filingAttempts={filingAttempts} controlsReady={retryEnabled} /></>,
+  [filingAttempts, selection, onAction, retryEnabled]);
   const status = useMemo(() => <>{selection.row.workflowUnavailable === true
     && <span className="text-caption text-ui-muted">{UNAVAILABLE_WORKFLOW_LABEL}</span>}<RunStateChips row={selection.row} /></>, [selection.row]);
   const parentRun = selection.row.parent;

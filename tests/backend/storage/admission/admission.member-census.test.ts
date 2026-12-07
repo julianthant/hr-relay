@@ -9,11 +9,8 @@ const ACCESSORS = [
 ];
 const METHODS = [
   "assertLive", "assertProfileRuntime", "assertReadable",
-  "assertReleasedProfileInitialization", "assertStoppedIncompleteProfileInventory", "assertWritable",
-  "forStoppedFlatBackup", "forStoppedIncompleteProfileInventory", "observeDashboardReadCustody",
-  "readIncompleteProfileRegistration", "readInstallationContext", "readProfileRegistry",
-  "reclassifyIncompleteProfileAsDraft", "release", "retainSourceClosure",
-  "startCleanFlatStore", "upgradeBrowserRoots",
+  "assertWritable", "readInstallationContext", "readProfileRegistry",
+  "release", "retainSourceClosure",
 ];
 const FACETS = {
   checks: [
@@ -21,7 +18,7 @@ const FACETS = {
     "assertCheckpointOnlyDatabase", "assertCredentialRead", "assertExclusive",
     "assertProfileInitialization", "assertReadOnlyAuthorityDatabase", "assertStateRoot",
     "assertStorageRootsSafe", "isFlatBackup", "isInstallation",
-    "isProfileInitialization", "withStatePaths",
+    "isProfileInitialization", "observeDashboardReadCustody", "withStatePaths",
   ],
   machine: [
     "abortUnpublishedProfile", "acquireOfflineMaintenance", "assertColdPendingLogout",
@@ -66,9 +63,12 @@ const FACETS = {
     "settleAuthorityRestore",
   ],
   stopped: [
-    "assertFixedLayoutDatabase", "assertProfileRestoreOwner", "assertStoppedProfile",
-    "assertStoppedRestoreProjection", "fixedLayoutActivation", "forStoppedMaintenance",
-    "readStoppedControlCredentialInventorySource", "stoppedRestoreProjection", "stoppedStagedAuthority",
+    "assertFixedLayoutDatabase", "assertProfileRestoreOwner", "assertStoppedIncompleteProfileInventory",
+    "assertStoppedProfile", "assertStoppedRestoreProjection", "fixedLayoutActivation",
+    "forStoppedFlatBackup", "forStoppedIncompleteProfileInventory", "forStoppedMaintenance",
+    "readIncompleteProfileRegistration", "readStoppedControlCredentialInventorySource", "reclassifyIncompleteProfileAsDraft",
+    "startCleanFlatStore", "stoppedRestoreProjection", "stoppedStagedAuthority",
+    "upgradeBrowserRoots",
   ],
   copies: [
     "verifiedReadOnlyCopy", "verifiedReadOnlyCopyAsync",
@@ -99,7 +99,7 @@ it("keeps the exact instance members of an issued admission", () => {
 });
 
 it("keeps the exact facet members of an issued admission", () => {
-  const admission = RuntimeAdmission.syntheticFixture(":memory:");
+  const admission = RuntimeAdmission.issue.syntheticFixture(":memory:");
   try {
     assert.deepEqual(Object.getOwnPropertyNames(admission).sort(), Object.keys(FACETS).sort());
     assert.deepEqual(Object.keys(admission), []);
@@ -113,10 +113,11 @@ it("keeps the exact facet members of an issued admission", () => {
   } finally { admission.release(); }
 });
 
-it("keeps the exact static issuers", () => {
+it("keeps the exact static issuers on the issue facet", () => {
   const statics = Object.getOwnPropertyNames(RuntimeAdmission).filter(name => !["length", "name", "prototype"].includes(name)).sort();
-  assert.deepEqual(statics, STATICS);
-  for (const name of STATICS) assert.equal(typeof Reflect.get(RuntimeAdmission, name), "function", name);
+  assert.deepEqual(statics, ["issue"]);
+  assert.deepEqual(Object.keys(RuntimeAdmission.issue).sort(), STATICS);
+  for (const name of STATICS) assert.equal(typeof Reflect.get(RuntimeAdmission.issue, name), "function", name);
 });
 
 it("keeps the module's runtime exports and a frozen prototype", () => {

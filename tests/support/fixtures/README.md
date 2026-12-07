@@ -32,6 +32,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/assistant-session-claims.ts` | in-memory session claims with the durable once-only rules, and the real session owner over fake plan, submit and run ports |
 | `helpers/assistant-typed-proposals.ts` | the typed-proposal owner over the real M2 store with fake plan, submit and run ports |
 | `fixtures/person-lookup-presentation.ts` | fictional served Person Lookup presentation evidence |
+| `fixtures/person-lookup-workflow-presentation.ts` | Expected Person Lookup timeline and manual forms for the workflow descriptor unit test. |
 | `fixtures/person-lookup-log-snapshots.ts` | fictional served Person Lookup run-log snapshots (success, multiple matches, no match, CRM off, failed) for log projection tests |
 | `fixtures/ucpath-person-org.ts` | Serializes synthetic Person Org assignments into the grid cells used by driver and Person Lookup tests. |
 | `fixtures/crm-doc-download.ts` | synthetic verified CRM identities and retained worksheet roster rows |
@@ -71,10 +72,13 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/explorer-seams.ts` | explorer seams |
 | `fixtures/image-geometry.ts` | image geometry |
 | `fixtures/intake-kernel-seams.ts` | intake kernel seams |
+| `fixtures/intake-roster-fixture.ts` | synthetic roster CSV bytes for intake upload suites |
 | `fixtures/intake-workflow-fixture.ts` | intake workflow fixture |
 | `fixtures/integration/separations-run-fixtures.ts` | canonical Separations run fixtures |
 | `fixtures/integration/settings-runtime-corruption-fixtures.ts` | settings runtime corruption fixtures |
 | `fixtures/integration/source-bound-fixtures.ts` | source bound fixtures |
+| `fixtures/kuali-receipt-fixture.ts` | committed Kuali receipt evidence and retained contract variants |
+| `fixtures/kuali-receipt-write.ts` | paired Kuali write intent and committed attempt |
 | `fixtures/ledger-projection-fixtures.ts` | ledger projection fixtures |
 | `fixtures/named-file-output-workflow.ts` | shared named file output contract and descriptor for native publication and receipt coverage |
 | `fixtures/operator-command-fixtures.ts` | operator command fixtures |
@@ -87,7 +91,9 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/preflight/runtime-fixture.ts` | runtime fixture |
 | `fixtures/preflight/served-runtime.ts` | served runtime |
 | `fixtures/preflight-seams.ts` | preflight seams |
-| `fixtures/receipt-run-fixtures.ts` | receipt run fixtures |
+| `fixtures/receipt-run-fixtures.ts` | Person Lookup exit and identity gate receipt histories |
+| `fixtures/receipt-run-person-lookup.ts` | Person Lookup claims and retained receipt checkpoints |
+| `fixtures/receipt-run-provenance.ts` | shared receipt fixture fingerprints and field observations |
 | `fixtures/reference-check-graph.ts` | shared expected reference comparison and review nodes in pinned workflow graphs |
 | `fixtures/rerun-values-fixtures.ts` | rerun values fixtures |
 | `fixtures/run-launch-fixtures.ts` | run launch fixtures |
@@ -214,6 +220,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `processes/worker-stub-cli.ts` | worker stub cli |
 | `helpers/browser/session-factory-fixtures.ts` | fresh browser factory and worker session runtime |
 | `helpers/workflow/flow-task-fixtures.ts` | flow, graph and scenario task contracts |
+| `helpers/backend/intake-service-surface.ts` | deferred intake service, command kernel and queue projection over an isolated authority; registers the caller's cleanup hooks |
 | `helpers/intake/work-study-fixtures.ts` | WorkStudy projection and manifest input |
 | `helpers/dashboard/activity-report-fixtures.ts` | empty and populated Activity report input |
 

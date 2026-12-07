@@ -150,17 +150,23 @@ describe("native one-row search", () => {
   });
 
   it("keeps invalid generations unavailable until a complete bounded rebuild publishes", () => {
-    const f = fixture(); f.add(1, "2026-10-01T12:00:00.000Z"); f.add(2, "2026-10-02T12:00:00.000Z");
+    const f = fixture(), now = QUEUED_RUN.createdAt;
+    f.add(2, "2026-10-02T12:00:00.000Z");
+    const first = f.add(1, "2026-10-01T12:00:00.000Z");
     f.db.exec("UPDATE database_states SET search_state='invalid',search_generation=NULL");
+    const prior = f.index.publication();
     expect(() => f.index.search(query, 0)).toThrow(/rebuild-required/u);
-    expect(f.index.rebuild({ restart: true, limit: 1 }, 0, QUEUED_RUN.createdAt).state).toBe("building");
-    expect(() => f.index.search(query, 0)).toThrow(/rebuild-required/u);
-    expect(f.index.rebuild({ limit: 1 }, 0, QUEUED_RUN.createdAt).state).toBe("published");
-    expect(f.index.search(query, 0).totalMatches).toBe(2);
+    f.db.exec("UPDATE database_states SET authority_generation=1");
+    const partial = f.index.rebuild({ restart: true, limit: 1 }, 1, now);
+    expect(partial).toMatchObject({ state: "building", afterRun: first, rowCount: 1 });
+    f.index.publishChanges(1, now, prior);
+    expect(f.index.publication()).toEqual(partial);
+    expect(() => f.index.search(query, 1)).toThrow(/rebuild-required/u);
+    expect(f.index.rebuild({ limit: 1 }, 1, now)).toMatchObject({ state: "published", rowCount: 2 });
+    expect(f.index.search(query, 1).totalMatches).toBe(2);
   });
 });
 
-/** Written by hand from the design's machine 8 table; it is the specification RUN_SEARCH_TRANSITIONS must reproduce. */
 const RESTART = { refused: "run-search-rebuild-restart-required" } as const;
 const REBUILD = { refused: "run-search-index-rebuild-required" } as const;
 const PUBLISHED = { state: "published" } as const, BUILDING = { state: "building" } as const, INVALID = { state: "invalid" } as const;
@@ -219,7 +225,6 @@ describe("run search publication derivation", () => {
   });
 });
 
-/** Arranges each stored publication state on a real index with three runs, then applies each event the index owns. */
 function walkFixture(state: RunSearchState) {
   const f = fixture(false), now = QUEUED_RUN.createdAt;
   f.add(1, "2026-10-01T12:00:00.000Z"); f.add(2, "2026-10-02T12:00:00.000Z"); f.add(3, "2026-10-03T12:00:00.000Z"); f.publish();
@@ -249,8 +254,18 @@ describe("run search index follows its transition table", () => {
           else f.index.rebuild({ restart: event.startsWith("restart"), limit: event.endsWith("last-chunk") ? 500 : 1 }, g, f.now);
         };
         const expected = expectedTransitions[state][event];
-        if ("refused" in expected) expect(apply).toThrow(new RegExp(`^${expected.refused}$`, "u"));
-        else { apply(); expect({ state: f.key() }).toEqual(expected); }
+        if ("refused" in expected) {
+          const changes = () => f.db.prepare("SELECT total_changes() AS changes").get();
+          const before = changes();
+          expect(apply).toThrow(new RegExp(`^${expected.refused}$`, "u"));
+          expect(changes()).toEqual(before);
+        } else {
+          apply();
+          expect({ state: f.key() }).toEqual(expected);
+          expect(f.db.prepare("SELECT search_state FROM database_states").get()).toEqual({
+            search_state: expected.state === "published" ? "ready" : "invalid",
+          });
+        }
       });
     }
   }

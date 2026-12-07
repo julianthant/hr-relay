@@ -23,7 +23,6 @@ import { runRecordFromRow } from "./run-record-row.js";
 import { AuthoritySourceChangedError, capturePreservedAuthoritySnapshot } from "./readonly-authority-snapshot.js";
 import { TimelineRecordError, timelineEventFromRow } from "./timeline-repository.js";
 
-/** Each scan in the snapshot operation must reopen the image used to compute the fingerprint. */
 export function fingerprintForInspectedImage(location: string | undefined, fingerprint: string) {
   return (database: DatabaseSync): string => {
     if (database.location() !== location) throw new AuthoritySourceChangedError();
@@ -151,7 +150,6 @@ export function errnoCode(error: unknown): string {
   return typeof code === "string" && Object.hasOwn(systemConstants.errno, code) ? code : "unknown-error";
 }
 
-/** Only internally authored, value-free/basename-only corpus diagnostics cross the wire verbatim. */
 export class SafeSpanCorpusError extends Error {}
 
 type DirectoryIdentity = Readonly<{

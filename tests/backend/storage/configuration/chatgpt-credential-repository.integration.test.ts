@@ -305,10 +305,10 @@ for (const pid of [2_147_483_647, process.pid]) it(`refuses unknown old account 
 
 it("unbound synthetic admissions cannot read or overwrite registered-person credentials", async () => {
   const f = await fixture(), root = mkdtempSync(join(realpathSync(tmpdir()), "unbound-credentials-"));
-  const unbound = RuntimeAdmission.syntheticRoots(root, join(root, "artifacts"));
+  const unbound = RuntimeAdmission.issue.syntheticRoots(root, join(root, "artifacts"));
   try {
     await f.repository.withLock(async tx => { tx.replace(f.record, null); }); const before = readFileSync(f.path);
-    assert.throws(() => RuntimeAdmission.syntheticRoots(f.root, f.admission.artifactRoot), { message: "runtime-admission: fixture overlaps installation witness" });
+    assert.throws(() => RuntimeAdmission.issue.syntheticRoots(f.root, f.admission.artifactRoot), { message: "runtime-admission: fixture overlaps installation witness" });
     assert.throws(() => createChatGptCredentialRepository({ admission: unbound, stateRoot: f.root }).read(), { code: "CHATGPT_CREDENTIAL_UNAVAILABLE" });
     await assert.rejects(async () => createChatGptCredentialRepository({ admission: unbound, stateRoot: f.root }).withLock(async tx => {
       tx.replace({ ...f.record, revision: 2 }, 1);
