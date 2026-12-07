@@ -4,7 +4,8 @@ import { parentPort } from "node:worker_threads";
 import { z } from "zod";
 import "../../../../src/backend/storage/sqlite/dashboard-background-read-worker.js";
 import { AuthoritySnapshotChangedError } from "../../../../src/backend/storage/sqlite/authority-errors.js";
-import { defineLaneRead, runReadLaneWorker, type LaneReadContext } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
+import { defineLaneRead, type LaneReadContext } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
+import { runReadLaneWorker } from "../../../../src/backend/storage/sqlite/dashboard-read-lane-worker.js";
 import { openReadOnlyDatabase } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 

@@ -68,7 +68,8 @@ const logDatabaseReaders = new Set([
   "backend/storage/sqlite/backup-inspection.ts",
   "backend/storage/sqlite/log-database-maintenance.ts",
   "backend/storage/sqlite/dashboard-background-read-worker.ts",
-  "backend/storage/sqlite/dashboard-read-host.ts",
+  "backend/storage/sqlite/dashboard-read-lane-worker.ts",
+  "backend/storage/sqlite/dashboard-read-protocol.ts",
   "backend/storage/sqlite/profile-local-databases.ts",
   "backend/storage/sqlite/read-lane-admission.ts",
 ]);

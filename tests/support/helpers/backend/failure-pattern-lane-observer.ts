@@ -2,7 +2,7 @@ import { appendFileSync } from "node:fs";
 import { workerData } from "node:worker_threads";
 import { z } from "zod";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
-import { ReadLaneSliceSchema, readLaneSlices } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
+import { ReadLaneSliceSchema, readLaneSlices } from "../../../../src/backend/storage/sqlite/dashboard-read-protocol.js";
 
 const { start } = z.object({ start: z.object({ path: z.string() }) }).parse(workerData);
 let pages = 0, rows = 0;
