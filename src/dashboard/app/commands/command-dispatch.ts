@@ -9,8 +9,7 @@ import { isTerminalQueueStatus } from "../../../models/dashboard/projection.js";
 import { isQueueMember } from "../../../models/dashboard/queue-parent.js";
 import type { CommandReadbackVerification } from "./command-executor.js";
 import { lifecycleCommandId } from "../../../rules/commands/lifecycle-command-id.js";
-/** Turning a SERVED action descriptor into the ONE command envelope (ref frontend-backend-integration
- * §3.4), for the confirm-first flow the app root mounts. */
+import { verifyRunTreeReadback } from "./run-tree-readback.js";
 import { systemClock } from "../../../rules/time/clock.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import type { ActionTarget } from "../../surfaces/shared/actions/actions.js";
@@ -45,13 +44,10 @@ export function batchMemberRetryAction(row: QueueSurfaceWire): CommandAction | u
     && action.key === "retry-batch-member" && action.expectedVersion === row.rowRevision && action.placement.includes("banner"));
 }
 
-/** What the app can say about a descriptor it was asked to dispatch; `refused`
- * is a legitimate answer with a sentence the surface reports. */
 export type ComposedCommand =
   | { readonly state: "ready"; readonly request: unknown }
   | { readonly state: "refused"; readonly reason: string };
 
-/** The four envelope fields every family shares, stamped once per dispatch. */
 interface CommandEnvelopeFields {
   readonly commandId: string;
   readonly requestedAt: string;
@@ -60,13 +56,9 @@ interface CommandEnvelopeFields {
 }
 
 export interface CommandContext {
-  /** who is asking — the bootstrap document's actor */
   readonly actorId: string;
-  /** the surface the operator pressed the control */
   readonly source: "queue" | "run-detail";
-  /** the gate section the run advertised, when one is open */
   readonly gate?: IdentityGatePayload | undefined;
-  /** the open gate's node, from the run detail; the identity review itself serves no node ids */
   readonly gateId?: string | undefined;
   readonly parkedWrite?: ParkedWriteDetailWire | undefined;
   readonly childRetry?: RunDetailWire["childRetry"];
@@ -77,17 +69,12 @@ export interface CommandContext {
   readonly workbookAnswer?: Extract<CommandRequest, { type: "resolve-workbook-row" }>["payload"];
   readonly workbookReferenceChoice?: NonNullable<RunWorkbookWritesWire["referenceChoices"]>[number];
   readonly workbookReferenceAnswer?: Extract<CommandRequest, { type: "resolve-workbook-reference-row" }>["payload"];
-  /** What the operator answered in the ceremony dialog. It is OPTIONAL because
- * exactly one ceremony needs no answer — a `one-click` packet naming one */
   readonly gateAnswer?: IdentityGateAnswer | undefined;
-  /** What the operator typed into the rename dialog, already judged by `renameDraftProblem` */
   readonly renameAnswer?: string | undefined;
-  /** retained request identity for replay and in-flight protection */
   readonly commandId?: string | undefined;
   readonly requestedAt?: string | undefined;
 }
 
-/** The identity gate's answer: the operator's decision, naming the served refs; the server resolves them. */
 function composeGateResult(
   action: CommandAction,
   gate: IdentityGatePayload | undefined,
@@ -117,8 +104,6 @@ function composeGateResult(
   const ceremony = identityCeremonyFor(served);
   if (ceremony.kind === "unsupported") return { state: "refused", reason: ceremony.reason };
 
-  // The ONE ceremony whose answer is a served fact: the server said one click,
-  // and named exactly one candidate. Everything else waits for a human.
   const decided: IdentityGateAnswer | undefined = answer
     ?? (ceremony.kind === "confirm" ? { decision: "approved", optionRef: ceremony.option.ref } : undefined);
   if (decided === undefined) {
@@ -137,7 +122,6 @@ function composeGateResult(
   return request({ decision: "approved", gateRef: served.gateRef, optionRef: decided.optionRef });
 }
 
-/** Refuse unknown served verbs by name; never turn new commands into silent no-ops. */
 export function composeCommandRequest(
   action: CommandAction,
   target: ActionTarget,
@@ -200,7 +184,6 @@ export function composeCommandRequest(
     case "cancel":
     case "bump":
     case "delete":
-      /* Rename requires a value; target-only destructive commands use the served confirmation. */
       return {
         state: "ready",
         request: {
@@ -211,7 +194,6 @@ export function composeCommandRequest(
         },
       };
     case "rename": {
-      /* Human-authored values must accompany the call; never invent a missing answer. */
       const answer = context.renameAnswer;
       if (answer === undefined) {
         return {
@@ -220,7 +202,6 @@ export function composeCommandRequest(
         };
       }
       const trimmed = answer.trim();
-      // An empty name is the clear: the kernel restores the default title.
       if (trimmed.length > 0) {
         const problem = renameDraftProblem(answer);
         if (problem !== undefined) return { state: "refused", reason: problem };
@@ -276,7 +257,6 @@ export function composeCommandRequest(
 
 export { composeStopWorkerCommand, composePlanWorkerCountCommand, composeSpawnWorkerCommand } from "./worker-command-dispatch.js";
 
-/** Read effect facts from the same served day, including cross-day delegated rows. */
 export async function verifyShellCommandEffect(
   client: DashboardClient,
   day: string,
@@ -403,7 +383,6 @@ export async function verifyShellCommandEffect(
   }
   if (request.family === "gate") {
     const detail = await client.runDetail(request.target.runId);
-    // Every hire-review arm records an approval.
     const value = request.type === "answer-identity-gate" ? request.payload : request.type === "answer-gate-arm" ? { decision: "approved" } : request.payload.result.value;
     const decision = typeof value === "object" && value !== null && "decision" in value ? value.decision : undefined;
     return detail.rowRevision > request.target.expectedVersion && detail.gate.state === "resolved"
@@ -476,34 +455,19 @@ export async function verifyShellCommandEffect(
     return root.rowRevision === request.target.expectedVersion + 1 && nameMatches
       ? { state: "matched", evidence: root } : mismatch(root);
   }
+  const affected = "affectedTargets" in reply ? reply.affectedTargets : [{ family: "run" as const, runId: request.target.runId }];
+  const tree = (settled: (row: QueueSurfaceWire) => boolean) => verifyRunTreeReadback({ readRow, root, affected, settled,
+    unreadable: () => [...snapshots.values()] });
   if (request.type === "pause" || request.type === "resume") {
     const commandId = lifecycleCommandId(`operator-${request.type}`, request.commandId);
     const matches = request.type === "pause" ? root.pause?.commandId === commandId
       : root.pause === undefined && root.rowRevision > request.target.expectedVersion;
-    return root.rowRevision >= request.target.expectedVersion && matches ? { state: "matched", evidence: root } : mismatch(root);
+    if (root.rowRevision < request.target.expectedVersion || !matches) return mismatch(root);
+    return request.type === "pause" ? { state: "matched", evidence: root } : tree(row => row.pause === undefined);
   }
   if (request.type === "bump") return root.rowRevision >= request.target.expectedVersion && root.priority === "interactive"
     ? { state: "matched", evidence: root } : mismatch(root);
   if (request.type !== "cancel") return mismatch(root);
-  const legal = new Map<string, QueueSurfaceWire>([[root.runId, root]]);
-  const affected = "affectedTargets" in reply ? reply.affectedTargets : [{ family: "run" as const, runId: request.target.runId }];
-  for (const target of affected) {
-    if (target.family !== "run") return mismatch(reply);
-    let descendant = await readRow(target.runId);
-    const path = new Map<string, QueueSurfaceWire>();
-    while (descendant !== undefined && !legal.has(descendant.runId)) {
-      const row = descendant;
-      if (path.has(row.runId) || row.parent === null) return mismatch([...path.values()]);
-      path.set(row.runId, row);
-      descendant = await readRow(row.parent.runId);
-    }
-    if (descendant === undefined) return mismatch([...snapshots.values()]);
-    for (const [runId, row] of path) legal.set(runId, row);
-  }
-  const matches = root.rowRevision > request.target.expectedVersion && affected.every(target => {
-    if (target.family !== "run") return false;
-    const row = legal.get(target.runId);
-    return row !== undefined && (row.status === "cancelled" || row.status === "cancelling");
-  });
-  return matches ? { state: "matched", evidence: [...legal.values()] } : mismatch([...legal.values()]);
+  const cancelled = await tree(row => row.status === "cancelled" || row.status === "cancelling");
+  return cancelled.state === "matched" && root.rowRevision <= request.target.expectedVersion ? mismatch(cancelled.evidence) : cancelled;
 }

@@ -5,7 +5,14 @@ import { createOperatorProjection } from "../../../../src/backend/app/compositio
 import { lifecycleCommandId, requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/presentation.js";
 import { deriveBulkChildCommand } from "../../../../src/rules/commands/command-groups.js";
-import { BulkRunCommandRequestSchema, deriveBulkRunCommandFingerprint } from "../../../../src/rules/commands/commands.js";
+import { BulkRunCommandRequestSchema, CommandRequestSchema, deriveBulkRunCommandFingerprint } from "../../../../src/rules/commands/commands.js";
+import { checkedCommandResult } from "../../../../src/dashboard/client/commands/shared-commands.js";
+import { createAssistantReferenceTable } from "../../../../src/backend/assistant/references.js";
+import { assistantProposalParts } from "../../../../src/backend/assistant/typed-proposals.js";
+import type { AssistantToolContext } from "../../../../src/backend/assistant/plugins/plugin.js";
+import { AssistantAcceptedTurnSchema } from "../../../../src/models/dashboard/assistant.js";
+import { assistantM1HistoryFixture } from "../../../support/helpers/assistant-m1-history-fixture.js";
+import { typedProposalFixture } from "../../../support/helpers/assistant-typed-proposals.js";
 import { deriveItemId } from "../../../../src/rules/identity/identifiers.js";
 import { EidSchema } from "../../../../src/rules/identity/ids.js";
 import { defineWorkflowRole } from "../../../../src/workflow-kit/validation/module-role.js";
@@ -154,17 +161,73 @@ describe("Resume on a batch root clears its delegated children's restart pauses"
       target.family === "run" && target.runId === batch.cascadeId));
   });
 
-  it("a confirmed Assistant Resume changes only the run it named", async () => {
+  it("serves a batch Resume result and its replay that the dashboard client admits", async () => {
     const batch = await delegatedBatch();
-    for (const runId of [batch.rootId, batch.cascadeId]) batch.pause(runId, randomUUID());
-
-    const result = batch.kernel.execute({ commandId: randomUUID(), requestedAt: NOW, requestedBy: "local-operator", source: "assistant",
+    for (const runId of [batch.rootId, batch.cascadeId, batch.independentId]) batch.pause(runId, randomUUID());
+    const request = CommandRequestSchema.parse({ commandId: randomUUID(), requestedAt: NOW, requestedBy: "local-operator", source: "dashboard",
       family: "run", type: "resume", target: { runId: batch.rootId, expectedVersion: batch.run(batch.rootId).version } });
 
-    assert.ok(result.state === "applied", JSON.stringify(result));
+    const applied = batch.kernel.execute(request);
+    const replayed = batch.kernel.execute(request);
+
+    assert.ok(applied.state === "applied", JSON.stringify(applied));
+    assert.deepEqual(new Set(applied.affectedTargets.map(target => target.family === "run" ? target.runId : "")),
+      new Set([batch.rootId, batch.cascadeId, batch.independentId]));
+    assert.deepEqual(checkedCommandResult(request, applied), applied);
+    assert.ok(replayed.state === "applied" || replayed.state === "already-applied", JSON.stringify(replayed));
+    assert.deepEqual(replayed.affectedTargets, applied.affectedTargets);
+    assert.deepEqual(checkedCommandResult(request, replayed), replayed);
+  });
+
+  it("a confirmed Assistant Resume proposal changes only the run its card named", async () => {
+    const batch = await delegatedBatch();
+    batch.pause(batch.rootId, randomUUID());
+    batch.pause(batch.cascadeId, randomUUID());
+    const root = batch.run(batch.rootId), restartPaused = batch.run(batch.cascadeId);
+    const storage = assistantM1HistoryFixture({ now: NOW, acceptedAt: NOW }), f = typedProposalFixture(storage, NOW);
+    const chat = storage.create(), table = createAssistantReferenceTable(1);
+    f.ports.runs.read = runId => batch.lifecycle.read(runId);
+    const context: AssistantToolContext = { signal: new AbortController().signal, references: table, actorId: "local-operator",
+      conversationId: chat, operatorText: "x", assertCurrent() {}, assertRetainedCurrent() {} };
+    const accept = (proposalAnswer: unknown = null) => {
+      const accepted = storage.history.accept({ ...storage.input(chat), proposalAnswer: AssistantAcceptedTurnSchema.shape.proposalAnswer.parse(proposalAnswer) });
+      assert.ok(accepted.state === "accepted");
+      return accepted;
+    };
+    const tool = f.owner.plugin.tools.find(entry => entry.name === "propose_run_action");
+    assert.ok(tool?.kind === "proposal");
+    const source = accept();
+    const draft = await tool.prepare({ run: table.issue("R", batch.rootId, "Batch", batch.rootId, root.version), action: "resume", check: null }, context);
+    const renderedMessageId = randomUUID();
+    assert.ok(storage.history.settle(source, { delivery: "answered", usage: { state: "measured", callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+      reply: { id: renderedMessageId, kind: "answer", parts: assistantProposalParts(draft), modelText: "x" } }, NOW));
+    const record = f.owner.issue(draft, { conversationId: chat, renderedMessageId, sourceMessageId: source.acceptedTurn.messageId, revision: storage.revision(chat) });
+    const effects: string[] = [];
+    let result: ReturnType<typeof batch.kernel.execute> | undefined;
+    f.knobs.submit = command => {
+      f.owner.assertEffect(command.commandId, command);
+      effects.push(command.commandId);
+      result = batch.kernel.execute(command);
+      return result;
+    };
+
+    await f.owner.answer(accept({ proposalId: record.snapshot.id, proposalRevision: record.snapshot.revision,
+      renderedMessageId: record.snapshot.renderedMessageId, renderedDigest: record.snapshot.renderedDigest }), new AbortController().signal, () => {});
+
+    const [submitted] = f.submitted;
+    assert.equal(f.submitted.length, 1);
+    assert.ok(submitted?.command.family === "run" && submitted.command.type === "resume");
+    assert.equal(submitted.command.source, "assistant");
+    assert.deepEqual(submitted.command.target, { runId: batch.rootId, expectedVersion: root.version });
+    assert.deepEqual(effects, [submitted.command.commandId]);
+    assert.ok(result?.state === "applied", JSON.stringify(result));
     assert.deepEqual(result.affectedTargets, [{ family: "run", runId: batch.rootId }]);
     assert.equal(batch.run(batch.rootId).pause, undefined);
-    assert.equal(batch.run(batch.cascadeId).pause?.state, "paused");
+    assert.deepEqual(batch.run(batch.cascadeId).pause, restartPaused.pause);
+    assert.equal(batch.run(batch.cascadeId).version, restartPaused.version);
+    const settled = f.ports.store.read(record.snapshot.id)?.rows[0]?.result;
+    assert.ok(settled?.state === "applied", JSON.stringify(settled));
+    assert.deepEqual(settled.runIds, [batch.rootId]);
   });
 
   it("refuses the whole batch Resume when a paused child's link to its parent cannot be proved", async () => {

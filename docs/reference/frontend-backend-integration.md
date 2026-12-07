@@ -5,8 +5,10 @@ The mounted dashboard uses a typed client facade for served data and commands. A
 Run and item Pause/Resume, exact-membership Pause all, and confirmed Pause all and quit use the
 canonical typed command facade. The application lifecycle query supplies runtime generation,
 current target versions and update availability. Resume on a single batch run also releases restart
-and Pause all pauses on its delegated runs. Bulk Resume applies to its submitted targets. A Pause
-applied directly to a delegated run stays in effect. A run whose child retry requires operator
+and Pause all pauses on its delegated runs. Its result lists the batch run and every delegated run
+it resumed, and the dashboard confirms that each one is no longer paused before reporting success.
+An Assistant Resume changes only the run it names. Bulk Resume applies to its submitted targets.
+A Pause or Worker Pause applied directly to a delegated run stays in effect. A run whose child retry requires operator
 Resume keeps its own Resume control. Use it after the replacement has settled.
 Application pause commands attempt to refresh every
 affected Queue run before handing off a committed quit. The backend reports refresh faults and the
