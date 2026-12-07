@@ -67,12 +67,11 @@ it("keeps a standing notice under Needs you and archive rows out of Earlier, and
   const items = [item("storage", { kind: "storage", title: "Storage needs attention", tone: "warning", read: true, standing: true }), item("old", { read: true }), item("archive", { read: true, readOnlyHistory: true })];
   const view = await draw({ state: "ready", items, pinned: [] });
   assert.deepEqual(view.groups(), [["Needs you", ["storage"]], ["Earlier", ["old"]], ["History", ["archive"]]]);
-  assert.ok(view.row(0).querySelector('button[aria-label="Clear notification"]') !== null, "a storage notice is dismiss-only, so it has Clear");
+  assert(view.row(0).querySelector('button[aria-label="Clear notification"]'));
   const clear = view.row(1).querySelector<HTMLButtonElement>('button[aria-label="Clear notification"]');
   assert(clear, "an Earlier row has Clear");
   await act(async () => clear.focus());
   assert.ok(document.activeElement === clear, "Clear takes keyboard focus");
-  // A browser turns Enter on a focused button into a click.
   await act(async () => { clear.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); clear.click(); });
   assert.deepEqual(view.calls, ["clear:old"]);
   await view.rerender({ state: "ready", items: [items[0], items[2]], pinned: [] });
@@ -220,7 +219,7 @@ it("filters to unread and disables Mark all read when nothing is unread", async 
   assert.equal(document.querySelector<HTMLButtonElement>('button[aria-label="Clear all"]')?.disabled, true);
 });
 
-it("names the header actions by icon only and offers Clear only on rows that can be cleared", async () => {
+it("names the header actions by icon only and offers Clear on every row but history", async () => {
   const items = [item("failed"), item("waiting", { title: "Run waiting", tone: "warning", standing: true }), item("history", { read: true, readOnlyHistory: true })];
   const view = await draw({ state: "ready", items, pinned: [] });
   for (const label of ["Mark all read", "Clear all"]) {
@@ -228,11 +227,19 @@ it("names the header actions by icon only and offers Clear only on rows that can
     assert.equal(button?.textContent, "", `${label} shows no text`);
   }
   assert(view.row(0).querySelector('button[aria-label="Clear notification"]'));
-  assert.ok(view.row(1).querySelector('button[aria-label="Clear notification"]') === null, "a standing notice has no Clear");
+  assert(view.row(1).querySelector('button[aria-label="Clear notification"]'), "a standing notice has Clear");
   assert(view.row(1).querySelector('button[aria-label="Mark as read"]'), "a standing notice keeps its read toggle");
   assert.ok(view.row(2).querySelector(".notice-action") === null, "history has no actions");
   await act(async () => view.row(0).querySelector<HTMLButtonElement>('button[aria-label="Clear notification"]')?.click());
   assert.deepEqual(view.calls, ["clear:failed"]);
+});
+
+it("keeps Clear as the last action of a row marked clearable, so it shows without hover", async () => {
+  const items = [item("failed"), item("history", { read: true, readOnlyHistory: true })];
+  const view = await draw({ state: "ready", items, pinned: [] });
+  assert.equal(view.row(0).dataset.clearable, "true");
+  assert.equal(view.row(0).querySelector(".notice-action > :last-child")?.getAttribute("aria-label"), "Clear notification");
+  assert.equal(view.row(1).dataset.clearable, undefined);
 });
 
 it("dims Clear all when only standing notices are listed", async () => {

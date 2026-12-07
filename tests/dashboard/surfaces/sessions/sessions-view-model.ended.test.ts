@@ -1,18 +1,28 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { sessionTallies, sessionsFromDay, type SessionWorker } from "../../../../src/dashboard/surfaces/sessions/sessions-view-model.js";
+import { sessionTallies, sessionsFromDay } from "../../../../src/dashboard/surfaces/sessions/sessions-view-model.js";
 import { launchWorkflows } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { parseWorkflows } from "../../../../src/dashboard/surfaces/shell/shell-model.js";
 import { buildWorkflowCatalog } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
 import { FIXTURE_DAY_WIRE, FIXTURE_NOW, FIXTURE_START_PICKER_BOOTSTRAP } from "../../../support/helpers/dashboard/mock-world/fixture-day.js";
 import { servedFixtureSources } from "../../../support/helpers/dashboard/mock-world/workflow-composition.js";
 
-const worker = (id: string, state: SessionWorker["state"], ended?: true): SessionWorker => ({ id, label: id, workflowId: "person-lookup", workflow: "Person Lookup",
-  action: "", state, browsers: [], ...(ended === undefined ? {} : { ended }) });
-
-it("counts only live workers while any are live", () => {
-  const tallies = sessionTallies([worker("a", "running"), worker("b", "failed", true), worker("c", "failed", true)]);
-  assert.deepEqual(tallies.filter(tally => tally.count > 0), [{ state: "running", count: 1 }]);
+it("lists no settled worker that has no current run", () => {
+  const day = FIXTURE_DAY_WIRE;
+  const [running, , starting, settled] = day.workerCards;
+  assert(settled.state === "failed" && settled.currentRun.state !== "present");
+  const ended = { ...settled, stopReason: "crashed" as const };
+  const workflows = launchWorkflows(parseWorkflows(FIXTURE_START_PICKER_BOOTSTRAP.workflows));
+  const catalog = buildWorkflowCatalog(workflows, servedFixtureSources(workflows));
+  const view = sessionsFromDay({ ...day, workerCards: [running, ended, starting] }, catalog, FIXTURE_NOW);
+  assert(view.state === "ready");
+  assert.deepEqual(view.workers.map(member => member.id), [running.workerId, starting.workerId]);
+  const alone = sessionsFromDay({ ...day, workerCards: [ended] }, catalog, FIXTURE_NOW);
+  assert(alone.state === "ready");
+  assert.equal(alone.workers.length, 0);
+  const notStarted = sessionsFromDay({ ...day, workerCards: [{ ...settled, stopReason: "not-started" as const }] }, catalog, FIXTURE_NOW);
+  assert(notStarted.state === "ready");
+  assert.equal(notStarted.workers.length, 1);
 });
 
 it("shows a newly served worker as it starts and attaches its run and browsers when ready", () => {
@@ -26,7 +36,7 @@ it("shows a newly served worker as it starts and attaches its run and browsers w
   const catalog = buildWorkflowCatalog(workflows, servedFixtureSources(workflows));
   const first = sessionsFromDay({ ...day, workerCards: [ended, starting] }, catalog, FIXTURE_NOW);
   assert(first.state === "ready");
-  assert.equal(first.workers[0].ended, true);
+  assert.deepEqual(first.workers.map(member => member.id), [starting.workerId]);
   assert.deepEqual(sessionTallies(first.workers).filter(tally => tally.count > 0), [{ state: "starting", count: 1 }]);
 
   const next = sessionsFromDay({ ...day, workerCards: [ended, { ...starting, state: "running", currentRun: running.currentRun,

@@ -5,6 +5,7 @@ import { BareButton, Chip, dsBorder, dsClip, dsFocus, dsIcon, dsMotion, dsRadius
 import { cn } from "../../lib/utils.js";
 import { useServedView } from "../../state/served-clock.js";
 import { UNAVAILABLE_WORKFLOW_LABEL, type QueueMemberSelection } from "../../../models/dashboard/projection.js";
+import { DryRunMark } from "../run-detail/run-state-chips.js";
 import { StatusBadge } from "../shared/status/status.js";
 import { dsStatusOf, statusText, type ProposedStatus, type QueueBusinessOutcome } from "../shared/status/status-model.js";
 import {
@@ -39,14 +40,7 @@ export function HeaderChips({
           test
         </span>
       )}
-      {chips.rehearsal !== undefined && (
-        <span
-          title={chips.rehearsal.title}
-          className={chips.rehearsal.className}
-        >
-          dry run
-        </span>
-      )}
+      {chips.rehearsal !== undefined && <DryRunMark title={chips.rehearsal.title} />}
       {/* Missing warning counts imply at least one only for warning-complete rows; other statuses invent no count. */}
       {chips.warning !== undefined && (
         <span

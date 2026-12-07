@@ -2,7 +2,6 @@
 import { IdleSessionSchedule, IDLE_REFRESH_MS } from "../../../../src/dashboard/surfaces/sessions/session-idle-model.js";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { showEnded } from "../../../support/helpers/dashboard/sessions-host.js";
 import assert from "node:assert/strict";
 import { it, onTestFinished, vi } from "vitest";
 import { createSessionPreviewPort, sessionCommandEffect, type SessionPreviewRequest } from "../../../../src/dashboard/surfaces/sessions/session-preview-command-model.js";
@@ -80,7 +79,7 @@ it("does not confirm an applied reply whose served effect is absent", async () =
 
 it.each(["stop", "retry", "remove"] as const)("confirms %s once the served member fence moves, preserving the newest phase", async action => {
   const h = harness(); let effected: DashboardDayWire | undefined;
-  if (action === "retry") h.setDay(DashboardDayWireSchema.parse({ ...h.day(), workerCards: [{ ...h.day().workerCards[0], state: "failed", endedAt: now, stopReason: "crashed" }] }));
+  if (action === "retry") h.setDay(DashboardDayWireSchema.parse({ ...h.day(), workerCards: [{ ...h.day().workerCards[0], state: "failed", endedAt: now, stopReason: "crashed", currentRun: { state: "present", runId: "00000000-0000-4000-8000-000000009999", traceId: "run-120000-9999" } }] }));
   h.effect(command => {
     const next = effectOf(h.day(), command);
     effected = action === "stop" ? DashboardDayWireSchema.parse({ ...next, workerCards: next.workerCards.map(card => ({ ...card, state: "running" })) }) : next;
@@ -212,7 +211,7 @@ it("refreshes only observed physical sessions through required presentation slot
   assert(!request.browserIds.includes(requiredId));
   for (const state of ["failed", "starting"] as const) {
     const day = DashboardDayWireSchema.parse({ ...h.day(), workerCards: [{ ...card, state, browsers: [], browserRequirements: { state: "present", systems: state === "failed" ? ["ucpath", "kuali"] : [] },
-      ...(state === "failed" ? { endedAt: now, stopReason: "crashed" } : {}) }] });
+      ...(state === "failed" ? { endedAt: now, stopReason: "crashed", currentRun: { state: "present", runId: "00000000-0000-4000-8000-000000009999", traceId: "run-120000-9999" } } : {}) }] });
     const view = sessionsFromDay(day, catalog, now); assert(view.state === "ready");
     assert.deepEqual(view.workers[0].browsers.map(browser => [browser.label, browser.state]), state === "failed" ? [["UCPath", "closed"], ["Kuali", "closed"]] : []);
     assert.equal(view.workers[0].problem, state === "failed" ? "Its run is no longer on record." : undefined);
@@ -223,7 +222,7 @@ it("refreshes only observed physical sessions through required presentation slot
 async function lostRetry(options: { audit?: (command: CommandRequest) => unknown; serverEffect?: (h: ReturnType<typeof harness>) => void } = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const h = harness(); const card = h.day().workerCards[0];
-  h.setDay(DashboardDayWireSchema.parse({ ...h.day(), workerCards: [{ ...card, state: "failed", endedAt: now, stopReason: "crashed" }] }));
+  h.setDay(DashboardDayWireSchema.parse({ ...h.day(), workerCards: [{ ...card, state: "failed", endedAt: now, stopReason: "crashed", currentRun: { state: "present", runId: "00000000-0000-4000-8000-000000009999", traceId: "run-120000-9999" } }] }));
   h.effect(() => { options.serverEffect?.(h); throw new Error("connection reset"); });
   const { audit } = options;
   if (audit) h.auditBy((commandId: string) => { const sent = h.sent.find(command => command.commandId === commandId); return sent ? audit(sent) : { state: "unavailable" }; });
@@ -236,7 +235,7 @@ async function lostRetry(options: { audit?: (command: CommandRequest) => unknown
   const text = () => document.body.textContent ?? "";
   const retry = () => document.querySelector<HTMLButtonElement>('button[aria-label="Restart"]');
   const toasts = () => [...document.querySelectorAll('[data-slot="toast"]')].filter(toast => (toast.textContent ?? "").includes("Couldn't restart this worker."));
-  await render(); await showEnded();
+  await render();
   const button = retry(); assert(button && !button.disabled);
   const cardLabel = button.closest("article")?.getAttribute("aria-label"); assert(cardLabel);
   const mountedCard = () => [...host.querySelectorAll("article")].find(card => card.getAttribute("aria-label") === cardLabel);
@@ -271,7 +270,7 @@ it("settles a lost Retry once its audit is recorded during the read-back, with o
 it("recovers a lost Retry reply from its audited success without resending", async () => {
   const restart = (h: ReturnType<typeof harness>) => {
     const { endedAt: _endedAt, stopReason: _stopReason, ...running } = h.day().workerCards[0];
-    h.setDay(DashboardDayWireSchema.parse({ ...h.day(), workerCards: [{ ...running, state: "idle", controls: basis(NEXT_LIFETIME) }] }));
+    h.setDay(DashboardDayWireSchema.parse({ ...h.day(), workerCards: [{ ...running, state: "idle", currentRun: { state: "absent", reason: "none" }, controls: basis(NEXT_LIFETIME) }] }));
   };
   const { h, text, retry, mountedCard } = await lostRetry({ serverEffect: restart, audit: command => ({ state: "recorded", request: command, result: applied(command) }) });
   await settled(() => {

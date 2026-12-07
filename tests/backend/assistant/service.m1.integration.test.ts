@@ -82,7 +82,7 @@ async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFacts>) {
     } } };
   let service = createAssistantM1Service(options);
   const create = () => { const id = randomUUID(); assert.equal(service.history({ operation: "create", conversationId: id, title: "Chat" }).state, "saved"); return id; };
-  const request = (id = create(), text = "Explain") => { const view = service.conversation(id); assert.ok(view); return { conversationId: id, expectedRevision: view.revision, messageId: randomUUID(), message: text }; };
+  const request = (id = create(), text = "Explain") => { const view = storage.history.conversation(id, account.clock.now().toISOString()); assert.ok(view); return { conversationId: id, expectedRevision: view.revision, messageId: randomUUID(), message: text }; };
   const send = (input = request(), signal = new AbortController().signal) => service.respond(input, signal);
   const usageEvents = () => timeline.records.flatMap(record => record.payload.kind === "debug" && record.payload.event.assistantUsage !== undefined ? [record.payload.event] : []);
   return { account, storage, script, bodies, tool, create, request, send, usageEvents, run: () => row, service: () => service,
@@ -232,7 +232,7 @@ it("settles measured serial/deduplicated calls and canonical run-backed parts, t
     assert.deepEqual(answer.reply.usage, { state: "measured", callCount: 3, inputTokens: 12, outputTokens: 6, totalTokens: 18 });
     assert.equal(answer.reply.parts[0]?.kind, "text"); assert.ok(JSON.stringify(answer.reply.parts).includes('"kind":"link"'));
     assert.deepEqual(w.counts(), { catalogs: 1, posts: 3, tools: 1, facts: 1, usageAttempts: 1 });
-    const stored = w.service().conversation(input.conversationId); assert.ok(stored);
+    const stored = await w.service().conversation(input.conversationId); assert.ok(stored);
     assert.deepEqual(stored.messages[1]?.payload.parts, answer.reply.parts);
     assert.deepEqual(stored.messages[1]?.payload.recording, { kind: "reply", acceptedMessageId: input.messageId });
     assert.equal(stored.messages[0]?.payload.recording.kind, "accepted-turn");
@@ -334,7 +334,7 @@ it.each([undefined, 1_800_000_000, "unverified provider text"])("keeps the provi
     assert.equal(refusal.state, "no-reply"); if (refusal.state !== "no-reply") assert.fail();
     assert.equal(refusal.reason, "ASSISTANT_USAGE_LIMIT");
     assert.equal(refusal.canRetry, true);
-    const stored = w.service().conversation(input.conversationId);
+    const stored = await w.service().conversation(input.conversationId);
     assert.equal(stored?.messages[0]?.code, "ASSISTANT_USAGE_LIMIT");
     assert.deepEqual(stored?.messages[1]?.payload.parts, typeof resetsAt === "number"
       ? [{ kind: "text", runs: [{ kind: "plain", text: "ChatGPT usage limit reached. Try again at 2027-01-15 08:00:00 UTC." }] }]
@@ -369,7 +369,7 @@ for (const invalidation of ["model", "account", "signal"] as const) it(`refuses 
     const refusal = result(envelope); assert.equal(refusal.state, "no-reply"); if (refusal.state !== "no-reply") assert.fail();
     assert.equal(refusal.reason, invalidation === "signal" ? "ASSISTANT_CANCELLED" : "ASSISTANT_MODEL_CHANGED");
     assert.deepEqual(refusal.turn?.usage, { state: "measured", callCount: 1, inputTokens: 4, outputTokens: 2, totalTokens: 6 });
-    const stored = w.service().conversation(input.conversationId); assert.ok(stored);
+    const stored = await w.service().conversation(input.conversationId); assert.ok(stored);
     assert.equal(stored.messages.length, 1); assert.equal(stored.messages[0]?.delivery, "refused");
     assert.equal(w.counts().posts, 1); assert.equal(w.counts().usageAttempts, 1); assert.equal(w.usageEvents().length, 1);
     const before = w.counts(), repeat = await w.send(input);
@@ -385,8 +385,8 @@ it("refuses a complete reply above 80k before committing parts that fit the stor
       const { person } = z.strictObject({ person: z.string() }).parse(JSON.parse(output.output));
       return message(person.repeat(276));
     });
-    w.onBindings(() => {
-      const view = w.service().conversation(input.conversationId), recording = view?.messages[0]?.payload.recording;
+    w.onBindings(async () => {
+      const view = await w.service().conversation(input.conversationId), recording = view?.messages[0]?.payload.recording;
       assert.equal(recording?.kind, "accepted-turn"); if (recording?.kind !== "accepted-turn") assert.fail();
       const table = createAssistantReferenceTable(recording.acceptedTurn.ordinal);
       const reference = table.issue("P", w.run().envelope.runId, "x", EXECUTOR_EID, w.run().version);
@@ -402,7 +402,7 @@ it("refuses a complete reply above 80k before committing parts that fit the stor
     assert.equal(refusal.state, "no-reply"); if (refusal.state !== "no-reply") assert.fail();
     assert.equal(refusal.reason, "ASSISTANT_LIMIT"); assert.equal(refusal.canRetry, false);
     assert.deepEqual(refusal.turn?.usage, { state: "measured", callCount: 2, inputTokens: 8, outputTokens: 4, totalTokens: 12 });
-    const stored = w.service().conversation(input.conversationId); assert.ok(stored);
+    const stored = await w.service().conversation(input.conversationId); assert.ok(stored);
     assert.equal(stored.messages.length, 1); assert.equal(stored.messages[0]?.delivery, "refused");
     assert.equal(w.counts().posts, 2); assert.equal(w.counts().usageAttempts, 1); assert.equal(w.usageEvents().length, 1);
   } finally { await w.close(); }
@@ -424,7 +424,7 @@ it.each([
     assert.equal(answer.state, "answered"); if (answer.state !== "answered") assert.fail();
     assert.deepEqual(envelope.diagnostic, { code: closure ? "CHATGPT_RESOURCE_CLOSURE_UNPROVED" : "ASSISTANT_USAGE_LOG_UNAVAILABLE" });
     assert.equal(JSON.stringify(envelope).includes("PRIVATE_LOG_CANARY"), false); assert.equal(w.counts().usageAttempts, 1);
-    assert.deepEqual(w.service().conversation(input.conversationId)?.messages[1]?.payload.parts, answer.reply.parts);
+    assert.deepEqual((await w.service().conversation(input.conversationId))?.messages[1]?.payload.parts, answer.reply.parts);
     assert.equal(w.usageEvents().length, 0);
     const before = w.counts(), repeat = await w.send(input);
     assert.equal(repeat.kind, "delivery"); if (repeat.kind !== "delivery") assert.fail();
@@ -470,7 +470,7 @@ it.each([
     const input = w.request(b, "x"); w.script.push(providerReply);
     const refusal = result(await w.send(input)); assert.equal(refusal.state, "no-reply"); if (refusal.state !== "no-reply") assert.fail();
     assert.equal(refusal.reason, reason); assert.equal(refusal.canRetry, canRetry); assert.equal(refusal.turn?.usage.callCount, 1);
-    const stored = w.service().conversation(b); assert.ok(stored);
+    const stored = await w.service().conversation(b); assert.ok(stored);
     assert.equal(stored.messages.length, 50); assert.equal(stored.messages.at(-1)?.delivery, "refused"); assert.equal(w.counts().usageAttempts, 1);
   } finally { await w.close(); }
 });
@@ -501,7 +501,7 @@ it("keeps a started session's chip when the final inference then fails, and sett
     assert.ok(failed?.kind === "text" && failed.runs[0]?.kind === "failure" && failed.runs[0].code === "ASSISTANT_RESPONSE_INCOMPLETE");
     assert.ok(session?.kind === "session"); assert.equal(session.runId, w.run().envelope.runId);
     assert.equal(starts, 1);
-    const stored = w.service().conversation(input.conversationId); assert.ok(stored);
+    const stored = await w.service().conversation(input.conversationId); assert.ok(stored);
     assert.ok(stored.messages.at(-1)?.payload.parts.some(part => part.kind === "session"));
   } finally { await w.close(); }
 });
@@ -649,7 +649,7 @@ it("stores no invitation to say yes when its proposal fails to record, so a late
     const { chat, input, sent } = propose(w), envelope = await sent;
     assert.equal(envelope.receipt?.delivery, "delivery-unknown");
     assert.equal(w.typed().owner.open(chat), undefined);
-    const stored = w.service().conversation(chat); assert.ok(stored);
+    const stored = await w.service().conversation(chat); assert.ok(stored);
     assert.equal(stored.messages.some(message => message.payload.recording.kind === "reply"), false);
     assert.equal(JSON.stringify(stored).includes("Reply yes to save"), false);
     assert.equal(stored.messages.find(message => message.id === input.messageId)?.delivery, "delivery-unknown");
@@ -679,8 +679,8 @@ it.each([false, true])("requires live authority before draining a queued typed y
       w.restartOwner();
     }
     assert.deepEqual(w.service().changeTurn(enqueue), { state: "updated" });
-    await vi.waitFor(() => {
-      const view = w.service().conversation(chat);
+    await vi.waitFor(async () => {
+      const view = await w.service().conversation(chat);
       assert.deepEqual(view?.turnQueue?.items, []);
       const turn = view?.messages.find(row => row.id === yes.messageId);
       assert.equal(turn?.delivery, restarted ? "refused" : "answered");
@@ -747,6 +747,6 @@ it("replays no refused or delivery-unknown operator turn to the provider and kee
     const serialized = JSON.stringify(w.bodies.at(-1)?.input);
     for (const sentinel of ["UNKNOWN_TURN_SENTINEL", "REFUSED_TURN_SENTINEL"]) assert.equal(serialized.includes(sentinel), false, sentinel);
     assert.ok(serialized.includes("Plain follow-up"));
-    assert.deepEqual(w.service().conversation(chat)?.messages.map(row => row.delivery), ["delivery-unknown", "refused", "answered", "settled"]);
+    assert.deepEqual((await w.service().conversation(chat))?.messages.map(row => row.delivery), ["delivery-unknown", "refused", "answered", "settled"]);
   } finally { await w.close(); }
 });

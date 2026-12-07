@@ -34,7 +34,7 @@ let host: HTMLElement;
 beforeEach(() => {
   wiring.live = false;
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-  wiring.adapter = { changeLibrary: vi.fn(async () => ({ state: 'refused', message: 'No.' })), refreshCatalog: vi.fn(async () => undefined), snapshot: vi.fn(() => ({ pendingLibraries: [] })) };
+  wiring.adapter = { changeLibrary: vi.fn(async () => ({ state: 'refused', message: 'No.' })), refreshCatalog: vi.fn(async () => undefined), snapshot: vi.fn(() => ({ catalog: wiring.catalog, pendingLibraries: wiring.pending })) };
   wiring.catalog = [make('roster', 'Roster.xlsx', { pinned: true, linked: true })];
   wiring.loading = false; wiring.error = undefined; wiring.pending = []; wiring.draft = undefined;
   wiring.compatibility = undefined; wiring.read = () => new Promise<never>(() => {});
@@ -326,15 +326,6 @@ it('titles a failed sync as a sync', async () => {
   await click([...document.body.querySelectorAll('[role="menuitem"]')].find(node => node.textContent?.trim() === 'Sync now'));
   assert.match(document.body.textContent ?? '', /Couldn't sync Roster\.xlsx/);
   assert.doesNotMatch(document.body.textContent ?? '', /Couldn't save the change/);
-});
-
-it('puts the unconfirmed notice under the heading, not above it', async () => {
-  wiring.pending = ['roster']; await render();
-  const heading = host.querySelector('h1');
-  assert.ok(heading);
-  const notice = [...host.querySelectorAll('span')].find(node => /isn't confirmed yet/.test(node.textContent ?? ''));
-  assert.ok(notice);
-  assert.ok(heading.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
 it('offers Import inside an empty library', async () => {

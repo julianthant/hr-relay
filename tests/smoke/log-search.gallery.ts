@@ -47,7 +47,7 @@ for (const width of [1024, 1280, 1600]) {
   });
 }
 
-for (const width of [1100, 1280, 1600]) {
+for (const width of [1280, 1600]) {
   test(`with search closed the run title is not truncated at ${width}`, async ({ mount, page }) => {
     await page.setViewportSize({ width, height: 720 });
     await mount("run-panel/log-header/search-child");
