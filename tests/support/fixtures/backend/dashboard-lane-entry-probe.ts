@@ -15,10 +15,10 @@ fs.lstatSync = ((file: string, options?: object) => {
 syncBuiltinESMExports();
 
 const used = new Set<DatabaseSync>();
-const prepare = Reflect.get(DatabaseSync.prototype, "prepare") as DatabaseSync["prepare"];
+const prepare = Reflect.get(DatabaseSync.prototype, "prepare");
 DatabaseSync.prototype.prepare = function (this: DatabaseSync, ...args) {
   used.add(this);
-  return Reflect.apply(prepare, this, args) as ReturnType<DatabaseSync["prepare"]>;
+  return Reflect.apply(prepare, this, args);
 };
 
 if (readFileSync(`${path}.probe-entry`, "utf8") === "composed") await import("../../../../src/backend/app/composition/dashboard/read-lane-entry.js");
