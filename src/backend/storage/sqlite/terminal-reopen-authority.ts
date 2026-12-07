@@ -104,6 +104,14 @@ export function admitAfterTerminal(segments: TerminalSegments | undefined, state
   return admitted;
 }
 
+export function lacksReopenedClaim(segments: TerminalSegments | undefined, state: TerminalReopenState, event: SpanEvent, rootPrefix: string): boolean {
+  if (!state.refreshed || state.closed === undefined) return false;
+  const requiresClaim = event.t === "run.claimed" || event.t === "data.observed"
+    || ((event.t === "span.started" || event.t === "span.ended") && event.kind === "task");
+  const claims = segments?.[state.closed.index]?.reopen;
+  return requiresClaim && (claims === undefined || !claimedBy(claims, event, rootPrefix));
+}
+
 export function closeRunSegment(segments: TerminalSegments | undefined, state: TerminalReopenState, end: RunEnd): boolean {
   const index = state.ends;
   const verified = !state.refreshed || matchesEnd(segments?.[index], end);

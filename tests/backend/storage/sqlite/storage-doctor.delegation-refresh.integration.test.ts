@@ -128,9 +128,13 @@ function claimFactCount(f: Fixture, runId: string) {
   } finally { read.close(); }
 }
 
-function memberTaskStart(run: RunRecord, claimGeneration: number) {
+function memberObservation(f: Fixture, run: RunRecord, claimGeneration: number) {
   const { traceId } = run.envelope;
-  return { t: "span.started", kind: "task", name: "Members", spanPath: `${traceId}/members#${String(claimGeneration)}.1`, parentSpanPath: traceId };
+  return { t: "data.observed", nodeId: "members", taskId: "relay/read-result", observedAt: f.clock.now().toISOString(),
+    spanPath: `${traceId}/members#${String(claimGeneration)}.1`, parentSpanPath: traceId,
+    points: [{ direction: "read", field: "state", values: [
+      { key: "state", state: "allowed", classification: "safe-diagnostic", transform: "allow", value: "resolved" },
+    ] }] };
 }
 
 function removeRefreshAudit(f: Fixture, runId: string) {
@@ -174,12 +178,12 @@ async function assertMalformedAfterTerminal(f: Fixture, run: RunRecord, event: R
   assertMalformedRun(await doctor(f), runId);
 }
 
-function assertMalformedRun(report: Awaited<ReturnType<typeof doctor>>, runId: string) {
+function assertMalformedRun(report: Pick<Awaited<ReturnType<typeof doctor>>, "spanAuthority">, runId: string) {
   assert.equal(report.spanAuthority.state, "degraded", JSON.stringify(report.spanAuthority));
   const problem = report.spanAuthority.state === "degraded"
     ? report.spanAuthority.problems.find(entry => entry.state === "malformed" && entry.runId === runId) : undefined;
   assert.ok(problem?.state === "malformed");
-  assert.match(problem.summary, /appears after its terminal run span|does not match its retained settlement/u);
+  assert.match(problem.summary, /appears after its terminal run span|does not match its retained settlement|does not match a retained reopened claim/u);
 }
 
 async function refreshedObservingParent() {
@@ -253,17 +257,23 @@ it.each([
 it("degrades span authority for an observation stamped before the claim of its generation", async () => {
   const { f, waiting } = await cancellableWaitingParent();
   assert.equal(claimFactCount(f, waiting.envelope.runId), waiting.claimGeneration);
-  emitNative(f, waiting, memberTaskStart(waiting, waiting.claimGeneration + 1));
+  emitNative(f, waiting, memberObservation(f, waiting, waiting.claimGeneration + 1));
   recordClaimFact(f, waiting, new Date(f.clock.now().getTime() + 1000));
   assert.equal(claimFactCount(f, waiting.envelope.runId), waiting.claimGeneration + 1);
+  assert.equal(parentEvidence(f, waiting.envelope.runId).at(-1), "data.observed");
   assertMalformedRun(await doctor(f), waiting.envelope.runId);
+  assertMalformedRun(await doctorAuthorityStorage(f.profile.admission, doctorOptions(f), f.clock, undefined, undefined, true), waiting.envelope.runId);
 });
 
-it("degrades span authority for a run end from the closed generation after an authentic reopen", async () => {
+it.each([
+  ["a run end from the closed generation", (_f: Fixture, run: RunRecord) => ({ t: "span.ended", kind: "run", outcome: "done", claimGeneration: run.claimGeneration })],
+  ["an observation from an unclaimed generation", (f: Fixture, run: RunRecord) => memberObservation(f, run, run.claimGeneration + 2)],
+])("degrades span authority for %s after an authentic reopen", async (_title, late) => {
   const { f, waiting } = await cancellableWaitingParent();
   recordClaimFact(f, waiting);
-  emitNative(f, waiting, memberTaskStart(waiting, waiting.claimGeneration + 1));
-  emitNative(f, waiting, { t: "span.ended", kind: "run", outcome: "done", claimGeneration: waiting.claimGeneration });
+  emitNative(f, waiting, memberObservation(f, waiting, waiting.claimGeneration + 1));
+  assert.equal((await doctor(f)).spanAuthority.state, "reconciled");
+  emitNative(f, waiting, late(f, waiting));
   assertMalformedRun(await doctor(f), waiting.envelope.runId);
 });
 

@@ -36,7 +36,7 @@ import { visitTimelineLogSpans } from "./profile-local-databases.js";
 import { inspectDoctorOffThread, type AuthorityIdentityRead, type AuthorityReadIdentity, type ReadinessSnapshotRequest } from "./storage-doctor-worker.js";
 import { withAdmittedChangePosition } from "./admitted-change-position.js";
 import { inspectAuthorityReadIdentityReadOnly, inspectExistingDatabaseReadOnly, inspectSpanRunAuthorityReadOnly, withDirectReaderAdmission } from "./authority-stopped-reads.js";
-import { admitAfterTerminal, closeRunSegment, loadTerminalSegments, type TerminalReopenState, type TerminalReopens, type TerminalSegments } from "./terminal-reopen-authority.js";
+import { admitAfterTerminal, closeRunSegment, lacksReopenedClaim, loadTerminalSegments, type TerminalReopenState, type TerminalReopens, type TerminalSegments } from "./terminal-reopen-authority.js";
 
 export const StorageDoctorOptionsSchema = z.strictObject({
   stateRootTrustAnchor: z.string().min(1),
@@ -115,8 +115,7 @@ function validateRunEventAgainstRoot(
   const issue = (detail: string) => addStreamIssue(root, `${event.t} at ${location} ${detail}`);
   const task = (event.t === "span.started" || event.t === "span.ended") && event.kind === "task";
   const key = task ? `${String(event.attempt)}\0${event.spanPath}` : undefined;
-  const expectedRootPath = root.queued.spanPath;
-  const rootPrefix = `${expectedRootPath}/`;
+  const expectedRootPath = root.queued.spanPath, rootPrefix = `${expectedRootPath}/`;
   const timestampMs = Date.parse(event.ts);
   const failedEnd = root.priorFailedRunEnd;
   root.priorFailedRunEnd = undefined;
@@ -134,6 +133,7 @@ function validateRunEventAgainstRoot(
   const admitted = native && root.terminal && !lateFailedTaskEnd && event.t !== "run.requeued" && admitAfterTerminal(segments, root.reopenState, event, rootPrefix);
   if (native && (event.t === "run.requeued" || admitted)) root.terminal = false;
   if (root.terminal && !lateFailedTaskEnd) issue("appears after its terminal run span");
+  else if (!admitted && !lateFailedTaskEnd && lacksReopenedClaim(segments, root.reopenState, event, rootPrefix)) issue("does not match a retained reopened claim");
   if (!lateFailedTaskEnd && timestampMs < root.lastTimestampMs) issue("precedes the prior run event timestamp");
   if (key !== undefined && event.t === "span.started") {
     if (root.taskSpans.has(key)) addStreamIssue(root, `task span at ${location} opens twice`);
