@@ -66,9 +66,11 @@ it("stops delivering queue row signals after unsubscribe", async () => {
   await world.render(FIXTURE_DAY_WIRE.day);
   const watch = world.seen.at(-1);
   assert.ok(watch);
+  await world.deliver(FIXTURE_DAY_WIRE);
+  assert.deepEqual(watch.signals, ["row"]);
   watch.unsubscribe();
-  await world.render(undefined);
-  assert.deepEqual(watch.signals, []);
+  await world.deliver(FIXTURE_DAY_WIRE);
+  assert.deepEqual(watch.signals, ["row"]);
 });
 
 it("keeps a watch attached through StrictMode effect replay of the same request", async () => {
