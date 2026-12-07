@@ -20,7 +20,7 @@ import {
   NO_ACTIONS, NO_MEMBERS, queueMemberLines, queueMemberRollup, queueRowTitle, queueRowTitleTooltip,
   useAttentionAnnounce, useQueueRowName, type QueueActionsOf, type QueueBatch, type QueueItemGroup, type QueueSurfaceWire,
 } from "./queue-model.js";
-import { rowPresentation, type RowView } from "./queue-row-model.js";
+import { rowPresentation, splitRowTitle, type RowView } from "./queue-row-model.js";
 import type { QueueHandlers, QueueViewState } from "./queue.js";
 
 /** ── small row pieces ────────────────────────────────────────────────────── */
@@ -160,6 +160,7 @@ export function QueueRow({
   const { onAction } = handlers;
   const titleTooltip = batch === undefined ? queueRowTitleTooltip(surface) : undefined;
   const title = batch === undefined ? queueRowTitle(surface) : workflowLabel;
+  const titleParts = splitRowTitle(title);
   const { onRenameTitle } = handlers;
   const renameTitle = batch === undefined && onRenameTitle !== undefined
     && surface.actions.some((action) => action.kind === "command" && action.command === "rename")
@@ -216,11 +217,14 @@ export function QueueRow({
                   className={cn(
                     dsText.title,
                     // The title truncates before the labels wrap under it.
-                    "min-w-0 truncate font-normal text-[color:var(--ds-fg-list)]",
+                    "flex min-w-0 font-normal text-[color:var(--ds-fg-list)]",
                   )}
                   // A renamed row’s subject identity outranks a tooltip repeating its truncated custom name.
                   title={titleTooltip ?? title}
-                />
+                >
+                  <span data-queue-title-head className="min-w-0 truncate">{titleParts.head}</span>
+                  {titleParts.tail !== "" && <span data-queue-title-tail className="shrink-0 whitespace-pre">{titleParts.tail}</span>}
+                </RenameableTitle>
                 {/* Name workflow ownership only when the surface mixes workflows. */}
                 {(surface.workflowUnavailable === true || surface.workflowId !== state.panelWorkflowId) && (
                   <span className={chips.workflow}>
