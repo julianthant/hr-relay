@@ -34,8 +34,7 @@ Read the [README](README.md) and the [terminology reference](docs/reference/term
 - Keep workflow definitions browser-safe: value imports only from Zod, `src/models/**`,
   `src/rules/**` and audited `src/workflow-kit/**`. Read the authoring guide for source layout.
 - Freeze registry exports recursively at module load. Use structured errors rather than
-  `console.*` in `src/`. Add failure codes and display text together in
-  `src/models/failures/error-catalog.ts`.
+  `console.*` in `src/`. Add failure codes and display text together in `src/models/failures/error-catalog.ts`.
 - Generate derived files through their source, never by hand.
 - Write no comments. When you touch a file, delete the comments in it. Keep a one-line comment only for a verified fact the code cannot show (an external system's contract, a vendor or platform quirk, or a required ordering), and name where you verified it in the PR body. Before deleting a comment that states required behaviour, enforce that behaviour with a test, type or lint rule in the same PR. Tool directives (lint and type suppressions with their reason, shebangs) are not comments. Reviewers flag every added or kept comment that is not one of these exceptions.
 
@@ -148,12 +147,9 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
   - Update paths in guard entries for moved files or symbols, preserving their fingerprints.
   - Remove exception entries made stale by the change, such as entries in `untwinned-sources.json`.
   - Add a folder guide if a guard requires it. Restate existing rules only.
-  - Size ceilings are absolute. If a move puts its destination or an importer over its ceiling,
-    split that file by responsibility into private files in the same directory as described under
-    [Code shape](#code-shape).
+  - Size ceilings are absolute. If a move puts its destination or an importer over its ceiling, split that file by responsibility into private files in the same directory as described under [Code shape](#code-shape).
   - Resolve cycles caused by the move by moving an unchanged dependency with its callers or extracting one shared function. Both count as move-only.
-  - After applying the split and cycle rules as needed, close the ticket as not planned only if
-    the move still requires a weaker guard, a higher size ceiling or a new public interface.
+  - After applying the split and cycle rules as needed, close the ticket as not planned only if the move still requires a weaker guard, a higher size ceiling or a new public interface.
 - When changing a catch you may re-pin its fingerprint and explanation in `reviewed-catch-defaults.ts`. Preserve its guard, reason and count.
 - Open the milestone's `development` to `staging` PR once its Features merge. The push to `staging` runs the full run.
 - Release only on the operator's go. Use the [release command](scripts/release/README.md) to merge `staging` into `main`,
