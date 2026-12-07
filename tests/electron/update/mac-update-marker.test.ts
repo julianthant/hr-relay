@@ -46,6 +46,12 @@ it("admits only the trial holding the live install token", async () => {
   expect(await readFile(macUpdateMarkerPath(userData), "utf8")).toContain(token);
 });
 
+it("keeps exclusive install ownership through replacement startup and shutdown", async () => {
+  await mark({ startedAt: systemClock.nowMs() - (18 * 60_000 + 30_000) });
+  expect(macUpdateStartup(userData)).toBe("blocked");
+  expect(await readFile(macUpdateMarkerPath(userData), "utf8")).toContain(token);
+});
+
 it.each([
   { scenario: "the helper was killed", kill: true },
   { scenario: "the helper exited with a MacUpdateTrialStillRunning leftover", kill: false },
