@@ -249,6 +249,8 @@ jobs:
       contents: read
       issues: write
     steps:
+      - name: Record the job deadline
+        run: echo "JOB_DEADLINE_MS=$(( ($(date +%s) + 570) * 1000 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -270,5 +272,5 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           jobs=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" --paginate | jq -cs '[.[].jobs[] | select(.name | test("^past-cap [0-9]+/")) | {key: (.name | capture("^past-cap (?<shard>[0-9]+)/").shard), value: .html_url}] | from_entries')
-          payload=$(jq -cn --arg repo "$REPO" --arg runId "$RUN_ID" --arg runUrl "$RUN_URL" --arg sha "$SHA" --arg root "$GITHUB_WORKSPACE" --argjson jobUrls "$jobs" '{repo: $repo, runId: $runId, runUrl: $runUrl, sha: $sha, root: $root, jobUrls: $jobUrls, reportsDir: "reports"}')
+          payload=$(jq -cn --arg repo "$REPO" --arg runId "$RUN_ID" --arg runUrl "$RUN_URL" --arg sha "$SHA" --arg root "$GITHUB_WORKSPACE" --argjson jobUrls "$jobs" --argjson deadlineMs "$JOB_DEADLINE_MS" '{repo: $repo, runId: $runId, runUrl: $runUrl, sha: $sha, root: $root, jobUrls: $jobUrls, deadlineMs: $deadlineMs, reportsDir: "reports"}')
           node --import tsx scripts/test/ci-plan.ts file-run-bug "$payload"

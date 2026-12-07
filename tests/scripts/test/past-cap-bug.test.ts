@@ -55,11 +55,11 @@ describe("past-cap run Bug", () => {
 
 describe("filing the run Bug", () => {
   const bug = { title: "ci / past-cap: red files in run 77", body: "body" };
-  const attempt = async (results: SendResult[], openIssue?: number, budgetMs = 540_000) => {
+  const attempt = async (results: SendResult[], openIssue?: number, remainingMs = 540_000) => {
     const requests: { kind: string; issue?: number }[] = [];
     const sleeps: number[] = [];
     const filed = await fileRunBug({
-      bug, openIssue, budgetMs,
+      bug, openIssue, remainingMs: () => remainingMs,
       send: async ({ kind, issue }) => {
         requests.push({ kind, issue });
         return results.shift() ?? { status: 201 };
@@ -86,6 +86,12 @@ describe("filing the run Bug", () => {
 
   it("gives up at once when the cooldown outlasts the job budget", async () => {
     expect(await attempt([{ status: 403, retryAfterSeconds: 1800 }])).toMatchObject({ filed: false, sleeps: [] });
+  });
+
+  it("compares the cooldown with the time the job has left, not a fixed allowance", async () => {
+    expect(await attempt([{ status: 403, retryAfterSeconds: 500 }], undefined, 480_000)).toMatchObject({ filed: false, sleeps: [] });
+    expect(await attempt([{ status: 403, retryAfterSeconds: 500 }], undefined, 600_000)).toMatchObject({ filed: true, sleeps: [500_000] });
+    expect(await attempt([{ status: 403, retryAfterSeconds: 100 }], undefined, 120_000)).toMatchObject({ filed: false, sleeps: [] });
   });
 
   it("retries only once and never for a rejection that is not rate limiting", async () => {

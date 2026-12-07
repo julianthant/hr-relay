@@ -14,6 +14,7 @@ const inputSchema = z.object({
 const retryableStatuses = [403, 429];
 const secondaryLimitSeconds = 60;
 const messageLimit = 1000;
+const reportReserveMs = 30_000;
 
 export type RunBug = { title: string; body: string };
 export type SendResult = { status: number; retryAfterSeconds?: number };
@@ -52,14 +53,14 @@ export function retryDelaySeconds(headers: Readonly<Record<string, string>>, now
 }
 
 export async function fileRunBug(input: {
-  bug: RunBug; openIssue?: number; send: Send; sleep: (ms: number) => Promise<void>; budgetMs: number;
+  bug: RunBug; openIssue?: number; send: Send; sleep: (ms: number) => Promise<void>; remainingMs: () => number;
 }): Promise<boolean> {
   const request = { kind: input.openIssue === undefined ? "create" as const : "comment" as const, issue: input.openIssue, bug: input.bug };
   const first = await input.send(request);
   if (first.status === 201) return true;
   if (!retryableStatuses.includes(first.status)) return false;
   const waitMs = (first.retryAfterSeconds ?? secondaryLimitSeconds) * 1000;
-  if (waitMs > input.budgetMs) return false;
+  if (waitMs > input.remainingMs() - reportReserveMs) return false;
   await input.sleep(waitMs);
   return (await input.send(request)).status === 201;
 }

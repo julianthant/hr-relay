@@ -24,6 +24,8 @@ describe("development push past-cap run", () => {
     expect(bugs).toContain("actions: read");
     expect(bugs).toContain("scripts/test/ci-plan.ts file-run-bug");
     expect(bugs).toContain("GH_TOKEN: ${{ github.token }}");
+    expect(bugs).toContain("JOB_DEADLINE_MS=$(( ($(date +%s) + 570) * 1000 ))");
+    expect(bugs).toContain("deadlineMs: $deadlineMs");
     expect(bugs).not.toMatch(/search\.issues|listForRepo|file-bugs/u);
   });
 

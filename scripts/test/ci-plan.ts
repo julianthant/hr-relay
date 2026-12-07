@@ -2,7 +2,6 @@ import { z } from "zod";
 import { fileRunBug, findOpenIssue, ghSend, pastCapRunBug, readPastCapReports } from "./past-cap-bug.js";
 import { isDirectExecution } from "./scope-files.js";
 
-const runBugBudgetMs = 540_000;
 const suiteNames = ["unit", "integration", "architecture"] as const;
 const workflowSchema = z.enum(["fast", "feasibility", "portable", "release", "full"]);
 const contextSchema = z.object({
@@ -176,11 +175,11 @@ if (isDirectExecution(import.meta.url)) {
   else if (command === "history") result = timingRunIds(input);
   else if (command === "artifact") result = hasTimingArtifact(input);
   else if (command === "file-run-bug") {
-    const { reportsDir, repo, ...rest } = z.object({ reportsDir: z.string(), repo: z.string() }).passthrough().parse(input);
+    const { reportsDir, repo, deadlineMs, ...rest } = z.object({ reportsDir: z.string(), repo: z.string(), deadlineMs: z.number() }).passthrough().parse(input);
     const { files, bug } = pastCapRunBug({ ...rest, reports: readPastCapReports(reportsDir) });
     if (files.length === 0) throw new Error("Past-cap tests failed without a failed test report.");
     const sent = await fileRunBug({ bug, openIssue: findOpenIssue(repo, bug.title), send: ghSend(repo),
-      sleep: ms => new Promise(resolve => setTimeout(resolve, ms)), budgetMs: runBugBudgetMs });
+      sleep: ms => new Promise(resolve => setTimeout(resolve, ms)), remainingMs: () => deadlineMs - Date.now() });
     if (!sent) {
       process.exitCode = 1;
       process.stderr.write(`Could not file ${bug.title}. Red files:\n${files.join("\n")}\n`);
