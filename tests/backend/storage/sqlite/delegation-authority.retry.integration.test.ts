@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import type { RunResultRecord } from "../../../../src/models/run/result.js";
-import { childExecutionParallelRoot as root, childExecutionParallelModules as modules, childRevisedMembershipModules } from "../../../support/fixtures/child-execution-workflows.js";
+import { childExecutionParallelRoot as root, childExecutionParallelModules as modules, childPolicyModules, childRevisedMembershipModules } from "../../../support/fixtures/child-execution-workflows.js";
 import { plan1ControlledFailureStores, plan1TransientFailureStores } from "../../../support/fixtures/plan1-operation-workflows.js";
 import { createDelegationExecutionWorld } from "../../../support/helpers/backend/delegation-execution-world.js";
 import { readDelegationEvidence, readDelegationInvocationEvidence } from "../../../../src/backend/storage/sqlite/delegation-authority.js";
@@ -120,8 +120,8 @@ it("reads each invocation once when evidence authenticates its revision predeces
   fail = false;
   assert.equal(f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "retry", source: "dashboard", requestedBy: "local-operator",
     requestedAt: f.clock.now().toISOString(), target: { runId: failed.envelope.runId, expectedVersion: failed.version } }).state, "applied");
-  const done = await f.execution.execute(f.run, world.SIGNAL);
-  assert.equal(done.run?.completion?.kind, "done");
+  await f.execution.execute(f.run, world.SIGNAL);
+  assert.equal(f.database.authority.runs.get(parentRunId)?.completion?.kind, "done");
   const candidates = f.database.authority.lifecycleJournal.listDelegationInvocations(parentRunId);
   assert.equal(candidates.length, 3);
   const selected = candidates.map(command => DelegationInvocationRequestSchema.parse(command.request))
@@ -137,6 +137,21 @@ it("reads each invocation once when evidence authenticates its revision predeces
   for (const manifestId of [selected.manifestId, previous.manifestId]) {
     assert.throws(() => readDelegationEvidence(f.database.authority, parentRunId, "lookups", new Set([manifestId])), /delegation-scope-cycle/u);
   }
+});
+
+it("reuses the invocation when a cold evidence read proves a cascaded cancellation", async () => {
+  const f = await world.fixture(undefined, "ok", childPolicyModules("cascade"));
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "yielded-delegation");
+  const parentRunId = f.run.envelope.runId, parent = f.database.authority.runs.get(parentRunId);
+  assert.ok(parent);
+  assert.equal(f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "cancel", source: "dashboard", requestedBy: "local-operator",
+    requestedAt: f.clock.now().toISOString(), target: { runId: parentRunId, expectedVersion: parent.version } }).state, "applied");
+  const [command] = f.database.authority.lifecycleJournal.listDelegationInvocations(parentRunId);
+  assert.ok(command);
+  const { repositories, reads } = countingInvocationReads(f);
+  const evidence = readDelegationEvidence(repositories, parentRunId, "child");
+  assert.deepEqual(reads, new Map([[command.commandId, 1]]));
+  assert.equal(evidence.children[0]?.cancellation?.cancelledBy, "parent");
 });
 
 it.each([
