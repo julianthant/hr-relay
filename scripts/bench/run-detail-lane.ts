@@ -3,7 +3,7 @@ import { availableParallelism, loadavg } from "node:os";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
-import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
+import { runReadBenchOnClone } from "./profile-clone.js";
 import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
 import { DashboardStreamEnvelopeSchema } from "../../src/models/dashboard/subscription.js";
@@ -56,9 +56,8 @@ export async function measureRunDetailReads(origin: string, runId: string, day: 
   return { routes, panelMs: systemClock.monotonicMs() - started, panel };
 }
 
-async function benchmark(profile: "staging" | "development", repetitions: number) {
-  process.env[RUNTIME_PROFILE_ENV] = profile;
-  const [{ applicationDataWorkspace, rebuildRuntimeIsolation }, { composeDashboardRuntime }, { composeProfileRuntime },
+async function benchmark(profile: "staging" | "development", repetitions: number, workspace: string) {
+  const [{ rebuildRuntimeIsolation }, { composeDashboardRuntime }, { composeProfileRuntime },
     { acquireEntrypointAdmission }, { acquireRuntimeLifetimeLock }] = await Promise.all([
     import("../../src/backend/app/config/runtime-isolation.js"),
     import("../../src/backend/app/composition/dashboard/compose.js"),
@@ -66,9 +65,9 @@ async function benchmark(profile: "staging" | "development", repetitions: number
     import("../../src/backend/storage/admission/bootstrap-admission.js"),
     import("../../src/backend/storage/admission/lifetime-lock.js"),
   ]);
-  const lock = await acquireRuntimeLifetimeLock(runtimeProfiles[profile].lockPort);
+  const lock = await acquireRuntimeLifetimeLock(0);
   try {
-    const admission = acquireEntrypointAdmission(applicationDataWorkspace(undefined, profile), "exclusive", lock);
+    const admission = acquireEntrypointAdmission(workspace, "exclusive", lock);
     try {
       const owner = composeProfileRuntime({ admission, clock: systemClock, hostFacts: { primaryDisplay: null } });
       try {
@@ -107,5 +106,8 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
     options: { runs: { type: "string", default: "5" } } });
   const [profile] = z.tuple([z.enum(["staging", "development"])]).parse(positionals);
   const repetitions = z.coerce.number().int().min(1).max(20).parse(values.runs);
-  process.stdout.write(`${JSON.stringify(await benchmark(profile, repetitions), null, 2)}\n`);
+  process.env[RUNTIME_PROFILE_ENV] = profile;
+  await runReadBenchOnClone(profile, entryPath, async workspace => {
+    process.stdout.write(`${JSON.stringify(await benchmark(profile, repetitions, workspace), null, 2)}\n`);
+  });
 }

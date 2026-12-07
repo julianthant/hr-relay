@@ -4,9 +4,9 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { isMainThread } from "node:worker_threads";
 import { z } from "zod";
+import { runReadBenchOnClone } from "./profile-clone.js";
 import type { RuntimeAdmission } from "../../src/backend/storage/admission/admission.js";
 import type { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
-import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { RunIdSchema } from "../../src/rules/identity/ids.js";
 import { systemClock } from "../../src/rules/time/clock.js";
@@ -123,34 +123,35 @@ export async function measureNotificationScan(admission: RuntimeAdmission, datab
   return { gate: "G2-4", passed, scanLimitMs: SCAN_LIMIT_MS, counts, samples };
 }
 
-if (cli !== undefined && profile !== undefined) {
+if (cli !== undefined && profile !== undefined && entry !== undefined) {
   const runs = z.coerce.number().int().min(1).max(10).parse(cli.values.runs);
-  const [{ applicationDataWorkspace }, { acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { createCredentialStore }, { AuthorityDatabase }] = await Promise.all([
-    import("../../src/backend/app/config/runtime-isolation.js"),
-    import("../../src/backend/storage/admission/lifetime-lock.js"),
-    import("../../src/backend/storage/admission/bootstrap-admission.js"),
-    import("../../src/backend/storage/configuration/credential-store.js"),
-    import("../../src/backend/storage/sqlite/authority-database.js"),
-  ]);
-  const lock = await acquireRuntimeLifetimeLock(runtimeProfiles[profile].lockPort);
-  try {
-    const machine = acquireEntrypointAdmission(applicationDataWorkspace(undefined, profile), "exclusive", lock);
+  await runReadBenchOnClone(profile, entry, async workspace => {
+    const [{ acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { createCredentialStore }, { AuthorityDatabase }] = await Promise.all([
+      import("../../src/backend/storage/admission/lifetime-lock.js"),
+      import("../../src/backend/storage/admission/bootstrap-admission.js"),
+      import("../../src/backend/storage/configuration/credential-store.js"),
+      import("../../src/backend/storage/sqlite/authority-database.js"),
+    ]);
+    const lock = await acquireRuntimeLifetimeLock(0);
     try {
-      const { activeProfileId } = machine.readProfileRegistry();
-      if (activeProfileId === null) throw new Error("notification-scan-bench-sign-in-required");
-      const admission = machine.profiles.admitProfile(activeProfileId);
+      const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
       try {
-        const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
-        const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000,
-          migrationOwner: "notification-scan-bench" }, systemClock, undefined, undefined, undefined, credentials);
+        const { activeProfileId } = machine.readProfileRegistry();
+        if (activeProfileId === null) throw new Error("notification-scan-bench-sign-in-required");
+        const admission = machine.profiles.admitProfile(activeProfileId);
         try {
-          if (database.history.dashboardHistory() === database) throw new Error("notification-scan-bench-profile-copy-required");
-          const host = { cpus: availableParallelism(), loadavg: loadavg() };
-          const report = await measureNotificationScan(admission, database, runs);
-          process.stdout.write(`${JSON.stringify({ profile, node: process.version, host, ...report }, null, 2)}\n`);
-          if (!report.passed) process.exitCode = 1;
-        } finally { database.close(); }
-      } finally { admission.release(); }
-    } finally { machine.release(); }
-  } finally { await lock.close(); }
+          const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
+          const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000,
+            migrationOwner: "notification-scan-bench" }, systemClock, undefined, undefined, undefined, credentials);
+          try {
+            if (database.history.dashboardHistory() === database) throw new Error("notification-scan-bench-profile-copy-required");
+            const host = { cpus: availableParallelism(), loadavg: loadavg() };
+            const report = await measureNotificationScan(admission, database, runs);
+            process.stdout.write(`${JSON.stringify({ profile, node: process.version, host, ...report }, null, 2)}\n`);
+            if (!report.passed) process.exitCode = 1;
+          } finally { database.close(); }
+        } finally { admission.release(); }
+      } finally { machine.release(); }
+    } finally { await lock.close(); }
+  });
 }

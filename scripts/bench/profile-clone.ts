@@ -1,0 +1,137 @@
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { z } from "zod";
+import type { DatabaseSync } from "node:sqlite";
+import { runtimeProfiles, type RuntimeProfile } from "../../src/models/config/define-runtime-isolation.js";
+import { acquireRuntimeLifetimeLock } from "../../src/backend/storage/admission/lifetime-lock.js";
+import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
+import { hasUnprovedSourceClosure } from "../../src/backend/storage/source-closure.js";
+
+type BenchSource = Exclude<RuntimeProfile, "production">;
+
+export function assertBenchRunsParked(database: Pick<DatabaseSync, "prepare">): void {
+  const runnable = database.prepare(`SELECT 1 FROM runs
+    WHERE state IS NOT 'terminal' AND (dry_run IS NOT 1
+      OR (state NOT IN ('parked-gate', 'parked-write')
+        AND (state IS NOT 'queued' OR pause_state IS NOT 'paused')))
+    LIMIT 1`).get();
+  if (runnable !== undefined) throw new Error("bench-clone-runnable-or-live-run");
+}
+
+const tmpRoot = () => realpathSync(tmpdir());
+const isSnapshot = (workspace: string) => dirname(workspace) === tmpRoot() && basename(workspace).startsWith("relay-bench-snapshot-");
+
+async function copyBenchProfile(profile: BenchSource, target: string): Promise<void> {
+  const [{ applicationDataWorkspace, disposableProfileWorkspace }, { copyDisposableProfile, rebindControlWorkspace }] = await Promise.all([
+    import("../../src/backend/app/config/runtime-isolation.js"), import("../verify/prelogin-rehearsal.js"),
+  ]);
+  if (disposableProfileWorkspace !== undefined && (!isSnapshot(disposableProfileWorkspace)
+    || target.startsWith(join(tmpRoot(), "relay-bench-snapshot-")))) throw new Error("bench-clone-source-refused");
+  const source = applicationDataWorkspace(undefined, profile);
+  if (disposableProfileWorkspace !== undefined && source !== disposableProfileWorkspace) throw new Error("bench-clone-source-profile-mismatch");
+  if (realpathSync(source) !== source) throw new Error("bench-clone-source-refused");
+  const lock = await acquireRuntimeLifetimeLock(disposableProfileWorkspace === undefined ? runtimeProfiles[profile].lockPort : 0);
+  try {
+    copyDisposableProfile(source, target, "tracker");
+    rebindControlWorkspace(target, target);
+  } finally { await lock.close(); }
+}
+
+export async function withBenchProfileClone<T>(profile: BenchSource, run: (workspace: string, retainClone: () => void) => Promise<T>): Promise<T> {
+  const workspace = mkdtempSync(join(tmpRoot(), "relay-bench-run-"));
+  let retain = false;
+  try {
+    await copyBenchProfile(profile, workspace);
+    await refuseBenchKeychainWrites();
+    return await run(workspace, () => { retain = true; });
+  } catch (error) {
+    retain ||= hasUnprovedSourceClosure(error);
+    throw error;
+  } finally {
+    if (retain) process.stderr.write(`Benchmark clone retained for closure verification at ${workspace}\n`);
+    else rmSync(workspace, { recursive: true, force: true });
+  }
+}
+
+export async function runReadBenchOnClone(
+  profile: BenchSource, entry: string, run: (workspace: string) => Promise<void>,
+): Promise<void> {
+  const { applicationDataWorkspace, disposableProfileWorkspace } = await import("../../src/backend/app/config/runtime-isolation.js");
+  if (disposableProfileWorkspace !== undefined && !isSnapshot(disposableProfileWorkspace)) {
+    if (!basename(disposableProfileWorkspace).startsWith("relay-bench-run-") || applicationDataWorkspace(undefined, profile) !== disposableProfileWorkspace) throw new Error("bench-clone-binding-unproved");
+    await prepareBenchProfile(disposableProfileWorkspace);
+    await run(disposableProfileWorkspace);
+    return;
+  }
+  const { spawn } = await import("node:child_process");
+  await withBenchProfileClone(profile, async (workspace, retainClone) => {
+    const child = spawn(process.execPath, ["--import", "tsx", entry, ...process.argv.slice(2)], {
+      env: { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: profile, [DISPOSABLE_PROFILE_WORKSPACE_ENV]: workspace },
+      stdio: "inherit",
+    });
+    const stop = () => { child.kill("SIGTERM"); };
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
+    try {
+      const result = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+        child.once("error", reject);
+        child.once("close", (code, signal) => resolve({ code, signal }));
+      });
+      if (result.signal !== null || result.code !== 0) retainClone();
+      if (result.signal !== null || result.code === null) throw new Error("bench-clone-child-interrupted");
+      process.exitCode = result.code;
+    } finally {
+      process.off("SIGINT", stop);
+      process.off("SIGTERM", stop);
+    }
+  });
+}
+
+export async function refuseBenchKeychainWrites(): Promise<void> {
+  const { Entry } = await import("@napi-rs/keyring");
+  const refuse = (): never => { throw new Error("bench-clone-keychain-write-refused"); };
+  Entry.prototype.setPassword = refuse;
+  Entry.prototype.deletePassword = refuse;
+}
+
+export async function prepareBenchProfile(workspace: string) {
+  const [{ upgradeRegisteredPersonStores }, { hostConfigFacts }, { probePrimaryDisplay },
+    { hostAwareResolutionEnvironment }, { acquireEntrypointAdmission }, { openReadOnlyDatabase }] = await Promise.all([
+    import("../../src/backend/app/composition/startup-person-stores.js"), import("../../src/models/config/host-display.js"),
+    import("../../src/backend/app/host/primary-display.js"), import("../../src/models/config/secrets.js"),
+    import("../../src/backend/storage/admission/bootstrap-admission.js"), import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js"),
+  ]);
+  const lock = await acquireRuntimeLifetimeLock(0);
+  try {
+    await upgradeRegisteredPersonStores(workspace, lock, hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay)));
+    const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
+    try {
+      const { activeProfileId } = machine.readProfileRegistry();
+      if (activeProfileId === null) throw new Error("bench-clone-copy-sign-in-required");
+      const person = machine.profiles.admitProfile(activeProfileId);
+      try {
+        const database = openReadOnlyDatabase(join(person.stateRoot, "state.db"), 250);
+        try {
+          assertBenchRunsParked(database);
+          return { stateRoot: person.stateRoot, activeProfileId, installationId: machine.readProfileRegistry().installationId };
+        }
+        finally { database.close(); }
+      } finally { person.release(); }
+    } finally { machine.release(); }
+  } catch (error) {
+    if (hasUnprovedSourceClosure(error)) lock.retainSourceClosure(error);
+    throw error;
+  } finally { await lock.close(); }
+}
+
+const entry = process.argv[1];
+if (entry !== undefined && pathToFileURL(entry).href === import.meta.url) {
+  const [profile] = z.tuple([z.enum(["development", "staging"]), z.literal("--snapshot")]).parse(process.argv.slice(2));
+  process.env[RUNTIME_PROFILE_ENV] = profile;
+  const snapshot = mkdtempSync(join(tmpRoot(), "relay-bench-snapshot-"));
+  try { await copyBenchProfile(profile, snapshot); }
+  catch (error) { rmSync(snapshot, { recursive: true, force: true }); throw error; }
+  process.stdout.write(`${snapshot}\n`);
+}

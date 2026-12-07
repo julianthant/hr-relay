@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
-import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
+import { runReadBenchOnClone } from "./profile-clone.js";
 import { probePrimaryDisplay } from "../../src/backend/app/host/primary-display.js";
 import { hostConfigFacts } from "../../src/models/config/host-display.js";
 import { hostAwareResolutionEnvironment, RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
@@ -16,11 +16,9 @@ const percentile = (values: readonly number[], p: number) => {
 };
 
 /** Gate G6: main-thread `buildSettingsEditor`, with the store part read on the navigation lane and the protected read on main. */
-async function benchmark(profile: "staging" | "development", repetitions: number) {
-  process.env[RUNTIME_PROFILE_ENV] = profile;
-  const [{ applicationDataWorkspace }, { composeProfileRuntime }, { acquireEntrypointAdmission }, { acquireRuntimeLifetimeLock },
+async function benchmark(profile: "staging" | "development", repetitions: number, workspace: string) {
+  const [{ composeProfileRuntime }, { acquireEntrypointAdmission }, { acquireRuntimeLifetimeLock },
     { createComposedDashboardReadHost }, { composeSettings }, { activeSettingsRuntimeIdentity }, { buildSettingsEditor }] = await Promise.all([
-    import("../../src/backend/app/config/runtime-isolation.js"),
     import("../../src/backend/app/composition/profile-runtime.js"),
     import("../../src/backend/storage/admission/bootstrap-admission.js"),
     import("../../src/backend/storage/admission/lifetime-lock.js"),
@@ -29,9 +27,9 @@ async function benchmark(profile: "staging" | "development", repetitions: number
     import("../../src/backend/runtime/settings/settings-runtime.js"),
     import("../../src/backend/runs/queries/settings-editor.js"),
   ]);
-  const lock = await acquireRuntimeLifetimeLock(runtimeProfiles[profile].lockPort);
+  const lock = await acquireRuntimeLifetimeLock(0);
   try {
-    const admission = acquireEntrypointAdmission(applicationDataWorkspace(undefined, profile), "exclusive", lock);
+    const admission = acquireEntrypointAdmission(workspace, "exclusive", lock);
     try {
       // The dashboard's own resolution environment, so the resolved fingerprint matches the copy's persisted one.
       const environment = hostAwareResolutionEnvironment(probePrimaryDisplay), hostFacts = hostConfigFacts(environment);
@@ -90,5 +88,8 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   const { positionals, values } = parseArgs({ allowPositionals: true, options: { runs: { type: "string", default: "20" } } });
   const [profile] = z.tuple([z.enum(["staging", "development"])]).parse(positionals);
   const repetitions = z.coerce.number().int().min(1).max(200).parse(values.runs);
-  process.stdout.write(`${JSON.stringify(await benchmark(profile, repetitions), null, 2)}\n`);
+  process.env[RUNTIME_PROFILE_ENV] = profile;
+  await runReadBenchOnClone(profile, entryPath, async workspace => {
+    process.stdout.write(`${JSON.stringify(await benchmark(profile, repetitions, workspace), null, 2)}\n`);
+  });
 }

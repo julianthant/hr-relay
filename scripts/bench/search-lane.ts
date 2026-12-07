@@ -7,10 +7,10 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { Hono } from "hono";
 import { z } from "zod";
+import { runReadBenchOnClone } from "./profile-clone.js";
 import type { composeShell } from "../../src/backend/app/composition/dashboard/shell.js";
 import type { DashboardReadLanes, LaneReadDefinition } from "../../src/backend/storage/sqlite/dashboard-read-host.js";
 import type { DashboardApp } from "../../src/backend/transports/http/routes/api-types.js";
-import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { CalendarWireSchema } from "../../src/models/dashboard/calendar.js";
 import { CrossDateSearchPageSchema, CrossDateSearchQuerySchema } from "../../src/models/dashboard/search.js";
@@ -147,16 +147,15 @@ export async function measureSearchLaneHttp(input: Parameters<typeof composeShel
   } finally { sql.close(); }
 }
 
-async function measureCopy(profile: z.infer<typeof ProfileSchema>, repeats: number) {
-  const [{ applicationDataWorkspace }, { acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { createCredentialStore },
+async function measureCopy(workspace: string, repeats: number) {
+  const [{ acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { createCredentialStore },
     { AuthorityDatabase }, { createComposedDashboardReadHost }, { createContentAddressedArtifactWriter }, { READABLE_WORKFLOW_MODULES }] = await Promise.all([
-    import("../../src/backend/app/config/runtime-isolation.js"), import("../../src/backend/storage/admission/lifetime-lock.js"),
+    import("../../src/backend/storage/admission/lifetime-lock.js"),
     import("../../src/backend/storage/admission/bootstrap-admission.js"), import("../../src/backend/storage/configuration/credential-store.js"),
     import("../../src/backend/storage/sqlite/authority-database.js"), import("../../src/backend/app/composition/dashboard/runtime-resources.js"),
     import("../../src/backend/storage/artifacts/content-addressed-artifact-writer.js"), import("../../src/backend/app/registries/workflow-registry.js"),
   ]);
-  const workspace = applicationDataWorkspace(undefined, profile);
-  const lock = await acquireRuntimeLifetimeLock(runtimeProfiles[profile].lockPort);
+  const lock = await acquireRuntimeLifetimeLock(0);
   try {
     const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
     try {
@@ -195,9 +194,11 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   const [profile] = z.tuple([ProfileSchema]).parse(positionals);
   const repeats = z.coerce.number().int().min(1).max(20).parse(values.runs);
   process.env[RUNTIME_PROFILE_ENV] = profile;
-  const result = await measureCopy(profile, repeats);
-  const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-  process.stdout.write(`${JSON.stringify({ gate: "G3", profile, commit, node: process.version,
-    host: { cpus: availableParallelism(), loadavg: loadavg() }, ...result }, null, 2)}\n`);
-  if (!result.passed) process.exitCode = 1;
+  await runReadBenchOnClone(profile, entryPath, async workspace => {
+    const result = await measureCopy(workspace, repeats);
+    const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    process.stdout.write(`${JSON.stringify({ gate: "G3", profile, commit, node: process.version,
+      host: { cpus: availableParallelism(), loadavg: loadavg() }, ...result }, null, 2)}\n`);
+    if (!result.passed) process.exitCode = 1;
+  });
 }
