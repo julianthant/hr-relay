@@ -15,10 +15,8 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { it, vi } from "vitest";
 import { act, createElement } from "react";
-import { createRoot } from "react-dom/client";
+import { snapshotScopedDomGlobals, withScopedDom } from "./compose.assistant-dom.js";
 import { FIXTURE_ACTIVE_PROFILE_STATE } from "../../../../support/helpers/dashboard/profiles/fixture-profile-setup.js";
-import { JSDOM } from "jsdom";
-import { populateGlobal } from "vitest/runtime";
 import { DashboardApp } from "../../../../../src/dashboard/app/dashboard-app.js";
 import { DashboardClientProvider } from "../../../../../src/dashboard/state/client-context.js";
 import * as workerCapacity from "../../../../../src/backend/runs/commands/run-worker-capacity.js";
@@ -294,6 +292,17 @@ it('admits no assistant command outside a claimed proposal row or session claim'
   });
 });
 
+it.each(['the unmount', 'the mounted body'])('restores the DOM globals it saved when %s fails', async failing => {
+  const before = snapshotScopedDomGlobals();
+  await assert.rejects(withScopedDom({ html: '<!doctype html><div id="root"></div>', url: 'http://localhost/', resizeObserver: true }, () => createElement('div'), async ({ root }) => {
+    assert.equal(Reflect.get(globalThis, 'IS_REACT_ACT_ENVIRONMENT'), true);
+    assert.equal(typeof Reflect.get(globalThis, 'ResizeObserver'), 'function');
+    if (failing === 'the unmount') vi.spyOn(root, 'unmount').mockImplementation(() => { throw new Error('synthetic failure'); });
+    else throw new Error('synthetic failure');
+  }), /synthetic failure/u);
+  assert.deepEqual(snapshotScopedDomGlobals(), before);
+});
+
 it(runWatchScenario.name, async () => {
   await withServedAssistant(async fixture => {
     const { origin, transport, clock, post } = fixture, { run, subjectRef } = seedAssistantReadRun(fixture);
@@ -533,24 +542,14 @@ it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session afte
     assert.deepEqual(row.startedBy, { kind: 'assistant', readOnly: true });
     const { actor } = await served.bootstrap(), line = `Started by the assistant for ${actor.label} · read only`;
     const openRun = workflowId === 'ucpath-check' ? `&run=${runId}` : '';
-    const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', { url: `${origin}/?day=${day.day}${openRun}`, pretendToBeVisual: true });
-    const globals = populateGlobal(globalThis, dom.window, { bindFunctions: true });
-    Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
-    Reflect.set(dom.window.navigator, 'locks', { request: async (_name: string, run: () => unknown) => run() });
-    Reflect.set(globalThis, 'ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     const appClient = createDashboardClient({ baseUrl: origin, fetchImpl: async (input, init) => new URL(input).pathname === '/api/v1/profile/state'
       ? Response.json(FIXTURE_ACTIVE_PROFILE_STATE) : originalFetch(input, init) });
-    const root = createRoot(dom.window.document.getElementById('root')!);
-    try {
-      await act(async () => root.render(createElement(DashboardClientProvider, { client: appClient, children: createElement(DashboardApp) })));
-      await vi.waitFor(() => assert.match(dom.window.document.querySelector('.dashboard-queue-column')?.textContent ?? '', new RegExp(line)), { timeout: 20_000, interval: 100 });
-      if (workflowId === 'person-lookup') await act(async () => { dom.window.document.querySelector<HTMLElement>(`[data-queue-open]`)?.click(); });
-      await vi.waitFor(() => assert.match(dom.window.document.querySelector('.dashboard-log-column')?.textContent ?? '', new RegExp(line)), { timeout: 30_000, interval: 100 });
-    } finally {
-      await act(async () => root.unmount());
-      dom.window.close();
-      for (const key of globals.keys) { const original = globals.originals.get(key); if (original === undefined) Reflect.deleteProperty(globalThis, key); else Object.defineProperty(globalThis, key, original); }
-    }
+    await withScopedDom({ html: '<!doctype html><body><div id="root"></div></body>', url: `${origin}/?day=${day.day}${openRun}`, locks: true, resizeObserver: true },
+      () => createElement(DashboardClientProvider, { client: appClient, children: createElement(DashboardApp) }), async ({ dom }) => {
+        await vi.waitFor(() => assert.match(dom.window.document.querySelector('.dashboard-queue-column')?.textContent ?? '', new RegExp(line)), { timeout: 20_000, interval: 100 });
+        if (workflowId === 'person-lookup') await act(async () => { dom.window.document.querySelector<HTMLElement>(`[data-queue-open]`)?.click(); });
+        await vi.waitFor(() => assert.match(dom.window.document.querySelector('.dashboard-log-column')?.textContent ?? '', new RegExp(line)), { timeout: 30_000, interval: 100 });
+      });
     const logs = await originalFetch(`${origin}/api/v1/runs/${runId}`, { headers: { [DASHBOARD_TAB_HEADER]: randomUUID() } });
     assert.equal(logs.status, 200); assert.equal(RunDetailWireSchema.parse(await logs.json()).header.runId, runId);
 
@@ -621,12 +620,6 @@ it.each([
         arguments: JSON.stringify({ workflow, entries: [EXECUTOR_EID] }) }], model, 'resp_run_status_start'), { headers: { 'Content-Type': 'text/event-stream' } });
     });
 
-    const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: origin, pretendToBeVisual: true });
-    const globals = populateGlobal(globalThis, dom.window, { bindFunctions: true });
-    const actEnvironment: unknown = Reflect.get(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
-    Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
-    const host = dom.window.document.getElementById('root')!;
-    const root = createRoot(host);
     let controller!: ReturnType<typeof useAssistantController>, opened: AssistantDataTarget | undefined;
     function OpenConversation() {
       controller = useAssistantController(client, 'run-card-test', undefined, false, chatId, undefined, { history, readModels: false });
@@ -634,43 +627,40 @@ it.each([
       const sessions = new Map(controller.state.sessions?.map(session => [session.runId, session]));
       return createElement(AssistantReplyParts, { parts, sessions, onOpen: target => { opened = target; }, onStop() {} });
     }
-    const card = () => host.querySelector('.reply-session');
-    const waitForStatus = async (status: string) => vi.waitFor(async () => {
-      await act(async () => {});
-      assert.equal(card()?.querySelector('small')?.textContent, status);
-    }, { timeout: 8_000, interval: 50 });
-    try {
-      await act(async () => root.render(createElement(OpenConversation)));
-      await act(async () => { controller.onAction({ type: 'edit', value: `Look up ${EXECUTOR_EID}` }); controller.onAction({ type: 'send' }); });
-      if (timing !== 'before the start reply settles') {
-        await waitForStatus('Queued');
-        assert.ok(card()?.querySelector('.reply-spinner'));
-        assert.equal(card()?.querySelector('button')?.textContent, 'Stop');
-        const running = takeRun();
-        await waitForStatus('Running');
-        if (label === 'Done') finish(running);
-        else {
-          assert.ok(running.lifecycle.state === 'running');
-          const now = clock.now().toISOString();
-          const stopped = runs.transition({ runId: running.envelope.runId, expectedVersion: running.version, now,
-            claim: { workerId: running.lifecycle.workerId, claimGeneration: running.claimGeneration }, lifecycle: { state: 'terminal', outcome: 'interrupted', endedAt: now } });
-          assert.equal(stopped.state, 'applied');
+    await withScopedDom({ html: '<!doctype html><div id="root"></div>', url: origin }, () => createElement(OpenConversation), async ({ host }) => {
+      const card = () => host.querySelector('.reply-session');
+      const waitForStatus = async (status: string) => vi.waitFor(async () => {
+        await act(async () => {});
+        assert.equal(card()?.querySelector('small')?.textContent, status);
+      }, { timeout: 8_000, interval: 50 });
+      try {
+        await act(async () => { controller.onAction({ type: 'edit', value: `Look up ${EXECUTOR_EID}` }); controller.onAction({ type: 'send' }); });
+        if (timing !== 'before the start reply settles') {
+          await waitForStatus('Queued');
+          assert.ok(card()?.querySelector('.reply-spinner'));
+          assert.equal(card()?.querySelector('button')?.textContent, 'Stop');
+          const running = takeRun();
+          await waitForStatus('Running');
+          if (label === 'Done') finish(running);
+          else {
+            assert.ok(running.lifecycle.state === 'running');
+            const now = clock.now().toISOString();
+            const stopped = runs.transition({ runId: running.envelope.runId, expectedVersion: running.version, now,
+              claim: { workerId: running.lifecycle.workerId, claimGeneration: running.claimGeneration }, lifecycle: { state: 'terminal', outcome: 'interrupted', endedAt: now } });
+            assert.equal(stopped.state, 'applied');
+          }
         }
+        await waitForStatus(label);
+        assert.ok(card()?.querySelector('.reply-spinner, button') === null);
+        const [run] = runs.listByWorkflow(workflow); assert.ok(run?.runNumber);
+        const link = host.querySelector<HTMLAnchorElement>('a.reply-link'); assert.ok(link);
+        assert.equal(link.textContent, `Person Lookup #${String(run.runNumber)} · EID ${EXECUTOR_EID}`);
+        await act(async () => link.click());
+        assert.deepEqual(opened, { kind: 'run', runId: run.envelope.runId, day: searchPartitionDay(new Date(run.envelope.enqueuedAt)), section: 'logs' });
+      } finally {
+        abort.abort();
       }
-      await waitForStatus(label);
-      assert.ok(card()?.querySelector('.reply-spinner, button') === null);
-      const [run] = runs.listByWorkflow(workflow); assert.ok(run?.runNumber);
-      const link = host.querySelector<HTMLAnchorElement>('a.reply-link'); assert.ok(link);
-      assert.equal(link.textContent, `Person Lookup #${String(run.runNumber)} · EID ${EXECUTOR_EID}`);
-      await act(async () => link.click());
-      assert.deepEqual(opened, { kind: 'run', runId: run.envelope.runId, day: searchPartitionDay(new Date(run.envelope.enqueuedAt)), section: 'logs' });
-    } finally {
-      abort.abort();
-      await act(async () => root.unmount());
-      dom.window.close();
-      Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', actEnvironment);
-      for (const key of globals.keys) { const original = globals.originals.get(key); if (original === undefined) Reflect.deleteProperty(globalThis, key); else Object.defineProperty(globalThis, key, original); }
-    }
+    });
   }, { spawn: request => new ScriptedWorkerChild(7001, request, { ready: true, exitOnStop: true, reply: () => ({ state: 'done', result: null }) }) },
   healthyRuntimePreflightRunners, (context, clock) => {
     context.database.withAuthorityTransaction(repositories => admitFixtureSlot(repositories, personLookupDescriptor.id, 1, clock.now().toISOString()));
