@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { describe, it, vi } from "vitest";
-import { useRunWiring, ROW_REVISION_WAIT_MS } from "../../../src/dashboard/state/run-wiring-adapter.js";
+import { useRunWiring } from "../../../src/dashboard/state/run-wiring-adapter.js";
+import { ROW_REVISION_WAIT_MS } from "../../../src/dashboard/state/row-wait.js";
 import { RunDetailWireSchema } from "../../../src/models/dashboard/run-detail.js";
 import type { CommandOutcome } from "../../../src/dashboard/app/commands/command-executor.js";
 import { CommandResultSchema, DashboardCommandRequestSchema, type DashboardCommandRequest } from "../../../src/rules/commands/commands.js";
