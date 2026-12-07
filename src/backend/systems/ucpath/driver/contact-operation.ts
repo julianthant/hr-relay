@@ -21,7 +21,6 @@ import type {
 import { UcpathContactPageSnapshotSchema } from "../../../../models/ui/ucpath-emergency-contact.js";
 import type { UcpathContactPageSnapshot } from "../../../../models/ui/ucpath-emergency-contact.js";
 
-/** Preparation exposes no Save operation. */
 export interface UcpathContactPagePort {
   snapshot(): Promise<UcpathContactPageSnapshot>;
   viewAll(): Promise<void>;
@@ -141,6 +140,8 @@ export async function stageContactAdditionWithPort(
 
 export async function stageContactPlanWithPort(port: UcpathContactPagePort, input: UcpathEmergencyContactInput, candidate: UcpathContactPlan): Promise<UcpathContactSet> {
   const plan = UcpathContactPlanSchema.parse(candidate);
+  const { address } = plan.effect;
+  if (address.kind === "unspecified" || address.fields.country === null) refuse("contact-plan-refused");
   const before = await readContactSetWithPort(port, input);
   if (before.observation !== "persisted" || contactSetFingerprint(before) !== plan.setFingerprint
     || !contactPlanMatches(plan, before, contactEffect(input))
@@ -155,11 +156,10 @@ export async function stageContactPlanWithPort(port: UcpathContactPagePort, inpu
   }
   const addition = decideContactAddition(prepared, plan.effect);
   if (addition.state !== "add" || canonicalJsonStringify(addition.target) !== canonicalJsonStringify(plan.target)) refuse("contact-plan-refused");
-  return stageContactAdditionWithPort(port, input, addition);
+  return stageContactAdditionWithPort(port, { ...input, contact: { ...input.contact, address } }, addition);
 }
 
 
-/** Separate from preparation: Save and a new persisted read are one commit surface. */
 export interface UcpathContactSavePort {
   save(capability: MutationCapability): Promise<void>;
   readPersisted(subject: Pick<UcpathEmergencyContactInput, "emplId" | "expectedName">): Promise<UcpathContactSet>;

@@ -1,12 +1,12 @@
 import { UcpathContactRefusedError } from "../../../models/systems/ucpath/emergency-contacts.js";
 import { PlanApprovedEmergencyContact } from "../../../models/workflows/emergency-contact-member/read-contact-plan.js";
-import { contactEffect,contactPlanChanges,planEmergencyContact } from "../../../rules/ucpath/emergency-contact.js";
+import { contactEffect, contactPlanChanges, defaultEmergencyContactCountry, planEmergencyContact } from "../../../rules/ucpath/emergency-contact.js";
 import { defineTask } from "../../../workflow-kit/task.js";
 
 export const planApprovedEmergencyContactTask = defineTask(PlanApprovedEmergencyContact, {
   sessions: [], async run({ input, ctx }) {
     try {
-      const plan = planEmergencyContact(input.contacts, contactEffect(input.contact));
+      const plan = planEmergencyContact(input.contacts, defaultEmergencyContactCountry(contactEffect(input.contact)));
       const changes = contactPlanChanges(plan);
       const output = { target: { ...input.contact, plan }, changes,
         demotionLine: plan.state === "prepare" && plan.demotion !== null ? changes[0] : "No existing primary needs demotion",
@@ -16,7 +16,12 @@ export const planApprovedEmergencyContactTask = defineTask(PlanApprovedEmergency
       return output;
     } catch (cause) {
       if (cause instanceof UcpathContactRefusedError && (cause.code === "contact-plan-refused" || cause.code === "relationship-unmapped"
-        || cause.code === "address-choice-unresolved")) return ctx.fail(cause.code, "The approved contact plan could not be derived.", { cause });
+        || cause.code === "address-choice-unresolved")) {
+        const summary = cause.code === "contact-plan-refused" && cause.cause instanceof Error
+          ? `The approved contact plan was refused: ${cause.cause.message}`
+          : "The approved contact plan could not be derived.";
+        return ctx.fail(cause.code, summary, { cause });
+      }
       throw cause;
     }
   },
