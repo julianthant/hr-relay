@@ -168,7 +168,7 @@ export class StreamRunPanels {
       const { wire, retry } = describeRow(error, runPanels.describeRefusal);
       const outcome = wire.code;
       if (outcome === "DASHBOARD_READ_FAILED" || outcome === "INTERNAL_FAILURE") {
-        recordReadFailure(this.#context.debugEvents, { area: "run-panel", fallback, error, outcome });
+        recordReadFailure(this.#context.debugEvents, { area: "run-panel", fallback, error, outcome: outcome === "INTERNAL_FAILURE" ? "INTERNAL_FAILURE" : "DASHBOARD_READ_FAILED" });
       }
       return { row: refusedRow(key, wire), retry };
     };

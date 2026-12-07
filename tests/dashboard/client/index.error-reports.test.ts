@@ -13,8 +13,9 @@ describe("handled dashboard failure reports", () => {
       fetchImpl: async (url, init) => {
         if (url.endsWith("/profile/state")) return Response.json(active);
         if (url.endsWith("/debug/errors")) {
-          assert.equal(typeof init?.body, "string");
-          reports.push(JSON.parse(String(init?.body)));
+          const body = init?.body;
+          assert.ok(typeof body === "string");
+          reports.push(JSON.parse(body));
           return Response.json({ state: "recorded" });
         }
         return Response.json({ state: "error", code: "PROJECTION_DEGRADED", message: "PRIVATE_STREAM_DATA", retryable: false }, { status: 500 });

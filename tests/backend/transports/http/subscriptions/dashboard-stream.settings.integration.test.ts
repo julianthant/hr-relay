@@ -90,9 +90,11 @@ it("sends a first settings row that cannot be read as unavailable, then the retr
   failReads(true);
   const connection = await hub.connect({ day: DAY });
   assert.equal(settingsOf(connection.initial.find(envelope => envelope.type === "snapshot"))?.state, "unavailable");
+  const [outcome] = diagnostics;
+  assert.ok(outcome && typeof outcome === "object" && "correlationId" in outcome && typeof outcome.correlationId === "string");
+  assert.match(outcome.correlationId, /^[0-9a-f-]{36}$/u);
   expect(diagnostics).toEqual([expect.objectContaining({ area: "settings", code: "DASHBOARD_READ_FAILED" }),
-    expect.objectContaining({ category: "sse", area: "settings", code: "ERR_SQLITE_ERROR",
-    correlationId: expect.stringMatching(/^[0-9a-f-]{36}$/u) })]);
+    expect.objectContaining({ category: "sse", area: "settings", code: "ERR_SQLITE_ERROR", correlationId: outcome.correlationId })]);
   assert.doesNotMatch(JSON.stringify(diagnostics), /PRIVATE_SETTINGS_ERROR/u);
   failReads(false);
   assert.deepEqual(fire().map(timer => timer.delayMs), [5_000]);

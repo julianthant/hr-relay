@@ -9,6 +9,7 @@ import { resolutionApp, resolutionFixture } from "../../../../support/helpers/fa
 it("stores the browser's stream topic kinds and HTTP status", async () => {
   const f = await resolutionFixture();
   try {
+    const logs = captureLogs(f.db);
     const app = resolutionApp(f);
     const reportId = randomUUID(), route = "/events/v1/dashboard-day/run";
     const response = await app.request("http://localhost/api/v1/debug/errors", {
@@ -17,7 +18,7 @@ it("stores the browser's stream topic kinds and HTTP status", async () => {
         code: "PROJECTION_DEGRADED", reason: "operation-failed", message: DASHBOARD_REQUEST_REPORT_MESSAGE }),
     });
     assert.equal(response.status, 201, await response.text());
-    const record = captureLogs(f.db).debug().find(row => row.payload.kind === "debug" && row.payload.event.correlationId === reportId);
+    const record = logs.debug().find(row => row.payload.kind === "debug" && row.payload.event.correlationId === reportId);
     assert.ok(record?.payload.kind === "debug");
     assert.equal(record.payload.event.route, route);
     assert.equal(record.payload.event.status, 500);

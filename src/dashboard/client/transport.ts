@@ -104,7 +104,16 @@ export function createDashboardTransport(input: Readonly<{
     const parsed = PublicProfileStateSchema.safeParse(body);
     if (parsed.success && parsed.data.state === "refused" && parsed.data.code === "PROFILE_SESSION_STALE") notify?.();
   };
-
+  async function rejectStreamResponse(path: string, response: Response, signal: AbortSignal, notify: (() => void) | undefined): Promise<never> {
+    const body: unknown = await response.json().catch((error: unknown) => error);
+    observeProfileSession(path, response.status, body, notify);
+    const failure = httpError(response.status, body);
+    if (!signal.aborted) {
+      const diagnostic = streamHttpDiagnostic(path, failure, body);
+      if (diagnostic !== undefined) input.onFailure?.(diagnostic);
+    }
+    throw failure;
+  }
   const isMutation = (init?: RequestInit): boolean =>
     init?.method !== undefined && init.method.toUpperCase() !== "GET" && init.method.toUpperCase() !== "HEAD";
 
@@ -262,16 +271,7 @@ export function createDashboardTransport(input: Readonly<{
           if (controller.signal.aborted) return;
           throw networkError(`stream ${path}`, error);
         }
-        if (!response.ok || response.body === null) {
-          const body: unknown = await response.json().catch((error: unknown) => error);
-          observeProfileSession(path, response.status, body, notify);
-          const failure = httpError(response.status, body);
-          if (!controller.signal.aborted) {
-            const diagnostic = streamHttpDiagnostic(path, failure, body);
-            if (diagnostic !== undefined) input.onFailure?.(diagnostic);
-          }
-          throw failure;
-        }
+        if (!response.ok || response.body === null) return rejectStreamResponse(path, response, controller.signal, notify);
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
