@@ -205,8 +205,7 @@ it.each([
       createSessionFactory: () => { throw new Error("startup refusal must precede browser setup"); },
     };
     await assert.rejects(composeWorkerRuntime(recording(options, reads)), { message });
-    const first = reads.indexOf("clock");
-    assert.deepEqual(first === -1 ? [] : reads.slice(first), expected);
+    assert.deepEqual(reads, expected);
     profile.machine.assertLive();
     profile.lifetime.assertHeld();
   } finally {
