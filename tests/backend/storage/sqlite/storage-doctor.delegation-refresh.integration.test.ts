@@ -14,7 +14,7 @@ import { compileWorkflow, composeWorkflowModule, defineWorkflow } from "../../..
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { doctorAuthorityStorage } from "../../../../src/backend/storage/sqlite/storage-doctor.js";
 import { childRevisedMembershipModules, childSettledObservationModules } from "../../../support/fixtures/child-execution-workflows.js";
-import { Plan1CanonicalInput, Plan1Input, Plan1Output, plan1ControlledFailureStores, plan1Leaf, plan1Stores } from "../../../support/fixtures/plan1-operation-workflows.js";
+import { Plan1CanonicalInput, Plan1Input, Plan1Output, plan1Contract, plan1ControlledFailureStores, plan1Leaf, plan1Stores } from "../../../support/fixtures/plan1-operation-workflows.js";
 import { createDelegationExecutionWorld } from "../../../support/helpers/backend/delegation-execution-world.js";
 import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-logs.js";
 
@@ -130,7 +130,7 @@ function claimFactCount(f: Fixture, runId: string) {
 
 function memberObservation(f: Fixture, run: RunRecord, claimGeneration: number) {
   const { traceId } = run.envelope;
-  return { t: "data.observed", nodeId: "members", taskId: "relay/read-result", observedAt: f.clock.now().toISOString(),
+  return { t: "data.observed", nodeId: "members", taskId: plan1Contract.id, observedAt: f.clock.now().toISOString(),
     spanPath: `${traceId}/members#${String(claimGeneration)}.1`, parentSpanPath: traceId,
     points: [{ direction: "read", field: "state", values: [
       { key: "state", state: "allowed", classification: "safe-diagnostic", transform: "allow", value: "resolved" },
