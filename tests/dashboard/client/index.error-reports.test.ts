@@ -1,11 +1,38 @@
 import assert from "node:assert/strict";
-import { describe, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardReportDeliveryError } from "../../../src/dashboard/client/errors.js";
 
 const active = { state: "active", profileId: "00000000-0000-4000-8000-000000000001", epoch: 1, duoState: "ready" };
 
 describe("handled dashboard failure reports", () => {
+  it("reports the stream topic kinds and HTTP status without reporting topic values", async () => {
+    const reports: unknown[] = [];
+    const run = "00000000-0000-4000-8000-000000000002", day = "2026-11-25";
+    const client = createDashboardClient({ baseUrl: "http://relay.test", surface: () => "queue",
+      fetchImpl: async (url, init) => {
+        if (url.endsWith("/profile/state")) return Response.json(active);
+        if (url.endsWith("/debug/errors")) {
+          assert.equal(typeof init?.body, "string");
+          reports.push(JSON.parse(String(init?.body)));
+          return Response.json({ state: "recorded" });
+        }
+        return Response.json({ state: "error", code: "PROJECTION_DEGRADED", message: "PRIVATE_STREAM_DATA", retryable: false }, { status: 500 });
+      } });
+    await client.readProfileSession();
+    const stopped = Promise.withResolvers<unknown>();
+    const subscription = client.subscribeDay({ day, run, onDay: () => assert.fail("unexpected day"),
+      onState: state => { if (state.state === "stopped") stopped.resolve(state.error); } });
+    try {
+      assert.ok(await stopped.promise);
+      expect(reports).toEqual([expect.objectContaining({ route: "/events/v1/dashboard-day/run", surface: "queue", status: 500,
+        code: "PROJECTION_DEGRADED", reason: "operation-failed" })]);
+      const submitted = JSON.stringify(reports);
+      assert.doesNotMatch(submitted, /PRIVATE_STREAM_DATA/u);
+      assert.equal(submitted.includes(run) || submitted.includes(day), false);
+    } finally { subscription.close(); }
+  });
+
   it.each(["http", "network", "refused", "schema", "workbook-schema", "settings-network", "preflight-http"])("reports %s with metadata and preserves the original settlement", async kind => {
     const reports: unknown[] = [];
     const requests: string[] = [];

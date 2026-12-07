@@ -42,12 +42,10 @@ function withLockedBootLog<T>(path: string, flags: number, use: (fd: number, fil
   }
   let unlock: (() => void) | undefined;
   try {
-    // Windows locks a byte beyond the spool cap so ordinary reads can still proceed.
     if (process.platform === "win32") unlock = lockWindowsFileDescriptor(fd, MAX_BYTES + 1);
     else if (!(flock ??= loadFlock())(fd)) throw new Error("boot-log-file-lock-failed");
     const file = descriptorStatus(fd), named = fileStatus(path, true);
     if (named !== undefined && !named.isFile()) throw new Error("boot-log-path-unsafe");
-    // A descriptor opened before retirement may now refer to an archived or unlinked spool.
     if (!sameFile(file, named)) return "not-current";
     return use(fd, file);
   } finally {
@@ -76,8 +74,8 @@ export function mirrorDebugEvent(record: Pick<TimelineAppend, "recordedAt" | "sc
     || !(options.development ?? (developmentDebugMirrorEnabled() || process.execArgv.includes("--conditions=development")))) return;
   const { category, phase, code, area, reason, correlationId, chatGptInference } = DebugEventSchema.parse(record.event);
   const http = category === "http" ? { method: record.event.method, route: record.event.route, status: record.event.status }
-    // A client report's route is mirrored only in its closed root form.
-    : category === "client" && record.event.route !== undefined && diagnosticRequestRoute(record.event.route) === record.event.route ? { route: record.event.route } : {};
+    : category === "client" && record.event.route !== undefined && diagnosticRequestRoute(record.event.route) === record.event.route
+      ? { route: record.event.route, status: record.event.status } : {};
   (options.writeStderr ?? (line => { process.stderr.write(line); }))(JSON.stringify({ time: record.recordedAt,
     level: debugEventLevel(record.event), category, phase, code, area, reason, correlationId, chatGptInference, ...http, scope: record.scope, workflow: record.workflow }) + "\n");
 }
@@ -106,7 +104,6 @@ export function appendLocalDebug(input: { stateRoot: string; build: string; now:
       if (!sameFile(logs, fileStatus(directory))) throw new Error("boot-log-path-unsafe");
       assertBootLogFile(path, file, true);
       if (privateFileNumber(file.size) + lineBytes > MAX_BYTES) {
-        // Profile-local maintenance owns one spool path. Selection writes only to the machine spool.
         if (event.category !== "session" || file.size > MAX_BYTES) throw new Error("boot-log-cap-exceeded");
         const last = bootLogSegments(directory).at(-1);
         const generation = BigInt(last?.slice(BOOT_LOG.length + 1) ?? "0") + 1n;
@@ -215,7 +212,6 @@ function captureLocalDebugLog(stateRoot: string) {
     const captured = withLockedBootLog(path, constants.O_RDONLY, (fd, file) => {
       assertParent();
       assertBootLogFile(path, file, path !== current);
-      // A new active descriptor may be open before its writer acquires the lock.
       if (path === current && privateFileNumber(file.size) === 0) return undefined;
       return { path, content: readBootLogContent(fd, file), identity: fileIdentity(file) };
     });
@@ -247,7 +243,6 @@ function bootDiagnosticsRetained(error: unknown): boolean {
     && (error.message === "boot-log-import-concurrent-write" || LogAppendRefusalSchema.safeParse(error.message).success));
 }
 
-/** Keep refused diagnostics in the spool while allowing the runtime to continue. */
 export async function importAvailableBootDiagnostics(stateRoot: string, append: Parameters<typeof importLocalDebugLogViaWriter>[1]): Promise<void> {
   try { await importLocalDebugLogViaWriter(stateRoot, append); }
   catch (error) { if (!bootDiagnosticsRetained(error)) throw error; }

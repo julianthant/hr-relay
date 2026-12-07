@@ -421,7 +421,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
       if (person === undefined) throw new Error("PROFILE_AUTHORITY_UNAVAILABLE");
       return `${person.firstName} ${person.lastName}`;
     },
-    appVersion, descriptorSetHash: setHash, backfillGaps: backfillGapNotifier,
+    appVersion, descriptorSetHash: setHash, backfillGaps: backfillGapNotifier, debugEvents,
     notificationPublications: composeNotificationPublications({ database, clock, lifecycle, descriptors: notificationDescriptors, notificationInbox, target: notifications.target }),
     notificationList: notifications.streamList,
     notificationStatus: { read: () => notifications.status(), onChange: listener => notificationObserver.onStatusChange(listener) },

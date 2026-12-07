@@ -2,9 +2,27 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { it } from "vitest";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
-import type { DashboardErrorReport } from "../../../../../src/models/events/debug-report.js";
+import { DASHBOARD_REQUEST_REPORT_MESSAGE, type DashboardErrorReport } from "../../../../../src/models/events/debug-report.js";
 import { captureLogs } from "../../../../support/helpers/storage/captured-logs.js";
 import { resolutionApp, resolutionFixture } from "../../../../support/helpers/failure-resolution/fixtures.js";
+
+it("stores the browser's stream topic kinds and HTTP status", async () => {
+  const f = await resolutionFixture();
+  try {
+    const app = resolutionApp(f);
+    const reportId = randomUUID(), route = "/events/v1/dashboard-day/run";
+    const response = await app.request("http://localhost/api/v1/debug/errors", {
+      method: "POST", headers: { origin: "http://localhost", host: "localhost", "content-type": "application/json" },
+      body: JSON.stringify({ reportId, route, status: 500, clientId: "browser", release: "test", surface: "queue",
+        code: "PROJECTION_DEGRADED", reason: "operation-failed", message: DASHBOARD_REQUEST_REPORT_MESSAGE }),
+    });
+    assert.equal(response.status, 201, await response.text());
+    const record = captureLogs(f.db).debug().find(row => row.payload.kind === "debug" && row.payload.event.correlationId === reportId);
+    assert.ok(record?.payload.kind === "debug");
+    assert.equal(record.payload.event.route, route);
+    assert.equal(record.payload.event.status, 500);
+  } finally { await f.dispose(); }
+});
 
 it("links a dashboard report to a known run and leaves absent run identities unlinked", async () => {
   const f = await resolutionFixture();

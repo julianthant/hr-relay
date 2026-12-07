@@ -36,7 +36,6 @@ import { failureStatus, wireError } from "./failure-status.js";
 import { preflightRunnerTimeout } from "../../../../models/preflight/preflight.js";
 import { readBoundedUpload } from "./bounded-upload.js";
 
-// Only fixed recorder failure tokens may travel from exception messages to the log.
 const debugReportCauseTokens = new Set([
   "debug-event-size-exceeded",
   "debug-identity-contains-credential-material",
@@ -46,7 +45,6 @@ const debugReportCauseTokens = new Set([
   "timeline-event-owner-missing",
 ]);
 
-/** A row names its cause: its own code, else its closed reason, else its class. Message text never reaches a code. */
 function causeCode({ code, reason, name }: ReturnType<typeof serializeTokenedErrorCauses>[number]): string {
   if (code !== "INTERNAL_FAILURE" && code !== "ERR_SQLITE_ERROR") return code;
   if (reason !== "cause-unavailable") return reason;
@@ -67,7 +65,7 @@ export function createDashboardApp(deps: DashboardAppDeps): DashboardApp {
         const disconnected = causes.some(cause => cause.reason === "request-disconnected");
         const debugReportFailed = c.req.method === "POST" && c.req.path === "/api/v1/debug/errors";
         const correlationId = randomUUID();
-        afterRequestOutcome(c.req.raw, async () => {
+        afterRequestOutcome(c.req.raw, correlationId, async () => {
           await Promise.all(causes.map(cause => {
             const reportCause = cause.token !== undefined && debugReportCauseTokens.has(cause.token) ? cause.token : cause.reason;
             const reason = debugReportFailed ? reportCause : "request-cause";
@@ -83,7 +81,7 @@ export function createDashboardApp(deps: DashboardAppDeps): DashboardApp {
     const timeout = preflightRunnerTimeout(error);
     if (timeout !== undefined) {
       const correlationId = randomUUID();
-      afterRequestOutcome(c.req.raw, async () => {
+      afterRequestOutcome(c.req.raw, correlationId, async () => {
         await debugEvents.emit({ category: "http", phase: "failed", correlationId, area: "request", reason: "preflight-timeout",
           code: "PREFLIGHT_TIMEOUT", status, message: timeout.message });
       });
@@ -96,7 +94,6 @@ export function createDashboardApp(deps: DashboardAppDeps): DashboardApp {
     return next();
   });
 
-  // Admit browser-reachable mutations before reading body or touching authority or provider state.
   app.use("/api/v1/debug/errors", operatorMutationIngressGuard);
   app.use("/api/v1/commands", operatorMutationIngressGuard);
   app.use("/api/v1/commands/bulk", operatorMutationIngressGuard);
@@ -107,7 +104,6 @@ export function createDashboardApp(deps: DashboardAppDeps): DashboardApp {
   app.use("/api/v1/exports/search", operatorMutationIngressGuard);
   app.use("/api/v1/start-plans", operatorMutationIngressGuard);
   app.use("/api/v1/rerun-warnings", operatorMutationIngressGuard);
-  // OCR bytes use the file media type; Host/Origin admission still applies.
   app.use("/api/v1/ocr/files", operatorOpaqueIngressGuard);
   app.use("/api/v1/workbooks", operatorMutationIngressGuard);
   app.use("/api/v1/workbooks/types", operatorMutationIngressGuard);
@@ -133,7 +129,7 @@ export function createDashboardApp(deps: DashboardAppDeps): DashboardApp {
     const existence = report.runId === undefined ? undefined : debugReportRunReader?.read(report.runId);
     const run = existence?.state === "present" ? existence.run : undefined;
     await debugEvents.emit({ category: "client", phase: "failed", correlationId: report.reportId,
-      area: "dashboard", reason: report.reason,
+      area: "dashboard", reason: report.reason, status: report.status,
       route: report.route, surface: report.surface, release: report.release, code: report.code, message: report.message, stack: report.stack },
       run === undefined ? { kind: "client", clientId: report.clientId } : { kind: "run", runId: run.envelope.runId }, run?.envelope.workflow);
     return c.json({ state: "recorded", reportId: report.reportId }, 201);

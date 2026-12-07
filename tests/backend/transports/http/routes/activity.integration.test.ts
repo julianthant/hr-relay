@@ -62,8 +62,6 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
     const report = ActivityReportSelectionSchema.parse(
       await (await h.app.request(`/api/v1/reports/activity?from=${DAY}&to=${DAY}`)).json(),
     );
-    // The report is the SAME projection the day payload is served from, so the
-    // route cannot hand back a total the dashboard would disagree with.
     const day = await json(await h.app.request(`/api/v1/dashboard?day=${DAY}`));
     assert.equal(report.totalRuns, (day.queueSurfaces as unknown[]).length);
     const absentMedian = { measuredRuns: 0, medianMs: { state: "absent" as const, reason: ACTIVITY_MEDIAN_ABSENT_REASON } };
@@ -95,12 +93,10 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
       assert.match(String(failure.message), /requires both from= and to=/u);
     }
 
-    // A malformed bound is refused by the wire schema, by name.
     const badBound = await h.app.request(`/api/v1/reports/activity?from=today&to=${DAY}`);
     assert.equal(badBound.status, 400);
     assert.equal((await json(badBound)).code, "SCHEMA_INVALID");
 
-    // An inverted range never returns an empty report that reads as "no work".
     const inverted = await h.app.request(`/api/v1/reports/activity?from=${DAY}&to=2026-08-01`);
     assert.equal(inverted.ok, false);
     assert.match(String((await json(inverted)).message), /ends before it starts/);
@@ -154,7 +150,8 @@ it("logs population failure metadata without retaining the caught value and serv
   const h = await harness();
   const logs = { debug: () => faultAuthoritySnapshot(h).debug };
   const detail = "activity-query-unavailable-detail";
-  const spy = vi.spyOn(h.database, "withAuthorityReadSnapshot").mockImplementation(() => { throw new Error(detail); });
+  const spy = vi.spyOn(h.database, "withAuthorityReadSnapshot")
+    .mockImplementation(() => { throw Object.assign(new Error(detail), { code: "ERR_SQLITE_ERROR" }); });
   let response: Response;
   try { response = await h.app.request(`/api/v1/reports/activity/population?from=${DAY}&to=${DAY}`); }
   finally { spy.mockRestore(); }
@@ -171,6 +168,9 @@ it("logs population failure metadata without retaining the caught value and serv
   assert.equal(debugEventLevel(diagnostic.payload.event), "error");
   assert.equal(diagnostic.payload.event.reason, "operation-failed");
   assert.equal(diagnostic.payload.event.route, "/api/v1/reports/activity/population");
+  const correlationId = diagnostic.payload.event.correlationId;
+  assert.ok(events.some(row => row.payload.kind === "debug" && row.payload.event.reason === "request-cause"
+    && row.payload.event.code === "ERR_SQLITE_ERROR" && row.payload.event.correlationId === correlationId));
   assert.equal(JSON.stringify(diagnostic).includes(detail), false);
 });
 
