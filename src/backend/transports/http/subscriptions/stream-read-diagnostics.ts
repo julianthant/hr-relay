@@ -38,7 +38,7 @@ export function recordReadFailure(diagnostics: StreamReadDiagnostics | undefined
 
 export function recordStreamLoggingFault(fault: { correlationId: string; area: string; stateRoot: string; build: string; now: Date }): void {
   const { correlationId, area } = fault;
-  const event = { category: "sse", phase: "failed", area, code: "LOGGING_UNAVAILABLE", reason: "stream-diagnostic-append-failed", pinned: true } as const;
+  const event = { category: "boot", phase: "failed", area, code: "LOGGING_UNAVAILABLE", reason: "stream-diagnostic-append-failed", pinned: true } as const;
   try { appendLocalDebug({ ...fault, event }); }
   catch { process.stderr.write(JSON.stringify({ ...event, correlationId }) + "\n"); }
 }
