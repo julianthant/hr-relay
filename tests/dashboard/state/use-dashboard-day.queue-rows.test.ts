@@ -29,7 +29,7 @@ function queueRowWorld(strict: boolean) {
   const seen: Signals[] = [];
   function Child({ subscribe }: { subscribe: DashboardDayState["subscribeQueueRows"] }) {
     useEffect(() => {
-      let stop = () => undefined;
+      let stop: () => void = () => undefined;
       const watch: Signals = { signals: [], late: [], unsubscribe: () => stop(), subscribeLate: () => { subscribe(signal => watch.late.push(signal)); } };
       seen.push(watch);
       stop = subscribe(signal => watch.signals.push(signal));
