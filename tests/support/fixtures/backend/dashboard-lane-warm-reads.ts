@@ -1,6 +1,7 @@
 import { z } from "zod";
 import "../../../../src/backend/storage/sqlite/dashboard-background-read-worker.js";
-import { defineLaneRead, runReadLaneWorker } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
+import { defineLaneRead } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
+import { runReadLaneWorker } from "../../../../src/backend/storage/sqlite/dashboard-read-lane-worker.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 
 /** How long the warm step holds the lane, so a ready that does not wait for it shows. */

@@ -1,0 +1,125 @@
+import { channel } from "node:diagnostics_channel";
+import { z } from "zod";
+import type { AuthorityTableName } from "../../../models/config/authority.js";
+import type { AuthorityDatabase } from "./authority-database.js";
+import { ReadLaneNameSchema, type ReadLaneName, type ReadLaneStart, type readLaneLogSources } from "./read-lane-admission.js";
+
+export const readLaneSlices = channel("relay.dashboard.read-lane-slice");
+export const ReadLaneSliceSchema = z.strictObject({
+  read: z.string(), lane: ReadLaneNameSchema, elapsedMs: z.number().nonnegative(),
+  outcome: z.enum(["yielded", "completed", "failed"]),
+});
+
+const ReadPositionSchema = z.strictObject({
+  source: z.string().min(1),
+  schemaVersion: z.number().int().positive(),
+  schemaCookie: z.number().int(),
+  authorityGeneration: z.number().int().nonnegative(),
+  changeLogSeq: z.number().int().nonnegative(),
+  timelineThrough: z.number().int().nonnegative().nullable(),
+  processRevision: z.number().int().nonnegative().nullable(),
+  validUntil: z.number().int().nullable(),
+});
+export type ReadPosition = z.infer<typeof ReadPositionSchema>;
+
+export interface LaneReadContext {
+  readonly start: ReadLaneStart;
+  readonly native: AuthorityDatabase;
+  readonly history: AuthorityDatabase;
+  readonly logs: ReturnType<typeof readLaneLogSources>;
+  readonly nowMs: number;
+  readonly processFacts: unknown;
+  snapshotAt(position: Readonly<Pick<ReadPosition, "schemaVersion" | "schemaCookie" | "authorityGeneration" | "changeLogSeq">>): void;
+  retain(resource: Readonly<{ close(): void; inTransaction(): boolean }>): void;
+}
+
+export type LaneWarmContext = Pick<LaneReadContext, "start" | "native" | "history" | "nowMs" | "retain">;
+
+type AtomicLaneRead<Args, Result> = {
+  readonly priority: "interactive" | "background";
+  readonly source?: never;
+  run(this: void, context: LaneReadContext, args: Args): Result;
+  readonly chunks?: never;
+};
+type ChunkedLaneRead<Args, Result> = {
+  readonly priority: "background";
+  readonly source?: "native";
+  readonly jsonBody?: true;
+  readonly run?: never;
+  chunks(this: void, context: LaneReadContext, args: Args): Generator<void, Result, void>;
+};
+type LaneReadExecution<Args, Result> = AtomicLaneRead<Args, Result> | ChunkedLaneRead<Args, Result>;
+
+export type LaneReadDefinition<Args, Result> = LaneReadExecution<Args, Result> & {
+  readonly id: string;
+  readonly module: string;
+  readonly name: string;
+  readonly lane: ReadLaneName;
+  readonly tables: readonly AuthorityTableName[];
+  readonly cache: boolean;
+  readonly ignoreSettingsCommands: boolean;
+  readonly timeline: boolean;
+  readonly processFacts: boolean;
+  readonly cacheMs: number | undefined;
+  readonly args: z.ZodType<Args>;
+  readonly warm: ((context: LaneWarmContext) => void) | undefined;
+  readonly prebuild: ((context: LaneWarmContext) => void) | undefined;
+  readonly sourceProof: "per-statement" | "per-read";
+};
+
+export const definitions = new Map<string, LaneReadDefinition<unknown, unknown>>();
+export const laneReadId = (module: string, name: string) => `${module}#${name}`;
+
+type LaneReadOptions<Args> = Readonly<{
+  lane: ReadLaneName; args: z.ZodType<Args>; tables?: readonly AuthorityTableName[]; cache?: boolean; ignoreSettingsCommands?: boolean;
+  timeline?: boolean; processFacts?: boolean; cacheMs?: number;
+  warm?(context: LaneWarmContext): void; prebuild?(context: LaneWarmContext): void; sourceProof?: "per-statement" | "per-read";
+}>;
+
+export function defineLaneRead<Args, Result>(module: string, name: string, spec: LaneReadOptions<Args> & AtomicLaneRead<Args, Result>): LaneReadDefinition<Args, Result> & AtomicLaneRead<Args, Result>;
+export function defineLaneRead<Args, Result>(module: string, name: string, spec: LaneReadOptions<Args> & ChunkedLaneRead<Args, Result>): LaneReadDefinition<Args, Result> & ChunkedLaneRead<Args, Result>;
+export function defineLaneRead<Args, Result>(module: string, name: string, spec: LaneReadOptions<Args> & LaneReadExecution<Args, Result>): LaneReadDefinition<Args, Result> {
+  const id = laneReadId(module, name);
+  if (definitions.has(id)) throw new Error(`read-lane-read-duplicate: ${name}`);
+  const execution = spec.chunks === undefined ? { priority: spec.priority, run: spec.run }
+    : { priority: spec.priority, chunks: spec.chunks, ...(spec.source === undefined ? {} : { source: spec.source }),
+      ...(spec.jsonBody === undefined ? {} : { jsonBody: spec.jsonBody }) };
+  const definition: LaneReadDefinition<Args, Result> = Object.freeze({ id, module, name, lane: spec.lane, ...execution,
+    tables: Object.freeze([...spec.tables ?? []]), cache: spec.cache !== false && (spec.tables?.length ?? 0) > 0,
+    ignoreSettingsCommands: spec.ignoreSettingsCommands ?? false, timeline: spec.timeline ?? false, processFacts: spec.processFacts ?? false,
+    cacheMs: spec.cacheMs, args: spec.args, warm: spec.warm, prebuild: spec.prebuild,
+    sourceProof: spec.sourceProof ?? "per-statement" });
+  definitions.set(id, definition);
+  return definition;
+}
+
+export const LANE_COUNT = ReadLaneNameSchema.options.length;
+export const GATE_FLAG = 0;
+export const GATE_LENGTH = 1 + LANE_COUNT;
+export const laneIndex = (name: ReadLaneName) => ReadLaneNameSchema.options.indexOf(name);
+export const readingAt = (lane: number) => 1 + lane;
+
+export const RequestSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("read"), id: z.number().int().positive(), beginSeq: z.number().int().nonnegative(), module: z.string().min(1), name: z.string().min(1), key: z.string().min(1), args: z.unknown(),
+    priority: z.enum(["initial-snapshot", "interactive", "background"]), nowMs: z.number().int(), processRevision: z.number().int().nonnegative().nullable(), processFacts: z.unknown() }),
+  z.strictObject({ kind: z.literal("cancel"), id: z.number().int().positive() }),
+  z.strictObject({ kind: z.literal("checkpoint"), id: z.number().int().positive() }),
+  z.strictObject({ kind: z.literal("close") }),
+]);
+export type LaneRequest = z.infer<typeof RequestSchema>;
+export type LaneReadMessage = Extract<LaneRequest, { kind: "read" }>;
+export const LaneDataSchema = z.strictObject({ start: z.unknown(), gate: z.instanceof(Int32Array), clock: z.enum(["system", "host"]) });
+export const CheckpointRowSchema = z.strictObject({ busy: z.number().int(), log: z.number().int(), checkpointed: z.number().int() });
+export const CheckpointSpanSchema = z.strictObject({ startedAtMs: z.number(), finishedAtMs: z.number() });
+const ReadIdsSchema = z.array(z.number().int().positive()).min(1);
+export const ReplySchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("ready") }),
+  z.strictObject({ kind: z.literal("read"), ids: ReadIdsSchema, body: z.string(), position: ReadPositionSchema, cached: z.boolean(),
+    beginSeq: z.number().int().nonnegative() }),
+  z.strictObject({ kind: z.literal("read-failed"), ids: ReadIdsSchema, message: z.string().min(1),
+    code: z.literal("STORAGE_SNAPSHOT_CHANGED").optional() }),
+  z.strictObject({ kind: z.literal("cancelled"), id: z.number().int().positive() }),
+  z.strictObject({ kind: z.literal("checkpoint"), id: z.number().int().positive(), ...CheckpointRowSchema.shape, ...CheckpointSpanSchema.shape }),
+  z.strictObject({ kind: z.literal("checkpoint-failed"), id: z.number().int().positive(), message: z.string().min(1) }),
+]);
+export type LaneReply = z.infer<typeof ReplySchema>;
