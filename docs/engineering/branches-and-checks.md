@@ -25,7 +25,7 @@ the operator; red required checks prevent merging.
 
 ## Workflows and checks
 
-`Development` (`development.yml`) runs the `fast` plan in `checks.yml` on `task/**` pushes and the `feasibility` plan on `feasibility/**` pushes. Feasibility runs typecheck and the two architecture shards. A push to `development` runs the affected integration tests the merged head's fast run left past the eight-shard cap (the `past-cap-files` artifact of that run) and files a Bug titled `ci / past-cap: <test file>` for each red file. A push to the scratch branch `feasibility/past-cap-demo` runs every test its diff affects through the same jobs.
+`Development` (`development.yml`) runs the `fast` plan in `checks.yml` on `task/**` pushes and the `feasibility` plan on `feasibility/**` pushes. Feasibility runs typecheck and the two architecture shards. A push to `development` runs the affected integration tests of the merge that the merged head's fast run did not schedule (the run's `past-cap-files` artifact; every affected test when none is retained) and files a Bug titled `ci / past-cap: <test file>` for each red file. A push to the scratch branch `feasibility/past-cap-demo` runs every test its diff affects through the same jobs.
 `Pull request` (`pr.yml`) runs on pull requests into `development` and calls the same plan for
 fix, chore and Dependabot heads. `Full` (`full.yml`) calls the `full` plan on each push to `staging`. `Staging`
 (`staging.yml`) runs the `portable` plan on pull requests into `staging`. `Production`
