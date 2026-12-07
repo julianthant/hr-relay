@@ -173,12 +173,11 @@ export function approvedEmergencyContact(record: z.output<typeof OcrReviewRecord
       || answer.state === "absent" && (required || answer.reason !== "blank")) throw new Error("invalid-approved-contact-field");
     return answer.state === "read" ? String(answer.value) : null;
   }
-  const country = record.fields.answers.some(answer => answer.path === "contact.country") ? value("contact.country") : null;
   return UcpathEmergencyContactInputSchema.parse({ emplId: record.assertedEid, expectedName: value("employee.name", true), contact: {
     name: value("contact.name", true), relationship: value("contact.relationship", true), primary: true,
     cellPhone: value("contact.cellPhone"), homePhone: value("contact.homePhone"), workPhone: value("contact.workPhone"),
     address: { kind: "explicit", fields: { address1: value("contact.address1"), address2: null,
-      city: value("contact.city"), state: value("contact.state"), postalCode: value("contact.postalCode"), country } },
+      city: value("contact.city"), state: value("contact.state"), postalCode: value("contact.postalCode"), country: null } },
   } });
 }
 
