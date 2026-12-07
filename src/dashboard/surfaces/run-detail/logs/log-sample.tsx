@@ -61,8 +61,10 @@ function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, review
   const projection = useMemo<ReturnType<typeof projectRunLogs>>(() => {
     if (resource.snapshot === undefined) return { steps: [], timeline: [] };
     const logs = projectRunLogs(resource.snapshot, client);
-    return { ...logs, timeline: pauseTimeline(logs.timeline, selection.row.pauseControl?.state, selection.row.interrupt) };
-  }, [resource.snapshot, client, selection.row.pauseControl?.state, selection.row.interrupt]);
+    const { pauseControl, liveMessage, interrupt } = selection.row;
+    const resumeWait = pauseControl?.state === "paused" && pauseControl.command === undefined && liveMessage.state === "present" ? liveMessage.value : undefined;
+    return { ...logs, timeline: pauseTimeline(logs.timeline, pauseControl?.state, interrupt, resumeWait) };
+  }, [resource.snapshot, client, selection.row]);
   const startup = selection.row.notStarting;
   const setupProblem = startup !== undefined && WorkerSetupRefusalCodeSchema.safeParse(startup.code).success ? startup.summary : undefined;
   const duoWait = setupProblem === undefined && selection.row.operatorWait.state === "present" ? selection.row.operatorWait : undefined;

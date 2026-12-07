@@ -107,3 +107,31 @@ it("stops polling when idle, polls while a change is pending and re-reads when t
     assert.equal(result?.resource.state === "loaded" && result.resource.value.pause, "running");
   } finally { await act(async () => root.unmount()); vi.useRealTimers(); }
 });
+
+it("keeps polling while a run is paused so Resume all follows retry availability without a reload", async () => {
+  vi.useFakeTimers();
+  let reads = 0, resumeUnavailable = false;
+  const transport = createDashboardClient({ baseUrl: "http://fixture.test" });
+  const client = { ...transport, async applicationLifecycle() {
+    reads++;
+    return ApplicationLifecycleSchema.parse({ runtimeGeneration: 2, state: "ready", pause: "paused", update: "installer-unavailable",
+      targets: [{ runId: "run_20261206_000000_00000000", expectedVersion: 3, resumeUnavailable,
+        pause: { state: "paused", commandId: crypto.randomUUID(), requestedAt: "2026-12-06T10:00:00.000Z", pausedAt: "2026-12-06T10:00:01.000Z" } }] });
+  } };
+  const authority = {};
+  let result: ReturnType<typeof useApplicationLifecycle> | undefined;
+  const held = () => result?.resource.state === "loaded" && result.resource.value.targets[0]?.resumeUnavailable === true;
+  function Probe() { result = useApplicationLifecycle(client, authority); return null; }
+  const root = createRoot(document.createElement("div"));
+  try {
+    await act(async () => root.render(createElement(Probe)));
+    assert.equal(held(), false);
+    resumeUnavailable = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    assert.equal(held(), true);
+    resumeUnavailable = false;
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    assert.equal(held(), false);
+    assert.ok(reads >= 3);
+  } finally { await act(async () => root.unmount()); vi.useRealTimers(); }
+});
