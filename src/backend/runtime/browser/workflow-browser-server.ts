@@ -84,7 +84,6 @@ export function serveWorkflowBrowser<Tab extends HostTab>(options: Options<Tab>)
     launch: async (mode, config, profile) => boundedRecovery(options, await chrome.launch(mode, config, profile)),
     closeTab: (tab, closeMain) => chrome.closeTab(tab, closeMain), secondUcpathProfile: options.config.concurrency.defaultWorkers > 1 });
   const peers = new Set<() => Promise<void>>();
-  const failures: unknown[] = [];
   let closing: Promise<void> | undefined;
 
   return Object.freeze({
@@ -92,16 +91,17 @@ export function serveWorkflowBrowser<Tab extends HostTab>(options: Options<Tab>)
       if (closing !== undefined) throw new Error("Shared browser server is stopping");
       const connection = new WorkerBrowserPeer<Tab>({ peer, host, options });
       let released: Promise<void> | undefined;
-      const release = () => released ??= connection.close()
-        .catch((error: unknown) => { failures.push(error); options.onFault(error); throw error; })
-        .finally(() => { peers.delete(release); });
+      const release = () => released ??= connection.close().then(() => { peers.delete(release); },
+        (error: unknown) => { released = undefined; options.onFault(error); throw error; });
       peers.add(release);
       return release;
     },
     close(): Promise<void> {
       return closing ??= Promise.resolve().then(async () => {
-        try { await Promise.allSettled([...peers].map(release => release())); }
+        let results: PromiseSettledResult<void>[] = [];
+        try { results = await Promise.allSettled([...peers].map(release => release())); }
         finally { await host.close(); }
+        const failures = results.flatMap(result => { if (result.status === "fulfilled") return []; const reason: unknown = result.reason; return [reason]; });
         if (failures.length > 0) throw new BrowserSessionClosureUnprovedError(failures, "Shared browser worker handoff failed");
       });
     },
@@ -170,7 +170,8 @@ class WorkerBrowserPeer<Tab extends HostTab> {
 
   #release(id: string, closeTab: boolean): Promise<void> {
     const entry = this.#get(id);
-    return entry.closing ??= closeProved(entry, closeTab, this.#services.options).then(() => { this.#owned.delete(id); });
+    return entry.closing ??= closeProved(entry, closeTab, this.#services.options)
+      .then(() => { this.#owned.delete(id); }, (error: unknown) => { delete entry.closing; throw error; });
   }
 
   async #acquireLogin(id: string, attachment: string, signal: AbortSignal): Promise<void> {
@@ -298,7 +299,8 @@ class WorkerBrowserPeer<Tab extends HostTab> {
       for (const result of results) if (result.status === "rejected") { const reason: unknown = result.reason; failures.push(reason); }
       if (failures.length > 0) throw new BrowserSessionClosureUnprovedError(failures, "Worker exited without a shared tab detachment proof");
       this.#login?.release();
-    });
+      this.#login = undefined;
+    }).catch((error: unknown) => { this.#cleanup = undefined; throw error; });
   }
 }
 
