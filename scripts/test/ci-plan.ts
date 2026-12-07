@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { z } from "zod";
@@ -218,15 +219,17 @@ export async function fileBugs(input: {
   return { filed, unfiled };
 }
 
-async function createIssue(bug: Bug): Promise<CreateResult> {
-  const response = await fetch(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/issues`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${process.env.GITHUB_TOKEN}`, accept: "application/vnd.github+json" },
-    body: JSON.stringify({ title: bug.title, body: bug.body, type: "Bug" }),
-  });
-  const reset = Number(response.headers.get("x-ratelimit-reset"));
-  const retryAfter = Number(response.headers.get("retry-after"));
-  return { status: response.status, retryAfterSeconds: retryAfter > 0 ? retryAfter : reset > 0 ? Math.max(0, reset - Date.now() / 1000) : undefined };
+function createIssue(repo: string): (bug: Bug) => Promise<CreateResult> {
+  return async bug => {
+    const run = spawnSync("gh", ["api", "--include", "-X", "POST", `repos/${repo}/issues`,
+      "-f", `title=${bug.title}`, "-f", `body=${bug.body}`, "-f", "type=Bug"], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+    const [statusLine = "", ...lines] = run.stdout.split("\n");
+    const header = (name: string) => Number(lines.find(line => line.toLowerCase().startsWith(`${name}:`))?.split(":")[1]?.trim());
+    const reset = header("x-ratelimit-reset");
+    const retryAfter = header("retry-after");
+    return { status: Number(statusLine.split(" ")[1]),
+      retryAfterSeconds: retryAfter > 0 ? retryAfter : reset > 0 ? Math.max(0, reset - Date.now() / 1000) : undefined };
+  };
 }
 
 if (isDirectExecution(import.meta.url)) {
@@ -242,9 +245,9 @@ if (isDirectExecution(import.meta.url)) {
     result = pastCapBugs({ ...rest, reports: readPastCapReports(reportsDir) });
   }
   else if (command === "file-bugs") {
-    const { bugsFile } = z.object({ bugsFile: z.string() }).parse(input);
+    const { bugsFile, repo } = z.object({ bugsFile: z.string(), repo: z.string() }).parse(input);
     const bugs = z.array(z.object({ title: z.string(), body: z.string() })).parse(JSON.parse(readFileSync(bugsFile, "utf8")));
-    const outcome = await fileBugs({ bugs, create: createIssue, sleep: ms => new Promise(resolve => setTimeout(resolve, ms)) });
+    const outcome = await fileBugs({ bugs, create: createIssue(repo), sleep: ms => new Promise(resolve => setTimeout(resolve, ms)) });
     if (outcome.unfiled.length > 0) process.exitCode = 1;
     result = outcome;
   } else if (command === "publish") result = publishTimings(input, JSON.parse(outcomes ?? ""));

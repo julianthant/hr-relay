@@ -316,8 +316,9 @@ jobs:
             }))));
       - name: File the Bugs
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
           BUGS_FILE: ${{ runner.temp }}/bugs.json
+          REPO: ${{ github.repository }}
         run: |
-          payload=$(jq -cn --arg file "$BUGS_FILE" '{bugsFile: $file}')
+          payload=$(jq -cn --arg file "$BUGS_FILE" --arg repo "$REPO" '{bugsFile: $file, repo: $repo}')
           node --import tsx scripts/test/ci-plan.ts file-bugs "$payload"
