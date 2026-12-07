@@ -503,7 +503,8 @@ read-only children keep ordinary typed output under the parent's dry-run flag.
 
 `executeDryRun` in `src/backend/runtime/writes/write-sequencer.ts` probes before staging.
 An already-present probe produces an honest preview without a prepare or subject observation.
-Logs count that stage as done and name its system, such as already in UCPath or already filed in OnBase.
+The backend Logs response marks that stage exercised. Its detail names UCPath or OnBase when the
+commit task belongs to one of them, and stays generic for any other system. #2553 owns the operator-visible rows.
 The would-prepare arm stages the page and observes the subject under the retained lease.
 Refused or uncertain real-path conditions also refuse preview.
 The preview creates no write intent or fence and invokes no commit implementation.

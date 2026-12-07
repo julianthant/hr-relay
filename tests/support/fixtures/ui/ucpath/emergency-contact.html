@@ -92,7 +92,6 @@ function render() {
     render();
   };
   const save = element('input', { id: '#ICSave', name: '#ICSave', type: 'button', value: 'Save' });
-  // Assumption until live proof: Save settles without a message and a new search exposes persisted rows.
   save.onclick = () => {
     state.saves++;
     sessionStorage.setItem('contact-fixture-saves', String(state.saves));
