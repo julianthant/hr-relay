@@ -24,15 +24,19 @@ const SNAPSHOT_DIRECTORY = /relay-readonly-authority-/u;
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
-it("reuses the inspection for the owner's identical private readiness image", async () => {
+it.each(["identical", "missing", "changed"] as const)("inspects Readiness with an %s startup image proof", async state => {
   const f = await fixture();
+  if (state === "changed") journalWrite(f);
   await withActiveAuthorityObservation(f.options.authorityPath, f.database.backup, async () => {
     const snapshot = createReadonlyAuthoritySnapshot(f.options.authorityPath);
+    assert.ok(snapshot.startupProof);
     const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
     try {
-      const report = inspectReadinessSnapshot({ ...snapshot, busyTimeoutMs: 100 });
-      assert.equal(report.authority.state, "healthy");
-      assert.ok(!prepare.mock.calls.some(([sql]) => sql === "SELECT * FROM runs ORDER BY id"));
+      const startupProof = state === "missing" ? undefined : snapshot.startupProof;
+      const report = inspectReadinessSnapshot({ path: snapshot.path, startupProof, busyTimeoutMs: 100 });
+      assert.ok(report.authority.state === "healthy");
+      assert.equal(prepare.mock.calls.some(([sql]) => sql === "SELECT * FROM runs ORDER BY id"), state !== "identical");
+      assert.equal(report.authority.inspection.authorityContentFingerprint === snapshot.startupProof.inspection.authorityContentFingerprint, state !== "changed");
     } finally { prepare.mockRestore(); }
   });
 });

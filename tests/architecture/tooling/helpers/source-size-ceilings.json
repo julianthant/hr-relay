@@ -89,7 +89,7 @@
     "src/backend/storage/sqlite/readonly-authority-snapshot.ts": 466,
     "src/backend/storage/sqlite/run-search-index.ts": 676,
     "src/backend/storage/sqlite/run-store-contracts.ts": 418,
-    "src/backend/storage/sqlite/storage-doctor.ts": 407,
+    "src/backend/storage/sqlite/storage-doctor.ts": 406,
     "src/backend/storage/sqlite/timeline-repository.ts": 303,
     "src/backend/storage/sqlite/workbook-library-repository.ts": 777,
     "src/backend/storage/sqlite/worker-custody-migration.ts": 327,
