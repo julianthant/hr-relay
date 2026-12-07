@@ -169,9 +169,9 @@ async function interruptMidRun(emplIds: readonly string[]) {
   return { runs: runs(), diagnostics: diagnostics() };
 }
 
-it("Pause all and quit closes the store and the next start resumes its queued dry run", async () => {
+it.each(["Pause all and quit", "SIGINT"] as const)("%s closes the store and the next start resumes its queued dry run", async entry => {
   const now = systemClock.now().toISOString();
-  const { f, exited, post, origin, credential, diagnostics, output } = await startDashboard(false, "unclaimed-worker", undefined, now);
+  const { f, child, exited, post, origin, credential, diagnostics, output } = await startDashboard(false, "unclaimed-worker", undefined, now);
   const plan = StartPlanWireSchema.parse(await (await post("start-plans", {
     workflowId: "separations", submissions: [{ documentNumber: "4510" }], dryRun: true,
   }, credential)).json());
@@ -186,14 +186,19 @@ it("Pause all and quit closes the store and the next start resumes its queued dr
   await until(() => output().includes("UNCLAIMED FIXTURE WORKER") || undefined, "the unclaimed worker to start", diagnostics);
   const state = ApplicationLifecycleSchema.parse(await (await fetch(`${origin}/api/v1/application-lifecycle`,
     { headers: { "x-relay-session": credential } })).json());
+  assert.equal(state.state, "ready");
+  assert.equal(state.targets.length, 1);
+  assert.equal(state.targets[0]?.pauseUnavailable, false);
   const targets = state.targets.map(({ runId, expectedVersion }) => ({ runId, expectedVersion }));
   const [target] = targets; assert.ok(target);
-  const quit = await post("commands", { commandId: randomUUID(), requestedAt: now,
-    requestedBy: "local-operator", source: "dashboard", family: "application", type: "pause-all-and-quit",
-    target: { runtimeGeneration: state.runtimeGeneration }, payload: { targets, confirmed: true } }, credential);
-  const quitResult = await quit.json();
-  assert.equal(quit.status, 200, JSON.stringify(quitResult));
-  assert.equal(CommandResultSchema.parse(quitResult).state, "applied", JSON.stringify(quitResult));
+  if (entry === "Pause all and quit") {
+    const quit = await post("commands", { commandId: randomUUID(), requestedAt: now,
+      requestedBy: "local-operator", source: "dashboard", family: "application", type: "pause-all-and-quit",
+      target: { runtimeGeneration: state.runtimeGeneration }, payload: { targets, confirmed: true } }, credential);
+    const quitResult = await quit.json();
+    assert.equal(quit.status, 200, JSON.stringify(quitResult));
+    assert.equal(CommandResultSchema.parse(quitResult).state, "applied", JSON.stringify(quitResult));
+  } else assert.equal(child.kill("SIGINT"), true);
   assert.deepEqual(await exited, { code: 0, signal: null }, diagnostics());
   assert.match(output(), /"phase":"closing store"/u);
   assert.match(output(), /"phase":"done"/u);
@@ -205,16 +210,25 @@ it("Pause all and quit closes the store and the next start resumes its queued dr
   const stopped = readRun(); assert.ok(stopped);
   assert.equal(stopped.pause_state, "paused");
   assert.equal(stopped.origin, "shutdown");
+  assert.equal(stopped.dry_run, 1);
 
   const restarted = await launchDashboard(f, false, "unclaimed-worker", now);
   try {
     const readback = ApplicationLifecycleSchema.parse(await (await fetch(`${restarted.origin}/api/v1/application-lifecycle`,
       { headers: { "x-relay-session": restarted.credential } })).json());
     assert.equal(readback.state, "ready");
+    assert.equal(readback.runtimeGeneration, state.runtimeGeneration + 1);
+    assert.deepEqual(readback.targets.map(({ runId, pause }) => ({ runId, pause })),
+      [{ runId: target.runId, pause: undefined }]);
     const resumed = readRun(); assert.ok(resumed);
     assert.equal(resumed.pause_state, null);
     assert.equal(resumed.dry_run, 1);
     assert.equal(resumed.version, Number(stopped.version) + 1);
+    using database = new DatabaseSync(f.path, { readOnly: true });
+    const journal = database.prepare(`SELECT json_extract(outcome_json,'$.result.appliedVersion') AS version FROM commands
+      WHERE family='run-lifecycle' AND state='succeeded' AND json_extract(request_json,'$.operation')='resume'
+        AND json_extract(outcome_json,'$.result.runId')=?`).all(target.runId);
+    assert.deepEqual(journal.map(row => row.version), [resumed.version]);
   } finally {
     restarted.child.kill("SIGINT");
     assert.deepEqual(await restarted.exited, { code: 0, signal: null }, restarted.diagnostics());
