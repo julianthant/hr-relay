@@ -16,7 +16,7 @@ export function armG4QueueClick(node: Element, { day, readySelector, timeout }: 
     let streamReady = false;
     let frameId: number;
     const probe = {
-      fetch(input: RequestInfo | URL, init?: RequestInit) {
+      fetch(this: void, input: RequestInfo | URL, init?: RequestInit) {
         const response = originalFetch.call(window, input, init);
         const url = new URL(input instanceof Request ? input.url : input, location.href);
         const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
@@ -31,7 +31,7 @@ export function armG4QueueClick(node: Element, { day, readySelector, timeout }: 
         cancelAnimationFrame(frameId);
         if (window.fetch === probe.fetch) window.fetch = originalFetch;
       },
-      watchFrame() {
+      watchFrame(this: void) {
         const target = new URLSearchParams(location.search).get("day") === day;
         const row = streamReady && target ? document.querySelector(readySelector) : null;
         const box = row?.getBoundingClientRect();

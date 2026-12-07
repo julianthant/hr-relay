@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { runInNewContext } from "node:vm";
-import { transformSync } from "esbuild";
 import { afterEach, expect, it, vi } from "vitest";
 import { armG4QueueClick, readG4QueueClick } from "../../../scripts/bench/read-lanes-queue-ready.js";
 
@@ -97,12 +96,10 @@ it("keeps a genuinely late target frame when the driver observes the page earlie
 });
 
 it("arms the serialized pointer callback without the TypeScript loader's Node helpers", () => {
-  const source = readFileSync(new URL("../../../scripts/bench/read-lanes-queue-ready.ts", import.meta.url), "utf8");
-  const compiled = transformSync(source, { loader: "ts", format: "cjs", target: "esnext", keepNames: true }).code;
-  const loaded: { exports: Record<string, unknown> } = { exports: {} };
-  runInNewContext(compiled, { module: loaded, exports: loaded.exports });
-  const arm = loaded.exports.armG4QueueClick;
-  if (typeof arm !== "function") throw new Error("Missing browser callback");
+  const entry = new URL("../../../scripts/bench/read-lanes-queue-ready.ts", import.meta.url).href;
+  const arm = execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "--eval",
+    `import { armG4QueueClick } from ${JSON.stringify(entry)}; process.stdout.write(armG4QueueClick.toString());`,
+  ], { encoding: "utf8", timeout: 5_000 });
   const node = { addEventListener(_name: string, pointerUp: () => void) { pointerUp(); } };
   const page = {
     node, target: { day: targetDay, readySelector, timeout: 1_000 },
@@ -110,6 +107,6 @@ it("arms the serialized pointer callback without the TypeScript loader's Node he
     requestAnimationFrame: () => 1, setTimeout: () => 1, clearTimeout: () => undefined,
   };
 
-  expect(() => runInNewContext(`(${Function.prototype.toString.call(arm)})(node, target)`, page)).not.toThrow();
+  expect(() => { runInNewContext(`(${arm})(node, target)`, page); }).not.toThrow();
   expect(page.window).toHaveProperty("relayG4Click", 0);
 });
