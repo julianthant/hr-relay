@@ -113,7 +113,7 @@ it("onbase/unknown — parks a lost Import acknowledgement without another click
 it("shows a dry run whose page OnBase already holds as done and already filed in Logs", async () => {
   const { run, runId, stored, database, clock, stateRoot, resolve, reader, profile, actions } = await runOnbase("already-filed");
   assert.ok(run && stored);
-  assert.ok(actions.every(action => !action.startsWith("fill:")));
+  assert.ok(actions.includes("download:900001") && !actions.includes("upload"));
   const preview = RunDryRunPreviewResultSchema.parse(stored.result.value).steps.find(step => step.nodeId === "import-document");
   assert.ok(preview?.state === "transaction-preview");
   assert.deepEqual({ probe: preview.preview.probe.state, outcome: preview.preview.outcome }, { probe: "present", outcome: { state: "already-present", proofSource: "live-probe" } });
