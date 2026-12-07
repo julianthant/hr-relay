@@ -39,7 +39,7 @@ function leftReceipt(f: Fixture) {
   return receipt;
 }
 
-function citingRun(receipt: ReturnType<typeof leftReceipt>, runId: string): RunResultRecord["dependencies"][number] {
+function citingRun(receipt: ReturnType<typeof leftReceipt>, runId: RunRecord["envelope"]["runId"]): RunResultRecord["dependencies"][number] {
   if (receipt.state === "child-resolved") return { ...receipt, child: { ...receipt.child, runId } };
   return { ...receipt, members: receipt.members.map(entry => ({ ...entry, runId })) };
 }
