@@ -5,7 +5,7 @@ Use the operation's entry file before opening the live database implementation.
 | Job | Entry |
 | --- | --- |
 | Live authority | `authority-database.ts` opens and transacts on the writable authority. `authority-repositories.ts` defines its repository ports, and `authority-connection.ts` owns writable connection policy. |
-| Dashboard reads | `dashboard-read-host.ts` manages read lanes. The dashboard supplies `../../app/composition/dashboard/read-lane-entry.ts`. |
+| Dashboard reads | `dashboard-read-host.ts` manages read lanes. Lane entries call `runReadLaneWorker` from `dashboard-read-lane-worker.ts`; the dashboard supplies `../../app/composition/dashboard/read-lane-entry.ts`. |
 | Stored-run reads and continuations | `run-store-contracts.ts` defines the run-store seam, `run-continuation.ts` authenticates retained continuations, and `timeline-repository.ts` persists ordered events. |
 | Workbook library | `workbook-library-repository.ts` owns keyed writes and library receipts. |
 | Inspection, backup, and restore | `index.ts` exposes the doctor, backup, and offline restore services and their contracts. Use `authority-stopped-reads.ts` for identified stopped snapshots and inventories. |

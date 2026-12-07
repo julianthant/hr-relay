@@ -2,6 +2,7 @@ import type { DashboardCommandService } from "../../../runs/commands/command-ser
 import type { BulkCommandAcceptanceAuthority, IdentityGateAnswerResolution } from "../../../runs/commands/operator-command-ingress.js";
 import type { CommandRequest, CommandResult, GateArmAnswerRequest, IdentityGateAnswerRequest } from "../../../../rules/commands/commands.js";
 import type { createWorkerCommandResultQuery } from "../../../runs/queries/worker-command-result.js";
+import type { createResumeCommandResultQuery } from "../../../runs/queries/resume-command-result.js";
 import type { IntakeService } from "../../../runs/commands/intake-service.js";
 
 export interface CommandsRouteDeps {
@@ -15,6 +16,6 @@ export interface CommandsRouteDeps {
   readonly resolveIdentityGateAnswer: (answer: IdentityGateAnswerRequest, journaled: CommandRequest | undefined) => IdentityGateAnswerResolution;
   readonly resolveGateArmAnswer: (answer: GateArmAnswerRequest, journaled: CommandRequest | undefined) => IdentityGateAnswerResolution;
   readonly workerCommandResult?: ReturnType<typeof createWorkerCommandResultQuery>;
-  /** A copy's sample-run refusal, answered before any gate resolver, write resolution or intake reads the command. */
+  readonly resumeCommandResult?: ReturnType<typeof createResumeCommandResultQuery>;
   readonly refuseSampleCommand?: (command: unknown) => CommandResult | undefined;
 }

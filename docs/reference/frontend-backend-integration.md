@@ -4,7 +4,15 @@ The mounted dashboard uses a typed client facade for served data and commands. A
 
 Run and item Pause/Resume, exact-membership Pause all, and confirmed Pause all and quit use the
 canonical typed command facade. The application lifecycle query supplies runtime generation,
-current target versions and update availability. Application pause commands attempt to refresh every
+current target versions and update availability. Resume on a single top-level batch run also releases
+the pauses that the same restart, sign-out or Pause all placed on its delegated runs. Resume on a
+delegated run changes only that run. Its result lists the batch run and every delegated run
+it resumed, and the dashboard confirms that each one is no longer paused before reporting success.
+An Assistant Resume changes only the run it names. Bulk Resume applies to its submitted targets.
+A Pause or Worker Pause applied directly to a delegated run stays in effect. When a child retry
+requires operator Resume, the parent offers it after the replacement settles. An early Resume
+returns `RUN_RESUME_AWAITS_RETRIED_MEMBERS`.
+Application pause commands attempt to refresh every
 affected Queue run before handing off a committed quit. The backend reports refresh faults and the
 quit observer still checks the active quit hold and run readiness. Queue producers retain the
 orthogonal pause state and available pause command. Rerun accepts done, failed, interrupted and cancelled sources.
@@ -175,7 +183,7 @@ field membership and discriminated states. The client checks identity as well as
 | Assistant | `queries/assistant-queries.ts` | `assistant.ts` under `/api/v1/assistant`. Reads models, model preference, history, conversations and activity. Posts respond, queued turns, history operations and conversation attachments. |
 | Spreadsheets | `queries/workbook-library-queries.ts` | `workbooks.ts` serves the catalogue, compatibility, list and current content under `/api/v1/workbooks`, plus import, Clone, Save, mapping and library actions. |
 | Intake | `queries/intake-queries.ts` | `intake.ts`: `GET /api/v1/intake/:sessionId` and `/commands/:commandId` under the session path |
-| Commands | `commands/shared-commands.ts`, `index.ts` (`workerCommandResult`) | `commands.ts`: `POST /api/v1/commands`, `/api/v1/commands/bulk`; read-only `GET /api/v1/worker-commands/:commandId` |
+| Commands | `commands/shared-commands.ts`, `index.ts` (`workerCommandResult`), `queries/detail-queries.ts` (`resumeCommandResult`) | `commands.ts`: `POST /api/v1/commands`, `/api/v1/commands/bulk`; read-only `GET /api/v1/worker-commands/:commandId` and `GET /api/v1/run-commands/:commandId/resume-result` |
 | Day events | `subscriptions/subscription.ts` | `shell.ts`: `GET /events/v1?topics=dashboard-day:<day>[,run:<runId>]` |
 
 `FrontendBootstrapWire` carries actor, server clock, descriptor/config identity, workflows,
@@ -212,6 +220,12 @@ The Sessions panel reads it right after a worker control's reply is lost, on eac
 and on Check outcome. A recorded rejection settles the attempt as refused, releases its lock and
 toasts once. A recorded success still needs exact served readback. A command with no audit, or one
 whose recorded request differs, stays uncertain.
+
+Read-only `/api/v1/run-commands/:commandId/resume-result` returns a local-operator Resume's target
+and the runs its audit changed, with each run's version before and after, or `unavailable`. Resume
+readback confirms only when the reported runs equal those changes, the selected run's change starts
+at the expected version, a nested run's Resume changed that run alone, and each changed run reads
+back unpaused at or after its recorded version.
 
 The review projection supplies edit availability and the current approval-gate target. The shared
 Records renderer receives canonical form fields, raw local drafts, native inclusion state and source

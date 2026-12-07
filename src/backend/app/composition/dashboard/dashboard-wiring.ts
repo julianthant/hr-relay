@@ -34,6 +34,7 @@ import { createStartPlanService } from "../../../runs/commands/start-plan-servic
 import { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import { createApplicationLifecycle } from "../../../runs/lifecycle/application-lifecycle.js";
 import { createWorkerCommandResultQuery } from "../../../runs/queries/worker-command-result.js";
+import { createResumeCommandResultQuery } from "../../../runs/queries/resume-command-result.js";
 import { createIntakeCommandResultQuery } from "../../../runs/queries/intake-command-result.js";
 import { createRunWorkbookService } from "../../../runs/workbooks.js";
 import { createRunHistoryService } from "../../../runs/commands/run-history-service.js";
@@ -499,13 +500,10 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     ocr: ocrSources,
     intakeCommandResult: createIntakeCommandResultQuery(database),
     workerCommandResult: createWorkerCommandResultQuery(database, descriptors),
+    resumeCommandResult: createResumeCommandResultQuery(database),
     workbooks: { library: workbookLibrary, workflows: shell.bootstrap.modules.map(module => module.descriptor),
       withReadPosition: serve => database.withAuthorityReadSnapshot(() => {
-        assertCurrent();
-        const response = serve(workbookReadPosition());
-        assertCurrent();
-        return response;
-      }),
+        assertCurrent(); const response = serve(workbookReadPosition()); assertCurrent(); return response; }),
     },
     ...settingsBoundary.routes,
     ...composeStorage({ credentials: context.credentials, admission, repoRoot, stateRoot, backupDirectory, clock, serviceState: () => backupServiceState }),

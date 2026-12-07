@@ -5,7 +5,7 @@ import { z } from "zod";
 import { machineMonotonicMs, systemClock } from "../../src/rules/time/clock.js";
 import { isMacUpdateStage, macBundleExecutable, removeMacStage, type StagedMacUpdate } from "./mac-release.js";
 
-export const MAC_UPDATE_INSTALL_WINDOW_MS = 15 * 60_000;
+export const MAC_UPDATE_INSTALL_WINDOW_MS = 20 * 60_000;
 const MarkerSchema = z.strictObject({ token: z.uuid(), helperPid: z.int().positive(),
   startedAt: z.int().nonnegative(), monotonicStart: z.number().nonnegative(),
   update: z.strictObject({ installedBundle: z.string(), directory: z.string(), version: z.string().min(1) }) });

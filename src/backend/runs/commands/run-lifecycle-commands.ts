@@ -1,13 +1,14 @@
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-import { RunDisplayNameSchema } from "../../../models/run/display-name.js";
 import { isTerminalRunState, runClaim, type RunRecord } from "../../../models/run/record.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
+import { descendantPauseCommandId, stopPauseCommandId } from "../../../rules/commands/lifecycle-command-id.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { authorizeWorkflowDelegationRefresh, workflowDelegationAccounting, workflowPlanning } from "../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { currentDelegationManifests, retainedDelegationManifests, selectDelegationGroupForChild } from "../../storage/sqlite/delegation-authority.js";
 import { assertDelegationRetryUnwritten } from "../../storage/sqlite/delegation-retry-authority.js";
+import { captureDelegationResume, delegationResumeCommandId } from "../../storage/sqlite/delegation-retry-lineage.js";
 import { finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { activeRunsForItem, requireApplied, runTarget, type TargetReference, type VersionChange } from "../lifecycle/run-fan-out.js";
@@ -24,7 +25,6 @@ export type RunBasicCommand = Extract<RunCommand, { type: "retry" | "cancel" | "
 
 type RunRecoveryCommand = RunBasicCommand;
 
-type RunRenameCommand = Extract<RunCommand, { type: "rename" }>;
 type RunDeleteCommand = Extract<RunCommand, { type: "delete" }>;
 
 function storedRunDescriptors(dependencies: CommandKernelDependencies) {
@@ -179,7 +179,6 @@ export function executeCancel(
     reject(request, "invalid-state", `run ${request.target.runId} is already terminal; there is nothing to cancel`);
   }
 
-
   const targets: CancelTarget[] = [{ run: current }];
   const dependencyIds: string[] = [];
   const visited = new Set<string>([current.envelope.runId]);
@@ -265,7 +264,6 @@ export function executeDelete(
   return applied(request, order.map((run) => runTarget(run.envelope.runId)), []);
 }
 
-
 function deleteTreeOrder(
   repositories: AuthorityRepositories,
   request: CommandRequest,
@@ -343,41 +341,50 @@ export function executeBump(
   }]);
 }
 
-
-function trimmedDisplayName(request: RunRenameCommand) {
-  const name = request.payload.displayName.trim();
-  if (name.length === 0) return null;
-  const parsed = RunDisplayNameSchema.safeParse(name);
-  if (!parsed.success) reject(request, "invalid-value", parsed.error.issues.map(issue => issue.message).join("; "));
-  return parsed.data;
-}
-
-export function executePresentation(
+export function executePauseResume(
   dependencies: CommandKernelDependencies,
   repositories: AuthorityRepositories,
-  request: RunRenameCommand,
-  _now: string,
+  request: RunBasicCommand,
 ): CommandApplication {
   const current = requireRun(repositories, request, request.target.runId);
-  if (current.version !== request.target.expectedVersion) {
-    conflict(
-      request,
-      current.version,
-      `run ${request.target.runId} is at version ${String(current.version)}, not `
-      + `${String(request.target.expectedVersion)}; refresh before renaming it — the name you are `
-      + "holding may not be the name it has",
-    );
+  if (current.version !== request.target.expectedVersion) conflict(request, current.version, "run version changed");
+  requireStoredRunWorkflow(dependencies, request, current);
+  const isResume = request.type === "resume";
+  const resumeEvidence = isResume ? captureDelegationResume(repositories, current.envelope.runId) : [];
+  if (resumeEvidence === undefined) {
+    reject(request, "RUN_RESUME_AWAITS_RETRIED_MEMBERS", ERROR_CATALOG.RUN_RESUME_AWAITS_RETRIED_MEMBERS.text);
   }
-  const outcome = dependencies.lifecycle.transition({
-    commandId: lifecycleCommandId("operator-rename", request.commandId),
-    runId: request.target.runId,
-    expectedVersion: request.target.expectedVersion,
-    displayName: trimmedDisplayName(request),
+  const next = lifecycleRun(request, dependencies.lifecycle[isResume ? "resumePaused" : "pause"]({
+    commandId: isResume ? delegationResumeCommandId(request.commandId, resumeEvidence) : lifecycleCommandId("operator-pause", request.commandId),
+    ...request.target,
+  }));
+  const descendants = isResume && current.envelope.parent === undefined && current.pause !== undefined
+    && repositories.commands.parentId(request.commandId) === null && !request.source.startsWith("assistant")
+    && repositories.assistantAuthorization.actionByCommand(request.commandId) === undefined
+    ? resumeDelegatedDescendants(dependencies, repositories, request, { parentRunId: next.envelope.runId, rootPauseId: current.pause.commandId }) : [];
+  const changes = [{ target: runTarget(next.envelope.runId), before: current.version, after: next.version }, ...descendants];
+  return applied(request, changes.map(change => change.target), changes);
+}
+
+export function workerPauseCommandId(workerId: string, run: Pick<RunRecord, "envelope" | "claimGeneration">): string {
+  return lifecycleCommandId("worker-pause", { workerId, runId: run.envelope.runId, claimGeneration: run.claimGeneration });
+}
+
+export function applicationPauseCommandId(repositories: AuthorityRepositories, request: CommandRequest, run: RunRecord): string {
+  return stopPauseCommandId(root => lifecycleCommandId("application-pause", { commandId: request.commandId, runId: root }), run, runId => repositories.runs.get(runId));
+}
+
+function resumeDelegatedDescendants(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: CommandRequest, tree: Readonly<{ parentRunId: string; rootPauseId: string }>): VersionChange[] {
+  const { parentRunId, rootPauseId } = tree;
+  return repositories.runs.listChildren(parentRunId).flatMap(child => {
+    const { envelope: { runId }, lifecycle, cancelRequested, pause, version } = child;
+    repositories.dependencies.lifecycleEdgeForChild(parentRunId, runId);
+    const resumable = pause?.commandId === descendantPauseCommandId(rootPauseId, runId) && lifecycle.state !== "terminal" && lifecycle.state !== "parked-write" && cancelRequested !== true
+      && !repositories.commands.listRunPauses(runId).some(source => lifecycleCommandId("operator-pause", source.commandId) === pause.commandId)
+      && !repositories.workerSlots.list().some(slot => workerPauseCommandId(slot.workerId, child) === pause.commandId)
+      && captureDelegationResume(repositories, runId)?.length === 0;
+    const resumed = resumable ? [{ target: runTarget(runId), before: version, after: lifecycleRun(request, dependencies.lifecycle.resumePaused({
+      commandId: lifecycleCommandId("delegated-resume", { commandId: request.commandId, runId }), runId, expectedVersion: version })).version }] : [];
+    return [...resumed, ...resumeDelegatedDescendants(dependencies, repositories, request, { parentRunId: runId, rootPauseId })];
   });
-  lifecycleRun(request, outcome);
-  return applied(request, [runTarget(request.target.runId)], [{
-    target: runTarget(request.target.runId),
-    before: current.version,
-    after: current.version + 1,
-  }]);
 }

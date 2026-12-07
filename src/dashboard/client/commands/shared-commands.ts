@@ -41,7 +41,7 @@ export function checkedCommandResult(command: DashboardCommandRequest, response:
         ? (target.family === "gate" && target.runId === command.target.runId && target.gateId === command.target.gateId)
           || (target.family === "run" && target.runId === command.target.runId)
         : target.family === "run" && (target.runId === command.target.runId
-        || ["cancel", "delete", "retry"].includes(command.type));
+        || ["cancel", "delete", "retry", "resume"].includes(command.type));
       case "gate": return (target.family === "gate" && target.runId === command.target.runId && target.gateId === command.target.gateId)
         || (target.family === "run" && target.runId === command.target.runId);
       case "start": return target.family === "run" || (target.family === "start" && target.workflowId === command.target.workflowId
@@ -97,8 +97,6 @@ export interface SharedCommands {
 
   executeCommand(request: unknown): Promise<CommandResult>;
 
-  /** One request, N CAS-bound transitions, N outcomes. The client parses
- * the vector verbatim for the same reason it parses a single result verbatim */
   executeBulkCommand(request: unknown): Promise<BulkRunCommandResponse>;
 }
 
