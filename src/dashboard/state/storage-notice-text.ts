@@ -3,12 +3,12 @@ import type { NotificationWire } from "../../models/dashboard/notification-wire.
 type NoticeContext = Extract<NotificationWire, { kind: "notification" }>["context"];
 
 const storageDetails = {
-  "disk-space": "Relay checked free disk space and found it low.",
-  "wal-growth": "Relay found its database log growing and compacted it.",
-  "integrity-check": "Relay checked its saved data and found a problem; it uses its last good backup.",
-  "backup": "Relay found a backup it could not verify and made a fresh one.",
-  "outbox-stalled": "Relay found a stalled save queue and restarted it.",
-  "lease-stalled": "Relay found a stalled session lock and released it.",
+  "disk-space": "Free disk space was low.",
+  "wal-growth": "Relay compacted its growing database log.",
+  "integrity-check": "Relay found a problem and used a backup.",
+  "backup": "Relay made a fresh backup.",
+  "outbox-stalled": "Relay restarted a stalled save queue.",
+  "lease-stalled": "Relay released a stalled session lock.",
 } as const;
 
 export const storageNoticeDetail = (context: NoticeContext): string | undefined => context.state === "storage" ? storageDetails[context.concern] : undefined;
