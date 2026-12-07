@@ -905,7 +905,14 @@ empty inventory. Run from the CLI, it inspects each ready person's store in turn
 worker readiness details.
 `backup-service.ts` removes only its owned read-only inspection companions and refuses nonempty WAL; live database companions are never cleanup targets.
 `storage-doctor.ts` reconciles exact run/root, attempt, path, and terminal identities in one inspection; malformed authority withholds absence classifications and never selects a substitute database or row.
-A run's terminal run span closes its stream. A native `run.requeued` reopens it, and a late failed task end from the failed claim's process is accepted. Any other event after a terminal run span needs a retained settlement for that run end, with the same end time, outcome and claim generation, and an applied `delegation-refresh` admission from that settlement whose `command_audits` row is present. After such a refresh, an event is accepted only from a claim recorded after the refresh: a `run.claimed` must equal its claim fact, and other events must carry that claim's generation and attempt and follow its time. The next run end must equal the next retained settlement. Any other event after a terminal run span is malformed. Start readiness reads this evidence only for a run with an event after its terminal run span. The `authority.health` remediation names `storage doctor` and `storage repair-span-root`.
+A run's terminal run span closes its stream. A native `run.requeued` reopens it. The doctor also
+accepts a late failed task end from the failed claim's process. A `delegation-refresh` reopens
+the stream when the closed run end matches its retained settlement and the refresh has an applied
+audit from that settlement. A `run.claimed` must match its retained claim fact. Later task spans
+and observations must belong to a claim recorded after the refresh. Delegation join spans use the
+matching step facts written under that claim. The next run end must match the next retained
+settlement. Start readiness reads refresh evidence only when a native event follows a terminal
+span. The `authority.health` remediation names `storage doctor` and `storage repair-span-root`.
 
 ## Fiscal dates
 

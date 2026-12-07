@@ -268,12 +268,15 @@ it("degrades span authority for an observation stamped before the claim of its g
 it.each([
   ["a run end from the closed generation", (_f: Fixture, run: RunRecord) => ({ t: "span.ended", kind: "run", outcome: "done", claimGeneration: run.claimGeneration })],
   ["an observation from an unclaimed generation", (f: Fixture, run: RunRecord) => memberObservation(f, run, run.claimGeneration + 2)],
+  ["a delegation join span without a retained step", (_f: Fixture, run: RunRecord) => ({ t: "span.started", kind: "task", name: "Members",
+    spanPath: `${run.envelope.traceId}/members#join-${randomUUID()}`, parentSpanPath: run.envelope.traceId })],
 ])("degrades span authority for %s after an authentic reopen", async (_title, late) => {
   const { f, waiting } = await cancellableWaitingParent();
   recordClaimFact(f, waiting);
   emitNative(f, waiting, memberObservation(f, waiting, waiting.claimGeneration + 1));
   assert.equal((await doctor(f)).spanAuthority.state, "reconciled");
   emitNative(f, waiting, late(f, waiting));
+  publishLogFiles(f);
   assertMalformedRun(await doctor(f), waiting.envelope.runId);
 });
 

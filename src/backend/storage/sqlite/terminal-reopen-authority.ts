@@ -7,11 +7,11 @@ import { commandFromRow } from "./command-record-row.js";
 import { DelegationRefreshRequestSchema } from "./delegation-contracts.js";
 import { nativeOrdinaryRecordFromRow } from "./native-record-row.js";
 import { runSettlementContext } from "./run-settlement-row.js";
-import { createRunStateFacts } from "./run-state-facts.js";
+import { createRunStateFacts, type RunStepFact } from "./run-state-facts.js";
 
 type SpanEvent = Exclude<SpanEventWire, RunQueuedWire>;
 type RunEnd = Readonly<{ endedAtMs: number; outcome: string; claimGeneration: number | undefined }>;
-type SegmentClaim = Readonly<{ generation: number; atMs: number; attempt: number; workerId: string }>;
+type SegmentClaim = Readonly<{ generation: number; atMs: number; attempt: number; workerId: string; joinSteps: RunStepFact[] }>;
 type Settled = RunEnd & Readonly<{ version: number; runClaimGeneration: number }>;
 type TerminalSegment = Readonly<{ end: Settled | undefined; reopen: readonly SegmentClaim[] | undefined }>;
 export type TerminalSegments = readonly TerminalSegment[];
@@ -58,12 +58,23 @@ function reopenedClaims(claims: readonly SegmentClaim[], settled: Settled, next:
   return complete && owned.every((claim, index) => claim.generation === settled.runClaimGeneration + index + 1) ? owned : undefined;
 }
 
+function readClaimFacts(database: DatabaseSync, runId: string): SegmentClaim[] {
+  const claims: SegmentClaim[] = [];
+  for (const { fact } of createRunStateFacts(database).list(runId)) {
+    if (fact.kind === "claimed") {
+      claims.push({ generation: claims.length + 1, atMs: Date.parse(fact.at), attempt: fact.attempt, workerId: fact.workerId, joinSteps: [] });
+    } else if ((fact.kind === "step-started" || fact.kind === "step-finished") && fact.execution.includes("#join-")) {
+      claims.at(-1)?.joinSteps.push(fact);
+    }
+  }
+  return claims;
+}
+
 export function readTerminalSegments(database: DatabaseSync, runId: string): TerminalSegments {
   const settled = database.prepare("SELECT * FROM run_results WHERE run_id=? ORDER BY settlement_version").all(runId)
     .map(row => settledEnd(database, row));
   const refreshes = appliedRefreshes(database, runId);
-  const claims = createRunStateFacts(database).list(runId).flatMap(({ fact }) => fact.kind === "claimed" ? [fact] : [])
-    .map((fact, index) => ({ generation: index + 1, atMs: Date.parse(fact.at), attempt: fact.attempt, workerId: fact.workerId }));
+  const claims = refreshes.size === 0 ? [] : readClaimFacts(database, runId);
   return settled.map((end, index) => {
     const refreshedAtMs = end === undefined ? undefined : refreshes.get(end.version);
     return { end, reopen: end === undefined || refreshedAtMs === undefined ? undefined
@@ -87,12 +98,20 @@ function pathGeneration(event: SpanEvent, rootPrefix: string): number | undefine
   return generation === undefined ? undefined : Number(generation);
 }
 
+function matchesJoinStep(event: SpanEvent, fact: RunStepFact): boolean {
+  if ((event.t !== "span.started" && event.t !== "span.ended") || event.kind !== "task") return false;
+  if (fact.execution !== event.spanPath || fact.at !== event.ts || fact.attempt !== event.attempt) return false;
+  return event.t === "span.started" ? fact.kind === "step-started" && fact.name === event.name
+    : fact.kind === "step-finished" && fact.outcome === event.outcome && fact.notRunReason === (event.notRunReason ?? null);
+}
+
 function claimedBy(claims: readonly SegmentClaim[], event: SpanEvent, rootPrefix: string): boolean {
   const atMs = Date.parse(event.ts);
   if (event.t === "run.claimed") return claims.some(claim => claim.generation === event.claimGeneration && claim.atMs === atMs
     && claim.workerId === event.workerId && claim.attempt === event.attempt);
   const generation = pathGeneration(event, rootPrefix);
-  return "attempt" in event && claims.some(claim => claim.generation === generation && claim.atMs <= atMs && claim.attempt === event.attempt);
+  return "attempt" in event && claims.some(claim => claim.atMs <= atMs && claim.attempt === event.attempt
+    && (claim.generation === generation || claim.joinSteps.some(fact => matchesJoinStep(event, fact))));
 }
 
 export function admitAfterTerminal(segments: TerminalSegments | undefined, state: TerminalReopenState, event: SpanEvent, rootPrefix: string): boolean {
