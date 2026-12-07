@@ -905,6 +905,16 @@ empty inventory. Run from the CLI, it inspects each ready person's store in turn
 worker readiness details.
 `backup-service.ts` removes only its owned read-only inspection companions and refuses nonempty WAL; live database companions are never cleanup targets.
 `storage-doctor.ts` reconciles exact run/root, attempt, path, and terminal identities in one inspection; malformed authority withholds absence classifications and never selects a substitute database or row.
+A run's terminal run span closes its stream. A native `run.requeued` reopens it. The doctor also
+accepts a late failed task end from the failed claim's process. A `delegation-refresh` reopens
+the stream when the closed run end matches its retained settlement and the refresh has an applied
+audit from that settlement. A `run.claimed` must match its retained claim fact. Later task spans
+and observations must belong to a claim recorded after the refresh and before the next claim.
+Delegation join spans use the matching step facts written under that claim. Other event kinds
+after the refresh stay flagged. The next run end must match the next retained settlement,
+including its worker and failure, and a run end without a claim needs the applied cancellation
+audit. Start readiness reads refresh evidence only when a native event follows a terminal
+span. The `authority.health` remediation names `storage doctor` and `storage repair-span-root`.
 
 ## Fiscal dates
 
