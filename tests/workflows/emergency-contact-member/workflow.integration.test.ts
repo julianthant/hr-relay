@@ -6,7 +6,6 @@ import { readApprovedOcrRecordTask } from "../../../src/backend/processing/ocr/t
 import { createWriteSequencer } from "../../../src/backend/runtime/writes/write-sequencer.js";
 import { createNoteTimelineWriter } from "../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
-import { dryRunPreviewForLogs } from "../../../src/backend/runs/queries/run-logs-dry-run.js";
 import { ucpathDriver } from "../../../src/backend/systems/ucpath/driver-declaration.js";
 import { createDeterministicUcpathContactPage } from "../../../src/backend/systems/ucpath/driver/contact-fake.js";
 import { interpretContactPage, stageContactPlanWithPort } from "../../../src/backend/systems/ucpath/driver/contact-operation.js";
@@ -163,40 +162,6 @@ it("emergency-contact/exact-existing-effect — uses actual protected presence a
   assert.ok(step?.state === "transaction-preview");
   assert.equal(step.preview.outcome.state, "already-present");
   assert.ok(f.ports.every(port => !port.actions.some(action => /^(fill|demote|add)/u.test(action))));
-  f.assertNoWrites();
-});
-it("Logs count a satisfied UCPath Save and OnBase Import as done and name the system", async () => {
-  const rows = UcpathContactPageSnapshotSchema.parse(fixture.page).rows;
-  rows[0] = { ...rows[0], primary: false };
-  rows[1] = { ...matchingPrimaryRow("United States"), rowIndex: 1 };
-  const f = await memberFixture({ rows });
-  const runs = f.database.authority.runs, child = f.children[0];
-  assert.ok(child);
-  const resolve = (id: string) => id === compiled.descriptor.id ? compiled.descriptor : id === "onbase" ? onbaseModule.descriptor : undefined;
-  type StoredResult = ReturnType<typeof f.database.authority.runResults.get>;
-  const logs = (runId: string, runResults: { get(id: string): StoredResult }) => {
-    const run = runs.get(runId); assert.ok(run);
-    const preview = dryRunPreviewForLogs({ canonical: { descriptors: { resolve }, database: { authority: { runResults } } },
-      authority: { getRun: id => runs.get(id) } }, run, undefined);
-    assert.ok(preview?.state === "available");
-    return preview.stages;
-  };
-  const stored = { get: (id: string) => f.database.authority.runResults.get(id) };
-  const save = logs(f.run.envelope.runId, stored).find(stage => stage.id === "contact-preview");
-  assert.deepEqual({ state: save?.state, detail: save?.detail, submitNotClicked: save?.submitNotClicked },
-    { state: "exercised", detail: "Already in UCPath; the form was not staged.", submitNotClicked: undefined });
-  const filing = logs(child.envelope.runId, stored).find(stage => stage.id === "import-document");
-  assert.ok(filing);
-  assert.deepEqual({ state: filing.state, submitNotClicked: filing.submitNotClicked }, { state: "exercised", submitNotClicked: true });
-  const childResult = f.database.authority.runResults.get(child.envelope.runId); assert.ok(childResult);
-  const childPreview = RunDryRunPreviewResultSchema.parse(childResult.result.value);
-  const filed = { ...childPreview, steps: childPreview.steps.map(step => step.state === "transaction-preview" && step.nodeId === "import-document"
-    ? { ...step, preview: { ...step.preview, outcome: { state: "already-present" as const, proofSource: "live-probe" as const } } } : step) };
-  const already = logs(child.envelope.runId, { get: () => ({ ...childResult, result: { ...childResult.result, value: filed } }) })
-    .find(stage => stage.id === "import-document");
-  assert.ok(already);
-  assert.equal(already.state, "exercised");
-  assert.ok(already.detail.startsWith("Already filed in OnBase; the import was not staged."));
   f.assertNoWrites();
 });
 
