@@ -1,6 +1,6 @@
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { DashboardClient } from "../client/index.js";
-import type { DashboardDayState } from "./use-dashboard-day.js";
+import type { DashboardDayState, QueueRowSignal } from "./use-dashboard-day.js";
 import type { ReviewPage } from "../../models/dashboard/run-detail.js";
 import type { CommandRequest } from "../../rules/commands/commands.js";
 import { createRowWait } from "./run-wiring-adapter.js";
@@ -21,9 +21,9 @@ export interface ReviewMemory {
   version: number; listeners: Set<() => void>;
   readonly subscribe: (notify: () => void) => () => void;
   readonly prune: () => void;
-  readonly siblings: () => Iterable<ReviewMemory>;
 }
 type ReviewOwner = { client: DashboardClient; runId: string; epoch?: object; actor?: string; day?: string };
+type ReviewScope = Omit<ReviewOwner, "runId">;
 
 export const hasReviewDraft = (draft: ReviewDraft | undefined): draft is ReviewDraft => draft !== undefined && (Object.keys(draft.fields).length > 0 || Object.keys(draft.includes).length > 0);
 
@@ -34,7 +34,7 @@ function retained(memory: ReviewMemory): boolean {
     || memory.attempt?.state === "pending" || memory.attempt?.state === "uncertain";
 }
 
-function ownerMemories({ client, epoch }: ReviewOwner): Map<string, ReviewMemory> {
+function ownerMemories({ client, epoch }: ReviewScope): Map<string, ReviewMemory> {
   let clients = reviewMemories.get(client);
   if (clients === undefined) { clients = new WeakMap(); reviewMemories.set(client, clients); }
   let memories = clients.get(epoch ?? client);
@@ -57,7 +57,6 @@ export function reviewMemory(owner: ReviewOwner): ReviewMemory {
       };
     },
     prune: () => { if (!retained(memory) && memories.get(key) === memory) memories.delete(key); },
-    siblings: () => new Set([memory, ...[...memories.values()].filter(other => other.scope === memory.scope)]),
   };
   return memory;
 }
@@ -88,7 +87,15 @@ function payOwed(memory: ReviewMemory, watch: RowWatch): void {
   if (served <= owed.revision) watch.dayState.refresh();
 }
 
-function observeRow(memory: ReviewMemory, watch: RowWatch): void {
+function detachWatch(memory: ReviewMemory, watch: RowWatch): void {
+  settleOwed(watch);
+  watch.stop();
+  if (memory.watch === watch) memory.watch = undefined;
+  memory.prune();
+}
+
+function observeRow(memory: ReviewMemory, watch: RowWatch, signal: QueueRowSignal): void {
+  if (signal === "retired") { detachWatch(memory, watch); return; }
   payOwed(memory, watch);
   watch.resume();
   releaseIdleWatch(memory);
@@ -101,11 +108,13 @@ export function watchReviewRow(memory: ReviewMemory, dayState: DashboardDayState
   const stops: (() => void)[] = [];
   const watch: RowWatch = { dayState, resume, stop: () => { for (const stop of stops) stop(); } };
   memory.watch = watch;
-  stops.push(dayState.subscribeQueueRows(() => observeRow(memory, watch)));
+  stops.push(dayState.subscribeQueueRows(signal => observeRow(memory, watch, signal)));
 }
 
-export function bindReviewOwner(memory: ReviewMemory, binding: DashboardCommandBinding, resume: (memory: ReviewMemory) => void): void {
-  for (const sibling of memory.siblings()) {
+export function bindReviewOwner(owner: ReviewScope, binding: DashboardCommandBinding, resume: (memory: ReviewMemory) => void): void {
+  const scope = JSON.stringify([owner.actor, owner.day]);
+  for (const sibling of ownerMemories(owner).values()) {
+    if (sibling.scope !== scope) continue;
     sibling.binding = binding;
     if (hasReviewDraft(sibling.draft)) watchReviewRow(sibling, binding.authority.dayState, () => resume(sibling));
   }
