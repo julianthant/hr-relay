@@ -59,7 +59,7 @@ export function useDashboardDay(day: string | undefined, authorityEpoch?: object
     const listeners = new Set<(arrival: NotificationArrival) => void>();
     const kept = day === undefined ? undefined : keptDays.get(client, [authorityEpoch, actorId], day);
     return { rows: createRowStore(), queueRows: createQueueRowRevisions(), client, day, revision, authorityEpoch, actorId, kept,
-      subscribePublications: (listener: (arrival: NotificationArrival) => void) => { listeners.add(listener); return () => { queueMicrotask(() => queueMicrotask(() => { listeners.delete(listener); })); }; },
+      subscribePublications: (listener: (arrival: NotificationArrival) => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
       publishPublication: (arrival: NotificationArrival) => { for (const listener of listeners) listener(arrival); },
     };
   }, [client, day, revision, authorityEpoch, actorId]);
