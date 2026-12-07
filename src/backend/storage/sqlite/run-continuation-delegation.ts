@@ -1,4 +1,5 @@
-import { authenticateDelegationGroup, childTerminalSettlement, delegationCancellationAvailability, currentDelegationManifests, readDelegationScopeEvidence } from "./delegation-authority.js";
+import { authenticateDelegationGroup, delegationCancellationAvailability, currentDelegationManifests, readDelegationScopeEvidence } from "./delegation-authority.js";
+import { childTerminalSettlement } from "./delegation-retry-lineage.js";
 import { DelegationRetryRequestSchema } from "./delegation-contracts.js";
 import { DelegationTerminalEvidenceSchema } from "../../../models/run/result.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";

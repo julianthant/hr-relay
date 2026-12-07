@@ -40,7 +40,6 @@ function withoutConfirm(action: ActionDescriptorWire): ActionDescriptorWire {
   return direct;
 }
 
-/** Under the waiting step's time: the word and the live wait, in the warning colour. */
 function DuoWaitTime({ since, nowIso }: { since: string; nowIso: string }) {
   const elapsed = useServedView(nowIso, now => formatDuration(Math.max(0, elapsedSecondsBetween(since, now))));
   return <span className="mt-0.5 block text-ui-warning">Duo · {elapsed}</span>;
@@ -61,8 +60,10 @@ function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, review
   const projection = useMemo<ReturnType<typeof projectRunLogs>>(() => {
     if (resource.snapshot === undefined) return { steps: [], timeline: [] };
     const logs = projectRunLogs(resource.snapshot, client);
-    return { ...logs, timeline: pauseTimeline(logs.timeline, selection.row.pauseControl?.state, selection.row.interrupt) };
-  }, [resource.snapshot, client, selection.row.pauseControl?.state, selection.row.interrupt]);
+    const { pauseControl, liveMessage, interrupt } = selection.row;
+    const resumeWait = pauseControl?.state === "paused" && pauseControl.command === undefined && liveMessage.state === "present" ? liveMessage.value : undefined;
+    return { ...logs, timeline: pauseTimeline(logs.timeline, pauseControl?.state, interrupt, resumeWait) };
+  }, [resource.snapshot, client, selection.row]);
   const startup = selection.row.notStarting;
   const setupProblem = startup !== undefined && WorkerSetupRefusalCodeSchema.safeParse(startup.code).success ? startup.summary : undefined;
   const duoWait = setupProblem === undefined && selection.row.operatorWait.state === "present" ? selection.row.operatorWait : undefined;
@@ -77,7 +78,6 @@ function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, review
   const previewRegion = useMemo(() => preview?.state === "available" ? <FullDryRunPreview
     stages={preview.stages.map(stage => ({ ...stage, state: stage.submitNotClicked ? "not-clicked" : stage.state }))}
     facts={preview.stages.flatMap(stage => stage.sample === undefined ? [] : [{ label: stage.label, value: stage.sample.value, sample: true }])} />
-    // A failed or cancelled run says so in its logs; only a completed dry run's unreadable preview needs a line here.
     : preview?.state === "unavailable" && preview.reason !== "preview-not-completed" ? <Banner tone="warning" title="Dry-run preview unavailable">{preview.reason === "preview-result-unreadable" ? "The result could not be read." : "Preview is unavailable."}</Banner> : undefined, [preview]);
   const emptyPreview = lastStepId === undefined && previewRegion !== undefined ? <div className="mt-4 min-w-0">{previewRegion}</div> : undefined;
   const reviewAvailable = resource.snapshot?.detail.availableSections.includes("review") === true;
@@ -87,9 +87,7 @@ function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, review
     && (resource.command === undefined || resource.command.state === "refused") && onAction !== undefined;
   const target = useMemo(() => ({ runId: selection.row.runId, expectedVersion: selection.row.rowRevision }), [selection.row.runId, selection.row.rowRevision]);
   const cancel = selection.row.actions.find(action => action.kind === "command" && action.command === "cancel");
-  // A decision card's Cancel run is the operator's answer: it sends the row's cancel at once; the queue card keeps its confirm.
   const cancelRun = cancel !== undefined && onAction !== undefined ? () => onAction(withoutConfirm(cancel), target) : undefined;
-  // A run control sends the queue row's own descriptor; every other option goes through the served-decision dispatch.
   const decide = useCallback<LogDecisionHandler>((id, option, answer) => {
     if (option.send.via !== "row-action") { resource.onDecision?.(id, option, answer); return; }
     const key = option.send.actionKey;

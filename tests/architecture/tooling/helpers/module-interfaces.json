@@ -1269,6 +1269,52 @@
     },
     {
       "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/delegation-authority.ts"],
+      "private": ["src/backend/storage/sqlite/delegation-retry-authority.ts"],
+      "privateImporters": [
+        "src/backend/runs/commands/run-lifecycle-commands.ts",
+        "src/backend/runs/lifecycle/delegation-admission.ts",
+        "src/backend/runs/lifecycle/run-record-service.ts",
+        "src/backend/runs/lifecycle/run-recovery.ts",
+        "src/backend/runs/queries/run-retry.ts",
+        "src/backend/runs/start/recovery-plan.ts",
+        "src/backend/runtime/execution/run-execution-contract.ts",
+        "src/backend/runtime/execution/run-executor.ts",
+        "src/backend/storage/sqlite/authority-repositories/connection.ts",
+        "src/backend/storage/sqlite/authority-repositories/delegation-operations.ts",
+        "tests/workflows/emergency-contact/workflow.member-retry.integration.test.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/delegation-authority.ts"],
+      "private": ["src/backend/storage/sqlite/delegation-retry-lineage.ts"],
+      "privateImporters": [
+        "src/backend/runs/commands/command-kernel.ts",
+        "src/backend/runs/lifecycle/delegation-admission.ts",
+        "src/backend/runs/lifecycle/ocr-review-authority.ts",
+        "src/backend/runs/lifecycle/run-record-service.ts",
+        "src/backend/runs/queries/emergency-contact-filing-presentation.ts",
+        "src/backend/runs/queries/ocr-record-members.ts",
+        "src/backend/runs/queries/run-retry.ts",
+        "src/backend/storage/sqlite/authority-repositories/connection.ts",
+        "src/backend/storage/sqlite/authority-repositories/delegation-operations.ts",
+        "src/backend/storage/sqlite/delegation-authority.ts",
+        "src/backend/storage/sqlite/delegation-retry-authority.ts",
+        "src/backend/storage/sqlite/run-continuation-delegation.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/delegation-authority.ts"],
+      "private": ["src/backend/storage/sqlite/delegation-current-manifests.ts"],
+      "privateImporters": ["src/backend/storage/sqlite/delegation-authority.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/isolated-history-store.ts"],
       "private": ["src/backend/storage/sqlite/history-archive-admission.ts", "src/backend/storage/sqlite/isolated-history-identities.ts"],
       "privateImporters": ["src/backend/storage/sqlite/isolated-history-store.ts"],
