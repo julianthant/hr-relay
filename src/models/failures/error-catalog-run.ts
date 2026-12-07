@@ -34,10 +34,6 @@ export const RUN_ERRORS = Object.freeze({
     "This run could not load. Reload the page.",
     EmptyParametersSchema,
   ),
-  RUN_RESUME_AWAITS_RETRIED_MEMBERS: catalogEntry(
-    "Retried members are still running. Resume when they finish.",
-    EmptyParametersSchema,
-  ),
   WORKER_CRASHED: catalogEntry(
     "crashed",
     EmptyParametersSchema,

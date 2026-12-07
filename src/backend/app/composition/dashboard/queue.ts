@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { defineLaneRead, type DashboardReadLanes, type LaneWarmContext } from "../../../storage/sqlite/dashboard-read-host.js";
-import { aggregateMemberRetryAvailable, batchMemberRetryAvailable, resumeAwaitsRetriedMembers } from "../../../runs/queries/run-retry.js";
+import { aggregateMemberRetryAvailable, batchMemberRetryAvailable } from "../../../runs/queries/run-retry.js";
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import { WorkerActivitySchema, WorkerDirectiveSchema, WorkerParentMessageSchema } from "../../../runtime/workers/worker-messages.js";
 import { WorkerBrowserObservationSchema, WorkerSetupRefusalCodeSchema } from "../../../../models/run/worker-control.js";
@@ -44,7 +44,6 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
   return {
     batchMemberRetryAvailable: run => batchMemberRetryAvailable(database.authority, run, descriptors.resolve(run.envelope.workflow), workflowQueueCapabilities(run.envelope.workflow)),
     aggregateMemberRetryAvailable: run => aggregateMemberRetryAvailable(database.authority, input.reader, run, id => descriptors.resolve(id)),
-    resumeAwaitsRetriedMembers: runId => resumeAwaitsRetriedMembers(database.authority, runId),
     queueParents: envelopes => database.authority.dependencies.parents(envelopes),
     requiresDaySnapshot: queueDaySnapshotRun,
     recordMembers: (run, children) => database.withAuthorityReadSnapshot(() => readQueueRecordMembers(database.authority, input.reader,
@@ -86,6 +85,7 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
 
 const readableDescriptors: ProjectionInput["descriptors"] = { resolve: id => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor };
 const WORKFLOW_IDS = Object.freeze(READABLE_WORKFLOW_MODULES.map(module => module.descriptor.id));
+
 
 const exitBase = { code: z.number().int().nullable(), signal: z.string().nullable(), at: z.string().min(1), settlement: z.enum(["settled", "failed"]) };
 const WorkerExitFactSchema = z.discriminatedUnion("outcome", [

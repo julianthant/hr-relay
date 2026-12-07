@@ -7,8 +7,9 @@ export const ApplicationLifecycleSchema = z.strictObject({
   state: z.enum(["ready", "pausing", "quitting"]),
   pause: z.enum(["running", "pause-pending", "paused"]),
   targets: z.array(z.strictObject({ runId: RunIdSchema, expectedVersion: PositiveIntSchema,
-    pause: RunPauseSchema.optional(), pauseUnavailable: z.boolean().optional(), resumeUnavailable: z.boolean().optional() })),
+    pause: RunPauseSchema.optional(), pauseUnavailable: z.boolean().optional() })),
   update: z.enum(["installer-unavailable", "deferred", "idle", "pending"]),
+  /** Pause all and quit is refused while an active run's workflow is missing from this build. */
   quitUnavailable: z.literal(true).optional(),
 });
 export type ApplicationLifecycle = z.infer<typeof ApplicationLifecycleSchema>;
