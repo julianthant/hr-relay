@@ -322,12 +322,17 @@ describe("Resume on a batch root clears its delegated children's restart pauses"
       source: "dashboard", requestedBy: "local-operator", requestedAt: NOW, mode: "best-effort", targets });
     assert.equal(batch.commands.acceptBulk({ bulkCommandId, request, requestFingerprint: deriveBulkRunCommandFingerprint(request) }).state, "inserted");
 
+    const read = createResumeCommandResultQuery(batch.database);
     for (const target of targets) {
-      const result = batch.kernel.execute(deriveBulkChildCommand(request, target), bulkCommandId);
+      const child = deriveBulkChildCommand(request, target);
+      const result = batch.kernel.execute(child, bulkCommandId);
       assert.equal(result.state, "applied", JSON.stringify(result));
       assert.deepEqual(result.affectedTargets, [{ family: "run", runId: target.runId }]);
       assert.equal(batch.run(target.runId).pause, undefined);
+      assert.deepEqual(read(child.commandId), { state: "recorded", commandId: child.commandId, target,
+        changes: [{ runId: target.runId, before: target.expectedVersion, after: batch.run(target.runId).version }] });
     }
+    assert.deepEqual(read(bulkCommandId), { state: "unavailable" });
     assert.equal(batch.run(batch.independentId).pause?.state, "paused");
   });
 

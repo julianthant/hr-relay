@@ -45,18 +45,6 @@ it("answers unavailable for unknown, bulk-parent, native lifecycle and non-Resum
   assert.equal(malformed.status, 400);
 });
 
-it("serves an applied bulk member's own Resume changes", async () => {
-  const h = await harness();
-  h.database.authority.runs.enqueue(personLookupQueuedRun({ runId: RUN_ID }));
-  await bulk(h, "pause");
-  const resume = await bulk(h, "resume");
-
-  assert.deepEqual(await readResume(h, resume.bulkCommandId), { state: "unavailable" });
-  assert.deepEqual(await readResume(h, resume.childCommandId), { state: "recorded", commandId: resume.childCommandId,
-    target: { runId: RUN_ID, expectedVersion: resume.expectedVersion },
-    changes: [{ runId: RUN_ID, before: resume.expectedVersion, after: h.database.authority.runs.get(RUN_ID)?.version }] });
-});
-
 it.each([
   { name: "a result naming another command", result: () => ({ state: "applied", commandId: randomUUID(), affectedTargets: [{ family: "run", runId: RUN_ID }] }),
     changes: [{ target: { family: "run", runId: RUN_ID }, before: 1, after: 2 }], error: /audit-names-another-command/u },

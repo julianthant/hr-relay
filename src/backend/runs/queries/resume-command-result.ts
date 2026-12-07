@@ -1,9 +1,11 @@
+import type { z } from "zod";
+import type { CommandAuditRecordSchema } from "../../../rules/commands/command-records.js";
 import { CommandIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { ResumeCommandResultWireSchema, type ResumeCommandResultWire } from "../../../models/dashboard/resume-command-result.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 
-type CommandAudit = NonNullable<ReturnType<AuthorityDatabase["authority"]["commandAudits"]["findByCommand"]>>;
+type CommandAudit = z.infer<typeof CommandAuditRecordSchema>;
 
 function resumeChanges(commandId: string, audit: CommandAudit) {
   if (audit.result.state !== "applied" && audit.result.state !== "already-applied") return undefined;
