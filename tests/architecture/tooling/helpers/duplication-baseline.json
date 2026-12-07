@@ -18,7 +18,7 @@
     "tests/backend/app/registries/test-target-registry.separations-kuali-finalization-test-target-resolution.integration.test.ts": 28,
     "tests/backend/app/registries/test-target-registry.the-person-lookup-live-read-resolver.integration.test.ts": 23,
     "tests/backend/runs/commands/command-kernel.command-notices.integration.test.ts": 29,
-    "tests/backend/runs/commands/command-kernel.single-path.integration.test.ts": 60,
+    "tests/backend/runs/commands/command-kernel.single-path.integration.test.ts": 59,
     "tests/backend/runs/commands/command-service.bulk-notices.integration.test.ts": 29,
     "tests/backend/runs/provenance/evidence-receipt.dry-run-preview-round-trip.integration.test.ts": 61,
     "tests/backend/runs/queries/run-detail.dashboard-read-scan-bounds.integration.test.ts": 30,

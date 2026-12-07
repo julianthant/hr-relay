@@ -173,7 +173,7 @@ it("Pause all and quit closes the store and the next start resumes its queued dr
   const now = systemClock.now().toISOString();
   const { f, exited, post, origin, credential, diagnostics, output } = await startDashboard(false, "unclaimed-worker", undefined, now);
   const plan = StartPlanWireSchema.parse(await (await post("start-plans", {
-    workflowId: "person-lookup", submissions: [{ emplId: EXECUTOR_EID }], dryRun: true,
+    workflowId: "separations", submissions: [{ documentNumber: "4510" }], dryRun: true,
   }, credential)).json());
   assert.deepEqual(plan.refused, []);
   const started = CommandResultSchema.parse(await (await post("commands", {
