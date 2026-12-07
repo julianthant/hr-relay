@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "vitest";
 import { z } from "zod";
 import { AuthoritySchemaVersionError } from "../../../../src/backend/storage/sqlite/authority-errors.js";
-import { StorageDoctorObservationChangedError } from "../../../../src/backend/storage/sqlite/storage-span-reconciliation.js";
+import { StorageDoctorObservationChangedError } from "../../../../src/backend/storage/sqlite/storage-doctor.js";
 import { ReadLaneReadError } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 
 const schemaError = new z.ZodError([]);
