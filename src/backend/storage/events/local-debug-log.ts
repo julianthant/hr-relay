@@ -80,10 +80,12 @@ export function mirrorDebugEvent(record: Pick<TimelineAppend, "recordedAt" | "sc
     level: debugEventLevel(record.event), category, phase, code, area, reason, correlationId, chatGptInference, ...http, scope: record.scope, workflow: record.workflow }) + "\n");
 }
 
-export function appendLocalDebug(input: { stateRoot: string; build: string; now: Date; event: Omit<DebugEvent, "build" | "pid" | "correlationId"> }) {
+export function appendLocalDebug(input: { stateRoot: string; build: string; now: Date; correlationId?: string;
+  event: Omit<DebugEvent, "build" | "pid" | "correlationId"> }) {
   const { directory, current: path } = bootLogPaths(input.stateRoot);
   const eventId = randomUUID();
-  const event = DebugEventSchema.parse({ ...input.event, correlationId: eventId, build: input.build, pid: process.pid });
+  const correlationId = input.correlationId === undefined ? eventId : z.uuid().parse(input.correlationId);
+  const event = DebugEventSchema.parse({ ...input.event, correlationId, build: input.build, pid: process.pid });
   const record = TimelineAppendSchema.parse({ schemaVersion: 1, eventId,
     scope: { kind: "transport", connectionId: event.category === "session" ? "profile-registry" : "database-unavailable" },
     occurredAt: input.now.toISOString(), recordedAt: input.now.toISOString(), retentionDate: localDatePart(input.now),

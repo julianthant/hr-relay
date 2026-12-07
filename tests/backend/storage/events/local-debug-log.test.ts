@@ -12,6 +12,21 @@ import { debugTimelineFixture } from "../../../support/helpers/backend/debug-tim
 
 const AT = new Date("2026-10-10T12:00:00.000Z");
 
+it("retains the related diagnostic correlation ID in the emergency spool", () => {
+  const root = mkdtempSync(join(tmpdir(), "relay-stream-log-fault-"));
+  try {
+    const correlationId = "00000000-0000-4000-8000-000000000001";
+    appendLocalDebug({ stateRoot: root, build: "test", now: AT, correlationId,
+      event: { category: "sse", phase: "failed", area: "run-panel", code: "LOGGING_UNAVAILABLE", pinned: true } });
+    const local = readLocalDebugLog(root);
+    assert.ok(local.state === "present");
+    const record = local.records[0];
+    assert.ok(record?.payload.kind === "debug");
+    assert.equal(record.payload.event.correlationId, correlationId);
+    assert.equal(record.payload.event.code, "LOGGING_UNAVAILABLE");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 it("mirrors status with only the static client stream routes", () => {
   const lines: string[] = [];
   for (const route of ["/events/v1/dashboard-day/run", "/events/v1?topics=dashboard-day:2026-11-25,run:PRIVATE_STREAM"]) {

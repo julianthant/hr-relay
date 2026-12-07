@@ -23,6 +23,12 @@ export interface SseMessage {
   readonly data: string;
 }
 
+type StreamOptions = Readonly<{
+  lastEventId?: string;
+  lastProjectionGeneration?: number;
+  onMessage: (message: SseMessage) => void;
+}>;
+
 export interface StreamHandle {
   readonly done: Promise<void>;
   close(): void;
@@ -45,14 +51,7 @@ export interface DashboardTransport {
   requestJsonResponse(path: string, init?: RequestInit): Promise<JsonResponse>;
   requestBinary(path: string, init?: RequestInit): Promise<BinaryResponse>;
   resolveUrl(path: string): string;
-  openStream(
-    path: string,
-    options: Readonly<{
-      lastEventId?: string;
-      lastProjectionGeneration?: number;
-      onMessage: (message: SseMessage) => void;
-    }>,
-  ): StreamHandle;
+  openStream(path: string, options: StreamOptions): StreamHandle;
 }
 
 export const DASHBOARD_TAB_HEADER = "x-relay-tab";
@@ -244,16 +243,10 @@ export function createDashboardTransport(input: Readonly<{
 
     resolveUrl: (path: string): string => `${baseUrl}${path}`,
 
-    openStream(
-      path: string,
-      options: Readonly<{
-        lastEventId?: string;
-        lastProjectionGeneration?: number;
-        onMessage: (message: SseMessage) => void;
-      }>,
-    ): StreamHandle {
+    openStream(path: string, options: StreamOptions): StreamHandle {
       const notify = input.captureProfileSessionStale?.();
       const controller = new AbortController();
+      let status: number | undefined;
       const done = (async (): Promise<void> => {
         let response: Response;
         try {
@@ -271,6 +264,7 @@ export function createDashboardTransport(input: Readonly<{
           if (controller.signal.aborted) return;
           throw networkError(`stream ${path}`, error);
         }
+        status = response.status;
         if (!response.ok || response.body === null) return rejectStreamResponse(path, response, controller.signal, notify);
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
@@ -293,7 +287,8 @@ export function createDashboardTransport(input: Readonly<{
       })().catch((error: unknown) => {
         const transportError = error instanceof DashboardClientError ? error : undefined;
         if (!controller.signal.aborted && !isBrowserAbort(transportError?.cause) && transportError?.kind !== "http") {
-          reportFailure(path, { state: "error" }, 200, "GET", unansweredReason(error));
+          input.onFailure?.({ code: "DASHBOARD_READ_FAILED", reason: unansweredReason(error), route: diagnosticRequestRoute(path),
+            ...(status === undefined ? {} : { status }) });
         }
         markDashboardErrorReported(error);
         throw error;

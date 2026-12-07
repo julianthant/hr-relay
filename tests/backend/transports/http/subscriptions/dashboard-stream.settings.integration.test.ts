@@ -26,7 +26,7 @@ async function setup() {
   const timers: { delayMs: number; task: () => void; cancelled: boolean }[] = [];
   const hub = createDashboardStreamHub({
     projection: world.projection,
-    debugEvents: { emit: event => diagnostics.push(event) },
+    readDiagnostics: { writer: { emit: event => diagnostics.push(event) }, onLoggingFault: () => assert.fail("unexpected logging fault") },
     backfillGaps: { detected: () => { throw new Error("no gap is expected"); } },
     settings: {
       read: () => { if (throws) throw Object.assign(new Error("PRIVATE_SETTINGS_ERROR"), { code: "ERR_SQLITE_ERROR" }); return document; },

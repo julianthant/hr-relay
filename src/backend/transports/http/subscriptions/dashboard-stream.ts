@@ -56,7 +56,7 @@ export interface DashboardStreamHubDeps extends StreamSyncRowSources {
   readonly runPanels?: DashboardStreamRunPanels;
   readonly retention?: number;
   readonly maxPending?: number;
-  readonly debugEvents?: StreamRowContext["debugEvents"];
+  readonly readDiagnostics?: StreamRowContext["readDiagnostics"];
   readonly schedule?: NonNullable<StreamRowContext["schedule"]>;
   readonly clock?: Pick<Clock, "monotonicMs">;
 }
@@ -94,7 +94,7 @@ export class DashboardStreamHub {
     const rows: StreamRowContext = {
       subscribers: this.#subscribers,
       schedule: deps.schedule,
-      debugEvents: deps.debugEvents,
+      readDiagnostics: deps.readDiagnostics,
       clock: deps.clock ?? systemClock,
       change: position => this.#unstamped({ cursor: this.#projection.takeCursor(), position: position ?? this.#projection.position() }),
     };

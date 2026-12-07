@@ -22,6 +22,24 @@ async function tick(): Promise<void> {
 }
 
 describe("openStream endings", () => {
+  it.each(["fetch", "body"] as const)("reports a failed stream %s with only the status observed", async phase => {
+    const failures: unknown[] = [];
+    const cause = new Error("PRIVATE_STREAM_FAILURE");
+    const transport = createDashboardTransport({
+      baseUrl: "http://bff.test",
+      onFailure: failure => { failures.push(failure); },
+      fetchImpl: async () => {
+        if (phase === "fetch") throw cause;
+        return new Response(new ReadableStream({ start(controller) { controller.error(cause); } }));
+      },
+    });
+    const stream = transport.openStream("/events/v1?topics=dashboard-day:2026-11-25", { onMessage: () => undefined });
+
+    await assert.rejects(stream.done, error => error instanceof DashboardClientError && error.kind === "network" && error.cause === cause);
+    assert.deepEqual(failures, [{ route: "/events/v1/dashboard-day", code: "DASHBOARD_READ_FAILED",
+      reason: "network-failed", ...(phase === "body" ? { status: 200 } : {}) }]);
+  });
+
   it("rejects with the NETWORK kind when the response body errors mid-read", async () => {
     const encoder = new TextEncoder();
     let controller: ReadableStreamDefaultController<Uint8Array>;

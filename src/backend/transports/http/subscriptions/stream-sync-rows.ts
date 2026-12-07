@@ -4,7 +4,8 @@ import type { EditableSettingsWire } from "../../../../models/dashboard/settings
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../rules/identity/ids.js";
 import type { NotificationObservationStatus } from "../../../runs/notifications/observation.js";
 import type { RowsOf, RunPanelRow, StreamOutbox as Subscriber, SyncRead, SyncRowModel } from "./stream-outbox.js";
-import { readFailed, recordReadFailure, ROW_READ_DEADLINE_MS, ROW_RETRY_MS, type ReadFailureCause, type StreamRowContext } from "./stream-run-panel.js";
+import { ROW_READ_DEADLINE_MS, ROW_RETRY_MS, type StreamRowContext } from "./stream-run-panel.js";
+import { readFailed, recordReadFailure, type ReadFailureCause } from "./stream-read-diagnostics.js";
 
 export interface StreamSyncRowSources {
   readonly notificationStatus?: {
@@ -136,7 +137,7 @@ export class StreamSyncRows {
   }
 
   #unavailableRow(source: SyncRowSource, fallback: ReadFailureCause, error?: unknown): StreamRow {
-    recordReadFailure(this.#context.debugEvents, { area: source.model, fallback, error });
+    recordReadFailure(this.#context.readDiagnostics, { area: source.model, fallback, error });
     return source.unavailable();
   }
 

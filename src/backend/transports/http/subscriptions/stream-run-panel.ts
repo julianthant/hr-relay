@@ -1,18 +1,16 @@
-import { randomUUID } from "node:crypto";
 import type { z } from "zod";
 import { DashboardStreamEnvelopeSchema, StreamRowSchema, type DashboardStreamEnvelope, type RunPanel } from "../../../../models/dashboard/subscription.js";
 import { WireErrorSchema } from "../../../../models/dashboard/primitives.js";
 import type { NoteWireSchema } from "../../../../models/dashboard/run-detail.js";
 import type { TimelineEventRecord } from "../../../../models/events/timeline.js";
-import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
-import { serializeErrorCauses } from "../../../../models/failures/error-origins.js";
 import type { RunId } from "../../../../rules/identity/ids.js";
 import type { Clock } from "../../../../rules/time/clock.js";
-import type { DebugEventEmitter } from "../../../logs/debug-events.js";
 import { TargetNotFoundError } from "../../../runs/commands/refusals.js";
 import { errorText } from "../../../runs/lifecycle/support.js";
 import type { failureStatus } from "../routes/failure-status.js";
 import type { RowRead, RunPanelRow, StreamOutbox as Subscriber, UnstampedChange } from "./stream-outbox.js";
+import { readFailed, recordReadFailure, type ReadFailureCause, type StreamReadDiagnostics } from "./stream-read-diagnostics.js";
+
 export const ROW_READ_DEADLINE_MS = 5_000;
 export const ROW_RETRY_MS = 5_000;
 
@@ -21,8 +19,9 @@ export interface StreamRowContext {
   readonly change: (position?: number) => UnstampedChange;
   readonly schedule: ((delayMs: number, task: () => void) => () => void) | undefined;
   readonly clock: Pick<Clock, "monotonicMs">;
-  readonly debugEvents?: DebugEventEmitter | undefined;
+  readonly readDiagnostics?: StreamReadDiagnostics | undefined;
 }
+
 interface RunPanelProjection {
   health(): { readonly state: "live" | "degraded" };
   generation(): number;
@@ -54,18 +53,7 @@ function describeRow(error: unknown, describe: typeof failureStatus): { wire: z.
     return { wire: readFailed(), retry: true };
   }
 }
-export type ReadFailureCause = "ROW_READ_DEADLINE_EXCEEDED" | "ROW_REFUSAL_UNDESCRIBED" | "ROW_READ_REJECTED" | "SCHEMA_INVALID";
-export function recordReadFailure(writer: DebugEventEmitter | undefined, failure: {
-  area: string; fallback: ReadFailureCause; error?: unknown; outcome?: "DASHBOARD_READ_FAILED" | "INTERNAL_FAILURE" }): void {
-  if (writer === undefined) return;
-  const cause = serializeErrorCauses(failure.error).find(row => row.code !== "DASHBOARD_READ_FAILED" && row.code !== "INTERNAL_FAILURE");
-  const context = { category: "sse", phase: "failed", area: failure.area, correlationId: randomUUID() };
-  void writer.emit({ ...context, code: failure.outcome ?? "DASHBOARD_READ_FAILED", reason: "row-read-refused" });
-  void writer.emit({ ...context, code: cause?.code ?? failure.fallback, reason: "row-read-cause" });
-}
-export const readFailed = (): z.infer<typeof WireErrorSchema> => WireErrorSchema.parse({
-  state: "error", code: "DASHBOARD_READ_FAILED", message: ERROR_CATALOG.DASHBOARD_READ_FAILED.text, retryable: true,
-});
+
 function refusedRow(key: RunId, error: z.infer<typeof WireErrorSchema>): RunPanelRow {
   return { model: "run-panel", key, value: { state: "refused", error } };
 }
@@ -168,7 +156,7 @@ export class StreamRunPanels {
       const { wire, retry } = describeRow(error, runPanels.describeRefusal);
       const outcome = wire.code;
       if (outcome === "DASHBOARD_READ_FAILED" || outcome === "INTERNAL_FAILURE") {
-        recordReadFailure(this.#context.debugEvents, { area: "run-panel", fallback, error, outcome: outcome === "INTERNAL_FAILURE" ? "INTERNAL_FAILURE" : "DASHBOARD_READ_FAILED" });
+        recordReadFailure(this.#context.readDiagnostics, { area: "run-panel", fallback, error, outcome: outcome === "INTERNAL_FAILURE" ? "INTERNAL_FAILURE" : "DASHBOARD_READ_FAILED" });
       }
       return { row: refusedRow(key, wire), retry };
     };
@@ -193,7 +181,7 @@ export class StreamRunPanels {
     read.controller.signal.addEventListener("abort", () => finish(undefined, false), { once: true });
     const timedOut = (): void => {
       if (read.settled) return;
-      recordReadFailure(this.#context.debugEvents, { area: "run-panel", fallback: "ROW_READ_DEADLINE_EXCEEDED" });
+      recordReadFailure(this.#context.readDiagnostics, { area: "run-panel", fallback: "ROW_READ_DEADLINE_EXCEEDED" });
       finish(refusedRow(key, readFailed()), true);
       read.controller.abort();
     };

@@ -111,7 +111,7 @@ async function harness(options: Readonly<{ maxPending?: number; reader?: ReturnT
   const clock = { ms: 0 };
   let noteListener: ((notes: readonly TimelineEventRecord[]) => void) | undefined;
   const hub = createDashboardStreamHub({
-    projection: w.projection, debugEvents: { emit: event => diagnostics.push(event) },
+    projection: w.projection, readDiagnostics: { writer: { emit: event => diagnostics.push(event) }, onLoggingFault: () => assert.fail("unexpected logging fault") },
     runPanels: { read: (runId, signal) => reader.read(runId, signal), describeRefusal: failureStatus,
       committedNotes: {
         subscribe(listener) { noteListener = listener; return () => { noteListener = undefined; }; },
