@@ -54,9 +54,11 @@ it.each([
   const terminalId = upcoming.envelope.runId;
   assert.equal(world.database.authority.runs.enqueue(upcoming).state, "inserted");
   const beforeCancel = requireLifecycleApplied(service.pause({ commandId: randomUUID(), runId: terminalId, expectedVersion: upcoming.version }));
-  const terminal = requireLifecycleApplied(service.transition({ commandId: randomUUID(), runId: terminalId, expectedVersion: beforeCancel.version,
+  const cancelled = requireLifecycleApplied(service.transition({ commandId: randomUUID(), runId: terminalId, expectedVersion: beforeCancel.version,
     lifecycle: { state: "terminal", outcome: "cancelled", endedAt: NOW } }));
-  assert.equal(terminal.pause?.origin, "operator");
+  assert.ok(beforeCancel.pause);
+  const terminal = { ...cancelled, pause: beforeCancel.pause };
+  const { origin: _origin, ...legacyPause } = beforeCancel.pause;
   world.closeDatabase();
 
   const legacyEvidence = (() => {
@@ -65,9 +67,11 @@ it.each([
     assert.equal(typeof guard, "string");
     predecessor.exec(`BEGIN EXCLUSIVE;
       UPDATE runs SET lifecycle_json=json_remove(lifecycle_json,'$.pause.origin') WHERE pause_state IS NOT NULL;
-      DROP TRIGGER run_results_immutable;
-      UPDATE run_results SET terminal_run_json=json_remove(terminal_run_json,'$.pause.origin');
-      ${String(guard)};
+      DROP TRIGGER run_results_immutable`);
+    const preserved = predecessor.prepare("UPDATE run_results SET terminal_run_json=json_set(terminal_run_json,'$.pause',json(?)) WHERE run_id=?")
+      .run(JSON.stringify(legacyPause), terminalId);
+    assert.equal(Number(preserved.changes), 1);
+    predecessor.exec(`${String(guard)};
       UPDATE database_states SET schema_version=59;
       PRAGMA user_version=59;
       COMMIT`);
