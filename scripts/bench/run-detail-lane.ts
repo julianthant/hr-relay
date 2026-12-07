@@ -81,9 +81,15 @@ async function benchmark(profile: "staging" | "development", repetitions: number
             after: 0, limit: 1, runId: candidate.envelope.runId,
           }).length > 0);
         if (run === undefined) throw new Error("run-detail-bench-copy-run-required");
+        const unexpectedWorker = new AbortController();
         const runtime = await composeDashboardRuntime({ admission, lifetimeLock: lock, repoRoot: process.cwd(),
           profile: { runtime: owner, token: selected.token }, isolation: rebuildRuntimeIsolation,
-          backendPortOverride: 0, frontendPortOverride: 0 });
+          backendPortOverride: 0, frontendPortOverride: 0, workerProcess: { spawn() {
+            const error = new Error("run-detail-bench-workflow-start-refused");
+            unexpectedWorker.abort(error);
+            throw error;
+          } },
+        });
         try {
           const origin = `http://127.0.0.1:${runtime.port}`;
           const day = searchPartitionDay(new Date(run.envelope.enqueuedAt));
@@ -92,6 +98,7 @@ async function benchmark(profile: "staging" | "development", repetitions: number
             const { routes, panelMs } = await measureRunDetailReads(origin, run.envelope.runId, day);
             results.push({ routes, panelMs });
           }
+          unexpectedWorker.signal.throwIfAborted();
           return { profile, node: process.version, commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
             host: { cpus: availableParallelism(), loadavg: loadavg() }, results };
         } finally { await runtime.stop(); }
