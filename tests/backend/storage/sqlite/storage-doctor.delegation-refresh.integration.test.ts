@@ -121,6 +121,13 @@ function recordClaimFact(f: Fixture, run: RunRecord, at = f.clock.now()) {
   } finally { write.close(); }
 }
 
+function claimFactCount(f: Fixture, runId: string) {
+  const read = new DatabaseSync(f.path, { readOnly: true });
+  try {
+    return z.object({ count: z.number() }).parse(read.prepare("SELECT count(*) AS count FROM run_state_facts WHERE run_id=? AND kind='claimed'").get(runId)).count;
+  } finally { read.close(); }
+}
+
 function memberTaskStart(run: RunRecord, claimGeneration: number) {
   const { traceId } = run.envelope;
   return { t: "span.started", kind: "task", name: "Members", spanPath: `${traceId}/members#${String(claimGeneration)}.1`, parentSpanPath: traceId };
@@ -245,8 +252,10 @@ it.each([
 
 it("degrades span authority for an observation stamped before the claim of its generation", async () => {
   const { f, waiting } = await cancellableWaitingParent();
+  assert.equal(claimFactCount(f, waiting.envelope.runId), waiting.claimGeneration);
   emitNative(f, waiting, memberTaskStart(waiting, waiting.claimGeneration + 1));
   recordClaimFact(f, waiting, new Date(f.clock.now().getTime() + 1000));
+  assert.equal(claimFactCount(f, waiting.envelope.runId), waiting.claimGeneration + 1);
   assertMalformedRun(await doctor(f), waiting.envelope.runId);
 });
 
