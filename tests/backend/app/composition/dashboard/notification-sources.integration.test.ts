@@ -330,15 +330,22 @@ it("scans only runs that can notify and keeps the notification set for every run
   try {
     const queued = seedRun(f, runRecordOf({ seed: 93, lifecycle: { state: "queued" } }));
     const parked = seedRun(f, runRecordOf({ seed: 94, lifecycle: { state: "parked-gate", gateId: "confirm", parkedAt: f.clock.now().toISOString(), resumeAt: "collect" } }));
-    const dry = seedPersonLookupExitRun(f.db, { dryRun: true }).run;
     const done = seedPersonLookupExitRun(f.db).run;
     f.db.authority.evidenceReceipts.insert(receiptOf(done, 8));
     const listed = f.db.authority.runs.listNotificationSourcePage({ offset: 0, limit: 100 }).map(run => run.envelope.runId).sort();
     expect(listed).toEqual([parked.envelope.runId, done.envelope.runId].sort());
     expect(listed).not.toContain(queued.envelope.runId);
-    expect(listed).not.toContain(dry.envelope.runId);
     expect(f.db.authority.runs.listNotificationSourcePage({ offset: 1, limit: 1 })).toHaveLength(1);
     expect(readNotificationSources(f.db).observations.map(row => row.event.kind).sort()).toEqual(["gate-opened", "verified-done"]);
+  } finally { await f.close(); }
+});
+
+it("leaves queued and dry-run success out of the scan source page", async () => {
+  const f = await fixture();
+  try {
+    seedRun(f, runRecordOf({ seed: 95, lifecycle: { state: "queued" } }));
+    seedPersonLookupExitRun(f.db, { dryRun: true });
+    expect(f.db.authority.runs.listNotificationSourcePage({ offset: 0, limit: 100 })).toEqual([]);
   } finally { await f.close(); }
 });
 
