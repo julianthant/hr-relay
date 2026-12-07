@@ -5,7 +5,6 @@ run-name: ${{ github.ref_name }}
 on:
   push:
     branches: [development, 'task/**', 'feasibility/**']
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,14 +17,14 @@ concurrency:
 
 jobs:
   checks:
-    if: github.event_name == 'push' && github.ref_name != 'development'
+    if: github.ref_name != 'development'
     uses: ./.github/workflows/checks.yml
     with:
       kind: ${{ startsWith(github.ref_name, 'feasibility/') && 'feasibility' || 'fast' }}
 
   docs:
     name: docs
-    if: github.event_name == 'push' && startsWith(github.ref_name, 'task/')
+    if: startsWith(github.ref_name, 'task/')
     runs-on: ubuntu-slim
     timeout-minutes: 10
     steps:
@@ -41,7 +40,7 @@ jobs:
         run: npm run docs:check
 
   package-paths:
-    if: github.event_name == 'push' && startsWith(github.ref_name, 'task/')
+    if: startsWith(github.ref_name, 'task/')
     runs-on: ubuntu-slim
     outputs:
       changed: ${{ steps.filter.outputs.packaging }}
@@ -168,7 +167,7 @@ jobs:
 
   past-cap-plan:
     name: past-cap plan
-    if: github.ref_name == 'development' || github.event_name == 'workflow_dispatch'
+    if: github.ref_name == 'development' || github.ref_name == 'feasibility/past-cap-demo'
     runs-on: ubuntu-slim
     timeout-minutes: 10
     outputs:
@@ -184,13 +183,43 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
+      - name: Find the fast run of the merged head
+        id: source
+        if: github.ref_name == 'development'
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { execFileSync } = require('node:child_process');
+            const head_sha = execFileSync('git', ['rev-parse', '--verify', 'HEAD^2'], { encoding: 'utf8' }).trim();
+            const runs = await github.paginate(github.rest.actions.listWorkflowRunsForRepo, {
+              ...context.repo, head_sha, status: 'success', per_page: 100,
+            });
+            for (const { id } of runs.sort((a, b) => b.id - a.id)) {
+              const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
+                ...context.repo, run_id: id, per_page: 100,
+              });
+              if (artifacts.some(({ name, expired }) => name === 'past-cap-files' && !expired)) {
+                core.setOutput('run', String(id));
+                return;
+              }
+            }
+            core.setFailed(`No successful fast run with a past-cap-files artifact for merged head ${head_sha}.`);
+      - uses: actions/download-artifact@v8
+        if: steps.source.outputs.run != ''
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.source.outputs.run }}
+          name: past-cap-files
+          path: ${{ runner.temp }}/past-cap
       - id: plan
         env:
-          EVENT: ${{ github.event_name }}
+          LIST: ${{ runner.temp }}/past-cap/past-cap.json
         run: |
-          base=HEAD^1
-          if [ "$EVENT" = workflow_dispatch ]; then base=$(git merge-base origin/development HEAD); fi
-          shards=$(node --import tsx scripts/test/affected-tests.ts "$base" HEAD --past-cap)
+          if [ "$GITHUB_REF_NAME" = development ]; then
+            shards=$(node --import tsx scripts/test/affected-tests.ts --pack "$LIST")
+          else
+            shards=$(node --import tsx scripts/test/affected-tests.ts "$(git merge-base origin/development HEAD)" HEAD --past-cap 0)
+          fi
           matrix=$(jq -c '. as $s | {include: [range(0; length) as $i | {shard: ($i + 1), shards: ($s | length), files: $s[$i]}]}' <<< "$shards")
           count=$(jq 'length' <<< "$shards")
           echo "$count past-cap shards"
@@ -267,12 +296,9 @@ jobs:
         with:
           script: |
             const { execFileSync } = require('node:child_process');
-            const { readdirSync, readFileSync } = require('node:fs');
             const root = process.env.GITHUB_WORKSPACE;
-            const reports = readdirSync('reports', { recursive: true })
-              .filter(name => name.endsWith('.json')).map(name => JSON.parse(readFileSync(`reports/${name}`, 'utf8')));
             const failures = JSON.parse(execFileSync('node', [
-              '--import', 'tsx', 'scripts/test/ci-plan.ts', 'past-cap-failures', JSON.stringify({ root, reports }),
+              '--import', 'tsx', 'scripts/test/ci-plan.ts', 'past-cap-failures', JSON.stringify({ root, reportsDir: 'reports' }),
             ], { encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 }));
             if (failures.length === 0) core.setFailed('Past-cap tests failed without a failed test report.');
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;

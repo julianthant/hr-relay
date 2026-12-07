@@ -106,14 +106,17 @@ jobs:
         if: inputs.kind == 'fast'
         env:
           DRAFT: ${{ github.event.pull_request.draft == true }}
+          PAST_CAP_FILE: ${{ runner.temp }}/past-cap/past-cap.json
         run: |
+          mkdir -p "$(dirname "$PAST_CAP_FILE")"
           base=HEAD^1
           if [ "$GITHUB_EVENT_NAME" = push ]; then base=$(git merge-base origin/development HEAD); fi
           plan=$(node --import tsx scripts/test/affected-tests.ts "$base" HEAD)
           printf '%s' "$plan" | node -e '
-            const { readFileSync, appendFileSync } = require("node:fs");
+            const { readFileSync, appendFileSync, writeFileSync } = require("node:fs");
             const { pastCap, excluded, ...scheduled } = JSON.parse(readFileSync(0, "utf8"));
             const { core, shards, shardCount } = scheduled;
+            writeFileSync(process.env.PAST_CAP_FILE, JSON.stringify(pastCap));
             console.log(`core=${core} shards=${shards.length}/${shardCount}`);
             shards.forEach((s, i) => console.log(`shard ${i + 1}: ${s.join(" ")}`));
             if (process.env.DRAFT !== "true") {
@@ -131,6 +134,13 @@ jobs:
             }
             appendFileSync(process.env.GITHUB_OUTPUT, `plan=${JSON.stringify(scheduled)}\n`);
           '
+      - uses: actions/upload-artifact@v7
+        if: inputs.kind == 'fast'
+        with:
+          name: past-cap-files
+          path: ${{ runner.temp }}/past-cap/past-cap.json
+          if-no-files-found: error
+          retention-days: 30
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         if: github.event_name != 'workflow_dispatch' && inputs.kind != 'full' && inputs.kind != 'feasibility'

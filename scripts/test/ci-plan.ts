@@ -1,4 +1,5 @@
-import { relative } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
 import { z } from "zod";
 import { isDirectExecution } from "./scope-files.js";
 
@@ -166,11 +167,14 @@ export function hasTimingArtifact(input: unknown): boolean {
     .some(artifact => artifact.name === "ci-timings" && !artifact.expired);
 }
 
-const pastCapInputSchema = z.object({ root: z.string().min(1), reports: z.array(z.object({
-  testResults: z.array(z.object({
-    name: z.string(), status: z.string(), message: z.string().optional(),
-  })),
-})) });
+const pastCapReportSchema = z.object({
+  testResults: z.array(z.object({ name: z.string(), status: z.string(), message: z.string().optional() })),
+});
+const pastCapInputSchema = z.object({ root: z.string().min(1), reports: z.array(pastCapReportSchema) });
+export function readPastCapReports(dir: string): unknown[] {
+  return readdirSync(dir, { recursive: true, encoding: "utf8" }).filter(name => name.endsWith(".json"))
+    .map(name => JSON.parse(readFileSync(join(dir, name), "utf8")));
+}
 export function pastCapFailures(input: unknown): { file: string; message: string }[] {
   const { root, reports } = pastCapInputSchema.parse(input);
   const failed = new Map<string, string>();
@@ -188,7 +192,10 @@ if (isDirectExecution(import.meta.url)) {
   else if (command === "workflows") result = registeredTimingWorkflows(input);
   else if (command === "history") result = timingRunIds(input);
   else if (command === "artifact") result = hasTimingArtifact(input);
-  else if (command === "past-cap-failures") result = pastCapFailures(input);
+  else if (command === "past-cap-failures") {
+    const { root, reportsDir } = z.object({ root: z.string(), reportsDir: z.string() }).parse(input);
+    result = pastCapFailures({ root, reports: readPastCapReports(reportsDir) });
+  }
   else if (command === "publish") result = publishTimings(input, JSON.parse(outcomes ?? ""));
   else if (command === "unit-proof" || command === "proofs" || command === "verify") {
     const plan = input;

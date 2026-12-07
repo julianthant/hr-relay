@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createAffectedTestsPlanner, planPastCap } from "../../../scripts/test/affected-tests.js";
+import { createAffectedTestsPlanner, packFiles, planPastCap } from "../../../scripts/test/affected-tests.js";
 
 const roots: string[] = [];
 const nothingOmitted = { pastCap: [], excluded: [] };
@@ -34,12 +34,14 @@ describe("affected integration job summary", () => {
     const output = join(root, "output");
     const jobSummary = join(root, "summary");
     const scheduled = { core: false, shardCount: 1, shards: [["tests/scheduled.integration.test.ts"]] };
+    const pastCapFile = join(root, "past-cap.json");
     execFileSync(process.execPath, ["-e", script], {
       input: JSON.stringify({ ...scheduled, pastCap, excluded }),
-      env: { ...process.env, DRAFT: String(draft), GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: jobSummary },
+      env: { ...process.env, DRAFT: String(draft), PAST_CAP_FILE: pastCapFile, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: jobSummary },
     });
 
     expect(readFileSync(output, "utf8")).toBe(`plan=${JSON.stringify(scheduled)}\n`);
+    expect(JSON.parse(readFileSync(pastCapFile, "utf8"))).toEqual(pastCap);
     expect(existsSync(jobSummary) ? readFileSync(jobSummary, "utf8") : null).toBe(summary);
   });
 });
@@ -301,17 +303,21 @@ describe("affected integration tests", () => {
 });
 
 describe("past-cap shards", () => {
-  it("packs only the tests beyond the eight scheduled shards", () => {
-    const { root, write, commit } = fixture({ "tests/a.integration.test.ts": 150 });
-    write("src/source.ts", "export const value = 1;");
+  it("packs a recorded skipped list without recomputing the cutoff from the committed timings", () => {
+    const { root } = fixture({ "tests/a.integration.test.ts": 250, "tests/b.integration.test.ts": 250, "tests/c.integration.test.ts": 40 });
     const name = (letter: string) => `tests/${letter}.integration.test.ts`;
-    for (const letter of "abcdefghijklmnopqr") write(name(letter), 'import "../src/source.js";');
+
+    expect(packFiles(root, ["a", "b", "c"].map(name))).toEqual([[name("a")], [name("b"), name("c")]]);
+  });
+
+  it("plans a scratch diff with a zero cap so every affected test is past it", () => {
+    const { root, write, commit } = fixture();
+    write("tests/changed.integration.test.ts", "");
     const base = commit();
-    write("src/source.ts", "export const value = 2;");
+    write("tests/changed.integration.test.ts", "export const fixture = 1;");
     const head = commit();
 
-    expect(planPastCap(root, base, head)).toEqual([["q", "r"].map(name)]);
-    expect(planPastCap(root, head, head)).toEqual([]);
+    expect(planPastCap(root, base, head, 0)).toEqual([["tests/changed.integration.test.ts"]]);
+    expect(planPastCap(root, base, head)).toEqual([]);
   });
 });
-

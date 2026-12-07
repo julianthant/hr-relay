@@ -1,4 +1,7 @@
 import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { createCiPlan, hasTimingArtifact, pastCapFailures, publishTimings, registeredTimingWorkflows, timingRunIds, verifyCiResults, verifyProofs, verifyUnitProof } from "../../../scripts/test/ci-plan.js";
@@ -304,5 +307,21 @@ describe("past-cap failures", () => {
       { file: "tests/b.integration.test.ts", message: "again" },
     ]);
     expect(pastCapFailures({ root: "/work", reports: [report(["/work/tests/ok.integration.test.ts", "passed"])] })).toEqual([]);
+  });
+
+  it("reads reports from disk so a payload past the argument limit still names the failures", () => {
+    const dir = mkdtempSync(join(tmpdir(), "past-cap-reports-"));
+    try {
+      mkdirSync(join(dir, "reports", "past-cap-report-1"), { recursive: true });
+      const passing = Array.from({ length: 4000 }, (_, i) => ({ name: `${dir}/tests/ok-${i}.integration.test.ts`, status: "passed" }));
+      writeFileSync(join(dir, "reports", "past-cap-report-1", "past-cap-report.json"), JSON.stringify({
+        testResults: [...passing, { name: `${dir}/tests/red.integration.test.ts`, status: "failed", message: "boom" }],
+      }));
+      const run = cli("past-cap-failures", { root: dir, reportsDir: join(dir, "reports") });
+      expect(run.stderr).toBe("");
+      expect(JSON.parse(run.stdout)).toEqual([{ file: "tests/red.integration.test.ts", message: "boom" }]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

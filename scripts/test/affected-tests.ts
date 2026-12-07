@@ -163,8 +163,12 @@ function readDurations(root: string): Readonly<Record<string, number>> {
   return durationsSchema.parse(JSON.parse(readFileSync(join(root, "scripts/test/ci-durations.json"), "utf8")));
 }
 
-export function planPastCap(root: string, base: string, head: string): string[][] {
-  return pack(createAffectedTestsPlanner(root)(base, head).pastCap, readDurations(root));
+export function packFiles(root: string, files: readonly string[]): string[][] {
+  return pack(files, readDurations(root));
+}
+
+export function planPastCap(root: string, base: string, head: string, limit = shardLimit): string[][] {
+  return packFiles(root, createAffectedTestsPlanner(root)(base, head, limit).pastCap);
 }
 
 export function createAffectedTestsPlanner(root: string): (base: string, head: string, limit?: number) => AffectedTestsPlan {
@@ -286,11 +290,16 @@ export function createAffectedTestsPlanner(root: string): (base: string, head: s
 }
 
 if (isDirectExecution(import.meta.url)) {
-  const [base, head, ...extra] = process.argv.slice(2);
-  const pastCap = extra.length === 1 && extra[0] === "--past-cap";
-  if (!base || !head || (extra.length > 0 && !pastCap)) {
-    throw new Error("Usage: affected-tests <base-ref> <head-ref> [--past-cap]");
+  const [first, second, ...rest] = process.argv.slice(2);
+  let output: unknown;
+  if (first === "--pack" && second && rest.length === 0) {
+    output = packFiles(process.cwd(), z.array(z.string().startsWith("tests/")).parse(JSON.parse(readFileSync(second, "utf8"))));
+  } else if (first && second && rest.length === 0) {
+    output = createAffectedTestsPlanner(process.cwd())(first, second);
+  } else if (first && second && rest[0] === "--past-cap" && rest.length === 2) {
+    output = planPastCap(process.cwd(), first, second, z.coerce.number().int().nonnegative().parse(rest[1]));
+  } else {
+    throw new Error("Usage: affected-tests <base-ref> <head-ref> [--past-cap <limit>] | affected-tests --pack <file>");
   }
-  const output = pastCap ? planPastCap(process.cwd(), base, head) : createAffectedTestsPlanner(process.cwd())(base, head);
   process.stdout.write(JSON.stringify(output) + "\n");
 }
