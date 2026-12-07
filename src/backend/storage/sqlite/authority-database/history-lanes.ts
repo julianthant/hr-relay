@@ -47,7 +47,8 @@ export type HistoryLaneConnection = Readonly<{
   fileIdentity(): DirectoryIdentity | undefined;
   openMode(): z.infer<typeof AuthorityDatabaseOpenModeSchema>;
   assertOpen(): void;
-  openReader(mode: "dashboard-history" | "read-lane-history"): HistoryReader;
+  openReader(mode: "dashboard-history" | "read-lane-history", provedDigest: string | undefined): HistoryReader;
+  startupDigest(): string | undefined;
   exec: DatabaseSync["exec"];
   prepare: DatabaseSync["prepare"];
   nativeOpen(): boolean;
@@ -56,7 +57,7 @@ export type HistoryLaneConnection = Readonly<{
 }>;
 
 function dashboardHistory(
-  connection: Pick<HistoryLaneConnection, "state" | "admission" | "database" | "openReader">,
+  connection: Pick<HistoryLaneConnection, "state" | "admission" | "database" | "openReader" | "startupDigest">,
 ): AuthorityDatabase {
   const { state, database } = connection;
   const owner = connection.admission();
@@ -65,7 +66,7 @@ function dashboardHistory(
   if (!(owner.lifetime instanceof RuntimeLifetimeLock) || owner.lifetime.port === runtimeProfiles.production.lockPort) return database;
   const path = historyArchivePath(owner.stateRoot);
   if (fileStatus(path, true) === undefined) return database;
-  const reader = connection.openReader("dashboard-history");
+  const reader = connection.openReader("dashboard-history", connection.startupDigest());
   try {
     reader.exec("PRAGMA query_only=OFF; PRAGMA trusted_schema=OFF");
     reader.state.cursorOffset = reader.attach(path);
@@ -94,7 +95,7 @@ function readLaneHistory(
   if (state.reader !== undefined) throw new Error("read-lane-history-already-attached");
   if (archive.path !== historyArchivePath(owner.stateRoot)) throw new Error("read-lane-history-path-refused");
   assertLaneArchive(archive);
-  const reader = connection.openReader("read-lane-history");
+  const reader = connection.openReader("read-lane-history", state.readLaneImageDigest);
   try {
     reader.state.cursorOffset = reader.attach(archive.path, "validate");
     reader.exec("PRAGMA history.cache_size=-2000; PRAGMA history.mmap_size=0");
@@ -161,7 +162,7 @@ function retainDashboardReadSource(
   return () => { connection.state.readSources.delete(reader); };
 }
 
-export function bindHistoryLaneConnection(session: SessionReader<"admission" | "assertOpen" | "database" | "historyLanes" | "openHistoryReader" | "openMode" | "openedFileIdentity" | "owner" | "path" | "readSnapshotConnection">): HistoryLaneConnection {
+export function bindHistoryLaneConnection(session: SessionReader<"admission" | "assertOpen" | "database" | "historyLanes" | "nativeClosureState" | "openHistoryReader" | "openMode" | "openedFileIdentity" | "owner" | "path" | "readSnapshotConnection">): HistoryLaneConnection {
   return {
     get state() { return session().historyLanes; },
     get database() { return session().owner; },
@@ -170,7 +171,8 @@ export function bindHistoryLaneConnection(session: SessionReader<"admission" | "
     fileIdentity: () => session().openedFileIdentity,
     openMode: () => session().openMode,
     assertOpen: () => session().assertOpen(),
-    openReader: mode => session().openHistoryReader(mode),
+    openReader: (mode, provedDigest) => session().openHistoryReader(mode, provedDigest),
+    startupDigest: () => session().nativeClosureState.startupOwner?.digest,
     exec: sql => session().database.exec(sql),
     prepare: sql => session().database.prepare(sql),
     nativeOpen: () => session().database.isOpen,
