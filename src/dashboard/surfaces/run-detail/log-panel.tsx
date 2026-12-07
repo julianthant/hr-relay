@@ -29,8 +29,8 @@ function LogHeader({ title, status, subtitle, searching, layoutKey, children }: 
     const node = row.current;
     const title = heading.current;
     if (node === null || title === null) return;
-    if (level < 1 && (node.scrollWidth > node.clientWidth || title.scrollWidth > title.clientWidth)) setLevel(1);
-  }, [level, seen]);
+    if (level < (searching ? 2 : 1) && (node.scrollWidth > node.clientWidth || title.scrollWidth > title.clientWidth)) setLevel(level + 1);
+  }, [level, seen, searching]);
   useEffect(() => {
     const node = row.current;
     if (node === null) return;
@@ -38,9 +38,10 @@ function LogHeader({ title, status, subtitle, searching, layoutKey, children }: 
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
+  const stacked = searching && level === 2;
   return <header className="shrink-0 border-b border-ui-stroke bg-ui-table px-4 py-[7px] min-h-11">
-    <div ref={row} className={"flex min-h-6 min-w-0 items-center gap-3"}><h2 ref={heading} className={cn("m-0 truncate text-heading", searching ? "min-w-24" : "min-w-0")} title={title}>{title}</h2>{status && <span className="flex shrink-0 items-center gap-2">{status}</span>}
-      <LogHeaderCompact.Provider value={level > 0}><span className={cn("ml-auto flex items-center gap-2", searching ? "min-w-0 [&>:not([role=search])]:shrink-0" : "shrink-0")}>{children}</span></LogHeaderCompact.Provider>
+    <div ref={row} className={cn("flex min-h-6 min-w-0 items-center gap-3", stacked && "flex-wrap")}><h2 ref={heading} className={cn("m-0 truncate text-heading", searching ? "min-w-24" : "min-w-0")} title={title}>{title}</h2>{status && <span className="flex shrink-0 items-center gap-2">{status}</span>}
+      <LogHeaderCompact.Provider value={level > 0}><span className={cn("ml-auto flex items-center gap-2", searching ? "min-w-0 [&>:not([role=search])]:shrink-0" : "shrink-0", stacked && "w-full flex-wrap justify-end [&>[role=search]]:w-auto [&>[role=search]]:min-w-[300px] [&>[role=search]]:flex-1")}>{children}</span></LogHeaderCompact.Provider>
     </div>
     {subtitle}
   </header>;
