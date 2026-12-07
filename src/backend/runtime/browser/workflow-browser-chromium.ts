@@ -163,7 +163,7 @@ async function openChromium(options: Options, state: LaunchState) {
 }
 
 function hostBrowser(options: Options, state: LaunchState, opened: OpenedChromium) {
-  const { custody, mode, profileDirectory, tabs } = state, { config } = options;
+  const { custody, mode, tabs } = state, { config } = options;
   const { context, pipe } = opened;
   const native = { context, pipe, revision: custody.generation };
   return {

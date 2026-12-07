@@ -155,7 +155,6 @@ class SharedBrowserHost<TabType extends Tab, Settings extends LaunchSettings> {
     gen.active -= 1;
     this.#notify();
     if (gen.active !== 0 || gen.halted === true || profile.current !== gen) return;
-    if (gen.state === "retired") { void this.#stop(gen).catch(error => this.#options.onFault?.(error)); return; }
     profile.idle = this.#options.scheduler.schedule(this.#options.clock.monotonicMs() + IDLE_MS, () => {
       if (profile.current === gen && gen.active === 0) void this.#stop(gen).catch(error => this.#options.onFault?.(error));
     });
@@ -298,7 +297,7 @@ function tabLease<TabType extends Tab>(gen: Generation<TabType>, slot: TabSlot<T
           await opening.then(() => undefined, refuseUnprovedSource);
           if (gen.halted !== true && slot.tab !== undefined) await actions.closeTab(slot.tab, input.closeTab);
         }
-        if (input.browserLost === true || gen.halted === true) await actions.stop();
+        if (input.browserLost === true || gen.halted === true || gen.state === "retired" && gen.active === 1) await actions.stop();
         finish();
       }).then(undefined, (error: unknown) => { releasing = undefined; throw error; });
     },

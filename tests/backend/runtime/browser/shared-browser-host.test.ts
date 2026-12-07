@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { createSharedBrowserHost } from "../../../../src/backend/runtime/browser/shared-browser-host.js";
+import { createSharedBrowserHost, type BrowserTabLease } from "../../../../src/backend/runtime/browser/shared-browser-host.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 
 type FakeTab = { isClosed(): boolean; close(): Promise<void>; authenticated: boolean };
@@ -258,4 +258,24 @@ it("retries a failed browser stop after a crash and launches a fresh process onc
     assert.equal(processes.length, 2);
     await next.release({ closeTab: true });
   } finally { await host.close(); }
+});
+
+it("keeps the last lease until a browser retired during setup is proved closed", async () => {
+  let failSetup = true, lease: BrowserTabLease | undefined;
+  const { host, processes, control, request } = browserSessionInterface(async () => {
+    if (failSetup) throw new Error("synthetic tab setup refusal");
+    return fakeTab();
+  });
+  await assert.rejects(host.acquire({ ...request, system: "onbase" }, value => { lease = value; }), /synthetic tab setup refusal/u);
+  assert.ok(lease);
+  control.closeFailures = 1;
+  await assert.rejects(lease.release({ closeTab: true }), /synthetic browser close failure/u);
+  assert.equal(processes[0]?.closed, false);
+  await lease.release({ closeTab: true });
+  assert.equal(processes[0]?.closed, true);
+  failSetup = false;
+  const next = await host.acquire({ ...request, owner: "worker-two", system: "onbase" });
+  assert.equal(processes.length, 2);
+  await next.release({ closeTab: true });
+  await host.close();
 });
