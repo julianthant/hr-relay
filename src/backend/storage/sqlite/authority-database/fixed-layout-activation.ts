@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { initialSettingsFileRecord } from "../../../../models/config/settings.js";
 import { ConfigSnapshotRecordSchema, type ConfigSnapshotRecord } from "../../../../models/config/snapshot.js";
-import type { CommandAuditRecordSchema, CommandRequestSchema } from "../../../../rules/commands/commands.js";
+import { CommandAuditRecordSchema, CommandRequestSchema } from "../../../../rules/commands/commands.js";
 import { capturedInstantClock, type Clock } from "../../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
@@ -12,10 +12,11 @@ import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../../so
 import { readMetaRow } from "../authority-connection.js";
 import { authorityContentFingerprint, inspectOpenDatabase } from "../authority-inspection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
-import { assertFixedLayoutPublications, fixedLayoutAppSettings, fixedLayoutChangedAuthorityTables, fixedLayoutSettingsSnapshots,
-  fixedLayoutUnchangedAuthorityFingerprint, FixedLayoutSettingsSnapshotRowSchema } from "../authority-upgrades.js";
+import { assertFixedLayoutPublications, fixedLayoutAppSettings, fixedLayoutChangedAuthorityTables, fixedLayoutSettingsSnapshots, fixedLayoutUnchangedAuthorityFingerprint, FixedLayoutSettingsSnapshotRowSchema } from "../authority-upgrades.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../migrations.js";
 import { withAuthorityDatabaseReadOnly } from "../readonly-authority-snapshot.js";
+import { withReadSnapshot } from "./read-snapshots.js";
+import type { AuthoritySession } from "./session.js";
 
 type ActivationResult = "prestate" | "committed";
 type SettingsRepositories = Readonly<{
@@ -60,9 +61,9 @@ function writeFixedLayoutActivation(intent: FixedLayoutActivation, readApp: Acti
 }
 
 export function publishFixedLayoutActivation(admission: RuntimeAdmission, openTarget: (path: string, clock: Clock) => ActivationTarget) {
-  const intent = admission.fixedLayoutActivation(), path = join(admission.stateRoot, "state.db");
+  const intent = admission.stopped.fixedLayoutActivation(), path = join(admission.stateRoot, "state.db");
   const clock = capturedInstantClock(intent.snapshot.capturedAt);
-  admission.assertFixedLayoutDatabase(path);
+  admission.stopped.assertFixedLayoutDatabase(path);
   const database = openTarget(path, clock);
   let primary: { error: unknown } | undefined;
   let result: Readonly<{ state: "activated" | "already-activated"; configSnapshotId: string }> | undefined;
@@ -71,7 +72,7 @@ export function publishFixedLayoutActivation(admission: RuntimeAdmission, openTa
     const prior = database.classify(intent, backupPath);
     if (prior === "prestate") {
       database.withPublication(repositories => {
-        admission.assertFixedLayoutDatabase(path);
+        admission.stopped.assertFixedLayoutDatabase(path);
         writeFixedLayoutActivation(intent, database.readApp, repositories);
       });
     }
@@ -157,13 +158,13 @@ function assertCommittedFixedLayout(connection: ActivationConnection, layout: Co
     || after.authority_generation !== before.authority_generation + 1 || after.updated_at !== intent.snapshot.capturedAt) throw new Error("fixed-layout-activation-state-mismatch");
 }
 
-export function classifyFixedLayoutActivation(connection: ActivationConnection, intent: FixedLayoutActivation, verifiedBackupPath: string,
+function classifyFixedLayoutActivation(connection: ActivationConnection, intent: FixedLayoutActivation, verifiedBackupPath: string,
   startup: boolean): ActivationResult {
   const { admission, path, database, readSnapshot } = connection;
-  if (startup) admission.checks.assertReadOnlyAuthorityDatabase(path); else admission.assertFixedLayoutDatabase(path);
+  if (startup) admission.checks.assertReadOnlyAuthorityDatabase(path); else admission.stopped.assertFixedLayoutDatabase(path);
   if (path !== intent.authorityPath || path !== join(admission.stateRoot, "state.db")
     || verifiedBackupPath !== join(admission.stateRoot, "backups", "authority", intent.backupFileName)) throw new Error("fixed-layout-activation-path-mismatch");
-  const copy = admission.verifiedReadOnlyCopy(verifiedBackupPath, intent.backupSha256);
+  const copy = admission.copies.verifiedReadOnlyCopy(verifiedBackupPath, intent.backupSha256);
   let retain = false;
   try {
     return withAuthorityDatabaseReadOnly(copy, verifiedBackupPath, baseline => {
@@ -189,4 +190,16 @@ export function classifyFixedLayoutActivation(connection: ActivationConnection, 
     if (retain) throw retainAuthoritySourceClosure([error], { admission: copy });
     throw error;
   } finally { if (!retain) copy.release(); }
+}
+
+export function classifySessionLayout(
+  session: Pick<AuthoritySession, "assertOpen" | "admission" | "database" | "path" | "readSnapshotConnection" | "nativeRows">,
+  intent: FixedLayoutActivation, verifiedBackupPath: string, startup = false,
+): "prestate" | "committed" {
+  session.assertOpen();
+  return classifyFixedLayoutActivation({
+    admission: session.admission, database: session.database, path: session.path, readSnapshot: work => withReadSnapshot(session.readSnapshotConnection, work),
+    readCommand: id => session.nativeRows.readRecord("commands", id, CommandRequestSchema),
+    readCommandAudit: id => session.nativeRows.readRecord("command_audits", id, CommandAuditRecordSchema),
+  }, intent, verifiedBackupPath, startup);
 }

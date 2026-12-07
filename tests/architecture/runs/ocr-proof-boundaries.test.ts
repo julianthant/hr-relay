@@ -54,8 +54,53 @@ function ocrJournalIssues(kernelText: string, lifecycleText: string): string[] {
   return issues;
 }
 
-function ocrSqliteIssues(repositoryText: string, authorityText: string): string[] {
-  const issues: string[] = [], repository = parse(repositoryText), authority = parse(authorityText);
+type OcrOwners = Readonly<{ authority: string; session: string; binding: string; native: string }>;
+
+function exactCall(source: ts.SourceFile, name: string, expected: string): boolean {
+  const calls = nodes(source).filter(ts.isCallExpression).filter(call => compact(call.expression) === name);
+  return calls.length === 1 && compact(calls[0]) === expected;
+}
+
+function exactVariable(source: ts.SourceFile, expected: string): boolean {
+  return nodes(source).filter(ts.isVariableDeclaration).some(node => compact(node) === expected);
+}
+
+function usesAuthorityOcrPorts({ authority, session, binding, native }: OcrOwners): boolean {
+  const root = parse(authority);
+  const owner = parse(session);
+  return exactVariable(root, 'access=()=>session')
+    && exactCall(root, "finishRepositoryConnection", "finishRepositoryConnection(access)")
+    && exactCall(root, "finishAuthorityRepositories", "finishAuthorityRepositories(access,this.#repositoryConnection)")
+    && usesSessionOcrPorts(owner)
+    && usesBoundOcrPorts(parse(binding), parse(native));
+}
+
+function usesSessionOcrPorts(owner: ts.SourceFile): boolean {
+  const installed = nodes(owner).filter(ts.isCallExpression).filter(call => compact(call.expression) === "bindAuthorityConnection");
+  const row = nodes(owner).filter(ts.isVariableDeclaration).find(node => compact(node.name) === "rowAccess")?.initializer;
+  const [handle, port] = installed[0]?.arguments ?? [];
+  if (installed.length !== 1 || handle === undefined || compact(handle) !== "session().database"
+    || port === undefined || !ts.isObjectLiteralExpression(port)
+    || row === undefined || !ts.isObjectLiteralExpression(row)) return false;
+  const reads = port.properties.map(compact);
+  const writes = row.properties.map(compact);
+  return reads.includes("...session().rowAccess")
+    && reads.includes("withReadSnapshot:(read)=>withReadSnapshot(session().readSnapshotConnection,read)")
+    && writes.includes("authorityWrite:(table,operation)=>authorityWrite(session().transactionConnection,table,operation)")
+    && exactCall(owner, "buildAuthorityRepositories", "buildAuthorityRepositories(connection,{database:session().database,state:session().transactionState,epoch:()=>session().assistantEpoch(),cursorOffset:()=>session().historyLanes.cursorOffset,changeKey:()=>session().changeKey(),})");
+}
+
+function usesBoundOcrPorts(binding: ts.SourceFile, native: ts.SourceFile): boolean {
+  return exactVariable(binding, 'withReadSnapshot:AuthorityConnection["withReadSnapshot"]=read=>connection.withReadSnapshot(read)')
+    && exactVariable(binding, 'authorityWrite:AuthorityConnection["authorityWrite"]=(table,write)=>connection.authorityWrite(table,write)')
+    && exactVariable(binding, "connection:AuthorityConnection={...access,nativeOperations:bindNativeOperations(database,(table,row,schema)=>access.parseNativeRow(table,row,schema)),assertCommandIdentity:(record,parentCommandId)=>{assertCommandIdentity(connection,record,parentCommandId);},mintCeremonyToken:mintDuoCeremonyLeaseToken,retireCeremonyToken:retireDuoCeremonyLeaseToken,}")
+    && exactCall(binding, "bindNativeRepositories", "bindNativeRepositories({database,state,changeKey,cursorOffset,withReadSnapshot,authorityWrite,readRecord})")
+    && exactCall(native, "createOcrReviewRepository", "createOcrReviewRepository({database,read,mutate:authorityWrite})")
+    && exactVariable(native, "{database,withReadSnapshot:read,authorityWrite,readRecord,state,changeKey,cursorOffset}=connection");
+}
+
+function ocrSqliteIssues(repositoryText: string, owners: OcrOwners): string[] {
+  const issues: string[] = [], repository = parse(repositoryText);
   const all = nodes(repository);
   const imports = repository.statements.filter(ts.isImportDeclaration).filter(node =>
     ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === "node:sqlite");
@@ -89,9 +134,7 @@ function ocrSqliteIssues(repositoryText: string, authorityText: string): string[
       && !(ts.isPropertyAssignment(node.parent) && node.parent.name === node)
       && !(ts.isCallExpression(node.parent) && node.parent.expression === node && withinTransaction(node))) issues.push("latest escapes transaction");
   }
-  const factories = nodes(authority).filter(ts.isCallExpression).filter(call => call.expression.getText() === "createOcrReviewRepository");
-  if (factories.length !== 1 || factories[0].arguments.length !== 1 || compact(factories[0].arguments[0])
-    !== "{database:this.#database,read:work=>withReadSnapshot(this.#readSnapshotConnection,work),mutate:(table,work)=>authorityWrite(this.#transactionConnection,table,work)}") issues.push("AuthorityDatabase transaction owner");
+  if (!usesAuthorityOcrPorts(owners)) issues.push("AuthorityDatabase transaction owner");
   return issues;
 }
 
@@ -126,7 +169,11 @@ it("binds OCR dispatch to the exact canonical scope and revision journal with re
 it("keeps the OCR SQLite type-only adapter inside AuthorityDatabase transactions with rejecting mutants", () => {
   const repository = readFileSync(join(REPO_ROOT, "src/backend/storage/sqlite/ocr-review.ts"), "utf8");
   const authority = readFileSync(join(REPO_ROOT, "src/backend/storage/sqlite/authority-database.ts"), "utf8");
-  assert.deepEqual(ocrSqliteIssues(repository, authority), []);
+  const binding = readFileSync(join(REPO_ROOT, "src/backend/storage/sqlite/authority-database/repository-binding.ts"), "utf8");
+  const native = readFileSync(join(REPO_ROOT, "src/backend/storage/sqlite/authority-database/native-repository-binding.ts"), "utf8");
+  const session = readFileSync(join(REPO_ROOT, "src/backend/storage/sqlite/authority-database/session-repositories.ts"), "utf8");
+  const owners = { authority, session, binding, native };
+  assert.deepEqual(ocrSqliteIssues(repository, owners), []);
   for (const [from, to] of [
     ['import type { DatabaseSync }', 'import { DatabaseSync }'],
     ['const { database } = ports;', 'const { database } = ports; const raw = database;'],
@@ -134,15 +181,15 @@ it("keeps the OCR SQLite type-only adapter inside AuthorityDatabase transactions
     ['latest(record.sourceRunId)', 'latest.bind(null)(record.sourceRunId)'],
   ]) {
     const mutant = repository.replaceAll(from, to); assert.notEqual(mutant, repository);
-    assert.notDeepEqual(ocrSqliteIssues(mutant, authority), []);
+    assert.notDeepEqual(ocrSqliteIssues(mutant, owners), []);
   }
-  for (const [from, to] of [
-    ['read: work => withReadSnapshot(this.#readSnapshotConnection, work)', 'read: work => work()'],
-    ['mutate: (table, work) => authorityWrite(this.#transactionConnection, table, work)', 'mutate: (_table, work) => work().result'],
-    ['createOcrReviewRepository({ database: this.#database', 'createOcrReviewRepository({ database: foreignDatabase'],
-  ]) {
-    const mutant = authority.replaceAll(from, to); assert.notEqual(mutant, authority);
-    assert.notDeepEqual(ocrSqliteIssues(repository, mutant), []);
+  for (const [owner, from, to] of [
+    ["session", "withReadSnapshot: (read) => withReadSnapshot(session().readSnapshotConnection, read)", "withReadSnapshot: read => read()"],
+    ["session", "authorityWrite: (table, operation) => authorityWrite(session().transactionConnection, table, operation)", "authorityWrite: (_table, work) => work().result"],
+    ["native", "createOcrReviewRepository({ database", "createOcrReviewRepository({ database: foreignDatabase"],
+  ] as const) {
+    const mutant = owners[owner].replaceAll(from, to); assert.notEqual(mutant, owners[owner]);
+    assert.notDeepEqual(ocrSqliteIssues(repository, { ...owners, [owner]: mutant }), []);
   }
 });
 
@@ -167,7 +214,7 @@ it("keeps OCR SQLite imports at their exact transaction and migration owners", (
     }
   }
   assert.deepEqual(importers.sort((left, right) => left.file.localeCompare(right.file)), [
-    { file: "src/backend/storage/sqlite/authority-database.ts", names: ["createOcrReviewRepository"] },
+    { file: "src/backend/storage/sqlite/authority-database/native-repository-binding.ts", names: ["createOcrReviewRepository"] },
     { file: "src/backend/storage/sqlite/migrations.ts", names: ["OCR_REVIEW_MIGRATION"] },
   ]);
 });

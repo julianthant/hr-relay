@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
-import { WorkerBrowserWireSchema, WorkerCardWireSchema, WorkerLastRunWireSchema, type StepInterruptWire } from "../../../models/dashboard/projection.js";
+import { WorkerCardWireSchema, WorkerLastRunWireSchema, type StepInterruptWire } from "../../../models/dashboard/projection.js";
+import { WorkerBrowserWireSchema } from "../../../models/dashboard/worker-browser.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { workerPoolMember, type WorkerSlotRecord } from "../../../models/run/worker-slot.js";
 import { pendingInterruptOf } from "../../../rules/runs/run-interrupt.js";

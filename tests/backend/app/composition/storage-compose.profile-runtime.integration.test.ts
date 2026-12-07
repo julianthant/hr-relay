@@ -244,7 +244,7 @@ it("requires the same actual profile credential owner for canonical offline rest
   const credentials = boundProfileCredentials(f.admission);
   const context = composeSelectedProfileStorage({ machineAdmission: f.machine, admission: f.admission, credentials, clock, hostFacts: { primaryDisplay: null } });
   try {
-    const report = await new AuthorityBackupService(f.admission, context.database, { directory: join(f.stateRoot, "backups", "authority") }, clock)
+    const report = await new AuthorityBackupService(f.admission, context.database.backup, { directory: join(f.stateRoot, "backups", "authority") }, clock)
       .request({ trigger: "schema-migration", requiredGeneration: context.database.getMeta().authorityGeneration });
     const manifest = report.manifests.at(-1); assert.ok(manifest);
     await context.account.close(); context.database.close();
@@ -283,23 +283,23 @@ it("admits only the exact held stopped projection capability before opening stag
   const stagedPath = join(f.stateRoot, `.restore-${randomUUID()}.sqlite.tmp`);
   copyFileSync(f.path, stagedPath);
   const restore = f.admission.machine.acquireOfflineMaintenance();
-  let capability: ReturnType<typeof f.admission.stoppedRestoreProjection> | undefined;
+  let capability: ReturnType<typeof f.admission.stopped.stoppedRestoreProjection> | undefined;
   try {
     const before = readFileSync(stagedPath);
     const options = { path: stagedPath, busyTimeoutMs: 250, migrationOwner: "projection-capability-test" };
-    assert.throws(() => AuthorityDatabase.openStoppedRestoreProjection(f.admission, options, clock));
-    const inspection = f.admission.stoppedStagedAuthority(stagedPath);
-    try { assert.throws(() => AuthorityDatabase.openStoppedRestoreProjection(inspection, options, clock)); }
+    assert.throws(() => AuthorityDatabase.stopped.openStoppedRestoreProjection(f.admission, options, clock));
+    const inspection = f.admission.stopped.stoppedStagedAuthority(stagedPath);
+    try { assert.throws(() => AuthorityDatabase.stopped.openStoppedRestoreProjection(inspection, options, clock)); }
     finally { inspection.release(); }
-    assert.throws(() => f.admission.stoppedRestoreProjection(stagedPath, { ...restore }));
-    assert.throws(() => f.admission.stoppedRestoreProjection(join(f.stateRoot, `.restore-${randomUUID()}.sqlite.tmp`), restore));
-    capability = f.admission.stoppedRestoreProjection(stagedPath, restore);
-    assert.throws(() => AuthorityDatabase.openStoppedRestoreProjection(capability!, { ...options, path: f.path }, clock));
+    assert.throws(() => f.admission.stopped.stoppedRestoreProjection(stagedPath, { ...restore }));
+    assert.throws(() => f.admission.stopped.stoppedRestoreProjection(join(f.stateRoot, `.restore-${randomUUID()}.sqlite.tmp`), restore));
+    capability = f.admission.stopped.stoppedRestoreProjection(stagedPath, restore);
+    assert.throws(() => AuthorityDatabase.stopped.openStoppedRestoreProjection(capability!, { ...options, path: f.path }, clock));
     assert.equal(readFileSync(stagedPath).equals(before), true);
-    const database = AuthorityDatabase.openStoppedRestoreProjection(capability, options, clock);
+    const database = AuthorityDatabase.stopped.openStoppedRestoreProjection(capability, options, clock);
     assert.equal(database.getMeta().profileId, f.admission.profileBinding.profileId); database.close();
     restore.release();
-    assert.throws(() => AuthorityDatabase.openStoppedRestoreProjection(capability!, options, clock));
+    assert.throws(() => AuthorityDatabase.stopped.openStoppedRestoreProjection(capability!, options, clock));
   } finally { capability?.release(); restore.release(); await f.close(); }
 });
 

@@ -54,6 +54,14 @@ Sessions stays at the bottom across views. Its Settings gear opens the guarded S
 Toasts sit top centre, 12px from the top. Command recovery, bulk feedback,
 and the result feed sit above the Queue/Logs region and retain results when a target changes.
 
+The bottom-right corner label names what is running. The build stamps the branch and short commit
+into the page; a preview build takes the branch from its `--ref`. The backend serves
+`GET /api/v1/environment`: an installed runtime returns its profile, and a preview returns the seed
+scenario recorded in its store marker. Production and the staging and development copies show
+`<Profile> · <commit>`. A preview shows `<branch> · <commit> · Seeded · <scenario>`, so only
+seeded data carries the `Seeded` tag. A missing stamp shows Unknown environment. A failed read
+shows the failure notice in place of the label.
+
 The desktop canvas never changes into a phone layout. Queue stays beside Logs; below the minimum,
 the document scrolls. Theme/keyboard preferences are browser-owned, while served actor, clock,
 identity, status, and command results remain service facts.
@@ -184,7 +192,11 @@ show Previewing or Previewed, and read-only completions remain Verified. Line cl
 record; keyboard traversal follows the rendered order. Person Lookup members use their served outcome
 words. A line has no Retry control: the failed child's own Logs header uses its served action and
 revision, preserving pending and uncertain command recovery. The canonical OCR Review opens at
-the selected stable record through a lazy read; its source and fields use the existing read-only cards.
+the selected stable record through a lazy read. Its authority is the OCR run: the review is editable
+only while its served editing version matches the OCR run's own row revision in the loaded day, and
+every edit, discard and approval targets that run. The batch and the OCR row share one draft and
+command state for the run, so an unresolved save shows Check result in either place and blocks other
+mutations until it settles.
 
 Retained approved trees authenticate their recorded review, snapshot, member inputs and checkpoints
 without requiring today's execution fingerprint or a previously omitted optional record-ID association.
@@ -362,13 +374,29 @@ Records toggle uses the native record count. Fields and selection save through r
 commands; approval resolves the native gate with an immutable selected-record snapshot. Pending
 edits block approval. Stale, busy, retained-contract and approved authority cannot edit. An uncertain
 save retains its exact command and offers read-only Check result without sending it again. Local
-drafts and uncertainty survive panel remounts within the same person/client epoch. Conflicting drafts
+drafts and uncertainty survive panel remounts within the same person/client epoch. After Records closes,
+pending and remaining changes still save once the current day serves the matching row, and a confirmed
+save refreshes a stale row once unless the day changes first. Conflicting drafts
 remain visible until the operator discards them. Footer Discard and Ctrl+Z restore the exact prior
 selected set; deselecting every record alone leaves the editor open.
 
 Served OCR Logs expose failed-child Retry in the header. When changed record evidence invalidates
 earlier corrections or review choices, the existing warning banner names the source page and revision.
 The Records toggle opens the shared editor in the existing Logs body.
+
+### Emergency Contact filing
+
+A finished Emergency Contact batch with an unresolved OnBase filing shows **Done with a filing
+exception** in Queue. Each affected person has the Save result and a link to their current filing
+attempt in the same row. The filing's Logs show its failure or decision and link to earlier and
+current attempts, including attempts started on another day. An attempt opened on another day keeps
+its batch's workflow as the Queue scope.
+
+For the current filing, Logs show Retry when Relay can prove a committed Save and an eligible
+pre-Import failure after the batch settles. Legacy held joins retain in-flight Retry and their
+running Pause and Stop controls. An eligible queued or running post-finish retry has its own Stop
+in Logs. Review and uncertain Import open the filing's own decision. The batch keeps its recorded
+completion time and receipt.
 
 ## Notifications
 

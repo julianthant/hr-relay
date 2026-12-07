@@ -42,7 +42,7 @@ const retained = new Set<object>();
 export async function runStoppedUpgradeRetentionCase(input: { entry: "service" | "command"; workspace: string }): Promise<void> {
   const f = await createBoundProfileFixture({ pending: "storage", workspace: input.workspace });
   retained.add(f);
-  AuthorityDatabase.initializeProfile(f.admission, systemClock);
+  AuthorityDatabase.stopped.initializeProfile(f.admission, systemClock);
   const processLockRoot = join(f.workspace, rebuildRuntimeIsolation.processLockRoot);
   const before = fs.readFileSync(f.path);
   const injected = new Error("upgrade-snapshot-remove-refused");
@@ -56,13 +56,12 @@ export async function runStoppedUpgradeRetentionCase(input: { entry: "service" |
     if (this === f.lifetime) captured.operation = issued;
     return issued;
   };
-  const inspect = Object.getOwnPropertyDescriptors(AuthorityDatabase).inspectStoppedUpgrade.value;
-  assert.ok(inspect);
-  AuthorityDatabase.inspectStoppedUpgrade = function (this: typeof AuthorityDatabase, ...args) {
+  const inspect = AuthorityDatabase.stopped.inspectStoppedUpgrade; assert.ok(inspect);
+  Object.assign(AuthorityDatabase.stopped, { inspectStoppedUpgrade: (...args: Parameters<typeof inspect>) => {
     inspecting = true;
-    try { return inspect.apply(this, args); }
+    try { return inspect(...args); }
     finally { inspecting = false; }
-  };
+  } });
   fs.rmSync = (path, options) => {
     if (inspecting && typeof path === "string" && path.includes(`${sep}relay-readonly-authority-`)
       && (directory === undefined || directory === path)) {
@@ -146,9 +145,9 @@ export async function runStartupUpgradeRetentionCase(input: { scenario: string; 
   const keyPath = join(machineRoot, "machine", "credential-keys", `${profile.binding.profileId}.json`);
   const keyIdentity = fs.lstatSync(keyPath), keyBytes = fs.readFileSync(keyPath);
   const close = fs.closeSync, remove = fs.rmSync;
-  const fromLease = Object.getOwnPropertyDescriptors(RuntimeAdmission).fromInstallationLease.value; assert.ok(fromLease);
-  RuntimeAdmission.fromInstallationLease = function (this: typeof RuntimeAdmission, lease) {
-    const owner = fromLease.call(this, lease);
+  const fromLease = RuntimeAdmission.issue.fromInstallationLease;
+  RuntimeAdmission.issue.fromInstallationLease = lease => {
+    const owner = fromLease(lease);
     if (lease.mode === "exclusive") { acquisitions++; exclusive = owner; }
     return owner;
   };
@@ -161,20 +160,21 @@ export async function runStartupUpgradeRetentionCase(input: { scenario: string; 
     }
     retain.call(this, error);
   };
-  const inspect = Object.getOwnPropertyDescriptors(AuthorityDatabase).inspectStoppedUpgrade.value; assert.ok(inspect);
-  AuthorityDatabase.inspectStoppedUpgrade = function (this: typeof AuthorityDatabase, ...args) {
+  const inspect = AuthorityDatabase.stopped.inspectStoppedUpgrade; assert.ok(inspect);
+  const observeInspection: typeof inspect = (...args) => {
     phase = "service-inspection";
-    try { return inspect.apply(this, args); }
+    try { return inspect(...args); }
     catch (error) {
       if (chain(error).has(injected)) retainedAdmissions.add(args[0]);
       throw error;
     } finally { phase = undefined; }
   };
-  const inspectBinding = Object.getOwnPropertyDescriptors(AuthorityDatabase).inspectRegisteredPersonAtStartup.value; assert.ok(inspectBinding);
-  AuthorityDatabase.inspectRegisteredPersonAtStartup = function (this: typeof AuthorityDatabase, ...args) {
+  const inspectBinding = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup; assert.ok(inspectBinding);
+  const observeBinding: typeof inspectBinding = (...args) => {
     phase = "binding-inspection";
-    try { return inspectBinding.apply(this, args); } finally { phase = undefined; }
+    try { return inspectBinding(...args); } finally { phase = undefined; }
   };
+  Object.assign(AuthorityDatabase.stopped, { inspectStoppedUpgrade: observeInspection, inspectRegisteredPersonAtStartup: observeBinding });
   const begin = Object.getOwnPropertyDescriptors(RuntimeLifetimeLock.prototype).beginOfflineMaintenance.value; assert.ok(begin);
   RuntimeLifetimeLock.prototype.beginOfflineMaintenance = function (this: RuntimeLifetimeLock, path) {
     const result = begin.call(this, path); if (this === lifetime) operation = result; return result;

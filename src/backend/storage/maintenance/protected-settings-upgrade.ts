@@ -12,7 +12,7 @@ import { backupStoppedAuthority } from "./upgrade.js";
 
 export async function upgradeProtectedSettings(admission: RuntimeAdmission, browserClosure: ProfileBrowserClosure,
   operation: OfflineMaintenanceOperation, clock: Clock, processLockRoot: string, descriptors: readonly AnyWorkflowDescriptor[] = []): Promise<"current" | "upgraded"> {
-  admission.assertStoppedProtectedSettingsUpgrade();
+  admission.upgrade.assertStoppedProtectedSettingsUpgrade();
   const owner = createStoppedProtectedSettingsStore(admission), source = owner.read();
   if (source === undefined) throw new Error("protected-settings-upgrade-source-missing");
   const authenticated = inspectProtectedSettingsSource(source.value);
@@ -27,16 +27,16 @@ export async function upgradeProtectedSettings(admission: RuntimeAdmission, brow
   if (prior.record.revision !== source.revision || !Number.isSafeInteger(source.revision + 1)) throw new Error("protected-settings-upgrade-revision-mismatch");
   const closure = await prepareStoppedBackupClosure(browserClosure, admission, operation, clock, processLockRoot);
   const assertStopped = () => {
-    admission.assertStoppedProtectedSettingsUpgrade();
+    admission.upgrade.assertStoppedProtectedSettingsUpgrade();
     assertStoppedBackupClosure(closure, admission, operation);
   };
   const backed = await backupStoppedAuthority(closure, admission, admission.stateRoot, clock, processLockRoot, operation, "schema-migration");
   const manifest = backed.manifests.at(-1);
   if (manifest === undefined) throw new Error("protected-settings-upgrade-backup-missing");
-  await admission.qualifyStoppedProtectedSettingsUpgrade({ closure, operation, clock, processLockRoot,
+  await admission.upgrade.qualifyStoppedProtectedSettingsUpgrade({ closure, operation, clock, processLockRoot,
     backupManifestPath: join(admission.stateRoot, "backups", "authority", `${manifest.backupFileName}.manifest.json`) });
   assertStopped();
-  admission.assertStoppedProfileUpgrade(join(admission.stateRoot, "state.db"), processLockRoot);
+  admission.upgrade.assertStoppedProfileUpgrade(join(admission.stateRoot, "state.db"), processLockRoot);
   const result = await owner.convert(source, clock.now().toISOString());
   if (authenticateDocument(result.value).record.revision !== source.revision + 1) throw new Error("protected-settings-upgrade-readback-invalid");
   assertStopped();

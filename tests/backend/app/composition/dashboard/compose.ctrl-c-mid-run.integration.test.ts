@@ -11,11 +11,12 @@ import { executeSettingsCommand } from "../../../../../src/backend/runs/commands
 import { createSettingsApplicationExecutor } from "../../../../../src/backend/runs/commands/settings-service.js";
 import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
 import { StoppedAuthorityBackupManifestSchema } from "../../../../../src/backend/storage/sqlite/recovery-contracts.js";
-import { createQueueQueries } from "../../../../../src/dashboard/client/queries/queue-queries.js";
+import { subscribeDashboardDay } from "../../../../../src/dashboard/client/subscriptions/subscription.js";
 import { createDashboardTransport } from "../../../../../src/dashboard/client/transport.js";
 import { hostConfigFacts } from "../../../../../src/models/config/host-display.js";
 import { deriveSettingsPatchFingerprint, SETTINGS_SCHEMA_HASH } from "../../../../../src/models/config/settings.js";
 import { ApplicationLifecycleSchema } from "../../../../../src/models/dashboard/application-lifecycle.js";
+import type { DashboardDayWire } from "../../../../../src/models/dashboard/projection.js";
 import { StartPlanWireSchema } from "../../../../../src/models/dashboard/start-plan.js";
 import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { CommandResultSchema } from "../../../../../src/rules/commands/commands.js";
@@ -50,7 +51,7 @@ function pidAlive(pid: number): boolean {
   catch (error) { if (error instanceof Error && "code" in error && error.code === "ESRCH") return false; throw error; }
 }
 
-type DashboardFixtureMode = "stream-close" | "stream-close-unproved" | "stream-handoff" | "transport-close" | "worker-stop" | "unclaimed-worker" | "read-lane-stuck";
+type DashboardFixtureMode = "stream-close" | "stream-close-unproved" | "stream-handoff" | "transport-close" | "worker-stop" | "unclaimed-worker" | "read-lane-stuck" | "queue-day-get-overtaken";
 
 async function startDashboard(processGroup = false, fault?: DashboardFixtureMode, maxWorkers?: number, capturedAt?: string) {
   const f = await createBoundProfileFixture();
@@ -120,8 +121,6 @@ function verifiedShutdownBackup(stateRoot: string) {
   return manifest;
 }
 
-/** The dashboard process with one fixture worker whose first UCPath search holds on the barrier; Ctrl+C arrives while that run is inside its step.
- * Shutdown holds admission and pauses every live run before it stops the worker; the pause cancels the held step, so the run parks while its search is still pending. */
 async function interruptMidRun(emplIds: readonly string[]) {
   const { f, barrier, child, exited, markers, diagnostics, post, credential, output, lockPort } = await startDashboard(false, undefined, 1);
   const plan = StartPlanWireSchema.parse(await (await post("start-plans", { workflowId: "person-lookup", submissions: emplIds.map(emplId => ({ emplId })), dryRun: false }, credential)).json());
@@ -242,14 +241,20 @@ async function startIdleWorkers(post: Awaited<ReturnType<typeof startDashboard>>
 }
 
 it("an idle Person Lookup worker claims and starts a task within two seconds of admission", async () => {
-  const { f, barrier, child, exited, post, origin, credential, diagnostics } = await startDashboard();
+  const { f, barrier, child, exited, markers, post, origin, credential, diagnostics } = await startDashboard(false, "queue-day-get-overtaken");
   const headers = { "x-relay-session": credential };
-  const day = localDatePart(systemClock.now());
-  const stream = await fetch(`${origin}/events/v1?topics=dashboard-day:${day}`, { headers });
+  let queue: DashboardDayWire | undefined;
+  let streamStatus: number | undefined;
+  let streamFailure: Error | undefined;
+  let stream: { close(): void } | undefined;
+  const transport = createDashboardTransport({ baseUrl: origin, profileHeaders: () => headers, async fetchImpl(url, init) {
+    const response = await fetch(url, init);
+    streamStatus = response.status;
+    return response;
+  } });
   try {
     using dashboard = new DatabaseSync(join(f.stateRoot, "dashboard.db"), { readOnly: true });
     using timeline = new DatabaseSync(join(f.stateRoot, "timeline.db"), { readOnly: true });
-    assert.equal(stream.status, 200);
     const plan = StartPlanWireSchema.parse(await (await post("start-plans", {
       workflowId: "person-lookup", submissions: [{ emplId: EXECUTOR_EID }], dryRun: false,
     }, credential)).json());
@@ -273,7 +278,20 @@ it("an idle Person Lookup worker claims and starts a task within two seconds of 
       const instant = milestone.get(run.runId, kind, kind)?.instant;
       return typeof instant === "string" ? instant : undefined;
     };
-    const firstTask = await until(() => at("span.started"), "the first task span", diagnostics, 40_000);
+    const status = () => queue?.queueSurfaces.find(row => row.runId === run.runId)?.status;
+    const observeQueue = (queuedAt: string) => subscribeDashboardDay({
+      day: localDatePart(new Date(queuedAt)), transport,
+      onDay: value => { queue = value; },
+      onState: state => { if (state.state === "stopped" && state.error !== undefined) streamFailure = state.error; },
+      schedule: () => { streamFailure = new Error("Queue day stream requested a reconnect"); return () => undefined; },
+    });
+    const firstTask = await until(() => {
+      if (streamFailure !== undefined) throw streamFailure;
+      if (streamStatus !== undefined) assert.equal(streamStatus, 200);
+      const queuedAt = at("run.queued");
+      if (stream === undefined && queuedAt !== undefined && markers().some(name => name.startsWith("entered-"))) stream = observeQueue(queuedAt);
+      return status() === "running" ? at("span.started") : undefined;
+    }, "the held first task and running Queue row", diagnostics, 40_000);
     const queued = at("run.queued"), claimed = at("run.claimed");
     assert.ok(queued !== undefined && claimed !== undefined);
     const claimMs = Date.parse(claimed) - Date.parse(queued);
@@ -281,12 +299,11 @@ it("an idle Person Lookup worker claims and starts a task within two seconds of 
     const timing = JSON.stringify({ queued, claimed, firstTask, claimMs, firstTaskMs });
     assert.ok(0 <= claimMs && claimMs <= firstTaskMs && firstTaskMs <= 2_000, timing);
 
-    const queueQueries = createQueueQueries(createDashboardTransport({ baseUrl: origin, profileHeaders: () => headers }));
-    const queue = await queueQueries.dashboardDay(localDatePart(new Date(queued)));
-    assert.equal(queue.queueSurfaces.find(row => row.runId === run.runId)?.status, "running", timing);
+    assert.equal(streamStatus, 200, timing);
+    assert.equal(status(), "running", timing);
     process.stdout.write(`Person Lookup startup ${timing}\n`);
   } finally {
-    await stream.body?.cancel();
+    stream?.close();
     writeFileSync(join(barrier, "release"), "");
     child.kill("SIGINT");
     assert.deepEqual(await exited, { code: 0, signal: null }, diagnostics());
@@ -304,7 +321,6 @@ it.skipIf(process.platform === "win32")("one terminal SIGINT drains two idle wor
     const idle = dashboard.prepare("SELECT count(DISTINCT worker_id) AS count FROM debug_events WHERE json_extract(payload_json,'$.payload.event.reason')='worker-idle'");
     await until(() => idle.get()?.count === 2 || undefined, "both workers to finish their empty claims", diagnostics, 20_000);
   }
-  // Model a busy dashboard whose workers finish handling the terminal interrupt first.
   process.kill(child.pid, "SIGSTOP");
   try {
     process.kill(-child.pid, "SIGINT");

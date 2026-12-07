@@ -9,6 +9,7 @@ import sources from "../../../config/dashboard-workflow-sources.json" with { typ
 import { seedScenarios } from "../../../scripts/seeds/scenarios.js";
 import { WORKFLOW_MODULES } from "../../../src/backend/app/registries/workflow-registry.js";
 import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../src/models/config/dashboard-workflow-sources.js";
+import { DashboardEnvironmentSchema } from "../../../src/models/dashboard/environment.js";
 import { RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
 import { scenarioProbePath } from "./scenario-probe.js";
 
@@ -22,6 +23,7 @@ const DisplayNameSchema = z.discriminatedUnion("state", [
 const ReadbackSchema = z.strictObject({
   rows: z.array(z.strictObject({ runId: z.string(), workflowId: z.string(), status: z.string(), displayName: DisplayNameSchema })),
   workbooks: z.array(z.string()), messageKinds: z.array(z.string()), notices: z.array(z.unknown()),
+  marker: z.string(), environment: DashboardEnvironmentSchema,
 });
 
 async function seedAndRead(name: string) {
@@ -38,7 +40,9 @@ async function seedAndRead(name: string) {
 
 it.each(Object.keys(seedScenarios))("seeds the %s scenario and reads it through the dashboard backend", async name => {
   expect(Object.keys(seedScenarios).sort()).toEqual(["empty", "everyday", "needs-you"]);
-  const { rows, workbooks, messageKinds, notices } = await seedAndRead(name);
+  const { rows, workbooks, messageKinds, notices, marker, environment } = await seedAndRead(name);
+  expect(marker).toBe(name);
+  expect(environment).toEqual({ kind: "installed", profile: "development" });
   if (name === "empty") {
     expect({ rows, workbooks, messageKinds, notices }).toEqual({ rows: [], workbooks: [], messageKinds: [], notices: [] });
   } else if (name === "everyday") {

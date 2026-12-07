@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import type { KeyObject } from "node:crypto";
-import { constants, createWriteStream } from "node:fs";
+import { constants, createWriteStream, rmSync } from "node:fs";
 import { access, lstat, mkdtemp, realpath, rm } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -30,6 +30,7 @@ export interface StagedMacUpdate {
 
 export class MacUpdateLocationError extends Error {}
 export class ReleaseUnavailableError extends Error {}
+export class MacStageCleanupError extends AggregateError {}
 
 export function macBundleExecutable(bundle: string): string {
   return join(bundle, "Contents", "MacOS", "Relay");
@@ -37,6 +38,13 @@ export function macBundleExecutable(bundle: string): string {
 
 export function stagedMacBundle(directory: string): string {
   return join(directory, BUNDLE_NAME);
+}
+
+export function removeMacStage(directory: string): void {
+  const noAsar = process.noAsar;
+  process.noAsar = true;
+  try { rmSync(directory, { recursive: true, force: true }); }
+  finally { process.noAsar = noAsar; }
 }
 
 async function plistValue(bundle: string, key: string, signal?: AbortSignal): Promise<string> {
@@ -163,7 +171,8 @@ export async function prepareMacUpdate({ installedBundle, installedVersion, arch
     await rm(archive);
     return { installedBundle, directory, version: verified.version };
   } catch (error) {
-    await rm(directory, { recursive: true, force: true });
+    try { removeMacStage(directory); }
+    catch (cleanup) { throw new MacStageCleanupError([error, cleanup], `The Mac update stage ${directory} could not be removed: ${String(cleanup)}`); }
     throw error;
   }
 }

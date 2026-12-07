@@ -1,7 +1,8 @@
 const STOPPED = "src/backend/storage/sqlite/authority-database/";
 
 export const STOPPED_AUTHORITY_SQL = {
-  [`${STOPPED}native-open.ts`]: { reason: "Proves and repairs the opened authority metadata.", tables: { database_states: 2 } },
+  [`${STOPPED}assistant-repository-binding.ts`]: { reason: "Reads the admitted profile identity for assistant repositories.", tables: { database_states: 1 } },
+  [`${STOPPED}native-open.ts`]: { reason: "Proves the opened authority binding.", tables: { database_states: 2 } },
   [`${STOPPED}native-schema.ts`]: { reason: "Initializes authority metadata and seals the migration journal.", tables: { database_states: 1, database_upgrades: 1 } },
   [`${STOPPED}native-rows.ts`]: {
     reason: "Decodes and writes native records through the statement cache.",
@@ -51,11 +52,6 @@ export const STOPPED_AUTHORITY_SQL = {
   [`${STOPPED}read-only-inspections.ts`]: {
     reason: "Reads a diagnosed run's failure causes from the read-only timeline snapshot.",
     tables: { run_failures: 1 },
-  },
-  [`${STOPPED}recovery-evidence-inspections.ts`]: {
-    reason: "Reads timeline, write-attempt, run and deleted-run evidence from read-only and preserved snapshots.",
-    tables: { deleted_runs: 1, run_evidence: 3, runs: 1, write_attempts: 2 },
-    dynamic: "2d40bd047130893245b7feb672e2124abf5ffef3dd16fe6f204c2d2d9fc04909",
   },
   [`${STOPPED}registered-person-startup.ts`]: {
     reason: "Invalidates the missing search projection before rebuilding it under stopped custody.",

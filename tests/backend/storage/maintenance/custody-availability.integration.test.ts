@@ -111,7 +111,7 @@ it("refuses a Windows backup before publishing or capturing source data", async 
   try {
     const unknown = parkedUnknown(database, f.path, f.stateRoot);
     const before = files(f.stateRoot), directory = join(f.stateRoot, "backups", "authority");
-    const request = new AuthorityBackupService(f.admission, database, { directory }, clock);
+    const request = new AuthorityBackupService(f.admission, database.backup, { directory }, clock);
     let failure: unknown;
     try { await request.request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration }); }
     catch (error) { failure = error; }
@@ -130,7 +130,7 @@ for (const platform of ["darwin", "linux"]) it(`preserves successful backup beha
     undefined, undefined, undefined, boundProfileCredentials(f.admission));
   try {
     const directory = join(f.stateRoot, "backups", "authority");
-    const result = await new AuthorityBackupService(f.admission, database, { directory }, clock)
+    const result = await new AuthorityBackupService(f.admission, database.backup, { directory }, clock)
       .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
     assert.equal(result.manifests.length, 1);
     assert.ok(result.manifests[0]);
@@ -147,7 +147,7 @@ it("refuses a readable Windows restore before retaining suspect copies or changi
   try {
     const unknown = parkedUnknown(database, f.path, f.stateRoot);
     const directory = join(f.stateRoot, "backups", "authority");
-    const backup = await new AuthorityBackupService(f.admission, database, { directory }, clock)
+    const backup = await new AuthorityBackupService(f.admission, database.backup, { directory }, clock)
       .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
     database.close();
     const manifest = backup.manifests[0]; assert.ok(manifest);
@@ -156,9 +156,9 @@ it("refuses a readable Windows restore before retaining suspect copies or changi
       authorityPath: f.path, suspectDirectory: join(f.stateRoot, "backups", "suspects"), busyTimeoutMs: 250,
       processLockRoot: join(f.workspace, rebuildRuntimeIsolation.processLockRoot),
     }, async (path, restoreOperation) => {
-      const staged = f.admission.stoppedRestoreProjection(path, restoreOperation);
+      const staged = f.admission.stopped.stoppedRestoreProjection(path, restoreOperation);
       try {
-        const copy = AuthorityDatabase.openStoppedRestoreProjection(staged, { path, busyTimeoutMs: 250, migrationOwner: "restore-refusal-projection" }, clock);
+        const copy = AuthorityDatabase.stopped.openStoppedRestoreProjection(staged, { path, busyTimeoutMs: 250, migrationOwner: "restore-refusal-projection" }, clock);
         copy.close();
       } finally { staged.release(); }
     }, clock, undefined, boundProfileCredentials(f.admission));
@@ -185,7 +185,7 @@ it("preserves a pending Windows backup retirement before any backup is unlinked"
     undefined, undefined, undefined, boundProfileCredentials(f.admission));
   try {
     const directory = join(f.stateRoot, "backups", "authority");
-    const service = new AuthorityBackupService(f.admission, database, { directory, purpose: "clean-shutdown" }, clock);
+    const service = new AuthorityBackupService(f.admission, database.backup, { directory, purpose: "clean-shutdown" }, clock);
     for (let index = 0; index < 4; index++) {
       clock.advanceWall(1000);
       await service.request({ trigger: "graceful-drain", requiredGeneration: database.getMeta().authorityGeneration });
@@ -268,7 +268,7 @@ for (const kind of ["aggregate-close", "unproved-native-close", "runtime-custody
         } else fault = vi.spyOn(AuthorityBackupService.prototype, "request").mockRejectedValue(failure);
         take?.(); await application.stop();
       },
-    }), error => error instanceof Error && error.message.startsWith('exit 1: {"code":"RUNTIME_CUSTODY_UNCERTAIN","causes":[{"name":"RuntimeCustodyUncertainError"'));
+    }), error => { assert.ok(error instanceof Error); const match = /^exit (\d+): (.*)$/su.exec(error.message); assert.ok(match !== null); assert.equal(match[1], "1"); const record: unknown = JSON.parse(String(match[2])); assert.ok(typeof record === "object" && record !== null); assert.equal(Reflect.get(record, "code"), "RUNTIME_CUSTODY_UNCERTAIN"); const causes: unknown = Reflect.get(record, "causes"); assert.ok(Array.isArray(causes)); const first: unknown = causes[0]; assert.ok(typeof first === "object" && first !== null); assert.equal(Reflect.get(first, "name"), "RuntimeCustodyUncertainError"); return true; });
     f.lifetime.assertHeld();
     assert.equal(existsSync(join(f.stateRoot, "backups", "authority")), false);
   } finally { stderr.mockRestore(); fault?.mockRestore(); await f.close(); }
@@ -280,7 +280,7 @@ for (const pending of [undefined, "storage"] as const) it(`keeps Windows current
   try {
     await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock);
     if (pending !== undefined) await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock);
-    const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+    const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     try { machine.assertLive(); } finally { machine.release(); }
     assert.equal(existsSync(join(f.stateRoot, "backups", "authority")), false);
   } finally { await f.close(); }
@@ -359,7 +359,7 @@ it.each([14, 19] as const)("refuses a Windows registered-profile schema %s upgra
 it("refuses Windows flat-store migration before hashing the legacy source", async () => {
   host.platform = "linux";
   const f = await createHistoricalFlatProfileFixture({ unknownWrite: true });
-  const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+  const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
   const before = files(f.workspace), open = nativeFs.openSync;
   let sourceOpens = 0;
   const observed = vi.spyOn(nativeFs, "openSync").mockImplementation((...args) => {
@@ -370,7 +370,7 @@ it("refuses Windows flat-store migration before hashing the legacy source", asyn
   try {
     host.platform = "win32";
     let failure: unknown;
-    try { await machine.startCleanFlatStore(profileBrowserClosure); } catch (error) { failure = error; }
+    try { await machine.stopped.startCleanFlatStore(profileBrowserClosure); } catch (error) { failure = error; }
     assert.equal(sourceOpens, 0, "flat-store refusal must precede source capture, including UNKNOWN receipts");
     observed.mockRestore(); syncBuiltinESMExports();
     assert.deepEqual(files(f.workspace), before);
@@ -476,7 +476,7 @@ it("refuses direct Windows backup source opening and native export before source
     let source: ReturnType<typeof openAuthorityBackupSourceReadOnly> | undefined, sourceFailure: unknown, exportFailure: unknown;
     try { source = openAuthorityBackupSourceReadOnly(f.admission, f.path); } catch (error) { sourceFailure = error; }
     source?.close();
-    try { await database.onlineBackupTo(join(f.stateRoot, "direct-backup.sqlite")); } catch (error) { exportFailure = error; }
+    try { await database.backup.onlineBackupTo(join(f.stateRoot, "direct-backup.sqlite")); } catch (error) { exportFailure = error; }
     assert.equal(sourceCaptures, 0, "direct backup source opening must refuse before isolated source capture");
     assert.equal(sourceOpens, 0, "direct backup APIs must refuse before opening source bytes");
     observed.mockRestore(); childCapture.mockRestore(); syncBuiltinESMExports();
@@ -492,7 +492,7 @@ it("refuses startup Windows backup retirement before repair admission captures p
   const directory = join(f.stateRoot, "backups", "authority");
   const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "startup-retirement-refusal" }, clock,
     undefined, undefined, undefined, boundProfileCredentials(f.admission));
-  const service = new AuthorityBackupService(f.admission, database, { directory, purpose: "clean-shutdown" }, clock);
+  const service = new AuthorityBackupService(f.admission, database.backup, { directory, purpose: "clean-shutdown" }, clock);
   try {
     for (let index = 0; index < 4; index++) {
       clock.advanceWall(1000); await service.request({ trigger: "graceful-drain", requiredGeneration: database.getMeta().authorityGeneration });
@@ -537,7 +537,7 @@ it("keeps the POSIX startup refusal for an unowned backup retirement marker", as
   const directory = join(f.stateRoot, "backups", "authority");
   const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "startup-unowned-retirement" }, clock,
     undefined, undefined, undefined, boundProfileCredentials(f.admission));
-  const service = new AuthorityBackupService(f.admission, database, { directory, purpose: "clean-shutdown" }, clock);
+  const service = new AuthorityBackupService(f.admission, database.backup, { directory, purpose: "clean-shutdown" }, clock);
   try { clock.advanceWall(1000); await service.request({ trigger: "graceful-drain", requiredGeneration: database.getMeta().authorityGeneration }); }
   finally { database.close(); }
   writeFileSync(join(directory, "foreign.manifest.json.retiring"), "{}", { mode: 0o600 });
@@ -582,7 +582,7 @@ it("refuses automatic Windows restore before repair admission captures an unsupp
 for (const kind of ["backup admission", "restore context"] as const) it(`refuses direct Windows ${kind} before payload capture`, async () => {
   host.platform = "linux";
   const f = await createBoundProfileFixture(), profileId = f.admission.profileBinding.profileId;
-  const operation = f.admission.machine.acquireOfflineMaintenance(), stopped = f.admission.forStoppedMaintenance(operation);
+  const operation = f.admission.machine.acquireOfflineMaintenance(), stopped = f.admission.stopped.forStoppedMaintenance(operation);
   const before = files(f.workspace), spawn = children.spawnSync, open = nativeFs.openSync;
   const keyPath = join(f.machine.stateRoot, "machine", "credential-keys", `${profileId}.json`);
   let captures = 0, credentialOpens = 0, backup: RuntimeAdmission | undefined;
@@ -619,7 +619,7 @@ for (const kind of ["newest restore", "stopped backup"] as const) it(`refuses Wi
   const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "early-derived-owner" }, clock,
     undefined, undefined, undefined, boundProfileCredentials(f.admission));
   try {
-    await new AuthorityBackupService(f.admission, database, { directory: join(f.stateRoot, "backups", "authority") }, clock)
+    await new AuthorityBackupService(f.admission, database.backup, { directory: join(f.stateRoot, "backups", "authority") }, clock)
       .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
   } finally { database.close(); }
   const operation = f.admission.machine.acquireOfflineMaintenance();
@@ -651,7 +651,7 @@ for (const json of [false, true]) it(`reports canonical Windows custody refusal 
   host.platform = "linux";
   const f = await createHistoricalIncompleteProfileFixture();
   writeStoppedProfileControlPredecessor(f, 1);
-  const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+  const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
   const before = files(f.workspace);
   try {
     host.platform = "win32";
@@ -671,7 +671,7 @@ for (const json of [false, true]) it(`reports canonical Windows custody refusal 
 it("keeps the current Windows machine-control command a no-work success", async () => {
   const f = await createBoundProfileFixture();
   f.admission.release(); f.machine.release();
-  const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+  const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
   const before = files(f.workspace);
   try {
     const result = await composeStorageCommand(rebuildRuntimeIsolation, ["upgrade", "--machine-control", "--json"], clock, f.workspace, machine);

@@ -110,9 +110,9 @@ async function stoppedFixture(archivedAuthorityVersion?: 6 | 7 | 8 | typeof CURR
   const f = await createHistoricalIncompleteProfileFixture({ ...(archivedAuthorityVersion === undefined ? {} : { archivedAuthorityVersion }),
     ...(archivedAuthorityCopy === undefined ? {} : { archivedAuthorityCopy }) }), clock = manualClock(new Date("2026-11-01T12:00:00.000Z"));
   const held: { f: typeof f; owners: unknown[] } = { f, owners: [] }; heldStoppedInventories.add(held);
-  const maintenance = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime); held.owners.push(maintenance);
+  const maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime); held.owners.push(maintenance);
   const control = maintenance.machine.beginStoppedMachineControlUpgrade(maintenance.machine.maintenanceOperation()), claim = control.profileInventory(f.profileId);
-  const source = RuntimeAdmission.forStoppedControlInventory(claim), inventories: ReturnType<typeof composeStoppedControlCredentialInventory>[] = [];
+  const source = RuntimeAdmission.issue.forStoppedControlInventory(claim), inventories: ReturnType<typeof composeStoppedControlCredentialInventory>[] = [];
   held.owners.push(control, source, inventories);
   let uncertain: unknown;
   const guarded = <T>(read: () => T): T => {
@@ -251,7 +251,7 @@ it.each(["dashboard.db", "timeline.db-journal"])("refuses a credential copy in l
 for (const mutation of ["forged-source-version", "missing-source-table", "extra-source-table"] as const) it(`rejects ${mutation} before accepting a backup into credential inventory`, async () => {
   const f = await fixture();
   try {
-    const report = await new AuthorityBackupService(f.admission, f.context.database,
+    const report = await new AuthorityBackupService(f.admission, f.context.database.backup,
       { directory: join(f.stateRoot, "backups", "authority") }, f.clock).request({ trigger: "schema-migration", requiredGeneration: f.context.database.getMeta().authorityGeneration });
     const manifest = report.manifests[0]; assert.ok(manifest);
     const path = join(f.stateRoot, "backups", "authority", manifest.backupFileName);
@@ -339,7 +339,7 @@ for (const content of ["clean", "escaped-key", "escaped-shadowed", "key-material
   try {
     const worker = { workerId: f.context.database.withAuthorityTransaction(repositories =>
       admitFixtureSlot(repositories, "person-lookup", 1, f.clock.now().toISOString()).workerId) };
-    const custody = f.context.database.readProfileResourceCustody(), slot = custody.slots[0], config = custody.configSnapshots[0];
+    const custody = f.context.database.custody.readProfileResourceCustody(), slot = custody.slots[0], config = custody.configSnapshots[0];
     assert.ok(slot); assert.ok(config);
     const directory = workerProfileDirectory({ profileRoot: config.config.paths.browserProfileRoot, slotOrdinal: slot.ordinal, system: "crm" });
     await createBrowserRoots(f.admission).probe({ profileId: f.admission.profileBinding.profileId,
@@ -383,8 +383,8 @@ it("reads the upgrade authority a fixed number of times per stopped enumeration 
   try {
     await f.context.account.close(); f.context.database.close(); f.admission.release();
     restore = f.machine.machine.acquireOfflineMaintenance();
-    stopped = await f.machine.forStoppedProfileUpgrade(profileBrowserClosure, profileId, restore, f.clock, { primaryDisplay: null });
-    const admission = stopped, facts = AuthorityDatabase.readProfileMaintenanceInventory(admission);
+    stopped = await f.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, profileId, restore, f.clock, { primaryDisplay: null });
+    const admission = stopped, facts = AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission);
     const keychainReads = () => {
       const spy = vi.spyOn(FakeKeyringEntry.prototype, "getPassword");
       try { const { identities } = enumerateProfileCredentialMembership(admission, facts, join(f.stateRoot, "browsers"), profileBrowserClosure); return { reads: spy.mock.calls.length, paths: identities.length }; }

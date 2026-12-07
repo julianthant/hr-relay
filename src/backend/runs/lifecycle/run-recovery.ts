@@ -42,7 +42,7 @@ import type {
 
 type RecoveryDependencies = Pick<RunRecordServiceDependencies,
   "clock" | "ids" | "admitQueuedRun" | "publishQueued" | "resolveDescriptor"> & {
-  readonly database: Pick<AuthorityDatabase, "authority" | "evidenceSchemaHash" | "withAuthorityTransaction">;
+  readonly database: Pick<AuthorityDatabase, "authority" | "withAuthorityTransaction"> & Readonly<{ runLifecycle: Pick<AuthorityDatabase["runLifecycle"], "evidenceSchemaHash"> }>;
 };
 type RecoveryPort = Pick<RunRecordOperationPort,
   "read" | "inspectJournal" | "recordJournal" | "replayRun" | "transitionRun" | "enqueue" | "pause">;
@@ -175,7 +175,7 @@ export function retry(
       return refused({ reason: "schema-mismatch", digest: run.envelope.contractFingerprint });
     }
     if (!runRuntimeMatches(dependencies.database.authority, request.runtimeConfig)) return refused({ reason: "runtime-stale" });
-    const continuation = delegation === undefined || delegation.scope !== undefined ? undefined : planDelegatedRetry(repositories, descriptor, run, delegation.source.commandId, undefined, dependencies.database.evidenceSchemaHash?.bind(dependencies.database)).continuation;
+    const continuation = delegation === undefined || delegation.scope !== undefined ? undefined : planDelegatedRetry(repositories, descriptor, run, delegation.source.commandId, undefined, dependencies.database.runLifecycle.evidenceSchemaHash.bind(dependencies.database.runLifecycle)).continuation;
     return enqueueSuccessorAttempt(dependencies, port, repositories, run, descriptor, {
       kind: "retry", command: journal.command, delegation, continuation, appVersion: request.appVersion, publication,
     });
@@ -226,8 +226,8 @@ export function recover(
     }
     if (!runRuntimeMatches(dependencies.database.authority, request.runtimeConfig)) return refused({ reason: "runtime-stale" });
     if (request.runtimeConfig.configFingerprint !== run.envelope.configFingerprint) return refused({ reason: "runtime-stale" });
-    const plan = request.continuationOwner === undefined ? planRunRecovery(repositories, descriptor, run, request.sourceCommandId, dependencies.database.evidenceSchemaHash?.bind(dependencies.database))
-      : planDelegatedRetry(repositories, descriptor, run, request.sourceCommandId, request.continuationOwner, dependencies.database.evidenceSchemaHash?.bind(dependencies.database));
+    const plan = request.continuationOwner === undefined ? planRunRecovery(repositories, descriptor, run, request.sourceCommandId, dependencies.database.runLifecycle.evidenceSchemaHash.bind(dependencies.database.runLifecycle))
+      : planDelegatedRetry(repositories, descriptor, run, request.sourceCommandId, request.continuationOwner, dependencies.database.runLifecycle.evidenceSchemaHash.bind(dependencies.database.runLifecycle));
     assertOcrRecoverySnapshotCurrent(repositories, port, run, workflowId => dependencies.resolveDescriptor?.(workflowId));
     return enqueueSuccessorAttempt(dependencies, port, repositories, run, descriptor, {
       kind: "recover", command: journal.command, delegation, continuation: plan.continuation,
@@ -283,7 +283,7 @@ function enqueueSuccessorAttempt(
     ...(appVersion === undefined ? {} : { appVersion }),
     version: 1, createdAt: now, updatedAt: now,
   });
-  dependencies.admitQueuedRun?.(next);
+  if (next.envelope.parent === undefined) dependencies.admitQueuedRun?.(next);
   port.enqueue(repositories, next);
   recordAdmission(repositories, next, publication);
   port.recordJournal(repositories, command, journalRun(next));
@@ -354,7 +354,6 @@ export function recordAdmission(repositories: AuthorityRepositories, run: RunRec
   });
 }
 
-/** A root run is approved under the current build; a delegated child carries its parent's approval. */
 export function approvalBuildId(repositories: AuthorityRepositories, parent: RunRecord["envelope"]["parent"]): Fingerprint {
   if (parent === undefined) return currentBuildId();
   const owner = repositories.runs.get(parent.runId);

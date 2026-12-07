@@ -39,13 +39,13 @@ type OpenOptions = z.infer<typeof AuthorityDatabaseOptionsSchema>;
 
 function mutationAdmission(admission: RuntimeAdmission, purpose: NativeOpenPurpose, path: string): () => void {
   return purpose === "stopped-startup-recovery" ? () => admission.profiles.assertStoppedStartupRecoveryDatabase(path)
-    : purpose === "stopped-layout-target" ? () => admission.assertFixedLayoutDatabase(path)
+    : purpose === "stopped-layout-target" ? () => admission.stopped.assertFixedLayoutDatabase(path)
     : purpose === "stopped-layout-source" ? () => { throw new Error("fixed-layout-source-read-only-required"); }
     : purpose === "ordinary" ? () => admission.assertWritable()
     : purpose === "profile-initialization" || purpose === "profile-onboarding-debug" ? () => admission.checks.assertProfileInitialization()
-    : purpose === "stopped-restore-projection" ? () => admission.assertStoppedRestoreProjection(path)
-    : purpose === "stopped-span-root-repair" ? () => admission.assertStoppedProfile(admission.machine.maintenanceOperation())
-    : purpose === "stopped-logout-settlement" ? () => { admission.assertPendingLogoutSettlementDatabase(path); }
+    : purpose === "stopped-restore-projection" ? () => admission.stopped.assertStoppedRestoreProjection(path)
+    : purpose === "stopped-span-root-repair" ? () => admission.stopped.assertStoppedProfile(admission.machine.maintenanceOperation())
+    : purpose === "stopped-logout-settlement" ? () => { admission.logout.assertPendingLogoutSettlementDatabase(path); }
     : () => { throw new Error("profile-logout-inspection-read-only-required"); };
 }
 
@@ -54,12 +54,12 @@ function admitPath(admission: RuntimeAdmission, purpose: NativeOpenPurpose, opti
   else if (purpose === "stopped-layout-source") {
     if (options.openMode === "read-write") throw new Error("fixed-layout-source-read-only-required");
     admission.checks.assertReadOnlyAuthorityDatabase(options.path);
-  } else if (purpose === "stopped-layout-target") admission.assertFixedLayoutDatabase(options.path);
+  } else if (purpose === "stopped-layout-target") admission.stopped.assertFixedLayoutDatabase(options.path);
   else if (purpose === "stopped-logout-inspection") {
     if (options.openMode === "read-write") throw new Error("profile-logout-inspection-read-only-required");
-    admission.assertPendingLogoutInspectionDatabase(options.path);
+    admission.logout.assertPendingLogoutInspectionDatabase(options.path);
   } else if (purpose === "stopped-logout-settlement") {
-    const operation = admission.assertPendingLogoutSettlementDatabase(options.path);
+    const operation = admission.logout.assertPendingLogoutSettlementDatabase(options.path);
     if (operation.settlement?.phase === "done" && options.openMode === "read-write") throw new Error("profile-logout-settlement-already-done");
   } else if (purpose === "stopped-span-root-repair") admission.checks.assertReadOnlyAuthorityDatabase(options.path);
   else admission.checks.assertAuthorityDatabase(options.path);
@@ -179,7 +179,6 @@ function configureConnection(handle: NativeHandle, existingVersion: number | und
   if (!existed && purpose !== "stopped-restore-projection" && existingVersion === undefined) runMigrations(database, admission, clock);
   configureWritableConnection(database, options.busyTimeoutMs);
   if (options.checkpointOwner === "dashboard-navigation") holdCheckpointCustody();
-  if (existed && purpose === "ordinary" && existingVersion === undefined) runMigrations(database, admission, clock);
 }
 
 type FinishOpenOptions = { clock: Clock; laneImage?: ReadLaneImage; holdCheckpointCustody: () => void };

@@ -53,7 +53,7 @@ it("SQLite backup, stopped upgrade and restore leave the current token authority
     const database = AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "account-maintenance" },
       clock, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
     try {
-      const backup = await new AuthorityBackupService(profile.admission, database, { directory: backupDirectory }, clock).request({
+      const backup = await new AuthorityBackupService(profile.admission, database.backup, { directory: backupDirectory }, clock).request({
         trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
       const latest = backup.manifests.at(-1); assert.ok(latest);
       const name = latest.backupFileName;
@@ -71,7 +71,7 @@ it("SQLite backup, stopped upgrade and restore leave the current token authority
     const damagedBytes = readFileSync(profile.path);
     const detachedRoot = realpathSync(mkdtempSync(join(tmpdir(), "standalone-restore-context-")));
     const detachedArtifacts = join(detachedRoot, "artifacts"); mkdirSync(detachedArtifacts, { mode: 0o700 });
-    const detached = RuntimeAdmission.syntheticRoots(detachedRoot, detachedArtifacts);
+    const detached = RuntimeAdmission.issue.syntheticRoots(detachedRoot, detachedArtifacts);
     try {
       await withOfflineMaintenance(previous, operation => assert.rejects(restoreNewestPersonBackup(detached, operation, clock), {
         message: "runtime-admission: exclusive installation authority required",

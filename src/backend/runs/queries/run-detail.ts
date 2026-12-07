@@ -12,8 +12,7 @@ import { serveRunProjection, type ServedRunProjection } from "../projections/ser
 import { buildRunGate } from "./run-detail/gate-park.js";
 import { projectTypedSteps, type TypedStepView } from "./run-detail/typed-values.js";
 import { readRunCaptureAvailability } from "./run-captures.js";
-import { ocrChildRetryAvailable } from "../lifecycle/ocr-review-authority.js";
-import { aggregateMemberRetryAvailable } from "./run-retry.js";
+import { childRunControls } from "./emergency-contact-filing-presentation.js";
 import { endedUnfinished, hostedOcrRun, offeredOcrReview } from "./ocr-record-members.js";
 import {
   RunDetailWireSchema,
@@ -457,22 +456,21 @@ export function buildRunDetail(
       id => canonical.descriptors.resolve(id));
   });
   const reviewAvailable = review !== undefined;
-  const childRetry = descriptorView === undefined || canonical === undefined || !(ocrChildRetryAvailable(canonical.database.authority, canonical.reader, authority,
-      workflowId => canonical.descriptors.resolve(workflowId)) || aggregateMemberRetryAvailable(canonical.database.authority, canonical.reader, authority,
-      workflowId => canonical.descriptors.resolve(workflowId))) ? undefined : {
+  const { filingAttempts, retryAvailable } = childRunControls(descriptorView === undefined ? undefined : canonical, authority);
+  const childRetry = retryAvailable ? {
     key: "retry-child", label: "Retry", kind: "command", command: "retry", expectedVersion: authority.version,
     intent: "neutral", icon: "retry", placement: ["banner"],
-  };
+  } : undefined;
   const surface = deps.projection.queueSurface(runId);
   const admission = deps.projection.admission(authority);
-  const decision = runLevelDecision({ status, childRetryKey: childRetry?.key, paused: surface?.pauseControl?.state === "paused",
+  const decision = runLevelDecision({ status, childRetryKey: filingAttempts === undefined ? childRetry?.key : undefined, paused: surface?.pauseControl?.state === "paused",
     stalled: lifecycle.state === "terminal" && lifecycle.outcome === "interrupted", rowActions: surface?.actions });
   return serveRunProjection(RunDetailWireSchema, {
     runId,
     rowRevision: authority.version,
     ...(review === undefined ? {} : { ocrRecordCount: review.revision.records.length }),
     ...(review === undefined || review.invalidatedCorrections.length === 0 ? {} : { ocrReviewChanges: review.invalidatedCorrections }),
-    ...(childRetry === undefined ? {} : { childRetry }),
+    ...(childRetry === undefined ? {} : { childRetry }), ...(filingAttempts === undefined ? {} : { filingAttempts }),
     ...runDetailDecisions(deps, authority, workflowAvailable, decision),
     ...(authority.pause?.state === "paused" ? { pausedAt: authority.pause.pausedAt } : {}),
     ...((authority.claimGeneration !== 0 && timelineEntries.length > 0) || authority.pause?.state !== "paused" ? {}

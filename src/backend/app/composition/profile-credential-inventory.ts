@@ -99,7 +99,6 @@ export function scanProfileCredentialCopy(path: string, capturedSecrets: readonl
 
 
 
-/** Verdicts of one assessment's backup scans, reused only while a backup keeps the exact file identity it was scanned under. */
 type BackupCredentialScans = Map<string, Readonly<{ identity: string; digest: string; containsSecret: boolean }>>;
 
 function scanRows(fields: Readonly<{ capturedSecrets: readonly string[]; containsKey(value: unknown): boolean }>, tables: readonly string[]) {
@@ -181,9 +180,9 @@ function assessProfileCredentialCopies(admission: RuntimeAdmission, before: Retu
         if (backup !== undefined && reused === undefined || suspect !== undefined && !suspect.companion) {
           const digest = backup?.manifest.sha256 ?? suspect?.sha256;
           if (digest === undefined) throw new Error("profile-inventory-copy-custody-unproved");
-          const copyAdmission = admission.verifiedReadOnlyCopy(path, digest);
+          const copyAdmission = admission.copies.verifiedReadOnlyCopy(path, digest);
           try {
-            const schemaVersion = backup?.manifest.schemaVersion ?? AuthorityDatabase.inspectExistingReadOnly(copyAdmission, path).schemaVersion;
+            const schemaVersion = backup?.manifest.schemaVersion ?? AuthorityDatabase.stopped.inspectExistingReadOnly(copyAdmission, path).schemaVersion;
             containsSecret ||= withAuthorityDatabaseReadOnly(copyAdmission, path, scanRows(fields, migrationTableNames(schemaVersion)));
           } finally { copyAdmission.release(); }
         }
@@ -201,7 +200,7 @@ function assessProfileCredentialCopies(admission: RuntimeAdmission, before: Retu
 
 
 export function composeProfileClosureInventory(input: Readonly<{ admission: RuntimeAdmission; database: AuthorityDatabase; hostFacts: HostConfigFacts; clock: Clock }>) {
-  const prepare = async (admission: RuntimeAdmission, custody: ReturnType<AuthorityDatabase["readProfileResourceCustody"]> | ReturnType<typeof AuthorityDatabase.readProfileMaintenanceInventory>, purpose: "logout" | "shutdown") => {
+  const prepare = async (admission: RuntimeAdmission, custody: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]> | ReturnType<typeof AuthorityDatabase.stopped.readProfileMaintenanceInventory>, purpose: "logout" | "shutdown") => {
     if (purpose === "shutdown") assertShutdownResourcesClosed(custody);
     else assertLogoutResourcesClosed(custody);
     const settings = "settingsAuthority" in custody ? custody.settingsAuthority.state === "never-initialized" ? initialSettingsFileRecord().settings
@@ -235,18 +234,18 @@ export function composeProfileClosureInventory(input: Readonly<{ admission: Runt
   };
   const prepareCurrent = async (purpose: "logout" | "shutdown"): Promise<void> => {
     input.admission.assertProfileRuntime();
-    const custody = input.database.readProfileResourceCustody();
+    const custody = input.database.custody.readProfileResourceCustody();
     await prepare(input.admission, custody, purpose);
     input.admission.assertProfileRuntime();
-    if (canonicalJsonStringify(input.database.readProfileResourceCustody()) !== canonicalJsonStringify(custody)) throw new Error("profile-closure-source-changed");
+    if (canonicalJsonStringify(input.database.custody.readProfileResourceCustody()) !== canonicalJsonStringify(custody)) throw new Error("profile-closure-source-changed");
   };
   return Object.freeze({
     prepare: () => prepareCurrent("logout"),
     prepareShutdown: () => prepareCurrent("shutdown"),
     async prepareStopped(admission: RuntimeAdmission): Promise<void> {
-      admission.assertPendingLogoutSettlementDatabase(join(admission.stateRoot, "state.db"));
-      await prepare(admission, AuthorityDatabase.readProfileMaintenanceInventory(admission), "logout");
-      admission.assertPendingLogoutSettlementDatabase(join(admission.stateRoot, "state.db"));
+      admission.logout.assertPendingLogoutSettlementDatabase(join(admission.stateRoot, "state.db"));
+      await prepare(admission, AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission), "logout");
+      admission.logout.assertPendingLogoutSettlementDatabase(join(admission.stateRoot, "state.db"));
     },
   });
 }
@@ -260,9 +259,9 @@ class ProfileBrowserClosureUnprovedError extends Error {
 }
 
 export function composeStoppedControlCredentialInventory(input: Readonly<{ claim: StoppedControlProfileInventory; hostFacts: HostConfigFacts; clock: Clock }>) {
-  const admission = RuntimeAdmission.forStoppedControlInventory(input.claim);
+  const admission = RuntimeAdmission.issue.forStoppedControlInventory(input.claim);
   try {
-    const source = admission.readStoppedControlCredentialInventorySource(input.claim);
+    const source = admission.stopped.readStoppedControlCredentialInventorySource(input.claim);
     const assess = (copies: StoppedCredentialCopyInspection) => {
       const backupScans: BackupCredentialScans = new Map();
       const observe = () => {
@@ -270,7 +269,7 @@ export function composeStoppedControlCredentialInventory(input: Readonly<{ claim
         const plan = source.pendingPlan();
         if (plan !== undefined) inspectStoppedCanonicalConversion(admission, input.claim, plan);
         const stages = plan === undefined ? [] : ["protected", "chatgpt"].map(kind => join(admission.stateRoot, "credentials", `.${source.binding.profileId}.${plan.operation.operationId}.${kind}.canonical.tmp`));
-        const facts = AuthorityDatabase.readProfileMaintenanceInventory(admission);
+        const facts = AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission);
         assertCredentialCopyResourcesClosed(facts);
         const settings = facts.settingsAuthority.state === "never-initialized" ? initialSettingsFileRecord().settings
           : facts.settingsAuthority.record.saved?.settings ?? facts.settingsAuthority.record.initialization.settings.settings;

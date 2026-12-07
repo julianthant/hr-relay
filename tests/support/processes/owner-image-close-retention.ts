@@ -30,7 +30,6 @@ if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
   const workspace = z.string().min(1).parse(process.argv[3]);
   const profileId = z.string().min(1).parse(process.argv[4]);
   const path = z.string().min(1).parse(process.argv[5]);
-  // reader: one pinned read; doctor: a full owner doctor pass whose first direct image reader fails to close.
   const mode = z.enum(["reader", "doctor"]).parse(process.argv[6] ?? "reader");
   if (process.send === undefined) throw new Error("owner-image close retention requires ipc");
   const send = process.send.bind(process);
@@ -50,7 +49,6 @@ if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
     DatabaseSync.prototype.close = function closePinnedReader(this: DatabaseSync) {
       const location = this.location();
       if (location?.endsWith(`${sep}authority.sqlite`) === true) {
-        // doctor: only the first direct reader's close fails, so no later failure can stand in for it.
         const selected = mode === "reader" || new Error().stack?.includes("closeSnapshotReader") === true;
         if (owner.database === undefined && selected) {
           directory = dirname(location);
@@ -65,15 +63,14 @@ if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
       if (mode === "doctor") {
         const stateRoot = dirname(path);
         await doctorAuthorityStorage(admission, { stateRootTrustAnchor: workspace, stateRoot, authorityPath: path,
-          backupDirectory: join(stateRoot, "backups", "authority"), busyTimeoutMs: 250 }, systemClock, credentials, database);
+          backupDirectory: join(stateRoot, "backups", "authority"), busyTimeoutMs: 250 }, systemClock, credentials, database.backup);
       } else {
-        await withActiveAuthorityObservation(path, database, async () => {
+        await withActiveAuthorityObservation(path, database.backup, async () => {
           withAuthorityDatabaseReadOnly(admission, path, () => 1);
         });
       }
     } catch (error) { failure = error; }
     finally { DatabaseSync.prototype.close = close; }
-    // The doctor may fold the reader failure into its report; the retained reader and refused admission must hold either way.
     if (mode === "reader" || failure !== undefined) {
       assert.ok(failure instanceof AuthoritySourceClosureUnprovedError || hasUnprovedSourceClosure(failure), String(failure));
     }

@@ -27,7 +27,7 @@ import { LedgerEntryPayloadSchema } from "../../../../src/rules/runs/ledger.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { deriveRunEvidenceReceipt, ensureRunEvidenceReceipt, type EvidenceReceiptStore } from "../../../../src/backend/runs/provenance/evidence-receipt.js";
 import { RunEvidenceReceiptSchema } from "../../../../src/models/trust/evidence.js";
-import { kualiReceiptEvidence } from "../../../support/fixtures/receipt-run-fixtures.js";
+import { kualiReceiptEvidence } from "../../../support/fixtures/kuali-receipt-fixture.js";
 import { finalizationPreviewDependencies } from "../../../support/helpers/kuali-finalization-fixtures.js";
 import { personLookupDescriptor, separationsKualiFinalizationDescriptor as finalization } from "../../../support/helpers/registered-workflows.js";
 import { workflowPreviewDependencyIds } from "../../../../src/workflow-kit/workflow.js";
@@ -330,7 +330,7 @@ it("reads a removed transaction through the receipt service using its SQLite con
     }
     const { writeIntentId, intentGeneration, traceId, workflowId, itemId, attempt, system, idempotencyKey, idempotencyKeyDigest, bindingProofDigest } = ledger;
     const outcome = checkpoint.output.value;
-    database.commitWriteAttempt({ writeIntentId, generation: intentGeneration, completionProof, confirmedAt, outcome,
+    database.writes.commitWriteAttempt({ writeIntentId, generation: intentGeneration, completionProof, confirmedAt, outcome,
       transaction: { ...ledger, configFingerprint: active.configFingerprint },
       committedSpan: { kind: "write-committed-span", writeIntentId, intentGeneration, runId, traceId, workflowId, itemId,
         attempt, system, idempotencyKey, idempotencyKeyDigest, bindingProofDigest, occurredAt: confirmedAt, outcome },
@@ -338,7 +338,7 @@ it("reads a removed transaction through the receipt service using its SQLite con
     const running = authority.runs.get(runId);
     assert.ok(running?.lifecycle.state === "running");
     const built = buildRunResult(finalization, running, checkpoints.map(row => ({ state: "resolved", nodeId: row.nodeId, checkpoint: row })), clock);
-    database.terminalizeSuccess({ result: built.record, authorization: {
+    database.runLifecycle.terminalizeSuccess({ result: built.record, authorization: {
       kind: "done", runId, workflowId, attempt, descriptorVersion: run.envelope.descriptorVersion,
       contractFingerprint: run.envelope.contractFingerprint, expectedVersion: running.version, authorizedAt: confirmedAt,
       claim: { workerId: running.lifecycle.workerId, claimGeneration: running.claimGeneration }, resultDigest: built.record.resultDigest,

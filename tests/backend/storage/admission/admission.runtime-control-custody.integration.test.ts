@@ -21,7 +21,7 @@ afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: 
 it("binds a synthetic capability to one temp fixture and revokes it", () => {
   const root = fixture();
   const path = join(root, "state.db");
-  const admission = RuntimeAdmission.syntheticFixture(path);
+  const admission = RuntimeAdmission.issue.syntheticFixture(path);
   expect(Object.isFrozen(admission)).toBe(true);
   expect(admission.stateRoot).toBe(root);
   expect(() => admission.checks.assertAuthorityDatabase(path)).not.toThrow();
@@ -38,10 +38,10 @@ it("rejects symlinked and hard-linked fixture databases before issuance", () => 
   writeFileSync(target, "synthetic");
   const linked = join(root, "state.db");
   symlinkSync(target, linked);
-  expect(() => RuntimeAdmission.syntheticFixture(linked)).toThrow(/unsafe synthetic fixture database/u);
+  expect(() => RuntimeAdmission.issue.syntheticFixture(linked)).toThrow(/unsafe synthetic fixture database/u);
   rmSync(linked);
   linkSync(target, linked);
-  expect(() => RuntimeAdmission.syntheticFixture(linked)).toThrow(/unsafe synthetic fixture database/u);
+  expect(() => RuntimeAdmission.issue.syntheticFixture(linked)).toThrow(/unsafe synthetic fixture database/u);
 });
 
 it("rejects fixture aliases and installation witnesses", () => {
@@ -49,9 +49,9 @@ it("rejects fixture aliases and installation witnesses", () => {
   const external = fixture();
   const alias = join(root, "alias");
   symlinkSync(external, alias);
-  expect(() => RuntimeAdmission.syntheticFixture(join(alias, "state.db"))).toThrow(/unsafe synthetic fixture ancestor/u);
+  expect(() => RuntimeAdmission.issue.syntheticFixture(join(alias, "state.db"))).toThrow(/unsafe synthetic fixture ancestor/u);
   mkdirSync(join(root, ".tracker/control"), { recursive: true });
-  expect(() => RuntimeAdmission.syntheticFixture(join(root, "state.db"))).toThrow(/installation witness/u);
+  expect(() => RuntimeAdmission.issue.syntheticFixture(join(root, "state.db"))).toThrow(/installation witness/u);
 });
 
 it("rechecks root shape after a capability was issued", () => {
@@ -61,7 +61,7 @@ it("rechecks root shape after a capability was issued", () => {
   const artifactRoot = join(root, "artifacts");
   mkdirSync(stateRoot, { recursive: true, mode: 0o700 });
   mkdirSync(artifactRoot, { mode: 0o700 });
-  const admission = RuntimeAdmission.syntheticRoots(stateRoot, artifactRoot);
+  const admission = RuntimeAdmission.issue.syntheticRoots(stateRoot, artifactRoot);
   expect(() => admission.checks.assertStorageRootsSafe()).not.toThrow();
   expect(() => admission.checks.assertStateRoot(stateRoot)).not.toThrow();
   expect(() => admission.checks.assertReadOnlyAuthorityDatabase(":memory:")).not.toThrow();
@@ -81,7 +81,7 @@ it("rechecks root shape after a capability was issued", () => {
   expect(() => admission.checks.assertArtifactRoot("relative")).toThrow(/released admission/u);
 });
 
-it("limits first-adoption verification to read-only inspection", async () => {
+it("limits first-adoption verification to read-only inspection and calls the verifier without a receiver", async () => {
   const workspace = fixture();
   const lifetime = await runtimeLifetimeLock();
   const stateRoot = join(workspace, ".tracker/data");
@@ -89,7 +89,8 @@ it("limits first-adoption verification to read-only inspection", async () => {
   mkdirSync(join(stateRoot, "artifacts"), { mode: 0o700 });
   writeFileSync(join(stateRoot, "sentinel.txt"), "synthetic");
   const path = join(stateRoot, "state.db");
-  expect(() => acquireInitialRuntimeAdmission(workspace, lifetime, (_pair, inspection) => {
+  expect(() => acquireInitialRuntimeAdmission(workspace, lifetime, function (this: unknown, _pair, inspection) {
+    expect(this).toBeUndefined();
     expect(() => inspection.assertWritable()).toThrow(/adoption inspection is read-only/u);
     expect(() => AuthorityDatabase.open(inspection, { path, busyTimeoutMs: 250, migrationOwner: "unit-test" }))
       .toThrow(/profile-bound-authority-required/u);
@@ -115,8 +116,8 @@ it("initializes one canonical pending profile with exact identity and refuses a 
     expect(claim.profiles).toHaveLength(0);
     const pendingClaim = profile.admission.profileBinding.profileId;
     expect(() => { Reflect.apply(profile.machine.profiles.admitProfile.bind(profile.machine), profile.machine, [{ profileId: pendingClaim, phase: "runtime" }]); }).toThrow(/Invalid input: expected string/u);
-    AuthorityDatabase.initializeProfile(profile.admission);
-    expect(() => AuthorityDatabase.initializeProfile(profile.admission)).toThrow(/profile-database-initialization-already-exists/u);
+    AuthorityDatabase.stopped.initializeProfile(profile.admission);
+    expect(() => AuthorityDatabase.stopped.initializeProfile(profile.admission)).toThrow(/profile-database-initialization-already-exists/u);
     const raw = new DatabaseSync(path, { readOnly: true });
     try {
       expect(raw.prepare("SELECT schema_version,installation_id,profile_id FROM database_states WHERE id=1").get()).toMatchObject({
@@ -136,7 +137,7 @@ it("publishes the held onboarding draft and replaces setup with issued runtime c
     expect(active.profileId).toBe(profileId);
     expect(ready.admission.profileBinding.profileId).toBe(profileId);
     expect(() => setup.assertLive()).toThrow(/released admission/u);
-    expect(() => AuthorityDatabase.initializeProfile(ready.admission)).toThrow(/profile-initialization-authority-required/u);
+    expect(() => AuthorityDatabase.stopped.initializeProfile(ready.admission)).toThrow(/profile-initialization-authority-required/u);
     expect(ready.machine.readProfileRegistry().profiles[0]?.lifecycle).toBe("ready");
     expect(existsSync(join(ready.workspace, ".tracker/control", "profile-publication.json"))).toBe(false);
     expect(existsSync(join(ready.machine.stateRoot, "state.db"))).toBe(false);

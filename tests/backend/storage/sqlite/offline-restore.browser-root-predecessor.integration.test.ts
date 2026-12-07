@@ -35,9 +35,9 @@ for (const replaced of [false, true]) it(`cold-resumes a captured V1 restore ${r
     assert.deepEqual(withReadonlyAuthoritySnapshot(f.f.path, readRestoreWriteFences), f.fences);
     assert.throws(() => inventory.inventory(), /profile-restore-context-expired/u);
     f.release();
-    const stopped = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.f.workspace, f.lifetime);
+    const stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.f.workspace, f.lifetime);
     try {
-      assert.equal(await stopped.upgradeBrowserRoots(createNativeBrowserProbe, systemClock), "upgraded");
+      assert.equal(await stopped.stopped.upgradeBrowserRoots(createNativeBrowserProbe, systemClock), "upgraded");
       const current = createBrowserRoots(stopped).inventory();
       assert.equal(current.schemaVersion, 3); assert.equal(current.roots.length, settled.roots.length);
       assert.deepEqual(current.roots.map(row => row.directory), settled.roots.map(row => row.directory));

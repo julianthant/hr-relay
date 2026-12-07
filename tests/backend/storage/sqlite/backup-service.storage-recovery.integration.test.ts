@@ -27,7 +27,7 @@ describe("verified native online backups", () => {
     );
     assert.equal(verified.manifest.sha256.length, 64);
     assert.equal(verified.manifest.byteSize > 0, true);
-    assert.equal(AuthorityDatabase.inspectExistingReadOnly(admissionFor(verified.backupPath), verified.backupPath).authorityGeneration, baselineGeneration(root) + 1);
+    assert.equal(AuthorityDatabase.stopped.inspectExistingReadOnly(admissionFor(verified.backupPath), verified.backupPath).authorityGeneration, baselineGeneration(root) + 1);
 
     database.authority.notifications.create(NOTIFICATION);
     assert.equal(database.getMeta().authorityGeneration, baselineGeneration(root) + 2);
@@ -43,15 +43,14 @@ describe("verified native online backups", () => {
     let copies = 0;
     const source = {
       getMeta: () => database.getMeta(),
-      getSourceDatabaseIdentity: () => database.getSourceDatabaseIdentity(),
+      getSourceDatabaseIdentity: () => database.backup.getSourceDatabaseIdentity(),
       onlineBackupTo: (destinationPath: string) => {
         copies += 1;
-        return database.onlineBackupTo(destinationPath);
+        return database.backup.onlineBackupTo(destinationPath);
       },
     };
     let advanced = false;
     const clock = { ...CLOCK, now: () => {
-      // The manifest clock is read after the paired snapshot has been verified.
       if (copies === 1 && !advanced) {
         advanced = true;
         database.authority.notifications.create(NOTIFICATION);
@@ -78,7 +77,7 @@ describe("verified native online backups", () => {
     const database = openDatabase(authorityPath);
     const failingSource = {
       getMeta: () => database.getMeta(),
-      getSourceDatabaseIdentity: () => database.getSourceDatabaseIdentity(),
+      getSourceDatabaseIdentity: () => database.backup.getSourceDatabaseIdentity(),
       onlineBackupTo: (destinationPath: string) => {
         mkdirSync(directory, { recursive: true });
         writeFileSync(destinationPath, "partial backup");

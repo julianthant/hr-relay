@@ -25,7 +25,6 @@ const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { vi.restoreAllMocks(); for (const close of cleanups.splice(0).reverse()) await close(); });
 const { openCurrentWorld, takeBackup } = createBackupFixtures(cleanups, clock);
 
-/** A copy that serves an imported archive, and a worker's own connection committing to the same store. */
 async function importedCopy() {
   const source = await openCurrentWorld(), copy = await openCurrentWorld();
   const configSnapshotId = ConfigSnapshotIdSchema.parse(randomUUID());
@@ -44,7 +43,7 @@ async function importedCopy() {
   cleanups.push(() => { peer.close(); });
   let seed = 885;
   const commit = () => { peer.authority.runs.enqueue(runRecordOf({ seed: seed++, enqueuedAt: clock.now().toISOString() })); };
-  return { copy, history: copy.database.dashboardHistory(), archivedId: archived.envelope.runId, commit,
+  return { copy, history: copy.database.history.dashboardHistory(), archivedId: archived.envelope.runId, commit,
     insertSnapshot: (id: string) => peer.authority.configSnapshots.insert({ ...CONFIG_SNAPSHOT, configSnapshotId: id }), archivedSnapshotId: configSnapshotId };
 }
 
@@ -100,5 +99,50 @@ it("starts a history read over when a worker commits between opening its two sna
   expect(() => history.withAuthorityReadSnapshot(() => { reads += 1; })).toThrow("isolated-history-snapshot-changed");
   expect(reads).toBe(0);
   spy.mockRestore();
-  expect(history.summaryWorkflows()).toEqual(["person-lookup"]);
+  expect(history.dashboard.summaryWorkflows()).toEqual(["person-lookup"]);
+});
+
+type ImportedCopy = Awaited<ReturnType<typeof importedCopy>>;
+
+function openOwner(copy: ImportedCopy["copy"]): AuthorityDatabase {
+  const owner = AuthorityDatabase.open(copy.admission, { path: copy.authorityPath, busyTimeoutMs: 250, migrationOwner: "history-reuse-owner" },
+    clock, undefined, undefined, undefined, copy.credentials);
+  cleanups.push(() => { owner.close(); });
+  return owner;
+}
+
+function openOwnerWithoutDigest(copy: ImportedCopy["copy"]): AuthorityDatabase {
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const prepare = DatabaseSync.prototype.prepare;
+  const oversized = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function prepareOversized(this: DatabaseSync, ...args: Parameters<DatabaseSync["prepare"]>) {
+    return prepare.call(this, args[0] === "PRAGMA page_size" ? "SELECT 1073741824 AS page_size" : args[0]);
+  });
+  try { return openOwner(copy); } finally { oversized.mockRestore(); }
+}
+
+function openHistoryCountingScans(owner: AuthorityDatabase): { history: AuthorityDatabase; scans: number } {
+  const sql = vi.spyOn(DatabaseSync.prototype, "prepare");
+  try {
+    const history = owner.history.dashboardHistory();
+    return { history, scans: sql.mock.calls.filter(([statement]) => statement === "PRAGMA quick_check(1)").length };
+  } finally { sql.mockRestore(); }
+}
+
+const archivedRuns = (history: AuthorityDatabase) => history.withAuthorityReadSnapshot(() => history.authority.runs.listByWorkflow("person-lookup")).length;
+
+it("reuses the owner's startup inspection when the history reader proves the same snapshot", async () => {
+  const { copy } = await importedCopy();
+  const { history, scans } = openHistoryCountingScans(openOwner(copy));
+  expect(scans).toBe(0);
+  expect(archivedRuns(history)).toBe(1);
+});
+
+it.each([
+  ["a commit changed the snapshot after the owner proved it", ({ copy, commit }: ImportedCopy) => { const owner = openOwner(copy); commit(); return owner; }, 2],
+  ["the owner proved no snapshot digest", ({ copy }: ImportedCopy) => openOwnerWithoutDigest(copy), 1],
+])("scans the authority in full when %s", async (_case, open, runs) => {
+  const imported = await importedCopy();
+  const { history, scans } = openHistoryCountingScans(open(imported));
+  expect(scans).toBeGreaterThan(0);
+  expect(archivedRuns(history)).toBe(runs);
 });

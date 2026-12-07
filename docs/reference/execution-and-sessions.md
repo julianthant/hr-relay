@@ -24,7 +24,7 @@ owns preview eligibility, accounting and receipts.
 | Worker slot | `WorkerSlotRecord` in `src/models/run/worker-slot.ts`; `worker_slots` stores its workflow, global `ordinal`, `poolIndex`, and `membershipRevision`. |
 | Worker lifetime | `WorkerMemberView` in `src/backend/runtime/workers/worker-pool.ts` tracks the supervised child’s lifetime ID, version, process, directive, and observed exit. |
 | Browser session | A resource's `sessionId`; `WorkerSessionManager` owns the context-backed driver, and `browser_sessions` stores observed identity and health. |
-| Workflow browser profile | `<browserProfileRoot>/workflow-host`, registered under the active profile. The dashboard owns the Chromium process and workers lease individual tabs. |
+| Workflow browser profile | `<browserProfileRoot>/workflow-host` is shared. `<browserProfileRoot>/workflow-host-ucpath` serves a second concurrent UCPath session. Both roots are registered under the active profile. The dashboard owns the Chromium processes and workers lease tabs. |
 | Driver lease | Callback access through `WorkerSessionManager.withDriver` or the write sequencer's `withTransactionDriver`. |
 | Workflow batch | `RunSessionRecord.sessionId` in `src/models/run/session.ts`; `run_batches` stores the grouping, and member run rows carry `batch_id`. |
 | Duo lease | One credential-keyed row in `auth_leases`, exposed through `authority.duoCeremonyLeases`. |
@@ -212,7 +212,8 @@ same credential-keyed durable lease; a command holder has a command UUID and no 
 
 The dashboard also owns one in-memory login mutex per profile runtime. Workflow workers request
 their turn through the shared browser host after opening the tab and hold it through application
-proof and the one allowed Duo retry. Manual SharePoint Sync takes a turn for sign-in and releases
+proof or until they yield it for [Duo refusal recovery](#105-one-fresh-profile-recovery).
+Manual SharePoint Sync takes a turn for sign-in and releases
 it after proof, before workbook retrieval. A proven warm Sync skips the mutex. If a worker exits
 while signing in, the next login waits for that worker's tab closure proof.
 
@@ -255,6 +256,13 @@ changes between initial, corpus, run and final snapshots throw `StorageDoctorObs
 `authority.health` maps only that class to the observation-change refusal. Fingerprint drift without
 a generation advance, backwards generations and other unavailable-source transitions remain ordinary
 detector failures.
+Each readiness check for an open store prepares a fresh, private image. A worker thread validates the
+image and reconciles span evidence. When the image sits at the change-log position the owning
+connection has just admitted, under the same schema cookie, the worker skips the row-schema and
+search-coverage scans and still runs every other check. Any other image gets the full scan.
+Guarded preserved-image copies run in a child process while the backend awaits their completion.
+The preflight caller checks source custody, credential presence and the upgrade journal before
+accepting the worker's result.
 
 A successful callback resets to neutral entry and proves authentication again. Failure or
 cancellation poison-closes the resource. Failed closure retains poison and refuses reuse;
@@ -372,8 +380,11 @@ again and refuses the tab when it changed. A request whose launch settings, prof
 differ retires the running Chromium: it opens no new tab, other workers keep theirs, and it stops once
 they detach. The next launch then deletes a profile whose stored sign-in changed. With
 `features.duoWebAuthn=false` the host loads no extension and starts no broker, so the manual Duo
-prompt runs in the tab. A second UCPath attachment waits for the current one to settle. Other
-systems open another tab for each concurrent run. A waiting open reports itself every five seconds, or
+prompt runs in the tab. While the shared UCPath tab is busy, a second UCPath attachment can start
+another Chromium with its own profile and sign-in. Each profile serves one UCPath attachment.
+The second profile is available when `concurrency.defaultWorkers` allows at least two workers, and
+its browser closes five minutes after its last attachment releases. Other systems use tabs in the
+shared browser. A waiting open reports itself every five seconds, or
 every half of its acquisition budget when that is shorter, and the worker extends its acquisition
 deadline each time. A worker never waits on a tab it holds
 itself; that request is refused. A failed tab open retires the Chromium instead of closing it. The Fast Duo
@@ -397,7 +408,7 @@ header, cookie or body. Stored sign-in credentials are read when a recipe submit
 and never on a Duo-first sign-in.
 
 Tab attachment observes the open's cancellation and the session acquire deadline. A connection that
-arrives after a refusal is closed. Shutdown and logout close the shared Chromium after the worker pool drains and before profile
+arrives after a refusal is closed. Shutdown and logout close both workflow browsers after the worker pool drains and before profile
 closure checks every browser launch. The close runs even when worker settlement fails, and both
 failures are reported.
 
@@ -572,12 +583,19 @@ failure as its cause. These failures never report a released or successful cerem
 ### 10.5 One fresh-profile recovery
 
 On the first `DuoTerminalRefusalError`, the gate retains its lease. Outside operator browser
-controls, the session manager proves
-closure, calls the factory's `discardProfile` for the admitted profile, and attempts authentication
-once more under that same gate. A second refusal fails with the profile named; a factory without
-`discardProfile` refuses recovery. Disposal releases any retained lease and preserves cleanup errors.
+controls, the session manager proves closure and calls the factory's `discardProfile` for the
+admitted profile. After discard, it releases the Duo lease, then the parent login mutex. The
+pinned reopen takes a new turn on the mutex and uses a new Duo gate for one authentication attempt
+within the same acquisition deadline. A second refusal fails with the profile named. The new gate
+releases its retained lease as soon as that attempt fails, even when closing the browser also
+fails. If either release fails, the lease stays held, recovery stops and settlement retries the
+release once. A factory without `discardProfile` refuses recovery. Disposal releases any retained
+lease and preserves cleanup errors.
 
-With the shared Chromium, `discardProfile` deletes the workflow profile only when no tab is attached.
+For a hosted UCPath session, `discardProfile` selects the workflow profile that served the recovering
+claim, and that claim's next UCPath open returns to the same profile. A hosted profile is deleted
+only when no tab is attached to its browser. Each open receipt names the profile directory that
+served it, so a Reopen that lands on the other profile fails its identity check.
 While other workers hold tabs it clears only Duo's cookies. The recovering worker holds the Duo
 ceremony lease, so no attached tab is inside a ceremony. The removal reads and expires cookies over
 the CDP pipe's private request channel, so the dashboard's protocol diagnostics never carry a
@@ -621,6 +639,8 @@ A run waiting on a join or held by Pause does not keep a worker warm. The pool r
 and keeps one worker warm per workflow for up to five minutes after its last run. Retirement uses
 the ordinary stop and exit settlement path. The settings editor and ordinary command process also
 close after five idle minutes, and a new request waits for the prior process to close before restarting it.
+The ordinary Settings command process uses the worker readiness deadline for native authority admission.
+The save reply deadline starts when the supervisor sends the admitted command.
 
 A scale-down plan stops excess members before applying the new count. `composeWorkerPool`
 settles browser profiles on removal, and `worker-pool-commands.ts` applies the updated roster
@@ -696,7 +716,7 @@ refuses release. There are no geocode election, endpoint or PID files.
 
 `src/backend/storage/browser-roots.ts` owns the private `machine/browser-roots.json` registry outside person
 SQLite. Reads and publications share the registry mutex, so readers inspect only settled publications.
-Its strict bounded document records actual worker, signup or command ownership and launch generations.
+Its strict bounded document records worker, workflow-host, signup and command ownership and launch generations.
 Schema 3 assigns monotone, never-reused numeric handles. Signup roots use `browsers/onboarding/r<base36 handle>`;
 their full operation, person, account and provider-generation binding stays in the registry. Reopening
 the same registered owner keeps its handle; cleanup retires it. Unregistered physical targets refuse.

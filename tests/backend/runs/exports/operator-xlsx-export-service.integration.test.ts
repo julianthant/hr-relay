@@ -158,7 +158,7 @@ function fakeSearchExportService(
     continuations?: Readonly<Record<string, ReturnType<typeof searchPage>>>;
   }>,
 ) {
-  const sourceIdentity = harness.database.getSourceDatabaseIdentity();
+  const sourceIdentity = harness.database.backup.getSourceDatabaseIdentity();
   return createOperatorXlsxExportService({
     clock: harness.clock,
     ids: { uuid: () => EXPORT_ID },
@@ -258,7 +258,7 @@ describe("operator XLSX export service", () => {
           assert.ok(text.includes(second.results[0]?.runId ?? "missing"));
         }
         const service = createOperatorXlsxExportService({ clock: h.clock, ids: { uuid: () => EXPORT_ID },
-          artifacts: h.artifacts, sourceIdentity: h.database.getSourceDatabaseIdentity(),
+          artifacts: h.artifacts, sourceIdentity: h.database.backup.getSourceDatabaseIdentity(),
           authority: h.database.authority.operatorXlsxExports, readSearchDocument: search.readSearchDocument,
           activityReport: () => { throw new Error("unexpected activity"); } });
         const result = await service.export(LOCAL_OPERATOR_ACTOR_ID, { requestVersion: 3, selection });
@@ -276,7 +276,7 @@ describe("operator XLSX export service", () => {
         clock,
         ids: { uuid: () => EXPORT_ID },
         artifacts,
-        sourceIdentity: database.getSourceDatabaseIdentity(),
+        sourceIdentity: database.backup.getSourceDatabaseIdentity(),
         authority: database.authority.operatorXlsxExports,
         withSearchSnapshot: read => database.withAuthorityReadSnapshot(read),
         search: {
@@ -357,7 +357,7 @@ describe("operator XLSX export service", () => {
         clock,
         ids: { uuid: () => { throw new Error("a refused selection must not mint evidence"); } },
         artifacts,
-        sourceIdentity: database.getSourceDatabaseIdentity(),
+        sourceIdentity: database.backup.getSourceDatabaseIdentity(),
         authority: database.authority.operatorXlsxExports,
         withSearchSnapshot: read => database.withAuthorityReadSnapshot(read),
         search: {
@@ -522,7 +522,7 @@ describe("operator XLSX export service", () => {
           clock: h.clock,
           ids: { uuid: () => { throw new Error("a refused signer must not mint export evidence"); } },
           artifacts: h.artifacts,
-          sourceIdentity: h.database.getSourceDatabaseIdentity(),
+          sourceIdentity: h.database.backup.getSourceDatabaseIdentity(),
           authority: h.database.authority.operatorXlsxExports,
           readSearchDocument: restarted.readSearchDocument,
           activityReport: () => {
@@ -557,7 +557,7 @@ describe("G explicit export lifecycle", () => {
       const repository = h.database.authority.operatorXlsxExports;
       let failing = true;
       const service = createOperatorXlsxExportService({
-        clock: h.clock, ids: { uuid: () => EXPORT_ID }, sourceIdentity: h.database.getSourceDatabaseIdentity(),
+        clock: h.clock, ids: { uuid: () => EXPORT_ID }, sourceIdentity: h.database.backup.getSourceDatabaseIdentity(),
         artifacts: {
           put: async (bytes, metadata) => {
             const pending = repository.getFile(EXPORT_ID);
@@ -596,7 +596,7 @@ describe("G explicit export lifecycle", () => {
     try {
       const repository = h.database.authority.operatorXlsxExports;
       const service = createOperatorXlsxExportService({ clock: h.clock, ids: { uuid: () => EXPORT_ID },
-        sourceIdentity: h.database.getSourceDatabaseIdentity(), artifacts: h.artifacts,
+        sourceIdentity: h.database.backup.getSourceDatabaseIdentity(), artifacts: h.artifacts,
         authority: { ...repository, insert: input => {
           const saved = repository.insert(input);
           return { ...saved, record: { ...saved.record, download: { ...saved.record.download, contentDisposition: "changed receipt" } } };
@@ -637,7 +637,7 @@ describe("G explicit export lifecycle", () => {
       const secondId = "00020002-0002-4002-8002-000200020003";
       const repository = h.database.authority.operatorXlsxExports;
       const service = createOperatorXlsxExportService({ clock: h.clock, ids: { uuid: () => secondId },
-        sourceIdentity: h.database.getSourceDatabaseIdentity(), artifacts: h.artifacts, authority: repository,
+        sourceIdentity: h.database.backup.getSourceDatabaseIdentity(), artifacts: h.artifacts, authority: repository,
         withSearchSnapshot: read => h.database.withAuthorityReadSnapshot(read),
         search: { search: () => searchPage(), searchSelected: () => searchPage() }, activityReport: () => { throw new Error("unexpected activity"); } });
       const second = await service.export(LOCAL_OPERATOR_ACTOR_ID, selectedSearchRequest());

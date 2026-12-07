@@ -22,7 +22,7 @@ async function signupFixture() {
 it("refuses predecessor browser access without an exact captured restore even under stopped custody", async () => {
   const f = await createBoundProfileFixture();
   const path = join(f.machine.stateRoot, "machine", "browser-roots.json"), before = readFileSync(path);
-  const operation = f.admission.machine.acquireOfflineMaintenance(), stopped = f.admission.forStoppedMaintenance(operation);
+  const operation = f.admission.machine.acquireOfflineMaintenance(), stopped = f.admission.stopped.forStoppedMaintenance(operation);
   try {
     for (const admission of [f.machine, f.admission, stopped]) {
       assert.equal(admission.restore.hasCapturedAuthorityRestore(), false);

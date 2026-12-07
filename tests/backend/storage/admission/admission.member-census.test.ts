@@ -8,29 +8,9 @@ const ACCESSORS = [
   "artifactRoot", "lifetime", "locator", "profileBinding", "stateRoot",
 ];
 const METHODS = [
-  "assertAuthorityBackupSource", "assertAuthorityBackupWrite", "assertCanonicalCredentialCreation",
-  "assertCanonicalCredentialErasure", "assertEvidenceSchemaConversion", "assertFixedLayoutDatabase",
-  "assertLive", "assertPendingLogoutCompletionOwner", "assertPendingLogoutInspectionDatabase",
-  "assertPendingLogoutNativeClose", "assertPendingLogoutPublicationOwner", "assertPendingLogoutSettlementDatabase",
-  "assertProfileMigration", "assertProfileRestoreOwner", "assertProfileRuntime",
-  "assertReadable", "assertReadyStoppedProfileLayoutOwner", "assertReadyStoppedProfileUpgradeOwner",
-  "assertReleasedProfileInitialization", "assertStartupUpgradeLease", "assertStoppedAuthorityBackup",
-  "assertStoppedIncompleteProfileInventory", "assertStoppedProfile", "assertStoppedProfileUpgrade",
-  "assertStoppedProtectedSettingsUpgrade", "assertStoppedProtectedSettingsWrite", "assertStoppedRestoreProjection",
-  "assertStoppedStartupRegistrationInspection", "assertWritable", "authorityBackupExpectedSource",
-  "capturePendingLogoutSnapshot", "captureStartupRegistrationProofs", "commitPendingLogoutSettlement",
-  "completePendingLogout", "completeStartupUpgradeLogout", "fixedLayoutActivation",
-  "flatBackupTiming", "forStartupProfileUpgrade", "forStoppedFlatBackup",
-  "forStoppedIncompleteProfileInventory", "forStoppedLogoutSettlement", "forStoppedMaintenance",
-  "forStoppedProfileLayout", "forStoppedProfileUpgrade", "observeDashboardReadCustody",
-  "preservesUnfinishedProfileState", "profileMaintenanceSchemaVersion", "publishProfileRegistration",
-  "qualifyStoppedProtectedSettingsUpgrade", "readDuoReenrolCommitProfileIds", "readIncompleteProfileRegistration",
-  "readInstallationContext", "readPendingLogoutProfileIds", "readProfileRegistration",
-  "readProfileRegistry", "readStoppedControlCredentialInventorySource", "reclassifyIncompleteProfileAsDraft",
-  "release", "retainSourceClosure", "sealStoppedEvidenceSchemaConversion",
-  "startCleanFlatStore", "stoppedRestoreProjection", "stoppedStagedAuthority",
-  "stoppedUpgradeLogout", "upgradeBrowserRoots", "verifiedReadOnlyCopy",
-  "verifiedReadOnlyCopyAsync",
+  "assertLive", "assertProfileRuntime", "assertReadable",
+  "assertWritable", "readInstallationContext", "readProfileRegistry",
+  "release", "retainSourceClosure",
 ];
 const FACETS = {
   checks: [
@@ -38,7 +18,7 @@ const FACETS = {
     "assertCheckpointOnlyDatabase", "assertCredentialRead", "assertExclusive",
     "assertProfileInitialization", "assertReadOnlyAuthorityDatabase", "assertStateRoot",
     "assertStorageRootsSafe", "isFlatBackup", "isInstallation",
-    "isProfileInitialization", "withStatePaths",
+    "isProfileInitialization", "observeDashboardReadCustody", "withStatePaths",
   ],
   machine: [
     "abortUnpublishedProfile", "acquireOfflineMaintenance", "assertColdPendingLogout",
@@ -57,12 +37,41 @@ const FACETS = {
   profiles: [
     "admitProfile", "admitProfileAbort", "admitProfilePublication",
     "admitProfileSettlement", "admitStoppedProfile", "admitStoppedProfileBackup",
-    "admitStoppedProfileRepair", "admitStoppedProfileSettingsUpgrade", "assertStoppedStartupRecoveryDatabase",
+    "admitStoppedProfileRepair", "admitStoppedProfileSettingsUpgrade", "assertCanonicalCredentialCreation",
+    "assertCanonicalCredentialErasure", "assertStoppedStartupRecoveryDatabase", "assertStoppedStartupRegistrationInspection",
+    "captureStartupRegistrationProofs", "publishProfileRegistration", "readDuoReenrolCommitProfileIds",
+    "readPendingLogoutProfileIds", "readProfileRegistration",
+  ],
+  logout: [
+    "assertPendingLogoutCompletionOwner", "assertPendingLogoutInspectionDatabase", "assertPendingLogoutNativeClose",
+    "assertPendingLogoutPublicationOwner", "assertPendingLogoutSettlementDatabase", "capturePendingLogoutSnapshot",
+    "commitPendingLogoutSettlement", "completePendingLogout", "forStoppedLogoutSettlement",
+  ],
+  upgrade: [
+    "assertAuthorityBackupSource", "assertAuthorityBackupWrite", "assertEvidenceSchemaConversion",
+    "assertProfileMigration", "assertReadyStoppedProfileLayoutOwner", "assertReadyStoppedProfileUpgradeOwner",
+    "assertStartupUpgradeLease", "assertStoppedAuthorityBackup", "assertStoppedProfileUpgrade",
+    "assertStoppedProtectedSettingsUpgrade", "assertStoppedProtectedSettingsWrite", "authorityBackupExpectedSource",
+    "completeStartupUpgradeLogout", "flatBackupTiming", "forStartupProfileUpgrade",
+    "forStoppedProfileLayout", "forStoppedProfileUpgrade", "preservesUnfinishedProfileState",
+    "profileMaintenanceSchemaVersion", "qualifyStoppedProtectedSettingsUpgrade", "sealStoppedEvidenceSchemaConversion",
+    "stoppedUpgradeLogout",
   ],
   restore: [
     "assertAuthorityRestoreCurrent", "beginAuthorityRestore", "captureProfileRestore",
     "hasCapturedAuthorityRestore", "readAuthorityRestore", "resumeProfileAuthorityRestore",
     "settleAuthorityRestore",
+  ],
+  stopped: [
+    "assertFixedLayoutDatabase", "assertProfileRestoreOwner", "assertStoppedIncompleteProfileInventory",
+    "assertStoppedProfile", "assertStoppedRestoreProjection", "fixedLayoutActivation",
+    "forStoppedFlatBackup", "forStoppedIncompleteProfileInventory", "forStoppedMaintenance",
+    "readIncompleteProfileRegistration", "readStoppedControlCredentialInventorySource", "reclassifyIncompleteProfileAsDraft",
+    "startCleanFlatStore", "stoppedRestoreProjection", "stoppedStagedAuthority",
+    "upgradeBrowserRoots",
+  ],
+  copies: [
+    "verifiedReadOnlyCopy", "verifiedReadOnlyCopyAsync",
   ],
 };
 const STATICS = [
@@ -90,7 +99,7 @@ it("keeps the exact instance members of an issued admission", () => {
 });
 
 it("keeps the exact facet members of an issued admission", () => {
-  const admission = RuntimeAdmission.syntheticFixture(":memory:");
+  const admission = RuntimeAdmission.issue.syntheticFixture(":memory:");
   try {
     assert.deepEqual(Object.getOwnPropertyNames(admission).sort(), Object.keys(FACETS).sort());
     assert.deepEqual(Object.keys(admission), []);
@@ -104,10 +113,11 @@ it("keeps the exact facet members of an issued admission", () => {
   } finally { admission.release(); }
 });
 
-it("keeps the exact static issuers", () => {
+it("keeps the exact static issuers on the issue facet", () => {
   const statics = Object.getOwnPropertyNames(RuntimeAdmission).filter(name => !["length", "name", "prototype"].includes(name)).sort();
-  assert.deepEqual(statics, STATICS);
-  for (const name of STATICS) assert.equal(typeof Reflect.get(RuntimeAdmission, name), "function", name);
+  assert.deepEqual(statics, ["issue"]);
+  assert.deepEqual(Object.keys(RuntimeAdmission.issue).sort(), STATICS);
+  for (const name of STATICS) assert.equal(typeof Reflect.get(RuntimeAdmission.issue, name), "function", name);
 });
 
 it("keeps the module's runtime exports and a frozen prototype", () => {

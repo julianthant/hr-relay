@@ -278,7 +278,7 @@ describe("cross-date search authority read", () => {
         assert.throws(() => on.authority.runs.get(second.envelope.runId), rowError);
       }
       assert.equal(z.object({ version: z.number() }).parse(raw.prepare("SELECT version FROM runs WHERE id=?").get(second.envelope.runId)).version, corrupted.version);
-      assert.throws(() => AuthorityDatabase.inspectExistingReadOnly(path), rowError);
+      assert.throws(() => AuthorityDatabase.stopped.inspectExistingReadOnly(path), rowError);
       const ownBefore = database.getMeta();
       raw.exec("UPDATE database_states SET authority_generation=authority_generation+1,search_generation=search_generation+1");
       assert.throws(() => database.authority.runs.search({ q: "NONMATCH", scope: "run", facets: { workflow: "separations" }, limit: 1 }), /run-search-index-rebuild-required/);
@@ -348,7 +348,7 @@ describe("cross-date search authority read", () => {
         /run-search-index-rebuild-required/,
       );
       corruptRunSource(raw, "UPDATE runs SET workflow = ? WHERE id = ?", "separations", run.envelope.runId);
-      database.rebuildRunSearchIndex({ restart: true });
+      database.dashboard.rebuildRunSearchIndex({ restart: true });
       assert.equal(database.authority.runs.search({ q: "separations", scope: "workflow", facets: {}, limit: 1 }).totalMatches, 1);
 
       corruptRunSource(raw, "UPDATE runs SET created_at = ? WHERE id = ?", "2026-08-27T15:00:00.000Z", run.envelope.runId);
@@ -367,7 +367,7 @@ describe("cross-date search authority read", () => {
         /run-search-index-rebuild-required/,
       );
       corruptRunSource(raw, "UPDATE runs SET created_at = ? WHERE id = ?", run.createdAt, run.envelope.runId);
-      database.rebuildRunSearchIndex({ restart: true });
+      database.dashboard.rebuildRunSearchIndex({ restart: true });
       assert.equal(database.authority.runs.search({ q: "separations", scope: "workflow", facets: {}, limit: 1 }).totalMatches, 1);
 
       const preimage = z.object({ envelope_json: z.string() }).parse(raw.prepare("SELECT envelope_json FROM runs WHERE id = ?").get(run.envelope.runId));
@@ -425,7 +425,7 @@ describe("cross-date search authority read", () => {
         /run-search-index-rebuild-required/,
       );
       corruptRunSource(raw, "UPDATE runs SET workflow = ? WHERE id = ?", "separations", run.envelope.runId);
-      database.rebuildRunSearchIndex({ restart: true });
+      database.dashboard.rebuildRunSearchIndex({ restart: true });
       assert.equal(database.authority.runs.search({ q: "separations", scope: "workflow", facets: {}, limit: 1 }).totalMatches, 1);
 
       corruptRunSource(raw, "UPDATE runs SET state = ?, outcome = ? WHERE id = ?", "terminal", "done", run.envelope.runId);
@@ -434,7 +434,7 @@ describe("cross-date search authority read", () => {
         /run-search-index-rebuild-required/,
       );
       corruptRunSource(raw, "UPDATE runs SET state = ?, outcome = ? WHERE id = ?", run.lifecycle.state, null, run.envelope.runId);
-      database.rebuildRunSearchIndex({ restart: true });
+      database.dashboard.rebuildRunSearchIndex({ restart: true });
       assert.equal(database.authority.runs.search({ q: "separations", scope: "workflow", facets: {}, limit: 1 }).totalMatches, 1);
 
       const preimage = z.object({ priority: z.string() }).parse(raw.prepare("SELECT priority FROM runs WHERE id = ?").get(run.envelope.runId));
@@ -571,7 +571,7 @@ describe("cross-date search service", () => {
       const signer = new Uint8Array(32).fill(0x41);
       const service = measuredSearchService(database, {
         clock,
-        sourceIdentity: database.getSourceDatabaseIdentity(),
+        sourceIdentity: database.backup.getSourceDatabaseIdentity(),
         cursorSigningKey: signer,
         descriptors: { resolve: resolveMeasuredSearchDescriptor },
       });
@@ -592,7 +592,7 @@ describe("cross-date search service", () => {
 
       const restarted = measuredSearchService(database, {
         clock,
-        sourceIdentity: database.getSourceDatabaseIdentity(),
+        sourceIdentity: database.backup.getSourceDatabaseIdentity(),
         cursorSigningKey: new Uint8Array(32).fill(0x42),
         descriptors: { resolve: resolveMeasuredSearchDescriptor },
       });
@@ -643,7 +643,7 @@ describe("cross-date search service", () => {
       );
       const search = measuredSearchService(database, {
         clock,
-        sourceIdentity: database.getSourceDatabaseIdentity(),
+        sourceIdentity: database.backup.getSourceDatabaseIdentity(),
         cursorSigningKey: TEST_CURSOR_SIGNING_KEY,
         descriptors: { resolve: resolveMeasuredSearchDescriptor },
       });
@@ -704,7 +704,7 @@ describe("cross-date search service", () => {
       });
       const search = measuredSearchService(database, {
         clock,
-        sourceIdentity: database.getSourceDatabaseIdentity(),
+        sourceIdentity: database.backup.getSourceDatabaseIdentity(),
         cursorSigningKey: TEST_CURSOR_SIGNING_KEY,
         descriptors: {
           resolve: (workflowId) => workflowId === separationsDescriptor.id ? separationsDescriptor : undefined,

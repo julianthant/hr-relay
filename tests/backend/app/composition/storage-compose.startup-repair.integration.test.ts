@@ -89,7 +89,7 @@ for (const state of ["damaged", "projection-missing", "projection-missing-attach
       assert.equal(attachment.messageId, messageId); assert.equal(attachment.ordinal, 1); assert.ok(attachment.expiresAt > now);
       assert.deepEqual(attachment.bytes, new TextEncoder().encode("retained bytes"));
     }
-    const backup = await new AuthorityBackupService(f.admission, database, { directory }, clock).request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
+    const backup = await new AuthorityBackupService(f.admission, database.backup, { directory }, clock).request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
     const manifest = backup.manifests[0]; assert.ok(manifest);
     database.close();
     const native = new DatabaseSync(f.path);
@@ -128,10 +128,10 @@ for (const state of ["damaged", "projection-missing", "projection-missing-attach
     const startBytes = readFileSync(f.path);
     writeFileSync(join(directory, "invalid-newer.manifest.json"), "invalid manifest", { mode: 0o600 });
     f.admission.release(); f.machine.release(); clock.advanceWall(1000);
-    const classify = state === "damaged" ? vi.spyOn(AuthorityDatabase, "classifyStartupFailure").mockReturnValueOnce({ kind: "damaged" })
-      : state === "projection-missing-attachment" || state === "attachment-bytes-changed" ? vi.spyOn(AuthorityDatabase, "classifyStartupFailure") : undefined;
+    const classify = state === "damaged" ? vi.spyOn(AuthorityDatabase.stopped, "classifyStartupFailure").mockReturnValueOnce({ kind: "damaged" })
+      : state === "projection-missing-attachment" || state === "attachment-bytes-changed" ? vi.spyOn(AuthorityDatabase.stopped, "classifyStartupFailure") : undefined;
     const recovery = state === "recovery-refusal"
-      ? vi.spyOn(AuthorityDatabase, "openStoppedStartupRecovery").mockImplementationOnce(() => { throw new Error("injected-recovery-admission-refusal"); }) : undefined;
+      ? vi.spyOn(AuthorityDatabase.stopped, "openStoppedStartupRecovery").mockImplementationOnce(() => { throw new Error("injected-recovery-admission-refusal"); }) : undefined;
     try {
       await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock);
       if (state === "projection-missing-attachment" || state === "attachment-bytes-changed") {
@@ -186,14 +186,14 @@ it("classifies a non-SQLite or malformed person file as damaged and never as ver
   try {
     f.admission.release(); f.machine.release();
     const original = readFileSync(f.path);
-    const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+    const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     try {
       for (const damage of ["not-a-database", "malformed-pages"] as const) {
         const bytes = Buffer.from(original);
         if (damage === "not-a-database") bytes.fill(0x5a, 0, 100);
         else bytes.fill(0xff, 4096);
         writeFileSync(f.path, bytes);
-        assert.deepEqual(AuthorityDatabase.classifyStartupFailure(machine, profileId), { kind: "damaged" });
+        assert.deepEqual(AuthorityDatabase.stopped.classifyStartupFailure(machine, profileId), { kind: "damaged" });
       }
     } finally { writeFileSync(f.path, original); machine.release(); }
   } finally { await f.close(); }
@@ -234,7 +234,6 @@ for (const selected of ["held", "none", "healthy"] as const) it(`holds one perso
   } finally { await first.close(); }
 });
 
-/** A signed-up profile (registry, credentials, settings) left at schema 20 by a stopped build. */
 async function schema20Profile() {
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-02T12:00:00.000Z"));
   const native = new DatabaseSync(f.path);
@@ -262,13 +261,12 @@ it("reads the restore-candidate inventory of a schema-20 copy", async () => {
     const candidate = join(f.stateRoot, "backups", "schema-20-candidate.sqlite");
     mkdirSync(join(f.stateRoot, "backups"), { recursive: true, mode: 0o700 }); copyFileSync(f.path, candidate);
     const sha256 = createHash("sha256").update(readFileSync(candidate)).digest("hex");
-    // Restore reads the candidate as the stopped-maintenance owner, as takeStoppedProfileBackupFixture does.
     withOfflineMaintenanceSync(f.admission, operation => {
       operation.consume();
-      const stopped = f.admission.forStoppedMaintenance(operation);
+      const stopped = f.admission.stopped.forStoppedMaintenance(operation);
       try {
-        const copy = stopped.verifiedReadOnlyCopy(candidate, sha256);
-        try { assert.ok(AuthorityDatabase.readRestoreCandidateInventory(stopped, copy, candidate, operation)); } finally { copy.release(); }
+        const copy = stopped.copies.verifiedReadOnlyCopy(candidate, sha256);
+        try { assert.ok(AuthorityDatabase.stopped.readRestoreCandidateInventory(stopped, copy, candidate, operation)); } finally { copy.release(); }
       } finally { if (stopped !== f.admission) stopped.release(); }
     });
   } finally { await f.close(); }

@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { ConfirmationPublicationSchema, confirmedOperationTimeline, type reconstructConfirmedOperation, type ConfirmationPublication } from "../../../../models/events/confirmed-operation.js";
+import { ConfirmationPublicationSchema, confirmedOperationTimeline, reconstructConfirmedOperation, type ConfirmationPublication } from "../../../../models/events/confirmed-operation.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { RunClaimTokenSchema } from "../../../../models/run/worker.js";
 import { RunCheckpointRecordSchema } from "../../../../models/workflow/checkpoint.js";
@@ -9,8 +9,10 @@ import { authenticateParkedWriteRecheck } from "../../../../rules/write-safety/p
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type WriteIntentRecord, type WriteAttemptRecord } from "../../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories, AuthorityWriteCommitHooks } from "../authority-repositories.js";
 import type { WriteEvent } from "../../../../rules/write-safety/write-transitions.js";
-import { AtomicWriteCommitInputSchema, AtomicWriteCommitReportSchema, ResolvedParkedWriteAbsenceInputSchema,
-  ResolvedParkedWriteCommitInputSchema, WriteFenceRecordsSchema, type applyWriteTransition, type AtomicWriteCommitReport } from "../write-commit-contracts.js";
+import { AtomicWriteCommitInputSchema, AtomicWriteCommitReportSchema, ResolvedParkedWriteAbsenceInputSchema, ResolvedParkedWriteCommitInputSchema, WriteFenceRecordsSchema, type applyWriteTransition, type AtomicWriteCommitReport } from "../write-commit-contracts.js";
+import { assertCurrentExecution } from "./terminal-evidence-checks.js";
+import { timelineEvidenceRepositories, assertConfirmationPublication, authenticateStoredWriteResolution } from "../authority-run-evidence.js";
+import type { SessionReader } from "./session.js";
 
 export type WriteConfirmationConnection = Readonly<{
   now(): string;
@@ -86,7 +88,7 @@ function publishCommittedWrite(
   connection.assertPublication(history.payload.kind === "operation-confirmed" ? history.payload.facts.writeIntentId : "");
 }
 
-export function commitWriteAttempt(connection: WriteConfirmationConnection, input: unknown, checkpointInput: unknown): AtomicWriteCommitReport {
+function commitWriteAttempt(connection: WriteConfirmationConnection, input: unknown, checkpointInput: unknown): AtomicWriteCommitReport {
   const parsed = AtomicWriteCommitInputSchema.parse(input);
   const checkpoint = RunCheckpointRecordSchema.parse(checkpointInput);
   if (checkpoint.writtenAt !== parsed.confirmedAt
@@ -131,7 +133,7 @@ export function commitWriteAttempt(connection: WriteConfirmationConnection, inpu
   });
 }
 
-export function commitRecheckedParkedWrite(connection: WriteConfirmationConnection, input: unknown): AtomicWriteCommitReport {
+function commitRecheckedParkedWrite(connection: WriteConfirmationConnection, input: unknown): AtomicWriteCommitReport {
   const request = ResolvedParkedWriteCommitInputSchema.parse(input);
   const {commit,checkpoint,resolution} = request;
   return connection.transaction(()=>{
@@ -166,7 +168,7 @@ export function commitRecheckedParkedWrite(connection: WriteConfirmationConnecti
   });
 }
 
-export function settleResolvedParkedAbsence(connection: WriteConfirmationConnection, input: unknown): WriteIntentRecord {
+function settleResolvedParkedAbsence(connection: WriteConfirmationConnection, input: unknown): WriteIntentRecord {
   const request = ResolvedParkedWriteAbsenceInputSchema.parse(input);
   return connection.transaction(()=>{
     const next = connection.rows.transitionWrite(request.writeIntentId,{generation:request.generation,version:request.expectedIntentVersion},{type:"resolve-absent",resolution:request.resolution});
@@ -246,4 +248,30 @@ function assertConfirmationSubject(entry: Commit["transaction"], intent: FencedI
   } else if (entry.subject.state !== "absent") {
     throw new Error(`ledger subject must be absent for unscoped binding proof on intent ${intent.writeIntentId}`);
   }
+}
+
+export function bindWriteConfirmationConnection(session: SessionReader<"clock" | "database" | "executionProofConnection" | "repositories" | "runRows" | "withAuthorityTransaction" | "writeCommitHooks" | "writeRows">): WriteConfirmationConnection {
+  return {
+    get rows() { return session().writeRows; },
+    now: () => session().clock.now().toISOString(),
+    transaction: work => session().withAuthorityTransaction(work),
+    readRun: runId => session().runRows.read(runId),
+    readCommand: id => session().repositories().commands.get(id),
+    readAudit: id => session().repositories().commandAudits.get(id),
+    assertCurrentExecution: (id, claim) => assertCurrentExecution(session().executionProofConnection, id, claim),
+    afterStorageStep: step => { session().writeCommitHooks?.afterStorageStep(step); },
+    insertCheckpoint: input => session().repositories().runCheckpoints.insert(input),
+    reconstruct: history => reconstructConfirmedOperation(timelineEvidenceRepositories(session().database), history),
+    appendTimeline: record => session().repositories().timelineEvents.append(record),
+    assertPublication: id => assertConfirmationPublication(session().database, id),
+    authenticateStoredResolution: intent => authenticateStoredWriteResolution(session().database, intent),
+  };
+}
+
+export function bindWrites(session: SessionReader<"writeConfirmationConnection">) {
+  return {
+    commitWriteAttempt: (input: unknown, checkpointInput: unknown): AtomicWriteCommitReport => commitWriteAttempt(session().writeConfirmationConnection, input, checkpointInput),
+    commitRecheckedParkedWrite: (input: unknown): AtomicWriteCommitReport => commitRecheckedParkedWrite(session().writeConfirmationConnection, input),
+    settleResolvedParkedAbsence: (input: unknown): WriteIntentRecord => settleResolvedParkedAbsence(session().writeConfirmationConnection, input),
+  } as const;
 }

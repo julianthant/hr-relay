@@ -86,7 +86,7 @@ export function stopSyntheticDatabaseWorkers(input: Pick<Parameters<typeof regis
 export function registerBoundFixtureWorker(input: FixtureWorker & Readonly<{ path: string }>): void {
   const admission = boundProfileAdmission(input.path);
   const entry = boundProfiles.get(admission.stateRoot);
-  if (entry?.admission !== admission || input.database.getSourceDatabaseIdentity() !== RealAuthorityDatabase.sourceDatabaseIdentity(admission.authorityBackupExpectedSource())) {
+  if (entry?.admission !== admission || input.database.backup.getSourceDatabaseIdentity() !== RealAuthorityDatabase.stopped.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource())) {
     throw new Error("fixture-worker-database-owner-mismatch");
   }
   fixturePaths.set(input.database, input.path);
@@ -95,7 +95,6 @@ export function registerBoundFixtureWorker(input: FixtureWorker & Readonly<{ pat
   entry.workers.add(worker);
   if (workerDatabases.has(input.database)) return;
   workerDatabases.add(input.database);
-  // A fixture worker owns no process; releasing it requires that it holds no claimed run in validated current authority.
   syntheticWorkerStops.set(input.database, { path: input.path, stop: () => {
     const owners = [...entry.workers].filter(owner => owner.database === input.database);
     if (owners.length === 0) return;
@@ -118,7 +117,7 @@ export function registerBoundFixtureWorker(input: FixtureWorker & Readonly<{ pat
 
 export function boundFixtureWorker(database: RealAuthorityDatabase, path: string, workerId: string): boolean {
   const admission = boundProfileAdmission(path), entry = boundProfiles.get(admission.stateRoot);
-  if (entry?.admission !== admission || database.getSourceDatabaseIdentity() !== RealAuthorityDatabase.sourceDatabaseIdentity(admission.authorityBackupExpectedSource())) return false;
+  if (entry?.admission !== admission || database.backup.getSourceDatabaseIdentity() !== RealAuthorityDatabase.stopped.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource())) return false;
   const owner = [...entry.workers].find(worker => worker.database === database && worker.workerId === workerId);
   if (owner === undefined) return false;
   return database.authority.workerSlots.get(workerId)?.retiredAt === null;
@@ -180,14 +179,32 @@ export function syntheticDatabasePath(database: RealAuthorityDatabase): string {
 
 type WithoutAdmission<F extends (...args: never[]) => unknown> = Parameters<F> extends [unknown, ...infer Rest] ? Rest : never;
 type OpenOptions = Parameters<typeof RealAuthorityDatabase.open> extends [unknown, unknown, ...infer Rest] ? Rest : never;
-type SyntheticAuthorityStatic = Omit<typeof RealAuthorityDatabase,
-  "open" | "inspectExistingReadOnly" | "inspectAuthorityReadIdentityReadOnly" | "inspectSpanRunAuthorityReadOnly" | "inspectTimelineReadOnly"> & {
-  open(...args: WithoutAdmission<typeof RealAuthorityDatabase.open>): RealAuthorityDatabase;
-  inspectExistingReadOnly(...args: WithoutAdmission<typeof RealAuthorityDatabase.inspectExistingReadOnly>): ReturnType<typeof RealAuthorityDatabase.inspectExistingReadOnly>;
-  inspectAuthorityReadIdentityReadOnly(...args: WithoutAdmission<typeof RealAuthorityDatabase.inspectAuthorityReadIdentityReadOnly>): ReturnType<typeof RealAuthorityDatabase.inspectAuthorityReadIdentityReadOnly>;
-  inspectSpanRunAuthorityReadOnly(...args: WithoutAdmission<typeof RealAuthorityDatabase.inspectSpanRunAuthorityReadOnly>): ReturnType<typeof RealAuthorityDatabase.inspectSpanRunAuthorityReadOnly>;
-  inspectTimelineReadOnly(...args: WithoutAdmission<typeof RealAuthorityDatabase.inspectTimelineReadOnly>): ReturnType<typeof RealAuthorityDatabase.inspectTimelineReadOnly>;
+type SyntheticStopped = Omit<typeof RealAuthorityDatabase.stopped,
+  "inspectExistingReadOnly" | "inspectAuthorityReadIdentityReadOnly" | "inspectSpanRunAuthorityReadOnly" | "inspectTimelineReadOnly"> & {
+  inspectExistingReadOnly(...args: WithoutAdmission<typeof RealAuthorityDatabase.stopped.inspectExistingReadOnly>): ReturnType<typeof RealAuthorityDatabase.stopped.inspectExistingReadOnly>;
+  inspectAuthorityReadIdentityReadOnly(...args: WithoutAdmission<typeof RealAuthorityDatabase.stopped.inspectAuthorityReadIdentityReadOnly>): ReturnType<typeof RealAuthorityDatabase.stopped.inspectAuthorityReadIdentityReadOnly>;
+  inspectSpanRunAuthorityReadOnly(...args: WithoutAdmission<typeof RealAuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly>): ReturnType<typeof RealAuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly>;
+  inspectTimelineReadOnly(...args: WithoutAdmission<typeof RealAuthorityDatabase.stopped.inspectTimelineReadOnly>): ReturnType<typeof RealAuthorityDatabase.stopped.inspectTimelineReadOnly>;
 };
+type SyntheticAuthorityStatic = Omit<typeof RealAuthorityDatabase, "open" | "stopped"> & {
+  open(...args: WithoutAdmission<typeof RealAuthorityDatabase.open>): RealAuthorityDatabase;
+  stopped: SyntheticStopped;
+};
+const stopped = new Proxy(RealAuthorityDatabase.stopped, {
+  get(target, property, receiver) {
+    if (property === "inspectExistingReadOnly") return (path: string, timeout?: number) =>
+      target.inspectExistingReadOnly((findProfileFixtureAdmission(dirname(path)) ?? RuntimeAdmission.issue.syntheticFixture(path)), path, timeout);
+    if (property === "inspectAuthorityReadIdentityReadOnly") return (path: string, timeout?: number) =>
+      target.inspectAuthorityReadIdentityReadOnly((findProfileFixtureAdmission(dirname(path)) ?? RuntimeAdmission.issue.syntheticFixture(path)), path, timeout);
+    if (property === "inspectSpanRunAuthorityReadOnly") return (path: string,
+      roots: Parameters<typeof RealAuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly>[2], timeout?: number) =>
+      target.inspectSpanRunAuthorityReadOnly((findProfileFixtureAdmission(dirname(path)) ?? RuntimeAdmission.issue.syntheticFixture(path)), path, roots, timeout);
+    if (property === "inspectTimelineReadOnly") return (path: string, visit: Parameters<typeof RealAuthorityDatabase.stopped.inspectTimelineReadOnly>[2], timeout?: number, recovery?: boolean) =>
+      target.inspectTimelineReadOnly((findProfileFixtureAdmission(dirname(path)) ?? RuntimeAdmission.issue.syntheticFixture(path)), path, visit, timeout, recovery);
+    return Reflect.get(target, property, receiver) as unknown;
+  },
+});
+
 export const AuthorityDatabase = new Proxy(RealAuthorityDatabase, {
   get(target, property, receiver) {
     if (property === "open") {
@@ -202,15 +219,7 @@ export const AuthorityDatabase = new Proxy(RealAuthorityDatabase, {
         return database;
       };
     }
-    if (property === "inspectExistingReadOnly") return (path: string, timeout?: number) =>
-      target.inspectExistingReadOnly((findProfileFixtureAdmission(dirname(path)) ?? RuntimeAdmission.syntheticFixture(path)), path, timeout);
-    if (property === "inspectAuthorityReadIdentityReadOnly") return (path: string, timeout?: number) =>
-      target.inspectAuthorityReadIdentityReadOnly((findProfileFixtureAdmission(dirname(path)) ?? RuntimeAdmission.syntheticFixture(path)), path, timeout);
-    if (property === "inspectSpanRunAuthorityReadOnly") return (path: string,
-      roots: Parameters<typeof RealAuthorityDatabase.inspectSpanRunAuthorityReadOnly>[2], timeout?: number) =>
-      target.inspectSpanRunAuthorityReadOnly((findProfileFixtureAdmission(dirname(path)) ?? RuntimeAdmission.syntheticFixture(path)), path, roots, timeout);
-    if (property === "inspectTimelineReadOnly") return (path: string, visit: Parameters<typeof RealAuthorityDatabase.inspectTimelineReadOnly>[2], timeout?: number, recovery?: boolean) =>
-      target.inspectTimelineReadOnly((findProfileFixtureAdmission(dirname(path)) ?? RuntimeAdmission.syntheticFixture(path)), path, visit, timeout, recovery);
+    if (property === "stopped") return stopped;
     return Reflect.get(target, property, receiver) as unknown;
   },
 }) as unknown as SyntheticAuthorityStatic;

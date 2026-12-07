@@ -33,13 +33,13 @@ for (const malformed of ["slot", "config"] as const) it(`refuses malformed curre
   const directory = join(fixture.stateRoot, "backups", "authority"), now = clock.now().toISOString();
   let primary: { error: unknown } | undefined;
   const native = vi.spyOn(profileBrowserClosure, "probeClosed");
-  const inventory = vi.spyOn(AuthorityDatabase, "readProfileRestoreBrowserInventory");
+  const inventory = vi.spyOn(AuthorityDatabase.stopped, "readProfileRestoreBrowserInventory");
   try {
     const database = AuthorityDatabase.open(fixture.admission, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "restore-browser-custody" }, clock,
       undefined, undefined, undefined, boundProfileCredentials(fixture.admission));
     let manifestPath: string;
     try {
-      const report = await new AuthorityBackupService(fixture.admission, database, { directory }, clock)
+      const report = await new AuthorityBackupService(fixture.admission, database.backup, { directory }, clock)
         .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
       const manifest = report.manifests[0]; assert.ok(manifest);
       manifestPath = join(directory, manifest.backupFileName + ".manifest.json");

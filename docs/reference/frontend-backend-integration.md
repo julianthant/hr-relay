@@ -229,8 +229,9 @@ parent can join it or qualifies for an authenticated read-only refresh from revi
 Queue rows, linked-run chips and detail select the same panel kind from authenticated review availability.
 Logs renders it in the header and dispatches the existing `run/retry` command through the shared
 executor. The action binds the exact child revision;
-readback verifies the immutable source and one replacement's native `retryOf` and parent identities,
-including the exact parent target when the retry advances its version.
+readback verifies the immutable source and the replacement's native `retryOf` and parent identities.
+If the reply includes a parent target, it must match the parent named by both attempts. Concurrent
+retries for different members each read their own attempt details.
 After a lost reply, the retained exact command may be replayed after the action disappears if the
 original failed child and revision still match. A root run or changed revision cannot use that path.
 Successful, replaced, paused, approved and uncertain-write children have no retry action. The native
@@ -354,7 +355,19 @@ The client holds projection generation and `pc:<number>` cursor. A generation ch
 snapshot and cursor. A snapshot behind the held cursor is stale; a same-cursor snapshot replaces
 the day. Every `snapshot` and `change` has its own cursor and names `position`, the timeline
 position the projection had folded. A `change` names `after`, the cursor of the previous `snapshot`
-or `change` sent on that connection, and may carry one queue-row replacement or removal as `day`.
+or `change` sent on that connection, and may carry one queue-row replacement, removal or revision as `day`.
+The backend combines timeline commit notifications from the same event-loop turn. The Queue fold
+updates changed runs and their ancestors from one admitted storage snapshot. When linked rows or
+batch presentation have to move together, the fold publishes a day snapshot. A family is a
+delegating run with its children, an OCR run, or a continued run. For a family, the navigation lane
+reads the family's facts and builds that snapshot, so the backend's main thread reads no siblings.
+A heartbeat is a claimed run whose heartbeat time moved and whose storage changes touched only its
+run row; any other revision is a substantive change. A family heartbeat publishes an
+`advance-queue-revision` patch that carries the run, its new row revision and update time, and no
+row. The stream sends it to every connected day. A client that holds the row at a lower revision
+applies the revision to the row's revision, update time, pause control and action versions; a day
+without the row, or with an equal or higher revision, ignores it. A background
+worker poll compares its result with the Queue's live-run facts at the admitted storage position.
 A change at or below the held cursor is ignored. A change whose `after` is above the held cursor is
 a gap. Missing baseline, gaps, and invalid row application trigger a resnapshot. A reconnect is
 resumable while every retained change above the presented cursor is still held; the server then

@@ -285,7 +285,7 @@ export function createAuthorityAccountingTestWorld() {
 
   function terminalizeForTrust(database: AuthorityDatabase): void {
     const run = prepareRunning(database);
-    database.terminalizeFailure(personLookupDescriptor, terminalFailureRequest(run));
+    database.runLifecycle.terminalizeFailure(personLookupDescriptor, terminalFailureRequest(run));
   }
 
   function terminalFailureRequest(run: ReturnType<typeof prepareRunning>) {
@@ -453,7 +453,6 @@ export function authorityMutationCases({ prepareRunning, terminalFailureRequest,
       prepareAssistantModelPreference: async () => () => true });
     return { profileId, kernel };
   }
-  /** One phase-one chat: an accepted turn, its settled reply and the proposal that reply rendered. */
   function phaseOne(db: AuthorityDatabase) {
     db.bindAssistantEpoch(() => 1);
     const history = db.authority.assistantHistory, proposals = db.authority.assistantProposals, conversationId = randomUUID();
@@ -556,7 +555,7 @@ export function authorityMutationCases({ prepareRunning, terminalFailureRequest,
       mutate: (db) => {
         const run = db.authority.runs.get(RUN_ID);
         if (run === undefined) throw new Error("failure generation fixture lost its run");
-        db.terminalizeFailure(personLookupDescriptor, terminalFailureRequest(run));
+        db.runLifecycle.terminalizeFailure(personLookupDescriptor, terminalFailureRequest(run));
       },
     },
     {
@@ -569,7 +568,7 @@ export function authorityMutationCases({ prepareRunning, terminalFailureRequest,
         const run = db.authority.runs.get(RUN_ID);
         if (run === undefined) throw new Error("result generation fixture lost its run");
         const terminal = terminalSuccessRequest(db, run);
-        const report = db.terminalizeSuccess(terminal.request, terminal.factoryAuthorization);
+        const report = db.runLifecycle.terminalizeSuccess(terminal.request, terminal.factoryAuthorization);
         assert.equal(db.authority.runResults.get(run.envelope.runId)?.createdAt,terminal.request.result.createdAt);
         assert.equal(db.authority.runResults.getSettlement(run.envelope.runId,report.authorization.expectedVersion + 1)?.run.updatedAt,
           terminal.request.authorization.authorizedAt);
@@ -619,7 +618,7 @@ export function authorityMutationCases({ prepareRunning, terminalFailureRequest,
     { table: "write_intents",prepare:db=>{
       seedAtomicWriteOwner(db,ATOMIC_WRITE_COMMIT,databasePaths.get(db) ?? (() => { throw new Error("missing fixture path"); })());
       assert.equal(fenceWriteFixture(db, {intent:WRITE_INTENT_ATTEMPTING,attempt:WRITE_ATTEMPT}).state,"fenced");
-    },mutate:db=>{db.commitWriteAttempt(ATOMIC_WRITE_COMMIT,atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT));} },
+    },mutate:db=>{db.writes.commitWriteAttempt(ATOMIC_WRITE_COMMIT,atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT));} },
     { table: "artifacts", mutate: (db) => { db.authority.intakeManifests.insert(INTAKE_MANIFEST); } },
     { table: "artifacts", mutate: (db) => { db.authority.ocrExtractions.insert(OCR_EXTRACTION); } },
     { table: "exclusive_session_leases", prepare: db => { prepareRunning(db); }, mutate: db => {

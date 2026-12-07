@@ -116,7 +116,7 @@ function prepareProfileOnboardingFinish(control: string, locator: InstallationLo
   };
 }
 
-type CapturedRegistration = ReturnType<RuntimeAdmission["readProfileRegistration"]>;
+type CapturedRegistration = ReturnType<RuntimeAdmission["profiles"]["readProfileRegistration"]>;
 type RegistrationInspection = (scope: ProfilePublicationRead) => CapturedRegistration;
 type FinishContext = Readonly<{
   control: string;

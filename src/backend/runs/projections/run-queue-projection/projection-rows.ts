@@ -31,6 +31,7 @@ type QueueRowInput = Readonly<{
   children: readonly RunRecord[];
   read: QueueRowRead;
   deps: Pick<QueueProjectionReadDeps, "descriptors" | "queueCapabilities"> & Readonly<{ authority: RowAuthority }>;
+  fold?: true;
 }>;
 type RowStatus = QueueSurfaceWire["status"];
 const MEMBER_PREVIEW_LIMIT = 3;
@@ -47,7 +48,6 @@ function endedAt(run: RunRecord, status: RowStatus): QueueSurfaceWire["endedAt"]
     : { state: "absent", reason: `run is ${status} and has not ended` };
 }
 
-// Measure waiting from the gate record, never the last task span.
 function gateOpenedAt(run: RunRecord, status: RowStatus): QueueSurfaceWire["gateOpenedAt"] {
   if (status !== "awaiting-approval") return { state: "absent", reason: `run is ${status} and is not waiting on a gate` };
   if (run.lifecycle.state === "parked-gate") return { state: "present", value: run.lifecycle.parkedAt };
@@ -130,7 +130,9 @@ function parentWire(read: QueueRowRead, run: RunRecord): QueueSurfaceWire["paren
   const fact = read.parentFact(run);
   if (fact === null) return null;
   const parent = read.readRun(fact.runId), link = read.runLink(parent);
-  return { ...link, ...fact, title: read.title(parent, read.receipt(parent, link.status)) };
+  const root = run.envelope.parent?.edgeId === "onbase-filing" ? parent.envelope.parent?.runId : undefined;
+  return { ...link, ...fact, title: read.title(parent, read.receipt(parent, link.status)),
+    ...(root === undefined ? {} : { filing: { rootWorkflowId: read.readRun(root).envelope.workflow } }) };
 }
 
 function memberPreview(read: QueueRowRead, members: readonly RunRecord[]): { state: "present"; value: string } | { state: "absent"; reason: string } {
@@ -186,7 +188,7 @@ function prepareRow(input: QueueRowInput) {
 
 type PreparedRow = ReturnType<typeof prepareRow>;
 
-function rowIdentity({ run, read, deps }: QueueRowInput, { descriptor, state }: PreparedRow) {
+function rowIdentity({ run, read, deps, fold }: QueueRowInput, { descriptor, state }: PreparedRow) {
   const queued = run.envelope;
   const { admission } = state;
   return {
@@ -197,8 +199,7 @@ function rowIdentity({ run, read, deps }: QueueRowInput, { descriptor, state }: 
     attempt: queued.attempt,
     parent: parentWire(read, run),
     ...(admission === undefined ? {} : { actorId: admission.actorId }),
-    ...(deps.authority.startedByAssistant?.(queued.runId) !== true ? {} : { startedBy: { kind: "assistant" as const, readOnly: queued.dryRun || descriptorIsReadOnly(descriptor) } }),
-    // Use the enqueued app build; the serving build cannot describe when this run began.
+    ...(deps.authority.startedByAssistant?.(queued.runId, fold === true ? "fold" : "served") !== true ? {} : { startedBy: { kind: "assistant" as const, readOnly: queued.dryRun || descriptorIsReadOnly(descriptor) } }),
     appVersion: run.appVersion === undefined ? { state: "absent", reason: "app build was not recorded at enqueue" } : { state: "present", value: run.appVersion },
     descriptorVersion: queued.descriptorVersion,
     descriptorHash: queued.contractFingerprint,
@@ -248,11 +249,13 @@ function rowMessage(input: QueueRowInput, row: PreparedRow): QueueSurfaceWire["l
 function rowPresentation(input: QueueRowInput, row: PreparedRow) {
   const { run, read, deps } = input;
   const { state, descriptor, receipt, displayName, status, operatorWait, warningVerdict, reviewAvailable, delegationWait } = row;
+  const filingException = status === "done" && row.recordMembers?.members.some(member => member.kind === "record" && member.filing !== undefined
+    && ["failed", "retry-queued", "retrying", "review", "verification", "cancelled"].includes(member.filing.state));
   return {
     title: read.title(run, receipt),
     displayName,
     subtitle: rowSubtitle(run, row),
-    outcome: projectResultOutcome(run, receipt, descriptor?.outcomeProjection),
+    outcome: filingException ? { label: "Done with a filing exception", tone: "warning" } : projectResultOutcome(run, receipt, descriptor?.outcomeProjection),
     facts: projectDetailFacts({ run, descriptor, status, receipt, lookup: id => read.findRun(id) }),
     status,
     operatorWait,
@@ -289,7 +292,8 @@ function actionsOf({ run, deps }: QueueRowInput, { descriptor, pauseControl, cla
     named: run.displayName !== undefined,
     hasReviewPanel: descriptor?.capabilities?.review ?? false,
     batchMemberRetryAvailable: deps.authority.batchMemberRetryAvailable?.(run) === true,
-    aggregateMemberRetryAvailable: deps.authority.aggregateMemberRetryAvailable?.(run) === true,
+    aggregateMemberRetryAvailable: run.envelope.parent?.edgeId !== "onbase-filing"
+      && deps.authority.aggregateMemberRetryAvailable?.(run) === true,
   });
 }
 

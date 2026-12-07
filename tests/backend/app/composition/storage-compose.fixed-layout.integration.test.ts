@@ -74,7 +74,7 @@ async function predecessor(explicitBrowserRoot = false, sourceVersion: 10 | 11 |
       .parse(readAuthenticatedCredentialFixture(profile.machine.stateRoot, binding.profileId)).record.lastApplied.commandId;
     assert.throws(() => stoppedProfileOwnsCredentialCommand(profile.admission, "layout", protectedCommandId), /fixed-layout-admission-required/u);
     assert.throws(() => stoppedProfileOwnsCredentialCommand(profile.admission, "startup-recovery", protectedCommandId), /startup-recovery-admission-required/u);
-    const before = { binding, protectedCommandId, meta: database.getMeta(), registry: profile.machine.readProfileRegistry(), snapshots: database.readProfileResourceCustody().configSnapshots,
+    const before = { binding, protectedCommandId, meta: database.getMeta(), registry: profile.machine.readProfileRegistry(), snapshots: database.custody.readProfileResourceCustody().configSnapshots,
       settings: readSettings(database.authority), config: currentSnapshot.config };
     database.close();
     mkdirSync(join(profile.stateRoot, "files", "downloads"), { recursive: true, mode: 0o700 });
@@ -106,8 +106,8 @@ async function predecessor(explicitBrowserRoot = false, sourceVersion: 10 | 11 |
 it.each([[false, CURRENT_AUTHORITY_SCHEMA_VERSION], [true, CURRENT_AUTHORITY_SCHEMA_VERSION], [false, 11], [true, 11], [false, 10], [false, 12], [false, 13], [true, 13], [false, 14], [true, 14], [false, 15], [false, 16]] as const)("converts the stopped default layout, retains identities/settings/key inodes, and keeps one listener (saved browser: %s, schema: %s)", async (explicitBrowser, sourceVersion) => {
   const f = await predecessor(explicitBrowser, sourceVersion), target = realpathSync(mkdtempSync(join(tmpdir(), "relay-fixed-target-")));
   const lifetime = await RuntimeLifetimeLock.acquire(0), port = lifetime.port;
-  const activate = AuthorityDatabase.publishFixedLayoutActivation.bind(AuthorityDatabase);
-  const publication = vi.spyOn(AuthorityDatabase, "publishFixedLayoutActivation").mockImplementation(admission => {
+  const activate = AuthorityDatabase.stopped.publishFixedLayoutActivation.bind(AuthorityDatabase);
+  const publication = vi.spyOn(AuthorityDatabase.stopped, "publishFixedLayoutActivation").mockImplementation(admission => {
     assert.throws(() => admission.assertWritable(), /fixed-layout-runtime-refused/u);
     assert.throws(() => admission.checks.assertCredentialRead(), /fixed-layout-credential-read-refused/u);
     assert.throws(() => admission.checks.assertArtifactRoot(admission.artifactRoot), /fixed-layout-artifact-mutation-refused/u);
@@ -119,17 +119,17 @@ it.each([[false, CURRENT_AUTHORITY_SCHEMA_VERSION], [true, CURRENT_AUTHORITY_SCH
   let machine: RuntimeAdmission | undefined, profile: RuntimeAdmission | undefined, database: AuthorityDatabase | undefined;
   try {
     if (explicitBrowser) {
-      const stopped = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.profile.workspace, lifetime);
+      const stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.profile.workspace, lifetime);
       try {
         if (sourceVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) {
-          await assert.rejects(stopped.forStoppedProfileLayout(profileBrowserClosure, f.before.binding.profileId, stopped.machine.maintenanceOperation(), systemClock, hostFacts),
+          await assert.rejects(stopped.upgrade.forStoppedProfileLayout(profileBrowserClosure, f.before.binding.profileId, stopped.machine.maintenanceOperation(), systemClock, hostFacts),
             /fixed-layout-current-schema-required/u);
         } else {
-          const source = await stopped.forStoppedProfileLayout(profileBrowserClosure, f.before.binding.profileId, stopped.machine.maintenanceOperation(), systemClock, hostFacts);
+          const source = await stopped.upgrade.forStoppedProfileLayout(profileBrowserClosure, f.before.binding.profileId, stopped.machine.maintenanceOperation(), systemClock, hostFacts);
           try {
             assert.throws(() => source.assertWritable(), /profile-stopped-upgrade-runtime-refused/u);
-            assert.throws(() => source.assertProfileMigration(f.profile.path, CURRENT_AUTHORITY_SCHEMA_VERSION), /fixed-layout-schema-mutation-refused/u);
-            assert.throws(() => source.assertReadyStoppedProfileUpgradeOwner(stopped), /owner-required/u);
+            assert.throws(() => source.upgrade.assertProfileMigration(f.profile.path, CURRENT_AUTHORITY_SCHEMA_VERSION), /fixed-layout-schema-mutation-refused/u);
+            assert.throws(() => source.upgrade.assertReadyStoppedProfileUpgradeOwner(stopped), /owner-required/u);
           } finally { source.release(); }
         }
       } finally { stopped.release(); }
@@ -170,7 +170,7 @@ it.each([[false, CURRENT_AUTHORITY_SCHEMA_VERSION], [true, CURRENT_AUTHORITY_SCH
     assert.equal(readFileSync(join(snapshot.config.paths.downloadsDir, "preserved.txt"), "utf8"), "ordinary output bytes");
     for (const prior of f.before.snapshots) assert.deepEqual(database.authority.configSnapshots.get(prior.configSnapshotId), prior);
     const owner = machine;
-    assert.throws(() => RuntimeAdmission.forFixedLayoutProfile(owner, { operationId: randomUUID(), profileId: f.before.binding.profileId }), /claim-unissued/u);
+    assert.throws(() => RuntimeAdmission.issue.forFixedLayoutProfile(owner, { operationId: randomUUID(), profileId: f.before.binding.profileId }), /claim-unissued/u);
     database.close(); database = undefined; profile.release(); profile = undefined; machine.release(); machine = undefined;
     if (!explicitBrowser && sourceVersion === CURRENT_AUTHORITY_SCHEMA_VERSION) {
       const sourceControl = join(f.profile.workspace, ".tracker", "control");
@@ -190,7 +190,7 @@ it.each([[false, CURRENT_AUTHORITY_SCHEMA_VERSION], [true, CURRENT_AUTHORITY_SCH
 it("resumes configuring at the next startup using the recorded backup and transaction identity", async () => {
   const f = await predecessor(true), target = realpathSync(mkdtempSync(join(tmpdir(), "relay-fixed-replay-")));
   let lifetime = await RuntimeLifetimeLock.acquire(0);
-  const publish = vi.spyOn(AuthorityDatabase, "publishFixedLayoutActivation").mockImplementationOnce(() => { throw new Error("injected-before-layout-sql"); });
+  const publish = vi.spyOn(AuthorityDatabase.stopped, "publishFixedLayoutActivation").mockImplementationOnce(() => { throw new Error("injected-before-layout-sql"); });
   try {
     await assert.rejects(prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, hostFacts), /injected-before-layout-sql/u);
     publish.mockRestore();
@@ -228,8 +228,8 @@ it("moves an unfinished sign-up with no settings activation, preserving its oper
   const target = realpathSync(mkdtempSync(join(tmpdir(), "fixed-layout-pending-signup-")));
   let machine: RuntimeAdmission | undefined, runtime: ReturnType<typeof composeProfileRuntime> | undefined;
   let observedLayoutOwner = false;
-  const openSource = AuthorityDatabase.openFixedLayoutSource.bind(AuthorityDatabase);
-  const layout = vi.spyOn(AuthorityDatabase, "openFixedLayoutSource").mockImplementation((owner, admission, clock) => {
+  const openSource = AuthorityDatabase.stopped.openFixedLayoutSource.bind(AuthorityDatabase);
+  const layout = vi.spyOn(AuthorityDatabase.stopped, "openFixedLayoutSource").mockImplementation((owner, admission, clock) => {
     assert.equal(admission.browserRegistry.hasCurrentBrowserRegistry(), true);
     const binding = admission.browserRegistry.captureBrowserRegistryContext();
     const row = createBrowserRoots(admission).inventory().roots.find(value => value.owner.kind === "signup" && value.owner.operationId === operation.operationId);

@@ -1,6 +1,6 @@
 import { fileStatus } from "../file-identity.js";
 import { PROFILE_LOG_FILES } from "../events/log-mutations.js";
-import { WORKFLOW_BROWSER_DIRECTORY, type StoppedBrowserRoot } from "../browser-root-contract.js";
+import { WORKFLOW_BROWSER_DIRECTORIES, type StoppedBrowserRoot } from "../browser-root-contract.js";
 import { dirname,isAbsolute,join,relative,resolve,sep } from "node:path";
 import { ProfileBrowserRootRefusalError,requireRuntimeAdmission } from "../admission/admission-identity.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
@@ -10,11 +10,10 @@ import { runClaim } from "../../../models/run/record.js";
 import { BrowserSystemIdSchema } from "../../../rules/identity/ids.js";
 import type { ProfileBrowserClosure,RetainedBrowserProfile } from "./profile-inventory.js";
 
-type CredentialMembershipCustody = ReturnType<AuthorityDatabase["readProfileResourceCustody"]>;
+type CredentialMembershipCustody = ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>;
 export type BrowserProfileCustody = Pick<CredentialMembershipCustody, "slots" | "configSnapshots">;
 
 export function configuredBrowserRoots(root: string, custody: BrowserProfileCustody, savedBrowserRoot: string): string[] {
-  // Unreferenced historical snapshots carry paths, not custody of another profile's files.
   const historical = custody.configSnapshots.map(snapshot => snapshot.config.paths.browserProfileRoot).filter(path => {
     const child = relative(root, path);
     return child !== "" && child !== ".." && !child.startsWith(`..${sep}`) && !isAbsolute(child);
@@ -27,7 +26,6 @@ export function retainedBrowserProfiles(root: string, custody: BrowserProfileCus
   const profiles = new Map<string, RetainedBrowserProfile>();
   for (const path of configuredBrowserRoots(root, custody, savedBrowserRoot)) assertBrowserRoot(root, path);
   const profileRoot = join(root, "browsers");
-  // Worker profiles are the deterministic w<ordinal>/<system> folders that exist on disk.
   for (const slot of custody.slots) for (const system of BrowserSystemIdSchema.options) {
     const profileDirectory = browserClosure.workerDirectory({ profileRoot, slotOrdinal: slot.ordinal, system });
     if (fileStatus(profileDirectory, true) === undefined) continue;
@@ -37,9 +35,9 @@ export function retainedBrowserProfiles(root: string, custody: BrowserProfileCus
   if (registry !== undefined) for (const row of registry.roots) {
     if (row.profileId !== registry.profileId || (row.owner.kind !== "command" && row.owner.kind !== "workflow-host")) continue;
     const profileRoot = join(registry.machineRoot, row.profileRoot), profileDirectory = join(registry.machineRoot, row.directory);
-    const leaf = row.owner.kind === "command" ? join("commands", "sharepoint") : WORKFLOW_BROWSER_DIRECTORY;
+    const leaves = row.owner.kind === "command" ? [join("commands", "sharepoint")] : WORKFLOW_BROWSER_DIRECTORIES;
     assertBrowserRoot(root, profileRoot);
-    if (!configuredBrowserRoots(root, custody, savedBrowserRoot).includes(profileRoot) || profileDirectory !== join(profileRoot, leaf)
+    if (!configuredBrowserRoots(root, custody, savedBrowserRoot).includes(profileRoot) || !leaves.some(leaf => profileDirectory === join(profileRoot, leaf))
       || profiles.has(profileDirectory)) throw new Error('profile-inventory-browser-membership-unavailable');
     profiles.set(profileDirectory, { profileRoot, profileDirectory, cleanupCompleted: row.launch.state === 'closed' && row.native === undefined });
   }
@@ -63,23 +61,22 @@ function assertBrowserRoot(root: string, path: string): void {
   }
 }
 
-export function assertStoppedProfileResourcesClosed(facts: ReturnType<AuthorityDatabase["readProfileResourceCustody"]>) {
+export function assertStoppedProfileResourcesClosed(facts: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>) {
   if (facts.exclusiveSessionLeases.some(lease => lease.releasedAt === null)
     || facts.duoLeases.some(lease => lease.state === "held")) throw new Error("credential-maintenance-custody-unproved");
 }
 
-export function assertCredentialCopyResourcesClosed(facts: ReturnType<AuthorityDatabase["readProfileResourceCustody"]>) {
+export function assertCredentialCopyResourcesClosed(facts: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>) {
   assertStoppedProfileResourcesClosed(facts);
   if (facts.writeIntents.some(intent => intent.status !== "committed" && intent.status !== "observed-present") || facts.pendingArtifacts.length > 0
     || facts.runs.some(run => run.lifecycle.state !== "terminal")) throw new Error("credential-maintenance-custody-unproved");
 }
 
-/** Logout keeps paused runs for the next sign-in; everything else closes as for a credential copy. */
-export function assertLogoutResourcesClosed(facts: ReturnType<AuthorityDatabase["readProfileResourceCustody"]>) {
+export function assertLogoutResourcesClosed(facts: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>) {
   assertCredentialCopyResourcesClosed({ ...facts, runs: facts.runs.filter(run => run.pause?.state !== "paused") });
 }
 
-export function assertShutdownResourcesClosed(facts: ReturnType<AuthorityDatabase["readProfileResourceCustody"]>) {
+export function assertShutdownResourcesClosed(facts: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>) {
   assertStoppedProfileResourcesClosed(facts);
   const unresolved = facts.writeIntents.filter(intent => intent.status !== "committed" && intent.status !== "observed-present");
   const owns = (run: typeof facts.runs[number], intent: typeof unresolved[number]) => "runId" in intent

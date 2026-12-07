@@ -45,7 +45,6 @@ function thrownTask(thrown: Thrown) {
   });
 }
 
-/** `deadline` reaches the task deadline while the failure screenshot is being taken; `deadline-pending` also keeps that screenshot in flight past it. */
 type Page = BrowserScreenshotEvidence["state"] | "throws" | "deadline" | "deadline-pending";
 
 type Refusal = Extract<BrowserScreenshotEvidence, { state: "unavailable" }>["reason"];
@@ -125,7 +124,7 @@ describe("a task that throws", () => {
     const health = new AuthorityHealthPreflightRunner(profile.admission, {
       stateRootTrustAnchor: dirname(stateRoot), stateRoot, authorityPath: path,
       backupDirectory: join(stateRoot, "backups", "authority"), busyTimeoutMs: 250,
-    }, clock, boundProfileCredentials(profile.admission), database);
+    }, clock, boundProfileCredentials(profile.admission), database.backup);
     const preflight = createPreflightAdmission({
       clock, scheduler: createTimeoutDeadlineScheduler(clock), validate: () => undefined,
       runners: scope => requiredPreflightChecks(scope.requestedCapabilities).map(check => {

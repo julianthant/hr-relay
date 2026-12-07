@@ -23,12 +23,22 @@ import { workflowPreflightScope } from "../../runs/start/preflight-scope.js";
 import { createTimeoutDeadlineScheduler } from "../../runtime/scheduling/timeout-deadline-scheduler.js";
 import { createRuntimePreflightRunners, type RuntimePreflightRunnerFactory } from "./runtime-runners.js";
 
+function resolveWorkflowDescriptor(
+  resolver: { resolve(workflowId: string): AnyWorkflowDescriptor | undefined },
+  workflowId: string,
+): AnyWorkflowDescriptor {
+  const found = resolver.resolve(workflowId);
+  if (found === undefined) throw new PreflightAdmissionRefusal("scope-mismatch", "Preflight workflow is not registered.");
+  return found;
+}
+
 export function composeRuntimePreflight(input: Readonly<{
   admission?: RuntimeAdmission;
   duo?: DuoSigningSource;
   credentials: CredentialStore;
   database: AuthorityDatabase; clock: Clock; repoRoot: string; isolation: RuntimeIsolation;
   descriptors: { resolve(workflowId: string): AnyWorkflowDescriptor | undefined };
+  runDescriptors?: { resolve(workflowId: string): AnyWorkflowDescriptor | undefined };
   descriptorSetHash: string; protectedSecrets: ProtectedSecretSource;
   environment: Readonly<Record<string, string | undefined>>;
   runnerFactory?: RuntimePreflightRunnerFactory;
@@ -65,7 +75,7 @@ export function composeRuntimePreflight(input: Readonly<{
         backendPort: input.isolation.backendPort, frontendPort: input.isolation.frontendPort,
         clock,
         authorityHealth: new AuthorityHealthPreflightRunner(runtimeAdmission, { stateRootTrustAnchor: dirname(stateRoot), stateRoot,
-          authorityPath: join(stateRoot, "state.db"), backupDirectory: join(stateRoot, "backups", "authority"), busyTimeoutMs: 5000 }, clock, input.credentials, database),
+          authorityPath: join(stateRoot, "state.db"), backupDirectory: join(stateRoot, "backups", "authority"), busyTimeoutMs: 5000 }, clock, input.credentials, database.backup),
       },
     });
   };
@@ -98,11 +108,7 @@ export function composeRuntimePreflight(input: Readonly<{
       throw new PreflightAdmissionRefusal("unavailable", "Session detectors could not verify readiness.", { cause: error });
     }
   };
-  const descriptor = (workflowId: string): AnyWorkflowDescriptor => {
-    const found = input.descriptors.resolve(workflowId);
-    if (found === undefined) throw new PreflightAdmissionRefusal("scope-mismatch", "Preflight workflow is not registered.");
-    return found;
-  };
+  const descriptor = (workflowId: string): AnyWorkflowDescriptor => resolveWorkflowDescriptor(input.descriptors, workflowId);
   const currentScope = (workflowId?: string, requestedInstance?: InstanceSelection): PreflightAdmissionScope => {
     if (requestedInstance !== undefined && Object.values(requestedInstance).includes("test")) {
       throw new PreflightAdmissionRefusal("scope-mismatch", "Test-instance targets are retired.");
@@ -116,10 +122,11 @@ export function composeRuntimePreflight(input: Readonly<{
       ? PreflightAdmissionScopeSchema.parse({ ...identity, descriptorFingerprint: input.descriptorSetHash, requestedCapabilities: ["executor.run"] })
       : workflowPreflightScope(descriptor(workflowId), { ...identity, ...(requestedInstance === undefined ? {} : { resolvedInstance: requestedInstance }) });
   };
-  const runScope = (envelope: RunEnvelope): PreflightAdmissionScope => workflowPreflightScope(descriptor(envelope.workflow), {
-    configSnapshotId: envelope.configSnapshotId, configFingerprint: envelope.configFingerprint,
-    descriptorFingerprint: envelope.contractFingerprint, resolvedInstance: envelope.resolvedInstance,
-  });
+  const runScope = (envelope: RunEnvelope): PreflightAdmissionScope => workflowPreflightScope(
+    resolveWorkflowDescriptor(input.runDescriptors ?? input.descriptors, envelope.workflow), {
+      configSnapshotId: envelope.configSnapshotId, configFingerprint: envelope.configFingerprint,
+      descriptorFingerprint: envelope.contractFingerprint, resolvedInstance: envelope.resolvedInstance,
+    });
   return Object.freeze({ admission, prepareSession, currentScope, runScope, descriptor });
 }
 export type RuntimePreflight = ReturnType<typeof composeRuntimePreflight>;

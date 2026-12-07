@@ -18,6 +18,7 @@ export const BACKEND_ENTRIES = Object.freeze({
   "read-lane-entry": "src/backend/app/composition/dashboard/read-lane-entry.ts",
   "dashboard-read-lane": "src/backend/storage/sqlite/dashboard-read-lane.ts",
   "backup-inspection-worker": "src/backend/storage/sqlite/backup-inspection-worker.ts",
+  "storage-doctor-worker": "src/backend/storage/sqlite/storage-doctor-worker.ts",
   "log-writer-thread": "src/backend/storage/events/log-writer-thread.ts",
 } as const);
 type EntryName = keyof typeof BACKEND_ENTRIES;

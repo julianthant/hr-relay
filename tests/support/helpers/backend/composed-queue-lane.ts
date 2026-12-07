@@ -11,31 +11,36 @@ import { WorkerActivitySchema } from "../../../../src/backend/runtime/workers/wo
 import { workerPoolMember } from "../../../../src/models/run/worker-slot.js";
 import { foundationFixture, id } from "../database-foundation/fixtures.js";
 
-/** The lane entry the dashboard's composition starts its read lanes from. */
 export const COMPOSED_LANE_ENTRY = new URL("../../../../src/backend/app/composition/dashboard/read-lane-entry.js", import.meta.url);
 const APP_VERSION = (JSON.parse(readFileSync(new URL("../../../../package.json", import.meta.url), "utf8")) as { version: string }).version;
 const SET_HASH = descriptorSetHash(DESCRIPTORS.map(descriptor => descriptor.contractFingerprint));
-
-/** Methods the host needs to hold the lanes and close the store; every other main-connection read refuses. */
 const HOST_METHODS = new Set(["constructor", "holdCheckpointCustody", "retainDashboardReadSource", "close"]);
+const READ_FACETS = ["backup", "changes", "custody", "dashboard", "history", "logout", "runLifecycle", "writes"] as const;
 
-/** Makes every read on main's own connection throw, until the returned restore runs. */
+function refuseReads(target: object, names: readonly string[]): () => void {
+  const prior = names.map(name => [name, Object.getOwnPropertyDescriptor(target, name)] as const);
+  for (const name of names) Object.defineProperty(target, name, { configurable: true, value: () => { throw new Error(`main-connection-read: ${name}`); } });
+  return () => {
+    for (const [name, descriptor] of prior) {
+      if (descriptor === undefined) Reflect.deleteProperty(target, name);
+      else Object.defineProperty(target, name, descriptor);
+    }
+  };
+}
+
 export function refuseMainReads(database: AuthorityDatabase): () => void {
-  const names = Object.getOwnPropertyNames(AuthorityDatabase.prototype).filter(name => !HOST_METHODS.has(name)
+  const core = Object.getOwnPropertyNames(AuthorityDatabase.prototype).filter(name => !HOST_METHODS.has(name)
     && typeof Object.getOwnPropertyDescriptor(AuthorityDatabase.prototype, name)?.value === "function");
   const authority = Object.getOwnPropertyDescriptor(database, "authority");
-  for (const name of names) Object.defineProperty(database, name, { configurable: true, value: () => { throw new Error(`main-connection-read: ${name}`); } });
+  const restore = [refuseReads(database, core), ...READ_FACETS.map(facet => refuseReads(database[facet],
+    Object.keys(database[facet]).filter(name => !HOST_METHODS.has(name))))];
   Object.defineProperty(database, "authority", { configurable: true, get: () => { throw new Error("main-connection-read: authority"); } });
   return () => {
-    for (const name of names) Reflect.deleteProperty(database, name);
+    for (const resume of restore) resume();
     if (authority !== undefined) Object.defineProperty(database, "authority", authority);
   };
 }
 
-/**
- * A foundation store served through the composition's navigation lane. `main` reads its day on the lane; `local()` builds a
- * fresh request-thread projection over the same store and process facts. `members` is the pool's member list main sends.
- */
 export async function composedQueueLane(cleanups: (() => unknown)[]) {
   const f = await foundationFixture();
   cleanups.push(() => f.dispose());
@@ -48,13 +53,10 @@ export async function composedQueueLane(cleanups: (() => unknown)[]) {
   const members: WorkerMemberView[] = [];
   const options = { database: f.db, stateRoot: f.root, clock: f.clock, appVersion: APP_VERSION, descriptorSetHash: SET_HASH,
     ledger: createTransactionHistory(f.db.authority),
-    // The descriptors the lane's replica resolves, as the dashboard's composition passes them to main.
     descriptors: { resolve: (workflowId: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor },
     reader: servedReader, workerMembers: () => [...members] };
   const main = createOperatorProjection({ ...options, readLanes: lanes });
-  // As the composition's startup does: a lane day waits for main's fold to reach the lane's authority position.
   main.rebuildFromAuthority();
-  /** The running member view of the worker that claimed `runId`, as main's pool reports it. */
   const memberOf = (runId: string, version: number): WorkerMemberView => {
     const run = f.db.authority.runs.get(runId);
     if (run === undefined || run.lifecycle.state !== "running") throw new Error(`composed-queue-lane: ${runId} is not running`);

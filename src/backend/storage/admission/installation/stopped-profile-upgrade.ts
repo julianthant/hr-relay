@@ -20,7 +20,7 @@ import { ProfilePublicationSchema, profileOperationInventory } from "./profile-r
 import { profileObservation } from "./registry-file-witness.js";
 import { prepareProfileRegistryPublication } from "./registry-publication.js";
 
-type UpgradeLease = Parameters<typeof AuthorityDatabase.consumeStartupLogoutConversion>[1];
+type UpgradeLease = Parameters<typeof AuthorityDatabase.stopped.consumeStartupLogoutConversion>[1];
 type UpgradePurpose = "manual" | "startup" | "layout";
 type UpgradePorts = Readonly<{
   control: string;
@@ -125,7 +125,7 @@ export function createStoppedProfileUpgrade(ports: UpgradePorts) {
         if (purpose !== "startup" || logout === undefined) fail("profile-startup-logout-required");
         mutate(held => {
           guard(); held.assertHeld();
-          const { expected, next } = AuthorityDatabase.consumeStartupLogoutConversion(conversion, this);
+          const { expected, next } = AuthorityDatabase.stopped.consumeStartupLogoutConversion(conversion, this);
           if (canonicalJsonStringify(expected) !== canonicalJsonStringify(logout)
             || canonicalJsonStringify(readProfileEvidence(join(locator.stateRoot, "machine", "operations", `${logout.operationId}.json`), LogoutOperationSchema)) !== canonicalJsonStringify(expected)) fail("profile-startup-logout-source-changed");
           const { settlement: _before, ...beforeIdentity } = logout, { settlement: _after, ...afterIdentity } = next;

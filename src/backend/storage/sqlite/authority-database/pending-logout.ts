@@ -16,7 +16,8 @@ import { inspectNativeAuthority, type NativeInspection } from "../authority-insp
 import type { AuthorityRepositories, PendingLogoutServices } from "../authority-repositories.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../migrations.js";
 import { withAuthorityDatabaseReadOnly } from "../readonly-authority-snapshot.js";
-import { createLogoutContext, publishPendingLogout, type LogoutContext, type LogoutCustody, type LogoutInspection } from "./pending-logout-custody.js";
+import { createLogoutContext, publishPendingLogout, type LogoutContext, type LogoutCustody, type LogoutInspection, assertPendingLogoutCompletion, assertPendingLogoutPublication, capturePendingLogoutSource } from "./pending-logout-custody.js";
+import type { SessionReader } from "./session.js";
 
 type OpenLogoutInspection = (admission: RuntimeAdmission, path: string, clock: Clock) => {
   database: AuthorityDatabase;
@@ -39,7 +40,7 @@ type LogoutSource = Readonly<{
   inspectOpen(): NativeInspection;
   openInspection: OpenLogoutInspection;
   openSettlement: OpenLogoutSettlement;
-  readInventory: typeof AuthorityDatabase.readProfileMaintenanceInventory;
+  readInventory: typeof AuthorityDatabase.stopped.readProfileMaintenanceInventory;
 }>;
 
 type LogoutRequest = Readonly<{
@@ -77,13 +78,13 @@ export async function resumePendingLogout(
   try {
     machine.machine.assertColdPendingLogout(operation);
     owner = machine.profiles.admitProfileSettlement(operation.operationId);
-    admission = machine.forStoppedLogoutSettlement(owner, operation, restore);
+    admission = machine.logout.forStoppedLogoutSettlement(owner, operation, restore);
     const path = join(admission.stateRoot, "state.db");
-    const inspection = admission.capturePendingLogoutSnapshot(); snapshot = inspection.snapshot; copy = inspection.admission;
+    const inspection = admission.logout.capturePendingLogoutSnapshot(); snapshot = inspection.snapshot; copy = inspection.admission;
     const target = openInspection(copy, snapshot.path, clock);
     database = target.database;
     target.custody.cold = { machine, operationId: operation.operationId, admission, restore, sourcePath: path, owner, inspection };
-    const stopped = await database.settlePendingLogout(machine, operation, services);
+    const stopped = await database.logout.settlePendingLogout(machine, operation, services);
     return stopped;
   } catch (error) {
     const failure = hasUnprovedSourceClosure(error) ? error : retainAuthoritySourceClosure([error], { admission: { machine, owner, admission, copy }, database, snapshot, restore });
@@ -95,7 +96,7 @@ export async function resumePendingLogout(
 function assertLogoutSourceAdmission(source: LogoutSource, machine: RuntimeAdmission, admitted: AdmittedLogout): void {
   const { operation, cold } = admitted;
   try {
-    if (cold === undefined) source.admission.assertPendingLogoutNativeClose(machine, operation);
+    if (cold === undefined) source.admission.logout.assertPendingLogoutNativeClose(machine, operation);
     else if (cold.machine !== machine || cold.operationId !== operation.operationId) throw new Error("profile-logout-cold-owner-changed");
     else machine.machine.assertColdPendingLogout(operation);
   } catch (error) {
@@ -124,12 +125,12 @@ function assertCopiedLogoutSource(
 
 function publishPreparedLogout(
   source: LogoutSource,
-  target: Pick<AuthorityDatabase, "readProfileResourceCustody">,
+  target: Readonly<{ custody: Pick<AuthorityDatabase["custody"], "readProfileResourceCustody"> }>,
   inspection: LogoutInspection,
   input: Readonly<{ operation: LogoutOperation; copied: NativeInspection; admission: RuntimeAdmission }>,
 ): void {
   const { operation, copied, admission } = input;
-  const facts = target.readProfileResourceCustody();
+  const facts = target.custody.readProfileResourceCustody();
   const stoppedAt = source.clock.now().toISOString();
   const requests = facts.runs.flatMap(run => {
     const claim = runClaim(run);
@@ -170,7 +171,7 @@ function openLogoutCopy(
     const context = machine.readInstallationContext();
     if (context === undefined) throw new Error("profile-logout-controller-required");
     resources.restore = lifetime.beginOfflineMaintenance(context.workspace);
-    resources.admission = machine.forStoppedLogoutSettlement(source.admission, operation, resources.restore);
+    resources.admission = machine.logout.forStoppedLogoutSettlement(source.admission, operation, resources.restore);
   } else {
     cold.inspection.snapshot.assertUnchanged(); cold.inspection.dispose();
     resources.restore = cold.restore; resources.admission = cold.admission;
@@ -180,7 +181,7 @@ function openLogoutCopy(
   assertLogoutSourceFile(path, operation);
   const copied = inspectLogoutFile(admission, path);
   assertCopiedLogoutSource(copied, observed, admission.stateRoot, afterClose);
-  const inspection = admission.capturePendingLogoutSnapshot();
+  const inspection = admission.logout.capturePendingLogoutSnapshot();
   resources.inspection = inspection;
   const target = source.openInspection(inspection.admission, inspection.snapshot.path, source.clock);
   resources.database = target.database;
@@ -192,7 +193,7 @@ function closeLogoutCopy(
 ): void {
   const { operation, path } = admitted;
   const { copied, admission, inspection, target, afterClose } = copy;
-  admission.assertPendingLogoutSettlementDatabase(path);
+  admission.logout.assertPendingLogoutSettlementDatabase(path);
   if (target.inspect().authorityContentFingerprint !== copied.authorityContentFingerprint
     || canonicalJsonStringify(stoppedLogoutAuthorityFileWitnesses(admission.stateRoot)) !== canonicalJsonStringify(afterClose)) throw new Error("profile-logout-native-source-changed");
   if (operation.settlement === undefined) publishPreparedLogout(source, target.database, inspection, { operation, copied, admission });
@@ -207,7 +208,7 @@ function finishLogoutSettlement(
 ): LogoutContext {
   const { services, profileBrowserClosure, admitted: { path, lifetime } } = request;
   const { copied, admission, restore } = copy;
-  const prepared = admission.assertPendingLogoutSettlementDatabase(path), settlement = prepared.settlement;
+  const prepared = admission.logout.assertPendingLogoutSettlementDatabase(path), settlement = prepared.settlement;
   if (settlement === undefined) throw new Error("profile-logout-settlement-unprepared");
   if (copied.authorityContentFingerprint !== settlement.before && copied.authorityContentFingerprint !== settlement.after) throw new Error("profile-logout-settlement-source-changed");
   if (settlement.phase === "done") {
@@ -222,7 +223,7 @@ function finishLogoutSettlement(
   database.withAuthorityTransaction(() => services.recover(database, prepared, lifetime));
   target.custody.batch = undefined;
   database.close();
-  const committed = admission.assertPendingLogoutSettlementDatabase(path), expected = committed.settlement;
+  const committed = admission.logout.assertPendingLogoutSettlementDatabase(path), expected = committed.settlement;
   const readback = inspectLogoutFile(admission, path);
   if (expected?.phase !== "commit-intent" || expected.after !== readback.authorityContentFingerprint) throw new Error("profile-logout-settlement-readback-failed");
   publishPendingLogout(target.custody, database, admission, LogoutOperationSchema.parse({ ...committed, settlement: { ...expected, phase: "done" } }));
@@ -230,7 +231,7 @@ function finishLogoutSettlement(
   return createLogoutContext(source, admission, restore, profileBrowserClosure);
 }
 
-export async function settlePendingLogout(source: LogoutSource, request: LogoutRequest): Promise<LogoutContext> {
+async function settlePendingLogout(source: LogoutSource, request: LogoutRequest): Promise<LogoutContext> {
   const { machine, input, services } = request;
   const operation = LogoutOperationSchema.parse(input), lifetime = machine.lifetime, cold = source.custody.cold;
   const profileBrowserClosure = services.browserClosure;
@@ -254,4 +255,33 @@ export async function settlePendingLogout(source: LogoutSource, request: LogoutR
     retainUnprovedSourceOwners(failure, owners);
     throw failure;
   }
+}
+
+export type LogoutOpens = Pick<LogoutSource, "openInspection" | "openSettlement" | "readInventory">;
+
+export function bindLogout(
+  session: SessionReader<"admission" | "assertOpen" | "clock" | "database" | "logoutCustody" | "nativeClosureState" | "openedFileIdentity" | "owner" | "path">,
+  stopped: LogoutOpens,
+) {
+  return {
+    assertPendingLogoutCompletion: (admission: RuntimeAdmission, operation: LogoutOperation) =>
+      assertPendingLogoutCompletion(session().logoutCustody.completion, session().nativeClosureState.closed, admission, operation),
+    assertPendingLogoutPublication: (admission: RuntimeAdmission, input: LogoutOperation) =>
+      assertPendingLogoutPublication(session().logoutCustody.publication, admission, input),
+    settlePendingLogout: async (machine: RuntimeAdmission, input: LogoutOperation, services: PendingLogoutServices): Promise<LogoutContext> => {
+      const { admission, clock, database, logoutCustody, nativeClosureState, openedFileIdentity, owner, path } = session();
+      return settlePendingLogout({
+        ...stopped, admission, clock, custody: logoutCustody, database: owner, fileIdentity: openedFileIdentity, path,
+        inspectOpen: () => {
+          if (nativeClosureState.closed || !database.isOpen) throw new Error("profile-logout-native-source-unavailable");
+          return inspectNativeAuthority(database, CURRENT_AUTHORITY_SCHEMA_VERSION);
+        },
+      }, { machine, input, services });
+    },
+    capturePendingLogoutSource: () => {
+      const connection = session();
+      connection.assertOpen();
+      return capturePendingLogoutSource(connection.admission, connection.path, connection.openedFileIdentity);
+    },
+  } as const;
 }

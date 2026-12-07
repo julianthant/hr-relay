@@ -320,9 +320,9 @@ Membership verification compares an unsharded `vitest list --filesOnly --json` f
 integration and architecture with the union of the exact CI selections. `tests/scripts/test/ci-files.test.ts`
 proves the selections give each file to exactly one job, so selected paths need no Vitest sharding.
 `tests/scripts/test/ci-plan.test.ts` tests the shared typed plan, proof and timing policy.
-`tests/scripts/test/ci-files.workflow.test.ts` tests actual event entry filters, supersession and transitive admission coverage,
-selection/history adapters and actual summary-shell failures for staging, source/head, Markdown
-and manual cases. Source/API-list checks are not the Actions graph proof: the operator reviews
+`tests/scripts/test/ci-files.workflow.test.ts` exercises event entry filters, supersession, transitive
+admission and caller gates. `tests/scripts/test/ci-files.shared-workflow.test.ts` exercises shared
+selection, timing history, shard membership, coverage, proof gates and timing publication. Source/API-list checks are not the Actions graph proof: the operator reviews
 the actual published staging graph to confirm no release workflow is loaded.
 Full CI merges Ubuntu and macOS shard reports using `scripts/ci/full-coverage.ts` and enforces the configured floors.
 
@@ -541,7 +541,11 @@ The manifest proves unsafe added catches, changed guarded bodies/handlers/finall
 comments require re-review; deleted, empty, duplicate or overcounted pins fail. Outside comments and
 insertions preserve the allowance. This guarantees exact statement identity; changes to callers,
 helpers or imports outside the span can still change meaning and need ordinary code review.
-`runner-invocation-audit.ts` walks the bounded local executable import, re-export, and require closure of each package-declared runner and refuses chains, unresolved or escaping modules, and over-bound walks.
+
+`runner-source-discovery.ts` walks the local executable import, re-export, and require closure of
+package-declared Vite configs. It refuses shell chains, unresolved or escaping modules, and
+closures beyond the file or character limit. `runner-invocation-audit.ts` traces admitted runner
+bindings and verifies the bootstrap wrapper, selector, and admission order.
 
 ### 5.2 Gate and scope guards
 

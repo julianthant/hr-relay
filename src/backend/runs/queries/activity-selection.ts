@@ -21,7 +21,6 @@ export class ActivitySnapshotError extends Error {
   }
 }
 
-/** `key` is the runtime's signing key: a lane that issues or validates a token for this runtime is given the same key. */
 export function createActivitySnapshotSigner<Identity extends { expiresAt: string }>(schema: z.ZodType<Identity>, prefix: "as1" | "ap1",
   clock: Pick<Clock, "nowMs">, key: Uint8Array = randomBytes(32)) {
   const domain = prefix === "as1" ? "activity-selection:v1" : "activity-population:v1";
@@ -43,10 +42,8 @@ export function createActivitySnapshotSigner<Identity extends { expiresAt: strin
   return { encode, decode };
 }
 
-/** A process-bound, expiring review token. No cached/latest report substitutes for the selected authority. */
 export function createActivitySelectionService<ReadContext = never>(input: {
   database: AuthorityDatabase; clock: Pick<Clock, "now" | "nowMs">; signingKey?: Uint8Array;
-  /** A lane names the admitted profile store itself; its own connection does not carry the runtime's admission. */
   sourceIdentity?: string;
   read(from:string,to:string,generatedAt:string,context?:ReadContext): ActivityReportWire;
   chunks?(from:string,to:string,generatedAt:string,context?:ReadContext): Generator<void, ActivityReportWire, void>;
@@ -55,7 +52,7 @@ export function createActivitySelectionService<ReadContext = never>(input: {
   const {encode,decode}=createActivitySnapshotSigner(ActivitySnapshotIdentitySchema,"as1",clock,input.signingKey);
   function* select(from:string, to:string, selected:z.infer<typeof ActivitySnapshotIdentitySchema> | undefined, context:ReadContext | undefined, chunked:boolean): Generator<void, ActivityReportSelection, void> {
     ActivityRangeSchema.parse({from,to});
-    const authorityGeneration=database.getMeta().authorityGeneration,sourceIdentity=input.sourceIdentity??database.getSourceDatabaseIdentity();
+    const authorityGeneration=database.getMeta().authorityGeneration,sourceIdentity=input.sourceIdentity??database.backup.getSourceDatabaseIdentity();
     if(selected!==undefined&&(selected.from!==from||selected.to!==to||selected.sourceIdentity!==sourceIdentity||selected.authorityGeneration!==authorityGeneration))throw new ActivitySnapshotError("ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH");
     const generatedAt=selected?.generatedAt??clock.now().toISOString();
     const report = chunked && input.chunks !== undefined ? yield* input.chunks(from,to,generatedAt,context) : input.read(from,to,generatedAt,context);
@@ -73,9 +70,7 @@ export function createActivitySelectionService<ReadContext = never>(input: {
     readSelectedChunks:(from:string,to:string,token:unknown,context?:ReadContext)=>select(from,to,decode(token),context,true),
   });
 }
-/** What the Activity routes serve: answered now on the request thread, or later from a read lane. */
 export interface ActivitySelectionService {
-  /** A lane answers with the served body, built and validated there. */
   read(from: string, to: string): ActivityReportSelection | Promise<string>;
   readSelected(from: string, to: string, token: unknown): ActivityReportSelection | Promise<ActivityReportSelection>;
 }

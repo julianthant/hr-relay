@@ -229,9 +229,9 @@ it("reads a closed incomplete profile inventory without changing source database
   const f = await createHistoricalIncompleteProfileFixture();
   await using _fixture = { async [Symbol.asyncDispose]() { await f.close(); } };
   await convertHistoricalIncompleteProfileFixture(f);
-  const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+  const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
   using _machine = { [Symbol.dispose]() { machine.release(); } };
-  const admission = machine.forStoppedIncompleteProfileInventory(f.profileId);
+  const admission = machine.stopped.forStoppedIncompleteProfileInventory(f.profileId);
   using _admission = { [Symbol.dispose]() { admission.release(); } };
   const identity = () => ["", "-wal", "-shm", "-journal"].map(suffix => {
     const value = fs.lstatSync(f.databasePath + suffix, { bigint: true, throwIfNoEntry: false });
@@ -240,7 +240,7 @@ it("reads a closed incomplete profile inventory without changing source database
       modified: String(value.mtimeNs), changed: String(value.ctimeNs) }) };
   });
   const before = identity(), failures: unknown[] = [];
-  try { assert.equal(AuthorityDatabase.readIncompleteOnboardingInventory(admission).empty, true); }
+  try { assert.equal(AuthorityDatabase.stopped.readIncompleteOnboardingInventory(admission).empty, true); }
   catch (error) { failures.push(error); }
   try { assert.deepEqual(identity(), before); }
   catch (error) { failures.push(error); }
@@ -259,9 +259,9 @@ it("withdraws a genuine incomplete profile while preserving safe SQLite 0644 cus
       modified: String(value.mtimeNs), changed: String(value.ctimeNs), digest: digest(path) }) };
   });
   const before = capture(), key = digest(f.keyPath), protectedDocument = digest(f.protectedPath);
-  const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+  const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
   using _machine = { [Symbol.dispose]() { machine.release(); } };
-  await machine.reclassifyIncompleteProfileAsDraft(f.profileId);
+  await machine.stopped.reclassifyIncompleteProfileAsDraft(f.profileId);
   assert.equal(machine.readProfileRegistry().profiles.length, 0);
   assert.equal(fs.lstatSync(f.databasePath).mode & 0o777, 0o644);
   assert.deepEqual(capture(), before);

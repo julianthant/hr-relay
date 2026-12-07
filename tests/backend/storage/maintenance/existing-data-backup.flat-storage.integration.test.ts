@@ -26,7 +26,6 @@ import { canonicalJsonStringify } from "../../../../src/rules/validation/canonic
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { createHistoricalFlatProfileFixture as createFlatProfileFixture } from "../../../support/fixtures/storage/historical-flat-profile-fixture.js";
 
-// The fixture uses lsof to prove closure before deleting its temporary profile.
 const fixtureIt = it.skipIf(process.platform === "win32");
 const closureIt = it.skipIf(process.platform !== "darwin");
 function createHistoricalFlatProfileFixture(...args: Parameters<typeof createFlatProfileFixture>) {
@@ -78,10 +77,10 @@ closureIt("archives raw native6 bytes without login or person adoption and exclu
     assert.throws(() => admission.assertWritable(), /flat-backup-runtime-refused/u);
     assert.throws(() => admission.checks.assertExclusive(), /flat-backup-exclusive-refused/u);
     assert.throws(() => admission.checks.assertProfileInitialization(), /profile-initialization-authority-required/u);
-    assert.throws(() => admission.assertReadyStoppedProfileUpgradeOwner(admission), /profile-stopped-upgrade-owner-required/u);
+    assert.throws(() => admission.upgrade.assertReadyStoppedProfileUpgradeOwner(admission), /profile-stopped-upgrade-owner-required/u);
     assert.throws(() => admission.checks.assertArtifactRoot(f.artifact), /flat-backup-artifact-refused/u);
-    assert.throws(() => admission.assertProfileMigration(f.databasePath, 6), /profile-initialization-authority-required/u);
-    assert.throws(() => AuthorityDatabase.upgradeStopped(admission, f.databasePath, f.processLockRoot, systemClock), /flat-backup-upgrade-refused/u);
+    assert.throws(() => admission.upgrade.assertProfileMigration(f.databasePath, 6), /profile-initialization-authority-required/u);
+    assert.throws(() => AuthorityDatabase.stopped.upgradeStopped(admission, f.databasePath, f.processLockRoot, systemClock), /flat-backup-upgrade-refused/u);
     const preparation = vi.spyOn(profileBrowserClosure, "probeClosed");
     let closure: Awaited<ReturnType<typeof prepareStoppedBackupClosure>>;
     try {

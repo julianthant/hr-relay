@@ -116,7 +116,7 @@ afterEach(cleanup);
 
     database.withAuthorityTransaction((authority) => {
       authority.notifications.create(NOTIFICATION);
-      assert.throws(() => database.commitWriteAttempt(ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT)), /injected nested outbox failure/);
+      assert.throws(() => database.writes.commitWriteAttempt(ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT)), /injected nested outbox failure/);
     });
 
     assert.deepEqual(database.authority.notifications.get(UUID_3), NOTIFICATION);
@@ -283,7 +283,7 @@ afterEach(cleanup);
     const fence = writeFenceFixtureInput(database, { intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT });
     const generationBefore = database.getMeta().authorityGeneration;
     assert.equal(database.authority.writeIntents.fenceAttempt(fence).state, "fenced");
-    database.commitWriteAttempt(ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT));
+    database.writes.commitWriteAttempt(ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT));
     const committedReplay = {
       intent: { ...WRITE_INTENT_ATTEMPTING, writeIntentId: UUID_8, currentAttemptId: UUID_6 },
       attempt: { ...WRITE_ATTEMPT, writeIntentId: UUID_8, writeAttemptId: UUID_6 },
@@ -303,7 +303,7 @@ afterEach(cleanup);
     assert.throws(() => database.authority.commandAudits.insert(COMMAND_AUDIT), /FOREIGN KEY constraint failed/);
     assert.throws(() => database.authority.dependencies.insert(DEPENDENCY_RECORD), /FOREIGN KEY constraint failed/);
     assert.throws(
-      () => database.commitWriteAttempt(ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT)),
+      () => database.writes.commitWriteAttempt(ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT)),
       /write intent .* does not exist/,
     );
     assert.equal(database.getMeta().authorityGeneration, 0);
@@ -347,14 +347,12 @@ afterEach(cleanup);
     assert.equal(database.authority.runs.get(RUN_ID)?.runNumber, 1);
     assert.equal(database.authority.runs.get(RUN_ID_2)?.runNumber, 2);
 
-    // A stale reader that re-uses #2 is refused by NAME, not by an index error.
     assert.throws(
       () => database.authority.runs.enqueue(queuedRunAt(RUN_ID_3, {
         itemId: UUID_8, traceId: "pl-170003-0003", runNumber: 2,
       })),
       /already spent \(its next unspent number is #3\)/,
     );
-    // …and nothing landed, so the counter did not move either.
     assert.equal(database.authority.runs.get(RUN_ID_3), undefined);
     assert.equal(database.authority.runs.nextWorkflowRunNumber(WORKFLOW_ID), 3);
   });
@@ -363,11 +361,7 @@ afterEach(cleanup);
     const database = await openDatabase();
     if (database.authority.runtimeConfig.get() === undefined) database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     database.authority.runs.enqueue(queuedRunAt(RUN_ID, { runNumber: 1 }));
-    // A different workflow starts at 1 again — the ordinal names a run WITHIN
-    // one workflow's history, and a global sequence would make `#1` unreadable.
     assert.equal(database.authority.runs.nextWorkflowRunNumber("separations"), 1);
-    // A gap is legal: a refused fan-out entry leaves nothing behind, and the
-    // numbers around the gap still name the runs they always named.
     if (database.authority.runtimeConfig.get() === undefined) database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     database.authority.runs.enqueue(queuedRunAt(RUN_ID_2, {
       itemId: UUID_6, traceId: "pl-170002-0002", runNumber: 7,

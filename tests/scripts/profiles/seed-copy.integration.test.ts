@@ -1,24 +1,20 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { composeDashboardApplication, composeDashboardRuntime } from "../../../src/backend/app/composition/dashboard/compose.js";
 import { composeProfileRuntime } from "../../../src/backend/app/composition/profile-runtime.js";
-import { docsDemoTemporaryRoot } from "../../../src/backend/app/config/demo-profile.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { CHILD_ONLY_WORKFLOW_MODULES, READABLE_WORKFLOW_MODULES, WORKFLOW_MODULES } from "../../../src/backend/app/registries/workflow-registry.js";
 import { queryActivitySummaries } from "../../../src/backend/runs/queries/activity-summaries.js";
 import { acquireEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
 import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
-import { createProfileVerifiers } from "../../../src/backend/storage/configuration/verifier-store.js";
 import { createNoteTimelineWriter } from "../../../src/backend/storage/events/note-timeline-writer.js";
 import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 import { importIsolatedProfileData } from "../../../src/backend/storage/maintenance/isolated-library-import.js";
@@ -47,7 +43,6 @@ import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../src/mod
 import { RUN_PANEL_BATCH_LIMIT } from "../../../src/models/dashboard/run-panel-batch.js";
 import { NotificationTriggerSchema } from "../../../src/models/notifications/notifications.js";
 import type { ProfileDatabaseBinding } from "../../../src/models/profiles/profile.js";
-import { ProfileRegistryDocumentSchema } from "../../../src/models/profiles/profile.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
 import { canonicalInputSamples } from "../../../src/models/workflow/canonical-input.js";
 import { PERSON_LOOKUP_EXAMPLE_EID } from "../../../src/models/workflows/person-lookup/input.js";
@@ -61,7 +56,6 @@ import { publicProfileShellFixture, readyPublicSignUp } from "../../support/help
 import { credentialKeychainTestEnvironment, FakeKeyringEntry } from "../../support/helpers/credential-keychain-fake.js";
 import { boundProfileCredentials } from "../../support/helpers/synthetic-database-admission.js";
 import { createBackupFixtures } from "../../support/helpers/storage/backup-fixtures.js";
-import { inspectTrackedFile } from "../../../scripts/verify/privacy.js";
 
 const entry = fileURLToPath(new URL("../../../scripts/profiles/seed-copy.ts", import.meta.url));
 const cleanups: (() => void | Promise<void>)[] = [];
@@ -82,104 +76,6 @@ it("allows normal signup on an unmarked installation even with a demo flag", asy
   const { finish } = await readyPublicSignUp(origin);
   expect((await finish()).status).toBe(200);
 });
-
-it("refreshes and serves the standalone demo with privacy-safe data and read-only routes", async () => {
-  const temporary = realpathSync(mkdtempSync(join(docsDemoTemporaryRoot(), "relay-docs-test-")));
-  cleanups.push(() => rmSync(temporary, { recursive: true, force: true }));
-  const entry = fileURLToPath(new URL("../../../scripts/profiles/demo-profile.ts", import.meta.url));
-  const env = { ...process.env, TMPDIR: temporary, TMP: temporary, TEMP: temporary };
-  const seed = () => {
-    const result = spawnSync(process.execPath, ["--conditions=development", "--import", "tsx", entry, "seed"], {
-      env, encoding: "utf8", timeout: 50_000,
-    });
-    expect(result.error).toBeUndefined();
-    expect(result.status, result.stderr).toBe(0);
-    const workspace = join(temporary, "relay-docs-demo", "Relay-development");
-    const machine = join(workspace, rebuildRuntimeIsolation.stateRoot);
-    const registry = ProfileRegistryDocumentSchema.parse(JSON.parse(readFileSync(join(machine, "machine", "profiles.json"), "utf8")));
-    expect(registry.profiles).toHaveLength(1);
-    expect(registry.profiles[0]).toMatchObject({ firstName: "Sam", lastName: "Sample", relayEmail: "sam.sample@example.test" });
-    expect(registry.activeProfileId).toBe(registry.profiles[0]?.profileId);
-    assert.ok(registry.profiles[0]);
-    return { machine, profileId: registry.profiles[0].profileId, installationId: registry.installationId, epoch: registry.sessionGeneration };
-  };
-  const first = seed();
-  expect(seed()).toEqual(first);
-  const profile = join(first.machine, "profiles", first.profileId);
-  await expectDemoDashboard(entry, env, first);
-  using store = new DatabaseSync(join(profile, "state.db"), { readOnly: true });
-  using history = new DatabaseSync(historyArchivePath(profile), { readOnly: true });
-  expect(store.prepare("SELECT count(*) AS total FROM workbook_library").get()?.total).toBe(7);
-  expect(store.prepare("SELECT count(*) AS total FROM assistant_proposals WHERE state='open'").get()?.total).toBe(1);
-  expect(store.prepare("SELECT count(*) AS total FROM settings_snapshots").get()?.total).toBeGreaterThan(0);
-  expect(store.prepare("SELECT count(*) AS total FROM runs").get()?.total).toBe(0);
-  expect(history.prepare("SELECT count(*) AS total FROM runs").get()?.total).toBeGreaterThan(30);
-  expect(history.prepare("SELECT count(*) AS total FROM timeline_events").get()?.total).toBeGreaterThan(100);
-  expect(history.prepare("SELECT count(*) AS total FROM notifications").get()?.total).toBeGreaterThan(0);
-  const databases = readdirSync(profile, { encoding: "utf8", recursive: true }).filter(path => /\.(?:db|sqlite)$/u.test(path));
-  for (const path of databases) {
-    using db = new DatabaseSync(join(profile, path), { readOnly: true });
-    const scanPath = path.endsWith("imported-history.sqlite") ? "tests/scripts/profiles/generated-demo-history.txt" : "tests/scripts/profiles/generated-demo-settings.txt";
-    for (const row of db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all()) {
-      const table = String(row.name);
-      const entries = db.prepare(`SELECT * FROM "${table.replaceAll('"', '""')}"`).all();
-      for (const entry of entries) {
-        const text = [JSON.stringify(entry), ...Object.values(entry).filter(value => typeof value === "string")].join("\n");
-        const rules = inspectTrackedFile(scanPath, Buffer.from(text)).map(finding => finding.rule);
-        expect(rules, table).toEqual([]);
-      }
-    }
-  }
-}, 120_000);
-
-async function expectDemoDashboard(entry: string, env: NodeJS.ProcessEnv,
-  identity: { machine: string; installationId: string; profileId: string; epoch: number }) {
-  const origin = `http://127.0.0.1:${runtimeProfiles.development.backendPort}`;
-  const { machine, ...binding } = identity;
-  const proof = createProfileVerifiers(machine).issueResumeProof({ ...binding, origin });
-  const backend = spawn(process.execPath, ["--conditions=development", "--import", "tsx", entry, "--owned-backend", "development"],
-    { env, stdio: ["ignore", "ignore", "ignore", "ipc"] });
-  const closed = once(backend, "close");
-  const stop = async () => {
-    if (backend.exitCode === null && backend.signalCode === null) backend.kill("SIGTERM");
-    await closed;
-  };
-  cleanups.push(stop);
-  expect(await Promise.race([once(backend, "message"), closed.then(() => { throw new Error("demo dashboard exited before ready"); })]))
-    .toEqual([{ type: "hrauto-dashboard-ready" }]);
-  let session = "";
-  const client = createDashboardClient({ baseUrl: origin, async fetchImpl(url, init) {
-    const headers = new Headers(init?.headers);
-    if (new URL(url).pathname === "/api/v1/profile/resume") headers.set("x-relay-resume", proof);
-    const response = await fetch(url, { ...init, headers });
-    session = response.headers.get("x-relay-session") ?? session;
-    return response;
-  } });
-  expect(await client.resumeProfile()).toMatchObject({ state: "active", account: { name: "Sam Sample", username: "sam.sample@example.test" } });
-  const { queueSurfaces } = await client.dashboardDay(searchPartitionDay(new Date()));
-  for (const { descriptor } of servedModules) {
-    const rows = queueSurfaces.filter(row => row.workflowId === descriptor.id);
-    expect(rows.map(row => row.status), descriptor.id).toEqual(expect.arrayContaining(["done", "failed"]));
-    const done = rows.find(row => row.status === "done");
-    assert.ok(done, descriptor.id);
-    const [panel] = await client.runPanels([done.runId]);
-    assert.ok(panel, descriptor.id);
-    expect(projectRunLogs(runPanelSnapshot(done, panel), client).steps.length, descriptor.id).toBeGreaterThan(0);
-  }
-  expect((await client.notificationSnapshot()).length).toBeGreaterThan(0);
-  expect((await client.workbookCatalog()).map(book => [book.name, book.state.pinned, book.state.origin.kind, book.state.tags.length])).toEqual(expect.arrayContaining([["Sample Work Study Roster.xlsx", true, "local", 2], ["Sample Person Lookup Results.xlsx", false, "workflow", 0]]));
-  assert.ok(typeof client.assistantHistory === "function" && typeof client.assistantConversation === "function");
-  const { selectedId, needsYou } = await client.assistantHistory();
-  assert.ok(selectedId && needsYou === 1);
-  expect((await client.assistantConversation(selectedId)).messages.map(row => row.kind)).toEqual(["turn", "answer", "turn", "proposal"]);
-  for (const path of ["/api/v1/start-plans", "/api/v1/commands", "/api/v1/profile/sign-in", "/api/v1/settings/chatgpt-account/sign-in"]) {
-    const response = await fetch(new URL(path, origin), { method: "POST", body: "{}",
-      headers: { origin, "content-type": "application/json", "x-relay-session": session } });
-    expect(response.status, path).toBe(403);
-    expect(await response.json(), path).toMatchObject({ code: "PROFILE_TRANSITION_BLOCKED" });
-  }
-  await stop();
-}
 
 async function openSeededDashboard(workspace: string, clock: Clock) {
   const lock = await acquireRuntimeLifetimeLock(0);
@@ -313,7 +209,7 @@ it.each([
   try {
     await importIsolatedProfileData(copy.admission, database, { source: { manifestPath: backup.manifestPath, binding: source.admission.profileBinding },
       destination: binding }, clock);
-    retained = database.dashboardHistory().authority.runs.get(imported.envelope.runId);
+    retained = database.history.dashboardHistory().authority.runs.get(imported.envelope.runId);
     expect(retained?.lifecycle).toMatchObject({ state: "terminal", outcome: "discarded" });
   } finally { database.close(); }
   await copy.closeController();
@@ -328,7 +224,7 @@ it.each([
         const native = AuthorityDatabase.open(admission, { path: copy.path, busyTimeoutMs: 250, migrationOwner: "seed-copy-test",
           openMode: "storage-doctor-read-only-no-migrate" }, clock);
         try {
-          const history = native.dashboardHistory();
+          const history = native.history.dashboardHistory();
           const { runs, notifications } = history.authority;
           using archive = openReadOnlyDatabase(historyArchivePath(copy.stateRoot), 250);
           const page = archive.prepare("SELECT * FROM timeline_events WHERE run_id=? ORDER BY cursor LIMIT ?");
@@ -412,11 +308,9 @@ it.each([
     "needs-duo": servedModules.filter(({ descriptor }) => hasBrowsers(descriptor.id)).length } });
 });
 
-/** The header status each seeded state must draw. */
 const HEADER_STATUS: Record<string, string> = { queued: "Queued", running: "Running", cancelling: "Cancelling", "needs-duo": NEEDS_DUO_LABEL,
   paused: "Paused", waiting: "Review", succeeded: "Done", failed: "Failed", cancelled: "Cancelled", "needs-review": "Write parked" };
 
-/** Every generated run reads as a real one: its recorded setup leads its Logs in order, its state card follows, and the header says its state. */
 async function expectTimelines(client: ReturnType<typeof createDashboardClient>, generated: readonly RunRecord[],
   rows: ReadonlyMap<string, Awaited<ReturnType<typeof client.dashboardDay>>["queueSurfaces"][number]>) {
   const panels = new Map<string, Awaited<ReturnType<typeof client.runPanels>>[number]>();
@@ -447,7 +341,6 @@ async function expectTimelines(client: ReturnType<typeof createDashboardClient>,
     assert.ok(descriptor !== undefined, name);
     const noted = steps.flatMap((step, index) => descriptor.timeline.some(group => group.label === step.title) ? [{ index, title: step.title }] : []);
     expect(steps.map(step => step.title), name).not.toContain("Run note");
-    // Every started step has a row under its displayed group, in group order.
     const spanless = new Set<string>(descriptorRuntimeNodes(descriptor).filter(node => node.kind === "gate" || node.kind === "child-run").map(node => node.id));
     const order = projectRunTimeline(descriptor.timeline).filter(group => group.nodes.some(node => !spanless.has(node.id)));
     const positions = noted.map(note => order.findIndex(group => group.label === note.title));
@@ -455,7 +348,6 @@ async function expectTimelines(client: ReturnType<typeof createDashboardClient>,
     expect(positions.every(position => position >= 0), name).toBe(true);
     expect([...positions].sort((left, right) => left - right), name).toEqual(positions);
     if (state === "succeeded") expect(new Set(noted.map(note => note.title)).size, name).toBe(order.length);
-    // Each recorded step is its own row with its title, state and time, even when several share one group.
     const stepRows = steps.flatMap(step => step.entries.flatMap(entry => entry.kind === "note" && / · (Done|Running)$/u.test(entry.message) ? [entry] : []));
     expect(stepRows.every(row => row.time !== "—"), name).toBe(true);
     if (state === "succeeded") expect(stepRows.length, name).toBe(descriptor.timeline.flatMap(group => group.nodes).filter(node => !spanless.has(node.id)).length);
@@ -468,7 +360,6 @@ async function expectTimelines(client: ReturnType<typeof createDashboardClient>,
     else expect(cards, name).toHaveLength(expected);
     if (state === "paused") {
       expect(cards[0]?.title, name).toBe("Run paused");
-      // The pause is recorded after the last finished step, never at the run's start.
       const clock = (time: string | undefined) => Date.parse(`2000-01-01 ${time ?? ""}`);
       const pauseAt = clock(steps[cards[0]?.index ?? -1]?.time);
       const lastRow = stepRows.at(-1);
@@ -482,7 +373,6 @@ async function expectTimelines(client: ReturnType<typeof createDashboardClient>,
   expect(generated.filter(run => run.lifecycle.state === "parked-write").map(run => run.envelope.workflow)).toEqual(["separations"]);
 }
 
-/** Today's sample queue and Sessions show every live state, and every action on them is refused or stays on the card. */
 async function expectLiveSamples(client: ReturnType<typeof createDashboardClient>, generated: readonly RunRecord[], preflight: { mock: { calls: unknown[] } }, clock: Clock) {
   const today = searchPartitionDay(clock.now());
   const live = generated.filter(row => row.displayName?.includes(" today ") === true);
@@ -502,7 +392,6 @@ async function expectLiveSamples(client: ReturnType<typeof createDashboardClient
   expect(new Set(rows.map(row => row.status))).toEqual(new Set(["queued", "running", "cancelling", "awaiting-approval", "blocked", "done", "failed", "cancelled"]));
   for (const workflowId of served) {
     const statuses = rows.filter(row => row.workflowId === workflowId).map(row => row.status);
-    // A browserless workflow has no Duo wait, so it shows exactly one Running row.
     expect(statuses.filter(status => status === "running"), workflowId).toHaveLength(1);
     for (const status of ["queued", "cancelling", "done", "failed", "cancelled"]) expect(statuses, workflowId).toContain(status);
     expect(live.some(row => row.envelope.workflow === workflowId && row.displayName?.endsWith(" needs-duo") === true), workflowId).toBe(hasBrowsers(workflowId));
@@ -522,7 +411,6 @@ async function expectLiveSamples(client: ReturnType<typeof createDashboardClient
   expect(sessions.workers.map(worker => worker.id)).toEqual(expect.arrayContaining(cards.map(card => card.workerId)));
   expect(sessions.workers.find(worker => worker.workflowId === "ucpath-check")?.workflow).toBe("Check in UCPath");
   expect(new Set(cards.map(card => card.state))).toEqual(new Set(["running", "idle", "waiting", "starting", "failed"]));
-  // A stopping worker reads as a real one does: still running its cancelled step, with the stop pending.
   const stopping = cards.filter(card => card.directive === "stop");
   expect(stopping.length).toBeGreaterThan(0);
   for (const card of stopping) {
@@ -550,7 +438,6 @@ async function expectLiveSamples(client: ReturnType<typeof createDashboardClient
       expect(await client.rerunValues(target)).toEqual({ state: "refused", code: "sample-run" });
     }));
   }
-  // The review card's own answers are refused too, before any resolver reads the sample's intent.
   const underReview = live.find(row => row.lifecycle.state === "parked-write");
   assert.ok(underReview?.lifecycle.state === "parked-write");
   for (const type of ["recheck-write", "resolve-write-absent"] as const) {
@@ -577,14 +464,13 @@ async function expectLiveSamples(client: ReturnType<typeof createDashboardClient
     rerunSource: { runId: running.envelope.runId, expectedVersion: running.version, intent: "rerun", selectedStepKeys: ["all"] } })).rejects.toMatchObject({ status: 409, code: "SAMPLE_RUN_REFUSED" });
   expect(preflight.mock.calls).toHaveLength(preflights);
 
-  // Stop on a running card and close on an idle one each remove the card from the served Sessions.
   const scope = { actorId: "local-operator", client, authority: {}, dayRequest: {} };
   const executor = new CommandExecutor(() => scope);
   let snapshot = day;
   const port = createSessionPreviewPort(() => ({ catalog, binding: {
     client, executor, scope, day: today, now: () => clock.now().toISOString(),
     dayState: { request: scope.dayRequest, rows: createRowStore(), day: { state: "loaded", value: snapshot },
-      connection: { state: "live" }, subscribePublications: () => { throw new Error("fixture publications are not served"); }, refresh() {} },
+      connection: { state: "live" }, queueRowRevision: () => undefined, subscribeQueueRows: () => () => undefined, subscribePublications: () => { throw new Error("fixture publications are not served"); }, refresh() {} },
   } }));
   const removed = [["stop", cards.find(entry => entry.state === "running" && entry.directive === "run")], ["remove", cards.find(entry => entry.state === "idle")]] as const;
   for (const [action, card] of removed) {

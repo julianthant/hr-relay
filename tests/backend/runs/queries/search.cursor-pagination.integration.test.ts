@@ -38,7 +38,7 @@ describe("cross-date search service", () => {
       const second = insertMeasuredSearchRun(database, { authorityPath: profile.path, seed: 12, enqueuedAt: "2026-08-28T14:00:00.000Z" });
       const search = measuredSearchService(database, {
         clock,
-        sourceIdentity: database.getSourceDatabaseIdentity(),
+        sourceIdentity: database.backup.getSourceDatabaseIdentity(),
         cursorSigningKey: TEST_CURSOR_SIGNING_KEY,
         descriptors: { resolve: resolveMeasuredSearchDescriptor },
       });
@@ -191,7 +191,7 @@ describe("cross-date search service", () => {
       let sourceReads = 0;
       const search = createCrossDateSearchService({
         clock,
-        sourceIdentity: database.getSourceDatabaseIdentity(),
+        sourceIdentity: database.backup.getSourceDatabaseIdentity(),
         cursorSigningKey: TEST_CURSOR_SIGNING_KEY,
         descriptors: { resolve: resolveMeasuredSearchDescriptor },
         authority: {

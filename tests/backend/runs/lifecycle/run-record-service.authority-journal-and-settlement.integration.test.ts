@@ -109,7 +109,7 @@ describe("canonical run-record service", () => {
     const auditOnlyGeneration = auditOnly.database.getMeta().authorityGeneration;
     assert.throws(() => auditOnly.service.create(auditOnly.request), /has an audit without its command/u);
     assert.equal(auditOnly.database.getMeta().authorityGeneration, auditOnlyGeneration);
-    assert.throws(() => AuthorityDatabase.inspectExistingReadOnly(join(auditOnly.root, "state.db")), /^Error: authority database foreign-key validation failed for 1 row\(s\)$/u);
+    assert.throws(() => AuthorityDatabase.stopped.inspectExistingReadOnly(join(auditOnly.root, "state.db")), /^Error: authority database foreign-key validation failed for 1 row\(s\)$/u);
     const repair = new DatabaseSync(join(auditOnly.root, "state.db"));
     try {
       const trigger = repair.prepare("SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='command_audits_retained'").get();

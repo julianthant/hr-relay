@@ -17,7 +17,7 @@ Read the [README](README.md) and the [terminology reference](docs/reference/term
 
 - Install: `npm ci`
 - Dashboard (backend and web): `npm run dashboard`; backend only `npm run backend`; web only `npm run web`
-- CLI: `npm run cli`
+- CLI: `npm run cli`. Dashboard preview: `npm run preview -- --scenario everyday`
 - Names: `npm run names:check` before the first push and before opening a PR
 - Privacy: `npm run privacy:check` before publication
 
@@ -147,9 +147,13 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
   - Register new files in guard enumerations, including `docs/guard-inventory.json`, the redaction audit and scan, sealing census and presentation inventory.
   - Update paths in guard entries for moved files or symbols, preserving their fingerprints.
   - Remove exception entries made stale by the change, such as entries in `untwinned-sources.json`.
-  - Resolve cycles caused by the move by moving an unchanged dependency with its callers or extracting one shared function. Both count as move-only.
   - Add a folder guide if a guard requires it. Restate existing rules only.
-  - Close the ticket as not planned if the move needs a weaker guard, a higher source-size ceiling or exceeds the brief's interface cap.
+  - Size ceilings are absolute. If a move puts its destination or an importer over its ceiling,
+    split that file by responsibility into private files in the same directory as described under
+    [Code shape](#code-shape).
+  - Resolve cycles caused by the move by moving an unchanged dependency with its callers or extracting one shared function. Both count as move-only.
+  - After applying the split and cycle rules as needed, close the ticket as not planned only if
+    the move still requires a weaker guard, a higher size ceiling or a new public interface.
 - When changing a catch you may re-pin its fingerprint and explanation in `reviewed-catch-defaults.ts`. Preserve its guard, reason and count.
 - Open the milestone's `development` to `staging` PR once its Features merge. The push to `staging` runs the full run.
 - Release only on the operator's go. Use the [release command](scripts/release/README.md) to merge `staging` into `main`,

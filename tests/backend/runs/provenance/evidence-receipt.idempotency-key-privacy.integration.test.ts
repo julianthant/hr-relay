@@ -18,7 +18,7 @@ import { deriveWriteBindingProofDigest,WriteIntentRecordSchema } from "../../../
 import {
 KUALI_EID,
 kualiReceiptEvidence,
-} from "../../../support/fixtures/receipt-run-fixtures.js";
+} from "../../../support/fixtures/kuali-receipt-fixture.js";
 import {
 makeWorld,
 queuedEventOf,

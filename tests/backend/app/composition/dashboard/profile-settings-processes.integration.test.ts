@@ -37,7 +37,7 @@ it("leaves a Settings worker commit in the WAL while the dashboard read host own
     lanes: ["navigation"], entry: LANE_READS_ENTRY, checkpoint: { thresholdBytes: Number.MAX_SAFE_INTEGER } });
   cleanups.push(() => lanes.close());
   await lanes.ready;
-  assert.equal(database.autoCheckpointPages(), 0);
+  assert.equal(database.history.autoCheckpointPages(), 0);
 
   const wal = `${profile.path}-wal`, autoCheckpointBytes = 32 + 1_000 * (4096 + 24);
   for (let index = 0; index < 1_200 && statSync(wal).size <= autoCheckpointBytes; index++) {
@@ -55,7 +55,6 @@ it("leaves a Settings worker commit in the WAL while the dashboard read host own
   assert.equal(result.state, "applied");
   assert.ok(database.authority.commands.get(commandId), "the active database sees the committed command");
 
-  // The immutable view of this fixture reads only the main file, without replaying its WAL.
   const file = pathToFileURL(profile.path);
   file.search = "mode=ro&immutable=1";
   const main = new DatabaseSync(file.href, { readOnly: true });

@@ -51,8 +51,8 @@ export function prepareReadLaneStart(admission: RuntimeAdmission, database: Auth
   owner.assertProfileRuntime();
   const path = join(owner.stateRoot, "state.db");
   owner.checks.assertReadOnlyAuthorityDatabase(path);
-  const history = database.dashboardHistory();
-  const cursorOffset = history.timelineCursorOffset();
+  const history = database.history.dashboardHistory();
+  const cursorOffset = history.history.timelineCursorOffset();
   const archivePath = history === database ? undefined : historyArchivePath(owner.stateRoot);
   const archive = archivePath === undefined ? undefined : fileStatus(archivePath);
   return ReadLaneStartSchema.parse({ protocol: READ_LANE_PROTOCOL, lane, path, stateRoot: owner.stateRoot, binding: owner.profileBinding,
@@ -63,7 +63,7 @@ export function prepareReadLaneStart(admission: RuntimeAdmission, database: Auth
 
 type Retain = (resource: Readonly<{ close(): void }>) => void;
 
-// A read-only SQLite connection still creates WAL companions beside its file (sqlite.org/wal.html), so the preview reads private copies.
+// SQLite may create WAL and shared-memory companions while opening a database read-only.
 function copyStoppedDatabases(stateRoot: string, retain: Retain): string {
   const archive = relative(stateRoot, historyArchivePath(stateRoot));
   const copy = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-state-")));
@@ -115,7 +115,7 @@ function preparePreviewReadLane(admission: RuntimeAdmission, retain: Retain) {
     }
   };
   assertSource();
-  const lane = { start, assertSource, admission: RuntimeAdmission.forReadLane({ stateRoot, path, binding, assertSource, checkpoint: false }),
+  const lane = { start, assertSource, admission: RuntimeAdmission.issue.forReadLane({ stateRoot, path, binding, assertSource, checkpoint: false }),
     withProvedSource<T>(read: () => T): T {
       assertSource();
       const result = read();
@@ -136,7 +136,7 @@ export function admitReadLane(input: unknown): Readonly<{ start: ReadLaneStart; 
   };
   assertSource();
   let proving = false;
-  const admission = RuntimeAdmission.forReadLane({ stateRoot: start.stateRoot, path: start.path, binding: start.binding,
+  const admission = RuntimeAdmission.issue.forReadLane({ stateRoot: start.stateRoot, path: start.path, binding: start.binding,
     assertSource: () => { if (!proving) assertSource(); }, checkpoint: start.checkpoint });
   const withProvedSource = <T>(read: () => T): T => {
     if (proving) throw new Error("read-lane-source-proof-nested");
@@ -152,10 +152,10 @@ export function admitReadLane(input: unknown): Readonly<{ start: ReadLaneStart; 
 
 export function openReadLane(lane: ReturnType<typeof admitReadLane>, busyTimeoutMs: number): Readonly<{ native: AuthorityDatabase; history: AuthorityDatabase }> {
   const { start, admission, assertSource } = lane;
-  const native = AuthorityDatabase.openReadLaneNative(admission, start.path, busyTimeoutMs, start.historyArchive !== undefined);
+  const native = AuthorityDatabase.stopped.openReadLaneNative(admission, start.path, busyTimeoutMs, start.historyArchive !== undefined);
   try {
     assertSource();
-    const history = native.readLaneHistory(start.historyArchive === undefined ? undefined : { ...start.historyArchive, cursorOffset: start.cursorOffset });
+    const history = native.history.readLaneHistory(start.historyArchive === undefined ? undefined : { ...start.historyArchive, cursorOffset: start.cursorOffset });
     assertSource();
     return Object.freeze({ native, history });
   } catch (error) { native.close(); throw error; }

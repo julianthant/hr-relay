@@ -27,11 +27,11 @@ function rebuildStagedProjections(
 ): (stagedPath: string, restoreAdmission: OfflineMaintenanceOperation) => Promise<void> {
   const setHash = descriptorSetHash(DESCRIPTORS.map((descriptor) => descriptor.contractFingerprint));
   return async (stagedPath: string, restoreAdmission: OfflineMaintenanceOperation): Promise<void> => {
-    const stagedAdmission = admission.stoppedRestoreProjection(stagedPath, restoreAdmission);
+    const stagedAdmission = admission.stopped.stoppedRestoreProjection(stagedPath, restoreAdmission);
     let staged: AuthorityDatabase;
     try {
       const slowOperations = createSlowOperationEvents("http", clock);
-      staged = AuthorityDatabase.openStoppedRestoreProjection(
+      staged = AuthorityDatabase.stopped.openStoppedRestoreProjection(
         stagedAdmission,
         { path: stagedPath, busyTimeoutMs: 5000, migrationOwner: "rebuild-storage-restore" },
         clock,
@@ -67,7 +67,7 @@ function rebuildStagedProjections(
           writeInFlight: runId => staged.authority.writeIntents.listByRun(runId).some(intent => intent.status === "attempting"),
           delegationWait: runId => staged.authority.dependencies.waitState(runId),
           getReceipt: (runId) => staged.authority.evidenceReceipts.findByRun(runId),
-          canonicalPerson: (runId) => staged.canonicalPerson(runId),
+          canonicalPerson: (runId) => staged.custody.canonicalPerson(runId),
           latestCheckpoint: (workflowId, itemId, nodeId) =>
             staged.authority.runCheckpoints.latest(workflowId, itemId, nodeId),
         },
@@ -76,7 +76,6 @@ function rebuildStagedProjections(
       projection.rebuildFromAuthority();
       const health = projection.health();
       if (health.state === "degraded") {
-        // A failed projection rebuild refuses restore instead of serving empty surfaces.
         throw new Error(
           `projection rebuild over the staged restore is degraded: ${health.lastError ?? "unknown"}`,
         );
@@ -95,7 +94,7 @@ export const { resumePendingAutomaticRestore, restoreNewestPersonBackup, upgrade
     const slowOperations = createSlowOperationEvents("boot", clock);
     slowOperations.attach({ emit: ({ correlationId: _correlationId, ...event }) =>
       appendLocalDebug({ stateRoot: machine.stateRoot, build: buildVersion(), now: clock.now(), event: { ...event, pinned: false } }) });
-    return AuthorityDatabase.openStoppedStartupRecovery(admission, clock, slowOperations.hook);
+    return AuthorityDatabase.stopped.openStoppedStartupRecovery(admission, clock, slowOperations.hook);
   },
   reconcileStoppedStartupCrash(input) {
     const lifecycle = new RunRecordService({ database: input.database, clock: input.clock, ids: { uuid: randomUUID },
@@ -111,7 +110,7 @@ export const { resumePendingAutomaticRestore, restoreNewestPersonBackup, upgrade
   },
   openFixedLayoutSource(machine, admission, clock) {
     const slowOperations = createSlowOperationEvents("http", clock);
-    const database = AuthorityDatabase.openFixedLayoutSource(machine, admission, clock, slowOperations.hook);
+    const database = AuthorityDatabase.stopped.openFixedLayoutSource(machine, admission, clock, slowOperations.hook);
     attachStorageSlowOperations(slowOperations, database, clock, admission.stateRoot);
     return database;
   },

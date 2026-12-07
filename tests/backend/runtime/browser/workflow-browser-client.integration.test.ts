@@ -18,36 +18,39 @@ import type { DuoCeremonyScope } from "../../../../src/backend/runtime/browser/w
 import { DuoCeremonyLeaseRecordSchema, type DuoCeremonyLeaseRecord } from "../../../../src/rules/sessions/duo-ceremony-lease.js";
 
 const PROFILE = "/relay/profile/workflow-host";
+const OVERFLOW_PROFILE = "/relay/profile/workflow-host-ucpath";
 const SESSION = `synthetic-session-${randomUUID()}`;
 const FINGERPRINT = FingerprintSchema.parse("a".repeat(64));
-type FakeTab = { closed: boolean; isClosed(): boolean; close(): Promise<void> };
-function fakeTab(): FakeTab {
-  const tab: FakeTab = { closed: false, isClosed: () => tab.closed, close: async () => { tab.closed = true; } };
+type FakeTab = { profileDirectory: string; closed: boolean; isClosed(): boolean; close(): Promise<void> };
+function fakeTab(profileDirectory: string): FakeTab {
+  const tab: FakeTab = { profileDirectory, closed: false, isClosed: () => tab.closed, close: async () => { tab.closed = true; } };
   return tab;
 }
 const open = (system: "onbase" | "crm" | "ucpath"): BrowserHostOperation => ({ type: "open", system, browserMode: "headless", fingerprint: FINGERPRINT, profileDirectory: PROFILE });
 const settle = () => new Promise<void>(resolve => { setImmediate(resolve); });
 const settleAll = async () => { for (let turn = 0; turn < 10; turn++) await settle(); };
 
-function fakeHost(sessionAcquireMs?: number) {
+function fakeHost(sessionAcquireMs?: number, defaultWorkers = 1) {
   const clock = manualClock(new Date("2026-12-05T12:00:00.000Z"));
   const deadlines = new Set<{ at: number; run(): void }>(), faults: unknown[] = [];
-  const launches: { closed: boolean; crash(): void }[] = [];
+  const launches: { profileDirectory: string; closed: boolean; crash(): void }[] = [];
+  const discarded: string[] = [];
   const attachments: { tab: FakeTab; closed: boolean; disconnected(): void }[] = [];
   const duo: { scope: DuoCeremonyScope; stops: number }[] = [];
   const resolved = resolveConfigWithProvenance({}, hostConfigFacts({}), clock).config;
   const config = { ...resolved, timeouts: { ...resolved.timeouts, sessionAcquireMs: sessionAcquireMs ?? resolved.timeouts.sessionAcquireMs } };
   const control: { attachCalls: number; attach?: () => Promise<void>; closeTab(tab: FakeTab): Promise<void>; scope: ReadonlySet<BrowserSystemId>; closeBrowser?: () => Promise<void>;
-    detach: "detached" | "browser-lost"; identity: string | undefined; lease: DuoCeremonyLeaseRecord | undefined; install?: () => Promise<void>; stopDuo?: () => Promise<void>; clearDuo?: () => Promise<void>; discards: number } = {
+    detach: "detached" | "browser-lost"; identity: string | undefined; lease: DuoCeremonyLeaseRecord | undefined; install?: () => Promise<void>; stopDuo?: () => Promise<void>; clearDuo?: () => Promise<void>; discardProfile?: () => Promise<void>; discards: number } = {
     attachCalls: 0, async closeTab(tab) { await tab.close(); }, scope: new Set(["crm", "onbase", "ucpath"]), detach: "detached", identity: "claim-one", lease: undefined, discards: 0 };
   const chrome: WorkflowBrowserChromium<FakeTab> = {
-    profileDirectory: PROFILE,
+    profileDirectory: profile => profile === "shared" ? PROFILE : OVERFLOW_PROFILE,
     signIn: () => "sign-in-one",
-    async launch() {
+    async launch(_mode, _config, profile: "shared" | "ucpath-overflow" = "shared") {
+      const profileDirectory = profile === "shared" ? PROFILE : OVERFLOW_PROFILE;
       let lost: () => void = () => undefined;
-      const browser = { closed: false, crash() { lost(); } };
+      const browser = { profileDirectory, closed: false, crash() { lost(); } };
       launches.push(browser);
-      return { openTab: async () => fakeTab(), async clearDuoState() { await control.clearDuo?.(); },
+      return { openTab: async () => fakeTab(profileDirectory), async clearDuoState() { await control.clearDuo?.(); },
         async close() { await control.closeBrowser?.(); browser.closed = true; }, onDisconnect(callback) { lost = callback; } };
     },
     async attach(tab, input) {
@@ -63,22 +66,26 @@ function fakeHost(sessionAcquireMs?: number) {
       await control.install?.();
       return { async stop() { entry.stops++; await control.stopDuo?.(); } };
     },
-    async discard() { control.discards++; },
-    closeTab: tab => control.closeTab(tab),
+    async discard(profile: "shared" | "ucpath-overflow" = "shared") {
+      control.discards++;
+      await control.discardProfile?.();
+      discarded.push(profile === "shared" ? PROFILE : OVERFLOW_PROFILE);
+    },
+    async closeTab(tab, closeMain) { if (closeMain) await control.closeTab(tab); },
   };
   const scheduler = { schedule(at: number, run: () => void) { const entry = { at, run }; deadlines.add(entry); return { cancel() { deadlines.delete(entry); } }; } };
   const server = serveWorkflowBrowser({ chrome, admission: { assertProfileRuntime() {} }, acquireLogin: createParentLoginMutex(),
-    config: { browser: { closeProofMs: 1_000 }, timeouts: { sessionAcquireMs: 5_000 } }, clock, scheduler,
+    config: { browser: { closeProofMs: 1_000 }, timeouts: { sessionAcquireMs: 5_000 }, concurrency: { defaultWorkers } }, clock, scheduler,
     leases: { get: () => control.lease }, duo: { identity: () => FINGERPRINT }, onFault: error => { faults.push(error); },
     authorize(workerId, system) {
-      if (!["worker-one", "worker-two"].includes(workerId) || control.identity === undefined || (system !== undefined && !control.scope.has(system))) throw new Error("Shared browser effect is outside the worker's authority");
+      if (!["worker-one", "worker-two", "worker-three"].includes(workerId) || control.identity === undefined || (system !== undefined && !control.scope.has(system))) throw new Error("Shared browser effect is outside the worker's authority");
       return { config, identity: control.identity };
     } });
   const expire = (ms: number) => {
     clock.advanceMonotonic(ms);
     for (const deadline of [...deadlines]) if (deadline.at <= clock.monotonicMs()) { deadlines.delete(deadline); deadline.run(); }
   };
-  return { server, control, launches, attachments, duo, faults, expire, scheduler, clock, navigationMs: config.timeouts.navigationMs };
+  return { server, control, launches, attachments, discarded, duo, faults, expire, scheduler, clock, navigationMs: config.timeouts.navigationMs };
 }
 
 function workerPipe(server: ReturnType<typeof fakeHost>["server"], workerId = "worker-one") {
@@ -108,7 +115,7 @@ function workerPipe(server: ReturnType<typeof fakeHost>["server"], workerId = "w
       deliver("parent", { kind: "workflow-browser-request", id, operation });
       for (let turn = 0; turn < 50; turn++) {
         await settle();
-        const response = responses.find(entry => "id" in entry && entry.id === id);
+        const response = responses.find(entry => entry.kind !== "workflow-browser-waiting" && "id" in entry && entry.id === id);
         if (response !== undefined) return response;
       }
       throw new Error("no shared browser response");
@@ -394,10 +401,12 @@ it("refuses a tab whose claim changed during the wait and a profile discard with
   assert.equal((await waiting).kind, "workflow-browser-refused", "the tab was granted to a claim that no longer holds");
   assert.equal(host.control.attachCalls, 1, "the stale claim never attaches");
   host.control.identity = undefined;
-  assert.equal((await worker.request({ type: "discard", profileDirectory: PROFILE })).kind, "workflow-browser-refused");
+  assert.equal((await worker.request({ type: "discard", profileDirectory: PROFILE, system: "crm" })).kind, "workflow-browser-refused");
   assert.equal(host.control.discards, 0);
   host.control.identity = "claim-two";
-  assert.equal((await worker.request({ type: "discard", profileDirectory: PROFILE })).kind, "workflow-browser-done");
+  const discarded = await worker.request({ type: "discard", profileDirectory: PROFILE, system: "crm" });
+  assert.ok(discarded.kind === "workflow-browser-profile-discarded");
+  assert.equal(discarded.profileDirectory, PROFILE);
   assert.equal(host.control.discards, 1);
   await host.server.close();
 });
@@ -418,7 +427,7 @@ it("refuses a hung Duo broker stop as unproved at the close-proof deadline", asy
   assert.ok(refused.kind === "workflow-browser-refused" && refused.reason === "closing-unproved");
 });
 
-it("keeps a second worker's UCPath open past a one-second acquisition deadline while the first worker holds the tab", async () => {
+it("renews the second UCPath acquisition deadline while a one-worker limit keeps it queued", async () => {
   const host = fakeHost(1_000), first = workerPipe(host.server), second = workerPipe(host.server, "worker-two");
   first.raw();
   const held = await first.request(open("ucpath"));
@@ -437,13 +446,144 @@ it("keeps a second worker's UCPath open past a one-second acquisition deadline w
   void opening.catch(() => undefined);
 });
 
+it("opens a second UCPath profile on demand and closes it after five idle minutes while the shared browser stays open", async () => {
+  const host = fakeHost(undefined, 2), first = workerPipe(host.server), second = workerPipe(host.server, "worker-two");
+  first.raw();
+  second.raw();
+  try {
+    const held = await first.request(open("ucpath"));
+    assert.ok(held.kind === "workflow-browser-response");
+    assert.equal(held.profileDirectory, PROFILE);
+    assert.equal((await second.request(open("crm"))).kind, "workflow-browser-response");
+    assert.deepEqual(host.launches.map(browser => browser.profileDirectory), [PROFILE]);
+    const overflow = await second.request(open("ucpath"));
+    assert.ok(overflow.kind === "workflow-browser-response");
+    assert.equal(overflow.profileDirectory, OVERFLOW_PROFILE);
+    assert.deepEqual(host.attachments.map(entry => entry.tab.profileDirectory), [PROFILE, PROFILE, OVERFLOW_PROFILE]);
+    assert.equal((await second.request({ type: "release", attachment: overflow.id, closeTab: false })).kind, "workflow-browser-done");
+    host.expire(299_999);
+    await settleAll();
+    assert.deepEqual(host.launches.map(browser => browser.closed), [false, false]);
+    host.expire(60_001);
+    await settleAll();
+    assert.deepEqual(host.launches.map(browser => browser.closed), [false, true]);
+  } finally { await host.server.close(); }
+});
+
+it("lets a queued third UCPath worker reuse the overflow profile as soon as that tab releases", async () => {
+  const host = fakeHost(undefined, 3), first = workerPipe(host.server), second = workerPipe(host.server, "worker-two");
+  const third = workerPipe(host.server, "worker-three");
+  for (const worker of [first, second, third]) worker.raw();
+  try {
+    assert.equal((await first.request(open("ucpath"))).kind, "workflow-browser-response");
+    const overflow = await second.request(open("ucpath"));
+    assert.ok(overflow.kind === "workflow-browser-response");
+    const waiting = third.request(open("ucpath"));
+    void waiting.catch(() => undefined);
+    await settleAll();
+    assert.ok(third.responses.some(response => response.kind === "workflow-browser-waiting"));
+    assert.equal(host.launches.length, 2);
+    assert.equal((await second.request({ type: "release", attachment: overflow.id, closeTab: false })).kind, "workflow-browser-done");
+    assert.equal((await waiting).kind, "workflow-browser-response");
+    assert.equal(host.attachments.at(-1)?.tab, host.attachments[1]?.tab);
+    assert.equal(host.launches.length, 2);
+  } finally { await host.server.close(); }
+});
+
+it("discards only the released UCPath profile owned by the recovering claim", async () => {
+  const host = fakeHost(undefined, 2), first = workerPipe(host.server), second = workerPipe(host.server, "worker-two");
+  first.raw();
+  second.raw();
+  try {
+    assert.equal((await first.request(open("ucpath"))).kind, "workflow-browser-response");
+    const overflow = await second.request(open("ucpath"));
+    assert.ok(overflow.kind === "workflow-browser-response");
+    assert.equal((await second.request({ type: "release", attachment: overflow.id, closeTab: true })).kind, "workflow-browser-done");
+    const discard = { type: "discard", profileDirectory: PROFILE, system: "ucpath" } as const;
+    host.control.identity = "another-claim";
+    assert.equal((await second.request(discard)).kind, "workflow-browser-refused");
+    assert.deepEqual(host.discarded, []);
+    host.control.identity = "claim-one";
+    const discarded = await second.request(discard);
+    assert.ok(discarded.kind === "workflow-browser-profile-discarded");
+    assert.equal(discarded.profileDirectory, OVERFLOW_PROFILE);
+    assert.deepEqual(host.discarded, [OVERFLOW_PROFILE]);
+    assert.deepEqual(host.launches.map(browser => browser.closed), [false, true]);
+    assert.equal((await second.request(open("ucpath"))).kind, "workflow-browser-response");
+    assert.deepEqual(host.launches.map(browser => browser.profileDirectory), [PROFILE, OVERFLOW_PROFILE, OVERFLOW_PROFILE]);
+  } finally { await host.server.close(); }
+});
+
+it("retries a recovering UCPath claim on the profile it discarded after the shared UCPath tab frees during the discard", async () => {
+  const host = fakeHost(undefined, 2), first = workerPipe(host.server), second = workerPipe(host.server, "worker-two");
+  first.raw();
+  second.raw();
+  try {
+    const held = await first.request(open("ucpath"));
+    assert.ok(held.kind === "workflow-browser-response");
+    const overflow = await second.request(open("ucpath"));
+    assert.ok(overflow.kind === "workflow-browser-response");
+    const originalLogin = await second.request({ type: "acquire-login", attachment: overflow.id });
+    assert.equal(originalLogin.kind, "workflow-browser-done");
+    assert.equal((await second.request({ type: "release", attachment: overflow.id, closeTab: true })).kind, "workflow-browser-done");
+    const gate = Promise.withResolvers<void>();
+    host.control.discardProfile = () => gate.promise;
+    const discarding = second.request({ type: "discard", profileDirectory: PROFILE, system: "ucpath" });
+    await settleAll();
+    assert.equal((await first.request({ type: "release", attachment: held.id, closeTab: false })).kind, "workflow-browser-done");
+    gate.resolve();
+    const discarded = await discarding;
+    assert.ok(discarded.kind === "workflow-browser-profile-discarded");
+    assert.equal(discarded.profileDirectory, OVERFLOW_PROFILE);
+    const shared = await first.request(open("ucpath"));
+    assert.ok(shared.kind === "workflow-browser-response");
+    let granted = false;
+    const waiting = first.request({ type: "acquire-login", attachment: shared.id }).then(receipt => { granted = true; return receipt; });
+    await settleAll();
+    assert.equal(granted, false);
+    assert.equal((await second.request({ type: "release-login", login: originalLogin.id })).kind, "workflow-browser-done");
+    const interimLogin = await waiting;
+    assert.equal(interimLogin.kind, "workflow-browser-done");
+    assert.equal((await first.request({ type: "release-login", login: interimLogin.id })).kind, "workflow-browser-done");
+    assert.equal((await first.request({ type: "release", attachment: shared.id, closeTab: false })).kind, "workflow-browser-done");
+    const retry = await second.request(open("ucpath"));
+    assert.ok(retry.kind === "workflow-browser-response");
+    assert.equal(retry.profileDirectory, OVERFLOW_PROFILE);
+    assert.equal(host.attachments.at(-1)?.tab.profileDirectory, OVERFLOW_PROFILE);
+    const retryLogin = await second.request({ type: "acquire-login", attachment: retry.id });
+    assert.equal(retryLogin.kind, "workflow-browser-done");
+    assert.equal((await second.request({ type: "release-login", login: retryLogin.id })).kind, "workflow-browser-done");
+    assert.equal((await second.request({ type: "release", attachment: retry.id, closeTab: true })).kind, "workflow-browser-done");
+    const next = await second.request(open("ucpath"));
+    assert.ok(next.kind === "workflow-browser-response");
+    assert.equal(next.profileDirectory, PROFILE);
+  } finally { await host.server.close(); }
+});
+
+it("reports the same profile directory for a UCPath replacement that reopens on the overflow profile", async () => {
+  const host = fakeHost(undefined, 2), first = workerPipe(host.server), second = workerPipe(host.server, "worker-two");
+  first.raw();
+  second.raw();
+  try {
+    assert.equal((await first.request(open("ucpath"))).kind, "workflow-browser-response");
+    const original = await second.request(open("ucpath"));
+    assert.ok(original.kind === "workflow-browser-response");
+    assert.equal((await second.request({ type: "release", attachment: original.id, closeTab: true })).kind, "workflow-browser-done");
+    const replacement = await second.request(open("ucpath"));
+    assert.ok(replacement.kind === "workflow-browser-response");
+    assert.notEqual(replacement.id, original.id);
+    assert.equal(replacement.profileDirectory, original.profileDirectory);
+    assert.equal(replacement.profileDirectory, OVERFLOW_PROFILE);
+  } finally { await host.server.close(); }
+});
+
 it("refuses a Duo cookie removal Chromium never answers as unproved at the close-proof deadline and still closes Chromium", async () => {
   const host = fakeHost(), first = workerPipe(host.server), second = workerPipe(host.server, "worker-two");
   first.raw();
   second.raw();
   assert.equal((await first.request(open("crm"))).kind, "workflow-browser-response");
   host.control.clearDuo = () => new Promise(() => {});
-  const discarding = second.request({ type: "discard", profileDirectory: PROFILE });
+  const discarding = second.request({ type: "discard", profileDirectory: PROFILE, system: "crm" });
   await settleAll();
   host.expire(1_000);
   const refused = await discarding;

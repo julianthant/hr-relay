@@ -539,12 +539,12 @@ export function captureCanonicalCredentialStartupLocks(lifetime: RuntimeLifetime
 export function captureCanonicalCredentialPublication(machine: RuntimeAdmission, profile: RuntimeAdmission,
   operation: SignUpOperation, publication: ProfilePublicationRead) {
   requireRuntimeAdmission(machine); requireRuntimeAdmission(profile, publication);
-  const assertCurrent = () => machine.assertCanonicalCredentialCreation(profile, operation, publication);
+  const assertCurrent = () => machine.profiles.assertCanonicalCredentialCreation(profile, operation, publication);
   return captureCredentialPublication(machine, profile, assertCurrent);
 }
 
 export function captureStoppedStartupCredentialPublication(machine: RuntimeAdmission, operation: SignUpOperation) {
-  return captureCredentialPublication(machine, machine, () => machine.assertStoppedStartupRegistrationInspection(operation));
+  return captureCredentialPublication(machine, machine, () => machine.profiles.assertStoppedStartupRegistrationInspection(operation));
 }
 
 function captureCredentialPublication(machine: RuntimeAdmission, profile: RuntimeAdmission,
@@ -588,9 +588,9 @@ export const CanonicalCredentialRestoreSnapshotSchema = z.strictObject({ binding
   counters: z.array(Counter).max(1000), retired: z.array(z.string().min(1)).max(100_000) });
 
 export function captureStoppedCanonicalCredentialHead(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation) {
-  requireRuntimeAdmission(admission).assertStoppedProfile(operation);
+  requireRuntimeAdmission(admission).stopped.assertStoppedProfile(operation);
   const paths = canonicalPaths(admission), ancestry = new Map<string, DirectoryIdentity>();
-  const assertCurrent = () => admission.assertStoppedProfile(operation);
+  const assertCurrent = () => admission.stopped.assertStoppedProfile(operation);
   try {
     assertCurrent();
     if (!noSymlinkAncestry(paths.directory, ancestry)) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
@@ -618,7 +618,7 @@ export function captureStoppedCanonicalCredentialHead(admission: RuntimeAdmissio
 
 export function captureStoppedIncompleteCredentials(admissionInput: RuntimeAdmission) {
   const admission = requireRuntimeAdmission(admissionInput), paths = canonicalPaths(admission);
-  const current = () => admission.assertStoppedIncompleteProfileInventory();
+  const current = () => admission.stopped.assertStoppedIncompleteProfileInventory();
   try {
     current();
     if (readPrivateFile(paths.operationPath, { label: "lock", maxBytes: 100 * 1024 * 1024 }) !== undefined) throw new CredentialMaintenanceHold("CREDENTIAL_OPERATION_PENDING");
@@ -653,9 +653,9 @@ export function captureStoppedIncompleteCredentials(admissionInput: RuntimeAdmis
 export function readStoppedProtectedRecord(admissionInput: RuntimeAdmission, purpose: "logout" | "layout" | "startup-recovery"): CanonicalCredentialRecord {
   const admission = requireRuntimeAdmission(admissionInput), path = join(admission.stateRoot, "state.db");
   const current = () => {
-    if (purpose === "layout") admission.assertFixedLayoutDatabase(path);
+    if (purpose === "layout") admission.stopped.assertFixedLayoutDatabase(path);
     else if (purpose === "startup-recovery") admission.profiles.assertStoppedStartupRecoveryDatabase(path);
-    else admission.assertPendingLogoutSettlementDatabase(path);
+    else admission.logout.assertPendingLogoutSettlementDatabase(path);
   };
   current();
   const paths = canonicalPaths(admission);
@@ -684,7 +684,7 @@ export function readStoppedProtectedRecord(admissionInput: RuntimeAdmission, pur
 export const CanonicalCredentialConversionPlanSchema = z.strictObject({ operation: CreateOperation, digest: Digest });
 export type CanonicalCredentialConversionPlan = Readonly<z.infer<typeof CanonicalCredentialConversionPlanSchema>>;
 
-function stoppedConversionKey(source: ReturnType<RuntimeAdmission["readStoppedControlCredentialInventorySource"]>, plan: CanonicalCredentialConversionPlan): Buffer {
+function stoppedConversionKey(source: ReturnType<RuntimeAdmission["stopped"]["readStoppedControlCredentialInventorySource"]>, plan: CanonicalCredentialConversionPlan): Buffer {
   assertHeadKeyBinding(plan.operation.head);
   if (plan.operation.head.installationId !== source.binding.installationId || plan.operation.head.profileId !== source.binding.profileId) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
   const paths = fixedCanonicalPaths(source.machineRoot, source.stateRoot, source.binding), current = readPrivateFile(paths.headPath, { label: "lock", maxBytes });
@@ -703,7 +703,7 @@ function stoppedConversionKey(source: ReturnType<RuntimeAdmission["readStoppedCo
 
 export function inspectStoppedCanonicalConversionCopy(admission: RuntimeAdmission, claim: StoppedControlProfileInventory,
   plan: CanonicalCredentialConversionPlan, kind: CanonicalCredentialKind, bytes: Buffer) {
-  const source = admission.readStoppedControlCredentialInventorySource(claim);
+  const source = admission.stopped.readStoppedControlCredentialInventorySource(claim);
   try {
     source.assertCanonicalConversion(plan.operation.operationId, plan.digest);
     if (digest(encode(plan.operation)) !== plan.digest) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
@@ -718,7 +718,7 @@ export function inspectStoppedCanonicalConversionCopy(admission: RuntimeAdmissio
 
 export function inspectStoppedCanonicalConversion(admission: RuntimeAdmission, claim: StoppedControlProfileInventory,
   input: CanonicalCredentialConversionPlan) {
-  const source = admission.readStoppedControlCredentialInventorySource(claim), plan = CanonicalCredentialConversionPlanSchema.parse(input);
+  const source = admission.stopped.readStoppedControlCredentialInventorySource(claim), plan = CanonicalCredentialConversionPlanSchema.parse(input);
   const current = () => source.assertCanonicalConversion(plan.operation.operationId, plan.digest);
   try {
     current();
@@ -739,10 +739,10 @@ export function inspectStoppedCanonicalConversion(admission: RuntimeAdmission, c
 }
 
 export function inspectStoppedCurrentCanonicalCredentials(admission: RuntimeAdmission, claim: StoppedControlProfileInventory) {
-  const source = requireRuntimeAdmission(admission).readStoppedControlCredentialInventorySource(claim);
+  const source = requireRuntimeAdmission(admission).stopped.readStoppedControlCredentialInventorySource(claim);
   if (source.credentialFormat !== "canonical") throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
   const paths = fixedCanonicalPaths(source.machineRoot, source.stateRoot, source.binding), ancestry = new Map<string, DirectoryIdentity>();
-  const current = () => { admission.readStoppedControlCredentialInventorySource(claim); source.revalidateSource(); };
+  const current = () => { admission.stopped.readStoppedControlCredentialInventorySource(claim); source.revalidateSource(); };
   try {
     current();
     if (!noSymlinkAncestry(paths.directory, ancestry)) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
@@ -770,9 +770,9 @@ export function inspectStoppedCurrentCanonicalCredentials(admission: RuntimeAdmi
 
 export function prepareStoppedCanonicalCredentials(admission: RuntimeAdmission, claim: StoppedControlProfileInventory,
   operationId: string, records: Readonly<Record<CanonicalCredentialKind, CanonicalCredentialRecord>>, retired: readonly string[]): CanonicalCredentialConversionPlan {
-  const source = requireRuntimeAdmission(admission).readStoppedControlCredentialInventorySource(claim);
+  const source = requireRuntimeAdmission(admission).stopped.readStoppedControlCredentialInventorySource(claim);
   if (source.credentialFormat !== "legacy") throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
-  const assertCurrent = () => { admission.readStoppedControlCredentialInventorySource(claim); source.revalidateSource(); };
+  const assertCurrent = () => { admission.stopped.readStoppedControlCredentialInventorySource(claim); source.revalidateSource(); };
   const paths = fixedCanonicalPaths(source.machineRoot, source.stateRoot, source.binding), ancestry = new Map<string, DirectoryIdentity>();
   try {
     assertCurrent();
@@ -817,7 +817,7 @@ export function prepareStoppedCanonicalCredentials(admission: RuntimeAdmission, 
 
 export function publishStoppedCanonicalCredentials(admission: RuntimeAdmission, claim: StoppedControlProfileInventory,
   input: CanonicalCredentialConversionPlan): void {
-  const source = requireRuntimeAdmission(admission).readStoppedControlCredentialInventorySource(claim);
+  const source = requireRuntimeAdmission(admission).stopped.readStoppedControlCredentialInventorySource(claim);
   if (source.credentialFormat !== "legacy") throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
   const operation = CreateOperation.parse(input.operation), bytes = encode(operation);
   if (digest(bytes) !== input.digest || operation.installationId !== source.binding.installationId || operation.profileId !== source.binding.profileId
@@ -825,7 +825,7 @@ export function publishStoppedCanonicalCredentials(admission: RuntimeAdmission, 
     || operation.priorHead.state !== "present") throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
   const paths = fixedCanonicalPaths(source.machineRoot, source.stateRoot, source.binding), ancestry = new Map<string, DirectoryIdentity>();
   const assertCurrent = () => {
-    const held = admission.readStoppedControlCredentialInventorySource(claim);
+    const held = admission.stopped.readStoppedControlCredentialInventorySource(claim);
     held.assertCanonicalPublication(operation.operationId, input.digest);
     for (const path of [paths.directory, paths.operations, ...Object.values(paths.records).map(dirname)]) {
       if (!noSymlinkAncestry(path, ancestry)) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
@@ -834,7 +834,7 @@ export function publishStoppedCanonicalCredentials(admission: RuntimeAdmission, 
   try {
     source.assertCanonicalPublication(operation.operationId, input.digest);
     for (const path of [paths.operations, dirname(paths.records.duo)]) {
-      admission.readStoppedControlCredentialInventorySource(claim).assertCanonicalPublication(operation.operationId, input.digest);
+      admission.stopped.readStoppedControlCredentialInventorySource(claim).assertCanonicalPublication(operation.operationId, input.digest);
       ensureChildDirectory(paths.machine, path, "canonical credentials", 0o700, 0o700);
     }
     withPrivateFileLock(paths.directory, `.${source.binding.profileId}.writer.lock`, () => {
@@ -873,7 +873,7 @@ export function initializeCanonicalCredentials(machine: RuntimeAdmission, profil
   requireRuntimeAdmission(machine);
   const admission = requireRuntimeAdmission(profile), paths = canonicalPaths(admission), ancestry = new Map<string, DirectoryIdentity>();
   const assertCurrent = () => {
-    machine.assertCanonicalCredentialCreation(admission, input);
+    machine.profiles.assertCanonicalCredentialCreation(admission, input);
     if (!noSymlinkAncestry(admission.stateRoot, ancestry)) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
   };
   try {
@@ -944,7 +944,7 @@ export function initializeCanonicalCredentials(machine: RuntimeAdmission, profil
 
 export function captureCanonicalDraftErasure(machine: RuntimeAdmission, profile: RuntimeAdmission, operation: SignUpOperation) {
   try {
-    machine.assertCanonicalCredentialErasure(profile, operation);
+    machine.profiles.assertCanonicalCredentialErasure(profile, operation);
     const paths = canonicalPaths(profile), abort = operation.onboarding?.abort;
     if (abort === undefined) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
     const file = readPrivateFile(paths.headPath, { label: "lock", maxBytes });
@@ -959,7 +959,7 @@ export function captureCanonicalDraftErasure(machine: RuntimeAdmission, profile:
       || head.generation !== abort.generation) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
     if (readPrivateFile(paths.operationPath, { label: "lock", maxBytes: 100 * 1024 * 1024 }) !== undefined
       || Object.values(paths.records).some(path => readPrivateFile(path, { label: "protected.json", maxBytes }) !== undefined)) throw new CredentialMaintenanceHold("CREDENTIAL_OPERATION_PENDING");
-    machine.assertCanonicalCredentialErasure(profile, operation);
+    machine.profiles.assertCanonicalCredentialErasure(profile, operation);
     return { ...fileIdentityObservation(file.identity, { preserveSafeNumbers: true }), digest: digest(file.bytes) };
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) {
@@ -972,7 +972,7 @@ export function captureCanonicalDraftErasure(machine: RuntimeAdmission, profile:
 
 export function eraseCanonicalDraftCredentials(machine: RuntimeAdmission, profile: RuntimeAdmission, input: SignUpOperation): void {
   requireRuntimeAdmission(machine); requireRuntimeAdmission(profile);
-  const assertCurrent = () => machine.assertCanonicalCredentialErasure(profile, input);
+  const assertCurrent = () => machine.profiles.assertCanonicalCredentialErasure(profile, input);
   assertCurrent();
   const paths = canonicalPaths(profile), abort = input.onboarding?.abort;
   if (abort === undefined || input.onboarding?.attempts.some(attempt => attempt.providerClosedAt === undefined)) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
@@ -1087,8 +1087,8 @@ export function createCanonicalCredentials(admission: RuntimeAdmission,
 }
 
 export function createStoppedProtectedSettingsStore(admission: RuntimeAdmission) {
-  admission.assertStoppedProtectedSettingsUpgrade();
-  const owner = canonicalCredentialOwner(admission, { beforeReplace: () => admission.assertStoppedProtectedSettingsWrite() }, () => admission.assertStoppedProtectedSettingsUpgrade());
+  admission.upgrade.assertStoppedProtectedSettingsUpgrade();
+  const owner = canonicalCredentialOwner(admission, { beforeReplace: () => admission.upgrade.assertStoppedProtectedSettingsWrite() }, () => admission.upgrade.assertStoppedProtectedSettingsUpgrade());
   return Object.freeze({
     read: () => owner.readRecord("protected"),
     convert: async (source: CanonicalCredentialRecord, at: string) => {

@@ -68,7 +68,6 @@ afterEach(async () => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-// Registers a second ready profile on the fixture's machine and leaves the first selected.
 async function addSecondProfile(profile: BoundProfileStorageFixture): Promise<string> {
   const registry = createProfileRegistry(profile.machine);
   const first = registry.read().activeProfileId; assert.ok(first);
@@ -84,7 +83,6 @@ async function addSecondProfile(profile: BoundProfileStorageFixture): Promise<st
   } finally { await session.close(); }
 }
 
-// Seeds a run-scoped debug event and closes the writer so the test may change the profile selection.
 async function seededWithRunEvent(): Promise<void> {
   const database = await seeded();
   createDebugEventWriter({ repository: database.authority.timelineEvents, clock: manualClock(new Date("2026-08-04T00:11:13.500Z")), build: "fixture" })
@@ -162,7 +160,7 @@ function failedFollowup(database: AuthorityDatabase, attempt: number, retryOf?: 
     code: "RUN_INTERRUPTED_BY_CRASH", summary: "fixture", transient: false, writeState: "not-attempted",
     causeChain: [{ code: "RUN_INTERRUPTED_BY_CRASH", summary: "fixture", role: "primary", transient: false }],
     remediation: [{ kind: "operator-action", message: "fixture" }], occurredAt: now });
-  return database.terminalizeFailure(personLookupDescriptor, { failure,
+  return database.runLifecycle.terminalizeFailure(personLookupDescriptor, { failure,
     authorization: { kind: "failed", runId, workflowId: run.envelope.workflow, attempt,
       descriptorVersion: run.envelope.descriptorVersion, contractFingerprint: run.envelope.contractFingerprint,
       expectedVersion: run.version, claim, authorizedAt: now, failureId: failure.failureId } }).run;
@@ -198,7 +196,6 @@ async function failedRun(descriptor: AnyWorkflowDescriptor, kind: "child" | "roo
   });
   const result = createRunTerminalEvidenceResult(terminal, { kind: "failed-evidence", authorization,
     failureDigest: deriveTerminalFailureDigest(failure) });
-  // Seed the terminal snapshot without executing a workflow.
   const raw = new DatabaseSync(join(profile.stateRoot, "state.db"));
   try {
     const runColumns = runRecordColumns(terminal);
@@ -385,14 +382,13 @@ describe("explain run", () => {
     const path = join(root, "state.db");
     const admission = profileFixtureStorageAdmission(path);
     const before = readFileSync(path); const inventory = readdirSync(root, { recursive: true, encoding: "utf8" }).sort();
-    // Profile admission's live-binding observer opens state.db read-only, which moves SQLite's WAL read marks in -shm.
     const sourceBytes = inventory.filter(name => !name.endsWith("-shm") && lstatSync(join(root, name)).isFile()).map(name => [name, readFileSync(join(root, name))] as const);
     const output = composeExplainRuntime({ admission: profile.machine, isolation: rebuildRuntimeIsolation, args: ["diagnostics", "--limit", "2", "--json"] });
     assert.match(output, /nextCursor/u);
     let after = 0; const categories = new Set<string>();
-    const pages: ReturnType<typeof AuthorityDatabase.inspectTimelinePageReadOnly>[] = [];
+    const pages: ReturnType<typeof AuthorityDatabase.stopped.inspectTimelinePageReadOnly>[] = [];
     for (;;) {
-      const page = AuthorityDatabase.inspectTimelinePageReadOnly(admission, path, { after, limit: 2 });
+      const page = AuthorityDatabase.stopped.inspectTimelinePageReadOnly(admission, path, { after, limit: 2 });
       pages.push(page);
       assert.ok(page.records.length <= 2);
       const rendered = composeExplainRuntime({ admission: profile.machine, isolation: rebuildRuntimeIsolation,
@@ -477,7 +473,7 @@ describe("explain run", () => {
     appendEmergencyFault({ stateRoot: root, build: "fixture", code: "DATABASE_UNAVAILABLE", now: new Date("2026-08-04T00:11:13.500Z"),
       area: "worker-startup", reason: "database-unavailable", cause });
     const path = join(root, "logs", "boot.jsonl"); const before = readFileSync(path);
-    const output = composeExplainRuntime({ admission: RuntimeAdmission.syntheticFixture(join(root, "state.db")), isolation: rebuildRuntimeIsolation,
+    const output = composeExplainRuntime({ admission: RuntimeAdmission.issue.syntheticFixture(join(root, "state.db")), isolation: rebuildRuntimeIsolation,
       args: ["diagnostics", "--boot", "--json"] });
     assert.match(output, /DATABASE_UNAVAILABLE/u); assert.equal(output.includes("SECRET"), false);
     assert.match(output, /"level": "error"/u);
@@ -519,7 +515,7 @@ describe("explain run", () => {
     const profile = heldProfiles.at(-1); assert.ok(profile);
     const writer = createDebugEventWriter({ repository: database.authority.timelineEvents, clock: manualClock(new Date("2026-08-04T00:11:13.500Z")), build: "fixture" });
     writer.emit({ category: "http", phase: "failed", correlationId: "run-scoped" }, { kind: "run", runId: RunIdSchema.parse(EXIT_RUN_ID) }, WorkflowIdSchema.parse("person-lookup"));
-    const expected = AuthorityDatabase.inspectTimelinePageReadOnly(profile.admission, profile.path, { runId: RunIdSchema.parse(EXIT_RUN_ID), after: 0, limit: 100 });
+    const expected = AuthorityDatabase.stopped.inspectTimelinePageReadOnly(profile.admission, profile.path, { runId: RunIdSchema.parse(EXIT_RUN_ID), after: 0, limit: 100 });
     assert.ok(expected.records.length > 0);
     const generation = database.getMeta().authorityGeneration;
     const before = readFileSync(profile.path);
@@ -578,8 +574,8 @@ describe("explain run", () => {
     const registry = createProfileRegistry(profile.machine);
     const selected = registry.read().activeProfileId; assert.ok(selected);
     const admitted: RuntimeAdmission[] = [];
-    const real = ProductionAuthorityDatabase.inspectTimelinePageReadOnly.bind(ProductionAuthorityDatabase);
-    vi.spyOn(ProductionAuthorityDatabase, "inspectTimelinePageReadOnly").mockImplementation((...args) => {
+    const real = ProductionAuthorityDatabase.stopped.inspectTimelinePageReadOnly.bind(ProductionAuthorityDatabase);
+    vi.spyOn(ProductionAuthorityDatabase.stopped, "inspectTimelinePageReadOnly").mockImplementation((...args) => {
       admitted.push(args[0]); const page = real(...args); registry.advanceSession(selected); return page;
     });
     const run = () => composeExplainRuntime({ admission: profile.machine, isolation: rebuildRuntimeIsolation, args: ["diagnostics", "--run", EXIT_RUN_ID, "--json"] });
@@ -696,7 +692,6 @@ describe("explain run", () => {
     assert.match(text, /run 4ebf7275-.* trace pl-000619-4ebf/);
     assert.match(text, /terminal → done/);
     assert.match(text, /identity\.eid-agrees-across-sources\s+verified/);
-    // No credential, cookie, or storage-state canary may reach a terminal.
     for (const canary of ["password", "Cookie", "storageState", "PRIVATE KEY"]) {
       assert.ok(!text.includes(canary), `explain output leaked ${canary}`);
     }
