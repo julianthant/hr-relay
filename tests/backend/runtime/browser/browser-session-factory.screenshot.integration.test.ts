@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { PNG } from "pngjs";
 import { beforeEach, describe, it } from "vitest";
 import { PlaywrightWorkerSessionFactory, type BrowserDeadlineScheduler } from "../../../../src/backend/runtime/browser/browser-session-factory.js";
 import { FullPageCaptureRestoreError } from "../../../../src/backend/runtime/browser/full-page-capture.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { createBrowserSessionFactoryFixtures, ucpathSessionFactoryInput } from "../../../support/helpers/browser/session-factory-fixtures.js";
+import { protectedSecretSource } from "../../../support/helpers/protected-secret-source.js";
 
 const CLOCK = manualClock(new Date("2026-08-03T09:00:00.000Z"));
 const SESSION_ID = "00000000-0000-4000-8000-000000000001";
@@ -105,7 +107,7 @@ describe("worker browser session factory", () => {
   }
 
   it("captures stable child frames while reporting navigation only for the main frame", async () => {
-    await withTempRuntime(async ({ config }) => {
+    await withTempRuntime(async ({ config, root }) => {
       const navigation: string[] = [];
       class NavigationFactory extends PlaywrightWorkerSessionFactory {
         constructor(options: ConstructorParameters<typeof PlaywrightWorkerSessionFactory>[0]) {
@@ -119,7 +121,8 @@ describe("worker browser session factory", () => {
       };
       const frames = [...launcher.page.frames(), child];
       launcher.page.frames = () => frames;
-      const resource = await factoryFor(config, launcher, recordingBindings(), NEVER_SCHEDULER,
+      const navigationConfig = { ...config, paths: { ...config.paths, browserProfileRoot: join(root, "navigation-profiles") } };
+      const resource = await factoryFor(navigationConfig, launcher, recordingBindings(), NEVER_SCHEDULER,
         protectedSecretSource({ ucpathUserId: "fixture-user", ucpathPassword: "fixture-value" }), NavigationFactory).open(OPEN_INPUT);
       try {
         await resource.authentication.authenticate("ucpath", {});
