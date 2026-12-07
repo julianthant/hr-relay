@@ -19,14 +19,15 @@ Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} di
 
 const PAUSED_AT = "2026-08-03T00:00:00.000Z";
 
-async function mount(pause: "running" | "pause-pending" | "paused" | "one-paused" = "running", day: typeof FIXTURE_DAY_WIRE = FIXTURE_DAY_WIRE,
+async function mount(pause: "running" | "pause-pending" | "paused" | "one-paused" | "one-blocked" = "running", day: typeof FIXTURE_DAY_WIRE = FIXTURE_DAY_WIRE,
   bulkReply: (request: BulkRunCommandRequest) => Promise<BulkRunCommandResponse> = () => new Promise<never>(() => undefined)) {
   const { app } = createFixtureBff();
   const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
-  let lifecycle = ApplicationLifecycleSchema.parse({ runtimeGeneration: 17, state: "ready", pause: pause === "one-paused" ? "running" : pause, update: "installer-unavailable",
+  let lifecycle = ApplicationLifecycleSchema.parse({ runtimeGeneration: 17, state: "ready", pause: pause === "one-paused" ? "running" : pause === "one-blocked" ? "paused" : pause, update: "installer-unavailable",
     targets: [{ runId: FIXTURE_DAY_WIRE.queueSurfaces[0].runId, expectedVersion: 7 },
-      { runId: "00000000-0000-4000-8000-000000000099", expectedVersion: 11 }].map((target, index) => pause !== "paused" && !(pause === "one-paused" && index === 0) ? target : { ...target,
-        pause: { state: "paused", requestedAt: PAUSED_AT, pausedAt: PAUSED_AT, commandId: "00000000-0000-4000-8000-0000000000aa" } }) });
+      { runId: "00000000-0000-4000-8000-000000000099", expectedVersion: 11 }].map((target, index) => pause !== "paused" && pause !== "one-blocked" && !(pause === "one-paused" && index === 0) ? target : { ...target,
+        pause: { state: "paused", requestedAt: PAUSED_AT, pausedAt: PAUSED_AT, commandId: "00000000-0000-4000-8000-0000000000aa" },
+        ...(pause === "one-blocked" ? { resumeUnavailable: index === 1 } : {}) }) });
   const reply = Promise.withResolvers<CommandResult>();
   const sent: Array<CommandRequest | BulkRunCommandRequest> = [];
   const client = { ...transport, applicationLifecycle: async () => lifecycle,
@@ -132,6 +133,15 @@ it("with paused and unpaused runs, the strip counts and resumes only the paused 
   const f = await mount("one-paused");
   try {
     assert.match(f.host.textContent ?? "", /1 run paused ·/u);
+    await act(async () => f.button("Resume all").click());
+    const request = f.sent[0]; assert.ok("targets" in request && request.type === "resume");
+    assert.deepEqual(request.targets, [{ runId: FIXTURE_DAY_WIRE.queueSurfaces[0].runId, expectedVersion: 7 }]);
+  } finally { await f.close(); }
+});
+
+it("Resume all leaves out a paused run whose Resume waits on retried members", async () => {
+  const f = await mount("one-blocked");
+  try {
     await act(async () => f.button("Resume all").click());
     const request = f.sent[0]; assert.ok("targets" in request && request.type === "resume");
     assert.deepEqual(request.targets, [{ runId: FIXTURE_DAY_WIRE.queueSurfaces[0].runId, expectedVersion: 7 }]);

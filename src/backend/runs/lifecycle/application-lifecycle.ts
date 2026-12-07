@@ -3,6 +3,7 @@ import { ApplicationLifecycleSchema } from "../../../models/dashboard/applicatio
 import { runClaim } from "../../../models/run/record.js";
 import { applicationPauseOf, applicationStateOf, interruptTransition } from "../../../rules/runs/run-interrupt.js";
 import { ApplicationAdmissionRefusedError } from "../../storage/sqlite/run-store-contracts.js";
+import { resumeAwaitsRetriedMembers } from "../queries/run-retry.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 
 export interface ApplicationUpdateHost {
@@ -30,8 +31,8 @@ export function createApplicationLifecycle(input: Readonly<{
     return ApplicationLifecycleSchema.parse({ runtimeGeneration: runtime.generation,
       state: applicationStateOf({ quitting, admission: admission.state }), pause: applicationPauseOf(active),
       targets: active.map(run => ({ runId: run.envelope.runId, expectedVersion: run.version,
-        ...(run.pause === undefined ? {} : { pause: run.pause }), pauseUnavailable: input.workflowRegistered?.(run.envelope.workflow) === false
-          || interruptTransition(run, { kind: "pause" }).state === "refused" })),
+        ...(run.pause === undefined ? {} : { pause: run.pause, resumeUnavailable: resumeAwaitsRetriedMembers(input.database.authority, run.envelope.runId) }),
+        pauseUnavailable: input.workflowRegistered?.(run.envelope.workflow) === false || interruptTransition(run, { kind: "pause" }).state === "refused" })),
       update: input.updateHost === undefined ? "installer-unavailable" : busy || blocked ? "deferred" : input.updateHost.pending() ? "pending" : "idle",
       ...(active.some(run => run.lifecycle.state !== "parked-write" && input.workflowRegistered?.(run.envelope.workflow) === false)
         ? { quitUnavailable: true } : {}),
