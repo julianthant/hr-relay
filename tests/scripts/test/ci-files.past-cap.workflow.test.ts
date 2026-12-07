@@ -14,18 +14,17 @@ describe("development push past-cap run", () => {
     expect(job(checks, "changes")).not.toContain("past-cap");
   });
 
-  it("runs every planned shard and files Bugs only when one is red", () => {
+  it("runs every planned shard and files one run Bug only when one is red", () => {
     expect(job(development, "past-cap")).toContain("needs: past-cap-plan");
     expect(job(development, "past-cap")).toContain("fail-fast: false");
     expect(job(development, "past-cap")).toContain('npm run test:integration -- "${files[@]}"');
     const bugs = job(development, "past-cap-bugs");
     expect(bugs).toContain("needs.past-cap.result == 'failure'");
     expect(bugs).toContain("issues: write");
-    expect(bugs).toContain("reportsDir: 'reports', openTitles");
-    expect(bugs).toContain("github.rest.issues.listForRepo");
-    expect(bugs).not.toContain("search.issues");
-    expect(bugs).toContain("scripts/test/ci-plan.ts file-bugs");
+    expect(bugs).toContain("actions: read");
+    expect(bugs).toContain("scripts/test/ci-plan.ts file-run-bug");
     expect(bugs).toContain("GH_TOKEN: ${{ github.token }}");
+    expect(bugs).not.toMatch(/search\.issues|listForRepo|file-bugs/u);
   });
 
   it("keeps a development push run from being cancelled by the next merge", () => {

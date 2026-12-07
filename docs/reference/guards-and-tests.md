@@ -130,7 +130,7 @@ arguments include `--no-experimental-webstorage`, avoiding process-global Node l
 The worker default belongs to the root configuration so CLI limits apply to every named project.
 Project/file/suite and full behavior or refusal titles remain visible. Short units do not emit
 per-assertion progress messages. Multi-stage harnesses may emit stable phase markers.
-`development.yml` (`Development`) calls `checks.yml` with kind `fast` on `task/**` pushes and runs the `feasibility` plan on `feasibility/**` pushes. Pushes to `development` run every eligible affected test of the first-parent merge delta and file a Bug per red file, or one summary Bug listing the files still unfiled when GitHub rejects creation.
+`development.yml` (`Development`) calls `checks.yml` with kind `fast` on `task/**` pushes and runs the `feasibility` plan on `feasibility/**` pushes. Pushes to `development` run every eligible affected test of the first-parent merge delta and file one Bug per red run listing every red file with its shard job link.
 `pr.yml` (`Pull request`) calls it for fix, chore and Dependabot heads into development. The
 fast plan selects lint, static, privacy, three unit shards, two architecture shards and the
 affected integration shards (at most eight). Browser-facing Task pushes also select smoke.

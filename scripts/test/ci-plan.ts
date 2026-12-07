@@ -1,9 +1,8 @@
-import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
 import { z } from "zod";
+import { fileRunBug, findOpenIssue, ghSend, pastCapRunBug, readPastCapReports } from "./past-cap-bug.js";
 import { isDirectExecution } from "./scope-files.js";
 
+const runBugBudgetMs = 540_000;
 const suiteNames = ["unit", "integration", "architecture"] as const;
 const workflowSchema = z.enum(["fast", "feasibility", "portable", "release", "full"]);
 const contextSchema = z.object({
@@ -168,100 +167,6 @@ export function hasTimingArtifact(input: unknown): boolean {
     .some(artifact => artifact.name === "ci-timings" && !artifact.expired);
 }
 
-const pastCapReportSchema = z.object({
-  testResults: z.array(z.object({ name: z.string(), status: z.string(), message: z.string().optional() })),
-});
-const pastCapInputSchema = z.object({ root: z.string().min(1), reports: z.array(pastCapReportSchema) });
-export function readPastCapReports(dir: string): unknown[] {
-  return readdirSync(dir, { recursive: true, encoding: "utf8" }).filter(name => name.endsWith(".json"))
-    .map((name): unknown => JSON.parse(readFileSync(join(dir, name), "utf8")));
-}
-export function pastCapBugs(input: unknown): { failed: number; bugs: { title: string; file: string; message: string }[] } {
-  const { openTitles, ...rest } = z.object({ openTitles: z.array(z.string()) }).passthrough().parse(input);
-  const open = new Set(openTitles);
-  const failures = pastCapFailures(rest);
-  const bugs = failures.map(failure => ({ ...failure, title: `ci / past-cap: ${failure.file}` })).filter(bug => !open.has(bug.title));
-  return { failed: failures.length, bugs };
-}
-export function pastCapFailures(input: unknown): { file: string; message: string }[] {
-  const { root, reports } = pastCapInputSchema.parse(input);
-  const failed = new Map<string, string>();
-  for (const result of reports.flatMap(report => report.testResults)) {
-    if (result.status !== "passed") failed.set(relative(root, result.name), result.message ?? "");
-  }
-  return [...failed].map(([file, message]) => ({ file, message })).sort((a, b) => a.file.localeCompare(b.file));
-}
-
-type Bug = { title: string; body: string };
-type CreateResult = { status: number; retryAfterSeconds?: number };
-type Create = (bug: Bug) => Promise<CreateResult>;
-type Sleep = (ms: number) => Promise<void>;
-const retryableStatuses = [403, 429];
-const bugRetries = 3;
-const bugPauseMs = 1000;
-const jobBudgetMs = 540_000;
-const summaryReserveMs = 60_000;
-const secondaryLimitWaitMs = 60_000;
-
-type Clock = { leftMs: number; cooldownMs: number; sleep: Sleep };
-
-export function retryDelaySeconds(headers: Readonly<Record<string, string>>, nowSeconds: number): number | undefined {
-  const retryAfter = Number(headers["retry-after"]);
-  if (retryAfter > 0) return retryAfter;
-  const reset = Number(headers["x-ratelimit-reset"]);
-  return headers["x-ratelimit-remaining"] === "0" && reset > 0 ? Math.max(0, reset - nowSeconds) : undefined;
-}
-
-async function pause(clock: Clock, ms: number): Promise<void> {
-  clock.leftMs -= ms;
-  await clock.sleep(ms);
-}
-
-async function fileBug(bug: Bug, create: Create, clock: Clock, reserveMs: number): Promise<boolean> {
-  for (let attempt = 0; ; attempt++) {
-    const { status, retryAfterSeconds } = await create(bug);
-    if (status === 201) return true;
-    if (!retryableStatuses.includes(status)) return false;
-    const waitMs = Math.max(bugPauseMs, retryAfterSeconds === undefined ? secondaryLimitWaitMs : retryAfterSeconds * 1000);
-    clock.cooldownMs = waitMs;
-    if (attempt === bugRetries || waitMs > clock.leftMs - reserveMs) return false;
-    await pause(clock, waitMs);
-  }
-}
-
-export async function fileBugs(input: {
-  bugs: readonly Bug[]; summary: { title: string; intro: string }; create: Create; sleep: Sleep;
-}): Promise<{ filed: string[]; summarized: string[]; unfiled: string[] }> {
-  const filed: string[] = [];
-  const clock: Clock = { leftMs: jobBudgetMs, cooldownMs: 0, sleep: input.sleep };
-  for (const [index, bug] of input.bugs.entries()) {
-    if (index > 0) await pause(clock, bugPauseMs);
-    clock.cooldownMs = 0;
-    if (await fileBug(bug, input.create, clock, summaryReserveMs)) {
-      filed.push(bug.title);
-      continue;
-    }
-    const remaining = input.bugs.slice(index).map(rest => rest.title);
-    if (clock.cooldownMs > clock.leftMs) return { filed, summarized: [], unfiled: remaining };
-    await pause(clock, Math.max(bugPauseMs, clock.cooldownMs));
-    const body = [input.summary.intro, "", ...remaining.map(title => `- ${title.replace(/^ci \/ past-cap: /u, "")}`)].join("\n");
-    const summarized = await fileBug({ title: input.summary.title, body }, input.create, clock, 0);
-    return { filed, summarized: summarized ? remaining : [], unfiled: summarized ? [] : remaining };
-  }
-  return { filed, summarized: [], unfiled: [] };
-}
-
-function createIssue(repo: string): Create {
-  return async bug => {
-    const run = spawnSync("gh", ["api", "--include", "-X", "POST", `repos/${repo}/issues`,
-      "-f", `title=${bug.title}`, "-f", `body=${bug.body}`, "-f", "type=Bug"], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
-    const [statusLine = "", ...lines] = run.stdout.split("\n");
-    const headers = Object.fromEntries(lines.map(line => line.split(/:\s*/u)).filter(parts => parts.length === 2)
-      .map(([name, value]) => [name?.toLowerCase() ?? "", value?.trim() ?? ""]));
-    return { status: Number(statusLine.split(" ")[1]), retryAfterSeconds: retryDelaySeconds(headers, Date.now() / 1000) };
-  };
-}
-
 if (isDirectExecution(import.meta.url)) {
   const [command, payload, outcomes] = process.argv.slice(2);
   const input: unknown = JSON.parse(payload ?? "");
@@ -270,19 +175,18 @@ if (isDirectExecution(import.meta.url)) {
   else if (command === "workflows") result = registeredTimingWorkflows(input);
   else if (command === "history") result = timingRunIds(input);
   else if (command === "artifact") result = hasTimingArtifact(input);
-  else if (command === "past-cap-bugs") {
-    const { reportsDir, ...rest } = z.object({ reportsDir: z.string() }).passthrough().parse(input);
-    result = pastCapBugs({ ...rest, reports: readPastCapReports(reportsDir) });
-  }
-  else if (command === "file-bugs") {
-    const { bugsFile, repo } = z.object({ bugsFile: z.string(), repo: z.string() }).parse(input);
-    const bugSchema = z.object({ title: z.string(), body: z.string() });
-    const { bugs, summary } = z.object({ bugs: z.array(bugSchema), summary: z.object({ title: z.string(), intro: z.string() }) })
-      .parse(JSON.parse(readFileSync(bugsFile, "utf8")));
-    const outcome = await fileBugs({ bugs, summary, create: createIssue(repo), sleep: ms => new Promise(resolve => setTimeout(resolve, ms)) });
-    if (outcome.unfiled.length > 0) process.exitCode = 1;
-    result = outcome;
-  } else if (command === "publish") result = publishTimings(input, JSON.parse(outcomes ?? ""));
+  else if (command === "file-run-bug") {
+    const { reportsDir, repo, ...rest } = z.object({ reportsDir: z.string(), repo: z.string() }).passthrough().parse(input);
+    const { files, bug } = pastCapRunBug({ ...rest, reports: readPastCapReports(reportsDir) });
+    if (files.length === 0) throw new Error("Past-cap tests failed without a failed test report.");
+    const sent = await fileRunBug({ bug, openIssue: findOpenIssue(repo, bug.title), send: ghSend(repo),
+      sleep: ms => new Promise(resolve => setTimeout(resolve, ms)), budgetMs: runBugBudgetMs });
+    if (!sent) {
+      process.exitCode = 1;
+      process.stderr.write(`Could not file ${bug.title}. Red files:\n${files.join("\n")}\n`);
+    }
+    result = { files, filed: sent };
+  } } else if (command === "publish") result = publishTimings(input, JSON.parse(outcomes ?? ""));
   else if (command === "unit-proof" || command === "proofs" || command === "verify") {
     const plan = input;
     const results: unknown = JSON.parse(outcomes ?? "");

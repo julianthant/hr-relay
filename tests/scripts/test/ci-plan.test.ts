@@ -1,10 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { createCiPlan, hasTimingArtifact, pastCapBugs, pastCapFailures, publishTimings, registeredTimingWorkflows, timingRunIds, verifyCiResults, verifyProofs, verifyUnitProof } from "../../../scripts/test/ci-plan.js";
+import { createCiPlan, hasTimingArtifact, publishTimings, registeredTimingWorkflows, timingRunIds, verifyCiResults, verifyProofs, verifyUnitProof } from "../../../scripts/test/ci-plan.js";
 
 const filters = { shared: "true", unit: "false", integration: "false", architecture: "false", smoke: "false" };
 const none = { core: false, shardCount: 0, shards: [] };
@@ -291,46 +288,5 @@ describe("registered CI timing history", () => {
     expect(() => timingRunIds({ currentRunId: 9, runs: [{ id: 1, created_at: "invalid", conclusion: "success" }] })).toThrow();
     expect(() => timingRunIds({ currentRunId: 9, runs: [{ id: 1, created_at: "2026-11-03T00:00:00Z", conclusion: "failure" }] })).toThrow();
     expect(() => hasTimingArtifact([{ name: "ci-timings" }])).toThrow();
-  });
-});
-
-describe("past-cap failures", () => {
-  it("names each non-passing test file once, relative to the root", () => {
-    const report = (...results: [string, string, string?][]) => ({
-      testResults: results.map(([name, status, message]) => ({ name, status, ...(message ? { message } : {}) })),
-    });
-    expect(pastCapFailures({ root: "/work", reports: [
-      report(["/work/tests/b.integration.test.ts", "failed", "boom"], ["/work/tests/ok.integration.test.ts", "passed"]),
-      report(["/work/tests/a.integration.test.ts", "failed"], ["/work/tests/b.integration.test.ts", "failed", "again"]),
-    ] })).toEqual([
-      { file: "tests/a.integration.test.ts", message: "" },
-      { file: "tests/b.integration.test.ts", message: "again" },
-    ]);
-    expect(pastCapFailures({ root: "/work", reports: [report(["/work/tests/ok.integration.test.ts", "passed"])] })).toEqual([]);
-  });
-
-  it("reads reports from disk so a payload past the argument limit still names the failures", () => {
-    const dir = mkdtempSync(join(tmpdir(), "past-cap-reports-"));
-    try {
-      mkdirSync(join(dir, "reports", "past-cap-report-1"), { recursive: true });
-      const passing = Array.from({ length: 4000 }, (_, i) => ({ name: `${dir}/tests/ok-${i}.integration.test.ts`, status: "passed" }));
-      writeFileSync(join(dir, "reports", "past-cap-report-1", "past-cap-report.json"), JSON.stringify({
-        testResults: [...passing, { name: `${dir}/tests/red.integration.test.ts`, status: "failed", message: "boom" }],
-      }));
-      const run = cli("past-cap-bugs", { root: dir, reportsDir: join(dir, "reports"), openTitles: [] });
-      expect(run.stderr).toBe("");
-      expect(JSON.parse(run.stdout)).toEqual({ failed: 1, bugs: [{ title: "ci / past-cap: tests/red.integration.test.ts", file: "tests/red.integration.test.ts", message: "boom" }] });
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("filters open Bugs locally, so a failure batch past the search budget still gets every new Bug", () => {
-    const names = Array.from({ length: 80 }, (_, i) => `tests/red-${i}.integration.test.ts`);
-    const reports = [{ testResults: names.map(name => ({ name: `/work/${name}`, status: "failed" })) }];
-    const openTitles = names.slice(0, 5).map(name => `ci / past-cap: ${name}`);
-    const { failed, bugs } = pastCapBugs({ root: "/work", reports, openTitles });
-    expect(failed).toBe(80);
-    expect(bugs.map(bug => bug.file).sort()).toEqual(names.slice(5).sort());
   });
 });
