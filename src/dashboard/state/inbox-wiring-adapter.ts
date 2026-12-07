@@ -74,7 +74,6 @@ const historyKey = (row: ListedRow, key: string) => row.readOnlyHistory === true
 function foldKey(row: ListedRow): string | undefined {
   if (row.kind !== "notification" || row.link === undefined) return undefined;
   if (row.link.kind === "storage") return `${row.trigger}\u0000${row.title}\u0000storage`;
-  // Unavailable workflows share one label, so their failures fold per run.
   if (row.trigger === "failed" && row.context.state === "available" && row.context.workflow !== UNAVAILABLE_WORKFLOW_LABEL) return `failed\u0000${row.title}\u0000${row.context.workflow}\u0000${row.context.subject}\u0000${notificationDetail(row) ?? ""}`;
   return `${row.trigger}\u0000${row.title}\u0000${row.link.runId}`;
 }
@@ -133,7 +132,6 @@ const shownRows = (rows: readonly NotificationWire[], cleared: ReadonlyMap<strin
 export function inboxProjection(rows: readonly NotificationWire[], nowIso: string, gone: ReadonlySet<string> = new Set(), cleared: ReadonlyMap<string, number> = new Map()): { state: NotificationsState; needsYou: number } {
   const items = foldRows(shownRows(rows, cleared)).map((group): NotificationItem => {
     const shown = notificationItem(group[0], nowIso);
-    // A repeating notice says the failure repeats; it is not one more failure.
     const counted = group.filter(row => row === group[0] || !repeatingNotice(row)).reduce((sum, row) => sum + (row.kind === "notification" ? row.count : 1), 0);
     return { ...shown, read: group.every(row => row.readState === "read"), ...(counted > 1 ? { count: counted } : {}), ...(group.some(row => gone.has(row.notificationId)) ? { gone: true } : {}),
       ...(group.some(row => row.standing === true) ? { standing: true as const } : {}) };
@@ -191,7 +189,6 @@ export function useInboxWiring({ client, enabled, binding }: { client: Dashboard
     : overlays.reduce(upsertListedRow, baseRows), [baseRows, overlays]);
   const consistent = rows !== undefined;
   const usable = enabled && consistent && list?.unavailable === false && status !== undefined && !status.unavailable;
-  // A reconnect may report itself live before delivering its own list and status.
   const clearsNow = usable && list?.stale !== true && status?.stale !== true && day.state === "loaded" && dayState.connection.state === "live";
   const current = useRef({ request, binding, usable, clearsNow }); current.current = { request, binding, usable, clearsNow };
   const rowsRef = useRef(rows); rowsRef.current = rows;
