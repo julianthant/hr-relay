@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { chmodSync, copyFileSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
@@ -12,7 +13,7 @@ import { createCredentialStore } from "../../../../src/backend/storage/configura
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { createDashboardBackgroundReader } from "../../../../src/backend/storage/sqlite/dashboard-background-read-worker.js";
 import { createDashboardReadHost } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
-import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
+import { ConfigSnapshotIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { importProfileLibrary } from "../../../../scripts/profiles/profile-copy.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -99,19 +100,26 @@ async function archivedProfile() {
   const source = await openCurrentWorld();
   const destination = await createBoundProfileFixture();
   cleanups.push(() => destination.close());
-  const note = (database: AuthorityDatabase, message: string) => createNoteTimelineWriter({ repository: database.authority.timelineEvents,
-    clock: systemClock }).emitNote({ workflow: "person-lookup", address: { workerId: "worker-1", spanPath: "worker-1" }, level: "step", message });
+  const configSnapshotId = ConfigSnapshotIdSchema.parse(randomUUID());
+  source.database.authority.runtimeConfig.initialize({ ...CONFIG_SNAPSHOT, configSnapshotId });
+  const archivedRun = runRecordOf({ seed: 862, enqueuedAt: systemClock.now().toISOString() });
+  archivedRun.envelope.configSnapshotId = configSnapshotId;
+  source.database.authority.runs.enqueue(archivedRun);
   {
     using _logs = bindFixtureLogFiles(source.database, { path: source.authorityPath, stateRoot: source.stateRoot, admission: source.admission });
-    note(source.database, "archived note");
+    createTimelineEmitter({ repository: source.database.authority.timelineEvents, clock: systemClock }).emit(
+      runQueuedSpanEvent({ run: archivedRun, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Archived before copy" }));
+    createNoteTimelineWriter({ repository: source.database.authority.timelineEvents, clock: systemClock }).emitNote({ workflow: "person-lookup",
+      address: { workerId: "worker-1", spanPath: "worker-1" }, level: "step", message: "archived note" });
   }
   await takeBackup(source);
   const binding = destination.admission.profileBinding;
   await destination.closeController();
   const lock = await acquireRuntimeLifetimeLock(0);
   cleanups.push(() => lock.close());
-  await importProfileLibrary({ sourceWorkspace: source.workspace, targetWorkspace: destination.workspace,
+  const imported = await importProfileLibrary({ sourceWorkspace: source.workspace, targetWorkspace: destination.workspace,
     sourceProfile: source.admission.profileBinding.profileId }, lock);
+  assert.ok(imported.history.timeline_events > 0);
   const machine = acquireEntrypointAdmission(destination.workspace, "exclusive", lock);
   cleanups.push(() => { machine.release(); });
   const admission = machine.profiles.admitProfile(binding.profileId);
