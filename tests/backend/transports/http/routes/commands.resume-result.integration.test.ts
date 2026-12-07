@@ -10,6 +10,10 @@ import { OPERATOR_JSON_HEADERS, disposeHttpRouteHarness, harness } from "../../.
 afterEach(disposeHttpRouteHarness);
 
 const NOW = "2026-10-21T12:00:00.000Z";
+const root = { family: "run", runId: RUN_ID } as const;
+const child = { family: "run", runId: randomUUID() } as const;
+const rootChange = { target: root, before: 1, after: 2 };
+const childChange = { target: child, before: 1, after: 2 };
 const resumeRequest = (commandId: string, expectedVersion: number) => ({ commandId, requestedAt: NOW, requestedBy: "local-operator",
   source: "dashboard", family: "run", type: "resume", target: { runId: RUN_ID, expectedVersion } }) as const;
 
@@ -46,19 +50,31 @@ it("answers unavailable for unknown, bulk-parent, native lifecycle and non-Resum
 });
 
 it.each([
-  { name: "a result naming another command", result: () => ({ state: "applied", commandId: randomUUID(), affectedTargets: [{ family: "run", runId: RUN_ID }] }),
-    changes: [{ target: { family: "run", runId: RUN_ID }, before: 1, after: 2 }], error: /audit-names-another-command/u },
-  { name: "a non-run version change", result: (commandId: string) => ({ state: "applied", commandId, affectedTargets: [{ family: "run", runId: RUN_ID }] }),
-    changes: [{ target: { family: "run", runId: RUN_ID }, before: 1, after: 2 }, { target: { family: "workflow-batch", batchId: randomUUID() }, before: 1, after: 2 }], error: /non-run-change/u },
-  { name: "targets that differ from the changes", result: (commandId: string) => ({ state: "applied", commandId, affectedTargets: [{ family: "run", runId: RUN_ID }] }),
+  { name: "a result naming another command", resultCommandId: randomUUID(), targets: [root],
+    changes: [rootChange], error: /audit-names-another-command/u },
+  { name: "a non-run version change", targets: [root],
+    changes: [rootChange, { target: { family: "workflow-batch", batchId: randomUUID() }, before: 1, after: 2 }], error: /non-run-change/u },
+  { name: "targets that differ from the changes", targets: [root],
     changes: [], error: /targets-differ-from-changes/u },
-])("refuses contradictory Resume evidence: $name", async ({ result, changes, error }) => {
+  { name: "a duplicate affected target replacing the child", targets: [root, root],
+    changes: [rootChange, childChange], error: /targets-differ-from-changes/u },
+  { name: "a duplicate version change replacing the child", targets: [root, child],
+    changes: [rootChange, rootChange], error: /targets-differ-from-changes/u },
+  { name: "a missing selected run", targets: [child],
+    changes: [childChange], error: /invalid-record/u },
+  { name: "a selected run that starts at the wrong version", targets: [root],
+    changes: [{ ...rootChange, before: 2, after: 3 }], error: /invalid-record/u },
+])("refuses contradictory Resume evidence: $name", async ({ resultCommandId, targets, changes, error }) => {
   const h = await harness();
   h.database.authority.runs.enqueue(personLookupQueuedRun({ runId: RUN_ID }));
   const commandId = randomUUID();
   const request = resumeRequest(commandId, 1);
   h.database.authority.commands.insert(request);
-  h.database.authority.commandAudits.insert({ auditId: randomUUID(), request, result: result(commandId), completedAt: NOW, versionChanges: changes, affectedDependencyIds: [] });
+  h.database.authority.commandAudits.insert({ auditId: randomUUID(), request,
+    result: { state: "applied", commandId: resultCommandId ?? commandId, affectedTargets: targets },
+    completedAt: NOW, versionChanges: changes, affectedDependencyIds: [] });
 
+  const response = await h.app.request(`/api/v1/run-commands/${commandId}/resume-result`);
+  assert.equal(response.status, 500);
   assert.throws(() => createResumeCommandResultQuery(h.database)(commandId), error);
 });

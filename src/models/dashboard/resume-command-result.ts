@@ -15,6 +15,9 @@ export const ResumeCommandResultWireSchema = z.discriminatedUnion("state", [
     if (new Set(record.changes.map(change => change.runId)).size !== record.changes.length) {
       context.addIssue({ code: "custom", path: ["changes"], message: "a resume records each run once" });
     }
+    if (record.changes.find(change => change.runId === record.target.runId)?.before !== record.target.expectedVersion) {
+      context.addIssue({ code: "custom", path: ["changes"], message: "a resume changes its selected run from the expected version" });
+    }
   }),
 ]);
 export type ResumeCommandResultWire = z.infer<typeof ResumeCommandResultWireSchema>;

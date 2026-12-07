@@ -14,9 +14,12 @@ function resumeChanges(commandId: string, audit: CommandAudit) {
     if (change.target.family !== "run") throw new Error("resume-command-result-non-run-change");
     return { runId: change.target.runId, before: change.before, after: change.after };
   });
-  const affected = audit.result.affectedTargets.map(target => target.family === "run" ? target.runId : "");
-  const changed = new Set<string>(changes.map(change => change.runId));
-  if (affected.length !== changed.size || affected.some(runId => !changed.has(runId))) throw new Error("resume-command-result-targets-differ-from-changes");
+  const changed = new Set(changes.map(change => change.runId));
+  const affected = audit.result.affectedTargets;
+  if (changed.size !== changes.length || affected.length !== changed.size
+    || !affected.every(target => target.family === "run" && changed.delete(target.runId))) {
+    throw new Error("resume-command-result-targets-differ-from-changes");
+  }
   return changes;
 }
 
@@ -31,8 +34,10 @@ export function createResumeCommandResultQuery(database: AuthorityDatabase) {
       if (canonicalJsonStringify(audit.request) !== canonicalJsonStringify(request)) throw new Error("resume-command-result-request-mismatch");
       const changes = resumeChanges(id, audit);
       if (changes === undefined) return { state: "unavailable" };
-      return ResumeCommandResultWireSchema.parse({ state: "recorded", commandId: id,
+      const result = ResumeCommandResultWireSchema.safeParse({ state: "recorded", commandId: id,
         target: { runId: request.target.runId, expectedVersion: request.target.expectedVersion }, changes });
+      if (!result.success) throw new Error("resume-command-result-invalid-record", { cause: result.error });
+      return result.data;
     });
   };
 }

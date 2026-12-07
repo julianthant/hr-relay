@@ -27,6 +27,8 @@ describe("resume command readback", () => {
     { name: "another command's record", body: { ...recorded, commandId: otherId } },
     { name: "a run recorded twice", body: { ...recorded, changes: [...recorded.changes, ...recorded.changes] } },
     { name: "a change that does not advance", body: { ...recorded, changes: [{ runId, before: 4, after: 4 }] } },
+    { name: "a missing selected run", body: { ...recorded, changes: [{ runId: otherId, before: 3, after: 4 }] } },
+    { name: "a selected run that starts at the wrong version", body: { ...recorded, changes: [{ runId, before: 4, after: 5 }] } },
   ])("refuses $name", async ({ body }) => {
     const h = clientOver(body);
     await assert.rejects(h.client.resumeCommandResult(commandId), (error: unknown) => {
