@@ -1,14 +1,28 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readdirSync, readFileSync, existsSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, existsSync, renameSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext } from "playwright";
-import { it } from "vitest";
-import { createBrowserRoots } from "../../../src/backend/storage/browser-roots.js";
-import { AuthoritySourceClosureUnprovedError } from "../../../src/backend/storage/source-closure.js";
-import { createNativeBrowserProbe } from "../../../src/backend/runtime/browser/native-browser.js";
+import { it, vi } from "vitest";
+import { BrowserRootUnavailableError, createBrowserRoots, profileReservations } from "../../../src/backend/storage/browser-roots.js";
+import { BrowserRootsSchema, WORKFLOW_BROWSER_DIRECTORY } from "../../../src/backend/storage/browser-root-contract.js";
+import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
+import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery, hasUnprovedSourceClosure } from "../../../src/backend/storage/source-closure.js";
+import { createNativeBrowserProbe, DEFAULT_BROWSER_LAUNCHER } from "../../../src/backend/runtime/browser/native-browser.js";
+import { createParentLoginMutex } from "../../../src/backend/runtime/browser/parent-login-mutex.js";
+import { createTimeoutDeadlineScheduler } from "../../../src/backend/runtime/scheduling/timeout-deadline-scheduler.js";
+import { workflowChromium } from "../../../src/backend/runtime/browser/workflow-browser-chromium.js";
+import { createWorkflowBrowserServer } from "../../../src/backend/runtime/browser/workflow-browser-server.js";
+import { createSharedCdpPipe } from "../../../src/backend/runtime/browser/shared-cdp-pipe.js";
+import { reconcileExitEffects } from "../../../src/backend/runtime/workers/worker-pool-settlement.js";
+import { resolveConfigWithProvenance } from "../../../src/backend/app/config/resolve.js";
+import { hostConfigFacts } from "../../../src/models/config/host-display.js";
 import { SignUpOperationSchema } from "../../../src/models/profiles/profile.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
+import { FINGERPRINT, settleAll, workerPipe } from "../../support/helpers/backend/workflow-browser-host.js";
+import { member, running, world } from "../../support/helpers/backend/worker-pool-world.js";
+import { fixtureDuoSigningSource } from "../../support/helpers/browser/duo-signing.js";
+import { protectedSecretSource } from "../../support/helpers/protected-secret-source.js";
 
 for (const foreign of [false, true]) it(`recovers only the exact owned nested native source under real registry/lifetime custody (foreign=${foreign})`, async () => {
   const f = await createBoundProfileFixture({ pending: "onboarding" });
@@ -77,3 +91,148 @@ for (const foreign of [false, true]) it(`recovers only the exact owned nested na
     f.lifetime.assertSourceCustody(); f.machine.browserRegistry.assertBrowserRegistryCustody();
   } finally { await f.close(); }
 });
+
+it("keeps a workflow-host launch unknown until native closure is proved, then closes that exact reserved launch", async () => {
+  const f = await createBoundProfileFixture(), clock = systemClock;
+  const unrelated = await RuntimeLifetimeLock.acquire(0), unrelatedRecovery = createBrowserSourceRecovery();
+  const unrelatedFailure = new AuthoritySourceClosureUnprovedError([new Error("synthetic unrelated source remains open")]);
+  unrelated.retainSourceClosure(unrelatedFailure);
+  unrelatedRecovery.retain(unrelatedFailure);
+  let permitStop = false, refuseProbeStop = true, stops = 0, launches = 0;
+  const mock = vi.spyOn(DEFAULT_BROWSER_LAUNCHER, "launch").mockImplementation(async input => {
+    const listeners: (() => void)[] = [];
+    const original = ++launches === 1;
+    let exited = false;
+    const close = () => { for (const listener of listeners) listener(); };
+    input.sharedPipe?.(createSharedCdpPipe({ send() {}, close() {} }));
+    input.ownedProcess?.({ exited: () => exited, onExit() {}, async stop(_deadlineMs, graceful) {
+      if (original) stops++;
+      if (original && !permitStop) throw new Error("synthetic native stop refusal");
+      if (!original && graceful && refuseProbeStop) { refuseProbeStop = false; throw new Error("synthetic probe stop refusal"); }
+      exited = true;
+      close();
+    } });
+    return { pages: () => [], on(_event: string, listener: () => void) { listeners.push(listener); }, async close() { close(); } } as unknown as BrowserContext;
+  });
+  const defaults = resolveConfigWithProvenance({}, hostConfigFacts({}), clock).config;
+  const config = { ...defaults, features: { ...defaults.features, duoWebAuthn: false },
+    paths: { ...defaults.paths, browserProfileRoot: join(f.stateRoot, "browser-profiles") } };
+  const chromium = workflowChromium({ admission: f.admission, config, clock, scheduler: createTimeoutDeadlineScheduler(clock),
+    secrets: protectedSecretSource(), duo: fixtureDuoSigningSource() });
+  const directory = chromium.profileDirectory("shared");
+  const registryPath = join(f.machine.stateRoot, "machine", "browser-roots.json");
+  const row = () => BrowserRootsSchema.parse(JSON.parse(readFileSync(registryPath, "utf8"))).roots.find(root => root.owner.kind === "workflow-host");
+  try {
+    const browser = await chromium.launch("headless", config, "shared");
+    const opened = row()?.launch;
+    assert.equal(opened?.state, "open");
+    await assert.rejects(browser.close(), hasUnprovedSourceClosure);
+    assert.deepEqual(row()?.launch, { ...opened, state: "unknown" });
+    assert.equal(profileReservations.has(directory), true);
+    await assert.rejects(browser.close(), hasUnprovedSourceClosure);
+    assert.deepEqual(row()?.launch, { ...opened, state: "unknown" });
+    assert.equal(profileReservations.has(directory), true);
+    permitStop = true;
+    const originalDirectory = `${directory}-original`;
+    renameSync(directory, originalDirectory);
+    mkdirSync(directory, { mode: 0o700 });
+    await assert.rejects(browser.close(), BrowserRootUnavailableError);
+    assert.equal(stops, 2);
+    assert.deepEqual(row()?.launch, { ...opened, state: "unknown" });
+    rmdirSync(directory);
+    renameSync(originalDirectory, directory);
+    await assert.rejects(browser.close(), hasUnprovedSourceClosure);
+    assert.deepEqual(row()?.launch, { ...opened, state: "unknown" });
+    assert.equal(profileReservations.has(directory), true);
+    await browser.close();
+    assert.equal(stops, 3);
+    assert.deepEqual(row()?.launch, { ...opened, state: "closed" });
+    assert.equal(profileReservations.has(directory), false);
+    assert.equal(existsSync(directory), true);
+    assert.equal(createBrowserRoots(f.admission).inventory().roots.find(root => root.owner.kind === "workflow-host")?.launch.state, "closed");
+    assert.throws(() => { unrelated.assertSourceCustody(); }, error => error === unrelatedFailure);
+  } finally {
+    mock.mockRestore();
+    await Promise.all([f.close(), unrelatedRecovery.prove(() => unrelated.close())]);
+  }
+});
+
+it.each(["synthetic launch refusal", "Opening in existing browser session."])(
+  "recovers the live child of a failed workflow launch through worker Retry (%s)", async diagnostic => {
+    const f = await createBoundProfileFixture(), clock = systemClock;
+    let permitStop = false, refuseProbe = true, launches = 0, capturedStops = 0, completed = false;
+    const mock = vi.spyOn(DEFAULT_BROWSER_LAUNCHER, "launch").mockImplementation(async input => {
+      const original = ++launches === 1, listeners: (() => void)[] = [];
+      let exited = false;
+      const close = () => { for (const listener of listeners) listener(); };
+      input.ownedProcess?.({ exited: () => exited, onExit() {}, async stop(_deadline, graceful) {
+        if (original) {
+          capturedStops++;
+          if (!permitStop) throw new Error("synthetic captured stop refusal");
+        } else if (graceful && refuseProbe) { refuseProbe = false; throw new Error("synthetic probe stop refusal"); }
+        exited = true;
+        close();
+      } });
+      if (original) throw new Error(diagnostic);
+      return { pages: () => [], on(_event: string, listener: () => void) { listeners.push(listener); }, async close() { close(); } } as unknown as BrowserContext;
+    });
+    const defaults = resolveConfigWithProvenance({}, hostConfigFacts({}), clock).config;
+    const config = { ...defaults, features: { ...defaults.features, duoWebAuthn: false },
+      paths: { ...defaults.paths, browserProfileRoot: join(f.stateRoot, "browser-profiles") } };
+    const scheduler = createTimeoutDeadlineScheduler(clock), duo = fixtureDuoSigningSource();
+    const server = createWorkflowBrowserServer({ admission: f.admission, config, clock, scheduler, duo,
+      secrets: protectedSecretSource(), acquireLogin: createParentLoginMutex(), leases: { get: () => undefined },
+      authorize: () => ({ config, identity: "synthetic-claim" }), onFault() {} });
+    const directory = join(config.paths.browserProfileRoot, WORKFLOW_BROWSER_DIRECTORY);
+    const registry = join(f.machine.stateRoot, "machine", "browser-roots.json");
+    const row = () => BrowserRootsSchema.parse(JSON.parse(readFileSync(registry, "utf8"))).roots.find(root => root.owner.kind === "workflow-host");
+    const child = workerPipe(server);
+    child.raw();
+    let settled = 0;
+    const w = world({ settle: () => { settled++; } });
+    try {
+      const { port } = await running(w);
+      port.port.reconcileExit = () => reconcileExitEffects(child.release(), undefined);
+      const refused = await child.request({ type: "open", system: "onbase", browserMode: "headless", fingerprint: FINGERPRINT, profileDirectory: directory });
+      assert.ok(refused.kind === "workflow-browser-refused" && refused.reason === "closing-unproved");
+      const unknown = row()?.launch;
+      assert.equal(unknown?.state, "unknown");
+      assert.equal(profileReservations.has(directory), true);
+      child.kill();
+      port.exit(1, null);
+      await settleAll();
+      assert.equal(w.pool.snapshot()[0]?.exit?.settlement, "failed");
+      await assert.rejects(w.pool.start(member), { code: "WORKER_EXIT_SETTLEMENT_FAILED" });
+      assert.equal(settled, 0);
+      assert.equal(w.ports.length, 1);
+      const attempted = capturedStops, originalDirectory = `${directory}-original`;
+      permitStop = true;
+      renameSync(directory, originalDirectory);
+      mkdirSync(directory, { mode: 0o700 });
+      await assert.rejects(w.pool.start(member), { code: "WORKER_EXIT_SETTLEMENT_FAILED" });
+      assert.equal(capturedStops, attempted);
+      assert.deepEqual(row()?.launch, unknown);
+      rmdirSync(directory);
+      renameSync(originalDirectory, directory);
+      await assert.rejects(w.pool.start(member), { code: "WORKER_EXIT_SETTLEMENT_FAILED" });
+      assert.equal(capturedStops, attempted + 1);
+      assert.deepEqual(row()?.launch, unknown);
+      assert.equal(profileReservations.has(directory), true);
+      const peerRetry = child.release().then(() => "settled", () => "refused");
+      const retry = w.pool.start(member).then(view => view.state, () => "refused");
+      await settleAll();
+      w.ports[1]?.ready();
+      assert.equal(await retry, "running");
+      assert.equal(await peerRetry, "settled");
+      assert.equal(launches, 3);
+      assert.equal(settled, 1);
+      assert.deepEqual(row()?.launch, { ...unknown, state: "closed" });
+      assert.equal(profileReservations.has(directory), false);
+      assert.equal(existsSync(directory), true);
+      await server.close();
+      completed = true;
+    } finally {
+      mock.mockRestore();
+      await f.close().then(undefined, (error: unknown) => { if (completed || !hasUnprovedSourceClosure(error)) throw error; });
+    }
+  });
