@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
+import type { RunRecord } from "../../../../src/models/run/record.js";
+import type { RunResultRecord } from "../../../../src/models/run/result.js";
 import { childExecutionParallelRoot as root, childExecutionParallelModules as modules } from "../../../support/fixtures/child-execution-workflows.js";
 import { plan1TransientFailureStores } from "../../../support/fixtures/plan1-operation-workflows.js";
 import { createDelegationExecutionWorld } from "../../../support/helpers/backend/delegation-execution-world.js";
@@ -9,30 +11,53 @@ import { readDelegationEvidence, readDelegationInvocationEvidence } from "../../
 const world = createDelegationExecutionWorld({ root, modules });
 afterEach(world.cleanup);
 
-it("replays the parent's retained receipt through the member history after a Retry replacement", async () => {
-  const f = await world.fixture(plan1TransientFailureStores(() => {}), "fail");
+type Fixture = Awaited<ReturnType<typeof world.fixture>>;
+
+function edgeChild(f: Fixture, edgeId: string): RunRecord {
+  const child = f.database.authority.runs.listChildren(f.run.envelope.runId).find(run => run.envelope.parent?.edgeId === edgeId);
+  assert.ok(child);
+  return child;
+}
+
+async function retryFailedLeft(f: Fixture) {
   assert.equal((await f.execution.execute(f.run, world.SIGNAL)).outcomes.at(-1)?.state, "failed");
   assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "failed");
-  const children = f.database.authority.runs.listChildren(f.run.envelope.runId);
-  const original = children.find(child => child.envelope.parent?.edgeId === "left");
-  const sibling = children.find(child => child.envelope.parent?.edgeId === "right");
-  assert.ok(original?.lifecycle.state === "terminal" && original.lifecycle.outcome === "failed"); assert.ok(sibling);
+  const original = edgeChild(f, "left"), sibling = edgeChild(f, "right");
+  assert.equal(original.lifecycle.state === "terminal" && original.lifecycle.outcome, "failed");
   assert.equal(f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "retry", source: "dashboard", requestedBy: "local-operator",
     requestedAt: f.clock.now().toISOString(), target: { runId: original.envelope.runId, expectedVersion: original.version } }).state, "applied");
   const done = await f.execution.execute(f.run, world.SIGNAL);
-  assert.ok(done.run?.lifecycle.state === "terminal" && done.run.lifecycle.outcome === "done");
-  const replacement = f.database.authority.runs.listChildren(f.run.envelope.runId).find(child => child.envelope.retryOf === original.envelope.runId);
-  assert.ok(replacement?.lifecycle.state === "terminal" && replacement.lifecycle.outcome === "done");
+  assert.equal(done.run?.lifecycle.state === "terminal" && done.run.lifecycle.outcome, "done");
+  const replacement = f.database.authority.runs.listChildren(f.run.envelope.runId).find(run => run.envelope.retryOf === original.envelope.runId);
+  assert.ok(replacement);
+  return { original, sibling, replacement };
+}
+
+function leftReceipt(f: Fixture) {
+  const receipt = f.database.authority.runResults.get(f.run.envelope.runId)?.dependencies.find(entry => entry.nodeId === "left");
+  assert.ok(receipt !== undefined && (receipt.state === "child-resolved" || receipt.state === "delegation-resolved"));
+  return receipt;
+}
+
+function citingRun(receipt: ReturnType<typeof leftReceipt>, runId: string): RunResultRecord["dependencies"][number] {
+  if (receipt.state === "child-resolved") return { ...receipt, child: { ...receipt.child, runId } };
+  return { ...receipt, members: receipt.members.map(entry => ({ ...entry, runId })) };
+}
+
+it("replays the parent's retained receipt through the member history after a Retry replacement", async () => {
+  const f = await world.fixture(plan1TransientFailureStores(() => {}), "fail");
+  const { original, sibling, replacement } = await retryFailedLeft(f);
+  assert.equal(replacement.lifecycle.state === "terminal" && replacement.lifecycle.outcome, "done");
   const member = f.database.authority.dependencies.groups(f.run.envelope.runId).flatMap(({ group }) => group.children)
     .find(entry => entry.history.includes(original.envelope.runId));
-  assert.deepEqual(member?.history, [original.envelope.runId, replacement.envelope.runId]);
-  assert.equal(member?.attempt, "retry");
+  assert.ok(member);
+  assert.deepEqual(member.history, [original.envelope.runId, replacement.envelope.runId]);
+  assert.equal(member.attempt, "retry");
   const evidence = readDelegationEvidence(f.database.authority, f.run.envelope.runId, "left");
   assert.equal(evidence.children[0]?.run.envelope.runId, replacement.envelope.runId);
-  const receipt = f.database.authority.runResults.get(f.run.envelope.runId)?.dependencies.find(entry => entry.nodeId === "left");
-  assert.ok(receipt?.state === "child-resolved" || receipt?.state === "delegation-resolved");
+  const receipt = leftReceipt(f);
   assert.deepEqual(readDelegationInvocationEvidence(f.database.authority, evidence.invocationCommandId, new Set(), receipt), evidence);
-  const foreign = receipt.state === "child-resolved" ? { ...receipt, child: { ...receipt.child, runId: sibling.envelope.runId } }
-    : { ...receipt, members: receipt.members.map(entry => ({ ...entry, runId: sibling.envelope.runId })) };
+  const foreign = citingRun(receipt, sibling.envelope.runId);
+  assert.ok(foreign.state === "child-resolved" || foreign.state === "delegation-resolved");
   assert.throws(() => readDelegationInvocationEvidence(f.database.authority, evidence.invocationCommandId, new Set(), foreign), /delegation-cited-member-unavailable/);
 });
