@@ -2,7 +2,7 @@ import { isQueueMember } from "../../../../models/dashboard/queue-parent.js";
 import {
   QUEUE_NOT_STARTING_NO_WORKER, QueueSurfaceWireSchema, TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_ID, type QueueSurfaceWire,
 } from "../../../../models/dashboard/projection.js";
-import { operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
+import { ERROR_CATALOG, operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
 import { runClaim, type RunRecord } from "../../../../models/run/record.js";
 import type { WorkerSlotRecord } from "../../../../models/run/worker-slot.js";
 import { projectFailureForOperator } from "../../../../models/trust/failure.js";
@@ -22,7 +22,7 @@ import { projectQueuePipeline } from "./projection-row-pipeline.js";
 import type { QueueRowRead } from "./projection-row-reads.js";
 import type { QueueProjectionReadDeps } from "./projection-types.js";
 
-type RowAuthority = Pick<QueueProjectionReadDeps["authority"], "aggregateMemberRetryAvailable" | "batchMemberRetryAvailable"
+type RowAuthority = Pick<QueueProjectionReadDeps["authority"], "aggregateMemberRetryAvailable" | "batchMemberRetryAvailable" | "resumeAwaitsRetriedMembers"
   | "delegationWait" | "getFailure" | "getRunBatch" | "listGateResults" | "listWorkerSlots" | "recordMembers"
   | "startedByAssistant" | "workerMembers" | "workerStartupPending" | "writeInFlight">;
 
@@ -150,12 +150,13 @@ function displayNameOf(run: RunRecord): QueueSurfaceWire["displayName"] {
       : { state: "present", value: run.displayName };
 }
 
-function pauseControlOf(run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined): NonNullable<QueueSurfaceWire["pauseControl"]> {
+function pauseControlOf(run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined, resumeAwaitsRetries: boolean): NonNullable<QueueSurfaceWire["pauseControl"]> {
   const pending = pendingInterruptOf(run);
   const pauseUnavailable = interruptTransition(run, { kind: "pause" }).state === "refused";
+  const command = pending === "none" ? "pause" as const : resumeAwaitsRetries ? undefined : "resume" as const;
   return { expectedVersion: run.version,
     state: pauseUnavailable ? "unavailable" : pending === "pause-requested" ? "pause-pending" : pending === "paused" ? "paused" : "running",
-    ...(descriptor === undefined || pauseUnavailable ? {} : { command: pending === "none" ? "pause" as const : "resume" as const }) };
+    ...(descriptor === undefined || pauseUnavailable || command === undefined ? {} : { command }) };
 }
 
 function prepareRow(input: QueueRowInput) {
@@ -178,11 +179,13 @@ function prepareRow(input: QueueRowInput) {
   const failedTerminalMembers = members.filter(member => member.lifecycle.state === "terminal" && member.lifecycle.outcome === "failed");
   const terminalMembers = members.filter(member => member.lifecycle.state === "terminal");
   const displayName = displayNameOf(run);
-  const pauseControl = pauseControlOf(run, descriptor);
+  const pendingInterrupt = pendingInterruptOf(run);
+  const resumeAwaitsRetries = (pendingInterrupt === "paused" || pendingInterrupt === "pause-requested") && deps.authority.resumeAwaitsRetriedMembers?.(queued.runId) === true;
+  const pauseControl = pauseControlOf(run, descriptor, resumeAwaitsRetries);
   const claim = runClaim(run);
   const interrupt = claim === undefined ? undefined : stepInterruptOf(run, deps.authority.writeInFlight?.(queued.runId) === true);
   return { state, delegationWait, operatorWait, status, receipt, descriptor, warningVerdict, reviewAvailable, recordMembers, members,
-    operation, memberChildIds, failedTerminalMembers, terminalMembers, displayName, pauseControl, claim, interrupt,
+    operation, memberChildIds, failedTerminalMembers, terminalMembers, displayName, pauseControl, resumeAwaitsRetries, claim, interrupt,
     notStarting: notStarting(input, status) };
 }
 
@@ -241,6 +244,7 @@ function rowSubtitle(run: RunRecord, { state: { admission }, descriptor, receipt
 
 function rowMessage(input: QueueRowInput, row: PreparedRow): QueueSurfaceWire["liveMessage"] {
   if (row.interrupt?.step === "finish-write") return { state: "present", value: "Finishing the save first" };
+  if (row.resumeAwaitsRetries) return { state: "present", value: ERROR_CATALOG.RUN_RESUME_AWAITS_RETRIED_MEMBERS.text };
   if (row.pauseControl.state === "pause-pending") return { state: "present", value: "Restarts this step on Resume" };
   if (row.pauseControl.state === "paused") return { state: "present", value: "Pause recorded. Resume to continue." };
   return liveMessage(input, row.status);

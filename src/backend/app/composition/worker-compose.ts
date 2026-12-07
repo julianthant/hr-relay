@@ -7,18 +7,16 @@ import { WorkerLogChannelError } from "../../storage/events/log-mutations.js";
 import { createNominatimWorkerAdapter } from "../../processing/providers/nominatim-owner.js";
 import { createNominatimGeocodeAdapter } from "../../processing/providers/geocode-adapters.js";
 import { RuntimeLifetimeLock, WorkerRuntimeLifetimeLock } from "../../storage/admission/lifetime-lock.js";
-import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../../storage/source-closure.js";
 import { runtimeProfile } from "../config/runtime-isolation.js";
 import { createDurableChildRunExecutor } from "../../runtime/execution/durable-child-executor.js";
 import { runQueuedSpanEvent } from "../../runs/commands/run-queued-span.js";
 import { WorkerSessionClosureUnprovedError, withBoundRunConfigFingerprint } from "../../runtime/workers/worker-sessions.js";
 import { createIpcRouter, type IpcRouter } from "../../runtime/workers/worker-ipc-router.js";
-import { createWorkerChildChannel, createWorkerLogChannel, type WorkerChildChannel } from "../../runtime/workers/worker-child-channel.js";
+import { createWorkerChildChannel, type WorkerChildChannel } from "../../runtime/workers/worker-child-channel.js";
 import { WorkerPoolError } from "../../runtime/workers/worker-pool.js";
 import { WORKER_LOG_PREFIX, WORKER_MESSAGE_PREFIX, WorkerLogEnableSchema, type WorkerActivity, type WorkerChildMessage } from "../../runtime/workers/worker-messages.js";
 import { sanitizeDebugText } from "../../../rules/redaction/redaction.js";
 import { readFileSync as readBuildFile } from "node:fs";
-import { appendEmergencyFault, withEmergencyTimelineWriter } from "../../logs/emergency-faults.js";
 import { importBootDiagnostics } from "./worker-boot-log-import.js";
 import { z } from "zod";
 import { WorkerPoolMemberSchema } from "../../../models/run/worker-slot.js";
@@ -34,22 +32,19 @@ import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import { selectRunRuntime } from "../../runs/settings/run-settings.js";
 import { createRunResourcesFactory, type BrowserProfileAuthority } from "./worker/run-resources.js";
 import { composeWorkerOcr, createWorkerOcrModeReader } from "./worker/ocr-access.js";
-import { createCredentialStore } from "../../storage/configuration/credential-store.js";
-import { captureSelectedProfileStorage } from "../../profiles/profile-runtime.js";
-import { createSlowOperationEvents } from "./storage-compose.js";
 import { RuntimeCustodyUncertainError } from "../../storage/maintenance/startup-person-stores.js";
 import { withOperationProof } from "../../storage/configuration/credential-safe-file.js";
-import { assertProfileBrowserRoot } from "./profile-credential-inventory.js";
 import { type RuntimeAdmission } from "../../storage/admission/admission.js";
 import { requireRuntimeAdmission } from "../../storage/admission/admission-identity.js";
 import { hostConfigFacts } from "../../../models/config/host-display.js";
 import { RunRecordService, workerRunLifecyclePort, requireLifecycleApplied } from "../../runs/lifecycle/run-record-service.js";
 import { OcrPublicationRefusedError } from "../../runs/lifecycle/ocr-checkpoint-publication.js";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { TaskLogger } from "../../../workflow-kit/task.js";
 import { workflowProjections } from "../../../workflow-kit/workflow.js";
 import type { RuntimeIsolation } from "../../../models/config/define-runtime-isolation.js";
 import { createWorkerExecution, workerDescriptors, type WorkerExecutionRegistry } from "./worker/execution-registry.js";
+import { acquireWorkerProfileSlot, type WorkerAuthorityOpener } from "./worker/profile-slot-acquisition.js";
 import { runWorkerLoop, WorkerLoopReportSchema, type WorkerLoopReport } from "../../runtime/workers/worker-loop.js";
 import type { DuoCeremonyGateFactory } from "../../runtime/gates/duo-ceremony-gate.js";
 import type { WorkerBrowserSessionFactory, WorkerSessionManager } from "../../runtime/workers/worker-sessions.js";
@@ -63,9 +58,9 @@ import { probePrimaryDisplay } from "../host/primary-display.js";
 import { createContentAddressedArtifactWriter } from "../../storage/artifacts/content-addressed-artifact-writer.js";
 import { createDiagnosticCaptureService } from "../../logs/diagnostics/diagnostic-capture.js";
 import { createRunBrowserScreenshotCapture, createRunDiagnosticCapture } from "../../logs/diagnostics/run-diagnostic-capture.js";
-import { withCurrentSettings, readAdmittedProfileIdentity, createCredentialSecretSource, readSettings, requireCurrentSettings } from "../../runtime/settings/settings-runtime.js";
+import { readAdmittedProfileIdentity, createCredentialSecretSource, readSettings } from "../../runtime/settings/settings-runtime.js";
 import { createTimelineEmitter } from "../../storage/events/timeline-emitter.js";
-import { createDebugEventWriter, emitFaultWithCauses, emitOptionalDiagnostic, type DebugEventEmitter } from "../../logs/debug-events.js";
+import { emitFaultWithCauses, emitOptionalDiagnostic, type DebugEventEmitter } from "../../logs/debug-events.js";
 import { createNoteTimelineWriter } from "../../storage/events/note-timeline-writer.js";
 
 import { createTimeoutDeadlineScheduler } from "../../runtime/scheduling/timeout-deadline-scheduler.js";
@@ -188,11 +183,7 @@ export interface WorkerComposeInput {
   readonly clock?: Clock;
   readonly ids?: IdFactory;
   readonly repoRoot?: string;
-  readonly openDatabase?: (
-    options: Readonly<{ path: string; busyTimeoutMs: number; migrationOwner: string }>,
-    clock: Clock,
-    slowOperation: ReturnType<typeof createSlowOperationEvents>["hook"],
-  ) => AuthorityDatabase;
+  readonly openDatabase?: WorkerAuthorityOpener;
   readonly closeDatabase?: (database: AuthorityDatabase) => void;
   readonly sessionFactory?: WorkerBrowserSessionFactory;
   readonly createSessionFactory?: (profiles: BrowserProfileAuthority) => WorkerBrowserSessionFactory;
@@ -214,6 +205,17 @@ export class WorkerLaunchUncertainError extends RuntimeCustodyUncertainError {
     super(causes); this.name = "WorkerLaunchUncertainError";
     this.report = Object.freeze(WorkerLaunchUncertainReportSchema.parse({ state: "launch-uncertain", custody: "held", workerId, workflowId }));
   }
+}
+
+function readWorkerStartup(input: WorkerComposeInput, env: NodeJS.ProcessEnv) {
+  const clock = input.clock ?? systemClock;
+  const ids = input.ids ?? systemIdFactory;
+  const repoRoot = input.repoRoot ?? process.cwd();
+  const build = z.object({ version: z.string() }).parse(JSON.parse(readBuildFile(join(repoRoot, "package.json"), "utf8"))).version;
+  const write = input.write ?? ((line: string): void => { process.stdout.write(`${line}\n`); });
+  const log = input.log ?? lineTaskLogger(write, clock);
+  const heartbeatIntervalMs = input.heartbeatIntervalMs ?? WORKER_HEARTBEAT_INTERVAL_MS;
+  return { clock, ids, repoRoot, build, log, heartbeatIntervalMs, hostFacts: hostConfigFacts(env) };
 }
 
 export async function composeWorkerRuntime(input: WorkerComposeInput): Promise<WorkerLoopReport> {
@@ -242,91 +244,10 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   const { descriptor, systems, resolveDescriptor } = execution;
   const machine = requireRuntimeAdmission(input.admission);
   if (machine.lifetime !== input.lifetimeLock) throw new Error("runtime-lifetime-admission-mismatch");
-  const selected = captureSelectedProfileStorage(machine);
-  const clock = input.clock ?? systemClock;
-  const ids = input.ids ?? systemIdFactory;
-  const repoRoot = input.repoRoot ?? process.cwd();
-  const build = z.object({ version: z.string() }).parse(JSON.parse(readBuildFile(join(repoRoot, "package.json"), "utf8"))).version;
-  const write = input.write ?? ((line: string): void => {
-    process.stdout.write(`${line}\n`);
-  });
-  const log = input.log ?? lineTaskLogger(write, clock);
-  const heartbeatIntervalMs = input.heartbeatIntervalMs ?? WORKER_HEARTBEAT_INTERVAL_MS;
-  const hostFacts = hostConfigFacts(env);
-  const stateRoot = dirname(selected.authorityPath);
-  const authorityPath = selected.authorityPath;
-  let issued: RuntimeAdmission | undefined;
-  let protectedAuthority: ReturnType<typeof createCredentialStore>;
-  try {
-    selected.assertCurrent();
-    issued = machine.profiles.admitProfile(selected.profileId);
-    selected.assertCurrent();
-    protectedAuthority = createCredentialStore({ admission: issued, stateRoot });
-  } catch (error) {
-    if (hasUnprovedSourceClosure(error)) {
-      machine.retainSourceClosure(error); issued?.retainSourceClosure(error);
-      if (issued !== undefined) retainUnprovedSourceOwners(error, { admission: issued });
-      throw new RuntimeCustodyUncertainError([error]);
-    }
-    try { issued?.release(); }
-    catch (closeError) { throw new RuntimeCustodyUncertainError([error, closeError]); }
-    throw error;
-  }
-  const admission = issued;
-  const assertCurrent = (): void => withOperationProof(() => admission.assertProfileRuntime());
-  const assertBrowserRoot = (root: string): void => { assertCurrent(); assertProfileBrowserRoot(admission, root); };
-  const slowOperations = createSlowOperationEvents("worker", clock);
-  let opened: AuthorityDatabase | undefined;
   let channelFailure: unknown;
-  const bound = (() => {
-    try {
-      assertCurrent();
-      admission.checks.assertAuthorityDatabase(authorityPath);
-      try {
-        opened = (input.openDatabase ?? ((options, openClock) => AuthorityDatabase.open(admission, options, openClock,
-          undefined, undefined, undefined, protectedAuthority, slowOperations.hook)))(
-          { path: authorityPath, busyTimeoutMs: 5000, migrationOwner: "rebuild-worker" }, clock, slowOperations.hook);
-      } catch (error) {
-        appendEmergencyFault({ stateRoot, build, area: "worker-startup", reason: "database-unavailable",
-          code: "DATABASE_WRITER_UNAVAILABLE", now: clock.now() });
-        throw error;
-      }
-      const database = opened;
-      if (launch !== undefined && (launch.profileId !== selected.profileId || launch.sessionGeneration !== machine.readProfileRegistry().sessionGeneration)) {
-        throw new Error("worker-launch-profile-changed");
-      }
-      const workerId = database.withAuthorityTransaction(repositories => {
-        assertCurrent();
-        readSettings(repositories);
-        const slot = launch === undefined ? repositories.workerSlots.active(workflowId).find(candidate => candidate.poolIndex === poolIndex)
-          : repositories.workerSlots.get(launch.workerId);
-        if (slot === undefined || slot.retiredAt !== null || slot.workflow !== workflowId || slot.poolIndex !== poolIndex
-          || launch !== undefined && slot.ordinal !== launch.ordinal) throw new Error("worker-slot-unavailable");
-        return WorkerIdSchema.parse(slot.workerId);
-      });
-      const stopController = new AbortController();
-      const logChannel = launch === undefined ? undefined : createWorkerLogChannel(error => {
-        channelFailure = error;
-        stopController.abort(error);
-      });
-      const loggingRepository = withEmergencyTimelineWriter(database.authority.timelineEvents, { stateRoot, clock, build });
-      const debugEvents = logChannel === undefined ? createDebugEventWriter({ repository: loggingRepository, clock, build }) : createDebugEventWriter({ enqueue: logChannel.appendRuntimeDebug, clock, build });
-      const removeLogPublisher = logChannel === undefined ? undefined : database.bindLogPublisher(logChannel.publish);
-      return { database, workerId, stopController, logChannel, loggingRepository, debugEvents, removeLogPublisher };
-    } catch (error) {
-      if (hasUnprovedSourceClosure(error)) {
-        admission.retainSourceClosure(error); machine.retainSourceClosure(error);
-        retainUnprovedSourceOwners(error, { admission: { admission, machine }, database: opened });
-        throw new RuntimeCustodyUncertainError([error]);
-      }
-      try { if (opened !== undefined) closeDatabase(opened); }
-      catch (closeError) { throw new RuntimeCustodyUncertainError([error, closeError]); }
-      try { admission.release(); }
-      catch (releaseError) { throw new RuntimeCustodyUncertainError([error, releaseError]); }
-      throw error;
-    }
-  })();
-  const { database, workerId, stopController, logChannel, loggingRepository, debugEvents, removeLogPublisher } = bound;
+  const { startup: { clock, ids, repoRoot, log, heartbeatIntervalMs, hostFacts }, selected, stateRoot, admission, protectedAuthority,
+    assertCurrent, assertBrowserRoot, slowOperations, resolveSettings, database, workerId, stopController, logChannel, loggingRepository, debugEvents, removeLogPublisher } = acquireWorkerProfileSlot({
+    machine, workflowId, poolIndex, launch, readStartup: () => readWorkerStartup(input, env), injected: input, closeDatabase, onChannelFailure: error => { channelFailure = error; } });
   let runtimeError: unknown, closureFailure: unknown;
   const cleanupErrors: unknown[] = [];
   let runtimeReport: WorkerLoopReport | undefined;
@@ -372,24 +293,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
     descriptors: { resolve: resolveDescriptor }, descriptorSetHash: descriptor.contractFingerprint,
     protectedSecrets, environment: env,
     ...(input.preflightRunnerFactory === undefined ? {} : { runnerFactory: input.preflightRunnerFactory }) });
-  const persistedSettings = database.withAuthorityTransaction((repositories) =>
-      readSettings(repositories));
-  const resolved = resolveConfigWithProvenance(persistedSettings.settings, hostFacts, clock,
-      { stateRoot: admission.stateRoot, artifactRoot: admission.artifactRoot });
-    assertBrowserRoot(resolved.config.paths.browserProfileRoot);
-    const settingsExpectation = Object.freeze({
-      revision: persistedSettings.revision,
-      settingsFingerprint: persistedSettings.settingsFingerprint,
-    });
-    database.withAuthorityTransaction((repositories) =>
-      withCurrentSettings(repositories, settingsExpectation, () => {
-        requireCurrentSettings(persistedSettings, repositories);
-        return repositories.runtimeConfig.requireActive({
-          settingsRevision: persistedSettings.revision,
-          settingsFingerprint: persistedSettings.settingsFingerprint,
-          configFingerprint: resolved.fingerprint,
-        });
-      }));
+    const resolved = resolveSettings();
     try {
       if (drain) {
         const scope = runtimePreflight.currentScope();
