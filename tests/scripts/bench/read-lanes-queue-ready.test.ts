@@ -96,9 +96,11 @@ it("keeps a genuinely late target frame when the driver observes the page earlie
 });
 
 it("arms the serialized pointer callback without the TypeScript loader's Node helpers", () => {
+  const loaderEnv = { ...process.env };
+  delete loaderEnv.NODE_OPTIONS;
   const arm = execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "--eval",
     'import { armG4QueueClick } from "./scripts/bench/read-lanes-queue-ready.ts"; process.stdout.write(armG4QueueClick.toString());',
-  ], { encoding: "utf8", timeout: 5_000 });
+  ], { encoding: "utf8", timeout: 5_000, env: loaderEnv });
   const node = { addEventListener(_name: string, pointerUp: () => void) { pointerUp(); } };
   const page = {
     node, target: { day: targetDay, readySelector, timeout: 1_000 },
