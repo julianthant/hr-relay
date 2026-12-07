@@ -92,7 +92,7 @@ const hoverKeepsText: NonNullable<Story["play"]> = async page => {
 const COMBINATION = {
   empty: popover("The popover with no notifications", notificationsReady()),
   grouped: popover("The popover with many grouped notifications", POPOVER_MANY),
-  long: popover("The popover with a long name, truncated on one line", POPOVER_LONG_NOTICES, { knownFailures: { "fits-viewport": "#751" } }),
+  long: popover("The popover with a long name, wrapped", POPOVER_LONG_NOTICES, {}),
   hover: popover("A row hovered: the read toggle and Clear take the time's place and nothing moves", POPOVER_MANY, { play: async page => { await filterAtRest(page); await hoverKeepsText(page); } }),
   standing: popover("A notice still waiting on you, hovered: Clear removes the notice only", POPOVER_FEW, { play: async page => { await filterAtRest(page); await page.locator('.notice-row[data-id="popover-waiting"]').hover(); } }),
   cleared: popover("Everything cleared: only the notice still waiting on you stays", POPOVER_FEW, { play: page => page.getByRole("button", { name: "Clear all" }).click() }),

@@ -70,9 +70,9 @@ describe("notification row lead", () => {
   });
 
   it("does not title a row with a bare employee ID", () => {
-    const { lead, parts } = notificationLead({ ...row, subject: "10910040" });
+    const { lead, parts } = notificationLead({ ...row, subject: "48201937" });
     assert.equal(lead, "Separations");
-    assert.deepEqual(parts, ["ID 10910040", reason]);
+    assert.deepEqual(parts, ["ID 48201937", reason]);
   });
 
   it("falls back to the title when no subject is known", () => {
