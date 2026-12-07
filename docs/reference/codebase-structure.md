@@ -64,7 +64,7 @@ Briefs, receipts, and task evidence live in the main checkout's gitignored `.wor
 
 `src/backend/runs/queries/activity-timing.ts` owns successful-root timing shared by the Analytics summary and population producers. `src/backend/runs/queries/activity-analytics.ts` assembles the Activity report, including volume, outcome splits, failure-step counts and median duration.
 
-`src/backend/runs/queries/storage.ts` owns the composition-scoped verified backup observation and compact bootstrap projection; `src/backend/storage/sqlite/storage-doctor.ts` owns backup verification and the ordered storage health-cause classification.
+`src/backend/runs/queries/storage.ts` owns the composition-scoped verified backup observation and compact bootstrap projection; `src/backend/storage/sqlite/storage-doctor.ts` owns backup verification. Its private `storage-span-reconciliation.ts` owns span reconciliation, the doctor's observation-changed error and the ordered storage health-cause classification, and its private `span-stream-validation.ts` folds span streams into run roots.
 
 `src/models/dashboard/workbook-library.ts` owns spreadsheet catalogue and action wire shapes.
 `src/backend/storage/sqlite/workbook-library.ts` names the `WorkbookLibrary` repository interface used by the authority.
