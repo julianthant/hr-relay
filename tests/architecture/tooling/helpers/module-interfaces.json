@@ -1247,6 +1247,20 @@
       "frozenImports": []
     },
     {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/storage-doctor.ts"],
+      "private": ["src/backend/storage/sqlite/storage-span-reconciliation.ts"],
+      "privateImporters": ["src/backend/storage/sqlite/storage-doctor.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/storage-doctor.ts"],
+      "private": ["src/backend/storage/sqlite/span-stream-validation.ts"],
+      "privateImporters": ["src/backend/storage/sqlite/storage-doctor.ts", "src/backend/storage/sqlite/storage-span-reconciliation.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/runtime/writes",
       "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
       "private": ["src/backend/runtime/writes/write-sequencer/**"],
