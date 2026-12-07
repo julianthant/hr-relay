@@ -6,7 +6,7 @@ import type { RunResultRecord } from "../../../../src/models/run/result.js";
 import { childExecutionParallelRoot as root, childExecutionParallelModules as modules } from "../../../support/fixtures/child-execution-workflows.js";
 import { plan1TransientFailureStores } from "../../../support/fixtures/plan1-operation-workflows.js";
 import { createDelegationExecutionWorld } from "../../../support/helpers/backend/delegation-execution-world.js";
-import { readDelegationEvidence, readDelegationInvocationEvidence } from "../../../../src/backend/storage/sqlite/delegation-authority.js";
+import { currentDelegationManifests, readDelegationEvidence, readDelegationInvocationEvidence } from "../../../../src/backend/storage/sqlite/delegation-authority.js";
 
 const world = createDelegationExecutionWorld({ root, modules });
 afterEach(world.cleanup);
@@ -60,4 +60,29 @@ it("replays the parent's retained receipt through the member history after a Ret
   const foreign = citingRun(receipt, sibling.envelope.runId);
   assert.ok(foreign.state === "child-resolved" || foreign.state === "delegation-resolved");
   assert.throws(() => readDelegationInvocationEvidence(f.database.authority, evidence.invocationCommandId, new Set(), foreign), /delegation-cited-member-unavailable/);
+});
+
+function countingInvocationReads(f: Fixture) {
+  const journal = f.database.authority.lifecycleJournal;
+  let reads = 0;
+  const repositories = { ...f.database.authority, lifecycleJournal: { ...journal, findDelegationInvocation: (manifestId: string) => {
+    reads += 1;
+    return journal.findDelegationInvocation(manifestId);
+  } } };
+  return { repositories, count: (read: () => unknown) => { reads = 0; read(); return reads; } };
+}
+
+it("reads each candidate invocation once while selecting a node's delegation evidence", async () => {
+  const f = await world.fixture();
+  const done = await f.execution.execute(f.run, world.SIGNAL);
+  assert.equal(done.run?.lifecycle.state === "terminal" && done.run.lifecycle.outcome, "done");
+  const parentRunId = f.run.envelope.runId, { repositories, count } = countingInvocationReads(f);
+  const candidates = currentDelegationManifests(repositories, parentRunId).length;
+  assert.equal(candidates, 2);
+  const evidence = readDelegationEvidence(f.database.authority, parentRunId, "left");
+  const authentication = count(() => {
+    currentDelegationManifests(repositories, parentRunId);
+    readDelegationInvocationEvidence(repositories, evidence.invocationCommandId);
+  });
+  assert.equal(count(() => assert.deepEqual(readDelegationEvidence(repositories, parentRunId, "left"), evidence)), authentication + candidates);
 });
