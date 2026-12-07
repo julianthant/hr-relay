@@ -17,7 +17,7 @@ import { fixtureArtifactCollection } from "../../../support/fixtures/backend/art
 
 async function fixture(fault?: (point: NamedFilePublicationPoint) => void) {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "named-file-output-")), directory = join(root, "documents");
-  const admission = RuntimeAdmission.syntheticRoots(root, join(root, "artifacts"));
+  const admission = RuntimeAdmission.issue.syntheticRoots(root, join(root, "artifacts"));
   const artifacts = createContentAddressedArtifactWriter({ admission }); await artifacts.ready;
   const bytes = Buffer.from("retained archive bytes"), artifact = await artifacts.put(bytes, { mediaType: "application/zip" });
   const runId = randomUUID(), fileName = "Onboarding Docs 2026-11-01 batch.zip";

@@ -82,7 +82,7 @@ function assertStoppedStartupRecoveryDatabase(self: RuntimeAdmission, path: stri
   const r = recordOf(self);
   if (r.scope !== "profile-maintenance" || r.repairSchemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION
     || path !== join(r.stateRoot, "state.db")) throw new Error("startup-recovery-admission-required");
-  self.assertStoppedProfile(self.machine.maintenanceOperation());
+  self.stopped.assertStoppedProfile(self.machine.maintenanceOperation());
 }
 
 function verifyStoppedClaim(machine: RuntimeAdmission, claim: ProfileAccess, stoppedPurpose: ProfileIssueOptions["stoppedPurpose"]): void {

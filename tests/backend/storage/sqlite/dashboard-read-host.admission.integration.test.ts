@@ -166,7 +166,7 @@ it("refuses a read-write open and every assertion a read lane does not answer", 
       const value: unknown = descriptor.value;
       return typeof value === "object" && value !== null ? [{ name, facet: value }] : [];
     });
-    assert.deepEqual(facets.map(entry => entry.name).sort(), ["browserRegistry", "checks", "logout", "machine", "profiles", "restore"]);
+    assert.deepEqual(facets.map(entry => entry.name).sort(), ["browserRegistry", "checks", "copies", "logout", "machine", "profiles", "restore", "stopped", "upgrade"]);
     const members: readonly { owner: object; member: string }[] = [...classMembers.map(member => ({ owner: admission, member })),
       ...facets.flatMap(({ facet }) => Object.getOwnPropertyNames(facet).map(member => ({ owner: facet, member })))];
     for (const member of READ_MEMBERS) {
@@ -223,7 +223,7 @@ it.skipIf(process.platform === "win32")("reuses reply custody until the WAL chan
   const read = () => lanes.read(laneSleep, { tag: "custody", ms: 0 });
   const assertReusedCustody = async () => {
     for (let attempt = 0; attempt < 5; attempt++) {
-      const unchanged = fixture.profile.admission.observeDashboardReadCustody(fixture.path);
+      const unchanged = fixture.profile.admission.checks.observeDashboardReadCustody(fixture.path);
       assert.ok(unchanged);
       await read();
       const first = registryReads;

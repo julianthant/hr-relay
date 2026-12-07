@@ -14,7 +14,7 @@ import { scaledMs } from "../../../support/time-scale.js";
 async function stoppedFixture() {
   const f = await createHistoricalIncompleteProfileFixture({ archivedAuthorityVersion: 7 });
   const archive = f.archive; assert.ok(archive);
-  const maintenance = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+  const maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
   const control = maintenance.machine.beginStoppedMachineControlUpgrade(maintenance.machine.maintenanceOperation()), claim = control.profileInventory(f.profileId);
   const inventories: ReturnType<typeof composeStoppedControlCredentialInventory>[] = [];
   return { archive,

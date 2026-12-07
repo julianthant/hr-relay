@@ -27,7 +27,7 @@ function rebuildStagedProjections(
 ): (stagedPath: string, restoreAdmission: OfflineMaintenanceOperation) => Promise<void> {
   const setHash = descriptorSetHash(DESCRIPTORS.map((descriptor) => descriptor.contractFingerprint));
   return async (stagedPath: string, restoreAdmission: OfflineMaintenanceOperation): Promise<void> => {
-    const stagedAdmission = admission.stoppedRestoreProjection(stagedPath, restoreAdmission);
+    const stagedAdmission = admission.stopped.stoppedRestoreProjection(stagedPath, restoreAdmission);
     let staged: AuthorityDatabase;
     try {
       const slowOperations = createSlowOperationEvents("http", clock);

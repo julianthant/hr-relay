@@ -208,7 +208,7 @@ describe("profile restore continuity", () => {
     const inventoryProbe=vi.spyOn(nativeBrowserInventory,"probeRestoreProfileBrowsersClosed").mockImplementation((owner, ...args) => {
       assert.notEqual(owner, f.current());
       assert.deepEqual(owner.profileBinding, f.current().profileBinding);
-      owner.assertStoppedProfile(args[1]);
+      owner.stopped.assertStoppedProfile(args[1]);
       return probe(owner, ...args);
     });
     const native=vi.spyOn(profileBrowserClosure,"probeClosed").mockRejectedValue(refusal);
@@ -514,7 +514,7 @@ describe("profile restore continuity", () => {
         processLockRoot: f.processLockRoot, restoreAdmission: restoreHandle })).state, "settled");
       assert.equal(replacements, 1); assert.equal(existsSync(journalPath), false);
       restoreHandle.release(); restoreHandle = undefined; recovery.admission.release(); recovery = undefined;
-      freshMachine = RuntimeAdmission.acquireMachine(f.workspace, "exclusive", f.lifetime);
+      freshMachine = RuntimeAdmission.issue.acquireMachine(f.workspace, "exclusive", f.lifetime);
       assert.equal(freshMachine.readProfileRegistry().sessionGeneration, beforeGeneration + 1);
       signInBoundProfileFixture(freshMachine);
       const fresh = freshMachine.profiles.admitProfile(f.profileId);

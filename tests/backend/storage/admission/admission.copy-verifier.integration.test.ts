@@ -22,7 +22,7 @@ afterEach(() => {
 function fixture() {
   const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "admission-copy-")));
   roots.push(root);
-  const owner = RuntimeAdmission.syntheticFixture(join(root, "state.db"));
+  const owner = RuntimeAdmission.issue.syntheticFixture(join(root, "state.db"));
   owners.push(owner);
   const path = join(root, "copy.db");
   fs.writeFileSync(path, "abc", { mode: 0o600 });
@@ -47,8 +47,8 @@ function observeCopyClose(path: string, close: (fd: number) => void) {
 
 it.each(modes)("%s binds a read-only admission to the matching copy digest", async method => {
   const { path, owner } = fixture();
-  await assert.rejects(async () => owner[method](path, "0".repeat(64)), /inspected copy digest changed/u);
-  const copy = await owner[method](path, sha256);
+  await assert.rejects(async () => owner.copies[method](path, "0".repeat(64)), /inspected copy digest changed/u);
+  const copy = await owner.copies[method](path, sha256);
   try {
     copy.checks.assertReadOnlyAuthorityDatabase(path);
     assert.throws(() => copy.assertWritable());
@@ -59,14 +59,14 @@ it.each(modes)("%s refuses hard links and paths through directory links", async 
   const { root, path, owner } = fixture();
   const hardlink = join(root, "hardlink.db");
   fs.linkSync(path, hardlink);
-  await assert.rejects(async () => owner[method](path, sha256), /inspected copy has unsafe shape/u);
+  await assert.rejects(async () => owner.copies[method](path, sha256), /inspected copy has unsafe shape/u);
   fs.unlinkSync(hardlink);
 
   const target = join(root, "target"), alias = join(root, "alias");
   fs.mkdirSync(target, { mode: 0o700 });
   fs.renameSync(path, join(target, "copy.db"));
   fs.symlinkSync(target, alias, process.platform === "win32" ? "junction" : "dir");
-  await assert.rejects(async () => owner[method](join(alias, "copy.db"), sha256), /inspected copy path contains symlink/u);
+  await assert.rejects(async () => owner.copies[method](join(alias, "copy.db"), sha256), /inspected copy path contains symlink/u);
 });
 
 it("refuses a different inode with identical bytes after the async digest closes", async () => {
@@ -80,7 +80,7 @@ it("refuses a different inode with identical bytes after the async digest closes
     if (fs.existsSync(replacement)) fs.renameSync(replacement, path);
   });
 
-  await assert.rejects(owner.verifiedReadOnlyCopyAsync(path, sha256), /inspected copy digest changed/u);
+  await assert.rejects(owner.copies.verifiedReadOnlyCopyAsync(path, sha256), /inspected copy digest changed/u);
   assert.notEqual(fs.statSync(path).ino, original.ino);
   assert.equal(fs.readFileSync(path, "utf8"), "abc");
 });
@@ -96,7 +96,7 @@ it.each(modes)("%s refuses issuance when the checked descriptor cannot be closed
   });
 
   try {
-    await assert.rejects(async () => owner[method](path, sha256), error => {
+    await assert.rejects(async () => owner.copies[method](path, sha256), error => {
       assert.ok(error instanceof AuthoritySourceClosureUnprovedError);
       assert.deepEqual(error.errors, [fault]);
       return true;

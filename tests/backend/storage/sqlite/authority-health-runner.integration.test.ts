@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { createCredentialDoctorWriter } from "../../../support/helpers/credential-doctor-fixtures.js";
 import { createCredentialDoctorFixtures } from "../../../support/helpers/credential-doctor-fixtures.js";
 import assert from "node:assert/strict";
-import { appendFileSync, chmodSync, mkdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import { afterEach,describe,it,vi } from "vitest";
@@ -188,6 +188,33 @@ describe("live readiness with an attached owner", () => {
     hooks.offThread = undefined;
     const after = await runner.run(CONTEXT);
     assert.equal(after.state, "healthy", after.summary);
+  });
+
+  it("hands the worker only private copies that stay on disk until the worker replies", async () => {
+    const f = await fixture();
+    const suspects = join(f.root, "backups", "suspects");
+    mkdirSync(suspects, { recursive: true, mode: 0o700 });
+    const suspect = join(suspects, `suspect-${"2".repeat(17)}-${UUID_1}.sqlite`);
+    const live = new DatabaseSync(f.options.authorityPath, { readOnly: true });
+    try { live.exec(`VACUUM INTO '${suspect}'`); } finally { live.close(); }
+    chmodSync(suspect, 0o600);
+    const seen: { path: string; atStart: boolean; atReply: boolean }[] = [];
+    hooks.offThread = async run => {
+      const request = hooks.requests.at(-1);
+      assert.ok(request !== undefined, "readiness sent no worker request");
+      const paths = [request.path, ...(request.preserved ?? [])];
+      const atStart = paths.map(path => existsSync(path));
+      const reply = await run();
+      paths.forEach((path, index) => seen.push({ path, atStart: atStart[index] === true, atReply: existsSync(path) }));
+      return reply;
+    };
+    const observation = await new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup).run(CONTEXT);
+    assert.equal(observation.state, "healthy", observation.summary);
+    assert.equal(seen.length, 2, "readiness did not hand the worker the authority and suspect images");
+    for (const image of seen) {
+      assert.ok(![f.options.authorityPath, suspect].includes(image.path), image.path);
+      assert.deepEqual({ atStart: image.atStart, atReply: image.atReply }, { atStart: true, atReply: true }, image.path);
+    }
   });
 
   it("reports an unsafe preserved directory as an invalid span stream", async () => {

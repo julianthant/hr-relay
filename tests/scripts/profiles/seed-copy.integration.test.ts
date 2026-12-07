@@ -470,7 +470,7 @@ async function expectLiveSamples(client: ReturnType<typeof createDashboardClient
   const port = createSessionPreviewPort(() => ({ catalog, binding: {
     client, executor, scope, day: today, now: () => clock.now().toISOString(),
     dayState: { request: scope.dayRequest, rows: createRowStore(), day: { state: "loaded", value: snapshot },
-      connection: { state: "live" }, subscribePublications: () => { throw new Error("fixture publications are not served"); }, refresh() {} },
+      connection: { state: "live" }, queueRowRevision: () => undefined, subscribeQueueRows: () => () => undefined, subscribePublications: () => { throw new Error("fixture publications are not served"); }, refresh() {} },
   } }));
   const removed = [["stop", cards.find(entry => entry.state === "running" && entry.directive === "run")], ["remove", cards.find(entry => entry.state === "idle")]] as const;
   for (const [action, card] of removed) {

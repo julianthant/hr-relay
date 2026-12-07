@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import type { ForkOptions } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, it } from "vitest";
+import { afterEach, describe, it, vi } from "vitest";
+import { createProfileSettingsProcesses } from "../../../../../src/backend/app/composition/dashboard/profile-settings-processes.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import { SETTINGS_SCHEMA_HASH, deriveSettingsPatchFingerprint } from "../../../../../src/models/config/settings.js";
@@ -12,6 +14,26 @@ import { releaseAdmissionFixtures } from "../../../../support/helpers/admission-
 import { createDashboardPortTestWorld } from "../../../../support/helpers/backend/dashboard-port-world.js";
 import { EditableSettingsWireSchema } from "../../../../../src/models/dashboard/settings-editor.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
+
+vi.mock("node:child_process", async original => {
+  const childProcess = await original<typeof import("node:child_process")>();
+  const { credentialKeychainTestEnvironment } = await import("../../../../support/helpers/credential-keychain-fake.js");
+  const delayedStartup = `data:text/javascript,${encodeURIComponent(`
+    const send = process.send.bind(process);
+    process.send = (message, ...args) => {
+      if (message?.kind !== "ready") return send(message, ...args);
+      setTimeout(() => send(message, ...args), 10_100);
+      return true;
+    };
+  `)}`;
+  return { ...childProcess, fork(module: string | URL, args: readonly string[] = [], options: ForkOptions = {}) {
+    if (args[3] !== "editor" && args[3] !== "ordinary-command") return childProcess.fork(module, args, options);
+    return childProcess.fork(module, args, {
+      ...options, env: credentialKeychainTestEnvironment(options.env ?? {}),
+      execArgv: args[3] === "ordinary-command" ? [...options.execArgv ?? [], "--import", delayedStartup] : options.execArgv,
+    });
+  } };
+});
 
 describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
 
@@ -84,6 +106,39 @@ it("applies a settings revision and reads it back through the composed runtime's
     assert.equal(readback.runtimeStatus.state, "current");
     assert.equal(readback.sections.flatMap(section => section.leaves).find(leaf => leaf.path === "display.screenWidth")?.settingsValue, 1980);
   } finally { await runtime.stop(); }
+});
+
+it("applies an ordinary Settings save during dashboard reads when the command worker boots slowly, then stops cleanly", async () => {
+  const clock = manualClock(new Date());
+  const profile = await portWorld.createProfileFixture(clock);
+  const runtime = await portWorld.composeDashboardRuntime({ lifetimeLock: profile.lifetime, ...profile.dashboardInput,
+    isolation: rebuildRuntimeIsolation, env: {}, repoRoot: profile.workspace, profileSettingsProcesses: createProfileSettingsProcesses });
+  const origin = `http://127.0.0.1:${String(runtime.port)}`;
+  const client = createDashboardClient({ baseUrl: origin });
+  let stopFailure: unknown;
+  try {
+    const before = await client.editableSettings();
+    const patch = settingsSetOperations({ display: { screenWidth: 1980, screenHeight: 1080 } });
+    const commandId = randomUUID();
+    const [response, concurrentRead] = await Promise.all([
+      fetch(`${origin}/api/v1/commands`, { method: "POST", headers: { "content-type": "application/json", origin },
+        body: JSON.stringify({ commandId, requestedAt: clock.now().toISOString(),
+          requestedBy: "local-operator", source: "settings-surface", family: "settings", type: "apply-settings",
+          target: { expectedRevision: before.revision }, payload: { settingsSchemaHash: before.settingsSchemaHash,
+            patchFingerprint: deriveSettingsPatchFingerprint(patch), patch } }) }),
+      client.editableSettings(),
+    ]);
+    assert.equal(concurrentRead.revision, before.revision);
+    assert.equal(response.status, 200);
+    const result = await json(response);
+    assert.equal(result.state, "applied");
+    assert.equal(result.commandId, commandId);
+    assert.equal(result.settingsRevision, before.revision + 1);
+    const readback = await client.editableSettings();
+    assert.equal(readback.revision, before.revision + 1);
+    assert.equal(readback.sections.flatMap(section => section.leaves).find(leaf => leaf.path === "display.screenWidth")?.settingsValue, 1980);
+  } finally { await runtime.stop().catch((error: unknown) => { stopFailure = error; }); }
+  assert.equal(stopFailure, undefined);
 });
 
 it("names a contended Settings save and preserves the revision for an exact retry", async () => {

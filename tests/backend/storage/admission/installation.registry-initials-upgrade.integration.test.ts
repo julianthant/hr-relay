@@ -45,7 +45,7 @@ async function versionThreeMachine() {
 }
 
 function startup(machine: { workspace: string; lifetime: RuntimeLifetimeLock }): void {
-  RuntimeAdmission.acquireStoppedMachineControlMaintenance(machine.workspace, machine.lifetime).release();
+  RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(machine.workspace, machine.lifetime).release();
 }
 
 function assertUpgraded(machine: Awaited<ReturnType<typeof versionThreeMachine>>): void {

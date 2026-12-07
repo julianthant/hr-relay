@@ -212,7 +212,8 @@ same credential-keyed durable lease; a command holder has a command UUID and no 
 
 The dashboard also owns one in-memory login mutex per profile runtime. Workflow workers request
 their turn through the shared browser host after opening the tab and hold it through application
-proof and the one allowed Duo retry. Manual SharePoint Sync takes a turn for sign-in and releases
+proof or until they yield it for [Duo refusal recovery](#105-one-fresh-profile-recovery).
+Manual SharePoint Sync takes a turn for sign-in and releases
 it after proof, before workbook retrieval. A proven warm Sync skips the mutex. If a worker exits
 while signing in, the next login waits for that worker's tab closure proof.
 
@@ -582,10 +583,14 @@ failure as its cause. These failures never report a released or successful cerem
 ### 10.5 One fresh-profile recovery
 
 On the first `DuoTerminalRefusalError`, the gate retains its lease. Outside operator browser
-controls, the session manager proves
-closure, calls the factory's `discardProfile` for the admitted profile, and attempts authentication
-once more under that same gate. A second refusal fails with the profile named; a factory without
-`discardProfile` refuses recovery. Disposal releases any retained lease and preserves cleanup errors.
+controls, the session manager proves closure and calls the factory's `discardProfile` for the
+admitted profile. After discard, it releases the Duo lease, then the parent login mutex. The
+pinned reopen takes a new turn on the mutex and uses a new Duo gate for one authentication attempt
+within the same acquisition deadline. A second refusal fails with the profile named. The new gate
+releases its retained lease as soon as that attempt fails, even when closing the browser also
+fails. If either release fails, the lease stays held, recovery stops and settlement retries the
+release once. A factory without `discardProfile` refuses recovery. Disposal releases any retained
+lease and preserves cleanup errors.
 
 For a hosted UCPath session, `discardProfile` selects the workflow profile that served the recovering
 claim, and that claim's next UCPath open returns to the same profile. A hosted profile is deleted
@@ -634,6 +639,8 @@ A run waiting on a join or held by Pause does not keep a worker warm. The pool r
 and keeps one worker warm per workflow for up to five minutes after its last run. Retirement uses
 the ordinary stop and exit settlement path. The settings editor and ordinary command process also
 close after five idle minutes, and a new request waits for the prior process to close before restarting it.
+The ordinary Settings command process uses the worker readiness deadline for native authority admission.
+The save reply deadline starts when the supervisor sends the admitted command.
 
 A scale-down plan stops excess members before applying the new count. `composeWorkerPool`
 settles browser profiles on removal, and `worker-pool-commands.ts` applies the updated roster

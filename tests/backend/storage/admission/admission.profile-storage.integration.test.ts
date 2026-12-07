@@ -626,7 +626,7 @@ it("keeps runtime reads out of stopped maintenance and permits only its explicit
         protectedSchemaHash: PROTECTED_SETTINGS_SCHEMA_HASH, updatedAt: "2026-10-01T12:00:00.000Z", entries: { ucpathPassword: { set: "disposable-fixture-password" } } })),
       { code: "RUNTIME_OFFLINE_OPERATION_UNAVAILABLE", reason: "offline-maintenance-busy" });
       assert.deepEqual(f.machine.readProfileRegistry(), registry);
-      const stopped = admission.forStoppedMaintenance(operation);
+      const stopped = admission.stopped.forStoppedMaintenance(operation);
       try {
         stopped.checks.assertReadOnlyAuthorityDatabase(path);
         assert.throws(() => stopped.assertWritable(), /profile-settlement-runtime-refused/u);
@@ -713,7 +713,7 @@ it("refuses foreign stopped diagnostic references before deleting any retained s
   const stage=await createContentAddressedArtifactWriter({admission:f.admission})
     .stageDiagnostic(Buffer.from("fixture retained diagnostic"),{mediaType:"application/json"},"ordinary");
   const root=f.admission.artifactRoot,before=fs.readdirSync(root).sort();
-  const operation=f.machine.machine.acquireOfflineMaintenance(),stopped=f.admission.forStoppedMaintenance(operation);
+  const operation=f.machine.machine.acquireOfflineMaintenance(),stopped=f.admission.stopped.forStoppedMaintenance(operation);
   try {
     copyFileSync(foreign.path,f.path);
     const bytes=readFileSync(f.path);

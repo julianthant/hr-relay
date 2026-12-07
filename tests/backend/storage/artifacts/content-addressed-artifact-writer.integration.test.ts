@@ -58,12 +58,12 @@ describe("task, store, session, provider, and artifact seams", () => {
       assert.throws(() => Reflect.apply(createContentAddressedArtifactWriter, undefined, [{ admission: undefined }]),
         /runtime-admission: required/);
       const writer = createContentAddressedArtifactWriter({
-        admission: RuntimeAdmission.syntheticRoots(join(workspace, ".tracker/data"), join(workspace, ".tracker/data/artifacts")),
+        admission: RuntimeAdmission.issue.syntheticRoots(join(workspace, ".tracker/data"), join(workspace, ".tracker/data/artifacts")),
       });
       const bytes = new TextEncoder().encode("same immutable bytes");
       const first = await writer.put(bytes, { mediaType: "text/plain" });
       const reopenedWriter = createContentAddressedArtifactWriter({
-        admission: RuntimeAdmission.syntheticRoots(join(workspace, ".tracker/data"), join(workspace, ".tracker/data/artifacts")),
+        admission: RuntimeAdmission.issue.syntheticRoots(join(workspace, ".tracker/data"), join(workspace, ".tracker/data/artifacts")),
       });
       const second = await reopenedWriter.put(Readable.from([bytes]), { mediaType: "text/plain" });
       assert.deepEqual(second, first);
@@ -96,7 +96,7 @@ describe("task, store, session, provider, and artifact seams", () => {
       let armed = true;
       try {
         const faulting = createContentAddressedArtifactWriter({
-          admission: RuntimeAdmission.syntheticRoots(join(workspace, ".tracker/data"), join(workspace, ".tracker/data/artifacts")),
+          admission: RuntimeAdmission.issue.syntheticRoots(join(workspace, ".tracker/data"), join(workspace, ".tracker/data/artifacts")),
           injectFault(actual) {
             if (armed && actual === step) {
               armed = false;
@@ -106,7 +106,7 @@ describe("task, store, session, provider, and artifact seams", () => {
         });
         await assert.rejects(faulting.put(bytes, { mediaType: "text/plain" }), new RegExp(`injected ${step}`));
         const recovery = createContentAddressedArtifactWriter({
-          admission: RuntimeAdmission.syntheticRoots(join(workspace, ".tracker/data"), join(workspace, ".tracker/data/artifacts")),
+          admission: RuntimeAdmission.issue.syntheticRoots(join(workspace, ".tracker/data"), join(workspace, ".tracker/data/artifacts")),
         });
         const ref = await recovery.put(bytes, { mediaType: "text/plain" });
         assert.deepEqual(await readStream(await recovery.open(ref)), bytes);
@@ -134,7 +134,7 @@ describe("task, store, session, provider, and artifact seams", () => {
       import { RuntimeAdmission } from ${JSON.stringify(admissionModuleUrl)};
       import { join } from "node:path";
       const writer = createContentAddressedArtifactWriter({
-        admission: RuntimeAdmission.syntheticRoots(join(${JSON.stringify(workspace)}, ".tracker"), join(${JSON.stringify(workspace)}, ".tracker/data/artifacts")),
+        admission: RuntimeAdmission.issue.syntheticRoots(join(${JSON.stringify(workspace)}, ".tracker"), join(${JSON.stringify(workspace)}, ".tracker/data/artifacts")),
         injectFault(step) {
           if (step === "temp-synced") process.kill(process.pid, "SIGKILL");
         },
@@ -169,7 +169,7 @@ describe("task, store, session, provider, and artifact seams", () => {
       assert.match(crashEntries[0] ?? "", new RegExp(`^${sha256}\\.${String(child.pid)}\\..+\\.tmp$`, "u"));
 
       const recovery = createContentAddressedArtifactWriter({
-        admission: RuntimeAdmission.syntheticRoots(join(workspace, ".tracker/data"), join(workspace, ".tracker/data/artifacts")),
+        admission: RuntimeAdmission.issue.syntheticRoots(join(workspace, ".tracker/data"), join(workspace, ".tracker/data/artifacts")),
       });
       const ref = await recovery.put(bytes, { mediaType: "text/plain" });
       assert.equal(ref.sha256, sha256);
@@ -184,7 +184,7 @@ describe("task, store, session, provider, and artifact seams", () => {
     const workspace = await mkdtemp(join(tmpdir(), "hrauto-artifact-corrupt-"));
     try {
       const writer = createContentAddressedArtifactWriter({
-        admission: RuntimeAdmission.syntheticRoots(join(workspace, ".tracker/data"), join(workspace, ".tracker/data/artifacts")),
+        admission: RuntimeAdmission.issue.syntheticRoots(join(workspace, ".tracker/data"), join(workspace, ".tracker/data/artifacts")),
       });
       const bytes = new TextEncoder().encode("corruption fixture");
       const ref = await writer.put(bytes, { mediaType: "text/plain" });
@@ -213,10 +213,10 @@ describe("task, store, session, provider, and artifact seams", () => {
     const workspace = await mkdtemp(join(tmpdir(), "hrauto-artifact-concurrent-"));
     try {
       const firstWriter = createContentAddressedArtifactWriter({
-        admission: RuntimeAdmission.syntheticRoots(join(workspace, ".tracker/data"), join(workspace, ".tracker/data/artifacts")),
+        admission: RuntimeAdmission.issue.syntheticRoots(join(workspace, ".tracker/data"), join(workspace, ".tracker/data/artifacts")),
       });
       const secondWriter = createContentAddressedArtifactWriter({
-        admission: RuntimeAdmission.syntheticRoots(join(workspace, ".tracker/data"), join(workspace, ".tracker/data/artifacts")),
+        admission: RuntimeAdmission.issue.syntheticRoots(join(workspace, ".tracker/data"), join(workspace, ".tracker/data/artifacts")),
       });
       const bytes = new TextEncoder().encode("concurrent immutable bytes");
       const results = await Promise.all([

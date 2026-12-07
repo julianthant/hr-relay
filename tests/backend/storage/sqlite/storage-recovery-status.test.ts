@@ -23,10 +23,10 @@ function fixture(ownedOperation = false) {
   const workspace=realpathSync(mkdtempSync(join(tmpdir(),"relay-recovery-inventory-"))), installationId="00000000-0000-4000-8000-000000000001", profileId="00000000-0000-4000-8000-000000000002";
   const machineRoot=join(workspace,".tracker","data"),root=join(machineRoot,"profiles",profileId),operationId="11111111-1111-4111-8111-111111111111";
   mkdirSync(root,{recursive:true,mode:0o700});
-  const admission=RuntimeAdmission.syntheticFixture(join(root,"state.db"));
+  const admission=RuntimeAdmission.issue.syntheticFixture(join(root,"state.db"));
   const source = { kind: "profile" as const, binding: {installationId,profileId} };
   const locator={schemaVersion:3 as const,installationId,generation:0 as const,stateRoot:machineRoot,artifactRoot:join(machineRoot,"artifacts")};
-  const observer = { stateRoot: admission.stateRoot, assertLive: () => admission.assertLive(), authorityBackupExpectedSource: () => source,
+  const observer = { stateRoot: admission.stateRoot, assertLive: () => admission.assertLive(), upgrade: { authorityBackupExpectedSource: () => source },
     readInstallationContext:()=>({workspace,locator}) };
   const identity=AuthorityDatabase.stopped.sourceDatabaseIdentity(source),staged=join(root,`.restore-${operationId}.sqlite.tmp`),digest="a".repeat(64),file={byteSize:1,sha256:digest};
   if(ownedOperation){

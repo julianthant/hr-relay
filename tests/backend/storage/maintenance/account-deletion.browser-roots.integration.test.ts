@@ -68,10 +68,10 @@ async function fixture(commands = false) {
     get machine() { return machine; }, stop,
     async restart() {
       await stop(); await lifetime.close(); lifetime = await RuntimeLifetimeLock.acquire(0);
-      const stopped = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime);
-      try { await stopped.upgradeBrowserRoots(input => ({ signal: input.signal, async probe() {} }), systemClock); }
+      const stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime);
+      try { await stopped.stopped.upgradeBrowserRoots(input => ({ signal: input.signal, async probe() {} }), systemClock); }
       finally { stopped.release(); }
-      machine = RuntimeAdmission.acquireMachine(workspace, "exclusive", lifetime); closed = false;
+      machine = RuntimeAdmission.issue.acquireMachine(workspace, "exclusive", lifetime); closed = false;
     },
     async close() { await stop(); await lifetime.close(); rmSync(workspace, { recursive: true, force: true }); },
   };

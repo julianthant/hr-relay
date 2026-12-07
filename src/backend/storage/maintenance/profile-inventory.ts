@@ -108,7 +108,7 @@ export function assertSetupRootDraft(value: unknown, root: Readonly<{ profileId:
 function stoppedBrowserProfiles(admission: RuntimeAdmission, custody: BrowserProfileCustody, savedBrowserRoot: string,
   browserClosure: Pick<ProfileBrowserClosure, "workerDirectory">, registry = registryMembership(admission)): RetainedBrowserProfile[] {
   const profiles = retainedBrowserProfiles(admission.stateRoot, custody, savedBrowserRoot, browserClosure, registry);
-  if (!admission.preservesUnfinishedProfileState() || registry === undefined) return profiles;
+  if (!admission.upgrade.preservesUnfinishedProfileState() || registry === undefined) return profiles;
   for (const row of registry.roots) {
     if (row.profileId !== registry.profileId || row.owner.kind !== "signup") continue;
     const file = readPrivateFile(join(registry.machineRoot, "machine", "operations", `${row.owner.operationId}.json`), { label: "lock", maxBytes: 1_048_576 });
@@ -195,9 +195,9 @@ export function flatBackupBrowserCensus(root: string, operation: OfflineMaintena
 
 function stoppedBackupBrowserCensus(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation, clock: Clock, processLockRoot: string,
   layout: Pick<ProfileBrowserClosure, "workerDirectory">) {
-  if (admission.checks.isFlatBackup()) return flatBackupBrowserCensus(admission.stateRoot, operation, clock, admission.flatBackupTiming());
+  if (admission.checks.isFlatBackup()) return flatBackupBrowserCensus(admission.stateRoot, operation, clock, admission.upgrade.flatBackupTiming());
   const owner = admission;
-  admission = owner.forStoppedMaintenance(operation);
+  admission = owner.stopped.forStoppedMaintenance(operation);
   let retain = false;
   try {
     const { custody, config } = stoppedBrowserFacts(admission, clock, processLockRoot);
@@ -264,7 +264,7 @@ function revalidateStoppedBackupClosure(closure: StoppedBackupClosure, admission
   const census = stoppedBackupBrowserCensus(admission, operation, issued.clock, issued.processLockRoot, issued.layout);
   if (census.identity !== issued.census.identity) {
     const original = issued.census;
-    if (!admission.checks.isFlatBackup() || admission.flatBackupTiming() === undefined || !("identities" in census) || !("identities" in original)
+    if (!admission.checks.isFlatBackup() || admission.upgrade.flatBackupTiming() === undefined || !("identities" in census) || !("identities" in original)
       || census.identities.some(row => !original.identities.some(prior => canonicalJsonStringify(row) === canonicalJsonStringify(prior)))
       || census.profiles.some(row => !original.profiles.some(prior => canonicalJsonStringify(row) === canonicalJsonStringify(prior)))) throw new StorageBackupClosureUnprovedError();
   }
@@ -276,7 +276,7 @@ function revalidateStoppedBackupClosure(closure: StoppedBackupClosure, admission
 export async function probeRestoreProfileBrowsersClosed(admission: RuntimeAdmission, processLockRoot: string,
   restore: OfflineMaintenanceOperation, clock: Clock, browserClosure: ProfileBrowserClosure): Promise<void> {
   const owner = admission;
-  admission = owner.forStoppedMaintenance(restore);
+  admission = owner.stopped.forStoppedMaintenance(restore);
   let retain = false;
   try {
     let custody: ReturnType<typeof AuthorityDatabase.stopped.readProfileRestoreBrowserInventory>;
@@ -421,7 +421,7 @@ function staleChromeVersionLink(path: string, profileDirectories: ReadonlySet<st
 
 export function enumerateProfileCredentialMembership<Custody extends CredentialMembershipCustody>(admission: RuntimeAdmission, custody: Custody, savedBrowserRoot: string, browserClosure: Pick<ProfileBrowserClosure, "workerDirectory">, ownedWriter?: Readonly<{ acquisitionId: string; pid: number }>, ownedCredentialStages: readonly string[] = []) {
   admission.assertLive();
-  const root = admission.stateRoot, flat = admission.profileMaintenanceSchemaVersion() === 6;
+  const root = admission.stateRoot, flat = admission.upgrade.profileMaintenanceSchemaVersion() === 6;
   if (admission.artifactRoot !== join(root, "artifacts")) throw new Error("profile-inventory-artifact-root-unavailable");
   const directory = join(root, "backups", "suspects");
   const suspects = !existsSync(directory) ? [] : readdirSync(directory).sort().map(name => {
@@ -536,7 +536,7 @@ function enumerateCredentialMembership<Custody extends CredentialMembershipCusto
 export function readStoppedProfileUpgradeInventory(input: Readonly<{
   machine: RuntimeAdmission; admission: RuntimeAdmission; clock: Clock; hostFacts: HostConfigFacts; browserClosure: ProfileBrowserClosure;
 }>) {
-  return readStoppedProfileInventory(input, input.admission.assertReadyStoppedProfileUpgradeOwner(input.machine));
+  return readStoppedProfileInventory(input, input.admission.upgrade.assertReadyStoppedProfileUpgradeOwner(input.machine));
 }
 export function readStoppedProfileLayoutInventory(input: Parameters<typeof readStoppedProfileUpgradeInventory>[0]) {
   return readStoppedProfileInventory(input, "layout");
@@ -544,8 +544,8 @@ export function readStoppedProfileLayoutInventory(input: Parameters<typeof readS
 function readStoppedProfileInventory(input: Parameters<typeof readStoppedProfileUpgradeInventory>[0], purpose: "manual" | "startup" | "layout") {
   const { machine, admission } = input;
   const assertOwner = () => {
-    if (purpose === "layout") admission.assertReadyStoppedProfileLayoutOwner(machine);
-    else if (admission.assertReadyStoppedProfileUpgradeOwner(machine) !== purpose) throw new Error("profile-stopped-upgrade-purpose-changed");
+    if (purpose === "layout") admission.upgrade.assertReadyStoppedProfileLayoutOwner(machine);
+    else if (admission.upgrade.assertReadyStoppedProfileUpgradeOwner(machine) !== purpose) throw new Error("profile-stopped-upgrade-purpose-changed");
   };
   assertOwner();
   const operation = machine.machine.maintenanceOperation();

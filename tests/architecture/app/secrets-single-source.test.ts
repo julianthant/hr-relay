@@ -5,14 +5,12 @@ import { describe, it } from "vitest";
 import { SETTINGS_CATALOG } from "../../../src/models/config/catalog.js";
 import { ENVIRONMENT_SOURCE_EXTENSIONS, inventoryEnvironmentAccesses, type EnvironmentAccessOccurrence } from "../runtime/helpers/environment-read-audit.js";
 import { auditCountAllowlist, gitVisibleFiles, REPO_ROOT, type CountAllowlist } from "../support/helpers/guard-files.js";
-import { auditSoleRunnerInvocation, packageDeclaredExternalProductionSources } from "../tooling/helpers/runner-invocation-audit.js";
-
-
+import { auditSoleRunnerInvocation } from "../tooling/helpers/runner-invocation-audit.js";
+import { packageDeclaredExternalProductionSources } from "../tooling/helpers/runner-source-discovery.js";
 
 const SECRET_OWNER = "src/models/config/secrets.ts";
 const CONFIG_OWNER_PREFIX = "src/models/config/";
 const APP_CONFIG_OWNER_PREFIX = "src/backend/app/config/";
-
 
 const ALLOWLIST: CountAllowlist = {};
 
@@ -24,7 +22,6 @@ const CREDENTIAL_KEYS: ReadonlySet<string> = new Set(
       .map(({ name }) => name)),
 );
 function isCredentialKey(key: string): boolean { return CREDENTIAL_KEYS.has(key); }
-
 
 export function auditSecretsSingleSource(
   occurrences: readonly EnvironmentAccessOccurrence[],
@@ -89,6 +86,27 @@ function runnerInvocationProductionSources(): readonly { readonly path: string; 
     ),
   ];
   return currentRunnerInvocationSources;
+}
+
+function assertPackedBootstrapInvocation(packedInvocation: string): void {
+  const bootstrap = readFileSync(join(REPO_ROOT, "src/backend/app/bootstrap/secure-env-bootstrap.ts"), "utf8")
+    .replace("await runCli(admission, () => {", `const cli = { runCli }; ${packedInvocation} await runCli(admission, () => {`);
+  assert.match(
+    auditSoleRunnerInvocation([
+      { path: "src/backend/app/bootstrap/secure-env-bootstrap.ts", content: bootstrap },
+      { path: "src/cli.ts", content: "export function runCli(): void {}" },
+      {
+        path: "scripts/verify/test-target-document-number.ts",
+        content: "export async function runTestTargetDocumentNumberSmoke(): Promise<number> { return 0; }",
+      },
+      {
+        path: "src/models/config/secrets.ts",
+        content: "export function assertNoMigratedEnvironmentKeys(): void {}",
+      },
+    ]).join("\n"),
+    /runCli must have one canonical dynamic import and one direct invocation/u,
+    packedInvocation,
+  );
 }
 
 describe("secrets single source", () => {
@@ -192,24 +210,7 @@ describe("secrets single source", () => {
       "const payload = { runCli: cli.runCli }; payload.runCli();",
       "const payload = [cli.runCli]; payload[0]();",
     ]) {
-      const bootstrap = readFileSync(join(REPO_ROOT, "src/backend/app/bootstrap/secure-env-bootstrap.ts"), "utf8")
-        .replace("await runCli(admission, () => {", `const cli = { runCli }; ${packedInvocation} await runCli(admission, () => {`);
-      assert.match(
-        auditSoleRunnerInvocation([
-          { path: "src/backend/app/bootstrap/secure-env-bootstrap.ts", content: bootstrap },
-          { path: "src/cli.ts", content: "export function runCli(): void {}" },
-          {
-            path: "scripts/verify/test-target-document-number.ts",
-            content: "export async function runTestTargetDocumentNumberSmoke(): Promise<number> { return 0; }",
-          },
-          {
-            path: "src/models/config/secrets.ts",
-            content: "export function assertNoMigratedEnvironmentKeys(): void {}",
-          },
-        ]).join("\n"),
-        /runCli must have one canonical dynamic import and one direct invocation/u,
-        packedInvocation,
-      );
+      assertPackedBootstrapInvocation(packedInvocation);
     }
   });
 
@@ -219,24 +220,7 @@ describe("secrets single source", () => {
       "const payload = [cli.runCli]; const [invoke] = payload; invoke();",
       "const runtimeKey = String(Date.now()); const payload = { [runtimeKey]: cli.runCli }; const { invoke } = payload; invoke();",
     ]) {
-      const bootstrap = readFileSync(join(REPO_ROOT, "src/backend/app/bootstrap/secure-env-bootstrap.ts"), "utf8")
-        .replace("await runCli(admission, () => {", `const cli = { runCli }; ${packedInvocation} await runCli(admission, () => {`);
-      assert.match(
-        auditSoleRunnerInvocation([
-          { path: "src/backend/app/bootstrap/secure-env-bootstrap.ts", content: bootstrap },
-          { path: "src/cli.ts", content: "export function runCli(): void {}" },
-          {
-            path: "scripts/verify/test-target-document-number.ts",
-            content: "export async function runTestTargetDocumentNumberSmoke(): Promise<number> { return 0; }",
-          },
-          {
-            path: "src/models/config/secrets.ts",
-            content: "export function assertNoMigratedEnvironmentKeys(): void {}",
-          },
-        ]).join("\n"),
-        /runCli must have one canonical dynamic import and one direct invocation/u,
-        packedInvocation,
-      );
+      assertPackedBootstrapInvocation(packedInvocation);
     }
   });
 
@@ -247,208 +231,6 @@ describe("secrets single source", () => {
         .map(({ path }) => path),
       ["vite.dashboard.config.ts"],
     );
-  });
-
-  it("includes each package-declared Vite config outside src/scripts in runner admission enforcement", () => {
-    const sources = [
-      {
-        path: "vite.dashboard.config.ts",
-        content: 'void (await import("./src/cli.js")).runCli();',
-      },
-      { path: "src/cli.ts", content: "export function runCli(): void {}" },
-      {
-        path: "scripts/verify/test-target-document-number.ts",
-        content: "export async function runTestTargetDocumentNumberSmoke(): Promise<number> { return 0; }",
-      },
-    ];
-    assert.match(
-      auditSoleRunnerInvocation(sources).join("\n"),
-      /vite\.dashboard\.config\.ts:1: admitted runner is reachable outside src\/backend\/app\/bootstrap\/secure-env-bootstrap\.ts/u,
-    );
-  });
-
-  it("scans the static local import and re-export closure of each external Vite config", () => {
-    const files: Readonly<Record<string, string>> = {
-      "vite.dashboard.config.ts": [
-        'import { defineConfig } from "vite";',
-        'import { config } from "./vite-support/config-helper.js";',
-        "export default defineConfig(config);",
-      ].join("\n"),
-      "vite-support/config-helper.ts": [
-        'export { config } from "./nested-config.js";',
-      ].join("\n"),
-      "vite-support/nested-config.ts": [
-        'import { runCli } from "../src/cli.js";',
-        "export const config = runCli();",
-      ].join("\n"),
-      "src/cli.ts": "export function runCli(): void {}",
-    };
-    const reads: string[] = [];
-    const sources = packageDeclaredExternalProductionSources(
-      { web: "vite --config vite.dashboard.config.ts" },
-      (path) => {
-        reads.push(path);
-        const content = files[path];
-        if (content === undefined) throw new Error("ENOENT");
-        return content;
-      },
-    );
-
-    assert.deepEqual(
-      sources.map(({ path }) => path),
-      [
-        "vite.dashboard.config.ts",
-        "vite-support/config-helper.ts",
-        "vite-support/nested-config.ts",
-        "src/cli.ts",
-      ],
-    );
-    assert.equal(reads.includes("vite"), false, "package dependencies are intentionally outside the local closure");
-    assert.match(
-      auditSoleRunnerInvocation(sources).join("\n"),
-      /vite-support\/nested-config\.ts:1: admitted runner is reachable outside src\/backend\/app\/bootstrap\/secure-env-bootstrap\.ts/u,
-    );
-  });
-
-  it("reads helpers behind computed local imports in package-declared Vite configs", () => {
-    const files: Readonly<Record<string, string>> = {
-      "vite.dashboard.config.ts": [
-        'const prefix = "./vite-support/";',
-        'const specifier = prefix + "nested-config.js";',
-        "export default (await import(specifier)).default;",
-      ].join("\n"),
-      "vite-support/nested-config.ts": "export default {};",
-    };
-    const reads: string[] = [];
-    packageDeclaredExternalProductionSources(
-      { web: "vite --config vite.dashboard.config.ts" },
-      (path) => {
-        reads.push(path);
-        const content = files[path];
-        if (content === undefined) throw new Error("ENOENT");
-        return content;
-      },
-    );
-
-    assert.deepEqual(reads, ["vite.dashboard.config.ts", "vite-support/nested-config.ts"]);
-  });
-
-  it("scans CommonJS and TypeScript import-equals requires from cts Vite configs", () => {
-    const files: Readonly<Record<string, string>> = {
-      "vite.dashboard.config.cts": [
-        'import helper = require("./vite-support/config-helper.cjs");',
-        "export = helper;",
-      ].join("\n"),
-      "vite-support/config-helper.cts": [
-        'const nested = require("./nested-config.cjs");',
-        "export = nested;",
-      ].join("\n"),
-      "vite-support/nested-config.cts": [
-        'import { runCli } from "../src/cli.js";',
-        "export const config = runCli();",
-      ].join("\n"),
-      "src/cli.ts": "export function runCli(): void {}",
-    };
-    const sources = packageDeclaredExternalProductionSources(
-      { web: "vite --config vite.dashboard.config.cts" },
-      (path) => {
-        const content = files[path];
-        if (content === undefined) throw new Error("ENOENT");
-        return content;
-      },
-    );
-
-    assert.deepEqual(
-      sources.map(({ path }) => path),
-      [
-        "vite.dashboard.config.cts",
-        "vite-support/config-helper.cts",
-        "vite-support/nested-config.cts",
-        "src/cli.ts",
-      ],
-    );
-    assert.match(
-      auditSoleRunnerInvocation(sources).join("\n"),
-      /vite-support\/nested-config\.cts:1: admitted runner is reachable outside src\/backend\/app\/bootstrap\/secure-env-bootstrap\.ts/u,
-    );
-  });
-
-  it("admits a path-invoked Vite binary as the package script executable", () => {
-    const sources = packageDeclaredExternalProductionSources(
-      { web: "./node_modules/.bin/vite --config vite.dashboard.config.ts" },
-      (path) => {
-        if (path === "vite.dashboard.config.ts") return "export default {};";
-        throw new Error("ENOENT");
-      },
-    );
-
-    assert.deepEqual(sources.map(({ path }) => path), ["vite.dashboard.config.ts"]);
-  });
-
-  it("refuses package scripts with unresolved executable config paths", () => {
-    assert.throws(
-      () => packageDeclaredExternalProductionSources(
-        { web: "vite --config missing.dashboard.config.ts" },
-        () => { throw new Error("ENOENT"); },
-      ),
-      /package-declared executable source missing\.dashboard\.config\.ts could not be read: ENOENT/u,
-    );
-    assert.throws(
-      () => packageDeclaredExternalProductionSources(
-        { web: "vite --config $VITE_CONFIG" },
-        () => "",
-      ),
-      /cannot statically resolve/u,
-    );
-  });
-
-  it("refuses unresolved, escaping, and unbounded local config closures", () => {
-    assert.throws(
-      () => packageDeclaredExternalProductionSources(
-        { web: "vite --config vite.dashboard.config.ts" },
-        (path) => {
-          if (path === "vite.dashboard.config.ts") return 'import "./missing-helper.js";';
-          throw new Error("ENOENT");
-        },
-      ),
-      /vite\.dashboard\.config\.ts has unresolved local import "\.\/missing-helper\.js"/u,
-    );
-    assert.throws(
-      () => packageDeclaredExternalProductionSources(
-        { web: "vite --config vite.dashboard.config.ts" },
-        (path) => path === "vite.dashboard.config.ts" ? 'export * from "../outside.ts";' : "",
-      ),
-      /imports outside the repository/u,
-    );
-    assert.throws(
-      () => packageDeclaredExternalProductionSources(
-        { web: "vite --config module-0.ts" },
-        (path) => {
-          const match = /^module-(\d+)\.ts$/u.exec(path);
-          if (match === null) throw new Error("ENOENT");
-          const index = Number(match[1]);
-          return index < 256 ? `import "./module-${String(index + 1)}.js";` : "export {};";
-        },
-      ),
-      /exceeds 256 files/u,
-    );
-  });
-
-  it("refuses executable shell segments chained after an admitted Vite command", () => {
-    for (const command of [
-      "vite --config vite.dashboard.config.ts && tsx scripts/bypass.ts",
-      "vite --config vite.dashboard.config.ts ; tsx scripts/bypass.ts",
-      "vite --config vite.dashboard.config.ts | tsx scripts/bypass.ts",
-    ]) {
-      assert.throws(
-        () => packageDeclaredExternalProductionSources(
-          { web: command },
-          () => "export default {};",
-        ),
-        /executable shell chain/u,
-        command,
-      );
-    }
   });
 
   it("ignores runner-shaped strings, comments, and type-only imports", () => {
@@ -475,8 +257,6 @@ describe("secrets single source", () => {
     assert.equal(files.length > 0, true, "src resolved zero scannable source files");
     assert.equal(files.includes(SECRET_OWNER), true, `${SECRET_OWNER} is missing from the scan set`);
 
-    // Non-vacuity for the SCANNER, not just the tree: if the AST walker silently
-    // stopped resolving `process.env`, an all-clean result would be a false pass.
     const owner = rebuildOccurrences().filter(({ path }) => path === SECRET_OWNER);
     assert.equal(owner.length > 0, true, `${SECRET_OWNER} reads no environment; the access scanner is not resolving reads`);
   });
