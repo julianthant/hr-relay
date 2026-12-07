@@ -1714,7 +1714,6 @@
     "tests/perf/storage-read-benchmark.ts": 1,
     "tests/rules/commands/commands.integration.test.ts": 1,
     "tests/rules/time/timecard-period.test.ts": 1,
-    "tests/scripts/test/ci-files.workflow.test.ts": 2,
     "tests/smoke/dashboard-skeletons.smoke.ts": 1,
     "tests/support/fixtures/child-execution-workflows.ts": 1,
     "tests/support/fixtures/dashboard/activity-sample.ts": 1,
