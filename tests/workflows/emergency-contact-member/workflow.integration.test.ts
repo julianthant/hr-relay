@@ -164,6 +164,22 @@ it("emergency-contact/exact-existing-effect — uses actual protected presence a
   assert.ok(f.ports.every(port => !port.actions.some(action => /^(fill|demote|add)/u.test(action))));
   f.assertNoWrites();
 });
+it("previews Save and filing for an existing primary whose saved country is absent from the approved form", async () => {
+  assert.ok(desired.address.kind === "explicit");
+  assert.equal(desired.address.fields.country, null);
+  const f = await memberFixture({ rows: [{
+    rowIndex: 0, name: desired.name, relationship: desired.relationship, primary: true, phone: desired.phone ?? "",
+    sameAddressAsEmployee: false, address: { ...desired.address.fields, country: "USA" },
+  }] });
+  assert.deepEqual(f.failures.map(failure => ({ code: failure.code, node: failure.nodeId })), []);
+  const preview = f.preview();
+  const step = preview.steps.find(entry => entry.state === "transaction-preview");
+  assert.ok(step?.state === "transaction-preview");
+  assert.equal(step.preview.outcome.state, "already-present");
+  assert.deepEqual(preview.steps.filter(entry => entry.state === "delegation-preview").map(entry => entry.nodeId), ["onbase-filing"]);
+  assert.ok(f.ports.every(port => !port.actions.some(action => /^(fill|demote|add)/u.test(action))));
+  f.assertNoWrites();
+});
 it("emergency-contact/conflict-refused — refuses multiple primaries before preparation", async () => {
   const rows = UcpathContactPageSnapshotSchema.parse(fixture.page).rows;
   rows[1] = { ...rows[0], rowIndex: 1, name: "Another Primary" };
