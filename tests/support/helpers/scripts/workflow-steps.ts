@@ -1,0 +1,123 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { runInNewContext } from "node:vm";
+import { expect } from "vitest";
+import { ciPlanSchema, createCiPlan } from "../../../../scripts/test/ci-plan.js";
+import type { CiPlan } from "../../../../scripts/test/ci-plan.js";
+
+export const load = (name: string) => readFileSync(new URL(`../../../../.github/workflows/${name}.yml`, import.meta.url), "utf8");
+export const workflowSources = {
+  development: load("development"),
+  full: load("full"),
+  pr: load("pr"),
+  staging: load("staging"),
+  production: load("production"),
+  checks: load("checks"),
+};
+export const filters = { shared: "true", unit: "false", integration: "false", architecture: "false", smoke: "false" };
+const none = { core: false, shardCount: 0, shards: [] as string[][] };
+export const planFor = (workflow: "fast" | "portable" | "release", extra: Record<string, unknown> = {}) => createCiPlan({
+  workflow, event: "pull_request", base: workflow === "fast" ? "development" : workflow === "portable" ? "staging" : "main",
+  head: workflow === "fast" ? "task/ci/test" : workflow === "portable" ? "development" : "hotfix/x", draft: false, filters,
+  ...(workflow === "fast" ? { affected: none } : {}), ...extra,
+});
+export const portableResults = { changes: { result: "success" }, lint: { result: "success" }, static: { result: "success" }, privacy: { result: "success" },
+  ubuntu: { result: "success" }, integration: { result: "success" }, architecture: { result: "success" },
+  perf: { result: "success" }, smoke: { result: "success" } };
+export const releaseResults = { ...portableResults, macos: { result: "success" },
+  "unit-proofs": { result: "success" } };
+
+export function job(workflow: string, name: string): string {
+  const body = workflow.split(`\n  ${name}:\n`)[1]?.split(/\n {2}[\w-]+:\n/u)[0];
+  assert.ok(body, `Missing workflow job ${name}`);
+  return body;
+}
+export const jobNames = (workflow: string) => [...(workflow.split("\njobs:\n")[1] ?? "").matchAll(/^ {2}([\w-]+):$/gmu)].map(match => match[1]);
+
+export function expression(value: string, needs: unknown, context: Record<string, unknown>, kind = "portable"): unknown {
+  return runInNewContext(value.replace(/\$\{\{(.*?)\}\}/gu, "$1").replaceAll("needs.*.result", "Object.values(needs).map(need => need.result)").replace(/\.([\w]+-[\w-]+)/gu, '["$1"]'), {
+    needs, github: context, inputs: { kind }, fromJSON: JSON.parse, toJSON: JSON.stringify, always: () => true, cancelled: () => false,
+    contains: (items: unknown[], item: string) => items.includes(item),
+    startsWith: (value: string, prefix: string) => value.startsWith(prefix),
+  });
+}
+
+type SummaryInputs = {
+  outcomes: Record<string, { result: string; outputs?: Record<string, string> }>;
+  context?: Record<string, unknown>;
+};
+
+export function summary(workflow: string, name: string, plan: CiPlan, inputs: SummaryInputs): string {
+  const { outcomes, context = { event_name: "pull_request", head_ref: "staging" } } = inputs;
+  const skipped = { result: "skipped" };
+  const needs = { macos: skipped, "unit-proofs": skipped, ...outcomes, changes: { ...outcomes.changes, outputs: { plan: JSON.stringify(plan) } } };
+  const body = job(workflow, name);
+  const condition = body.match(/^ {4}if: (.+)$/mu)?.[1];
+  assert.ok(condition);
+  if (!expression(condition, needs, context, plan.workflow)) return "skipped";
+  const proof = body.split("\n      - name: Require every fast proof\n")[1] ?? body;
+  const env = Object.fromEntries([...proof.matchAll(/^ {10}([A-Z_]+): (.+)$/gmu)].map(([, key, value]) => [key,
+    value.replace(/\$\{\{(.*?)\}\}/gu, (_, code: string) => String(expression(code, needs, context, plan.workflow))) ]));
+  const verify = [...proof.matchAll(/^ {8}run: (.+)$/gmu)].map((match) => match[1]).find((line) => line.includes("ci-plan.ts verify"));
+  const script = verify
+    ?? proof.match(/^ {8}run: \|\n((?: {10}[^\n]*\n|\n)+)/mu)?.[1]
+    ?? body.match(/^ {8}run: (.+)$/mu)?.[1] ?? body.match(/^ {6}- run: (.+)$/mu)?.[1];
+  assert.ok(script);
+  const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
+    env: { ...process.env, ...env }, encoding: "utf8",
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.signal).toBeNull();
+  return result.status === 0 ? "success" : "failure";
+}
+
+type AdapterRefs = { base?: string; head?: string; draft?: boolean; affected?: typeof none };
+
+export function selectUsingAdapter(kind: "fast" | "portable" | "release" | "full", event: string, refs: AdapterRefs, selectedFilters: Record<string, string>): CiPlan {
+  const { base = "", head = "", draft = false, affected = none } = refs;
+  const outputs: Record<string, string> = {};
+  runInNewContext(githubScript("select"), {
+    require: () => ({ execFileSync: (_node: string, args: string[]) => JSON.stringify(createCiPlan(JSON.parse(args[4] ?? ""))) }),
+    context: { eventName: event, ref: `refs/heads/${head || "main"}`, payload: event === "pull_request" ? { pull_request: { base: { ref: base }, head: { ref: head }, draft } } : {} },
+    process: { env: { FILTERS: JSON.stringify(selectedFilters), KIND: kind, ...(kind === "fast" ? { AFFECTED: JSON.stringify(affected) } : {}) } },
+    core: { setOutput: (key: string, value: string) => { outputs[key] = value; } },
+  });
+  expect(Object.keys(outputs)).toEqual(["plan"]);
+  return ciPlanSchema.parse(JSON.parse(outputs.plan));
+}
+
+export function publication(workflow: string, plan: CiPlan, outcomes: Record<string, { result: string }>): string {
+  const source = job(workflow, "unit").match(/ {8}id: publish[\s\S]*? {8}run: \|\n((?: {10}[^\n]*\n|\n)+)/u)?.[1];
+  assert.ok(source, "unit must run the shipped publication decision");
+  const directory = mkdtempSync(join(tmpdir(), "relay-ci-publish-"));
+  const output = join(directory, "github-output");
+  try {
+    const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", source.replace(/^ {10}/gmu, "")], {
+      env: { ...process.env, PLAN: JSON.stringify(plan), RESULTS: JSON.stringify(outcomes), GITHUB_OUTPUT: output },
+      encoding: "utf8",
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(0);
+    return readFileSync(output, "utf8");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+export function uploadGate(workflow: string, upload: string, succeeded: boolean): boolean {
+  const step = job(workflow, "unit").split("\n      - uses: actions/upload-artifact@v7\n").find((part) => part.includes("name: ci-timings"));
+  assert.ok(step, "unit must upload ci-timings");
+  const condition = step.match(/^ {8}if: (.+)$/mu)?.[1];
+  assert.ok(condition);
+  const code = condition.replace(/^\$\{\{\s*/u, "").replace(/\s*\}\}$/u, "");
+  return Boolean(runInNewContext(code, { success: () => succeeded, steps: { publish: { outputs: { upload } } } }));
+}
+
+export function githubScript(id: "select" | "timings"): string {
+  const source = job(workflowSources.checks, "changes").match(new RegExp(` {8}id: ${id}[\\s\\S]*? {10}script: \\|\\n((?: {12}[^\\n]*\\n|\\n)+)`, "u"))?.[1];
+  assert.ok(source);
+  return source.replace(/^ {12}/gmu, "");
+}
