@@ -159,8 +159,16 @@ function pack(files: readonly string[], durations: Readonly<Record<string, numbe
   return shards;
 }
 
+function readDurations(root: string): Readonly<Record<string, number>> {
+  return durationsSchema.parse(JSON.parse(readFileSync(join(root, "scripts/test/ci-durations.json"), "utf8")));
+}
+
+export function planPastCap(root: string, base: string, head: string): string[][] {
+  return pack(createAffectedTestsPlanner(root)(base, head).pastCap, readDurations(root));
+}
+
 export function createAffectedTestsPlanner(root: string): (base: string, head: string, limit?: number) => AffectedTestsPlan {
-  const durations = durationsSchema.parse(JSON.parse(readFileSync(join(root, "scripts/test/ci-durations.json"), "utf8")));
+  const durations = readDurations(root);
   const parsedBlobs = new Map<string, readonly string[]>();
   const git = (args: string[], input?: string) =>
     execFileSync("git", args, { cwd: root, input, maxBuffer: 128 * 1024 * 1024 });
@@ -279,8 +287,10 @@ export function createAffectedTestsPlanner(root: string): (base: string, head: s
 
 if (isDirectExecution(import.meta.url)) {
   const [base, head, ...extra] = process.argv.slice(2);
-  if (!base || !head || extra.length > 0) {
-    throw new Error("Usage: affected-tests <base-ref> <head-ref>");
+  const pastCap = extra.length === 1 && extra[0] === "--past-cap";
+  if (!base || !head || (extra.length > 0 && !pastCap)) {
+    throw new Error("Usage: affected-tests <base-ref> <head-ref> [--past-cap]");
   }
-  process.stdout.write(JSON.stringify(createAffectedTestsPlanner(process.cwd())(base, head)) + "\n");
+  const output = pastCap ? planPastCap(process.cwd(), base, head) : createAffectedTestsPlanner(process.cwd())(base, head);
+  process.stdout.write(JSON.stringify(output) + "\n");
 }

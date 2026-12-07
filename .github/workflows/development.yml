@@ -4,7 +4,8 @@ run-name: ${{ github.ref_name }}
 
 on:
   push:
-    branches: ['task/**', 'feasibility/**']
+    branches: [development, 'task/**', 'feasibility/**']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -12,18 +13,19 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}${{ github.ref_name == 'development' && format('-{0}', github.sha) || '' }}
   cancel-in-progress: true
 
 jobs:
   checks:
+    if: github.event_name == 'push' && github.ref_name != 'development'
     uses: ./.github/workflows/checks.yml
     with:
       kind: ${{ startsWith(github.ref_name, 'feasibility/') && 'feasibility' || 'fast' }}
 
   docs:
     name: docs
-    if: startsWith(github.ref_name, 'task/')
+    if: github.event_name == 'push' && startsWith(github.ref_name, 'task/')
     runs-on: ubuntu-slim
     timeout-minutes: 10
     steps:
@@ -39,7 +41,7 @@ jobs:
         run: npm run docs:check
 
   package-paths:
-    if: startsWith(github.ref_name, 'task/')
+    if: github.event_name == 'push' && startsWith(github.ref_name, 'task/')
     runs-on: ubuntu-slim
     outputs:
       changed: ${{ steps.filter.outputs.packaging }}
@@ -131,7 +133,7 @@ jobs:
   development:
     name: ${{ startsWith(github.ref_name, 'task/') && 'development' || 'Task branch gate' }}
     needs: [checks, docs, package-paths, mac-package, mac-update-pair]
-    if: ${{ !cancelled() && startsWith(github.ref_name, 'task/') }}
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref_name, 'task/') }}
     runs-on: ubuntu-slim
     steps:
       - name: Require the docs check
@@ -163,3 +165,133 @@ jobs:
             true:success:success | false:skipped:skipped) ;;
             *) echo "::error::Expected a passing macOS package proof for packaging changes"; exit 1 ;;
           esac
+
+  past-cap-plan:
+    name: past-cap plan
+    if: github.ref_name == 'development' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          base=HEAD^1
+          if [ "$EVENT" = workflow_dispatch ]; then base=$(git merge-base origin/development HEAD); fi
+          shards=$(node --import tsx scripts/test/affected-tests.ts "$base" HEAD --past-cap)
+          matrix=$(jq -c '. as $s | {include: [range(0; length) as $i | {shard: ($i + 1), shards: ($s | length), files: $s[$i]}]}' <<< "$shards")
+          count=$(jq 'length' <<< "$shards")
+          echo "$count past-cap shards"
+          if [ "$count" -gt 0 ]; then echo "matrix=$matrix" >> "$GITHUB_OUTPUT"; fi
+
+  past-cap:
+    name: past-cap ${{ matrix.shard }}/${{ matrix.shards }}
+    needs: past-cap-plan
+    if: needs.past-cap-plan.outputs.matrix != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      RELAY_TEST_RAM_MB: "2048"
+      RELAY_TEST_TIME_SCALE: "2.5"
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.past-cap-plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-${{ runner.arch }}-playwright-chromium-${{ hashFiles('package-lock.json') }}
+      - name: Install Chromium
+        run: npx playwright install chromium
+      - run: npm run web:build
+      - name: Set test temp directory
+        run: |
+          dir=$(mktemp -d /dev/shm/relay-tmp.XXXXXX)
+          printf 'TMPDIR=%s\nTEMP=%s\nTMP=%s\n' "$dir" "$dir" "$dir" >> "$GITHUB_ENV"
+      - name: Past-cap integration tests
+        env:
+          FILES: ${{ toJSON(matrix.files) }}
+          REPORT: ${{ runner.temp }}/past-cap-report.json
+        run: |
+          mapfile -t files < <(node -e 'for (const file of JSON.parse(process.env.FILES)) console.log(file)')
+          npm run test:integration -- "${files[@]}" --reporter=verbose --reporter=json --outputFile.json="$REPORT" --maxWorkers=3
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: past-cap-report-${{ matrix.shard }}
+          path: ${{ runner.temp }}/past-cap-report.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  past-cap-bugs:
+    name: past-cap bugs
+    needs: past-cap
+    if: ${{ !cancelled() && needs.past-cap.result == 'failure' }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: past-cap-report-*
+          path: reports
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const { execFileSync } = require('node:child_process');
+            const { readdirSync, readFileSync } = require('node:fs');
+            const root = process.env.GITHUB_WORKSPACE;
+            const reports = readdirSync('reports', { recursive: true })
+              .filter(name => name.endsWith('.json')).map(name => JSON.parse(readFileSync(`reports/${name}`, 'utf8')));
+            const failures = JSON.parse(execFileSync('node', [
+              '--import', 'tsx', 'scripts/test/ci-plan.ts', 'past-cap-failures', JSON.stringify({ root, reports }),
+            ], { encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 }));
+            if (failures.length === 0) core.setFailed('Past-cap tests failed without a failed test report.');
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            for (const { file, message } of failures) {
+              const title = `ci / past-cap: ${file}`;
+              const open = await github.rest.search.issuesAndPullRequests({
+                q: `repo:${context.repo.owner}/${context.repo.repo} is:issue is:open in:title "${file}"`,
+              });
+              if (open.data.items.some(issue => issue.title === title)) {
+                core.info(`Bug already open for ${file}`);
+                continue;
+              }
+              const created = await github.rest.issues.create({
+                ...context.repo, title, type: 'Bug',
+                body: [
+                  `Outcome: ${file} passes on development.`,
+                  `Evidence: it failed in the past-cap run ${runUrl} on ${context.sha}, which the task run did not cover.`,
+                  '', '```', message.slice(0, 4000), '```',
+                ].join('\n'),
+              });
+              core.info(`Filed ${created.data.html_url}`);
+            }

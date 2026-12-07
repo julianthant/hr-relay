@@ -14,7 +14,7 @@ assert.ok(pair, "Missing macOS update pair job");
 it("selects the macOS package proof only for packaging paths on task pushes", () => {
   const paths = workflow.match(/^ {2}package-paths:\n([\s\S]+?)^ {2}mac-package:\n/mu)?.[1];
   assert.ok(paths, "Missing package path job");
-  expect(paths).toContain("if: startsWith(github.ref_name, 'task/')");
+  expect(paths).toContain("if: github.event_name == 'push' && startsWith(github.ref_name, 'task/')");
   expect(paths).toContain("base: development");
   expect(paths).toContain("changed: ${{ steps.filter.outputs.packaging }}");
   const filter = paths.match(/^ {12}packaging:\n((?: {14}- '[^'\n]+'\n)+)/mu)?.[1];

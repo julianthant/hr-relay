@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { createCiPlan, hasTimingArtifact, publishTimings, registeredTimingWorkflows, timingRunIds, verifyCiResults, verifyProofs, verifyUnitProof } from "../../../scripts/test/ci-plan.js";
+import { createCiPlan, hasTimingArtifact, pastCapFailures, publishTimings, registeredTimingWorkflows, timingRunIds, verifyCiResults, verifyProofs, verifyUnitProof } from "../../../scripts/test/ci-plan.js";
 
 const filters = { shared: "true", unit: "false", integration: "false", architecture: "false", smoke: "false" };
 const none = { core: false, shardCount: 0, shards: [] };
@@ -288,5 +288,21 @@ describe("registered CI timing history", () => {
     expect(() => timingRunIds({ currentRunId: 9, runs: [{ id: 1, created_at: "invalid", conclusion: "success" }] })).toThrow();
     expect(() => timingRunIds({ currentRunId: 9, runs: [{ id: 1, created_at: "2026-11-03T00:00:00Z", conclusion: "failure" }] })).toThrow();
     expect(() => hasTimingArtifact([{ name: "ci-timings" }])).toThrow();
+  });
+});
+
+describe("past-cap failures", () => {
+  it("names each non-passing test file once, relative to the root", () => {
+    const report = (...results: [string, string, string?][]) => ({
+      testResults: results.map(([name, status, message]) => ({ name, status, ...(message ? { message } : {}) })),
+    });
+    expect(pastCapFailures({ root: "/work", reports: [
+      report(["/work/tests/b.integration.test.ts", "failed", "boom"], ["/work/tests/ok.integration.test.ts", "passed"]),
+      report(["/work/tests/a.integration.test.ts", "failed"], ["/work/tests/b.integration.test.ts", "failed", "again"]),
+    ] })).toEqual([
+      { file: "tests/a.integration.test.ts", message: "" },
+      { file: "tests/b.integration.test.ts", message: "again" },
+    ]);
+    expect(pastCapFailures({ root: "/work", reports: [report(["/work/tests/ok.integration.test.ts", "passed"])] })).toEqual([]);
   });
 });

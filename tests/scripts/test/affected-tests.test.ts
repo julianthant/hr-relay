@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createAffectedTestsPlanner } from "../../../scripts/test/affected-tests.js";
+import { createAffectedTestsPlanner, planPastCap } from "../../../scripts/test/affected-tests.js";
 
 const roots: string[] = [];
 const nothingOmitted = { pastCap: [], excluded: [] };
@@ -299,3 +299,19 @@ describe("affected integration tests", () => {
     expect(createAffectedTestsPlanner(root)(base, head).shards).toEqual([["tests/changed.integration.test.ts"]]);
   });
 });
+
+describe("past-cap shards", () => {
+  it("packs only the tests beyond the eight scheduled shards", () => {
+    const { root, write, commit } = fixture({ "tests/a.integration.test.ts": 150 });
+    write("src/source.ts", "export const value = 1;");
+    const name = (letter: string) => `tests/${letter}.integration.test.ts`;
+    for (const letter of "abcdefghijklmnopqr") write(name(letter), 'import "../src/source.js";');
+    const base = commit();
+    write("src/source.ts", "export const value = 2;");
+    const head = commit();
+
+    expect(planPastCap(root, base, head)).toEqual([["q", "r"].map(name)]);
+    expect(planPastCap(root, head, head)).toEqual([]);
+  });
+});
+
