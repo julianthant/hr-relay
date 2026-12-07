@@ -48,7 +48,7 @@ bindWorkflowDelegationTargets([heldFilingMember.descriptor, onbaseModule.descrip
 const facts = ["Example, Avery", "Example, Blake"].map((employeeName, index) => ({ employeeName, contactName: `Original Contact ${String(index)}`, correctedContactName: `Released Contact ${String(index)}` }));
 const SqliteTableSchema = z.object({ name: z.string(), sql: z.string().nullable() });
 const SqliteColumnSchema = z.object({ name: z.string(), type: z.string() });
-type RetryOptions = Readonly<{ memberDefinition?: typeof contactSaveMember; dryRun?: boolean; failures?: number; /** OnBase session opens that fail while the template is built: the first saved person then waits on a failed filing. */ filingFailures?: number; failApprovedRecordOnce?: boolean; onFencedSave?: () => void; secondMemberAlreadyPresent?: boolean; rosterSheets?: "conflicting" }>;
+type RetryOptions = Readonly<{ memberDefinition?: typeof contactSaveMember; dryRun?: boolean; failures?: number; filingFailures?: number; failApprovedRecordOnce?: boolean; onFencedSave?: () => void; secondMemberAlreadyPresent?: boolean; rosterSheets?: "conflicting" }>;
 const MemberStageSeedSchema = z.strictObject({
   ticks: z.number(), approvedReadFailed: z.boolean(), failuresRemaining: z.number(), failAfterSave: z.boolean(),
   snapshotReads: z.number(), recordReads: z.number(), wall: z.string(), monotonic: z.number(), mintedIds: z.int().nonnegative(),
@@ -82,7 +82,6 @@ function replaceBytes(bytes: Buffer, from: string, to: string) {
   chunks.push(bytes.subarray(start));
   return Buffer.concat(chunks);
 }
-// shortcut: prefix rewrite of text files plus sqlite text, upgrade if a copied profile stores this path in a blob or fingerprint
 function retargetWorkspace(root: string, from: string, to: string, dbRelative: string) {
   const databasePath = join(root, dbRelative);
   const pending = [root];
@@ -284,7 +283,6 @@ export function createEmergencyContactRetryWorld() {
     const ids = sequentialIdFactory("b");
     const f = await (startSteps === undefined ? world : starts).fixture({ ids, coordinator: true, member: live.member, approvedStore: live.accountingStore, documentBytes: live.filing.bytes,
       dryRun, rosterSheets: options.rosterSheets,
-      // Omission cases supply identities at review while retaining the source-page evidence for Queue.
       ...(startSteps === undefined ? { reviewedPages: facts } : { startSteps }),
       onHarness: ({ authority }) => {
         live.clock.current = authority.clock;
@@ -308,13 +306,12 @@ export function createEmergencyContactRetryWorld() {
       const rows = UcpathContactPageSnapshotSchema.parse(fixture.page).rows;
       rows[0] = { ...rows[0], primary: false };
       rows[1] = { rowIndex: 1, name: desired.name, relationship: desired.relationship, primary: true, phone: desired.phone ?? "",
-        sameAddressAsEmployee: false, address: desired.address.kind === "explicit" ? desired.address.fields : null };
+        sameAddressAsEmployee: false, address: desired.address.kind === "explicit" ? { ...desired.address.fields, country: "United States" } : null };
       live.persistence.set(input.emplId, createDeterministicContactPersistence(UcpathContactPageSnapshotSchema.parse({ ...fixture.page,
         displayedEid: input.emplId, displayedName: input.expectedName, rows }), live.now));
     }
     const interrupted = await f.canonical.execute(f.parentRun, new AbortController().signal);
     assert.equal(interrupted.run?.lifecycle.state, "queued", "a terminal failed sibling requeues the allow-partial parent");
-    // A saved member waits on its OnBase filing child; settle every member before the template is captured.
     const memberActive = () => f.database.authority.runs.listChildren(f.parentRun.envelope.runId)
       .some(child => child.envelope.workflow === "emergency-contact-member" && child.lifecycle.state !== "terminal"
         && f.database.authority.dependencies.waitState(child.envelope.runId)?.state !== "blocked");
@@ -331,7 +328,6 @@ export function createEmergencyContactRetryWorld() {
       type, source: "run-detail" as const, requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(),
       target: { runId: run.envelope.runId, expectedVersion: run.version } });
     const children = () => f.database.authority.runs.listChildren(f.parentRun.envelope.runId).filter(run => run.envelope.workflow === "emergency-contact-member");
-    // A member step includes its OnBase filing: the yield, the filing child and the member's re-entry.
     const step: typeof f.canonical.step = async (root, signal) => {
       const executed = await f.canonical.step(root, signal);
       if (executed.run.envelope.workflow !== "emergency-contact-member" || executed.outcome.state !== "yielded-delegation") return executed;

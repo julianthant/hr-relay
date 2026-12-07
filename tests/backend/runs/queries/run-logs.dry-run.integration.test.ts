@@ -6,9 +6,15 @@ import { createOperatorProjection } from "../../../../src/backend/app/compositio
 import { createOperatorRunDetail } from "../../../../src/backend/app/composition/dashboard/run-detail.js";
 import { buildRunLogsSection } from "../../../../src/backend/runs/queries/run-logs.js";
 import { createOcrReviewWorld } from "../../../support/helpers/backend/ocr-review-world.js";
+import { makeWorld } from "../../../support/helpers/backend/dashboard-harness.js";
+import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { createDryRunPreviewResultTestWorld } from "../../../support/helpers/backend/dry-run-preview-result-world.js";
+import { WRITE_FIXTURE_RUN_ID, writeFixtureDescriptor } from "../../../support/fixtures/write-sequencer-fixtures.js";
 
 const world = createOcrReviewWorld();
 afterEach(world.cleanup);
+const previewWorld = createDryRunPreviewResultTestWorld();
+afterEach(previewWorld.cleanup);
 
 it("retains cancelled preview unavailability while a cancelled read-only child stays an ordinary read", async () => {
   const f = await world.fixture({ coordinator: true, dryRun: true, record: true });
@@ -37,4 +43,25 @@ it("retains cancelled preview unavailability while a cancelled read-only child s
     assert.deepEqual(f.database.authority.writeIntents.countDryRunEvidenceByRun(runId),
       { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
   }
+});
+
+it("counts a transaction whose live probe finds the UCPath record as done and names UCPath in Logs", async () => {
+  const h = await previewWorld.harness(writeFixtureDescriptor);
+  await h.run({ probe: { state: "present", proof: { transactionId: "T123456" } } });
+  const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "done");
+  const dashboard = await makeWorld();
+  try {
+    const section = buildRunLogsSection({ stateRoot: dashboard.stateRoot, authority: dashboard.authority,
+      timeline: h.database.authority.timelineEvents, projection: dashboard.projection,
+      canonical: { database: h.database, reader: testRunService(h.database, h.clock), descriptors: { resolve: () => writeFixtureDescriptor } },
+      descriptors: { resolve: () => writeFixtureDescriptor },
+    }, WRITE_FIXTURE_RUN_ID, undefined, run);
+    assert.ok(section.section === "logs" && section.payload.dryRunPreview?.state === "available");
+    const stage = section.payload.dryRunPreview.stages.find(entry => entry.id === "submit-write");
+    assert.deepEqual(stage && { state: stage.state, detail: stage.detail, submitNotClicked: stage.submitNotClicked },
+      { state: "exercised", detail: "Already in UCPath; the form was not staged.", submitNotClicked: undefined });
+    assert.deepEqual(h.database.authority.writeIntents.countDryRunEvidenceByRun(WRITE_FIXTURE_RUN_ID),
+      { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
+  } finally { await dashboard.dispose(); }
 });

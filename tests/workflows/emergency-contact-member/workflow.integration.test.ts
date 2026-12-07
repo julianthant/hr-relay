@@ -8,7 +8,7 @@ import { createNoteTimelineWriter } from "../../../src/backend/storage/events/no
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
 import { ucpathDriver } from "../../../src/backend/systems/ucpath/driver-declaration.js";
 import { createDeterministicUcpathContactPage } from "../../../src/backend/systems/ucpath/driver/contact-fake.js";
-import { interpretContactPage } from "../../../src/backend/systems/ucpath/driver/contact-operation.js";
+import { interpretContactPage, stageContactPlanWithPort } from "../../../src/backend/systems/ucpath/driver/contact-operation.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../src/backend/systems/ucpath/driver/fake.js";
 import { ucpathSession } from "../../../src/backend/systems/ucpath/session-provider.js";
 import { probeEmergencyContactTask } from "../../../src/backend/systems/ucpath/tasks/match-emergency-contact-plan.js";
@@ -128,6 +128,7 @@ it("emergency-contact/dry-run — previews ordered primary demotion and addition
   assert.equal(step.preview.outcome.state, "would-prepare");
   assert.ok(f.captures.some(page => page.observation === "persisted" && page.rows[0]?.primary));
   assert.ok(f.captures.some(page => page.observation === "staged" && page.rows[0]?.primary === false && page.rows[1]?.primary));
+  assert.ok(f.captures.some(page => page.observation === "staged" && page.rows[1]?.address?.country === "United States"));
   assert.ok(f.ports.some(port => port.actions.includes("demote-primary:0")));
   f.assertNoWrites();
 });
@@ -154,8 +155,7 @@ it("emergency-contact/unambiguous-addition — prepares the approved primary wit
 it("emergency-contact/exact-existing-effect — uses actual protected presence and skips preparation", async () => {
   const rows = UcpathContactPageSnapshotSchema.parse(fixture.page).rows;
   rows[0] = { ...rows[0], primary: false };
-  rows[1] = { rowIndex: 1, name: desired.name, relationship: desired.relationship, primary: true, phone: desired.phone ?? "", sameAddressAsEmployee: false,
-    address: desired.address.kind === "explicit" ? desired.address.fields : null };
+  rows[1] = { ...matchingPrimaryRow("United States"), rowIndex: 1 };
   const f = await memberFixture({ rows });
   assert.deepEqual(f.failures, []);
   const step = f.preview().steps.find(step => step.state === "transaction-preview");
@@ -164,11 +164,57 @@ it("emergency-contact/exact-existing-effect — uses actual protected presence a
   assert.ok(f.ports.every(port => !port.actions.some(action => /^(fill|demote|add)/u.test(action))));
   f.assertNoWrites();
 });
+
+function matchingPrimaryRow(country: string): UcpathContactPageSnapshot["rows"][number] {
+  assert.ok(desired.address.kind === "explicit");
+  return {
+    rowIndex: 0, name: desired.name, relationship: desired.relationship, primary: true, phone: desired.phone ?? "",
+    sameAddressAsEmployee: false, address: { ...desired.address.fields, country },
+  };
+}
+
+it("previews Save and filing when the form omits the country of an exact US primary", async () => {
+  assert.ok(desired.address.kind === "explicit");
+  assert.equal(desired.address.fields.country, null);
+  const f = await memberFixture({ rows: [matchingPrimaryRow("United States")] });
+  assert.deepEqual(f.failures.map(failure => ({ code: failure.code, node: failure.nodeId })), []);
+  const preview = f.preview();
+  const step = preview.steps.find(entry => entry.state === "transaction-preview");
+  assert.ok(step?.state === "transaction-preview");
+  assert.equal(step.preview.outcome.state, "already-present");
+  assert.deepEqual(preview.steps.filter(entry => entry.state === "delegation-preview").map(entry => entry.nodeId), ["onbase-filing"]);
+  assert.ok(f.ports.every(port => !port.actions.some(action => /^(fill|demote|add)/u.test(action))));
+  f.assertNoWrites();
+});
+it("refuses to stage a contact plan whose country is missing before changing any row", async () => {
+  const page = UcpathContactPageSnapshotSchema.parse(fixture.page);
+  const port = createDeterministicUcpathContactPage({ initial: page });
+  const plan = planEmergencyContact(interpretContactPage(page, contact), desired);
+  assert.ok(plan.state === "prepare" && plan.effect.address.kind === "explicit");
+  assert.equal(plan.effect.address.fields.country, null);
+  await assert.rejects(stageContactPlanWithPort(port, contact, plan), /contact-plan-refused/u);
+  assert.ok(port.actions.every(action => action === "snapshot"));
+});
+it.each([
+  { label: "a non-US country", reason: "contact-conflict", rows: [matchingPrimaryRow("Canada")] },
+  { label: "two possible matches", reason: "ambiguous-contact", rows: [matchingPrimaryRow("United States"),
+    { ...matchingPrimaryRow("United States"), rowIndex: 1, primary: false }] },
+  { label: "a different phone", reason: "contact-conflict", rows: [{ ...matchingPrimaryRow("United States"), phone: "2025550101" }] },
+])("refuses a saved contact set with $label when the form omits the country", async ({ rows, reason }) => {
+  const f = await memberFixture({ rows });
+  assert.equal(f.failures[0]?.code, "CONTACT_PLAN_REFUSED");
+  assert.equal(f.failures[0]?.nodeId, "contact-plan");
+  assert.ok(f.failures[0]?.summary.includes(reason));
+  assert.deepEqual(f.children, []);
+  assert.ok(f.ports.every(port => !port.actions.some(action => /^(fill|demote|add)/u.test(action))));
+  f.assertNoWrites();
+});
 it("emergency-contact/conflict-refused — refuses multiple primaries before preparation", async () => {
   const rows = UcpathContactPageSnapshotSchema.parse(fixture.page).rows;
   rows[1] = { ...rows[0], rowIndex: 1, name: "Another Primary" };
   const f = await memberFixture({ rows });
   assert.equal(f.failures[0]?.code, "CONTACT_PLAN_REFUSED");
+  assert.match(f.failures[0]?.summary ?? "", /multiple-primary-contacts/u);
   assert.deepEqual(f.children, [], "a refused Save admits no filing child");
   assert.ok(f.ports.every(port => !port.actions.some(action => /^(fill|demote|add)/u.test(action))));
   f.assertNoWrites();

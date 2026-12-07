@@ -7,12 +7,15 @@ import { createReceiptService } from "../../../src/backend/runs/trust/receipt-se
 import { aggregateMemberRetryAvailable } from "../../../src/backend/runs/queries/run-retry.js";
 import { createNoteTimelineWriter } from "../../../src/backend/storage/events/note-timeline-writer.js";
 import { DelegationRetryRequestSchema } from "../../../src/backend/storage/sqlite/delegation-contracts.js";
+import { proveRetainedContactSave } from "../../../src/backend/storage/sqlite/emergency-contact-filing-retry-writes.js";
 import { runLifecycleRequestFingerprint } from "../../../src/backend/storage/sqlite/native-lifecycle-request.js";
 import { parseCurrentRunWorkbookReference } from "../../../src/models/dashboard/workbooks.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
 import { DelegationPolicySchema } from "../../../src/models/workflow/delegation-policy.js";
 import { EmergencyContactInputSchema } from "../../../src/models/workflows/emergency-contact/input.js";
+import { EmergencyContactMemberInputSchema } from "../../../src/models/workflows/emergency-contact-member/input.js";
 import { lifecycleCommandId } from "../../../src/rules/identity/identifiers.js";
+import { approvedEmergencyContact } from "../../../src/rules/ucpath/emergency-contact.js";
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../src/rules/validation/sha256.js";
 import { emergencyContactMemberWorkflow } from "../../../src/workflows/emergency-contact-member/workflow.js";
@@ -211,6 +214,24 @@ describe("Stop while a joined filing is held", () => {
     assert.equal(f.filing.imports(), 0);
   });
 
+  it.each(["country", "phone"] as const)("refuses filing retry when the %s differs from the retained Save", field => {
+    const { member } = stoppedAncestors();
+    const repositories = f.database.authority;
+    const result = repositories.runResults.get(member.envelope.runId);
+    assert.ok(result);
+    const contact = approvedEmergencyContact(EmergencyContactMemberInputSchema.parse(member.input.parsed.value).record);
+    const { address } = contact.contact;
+    assert.ok(address.kind === "explicit");
+    assert.equal(address.fields.country, null);
+    assert.doesNotThrow(() => proveRetainedContactSave(repositories, { run: member, result }, contact));
+    const changed = field === "country"
+      ? { ...contact.contact, address: { ...address, fields: { ...address.fields, country: "Canada" } } }
+      : { ...contact.contact, cellPhone: "2025550198" };
+    assert.throws(() => proveRetainedContactSave(repositories, { run: member, result }, { ...contact, contact: changed }),
+      /finished-emergency-contact-filing-save-binding-mismatch/u);
+    assert.equal(f.filing.imports(), 0);
+  });
+
   it("leaves a queued filing visible when its retained Save proof disappears before cold claim", async () => {
     const { member, filing } = stoppedAncestors();
     assert.equal(f.canonical.kernel.execute(command(filing)).state, "applied");
@@ -302,7 +323,6 @@ describe("Stop while a joined filing is held", () => {
   });
 });
 
-// Model the next shipped member graph in this fixture; the workflow definitions belong to the accounting ticket.
 const accountingDefinition: typeof emergencyContactMemberWorkflow = {
   ...emergencyContactMemberWorkflow, version: 2,
   steps: emergencyContactMemberWorkflow.steps.map(([group, entries]) => [group, entries.map(entry => {
