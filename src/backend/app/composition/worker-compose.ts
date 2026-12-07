@@ -215,7 +215,7 @@ function readWorkerStartup(input: WorkerComposeInput, env: NodeJS.ProcessEnv) {
   const write = input.write ?? ((line: string): void => { process.stdout.write(`${line}\n`); });
   const log = input.log ?? lineTaskLogger(write, clock);
   const heartbeatIntervalMs = input.heartbeatIntervalMs ?? WORKER_HEARTBEAT_INTERVAL_MS;
-  return { clock, ids, repoRoot, build, write, log, heartbeatIntervalMs, hostFacts: hostConfigFacts(env) };
+  return { clock, ids, repoRoot, build, log, heartbeatIntervalMs, hostFacts: hostConfigFacts(env) };
 }
 
 export async function composeWorkerRuntime(input: WorkerComposeInput): Promise<WorkerLoopReport> {
@@ -245,7 +245,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   const machine = requireRuntimeAdmission(input.admission);
   if (machine.lifetime !== input.lifetimeLock) throw new Error("runtime-lifetime-admission-mismatch");
   let channelFailure: unknown;
-  const { startup: { clock, ids, repoRoot, write, log, heartbeatIntervalMs, hostFacts }, selected, stateRoot, admission, protectedAuthority,
+  const { startup: { clock, ids, repoRoot, log, heartbeatIntervalMs, hostFacts }, selected, stateRoot, admission, protectedAuthority,
     assertCurrent, assertBrowserRoot, slowOperations, resolveSettings, database, workerId, stopController, logChannel, loggingRepository, debugEvents, removeLogPublisher } = acquireWorkerProfileSlot({
     machine, workflowId, poolIndex, launch, readStartup: () => readWorkerStartup(input, env), injected: input, closeDatabase, onChannelFailure: error => { channelFailure = error; } });
   let runtimeError: unknown, closureFailure: unknown;
