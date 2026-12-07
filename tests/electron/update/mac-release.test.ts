@@ -1,5 +1,6 @@
 import { generateKeyPairSync } from "node:crypto";
 import { once } from "node:events";
+import { rmSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -7,6 +8,11 @@ import { basename, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { signReleaseManifest } from "../../../electron/release/release-signing.js";
 import { carriesLoopbackFeedMarker, LOOPBACK_FEED_MARKER, macReleaseUrl, prepareMacUpdate } from "../../../electron/update/mac-release.js";
+
+vi.mock(import("node:fs"), async importOriginal => {
+  const fs = await importOriginal();
+  return { ...fs, rmSync: vi.fn(fs.rmSync) };
+});
 
 const archive = "Relay-mac-arm64.zip";
 const { privateKey, publicKey } = generateKeyPairSync("ed25519");
@@ -127,4 +133,31 @@ it("follows redirects only on the GitHub release feed", async () => {
   const loopback = await release();
   await loopback.prepare();
   expect(loopback.fetchAsset.mock.calls.map(([, options]) => options.redirect)).toEqual(["manual", "manual", "manual"]);
+});
+
+it("reports an Electron redirect cancellation from the loopback feed", async () => {
+  const { prepare, fetchAsset } = await release();
+  const cancellation = new Error("Redirect was cancelled");
+  fetchAsset.mockRejectedValueOnce(cancellation);
+  await expect(prepare()).rejects.toBe(cancellation);
+});
+
+it("removes a failed stage holding app.asar with ASAR archives read as files", async () => {
+  const { prepare, unpack } = await release();
+  unpack.mockImplementationOnce(async ({ directory }) => {
+    const resources = join(directory, "Relay.app", "Contents", "Resources");
+    await mkdir(resources, { recursive: true });
+    await writeFile(join(resources, "app.asar"), "archive");
+    throw new Error("codesign rejected the bundle");
+  });
+  const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
+  const noAsar: unknown[] = [];
+  vi.mocked(rmSync).mockImplementationOnce((path, options) => {
+    noAsar.push(process.noAsar);
+    fs.rmSync(path, options);
+  });
+  await expect(prepare()).rejects.toThrow("codesign rejected the bundle");
+  expect(noAsar).toEqual([true]);
+  expect(process.noAsar).toBeUndefined();
+  expect((await readdir(root)).sort()).toEqual([archive, "Relay.app"].sort());
 });

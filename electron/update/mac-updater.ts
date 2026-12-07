@@ -1,12 +1,16 @@
 import { spawn } from "node:child_process";
 import { createPublicKey, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { appendFile, copyFile, open, readFile, rm } from "node:fs/promises";
+import { appendFile, copyFile, open, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
+import { net } from "electron";
 import { workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { macBundleIdentity, MacUpdateLaunchSchema } from "./mac-installer.js";
-import { carriesLoopbackFeedMarker, installedMacBundle, MacUpdateLocationError, macReleaseUrl, prepareMacUpdate, ReleaseUnavailableError, type StagedMacUpdate } from "./mac-release.js";
+import {
+  carriesLoopbackFeedMarker, installedMacBundle, MacStageCleanupError, MacUpdateLocationError,
+  macReleaseUrl, prepareMacUpdate, ReleaseUnavailableError, removeMacStage, type StagedMacUpdate,
+} from "./mac-release.js";
 import { clearMacUpdateMarker, writeMacUpdateMarker } from "./mac-update-marker.js";
 
 export { reportMacUpdateReady, UPDATE_READY_SWITCH, UPDATE_ROLLBACK_SWITCH } from "./mac-installer.js";
@@ -27,6 +31,15 @@ interface MacUpdaterHost {
   requestRestart(): Promise<void>;
   authorizeIdleQuit(): Promise<boolean>;
   defer: boolean;
+}
+
+async function discardStage(directory: string, report: (error: unknown) => Promise<void>): Promise<void> {
+  try { removeMacStage(directory); }
+  catch (error) { await report(error); }
+}
+
+function releaseAsset(url: URL, options: RequestInit): Promise<Response> {
+  return net.fetch(url.href, { ...options, cache: "no-store" });
 }
 
 interface PendingUpdate {
@@ -83,19 +96,20 @@ export class MacUpdater {
     const releaseUrl = macReleaseUrl({ argv: process.argv, loopbackFeed: await carriesLoopbackFeedMarker(resources) });
     const publicKey = createPublicKey(await readFile(join(resources, "release-signing-ed25519.pub.pem")));
     const update = await prepareMacUpdate({ installedBundle: bundle, installedVersion: this.#pending?.update.version ?? version,
-      arch: process.arch, publicKey, releaseUrl, signal });
+      arch: process.arch, publicKey, releaseUrl, fetchAsset: releaseAsset, signal });
     if (signal.aborted || this.#admission !== undefined) {
-      await rm(update.directory, { recursive: true, force: true });
+      await discardStage(update.directory, error => this.report(error));
       return;
     }
     const previous = this.#pending;
     this.#pending = { update, installedIdentity };
-    if (previous !== undefined) await rm(previous.update.directory, { recursive: true, force: true });
+    if (previous !== undefined) await discardStage(previous.update.directory, error => this.report(error));
   }
 
   check(): void {
     if (this.#checking !== undefined || this.#cancel.signal.aborted || this.#admission !== undefined) return;
     this.#checking = this.#refresh().catch(async error => {
+      if (error instanceof MacStageCleanupError) { await this.report(error); return; }
       if (this.#cancel.signal.aborted || error instanceof ReleaseUnavailableError || error instanceof Error
         && error.message === "Release version is not newer than the installed version") return;
       if (!(error instanceof MacUpdateLocationError)) { await this.report(error); return; }
@@ -152,6 +166,6 @@ export class MacUpdater {
       try { await this.#handOff(this.#pending); return; }
       catch (error) { await this.report(error); }
     }
-    await rm(this.#pending.update.directory, { recursive: true, force: true });
+    removeMacStage(this.#pending.update.directory);
   }
 }
