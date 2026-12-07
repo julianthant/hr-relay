@@ -37,6 +37,7 @@ export interface QueueProjectionReadDeps {
   readonly authority: {
     batchMemberRetryAvailable?(run: RunRecord): boolean;
     aggregateMemberRetryAvailable?(run: RunRecord): boolean;
+    resumeAwaitsRetriedMembers?(runId: string): boolean;
     queueParents(envelopes: readonly RunRecord["envelope"][]): ReadonlyMap<string, QueueParent | null>;
     readonly requiresDaySnapshot?: (run: RunRecord) => boolean;
     delegationWait?(runId: string): DelegationWaitState | null;
