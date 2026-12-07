@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act } from "react";
+import { act, createElement, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, it, vi } from "vitest";
 import { reviewMemory } from "../../../src/dashboard/state/ocr-review-command-state.js";
@@ -129,6 +129,27 @@ it.each(["refresh", "day-round-trip"] as const)("finishes a closed review's foot
   await saveEdits();
   assert.equal(h.commands.length, 2);
   assert.equal(hasButton(shown, "Discard local changes"), false);
+});
+
+it("finishes a closed review's footer Discard after its day host remounts under StrictMode effect replay", async () => {
+  const h = hostedWorld(), shown = await mountEditor(h);
+  const release = h.holdReplies();
+  h.pauseRefresh();
+  await act(async () => button(shown, "Discard").click());
+  await saveEdits();
+  await records(h, false);
+  await act(async () => release());
+  await saveEdits();
+  await act(async () => root?.unmount());
+  const host = document.createElement("div"); document.body.append(host);
+  root = createRoot(host);
+  const remounted = root;
+  await act(async () => remounted.render(createElement(StrictMode, null, createElement(h.Harness))));
+  await act(async () => h.resumeRefresh());
+  await saveEdits();
+  await passDeadline();
+  assert.deepEqual(h.commands.map(request => request.type), ["discard-ocr-record", "discard-ocr-record"]);
+  assert.equal(discardedRecords(h), 2);
 });
 
 it.each(["after", "before"] as const)("settles and forgets a closed review's row watch when its day request retires %s the confirming reply", async reply => {
