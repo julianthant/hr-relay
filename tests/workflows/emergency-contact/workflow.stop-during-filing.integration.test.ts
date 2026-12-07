@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeEach, it } from "vitest";
 import { availableSections } from "../../../src/backend/runs/queries/run-detail/availability.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
@@ -9,7 +10,6 @@ afterEach(world.cleanup);
 afterAll(world.releaseTemplates);
 type Fixture = Awaited<ReturnType<typeof world.fixture>>;
 let f: Fixture;
-// Both people Save; the first person's filing failed before any Import and is retried, so the retried filing runs next.
 beforeEach(async () => {
   f = await world.fixture({ failures: 0, filingFailures: 1 });
   const { filing } = people(f);
@@ -31,19 +31,23 @@ const tree = (fixture: Fixture) => {
   walk(fixture.current());
   return runs;
 };
-async function settle(fixture: Fixture) {
+function settle(fixture: Fixture, { claim: { workerId } }: Awaited<ReturnType<Fixture["raw"]["step"]>>) {
+  const active = fixture.database.authority.runtimeConfig.get();
+  assert.ok(active);
+  const { generation, settingsRevision, settingsFingerprint, configFingerprint } = active;
   for (let steps = 0; fixture.current().lifecycle.state !== "terminal"; steps++) {
     assert.ok(steps < 8, "the run must settle");
-    await fixture.raw.step(fixture.parentRun, signal());
+    const next = fixture.canonical.lifecycle.claimNext({ commandId: randomUUID(), workflow: fixture.parentRun.envelope.workflow,
+      workerId, runtimeConfig: { generation, settingsRevision, settingsFingerprint, configFingerprint } });
+    assert.deepEqual(next, { state: "refused", refusal: { reason: "none-eligible", cancellationSettled: true } });
   }
 }
 
 it("one Stop while the filing has not reached its Import cancels it, then the person and the run settle cancelled with nothing queued", async () => {
-  // The OnBase session opens inside the claimed filing, before its Import is fenced.
   f.filing.next.onOpen = () => { assert.equal(stop(f).state, "applied"); };
   const stepped = await f.raw.step(f.parentRun, signal());
   assert.deepEqual(stepped.outcome, { state: "abandoned", runId: people(f).filing.envelope.runId, reason: "cancelled" });
-  await settle(f);
+  settle(f, stepped);
   const { waiting, filing } = people(f);
   for (const run of [filing, waiting, f.current()]) assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled", `${run.envelope.workflow} ${JSON.stringify(run.lifecycle)}`);
   assert.deepEqual(tree(f).filter(run => run.lifecycle.state !== "terminal").map(run => run.envelope.workflow), [], "nothing is left queued");
@@ -54,12 +58,11 @@ it("one Stop while the filing has not reached its Import cancels it, then the pe
 
 it("one Stop while the Import is fenced lets the Import finish once, then the person and the run settle cancelled", async () => {
   let stopped: ReturnType<typeof stop> | undefined;
-  // Read by the fake page right after the Import click, inside the fenced write.
   f.filing.next.page = { get lostClick() { stopped = stop(f); return false; } };
   const stepped = await f.raw.step(f.parentRun, signal());
   assert.equal(stopped?.state, "applied");
   assert.deepEqual(stepped.outcome, { state: "abandoned", runId: people(f).filing.envelope.runId, reason: "cancelled" });
-  await settle(f);
+  settle(f, stepped);
   const { waiting, filing } = people(f);
   assert.deepEqual(f.database.authority.writeIntents.listByRun(filing.envelope.runId).map(intent => intent.status), ["committed"], "the Import settles once");
   for (const run of [filing, waiting, f.current()]) assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled", `${run.envelope.workflow} ${JSON.stringify(run.lifecycle)}`);
@@ -70,7 +73,6 @@ it("one Stop while the Import is fenced lets the Import finish once, then the pe
 
 it("one Stop while the Import is fenced, then an unsure result, parks the filing for Saved / Not saved without another Import", async () => {
   let stopped: ReturnType<typeof stop> | undefined;
-  // Read by the fake page right after the Import click; the acknowledgement is then lost.
   f.filing.next.page = { get lostClick() { stopped ??= stop(f); return true; } };
   const stepped = await f.raw.step(f.parentRun, signal());
   assert.equal(stopped?.state, "applied");
