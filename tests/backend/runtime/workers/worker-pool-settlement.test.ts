@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "vitest";
 import { WorkerPoolError } from "../../../../src/backend/runtime/workers/worker-pool.js";
 import { reconcileExitEffects, settleWorkerExit, WORKER_EXIT_SETTLEMENT_TIMEOUT_MS, WorkerExitLogUnreconciledError } from "../../../../src/backend/runtime/workers/worker-pool-settlement.js";
+import { fakeHost, open, settleAll, workerPipe } from "../../../support/helpers/backend/workflow-browser-host.js";
 import { flush, member, running, world } from "../../../support/helpers/backend/worker-pool-world.js";
 
 it("fails shutdown with a named custody failure when an exited worker's settlement never finishes", async () => {
@@ -98,4 +99,28 @@ it("settles runs after a log-only failure and holds them when browser closure fa
   const closure = await settleWorkerExit(crashed, { reconcileExit: () => reconcileExitEffects(Promise.reject(tabs), Promise.reject(new Error("log-failed"))) }, settleRuns);
   assert.deepEqual(closure, { fact: crashed, state: "failed", cause: tabs });
   assert.equal(settledRuns, 1, "no run or lease settles without tab closure proof");
+});
+
+it("admits a Retry after a crashed worker's failed shared-tab closure is proved on the second settlement", async () => {
+  const host = fakeHost(), child = workerPipe(host.server);
+  child.raw();
+  assert.equal((await child.request(open("onbase"))).kind, "workflow-browser-response");
+  let settledRuns = 0;
+  const w = world({ settle: () => { settledRuns += 1; } });
+  const { port } = await running(w);
+  port.port.reconcileExit = () => reconcileExitEffects(child.release(), undefined);
+  host.control.closeTab = async () => { throw new Error("synthetic tab closure failure"); };
+  child.kill();
+  port.exit(1, null);
+  await settleAll();
+  assert.equal(w.pool.snapshot()[0]?.exit?.settlement, "failed");
+  assert.equal(settledRuns, 0, "no run settles without tab closure proof");
+  host.control.closeTab = async tab => { await tab.close(); };
+  const retry = w.pool.start(member);
+  await settleAll();
+  w.ports[1]?.ready();
+  assert.equal((await retry).state, "running");
+  assert.equal(settledRuns, 1);
+  assert.equal(host.attachments[0]?.tab.closed, true);
+  await host.server.close();
 });
