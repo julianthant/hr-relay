@@ -8,13 +8,14 @@ import { readBootSettings } from "../../src/backend/runtime/settings/settings-ru
 import type { RuntimeAdmission } from "../../src/backend/storage/admission/admission.js";
 import { createCredentialStore } from "../../src/backend/storage/configuration/credential-store.js";
 import { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
+import type { CredentialStore } from "../../src/models/config/credential-store.js";
 import type { HostConfigFacts } from "../../src/models/config/host-display.js";
 import { deriveSettingsPatchFingerprint, mergeSettingsPatch, SettingsPatchSchema, type SettingsFileRecord, type SettingsPatch } from "../../src/models/config/settings.js";
 import { systemIdFactory } from "../../src/rules/identity/identifiers.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../src/rules/identity/ids.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 
-const OUTPUT_PATHS = ["reportsDir", "downloadsDir", "onboardingDocsDir", "i9CheckTrackerPath"] as const;
+const SAVED_PATHS = ["reportsDir", "downloadsDir", "onboardingDocsDir", "i9CheckTrackerPath", "duoExtensionDir"] as const;
 
 type CloneSettings = Readonly<{
   authority: AuthorityDatabase;
@@ -32,14 +33,24 @@ function activateCloneSnapshot({ authority, workspace, owner, saved, patch, reso
     if (admission.state === "draining" && admission.hold !== "shutdown") throw new Error(`${owner}-admission-held`);
     const { config, fingerprint, provenance, preferences, preferencesFingerprint } =
       resolve(patch === undefined ? saved.settings : mergeSettingsPatch(saved.settings, patch));
-    const { duoExtensionDir: _extension, ...personPaths } = config.paths;
-    if (Object.values(personPaths).some(location => !within(workspace, location))) throw new Error(`${owner}-external-settings-path-refused`);
+    const installationSupplied = provenance["paths.duoExtensionDir"] === "default" ? "duoExtensionDir" : undefined;
+    if (Object.entries(config.paths).some(([key, location]) => key !== installationSupplied && !within(workspace, location))) throw new Error(`${owner}-external-settings-path-refused`);
     const configSnapshotId = randomUUID(), at = systemClock.now().toISOString();
     repositories.configSnapshots.insert({ configSnapshotId, revision: saved.revision, config, fingerprint, provenance, preferences,
       preferencesFingerprint, capturedAt: at, capturedBy: LOCAL_OPERATOR_ACTOR_ID });
     repositories.runtimeConfig.activate({ settingsRevision: saved.revision, settingsFingerprint: saved.settingsFingerprint,
       configSnapshotId, configFingerprint: fingerprint, activatedAt: at });
   });
+}
+
+function clearSavedPaths({ authority, owner, saved, patch, resolve }: CloneSettings, credentials: CredentialStore): void {
+  if (patch === undefined) return;
+  const applied = executeSettingsCommand({ authority, settings: createSettingsApplicationExecutor(resolve, credentials), clock: systemClock, ids: systemIdFactory }, {
+    commandId: randomUUID(), requestedAt: systemClock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID,
+    source: "settings-surface", family: "settings", type: "apply-settings", target: { expectedRevision: saved.revision },
+    payload: { settingsSchemaHash: saved.settingsSchemaHash, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch },
+  });
+  if (applied.state !== "applied") throw new Error(`${owner}-clone-path-reset-refused`, { cause: new Error(applied.state) });
 }
 
 export function rebaseCloneSettings(options: Readonly<{ person: RuntimeAdmission; workspace: string; host: HostConfigFacts; owner: string }>): readonly string[] {
@@ -52,19 +63,16 @@ export function rebaseCloneSettings(options: Readonly<{ person: RuntimeAdmission
   try {
     const resolve = (settings: unknown) => resolveConfigWithProvenance(settings, host, systemClock, pair);
     const saved = readBootSettings(authority.authority);
-    const outside = OUTPUT_PATHS.filter(key => {
+    const outside = SAVED_PATHS.filter(key => {
       const location = saved.settings.paths?.[key];
       return location !== undefined && !within(workspace, location);
     });
     const patch = outside.length > 0 ? SettingsPatchSchema.parse(Object.fromEntries(outside.map(key => [`paths.${key}`, { clear: true }]))) : undefined;
-    activateCloneSnapshot({ authority, workspace, owner, saved, patch, resolve });
-    if (patch === undefined) return outside;
-    const applied = executeSettingsCommand({ authority, settings: createSettingsApplicationExecutor(resolve, credentials), clock: systemClock, ids: systemIdFactory }, {
-      commandId: randomUUID(), requestedAt: systemClock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID,
-      source: "settings-surface", family: "settings", type: "apply-settings", target: { expectedRevision: saved.revision },
-      payload: { settingsSchemaHash: saved.settingsSchemaHash, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch },
+    const clone = { authority, workspace, owner, saved, patch, resolve };
+    authority.withAuthorityTransaction(() => {
+      activateCloneSnapshot(clone);
+      clearSavedPaths(clone, credentials);
     });
-    if (applied.state !== "applied") throw new Error(`${owner}-clone-output-path-reset-refused`, { cause: new Error(applied.state) });
     return outside;
   } finally { authority.close(); }
 }

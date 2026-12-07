@@ -232,7 +232,7 @@ async function admitCopy(workspace: string, retainClone: () => void) {
         } finally { existing.close(); }
 
         const reset = rebaseCloneSettings({ person, workspace, host, owner: "footprint" });
-        if (reset.length > 0) process.stderr.write(`Clone output paths reset: ${reset.join(", ")}\n`);
+        if (reset.length > 0) process.stderr.write(`Clone paths reset: ${reset.join(", ")}\n`);
         return { profileId: row.profileId, logTarget };
       } finally { person.release(); }
     } finally { machine.release(); }
