@@ -14,7 +14,7 @@ import { SessionPanelWithToasts, catalog, now, WORKER_ENTRY, dayWith, harness } 
 it("shows the served setup refusal on the Sessions card before any browser opens", () => {
   const base = dayWith();
   const day = DashboardDayWireSchema.parse({ ...base, workerCards: [{ ...base.workerCards[0], state: "failed",
-    stopReason: "setup-refused", failureCode: "DUO_READY_CREDENTIAL_REQUIRED", endedAt: now, browserRequirements: undefined, currentRun: { state: "present", runId: "00000000-0000-4000-8000-000000009999", traceId: "00000000-0000-4000-8000-000000009998" } }] });
+    stopReason: "setup-refused", failureCode: "DUO_READY_CREDENTIAL_REQUIRED", endedAt: now, browserRequirements: undefined, currentRun: { state: "present", runId: "00000000-0000-4000-8000-000000009999", traceId: "run-120000-9999" } }] });
   const view = sessionsFromDay(day, catalog, now);
   assert.equal(view.state, "ready");
   const [worker] = view.workers;
@@ -26,7 +26,7 @@ it("shows the served setup refusal on the Sessions card before any browser opens
 it("serves all six phases from exact current rows, omits unsupported timelines and never invents subject", () => {
   const base = dayWith();
   for (const state of ["running", "starting", "idle", "waiting", "paused", "failed"] as const) {
-    const day = DashboardDayWireSchema.parse({ ...base, workerCards: [{ ...base.workerCards[0], state, ...(state === "failed" ? { endedAt: now, stopReason: "crashed", currentRun: { state: "present", runId: "00000000-0000-4000-8000-000000009999", traceId: "00000000-0000-4000-8000-000000009998" } } : {}) }] });
+    const day = DashboardDayWireSchema.parse({ ...base, workerCards: [{ ...base.workerCards[0], state, ...(state === "failed" ? { endedAt: now, stopReason: "crashed", currentRun: { state: "present", runId: "00000000-0000-4000-8000-000000009999", traceId: "run-120000-9999" } } : {}) }] });
     const view = sessionsFromDay(day, catalog, now); assert.equal(view.state, "ready");
     if (view.state !== "ready") throw new Error("expected ready");
     assert.equal(view.workers[0].state, state); assert.equal(view.workers[0].subject, undefined); assert.equal(view.workers[0].timeline, undefined);
@@ -189,7 +189,7 @@ it("shows Opening during login, In use during a callback, and Closed after a CRM
 });
 
 it("shows a crashed worker's catalog failure text and falls back to the generic line without a code", () => {
-  const day = dayWith(); const card = { ...day.workerCards[0], state: "failed", endedAt: now, stopReason: "crashed", browsers: [], currentRun: { state: "present", runId: "00000000-0000-4000-8000-000000009999", traceId: "00000000-0000-4000-8000-000000009998" } };
+  const day = dayWith(); const card = { ...day.workerCards[0], state: "failed", endedAt: now, stopReason: "crashed", browsers: [], currentRun: { state: "present", runId: "00000000-0000-4000-8000-000000009999", traceId: "run-120000-9999" } };
   const bottomLine = (extra: object) => {
     const view = sessionsFromDay(DashboardDayWireSchema.parse({ ...day, workerCards: [{ ...card, ...extra }] }), catalog, now);
     assert.ok(view.state === "ready"); assert.equal(view.workers[0].state, "failed"); return view.workers[0].problem;
@@ -202,7 +202,7 @@ it("distinguishes an intentionally stopped worker after restart from a crashed w
   const day = dayWith(); const card = day.workerCards[0];
   for (const stopReason of ["operator", "shutdown", "crashed"] as const) {
     const view = sessionsFromDay(DashboardDayWireSchema.parse({ ...day, workerCards: [{ ...card,
-      state: "failed", endedAt: now, stopReason, browsers: [], currentRun: { state: "present", runId: "00000000-0000-4000-8000-000000009999", traceId: "00000000-0000-4000-8000-000000009998" } }] }), catalog, now);
+      state: "failed", endedAt: now, stopReason, browsers: [], currentRun: { state: "present", runId: "00000000-0000-4000-8000-000000009999", traceId: "run-120000-9999" } }] }), catalog, now);
     assert.ok(view.state === "ready");
     assert.equal(view.workers[0].state, stopReason === "crashed" ? "failed" : "stopped");
     assert.equal(view.workers[0].action, { operator: "You stopped this worker.", shutdown: "Relay shut down.", crashed: "Worker stopped unexpectedly." }[stopReason]);

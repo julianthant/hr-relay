@@ -79,7 +79,7 @@ it("does not confirm an applied reply whose served effect is absent", async () =
 
 it.each(["stop", "retry", "remove"] as const)("confirms %s once the served member fence moves, preserving the newest phase", async action => {
   const h = harness(); let effected: DashboardDayWire | undefined;
-  if (action === "retry") h.setDay(DashboardDayWireSchema.parse({ ...h.day(), workerCards: [{ ...h.day().workerCards[0], state: "failed", endedAt: now, stopReason: "crashed", currentRun: { state: "present", runId: "00000000-0000-4000-8000-000000009999", traceId: "00000000-0000-4000-8000-000000009998" } }] }));
+  if (action === "retry") h.setDay(DashboardDayWireSchema.parse({ ...h.day(), workerCards: [{ ...h.day().workerCards[0], state: "failed", endedAt: now, stopReason: "crashed", currentRun: { state: "present", runId: "00000000-0000-4000-8000-000000009999", traceId: "run-120000-9999" } }] }));
   h.effect(command => {
     const next = effectOf(h.day(), command);
     effected = action === "stop" ? DashboardDayWireSchema.parse({ ...next, workerCards: next.workerCards.map(card => ({ ...card, state: "running" })) }) : next;
@@ -211,7 +211,7 @@ it("refreshes only observed physical sessions through required presentation slot
   assert(!request.browserIds.includes(requiredId));
   for (const state of ["failed", "starting"] as const) {
     const day = DashboardDayWireSchema.parse({ ...h.day(), workerCards: [{ ...card, state, browsers: [], browserRequirements: { state: "present", systems: state === "failed" ? ["ucpath", "kuali"] : [] },
-      ...(state === "failed" ? { endedAt: now, stopReason: "crashed", currentRun: { state: "present", runId: "00000000-0000-4000-8000-000000009999", traceId: "00000000-0000-4000-8000-000000009998" } } : {}) }] });
+      ...(state === "failed" ? { endedAt: now, stopReason: "crashed", currentRun: { state: "present", runId: "00000000-0000-4000-8000-000000009999", traceId: "run-120000-9999" } } : {}) }] });
     const view = sessionsFromDay(day, catalog, now); assert(view.state === "ready");
     assert.deepEqual(view.workers[0].browsers.map(browser => [browser.label, browser.state]), state === "failed" ? [["UCPath", "closed"], ["Kuali", "closed"]] : []);
     assert.equal(view.workers[0].problem, state === "failed" ? "Its run is no longer on record." : undefined);
@@ -222,7 +222,7 @@ it("refreshes only observed physical sessions through required presentation slot
 async function lostRetry(options: { audit?: (command: CommandRequest) => unknown; serverEffect?: (h: ReturnType<typeof harness>) => void } = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const h = harness(); const card = h.day().workerCards[0];
-  h.setDay(DashboardDayWireSchema.parse({ ...h.day(), workerCards: [{ ...card, state: "failed", endedAt: now, stopReason: "crashed", currentRun: { state: "present", runId: "00000000-0000-4000-8000-000000009999", traceId: "00000000-0000-4000-8000-000000009998" } }] }));
+  h.setDay(DashboardDayWireSchema.parse({ ...h.day(), workerCards: [{ ...card, state: "failed", endedAt: now, stopReason: "crashed", currentRun: { state: "present", runId: "00000000-0000-4000-8000-000000009999", traceId: "run-120000-9999" } }] }));
   h.effect(() => { options.serverEffect?.(h); throw new Error("connection reset"); });
   const { audit } = options;
   if (audit) h.auditBy((commandId: string) => { const sent = h.sent.find(command => command.commandId === commandId); return sent ? audit(sent) : { state: "unavailable" }; });
