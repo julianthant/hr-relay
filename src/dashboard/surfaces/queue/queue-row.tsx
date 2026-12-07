@@ -62,17 +62,14 @@ function RowFooterLine({
   onAction?: DashboardActionHandler;
   nowIso: string;
   onPreviewAction?: (action: 'retry' | 'delete') => void;
-  /** One served retry per failed member of a group card. */
   retryFailed?: readonly (() => void)[];
 }) {
-  // Settled durations need a served end; never substitute now for an unmeasured terminal run.
   const timed = !(isTerminalQueueStatus(surface.status) && surface.endedAt.state === "absent")
     && runTiming(surface, nowIso, isTerminalQueueStatus) !== undefined;
   return (
     <div
       data-queue-row-footer
       className={cn(
-        // THE recessed plane: a fill, no line.
         "flex items-center gap-[var(--ds-space-base)] border-t px-[var(--ds-space-cozy)] py-[var(--ds-space-tight)]",
         dsBorder.subtle,
         "bg-[var(--ds-recess-bg)]",
@@ -133,7 +130,6 @@ export function QueueRow({
   surface: QueueSurfaceWire;
   batch?: QueueBatch;
   itemGroup?: QueueItemGroup;
-  /** the joined member surfaces, for an operation row */
   members?: readonly QueueSurfaceWire[];
   membersOf?: ReadonlyMap<string, readonly QueueSurfaceWire[]>;
   state: QueueViewState;
@@ -146,7 +142,6 @@ export function QueueRow({
   const actions = batch === undefined ? actionsOf(surface) : [];
   const target = { runId: surface.runId, expectedVersion: surface.rowRevision };
   const workflowLabel = workflowLabelOf(surface.workflowId);
-  /** Operation identity and visible member lists are distinct; unloaded members do not erase group chrome. */
   const memberSurface = batch ?? (surface.surfaceKind === "operation" ? surface : undefined);
   const isOperation = memberSurface !== undefined;
   const memberLines = batch === undefined && surface.surfaceKind === "operation" ? queueMemberLines(surface, members, membersOf) : [];
@@ -155,7 +150,6 @@ export function QueueRow({
   const { badge: { status }, chips, steps, subline } = view;
   const announcing = useAttentionAnnounce(status);
   const parent = batch === undefined ? surface.parent ?? undefined : undefined;
-  /** Redirects own spare width; neighboring facts retain readable natural widths. */
   const hasRedirect = parent !== undefined || view.linkedRuns.length > 0;
   const { onAction } = handlers;
   const titleTooltip = batch === undefined ? queueRowTitleTooltip(surface) : undefined;
@@ -167,7 +161,6 @@ export function QueueRow({
     ? onRenameTitle : undefined;
   const selectedBatchMember = batch === undefined ? undefined
     : batch.items.flatMap(item => item.attempts).find(attempt => attempt.runId === state.selectedRunId);
-  /** A group card retries only its failed people, each through the retry the server served on that member. */
   const retryFailed = surface.surfaceKind === "operation" ? members.flatMap(member => actionsOf(member)
     .filter(action => action.kind === "command" && action.key === "retry-member")
     .map(action => () => onAction?.(action, { runId: member.runId, expectedVersion: member.rowRevision }))) : [];
@@ -180,7 +173,6 @@ export function QueueRow({
             if (batch === undefined) handlers.onSelect(surface.runId);
           }}
           role="group"
-          // Accessible row names include warning completion and gate age, never hue alone.
           surface={surface} nowIso={state.nowIso}
           {...(batch === undefined ? {} : { "aria-label": `${title} batch — ${statusText(status).toLowerCase()}` })}
           data-demo-row-id={batch === undefined ? surface.runId : undefined}
@@ -191,10 +183,7 @@ export function QueueRow({
             dsMotion.base,
             dsFocus,
             dsSurface.card,
-            // Selection is the loud border only: no fill change, no status-coloured edge.
             selected ? dsBorder.loud : dsBorder.base,
-            // THE ANNOUNCE. Lift only, so a settling card does not also flash a
-            // different outline.
             announcing && cn(dsMotion.move, "-translate-y-[var(--ds-travel-sm)]"),
           )}
         >
@@ -216,10 +205,8 @@ export function QueueRow({
                   inputClassName={dsText.title}
                   className={cn(
                     dsText.title,
-                    // The title truncates before the labels wrap under it.
                     "flex min-w-0 font-normal text-[color:var(--ds-fg-list)]",
                   )}
-                  // A renamed row’s subject identity outranks a tooltip repeating its truncated custom name.
                   title={titleTooltip ?? title}
                 >
                   <span data-queue-title-head className="min-w-0 truncate">{titleParts.head}</span>
