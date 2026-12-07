@@ -88,7 +88,7 @@ function commandBindingFixture(client: DashboardClient) {
   const scope = Object.freeze({ actorId: "local-operator", client, authority: epoch, dayRequest: request });
   const binding: DashboardCommandBinding = { scope, executor: new CommandExecutor(() => scope), feedback: () => undefined,
     authority: { epoch, catalog: [], now: () => bootstrap.serverClock.now, today: day, day,
-      dayState: { rows: openStore(), subscribePublications: () => { throw new Error("fixture publications are not served"); }, request,
+      dayState: { rows: openStore(), queueRowRevision: () => undefined, subscribeQueueRows: () => () => undefined, subscribePublications: () => { throw new Error("fixture publications are not served"); }, request,
         day: { state: "loaded", value: DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE, day }) }, connection: { state: "connecting" }, refresh: () => undefined },
       selection: { route: { start: false }, workflowId: "launch-proof" } } };
   return { binding };
