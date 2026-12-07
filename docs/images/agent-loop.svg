@@ -33,8 +33,8 @@
 <text x="812" y="349" font-size="11.5" fill="#555555" text-anchor="middle">push</text>
 <path d="M634 356 L586 356" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
 <text x="610" y="349" font-size="11.5" fill="#555555" text-anchor="middle">green</text>
-<path d="M873 324 L873 312 Q873 304 865 304 L517 304 Q509 304 509 312 L509 324" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
-<text x="691" y="297" font-size="11.5" fill="#555555" text-anchor="middle">on green, the loop starts the reviewer</text>
+<path d="M922 324 L922 224" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
+<text x="915" y="286" font-size="11.5" fill="#555555" text-anchor="end">fleet done</text>
 <path d="M432 356 L384 356" fill="none" stroke="#16764a" stroke-width="1.5" marker-end="url(#a-ok)"/>
 <text x="408" y="349" font-size="11.5" fill="#16764a" text-anchor="middle">PUSH</text>
 <path d="M230 356 L182 356" fill="none" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#a-gray)"/>
@@ -80,12 +80,12 @@
 <text x="711" y="213.5" font-size="11.5" fill="#666666" text-anchor="middle">all else reads from it</text>
 <rect x="836" y="160" width="154" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
 <text x="913" y="181.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Loop</text>
-<text x="913" y="198.5" font-size="11.5" fill="#666666" text-anchor="middle">about once a minute:</text>
-<text x="913" y="213.5" font-size="11.5" fill="#666666" text-anchor="middle">starts and restarts</text>
+<text x="913" y="198.5" font-size="11.5" fill="#666666" text-anchor="middle">starts coder rounds</text>
+<text x="913" y="213.5" font-size="11.5" fill="#666666" text-anchor="middle">owns CI, review, landing</text>
 <rect x="836" y="324" width="154" height="64" rx="8" fill="#eef4fb" stroke="#245d9e" stroke-width="1.2"/>
 <text x="913" y="345.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Coder agent</text>
-<text x="913" y="362.5" font-size="11.5" fill="#666666" text-anchor="middle">one ticket, start to merge;</text>
-<text x="913" y="377.5" font-size="11.5" fill="#666666" text-anchor="middle">renews a 15-minute lease</text>
+<text x="913" y="362.5" font-size="11.5" fill="#666666" text-anchor="middle">pushes the task branch</text>
+<text x="913" y="377.5" font-size="11.5" fill="#666666" text-anchor="middle">ends round with fleet done</text>
 <rect x="634" y="324" width="154" height="64" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.2"/>
 <text x="711" y="345.5" font-size="13.5" font-weight="600" fill="#1b1b1b" text-anchor="middle">Task CI</text>
 <text x="711" y="362.5" font-size="11.5" fill="#666666" text-anchor="middle">the fast plan,</text>
