@@ -13,7 +13,7 @@ import { runTiming } from "../shared/status/format.js";
 import { runDisplayId } from "../shared/status/run-display-model.js";
 import { StatusBadge } from "../shared/status/status.js";
 import { statusText, type QueueBusinessOutcome } from "../shared/status/status-model.js";
-import { StartedByLine } from "../run-detail/run-state-chips.js";
+import { DryRunMark, StartedByLine } from "../run-detail/run-state-chips.js";
 import { FactChip, HeaderChips, LinkedRunChip, ParentBackChip, QueueAttemptSelector } from "./queue-chips.js";
 import { GroupMemberList } from "./queue-members.js";
 import {
@@ -231,7 +231,7 @@ export function QueueRow({
               <div data-queue-labels className="ml-auto flex shrink-0 flex-nowrap items-center justify-end gap-[var(--ds-space-snug)]">
                 {view.batchCount !== undefined ? <>
                   {chips.test !== undefined && <span title={chips.test.title} className={chips.test.className}>test</span>}
-                  {chips.rehearsal !== undefined && <span className={chips.rehearsal.className} title={chips.rehearsal.title}>dry run</span>}
+                  {chips.rehearsal !== undefined && <DryRunMark title={chips.rehearsal.title} />}
                   {chips.warning !== undefined && <span className={chips.warning.className} title={chips.warning.title}>
                     <AlertTriangle aria-hidden className={dsIcon.sm} />{chips.warning.count}
                   </span>}

@@ -1,13 +1,14 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { defineLaneRead, type DashboardReadLanes, type LaneWarmContext } from "../../../storage/sqlite/dashboard-read-host.js";
+import { defineLaneRead, type DashboardReadLanes, type LaneReadContext, type LaneWarmContext } from "../../../storage/sqlite/dashboard-read-host.js";
 import { aggregateMemberRetryAvailable, batchMemberRetryAvailable, resumeAwaitsRetriedMembers } from "../../../runs/queries/run-retry.js";
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
-import { WorkerActivitySchema, WorkerDirectiveSchema, WorkerParentMessageSchema } from "../../../runtime/workers/worker-messages.js";
-import { WorkerBrowserObservationSchema, WorkerSetupRefusalCodeSchema } from "../../../../models/run/worker-control.js";
-import { WorkerPoolMemberSchema, WorkerSlotRecordSchema } from "../../../../models/run/worker-slot.js";
-import { ErrorCatalogCodeSchema } from "../../../../models/failures/error-catalog.js";
-import { BrowserSystemIdSchema, IsoInstantSchema, LocalDateSchema, WorkflowIdSchema } from "../../../../rules/identity/ids.js";
+import { LocalDateSchema } from "../../../../rules/identity/ids.js";
+import { AssistantSessionPartSchema } from "../../../../models/dashboard/assistant.js";
+import { AssistantSessionReadSchema, readAssistantSession, type AssistantSessionRead } from "../../../assistant/replies.js";
+import { AssistantToolRefusal } from "../../../assistant/plugins/plugin.js";
+import { createRunReadLaneReader } from "../../../runs/queries/item-attempt-history.js";
+import { admitProcessFacts, queueProcessFacts, type ProcessFacts } from "./queue-process-facts.js";
 import { systemIdFactory } from "../../../../rules/identity/identifiers.js";
 import { capturedInstantClock, systemClock, type Clock } from "../../../../rules/time/clock.js";
 import { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
@@ -85,55 +86,6 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
 }
 
 const readableDescriptors: ProjectionInput["descriptors"] = { resolve: id => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor };
-const WORKFLOW_IDS = Object.freeze(READABLE_WORKFLOW_MODULES.map(module => module.descriptor.id));
-
-const exitBase = { code: z.number().int().nullable(), signal: z.string().nullable(), at: z.string().min(1), settlement: z.enum(["settled", "failed"]) };
-const WorkerExitFactSchema = z.discriminatedUnion("outcome", [
-  z.strictObject({ ...exitBase, outcome: z.literal("stopped"), reason: WorkerParentMessageSchema.options[0].shape.reason.optional() }),
-  z.strictObject({ ...exitBase, outcome: z.literal("crashed"), failureCode: ErrorCatalogCodeSchema.optional() }),
-  z.strictObject({ ...exitBase, outcome: z.literal("setup-refused"), failureCode: WorkerSetupRefusalCodeSchema }),
-]);
-
-const WorkerMemberViewSchema = z.strictObject({
-  member: WorkerPoolMemberSchema,
-  lifetimeId: z.string().min(1),
-  version: z.number().int().nonnegative(),
-  state: z.enum(["starting", "running", "stopping", "exited"]),
-  directive: WorkerDirectiveSchema,
-  pid: z.number().int().positive().optional(),
-  startedAt: z.string().min(1),
-  activity: WorkerActivitySchema.optional(),
-  browsers: z.array(WorkerBrowserObservationSchema),
-  browserSystems: z.array(BrowserSystemIdSchema).optional(),
-  exit: WorkerExitFactSchema.optional(),
-  held: z.enum(["exit-unobserved", "kill-undelivered"]).optional(),
-});
-const ProcessFactsSchema = z.strictObject({ workers: z.array(WorkerMemberViewSchema), startupPending: z.array(WorkflowIdSchema),
-  sampleSessions: z.array(z.strictObject({ slot: WorkerSlotRecordSchema,
-    leases: z.array(z.strictObject({ system: BrowserSystemIdSchema, since: IsoInstantSchema })) })).optional() });
-type ProcessFacts = Readonly<{ workers: readonly WorkerMemberView[]; startupPending: readonly string[];
-  sampleSessions?: ReturnType<CopySamples["dayFacts"]> }>;
-
-function exitOf(exit: z.infer<typeof WorkerExitFactSchema> | undefined): WorkerMemberView["exit"] {
-  if (exit === undefined) return undefined;
-  const base = { code: exit.code, signal: exit.signal, at: exit.at, settlement: exit.settlement };
-  switch (exit.outcome) {
-    case "stopped": return { ...base, outcome: exit.outcome, ...(exit.reason === undefined ? {} : { reason: exit.reason }) };
-    case "crashed": return { ...base, outcome: exit.outcome, ...(exit.failureCode === undefined ? {} : { failureCode: exit.failureCode }) };
-    case "setup-refused": return { ...base, outcome: exit.outcome, failureCode: exit.failureCode };
-  }
-}
-
-function admitProcessFacts(input: unknown): ProcessFacts {
-  const parsed = ProcessFactsSchema.parse(input);
-  const workers = parsed.workers.map((view): WorkerMemberView => ({ member: view.member, lifetimeId: view.lifetimeId, version: view.version,
-    state: view.state, directive: view.directive, pid: view.pid, startedAt: view.startedAt, activity: view.activity, browsers: view.browsers,
-    ...(view.browserSystems === undefined ? {} : { browserSystems: view.browserSystems }), exit: exitOf(view.exit), held: view.held }));
-  return { workers, startupPending: parsed.startupPending,
-    ...(parsed.sampleSessions === undefined ? {} : { sampleSessions: parsed.sampleSessions }) };
-}
-
-
 const laneAppVersion = (): string => z.object({ version: z.string().min(1) })
   .parse(JSON.parse(readFileSync(new URL("../../../../../package.json", import.meta.url), "utf8"))).version;
 const LANE_DESCRIPTOR_SET_HASH = descriptorSetHash(DESCRIPTORS.map(descriptor => descriptor.contractFingerprint));
@@ -183,36 +135,62 @@ const QueueDayArgsSchema = z.strictObject({
   day: LocalDateSchema,
 });
 
+function replicaForRead(context: LaneReadContext): LaneReplica {
+  const replica = laneReplica(context);
+  replica.state.at = capturedInstantClock(new Date(context.nowMs).toISOString());
+  const factsKey = JSON.stringify(context.processFacts);
+  replica.state.facts = admitProcessFacts(context.processFacts);
+  if (factsKey !== replica.state.factsKey) {
+    replica.state.factsKey = factsKey;
+    replica.projection.processFactsChanged();
+  }
+  return replica;
+}
+
 export const queueDayRead = defineLaneRead(import.meta.url, "dashboard-queue-day", {
   lane: "navigation", priority: "interactive", processFacts: true, args: QueueDayArgsSchema, sourceProof: "per-read",
   run(context, { day }) {
-    const replica = laneReplica(context);
-    replica.state.at = capturedInstantClock(new Date(context.nowMs).toISOString());
-    const factsKey = JSON.stringify(context.processFacts);
-    replica.state.facts = admitProcessFacts(context.processFacts);
-    if (factsKey !== replica.state.factsKey) {
-      replica.state.factsKey = factsKey;
-      replica.projection.processFactsChanged();
-    }
+    const { projection } = replicaForRead(context);
     return context.history.dashboard.withDashboardQueueRead(() => {
-      replica.projection.ingestAuthority();
-      const health = replica.projection.health();
+      projection.ingestAuthority();
+      const health = projection.health();
       if (health.state === "degraded") throw new Error(`queue-day-fold-degraded: ${health.lastError ?? "unknown"}`);
-      return replica.projection.buildLaneDay(day);
+      return projection.buildLaneDay(day);
     });
   },
 });
 
-function createDayLane(lanes: DashboardReadLanes, workerMembers: () => readonly WorkerMemberView[],
-  workerStartupPending: (workflowId: string) => boolean, samples?: Pick<CopySamples, "dayFacts">): DashboardDayLane {
-  let revision = 0, held: string | undefined;
-  const facts = (): Readonly<{ revision: number; facts: ProcessFacts }> => {
-    const current: ProcessFacts = { workers: workerMembers(), startupPending: WORKFLOW_IDS.filter(workflowId => workerStartupPending(workflowId)),
-      ...(samples === undefined ? {} : { sampleSessions: samples.dayFacts() }) };
-    const key = JSON.stringify(current);
-    if (key !== held) { held = key; revision += 1; }
-    return { revision, facts: current };
+const assistantSessionRead = defineLaneRead(import.meta.url, "assistant-session", {
+  lane: "navigation", priority: "interactive", processFacts: true, args: AssistantSessionPartSchema, sourceProof: "per-read",
+  run(context, part) {
+    const { projection } = replicaForRead(context);
+    const read = createRunReadLaneReader(context.native).read(part.runId);
+    if (read.state !== "present") return null;
+    const surface = projection.queueSurface(part.runId);
+    if (surface === undefined) return null;
+    const { run } = read, { lifecycle } = run;
+    try {
+      return { session: readAssistantSession(part, () => ({ run, surface })),
+        interrupted: lifecycle.state === "terminal" && lifecycle.outcome === "interrupted" };
+    } catch (error) {
+      if (error instanceof AssistantToolRefusal) return null;
+      throw error;
+    }
+  },
+});
+
+export function createAssistantSessionRead(lanes: Pick<DashboardReadLanes, "read">, ...inputs: Parameters<typeof queueProcessFacts>): AssistantSessionRead {
+  const facts = queueProcessFacts(...inputs);
+  return async (part, signal) => {
+    const reply = await lanes.read(assistantSessionRead, part, { processFacts: facts(), ...(signal === undefined ? {} : { signal }) });
+    const read = AssistantSessionReadSchema.parse(JSON.parse(reply.body));
+    if (read !== null && read.session.runId !== part.runId) throw new Error("assistant-session-read-identity-mismatch");
+    return read;
   };
+}
+
+function createDayLane(lanes: DashboardReadLanes, ...inputs: Parameters<typeof queueProcessFacts>): DashboardDayLane {
+  const facts = queueProcessFacts(...inputs);
   return {
     processRevision: () => facts().revision,
     async read(day, request) {

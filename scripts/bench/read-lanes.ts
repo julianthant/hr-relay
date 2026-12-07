@@ -14,6 +14,7 @@ import { WorkflowIdSchema } from "../../src/rules/identity/ids.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { G4LogRunSchema, readG4LogPush, type G4LogPushRequest } from "./read-lanes-log-push.js";
 import { G4ProbeSchema, serveG4 } from "./read-lanes-g4-backend.js";
+import { armG4QueueClick, readG4QueueClick } from "./read-lanes-queue-ready.js";
 
 const READY_LIMIT_MS = 5_000;
 const ADDED_RSS_LIMIT_BYTES = 350 * 1024 * 1024;
@@ -327,18 +328,7 @@ async function measureG4(shape: Shape, profile: CopyProfile, workspace: string,
         }
         const label = new Intl.DateTimeFormat("en-US", { dateStyle: "full", timeZone: "UTC" }).format(new Date(`${day}T00:00:00Z`));
         const cell = calendar.getByRole("button", { name: new RegExp(label, "u") });
-        await cell.evaluate((node, timeout) => {
-          Reflect.deleteProperty(window, "relayG4Click");
-          const started = Promise.withResolvers<void>();
-          Reflect.set(window, "relayG4WorkStart", started.promise);
-          const deadline = setTimeout(() => { started.reject(new Error("read-lanes-g4-pointerup-timeout")); }, timeout);
-          void started.promise.catch(() => undefined);
-          node.addEventListener("pointerup", () => {
-            clearTimeout(deadline);
-            Reflect.set(window, "relayG4Click", performance.timeOrigin + performance.now());
-            started.resolve();
-          }, { once: true });
-        }, G4_TIMEOUT_MS);
+        await cell.evaluate(armG4QueueClick, { day, readySelector: readyQueueRow, timeout: G4_TIMEOUT_MS });
         return async () => {
           const stream = queue.waitForResponse(response => {
             const url = new URL(response.url());
@@ -348,13 +338,7 @@ async function measureG4(shape: Shape, profile: CopyProfile, workspace: string,
           if (!(await stream).ok()) throw new Error("read-lanes-g4-queue-stream-http");
           await queue.waitForURL(url => url.searchParams.get("day") === day);
           await queue.locator(readyQueueRow).first().waitFor();
-          const span = await queue.evaluate(async () => {
-            const start: unknown = Reflect.get(window, "relayG4Click");
-            if (typeof start !== "number") throw new Error("read-lanes-g4-click-missing");
-            await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-            return { start, end: performance.timeOrigin + performance.now() };
-          });
-          return span;
+          return queue.evaluate(readG4QueueClick);
         };
       }
 
