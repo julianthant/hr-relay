@@ -14,7 +14,7 @@ export const ContractFieldPathSchema = z.string().regex(
   "contract field path must be a dot-delimited object path",
 ).brand<"ContractFieldPath">();
 
-export const FreshnessLimitSchema = z.union([
+const FreshnessLimitSchema = z.union([
   z.number().int().nonnegative().finite(),
   z.literal(Number.POSITIVE_INFINITY),
 ]);

@@ -36,7 +36,7 @@ import {
   TaskEffectSchema,
 } from "./contract-vocabulary.js";
 import { ContractFieldPathSchema, FreshnessPolicySchema, ProvenancePolicySchema } from "./contract-vocabulary.js";
-export { ContractFieldPathSchema, FreshnessLimitSchema, FreshnessPolicySchema, ProvenancePolicySchema } from "./contract-vocabulary.js";
+export { ContractFieldPathSchema, FreshnessPolicySchema, ProvenancePolicySchema } from "./contract-vocabulary.js";
 export {
   BrowserSystemIdSchema,
   ProviderCapabilityIdSchema,
