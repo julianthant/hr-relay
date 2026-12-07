@@ -10,8 +10,11 @@ import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../
 import { useRunWiring, type RunWiringConfirm } from "../../../../src/dashboard/state/run-wiring-adapter.js";
 import { LogSample } from "../../../../src/dashboard/surfaces/run-detail/logs/log-sample.js";
 import type { LogSelection } from "../../../../src/dashboard/surfaces/run-detail/logs/log-selection-model.js";
+import { RunDetailSectionResponseSchema, type IdentityGateDetailWire } from "../../../../src/models/dashboard/run-detail.js";
 import { FIXTURE_BOOTSTRAP } from "../../fixtures/dashboard/fixture-bootstrap.js";
+import { RUN, gateSelection, openIdentityGate, page, runIdentityFixtures } from "../../fixtures/dashboard/run-wiring-logs-fixtures.js";
 import { FIXTURE_DAY_WIRE } from "./mock-world/fixture-queue.js";
+import { bound, commandBindingFixture, serveRows } from "./run-wiring-logs-harness.js";
 import { serveRunPanel } from "./serve-run-panel.js";
 
 function runWiringRoots(options: { animationFrames?: boolean; checkUnmount?: () => void }) {
@@ -102,5 +105,46 @@ export function mountRunWiring() {
     const root = openRoot();
     await act(async () => root.render(element));
     return root;
+  };
+}
+
+type GateBindingOptions = Pick<DashboardClient, "executeCommand"> & {
+  runDetail?: DashboardClient["runDetail"];
+  gateForRun?: (runId: string) => IdentityGateDetailWire;
+  logsForRun?: (runId: string) => ReturnType<typeof page>;
+  feedback?: DashboardCommandBinding["feedback"];
+  refresh?: DashboardCommandBinding["authority"]["dayState"]["refresh"];
+};
+
+function bindGate(
+  base: ReturnType<typeof commandBindingFixture>,
+  initial: { open: ReturnType<typeof openIdentityGate>; gate: IdentityGateDetailWire },
+  options: GateBindingOptions,
+) {
+  const { runDetail = async () => initial.open, gateForRun = () => initial.gate, logsForRun = () => page(),
+    feedback = base.binding.feedback, refresh = base.binding.authority.dayState.refresh, executeCommand } = options;
+  const client: DashboardClient = { ...base.client, runDetail, executeCommand,
+    runSection: async (runId, section) => RunDetailSectionResponseSchema.parse(section === "logs"
+      ? { section: "logs", payload: logsForRun(runId) }
+      : { section: "identity-gate", payload: { state: "available", value: gateForRun(runId) } }),
+  };
+  const scope = { ...base.binding.scope, client };
+  const binding: DashboardCommandBinding = { ...base.binding, scope, executor: new CommandExecutor(() => scope), feedback,
+    authority: { ...base.binding.authority, epoch: { ...base.binding.authority.epoch, client }, dayState: { ...base.binding.authority.dayState, refresh } },
+  };
+  return {
+    client, scope, binding,
+    serve: (runId = RUN) => serveRows(binding.authority.dayState.rows, client, runId),
+    panel: (selected: LogSelection, activeBinding = binding, key?: string) => bound(client, activeBinding, selected, key),
+  };
+}
+
+export function mountedGateHarness(mount = mountRunWiring()) {
+  return (mode: "ONE_CLICK" | "CHOOSE", selected = gateSelection()) => {
+    const fixtures = runIdentityFixtures(selected.row.runId);
+    const gate = fixtures.gateDetail(fixtures[mode]);
+    const open = openIdentityGate(selected, gate.label);
+    const base = commandBindingFixture();
+    return { fixtures, gate, selected, open, mount, bind: (options: GateBindingOptions) => bindGate(base, { gate, open }, options) };
   };
 }

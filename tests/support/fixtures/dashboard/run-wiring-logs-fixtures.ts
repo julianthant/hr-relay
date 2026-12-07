@@ -1,9 +1,10 @@
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
-import { mockQueueSurface } from "../../fixtures/dashboard/workflow-mocks/workflow-queue-model.js";
-import { initialMockDraft } from "../../fixtures/dashboard/workflow-mocks/workflow-mock-model.js";
+import { mockQueueSurface } from "./workflow-mocks/workflow-queue-model.js";
+import { initialMockDraft } from "./workflow-mocks/workflow-mock-model.js";
 import { RunDetailWireSchema, NativeRunEventWireSchema, IdentityGateDetailWireSchema, NotePageSchema } from "../../../../src/models/dashboard/run-detail.js";
-import { createIdentityCeremonyFixtures } from "./identity-ceremony-fixtures.js";
+import { createIdentityCeremonyFixtures } from "../../helpers/dashboard/identity-ceremony-fixtures.js";
 import { RunIdSchema } from "../../../../src/rules/identity/ids.js";
+import { RowRevisionSchema } from "../../../../src/models/dashboard/primitives.js";
 import type { LogSelection } from "../../../../src/dashboard/surfaces/run-detail/logs/log-selection-model.js";
 
 export const RUN = "00000000-0000-4000-8000-000000000001";
@@ -33,8 +34,8 @@ export function nativeOf(runId = RUN, order = 1, nodeId = "first") {
     order, runId: RunIdSchema.parse(runId), attempt: 1, traceId: selection(runId).row.traceId,
     nodeId, spanPath: "first/span" });
 }
-export function identityFixtures(...args: Parameters<typeof createIdentityCeremonyFixtures>) {
-  const fixture = createIdentityCeremonyFixtures(...args);
+export function runIdentityFixtures(runId = RUN) {
+  const fixture = createIdentityCeremonyFixtures(AT, "10833507", "10203262", () => runId);
   return { ...fixture, gateDetail: (...input: Parameters<typeof fixture.gateDetail>) => {
     const gate = fixture.gateDetail(...input);
     return IdentityGateDetailWireSchema.parse({ ...gate, order: 50 });
@@ -42,4 +43,16 @@ export function identityFixtures(...args: Parameters<typeof createIdentityCeremo
 }
 export function clientFor(read: (path: string, signal?: AbortSignal | null) => unknown) {
   return createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (input, init) => Response.json(await read(new URL(String(input)).pathname, init?.signal)) });
+}
+
+export function gateSelection(runId = RUN): LogSelection {
+  const selected = selection(runId);
+  return { ...selected, row: { ...selected.row, rowRevision: RowRevisionSchema.parse(3) } };
+}
+
+export function openIdentityGate(selected: LogSelection, label: string) {
+  return RunDetailWireSchema.parse({ ...detail(selected),
+    gate: { state: "open", gateId: NOTE, nodeId: GATE_NODE, label, openedAt: AT, revision: 1 },
+    availableSections: ["logs", "identity-gate"],
+  });
 }

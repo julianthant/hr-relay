@@ -9,7 +9,7 @@ import { readRunLogs } from "../../../src/dashboard/state/run-log-adapter.js";
 import { NotePageSchema, RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../../src/models/dashboard/run-detail.js";
 import { ErrorCodeSchema } from "../../../src/rules/identity/ids.js";
 import { authorityHarness } from "../../support/helpers/dashboard/run-wiring-harness.js";
-import { RUN, AT, NOTE, selectionAt, detailAt, logs } from "../../support/helpers/dashboard/run-wiring-authority-fixtures.js";
+import { RUN, AT, NOTE, selectionAt, detailAt, logs } from "../../support/fixtures/dashboard/run-wiring-authority-fixtures.js";
 
 const harness = authorityHarness(RUN, AT);
 

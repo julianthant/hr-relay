@@ -6,7 +6,7 @@ import { useRunWiring } from "../../../src/dashboard/state/run-wiring-adapter.js
 import type { DashboardCommandBinding } from "../../../src/dashboard/app/dashboard-app-model.js";
 import { RowRevisionSchema } from "../../../src/models/dashboard/primitives.js";
 import type { LogSelection } from "../../../src/dashboard/surfaces/run-detail/logs/log-selection-model.js";
-import { OTHER, RUN, clientFor, detail, page, selection } from "../../support/helpers/dashboard/run-wiring-logs-fixtures.js";
+import { OTHER, RUN, clientFor, detail, page, selection } from "../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
 import { bound, commandBindingFixture, openStore, refused, serveRows, unreadable } from "../../support/helpers/dashboard/run-wiring-logs-harness.js";
 import { mountRunWiring } from "../../support/helpers/dashboard/run-wiring-harness.js";
 

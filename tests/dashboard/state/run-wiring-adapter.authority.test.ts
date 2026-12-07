@@ -14,7 +14,7 @@ import { DashboardCommandRequestSchema, CommandResultSchema, type DashboardComma
 import { createIdentityCeremonyFixtures, identityApprovalAction } from "../../support/helpers/dashboard/identity-ceremony-fixtures.js";
 import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { authorityHarness } from "../../support/helpers/dashboard/run-wiring-harness.js";
-import { RUN, AT, NOTE, GATE_NODE, selectionAt, detailAt, logs } from "../../support/helpers/dashboard/run-wiring-authority-fixtures.js";
+import { RUN, AT, NOTE, GATE_NODE, selectionAt, detailAt, logs } from "../../support/fixtures/dashboard/run-wiring-authority-fixtures.js";
 
 const harness = authorityHarness(RUN, AT);
 

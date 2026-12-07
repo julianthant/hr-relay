@@ -16,7 +16,7 @@ import type { LogSelection } from "../../../../src/dashboard/surfaces/run-detail
 import { createRowStore, type DashboardClient, type RowStore, type RowStoreWriter } from "../../../../src/dashboard/client/index.js";
 import type { RunPanel } from "../../../../src/models/dashboard/subscription.js";
 import { serveRunPanel } from "./serve-run-panel.js";
-import { clientFor } from "./run-wiring-logs-fixtures.js";
+import { clientFor } from "../../fixtures/dashboard/run-wiring-logs-fixtures.js";
 
 const writers = new WeakMap<RowStore, RowStoreWriter>();
 export function openStore(): RowStoreWriter {
@@ -46,7 +46,7 @@ export function commandBindingFixture() {
   return { client, binding };
 }
 export const TipClient = (props: ComponentProps<typeof DashboardClientProvider>) => createElement(TooltipProvider, null, createElement(DashboardClientProvider, props));
-export const bound = (client: DashboardClient, binding: DashboardCommandBinding, selected: LogSelection) => createElement(TipClient, { client,
-    children: createElement(DashboardCommandBindingProvider, { binding, children: createElement(LogSample, { selection: selected }) }) });
+export const bound = (client: DashboardClient, binding: DashboardCommandBinding, selected: LogSelection, key?: string) => createElement(TipClient, { client,
+  children: createElement(DashboardCommandBindingProvider, { binding, children: createElement(LogSample, { selection: selected, key }) }) });
 export const refused = (code: string, retryable: boolean) => ({ state: "refused" as const, error: WireErrorSchema.parse({ state: "error", code, message: "private native mismatch", retryable }) });
 export const unreadable = () => { const reads: string[] = []; return { reads, client: clientFor(path => { reads.push(path); throw new Error("the panel is streamed; no read is made"); }) }; };

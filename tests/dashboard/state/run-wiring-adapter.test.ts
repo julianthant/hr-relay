@@ -18,14 +18,15 @@ import { queueParentFixture } from "../../support/helpers/dashboard/queue-parent
 import { CommandExecutor, type CommandOutcome } from "../../../src/dashboard/app/commands/command-executor.js";
 import { DashboardCommandRequestSchema, type DashboardCommandRequest } from "../../../src/rules/commands/commands.js";
 import type { DashboardCommandBinding } from "../../../src/dashboard/app/dashboard-app-model.js";
-import { RowRevisionSchema, WireErrorSchema } from "../../../src/models/dashboard/primitives.js";
+import { WireErrorSchema } from "../../../src/models/dashboard/primitives.js";
 import type { LogSelection } from "../../../src/dashboard/surfaces/run-detail/logs/log-selection-model.js";
 import { projectDecision, rowActionOption } from "../../../src/backend/runs/decisions/project-decision.js";
-import { AT, GATE_NODE, NOTE, OTHER, RUN, clientFor, detail, identityFixtures, nativeOf, page, selection } from "../../support/helpers/dashboard/run-wiring-logs-fixtures.js";
+import { AT, GATE_NODE, NOTE, OTHER, RUN, clientFor, detail, nativeOf, page, runIdentityFixtures, selection } from "../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
 import { TipClient, bound, commandBindingFixture, refused, serveRows, unreadable } from "../../support/helpers/dashboard/run-wiring-logs-harness.js";
-import { mountRunWiring } from "../../support/helpers/dashboard/run-wiring-harness.js";
+import { mountedGateHarness, mountRunWiring } from "../../support/helpers/dashboard/run-wiring-harness.js";
 
 const mount = mountRunWiring();
+const prepareGate = mountedGateHarness(mount);
 
 describe("served Logs wiring", () => {
   it("keeps child Retry in its own header and locks it to the exact pending or uncertain command", async () => {
@@ -147,7 +148,7 @@ describe("served Logs wiring", () => {
     assert.throws(() => appendLogPage(page(RUN, 0, cursor), cursor, page(OTHER, 1)), /cannot append logs/);
   });
   it("serves gate approvals as a pick or a confirm and offers no rejection the gate did not serve", () => {
-    const fixtures = identityFixtures(AT, "10833507", "10203262", () => RUN);
+    const fixtures = runIdentityFixtures();
     for (const packet of [fixtures.ONE_CLICK, fixtures.CHOOSE, fixtures.NAME_MISMATCH]) {
       const gate = fixtures.gateDetail(packet);
       const option = gate.decision?.options[0];
@@ -208,24 +209,17 @@ describe("served Logs wiring", () => {
     assert.match(document.body.textContent ?? "", /No actions yet/);
   });
   it("retains supplied notes and locks decision controls when gate/capture authority is omitted", async () => {
-    const h = commandBindingFixture();
-    const fixtures = identityFixtures(AT, "10833507", "10203262", () => RUN);
-    const gate = fixtures.gateDetail(fixtures.CHOOSE);
-    const selected = { ...selection(), row: { ...selection().row, rowRevision: RowRevisionSchema.parse(3) } };
+    const { gate, selected, open, bind, mount: mountGate } = prepareGate("CHOOSE");
     for (const omitted of ["node", "capture"] as const) {
-      const open = RunDetailWireSchema.parse({ ...detail(selected), captures: omitted === "capture" ? undefined : detail().captures,
-        gate: { state: "open", gateId: NOTE, ...(omitted === "node" ? {} : { nodeId: GATE_NODE }), label: gate.label, openedAt: AT, revision: 1 }, availableSections: ["logs", "identity-gate"] });
+      const incomplete = RunDetailWireSchema.parse({ ...open, captures: omitted === "capture" ? undefined : open.captures,
+        gate: { state: "open", gateId: NOTE, ...(omitted === "node" ? {} : { nodeId: GATE_NODE }), label: gate.label, openedAt: AT, revision: 1 } });
       let submissions = 0;
-      const client: DashboardClient = { ...h.client, runDetail: async () => open,
-        runSection: async (_run, section) => RunDetailSectionResponseSchema.parse(section === "logs" ? { section: "logs", payload: page() }
-          : { section: "identity-gate", payload: { state: "available", value: gate } }),
+      const { serve, panel } = bind({
+        runDetail: async () => incomplete,
         executeCommand: () => { submissions++; throw new Error("unbound decision"); },
-      };
-      const scope = { ...h.binding.scope, client };
-      const binding: DashboardCommandBinding = { ...h.binding, scope, executor: new CommandExecutor(() => scope), authority: { ...h.binding.authority, epoch: { ...h.binding.authority.epoch, client } } };
-      await serveRows(binding.authority.dayState.rows, client, RUN);
-      const root = await mount(createElement(TipClient, { client, children: createElement(DashboardCommandBindingProvider, { binding,
-        children: createElement(LogSample, { selection: selected }) }) }));
+      });
+      await serve();
+      const root = await mountGate(panel(selected));
       assert.match(document.body.textContent ?? "", /Authoritative note 0/);
       if (omitted === "node") assert.match(document.body.textContent ?? "", /Identity decision join not supplied/);
       assert.equal(document.querySelector('form[aria-label="Identity Approval"]')?.querySelectorAll("button").length, 0);

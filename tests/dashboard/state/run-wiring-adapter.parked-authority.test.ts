@@ -14,7 +14,7 @@ import { DashboardCommandRequestSchema, CommandResultSchema, ParkedWriteCheckTar
 import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { UcpathReadTransactionFindings } from "../../../src/models/systems/ucpath/read-transaction-findings.js";
 import { authorityHarness } from "../../support/helpers/dashboard/run-wiring-harness.js";
-import { RUN, AT, NOTE, selectionAt, detailAt, native, logs } from "../../support/helpers/dashboard/run-wiring-authority-fixtures.js";
+import { RUN, AT, NOTE, selectionAt, detailAt, native, logs } from "../../support/fixtures/dashboard/run-wiring-authority-fixtures.js";
 
 const harness = authorityHarness(RUN, AT);
 

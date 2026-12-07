@@ -2,45 +2,35 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { describe, it } from "vitest";
-import type { DashboardClient } from "../../../src/dashboard/client/index.js";
-import { DashboardCommandBindingProvider } from "../../../src/dashboard/state/client-context.js";
 import { useRunWiring } from "../../../src/dashboard/state/run-wiring-adapter.js";
-import { LogSample } from "../../../src/dashboard/surfaces/run-detail/logs/log-sample.js";
 import { RunDetailWireSchema, RunDetailSectionResponseSchema } from "../../../src/models/dashboard/run-detail.js";
-import { CommandExecutor, type CommandOutcome } from "../../../src/dashboard/app/commands/command-executor.js";
+import type { CommandOutcome } from "../../../src/dashboard/app/commands/command-executor.js";
 import { CommandResultSchema, DashboardCommandRequestSchema, type DashboardCommandRequest } from "../../../src/rules/commands/commands.js";
 import type { DashboardCommandBinding } from "../../../src/dashboard/app/dashboard-app-model.js";
 import { RowRevisionSchema } from "../../../src/models/dashboard/primitives.js";
 import type { LogSelection } from "../../../src/dashboard/surfaces/run-detail/logs/log-selection-model.js";
-import { AT, GATE_NODE, NOTE, OTHER, RUN, detail, identityFixtures, page, selection } from "../../support/helpers/dashboard/run-wiring-logs-fixtures.js";
-import { TipClient, commandBindingFixture, serveRows } from "../../support/helpers/dashboard/run-wiring-logs-harness.js";
-import { mountRunWiring } from "../../support/helpers/dashboard/run-wiring-harness.js";
+import { AT, GATE_NODE, NOTE, OTHER, RUN, detail, gateSelection, openIdentityGate, page, runIdentityFixtures, selection } from "../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
+import { mountedGateHarness } from "../../support/helpers/dashboard/run-wiring-harness.js";
 
-const mount = mountRunWiring();
+const prepareGate = mountedGateHarness();
 
 describe("served Logs wiring", () => {
   for (const transition of ["identical", "command-revision", "run-roundtrip", "keyed-run-roundtrip", "unmounted", "foreign-scope"] as const) it(`isolates pending command ownership and feedback through ${transition} replacement`, async () => {
-    const h = commandBindingFixture();
-    const fixtures = identityFixtures(AT, "10833507", "10203262", () => RUN);
-    const gate = fixtures.gateDetail(fixtures.ONE_CLICK);
-    const selected = { ...selection(), row: { ...selection().row, rowRevision: RowRevisionSchema.parse(3) } };
-    const open = RunDetailWireSchema.parse({ ...detail(selected), gate: { state: "open", gateId: NOTE, nodeId: GATE_NODE, label: gate.label, openedAt: AT, revision: 1 }, availableSections: ["logs", "identity-gate"] });
+    const { gate, selected, open, bind, mount } = prepareGate("ONE_CLICK");
     const resolved = RunDetailWireSchema.parse({ ...open, rowRevision: 4, availableSections: ["logs"], gate: { state: "resolved", gateId: NOTE, nodeId: GATE_NODE,
       label: gate.label, resolution: "approved", resolvedBy: "local-operator", resolvedAt: AT, revision: 2 } });
     let currentDetail = open, refreshed = 0;
     const outcomes: CommandOutcome[] = [], sent: DashboardCommandRequest[] = [];
     let release: (() => void) | undefined;
-    const client: DashboardClient = { ...h.client, runDetail: async () => currentDetail,
-      runSection: async (_run, section) => RunDetailSectionResponseSchema.parse(section === "logs" ? { section: "logs", payload: page() } : { section: "identity-gate", payload: { state: "available", value: gate } }),
+    const { binding, serve, scope, panel: gatePanel } = bind({
+      runDetail: async () => currentDetail,
       executeCommand: async raw => { const envelope = DashboardCommandRequestSchema.parse(raw); sent.push(envelope); await new Promise<void>(resolve => { release = resolve; });
         return CommandResultSchema.parse({ state: "applied", commandId: envelope.commandId, affectedTargets: [{ family: "gate", runId: RUN, gateId: GATE_NODE }] }); },
-    };
-    const scope = { ...h.binding.scope, client };
-    const binding: DashboardCommandBinding = { ...h.binding, scope, executor: new CommandExecutor(() => scope), feedback: outcome => { outcomes.push(outcome); },
-      authority: { ...h.binding.authority, epoch: { ...h.binding.authority.epoch, client }, dayState: { ...h.binding.authority.dayState, refresh: () => { refreshed++; } } } };
-    const panel = (next: LogSelection, currentBinding = binding) => createElement(TipClient, { client, children: createElement(DashboardCommandBindingProvider, { binding: currentBinding,
-      children: createElement(LogSample, { selection: next, key: transition === "keyed-run-roundtrip" ? next.row.runId : undefined }) }) });
-    await serveRows(binding.authority.dayState.rows, client, RUN);
+      feedback: outcome => { outcomes.push(outcome); },
+      refresh: () => { refreshed++; },
+    });
+    const panel = (next: LogSelection, currentBinding = binding) => gatePanel(next, currentBinding, transition === "keyed-run-roundtrip" ? next.row.runId : undefined);
+    await serve();
     const root = await mount(panel(selected));
     const approve = () => [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === gate.decision!.options[0].label);
     const first = approve(); assert.ok(first); await act(async () => first.click()); assert.equal(sent.length, 1);
@@ -51,11 +41,11 @@ describe("served Logs wiring", () => {
     const next = { ...selected, row: { ...selected.row, ...(commandRevisionChanged ? { rowRevision: RowRevisionSchema.parse(4) } : {}) } };
     if (commandRevisionChanged) currentDetail = resolved;
     if (roundTrip) {
-      await serveRows(binding.authority.dayState.rows, client, OTHER);
+      await serve(OTHER);
       await act(async () => root.render(panel(selection(OTHER))));
       assert.doesNotMatch(document.body.textContent ?? "", /Pending/);
     }
-    await serveRows(binding.authority.dayState.rows, client, RUN);
+    await serve();
     const replacementBinding = transition === "foreign-scope" ? { ...binding, scope: { ...scope, actorId: "other-operator", authority: {} } } : binding;
     await act(async () => root.render(transition === "unmounted" ? null : panel(next, replacementBinding)));
     function checkPendingFeedback() {
@@ -90,40 +80,36 @@ describe("served Logs wiring", () => {
     if (transition === "unmounted") await replayAfterRemount();
   });
   it("keeps a newer run's confirmed feedback and lock when the old command settles late", async () => {
-    const h = commandBindingFixture();
-    const selected = [RUN, OTHER].map(runId => ({ ...selection(runId), row: { ...selection(runId).row, rowRevision: RowRevisionSchema.parse(3) } }));
-    const gates = [RUN, OTHER].map(runId => {
-      const fixtures = identityFixtures(AT, "10833507", "10203262", () => runId);
-      return fixtures.gateDetail(fixtures.ONE_CLICK);
-    });
+    const { gate: firstGate, selected: firstRun, bind, mount } = prepareGate("ONE_CLICK");
+    const selected = [firstRun, gateSelection(OTHER)];
+    const otherFixtures = runIdentityFixtures(OTHER);
+    const gates = [firstGate, otherFixtures.gateDetail(otherFixtures.ONE_CLICK)];
     const resolved = new Set<string>(), releases = new Map<string, () => void>();
     const sent: DashboardCommandRequest[] = [], outcomes: CommandOutcome[] = []; let refreshed = 0;
-    const client: DashboardClient = { ...h.client,
+    const { serve, panel } = bind({
       runDetail: async runId => {
-        const index = runId === RUN ? 0 : 1, gate = gates[index], isResolved = resolved.has(runId);
-        return RunDetailWireSchema.parse({ ...detail(selected[index]), rowRevision: isResolved ? 4 : 3,
-          gate: isResolved ? { state: "resolved", gateId: NOTE, nodeId: GATE_NODE, label: gate.label, resolution: "approved", resolvedBy: "local-operator", resolvedAt: AT, revision: 2 }
-            : { state: "open", gateId: NOTE, nodeId: GATE_NODE, label: gate.label, openedAt: AT, revision: 1 }, availableSections: ["logs", "identity-gate"] });
+        const index = runId === RUN ? 0 : 1, gate = gates[index];
+        const open = openIdentityGate(selected[index], gate.label);
+        return resolved.has(runId) ? RunDetailWireSchema.parse({ ...open, rowRevision: 4,
+          gate: { state: "resolved", gateId: NOTE, nodeId: GATE_NODE, label: gate.label, resolution: "approved", resolvedBy: "local-operator", resolvedAt: AT, revision: 2 },
+        }) : open;
       },
-      runSection: async (runId, section) => RunDetailSectionResponseSchema.parse(section === "logs" ? { section: "logs", payload: page(runId) }
-        : { section: "identity-gate", payload: { state: "available", value: gates[runId === RUN ? 0 : 1] } }),
+      gateForRun: runId => gates[runId === RUN ? 0 : 1],
+      logsForRun: page,
       executeCommand: async raw => {
         const envelope = DashboardCommandRequestSchema.parse(raw); assert.equal(envelope.family, "gate");
         if (envelope.family !== "gate") throw new Error("gate required");
         sent.push(envelope); await new Promise<void>(resolve => releases.set(envelope.target.runId, resolve));
         return CommandResultSchema.parse({ state: "applied", commandId: envelope.commandId, affectedTargets: [{ family: "gate", runId: envelope.target.runId, gateId: envelope.target.gateId }] });
       },
-    };
-    const scope = { ...h.binding.scope, client };
-    const binding: DashboardCommandBinding = { ...h.binding, scope, executor: new CommandExecutor(() => scope), feedback: outcome => { outcomes.push(outcome); },
-      authority: { ...h.binding.authority, epoch: { ...h.binding.authority.epoch, client }, dayState: { ...h.binding.authority.dayState, refresh: () => { refreshed++; } } } };
-    const panel = (index: number) => createElement(TipClient, { client, children: createElement(DashboardCommandBindingProvider, { binding,
-      children: createElement(LogSample, { selection: selected[index] }) }) });
+      feedback: outcome => { outcomes.push(outcome); },
+      refresh: () => { refreshed++; },
+    });
     const approve = () => { const control = [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === gates[0].decision!.options[0].label); assert.ok(control); return control; };
-    await serveRows(binding.authority.dayState.rows, client, RUN);
-    const root = await mount(panel(0)); await act(async () => approve().click());
-    await serveRows(binding.authority.dayState.rows, client, OTHER);
-    await act(async () => root.render(panel(1))); await act(async () => approve().click()); assert.equal(sent.length, 2);
+    await serve();
+    const root = await mount(panel(selected[0])); await act(async () => approve().click());
+    await serve(OTHER);
+    await act(async () => root.render(panel(selected[1]))); await act(async () => approve().click()); assert.equal(sent.length, 2);
     resolved.add(OTHER); await act(async () => releases.get(OTHER)?.());
     assert.match(document.body.textContent ?? "", /Decision confirmed/); assert.equal(approve().disabled, true);
     resolved.add(RUN); await act(async () => releases.get(RUN)?.());
@@ -131,23 +117,15 @@ describe("served Logs wiring", () => {
     assert.equal(outcomes.length, 1); assert.equal(outcomes[0].commandId, sent[1].commandId); assert.equal(refreshed, 0); assert.equal(sent.length, 2);
   });
   it("retains uncertain feedback and the exact replay envelope through identical row replacement", async () => {
-    const h = commandBindingFixture();
-    const fixtures = identityFixtures(AT, "10833507", "10203262", () => RUN);
-    const gate = fixtures.gateDetail(fixtures.ONE_CLICK);
-    const selected = { ...selection(), row: { ...selection().row, rowRevision: RowRevisionSchema.parse(3) } };
-    const open = RunDetailWireSchema.parse({ ...detail(selected), gate: { state: "open", gateId: NOTE, nodeId: GATE_NODE, label: gate.label, openedAt: AT, revision: 1 }, availableSections: ["logs", "identity-gate"] });
+    const { gate, selected, open, bind, mount } = prepareGate("ONE_CLICK");
     let matched = false, refreshed = 0; const sent: DashboardCommandRequest[] = [];
-    const client: DashboardClient = { ...h.client, runDetail: async () => matched ? RunDetailWireSchema.parse({ ...open, rowRevision: 4, gate: { state: "resolved", gateId: NOTE, nodeId: GATE_NODE,
+    const { serve, panel } = bind({
+      runDetail: async () => matched ? RunDetailWireSchema.parse({ ...open, rowRevision: 4, gate: { state: "resolved", gateId: NOTE, nodeId: GATE_NODE,
       label: gate.label, resolution: "approved", resolvedBy: "local-operator", resolvedAt: AT, revision: 2 } }) : open,
-      runSection: async (_run, section) => RunDetailSectionResponseSchema.parse(section === "logs" ? { section: "logs", payload: page() } : { section: "identity-gate", payload: { state: "available", value: gate } }),
       executeCommand: async raw => { const envelope = DashboardCommandRequestSchema.parse(raw); sent.push(envelope); return CommandResultSchema.parse({ state: "applied", commandId: envelope.commandId, affectedTargets: [{ family: "gate", runId: RUN, gateId: GATE_NODE }] }); },
-    };
-    const scope = { ...h.binding.scope, client };
-    const binding: DashboardCommandBinding = { ...h.binding, scope, executor: new CommandExecutor(() => scope), feedback: () => undefined,
-      authority: { ...h.binding.authority, epoch: { ...h.binding.authority.epoch, client }, dayState: { ...h.binding.authority.dayState, refresh: () => { refreshed++; } } } };
-    const panel = (next: LogSelection) => createElement(TipClient, { client, children: createElement(DashboardCommandBindingProvider, { binding,
-      children: createElement(LogSample, { selection: next }) }) });
-    await serveRows(binding.authority.dayState.rows, client, RUN);
+      refresh: () => { refreshed++; },
+    });
+    await serve();
     const root = await mount(panel(selected));
     const approve = () => [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === gate.decision!.options[0].label);
     const first = approve(); assert.ok(first); await act(async () => first.click()); assert.equal(sent.length, 1);
@@ -158,25 +136,17 @@ describe("served Logs wiring", () => {
     matched = true; await act(async () => replay.click()); assert.equal(sent.length, 2); assert.deepEqual(sent[1], sent[0]); assert.equal(refreshed, 0);
   });
   for (const outcome of ["uncertain", "refused"] as const) it(`stabilizes restored ${outcome} command and replay inputs until state or scope changes`, async () => {
-    const h = commandBindingFixture();
-    const fixtures = identityFixtures(AT, "10833507", "10203262", () => RUN);
-    const gate = fixtures.gateDetail(fixtures.ONE_CLICK);
-    const selected = { ...selection(), row: { ...selection().row, rowRevision: RowRevisionSchema.parse(3) } };
-    const open = RunDetailWireSchema.parse({ ...detail(selected), gate: { state: "open", gateId: NOTE, nodeId: GATE_NODE, label: gate.label, openedAt: AT, revision: 1 }, availableSections: ["logs", "identity-gate"] });
+    const { gate, selected, bind, mount } = prepareGate("ONE_CLICK");
     let release: (() => void) | undefined; const sent: DashboardCommandRequest[] = [];
-    const client: DashboardClient = { ...h.client, runDetail: async () => open,
-      runSection: async (_run, section) => RunDetailSectionResponseSchema.parse(section === "logs" ? { section: "logs", payload: page() } : { section: "identity-gate", payload: { state: "available", value: gate } }),
+    const { client, binding, serve, scope } = bind({
       executeCommand: async raw => { const envelope = DashboardCommandRequestSchema.parse(raw); sent.push(envelope);
         if (sent.length > 1) await new Promise<void>(resolve => { release = resolve; });
         return CommandResultSchema.parse(outcome === "refused" || sent.length > 1 ? { state: "rejected", commandId: envelope.commandId, code: "policy-refused", message: "Refused" }
           : { state: "applied", commandId: envelope.commandId, affectedTargets: [{ family: "gate", runId: RUN, gateId: GATE_NODE }] }); },
-    };
-    const scope = { ...h.binding.scope, client };
-    const binding: DashboardCommandBinding = { ...h.binding, scope, executor: new CommandExecutor(() => scope), feedback: () => undefined,
-      authority: { ...h.binding.authority, epoch: { ...h.binding.authority.epoch, client } } };
+    });
     let current: ReturnType<typeof useRunWiring> | undefined;
     function Probe({ activeBinding }: { activeBinding: DashboardCommandBinding }) { current = useRunWiring(client, selected, activeBinding); return createElement("span", null, current.command?.feedback); }
-    await serveRows(binding.authority.dayState.rows, client, RUN);
+    await serve();
     const root = await mount(createElement(Probe, { key: "first", activeBinding: binding }));
     await act(async () => current?.onDecision?.(gate.gateRef, gate.decision!.options[0], {})); assert.equal(sent.length, 1);
     await act(async () => root.render(createElement(Probe, { key: "restored", activeBinding: binding })));
@@ -195,32 +165,25 @@ describe("served Logs wiring", () => {
     assert.equal(current?.command, undefined); assert.equal(current?.replay, undefined);
   });
   for (const authority of ["current", "new-revision", "new-gate", "foreign-actor", "foreign-authority"] as const) it(`projects keyed pending-to-refused recovery only for ${authority} gate authority`, async () => {
-    const h = commandBindingFixture();
-    const fixtures = identityFixtures(AT, "10833507", "10203262", () => RUN);
-    const gate = fixtures.gateDetail(fixtures.CHOOSE);
-    const selected = { ...selection(), row: { ...selection().row, rowRevision: RowRevisionSchema.parse(3) } };
-    const open = RunDetailWireSchema.parse({ ...detail(selected), gate: { state: "open", gateId: NOTE, nodeId: GATE_NODE, label: gate.label, openedAt: AT, revision: 1 }, availableSections: ["logs", "identity-gate"] });
+    const { fixtures, gate, selected, open, bind, mount } = prepareGate("CHOOSE");
     let currentGate = gate, currentDetail = open, release: (() => void) | undefined;
     const sent: DashboardCommandRequest[] = [], outcomes: CommandOutcome[] = []; let refreshed = 0;
-    const client: DashboardClient = { ...h.client,
+    const { binding, serve, scope, panel: gatePanel } = bind({
       runDetail: async runId => runId === RUN ? currentDetail : detail(selection(runId)),
-      runSection: async (runId, section) => RunDetailSectionResponseSchema.parse(section === "logs" ? { section: "logs", payload: page(runId) }
-        : { section: "identity-gate", payload: { state: "available", value: currentGate } }),
+      gateForRun: () => currentGate,
+      logsForRun: page,
       executeCommand: async raw => { const envelope = DashboardCommandRequestSchema.parse(raw); sent.push(envelope); await new Promise<void>(resolve => { release = resolve; });
         return CommandResultSchema.parse(sent.length === 1 ? { state: "rejected", commandId: envelope.commandId, code: "policy-refused", message: "Current decision refused" }
           : { state: "applied", commandId: envelope.commandId, affectedTargets: [{ family: "gate", runId: RUN, gateId: GATE_NODE }] }); },
-    };
-    const scope = { ...h.binding.scope, client };
-    const binding: DashboardCommandBinding = { ...h.binding, scope, executor: new CommandExecutor(() => scope), feedback: outcome => { outcomes.push(outcome); },
-      authority: { ...h.binding.authority, epoch: { ...h.binding.authority.epoch, client }, dayState: { ...h.binding.authority.dayState, refresh: () => { refreshed++; } } } };
-    const panel = (next: LogSelection, currentBinding = binding) => createElement(TipClient, { client, children: createElement(DashboardCommandBindingProvider, { binding: currentBinding,
-      children: createElement(LogSample, { key: next.row.runId, selection: next }) }) });
+      feedback: outcome => { outcomes.push(outcome); },
+      refresh: () => { refreshed++; },
+    });
+    const panel = (next: LogSelection, currentBinding = binding) => gatePanel(next, currentBinding, next.row.runId);
     const approve = () => { const control = [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === gate.decision!.options[0].label); assert.ok(control); return control; };
     async function choose(index: number) {
       const radio = document.querySelectorAll<HTMLButtonElement>('[role="radio"]')[index]; assert.ok(radio); await act(async () => radio.click());
       assert.equal(approve().disabled, false); await act(async () => approve().click());
     }
-    const serve = (runId: string) => serveRows(binding.authority.dayState.rows, client, runId);
     await serve(RUN);
     const root = await mount(panel(selected)); await choose(0); assert.equal(sent.length, 1);
     await serve(OTHER); await act(async () => root.render(panel(selection(OTHER))));

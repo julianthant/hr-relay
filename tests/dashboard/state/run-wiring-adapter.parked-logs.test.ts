@@ -15,7 +15,7 @@ import { FIXTURE_PARKED_WRITE } from "../../support/fixtures/dashboard/run-detai
 import { CommandResultSchema, DashboardCommandRequestSchema, type DashboardCommandRequest } from "../../../src/rules/commands/commands.js";
 import { WorkflowIdSchema } from "../../../src/rules/identity/ids.js";
 import { verifyShellCommandEffect } from "../../../src/dashboard/app/commands/command-dispatch.js";
-import { AT, NOTE, OTHER, RUN, clientFor, detail, nativeOf, page, selection } from "../../support/helpers/dashboard/run-wiring-logs-fixtures.js";
+import { AT, NOTE, OTHER, RUN, clientFor, detail, nativeOf, page, selection } from "../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
 import { TipClient, commandBindingFixture, serveRows } from "../../support/helpers/dashboard/run-wiring-logs-harness.js";
 import { mountRunWiring } from "../../support/helpers/dashboard/run-wiring-harness.js";
 

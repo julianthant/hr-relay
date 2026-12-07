@@ -14,7 +14,7 @@ import { StartPlanRequestSchema, StartPlanWireSchema } from "../../../src/models
 import { DashboardCommandRequestSchema, CommandResultSchema, type DashboardCommandRequest } from "../../../src/rules/commands/commands.js";
 import { separationsDescriptor } from "../../support/helpers/registered-workflows.js";
 import { authorityHarness } from "../../support/helpers/dashboard/run-wiring-harness.js";
-import { RUN, AT, selectionAt, detailAt, native, logs } from "../../support/helpers/dashboard/run-wiring-authority-fixtures.js";
+import { RUN, AT, selectionAt, detailAt, native, logs } from "../../support/fixtures/dashboard/run-wiring-authority-fixtures.js";
 
 const harness = authorityHarness(RUN, AT);
 

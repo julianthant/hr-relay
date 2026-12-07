@@ -1,5 +1,5 @@
-import { mockQueueSurface } from "../../fixtures/dashboard/workflow-mocks/workflow-queue-model.js";
-import { initialMockDraft } from "../../fixtures/dashboard/workflow-mocks/workflow-mock-model.js";
+import { mockQueueSurface } from "./workflow-mocks/workflow-queue-model.js";
+import { initialMockDraft } from "./workflow-mocks/workflow-mock-model.js";
 import type { LogSelection } from "../../../../src/dashboard/surfaces/run-detail/logs/log-selection-model.js";
 import { NativeRunEventWireSchema, NotePageSchema, RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
 import { RowRevisionSchema } from "../../../../src/models/dashboard/primitives.js";

@@ -14,7 +14,7 @@ import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fix
 import { workbookReferenceChoice, workbookReferenceDetail } from "../../support/fixtures/workbook-reference-choice.js";
 import { workbookReferenceChoiceId } from "../../../src/dashboard/surfaces/run-detail/logs/workbook-write-model.js";
 import { authorityHarness } from "../../support/helpers/dashboard/run-wiring-harness.js";
-import { RUN, AT, NOTE, selectionAt, detailAt, logs } from "../../support/helpers/dashboard/run-wiring-authority-fixtures.js";
+import { RUN, AT, NOTE, selectionAt, detailAt, logs } from "../../support/fixtures/dashboard/run-wiring-authority-fixtures.js";
 
 const harness = authorityHarness(RUN, AT);
 
