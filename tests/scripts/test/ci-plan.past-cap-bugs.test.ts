@@ -50,20 +50,41 @@ describe("filing past-cap Bugs", () => {
     expect(retryDelaySeconds(headers, 1000)).toBe(delay);
   });
 
-  it("summarizes a batch whose rate limit outlasts the job budget instead of sleeping through it", async () => {
+  it("reports every outstanding file without a summary request while a cooldown outlasts the job budget", async () => {
     const sleeps: number[] = [];
-    const created: string[] = [];
+    const calls: string[] = [];
     const outcome = await fileBugs({
       bugs, summary,
       create: async bug => {
-        const limited = bug.body !== "a" && bug.title !== summary.title;
-        if (!limited) created.push(bug.title);
-        return { status: limited ? 403 : 201, retryAfterSeconds: limited ? 1800 : undefined };
+        calls.push(bug.title);
+        return bug.body === "a" ? { status: 201 } : { status: 403, retryAfterSeconds: 1800 };
       },
       sleep: async ms => { sleeps.push(ms); },
     });
     expect(Math.max(...sleeps)).toBe(1000);
-    expect(created).toEqual([bugs[0]?.title, summary.title]);
+    expect(calls).toEqual([bugs[0]?.title, bugs[1]?.title]);
+    expect(outcome).toEqual({ filed: [bugs[0]?.title], summarized: [], unfiled: bugs.slice(1).map(bug => bug.title) });
+  });
+
+  it("waits out the cooldown that stopped the individual Bugs before it files the summary", async () => {
+    const sleeps: number[] = [];
+    const created: { title: string; body: string }[] = [];
+    let rejected = 0;
+    const outcome = await fileBugs({
+      bugs, summary,
+      create: async bug => {
+        if (bug.body === "b" && rejected < 4) {
+          rejected++;
+          return { status: 403, retryAfterSeconds: 100 };
+        }
+        created.push(bug);
+        return { status: 201 };
+      },
+      sleep: async ms => { sleeps.push(ms); },
+    });
+    expect(sleeps.filter(ms => ms === 100_000)).toHaveLength(4);
+    expect(created.map(bug => bug.title)).toEqual([bugs[0]?.title, summary.title]);
+    expect(created[1]?.body).toContain("- tests/b.integration.test.ts\n- tests/c.integration.test.ts\n- tests/d.integration.test.ts");
     expect(outcome).toEqual({ filed: [bugs[0]?.title], summarized: bugs.slice(1).map(bug => bug.title), unfiled: [] });
   });
 });

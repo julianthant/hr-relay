@@ -47,7 +47,7 @@ const schemaPredecessorTests = [
   "tests/models/events/timeline.integration.test.ts",
   "tests/rules/write-safety/write-safety.integration.test.ts",
 ];
-const excludedTests = new Set([...NATIVE_FILES, ...SERIAL_FILES, ...SERIAL_STORAGE_FILES]);
+const defaultExcluded: ReadonlySet<string> = new Set([...NATIVE_FILES, ...SERIAL_FILES, ...SERIAL_STORAGE_FILES]);
 
 type FileTree = ReadonlyMap<string, string>;
 type Importers = ReadonlyMap<string, readonly string[]>;
@@ -159,11 +159,11 @@ function readDurations(root: string): Readonly<Record<string, number>> {
   return durationsSchema.parse(JSON.parse(readFileSync(join(root, "scripts/test/ci-durations.json"), "utf8")));
 }
 
-export function planMergeDelta(root: string, base: string, head: string): string[][] {
-  return pack(createAffectedTestsPlanner(root)(base, head, 0).pastCap, readDurations(root));
+export function planMergeDelta(root: string, base: string, head: string, excluded: ReadonlySet<string> = defaultExcluded): string[][] {
+  return pack(createAffectedTestsPlanner(root, excluded)(base, head, 0).pastCap, readDurations(root));
 }
 
-export function createAffectedTestsPlanner(root: string): (base: string, head: string, limit?: number) => AffectedTestsPlan {
+export function createAffectedTestsPlanner(root: string, excludedTests: ReadonlySet<string> = defaultExcluded): (base: string, head: string, limit?: number) => AffectedTestsPlan {
   const durations = readDurations(root);
   const parsedBlobs = new Map<string, readonly string[]>();
   const git = (args: string[], input?: string) =>

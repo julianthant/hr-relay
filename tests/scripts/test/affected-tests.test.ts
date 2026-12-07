@@ -317,16 +317,16 @@ describe("merge delta tests", () => {
     expect(planMergeDelta(root, head, head)).toEqual([]);
   });
 
-  it("drops a path the merged tree excludes and keeps the eligible path beside it", () => {
+  it("drops a path the merged tree excludes after the task head ran it, and keeps the eligible neighbor", () => {
     const { root, write, commit } = fixture();
     write("src/source.ts", "export const value = 1;");
-    write(name("kept"), 'import "../src/source.js";');
+    for (const file of [name("moved"), name("kept")]) write(file, 'import "../src/source.js";');
     const base = commit();
-    write(native, `import "${relative(dirname(native), "src/source.js")}";`);
     write("src/source.ts", "export const value = 2;");
     const head = commit();
 
-    expect(planMergeDelta(root, base, head)).toEqual([[name("kept")]]);
+    expect(planMergeDelta(root, base, head, new Set()).flat().sort()).toEqual([name("kept"), name("moved")]);
+    expect(planMergeDelta(root, base, head, new Set([name("moved")]))).toEqual([[name("kept")]]);
   });
 
   it("packs the delta into shards of the timing budget", () => {

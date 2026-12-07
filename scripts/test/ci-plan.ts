@@ -199,8 +199,11 @@ type Sleep = (ms: number) => Promise<void>;
 const retryableStatuses = [403, 429];
 const bugRetries = 3;
 const bugPauseMs = 1000;
-const bugWaitBudgetMs = 300_000;
-const summaryWaitBudgetMs = 60_000;
+const jobBudgetMs = 540_000;
+const summaryReserveMs = 60_000;
+const secondaryLimitWaitMs = 60_000;
+
+type Clock = { leftMs: number; cooldownMs: number; sleep: Sleep };
 
 export function retryDelaySeconds(headers: Readonly<Record<string, string>>, nowSeconds: number): number | undefined {
   const retryAfter = Number(headers["retry-after"]);
@@ -209,15 +212,20 @@ export function retryDelaySeconds(headers: Readonly<Record<string, string>>, now
   return headers["x-ratelimit-remaining"] === "0" && reset > 0 ? Math.max(0, reset - nowSeconds) : undefined;
 }
 
-async function fileBug(bug: Bug, create: Create, sleep: Sleep, budget: { leftMs: number }): Promise<boolean> {
+async function pause(clock: Clock, ms: number): Promise<void> {
+  clock.leftMs -= ms;
+  await clock.sleep(ms);
+}
+
+async function fileBug(bug: Bug, create: Create, clock: Clock, reserveMs: number): Promise<boolean> {
   for (let attempt = 0; ; attempt++) {
     const { status, retryAfterSeconds } = await create(bug);
     if (status === 201) return true;
-    if (!retryableStatuses.includes(status) || attempt === bugRetries) return false;
-    const waitMs = Math.max(bugPauseMs, (retryAfterSeconds ?? 0) * 1000);
-    if (waitMs > budget.leftMs) return false;
-    budget.leftMs -= waitMs;
-    await sleep(waitMs);
+    if (!retryableStatuses.includes(status)) return false;
+    const waitMs = Math.max(bugPauseMs, retryAfterSeconds === undefined ? secondaryLimitWaitMs : retryAfterSeconds * 1000);
+    clock.cooldownMs = waitMs;
+    if (attempt === bugRetries || waitMs > clock.leftMs - reserveMs) return false;
+    await pause(clock, waitMs);
   }
 }
 
@@ -225,17 +233,19 @@ export async function fileBugs(input: {
   bugs: readonly Bug[]; summary: { title: string; intro: string }; create: Create; sleep: Sleep;
 }): Promise<{ filed: string[]; summarized: string[]; unfiled: string[] }> {
   const filed: string[] = [];
-  const budget = { leftMs: bugWaitBudgetMs };
+  const clock: Clock = { leftMs: jobBudgetMs, cooldownMs: 0, sleep: input.sleep };
   for (const [index, bug] of input.bugs.entries()) {
-    if (index > 0) await input.sleep(bugPauseMs);
-    if (await fileBug(bug, input.create, input.sleep, budget)) {
+    if (index > 0) await pause(clock, bugPauseMs);
+    clock.cooldownMs = 0;
+    if (await fileBug(bug, input.create, clock, summaryReserveMs)) {
       filed.push(bug.title);
       continue;
     }
     const remaining = input.bugs.slice(index).map(rest => rest.title);
-    await input.sleep(bugPauseMs);
+    if (clock.cooldownMs > clock.leftMs) return { filed, summarized: [], unfiled: remaining };
+    await pause(clock, Math.max(bugPauseMs, clock.cooldownMs));
     const body = [input.summary.intro, "", ...remaining.map(title => `- ${title.replace(/^ci \/ past-cap: /u, "")}`)].join("\n");
-    const summarized = await fileBug({ title: input.summary.title, body }, input.create, input.sleep, { leftMs: summaryWaitBudgetMs });
+    const summarized = await fileBug({ title: input.summary.title, body }, input.create, clock, 0);
     return { filed, summarized: summarized ? remaining : [], unfiled: summarized ? [] : remaining };
   }
   return { filed, summarized: [], unfiled: [] };
