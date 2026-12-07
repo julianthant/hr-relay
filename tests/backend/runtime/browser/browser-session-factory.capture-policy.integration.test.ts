@@ -72,6 +72,10 @@ function assertProofsBracketReads(events: readonly CaptureEvent[]): void {
   assert.ok(events.lastIndexOf("proof-start") > events.lastIndexOf("read-end"), events.join(","));
   assert.ok(events.indexOf("read-start") > events.indexOf("proof-end"), events.join(","));
   assert.equal(events.at(-1), "proof-end");
+  const reads = events.slice(2, -2);
+  assert.deepEqual(events.slice(-2), ["proof-start", "proof-end"]);
+  assert.equal(reads.filter(event => event === "read-start").length, reads.filter(event => event === "read-end").length, events.join(","));
+  assert.deepEqual(reads, reads.map((_, index) => (index % 2 === 0 ? "read-start" : "read-end")), events.join(","));
 }
 
 const identity = { pageVersion: 1, sessionId: SESSION_ID, observedAt: CLOCK.now().toISOString() };
