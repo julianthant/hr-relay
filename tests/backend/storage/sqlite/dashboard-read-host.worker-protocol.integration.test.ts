@@ -1,0 +1,132 @@
+import assert from "node:assert/strict";
+import { chmodSync, copyFileSync, renameSync, statSync, unlinkSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, it, vi } from "vitest";
+import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
+import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
+import { acquireRuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
+import { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
+import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { createDashboardBackgroundReader } from "../../../../src/backend/storage/sqlite/dashboard-background-read-worker.js";
+import { createDashboardReadHost } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
+import { systemClock } from "../../../../src/rules/time/clock.js";
+import { importProfileLibrary } from "../../../../scripts/profiles/profile-copy.js";
+import { createBoundProfileFixture, openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
+import { createBackupFixtures } from "../../../support/helpers/storage/backup-fixtures.js";
+import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-logs.js";
+
+const probe = vi.hoisted(() => ({ protocol: undefined as string | undefined }));
+vi.mock("../../../../src/backend/storage/sqlite/read-lane-admission.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../../../src/backend/storage/sqlite/read-lane-admission.js")>();
+  return { ...actual, prepareReadLaneStart: (...args: Parameters<typeof actual.prepareReadLaneStart>) => ({
+    ...actual.prepareReadLaneStart(...args), ...(probe.protocol === undefined ? {} : { protocol: probe.protocol }) }) };
+});
+
+const cleanups: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
+  probe.protocol = undefined;
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+const COMPOSED_ENTRY = new URL("../../../../src/backend/app/composition/dashboard/read-lane-entry.js", import.meta.url);
+const ENTRIES = [["Relay's lane entry", undefined], ["composition's lane entry", COMPOSED_ENTRY]] as const;
+
+function navigationHost(admission: RuntimeAdmission, database: AuthorityDatabase, entry: URL | undefined) {
+  const lanes = createDashboardReadHost({ admission, database, clock: systemClock, lanes: ["navigation"], ...(entry === undefined ? {} : { entry }) });
+  cleanups.push(() => lanes.close());
+  return { lanes, reader: createDashboardBackgroundReader(lanes) };
+}
+
+async function laneWorld(entry: URL | undefined) {
+  const fixture = await openBoundDatabaseFixture("read-lane-worker-protocol");
+  cleanups.push(() => fixture.close());
+  return { fixture, ...navigationHost(fixture.profile.admission, fixture.database, entry) };
+}
+
+const page = (after = 0) => ({ after, limit: 1000, nowMs: systemClock.nowMs() });
+
+function fileFacts(path: string) {
+  return ["", "-wal"].map(suffix => {
+    const status = statSync(path + suffix, { throwIfNoEntry: false });
+    return status === undefined ? null : { size: status.size, mtimeMs: status.mtimeMs, ino: status.ino };
+  });
+}
+
+it.each(ENTRIES)("refuses a start on the wrong protocol by name through %s, and its reads carry the refusal", async (_name, entry) => {
+  probe.protocol = "relay.dashboard-read-lane.v0";
+  const { lanes, reader } = await laneWorld(entry);
+  await assert.rejects(lanes.ready, /read-lane-protocol-mismatch/u);
+  await assert.rejects(reader.read(page()), /read-lane-protocol-mismatch/u);
+});
+
+it.each(ENTRIES)("serves reads through %s on read-only connections while another connection holds the write lock", async (_name, entry) => {
+  const { fixture, lanes, reader } = await laneWorld(entry);
+  await lanes.ready;
+  await reader.read(page());
+  const writer = new DatabaseSync(fixture.path);
+  cleanups.push(() => { writer.close(); });
+  writer.exec("BEGIN IMMEDIATE");
+  const before = fileFacts(fixture.path);
+  assert.deepEqual((await reader.read(page())).records, []);
+  assert.deepEqual(fileFacts(fixture.path), before);
+  writer.exec("ROLLBACK");
+});
+
+(process.platform === "win32" ? it.skip : it).each(ENTRIES)("refuses a read through %s once the store is replaced, and serves again once it returns", async (_name, entry) => {
+  const { fixture, lanes, reader } = await laneWorld(entry);
+  await lanes.ready;
+  await reader.read(page());
+  const held = `${fixture.path}.held`;
+  renameSync(fixture.path, held);
+  copyFileSync(held, fixture.path);
+  chmodSync(fixture.path, 0o600);
+  try { await assert.rejects(reader.read(page()), /profile-database-open-source-changed/u); }
+  finally {
+    unlinkSync(fixture.path);
+    renameSync(held, fixture.path);
+  }
+  assert.deepEqual((await reader.read(page())).records, []);
+});
+
+async function archivedProfile() {
+  const { openCurrentWorld, takeBackup } = createBackupFixtures(cleanups, systemClock);
+  const source = await openCurrentWorld();
+  const destination = await createBoundProfileFixture();
+  cleanups.push(() => destination.close());
+  const notes = (database: AuthorityDatabase, message: string) => createNoteTimelineWriter({ repository: database.authority.timelineEvents,
+    clock: systemClock }).emitNote({ workflow: "person-lookup", address: { workerId: "worker-1", spanPath: "worker-1" }, level: "step", message });
+  {
+    using _logs = bindFixtureLogFiles(source.database, { path: source.authorityPath, stateRoot: source.stateRoot, admission: source.admission });
+    notes(source.database, "archived note");
+  }
+  await takeBackup(source);
+  const binding = destination.admission.profileBinding;
+  await destination.closeController();
+  const lock = await acquireRuntimeLifetimeLock(0);
+  cleanups.push(() => lock.close());
+  await importProfileLibrary({ sourceWorkspace: source.workspace, targetWorkspace: destination.workspace,
+    sourceProfile: source.admission.profileBinding.profileId }, lock);
+  const machine = acquireEntrypointAdmission(destination.workspace, "exclusive", lock);
+  cleanups.push(() => { machine.release(); });
+  const admission = machine.profiles.admitProfile(binding.profileId);
+  cleanups.push(() => { admission.release(); });
+  const database = AuthorityDatabase.open(admission, { path: destination.path, busyTimeoutMs: 250, migrationOwner: "read-lane-worker-protocol" },
+    systemClock, undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: admission.stateRoot }));
+  cleanups.push(() => { database.close(); });
+  notes(database, "native note");
+  const history = database.history.dashboardHistory();
+  return { admission, database, offset: history.history.timelineCursorOffset(),
+    expected: history.authority.timelineEvents.page({ after: 0, limit: 1000 }) };
+}
+
+it.each(ENTRIES)("reads a profile copy's history archive through %s below the host's cursor offset and native rows above it", async (_name, entry) => {
+  const { admission, database, offset, expected } = await archivedProfile();
+  assert.ok(offset > 0);
+  const { reader } = navigationHost(admission, database, entry);
+  const served = await reader.read(page());
+  assert.deepEqual(served.records, JSON.parse(JSON.stringify(expected)));
+  assert.ok(served.records.some(record => record.cursor <= offset));
+  assert.ok(served.records.some(record => record.cursor > offset));
+  assert.deepEqual((await reader.read(page(offset))).records.map(record => record.cursor), expected.filter(record => record.cursor > offset).map(record => record.cursor));
+});
