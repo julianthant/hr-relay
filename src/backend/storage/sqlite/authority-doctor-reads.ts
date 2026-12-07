@@ -15,6 +15,7 @@ import { fileChanged, fileModified, fileStatus, privateFileNumber } from "../fil
 import { inspectionTableNames, readIntPragma } from "./authority-connection.js";
 import type { EarlierRunEvents } from "./authority-repositories.js";
 import { INSPECTED_TIMELINE_KINDS, readRunPages } from "./authority-run-evidence.js";
+import { readTerminalSegments } from "./terminal-reopen-authority.js";
 import { inspectAuthorityReadIdentityReadOnly } from "./authority-stopped-reads.js";
 import { deletedRunFromRow } from "./deleted-run-row.js";
 import { AUTHORITY_APPLICATION_ID, OPENABLE_AUTHORITY_SCHEMA_VERSIONS, migrationTableNames } from "./migrations.js";
@@ -30,14 +31,13 @@ export function fingerprintForInspectedImage(location: string | undefined, finge
   };
 }
 
-export function readTimelineAuthoritySnapshot(path: string, visit: (record: TimelineEventRecord, earlier: EarlierRunEvents) => void,
-  { busyTimeoutMs, includeRecoveryEvidence, fingerprint }: Readonly<{ busyTimeoutMs: number; includeRecoveryEvidence: boolean; fingerprint?: (database: DatabaseSync) => string }>) {
+export type TimelineAuthorityVisit = (record: TimelineEventRecord, earlier: EarlierRunEvents, refreshes: (runId: string) => ReturnType<typeof readTerminalSegments>) => void;
+export function readTimelineAuthoritySnapshot(path: string, visit: TimelineAuthorityVisit, { busyTimeoutMs, includeRecoveryEvidence, fingerprint }: Readonly<{ busyTimeoutMs: number; includeRecoveryEvidence: boolean; fingerprint?: (database: DatabaseSync) => string }>) {
   let visited = false;
   let recoveryEvidence: Readonly<{
     runs: readonly Readonly<{ runId: RunRecord["envelope"]["runId"]; workflow: string; traceId: string; version: number;
       possibleExternalWrite: boolean; attemptIds: readonly string[]; confirmations: readonly string[] }>[];
-    deleted: readonly DeletedRunRecord[];
-  }> | undefined;
+    deleted: readonly DeletedRunRecord[]; }> | undefined;
   const identity = inspectAuthorityReadIdentityReadOnly(path, busyTimeoutMs, (database) => {
     const writeEvidence = visitStoredTimeline(database, visit);
     visited = true;
@@ -47,7 +47,7 @@ export function readTimelineAuthoritySnapshot(path: string, visit: (record: Time
   return { ...identity, recoveryEvidence };
 }
 
-function visitStoredTimeline(database: DatabaseSync, visit: (record: TimelineEventRecord, earlier: EarlierRunEvents) => void) {
+function visitStoredTimeline(database: DatabaseSync, visit: TimelineAuthorityVisit) {
   const metrics = z.object({ largest: z.number().int().nonnegative() }).parse(
     database.prepare(`SELECT COALESCE(max(length(CAST(payload_json AS BLOB))),0) AS largest FROM run_evidence WHERE ${INSPECTED_TIMELINE_KINDS}`).get());
   if (metrics.largest > 256 * 1024) throw new TimelineRecordError("timeline-doctor-event-limit-exceeded: 262144 bytes");
@@ -78,7 +78,7 @@ function visitStoredTimeline(database: DatabaseSync, visit: (record: TimelineEve
         owned.push(digest);
         confirmationsByRun.set(record.scope.runId, owned);
       } else if (record.payload.kind === "span" && record.payload.event.t === "transaction.fenced") fenced.add(record.payload.event.runId);
-      visit(record, earlier);
+      visit(record, earlier, (runId) => readTerminalSegments(database, runId));
     }
     if (rows.length < 500) break;
   }

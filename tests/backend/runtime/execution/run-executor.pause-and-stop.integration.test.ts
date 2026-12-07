@@ -30,7 +30,7 @@ it("settles a run that is both pausing and stopping as the stop the served toolb
 
   const application = createApplicationLifecycle({ database, requestQuit() {}, onFailure: error => { throw error; } });
   try {
-    assert.deepEqual(application.snapshot().targets, [{ runId: RUN_ID, expectedVersion: stopping.version, pause: stopping.pause, pauseUnavailable: true }]);
+    assert.deepEqual(application.snapshot().targets, [{ runId: RUN_ID, expectedVersion: stopping.version, pause: stopping.pause, resumeUnavailable: false, pauseUnavailable: true }]);
   } finally { application.dispose(); }
 
   const outcome = await executeClaimedRun(harness.deps, { ...claimed, signal: SIGNAL });

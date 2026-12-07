@@ -7,7 +7,9 @@ import { descendantPauseCommandId, stopPauseCommandId } from "../../../rules/com
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { authorizeWorkflowDelegationRefresh, workflowDelegationAccounting, workflowPlanning } from "../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import { assertDelegationRetryUnwritten, captureDelegationResume, currentDelegationManifests, retainedDelegationManifests, selectDelegationGroupForChild } from "../../storage/sqlite/delegation-authority.js";
+import { currentDelegationManifests, retainedDelegationManifests, selectDelegationGroupForChild } from "../../storage/sqlite/delegation-authority.js";
+import { assertDelegationRetryUnwritten } from "../../storage/sqlite/delegation-retry-authority.js";
+import { captureDelegationResume } from "../../storage/sqlite/delegation-retry-lineage.js";
 import { finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { activeRunsForItem, requireApplied, runTarget, type TargetReference, type VersionChange } from "../lifecycle/run-fan-out.js";
@@ -178,7 +180,6 @@ export function executeCancel(
   if (isTerminalRunState(current.lifecycle)) {
     reject(request, "invalid-state", `run ${request.target.runId} is already terminal; there is nothing to cancel`);
   }
-
 
   const targets: CancelTarget[] = [{ run: current }];
   const dependencyIds: string[] = [];

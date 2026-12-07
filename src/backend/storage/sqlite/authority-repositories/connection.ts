@@ -20,10 +20,12 @@ import type {
 } from "../authority-run-evidence.js";
 import type { insertNativeCommand, settleNativeCommand } from "../command-record-row.js";
 import type {
-  assertDelegationReplacement, authenticateCancellationSource, authenticateDelegationDependency, authenticateDelegationGroup, authenticateDescendantHome, childTerminalSettlement, currentDelegationManifests,
-  DelegationAuthenticationMemo, delegationEdgeForChild, lifecycleChildEdge, prepareDelegationRetry, readDelegationCancellation, readDelegationEvidence,
-  readDelegationReadiness, readDelegationWait, readDelegationWaitState, readQueueParents, retainedDelegationManifests,
+  authenticateCancellationSource, authenticateDelegationDependency, authenticateDelegationGroup, authenticateDescendantHome, currentDelegationManifests,
+  DelegationAuthenticationMemo, delegationEdgeForChild, lifecycleChildEdge, readDelegationCancellation, readDelegationEvidence, readDelegationReadiness,
+  readDelegationWait, readDelegationWaitState, readQueueParents, retainedDelegationManifests,
 } from "../delegation-authority.js";
+import type { prepareDelegationRetry } from "../delegation-retry-authority.js";
+import type { assertDelegationReplacement, childTerminalSettlement } from "../delegation-retry-lineage.js";
 import type { admitDelegationRefresh, authenticateDelegationRefresh, settleDelegationRefresh } from "../delegation-refresh.js";
 import type { runIndex } from "../isolated-history-store.js";
 import type { NativeOrdinaryTable } from "../native-record-row.js";

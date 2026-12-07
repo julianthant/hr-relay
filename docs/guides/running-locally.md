@@ -32,6 +32,7 @@ Windows, follow the [Windows guide](windows.md).
 | `npm run build:backend` | Bundle the backend into `dist/backend/` |
 | `npm run app` | Open the dashboard in the Electron shell |
 | `npm run app:package:mac` | Build ad-hoc-signed arm64 and x64 DMGs and ZIPs in `dist/mac-package/` |
+| `npm run app:package:mac:update-pair` | Build two arm64 packages that trust a one-run key, with build 2 signed as build 1's update, in `dist/mac-update-pair/` |
 | `npm run cli` | The command-line entry, [`src/cli.ts`](../../src/cli.ts) |
 | `npm run typecheck` / `npm run lint` | Type and lint the whole repository |
 | `npm run test:unit` | Unit tests |

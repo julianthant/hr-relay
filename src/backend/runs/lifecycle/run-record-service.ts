@@ -1,6 +1,5 @@
 import { ReadApprovedOcrRecord } from "../../../models/processing/ocr/read-approved-record.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
-import type { RunClaimToken } from "../../../models/run/worker.js";
 import { z } from "zod";
 import { RunHistoryCommandSchema, type ClearRunHistoryResult } from "../../../models/dashboard/run-history.js";
 import {
@@ -13,7 +12,7 @@ import type { DeletedRunRecord } from "../../../models/run/deleted-run.js";
 import { runClaim,RunRecordSchema,runTransitionViolation,type RunRecord } from "../../../models/run/record.js";
 import { interruptTransition, pendingInterruptOf } from "../../../rules/runs/run-interrupt.js";
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
-import { CanonicalCrashRecoveryRequestSchema } from "../../../models/run/worker.js";
+import { CanonicalCrashRecoveryRequestSchema, type RunClaimToken } from "../../../models/run/worker.js";
 import type { DelegationPlan } from "../../../models/workflow/delegation.js";
 import type { AnyWorkflowRef } from "../../../models/workflow/graph.js";
 import { retainedRunProtectedBindings,valueFreeProtectedData } from "../../../models/write-safety/protected-input.js";
@@ -30,8 +29,7 @@ FingerprintSchema,
 NodeIdSchema,
 RunIdSchema,
 } from "../../../rules/identity/ids.js";
-import type { Clock } from "../../../rules/time/clock.js";
-import { localDatePart } from "../../../rules/time/clock.js";
+import { localDatePart, type Clock } from "../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { createNoteTimelineWriter } from "../../storage/events/note-timeline-writer.js";
@@ -44,7 +42,9 @@ import { RuntimeLifetimeLock } from "../../storage/admission/lifetime-lock.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { assertCanonicalRunCommandScope } from "../../storage/sqlite/command-record-row.js";
-import { authenticateCancellationSource,authenticateDelegationResume,captureDelegationResume,assertDelegationRetryUnwritten } from "../../storage/sqlite/delegation-authority.js";
+import { authenticateCancellationSource } from "../../storage/sqlite/delegation-authority.js";
+import { assertDelegationRetryUnwritten } from "../../storage/sqlite/delegation-retry-authority.js";
+import { authenticateDelegationResume, captureDelegationResume } from "../../storage/sqlite/delegation-retry-lineage.js";
 import { DelegationRetryRequestSchema } from "../../storage/sqlite/delegation-contracts.js";
 import { RunDeletionRefusedError } from "../../storage/sqlite/native-run-deletion.js";
 import { continuationDelegationGroups } from "../../storage/sqlite/run-continuation-delegation.js";

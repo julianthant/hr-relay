@@ -10,7 +10,7 @@ import { cancelQueuedRunsNative6, readFlatQueuedRunCancellation } from "./flat-q
 import { readIncompleteOnboardingInventory, readProfileMaintenanceInventory, readProfileRestoreBrowserInventory,
   readRestoreCandidateInventory, readStoppedBrowserInventory,
 } from "./stopped-inventories.js";
-import type { TimelineEventRecord } from "../../../../models/events/timeline.js";
+import type { TimelineAuthorityVisit } from "../authority-doctor-reads.js";
 import { type LogoutOperation } from "../../../../models/profiles/profile.js";
 import { type RuntimeAdmission } from "../../admission/admission.js";
 import { type InstallationLease } from "../../admission/installation.js";
@@ -23,7 +23,6 @@ import type { VerifiedBackup } from "../backup-service.js";
 import { type AuthorityCopyInspection, type SpanAuthorityReadSnapshot, type SpanAuthorityRunRoot } from "../recovery-contracts.js";
 import { type StartupFailureClassification } from "../authority-errors.js";
 import { upgradeInspections, type VerifiedUpgradeImage, type NativeInspection } from "../authority-inspection.js";
-import type { EarlierRunEvents } from "../authority-repositories.js";
 import { type AuthorityReadIdentitySnapshot } from "../authority-stopped-reads.js";
 import { type StartupLogoutConversion } from "../authority-upgrades.js";
 import type { bindStoppedOpens } from "./stopped-profile-open.js";
@@ -137,7 +136,7 @@ function stoppedInspectTimelinePageReadOnly(admission: RuntimeAdmission, path: s
   return inspectTimelinePageReadOnly(admission, path, input, pageCount);
 }
 
-function stoppedInspectTimelineReadOnly(...args: [admission: RuntimeAdmission, path: string, visit: (record: TimelineEventRecord, earlier: EarlierRunEvents) => void, busyTimeoutMs?: number, includeRecoveryEvidence?: boolean]) {
+function stoppedInspectTimelineReadOnly(...args: [admission: RuntimeAdmission, path: string, visit: TimelineAuthorityVisit, busyTimeoutMs?: number, includeRecoveryEvidence?: boolean]) {
   const [admission, path, visit, busyTimeoutMs = 250, includeRecoveryEvidence = false] = args;
   return inspectTimelineReadOnly({ admission, path, visit, busyTimeoutMs, includeRecoveryEvidence });
 }

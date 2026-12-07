@@ -15,7 +15,7 @@ import type { IntakeParser } from "../../../workflow-kit/intake-parser.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { withCanonicalRunCommandScope } from "../../storage/sqlite/command-record-row.js";
-import { captureDelegationResume, delegationResumeCommandId } from "../../storage/sqlite/delegation-authority.js";
+import { captureDelegationResume, delegationResumeCommandId } from "../../storage/sqlite/delegation-retry-lineage.js";
 import { executeFailureResolution } from "../lifecycle/failure-resolution.js";
 import { readOcrReviewAuthority, readOcrSnapshotsAuthority, reviseOcrReview } from "../lifecycle/ocr-review-authority.js";
 import { runTarget, type TargetReference, type VersionChange } from "../lifecycle/run-fan-out.js";
