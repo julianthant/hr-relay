@@ -340,31 +340,24 @@ export async function verifyShellCommandEffect(
   }
   if (request.family === "run" && request.type === "retry") {
     if (!("affectedTargets" in reply) || ![2, 3].includes(reply.affectedTargets.length)
-      || !reply.affectedTargets.every(target => target.family === "run")
-      || new Set(reply.affectedTargets.map(target => target.family === "run" ? target.runId : undefined)).size !== reply.affectedTargets.length
-      || reply.affectedTargets.filter(target => target.family === "run" && target.runId === request.target.runId).length !== 1) return mismatch(reply);
-    const details = await Promise.all(reply.affectedTargets.map(target => {
-      if (target.family !== "run") throw new Error("Child retry target must be a run");
-      return client.runDetail(target.runId);
-    }));
-    if (!details.every((detail, index) => {
-      const target = reply.affectedTargets[index];
-      return target?.family === "run" && detail.runId === target.runId && detail.header.runId === target.runId;
-    })) return mismatch(details);
-    const source = details.find(detail => detail.runId === request.target.runId);
-    const replacements = details.filter(detail => detail.runId !== request.target.runId && detail.header.retryOf === request.target.runId);
-    const next = replacements[0];
-    if (source?.header.parentRunId === undefined) {
-      if (source === undefined || source.rowRevision.valueOf() !== request.target.expectedVersion.valueOf() || source.header.status !== "failed"
-        || details.length !== 2 || replacements.length !== 1
-        || next === undefined || next.header.parentRunId !== undefined || next.header.workflowId !== source.header.workflowId
-        || next.header.attempt <= source.header.attempt) return mismatch(details);
-      batchRetryDetails = details;
-    } else return replacements.length === 1 && next !== undefined && childRetrySourceMatches(source, request.target)
-      && next.header.retryOf === source.runId && next.header.parentRunId === source.header.parentRunId
-      && next.header.workflowId === source.header.workflowId && next.header.attempt > source.header.attempt
-      && details.every(detail => detail === source || detail === next || detail.runId === source.header.parentRunId)
+      || !reply.affectedTargets.every(target => target.family === "run")) return mismatch(reply);
+    const ids = reply.affectedTargets.map(target => target.runId);
+    const { runId, expectedVersion } = request.target;
+    if (!ids.includes(runId) || new Set(ids).size !== ids.length) return mismatch(reply);
+    const source = await client.runDetail(runId);
+    if (source.runId !== runId || source.header.runId !== runId) return mismatch(source);
+    const parentId = source.header.parentRunId;
+    const replacementIds = ids.filter(id => id !== runId && id !== parentId);
+    const [nextId] = replacementIds;
+    if (nextId === undefined || replacementIds.length !== 1) return mismatch(reply);
+    const next = await client.runDetail(nextId);
+    const details = [source, next];
+    if (next.runId !== nextId || next.header.runId !== nextId || next.header.retryOf !== runId || next.header.parentRunId !== parentId
+      || next.header.workflowId !== source.header.workflowId || next.header.attempt <= source.header.attempt) return mismatch(details);
+    if (parentId !== undefined) return childRetrySourceMatches(source, request.target)
       ? { state: "matched", evidence: details } : mismatch(details);
+    if (source.rowRevision.valueOf() !== expectedVersion.valueOf() || source.header.status !== "failed") return mismatch(details);
+    batchRetryDetails = details;
   }
   if (request.family === "worker-browser" && request.type === "check-parked-write") {
     if (!("affectedTargets" in reply) || reply.affectedTargets.length !== 2

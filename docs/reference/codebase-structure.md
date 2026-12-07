@@ -33,6 +33,7 @@ This map names the current source, test, and documentation owners. Relay runs lo
 | `src/backend/` | Backend services and runtime composition enter through `app/composition/runtime-composition.ts`. |
 | `src/dashboard/` | The browser entry renders the operator app from `app/main.tsx`. |
 | `tests/` | Tests, fixtures, helpers, and process entrypoints. |
+| `tests/support/processes/` | The credential source retention worker validates the fake keychain and IPC before loading its private case modules. Logout cases delegate to fixture seeding, fault injection, and restart readback. The nested logout process reuses the guarded worker entry. |
 
 `npm run build:observer-policy` prepares the ignored Windows observer policy artifact under
 `node_modules/.cache/relay/`; runtime package prehooks and the Vitest/Vite configs call it. [Guards and tests](guards-and-tests.md#contract-fingerprints-and-build-id)
@@ -288,7 +289,7 @@ lists every registration by hand; no dashboard entry imports it.
 `src/models/workflow/delegated-record.ts` owns stable review-owner/record references and their child histories.
 `src/backend/runs/queries/ocr-record-members.ts` binds OCR records to authenticated original delegation scope and projects Queue lines.
 `src/dashboard/surfaces/run-detail/review/review.tsx` owns the shared record cards, served OCR review and mock review adapter;
-`state/review-wiring-adapter.ts` owns its lazy exact-run reads. Workflow mocks supply their own data and editing rules to the same cards.
+`state/review-wiring-adapter.ts` owns its lazy exact-run reads, and its private `state/ocr-review-command-state.ts` keeps each OCR run's draft, command attempt and owed row refresh while Records is closed. Workflow mocks supply their own data and editing rules to the same cards.
 
 The child-only `src/workflows/ocr/` and `src/workflows/ocr-page/` folders use the same layout.
 Their indexes generate production child modules and task stores; OCR delegates page readings to
@@ -344,6 +345,7 @@ sit beside their owning families. Shared packages and renderer code do not load 
 | Path | Ownership and entry |
 | --- | --- |
 | `tests/architecture/` | Repository invariants enter through the Vitest architecture project and `npm run test:architecture`. |
+| `tests/architecture/app/` | Environment ownership and secure runner admission enter through `secrets-single-source.test.ts`. `runner-source-discovery.test.ts` covers the package-declared executable closure. |
 | `tests/architecture/dashboard/` | Dashboard contracts include `dashboard-wire-boundary.test.ts` for the browser import and schema boundary. |
 | `tests/architecture/logs/` | Log privacy and diagnostics are checked through `redaction-surface-scan.test.ts` and `terminal-failures.test.ts`. |
 | `tests/architecture/logs/helpers/` | Log guards import `redaction-surface-audit.ts` for scanner probes and `assistant-tool-egress.ts` for assistant output checks. |
@@ -354,6 +356,7 @@ sit beside their owning families. Shared packages and renderer code do not load 
 | `tests/architecture/tooling/` | Repository tooling guards include `guard-manifest.test.ts` for coverage and `folder-guides.test.ts` for navigation. |
 | `tests/architecture/tooling/helpers/` | Tooling guard helpers. `development-ratchet.ts` reads the development baseline and rejects per-entry and per-group increases for `source-size-ceilings.test.ts` and `shape-lint.test.ts`. |
 | `tests/architecture/workflow-kit/` | Workflow definition guards include `descriptor-coverage.test.ts` and `strict-boundary-schemas.test.ts`. |
+| `tests/workflows/emergency-contact/` | Member Retry integration cases cover settlement history and refusal in `workflow.member-retry.integration.test.ts` and races around join, settlement and publication in `workflow.member-retry.races.integration.test.ts`. Both suites use the fixture hooks and assertions in `workflow.member-retry-fixture.ts`. |
 
 The [root codebase instructions](../../AGENTS.md#project-overview) own test naming and source mirroring.
 The resulting layout is:

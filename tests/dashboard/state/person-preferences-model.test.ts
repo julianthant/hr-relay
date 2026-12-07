@@ -54,7 +54,7 @@ function world() {
     // A streamed binding boots from the stream's settings row, never a read.
     if (streamed) { const saved = people.get(id) ?? { settings: {}, revision: 1 }; stream.rows.apply([{ model: "settings", key: "editable", value: { state: "available", value: fixtureSettingsDocument(saved.settings, saved.revision) } }]); }
     const binding = () => ({ scope, executor, authority: { epoch, now: () => FIXTURE_BOOTSTRAP.serverClock.now,
-      ...(streamed ? { dayState: { request: scope.dayRequest, day: LOADING, ...stream, subscribePublications: () => () => undefined, refresh: () => undefined } } : {}) } });
+      ...(streamed ? { dayState: { request: scope.dayRequest, day: LOADING, ...stream, queueRowRevision: () => undefined, subscribeQueueRows: () => () => undefined, subscribePublications: () => () => undefined, refresh: () => undefined } } : {}) } });
     const close = owner.connect(client, binding(), binding);
     const editor = settingsReadResource<EditableSettingsWire>(client, epoch, canonicalJsonStringify([scope.actorId, epoch.bootstrap.descriptorHash]), "editor");
     return { owner, close, stream, editor, unresolved: () => executor.retainedAttempts().some(attempt => attempt.state === "pending" || attempt.outcome?.kind === "uncertain") };
