@@ -5,9 +5,8 @@ import { z } from "zod";
 import { createSharedCdpPipe } from "../../../../src/backend/runtime/browser/shared-cdp-pipe.js";
 import { closingSharedBrowser } from "../../../../src/backend/runtime/browser/workflow-browser-server.js";
 import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
-import { DuoCeremonyLeaseRecordSchema, type DuoCeremonyLeaseRecord } from "../../../../src/rules/sessions/duo-ceremony-lease.js";
 import { BrowserSessionClosureUnprovedError } from "../../../../src/workflow-kit/session.js";
-import { FINGERPRINT, OVERFLOW_PROFILE, PROFILE, SESSION, fakeHost, open, settle, settleAll, workerPipe } from "../../../support/helpers/backend/workflow-browser-host.js";
+import { FINGERPRINT, OVERFLOW_PROFILE, PROFILE, SESSION, fakeHost, fixtureCeremonyLease as lease, open, settle, settleAll, workerPipe } from "../../../support/helpers/backend/workflow-browser-host.js";
 
 it.each([
   { holder: "crm", waiter: "onbase", outcome: "workflow-browser-done" },
@@ -106,6 +105,10 @@ it("refuses a stalled attachment at the acquire deadline", async () => {
   while (host.control.attachCalls === 0) await settle();
   host.expire(5_000);
   await assert.rejects(opening, /unavailable/u);
+  const shutdown = assert.rejects(host.server.close(), BrowserSessionClosureUnprovedError);
+  await settleAll();
+  host.expire(1_000);
+  await shutdown;
   await host.server.close();
   assert.equal(host.launches[0]?.closed, true);
 });
@@ -117,8 +120,12 @@ it("reaches the native browser close when shutdown meets a stalled attachment", 
     signal: new AbortController().signal, timeoutMs: 1_000 });
   void opening.catch(() => undefined);
   while (host.control.attachCalls === 0) await settle();
-  await host.server.close();
+  const shutdown = assert.rejects(host.server.close(), BrowserSessionClosureUnprovedError);
+  await settleAll();
+  host.expire(1_000);
+  await shutdown;
   assert.equal(host.launches[0]?.closed, true);
+  await host.server.close();
 });
 
 it("reports a Chromium crash to the attached worker and relaunches for the next claim", async () => {
@@ -216,8 +223,6 @@ it("reports a pipe that closes under a pending detachment as a lost browser and 
 });
 
 const GENERATION = PositiveIntSchema.parse(1);
-const lease = (): DuoCeremonyLeaseRecord => DuoCeremonyLeaseRecordSchema.parse({ credentialKey: FINGERPRINT, generation: 1, holder: { workerId: "worker-one", system: "crm" },
-  state: "held", acquiredAt: "2026-12-05T12:00:00.000Z", expiresAt: "2026-12-05T12:10:00.000Z", version: 1, createdAt: "2026-12-05T12:00:00.000Z", updatedAt: "2026-12-05T12:00:00.000Z" });
 
 it("signs nothing until the worker admits the Duo landing", async () => {
   const host = fakeHost(), worker = workerPipe(host.server);

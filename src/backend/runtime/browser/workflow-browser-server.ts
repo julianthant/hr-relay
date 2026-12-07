@@ -16,10 +16,10 @@ import { requireStoppedPool, type WorkerMemberView } from "../workers/worker-poo
 import type { BrowserDeadlineScheduler } from "./native-browser.js";
 import type { createParentLoginMutex } from "./parent-login-mutex.js";
 import type { WorkerCdpCommandSchema } from "./shared-cdp-pipe.js";
-import { createSharedBrowserHost, type BrowserHostProfile } from "./shared-browser-host.js";
+import { CloseProofDeadline, createSharedBrowserHost, refuseUnprovedSource, withinCloseProof, withinDeadline, type BrowserHostProfile, type BrowserTabLease } from "./shared-browser-host.js";
 import { BROWSER_SYSTEM_BINDINGS } from "./system-bindings.js";
 import { workflowChromium } from "./workflow-browser-chromium.js";
-import type { DuoCeremonyScope } from "./workflow-duo-provider.js";
+import { startWorkflowDuoCeremony, type DuoCeremonyScope } from "./workflow-duo-provider.js";
 import { BrowserHostRequest, BrowserHostResponse, WORKFLOW_BROWSER_PREFIX, type BrowserHostOperation } from "./workflow-browser-messages.js";
 
 interface Peer {
@@ -41,7 +41,7 @@ interface TabConnection {
 export interface WorkflowBrowserChromium<Tab extends HostTab> {
   profileDirectory(profile: BrowserHostProfile): string;
   signIn(config: Config): string;
-  launch(mode: BrowserPresentationMode, config: Config, profile: BrowserHostProfile): Promise<Readonly<{ openTab(): Promise<Tab>; clearDuoState(): Promise<void>; close(): Promise<void>; onDisconnect(callback: () => void): void }>>;
+  launch(mode: BrowserPresentationMode, config: Config, profile: BrowserHostProfile): Promise<Readonly<{ openTab(capture: (tab: Tab) => void): Promise<Tab>; clearDuoState(): Promise<void>; close(): Promise<void>; onDisconnect(callback: () => void): void }>>;
   attach(tab: Tab, input: Readonly<{ deliver(message: object): void; disconnected(): void }>): Promise<TabConnection>;
   startDuo(tab: Tab, config: Config, scope: DuoCeremonyScope): Promise<Readonly<{ stop(): Promise<void> }>>;
   discard(profile: BrowserHostProfile): Promise<void>;
@@ -49,16 +49,17 @@ export interface WorkflowBrowserChromium<Tab extends HostTab> {
 }
 
 type Host<Tab extends HostTab> = ReturnType<typeof createSharedBrowserHost<Tab, Config>>;
-type Attachment<Tab extends HostTab> = Readonly<{
+type Attachment<Tab extends HostTab> = {
   system: Extract<BrowserHostOperation, { type: "open" }>["system"];
-  lease: Awaited<ReturnType<Host<Tab>["acquire"]>>;
-  connection: TabConnection;
   config: Config;
-}> & {
-  duo?: Promise<Readonly<{ stop(): Promise<void> }>>;
-  admit?: () => void;
+  acquiring?: Promise<unknown>;
+  lease?: BrowserTabLease & { tab?: Tab };
+  attaching?: Promise<TabConnection>;
+  connection?: TabConnection;
+  duo?: ReturnType<typeof startWorkflowDuoCeremony>;
   closing?: Promise<void>;
   retiring?: true;
+  recover?: true;
 };
 
 type Options<Tab extends HostTab> = Readonly<{
@@ -85,11 +86,11 @@ export function serveWorkflowBrowser<Tab extends HostTab>(options: Options<Tab>)
     launch: async (mode, config, profile) => boundedRecovery(options, await chrome.launch(mode, config, profile)),
     closeTab: (tab, closeMain) => chrome.closeTab(tab, closeMain), secondUcpathProfile: options.config.concurrency.defaultWorkers > 1 });
   const peers = new Set<() => Promise<void>>();
-  let closing: Promise<void> | undefined;
+  let closing: Promise<void> | undefined, stopping = false;
 
   return Object.freeze({
     attach(peer: Peer): () => Promise<void> {
-      if (closing !== undefined) throw new Error("Shared browser server is stopping");
+      if (stopping) throw new Error("Shared browser server is stopping");
       const connection = new WorkerBrowserPeer<Tab>({ peer, host, options });
       let released: Promise<void> | undefined;
       const release = () => released ??= connection.close().then(() => { peers.delete(release); },
@@ -98,13 +99,14 @@ export function serveWorkflowBrowser<Tab extends HostTab>(options: Options<Tab>)
       return release;
     },
     close(): Promise<void> {
+      stopping = true;
       return closing ??= Promise.resolve().then(async () => {
         let results: PromiseSettledResult<void>[] = [];
         try { results = await Promise.allSettled([...peers].map(release => release())); }
         finally { await host.close(); }
         const failures = results.flatMap(result => { if (result.status === "fulfilled") return []; const reason: unknown = result.reason; return [reason]; });
         if (failures.length > 0) throw new BrowserSessionClosureUnprovedError(failures, "Shared browser worker handoff failed");
-      });
+      }).then(undefined, (error: unknown) => { closing = undefined; throw error; });
     },
   });
 }
@@ -183,8 +185,8 @@ class WorkerBrowserPeer<Tab extends HostTab> {
     try {
       signal.throwIfAborted();
       options.admission.assertProfileRuntime();
-      entry.lease.assertCurrent();
-      if (entry.retiring === true || options.authorize(peer.workerId, entry.system).identity !== identity) {
+      entry.lease?.assertCurrent();
+      if (entry.connection === undefined || entry.retiring === true || options.authorize(peer.workerId, entry.system).identity !== identity) {
         throw new Error("Shared browser login claim changed while waiting");
       }
       this.#login = { id, system: entry.system, identity, release };
@@ -207,24 +209,37 @@ class WorkerBrowserPeer<Tab extends HostTab> {
     const { config, identity } = authorize(workerId, operation.system);
     const recovery = operation.system === "ucpath" && this.#ucpathRecovery?.identity === identity ? this.#ucpathRecovery.profile : undefined;
     if (operation.system === "ucpath") this.#ucpathRecovery = undefined;
-    const lease = await this.#services.host.acquire({ ...operation, config, signal, owner: workerId, ...(recovery === undefined ? {} : { profile: recovery }),
-      signIn: this.#services.options.chrome.signIn(config), acquireMs: config.timeouts.sessionAcquireMs,
-      waiting: () => { this.#send({ kind: "workflow-browser-waiting", id }); } });
+    const entry: Attachment<Tab> = { config, system: operation.system };
+    this.#owned.set(id, entry);
     try {
+      const { chrome } = this.#services.options;
+      const acquiring = this.#services.host.acquire({ ...operation, config, signal, owner: workerId, ...(recovery === undefined ? {} : { profile: recovery }),
+        signIn: chrome.signIn(config), acquireMs: config.timeouts.sessionAcquireMs,
+        waiting: () => { this.#send({ kind: "workflow-browser-waiting", id }); } }, lease => { entry.lease = lease; });
+      entry.acquiring = acquiring;
+      const lease = await acquiring;
+      entry.lease = lease;
       signal.throwIfAborted();
+      if (entry.retiring === true) throw new Error("Shared browser attachment is closing");
       if (authorize(workerId, operation.system).identity !== identity) throw new Error("Shared browser claim changed while waiting for its tab");
-      const connection = await boundedAttach(this.#services.options, signal, this.#services.options.chrome.attach(lease.tab, {
-        deliver: message => this.#send({ kind: "workflow-browser-message", attachment: id, message }),
+      entry.attaching = chrome.attach(lease.tab, {
+        deliver: message => { if (entry.retiring !== true) this.#send({ kind: "workflow-browser-message", attachment: id, message }); },
         disconnected: () => this.#send({ kind: "workflow-browser-disconnected", attachment: id }),
-      }));
-      this.#owned.set(id, { lease, connection, config, system: operation.system });
-      if (signal.aborted) { await this.#release(id, true); signal.throwIfAborted(); }
+      });
+      entry.connection = await withinDeadline(this.#services.options, { work: entry.attaching, signal, deadlineMs: this.#services.options.config.timeouts.sessionAcquireMs,
+        failure: () => new Error("Shared browser attachment exceeded its deadline") });
+      signal.throwIfAborted();
+      lease.assertCurrent();
       if (operation.system === "ucpath") this.#ucpathProfile = { identity, profile: lease.profile };
-      return BrowserHostResponse.parse({ kind: "workflow-browser-response", id, outcome: "opened", revision: connection.revision,
-        profileDirectory: this.#services.options.chrome.profileDirectory(lease.profile) });
+      return BrowserHostResponse.parse({ kind: "workflow-browser-response", id, outcome: "opened", revision: entry.connection.revision,
+        profileDirectory: chrome.profileDirectory(lease.profile) });
     } catch (error) {
-      if (!this.#owned.has(id)) {
-        try { await withinCloseProof(this.#services.options, lease.release({ closeTab: true })); }
+      entry.retiring = true;
+      const release = () => this.#owned.get(id) === entry ? this.#release(id, true) : undefined;
+      if (entry.attaching !== undefined && entry.connection === undefined) {
+        void entry.attaching.then(release, release).catch(this.#services.options.onFault);
+      } else {
+        try { await release(); }
         catch (close) { throw new BrowserSessionClosureUnprovedError([error, close], "Shared browser refused attachment without closure proof"); }
       }
       throw error;
@@ -252,7 +267,7 @@ class WorkerBrowserPeer<Tab extends HostTab> {
     else if (operation.type === "release") await this.#release(operation.attachment, operation.closeTab);
     else {
       const entry = this.#get(operation.attachment);
-      if (entry.retiring === true) throw new Error("Shared browser attachment is closing");
+      if (entry.retiring === true || entry.connection === undefined) throw new Error("Shared browser attachment is unavailable");
       if (operation.type === "start-duo") {
         const { options, peer } = this.#services;
         if (this.#login?.system !== entry.system || this.#login.identity !== options.authorize(peer.workerId, entry.system).identity) {
@@ -260,8 +275,10 @@ class WorkerBrowserPeer<Tab extends HostTab> {
         }
         await startCeremony(this.#services, entry, operation.generation, signal);
       }
-      else if (operation.type === "admit-duo") admitCeremony(entry);
-      else await withinCloseProof(this.#services.options, stopCeremony(entry));
+      else if (operation.type === "admit-duo") {
+        if (entry.duo === undefined) throw new Error("Shared browser Duo ceremony is not open");
+        entry.duo.admit();
+      } else await closeStep(entry, this.#services.options, stopCeremony(entry));
     }
     return { kind: "workflow-browser-done", id };
   }
@@ -272,7 +289,7 @@ class WorkerBrowserPeer<Tab extends HostTab> {
       const request = BrowserHostRequest.parse(raw);
       if (request.kind === "workflow-browser-send") {
         const entry = this.#get(request.attachment);
-        if (entry.retiring !== true) entry.connection.send(request.command);
+        if (entry.retiring !== true && entry.connection !== undefined) { entry.lease?.assertCurrent(); entry.connection.send(request.command); }
         return;
       }
       if (request.kind === "workflow-browser-cancel") { this.#pending.get(request.id)?.abort(); return; }
@@ -295,11 +312,12 @@ class WorkerBrowserPeer<Tab extends HostTab> {
     return this.#cleanup ??= Promise.resolve().then(async () => {
       this.#disconnected = true;
       for (const controller of this.#pending.values()) controller.abort();
-      await Promise.allSettled(this.#work);
+      const { options } = this.#services;
+      await withinCloseProof(options, Promise.allSettled(this.#work).then(() => undefined), options.config.browser.closeProofMs);
       const results = await Promise.allSettled([...this.#owned.keys()].map(id => this.#release(id, true)));
       const failures: unknown[] = [];
       for (const result of results) if (result.status === "rejected") { const reason: unknown = result.reason; failures.push(reason); }
-      if (failures.length > 0) throw new BrowserSessionClosureUnprovedError(failures, "Worker exited without a shared tab detachment proof");
+      if (failures.length > 0) throw new BrowserSessionClosureUnprovedError(failures, "Worker exited without a shared tab detachment proof", { cause: failures[0] });
       this.#login?.release();
       this.#login = undefined;
     }).then(undefined, (error: unknown) => { this.#cleanup = undefined; throw error; });
@@ -308,8 +326,12 @@ class WorkerBrowserPeer<Tab extends HostTab> {
 
 async function startCeremony<Tab extends HostTab>({ peer, options }: PeerServices<Tab>, entry: Attachment<Tab>, generation: number, signal: AbortSignal): Promise<void> {
   if (entry.duo !== undefined) throw new Error("Shared browser Duo ceremony already attached");
+  const lease = entry.lease;
+  if (lease?.tab === undefined) throw new Error("Shared browser tab is unavailable");
+  const tab = lease.tab;
   const assertOwner = () => {
-    entry.lease.assertCurrent();
+    lease.assertCurrent();
+    if (entry.retiring === true) throw new Error("Shared browser attachment is closing");
     options.admission.assertProfileRuntime();
     const lease = options.leases.get(options.duo.identity());
     if (lease === undefined || lease.generation !== generation || lease.holder.workerId !== peer.workerId
@@ -318,81 +340,59 @@ async function startCeremony<Tab extends HostTab>({ peer, options }: PeerService
     }
   };
   assertOwner();
-  const admitted = Promise.withResolvers<void>(), abandon = new AbortController();
-  let proved = false;
-  const starting = options.chrome.startDuo(entry.lease.tab, entry.config, { assertOwner, admitted: admitted.promise, signal: abandon.signal,
-    assertSigningScope: () => { assertOwner(); if (!proved) throw new Error("Shared browser Duo landing is not admitted"); } });
-  entry.duo = starting;
-  entry.admit = () => { assertOwner(); proved = true; admitted.resolve(); };
+  const ceremony = entry.duo = startWorkflowDuoCeremony(assertOwner, scope => options.chrome.startDuo(tab, entry.config, scope));
   try {
-    await withinDeadline(options, { work: starting, signal, deadlineMs: entry.config.timeouts.navigationMs,
+    await withinDeadline(options, { work: ceremony.started, signal, deadlineMs: entry.config.timeouts.navigationMs,
       failure: () => new Error("Shared browser Duo broker installation exceeded its deadline") });
     assertOwner();
   } catch (error) {
-    delete entry.duo;
-    delete entry.admit;
-    abandon.abort();
-    void starting.then(late => late.stop().then(undefined, options.onFault), () => undefined);
+    void closeStep(entry, options, stopCeremony(entry)).catch(options.onFault);
     throw error;
   }
 }
 
-function admitCeremony(entry: Attachment<HostTab>): void {
-  if (entry.admit === undefined) throw new Error("Shared browser Duo ceremony is not open");
-  entry.admit();
-}
-
 async function stopCeremony(entry: Attachment<HostTab>): Promise<void> {
-  delete entry.admit;
-  await (await entry.duo)?.stop();
-  delete entry.duo;
+  const ceremony = entry.duo;
+  await ceremony?.stop();
+  if (entry.duo === ceremony) delete entry.duo;
 }
 
 function boundedRecovery<Tab extends HostTab>(options: Options<Tab>, browser: Awaited<ReturnType<WorkflowBrowserChromium<Tab>["launch"]>>) {
-  return Object.freeze({ openTab: () => browser.openTab(), close: () => browser.close(), onDisconnect: (callback: () => void) => { browser.onDisconnect(callback); },
+  return Object.freeze({ openTab: (capture: (tab: Tab) => void) => browser.openTab(capture), close: () => browser.close(), onDisconnect: (callback: () => void) => { browser.onDisconnect(callback); },
     clearDuoState: () => withinDeadline(options, { work: browser.clearDuoState(), deadlineMs: options.config.browser.closeProofMs,
       failure: () => new BrowserSessionClosureUnprovedError([], "Shared browser Duo state removal exceeded its deadline") }) });
 }
 
-function closeProved(entry: Attachment<HostTab>, closeTab: boolean, options: Options<HostTab>): Promise<void> {
-  return withinCloseProof(options, releaseAttachment(entry, closeTab));
+async function closeProved(entry: Attachment<HostTab>, closeTab: boolean, options: Options<HostTab>): Promise<void> {
+  entry.duo?.revoke();
+  if (entry.recover === true && entry.lease !== undefined) {
+    await withinDeadline(options, { work: entry.lease.recover(), deadlineMs: options.config.timeouts.sessionAcquireMs + 4 * options.config.browser.closeProofMs,
+      failure: () => new CloseProofDeadline([], "Shared browser native close proof exceeded its deadline") });
+  }
+  await closeStep(entry, options, releaseAttachment(entry, closeTab));
 }
 
-async function withinDeadline<Value>(options: Options<HostTab>, input: Readonly<{ work: Promise<Value>; deadlineMs: number;
-  signal?: AbortSignal; failure(): Error }>): Promise<Value> {
-  let stop: (() => void) | undefined;
-  const refused = new Promise<never>((_resolve, reject) => {
-    const abort = () => { reject(new Error("Shared browser attachment was cancelled")); };
-    const scheduled = options.scheduler.schedule(options.clock.monotonicMs() + input.deadlineMs, () => { reject(input.failure()); });
-    input.signal?.addEventListener("abort", abort, { once: true });
-    stop = () => { scheduled.cancel(); input.signal?.removeEventListener("abort", abort); };
-    if (input.signal?.aborted === true) abort();
-  });
-  try { return await Promise.race([input.work, refused]); } finally { stop?.(); }
-}
-
-function withinCloseProof(options: Options<HostTab>, work: Promise<void>): Promise<void> {
-  return withinDeadline(options, { work, deadlineMs: options.config.browser.closeProofMs,
-    failure: () => new BrowserSessionClosureUnprovedError([], "Shared browser tab close proof exceeded its deadline") });
-}
-
-async function boundedAttach(options: Options<HostTab>, signal: AbortSignal, work: Promise<TabConnection>): Promise<TabConnection> {
-  let settled = false;
-  try {
-    const connection = await withinDeadline(options, { work, signal, deadlineMs: options.config.timeouts.sessionAcquireMs,
-      failure: () => new Error("Shared browser attachment exceeded its deadline") });
-    settled = true;
-    return connection;
-  } finally {
-    if (!settled) void work.then(late => late.close().catch((error: unknown) => { options.onFault(error); }), () => undefined);
+async function closeStep(entry: Attachment<HostTab>, options: Options<HostTab>, work: Promise<void>): Promise<void> {
+  try { await withinCloseProof(options, work, options.config.browser.closeProofMs); }
+  catch (error) {
+    if (error instanceof CloseProofDeadline) { entry.recover = true; entry.retiring = true; }
+    throw error;
   }
 }
 
 async function releaseAttachment(entry: Attachment<HostTab>, closeTab: boolean): Promise<void> {
   try {
-    await stopCeremony(entry);
-    const browserLost = await entry.connection.close() === "browser-lost";
-    await entry.lease.release({ closeTab: closeTab || BROWSER_SYSTEM_BINDINGS[entry.system]?.exclusive === true, browserLost });
+    if (entry.lease === undefined) await entry.acquiring?.then(() => undefined, refuseUnprovedSource);
+    const lease = entry.lease;
+    if (lease === undefined) return;
+    const detach = async () => {
+      await stopCeremony(entry);
+      const connection = await entry.attaching?.then(value => value, refuseUnprovedSource);
+      return await connection?.close() === "browser-lost";
+    };
+    const browserLost = await Promise.race([detach(), lease.nativeClosed.then(() => true)]);
+    await entry.duo?.proveSource();
+    await lease.release({ closeTab: closeTab || BROWSER_SYSTEM_BINDINGS[entry.system]?.exclusive === true, browserLost });
   } catch (error) {
     throw new BrowserSessionClosureUnprovedError([error], "Shared browser tab closure is unproved");
   }

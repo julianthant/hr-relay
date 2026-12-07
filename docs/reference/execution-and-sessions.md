@@ -654,6 +654,12 @@ During shutdown, final exit observation is bounded by `WORKER_EXIT_OBSERVATION_T
 Waiting for exit settlement, including an explicit Restart after failed settlement, is bounded by
 `WORKER_EXIT_SETTLEMENT_TIMEOUT_MS = 60_000`.
 
+Worker exit settlement retains shared-browser tabs and partial attachments until closure is
+proved. Restart or Add retries refused cleanup. After a cleanup deadline, Retry can close and
+probe the exact browser generation that owned the attachment. If another worker is still using
+that browser, let it finish or stop it before retrying. The failed attachment stays retired, and
+its login turn stays held until both the browser resources and any signing-source work settle.
+
 ### 11.2 Durable worker and browser controls
 
 `src/backend/runs/commands/worker-pool-commands.ts` applies and audits worker commands. Targeted
@@ -740,6 +746,10 @@ owner and OS census. Busy profiles refuse with `BROWSER_PROFILE_STILL_CLOSING`; 
 closure refuses with `BROWSER_CLOSURE_UNPROVED` and retains the actual owner and root lifetime.
 Stopped current-profile backup refuses any registered root whose launch is not closed or whose
 native closure remains pending. A verified empty registry permits backup without an OS census.
+
+An uncertain workflow-host launch keeps its profile reservation. Recovery uses the original
+process and context, takes a fresh native observation under that reservation, and publishes
+closure only for the same launch and directory. The profile directory is retained.
 
 Retained settings roots and authenticated verification scratch paths have distinct membership.
 An absent directory is released only when the exact completed cleanup already proves owned context

@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readdirSync, readFileSync, existsSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, existsSync, renameSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext } from "playwright";
 import { it, vi } from "vitest";
-import { createBrowserRoots, profileReservations } from "../../../src/backend/storage/browser-roots.js";
+import { BrowserRootUnavailableError, createBrowserRoots, profileReservations } from "../../../src/backend/storage/browser-roots.js";
 import { BrowserRootsSchema } from "../../../src/backend/storage/browser-root-contract.js";
 import { AuthoritySourceClosureUnprovedError, hasUnprovedSourceClosure } from "../../../src/backend/storage/source-closure.js";
-import { createNativeBrowserProbe, createTimeoutDeadlineScheduler, DEFAULT_BROWSER_LAUNCHER } from "../../../src/backend/runtime/browser/native-browser.js";
+import { createNativeBrowserProbe, DEFAULT_BROWSER_LAUNCHER } from "../../../src/backend/runtime/browser/native-browser.js";
+import { createTimeoutDeadlineScheduler } from "../../../src/backend/runtime/scheduling/timeout-deadline-scheduler.js";
 import { workflowChromium } from "../../../src/backend/runtime/browser/workflow-browser-chromium.js";
 import { createSharedCdpPipe } from "../../../src/backend/runtime/browser/shared-cdp-pipe.js";
 import { resolveConfigWithProvenance } from "../../../src/backend/app/config/resolve.js";
@@ -121,6 +122,14 @@ it("keeps a workflow-host launch unknown until native closure is proved, then cl
     assert.deepEqual(row()?.launch, { ...opened, state: "unknown" });
     assert.equal(profileReservations.has(directory), true);
     permitStop = true;
+    const originalDirectory = `${directory}-original`;
+    renameSync(directory, originalDirectory);
+    mkdirSync(directory, { mode: 0o700 });
+    await assert.rejects(browser.close(), BrowserRootUnavailableError);
+    assert.equal(stops, 2);
+    assert.deepEqual(row()?.launch, { ...opened, state: "unknown" });
+    rmdirSync(directory);
+    renameSync(originalDirectory, directory);
     await browser.close();
     assert.equal(stops, 3);
     assert.deepEqual(row()?.launch, { ...opened, state: "closed" });
@@ -129,6 +138,6 @@ it("keeps a workflow-host launch unknown until native closure is proved, then cl
     assert.equal(createBrowserRoots(f.admission).inventory().roots.find(root => root.owner.kind === "workflow-host")?.launch.state, "closed");
   } finally {
     mock.mockRestore();
-    try { await f.close(); } catch (error) { if (!hasUnprovedSourceClosure(error)) throw error; }
+    await f.close();
   }
 });

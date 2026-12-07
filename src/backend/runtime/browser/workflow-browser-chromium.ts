@@ -129,6 +129,7 @@ interface LaunchState {
   readonly profileDirectory: string;
   readonly tabs: WeakMap<Page, NativeTab>;
 }
+type OpenedChromium = Readonly<{ context: BrowserContext; pipe: CdpPipe; process: OwnedBrowserProcess }>;
 
 async function openChromium(options: Options, state: LaunchState) {
   const { custody, mode, profileDirectory } = state, { config } = options;
@@ -161,16 +162,14 @@ async function openChromium(options: Options, state: LaunchState) {
   return hostBrowser(options, state, { context, pipe, process });
 }
 
-function hostBrowser(options: Options, state: LaunchState, opened: Readonly<{
-  context: BrowserContext; pipe: CdpPipe; process: OwnedBrowserProcess;
-}>) {
+function hostBrowser(options: Options, state: LaunchState, opened: OpenedChromium) {
   const { custody, mode, profileDirectory, tabs } = state, { config } = options;
-  const { context, pipe, process: ownedProcess } = opened;
+  const { context, pipe } = opened;
   const native = { context, pipe, revision: custody.generation };
-  const lifecycle = observeContextLifecycle(context);
   return {
-    async openTab() {
+    async openTab(capture: (page: Page) => void) {
       const page = await context.newPage();
+      capture(page);
       // Chromium can leave Playwright waiting for a main-world context until the first committed navigation.
       await page.goto("about:blank", { timeout: config.timeouts.navigationMs });
       if (mode === "headed") await fitNativeWindow(page);
@@ -180,15 +179,32 @@ function hostBrowser(options: Options, state: LaunchState, opened: Readonly<{
     },
     clearDuoState: () => pipe.deleteCookies(DUO_COOKIE_DOMAIN),
     onDisconnect(callback: () => void) { context.on("close", callback); },
-    async close() {
+    close: chromiumCloser(options, state, opened),
+  };
+}
+
+function chromiumCloser(options: Options, { custody, profileDirectory }: LaunchState, { context, process }: OpenedChromium) {
+  const { clock, scheduler, config } = options, closeProofMs = config.browser.closeProofMs;
+  const lifecycle = observeContextLifecycle(context);
+  const probe = createNativeBrowserProbe({ clock, scheduler, closeProofMs, launchTimeoutMs: config.timeouts.sessionAcquireMs, signal: new AbortController().signal });
+  const proveClosed = async (graceful?: true) => {
+    if (!process.exited()) await process.stop(closeProofMs, graceful);
+    if (!lifecycle.closed()) await closeContextWithProof({ clock, scheduler, closeProofMs }, context, lifecycle, "workflow-host", "worker-stop");
+    if (!process.exited() || context.pages().some(page => !page.isClosed())) throw new Error("Shared Chromium closure is unproved");
+  };
+  let attempt: Promise<void> | undefined, uncertain = false;
+  const assertReservation = () => {
+    if (!profileReservations.has(profileDirectory)) throw new Error("Shared browser launch lost its profile reservation");
+  };
+  return () => attempt ??= Promise.resolve().then(async () => {
+    if (uncertain) await custody.recover(probe, assertReservation, () => proveClosed());
+    else {
       try {
         custody.closing();
-        await ownedProcess.stop(config.browser.closeProofMs, true);
-        await closeContextWithProof({ clock: options.clock, scheduler: options.scheduler, closeProofMs: config.browser.closeProofMs },
-          context, lifecycle, "workflow-host", "worker-stop");
+        await proveClosed(true);
         custody.closed();
-        profileReservations.delete(profileDirectory);
-      } catch (error) { custody.uncertain(error); }
-    },
-  };
+      } catch (error) { uncertain = true; custody.uncertain(error); }
+    }
+    profileReservations.delete(profileDirectory);
+  }).then(undefined, (error: unknown) => { attempt = undefined; throw error; });
 }

@@ -8,13 +8,15 @@ import { createIpcRouter, type IpcEndpoint } from "../../../../src/backend/runti
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import { FingerprintSchema, type BrowserSystemId } from "../../../../src/rules/identity/ids.js";
-import type { DuoCeremonyLeaseRecord } from "../../../../src/rules/sessions/duo-ceremony-lease.js";
+import { DuoCeremonyLeaseRecordSchema, type DuoCeremonyLeaseRecord } from "../../../../src/rules/sessions/duo-ceremony-lease.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 
 export const PROFILE = "/relay/profile/workflow-host";
 export const OVERFLOW_PROFILE = "/relay/profile/workflow-host-ucpath";
 export const SESSION = `synthetic-session-${randomUUID()}`;
 export const FINGERPRINT = FingerprintSchema.parse("a".repeat(64));
+export const fixtureCeremonyLease = () => DuoCeremonyLeaseRecordSchema.parse({ credentialKey: FINGERPRINT, generation: 1, holder: { workerId: "worker-one", system: "crm" },
+  state: "held", acquiredAt: "2026-12-05T12:00:00.000Z", expiresAt: "2026-12-05T12:10:00.000Z", version: 1, createdAt: "2026-12-05T12:00:00.000Z", updatedAt: "2026-12-05T12:00:00.000Z" });
 export type FakeTab = { profileDirectory: string; closed: boolean; isClosed(): boolean; close(): Promise<void> };
 function fakeTab(profileDirectory: string): FakeTab {
   const tab: FakeTab = { profileDirectory, closed: false, isClosed: () => tab.closed, close: async () => { tab.closed = true; } };
@@ -28,7 +30,7 @@ type Launch = { profileDirectory: string; closed: boolean; crash(): void };
 type Attached = { tab: FakeTab; closed: boolean; disconnected(): void };
 type DuoStart = { scope: DuoCeremonyScope; stops: number };
 type HostControl = { attachCalls: number; attach?: () => Promise<void>; openTab?: () => Promise<void>; closeTab(tab: FakeTab): Promise<void>;
-  closeConnection?: () => Promise<void>; scope: ReadonlySet<BrowserSystemId>; closeBrowser?: () => Promise<void>;
+  closeConnection?: (tab: FakeTab) => Promise<void>; scope: ReadonlySet<BrowserSystemId>; closeBrowser?: () => Promise<void>;
   detach: "detached" | "browser-lost"; identity: string | undefined; lease: DuoCeremonyLeaseRecord | undefined; install?: () => Promise<void>; stopDuo?: () => Promise<void>; clearDuo?: () => Promise<void>; discardProfile?: () => Promise<void>; discards: number };
 type HostRecords = { control: HostControl; launches: Launch[]; attachments: Attached[]; duo: DuoStart[]; discarded: string[] };
 
@@ -41,7 +43,7 @@ function fakeChromium({ control, launches, attachments, duo, discarded }: HostRe
       let lost: () => void = () => undefined;
       const browser = { profileDirectory, closed: false, crash() { lost(); } };
       launches.push(browser);
-      return { async openTab() { await control.openTab?.(); return fakeTab(profileDirectory); }, async clearDuoState() { await control.clearDuo?.(); },
+      return { async openTab(capture) { const tab = fakeTab(profileDirectory); capture(tab); await control.openTab?.(); return tab; }, async clearDuoState() { await control.clearDuo?.(); },
         async close() { await control.closeBrowser?.(); browser.closed = true; }, onDisconnect(callback) { lost = callback; } };
     },
     async attach(tab, input) {
@@ -49,13 +51,19 @@ function fakeChromium({ control, launches, attachments, duo, discarded }: HostRe
       await control.attach?.();
       const entry = { tab, closed: false, disconnected: input.disconnected };
       attachments.push(entry);
-      return { revision: 1, send() {}, async close() { await control.closeConnection?.(); entry.closed = true; return control.detach; } };
+      return { revision: 1, send() {}, async close() { await control.closeConnection?.(tab); entry.closed = true; return control.detach; } };
     },
     async startDuo(_tab, _config, scope) {
       const entry = { scope, stops: 0 };
       duo.push(entry);
-      await control.install?.();
-      return { async stop() { entry.stops++; await control.stopDuo?.(); } };
+      const stop = async () => { entry.stops++; await control.stopDuo?.(); };
+      const aborted = Promise.withResolvers<never>();
+      const abort = () => { aborted.reject(new Error("synthetic install cancelled")); };
+      scope.signal?.addEventListener("abort", abort, { once: true });
+      try { await Promise.race([control.install?.(), aborted.promise]); }
+      catch (error) { scope.retainBroker?.(stop); throw error; }
+      finally { scope.signal?.removeEventListener("abort", abort); }
+      return { stop };
     },
     async discard(profile: "shared" | "ucpath-overflow" = "shared") {
       control.discards++;

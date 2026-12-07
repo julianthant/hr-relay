@@ -34,7 +34,6 @@ interface Scope {
   readonly disconnected: () => void;
   readonly cookieHost: () => string;
   readonly sessions: Map<string, string>;
-  /** Browser sessions the worker opened for page CDP sessions; filtered like the root. */
   readonly browserSessions: Set<string>;
   readonly pending: Set<Promise<void>>;
   readonly detached: Set<string>;
@@ -49,17 +48,11 @@ interface RoutedCommand {
 }
 
 const MAX_BROWSER_SESSIONS = 4;
-/**
- * The dashboard's own Playwright session only opens, sizes and closes tabs, and prints what it receives under its protocol
- * diagnostics. Events that carry page data (requests, headers, cookies, bodies, console output) never reach that session.
- */
 const HOST_WITHHELD = /^(?:Audits|Fetch|Log|Network)\.|^Runtime\.(?:consoleAPICalled|exceptionThrown)$/u;
-// Network cookie and cache commands act on the whole browser context; only the page-scoped cookie read is kept, and filtered.
 const CONTEXT_WIDE_NETWORK = new Set(["Network.clearBrowserCache", "Network.clearBrowserCookies", "Network.deleteCookies",
   "Network.getAllCookies", "Network.setCookie", "Network.setCookies"]);
 const COOKIE_READS = new Set(["Storage.getCookies", "Network.getCookies"]);
 const Cookies = z.array(z.record(z.string(), JsonValueSchema));
-// The fields that name a stored cookie, so a replacement with a past expiry removes exactly that cookie.
 const COOKIE_KEY = ["name", "domain", "path", "secure", "httpOnly", "sameSite", "partitionKey"] as const;
 
 function ownsTarget(scope: Scope, target: unknown): boolean {
@@ -236,7 +229,6 @@ class SharedCdpPipe {
     }
   }
 
-  /** A pipe that closed, also under a pending reply, took every session with it: the caller settles on the native close proof. */
   async #detach(sessionId: string): Promise<"detached" | "browser-lost"> {
     if (this.#closed) return "browser-lost";
     let response: Message;
@@ -259,7 +251,6 @@ class SharedCdpPipe {
     return outcome;
   }
 
-  /** Removes the matching cookies over private request ids, whose replies never reach the dashboard's Playwright session or its diagnostics. */
   async deleteCookies(domain: RegExp): Promise<void> {
     const matching = async () => {
       const { result, error } = await this.#request({ method: "Storage.getCookies" });

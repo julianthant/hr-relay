@@ -44,8 +44,8 @@ function world(options: { noMatch?: boolean; noScope?: boolean; failSign?: boole
     async sign(request) { signed.push(request); if (options.failSign) throw new Error("duo-commit-uncertain");
       return { credentialId: request.credentialId, authenticatorData: "AQID", clientDataJSON: "AQID", signature: "AQID", userHandle: null, transport: "usb", signCount: 42 }; } });
   const context = { serviceWorkers: () => [broker.worker] } as unknown as BrowserContext;
-  const open = () => provisionWorkflowDuo({ context, config, source, accountName: "alex@ucsd.edu", assertOwner() {},
-    assertSigningScope() { if (!scope) throw new Error("no current ceremony lease"); } });
+  const open = (signal?: AbortSignal) => provisionWorkflowDuo({ context, config, source, accountName: "alex@ucsd.edu", assertOwner() {},
+    assertSigningScope() { if (!scope) throw new Error("no current ceremony lease"); }, ...(signal === undefined ? {} : { signal }) });
   const request = (accountNames = ["alex"], allowCredentials = ["AQID"]) => broker.request({ id: randomUUID(), request: { requestId: randomUUID(), origin: "https://test.duosecurity.com",
     rpId: "duosecurity.com", challenge: "AQID", allowCredentials, accountNames } });
   return { broker, signed, replies, replied, stopped, open, request, source, drift: () => { finalDrift = true; }, revoke: () => { scope = false; } };
@@ -133,6 +133,29 @@ describe("backend workflow Duo bridge", () => {
   it("retains a broker-stop failure instead of reporting a clean shutdown", async () => {
     const w = world({ failStop: true }); const owner = await w.open();
     await assert.rejects(owner.stop(), /duo-broker-stop-unproved/u);
+  });
+  it("settles the broker stop when its extension worker has disappeared", async () => {
+    const w = world(), owner = await w.open();
+    const stop = w.broker.owner.stop.bind(w.broker.owner);
+    w.broker.owner.stop = () => {
+      stop();
+      Reflect.set(w.broker.worker, "evaluate", () => Promise.reject(new Error("synthetic worker gone")));
+      throw new Error("synthetic stop reply lost");
+    };
+    await owner.stop();
+    await w.stopped;
+  });
+  it("revokes a ceremony when its install is abandoned before the broker replies", async () => {
+    const w = world(), abort = new AbortController();
+    const entered = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<void>();
+    w.broker.owner.install = () => { entered.resolve(); return answer.promise; };
+    const opening = w.open(abort.signal);
+    await entered.promise;
+    abort.abort();
+    await assert.rejects(opening, /duo-install-cancelled/u);
+    await w.stopped;
+    answer.resolve();
   });
   it("retries a refused broker stop and settles once a later stop is proved", async () => {
     const w = world(); const owner = await w.open();
