@@ -11,8 +11,6 @@ import {
 
 type PipelineStep = QueueSurfaceWire["pipeline"][number];
 
-/** The served pipeline, one segment per step.
- * The state vocabulary is the wire's own closed enum; each state gets a token */
 const STEP_TONE: Record<PipelineStep["state"], string> = {
   done: "bg-ui-info",
   active: "bg-ui-info ring-1 ring-ui-info ring-offset-1 ring-offset-[var(--ds-surface-1)]",
@@ -20,8 +18,6 @@ const STEP_TONE: Record<PipelineStep["state"], string> = {
   failed: "bg-[var(--ds-danger)]",
   blocked: "bg-[var(--ds-status-waiting-mark)]",
   skipped: "bg-[var(--ds-border-subtle)]",
-  // the pipeline's own `cancelled` arm, in the same hue the run-detail timeline
-  // draws a cancelled step: one span, one word, one colour.
   cancelled: "bg-[var(--ds-status-cancelled-mark)]",
 };
 
@@ -37,13 +33,11 @@ const ROW_CHIP_TONE: Record<RowChipTone, string> = {
   neutral: "border-[color:var(--ds-recess-border)] bg-[var(--ds-recess-bg)] text-[color:var(--ds-recess-fg-quiet)]",
   info: "border-[color:var(--ds-info-border)] bg-[var(--ds-info-bg)] text-[color:var(--ds-info-fg)]",
   warning: "border-[color:var(--ds-status-waiting-border)] bg-[var(--ds-status-waiting-bg)] text-[color:var(--ds-status-waiting-fg)]",
-  /* A rehearsal is not a status: the neutral chip box with the rehearsal's own quiet ink. */
   rehearsal: "border-[color:var(--ds-recess-border)] bg-[var(--ds-recess-bg)] text-[color:var(--ds-rehearsal-fg)]",
 };
 
 const rowChip = (tone: RowChipTone, extra?: string): string =>
   cn(
-    // Chips truncate inside their borders; wrapping would spill values outside their track.
     "inline-flex shrink-0 items-center border text-ellipsis",
     dsClip.token,
     "h-[var(--ds-h-xs)] gap-[var(--ds-space-tight)] px-[var(--ds-space-snug)]",
@@ -61,7 +55,6 @@ const PANEL_EXPLANATION: Record<QueueSurfaceWire["panelKind"], string> = {
   member: "Opening it walks the set — previous, next, and a checked mark so you keep your place in it.",
 };
 
-/** Render only the served live message; absence must not receive manufactured progress text. */
 const SUBLINE_TONE: Record<ProposedStatus, string> = {
   waiting: "text-ui-info",
   failed: "text-ui-danger",
@@ -74,11 +67,9 @@ const SUBLINE_TONE: Record<ProposedStatus, string> = {
   cancelled: "text-[color:var(--ds-fg-muted)]",
 };
 
-/** A parked write's outcome is unknown: the server withholds these until it is answered. */
 const PARKED_WITHHELD: ReadonlySet<string> = new Set(["rerun", "delete", "cancel", "cancel-tree"]);
 const PARKED_NOTE = "Open the run to check the write.";
 
-/** A failed card's chip repeats the served plain sentence; the receipt's first warning carries task names and codes. */
 function queueWarningTitle(surface: QueueSurfaceWire): string | undefined {
   if (surface.warnings.state !== "present") return undefined;
   return dsStatusOf(surface.status) === "failed" && surface.liveMessage.state === "present" ? surface.liveMessage.value : surface.warnings.first;
@@ -127,6 +118,10 @@ function headerChips(surface: QueueSurfaceWire, status: ProposedStatus, batch: Q
   };
 }
 
+function resumeWithheld({ pauseControl }: QueueSurfaceWire): boolean {
+  return (pauseControl?.state === "paused" || pauseControl?.state === "pause-pending") && pauseControl.command === undefined;
+}
+
 export type RowView = ReturnType<typeof rowPresentation>;
 
 export function rowPresentation(surface: QueueSurfaceWire, {
@@ -168,7 +163,7 @@ export function rowPresentation(surface: QueueSurfaceWire, {
     })) : [],
     stepsDone: progress ? surface.pipeline.filter(step => step.state === "done").length : 0,
     subline: {
-      text: batch !== undefined || membersVisible || surface.liveMessage.state !== "present" ? undefined : surface.liveMessage.value,
+      text: batch !== undefined || membersVisible && !resumeWithheld(surface) || surface.liveMessage.state !== "present" ? undefined : surface.liveMessage.value,
       tone: SUBLINE_TONE[starting ? "running" : status],
     },
     parkedNote: status === "parked" && batch === undefined && !actions.some(action => PARKED_WITHHELD.has(action.key))
