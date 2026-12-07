@@ -1,19 +1,21 @@
+import { useSyncExternalStore } from 'react';
 import type { createSpreadsheetWiringAdapter, LibraryChangeResult } from '../../../state/spreadsheet-wiring-adapter.js';
 import { draftHasUnsavedWork } from '../../../state/spreadsheet-draft.js';
 import type { SpreadsheetSaveResult } from '../spreadsheet-editor-model.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
+import type { WorkbookLibraryAction } from '../../../../models/dashboard/workbook-library.js';
 import { withMapping } from './sheets-v2-model.js';
 import { spreadsheetRowsWithoutEid } from '../spreadsheet-column-import-model.js';
 
 type Adapter = ReturnType<typeof createSpreadsheetWiringAdapter>;
 type Held = { importId: string; document: EditableWorkbook; tags: readonly string[]; running?: Promise<ImportOutcome> };
-type Writes = { held?: Held; queue: Promise<unknown>; edits: number };
+type ShownTags = ReadonlyMap<string, readonly string[]>;
+type Writes = { held?: Held; queue: Promise<unknown>; edits: number; library: Map<string, Promise<unknown>>; tags: ShownTags; listeners: Set<() => void> };
 const sessions = new WeakMap<Adapter, Writes>();
-const writesOf = (adapter: Adapter): Writes => { let writes = sessions.get(adapter); if (!writes) { writes = { queue: Promise.resolve(), edits: 0 }; sessions.set(adapter, writes); } return writes; };
+const writesOf = (adapter: Adapter): Writes => { let writes = sessions.get(adapter); if (!writes) { writes = { queue: Promise.resolve(), edits: 0, library: new Map(), tags: new Map(), listeners: new Set() }; sessions.set(adapter, writes); } return writes; };
 
 export type ImportOutcome = { state: 'added'; name: string; rowsWithoutEid: number } | { state: 'pending' | 'failed'; reason: string };
 
-/** Retry the exact import request after a lost response, including after page navigation. */
 export function importWorkbook(adapter: Adapter, importId: string, document: EditableWorkbook, tags: readonly string[]): Promise<ImportOutcome> {
   const writes = writesOf(adapter);
   if (writes.held && writes.held.importId !== importId) {
@@ -32,7 +34,6 @@ export function importWorkbook(adapter: Adapter, importId: string, document: Edi
   held.running = running;
   return running;
 }
-/** Forgets an unconfirmed import that is not saving; if it did land, the refreshed library shows it. */
 export function dropImport(adapter: Adapter): void {
   const writes = sessions.get(adapter), held = writes?.held;
   if (!writes || !held || held.running) return;
@@ -40,20 +41,19 @@ export function dropImport(adapter: Adapter): void {
 }
 export const pendingImportName = (adapter: Adapter): string | undefined => sessions.get(adapter)?.held?.document.name;
 
-/** Mapping edits apply to the draft at once; saves run one at a time and each sends the newest draft until it is confirmed. */
 export function editMapping(adapter: Adapter, id: string, worksheet: string, patch: Record<string, string | null>): Promise<{ result?: SpreadsheetSaveResult; latest: boolean }> {
   const writes = writesOf(adapter), current = adapter.draft(id)?.document;
   if (!current) return Promise.resolve({ latest: true });
   adapter.change(id, { ...current, sheets: current.sheets.map(item => item.id === worksheet ? withMapping(item, patch) : item) }, true);
   const mine = ++writes.edits;
   const turn = writes.queue.then(async () => {
+    await settleEarlier(adapter, id);
     let result: SpreadsheetSaveResult | undefined;
     for (let attempt = 0; attempt < 5; attempt++) {
       const latest = adapter.draft(id);
-      if (!latest || !draftHasUnsavedWork(latest)) break; // an earlier turn already saved this edit
+      if (!latest || !draftHasUnsavedWork(latest)) break;
       result = await adapter.save(id, latest.document);
       const after = adapter.draft(id);
-      // Recovering an earlier save leaves newer edits unsent: send them next.
       if (result.state !== 'uncertain' || after?.phase !== 'edited') break;
     }
     return { result, latest: mine === writes.edits };
@@ -62,7 +62,6 @@ export function editMapping(adapter: Adapter, id: string, worksheet: string, pat
   return turn;
 }
 
-/** True once every edit is saved and the draft was closed; a draft with unsaved edits stays open. */
 export async function closeDraft(adapter: Adapter, id: string, discard: boolean, current = () => true): Promise<boolean> {
   await writesOf(adapter).queue;
   if (!current()) return false;
@@ -72,9 +71,51 @@ export async function closeDraft(adapter: Adapter, id: string, discard: boolean,
   return true;
 }
 
-/** "Use for all" runs after the mapping saves queued before it, so the library copies the columns as saved. */
 export function copyMapping(adapter: Adapter, id: string, worksheet: string): Promise<LibraryChangeResult> {
   const writes = writesOf(adapter), turn = writes.queue.then(() => adapter.copyMapping(id, worksheet));
   writes.queue = turn;
   return turn;
+}
+
+async function settleEarlier(adapter: Adapter, id: string): Promise<LibraryChangeResult | undefined> {
+  await writesOf(adapter).library.get(id);
+  return adapter.snapshot().pendingLibraries.includes(id) ? adapter.settleLibrary(id) : undefined;
+}
+
+async function sendChange(adapter: Adapter, id: string, change: WorkbookLibraryAction['change']): Promise<LibraryChangeResult> {
+  const entry = adapter.snapshot().catalog.find(item => item.libraryId === id);
+  if (!entry) return { state: 'refused', message: 'The library changed. Refresh it and review the action again.' };
+  const result = await adapter.changeLibrary(entry, change);
+  return result.state === 'uncertain' ? adapter.settleLibrary(id) : result;
+}
+
+export function writeLibrary(adapter: Adapter, id: string, change: WorkbookLibraryAction['change']): Promise<LibraryChangeResult> {
+  const writes = writesOf(adapter);
+  const turn = settleEarlier(adapter, id).then(earlier => earlier?.state === 'uncertain' ? earlier : sendChange(adapter, id, change));
+  writes.library.set(id, turn);
+  return turn;
+}
+
+function showTags(writes: Writes, id: string, tags?: readonly string[]): void {
+  const next = new Map(writes.tags);
+  if (tags) next.set(id, tags); else next.delete(id);
+  writes.tags = next;
+  for (const listener of writes.listeners) listener();
+}
+
+export async function writeTags(adapter: Adapter, id: string, tags: readonly string[]): Promise<LibraryChangeResult | undefined> {
+  const writes = writesOf(adapter);
+  showTags(writes, id, tags);
+  try {
+    const result = await writeLibrary(adapter, id, { kind: 'set-tags', tags: [...tags] });
+    return writes.tags.get(id) === tags ? result : undefined;
+  } finally {
+    if (writes.tags.get(id) === tags) showTags(writes, id);
+  }
+}
+
+export function useShownTags(adapter: Adapter): ShownTags {
+  const writes = writesOf(adapter);
+  const read = () => writes.tags;
+  return useSyncExternalStore(listener => { writes.listeners.add(listener); return () => { writes.listeners.delete(listener); }; }, read, read);
 }

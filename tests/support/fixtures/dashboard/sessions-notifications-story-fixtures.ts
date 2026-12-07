@@ -21,8 +21,8 @@ export const SESSION_WORKER_BY_STATE: Readonly<Record<SessionWorkerState, Sessio
   idle: { id: "worker-idle", label: "Worker 3", workflowId: "person-lookup", workflow: "Person Lookup", state: "idle", action: "Ready for the next run", browsers: READY_BROWSERS },
   waiting: { ...BASE, id: "worker-waiting", label: "Worker 4", state: "waiting", action: "Identity check", note: "Signing in", timeline: timeline(0, "waiting"), browsers: [browser("kuali", "Kuali", "needs-duo"), browser("ucpath", "UCPath", "signed-out")] },
   paused: { ...BASE, id: "worker-paused", label: "Worker 5", state: "paused", action: "Kronos timecard", timeline: timeline(1, "paused"), browsers: READY_BROWSERS },
-  stopped: { ...BASE, id: "worker-stopped", label: "Worker 6", state: "stopped", ended: true, action: "Kronos timecard", problem: "You stopped this worker.", timeline: timeline(1, "paused"), browsers: [browser("kuali", "Kuali", "closed"), browser("ucpath", "UCPath", "closed")] },
-  failed: { ...BASE, id: "worker-failed", label: "Worker 7", state: "failed", ended: true, action: "Kronos timecard", problem: "Worker stopped unexpectedly.", timeline: timeline(1, "failed"), browsers: [browser("kuali", "Kuali", "closed"), browser("ucpath", "UCPath", "closed")] },
+  stopped: { ...BASE, id: "worker-stopped", label: "Worker 6", state: "stopped", action: "Kronos timecard", problem: "You stopped this worker.", timeline: timeline(1, "paused"), browsers: [browser("kuali", "Kuali", "closed"), browser("ucpath", "UCPath", "closed")] },
+  failed: { ...BASE, id: "worker-failed", label: "Worker 7", state: "failed", action: "Kronos timecard", problem: "Worker stopped unexpectedly.", timeline: timeline(1, "failed"), browsers: [browser("kuali", "Kuali", "closed"), browser("ucpath", "UCPath", "closed")] },
   unavailable: { id: "worker-unavailable", label: "Worker 8", workflowId: "separations", workflow: "Separations", state: "unavailable", subject: "Worker 8", elapsed: "Time unavailable", action: "Details unavailable",
     problem: "No actions until it can be read.", browsersNote: "Relay can't read this worker right now.", browsers: [] },
 };
