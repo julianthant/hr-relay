@@ -3,7 +3,7 @@ import { FingerprintSchema, IsoInstantSchema, PositiveIntSchema } from "../../..
 import { ASSISTANT_ATTACHMENTS_PER_SEND, AssistantAttachmentNameSchema } from "./attachments.js";
 import { DisplayText, FailureCode } from "./shared.js";
 
-export const AssistantMessageRoleSchema = z.enum(["operator", "assistant"]);
+import { AssistantMessageRoleSchema } from "../primitives.js";
 
 export const AssistantRequestSchema = z.strictObject({
   conversationId: z.uuid(), expectedRevision: z.number().int().positive(), messageId: z.uuid(),

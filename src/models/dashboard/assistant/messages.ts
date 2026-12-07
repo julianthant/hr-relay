@@ -6,12 +6,12 @@ import { AssistantModelSlugSchema } from "../../config/assistant-model-preferenc
 import { ErrorCatalogCodeSchema } from "../../failures/error-catalog.js";
 import { ActionDescriptorWireSchema } from "../actions.js";
 import { AssistantCallUsageSchema, AssistantTurnUsageSchema } from "../assistant-usage.js";
-import { RowRevisionSchema, RunDetailSectionSchema } from "../primitives.js";
+import { AssistantMessageRoleSchema, RowRevisionSchema, RunDetailSectionSchema } from "../primitives.js";
 import { QueueStatusSchema, TERMINAL_QUEUE_STATUSES } from "../projection.js";
 import { CrossDateSearchQuerySchema } from "../search.js";
 import { WorkbookCellChangeSchema, WorkbookIdSchema, WorkbookRevisionSchema } from "../workbooks.js";
 import { ASSISTANT_ATTACHMENTS_PER_SEND, AssistantUserContentPartSchema } from "./attachments.js";
-import { AssistantAcceptedTurnSchema, AssistantDeliverySchema, AssistantMessageKindSchema, AssistantRequestSchema, AssistantStoredMessageSchema, AssistantTurnQueueSchema, AssistantMessageRoleSchema } from "./edits.js";
+import { AssistantAcceptedTurnSchema, AssistantDeliverySchema, AssistantMessageKindSchema, AssistantRequestSchema, AssistantStoredMessageSchema, AssistantTurnQueueSchema } from "./edits.js";
 import { ASSISTANT_START_ROWS_MAX } from "./proposals.js";
 import { DisplayText, FailureCode, ReplyLabelSchema } from "./shared.js";
 

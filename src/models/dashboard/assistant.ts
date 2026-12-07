@@ -1,4 +1,3 @@
-export { AssistantMessageRoleSchema } from "./assistant/edits.js";
 export {
   ASSISTANT_DEFAULT_EFFORT,
   ASSISTANT_DEFAULT_MODEL,

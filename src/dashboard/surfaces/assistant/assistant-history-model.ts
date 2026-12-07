@@ -2,8 +2,9 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import {
   ASSISTANT_FAILURES, ASSISTANT_HISTORY_BODY_MAX_BYTES, ASSISTANT_HISTORY_METADATA_MAX_UNITS, AssistantModelPreferenceViewSchema, type AssistantM1ConversationWire, type AssistantFailureCode,
-  AssistantMessageRoleSchema, type AssistantHistoryOperation, type AssistantHistoryResult, type AssistantRunWatchEvent, type AssistantHistoryView, type AssistantModelPreferenceView, type AssistantReceipt,
+  type AssistantHistoryOperation, type AssistantHistoryResult, type AssistantRunWatchEvent, type AssistantHistoryView, type AssistantModelPreferenceView, type AssistantReceipt,
 } from '../../../models/dashboard/assistant.js';
+import { AssistantMessageRoleSchema } from '../../../models/dashboard/primitives.js';
 import { deriveStableUuid } from '../../../rules/identity/stable-uuid.js';
 import { systemClock } from '../../../rules/time/clock.js';
 import type { AssistantQueries } from '../../client/index.js';
@@ -20,7 +21,6 @@ const IMPORT_NOTICES = { 'unknown': "The previous request's outcome is unknown. 
 const IMPORT_NAMESPACE = 'relay-assistant-history-import';
 const OLD_KEY = 'relay-assistant-history:';
 const WATCH_SEEN_KEY = 'relay-assistant-watch-seen:';
-
 // The old tab history, read once for its forward conversion.
 const OldMessage = z.strictObject({ id: z.string().max(100), role: AssistantMessageRoleSchema, text: z.string().max(8000),
   code: z.enum(Object.keys(ASSISTANT_FAILURES) as [AssistantFailureCode, ...AssistantFailureCode[]]).optional(),
