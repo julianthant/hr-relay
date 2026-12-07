@@ -13,24 +13,20 @@ const LifecycleLookupSchema = z.strictObject({
   claimGeneration: PositiveIntSchema.nullable(), expectedVersion: z.number().int().nonnegative().nullable(),
 });
 const LookupRowSchema = z.looseObject({ lookup_json: z.string() });
-type LifecycleCommandBatch = { byRun: Map<string, LifecycleLookupRow[]>; byManifest: Map<string, LifecycleLookupRow[]> };
 type LookupOrder = "commands" | "history";
+type LookupIndex = "run" | "manifest";
 type LookupConnection = Pick<AuthorityConnection, "prepare"> & Readonly<{
-  /** The order a read snapshot lists its commands in; undefined when the journal must use its indexed lookups. */
   projectionOrder(): LookupOrder | undefined;
 }>;
 
-function group(index: Map<string, LifecycleLookupRow[]>, key: string, entry: LifecycleLookupRow): void {
-  const rows = index.get(key) ?? [];
-  rows.push(entry);
-  index.set(key, rows);
-}
-
-function readBatch(connection: LookupConnection, order: LookupOrder): LifecycleCommandBatch {
-  const batch: LifecycleCommandBatch = { byRun: new Map(), byManifest: new Map() };
-  const historyOrder = order === "commands" ? "" : " JOIN history_command_order position ON position.command_id=commands.id";
-  const commandOrder = order === "commands" ? "commands.rowid" : "position.source,position.ordinal";
-  const rows = connection.prepare(`SELECT commands.*, json_object(
+function readRows(connection: LookupConnection, order: LookupOrder, index: LookupIndex, key: string): readonly LifecycleLookupRow[] {
+  const references = `FROM ${RUN_REFERENCES_TABLE} WHERE table_name='commands'`;
+  // SQLite can choose the family index over the command ID index on the history union.
+  const scope = index === "run"
+    ? `+family='run-lifecycle' AND id IN (SELECT json_extract(row_key,'$[0]') ${references} AND run_id=?)`
+    : `family='run-lifecycle' AND json_extract(request_json,'$.request.manifestId')=?
+        AND EXISTS (SELECT 1 ${references} AND row_key=json_array(commands.id))`;
+  const selection = `SELECT commands.*, json_object(
         'commandId', id, 'operation', json_extract(request_json,'$.operation'), 'targetId', target_id,
         'requestRunId', json_extract(request_json,'$.request.runId'),
         'resultRunId', json_extract(outcome_json,'$.result.runId'), 'resultKind', json_extract(outcome_json,'$.result.kind'),
@@ -44,32 +40,40 @@ function readBatch(connection: LookupConnection, order: LookupOrder): LifecycleC
         'currentNodeKind', json_type(request_json,'$.request.lifecycle.currentNodeId'),
         'claimGeneration', json_extract(request_json,'$.request.claim.claimGeneration'),
         'expectedVersion', json_extract(request_json,'$.request.expectedVersion')) AS lookup_json
-        FROM commands${historyOrder} WHERE id IN (SELECT json_extract(row_key,'$[0]') FROM ${RUN_REFERENCES_TABLE} WHERE table_name='commands')
-        AND family='run-lifecycle' AND json_extract(request_json,'$.operation') IN (
+        FROM commands WHERE ${scope} AND json_extract(request_json,'$.operation') IN (
           'create','retry','recover','resume','delegation-retry','worker-transition','transition','terminalize',
-          'delegation-refresh','delegation-invocation','delegation-admission') ORDER BY ${commandOrder}`).all();
-  for (const stored of rows) {
+          'delegation-refresh','delegation-invocation','delegation-admission')`;
+  const sql = order === "commands" ? `${selection} ORDER BY commands.rowid`
+    : `WITH candidates AS MATERIALIZED (${selection})
+        SELECT candidates.* FROM history_command_order AS position
+        CROSS JOIN candidates ON candidates.id=position.command_id
+        WHERE position.command_id IN (SELECT id FROM candidates)
+        ORDER BY position.source,position.ordinal`;
+  return connection.prepare(sql).all(key).flatMap(stored => {
     const { lookup_json, ...row } = LookupRowSchema.parse(stored);
     const fields = LifecycleLookupSchema.parse(JSON.parse(lookup_json));
-    const entry = { ...fields, row };
-    for (const id of new Set([fields.requestRunId, fields.resultRunId, fields.continuationOwnerRunId, fields.targetId])) {
-      if (id !== null) group(batch.byRun, id, entry);
-    }
-    if (fields.manifestId !== null) group(batch.byManifest, fields.manifestId, entry);
-  }
-  return batch;
+    if (index === "run" && ![fields.requestRunId, fields.resultRunId, fields.continuationOwnerRunId, fields.targetId].includes(key)) return [];
+    return [{ ...fields, row }];
+  });
 }
 
-/** One batch of a read snapshot's lifecycle commands, read on first use; `reset` drops it when the snapshot closes. */
 export function createLifecycleCommandLookups(connection: LookupConnection) {
-  let snapshot: LifecycleCommandBatch | undefined;
+  const byRun = new Map<string, readonly LifecycleLookupRow[]>();
+  const byManifest = new Map<string, readonly LifecycleLookupRow[]>();
   return Object.freeze({
-    rows(key: string, index: "run" | "manifest" = "run"): readonly LifecycleLookupRow[] | undefined {
+    rows(key: string, index: LookupIndex = "run"): readonly LifecycleLookupRow[] | undefined {
       const order = connection.projectionOrder();
       if (order === undefined) return undefined;
-      snapshot ??= readBatch(connection, order);
-      return (index === "run" ? snapshot.byRun : snapshot.byManifest).get(key) ?? [];
+      const cache = index === "run" ? byRun : byManifest;
+      const cached = cache.get(key);
+      if (cached !== undefined) return cached;
+      const rows = readRows(connection, order, index, key);
+      cache.set(key, rows);
+      return rows;
     },
-    reset(): void { snapshot = undefined; },
+    reset(): void {
+      byRun.clear();
+      byManifest.clear();
+    },
   });
 }

@@ -39,7 +39,7 @@ it("reads continuation issuance for several runs without rescanning the journal 
     const statement = original.call(this, sql);
     if (/^SELECT/u.test(sql.trim()) && /\bcommands\b/u.test(sql)) {
       const plan = original.call(this, `EXPLAIN QUERY PLAN ${sql}`).all();
-      if (/SCAN commands\b/u.test(JSON.stringify(plan))) scans.push(sql);
+      if (/SCAN (?:main\.)?(?:commands|run_references)\b/u.test(JSON.stringify(plan))) scans.push(sql);
     }
     return statement;
   });
@@ -54,11 +54,11 @@ it("reads continuation issuance for several runs without rescanning the journal 
         assert.equal(audit.result.appliedVersion, entry.version);
       }
     });
-    assert.ok(scans.length <= 1, `one projection scanned commands ${scans.length} times`);
+    assert.deepEqual(scans, [], "projection lookups use indexes for commands and run references");
   } finally { spy.mockRestore(); }
 });
 
-it("shares one command batch while preserving retry and delegation lookup rows and order", async () => {
+it("reads each run or manifest once per snapshot while preserving retry and delegation lookup rows and order", async () => {
   const world = createDelegationExecutionWorld(childSettledObservationModules);
   cleanups.push(world.cleanup);
   let fail = true;
@@ -103,10 +103,18 @@ it("shares one command batch while preserving retry and delegation lookup rows a
   f.database.dashboard.summaryWorkflows();
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
   const prepare = DatabaseSync.prototype.prepare;
-  let commandReads = 0;
+  const commandReads = new Map<string, number>();
   const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function(this: DatabaseSync, sql: string) {
-    if (/^SELECT/u.test(sql.trim()) && /\bcommands\b/u.test(sql)) commandReads++;
-    return prepare.call(this, sql);
+    const statement = prepare.call(this, sql);
+    if (/\bAS lookup_json\b/u.test(sql)) {
+      const all = statement.all.bind(statement);
+      vi.spyOn(statement, "all").mockImplementation((key, ...parameters) => {
+        assert.ok(typeof key === "string");
+        commandReads.set(key, (commandReads.get(key) ?? 0) + 1);
+        return all(key, ...parameters);
+      });
+    }
+    return statement;
   });
   try {
     f.database.withAuthorityReadSnapshot(() => {
@@ -117,7 +125,8 @@ it("shares one command batch while preserving retry and delegation lookup rows a
       assert.equal(Reflect.set(command, "recordedAt", "2000-01-01T00:00:00.000Z"), true);
       assert.deepEqual(read(), expected);
     });
-    assert.equal(commandReads, 1, "one projection reads its command candidates once");
+    const keys = [...runs.map(run => run.envelope.runId), ...manifests.map(manifest => manifest.manifestId)];
+    assert.deepEqual(commandReads, new Map(keys.map(key => [key, 1])));
   } finally { spy.mockRestore(); }
 });
 
