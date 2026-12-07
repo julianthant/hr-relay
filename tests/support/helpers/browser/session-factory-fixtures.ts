@@ -11,11 +11,13 @@ import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { BrowserProfileAdmissionSchema, PlaywrightWorkerSessionFactory, type BrowserDeadlineScheduler, type PersistentContextLauncher } from "../../../../src/backend/runtime/browser/browser-session-factory.js";
 import type { BrowserSystemBindings } from "../../../../src/backend/runtime/browser/system-bindings.js";
-import type { AuthenticatedApplicationVerifier, AuthenticationProbe, AuthenticationVerificationContext } from "../../../../src/backend/systems/browser-shared/login-contract.js";
+import type { AuthenticatedApplicationVerifier, AuthenticationProbe, AuthenticationVerificationContext, SystemLoginContext } from "../../../../src/backend/systems/browser-shared/login-contract.js";
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import type { Config } from "../../../../src/models/config/schema.js";
 import type { ProtectedSecretSource } from "../../../../src/models/config/secrets.js";
+import { FingerprintSchema, WorkerIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import type { TestClock } from "../../../../src/rules/time/clock.js";
+import { fixtureDuoCeremonyGate } from "../duo-ceremony-fixtures.js";
 import { protectedSecretSource } from "../protected-secret-source.js";
 
 export function createBrowserSessionFactoryFixtures(
@@ -23,7 +25,6 @@ export function createBrowserSessionFactoryFixtures(
   SESSION_ID: string,
   NEVER_SCHEDULER: BrowserDeadlineScheduler,
 ) {
-  // Fake controls count as painted: filter({ visible: true }) returns the same locator.
   interface FakeLocator {
     selector: string;
     count: () => Promise<number>;
@@ -191,7 +192,6 @@ export function createBrowserSessionFactoryFixtures(
     };
   }
 
-  /** A binding pair that records what the factory hands a login recipe. */
   function recordingBindings(options: Readonly<{
     onLogin?: (context: { credentials: Readonly<{ userId: string; password: string }>; label: string; instance: string }) => void;
     fail?: Error;
@@ -215,7 +215,6 @@ export function createBrowserSessionFactoryFixtures(
     };
   }
 
-  // Confine every browser-factory filesystem effect to the test root.
   function withTempRuntime(body: (input: Readonly<{ config: Config; root: string }>) => void | Promise<void>): Promise<void> {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "hrauto-browser-factory-")));
     const extensionDir = join(root, "fast-duo");
@@ -264,4 +263,26 @@ export function createBrowserSessionFactoryFixtures(
     });
   }
   return { fakePage, verifierFor, fakeLauncher, recordingBindings, withTempRuntime, factoryFor };
+}
+
+export function ucpathSessionFactoryInput(clock: TestClock) {
+  const workerId = WorkerIdSchema.parse("person-lookup-worker-1");
+  let ceremony: ReturnType<typeof fixtureDuoCeremonyGate> | undefined;
+  const duoCeremony: SystemLoginContext["duoCeremony"] = {
+    async withCeremony(run) {
+      const gate = await (ceremony ??= fixtureDuoCeremonyGate("ucpath", workerId, clock));
+      return gate.withCeremony(run);
+    },
+  };
+  return {
+    workerId,
+    workflowId: WorkflowIdSchema.parse("person-lookup"),
+    system: "ucpath",
+    instance: "prod",
+    configFingerprint: FingerprintSchema.parse("ab".repeat(32)),
+    acceptDownloads: false,
+    exclusive: false,
+    signal: new AbortController().signal,
+    duoCeremony,
+  } as const;
 }

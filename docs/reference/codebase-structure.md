@@ -393,6 +393,11 @@ tests live under `tests/backend/runtime/workers/`, and backup, doctor, and resto
 tests live under `tests/backend/storage/sqlite/`.
 Shared fixtures, fresh-authority builders, and child-process entrypoints live under `tests/support/`.
 
+In `tests/backend/runtime/browser/`, `browser-session-factory.integration.test.ts` covers
+worker session acquisition, authentication, reset, and closure.
+`browser-session-factory.screenshot.integration.test.ts` covers screenshot admission, capture,
+and failures during frame changes.
+
 In `tests/backend/systems/browser-shared/`, `ucsd-sso.integration.test.ts` covers form submission
 and system login recipes, `ucsd-sso.discovery.integration.test.ts` covers sign-in stage discovery,
 and `authenticated-application.integration.test.ts` covers final application proof.
