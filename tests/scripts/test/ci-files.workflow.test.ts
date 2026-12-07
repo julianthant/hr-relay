@@ -18,12 +18,11 @@ describe("development task push", () => {
     const call = job(development, "checks");
     expect(call).toContain("uses: ./.github/workflows/checks.yml");
     expect(call).toContain("kind: ${{ startsWith(github.ref_name, 'feasibility/') && 'feasibility' || 'fast' }}");
-    expect(call).toContain("if: github.event_name == 'push' && github.ref_name != 'development'");
-    expect(call).not.toMatch(/^ {4}needs:/mu);
+    expect(call.match(/^ {4}(?:if|needs):.*$/gmu)).toEqual(["    if: github.event_name == 'push' && github.ref_name != 'development'"]);
     const gate = job(development, "development");
     expect(gate).toContain("name: ${{ startsWith(github.ref_name, 'task/') && 'development' || 'Task branch gate' }}");
     expect(gate).toContain("needs: [checks, docs, package-paths, mac-package, mac-update-pair]");
-    expect(gate).toContain("if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref_name, 'task/') }}");
+    expect(gate).toContain("if: ${{ !cancelled() && startsWith(github.ref_name, 'task/') }}");
     expect(gate).toContain('scripts/test/ci-plan.ts verify "$PLAN" "$RESULTS"');
     expect(job(checks, "changes")).not.toContain("names:check");
   });

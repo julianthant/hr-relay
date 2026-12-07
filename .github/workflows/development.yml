@@ -133,7 +133,7 @@ jobs:
   development:
     name: ${{ startsWith(github.ref_name, 'task/') && 'development' || 'Task branch gate' }}
     needs: [checks, docs, package-paths, mac-package, mac-update-pair]
-    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref_name, 'task/') }}
+    if: ${{ !cancelled() && startsWith(github.ref_name, 'task/') }}
     runs-on: ubuntu-slim
     steps:
       - name: Require the docs check
