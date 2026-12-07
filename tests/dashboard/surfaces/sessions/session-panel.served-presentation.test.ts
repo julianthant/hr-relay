@@ -4,7 +4,6 @@ import { DashboardClientError } from "../../../../src/dashboard/client/errors.js
 import { WORKER_STOP_REASON_LABEL } from "../../../../src/dashboard/surfaces/sessions/worker-stop-reason-label.js";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { showEnded } from "../../../support/helpers/dashboard/sessions-host.js";
 import assert from "node:assert/strict";
 import { it, vi } from "vitest";
 import { sessionsFromDay } from "../../../../src/dashboard/surfaces/sessions/sessions-view-model.js";
@@ -27,7 +26,7 @@ it("shows the served setup refusal on the Sessions card before any browser opens
 it("serves all six phases from exact current rows, omits unsupported timelines and never invents subject", () => {
   const base = dayWith();
   for (const state of ["running", "starting", "idle", "waiting", "paused", "failed"] as const) {
-    const day = DashboardDayWireSchema.parse({ ...base, workerCards: [{ ...base.workerCards[0], state, ...(state === "failed" ? { endedAt: now, stopReason: "crashed" } : {}) }] });
+    const day = DashboardDayWireSchema.parse({ ...base, workerCards: [{ ...base.workerCards[0], state, ...(state === "failed" ? { endedAt: now, stopReason: "crashed", currentRun: { state: "present", runId: "00000000-0000-4000-8000-000000009999", traceId: "run-120000-9999" } } : {}) }] });
     const view = sessionsFromDay(day, catalog, now); assert.equal(view.state, "ready");
     if (view.state !== "ready") throw new Error("expected ready");
     assert.equal(view.workers[0].state, state); assert.equal(view.workers[0].subject, undefined); assert.equal(view.workers[0].timeline, undefined);
@@ -134,15 +133,13 @@ it("retains valid current-run timelines and ordinary no-run phases without rende
     const served = sessionsFromDay(h.day(), catalog, now); assert(served.state === "ready");
     assert.deepEqual(served.workers[0].timeline, [{ id: "served-active", label: "Served active step", state: "active" }]);
     assert.doesNotMatch(host.textContent ?? "", /Run timeline is not served|No steps are served|states unavailable/);
-    for (const state of ["idle", "starting", "failed", "running", "waiting", "paused"] as const) {
-      h.setDay(DashboardDayWireSchema.parse({ ...h.day(), workerCards: [{ ...card, state, currentRun: { state: "absent", reason: "No current claimed run" },
-        ...(state === "failed" ? { endedAt: now, stopReason: "crashed" } : {}) }] }));
-      await act(async () => render()); await showEnded();
+    for (const state of ["idle", "starting", "running", "waiting", "paused"] as const) {
+      h.setDay(DashboardDayWireSchema.parse({ ...h.day(), workerCards: [{ ...card, state, currentRun: { state: "absent", reason: "No current claimed run" } }] }));
+      await act(async () => render());
       assert.doesNotMatch(host.textContent ?? "", /No current claimed run|Run timeline is not served|No steps are served|states unavailable/);
       assert.equal(host.querySelector('[role="progressbar"]') === null, true);
       if (state === "idle") { assert.match(host.textContent ?? "", /Idle/); assert.match(host.textContent ?? "", /No run assigned/); }
       if (state === "starting") assert.match(host.textContent ?? "", /Starting.*No run assigned/s);
-      if (state === "failed") assert(host.textContent?.includes("Its run is no longer on record."));
     }
   } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
 });
@@ -192,7 +189,7 @@ it("shows Opening during login, In use during a callback, and Closed after a CRM
 });
 
 it("shows a crashed worker's catalog failure text and falls back to the generic line without a code", () => {
-  const day = dayWith(); const card = { ...day.workerCards[0], state: "failed", endedAt: now, stopReason: "crashed", browsers: [] };
+  const day = dayWith(); const card = { ...day.workerCards[0], state: "failed", endedAt: now, stopReason: "crashed", browsers: [], currentRun: { state: "present", runId: "00000000-0000-4000-8000-000000009999", traceId: "run-120000-9999" } };
   const bottomLine = (extra: object) => {
     const view = sessionsFromDay(DashboardDayWireSchema.parse({ ...day, workerCards: [{ ...card, ...extra }] }), catalog, now);
     assert.ok(view.state === "ready"); assert.equal(view.workers[0].state, "failed"); return view.workers[0].problem;
@@ -205,7 +202,7 @@ it("distinguishes an intentionally stopped worker after restart from a crashed w
   const day = dayWith(); const card = day.workerCards[0];
   for (const stopReason of ["operator", "shutdown", "crashed"] as const) {
     const view = sessionsFromDay(DashboardDayWireSchema.parse({ ...day, workerCards: [{ ...card,
-      state: "failed", endedAt: now, stopReason, browsers: [] }] }), catalog, now);
+      state: "failed", endedAt: now, stopReason, browsers: [], currentRun: { state: "present", runId: "00000000-0000-4000-8000-000000009999", traceId: "run-120000-9999" } }] }), catalog, now);
     assert.ok(view.state === "ready");
     assert.equal(view.workers[0].state, stopReason === "crashed" ? "failed" : "stopped");
     assert.equal(view.workers[0].action, { operator: "You stopped this worker.", shutdown: "Relay shut down.", crashed: "Worker stopped unexpectedly." }[stopReason]);
@@ -221,16 +218,12 @@ it("shows the served last values of a settled worker, sign-in, wait activity, un
   };
   const steps = [{ id: "a", label: "Open UCPath", state: "done" }, { id: "b", label: "Read the job summary", state: "pending" }, { id: "c", label: "Finish", state: "pending" }] as const;
   const closedBrowser = { sessionId: uuidOf(9400), system: "ucpath", openedAt: now };
-  const [crashed, stopped] = parse([
+  assert.deepEqual(parse([
     { ...card, state: "failed", endedAt: now, stopReason: "crashed", browsers: [], lastBrowsers: [closedBrowser], currentRun: { state: "absent", reason: "settled" },
       lastRun: { state: "present", runId: row.runId, traceId: row.traceId, step: { nodeId: "b", state: "open", startedAt: now } } },
     { ...card, workerId: "person-lookup-worker-2", member: { ...card.member, workerId: "person-lookup-worker-2", ordinal: 2, poolIndex: 2 }, state: "failed", endedAt: now, stopReason: "operator", browsers: [], currentRun: { state: "absent", reason: "settled" },
       lastRun: { state: "present", runId: row.runId, traceId: row.traceId, step: { nodeId: "b", state: "open", startedAt: now } } },
-  ], {}, [{ ...row, pipeline: [...steps] }]);
-  assert.deepEqual(crashed.browsers.map(browser => [browser.label, browser.state]), [["UCPath", "closed"]]);
-  assert.equal(crashed.action, "Read the job summary");
-  assert.deepEqual(crashed.timeline?.map(node => node.state), ["completed", "failed", "pending"]);
-  assert.deepEqual(stopped.timeline?.map(node => node.state), ["completed", "paused", "pending"]);
+  ], {}, [{ ...row, pipeline: [...steps] }]), [], "a settled worker with no current run is not listed");
 
   const observed = (system: string, signIn: string, observation?: unknown) => ({ sessionId: uuidOf(9410 + system.length), system, openedAt: now, signIn, ...(observation === undefined ? {} : { observation }) });
   const [signing] = parse([{ ...card, state: "waiting", waitingActivity: "authenticating", currentRun: { state: "absent", reason: "none" }, browserRequirements: { state: "present", systems: ["ucpath", "crm", "kuali"] },
