@@ -9,6 +9,7 @@ import { isTerminalQueueStatus, QueueSurfaceWireSchema, type QueueSurfaceWire } 
 import type { ActionDescriptorWire } from '../../../../src/models/dashboard/actions.js';
 import { seedMockRuns } from '../../../support/fixtures/dashboard/workflow-mocks/workflow-mock-model.js';
 import { mockQueueSurface } from '../../../support/fixtures/dashboard/workflow-mocks/workflow-queue-model.js';
+import { FIXTURE_DAY_WIRE } from '../../../support/fixtures/dashboard/fixture-day.js';
 
 const run = seedMockRuns().find(candidate => candidate.workflowId === 'person-lookup'); assert(run);
 const base = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
@@ -16,10 +17,10 @@ const absent = { state: 'absent', reason: 'fixture' } as const;
 const live = { state: 'present', value: 'Served live message' } as const;
 const paused = { state: 'paused', expectedVersion: 1 } as const;
 const PARKED_NOTE = 'Open the run to check the write.';
+const RESUME_AWAITS_RETRIES = 'Retried members are still running. Resume when they finish.';
 
 const surfaceWith = (overrides: Record<string, unknown>): QueueSurfaceWire => QueueSurfaceWireSchema.parse({
   ...base, dryRun: false, resolvedInstances: [], warnings: absent, liveMessage: live, pipeline: [], linkedRuns: [],
-  // Only a settled run may carry an end instant.
   ...(isTerminalQueueStatus(String(overrides.status)) ? {} : { endedAt: absent }), ...overrides,
 });
 
@@ -30,7 +31,6 @@ function draw(surface: QueueSurfaceWire, actions: readonly ActionDescriptorWire[
   return host;
 }
 
-/** The colour classes only: layout classes may move, a tone may not. */
 const tone = (className: string | undefined): string => {
   assert(className);
   return className.split(' ').filter(name => /^(bg-|ring|border-\[color|border-transparent|text-ui-|text-\[color)/u.test(name)).sort().join(' ');
@@ -51,7 +51,6 @@ const ROWS: readonly { name: string; row: Record<string, unknown>; label: string
     chip: statusPill('parked', 'text-[color:var(--ds-status-parked-fg)]') },
   { name: 'running', row: { status: 'running' }, label: 'Running', subline: RUNNING_FG, chip: statusPill('running', 'text-ui-info') },
   { name: 'cancelling', row: { status: 'cancelling' }, label: 'Cancelling', subline: RUNNING_FG, chip: statusPill('running', RUNNING_FG) },
-  // A queued row with a live message reads as Starting unless it is paused.
   { name: 'queued and paused', row: { status: 'queued', pauseControl: paused }, label: 'Paused', subline: MUTED,
     chip: 'bg-transparent border-[color:var(--ds-status-queued-border)] text-[color:var(--ds-status-queued-fg)]' },
   { name: 'starting', row: { status: 'queued' }, label: 'Starting', subline: RUNNING_FG,
@@ -96,7 +95,6 @@ it('pins every pipeline step title and tone', () => {
     ['skipped', 'bg-[var(--ds-border-subtle)]', {}, 'Step skipped (skipped)'],
     ['cancelled', 'bg-[var(--ds-status-cancelled-mark)]', {}, 'Step cancelled (cancelled)'],
   ] as const;
-  // Paused holds the active segment still, so it carries only its table tone.
   const pipeline = steps.map(([state, , measured]) => ({ id: `step-${state}`, label: `Step ${state}`, state, ...measured }));
   const view = rowPresentation(surfaceWith({ status: 'running', pauseControl: paused, pipeline }));
   assert.deepEqual(view.steps.map(step => step.title), steps.map(step => step[3]));
@@ -150,4 +148,29 @@ it('withholds the parked note only while a withheld action is still served', () 
   assert.equal(note(), PARKED_NOTE);
   for (const key of ['rerun', 'delete', 'cancel', 'cancel-tree']) assert.equal(note(key), undefined, key);
   for (const key of ['rename', 'bump', 'check-parked-write', 'recheck-write', 'fail-read-back', 'retry-failed-step']) assert.equal(note(key), PARKED_NOTE, key);
+});
+
+it('renders the wait reason on an operation with inline members while Resume is withheld, then restores Resume', () => {
+  const source = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.surfaceKind === 'operation' && row.memberRunIds.length === 3);
+  assert(source?.surfaceKind === 'operation');
+  const members = FIXTURE_DAY_WIRE.queueSurfaces.filter(row => source.memberRunIds.includes(row.runId));
+  const resume = { key: 'resume', kind: 'command', command: 'resume', expectedVersion: source.rowRevision, label: 'Resume', intent: 'neutral', icon: 'resume', placement: ['footer'] };
+  const render = (held: boolean) => {
+    const surface = QueueSurfaceWireSchema.parse({ ...source, status: 'queued', endedAt: absent,
+      liveMessage: { state: 'present', value: held ? RESUME_AWAITS_RETRIES : 'Pause recorded. Resume to continue.' },
+      pauseControl: held ? { state: 'paused', expectedVersion: source.rowRevision } : { state: 'paused', expectedVersion: source.rowRevision, command: 'resume' },
+      actions: held ? [] : [resume] });
+    const host = document.createElement('div');
+    host.innerHTML = renderToStaticMarkup(createElement(QueueRow, { surface, members, actionsOf: candidate => candidate.actions,
+      state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set<string>() }, handlers: { onSelect() {} }, workflowLabelOf: () => 'Emergency Contact' }));
+    assert(host.querySelectorAll('tr[data-demo-row-id]').length > 0, 'members render inline');
+    const resumeButton = [...host.querySelectorAll('button')].some(button => button.getAttribute('aria-label') === 'Resume' || button.textContent === 'Resume');
+    return { text: host.textContent ?? '', resumeButton };
+  };
+  const held = render(true);
+  assert.ok(held.text.includes(RESUME_AWAITS_RETRIES));
+  assert.equal(held.resumeButton, false);
+  const restored = render(false);
+  assert.ok(!restored.text.includes(RESUME_AWAITS_RETRIES));
+  assert.equal(restored.resumeButton, true);
 });

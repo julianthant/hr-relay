@@ -282,7 +282,8 @@ dispatches bypass the draft limit.
 
 | Changed paths | Routine suites selected |
 | --- | --- |
-| Markdown only | None. |
+| `AGENTS.md` or `CLAUDE.md` at any depth, with only Markdown changes | Architecture. |
+| Other Markdown only | None. |
 | Source, scripts, configuration, dependencies, shared test helpers or fixtures, unknown non-Markdown paths | Unit, integration and architecture. |
 | Unit test files only | Unit and architecture. |
 | Integration test files only | Integration and architecture. |
