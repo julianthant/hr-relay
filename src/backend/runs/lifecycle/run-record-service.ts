@@ -121,7 +121,7 @@ export function runContinuationPort(service: RunRecordService): RunContinuationP
 
 export { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 export { requireLifecycleApplied, RunLifecycleRefusedError } from "./run-lifecycle-outcome.js";
-export { resumeSystemPausedRuns } from "./system-paused-runs.js";
+export { hasStartupResume, resumeSystemPausedRuns } from "./system-paused-runs.js";
 export function ownerLostRefusal(error: unknown): unknown {
   return error instanceof WorkerControlRefusal && error.message === "worker-execution-lost"
     ? new RunLifecycleRefusedError(refused({ reason: "lost" }), { cause: error }) : error;

@@ -35,7 +35,6 @@ export {
   AUTHORITY_APPLICATION_ID,
   BOUND_AUTHORITY_SCHEMA_VERSIONS,
   CURRENT_AUTHORITY_SCHEMA_VERSION,
-  EVIDENCE_SCHEMA_UPGRADE_VERSIONS,
   MAINTENANCE_AUTHORITY_SCHEMA_VERSIONS,
   RECOGNIZED_AUTHORITY_SCHEMA_VERSIONS,
   RUN_PAUSE_ORIGIN_SCHEMA_VERSION,
@@ -48,6 +47,7 @@ export {
 } from "../../../models/config/authority-schema-versions.js";
 // Callers pass a number to includes. The literal tuples stay in the schema-version module.
 export const UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS: readonly number[] = upgradeableAuthoritySchemaVersions;
+export const RUN_PAUSE_ORIGIN_BACKFILL_SQL = "UPDATE runs SET lifecycle_json=json_insert(lifecycle_json,'$.pause.origin','operator') WHERE pause_state IS NOT NULL";
 export const OPENABLE_AUTHORITY_SCHEMA_VERSIONS: readonly number[] = openableAuthoritySchemaVersions;
 /** Runs stored before this version may omit buildId. Later versions keep the strict envelope. */
 export const BUILD_ID_ENVELOPE_SCHEMA_VERSION = 22;
@@ -1337,9 +1337,7 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
   RUN_EVIDENCE_MIGRATION,
   { version: 58, statements: ["SELECT 'reused-write-checkpoint-link:v1'"] },
   WORKBOOK_NO_VERSIONS_MIGRATION,
-  { version: RUN_PAUSE_ORIGIN_SCHEMA_VERSION, statements: [
-    "UPDATE runs SET lifecycle_json=json_insert(lifecycle_json,'$.pause.origin','operator') WHERE pause_state IS NOT NULL",
-  ] },
+  { version: RUN_PAUSE_ORIGIN_SCHEMA_VERSION, statements: [RUN_PAUSE_ORIGIN_BACKFILL_SQL] },
 ]);
 
 export function deriveAuthorityUpgradePlanDigest(fromSchemaVersion: number, sourceContentFingerprint: string,
