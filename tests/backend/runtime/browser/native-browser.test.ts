@@ -52,9 +52,12 @@ it("proves native closure when Chromium fails to spawn", async () => {
       viewport: null, timeoutMs: 2_000, nativeOnly: true, ownedProcess });
     const owner = ownedProcess.mock.calls[0]?.[0];
     assert.ok(owner);
+    const onExit = vi.fn();
+    owner.onExit(onExit);
     assert.equal(owner.exited(), false);
     await assert.rejects(launch);
     assert.equal(owner.exited(), true);
+    assert.equal(onExit.mock.calls.length, 1);
     await owner.stop(2_000, true);
   } finally { executable.mockRestore(); }
 });
