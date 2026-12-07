@@ -7,7 +7,8 @@ import { KERNEL_PATH, REPLAY_PATH, RUN_LIFECYCLE_COMMANDS_PATH, SETTINGS_COMMAND
 
 const COMMAND_EXECUTOR_EXPORTS = new Map<string, readonly string[]>([
   [REPLAY_PATH, ["replay"]],
-  [RUN_LIFECYCLE_COMMANDS_PATH, ["executeRetry", "executeCancel", "executeDelete", "executeBump", "executePresentation", "resumeDelegatedDescendants"]],
+  [RUN_LIFECYCLE_COMMANDS_PATH, ["executeRetry", "executeCancel", "executeDelete", "executeBump", "executePauseResume"]],
+  ["src/backend/runs/commands/run-rename-command.ts", ["executePresentation"]],
   [SETTINGS_COMMAND_PATH, ["executeSettings"]],
   [WORKER_COMMANDS_PATH, ["executeWorkerPoolCommand"]],
   ["src/backend/runs/commands/start-command.ts", ["executeStartRun"]],
