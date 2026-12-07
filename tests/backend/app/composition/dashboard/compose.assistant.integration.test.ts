@@ -191,15 +191,28 @@ it('admits no assistant command outside a claimed proposal row or session claim'
   });
 });
 
-it.each(['the unmount', 'the mounted body'])('restores the DOM globals it saved when %s fails', async failing => {
-  const before = snapshotScopedDomGlobals();
-  await assert.rejects(withScopedDom({ html: '<!doctype html><div id="root"></div>', url: 'http://localhost/', resizeObserver: true }, () => createElement('div'), async ({ root }) => {
-    assert.equal(Reflect.get(globalThis, 'IS_REACT_ACT_ENVIRONMENT'), true);
-    assert.equal(typeof Reflect.get(globalThis, 'ResizeObserver'), 'function');
-    if (failing === 'the unmount') vi.spyOn(root, 'unmount').mockImplementation(() => { throw new Error('synthetic failure'); });
-    else throw new Error('synthetic failure');
-  }), /synthetic failure/u);
-  assert.deepEqual(snapshotScopedDomGlobals(), before);
+const SEEDED_GLOBALS = { IS_REACT_ACT_ENVIRONMENT: { value: 'seeded', writable: true, enumerable: false, configurable: true },
+  ResizeObserver: { value: class SeededResizeObserver {}, writable: true, enumerable: false, configurable: true } } as const;
+
+it.each([
+  { failing: 'the unmount', seeded: true }, { failing: 'the mounted body', seeded: true },
+  { failing: 'the unmount', seeded: false }, { failing: 'the mounted body', seeded: false },
+])('restores the DOM globals when $failing fails with seeded $seeded', async ({ failing, seeded }) => {
+  if (seeded) for (const [key, descriptor] of Object.entries(SEEDED_GLOBALS)) Object.defineProperty(globalThis, key, descriptor);
+  try {
+    const before = snapshotScopedDomGlobals();
+    assert.equal(before.get('IS_REACT_ACT_ENVIRONMENT') !== undefined, seeded);
+    await assert.rejects(withScopedDom({ html: '<!doctype html><div id="root"></div>', url: 'http://localhost/', resizeObserver: true }, () => createElement('div'), async ({ root }) => {
+      assert.equal(Reflect.get(globalThis, 'IS_REACT_ACT_ENVIRONMENT'), true);
+      assert.notEqual(Reflect.get(globalThis, 'ResizeObserver'), SEEDED_GLOBALS.ResizeObserver.value);
+      if (failing === 'the unmount') vi.spyOn(root, 'unmount').mockImplementation(() => { throw new Error('synthetic failure'); });
+      else throw new Error('synthetic failure');
+    }), /synthetic failure/u);
+    assert.deepEqual(snapshotScopedDomGlobals(), before);
+    if (seeded) for (const [key, descriptor] of Object.entries(SEEDED_GLOBALS)) assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, key), descriptor);
+  } finally {
+    for (const key of Object.keys(SEEDED_GLOBALS)) Reflect.deleteProperty(globalThis, key);
+  }
 });
 
 it("shows the Start run readiness failure and opens no assistant proposal", async () => {

@@ -5,7 +5,7 @@ import { populateGlobal } from "vitest/runtime";
 
 const SCOPED_DOM_GLOBALS = ["IS_REACT_ACT_ENVIRONMENT", "ResizeObserver"] as const;
 
-type ScopedDomOptions = Readonly<{ html: string; url: string; resizeObserver?: boolean; locks?: boolean }>;
+type ScopedDomOptions = Readonly<{ html: string; url: string; resizeObserver?: boolean; locks?: boolean; beforeUnmount?: () => void }>;
 type ScopedDom = Readonly<{ dom: JSDOM; host: HTMLElement; root: Root }>;
 
 class StubResizeObserver { observe() {} unobserve() {} disconnect() {} }
@@ -35,6 +35,7 @@ export async function withScopedDom<T>(options: ScopedDomOptions, element: () =>
     return await body({ dom, host, root: mounted });
   } finally {
     try {
+      options.beforeUnmount?.();
       if (root !== undefined) await act(async () => root?.unmount());
     } finally {
       dom.window.close();

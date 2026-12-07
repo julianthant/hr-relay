@@ -216,39 +216,35 @@ it.each([
       const sessions = new Map(controller.state.sessions?.map(session => [session.runId, session]));
       return createElement(AssistantReplyParts, { parts, sessions, onOpen: target => { opened = target; }, onStop() {} });
     }
-    await withScopedDom({ html: '<!doctype html><div id="root"></div>', url: origin }, () => createElement(OpenConversation), async ({ host }) => {
+    await withScopedDom({ html: '<!doctype html><div id="root"></div>', url: origin, beforeUnmount: () => { abort.abort(); } }, () => createElement(OpenConversation), async ({ host }) => {
       const card = () => host.querySelector('.reply-session');
       const waitForStatus = async (status: string) => vi.waitFor(async () => {
         await act(async () => {});
         assert.equal(card()?.querySelector('small')?.textContent, status);
       }, { timeout: 8_000, interval: 50 });
-      try {
-        await act(async () => { controller.onAction({ type: 'edit', value: `Look up ${EXECUTOR_EID}` }); controller.onAction({ type: 'send' }); });
-        if (timing !== 'before the start reply settles') {
-          await waitForStatus('Queued');
-          assert.ok(card()?.querySelector('.reply-spinner'));
-          assert.equal(card()?.querySelector('button')?.textContent, 'Stop');
-          const running = takeRun();
-          await waitForStatus('Running');
-          if (label === 'Done') finish(running);
-          else {
-            assert.ok(running.lifecycle.state === 'running');
-            const now = clock.now().toISOString();
-            const stopped = runs.transition({ runId: running.envelope.runId, expectedVersion: running.version, now,
-              claim: { workerId: running.lifecycle.workerId, claimGeneration: running.claimGeneration }, lifecycle: { state: 'terminal', outcome: 'interrupted', endedAt: now } });
-            assert.equal(stopped.state, 'applied');
-          }
+      await act(async () => { controller.onAction({ type: 'edit', value: `Look up ${EXECUTOR_EID}` }); controller.onAction({ type: 'send' }); });
+      if (timing !== 'before the start reply settles') {
+        await waitForStatus('Queued');
+        assert.ok(card()?.querySelector('.reply-spinner'));
+        assert.equal(card()?.querySelector('button')?.textContent, 'Stop');
+        const running = takeRun();
+        await waitForStatus('Running');
+        if (label === 'Done') finish(running);
+        else {
+          assert.ok(running.lifecycle.state === 'running');
+          const now = clock.now().toISOString();
+          const stopped = runs.transition({ runId: running.envelope.runId, expectedVersion: running.version, now,
+            claim: { workerId: running.lifecycle.workerId, claimGeneration: running.claimGeneration }, lifecycle: { state: 'terminal', outcome: 'interrupted', endedAt: now } });
+          assert.equal(stopped.state, 'applied');
         }
-        await waitForStatus(label);
-        assert.ok(card()?.querySelector('.reply-spinner, button') === null);
-        const [run] = runs.listByWorkflow(workflow); assert.ok(run?.runNumber);
-        const link = host.querySelector<HTMLAnchorElement>('a.reply-link'); assert.ok(link);
-        assert.equal(link.textContent, `Person Lookup #${String(run.runNumber)} · EID ${EXECUTOR_EID}`);
-        await act(async () => link.click());
-        assert.deepEqual(opened, { kind: 'run', runId: run.envelope.runId, day: searchPartitionDay(new Date(run.envelope.enqueuedAt)), section: 'logs' });
-      } finally {
-        abort.abort();
       }
+      await waitForStatus(label);
+      assert.ok(card()?.querySelector('.reply-spinner, button') === null);
+      const [run] = runs.listByWorkflow(workflow); assert.ok(run?.runNumber);
+      const link = host.querySelector<HTMLAnchorElement>('a.reply-link'); assert.ok(link);
+      assert.equal(link.textContent, `Person Lookup #${String(run.runNumber)} · EID ${EXECUTOR_EID}`);
+      await act(async () => link.click());
+      assert.deepEqual(opened, { kind: 'run', runId: run.envelope.runId, day: searchPartitionDay(new Date(run.envelope.enqueuedAt)), section: 'logs' });
     });
   }, { spawn: request => new ScriptedWorkerChild(7001, request, { ready: true, exitOnStop: true, reply: () => ({ state: 'done', result: null }) }) },
   healthyRuntimePreflightRunners, (context, clock) => {
