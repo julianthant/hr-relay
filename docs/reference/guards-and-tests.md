@@ -430,6 +430,9 @@ case; a negative control establishes that the actual guard rejects the defect. A
 must resolve a nonempty production file set. A literal name, comment, or unused function is not
 executable enforcement.
 
+`one-home-enums` scans literal Zod enum sets across source modules. Share the owning schema
+across process and wire boundaries and derive narrower readers from that schema.
+
 `smoke-config` keeps `test:smoke` on the seeded Playwright config, limits it to the gallery and smoke
 projects under `tests/smoke`, and rejects live dashboard ports and direct workflow starts in smoke sources.
 
