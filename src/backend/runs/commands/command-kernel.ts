@@ -186,7 +186,7 @@ function dispatchActive(
             ...request.target,
           }));
           const descendants = request.type === "resume" && current.envelope.parent === undefined && current.pause !== undefined && repositories.commands.parentId(request.commandId) === null && !request.source.startsWith("assistant") && repositories.assistantAuthorization.actionByCommand(request.commandId) === undefined
-            ? resumeDelegatedDescendants(dependencies, repositories, request, next.envelope.runId, current.pause.commandId) : [];
+            ? resumeDelegatedDescendants(dependencies, repositories, request, { parentRunId: next.envelope.runId, rootPauseId: current.pause.commandId }) : [];
           const changes = [{ target: runTarget(next.envelope.runId), before: current.version, after: next.version }, ...descendants];
           return applied(request, changes.map(change => change.target), changes);
         }

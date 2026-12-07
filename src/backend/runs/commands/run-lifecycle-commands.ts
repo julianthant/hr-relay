@@ -383,7 +383,8 @@ export function applicationPauseCommandId(repositories: AuthorityRepositories, r
   return stopPauseCommandId(root => lifecycleCommandId("application-pause", { commandId: request.commandId, runId: root }), run, runId => repositories.runs.get(runId));
 }
 
-export function resumeDelegatedDescendants(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: CommandRequest, parentRunId: string, rootPauseId: string): VersionChange[] {
+export function resumeDelegatedDescendants(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: CommandRequest, tree: Readonly<{ parentRunId: string; rootPauseId: string }>): VersionChange[] {
+  const { parentRunId, rootPauseId } = tree;
   return repositories.runs.listChildren(parentRunId).flatMap(child => {
     const { envelope: { runId }, lifecycle, cancelRequested, pause, version } = child;
     repositories.dependencies.lifecycleEdgeForChild(parentRunId, runId);
@@ -393,6 +394,6 @@ export function resumeDelegatedDescendants(dependencies: CommandKernelDependenci
       && captureDelegationResume(repositories, runId)?.length === 0;
     const resumed = resumable ? [{ target: runTarget(runId), before: version, after: lifecycleRun(request, dependencies.lifecycle.resumePaused({
       commandId: lifecycleCommandId("delegated-resume", { commandId: request.commandId, runId }), runId, expectedVersion: version })).version }] : [];
-    return [...resumed, ...resumeDelegatedDescendants(dependencies, repositories, request, runId, rootPauseId)];
+    return [...resumed, ...resumeDelegatedDescendants(dependencies, repositories, request, { parentRunId: runId, rootPauseId })];
   });
 }
