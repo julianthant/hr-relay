@@ -58,6 +58,7 @@ import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/start
 
 import { composeActivity } from "./activity.js";
 import { composeDashboardReads } from "./dashboard-reads.js";
+import { createAssistantSessionRead } from "./queue.js";
 import { composeDataQueries } from "./data.js";
 import { composeExplorer } from "./explorer.js";
 import { composeFailureResolution } from "./failure-resolution.js";
@@ -377,8 +378,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
       runReferenceLabel: (runId, version) => assistantPluginDeps.runReferenceLabel(runId, version),
       selectedModel: () => { const captured = captureSelectedModel(); return { preference: captured.view.preference, assertCurrent: captured.assertPreferenceCurrent }; },
       readModelPreference: () => captureSelectedModel().view,
-      readSession: runId => { const read = lifecycle.read(runId), surface = runDetailDeps.projection.queueSurface(runId);
-        return read.state === "present" && surface !== undefined ? { run: read.run, surface } : undefined; },
+      readSession: createAssistantSessionRead(readLanes, workerMembers, startupPending, samples),
       clock },
   });
   const assistant = assistantAccess === undefined ? composedAssistant.assistant : { ...composedAssistant.assistant, models: assistantAccess.models };

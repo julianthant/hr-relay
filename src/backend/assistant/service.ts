@@ -3,8 +3,7 @@ import { aggregateAssistantUsage, type AssistantCallUsage } from "../../models/d
 import { ASSISTANT_M1_READ_RETRY_FAILURES, AssistantM1RequestSchema, AssistantM1RespondEnvelopeSchema, AssistantReplySchema, type AssistantAcceptedTurn, type AssistantHistoryWire, type AssistantM1RespondEnvelope, type AssistantModelCatalog } from "../../models/dashboard/assistant.js";
 import type { AssistantM1Acceptance, AssistantM1HistoryRepository, AssistantQueuedTurn } from "../storage/sqlite/assistant-history.js";
 import type { createAssistantRunWatcher } from "./run-watcher.js";
-import { assistantFailurePart, assistantNavigation, assistantSessionPart, readAssistantSession, resolveAssistantReply, type ServerReplyBinding } from "./replies.js";
-import type { QueueSurfaceWire } from "../../models/dashboard/projection.js";
+import { assistantFailurePart, assistantNavigation, assistantSessionPart, resolveAssistantReply, type AssistantSessionRead, type ServerReplyBinding } from "./replies.js";
 import { searchPartitionDay } from "../../models/dashboard/search-calendar.js";
 import type { DebugEventSchema } from "../../models/events/timeline.js";
 import { emitFaultWithCauses } from "../logs/debug-events.js";
@@ -40,14 +39,11 @@ export interface AssistantServiceOptions {
   readonly debugEvents?: { emit(event: Omit<z.input<typeof DebugEventSchema>, "build" | "pid">): void | Promise<void> };
   readonly readModelPreference?: () => AssistantModelPreferenceView;
   readonly account: Pick<ChatGptAccountService, "inferAssistant" | "listAssistantModels" | "readAssistantModels" | "readAuthority" | "revalidateAuthority">;
-  /** Trusted composition currentness (selected profile and runtime); runs before and after every await. */
   readonly assertComposition?: () => void;
   readonly owner: () => Readonly<{ profileId: string; epoch: number }>;
   readonly actorId: string;
   readonly runReferenceLabel: (runId: string, expectedVersion: number) => string;
-  /** Hash-pinned workflow facts; a failed pin refuses the turn. */
   readonly facts: () => AssistantWorkflowFacts;
-  /** The person's saved model and effort; `assertCurrent` throws once either changes. */
   readonly selectedModel: () => Readonly<{ preference: AssistantModelPreference; assertCurrent(): void }>;
   readonly clock: Clock;
 }
@@ -72,16 +68,13 @@ function developerPrompt(facts: AssistantWorkflowFacts, selectedRun: string | un
   ].join("\n\n");
 }
 
-/** Serialized size without attachment Base64, which has its own media bound. */
 const structureBytes = (input: readonly AssistantInputItem[]) => Buffer.byteLength(JSON.stringify(input)) - assistantInputMedia(input).base64Chars;
-/** The assembled request, or the size refusal it meets before any provider call. */
 function admitted(input: AssistantInputItem[], textBytes: number): Readonly<{ input: AssistantInputItem[] }> | Readonly<{ code: "ASSISTANT_ATTACHMENT_TOO_LARGE" | "ASSISTANT_CHAT_FULL" }> {
   if (assistantInputMedia(input).bytes > ASSISTANT_CONTEXT_MEDIA_MAX_BYTES || textBytes > ASSISTANT_CONTEXT_TEXT_MAX_BYTES) return { code: "ASSISTANT_ATTACHMENT_TOO_LARGE" };
   if (structureBytes(input) > MAX_HISTORY_BYTES) return { code: "ASSISTANT_CHAT_FULL" };
   return { input };
 }
 const ATTACHMENT_LABEL = { image: "image", file: "PDF", text: "text file", none: "spreadsheet (inspect_attachment reads its structure; its values are never shown)" } as const;
-/** An operator turn with its accepted attachments: each gets an `A` reference and a label; original names stay local; decoded text is masked like the message. */
 function userTurn(text: string, files: readonly (AssistantAttachmentRecord & Readonly<{ bytes: Uint8Array }>)[], table: AssistantReferenceTable): AssistantInputItem {
   if (files.length === 0) return { role: "user", content: text };
   const content: AssistantUserContentPart[] = [{ type: "input_text", text }];
@@ -95,20 +88,17 @@ function userTurn(text: string, files: readonly (AssistantAttachmentRecord & Rea
   return { role: "user", content };
 }
 const ATTACHMENT_TEXT = new TextDecoder("utf-8", { fatal: true });
-/** Replay text as plain messages with any stored SSN form masked; tool items and reasoning are never replayed. */
 function replayed(row: Readonly<{ role: "operator" | "assistant"; modelText: string }>): AssistantInputItem {
   const text = maskStoredSsn(row.modelText);
   if (row.role === "operator") return { role: "user", content: text };
   const parts = text.match(/[\s\S]{1,8000}/gu) ?? [];
   return { type: "message", role: "assistant", status: "completed", content: parts.map(text => ({ type: "output_text", text })) };
 }
-/** A tool failure the model may recover from; anything else stays a terminal failure. */
 function toolRefusalCode(error: unknown): AssistantFailureCode | undefined {
   if (error instanceof AssistantToolRefusal) return error.code;
   if (error instanceof AssistantReferenceError) return error.reason === "reference-limit" ? "ASSISTANT_LIMIT" : "ASSISTANT_READ_STALE";
   if (error instanceof TargetNotFoundError || error instanceof SectionUnavailableError) return "ASSISTANT_READ_UNAVAILABLE";
   if (error instanceof AssistantAuthorizationError) return error.code;
-  // The start planner's readiness check: the same codes Run shows, so the model can tell the operator what to fix.
   if (error instanceof PreflightAdmissionRefusal) return error.reason === "blocked" ? "RUN_START_READINESS_BLOCKED"
     : error.reason === "stale" || error.reason === "observation-changed" ? "RUN_START_READINESS_CHANGED" : "RUN_START_READINESS_UNAVAILABLE";
   return undefined;
@@ -119,16 +109,15 @@ function selectedRunReference(subjectRef: string): { runId: string; revision: nu
   if (match === null || !z.uuid().safeParse(match[1]).success || !Number.isSafeInteger(revision)) throw new AssistantProtocolError("assistant-selected-run-invalid");
   return { runId: match[1], revision };
 }
-export type AssistantService = Pick<ReturnType<typeof createAssistantM1Service>, 'respond'> & Partial<Pick<ReturnType<typeof createAssistantM1Service>, 'activity' | 'stage' | 'modelPreference' | 'historyView' | 'conversation' | 'history' | 'changeTurn'>> & {
+export type AssistantService = Pick<ReturnType<typeof createAssistantM1Service>, 'respond'> & Partial<Pick<ReturnType<typeof createAssistantM1Service>, 'activity' | 'stage' | 'modelPreference' | 'historyView' | 'history' | 'changeTurn'>> & {
   models?(signal?: AbortSignal): AssistantModelCatalog | Promise<AssistantModelCatalog>;
+  conversation?(id: string, signal?: AbortSignal): AssistantM1ConversationWire | undefined | Promise<AssistantM1ConversationWire | undefined>;
 };
 
 export interface AssistantM1ServiceOptions extends Omit<AssistantServiceOptions, "debugEvents"> {
   readonly history: () => AssistantM1HistoryRepository;
-  /** Turn acceptance and proposal retirement, and reply settlement and its effects, commit together. */
   readonly atomic?: <T>(work: () => T) => T;
   readonly debugEvents: NonNullable<AssistantServiceOptions["debugEvents"]>;
-  /** The typed-yes proposal owner; its tools come through `tools`. */
   readonly proposals?: Pick<AssistantTypedProposals, "open" | "supersede" | "issue" | "answer" | "needsYou">;
   readonly chains?: AssistantChains;
   readonly watchView?: ReturnType<typeof createAssistantRunWatcher>["view"];
@@ -136,11 +125,9 @@ export interface AssistantM1ServiceOptions extends Omit<AssistantServiceOptions,
   readonly startedRunLabel?: (run: RunRecord) => string;
   readonly tools: () => Readonly<{ plugins: readonly AssistantPlugin[]; sessions?: Pick<ReturnType<typeof createAssistantSessionAuthorization>, "start">;
     bindings(table: AssistantReferenceTable, acceptedTurn: AssistantAcceptedTurn): readonly ServerReplyBinding[] | Promise<readonly ServerReplyBinding[]> }>;
-  /** A session chip's run and its current queue row; a chat read shows the chip's status and Stop from these. */
-  readonly readSession?: (runId: string) => Readonly<{ run: RunRecord; surface: QueueSurfaceWire }> | undefined;
+  readonly readSession?: AssistantSessionRead;
 }
 
-/** The turn's own fence failing inside an inference; after the POST the account owner reports it as uncertain delivery. */
 class AssistantInferenceFenceError extends ChatGptAccountError {
   constructor(readonly fence: unknown) { super("CHATGPT_ASSISTANT_REFUSED"); this.name = "AssistantInferenceFenceError"; }
 }
@@ -163,7 +150,6 @@ function turnReply(outcome: Turn, id: string, queued: boolean) {
 
 function keepStartedSessions(turn: Turn, sessions: readonly AssistantReplyPart[], assertCurrent: () => void): Turn {
   if ("parts" in turn || "edit" in turn || sessions.length === 0) return turn;
-  // A lost provider reply after the start is incomplete; the started runs are already known.
   const reason = "reason" in turn ? turn.reason : "ASSISTANT_RESPONSE_INCOMPLETE";
   const text = ("reason" in turn ? turn.refusalText : undefined) ?? ASSISTANT_FAILURES[reason];
   return { modelText: `Started ${String(sessions.length)} read-only session(s), then the reply failed: ${text}`, assertCurrent,
@@ -189,7 +175,6 @@ async function followAssistantProposal(include: AssistantProposalDraft["include"
   } catch (error) { return { reason: failure(error, signal) }; }
 }
 
-/** Prepared read and session replacement; composition and the served wire switch together at C0. */
 export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
   const references = createAssistantReferences(), live = new Map<string, { messageId: string; controller: AbortController }>();
   const crossChecks = new Map<string, () => NonNullable<AssistantM1ConversationWire["crossCheck"]>>();
@@ -225,7 +210,6 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
       if (parsed.success) return parsed.data;
     }
     if (error instanceof AssistantProtocolError || error instanceof z.ZodError || error instanceof SyntaxError) return "ASSISTANT_INVALID";
-    // The generic reply hides the cause, so its value-free fault line names each cause's class.
     emitFaultWithCauses(options.debugEvents, undefined, error, { category: "http", area: "assistant-turn", reason: "unclassified-failure", code: "ASSISTANT_UNAVAILABLE" });
     return "ASSISTANT_UNAVAILABLE";
   };
@@ -285,7 +269,6 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
     const request = parsed.data, { conversationId, messageId, approvalMode } = request;
     const controller = new AbortController(), signal = AbortSignal.any([requestSignal, controller.signal]);
     const calls: (AssistantCallUsage | undefined)[] = [];
-    /** An attempted edit or session start can have committed even if delivery fails. */
     let effectful = false;
     let accepted: Accepted | undefined;
     let history: AssistantM1HistoryRepository;
@@ -320,7 +303,6 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
       assertCurrent();
       const table = references.table(conversationId, owner, history.nextOrdinal(conversationId, now()));
       const masked = table.assemble(() => maskOperatorText(request.message, table));
-      // Only the next operator turn can answer the rendered proposal or include the skipped rows.
       const open = options.proposals?.open(conversationId), shown = open?.snapshot;
       const lostAnswer = queued !== undefined && answerCommand(request.message) && liveAnswers.get(conversationId) !== messageId;
       const mayAnswer = queued?.mayAnswer !== false && !lostAnswer;
@@ -383,7 +365,6 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
           let reply = turnReply(outcome, replyId, queued !== undefined);
           if ("edit" in outcome) {
             try {
-              // The owner and local edit journal share a savepoint. The outer commit also saves the reply.
               reply = { id: replyId, kind: "answer", parts: [outcome.edit()], modelText: "Applied the requested edit." };
             } catch (error) {
               reason = toolRefusalCode(error);
@@ -466,7 +447,6 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
           return { ...await options.proposals.answer(attempt, signal, turnCurrent), assertCurrent: turnCurrent };
         } catch (error) { return { reason: failure(error, signal) }; }
       }
-      /** A turn that already started a session keeps its chips: a later failure settles as that reply plus a Failed line, so it is never resent. */
       async function runTurn(): Promise<Turn> {
         const sessionParts: AssistantReplyPart[] = [];
         const turn = await modelTurn(sessionParts);
@@ -566,7 +546,6 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
             const slot = calls.length; calls.push(undefined);
             const turn = AssistantInferenceResultSchema.parse(await options.account.inferAssistant({ model, reasoning: { effort: ASSISTANT_PROVIDER_EFFORTS[effort] }, input, tools: [registry.namespace] }, signal, recordedQuota => {
               try {
-                // The account operation checks the new revision after its own quota write.
                 if (recordedQuota) assertCurrent();
                 else assertAuthority();
               } catch (error) { if (closure(error)) throw error; throw new AssistantInferenceFenceError(error); }
@@ -674,7 +653,6 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
       await Promise.all(draining);
     },
     activity: options.activity?.read,
-    /** The observed model catalog of the signed-in account, for the composer's model picker. */
     models() {
       options.assertComposition?.();
       return options.account.readAssistantModels();
@@ -683,7 +661,6 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
       if (options.readModelPreference === undefined) throw new Error("assistant-model-preference-unavailable");
       return AssistantModelPreferenceViewSchema.parse(options.readModelPreference());
     },
-    /** Stages one upload: one at a time per profile, read within 30 seconds, validated, then stored under the owned chat. No provider call. */
     async stage(input: Readonly<{ conversationId: string; contentType: string | undefined; name: string; read(maxBytes: number, signal: AbortSignal): Promise<Uint8Array> }>,
       requestSignal: AbortSignal): Promise<AssistantStageResult> {
       if (staging) return { state: "refused", code: "ASSISTANT_ATTACHMENT_BUSY" };
@@ -709,7 +686,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
       return { ...history, needsYou: (options.proposals?.needsYou() ?? 0) + (watches?.needsYou ?? 0),
         ...(watches === undefined ? {} : { watchEvents: [...watches.events] }) };
     },
-    conversation(id: string): AssistantM1ConversationWire | undefined {
+    async conversation(id: string, signal?: AbortSignal): Promise<AssistantM1ConversationWire | undefined> {
       const history = options.history(), instant = now(), view = history.conversation(z.uuid().parse(id), instant), readSession = options.readSession;
       if (view === undefined) return undefined;
       const parts = new Map(view.messages.flatMap(message => message.payload.parts.flatMap(part => part.kind === "session" ? [[part.runId, part] as const] : [])));
@@ -725,18 +702,20 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
       })();
       const chainSessions = new Map<string, string>();
       for (const part of chain?.parts ?? []) if (part.kind === "session") { parts.set(part.runId, part); chainSessions.set(part.runId, part.meta); }
-      const interrupted = new Set<string>();
-      const read = readSession === undefined ? undefined : (runId: string) => {
-        const current = readSession(runId), lifecycle = current?.run.lifecycle;
-        if (lifecycle?.state === "terminal" && lifecycle.outcome === "interrupted") interrupted.add(runId);
-        return current;
-      };
-      // A chip whose run is gone or changed shows its stored label without status or Stop.
-      const sessions = read === undefined ? [] : [...parts.values()].flatMap(part => {
-        try { return [readAssistantSession(part, read)]; } catch (error) { if (error instanceof AssistantToolRefusal) return []; throw error; }
-      });
-      return { ...view, turnQueue: history.queueView(id, instant), sessions: sessions.map(session => interrupted.has(session.runId) ? { ...session, state: "cancelled" as const, meta: "cancelled" }
-        : { ...session, meta: chainSessions.get(session.runId) ?? session.meta }),
+      const turnQueue = history.queueView(id, instant), sessions: AssistantM1ConversationWire["sessions"] = [];
+      if (readSession !== undefined && parts.size > 0) {
+        for (const part of parts.values()) {
+          signal?.throwIfAborted();
+          const current = await readSession(part, signal);
+          if (current === null) continue;
+          const { session, interrupted } = current;
+          sessions.push(interrupted ? { ...session, state: "cancelled", meta: "cancelled" }
+            : { ...session, meta: chainSessions.get(session.runId) ?? session.meta });
+        }
+        signal?.throwIfAborted();
+        options.assertComposition?.();
+      }
+      return { ...view, turnQueue, sessions,
         ...(chain === undefined ? {} : { chain }), ...(crossCheck === undefined ? {} : { crossCheck }) };
     },
     history(input: unknown): AssistantHistoryResult {
