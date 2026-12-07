@@ -203,7 +203,7 @@ jobs:
                 return;
               }
             }
-            core.setFailed(`No successful fast run with a past-cap-files artifact for merged head ${head_sha}.`);
+            core.warning(`No retained past-cap-files artifact for merged head ${head_sha}; running every test the merge affects.`);
       - uses: actions/download-artifact@v8
         if: steps.source.outputs.run != ''
         with:
@@ -215,11 +215,11 @@ jobs:
         env:
           LIST: ${{ runner.temp }}/past-cap/past-cap.json
         run: |
-          if [ "$GITHUB_REF_NAME" = development ]; then
-            shards=$(node --import tsx scripts/test/affected-tests.ts --pack "$LIST")
-          else
-            shards=$(node --import tsx scripts/test/affected-tests.ts "$(git merge-base origin/development HEAD)" HEAD --past-cap 0)
-          fi
+          base=HEAD^1
+          recorded=()
+          if [ "$GITHUB_REF_NAME" != development ]; then base=$(git merge-base origin/development HEAD); fi
+          if [ -f "$LIST" ]; then recorded=("$LIST"); fi
+          shards=$(node --import tsx scripts/test/affected-tests.ts "$base" HEAD --uncovered "${recorded[@]}")
           matrix=$(jq -c '. as $s | {include: [range(0; length) as $i | {shard: ($i + 1), shards: ($s | length), files: $s[$i]}]}' <<< "$shards")
           count=$(jq 'length' <<< "$shards")
           echo "$count past-cap shards"
@@ -297,20 +297,16 @@ jobs:
           script: |
             const { execFileSync } = require('node:child_process');
             const root = process.env.GITHUB_WORKSPACE;
-            const failures = JSON.parse(execFileSync('node', [
-              '--import', 'tsx', 'scripts/test/ci-plan.ts', 'past-cap-failures', JSON.stringify({ root, reportsDir: 'reports' }),
+            const openIssues = await github.paginate(github.rest.issues.listForRepo, {
+              ...context.repo, state: 'open', per_page: 100,
+            });
+            const openTitles = openIssues.filter(issue => !issue.pull_request).map(issue => issue.title);
+            const { failed, bugs } = JSON.parse(execFileSync('node', [
+              '--import', 'tsx', 'scripts/test/ci-plan.ts', 'past-cap-bugs', JSON.stringify({ root, reportsDir: 'reports', openTitles }),
             ], { encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 }));
-            if (failures.length === 0) core.setFailed('Past-cap tests failed without a failed test report.');
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            for (const { file, message } of failures) {
-              const title = `ci / past-cap: ${file}`;
-              const open = await github.rest.search.issuesAndPullRequests({
-                q: `repo:${context.repo.owner}/${context.repo.repo} is:issue is:open in:title "${file}"`,
-              });
-              if (open.data.items.some(issue => issue.title === title)) {
-                core.info(`Bug already open for ${file}`);
-                continue;
-              }
+            if (failed === 0) core.setFailed('Past-cap tests failed without a failed test report.');
+            for (const { title, file, message } of bugs) {
               const created = await github.rest.issues.create({
                 ...context.repo, title, type: 'Bug',
                 body: [

@@ -9,8 +9,11 @@ describe("development push past-cap run", () => {
     expect(plan).toContain("if: github.ref_name == 'development' || github.ref_name == 'feasibility/past-cap-demo'");
     expect(plan).toContain("rev-parse', '--verify', 'HEAD^2'");
     expect(plan).toContain("name === 'past-cap-files'");
-    expect(plan).toContain('scripts/test/affected-tests.ts --pack "$LIST"');
-    expect(plan).toContain('"$(git merge-base origin/development HEAD)" HEAD --past-cap 0');
+    expect(plan).toContain('scripts/test/affected-tests.ts "$base" HEAD --uncovered "${recorded[@]}"');
+    expect(plan).toContain("base=HEAD^1");
+    expect(plan).toContain("base=$(git merge-base origin/development HEAD)");
+    expect(plan).toContain("running every test the merge affects");
+    expect(plan).not.toContain("setFailed");
     expect(development).not.toContain("workflow_dispatch");
   });
 
@@ -27,7 +30,9 @@ describe("development push past-cap run", () => {
     const bugs = job(development, "past-cap-bugs");
     expect(bugs).toContain("needs.past-cap.result == 'failure'");
     expect(bugs).toContain("issues: write");
-    expect(bugs).toContain("reportsDir: 'reports'");
+    expect(bugs).toContain("reportsDir: 'reports', openTitles");
+    expect(bugs).toContain("github.rest.issues.listForRepo");
+    expect(bugs).not.toContain("search.issues");
     expect(bugs).toContain("type: 'Bug'");
   });
 

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import ts from "typescript";
 import { z } from "zod";
@@ -159,12 +159,15 @@ function readDurations(root: string): Readonly<Record<string, number>> {
   return durationsSchema.parse(JSON.parse(readFileSync(join(root, "scripts/test/ci-durations.json"), "utf8")));
 }
 
-export function packFiles(root: string, files: readonly string[]): string[][] {
-  return pack(files, readDurations(root));
-}
+const recordedSchema = z.object({ scheduled: z.array(z.string()), pastCap: z.array(z.string()) });
 
-export function planPastCap(root: string, base: string, head: string, limit = shardLimit): string[][] {
-  return packFiles(root, createAffectedTestsPlanner(root)(base, head, limit).pastCap);
+export function planUncovered(root: string, base: string, head: string, recordedPath?: string): string[][] {
+  const delta = createAffectedTestsPlanner(root)(base, head, 0).pastCap;
+  if (recordedPath === undefined) return pack(delta, readDurations(root));
+  const recorded = recordedSchema.parse(JSON.parse(readFileSync(recordedPath, "utf8")));
+  const ran = new Set(recorded.scheduled);
+  const files = new Set([...delta.filter(file => !ran.has(file)), ...recorded.pastCap.filter(file => existsSync(join(root, file)))]);
+  return pack([...files], readDurations(root));
 }
 
 export function createAffectedTestsPlanner(root: string): (base: string, head: string, limit?: number) => AffectedTestsPlan {
@@ -284,16 +287,11 @@ export function createAffectedTestsPlanner(root: string): (base: string, head: s
 }
 
 if (isDirectExecution(import.meta.url)) {
-  const [first, second, ...rest] = process.argv.slice(2);
-  let output: unknown;
-  if (first === "--pack" && second && rest.length === 0) {
-    output = packFiles(process.cwd(), z.array(z.string().startsWith("tests/")).parse(JSON.parse(readFileSync(second, "utf8"))));
-  } else if (first && second && rest.length === 0) {
-    output = createAffectedTestsPlanner(process.cwd())(first, second);
-  } else if (first && second && rest[0] === "--past-cap" && rest.length === 2) {
-    output = planPastCap(process.cwd(), first, second, z.coerce.number().int().nonnegative().parse(rest[1]));
-  } else {
-    throw new Error("Usage: affected-tests <base-ref> <head-ref> [--past-cap <limit>] | affected-tests --pack <file>");
+  const [base, head, flag, recorded, ...extra] = process.argv.slice(2);
+  const uncovered = flag === "--uncovered" && extra.length === 0;
+  if (!base || !head || (flag !== undefined && !uncovered) || (flag === undefined && recorded !== undefined)) {
+    throw new Error("Usage: affected-tests <base-ref> <head-ref> [--uncovered [recorded-file]]");
   }
+  const output = uncovered ? planUncovered(process.cwd(), base, head, recorded) : createAffectedTestsPlanner(process.cwd())(base, head);
   process.stdout.write(JSON.stringify(output) + "\n");
 }

@@ -175,6 +175,13 @@ export function readPastCapReports(dir: string): unknown[] {
   return readdirSync(dir, { recursive: true, encoding: "utf8" }).filter(name => name.endsWith(".json"))
     .map((name): unknown => JSON.parse(readFileSync(join(dir, name), "utf8")));
 }
+export function pastCapBugs(input: unknown): { failed: number; bugs: { title: string; file: string; message: string }[] } {
+  const { openTitles, ...rest } = z.object({ openTitles: z.array(z.string()) }).passthrough().parse(input);
+  const open = new Set(openTitles);
+  const failures = pastCapFailures(rest);
+  const bugs = failures.map(failure => ({ ...failure, title: `ci / past-cap: ${failure.file}` })).filter(bug => !open.has(bug.title));
+  return { failed: failures.length, bugs };
+}
 export function pastCapFailures(input: unknown): { file: string; message: string }[] {
   const { root, reports } = pastCapInputSchema.parse(input);
   const failed = new Map<string, string>();
@@ -192,9 +199,9 @@ if (isDirectExecution(import.meta.url)) {
   else if (command === "workflows") result = registeredTimingWorkflows(input);
   else if (command === "history") result = timingRunIds(input);
   else if (command === "artifact") result = hasTimingArtifact(input);
-  else if (command === "past-cap-failures") {
-    const { root, reportsDir } = z.object({ root: z.string(), reportsDir: z.string() }).parse(input);
-    result = pastCapFailures({ root, reports: readPastCapReports(reportsDir) });
+  else if (command === "past-cap-bugs") {
+    const { reportsDir, ...rest } = z.object({ reportsDir: z.string() }).passthrough().parse(input);
+    result = pastCapBugs({ ...rest, reports: readPastCapReports(reportsDir) });
   }
   else if (command === "publish") result = publishTimings(input, JSON.parse(outcomes ?? ""));
   else if (command === "unit-proof" || command === "proofs" || command === "verify") {

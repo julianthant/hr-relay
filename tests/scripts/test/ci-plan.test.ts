@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { createCiPlan, hasTimingArtifact, pastCapFailures, publishTimings, registeredTimingWorkflows, timingRunIds, verifyCiResults, verifyProofs, verifyUnitProof } from "../../../scripts/test/ci-plan.js";
+import { createCiPlan, hasTimingArtifact, pastCapBugs, pastCapFailures, publishTimings, registeredTimingWorkflows, timingRunIds, verifyCiResults, verifyProofs, verifyUnitProof } from "../../../scripts/test/ci-plan.js";
 
 const filters = { shared: "true", unit: "false", integration: "false", architecture: "false", smoke: "false" };
 const none = { core: false, shardCount: 0, shards: [] };
@@ -317,11 +317,20 @@ describe("past-cap failures", () => {
       writeFileSync(join(dir, "reports", "past-cap-report-1", "past-cap-report.json"), JSON.stringify({
         testResults: [...passing, { name: `${dir}/tests/red.integration.test.ts`, status: "failed", message: "boom" }],
       }));
-      const run = cli("past-cap-failures", { root: dir, reportsDir: join(dir, "reports") });
+      const run = cli("past-cap-bugs", { root: dir, reportsDir: join(dir, "reports"), openTitles: [] });
       expect(run.stderr).toBe("");
-      expect(JSON.parse(run.stdout)).toEqual([{ file: "tests/red.integration.test.ts", message: "boom" }]);
+      expect(JSON.parse(run.stdout)).toEqual({ failed: 1, bugs: [{ title: "ci / past-cap: tests/red.integration.test.ts", file: "tests/red.integration.test.ts", message: "boom" }] });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("filters open Bugs locally, so a failure batch past the search budget still gets every new Bug", () => {
+    const names = Array.from({ length: 80 }, (_, i) => `tests/red-${i}.integration.test.ts`);
+    const reports = [{ testResults: names.map(name => ({ name: `/work/${name}`, status: "failed" })) }];
+    const openTitles = names.slice(0, 5).map(name => `ci / past-cap: ${name}`);
+    const { failed, bugs } = pastCapBugs({ root: "/work", reports, openTitles });
+    expect(failed).toBe(80);
+    expect(bugs.map(bug => bug.file).sort()).toEqual(names.slice(5).sort());
   });
 });

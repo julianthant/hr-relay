@@ -116,7 +116,7 @@ jobs:
             const { readFileSync, appendFileSync, writeFileSync } = require("node:fs");
             const { pastCap, excluded, ...scheduled } = JSON.parse(readFileSync(0, "utf8"));
             const { core, shards, shardCount } = scheduled;
-            writeFileSync(process.env.PAST_CAP_FILE, JSON.stringify(pastCap));
+            writeFileSync(process.env.PAST_CAP_FILE, JSON.stringify({ scheduled: process.env.DRAFT === "true" ? [] : shards.flat(), pastCap }));
             console.log(`core=${core} shards=${shards.length}/${shardCount}`);
             shards.forEach((s, i) => console.log(`shard ${i + 1}: ${s.join(" ")}`));
             if (process.env.DRAFT !== "true") {

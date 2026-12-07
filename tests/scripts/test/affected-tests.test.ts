@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createAffectedTestsPlanner, packFiles, planPastCap } from "../../../scripts/test/affected-tests.js";
+import { createAffectedTestsPlanner, planUncovered } from "../../../scripts/test/affected-tests.js";
 
 const roots: string[] = [];
 const nothingOmitted = { pastCap: [], excluded: [] };
@@ -41,7 +41,7 @@ describe("affected integration job summary", () => {
     });
 
     expect(readFileSync(output, "utf8")).toBe(`plan=${JSON.stringify(scheduled)}\n`);
-    expect(JSON.parse(readFileSync(pastCapFile, "utf8"))).toEqual(pastCap);
+    expect(JSON.parse(readFileSync(pastCapFile, "utf8"))).toEqual({ scheduled: draft ? [] : scheduled.shards.flat(), pastCap });
     expect(existsSync(jobSummary) ? readFileSync(jobSummary, "utf8") : null).toBe(summary);
   });
 });
@@ -302,22 +302,31 @@ describe("affected integration tests", () => {
   });
 });
 
-describe("past-cap shards", () => {
-  it("packs a recorded skipped list without recomputing the cutoff from the committed timings", () => {
-    const { root } = fixture({ "tests/a.integration.test.ts": 250, "tests/b.integration.test.ts": 250, "tests/c.integration.test.ts": 40 });
-    const name = (letter: string) => `tests/${letter}.integration.test.ts`;
+describe("uncovered tests after a merge", () => {
+  const name = (letter: string) => `tests/${letter}.integration.test.ts`;
 
-    expect(packFiles(root, ["a", "b", "c"].map(name))).toEqual([[name("a")], [name("b"), name("c")]]);
-  });
-
-  it("plans a scratch diff with a zero cap so every affected test is past it", () => {
+  it("runs every affected test when the merged head recorded nothing", () => {
     const { root, write, commit } = fixture();
     write("tests/changed.integration.test.ts", "");
     const base = commit();
     write("tests/changed.integration.test.ts", "export const fixture = 1;");
     const head = commit();
 
-    expect(planPastCap(root, base, head, 0)).toEqual([["tests/changed.integration.test.ts"]]);
-    expect(planPastCap(root, base, head)).toEqual([]);
+    expect(planUncovered(root, base, head)).toEqual([["tests/changed.integration.test.ts"]]);
+    expect(planUncovered(root, head, head)).toEqual([]);
+  });
+
+  it("keeps the recorded tail and adds a test the head's run could not have scheduled", () => {
+    const { root, write, commit } = fixture({ [name("a")]: 250, [name("b")]: 250, [name("c")]: 40 });
+    write("src/source.ts", "export const value = 1;");
+    for (const letter of "abc") write(name(letter), 'import "../src/source.js";');
+    const base = commit();
+    write(name("late"), 'import "../src/source.js";');
+    write("src/source.ts", "export const value = 2;");
+    const head = commit();
+    const recorded = join(root, "recorded.json");
+    writeFileSync(recorded, JSON.stringify({ scheduled: [name("a")], pastCap: [name("b"), name("c"), "tests/gone.integration.test.ts"] }));
+
+    expect(planUncovered(root, base, head, recorded).flat().sort()).toEqual([name("b"), name("c"), name("late")]);
   });
 });
