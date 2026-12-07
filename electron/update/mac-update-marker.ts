@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { machineMonotonicMs, systemClock } from "../../src/rules/time/clock.js";
-import { isMacUpdateStage, macBundleExecutable, type StagedMacUpdate } from "./mac-release.js";
+import { isMacUpdateStage, macBundleExecutable, removeMacStage, type StagedMacUpdate } from "./mac-release.js";
 
 export const MAC_UPDATE_INSTALL_WINDOW_MS = 15 * 60_000;
 const MarkerSchema = z.strictObject({ token: z.uuid(), helperPid: z.int().positive(),
@@ -47,7 +47,7 @@ function removeInterruptedStage(update: StagedMacUpdate, executable: string): vo
   if (realpathSync(executable) !== macBundleExecutable(installedBundle)) return;
   const stage = lstatSync(directory, { throwIfNoEntry: false });
   if (stage?.isDirectory() && stage.uid === process.getuid?.() && (stage.mode & 0o077) === 0) {
-    rmSync(directory, { recursive: true, force: true });
+    removeMacStage(directory);
   }
 }
 
