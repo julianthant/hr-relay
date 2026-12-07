@@ -1,6 +1,5 @@
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { interruptTransition } from "../../../rules/runs/run-interrupt.js";
-import type { RunRecord } from "../../../models/run/record.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { captureDelegationResume } from "../../storage/sqlite/delegation-retry-lineage.js";
@@ -11,8 +10,7 @@ function startupResumeCommandId(runId: string, pausedVersion: number) {
   return lifecycleCommandId("startup-resume", { runId, pausedVersion });
 }
 
-export function hasStartupResume(repositories: Pick<AuthorityRepositories, "lifecycleJournal">, run: RunRecord): boolean {
-  const { envelope: { runId }, version } = run;
+export function hasStartupResume(repositories: Pick<AuthorityRepositories, "lifecycleJournal">, runId: string, version: number): boolean {
   const audit = repositories.lifecycleJournal.findRunResume(runId, version);
   return audit?.result.kind === "run" && audit.request.commandId === startupResumeCommandId(runId, audit.result.appliedVersion - 1);
 }

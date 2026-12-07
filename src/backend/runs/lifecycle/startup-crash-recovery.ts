@@ -87,7 +87,7 @@ function reconcileInterruptedRuns(input: RecoveryInput, lock: RuntimeLifetimeLoc
             now: clock.now().toISOString() }, lock));
           if (result.lifecycle.state === "parked-write") notify("RUN_CRASH_WRITE_UNRESOLVED", { runId: run.envelope.runId, version: run.version }, run.envelope.runId);
         } else if (workerId === undefined && run.lifecycle.state === "queued" && run.pause === undefined && run.claimGeneration === 0
-          && searchPartitionDay(new Date(run.envelope.enqueuedAt)) < searchPartitionDay(clock.now()) && !hasStartupResume(repositories, run)) {
+          && searchPartitionDay(new Date(run.envelope.enqueuedAt)) < searchPartitionDay(clock.now()) && !hasStartupResume(repositories, run.envelope.runId, run.version)) {
           database.runLifecycle.assertPristineQueuedRun(run.envelope.runId, run.version);
           requireLifecycleApplied(lifecycle.transition({ commandId: lifecycleCommandId("startup-stale-queue", { runId: run.envelope.runId, version: run.version }),
             runId: run.envelope.runId, expectedVersion: run.version,
