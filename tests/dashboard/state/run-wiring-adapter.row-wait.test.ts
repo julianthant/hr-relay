@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, vi } from "vitest";
-import { commandRowRevision, createRowWait, ROW_REVISION_WAIT_MS } from "../../../src/dashboard/state/run-wiring-adapter.js";
+import { commandRowRevision } from "../../../src/dashboard/state/run-wiring-adapter.js";
+import { createRowWait, ROW_REVISION_WAIT_MS } from "../../../src/dashboard/state/row-wait.js";
 import { DashboardCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 
 const RUN = "00000001-1111-4111-8111-111111111111";

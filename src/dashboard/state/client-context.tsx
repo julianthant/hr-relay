@@ -1,9 +1,8 @@
-/** The ONE client, handed to the tree once (ref frontend-backend-integration ).
- * Surfaces never construct a client, a transport, a `fetch`, or a stream */
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { DashboardClient } from "../client/index.js";
 import { CommandExecutor, type CommandExecutionScope } from "../app/commands/command-executor.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
+import { followReviewBinding } from "./review-wiring-adapter.js";
 
 const DashboardClientContext = createContext<DashboardClient | undefined>(undefined);
 interface CommandOwner {
@@ -40,9 +39,9 @@ export function useDashboardCommandExecutor(): CommandExecutor {
 }
 
 export function DashboardCommandBindingProvider({ binding, children }: { binding: DashboardCommandBinding; children: ReactNode }) {
-  const owner = useContext(CommandOwnerContext);
-  if (owner === undefined) throw new Error("command binding requires a DashboardClientProvider above it");
-  useLayoutEffect(() => owner.activate(binding.scope), [owner, binding.scope]);
+  const owner = useContext(CommandOwnerContext), client = useContext(DashboardClientContext);
+  if (owner === undefined || client === undefined) throw new Error("command binding requires a DashboardClientProvider above it");
+  useLayoutEffect(() => { followReviewBinding(client, binding); return owner.activate(binding.scope); }, [owner, client, binding]);
   return <CommandBindingContext.Provider value={binding}>{children}</CommandBindingContext.Provider>;
 }
 
@@ -50,7 +49,6 @@ export function useDashboardCommandBinding(): DashboardCommandBinding | undefine
   return useContext(CommandBindingContext);
 }
 
-/** Fails loud when the tree was mounted without a provider. */
 export function useDashboardClient(): DashboardClient {
   const client = useContext(DashboardClientContext);
   if (client === undefined) {
@@ -59,7 +57,6 @@ export function useDashboardClient(): DashboardClient {
   return client;
 }
 
-/** The client when a provider exists above; static previews render without one. */
 export function useOptionalDashboardClient(): DashboardClient | undefined {
   return useContext(DashboardClientContext);
 }

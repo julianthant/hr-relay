@@ -196,6 +196,8 @@ function scheduleReviewSave(client: DashboardClient, memory: ReviewMemory): void
   const delay = memory.draft !== undefined && Object.keys(memory.draft.fields).length > 0 ? 400 : 0;
   memory.saveTimer = setTimeout(() => flushReviewSave(client, memory), delay);
 }
+export const followReviewBinding = (client: DashboardClient, binding: DashboardCommandBinding): void =>
+  bindReviewOwner({ client, epoch: binding.authority.epoch, actor: binding.scope.actorId, day: binding.authority.day }, binding, owned => resumeReviewSave(client, owned));
 export function useOcrReviewEditor(client: DashboardClient, selection: LogSelection, binding: DashboardCommandBinding | undefined) {
   const resource = useRunReview(client, selection, binding), reviewRunId = resource.page?.runId ?? selection.row.runId;
   const memory = useMemo(() => reviewMemory({ client, runId: reviewRunId, epoch: binding?.authority.epoch, actor: binding?.scope.actorId, day: binding?.authority.day }),
@@ -206,13 +208,11 @@ export function useOcrReviewEditor(client: DashboardClient, selection: LogSelect
   const runRevision = page === undefined || page.runId === selection.row.runId ? selection.row.rowRevision : day?.state === "loaded"
     ? day.value.queueSurfaces.find(surface => surface.runId === page.runId && surface.parent?.runId === selection.row.runId)?.rowRevision : undefined;
   const fresh = resource.state === "loaded" && binding?.scope.client === client && day?.state === "loaded" && reviewFresh({ page, runRevision, confirmed: memory.confirmed });
-  const dirty = hasReviewDraft(draft), blocked = attempt !== undefined && attempt.state !== "refused";
+  const dirty = hasReviewDraft(draft), blocked = attempt !== undefined && attempt.state !== "refused", loadedPage = resource.state === "loaded" ? page : undefined;
   const conflict = dirty && review !== undefined && draft.revision < review.revision.revision
     && attempt?.state !== "pending" && attempt?.state !== "uncertain";
-  const loadedPage = resource.state === "loaded" ? page : undefined;
   useEffect(() => {
     memory.binding = binding;
-    if (binding !== undefined) bindReviewOwner(memory, binding, owned => resumeReviewSave(client, owned));
     if (loadedPage?.ocr !== undefined && loadedPage.runId === memory.runId && (memory.page?.ocr?.revision.revision ?? -1) <= loadedPage.ocr.revision.revision) memory.page = loadedPage;
     resumeReviewSave(client, memory);
   }, [client, memory, binding, loadedPage, runRevision, fresh]);
