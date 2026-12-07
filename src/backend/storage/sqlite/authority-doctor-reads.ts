@@ -15,7 +15,7 @@ import { fileChanged, fileModified, fileStatus, privateFileNumber } from "../fil
 import { inspectionTableNames, readIntPragma } from "./authority-connection.js";
 import type { EarlierRunEvents } from "./authority-repositories.js";
 import { INSPECTED_TIMELINE_KINDS, readRunPages } from "./authority-run-evidence.js";
-import { readTerminalReopenEvidence } from "./delegation-refresh-rows.js";
+import { readTerminalReopenEvidence } from "./terminal-reopen-authority.js";
 import { inspectAuthorityReadIdentityReadOnly } from "./authority-stopped-reads.js";
 import { deletedRunFromRow } from "./deleted-run-row.js";
 import { AUTHORITY_APPLICATION_ID, OPENABLE_AUTHORITY_SCHEMA_VERSIONS, migrationTableNames } from "./migrations.js";

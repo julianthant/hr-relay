@@ -13,7 +13,7 @@ import { deriveStableUuid,lifecycleCommandId } from "../../../rules/identity/ide
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { DelegationManifestSchema } from "../../../rules/workflow/dependencies.js";
 import { authenticateAuditedParkedWriteResolution,authenticateParkedWriteRecheck,authenticateParkedWriteResolution } from "../../../rules/write-safety/parked-resolution.js";
-import { NativeCommandAuditSchema, commandFromRow, settledRunDeletionIds } from "./command-record-row.js";
+import { NativeCommandAuditSchema, commandFromRow, readDelegationRefreshRecords, settledRunDeletionIds } from "./command-record-row.js";
 import { deletedRunFromRow } from "./deleted-run-row.js";
 import { nativeOrdinaryRecordFromRow } from "./native-record-row.js";
 import { predecessorCommandFromRow, predecessorCustodyRunFromRow, predecessorCustodyRunRow, predecessorLifecycleRequest } from "./worker-custody-predecessor.js";
@@ -28,7 +28,6 @@ import { CommandAuditIdSchema, FailureIdSchema, PositiveIntSchema, RunIdSchema }
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import { authenticateDelegationRefresh } from "./delegation-refresh.js";
-import { readDelegationRefreshRecords } from "./delegation-refresh-rows.js";
 import { BUILD_ID_ENVELOPE_SCHEMA_VERSION, CURRENT_AUTHORITY_SCHEMA_VERSION, WORKER_CUSTODY_SCHEMA_VERSION } from "./migrations.js";
 import { FailureTerminalizationRequestSchema, SuccessTerminalizationRequestSchema } from "./run-terminal-contracts.js";
 import { authorityIntegrityError } from "./authority-errors.js";
@@ -292,7 +291,7 @@ export function authenticateStoredResolutionAudit(database: DatabaseSync,input:u
 }
 
 export function readDelegationRefreshCommands(database: DatabaseSync, runId: string, read: StoredReaders = CURRENT_READERS) {
-  return readDelegationRefreshRecords(database, runId, read.command).map(record => record.command);
+  return readDelegationRefreshRecords(database, RunIdSchema.parse(runId), read.command).map(record => record.command);
 }
 
 export function assertRefreshedReceiptSettlement(database: DatabaseSync, record: RunEvidenceReceipt, row: unknown, schemaVersion = CURRENT_AUTHORITY_SCHEMA_VERSION): void {

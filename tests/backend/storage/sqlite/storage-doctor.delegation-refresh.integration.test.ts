@@ -97,6 +97,14 @@ function admitUnappliedRefresh(f: Fixture, parent: RunRecord, completedVersion: 
     requestFingerprint: sha256Hex(`hrauto:run-lifecycle-command:v1\0delegation-refresh\0${canonicalJsonStringify(request)}`), recordedAt: now }));
 }
 
+function recordClaimFact(f: Fixture, run: RunRecord) {
+  const write = new DatabaseSync(f.path);
+  try {
+    write.prepare("INSERT INTO run_state_facts(run_id,payload_json) VALUES(?,?)").run(run.envelope.runId, canonicalJsonStringify({
+      kind: "claimed", workerId: "fixture-worker", attempt: run.envelope.attempt, at: f.clock.now().toISOString() }));
+  } finally { write.close(); }
+}
+
 function reconstructRoot(f: Fixture, runId: string) {
   const read = new DatabaseSync(f.path, { readOnly: true });
   const [root, last, trigger] = (() => {
@@ -120,9 +128,10 @@ function reconstructRoot(f: Fixture, runId: string) {
   } finally { write.close(); }
 }
 
-async function assertMalformedAfterTerminal(f: Fixture, run: RunRecord, event: Readonly<Record<string, unknown>>) {
+async function assertMalformedAfterTerminal(f: Fixture, run: RunRecord, event: Readonly<Record<string, unknown>>, before = () => {}) {
   const { runId } = run.envelope;
   emitNative(f, run, event);
+  before();
   const report = await doctor(f);
   assert.equal(report.spanAuthority.state, "degraded", JSON.stringify(report.spanAuthority));
   const problem = report.spanAuthority.state === "degraded"
@@ -182,10 +191,11 @@ it("degrades span authority for a later claim generation that no refresh issued"
   await assertMalformedAfterTerminal(f, parent, { t: "span.ended", kind: "run", outcome: "done", claimGeneration: parent.claimGeneration + 1 });
 });
 
-it("degrades span authority for a claim after a refresh admission that never applied", async () => {
+it("degrades span authority for a claimed later generation after a refresh admission that never applied", async () => {
   const { f, parent, completedVersion } = await finishedRevisedParent();
   admitUnappliedRefresh(f, parent, completedVersion);
-  await assertMalformedAfterTerminal(f, parent, { t: "run.claimed", workerId: "fixture-worker", claimGeneration: parent.claimGeneration + 1 });
+  await assertMalformedAfterTerminal(f, parent, { t: "span.ended", kind: "run", outcome: "done", claimGeneration: parent.claimGeneration + 1 },
+    () => { recordClaimFact(f, parent); });
 });
 
 it.each([

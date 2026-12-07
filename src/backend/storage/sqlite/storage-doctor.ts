@@ -36,7 +36,7 @@ import { visitTimelineLogSpans } from "./profile-local-databases.js";
 import { inspectDoctorOffThread, type AuthorityIdentityRead, type AuthorityReadIdentity, type ReadinessSnapshotRequest } from "./storage-doctor-worker.js";
 import { withAdmittedChangePosition } from "./admitted-change-position.js";
 import { inspectAuthorityReadIdentityReadOnly, inspectExistingDatabaseReadOnly, inspectSpanRunAuthorityReadOnly, withDirectReaderAdmission } from "./authority-stopped-reads.js";
-import { consumeTerminalReopen, loadTerminalReopens, type ClosedRunSegment, type TerminalReopens } from "./terminal-reopen-authority.js";
+import { admitAfterTerminal, loadTerminalReopens, type TerminalReopenState, type TerminalReopens } from "./terminal-reopen-authority.js";
 
 export const StorageDoctorOptionsSchema = z.strictObject({
   stateRootTrustAnchor: z.string().min(1),
@@ -82,8 +82,7 @@ type MutableSpanAuthorityRoot = {
   readonly streamIssues: string[];
   lastTimestampMs: number;
   terminal: boolean;
-  closedSegment: ClosedRunSegment | undefined;
-  readonly reopens: TerminalReopens; readonly consumedReopens: Set<number>;
+  readonly reopens: TerminalReopens; readonly reopenState: TerminalReopenState;
   priorFailedRunEnd: PriorFailedRunEnd | undefined;
   readonly taskSpans: Map<string, number>;
 };
@@ -131,7 +130,7 @@ function validateRunEventAgainstRoot(
     && taskPath?.[2] === String(failedEnd.claimGeneration) && NodeIdSchema.safeParse(taskPath[1]).success
     && PositiveIntSchema.safeParse(Number(taskPath[3])).success
     && timestampMs >= failedEnd.priorTimestampMs && timestampMs <= root.lastTimestampMs;
-  const reopen = native && root.terminal ? consumeTerminalReopen(root.reopens, root.consumedReopens, root.closedSegment, event) : undefined;
+  const reopen = native && root.terminal ? admitAfterTerminal(root.reopens.get(root.queued.runId) ?? [], root.reopenState, event, rootPrefix) : undefined;
   if (native && (event.t === "run.requeued" || reopen === "reopened")) root.terminal = false;
   if (root.terminal && !lateFailedTaskEnd && reopen === undefined) issue("appears after its terminal run span");
   if (!lateFailedTaskEnd && timestampMs < root.lastTimestampMs) issue("precedes the prior run event timestamp");
@@ -144,7 +143,7 @@ function validateRunEventAgainstRoot(
   }
   if (event.t === "span.ended" && event.kind === "run") {
     root.terminal = true;
-    root.closedSegment = { endedAtMs: timestampMs, claimGeneration: event.claimGeneration };
+    root.reopenState.closed = { endedAtMs: timestampMs, claimGeneration: event.claimGeneration };
     if (native && event.outcome === "failed" && event.failureId !== undefined && event.claimGeneration !== undefined) {
       root.priorFailedRunEnd = {
         pid: event.pid,
@@ -223,7 +222,7 @@ function spanAuthorityFold(sidecar = false, known?: TerminalReopens) {
   const pending = new Map<string, number>();
   const validate = (root: MutableSpanAuthorityRoot, row: TimelineEventRecord, refreshes?: Parameters<TimelineAuthorityVisit>[2]): void => {
     if (row.payload.kind !== "span" || row.payload.event.t === "run.queued") return;
-    loadTerminalReopens(reopens, row.payload.event, refreshes);
+    loadTerminalReopens(reopens, root.queued.runId, row.payload.event, refreshes);
     validateRunEventAgainstRoot(root, row.payload.event, `timeline:${row.workflow}:${row.retentionDate}`,
       row.cursor, attempts, row.source.kind === "native");
   };
@@ -243,8 +242,7 @@ function spanAuthorityFold(sidecar = false, known?: TerminalReopens) {
       streamIssues: [],
       lastTimestampMs: Date.parse(event.ts),
       terminal: false,
-      closedSegment: undefined,
-      reopens, consumedReopens: new Set(),
+      reopens, reopenState: { closed: undefined, consumed: new Set() },
       priorFailedRunEnd: undefined,
       taskSpans: new Map(),
     };
