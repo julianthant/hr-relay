@@ -1,6 +1,5 @@
 import { accessSync, constants, statSync } from "node:fs";
 import { join } from "node:path";
-import { bundledChromiumExecutablePath } from "../../runtime/browser/executable-path.js";
 import { requireAnnualDates } from "../../../models/config/fiscal-year.js";
 import { CONFIG_ROUTE_SCHEMAS } from "../../../models/config/schema.js";
 import { PreflightObservationSchema, requiredPreflightChecks, type PreflightRunner } from "../../../models/preflight/preflight.js";
@@ -16,15 +15,16 @@ function result(check: PreflightRunner["check"], ready: boolean, summary: string
     : { check, state: "unhealthy", summary, impact: "The selected capability cannot run until this prerequisite is verified." });
 }
 
-/** Read-only leaf detectors. Selection, deadlines, severity and remedies belong to the registry. */
 export function createWorkflowPreflightRunners(input: RuntimePreflightRunnerInput): readonly PreflightRunner[] {
   return requiredPreflightChecks(input.scope.requestedCapabilities).flatMap(check => {
     const spec = PREFLIGHT_CHECKS.find(candidate => candidate.id === check);
     if (spec === undefined) throw new Error(`preflight registry omits ${check}`);
-    let inspect: (() => ReturnType<typeof result>) | undefined;
-    if (check === "browser.assets") inspect = () => {
+    let inspect: (() => ReturnType<typeof result> | Promise<ReturnType<typeof result>>) | undefined;
+    if (check === "browser.assets") inspect = async () => {
       try {
-        const executable = (input.browserExecutablePath ?? bundledChromiumExecutablePath)();
+        const executable = input.browserExecutablePath === undefined
+          ? (await import("../../runtime/browser/executable-path.js")).bundledChromiumExecutablePath()
+          : input.browserExecutablePath();
         if (!statSync(executable).isFile()) return result(check, false, "Chromium executable is unavailable.");
         accessSync(executable, constants.R_OK | constants.X_OK);
       } catch {

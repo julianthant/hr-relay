@@ -4,7 +4,7 @@ import { z } from "zod";
 import { spawn } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
-import { chromium, type BrowserContext, type ConnectOverCDPTransport } from "playwright";
+import type { BrowserContext, ConnectOverCDPTransport } from "playwright";
 import type { Clock } from "../../../rules/time/clock.js";
 import { BrowserSessionClosureUnprovedError, BrowserProfileStillClosingError, type BrowserSessionCloseReason } from "../../../workflow-kit/session.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
@@ -62,7 +62,6 @@ export interface OwnedBrowserProcess {
 }
 
 const PROFILE_IN_USE_MESSAGES = ["Failed to create a ProcessSingleton for your profile directory.", "Opening in existing browser session."] as const;
-// CDP command ids are signed 32-bit; a negative id stays clear of Playwright's positive ids. Its reply is consumed here.
 const BROWSER_CLOSE_MESSAGE_ID = -(2 ** 31);
 
 export class ChromiumSpawnRefusedError extends Error {
@@ -71,7 +70,7 @@ export class ChromiumSpawnRefusedError extends Error {
   }
 }
 
-function spawnOwnedChromium(input: Parameters<PersistentContextLauncher["launch"]>[0]) {
+function spawnOwnedChromium(input: Parameters<PersistentContextLauncher["launch"]>[0], chromium: typeof import("playwright").chromium) {
   try {
     const timeoutMs = z.number().positive().parse(input.timeoutMs);
     const child = spawn(chromium.executablePath(), ["--remote-debugging-pipe",
@@ -88,7 +87,8 @@ function spawnOwnedChromium(input: Parameters<PersistentContextLauncher["launch"
 }
 
 async function launchOwnedChromium(input: Parameters<PersistentContextLauncher["launch"]>[0]): Promise<BrowserContext> {
-  const { child, timeoutMs } = spawnOwnedChromium(input);
+  const { chromium } = await import("playwright").catch((cause: unknown) => { throw new ChromiumSpawnRefusedError(cause); });
+  const { child, timeoutMs } = spawnOwnedChromium(input, chromium);
   let exited = false, spawned = false, profileInUse = false, diagnosticTail = "";
   const closed = new Promise<void>(resolve => { child.once("close", () => resolve()); });
   child.stderr?.on("data", (data: Buffer) => {
@@ -103,7 +103,6 @@ async function launchOwnedChromium(input: Parameters<PersistentContextLauncher["
     child.once("exit", () => { exited = true; resolve(); });
     child.once("close", () => { if (birthFailure !== undefined) { exited = true; resolve(); } });
   });
-  // The child handle is the process-birth capability; no PID lookup or name-based kill.
   input.ownedProcess?.(Object.freeze({ exited: () => exited,
     onExit(callback: () => void) { void exit.then(callback); },
     async stop(deadlineMs: number, graceful?: true) {
@@ -156,14 +155,12 @@ async function launchOwnedChromium(input: Parameters<PersistentContextLauncher["
     }
   });
   startup.connecting = (async () => {
-    // Owned Duo windows retain Chromium's native viewport when Playwright attaches.
     const browser = await chromium.connectOverCDP(scoped?.host ?? transport, { timeout: timeoutMs, noDefaults: true });
     const context = browser.contexts()[0];
     if (!context || browser.contexts().length !== 1) throw new Error("DUO_SETUP_OPEN_FAILED");
     const pipe = await browser.newBrowserCDPSession();
     await pipe.send("Browser.setDownloadBehavior", { behavior: "deny" });
     await pipe.detach();
-    // Shared-host workers install their own guard; its keys stay in the worker that submits credentials.
     if (scoped === undefined) await installNativeSsoGuard(context);
     return context;
   })();
@@ -182,6 +179,7 @@ async function launchOwnedChromium(input: Parameters<PersistentContextLauncher["
 export const DEFAULT_BROWSER_LAUNCHER: PersistentContextLauncher = {
   async launch(input) {
     if (input.ownedProcess !== undefined) return launchOwnedChromium(input);
+    const { chromium } = await import("playwright");
     const context = await chromium.launchPersistentContext(input.profileDirectory, {
       channel: "chromium",
       headless: input.headless,
@@ -234,7 +232,6 @@ export async function closeContextWithProof(
     expire = (): void => handle.cancel();
   });
   const pages = context.pages();
-  // Pages and the context close together so one stalled or refused page cannot keep the context open past the deadline.
   const failures: unknown[] = [];
   const attempt = (closing: Promise<void>): Promise<void> => closing.catch((error: unknown) => { failures.push(error); });
   try {

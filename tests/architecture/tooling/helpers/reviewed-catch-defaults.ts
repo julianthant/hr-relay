@@ -140,11 +140,11 @@ export const REVIEWED_CATCH_DEFAULTS = [
   },
   {
     "path": "src/backend/app/composition/dashboard/notification-health.ts",
-    "reason": "A failed backup verification sets the failed-backup boolean that triggers an explicit failed health notification; it never claims a healthy read, and an aborted pass rethrows before the boolean is set.",
+    "reason": "A failed backup verification flags that manifest for an explicit failed health notification. An aborted pass rethrows before recording a failure.",
     "statements": [
       {
         "kind": "try",
-        "sha256": "88801849a4e5cd6d76928dd2b9711be9bcfcb989e3a65e43ce897c74dc200f48",
+        "sha256": "f4b0f0707ff4a0d73fd18c83bca64cef9b6b684cc4d5cb71cf4bf1667c8c6e2e",
         "occurrences": 1
       }
     ]

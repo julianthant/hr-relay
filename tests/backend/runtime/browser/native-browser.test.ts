@@ -45,16 +45,17 @@ it("keeps unrelated browser work available when the SSO guard cannot install", a
 
 it("proves native closure when Chromium fails to spawn", async () => {
   const executable = vi.spyOn(chromium, "executablePath").mockReturnValue(join(tmpdir(), randomUUID(), "chromium"));
-  const ownedProcess = vi.fn<(owner: OwnedBrowserProcess) => void>();
+  const captured = Promise.withResolvers<OwnedBrowserProcess>();
+  const onExit = vi.fn();
   try {
     const launch = DEFAULT_BROWSER_LAUNCHER.launch({ profileDirectory: "synthetic-profile", headless: true,
       extensionDirectory: "", acceptDownloads: false, downloadsPath: "synthetic-downloads",
-      viewport: null, timeoutMs: 2_000, nativeOnly: true, ownedProcess });
-    const owner = ownedProcess.mock.calls[0]?.[0];
-    assert.ok(owner);
-    const onExit = vi.fn();
-    owner.onExit(onExit);
-    assert.equal(owner.exited(), false);
+      viewport: null, timeoutMs: 2_000, nativeOnly: true, ownedProcess(owner) {
+        assert.equal(owner.exited(), false);
+        owner.onExit(onExit);
+        captured.resolve(owner);
+      } });
+    const owner = await Promise.race([captured.promise, launch.then(() => assert.fail("Chromium process owner was not captured"))]);
     await assert.rejects(launch);
     assert.equal(owner.exited(), true);
     assert.equal(onExit.mock.calls.length, 1);

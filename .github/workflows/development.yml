@@ -4,7 +4,7 @@ run-name: ${{ github.ref_name }}
 
 on:
   push:
-    branches: ['task/**', 'feasibility/**']
+    branches: [development, 'task/**', 'feasibility/**']
 
 permissions:
   contents: read
@@ -12,11 +12,12 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}${{ github.ref_name == 'development' && format('-{0}', github.sha) || '' }}
   cancel-in-progress: true
 
 jobs:
   checks:
+    if: github.ref_name != 'development'
     uses: ./.github/workflows/checks.yml
     with:
       kind: ${{ startsWith(github.ref_name, 'feasibility/') && 'feasibility' || 'fast' }}
@@ -163,3 +164,113 @@ jobs:
             true:success:success | false:skipped:skipped) ;;
             *) echo "::error::Expected a passing macOS package proof for packaging changes"; exit 1 ;;
           esac
+
+  past-cap-plan:
+    name: past-cap plan
+    if: github.ref_name == 'development' || github.ref_name == 'feasibility/past-cap-demo'
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - id: plan
+        run: |
+          base=HEAD^1
+          if [ "$GITHUB_REF_NAME" != development ]; then base=$(git merge-base origin/development HEAD); fi
+          shards=$(node --import tsx scripts/test/affected-tests.ts "$base" HEAD --merge-delta)
+          matrix=$(jq -c '. as $s | {include: [range(0; length) as $i | {shard: ($i + 1), shards: ($s | length), files: $s[$i]}]}' <<< "$shards")
+          count=$(jq 'length' <<< "$shards")
+          echo "$count past-cap shards"
+          if [ "$count" -gt 0 ]; then echo "matrix=$matrix" >> "$GITHUB_OUTPUT"; fi
+
+  past-cap:
+    name: past-cap ${{ matrix.shard }}/${{ matrix.shards }}
+    needs: past-cap-plan
+    if: needs.past-cap-plan.outputs.matrix != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      RELAY_TEST_RAM_MB: "2048"
+      RELAY_TEST_TIME_SCALE: "2.5"
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.past-cap-plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-${{ runner.arch }}-playwright-chromium-${{ hashFiles('package-lock.json') }}
+      - name: Install Chromium
+        run: npx playwright install chromium
+      - run: npm run web:build
+      - name: Set test temp directory
+        run: |
+          dir=$(mktemp -d /dev/shm/relay-tmp.XXXXXX)
+          printf 'TMPDIR=%s\nTEMP=%s\nTMP=%s\n' "$dir" "$dir" "$dir" >> "$GITHUB_ENV"
+      - name: Past-cap integration tests
+        env:
+          FILES: ${{ toJSON(matrix.files) }}
+          REPORT: ${{ runner.temp }}/past-cap-report.json
+        run: |
+          mapfile -t files < <(node -e 'for (const file of JSON.parse(process.env.FILES)) console.log(file)')
+          npm run test:integration -- "${files[@]}" --reporter=verbose --reporter=json --outputFile.json="$REPORT" --maxWorkers=3
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: past-cap-report-${{ matrix.shard }}
+          path: ${{ runner.temp }}/past-cap-report.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  past-cap-bugs:
+    name: past-cap bugs
+    needs: past-cap
+    if: ${{ !cancelled() && needs.past-cap.result == 'failure' }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - name: Record the job deadline
+        run: echo "JOB_DEADLINE_MS=$(( ($(date +%s) + 570) * 1000 ))" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: past-cap-report-*
+          path: reports
+      - name: File one Bug for the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+        run: |
+          jobs=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" --paginate | jq -cs '[.[].jobs[] | select(.name | test("^past-cap [0-9]+/")) | {key: (.name | capture("^past-cap (?<shard>[0-9]+)/").shard), value: .html_url}] | from_entries')
+          payload=$(jq -cn --arg repo "$REPO" --arg runId "$RUN_ID" --arg runUrl "$RUN_URL" --arg sha "$SHA" --arg root "$GITHUB_WORKSPACE" --argjson jobUrls "$jobs" --argjson deadlineMs "$JOB_DEADLINE_MS" '{repo: $repo, runId: $runId, runUrl: $runUrl, sha: $sha, root: $root, jobUrls: $jobUrls, deadlineMs: $deadlineMs, reportsDir: "reports"}')
+          node --import tsx scripts/test/ci-plan.ts file-run-bug "$payload"
