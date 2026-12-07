@@ -508,7 +508,7 @@
         "tests/backend/storage/maintenance/upgrade.worker-custody-boot.integration.test.ts",
         "tests/backend/storage/sqlite/offline-restore.profile-continuity.integration.test.ts",
         "tests/backend/storage/sqlite/storage-doctor.integration.test.ts",
-        "tests/dashboard/app/dashboard-app.test.ts",
+        "tests/dashboard/app/dashboard-app.public-profile.test.ts",
         "tests/dashboard/client/index.profile-session-client.test.ts",
         "tests/dashboard/client/index.profile-session-stale.test.ts",
         "tests/dashboard/surfaces/shell/onboarding-model.account-deletion.test.ts",
@@ -522,7 +522,7 @@
         "tests/support/helpers/backend/dashboard-port-world.ts",
         "tests/support/helpers/backend/public-profile-shell.ts",
         "tests/support/helpers/backend/start-admission-world.ts",
-        "tests/support/processes/credential-source-retention-worker.ts"
+        "tests/support/processes/logout-retention-cases.ts"
       ]
     },
     {
