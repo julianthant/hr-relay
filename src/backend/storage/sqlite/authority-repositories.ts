@@ -59,7 +59,6 @@ import type { AuthorityDatabase } from "./authority-database.js";
 
 export const ImmutableInsertDispositionSchema = z.enum(["inserted", "existing"]);
 
-
 export const DiagnosticPurgeDispositionSchema = z.enum(["purged", "absent"]);
 
 export type ImmutableInsertResult<RecordValue> = Readonly<{
@@ -116,6 +115,7 @@ type RunLifecycleJournalRepository = Readonly<{
   findGatePark(runId: string, gateId: string, throughVersion: number): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
   findCancellation(runId: string): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
   listDelegationInvocations(parentRunId: string): readonly z.infer<typeof RunLifecycleCommandRecordSchema>[];
+  listCheckedDelegationInvocations(parentRunId: string): readonly z.infer<typeof RunLifecycleCommandRecordSchema>[];
   listDelegationRefreshes(runId: string): readonly z.infer<typeof RunLifecycleCommandRecordSchema>[];
   findDelegationInvocation(manifestId: string): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
   listDelegationAdmissions(runId: string, claimGeneration: number): readonly z.infer<typeof RunLifecycleCommandRecordSchema>[];

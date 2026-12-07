@@ -24,8 +24,9 @@ for (const mutation of ["missing-proof", "foreign-parent", "altered-schema", "ch
       ...(mutation === "missing-proof" ? {
         delegationManifests: { ...repositories.delegationManifests, listByParentRun: parentRunId =>
           parentRunId === f.run.envelope.runId ? [] : repositories.delegationManifests.listByParentRun(parentRunId) },
-        lifecycleJournal: { ...repositories.lifecycleJournal, listDelegationInvocations: parentRunId =>
-          parentRunId === f.run.envelope.runId ? [] : repositories.lifecycleJournal.listDelegationInvocations(parentRunId) },
+        lifecycleJournal: { ...repositories.lifecycleJournal,
+          listDelegationInvocations: parentRunId => parentRunId === f.run.envelope.runId ? [] : repositories.lifecycleJournal.listDelegationInvocations(parentRunId),
+          listCheckedDelegationInvocations: parentRunId => parentRunId === f.run.envelope.runId ? [] : repositories.lifecycleJournal.listCheckedDelegationInvocations(parentRunId) },
       } : {}),
       dependencies: { ...repositories.dependencies, evidence: (parentRunId, nodeId) => {
         const evidence = repositories.dependencies.evidence(parentRunId, nodeId);

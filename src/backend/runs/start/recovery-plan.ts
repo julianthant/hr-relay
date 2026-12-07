@@ -2,7 +2,8 @@ import type { EvidenceSchemaReader } from "../../../models/storage/evidence-sche
 import { checkpointRecordKey } from "../../../models/workflow/checkpoint.js";
 import { assertCanonicalRunCommandScope } from "../../storage/sqlite/command-record-row.js";
 import { authenticateRootRun } from "../../storage/sqlite/delegation-root-authority.js";
-import { authenticateDelegationGroup, currentDelegationManifests, prepareDelegationRetry } from "../../storage/sqlite/delegation-authority.js";
+import { authenticateDelegationGroup, currentDelegationManifests } from "../../storage/sqlite/delegation-authority.js";
+import { prepareDelegationRetry } from "../../storage/sqlite/delegation-retry-authority.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { CanonicalRecoverRunRequestSchema, CanonicalRetrySourceRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
 import { AuthenticatedRunContinuation } from "../../storage/sqlite/run-continuation-delegation.js";
