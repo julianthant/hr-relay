@@ -82,19 +82,19 @@ it("admits synthetic directories and an existing database with exact Windows ide
     return value;
   });
   syncBuiltinESMExports();
-  const admission = RuntimeAdmission.syntheticFixture(database);
+  const admission = RuntimeAdmission.issue.syntheticFixture(database);
   try { admission.checks.assertStorageRootsSafe(); assert.ok(policy.observations >= 3); assert.ok(stat.mock.calls.length > 0); }
   finally { admission.release(); }
 });
 it("preserves synthetic root policy and installation-overlap refusals", () => {
   const root = directory(); windows(root); policy.refuse = true;
-  assert.throws(() => RuntimeAdmission.syntheticFixture(join(root, "state.db")), /unsafe synthetic fixture ancestor/u);
+  assert.throws(() => RuntimeAdmission.issue.syntheticFixture(join(root, "state.db")), /unsafe synthetic fixture ancestor/u);
   policy.refuse = false; fs.mkdirSync(join(root, ".tracker", "control"), { recursive: true, mode: 0o700 });
-  assert.throws(() => RuntimeAdmission.syntheticFixture(join(root, "state.db")), /fixture overlaps installation witness/u);
+  assert.throws(() => RuntimeAdmission.issue.syntheticFixture(join(root, "state.db")), /fixture overlaps installation witness/u);
 });
 it("refuses a non-directory synthetic ancestor before admission", () => {
   const root = directory(), file = join(root, "file"); fs.writeFileSync(file, "synthetic", { mode: 0o600 }); windows(file);
-  assert.throws(() => RuntimeAdmission.syntheticRoots(file, root), /unsafe synthetic fixture ancestor/u);
+  assert.throws(() => RuntimeAdmission.issue.syntheticRoots(file, root), /unsafe synthetic fixture ancestor/u);
 });
 for (const invalid of ["policy", "hardlink", "symlink"] as const) it(`refuses an existing synthetic database with ${invalid} metadata`, () => {
   const root = directory(), database = join(root, "state.db"), target = join(root, "target");
@@ -103,13 +103,13 @@ for (const invalid of ["policy", "hardlink", "symlink"] as const) it(`refuses an
   else if (invalid === "hardlink") fs.linkSync(target, database);
   else fs.writeFileSync(database, "synthetic database", { mode: 0o600 });
   windows(database); policy.refuse = invalid === "policy";
-  assert.throws(() => RuntimeAdmission.syntheticFixture(database), /unsafe synthetic fixture database/u);
+  assert.throws(() => RuntimeAdmission.issue.syntheticFixture(database), /unsafe synthetic fixture database/u);
   assert.equal(fs.readFileSync(target, "utf8"), "synthetic database");
 });
 it.skipIf(process.platform === "win32")("retains POSIX synthetic observation signatures", () => {
   const root = directory(), database = join(root, "state.db"); fs.writeFileSync(database, "synthetic database", { mode: 0o600 });
   const stat = vi.spyOn(fs, "lstatSync"); syncBuiltinESMExports();
-  const admission = RuntimeAdmission.syntheticFixture(database);
+  const admission = RuntimeAdmission.issue.syntheticFixture(database);
   try {
     assert.ok(stat.mock.calls.length > 0);
     for (const [, options] of stat.mock.calls) assert.deepEqual(options, { throwIfNoEntry: false });

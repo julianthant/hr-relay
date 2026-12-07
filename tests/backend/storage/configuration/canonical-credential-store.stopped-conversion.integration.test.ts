@@ -89,11 +89,11 @@ async function legacyFixture() {
   const f = await createHistoricalIncompleteProfileFixture({ keyFormat: "inline" });
   try {
     writeStoppedProfileControlPredecessor(f, 1);
-    const machine = RuntimeAdmission.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+    const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     try {
       const control = machine.machine.beginStoppedMachineControlUpgrade(machine.machine.maintenanceOperation());
       try {
-        const claim = control.profileInventory(f.profileId), admission = RuntimeAdmission.forStoppedControlInventory(claim);
+        const claim = control.profileInventory(f.profileId), admission = RuntimeAdmission.issue.forStoppedControlInventory(claim);
         const source = admission.stopped.readStoppedControlCredentialInventorySource(claim);
         assert.equal(source.credentialFormat, "legacy");
         const paths = credentialPaths(f.stateRoot, f.profileRoot, f.profileId), context = admission.readInstallationContext();
