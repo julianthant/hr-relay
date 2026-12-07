@@ -6,6 +6,7 @@ import { readApprovedOcrRecordTask } from "../../../src/backend/processing/ocr/t
 import { createWriteSequencer } from "../../../src/backend/runtime/writes/write-sequencer.js";
 import { createNoteTimelineWriter } from "../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
+import { dryRunPreviewForLogs } from "../../../src/backend/runs/queries/run-logs-dry-run.js";
 import { ucpathDriver } from "../../../src/backend/systems/ucpath/driver-declaration.js";
 import { createDeterministicUcpathContactPage } from "../../../src/backend/systems/ucpath/driver/contact-fake.js";
 import { interpretContactPage, stageContactPlanWithPort } from "../../../src/backend/systems/ucpath/driver/contact-operation.js";
@@ -44,7 +45,7 @@ const approved = EMERGENCY_CONTACT_MEMBER_EXAMPLE;
 const contact = approvedEmergencyContact(approved.record);
 const desired = contactEffect(contact);
 
-async function memberFixture(options: { rows?: UcpathContactPageSnapshot["rows"]; approvedCountry?: string; dryRun?: boolean; unknownProbe?: boolean; captureFailure?: boolean; priorWrite?: "attempting" | "parked"; advanceBetweenEntriesMs?: number; sourcePage?: number | null } = {}) {
+async function memberFixture(options: { rows?: UcpathContactPageSnapshot["rows"]; dryRun?: boolean; unknownProbe?: boolean; captureFailure?: boolean; priorWrite?: "attempting" | "parked"; advanceBetweenEntriesMs?: number; sourcePage?: number | null } = {}) {
   const browser = defineBrowserStore("ucpath", ucpathDriver, ucpathSession, { readContacts: readEmergencyContactsTask,
     stageContact: stageEmergencyContactTask, probeContact: probeEmergencyContactTask, verifyContact: verifyEmergencyContactTask, saveContact: saveEmergencyContactTask });
   const service = defineServiceStore("ocr", { readRecord: readApprovedOcrRecordTask });
@@ -74,21 +75,17 @@ async function memberFixture(options: { rows?: UcpathContactPageSnapshot["rows"]
     sessions: h.manager, emitter: h.deps.emitter, clock, ids: { uuid: randomUUID }, scheduler: h.scheduler, taskDeadlineMs: 60_000,
     operator: "local-operator", log: h.deps.log });
   const taskNotes = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock });
-  const record = options.approvedCountry === undefined ? approved.record : { ...approved.record, fields: { ...approved.record.fields,
-    answers: [...approved.record.fields.answers,
-      { state: "read" as const, path: "contact.country", raw: options.approvedCountry, value: options.approvedCountry, confidence: 1 }],
-  } };
   const execution = canonicalChildExecution({ ...h.deps, taskNotes, writeSequencer: sequencer, artifacts: filing.artifacts, providers: {
     configSnapshots: database.authority.configSnapshots, idFactory: { next: () => randomUUID() }, adapters: {
       "ocr.approved-snapshot": { capability: "ocr.approved-snapshot", async invoke(_request, options) {
         providerCalls++;
-        return { response: { state: "produced", value: { schemaHash: deriveSchemaHash(OcrApprovalReadResultSchema, "output"), value: { state: "record", record } } },
+        return { response: { state: "produced", value: { schemaHash: deriveSchemaHash(OcrApprovalReadResultSchema, "output"), value: { state: "record", record: approved.record } } },
           evidence: { summary: "Synthetic isolated approved member", capturedAt: IsoInstantSchema.parse(clock.now().toISOString()), providerRequestId: options.requestId } };
       } },
     },
   } }, database, path, id => id === compiled.descriptor.id ? compiled.descriptor : id === "onbase" ? onbaseModule.descriptor : undefined);
   const prior = options.priorWrite === undefined ? undefined : seedUnknownContactWrite(database, { ...contact, plan: planEmergencyContact(interpretContactPage(page, contact), desired) }, clock.now().toISOString(), options.priorWrite === "parked");
-  const run = execution.start(compiled.descriptor, { ...approved, record, document: filing.document, sourcePage: options.sourcePage === undefined ? 2 : options.sourcePage }, { dryRun: options.dryRun ?? true });
+  const run = execution.start(compiled.descriptor, { ...approved, document: filing.document, sourcePage: options.sourcePage === undefined ? 2 : options.sourcePage }, { dryRun: options.dryRun ?? true });
   let result: Awaited<ReturnType<typeof execution.execute>>;
   if (options.advanceBetweenEntriesMs === undefined) result = await execution.execute(run, world.SIGNAL);
   else {
@@ -159,13 +156,47 @@ it("emergency-contact/unambiguous-addition — prepares the approved primary wit
 it("emergency-contact/exact-existing-effect — uses actual protected presence and skips preparation", async () => {
   const rows = UcpathContactPageSnapshotSchema.parse(fixture.page).rows;
   rows[0] = { ...rows[0], primary: false };
-  rows[1] = { ...matchingPrimaryRow("Canada"), rowIndex: 1 };
-  const f = await memberFixture({ rows, approvedCountry: "Canada" });
+  rows[1] = { ...matchingPrimaryRow("United States"), rowIndex: 1 };
+  const f = await memberFixture({ rows });
   assert.deepEqual(f.failures, []);
   const step = f.preview().steps.find(step => step.state === "transaction-preview");
   assert.ok(step?.state === "transaction-preview");
   assert.equal(step.preview.outcome.state, "already-present");
   assert.ok(f.ports.every(port => !port.actions.some(action => /^(fill|demote|add)/u.test(action))));
+  f.assertNoWrites();
+});
+it("emergency-contact/already-present-logs — Logs count a satisfied UCPath Save and OnBase Import as done and name the system", async () => {
+  const rows = UcpathContactPageSnapshotSchema.parse(fixture.page).rows;
+  rows[0] = { ...rows[0], primary: false };
+  rows[1] = { ...matchingPrimaryRow("United States"), rowIndex: 1 };
+  const f = await memberFixture({ rows });
+  const runs = f.database.authority.runs, child = f.children[0];
+  assert.ok(child);
+  const resolve = (id: string) => id === compiled.descriptor.id ? compiled.descriptor : id === "onbase" ? onbaseModule.descriptor : undefined;
+  type StoredResult = ReturnType<typeof f.database.authority.runResults.get>;
+  const logs = (runId: string, runResults: { get(id: string): StoredResult }) => {
+    const run = runs.get(runId); assert.ok(run);
+    const preview = dryRunPreviewForLogs({ canonical: { descriptors: { resolve }, database: { authority: { runResults } } },
+      authority: { getRun: id => runs.get(id) } }, run, undefined);
+    assert.ok(preview?.state === "available");
+    return preview.stages;
+  };
+  const stored = { get: (id: string) => f.database.authority.runResults.get(id) };
+  const save = logs(f.run.envelope.runId, stored).find(stage => stage.id === "contact-preview");
+  assert.deepEqual({ state: save?.state, detail: save?.detail, submitNotClicked: save?.submitNotClicked },
+    { state: "exercised", detail: "Already in UCPath; the form was not staged.", submitNotClicked: undefined });
+  const filing = logs(child.envelope.runId, stored).find(stage => stage.id === "import-document");
+  assert.ok(filing);
+  assert.deepEqual({ state: filing.state, submitNotClicked: filing.submitNotClicked }, { state: "exercised", submitNotClicked: true });
+  const childResult = f.database.authority.runResults.get(child.envelope.runId); assert.ok(childResult);
+  const childPreview = RunDryRunPreviewResultSchema.parse(childResult.result.value);
+  const filed = { ...childPreview, steps: childPreview.steps.map(step => step.state === "transaction-preview" && step.nodeId === "import-document"
+    ? { ...step, preview: { ...step.preview, outcome: { state: "already-present" as const, proofSource: "live-probe" as const } } } : step) };
+  const already = logs(child.envelope.runId, { get: () => ({ ...childResult, result: { ...childResult.result, value: filed } }) })
+    .find(stage => stage.id === "import-document");
+  assert.ok(already);
+  assert.equal(already.state, "exercised");
+  assert.ok(already.detail.startsWith("Already filed in OnBase; the import was not staged."));
   f.assertNoWrites();
 });
 

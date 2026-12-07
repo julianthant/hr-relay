@@ -1,6 +1,4 @@
 import { containsDryRunSample } from "../../../models/workflow/dry-run.js";
-import { descriptorRuntimeNodes, workflowDryRunSupport } from "../../../workflow-kit/workflow.js";
-import { readRunPreviewResult } from "../../../models/run/result.js";
 import { buildUiTaskLinks } from "../../systems/ui-task-links.js";
 import { LogDisplayRefusedError, LogIdentityRefusedError } from "../commands/refusals.js";
 import { timelineNoteLocation } from "../../storage/events/timeline-reader.js";
@@ -8,7 +6,6 @@ import { RedactedFieldSchema } from "../../../rules/redaction/redaction.js";
 import { maskObservedOcrSsn } from "../../../models/trust/evidence-classification.js";
 import { z } from "zod";
 import {
-  DryRunPreviewWireSchema,
   LogPageCursorSchema,
   ObservedLogRowWireSchema,
   LogRowWireSchema,
@@ -17,7 +14,6 @@ import {
   type RunDetailSectionResponse,
 } from "../../../models/dashboard/run-detail.js";
 import type { RunRecord } from "../../../models/run/record.js";
-import { runResultCurrent } from "../../storage/sqlite/delegation-refresh.js";
 import type { TimelineLine } from "../../storage/events/timeline-reader.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import {
@@ -28,12 +24,12 @@ import {
 } from "../../../models/events/types.js";
 import type { RunFoldRecord } from "../projections/run-queue-projection.js";
 import { deterministicUuid, nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
-import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { resolveObservationOrigin } from "../../../models/events/data-observation-origin.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import type { RunDetailQueryDeps, RunDetailDescriptorView, RunDetailDataOriginView } from "./run-detail-types.js";
 import { hasRunDescriptorDrift } from "./run-timeline-compatibility.js";
-import { runCanaryValueTest, serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
+import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
+import { dryRunPreviewForLogs } from "./run-logs-dry-run.js";
 import { readStoredCommittedNotes, readStoredLogSpans, readStoredRunTimeline, readStoredRunWorkflow, readStoredStepNoteMatches,
   type StoredRunWorkflow, type StoredStepNoteSource } from "./stored-run-read.js";
 
@@ -477,44 +473,6 @@ function logRowOf(
     spanPath: entry.event.spanPath,
     producer,
   };
-}
-
-function dryRunPreviewForLogs(deps: RunDetailQueryDeps, authority: RunRecord, row: RunFoldRecord | undefined) {
-  if (!authority.envelope.dryRun) return undefined;
-  if (deps.canonical === undefined) return DryRunPreviewWireSchema.parse({ state: "unavailable", reason: "preview-authority-unavailable" });
-  const descriptor = deps.canonical.descriptors.resolve(authority.envelope.workflow);
-  if (descriptor === undefined) return DryRunPreviewWireSchema.parse({ state: "unavailable", reason: "preview-authority-unavailable" });
-  const result = runResultCurrent(authority) ? deps.canonical.database.authority.runResults.get(authority.envelope.runId) : undefined;
-  const preview = result === undefined ? undefined : readRunPreviewResult(result);
-  if (result === undefined || preview === undefined) {
-    const support = descriptor?.contractFingerprint === authority.envelope.contractFingerprint ? workflowDryRunSupport(descriptor) : undefined;
-    if (authority.envelope.parent !== undefined && support?.state === "unsupported" && support.reason === "no-transaction-node") return undefined;
-    return DryRunPreviewWireSchema.parse(authority.lifecycle.state !== "terminal" ? { state: "pending" }
-      : { state: "unavailable", reason: authority.lifecycle.outcome === "done" ? "preview-result-unreadable" : "preview-not-completed" });
-  }
-  const privateValue = runCanaryValueTest(authority, id => deps.authority.getRun(id));
-  const stopped = new Set(row?.taskSpans.filter(span => span.attempt === result.attempt && span.notRunReason === "required-evidence-unavailable")
-    .map(span => nodeIdOfTaskSpanPath(span.spanPath)));
-  return DryRunPreviewWireSchema.parse({ state: "available", coverage: preview.coverage.state, stages: preview.steps.map((step, index) => {
-    const node = descriptor?.contractFingerprint === result.contractFingerprint ? descriptorRuntimeNodes(descriptor).find(node => node.id === step.nodeId) : undefined;
-    const label = node?.kind === "task" ? node.label ?? node.uses.title : node?.kind === "transaction" ? node.label ?? node.prepare.uses.title : String(step.nodeId);
-    const state = step.state === "not-run" ? "skipped" : step.state === "unavailable" || step.state === "transaction-preview" && step.preview.outcome.state !== "would-prepare" ? "unavailable" : "exercised";
-    const samples = step.state === "transaction-preview" ? step.samples : [];
-    const detail = step.state === "delegation-preview" ? "Previewed child changes without saving."
-      : step.state === "publication-preview" ? "Prepared and checked without saving."
-      : step.state === "not-run" ? stopped.has(step.nodeId) ? "required-evidence-unavailable" : step.reason
-      : step.state === "unavailable" ? "Requires an unsubmitted result; this stage was not exercised."
-        : step.state === "transaction-preview" ? step.preview.outcome.state === "would-prepare" ? "Filled, verified and captured without submitting."
-        : "Existing completion observed; the form was not staged." : "Completed from recorded workflow evidence.";
-    return { id: step.nodeId, label, state,
-      ...(step.state === "transaction-preview" && step.preview.outcome.state === "would-prepare" ? { submitNotClicked: true } : {}),
-      detail: detail + (preview.coverage.state === "partial" && index === preview.steps.length - 1
-        ? preview.coverage.reason === "historical-first-transaction-only" ? " Historical partial preview; later stages were not recorded."
-          : " Delegated work was dispatched without waiting for its preview." : ""),
-      ...(samples.length === 0 ? {} : { sample: { label: "dry-run sample", value: samples.map(sample =>
-        `${sample.field}: ${privateValue(sample.value) ? "Redacted" : canonicalJsonStringify(sample.value)}`).join("; ") } }),
-    };
-  }) });
 }
 
 /** When the run failed on a read, the node's declared output fields it never observed in that attempt, carried on its last observed row. A read that observed nothing has no row to carry them. */
