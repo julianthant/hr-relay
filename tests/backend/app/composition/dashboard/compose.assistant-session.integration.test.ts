@@ -1,4 +1,4 @@
-import { AssistantTransportRequestSchema, send, withServedAssistant } from "../../../../support/helpers/backend/served-assistant.js";
+import { AssistantTransportRequestSchema, withServedAssistant } from "../../../../support/helpers/backend/served-assistant.js";
 import { AssistantM1RespondEnvelopeSchema, assistantSessionAttribution, type AssistantDataTarget, type AssistantM1RespondEnvelope } from "../../../../../src/models/dashboard/assistant.js";
 import { AssistantHistoryResultSchema } from '../../../../../src/models/dashboard/assistant.js';
 import { z } from "zod";

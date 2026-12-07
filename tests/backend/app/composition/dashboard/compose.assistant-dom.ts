@@ -3,10 +3,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { populateGlobal } from "vitest/runtime";
 
-export const SCOPED_DOM_GLOBALS = ["IS_REACT_ACT_ENVIRONMENT", "ResizeObserver"] as const;
+const SCOPED_DOM_GLOBALS = ["IS_REACT_ACT_ENVIRONMENT", "ResizeObserver"] as const;
 
 type ScopedDomOptions = Readonly<{ html: string; url: string; resizeObserver?: boolean; locks?: boolean }>;
-export type ScopedDom = Readonly<{ dom: JSDOM; host: HTMLElement; root: Root }>;
+type ScopedDom = Readonly<{ dom: JSDOM; host: HTMLElement; root: Root }>;
 
 class StubResizeObserver { observe() {} unobserve() {} disconnect() {} }
 

@@ -1,4 +1,4 @@
-import { AssistantTransportRequestSchema, send, withServedAssistant } from "../../../../support/helpers/backend/served-assistant.js";
+import { AssistantTransportRequestSchema, withServedAssistant } from "../../../../support/helpers/backend/served-assistant.js";
 import { undoEditScenarios, undoWorkbookScenarios } from "../../../assistant/scenarios/undo-edits.js";
 import { AssistantAcceptedTurnSchema, AssistantM1RespondEnvelopeSchema } from "../../../../../src/models/dashboard/assistant.js";
 import { encodeEditableWorkbook } from "../../../../../src/models/dashboard/workbooks.js";
