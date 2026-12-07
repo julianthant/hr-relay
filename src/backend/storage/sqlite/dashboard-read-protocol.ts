@@ -1,6 +1,8 @@
 import { channel } from "node:diagnostics_channel";
 import { z } from "zod";
 import type { AuthorityTableName } from "../../../models/config/authority.js";
+import { ErrorCatalogCodeSchema } from "../../../models/failures/error-catalog.js";
+import { serializeErrorCauses } from "../../../models/failures/error-origins.js";
 import type { AuthorityDatabase } from "./authority-database.js";
 import { ReadLaneNameSchema, type ReadLaneName, type ReadLaneStart, type readLaneLogSources } from "./read-lane-admission.js";
 
@@ -116,12 +118,15 @@ export const CheckpointRowSchema = z.strictObject({ busy: z.number().int(), log:
 const CheckpointSpanSchema = z.strictObject({ startedAtMs: z.number(), finishedAtMs: z.number() });
 export type LaneReadCheckpoint = z.infer<typeof CheckpointRowSchema> & z.infer<typeof CheckpointSpanSchema>;
 const ReadIdsSchema = z.array(z.number().int().positive()).min(1);
+const ReadCauseCodeSchema = z.union([ErrorCatalogCodeSchema, z.enum(["ERR_SQLITE_ERROR", "ERR_INVALID_STATE", "SCHEMA_INVALID"])]);
+type ReadCauseCode = z.infer<typeof ReadCauseCodeSchema>;
+
 export const ReplySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("ready") }),
   z.strictObject({ kind: z.literal("read"), ids: ReadIdsSchema, body: z.string(), position: ReadPositionSchema, cached: z.boolean(),
     beginSeq: z.number().int().nonnegative() }),
   z.strictObject({ kind: z.literal("read-failed"), ids: ReadIdsSchema, message: z.string().min(1),
-    code: z.literal("STORAGE_SNAPSHOT_CHANGED").optional() }),
+    code: z.literal("STORAGE_SNAPSHOT_CHANGED").optional(), causeCode: ReadCauseCodeSchema.optional() }),
   z.strictObject({ kind: z.literal("cancelled"), id: z.number().int().positive() }),
   z.strictObject({ kind: z.literal("checkpoint"), id: z.number().int().positive(), ...CheckpointRowSchema.shape, ...CheckpointSpanSchema.shape }),
   z.strictObject({ kind: z.literal("checkpoint-failed"), id: z.number().int().positive(), message: z.string().min(1) }),
@@ -148,5 +153,15 @@ export class ReadLaneClosedError extends Error {
   constructor() { super("read-lane-closed"); this.name = "ReadLaneClosedError"; }
 }
 export class ReadLaneReadError extends Error {
-  constructor(message: string) { super(message); this.name = "ReadLaneReadError"; }
+  constructor(message: string, readonly code?: ReadCauseCode) { super(message); this.name = "ReadLaneReadError"; }
+
+  static causeCode(error: unknown): ReadCauseCode | undefined {
+    if (error instanceof z.ZodError) return "SCHEMA_INVALID";
+    for (const cause of serializeErrorCauses(error)) {
+      if (cause.code === "DASHBOARD_READ_FAILED" || cause.code === "INTERNAL_FAILURE") continue;
+      const parsed = ReadCauseCodeSchema.safeParse(cause.code);
+      if (parsed.success) return parsed.data;
+    }
+    return undefined;
+  }
 }

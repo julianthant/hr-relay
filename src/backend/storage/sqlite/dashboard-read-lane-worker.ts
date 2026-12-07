@@ -4,7 +4,7 @@ import { z } from "zod";
 import { systemClock } from "../../../rules/time/clock.js";
 import { existingDatabaseLocation } from "./authority-connection.js";
 import { AuthoritySnapshotChangedError } from "./authority-errors.js";
-import { CheckpointRowSchema, definitions, LaneDataSchema, laneGate, laneReadId, readLaneSlices, RequestSchema,
+import { CheckpointRowSchema, definitions, LaneDataSchema, laneGate, laneReadId, readLaneSlices, ReadLaneReadError, RequestSchema,
   type LaneReadContext, type LaneReadDefinition, type LaneReadMessage, type LaneReply, type LaneWarmContext, type ReadPosition } from "./dashboard-read-protocol.js";
 import { admitReadLane, openReadLane, readLaneLogSources } from "./read-lane-admission.js";
 
@@ -193,7 +193,7 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
       else reply = { kind: "read", ids, ...result };
     }
     catch (error) {
-      reply = { kind: "read-failed", ids, message: error instanceof Error && error.message !== "" ? error.message : "read-lane-read-failed",
+      reply = { kind: "read-failed", ids, causeCode: ReadLaneReadError.causeCode(error), message: error instanceof Error && error.message !== "" ? error.message : "read-lane-read-failed",
         ...(error instanceof AuthoritySnapshotChangedError ? { code: error.code } : {}) };
     }
     if (leftInTransaction()) process.exit(LANE_TRANSACTION_EXIT_CODE);

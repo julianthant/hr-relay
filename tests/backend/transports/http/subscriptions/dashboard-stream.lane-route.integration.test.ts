@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { createDashboardReadHost } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
+import { createDashboardStreamHub } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { DashboardDayWireSchema, type DashboardDayWire } from "../../../../../src/models/dashboard/projection.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { systemClock } from "../../../../../src/rules/time/clock.js";
-import { LANE_SOURCE_PROOF_ENTRY, perReadRead, perStatementRead, restoreSource } from "../../../../support/fixtures/backend/dashboard-lane-source-proof.js";
+import { LANE_SOURCE_PROOF_ENTRY, perReadRead, perStatementRead, refusedLaneRead, restoreSource } from "../../../../support/fixtures/backend/dashboard-lane-source-proof.js";
 import { LANE_WARM_ENTRY, lanePrebuilt, laneWarmed, WARM_MS } from "../../../../support/fixtures/backend/dashboard-lane-warm-reads.js";
 import { LANE_BUILD_REFUSED_ENTRY, laneFolded } from "../../../../support/fixtures/backend/dashboard-lane-build-refused.js";
 import { LANE_WARM_REFUSED_ENTRY, laneWarmRefused } from "../../../../support/fixtures/backend/dashboard-lane-warm-refused.js";
 import { openBoundDatabaseFixture } from "../../../../support/helpers/admission-fixture.js";
+import { DAY, makeWorld } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { composedQueueLane } from "../../../../support/helpers/backend/composed-queue-lane.js";
 import { id } from "../../../../support/helpers/database-foundation/fixtures.js";
 
@@ -33,7 +35,7 @@ describe("a day the composition's navigation lane already built", () => {
     assert.deepEqual(await lane(), after, "a process-only change is not served from the cached day");
 
     f.createRun(id(9902));
-    main.ingestAuthority(); // the composition's change observer folds the new run's facts
+    main.ingestAuthority();
     const withRun = await here();
     assert.notDeepEqual(withRun, after, "the new run is on the day");
     assert.deepEqual(await lane(), withRun, "a new same-day run is not served from the cached day");
@@ -56,6 +58,42 @@ describe("a lane read's source proof", () => {
     } finally { restoreSource(fixture.path); }
   });
 });
+
+it.each([["sqlite", "ERR_SQLITE_ERROR"], ["unknown", "ROW_READ_REJECTED"]] as const)
+  ("logs only an approved cause code from a %s lane read beside the stream refusal", async (kind, cause) => {
+    const fixture = await openBoundDatabaseFixture("read-lane-failure-code");
+    cleanups.push(() => fixture.close());
+    const lanes = createDashboardReadHost({ admission: fixture.profile.admission, database: fixture.database, clock: systemClock,
+      entry: LANE_SOURCE_PROOF_ENTRY });
+    cleanups.push(() => lanes.close());
+    await lanes.ready;
+    const world = await makeWorld();
+    cleanups.push(() => world.dispose());
+    const diagnostics: unknown[] = [];
+    const hub = createDashboardStreamHub({ projection: world.projection,
+      backfillGaps: { detected: () => assert.fail("unexpected backfill gap") },
+      readDiagnostics: { writer: { emit: event => diagnostics.push(event) }, onLoggingFault: () => assert.fail("unexpected logging fault") },
+      settings: { read: async () => { await lanes.read(refusedLaneRead, { kind }); return assert.fail("expected the read to refuse"); },
+        onChange: () => () => undefined },
+    });
+    cleanups.push(() => hub.close());
+    const connection = await hub.connect({ day: DAY });
+    const snapshot = connection.initial.find(envelope => envelope.type === "snapshot") ?? await connection.next();
+    assert.ok(snapshot?.type === "snapshot");
+    const row = snapshot.rows.find(candidate => candidate.model === "settings");
+    assert.ok(row?.value.state === "unavailable");
+    assert.equal(row.value.error.code, "DASHBOARD_READ_FAILED");
+    assert.equal(row.value.error.retryable, true);
+    const [outcome] = diagnostics;
+    assert.ok(outcome && typeof outcome === "object" && "correlationId" in outcome && typeof outcome.correlationId === "string");
+    assert.match(outcome.correlationId, /^[0-9a-f-]{36}$/u);
+    const shared = { category: "sse", phase: "failed", area: "settings", correlationId: outcome.correlationId };
+    assert.deepEqual(diagnostics, [
+      { ...shared, code: "DASHBOARD_READ_FAILED", reason: "row-read-refused" },
+      { ...shared, code: cause, reason: "row-read-cause" },
+    ]);
+    connection.close();
+  });
 
 describe("a lane read's warm step", () => {
   it("runs before the lane reports ready, once", async () => {

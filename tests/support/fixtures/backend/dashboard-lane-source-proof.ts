@@ -5,13 +5,11 @@ import { defineLaneRead } from "../../../../src/backend/storage/sqlite/dashboard
 import { runReadLaneWorker } from "../../../../src/backend/storage/sqlite/dashboard-read-lane-worker.js";
 
 const held = (path: string) => `${path}.held`;
-/** Swaps the store for a byte copy at the same path, so its file identity changes; open connections keep the original. */
 function replaceSource(path: string): void {
   renameSync(path, held(path));
   copyFileSync(held(path), path);
   chmodSync(path, 0o600);
 }
-/** Puts the original store back at its path. */
 export function restoreSource(path: string): void {
   unlinkSync(path);
   renameSync(held(path), path);
@@ -19,7 +17,6 @@ export function restoreSource(path: string): void {
 
 const PathArgs = z.strictObject({ path: z.string().min(1) });
 
-/** A default read that replaces its source and runs one statement; it reports whether that statement refused, and restores the store. */
 export const perStatementRead = defineLaneRead(import.meta.url, "source-proof-per-statement", { lane: "navigation", priority: "interactive", args: PathArgs,
   run(context, { path }) {
     replaceSource(path);
@@ -32,12 +29,17 @@ export const perStatementRead = defineLaneRead(import.meta.url, "source-proof-pe
     } finally { restoreSource(path); }
   } });
 
-/** A per-read read that replaces its source and runs one statement; the store stays replaced until the test restores it. */
 export const perReadRead = defineLaneRead(import.meta.url, "source-proof-per-read", { lane: "navigation", priority: "interactive", args: PathArgs,
   sourceProof: "per-read",
   run(context, { path }) {
     replaceSource(path);
     return { schemaVersion: context.history.getMeta().schemaVersion };
+  } });
+
+export const refusedLaneRead = defineLaneRead(import.meta.url, "fixture-read-failure", { lane: "navigation", priority: "interactive",
+  args: z.strictObject({ kind: z.enum(["sqlite", "unknown"]) }),
+  run(_context, { kind }) {
+    throw Object.assign(new Error("PRIVATE_LANE_DETAIL"), { code: kind === "sqlite" ? "ERR_SQLITE_ERROR" : "PRIVATE_LANE_CODE" });
   } });
 
 export const LANE_SOURCE_PROOF_ENTRY = new URL(import.meta.url);
