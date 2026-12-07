@@ -213,11 +213,11 @@ function groupForProjection(repositories: AuthorityRepositories, manifest: Deleg
 export function readDelegationEvidence(repositories: AuthorityRepositories, parentRunId: string, nodeId: string, scopePath = new Set<string>()) {
   const parent = repositories.runs.get(parentRunId);
   if (parent === undefined) throw new Error("delegation-parent-unavailable");
-  const selected = currentDelegationManifests(repositories,parentRunId).filter(manifest =>
-    repositories.lifecycleJournal.findDelegationInvocation(manifest.manifestId)?.request !== undefined
-      && DelegationInvocationRequestSchema.parse(repositories.lifecycleJournal.findDelegationInvocation(manifest.manifestId)?.request).nodeId === nodeId);
-  if (selected.length !== 1 || selected[0] === undefined) throw new Error("delegation-invocation-authority-unavailable");
-  const commandId = repositories.lifecycleJournal.findDelegationInvocation(selected[0].manifestId)?.commandId;
+  const selected = currentDelegationManifests(repositories,parentRunId).flatMap(manifest => {
+    const command = repositories.lifecycleJournal.findDelegationInvocation(manifest.manifestId);
+    return command?.request !== undefined && DelegationInvocationRequestSchema.parse(command.request).nodeId === nodeId ? [command] : [];
+  });
+  const commandId = selected.length === 1 ? selected[0]?.commandId : undefined;
   if (commandId === undefined) throw new Error("delegation-invocation-authority-unavailable");
   const evidence = readDelegationInvocationEvidence(repositories, commandId, scopePath);
   if (evidence.parentRunId !== parentRunId || evidence.nodeId !== nodeId) throw new Error("delegation-invocation-binding-mismatch");
