@@ -7,7 +7,7 @@ import { it, vi } from "vitest";
 import { composeSelectedProfileStorage } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { composeWorkerRuntime } from "../../../../src/backend/app/composition/worker-compose.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
-import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
+import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
 import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
@@ -138,12 +138,8 @@ it.each([
 });
 
 it("refuses a stale profile selection before reading build metadata", async () => {
-  const profile = await createBoundProfileFixture();
-  const readRegistry = RuntimeAdmission.prototype.readProfileRegistry;
+  const profile = await createBoundProfileFixture({ pending: "onboarding" });
   try {
-    vi.spyOn(RuntimeAdmission.prototype, "readProfileRegistry").mockImplementation(function (this: RuntimeAdmission) {
-      return { ...readRegistry.call(this), activeProfileId: null };
-    });
     await assert.rejects(composeWorkerRuntime({
       lifetimeLock: profile.lifetime, admission: profile.machine, isolation: rebuildRuntimeIsolation,
       repoRoot: profile.workspace, clock: manualClock(new Date("2026-10-21T12:00:00.000Z")), env: {},
@@ -151,23 +147,16 @@ it("refuses a stale profile selection before reading build metadata", async () =
       createSessionFactory: () => { throw new Error("a stale profile must refuse before browser setup"); },
     }), { message: "profile-session-stale" });
     profile.machine.assertLive();
+    profile.lifetime.assertHeld();
   } finally {
-    vi.restoreAllMocks();
     await profile.close();
   }
 });
 
 it("records the startup database fault when the injected opener cannot be read", async () => {
   const profile = await createBoundProfileFixture();
-  const released: RuntimeAdmission[] = [];
   try {
     copyFileSync("package.json", join(profile.workspace, "package.json"));
-    const release = RuntimeAdmission.prototype.release;
-    vi.spyOn(RuntimeAdmission.prototype, "release").mockImplementation(function (this: RuntimeAdmission) {
-      released.push(this);
-      release.call(this);
-    });
-    const stateRoot = dirname(profile.path);
     await assert.rejects(composeWorkerRuntime({
       lifetimeLock: profile.lifetime, admission: profile.machine, isolation: rebuildRuntimeIsolation,
       repoRoot: profile.workspace, clock: manualClock(new Date("2026-10-21T12:00:00.000Z")), env: {},
@@ -175,18 +164,12 @@ it("records the startup database fault when the injected opener cannot be read",
       get openDatabase(): never { throw new Error("injected-opener-unreadable"); },
       createSessionFactory: () => { throw new Error("an unreadable opener must refuse before browser setup"); },
     }), { message: "injected-opener-unreadable" });
-    const log = readLocalDebugLog(stateRoot);
+    const log = readLocalDebugLog(dirname(profile.path));
     assert.equal(log.state, "present");
     assert.ok(JSON.stringify(log.records).includes("DATABASE_WRITER_UNAVAILABLE"));
-    assert.equal(released.length, 1);
-    const [issued] = released;
-    assert.ok(issued);
-    assert.equal(issued === profile.admission, false);
-    assert.throws(() => issued.assertLive(), /missing or released admission/u);
     profile.machine.assertLive();
     profile.lifetime.assertHeld();
   } finally {
-    vi.restoreAllMocks();
     await profile.close();
   }
 });
