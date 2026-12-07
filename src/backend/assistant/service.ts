@@ -175,6 +175,29 @@ async function followAssistantProposal(include: AssistantProposalDraft["include"
   } catch (error) { return { reason: failure(error, signal) }; }
 }
 
+async function hydrateAssistantSessions(input: Readonly<{
+  read: AssistantSessionRead | undefined;
+  parts: ReadonlyMap<string, Parameters<AssistantSessionRead>[0]>;
+  chainSessions: ReadonlyMap<string, string>;
+  signal: AbortSignal | undefined;
+  assertCurrent: (() => void) | undefined;
+}>): Promise<AssistantM1ConversationWire["sessions"]> {
+  const { read, parts, chainSessions, signal, assertCurrent } = input;
+  const sessions: AssistantM1ConversationWire["sessions"] = [];
+  if (read === undefined || parts.size === 0) return sessions;
+  for (const part of parts.values()) {
+    signal?.throwIfAborted();
+    const current = await read(part, signal);
+    if (current === null) continue;
+    const { session, interrupted } = current;
+    sessions.push(interrupted ? { ...session, state: "cancelled", meta: "cancelled" }
+      : { ...session, meta: chainSessions.get(session.runId) ?? session.meta });
+  }
+  signal?.throwIfAborted();
+  assertCurrent?.();
+  return sessions;
+}
+
 export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
   const references = createAssistantReferences(), live = new Map<string, { messageId: string; controller: AbortController }>();
   const crossChecks = new Map<string, () => NonNullable<AssistantM1ConversationWire["crossCheck"]>>();
@@ -702,19 +725,8 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
       })();
       const chainSessions = new Map<string, string>();
       for (const part of chain?.parts ?? []) if (part.kind === "session") { parts.set(part.runId, part); chainSessions.set(part.runId, part.meta); }
-      const turnQueue = history.queueView(id, instant), sessions: AssistantM1ConversationWire["sessions"] = [];
-      if (readSession !== undefined && parts.size > 0) {
-        for (const part of parts.values()) {
-          signal?.throwIfAborted();
-          const current = await readSession(part, signal);
-          if (current === null) continue;
-          const { session, interrupted } = current;
-          sessions.push(interrupted ? { ...session, state: "cancelled", meta: "cancelled" }
-            : { ...session, meta: chainSessions.get(session.runId) ?? session.meta });
-        }
-        signal?.throwIfAborted();
-        options.assertComposition?.();
-      }
+      const turnQueue = history.queueView(id, instant);
+      const sessions = await hydrateAssistantSessions({ read: readSession, parts, chainSessions, signal, assertCurrent: options.assertComposition });
       return { ...view, turnQueue, sessions,
         ...(chain === undefined ? {} : { chain }), ...(crossCheck === undefined ? {} : { crossCheck }) };
     },

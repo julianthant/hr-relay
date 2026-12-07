@@ -107,8 +107,8 @@ it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session afte
 
     const projectOnMain = vi.spyOn(RunQueueProjection.prototype, 'queueSurface');
     try {
-      assert.ok(served.assistantConversation);
-      const current = (await served.assistantConversation(chatId)).sessions.find(session => session.runId === runId);
+      const conversation = served.assistantConversation?.bind(served); assert.ok(conversation);
+      const current = (await conversation(chatId)).sessions.find(session => session.runId === runId);
       assert.ok(current?.stop);
       assert.equal(current.stop.descriptor.expectedVersion, current.rowRevision);
       assert.equal(current.label, chip.label);
