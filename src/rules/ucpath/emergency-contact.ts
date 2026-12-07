@@ -10,6 +10,11 @@ import { UcpathContactEffectSchema, UcpathContactRefusedError, UcpathContactRela
 import type { UcpathContactDecision, UcpathContactEffect, UcpathContactRefusalCode, UcpathContactSet,
   UcpathEmergencyContactInput, UcpathContactPlan } from "../../models/systems/ucpath/emergency-contacts.js";
 function refuse(code: UcpathContactRefusalCode): never { throw new UcpathContactRefusedError(code); }
+
+function refusePlan(reason: string): never {
+  throw new UcpathContactRefusedError("contact-plan-refused", { cause: new Error(reason) });
+}
+
 export function normalizedName(value: string): string {
   return value.trim().replace(/\s+/gu, " ").toLocaleLowerCase("en-US");
 }
@@ -45,6 +50,12 @@ export function contactEffect(input: UcpathEmergencyContactInput): UcpathContact
   });
 }
 
+export function defaultEmergencyContactCountry(effect: UcpathContactEffect): UcpathContactEffect {
+  const { address } = effect;
+  if (address.kind !== "explicit" || address.fields.country !== null) return effect;
+  return { ...effect, address: { kind: "explicit", fields: { ...address.fields, country: "United States" } } };
+}
+
 export function decideContactAddition(set: UcpathContactSet, effect: UcpathContactEffect): UcpathContactDecision {
   UcpathContactSetSchema.parse(set);
   UcpathContactEffectSchema.parse(effect);
@@ -69,19 +80,22 @@ export function decideContactAddition(set: UcpathContactSet, effect: UcpathConta
 }
 
 export function planEmergencyContact(set: UcpathContactSet, effect: UcpathContactEffect): UcpathContactPlan {
-  if (set.observation !== "persisted") refuse("contact-plan-refused");
+  if (set.observation !== "persisted") refusePlan("The contact set is staged. Planning requires a saved contact set.");
   const decision = decideContactAddition(set, effect);
   const base = { before: set, effect, setFingerprint: contactSetFingerprint(set) };
   if (decision.state === "already-present") return UcpathContactPlanSchema.parse({ ...base, state: "already-present", rowIndex: decision.rowIndex });
   if (decision.state === "add") return UcpathContactPlanSchema.parse({ ...base, state: "prepare", demotion: null, target: decision.target });
-  if (decision.code !== "primary-change-required" || decision.rowIndices.length !== 1) refuse("contact-plan-refused");
+  if (decision.code !== "primary-change-required") refusePlan(decision.code);
+  if (decision.rowIndices.length !== 1) refusePlan("The existing primary contact is ambiguous.");
   const index = decision.rowIndices[0], existing = set.rows.find(row => row.rowIndex === index);
   if (existing?.kind !== "contact" || !existing.effect.primary
-    || set.rows.filter(row => row.kind === "contact" && sameEffect(row.effect, existing.effect)).length !== 1) refuse("contact-plan-refused");
+    || set.rows.filter(row => row.kind === "contact" && sameEffect(row.effect, existing.effect)).length !== 1) {
+    refusePlan("The existing primary contact could not be uniquely identified.");
+  }
   const demoted = UcpathContactSetSchema.parse({ ...set, rows: set.rows.map(row => row.rowIndex === index && row.kind === "contact"
     ? { ...row, effect: { ...row.effect, primary: false } } : row) });
   const addition = decideContactAddition(demoted, effect);
-  if (addition.state !== "add") refuse("contact-plan-refused");
+  if (addition.state !== "add") refusePlan(addition.state === "conflict" ? addition.code : "The approved contact is present after the proposed demotion.");
   return UcpathContactPlanSchema.parse({ ...base, state: "prepare", demotion: { rowIndex: index, effect: existing.effect }, target: addition.target });
 }
 
@@ -89,12 +103,13 @@ export function contactPlanMatches(plan: UcpathContactPlan, observed: UcpathCont
   if (plan.before.observation !== "persisted" || observed.observation !== "persisted"
     || contactSetFingerprint(plan.before) !== plan.setFingerprint || contactSetFingerprint(observed) !== plan.setFingerprint) return false;
   const { before: _originalEvidence, ...approved } = plan;
-  const { before: _freshEvidence, ...fresh } = planEmergencyContact(observed, effect);
+  const plannedEffect = sameEffect(effect, plan.effect) ? effect : defaultEmergencyContactCountry(effect);
+  const { before: _freshEvidence, ...fresh } = planEmergencyContact(observed, plannedEffect);
   return canonicalJsonStringify(approved) === canonicalJsonStringify(fresh);
 }
 
 export function contactPlanChanges(plan: UcpathContactPlan): [string] | [string, string] {
-  if (plan.state === "already-present") return [`Exact contact already present on row ${String(plan.rowIndex + 1)} (${plan.effect.name})`];
+  if (plan.state === "already-present") return [`Already in UCPath on row ${String(plan.rowIndex + 1)} (${plan.effect.name})`];
   const addition = `Add ${plan.effect.name}${plan.effect.primary ? " as Primary" : " as a non-primary contact"}`;
   return plan.demotion === null ? [addition] : [`Uncheck Primary on row ${String(plan.demotion.rowIndex + 1)} (${plan.demotion.effect.name})`, addition];
 }
@@ -130,7 +145,6 @@ export function preparedContactPlanMatches(plan: UcpathContactPlan, observed: Uc
   return plan.state === "prepare" && observed.observation === "staged" && contactPlanEffectsMatch(plan, observed);
 }
 
-/** Compares fixture observations only; it grants no fence, receipt or retry authority. */
 export function compareSavedContactAddition(
   before: UcpathContactSet,
   after: UcpathContactSet,
