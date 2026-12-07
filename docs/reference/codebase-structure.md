@@ -33,6 +33,7 @@ This map names the current source, test, and documentation owners. Relay runs lo
 | `src/backend/` | Backend services and runtime composition enter through `app/composition/runtime-composition.ts`. |
 | `src/dashboard/` | The browser entry renders the operator app from `app/main.tsx`. |
 | `tests/` | Tests, fixtures, helpers, and process entrypoints. |
+| `tests/support/processes/` | The credential source retention worker validates the fake keychain and IPC before loading its private case modules. Logout cases delegate to fixture seeding, fault injection, and restart readback. The nested logout process reuses the guarded worker entry. |
 
 `npm run build:observer-policy` prepares the ignored Windows observer policy artifact under
 `node_modules/.cache/relay/`; runtime package prehooks and the Vitest/Vite configs call it. [Guards and tests](guards-and-tests.md#contract-fingerprints-and-build-id)

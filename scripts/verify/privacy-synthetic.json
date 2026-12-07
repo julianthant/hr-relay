@@ -522,7 +522,7 @@
         "tests/support/helpers/backend/dashboard-port-world.ts",
         "tests/support/helpers/backend/public-profile-shell.ts",
         "tests/support/helpers/backend/start-admission-world.ts",
-        "tests/support/processes/credential-source-retention-worker.ts"
+        "tests/support/processes/logout-retention-cases.ts"
       ]
     },
     {
