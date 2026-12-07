@@ -109,7 +109,7 @@ export class StreamSyncRows {
     try {
       value = source.read();
     } catch (error) {
-      return this.#admitSyncRow(source, recipients, this.#unavailableRow(source, "ROW_READ_REJECTED", error), seq);
+      return this.#admitSyncRow(source, recipients, this.#unavailableRow(source, "ROW_REFUSAL_UNDESCRIBED", error), seq);
     }
     if (!(value instanceof Promise)) return this.#admitSyncRow(source, recipients, this.#syncRowValue(source, value), seq);
     const read: SyncRead = { model: source.model, owners: new Set(recipients), settled: false };
@@ -126,7 +126,7 @@ export class StreamSyncRows {
     const cancelDeadline = this.#schedule(ROW_READ_DEADLINE_MS, () => { settle(deadline); });
     value.then(
       (answered: unknown) => { settle(this.#context.clock.monotonicMs() - startedAt >= ROW_READ_DEADLINE_MS ? deadline : () => this.#syncRowValue(source, answered)); },
-      (error: unknown) => { settle(() => this.#unavailableRow(source, "ROW_READ_REJECTED", error)); },
+      (error: unknown) => { settle(() => this.#unavailableRow(source, "ROW_REFUSAL_UNDESCRIBED", error)); },
     );
     return read;
   }

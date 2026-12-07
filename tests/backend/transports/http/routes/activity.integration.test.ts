@@ -151,7 +151,7 @@ it("logs population failure metadata without retaining the caught value and serv
   const logs = { debug: () => faultAuthoritySnapshot(h).debug };
   const detail = "activity-query-unavailable-detail";
   const spy = vi.spyOn(h.database, "withAuthorityReadSnapshot")
-    .mockImplementation(() => { throw Object.assign(new Error(detail), { code: "ERR_SQLITE_ERROR" }); });
+    .mockImplementation(() => { throw Object.assign(new Error(detail), { code: "STORAGE_PROFILE_NEWER_VERSION" }); });
   let response: Response;
   try { response = await h.app.request(`/api/v1/reports/activity/population?from=${DAY}&to=${DAY}`); }
   finally { spy.mockRestore(); }
@@ -170,7 +170,7 @@ it("logs population failure metadata without retaining the caught value and serv
   assert.equal(diagnostic.payload.event.route, "/api/v1/reports/activity/population");
   const correlationId = diagnostic.payload.event.correlationId;
   const causeIndex = events.findIndex(row => row.payload.kind === "debug" && row.payload.event.reason === "request-cause"
-    && row.payload.event.code === "ERR_SQLITE_ERROR" && row.payload.event.correlationId === correlationId);
+    && row.payload.event.code === "STORAGE_PROFILE_NEWER_VERSION" && row.payload.event.correlationId === correlationId);
   assert.ok(causeIndex > events.indexOf(diagnostic), "the correlated cause must follow the visible request outcome");
   assert.equal(JSON.stringify(diagnostic).includes(detail), false);
 });

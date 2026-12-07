@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { BackfillGapObservationSchema } from "../../../../../src/backend/runs/notifications/backfill-gap.js";
 import { SectionUnavailableError, TargetNotFoundError } from "../../../../../src/backend/runs/commands/refusals.js";
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
@@ -142,11 +143,9 @@ function seedTwoRuns(w: DashboardWorld): void {
   claimRunOf(w, 1);
   claimRunOf(w, 2);
 }
-
 function cursorNumberOf(cursor: string): number {
   return Number(cursor.slice(3));
 }
-
 function changeOf(envelope: DashboardStreamEnvelope | undefined): Extract<DashboardStreamEnvelope, { type: "change" }> {
   if (envelope?.type !== "change") assert.fail(`expected a change, got ${String(envelope?.type)}`);
   return envelope;
@@ -620,15 +619,16 @@ describe("dashboard stream run panel rows", () => {
     assert.equal(timers.live(), 1, "the failed read is read again");
   });
 
-  it("settles a rejection whose message is empty as a refusal it retries", async () => {
-    const { w, hub, reader, timers } = await harness();
+  it.each([false, true])("settles an empty panel rejection and names a nested schema cause when present (%s)", async schema => {
+    const { w, hub, reader, timers, diagnostics } = await harness();
     seedTwoRuns(w);
     const connection = await hub.connect({ day: DAY, run: R });
-    reader.reads[0]?.reject(new Error(""));
+    reader.reads[0]?.reject(new Error("", schema ? { cause: new z.ZodError([]) } : undefined));
     const [snapshot] = await take(connection, 2);
     const refused = snapshotOf(snapshot).rows[0]?.value;
     if (refused?.state !== "refused") assert.fail("expected the failed read to be refused");
     assert.equal(refused.error.code, "DASHBOARD_READ_FAILED");
+    expectReadDiagnostic(diagnostics, schema ? "SCHEMA_INVALID" : "ROW_REFUSAL_UNDESCRIBED");
     assert.equal(timers.live(), 1, "the failed read is read again");
   });
 

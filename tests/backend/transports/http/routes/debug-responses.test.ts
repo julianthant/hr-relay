@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { Hono } from "hono";
 import { describe, it, vi } from "vitest";
 import { z } from "zod";
-import { registerDebugResponses } from "../../../../../src/backend/transports/http/routes/debug-responses.js";
+import { afterRequestOutcome, registerDebugResponses } from "../../../../../src/backend/transports/http/routes/debug-responses.js";
 import { createDebugEventWriter } from "../../../../../src/backend/logs/debug-events.js";
 import type { ActorId } from "../../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
@@ -11,9 +11,10 @@ import { debugTimelineFixture } from "../../../../support/helpers/backend/debug-
 function fixture(failAppend = false, lines?: string[]) {
   const { records, repository } = debugTimelineFixture();
   const app = new Hono<{ Variables: { requestActorId: ActorId } }>();
-  registerDebugResponses(app, createDebugEventWriter({ repository: failAppend ? { ...repository, append() { throw new Error("append-failed"); } } : repository,
+  const writer = createDebugEventWriter({ repository: failAppend ? { ...repository, append() { throw new Error("append-failed"); } } : repository,
     clock: manualClock(new Date("2026-11-03T00:00:00.000Z")), build: "test",
-    ...(lines === undefined ? {} : { development: true, writeStderr: (line: string) => { lines.push(line); } }) }));
+    ...(lines === undefined ? {} : { development: true, writeStderr: (line: string) => { lines.push(line); } }) });
+  registerDebugResponses(app, writer);
   app.onError((_error, c) => c.json({ state: "error", code: "DASHBOARD_READ_FAILED", message: "PRIVATE_NAME" }, 500));
   app.get("/api/v1/runs/:runId", c => c.json({ state: "refused", code: "PROFILE_SESSION_STALE",
     message: "PRIVATE_NAME", eid: "PRIVATE_EID", password: "PRIVATE_CREDENTIAL" }, 409));
@@ -25,7 +26,7 @@ function fixture(failAppend = false, lines?: string[]) {
   app.get("/binary", () => new Response("PRIVATE_BODY", { status: 503 }));
   app.get("/malformed", () => new Response("PRIVATE_BODY", { status: 502, headers: { "content-type": "application/json" } }));
   app.get("/attachment", () => new Response("PRIVATE_BODY", { headers: { "content-type": "application/json", "content-disposition": "attachment; filename=private.json" } }));
-  return { app, records };
+  return { app, records, writer };
 }
 
 describe("HTTP terminal diagnostics", () => {
@@ -43,7 +44,6 @@ describe("HTTP terminal diagnostics", () => {
     { path: "/unknown", method: "POST", status: 200 },
     { path: "/api/v1/preflight", method: "GET", status: 200 },
     { path: "/binary", method: "GET", status: 503 },
-    { path: "/malformed", method: "GET", status: 502 },
   ])("records $method $path once without response or request values", async ({ path, method, status }) => {
     const { app, records } = fixture();
     const response = await app.request(path, { method });
@@ -55,6 +55,30 @@ describe("HTTP terminal diagnostics", () => {
     assert.equal(records[0].payload.event.area, "request");
     if (status === 409) assert.equal(records[0].payload.event.route, "/api/v1/runs/:runId");
     if (path === "/api/v1/preflight") assert.equal(records[0].payload.event.code, "PREFLIGHT_READ_FAILED");
+  });
+  it.each([false, true])("correlates malformed response JSON with registered causes when present (%s)", async registered => {
+    const lines: string[] = [];
+    const { app, records, writer } = fixture(false, lines);
+    app.get("/malformed-thrown", () => { throw new Error("PRIVATE_THROWN_CAUSE"); });
+    app.onError((_error, c) => {
+      afterRequestOutcome(c.req.raw, async correlationId => {
+        await writer.emit({ category: "http", phase: "failed", area: "request", code: "STORAGE_PROFILE_NEWER_VERSION",
+          reason: "request-cause", correlationId });
+      });
+      return new Response("PRIVATE_BODY", { status: 502, headers: { "content-type": "application/json" } });
+    });
+    const response = await app.request(registered ? "/malformed-thrown" : "/malformed");
+    assert.equal(response.status, 502);
+    const events = records.flatMap(record => record.payload.kind === "debug" ? [record.payload.event] : []);
+    const [outcome] = events;
+    assert.ok(outcome);
+    assert.match(outcome.correlationId, /^[0-9a-f-]{36}$/u);
+    assert.deepEqual(events.map(event => [event.code, event.reason, event.correlationId]), [
+      ["DASHBOARD_READ_FAILED", "response-json-invalid", outcome.correlationId],
+      ["SCHEMA_INVALID", "response-json-invalid-cause", outcome.correlationId],
+      ...(registered ? [["STORAGE_PROFILE_NEWER_VERSION", "request-cause", outcome.correlationId]] : []),
+    ]);
+    assert.doesNotMatch(JSON.stringify(events) + lines.join(""), /PRIVATE_/u);
   });
   it("serves a successful GET without cloning its JSON response", async () => {
     const { app, records } = fixture();

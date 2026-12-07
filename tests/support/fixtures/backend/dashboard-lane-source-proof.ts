@@ -37,9 +37,10 @@ export const perReadRead = defineLaneRead(import.meta.url, "source-proof-per-rea
   } });
 
 export const refusedLaneRead = defineLaneRead(import.meta.url, "fixture-read-failure", { lane: "navigation", priority: "interactive",
-  args: z.strictObject({ kind: z.enum(["sqlite", "unknown"]) }),
+  args: z.strictObject({ kind: z.enum(["catalog", "unknown", "schema"]) }),
   run(_context, { kind }) {
-    throw Object.assign(new Error("PRIVATE_LANE_DETAIL"), { code: kind === "sqlite" ? "ERR_SQLITE_ERROR" : "PRIVATE_LANE_CODE" });
+    if (kind === "schema") throw new Error("PRIVATE_LANE_DETAIL", { cause: new z.ZodError([]) });
+    throw Object.assign(new Error("PRIVATE_LANE_DETAIL"), { code: kind === "catalog" ? "STORAGE_PROFILE_NEWER_VERSION" : "PRIVATE_LANE_CODE" });
   } });
 
 export const LANE_SOURCE_PROOF_ENTRY = new URL(import.meta.url);

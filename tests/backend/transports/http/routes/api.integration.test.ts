@@ -4,6 +4,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, it, vi } from "vitest";
+import { z } from "zod";
 import { RequestIdentityRefusedError } from "../../../../../src/backend/runs/commands/refusals.js";
 import { AuthoritySnapshotChangedError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
 import { DashboardClientDisconnectedError } from "../../../../../src/backend/transports/http/http-server.js";
@@ -31,7 +32,7 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
     const diagnostics = records.flatMap(record => record.payload.kind === "debug" && record.payload.event.reason === "request-cause" ? [record.payload.event] : []);
     assert.equal(diagnostics.length, 1);
     assert.equal(diagnostics[0]?.message, "TypeError");
-    assert.equal(diagnostics[0]?.code, "TypeError");
+    assert.equal(diagnostics[0]?.code, "ROW_REFUSAL_UNDESCRIBED");
     assert.equal(diagnostics[0]?.stack, "TypeError\n    at src/backend/runs/queries/run-detail.ts:42:7");
     assert.equal(diagnostics[0]?.status, 500);
     assert.equal(/Quillan|Petra|private record/u.test(JSON.stringify(diagnostics)), false);
@@ -55,11 +56,13 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
   });
 
   it.each([
-    { error: () => new Error("quillan-petra-123456789: fictional private record"), code: "Error" },
-    { error: () => new RangeError("quillan-petra-123456789"), code: "RangeError" },
-    { error: () => Object.assign(new Error("quillan-petra-123456789"), { code: "ERR_SQLITE_ERROR", errcode: 5 }), code: "sqlite-errcode-5" },
-    { error: () => Object.assign(new Error("quillan-petra-123456789"), { code: "ERR_SQLITE_ERROR" }), code: "ERR_SQLITE_ERROR" },
-  ])("names a request cause $code without its message's leading token", async ({ error, code }) => {
+    { error: () => new Error("quillan-petra-123456789: fictional private record"), code: "ROW_REFUSAL_UNDESCRIBED", label: "empty" },
+    { error: () => new RangeError("quillan-petra-123456789"), code: "ROW_REFUSAL_UNDESCRIBED", label: "untyped" },
+    { error: () => Object.assign(new Error("quillan-petra-123456789"), { code: "ERR_SQLITE_ERROR", errcode: 5 }), code: "ROW_REFUSAL_UNDESCRIBED", label: "native SQLite" },
+    { error: () => Object.assign(new Error("quillan-petra-123456789"), { code: "ERR_SQLITE_ERROR" }), code: "ROW_REFUSAL_UNDESCRIBED", label: "unapproved token" },
+    { error: () => Object.assign(new Error("PRIVATE_MESSAGE"), { code: "PRIVATE_RUNTIME_TOKEN" }), code: "ROW_REFUSAL_UNDESCRIBED", label: "private lookalike" },
+    { error: () => new Error("PRIVATE_MESSAGE", { cause: new z.ZodError([]) }), code: "SCHEMA_INVALID", label: "nested schema" },
+  ])("names the $label request cause without its message's leading token", async ({ error, code }) => {
     const h = await harness();
     const logs = { debug: () => faultAuthoritySnapshot(h).debug };
     h.database.authority.runs.enqueue(personLookupQueuedRun({ runId: UUID_4 }));
@@ -67,7 +70,11 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
     assert.equal((await h.app.request(`/api/v1/runs/${UUID_4}`)).status, 500);
     const events = logs.debug()
       .flatMap(record => record.payload.kind === "debug" ? [record.payload.event] : []);
-    assert.deepEqual(events.filter(event => event.reason === "request-cause").map(event => event.code), [code]);
+    const outcome = events.find(event => event.reason === "operation-failed");
+    assert.ok(outcome);
+    const causes = events.filter(event => event.reason === "request-cause");
+    assert.deepEqual(causes.map(event => [event.code, event.correlationId]), [[code, outcome.correlationId]]);
+    assert.doesNotMatch(JSON.stringify(events), /PRIVATE_/u);
     assert.equal(/quillan|petra|123456789/iu.test(JSON.stringify(events)), false);
   });
 

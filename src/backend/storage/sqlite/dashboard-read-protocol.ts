@@ -2,7 +2,6 @@ import { channel } from "node:diagnostics_channel";
 import { z } from "zod";
 import type { AuthorityTableName } from "../../../models/config/authority.js";
 import { ErrorCatalogCodeSchema } from "../../../models/failures/error-catalog.js";
-import { serializeErrorCauses } from "../../../models/failures/error-origins.js";
 import type { AuthorityDatabase } from "./authority-database.js";
 import { ReadLaneNameSchema, type ReadLaneName, type ReadLaneStart, type readLaneLogSources } from "./read-lane-admission.js";
 
@@ -118,7 +117,7 @@ export const CheckpointRowSchema = z.strictObject({ busy: z.number().int(), log:
 const CheckpointSpanSchema = z.strictObject({ startedAtMs: z.number(), finishedAtMs: z.number() });
 export type LaneReadCheckpoint = z.infer<typeof CheckpointRowSchema> & z.infer<typeof CheckpointSpanSchema>;
 const ReadIdsSchema = z.array(z.number().int().positive()).min(1);
-const ReadCauseCodeSchema = z.union([ErrorCatalogCodeSchema, z.enum(["ERR_SQLITE_ERROR", "ERR_INVALID_STATE", "SCHEMA_INVALID"])]);
+const ReadCauseCodeSchema = z.union([ErrorCatalogCodeSchema, z.enum(["SCHEMA_INVALID", "ROW_READ_DEADLINE_EXCEEDED", "ROW_REFUSAL_UNDESCRIBED"])]);
 type ReadCauseCode = z.infer<typeof ReadCauseCodeSchema>;
 
 export const ReplySchema = z.discriminatedUnion("kind", [
@@ -155,13 +154,21 @@ export class ReadLaneClosedError extends Error {
 export class ReadLaneReadError extends Error {
   constructor(message: string, readonly code?: ReadCauseCode) { super(message); this.name = "ReadLaneReadError"; }
 
-  static causeCode(error: unknown): ReadCauseCode | undefined {
-    if (error instanceof z.ZodError) return "SCHEMA_INVALID";
-    for (const cause of serializeErrorCauses(error)) {
-      if (cause.code === "DASHBOARD_READ_FAILED" || cause.code === "INTERNAL_FAILURE") continue;
-      const parsed = ReadCauseCodeSchema.safeParse(cause.code);
-      if (parsed.success) return parsed.data;
+  static causeCode(error: unknown, fallback: ReadCauseCode = "ROW_REFUSAL_UNDESCRIBED"): ReadCauseCode {
+    if (fallback === "SCHEMA_INVALID") return fallback;
+    const pending = [error], seen = new Set<Error>();
+    let first: ReadCauseCode | undefined;
+    while (pending.length > 0 && seen.size < 16) {
+      const cause = pending.shift();
+      if (!(cause instanceof Error) || seen.has(cause)) continue;
+      seen.add(cause);
+      const code = "code" in cause ? cause.code : undefined;
+      if (cause instanceof z.ZodError || code === "SCHEMA_INVALID") return "SCHEMA_INVALID";
+      const parsed = ErrorCatalogCodeSchema.safeParse(code);
+      if (first === undefined && parsed.success && parsed.data !== "DASHBOARD_READ_FAILED" && parsed.data !== "INTERNAL_FAILURE") first = parsed.data;
+      pending.push(cause.cause);
+      if (cause instanceof AggregateError) pending.push(...(cause.errors as readonly unknown[]));
     }
-    return undefined;
+    return first ?? fallback;
   }
 }

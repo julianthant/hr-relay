@@ -60,7 +60,7 @@ describe("a lane read's source proof", () => {
 });
 
 it.each([
-  ["sqlite", "ERR_SQLITE_ERROR"], ["unknown", "ROW_READ_REJECTED"],
+  ["catalog", "STORAGE_PROFILE_NEWER_VERSION"], ["unknown", "ROW_REFUSAL_UNDESCRIBED"], ["schema", "SCHEMA_INVALID"],
 ] as const)("logs only an approved cause code from a %s lane read beside the stream refusal", async (kind, cause) => {
   const fixture = await openBoundDatabaseFixture("read-lane-failure-code");
   cleanups.push(() => fixture.close());

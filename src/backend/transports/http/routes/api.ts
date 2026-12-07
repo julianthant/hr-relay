@@ -24,7 +24,7 @@ import { composeDataQueries } from "../../../app/composition/dashboard/data.js";
 import { withEmergencyTimelineWriter } from "../../../logs/emergency-faults.js";
 import { createDebugEventWriter } from "../../../logs/debug-events.js";
 import { serializeTokenedErrorCauses } from "../../../../models/failures/error-origins.js";
-import { randomUUID } from "node:crypto";
+import { ReadLaneReadError } from "../../../storage/sqlite/dashboard-read-protocol.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { dashboardReportAccepted, DashboardErrorReportSchema } from "../../../../models/events/debug-report.js";
 import { Hono } from "hono";
@@ -45,10 +45,8 @@ const debugReportCauseTokens = new Set([
   "timeline-event-owner-missing",
 ]);
 
-function causeCode({ code, reason, name }: ReturnType<typeof serializeTokenedErrorCauses>[number]): string {
-  if (code !== "INTERNAL_FAILURE" && code !== "ERR_SQLITE_ERROR") return code;
-  if (reason !== "cause-unavailable") return reason;
-  return code === "INTERNAL_FAILURE" ? name : code;
+function genericReadFailure(method: string, code: unknown, disconnected: boolean): boolean {
+  return (method === "GET" || method === "HEAD") && !disconnected && (code === "DASHBOARD_READ_FAILED" || code === "INTERNAL_FAILURE");
 }
 
 export function createDashboardApp(deps: DashboardAppDeps): DashboardApp {
@@ -64,14 +62,15 @@ export function createDashboardApp(deps: DashboardAppDeps): DashboardApp {
         const causes = serializeTokenedErrorCauses(error);
         const disconnected = causes.some(cause => cause.reason === "request-disconnected");
         const debugReportFailed = c.req.method === "POST" && c.req.path === "/api/v1/debug/errors";
-        const correlationId = randomUUID();
-        afterRequestOutcome(c.req.raw, correlationId, async () => {
-          await Promise.all(causes.map(cause => {
+        const code = ReadLaneReadError.causeCode(error);
+        const diagnosticRows = genericReadFailure(c.req.method, body.code, disconnected) ? causes.slice(0, 1) : causes;
+        afterRequestOutcome(c.req.raw, async correlationId => {
+          await Promise.all(diagnosticRows.map(cause => {
             const reportCause = cause.token !== undefined && debugReportCauseTokens.has(cause.token) ? cause.token : cause.reason;
             const reason = debugReportFailed ? reportCause : "request-cause";
             return debugEvents.emit({ category: "http", phase: "failed", correlationId, area: "request", reason,
               ...(debugReportFailed ? { method: "POST", route: "/api/v1/debug/errors" } : {}),
-              ...(disconnected ? {} : { status }), code: debugReportFailed ? cause.code : causeCode(cause), message: cause.name, stack: cause.stack });
+              ...(disconnected ? {} : { status }), code, message: cause.name, stack: cause.stack });
           }));
         });
       } catch {
@@ -80,8 +79,7 @@ export function createDashboardApp(deps: DashboardAppDeps): DashboardApp {
     }
     const timeout = preflightRunnerTimeout(error);
     if (timeout !== undefined) {
-      const correlationId = randomUUID();
-      afterRequestOutcome(c.req.raw, correlationId, async () => {
+      afterRequestOutcome(c.req.raw, async correlationId => {
         await debugEvents.emit({ category: "http", phase: "failed", correlationId, area: "request", reason: "preflight-timeout",
           code: "PREFLIGHT_TIMEOUT", status, message: timeout.message });
       });
