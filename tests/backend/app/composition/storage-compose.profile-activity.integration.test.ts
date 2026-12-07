@@ -242,10 +242,12 @@ it.each(["shutdown", "logout"] as const)("%s pause IDs let one batch Resume make
     assert.equal(database.authority.runs.get(run.envelope.runId)?.pause, undefined);
     assert.equal(database.authority.runs.get(child.envelope.runId)?.pause, undefined);
     const runtime = database.authority.runtimeConfig.get(); assert.ok(runtime);
+    const { member: worker } = testAdmittedWorker(database, batch.clock, { path: batch.path, workflow: child.envelope.workflow, poolIndex: 1, browserSystems: [] });
     const claim = execution.lifecycle.claimNext({ commandId: randomUUID(), workflow: child.envelope.workflow,
-      workerId: delegated.claim.workerId, runtimeConfig: { generation: runtime.generation, settingsRevision: runtime.settingsRevision,
+      workerId: worker.workerId, runtimeConfig: { generation: runtime.generation, settingsRevision: runtime.settingsRevision,
         settingsFingerprint: runtime.settingsFingerprint, configFingerprint: runtime.configFingerprint } });
     assert.ok(claim.state === "applied" || claim.state === "applied-already", JSON.stringify(claim));
+    assert.ok("run" in claim);
     assert.equal(claim.run.envelope.runId, child.envelope.runId);
   } finally { await delegatedWorld.cleanup(); }
 });
