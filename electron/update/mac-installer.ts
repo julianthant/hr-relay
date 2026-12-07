@@ -10,7 +10,7 @@ import { isMacUpdateStage, macBundleExecutable, stagedMacBundle, type StagedMacU
 import { clearMacUpdateMarker, requireMacUpdateMarker } from "./mac-update-marker.js";
 
 const LOCALHOST = "127.0.0.1";
-const STARTUP_TIMEOUT_MS = 2 * 60_000;
+const STARTUP_TIMEOUT_MS = 12 * 60_000;
 const STOP_TIMEOUT_MS = 6 * 60_000;
 export const UPDATE_READY_SWITCH = "relay-update-ready";
 export const UPDATE_ROLLBACK_SWITCH = "relay-update-restored";
