@@ -37,10 +37,6 @@ export const StorageDoctorOptionsSchema = z.strictObject({
   busyTimeoutMs: z.number().int().positive(),
 });
 
-
-
-
-
 function sameAuthorityIdentity(left: AuthorityReadIdentity, right: AuthorityReadIdentity): boolean {
   return left.authorityGeneration === right.authorityGeneration
     && left.authorityContentFingerprint === right.authorityContentFingerprint;
@@ -55,7 +51,6 @@ function inspectAuthorityIdentity(read: () => AuthorityReadIdentity): AuthorityI
 function authorityIdentityState(read: AuthorityIdentityRead): string {
   return read.state === "available" ? "available" : read.cause.code;
 }
-
 
 function authorityIdentityChanged(
   initial: AuthorityIdentityRead,
@@ -212,7 +207,6 @@ function inspectCredentialPresence(admission: RuntimeAdmission, stateRoot: strin
 const StorageReadinessReportSchema = StorageDoctorReportSchema.pick({ authority: true, spanAuthority: true, protectedSettings: true, authorityUpgrades: true });
 export type StorageReadinessReport = z.infer<typeof StorageReadinessReportSchema>;
 
-
 function probeDoctorAuthority(read: () => AuthorityCopyInspection) {
   try { return { authorityInspection: read(), authorityCause: undefined }; }
   catch (error) { return { authorityInspection: undefined, authorityCause: foldedCause(error) }; }
@@ -240,7 +234,6 @@ export function inspectReadinessSnapshot({ path, preserved, busyTimeoutMs, admit
     return { initial, final: readIdentity(), authority, spanAuthority: span.reconciliation, spanIdentity: span.authorityIdentity };
   });
 }
-
 
 function observePreservedImages(options: z.infer<typeof StorageDoctorOptionsSchema>) {
   return withStateRootWorkingDirectory(options.stateRootTrustAnchor, options.stateRoot, () => {

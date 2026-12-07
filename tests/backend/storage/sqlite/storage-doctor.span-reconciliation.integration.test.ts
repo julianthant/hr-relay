@@ -110,7 +110,7 @@ function rootEvent(e: RunRecord["envelope"]) {
   };
 }
 
-function gateSpan(e: RunRecord["envelope"], ts: string, spanPath = e.traceId) {
+function gateSpan(e: RunRecord["envelope"], ts: string, spanPath: string = e.traceId) {
   return { t: "gate.opened", ts, workflow: e.workflow, runId: e.runId, attempt: e.attempt, traceId: e.traceId, spanPath, gate: "approval" };
 }
 
@@ -141,7 +141,7 @@ it("formats no span source label while every event reconciles", async () => {
 
 it("formats the span source label once for an event with several diagnostics", async () => {
   const early = new Date(Date.parse(NOW) - 1000).toISOString();
-  const { report, labels } = await doctorOneRun(e => [gateSpan(e, NOW), gateSpan(e, early, `${e.traceId}-elsewhere` as RunRecord["envelope"]["traceId"])]);
+  const { report, labels } = await doctorOneRun(e => [gateSpan(e, NOW), gateSpan(e, early, `${e.traceId}-elsewhere`)]);
   assert.equal(report.spanAuthority.state, "degraded");
   assert.match(JSON.stringify(report.spanAuthority), /precedes the prior run event timestamp/u);
   assert.match(JSON.stringify(report.spanAuthority), /spanPath does not match the run root spanPath/u);
