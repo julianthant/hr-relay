@@ -1,3 +1,4 @@
+import type { ChildProcess } from "node:child_process";
 import { execFileSync, fork } from "node:child_process";
 import { mkdtempSync, realpathSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -32,8 +33,9 @@ export async function withBenchmarkCheckout<T>(sha: string, use: (checkout: stri
   } finally { rmdirSync(directory); }
 }
 
-async function openBenchmarkBrowser(workspace: string, origin: string, profileId: string, signal: AbortSignal,
-  acceptBrowser: (browser: OwnedBrowserProcess) => void): Promise<BenchBrowserSession> {
+async function openBenchmarkBrowser({ workspace, origin, profileId, signal }: {
+  workspace: string; origin: string; profileId: string; signal: AbortSignal;
+}, acceptBrowser: (browser: OwnedBrowserProcess) => void): Promise<BenchBrowserSession> {
   const [{ createDashboardClient }, { operatorCredentials, resumeKey }, { DEFAULT_BROWSER_LAUNCHER }] = await Promise.all([
     import("../../src/dashboard/client/index.js"), import("../profiles/copy-signin.js"),
     import("../../src/backend/runtime/browser/native-browser.js"),
@@ -96,17 +98,22 @@ export async function withBenchBrowser<T>(input: {
   try {
     const port = await ready.promise;
     const origin = `http://127.0.0.1:${String(port)}`;
-    return await use(await openBenchmarkBrowser(workspace, origin, profileId, active, owned => { browser = owned; }));
+    return await use(await openBenchmarkBrowser({ workspace, origin, profileId, signal: active }, owned => { browser = owned; }));
   } finally {
     startup.removeEventListener("abort", expire);
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
-    const wait = new AbortController();
-    const browserClosed = browser === undefined || await browser.stop(60_000, true).then(() => true, () => false);
-    const backendClosed = await Promise.race([closed, delay(660_000, false, { signal: wait.signal })]);
-    wait.abort();
-    if (!browserClosed || !backendClosed) {
-      retainClone();
-      throw new Error("bench-browser-closure-unproved");
-    }
+    await closeBenchBrowser({ child, closed, browser, retainClone });
   }
+}
+
+async function closeBenchBrowser({ child, closed, browser, retainClone }: {
+  child: ChildProcess; closed: Promise<boolean>; browser: OwnedBrowserProcess | undefined; retainClone: () => void;
+}): Promise<void> {
+  if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+  const wait = new AbortController();
+  const browserClosed = browser === undefined || await browser.stop(60_000, true).then(() => true, () => false);
+  const backendClosed = await Promise.race([closed, delay(660_000, false, { signal: wait.signal })]);
+  wait.abort();
+  if (browserClosed && backendClosed) return;
+  retainClone();
+  throw new Error("bench-browser-closure-unproved");
 }

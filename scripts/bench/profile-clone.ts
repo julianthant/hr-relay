@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import type { DatabaseSync } from "node:sqlite";
 import { runtimeProfiles, type RuntimeProfile } from "../../src/models/config/define-runtime-isolation.js";
+import type { RuntimeAdmission } from "../../src/backend/storage/admission/admission.js";
 import { acquireRuntimeLifetimeLock } from "../../src/backend/storage/admission/lifetime-lock.js";
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { hasUnprovedSourceClosure } from "../../src/backend/storage/source-closure.js";
@@ -98,32 +99,35 @@ export async function refuseBenchKeychainWrites(): Promise<void> {
 
 export async function prepareBenchProfile(workspace: string) {
   const [{ upgradeRegisteredPersonStores }, { hostConfigFacts }, { probePrimaryDisplay },
-    { hostAwareResolutionEnvironment }, { acquireEntrypointAdmission }, { openReadOnlyDatabase }] = await Promise.all([
+    { hostAwareResolutionEnvironment }, { acquireEntrypointAdmission }] = await Promise.all([
     import("../../src/backend/app/composition/startup-person-stores.js"), import("../../src/models/config/host-display.js"),
     import("../../src/backend/app/host/primary-display.js"), import("../../src/models/config/secrets.js"),
-    import("../../src/backend/storage/admission/bootstrap-admission.js"), import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js"),
+    import("../../src/backend/storage/admission/bootstrap-admission.js"),
   ]);
   const lock = await acquireRuntimeLifetimeLock(0);
   try {
     await upgradeRegisteredPersonStores(workspace, lock, hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay)));
     const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
-    try {
-      const { activeProfileId } = machine.readProfileRegistry();
-      if (activeProfileId === null) throw new Error("bench-clone-copy-sign-in-required");
-      const person = machine.profiles.admitProfile(activeProfileId);
-      try {
-        const database = openReadOnlyDatabase(join(person.stateRoot, "state.db"), 250);
-        try {
-          assertBenchRunsParked(database);
-          return { stateRoot: person.stateRoot, activeProfileId, installationId: machine.readProfileRegistry().installationId };
-        }
-        finally { database.close(); }
-      } finally { person.release(); }
-    } finally { machine.release(); }
+    try { return await inspectBenchProfile(machine); }
+    finally { machine.release(); }
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) lock.retainSourceClosure(error);
     throw error;
   } finally { await lock.close(); }
+}
+
+async function inspectBenchProfile(machine: RuntimeAdmission) {
+  const { openReadOnlyDatabase } = await import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js");
+  const { activeProfileId, installationId } = machine.readProfileRegistry();
+  if (activeProfileId === null) throw new Error("bench-clone-copy-sign-in-required");
+  const person = machine.profiles.admitProfile(activeProfileId);
+  try {
+    const database = openReadOnlyDatabase(join(person.stateRoot, "state.db"), 250);
+    try {
+      assertBenchRunsParked(database);
+      return { stateRoot: person.stateRoot, activeProfileId, installationId };
+    } finally { database.close(); }
+  } finally { person.release(); }
 }
 
 const entry = process.argv[1];
