@@ -12,16 +12,89 @@ const LANE_BUSY_TIMEOUT_MS = 250;
 const LANE_TRANSACTION_EXIT_CODE = 70;
 const LANE_FAILURE_EXIT_CODE = 71;
 
-interface CacheEntry {
-  readonly body: string;
-  position: ReadPosition;
-  beginSeq: number;
-}
+interface CacheEntry { readonly body: string; position: ReadPosition; beginSeq: number }
 
 interface ReadJob {
   readonly requests: LaneReadMessage[];
   chunks?: { iterator: Generator<void, unknown, void>; position: ReadPosition };
   restarted?: true;
+}
+
+type ServingLane = Pick<LaneReadContext, "start" | "native" | "history" | "logs"> & Readonly<{ lane: ReturnType<typeof admitReadLane>; clock: "system" | "host"; source: string; cache: Map<string, CacheEntry>; resources: Parameters<LaneReadContext["retain"]>[0][] }>;
+
+function proved<T>(lane: ServingLane["lane"], definition: LaneReadDefinition<unknown, unknown>, read: () => T): T {
+  if (definition.sourceProof === "per-read") return lane.withProvedSource(read);
+  lane.assertSource();
+  return read();
+}
+
+function serve({ lane, start, native, history, logs, clock, source, cache, resources }: ServingLane, definition: LaneReadDefinition<unknown, unknown>, message: LaneReadMessage, job: ReadJob) {
+  const args = definition.args.parse(message.args);
+  const database = definition.source === "native" ? native : history;
+  const cached = definition.cache ? cache.get(message.key) : undefined;
+  return database.withAuthorityReadSnapshot(() => proved(lane, definition, () => {
+    const nowMs = clock === "system" ? systemClock.nowMs() : message.nowMs;
+    const meta = database.getMeta(), change = database.changes.capturedChangeKey();
+    const timelineThrough = definition.timeline ? database.authority.timelineEvents.highWaterMark() : null;
+    const base = { source, schemaVersion: meta.schemaVersion, schemaCookie: change.schemaCookie, authorityGeneration: meta.authorityGeneration };
+    if (job.chunks === undefined && cached !== undefined) {
+      const held = cached.position;
+      const reusable = held.source === base.source && held.schemaVersion === base.schemaVersion && held.schemaCookie === base.schemaCookie
+        && (held.validUntil === null || nowMs < held.validUntil)
+        && held.processRevision === message.processRevision && held.timelineThrough === timelineThrough
+        && database.changes.readChangeInterval(held.changeLogSeq, definition.tables, definition.ignoreSettingsCommands).clear;
+      if (reusable) {
+        cached.position = { ...held, authorityGeneration: base.authorityGeneration, changeLogSeq: change.changeLogSeq };
+        cached.beginSeq = message.beginSeq;
+        return { body: cached.body, position: cached.position, cached: true, beginSeq: cached.beginSeq };
+      }
+    }
+    let own: Parameters<LaneReadContext["snapshotAt"]>[0] | undefined;
+    const context: LaneReadContext = { start, native, history, logs, nowMs, processFacts: message.processFacts,
+      snapshotAt: position => {
+        if (definition.chunks !== undefined) throw new Error("read-lane-chunk-snapshot-override");
+        own = { schemaVersion: position.schemaVersion, schemaCookie: position.schemaCookie,
+          authorityGeneration: position.authorityGeneration, changeLogSeq: position.changeLogSeq };
+      },
+      retain: resource => { resources.push(resource); } };
+    const position: ReadPosition = { ...base, changeLogSeq: change.changeLogSeq, timelineThrough,
+      processRevision: message.processRevision, validUntil: definition.cacheMs === undefined ? null : nowMs + definition.cacheMs };
+    let result: unknown;
+    if (definition.chunks === undefined) result = definition.run(context, args);
+    else {
+      const previous = job.chunks?.position;
+      if (previous !== undefined && (previous.schemaCookie !== position.schemaCookie || previous.timelineThrough !== position.timelineThrough
+        || (definition.tables.length === 0 ? previous.authorityGeneration !== position.authorityGeneration || previous.changeLogSeq !== position.changeLogSeq
+          : !database.changes.readChangeInterval(previous.changeLogSeq, definition.tables, definition.ignoreSettingsCommands).clear))) {
+        if (definition.tables.length === 0 || job.restarted === true) throw new AuthoritySnapshotChangedError();
+        delete job.chunks;
+        job.restarted = true;
+      }
+      const iterator = job.chunks?.iterator ?? definition.chunks(context, args);
+      const next = iterator.next();
+      if (!next.done) { job.chunks = { iterator, position }; return undefined; }
+      result = next.value;
+    }
+    const body = definition.chunks !== undefined && definition.jsonBody === true ? z.string().parse(result) : JSON.stringify(result);
+    const completed = { ...position, ...own };
+    if (definition.cache) cache.set(message.key, { body, position: completed, beginSeq: message.beginSeq });
+    return { body, position: completed, cached: false, beginSeq: message.beginSeq };
+  }));
+}
+
+function runCheckpoint(lane: ServingLane["lane"], checkpoint: DatabaseSync | undefined, gate: Int32Array, id: number): LaneReply {
+  const startedAtMs = systemClock.nowMs();
+  try {
+    if (checkpoint === undefined) throw new Error("read-lane-checkpoint-unowned");
+    lane.assertSource();
+    const row = CheckpointRowSchema.parse(checkpoint.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get());
+    return { kind: "checkpoint", id, ...row, startedAtMs, finishedAtMs: systemClock.nowMs() };
+  } catch (error) {
+    return { kind: "checkpoint-failed", id, message: error instanceof Error ? error.message : "read-lane-checkpoint-failed" };
+  } finally {
+    Atomics.store(gate, GATE_FLAG, 0);
+    Atomics.notify(gate, GATE_FLAG);
+  }
 }
 
 function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<string, () => Promise<unknown>>) {
@@ -46,6 +119,7 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
   const source = [start.identity, start.historyArchive?.identity].filter(identity => identity !== undefined)
     .map(identity => `${identity.device}:${identity.inode}`).join("+") + `@${String(start.cursorOffset)}`;
   const cache = new Map<string, CacheEntry>();
+  const serving: ServingLane = { lane, start, native, history, logs, clock, source, cache, resources };
   const checkpoints: number[] = [];
   const queueByPriority: Record<LaneReadMessage["priority"], ReadJob[]> = { "initial-snapshot": [], interactive: [], background: [] };
   const queues = Object.values(queueByPriority);
@@ -61,66 +135,6 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     port.close();
   };
   const send = (reply: LaneReply) => { port.postMessage(reply); };
-  const proved = <T>(definition: LaneReadDefinition<unknown, unknown>, read: () => T): T => {
-    if (definition.sourceProof === "per-read") return lane.withProvedSource(read);
-    lane.assertSource();
-    return read();
-  };
-
-  const serve = (definition: LaneReadDefinition<unknown, unknown>, message: LaneReadMessage, job: ReadJob) => {
-    const args = definition.args.parse(message.args);
-    const database = definition.source === "native" ? native : history;
-    const cached = definition.cache ? cache.get(message.key) : undefined;
-    return database.withAuthorityReadSnapshot(() => proved(definition, () => {
-      const nowMs = clock === "system" ? systemClock.nowMs() : message.nowMs;
-      const meta = database.getMeta(), change = database.changes.capturedChangeKey();
-      const timelineThrough = definition.timeline ? database.authority.timelineEvents.highWaterMark() : null;
-      const base = { source, schemaVersion: meta.schemaVersion, schemaCookie: change.schemaCookie, authorityGeneration: meta.authorityGeneration };
-      if (job.chunks === undefined && cached !== undefined) {
-        const held = cached.position;
-        const reusable = held.source === base.source && held.schemaVersion === base.schemaVersion && held.schemaCookie === base.schemaCookie
-          && (held.validUntil === null || nowMs < held.validUntil)
-          && held.processRevision === message.processRevision && held.timelineThrough === timelineThrough
-          && database.changes.readChangeInterval(held.changeLogSeq, definition.tables, definition.ignoreSettingsCommands).clear;
-        if (reusable) {
-          cached.position = { ...held, authorityGeneration: base.authorityGeneration, changeLogSeq: change.changeLogSeq };
-          cached.beginSeq = message.beginSeq;
-          return { body: cached.body, position: cached.position, cached: true, beginSeq: cached.beginSeq };
-        }
-      }
-      let own: Parameters<LaneReadContext["snapshotAt"]>[0] | undefined;
-      const context: LaneReadContext = { start, native, history, logs, nowMs, processFacts: message.processFacts,
-        snapshotAt: position => {
-          if (definition.chunks !== undefined) throw new Error("read-lane-chunk-snapshot-override");
-          own = { schemaVersion: position.schemaVersion, schemaCookie: position.schemaCookie,
-            authorityGeneration: position.authorityGeneration, changeLogSeq: position.changeLogSeq };
-        },
-        retain: resource => { resources.push(resource); } };
-      const position: ReadPosition = { ...base, changeLogSeq: change.changeLogSeq, timelineThrough,
-        processRevision: message.processRevision, validUntil: definition.cacheMs === undefined ? null : nowMs + definition.cacheMs };
-      let result: unknown;
-      if (definition.chunks === undefined) result = definition.run(context, args);
-      else {
-        const previous = job.chunks?.position;
-        if (previous !== undefined && (previous.schemaCookie !== position.schemaCookie || previous.timelineThrough !== position.timelineThrough
-          || (definition.tables.length === 0 ? previous.authorityGeneration !== position.authorityGeneration || previous.changeLogSeq !== position.changeLogSeq
-            : !database.changes.readChangeInterval(previous.changeLogSeq, definition.tables, definition.ignoreSettingsCommands).clear))) {
-          if (definition.tables.length === 0 || job.restarted === true) throw new AuthoritySnapshotChangedError();
-          delete job.chunks;
-          job.restarted = true;
-        }
-        const iterator = job.chunks?.iterator ?? definition.chunks(context, args);
-        const next = iterator.next();
-        if (!next.done) { job.chunks = { iterator, position }; return undefined; }
-        result = next.value;
-      }
-      const body = definition.chunks !== undefined && definition.jsonBody === true ? z.string().parse(result) : JSON.stringify(result);
-      const completed = { ...position, ...own };
-      if (definition.cache) cache.set(message.key, { body, position: completed, beginSeq: message.beginSeq });
-      return { body, position: completed, cached: false, beginSeq: message.beginSeq };
-    }));
-  };
-
   const tryEnterRead = () => {
     Atomics.store(gate, readingAt(self), 1);
     if (Atomics.load(gate, GATE_FLAG) === 0 || checkpoints.length > 0) return true;
@@ -154,21 +168,6 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     return true;
   };
 
-  const runCheckpoint = (id: number): LaneReply => {
-    const startedAtMs = systemClock.nowMs();
-    try {
-      if (checkpoint === undefined) throw new Error("read-lane-checkpoint-unowned");
-      lane.assertSource();
-      const row = CheckpointRowSchema.parse(checkpoint.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get());
-      return { kind: "checkpoint", id, ...row, startedAtMs, finishedAtMs: systemClock.nowMs() };
-    } catch (error) {
-      return { kind: "checkpoint-failed", id, message: error instanceof Error ? error.message : "read-lane-checkpoint-failed" };
-    } finally {
-      Atomics.store(gate, GATE_FLAG, 0);
-      Atomics.notify(gate, GATE_FLAG);
-    }
-  };
-
   const runRead = (definition: LaneReadDefinition<unknown, unknown>, job: ReadJob, queue: ReadJob[]) => {
     const started = readLaneSlices.hasSubscribers ? systemClock.monotonicMs() : undefined;
     const twins = job.requests, picked = twins[0];
@@ -188,7 +187,7 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     const latest = twins.reduce((last, twin) => twin.beginSeq > last.beginSeq ? twin : last);
     let reply: LaneReply | undefined;
     try {
-      const result = serve(definition, latest, job);
+      const result = serve(serving, definition, latest, job);
       if (result === undefined) queue.unshift(job);
       else reply = { kind: "read", ids, ...result };
     }
@@ -257,7 +256,7 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     const id = checkpoints[0];
     if (id !== undefined && reserveCheckpoint()) {
       checkpoints.shift();
-      send(runCheckpoint(id));
+      send(runCheckpoint(lane, checkpoint, gate, id));
     } else takeRead();
     schedule();
   };
@@ -278,7 +277,7 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
   try {
     for (const definition of laneDefinitions) {
       const warm = definition.warm;
-      if (warm !== undefined) history.withAuthorityReadSnapshot(() => proved(definition, () => { warm(warmContext()); }));
+      if (warm !== undefined) history.withAuthorityReadSnapshot(() => proved(lane, definition, () => { warm(warmContext()); }));
     }
   } catch (error) { close(); throw error; }
   if (leftInTransaction()) process.exit(LANE_TRANSACTION_EXIT_CODE);
@@ -287,7 +286,7 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     const prebuild = definition.prebuild;
     if (prebuild === undefined) continue;
     try {
-      history.withAuthorityReadSnapshot(() => proved(definition, () => { prebuild(warmContext()); }));
+      history.withAuthorityReadSnapshot(() => proved(lane, definition, () => { prebuild(warmContext()); }));
     } catch { continue; }
   }
   if (leftInTransaction()) process.exit(LANE_TRANSACTION_EXIT_CODE);
