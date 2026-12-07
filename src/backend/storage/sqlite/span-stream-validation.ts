@@ -53,8 +53,9 @@ function validateRunEventAgainstRoot(
 ): void {
   if (!("runId" in event)) return;
   if (event.t === "transaction.fenced") root.possibleExternalWrite = true;
-  const location = `${spanFileLabel(fileName)}:${String(lineNumber)}`;
-  const issue = (detail: string) => addStreamIssue(root, `${event.t} at ${location} ${detail}`);
+  let label: string | undefined;
+  const location = () => label ??= `${spanFileLabel(fileName)}:${String(lineNumber)}`;
+  const issue = (detail: string) => addStreamIssue(root, `${event.t} at ${location()} ${detail}`);
   const task = (event.t === "span.started" || event.t === "span.ended") && event.kind === "task";
   const key = task ? `${String(event.attempt)}\0${event.spanPath}` : undefined;
   const expectedRootPath = root.queued.spanPath, rootPrefix = `${expectedRootPath}/`;
@@ -78,11 +79,11 @@ function validateRunEventAgainstRoot(
   else if (!admitted && !lateFailedTaskEnd && lacksReopenedClaim(segments, root.reopenState, event, rootPrefix)) issue("does not match a retained reopened claim");
   if (!lateFailedTaskEnd && timestampMs < root.lastTimestampMs) issue("precedes the prior run event timestamp");
   if (key !== undefined && event.t === "span.started") {
-    if (root.taskSpans.has(key)) addStreamIssue(root, `task span at ${location} opens twice`);
+    if (root.taskSpans.has(key)) addStreamIssue(root, `task span at ${location()} opens twice`);
     root.taskSpans.set(key, event.pid);
   }
   if (key !== undefined && event.t === "span.ended" && !root.taskSpans.delete(key)) {
-    addStreamIssue(root, `task span at ${location} ends before its matching start`);
+    addStreamIssue(root, `task span at ${location()} ends before its matching start`);
   }
   if (event.t === "span.ended" && event.kind === "run") {
     root.terminal = true;
