@@ -6,6 +6,7 @@ import { createApplicationLifecycle } from "../../../../src/backend/runs/lifecyc
 import { childExecutionParallelRoot as root, childExecutionParallelModules as modules, childWaitModules } from "../../../support/fixtures/child-execution-workflows.js";
 import { plan1TransientFailureStores } from "../../../support/fixtures/plan1-operation-workflows.js";
 import { createDelegationExecutionWorld } from "../../../support/helpers/backend/delegation-execution-world.js";
+import { testWorkerLifetime, testWorkerPorts } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 
 const RESUME_AWAITS_RETRIES = "Retried members are still running. Resume when they finish.";
 const world = createDelegationExecutionWorld({ root, modules });
@@ -57,11 +58,19 @@ it("withholds Resume with its catalogued reason while a retried member runs and 
   assert.equal(command("resume", middleId).state, "applied");
 });
 
-it("drops the retry wait reason once the paused parent is stopped", async () => {
-  const { command, middleId, projection } = await pausedParentWithRetriedMember();
+it("drops the retry wait reason while a Stop waits on the claimed retried member", async () => {
+  const { f, command, middleId, projection } = await pausedParentWithRetriedMember();
+  const retried = f.database.authority.runs.listChildren(middleId).find(child => child.lifecycle.state !== "terminal"); assert.ok(retried);
+  const descriptor = f.modules.find(module => module.descriptor.id === retried.envelope.workflow)?.descriptor; assert.ok(descriptor);
+  const ports = testWorkerPorts(f.database, f.clock, { path: f.path, descriptor, poolIndex: 1 });
+  const { workerId } = testWorkerLifetime(f.database, descriptor.id, 1);
+  assert.equal(ports.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId }).state, "applied");
   assert.equal(command("cancel", middleId).state, "applied");
+  const stopping = f.database.authority.runs.get(middleId);
+  assert.ok(stopping !== undefined && stopping.lifecycle.state !== "terminal");
+  assert.equal(stopping.cancelRequested, true);
   projection.ingestAuthority();
-  const stopping = projection.queueSurface(middleId);
-  assert.ok(stopping !== undefined);
-  assert.notDeepEqual(stopping.liveMessage, { state: "present", value: RESUME_AWAITS_RETRIES });
+  const row = projection.queueSurface(middleId);
+  assert.ok(row !== undefined);
+  assert.notDeepEqual(row.liveMessage, { state: "present", value: RESUME_AWAITS_RETRIES });
 });

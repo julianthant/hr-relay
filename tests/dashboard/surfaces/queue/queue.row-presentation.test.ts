@@ -9,6 +9,7 @@ import { isTerminalQueueStatus, QueueSurfaceWireSchema, type QueueSurfaceWire } 
 import type { ActionDescriptorWire } from '../../../../src/models/dashboard/actions.js';
 import { seedMockRuns } from '../../../support/fixtures/dashboard/workflow-mocks/workflow-mock-model.js';
 import { mockQueueSurface } from '../../../support/fixtures/dashboard/workflow-mocks/workflow-queue-model.js';
+import { FIXTURE_DAY_WIRE } from '../../../support/fixtures/dashboard/fixture-day.js';
 
 const run = seedMockRuns().find(candidate => candidate.workflowId === 'person-lookup'); assert(run);
 const base = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
@@ -16,6 +17,7 @@ const absent = { state: 'absent', reason: 'fixture' } as const;
 const live = { state: 'present', value: 'Served live message' } as const;
 const paused = { state: 'paused', expectedVersion: 1 } as const;
 const PARKED_NOTE = 'Open the run to check the write.';
+const RESUME_AWAITS_RETRIES = 'Retried members are still running. Resume when they finish.';
 
 const surfaceWith = (overrides: Record<string, unknown>): QueueSurfaceWire => QueueSurfaceWireSchema.parse({
   ...base, dryRun: false, resolvedInstances: [], warnings: absent, liveMessage: live, pipeline: [], linkedRuns: [],
@@ -148,11 +150,27 @@ it('withholds the parked note only while a withheld action is still served', () 
   for (const key of ['rename', 'bump', 'check-parked-write', 'recheck-write', 'fail-read-back', 'retry-failed-step']) assert.equal(note(key), PARKED_NOTE, key);
 });
 
-it('keeps the served wait reason on a member-bearing row only while its Resume is withheld', () => {
-  const subline = (pauseControl: Record<string, unknown>) =>
-    rowPresentation(surfaceWith({ status: 'queued', pauseControl }), { membersVisible: true }).subline.text;
-  assert.equal(subline({ state: 'paused', expectedVersion: 1 }), live.value);
-  assert.equal(subline({ state: 'pause-pending', expectedVersion: 1 }), live.value);
-  assert.equal(subline({ state: 'paused', expectedVersion: 1, command: 'resume' }), undefined);
-  assert.equal(subline({ state: 'running', expectedVersion: 1, command: 'pause' }), undefined);
+it('renders the wait reason on an operation with inline members while Resume is withheld, then restores Resume', () => {
+  const source = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.surfaceKind === 'operation' && row.memberRunIds.length === 3);
+  assert(source?.surfaceKind === 'operation');
+  const members = FIXTURE_DAY_WIRE.queueSurfaces.filter(row => source.memberRunIds.includes(row.runId));
+  const resume = { key: 'resume', kind: 'command', command: 'resume', expectedVersion: 7, label: 'Resume', intent: 'neutral', icon: 'resume', placement: ['footer'] };
+  const render = (held: boolean) => {
+    const surface = QueueSurfaceWireSchema.parse({ ...source, status: 'queued', endedAt: absent,
+      liveMessage: { state: 'present', value: held ? RESUME_AWAITS_RETRIES : 'Pause recorded. Resume to continue.' },
+      pauseControl: held ? { state: 'paused', expectedVersion: 7 } : { state: 'paused', expectedVersion: 7, command: 'resume' },
+      actions: held ? [] : [resume] });
+    const host = document.createElement('div');
+    host.innerHTML = renderToStaticMarkup(createElement(QueueRow, { surface, members, actionsOf: candidate => candidate.actions,
+      state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set<string>() }, handlers: { onSelect() {} }, workflowLabelOf: () => 'Emergency Contact' }));
+    assert(host.querySelectorAll('tr[data-demo-row-id]').length > 0, 'members render inline');
+    const resumeButton = [...host.querySelectorAll('button')].some(button => button.getAttribute('aria-label') === 'Resume' || button.textContent === 'Resume');
+    return { text: host.textContent ?? '', resumeButton };
+  };
+  const held = render(true);
+  assert.ok(held.text.includes(RESUME_AWAITS_RETRIES));
+  assert.equal(held.resumeButton, false);
+  const restored = render(false);
+  assert.ok(!restored.text.includes(RESUME_AWAITS_RETRIES));
+  assert.equal(restored.resumeButton, true);
 });
