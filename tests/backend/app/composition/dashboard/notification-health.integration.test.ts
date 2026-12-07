@@ -7,7 +7,7 @@ import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { QUEUED_RUN, sequentialIdFactory } from "../../../../support/fixtures/phase1f-run-fixtures.js";
 import { createTrustNotifications } from "../../../../../src/backend/app/composition/dashboard/notifications.js";
 import { describe, expect, it, vi } from "vitest";
-import { createNotificationHealthObserver, readNotificationHealth } from "../../../../../src/backend/app/composition/dashboard/notification-health.js";
+import { createNotificationHealthObserver, readNotificationHealth, type NotificationHealthReading } from "../../../../../src/backend/app/composition/dashboard/notification-health.js";
 import * as authorityInspection from "../../../../../src/backend/storage/sqlite/authority-inspection-off-thread.js";
 import * as backupInspection from "../../../../../src/backend/storage/sqlite/backup-inspection.js";
 import { nativeOrdinaryRecordFromRow } from "../../../../../src/backend/storage/sqlite/native-record-row.js";
@@ -136,35 +136,35 @@ describe("canonical notification producers", () => {
     const f = await fixture();
     try {
       const read = () => readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock });
-      expect((await read()).backupFailed).toBe(false); expect((await read()).integrityFailed).toBe(false);
+      expect((await read()).failedBackups).toHaveLength(0); expect((await read()).integrityFailed).toBe(false);
       const directory = join(f.root, "backups", "authority"); mkdirSync(directory, { recursive: true });
       const backup = new AuthorityBackupService(f.db.backup, { directory }, f.clock);
       await backup.request({ trigger: "schema-migration", requiredGeneration: f.db.getMeta().authorityGeneration });
       const files = readdirSync(directory);
       f.db.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false, occurrence: 0, observedAt: f.clock.now().toISOString(), createdAt: f.clock.now().toISOString(), samples: [] }));
-      expect((await read()).backupFailed).toBe(false); expect(readdirSync(directory)).toEqual(files);
+      expect((await read()).failedBackups).toHaveLength(0); expect(readdirSync(directory)).toEqual(files);
       const backupFile = join(directory, files.find(name => name.endsWith(".sqlite"))!), bytes = readFileSync(backupFile);
       bytes[bytes.length - 1] ^= 0xff; writeFileSync(backupFile, bytes);
-      expect((await read()).backupFailed).toBe(true);
+      expect((await read()).failedBackups).toHaveLength(1);
       bytes[bytes.length - 1] ^= 0xff; writeFileSync(backupFile, bytes);
-      expect((await read()).backupFailed).toBe(false);
+      expect((await read()).failedBackups).toHaveLength(0);
       writeFileSync(`${backupFile}-wal`, Buffer.alloc(4096, 1));
-      expect((await read()).backupFailed).toBe(true);
+      expect((await read()).failedBackups).toHaveLength(1);
       rmSync(`${backupFile}-wal`);
-      expect((await read()).backupFailed).toBe(false);
+      expect((await read()).failedBackups).toHaveLength(0);
       const timelineBackup = `${backupFile}.timeline.db`, timelineBytes = readFileSync(timelineBackup);
       rmSync(timelineBackup);
-      expect((await read()).backupFailed).toBe(true);
+      expect((await read()).failedBackups).toHaveLength(1);
       writeFileSync(timelineBackup, timelineBytes, { mode: 0o600 });
-      expect((await read()).backupFailed).toBe(false);
+      expect((await read()).failedBackups).toHaveLength(0);
       const manifestFile = join(directory, files.find(name => name.endsWith(".manifest.json"))!), manifestText = readFileSync(manifestFile, "utf8");
       const seeded = parseBackupManifestFile(manifestFile);
       writeFileSync(manifestFile, JSON.stringify({ ...seeded, pageCount: seeded.pageCount + 1, verification: { ...seeded.verification, pageCount: seeded.verification.pageCount + 1 } }));
-      expect((await read()).backupFailed).toBe(true);
+      expect((await read()).failedBackups).toHaveLength(1);
       writeFileSync(manifestFile, manifestText);
-      expect((await read()).backupFailed).toBe(false);
+      expect((await read()).failedBackups).toHaveLength(0);
       writeFileSync(join(directory, "corrupt.manifest.json"), "not a manifest");
-      expect((await read()).backupFailed).toBe(true);
+      expect((await read()).failedBackups).toHaveLength(1);
     } finally { await f.close(); }
   });
 
@@ -176,9 +176,10 @@ describe("canonical notification producers", () => {
       const first = join(directory, "first.manifest.json");
       const second = join(directory, "second.manifest.json");
       const ids = sequentialIdFactory("b");
+      const startObserver = () => createTrustNotifications({ admission: syntheticStateRoot(f.root), database: f.db,
+        clock: f.clock, ids, reader: f.reader, stateRoot: f.root });
+      let { observer, inbox } = startObserver();
       const observe = async () => {
-        const { observer, inbox } = createTrustNotifications({ admission: syntheticStateRoot(f.root), database: f.db,
-          clock: f.clock, ids, reader: f.reader, stateRoot: f.root });
         f.clock.advanceWall(60_000);
         await observer.observe();
         return inbox.list("local-operator").find(row => row.title.includes("backup"))?.count;
@@ -190,6 +191,7 @@ describe("canonical notification producers", () => {
       expect(await observe()).toBe(1);
       expect(f.db.authority.notificationHealth.get("backup")?.active).toBe(false);
       writeFileSync(first, "not a manifest");
+      ({ observer, inbox } = startObserver());
       expect(await observe()).toBe(1);
       writeFileSync(second, "another invalid manifest");
       expect(await observe()).toBe(2);
@@ -314,7 +316,7 @@ describe("canonical notification producers", () => {
   it("persists health thresholds and clear/re-enter without treating absent backups or retired outbox as failures", async () => {
     const f = await fixture();
     try {
-      const reading = { freeBytes: 2 * 1024 ** 3, walBytes: 256 * 1024 ** 2, integrityFailed: false, backupFailed: false, leaseExpired: false };
+      const reading: NotificationHealthReading = { freeBytes: 2 * 1024 ** 3, walBytes: 256 * 1024 ** 2, integrityFailed: false, failedBackups: [], leaseExpired: false };
       const observe = () => createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox, read: async () => reading })();
       const transaction = vi.spyOn(f.db, "withAuthorityTransaction");
       try {
@@ -324,7 +326,7 @@ describe("canonical notification producers", () => {
       expect(f.inbox.list("local-operator")).toEqual([]);
       f.clock.advanceWall(60_000); reading.walBytes += 1; await observe(); expect(f.inbox.list("local-operator")).toEqual([]);
       f.clock.advanceWall(60_000); reading.walBytes += 1; await observe(); expect(f.inbox.list("local-operator")).toHaveLength(1);
-      f.clock.advanceWall(60_000); reading.freeBytes = 1024 ** 3 - 1; reading.integrityFailed = true; reading.backupFailed = true; reading.leaseExpired = true; await observe();
+      f.clock.advanceWall(60_000); reading.freeBytes = 1024 ** 3 - 1; reading.integrityFailed = true; reading.failedBackups = ["failed.manifest.json"]; reading.leaseExpired = true; await observe();
       expect(f.inbox.list("local-operator")).toHaveLength(5);
       f.clock.advanceWall(60_000); reading.freeBytes = 1024 ** 3; await observe();
       f.clock.advanceWall(60_000); reading.freeBytes -= 1; await observe();
@@ -366,7 +368,7 @@ describe("backup inspection off the main thread", () => {
       await new Promise(resolve => setTimeout(resolve, 5));
       expect(settled()).toBe(false);
       inspections.held[0].settle("inspect");
-      expect((await reading).backupFailed).toBe(false);
+      expect((await reading).failedBackups).toHaveLength(0);
     } finally { inspections.restore(); await f.close(); }
   });
 
@@ -390,7 +392,7 @@ describe("backup inspection off the main thread", () => {
       const again = read();
       await vi.waitFor(() => expect(inspections.held).toHaveLength(2));
       inspections.held[1].settle("inspect");
-      expect((await again).backupFailed).toBe(false);
+      expect((await again).failedBackups).toHaveLength(0);
     } finally { inspections.restore(); await f.close(); }
   });
 
@@ -403,15 +405,15 @@ describe("backup inspection off the main thread", () => {
       const first = read();
       await vi.waitFor(() => expect(inspections.held).toHaveLength(1));
       inspections.held[0].settle(Object.assign(new Error("backup contents refused"), { code: "authority-inspection-integrity-failed" }));
-      expect((await first).backupFailed).toBe(true);
-      expect((await read()).backupFailed).toBe(true);
+      expect((await first).failedBackups).toHaveLength(1);
+      expect((await read()).failedBackups).toHaveLength(1);
       expect(inspections.held).toHaveLength(1);
       const manifest = `${inspections.held[0].path}.manifest.json`;
       writeFileSync(manifest, readFileSync(manifest));
       const changed = read();
       await vi.waitFor(() => expect(inspections.held).toHaveLength(2));
       inspections.held[1].settle("inspect");
-      expect((await changed).backupFailed).toBe(false);
+      expect((await changed).failedBackups).toHaveLength(0);
     } finally { inspections.restore(); await f.close(); }
   });
 
@@ -446,8 +448,8 @@ describe("backup inspection off the main thread", () => {
       if (changedFile === "authority database") {
         const bytes = readFileSync(path); bytes[bytes.length - 1] ^= 1; writeFileSync(path, bytes);
       }
-      expect((await first).backupFailed).toBe(true);
-      expect((await read()).backupFailed).toBe(true);
+      expect((await first).failedBackups).toHaveLength(1);
+      expect((await read()).failedBackups).toHaveLength(1);
       expect(inspections.held).toHaveLength(1);
     } finally { inspections.restore(); await f.close(); }
   });
