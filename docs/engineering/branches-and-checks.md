@@ -46,9 +46,9 @@ architecture shards and the integration shards `scripts/test/affected-tests.ts` 
 eight five-minute shards). Task pushes run all four smoke lanes when changes match the dashboard,
 selected BFF routes and stream handling, or smoke tests, fixtures, helpers and build configuration.
 Full runs always select all four lanes. Non-Task drafts keep plan, static, privacy and selected unit
-shards. Path filters may omit unit and architecture suites, including all suites for Markdown-only
-changes. The `development` result verifies successful selected shards, exactly skipped omitted work
-and all mandatory checks.
+shards. On task pushes, changes to `AGENTS.md` or `CLAUDE.md` select both architecture shards.
+Other Markdown-only changes skip the test suites. The `development` result verifies successful
+selected shards, exactly skipped omitted work and all mandatory checks.
 
 Task pushes and non-Task development pull requests also run the `docs` job: `npm run docs:check`
 lints `README.md` and `docs/**/*.md` and checks their relative links. The `development` result
