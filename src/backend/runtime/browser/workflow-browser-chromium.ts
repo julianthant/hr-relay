@@ -14,7 +14,7 @@ import type { DuoSigningSource } from "../../storage/configuration/duo-signing.j
 import { assertFastDuoReady, browserSignInFingerprint, DuoProvisioningError } from "./browser-session-factory.js";
 import { deleteOwnedExtension, stageFastDuoExtension } from "./fast-duo-extension.js";
 import {
-  closeContextWithProof, createNativeBrowserProbe, DEFAULT_BROWSER_LAUNCHER,
+  ChromiumSpawnRefusedError, closeContextWithProof, createNativeBrowserProbe, DEFAULT_BROWSER_LAUNCHER,
   observeContextLifecycle, type BrowserDeadlineScheduler, type OwnedBrowserProcess,
 } from "./native-browser.js";
 import { fitNativeWindow } from "./native-viewport.js";
@@ -155,7 +155,8 @@ async function openChromium(options: Options, state: LaunchState) {
     if (process === undefined || pipe === undefined) throw new Error("Shared Chromium ownership is unavailable");
     custody.opened();
   } catch (error) {
-    if (launched && (process?.exited() !== true || context !== undefined)) refuseLaunch(custody, error, process === undefined ? undefined
+    const spawnRefused = process === undefined && error instanceof ChromiumSpawnRefusedError;
+    if (launched && (context !== undefined || (!spawnRefused && process?.exited() !== true))) refuseLaunch(custody, error, process === undefined ? undefined
       : chromiumCloser(options, state, { process, context }, "uncertain"));
     custody.closing();
     custody.closed();

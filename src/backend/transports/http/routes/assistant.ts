@@ -22,7 +22,6 @@ async function readInput(request: Request, maxBytes = 20_000): Promise<unknown> 
   } finally { try { await reader.cancel(); } finally { reader.releaseLock(); } }
 }
 
-/** Reads a raw upload with a real byte counter; overflow and abort cancel the stream before more is buffered. */
 async function readUpload(request: Request, maxBytes: number, signal: AbortSignal): Promise<Uint8Array> {
   const reader = request.body?.getReader();
   if (reader === undefined) return new Uint8Array();
@@ -99,11 +98,11 @@ export function registerAssistantRoutes(app: DashboardApp, service: AssistantSer
       return c.json(AssistantHistoryWireSchema.parse(service.historyView()));
     } catch { return c.json(wireError(...HISTORY_UNAVAILABLE), 503); }
   });
-  app.get("/api/v1/assistant/conversations/:conversationId", c => {
+  app.get("/api/v1/assistant/conversations/:conversationId", async c => {
     c.header("Cache-Control", "no-store");
     try {
       if (service?.conversation === undefined) return c.json(wireError(...HISTORY_UNAVAILABLE), 503);
-      const view = service.conversation(c.req.param("conversationId"));
+      const view = await service.conversation(c.req.param("conversationId"), c.req.raw.signal);
       return view === undefined ? c.json(wireError("ASSISTANT_CONVERSATION_STALE", ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE, false), 404)
         : c.json(AssistantM1ConversationWireSchema.parse(view));
     } catch { return c.json(wireError(...HISTORY_UNAVAILABLE), 503); }
@@ -118,7 +117,6 @@ export function registerAssistantRoutes(app: DashboardApp, service: AssistantSer
       return c.json(AssistantHistoryResultSchema.parse(service.history(input)));
     } catch { return c.json(wireError(...HISTORY_UNAVAILABLE), 503); }
   });
-  // Upload bytes use the file media type; Host/Origin admission still applies before any byte is read.
   app.use("/api/v1/assistant/conversations/:conversationId/attachments", operatorOpaqueIngressGuard);
   app.post("/api/v1/assistant/conversations/:conversationId/attachments", async c => {
     c.header("Cache-Control", "no-store");

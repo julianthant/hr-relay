@@ -349,7 +349,7 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
 
         for (const turn of scenario.turns) {
           if (turn.advanceEpoch === true) epoch++;
-          const view = service.conversation(conversationId);
+          const view = await service.conversation(conversationId);
           assert.ok(view);
           if (turn.changePlan) proposals.knobs.configFingerprint = "f".repeat(64);
           proposals.knobs.failure = turn.preflightFailure ?? scenario.guard?.failure;
