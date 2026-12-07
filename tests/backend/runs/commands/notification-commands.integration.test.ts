@@ -57,15 +57,13 @@ describe("clearing notifications", () => {
     assert.deepEqual(listed(database), [id]);
   });
 
-  it("refuses to clear a notice still waiting on the operator and keeps its state and count", async () => {
+  it("clears a storage notice whose problem is still active", async () => {
     const { database, kernel } = await harness();
     const standing = randomUUID();
     database.authority.notifications.create(record({ notificationId: standing, dedupeFingerprint: "3".repeat(64), trigger: "storage", title: "Storage needs attention", count: 4, links: [{ kind: "storage", diagnosticFingerprint: "d".repeat(64) }] }));
-    const before = database.authority.notifications.get(standing);
-    const refused = kernel.execute(one(standing));
-    assert.equal(refused.state, "rejected");
-    if (refused.state === "rejected") assert.equal(refused.code, "policy-refused");
-    assert.deepEqual(database.authority.notifications.get(standing), before);
+    assert.equal(kernel.execute(one(standing)).state, "applied");
+    assert.equal(database.authority.notifications.get(standing)?.count, 4);
+    assert.deepEqual(listed(database), []);
   });
 
   it("keeps a recovery notice standing while its command is unsettled, and clears it once settled", async () => {
@@ -87,33 +85,21 @@ describe("clearing notifications", () => {
   it.each([
     { trigger: "gate-waiting",
       event: { kind: "gate-opened", runId: UUID_2, workflowId: "person-lookup", gateId: "approval" },
-      same: { state: "parked-gate", gateId: "approval", parkedAt: NOW, resumeAt: "approval" },
-      other: { state: "parked-gate", gateId: "review", parkedAt: LATER, resumeAt: "review" } },
+      held: { state: "parked-gate", gateId: "approval", parkedAt: NOW, resumeAt: "approval" } },
     { trigger: "write-parked",
       event: { kind: "write-parked", runId: UUID_2, workflowId: "person-lookup", writeIntentId: "33333333-3333-4333-8333-333333333333" },
-      same: { state: "parked-write", writeIntentId: "33333333-3333-4333-8333-333333333333", intentGeneration: 1, parkedAt: NOW, code: "unknown", message: "Synthetic unknown write" },
-      other: { state: "parked-write", writeIntentId: "44444444-4444-4444-8444-444444444444", intentGeneration: 1, parkedAt: LATER, code: "unknown", message: "Synthetic unknown write" } },
-  ])("refuses a $trigger notice while the run holds what it names, and clears it once handled or held elsewhere", async ({ event, same, other }) => {
-    let lifecycle: unknown = same;
-    const { database, kernel } = await harness(repositories => ({ ...repositories, runs: { ...repositories.runs,
-      get: () => RunRecordSchema.parse({ ...personLookupQueuedRun({ runId: UUID_2 }), lifecycle }) } }));
+      held: { state: "parked-write", writeIntentId: "33333333-3333-4333-8333-333333333333", intentGeneration: 1, parkedAt: NOW, code: "unknown", message: "Synthetic unknown write" } },
+  ])("clears a $trigger notice while the run still holds what it names, leaving the run as it was", async ({ event, held }) => {
+    const run = RunRecordSchema.parse({ ...personLookupQueuedRun({ runId: UUID_2 }), lifecycle: held });
+    const { database, kernel } = await harness(repositories => ({ ...repositories, runs: { ...repositories.runs, get: () => run } }));
     const projection = projectNotificationTrigger(event);
     const id = randomUUID();
     database.authority.notifications.create(record({ ...projection, notificationId: id }));
     database.withAuthorityTransaction(repositories => repositories.notificationPublications.create({ sourceId: HASH_C, actorId: ACTOR,
       notificationId: id, event, occurredAt: NOW, createdAt: NOW, adopted: false }));
-    const refused = kernel.execute(one(id));
-    assert.equal(refused.state, "rejected");
-    if (refused.state === "rejected") assert.equal(refused.code, "policy-refused");
-    lifecycle = other;
-    assert.equal(kernel.execute(one(id)).state, "applied", "the run holds another one; this one is handled");
-    const folded = database.withAuthorityTransaction(repositories => repositories.notifications.fold({ actorId: ACTOR, dedupeFingerprint: projection.dedupeFingerprint,
-      seenAt: LATER, title: projection.title, summary: projection.summary })).notification;
-    lifecycle = same;
-    assert.equal(kernel.execute(one(id, folded.version)).state, "rejected");
-    lifecycle = { state: "queued" };
-    assert.equal(kernel.execute(one(id, folded.version)).state, "applied", "handled");
+    assert.equal(kernel.execute(one(id)).state, "applied");
     assert.deepEqual(listed(database), []);
+    assert.deepEqual(run.lifecycle, held);
   });
 
   it("clears a whole group in one command, or none of it when one member stands or moved", async () => {
@@ -121,7 +107,10 @@ describe("clearing notifications", () => {
     const [a, b, standing] = [randomUUID(), randomUUID(), randomUUID()];
     database.authority.notifications.create(record({ notificationId: a, dedupeFingerprint: "8".repeat(64) }));
     database.authority.notifications.create(record({ notificationId: b, dedupeFingerprint: "9".repeat(64), status: "read" }));
-    database.authority.notifications.create(record({ notificationId: standing, dedupeFingerprint: "3".repeat(64), trigger: "storage", title: "Storage needs attention", links: [{ kind: "storage", diagnosticFingerprint: "d".repeat(64) }] }));
+    const pending = { ...command("notification-read", 1), target: { notificationId: randomUUID(), actorId: ACTOR, expectedVersion: 1 } };
+    database.authority.commands.insert(pending);
+    database.authority.notifications.create(record({ notificationId: standing, dedupeFingerprint: "3".repeat(64), trigger: "command", title: "Command needs attention",
+      summary: "The result of this command is unknown", links: [{ kind: "recovery", commandId: pending.commandId }] }));
     const before = [a, b, standing].map(id => database.authority.notifications.get(id));
     const withStanding = kernel.execute(clear([[a, 1], [b, 1], [standing, 1]]));
     assert.equal(withStanding.state, "rejected");

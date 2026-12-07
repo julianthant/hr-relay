@@ -39,7 +39,7 @@ export function executeNotification(
       if (current.clearedAt !== undefined || current.version !== member.expectedVersion) {
         reject(request, "invalid-state", `notification ${member.notificationId} changed; reload the inbox`);
       }
-      if (notificationStanding(current, sources)) reject(request, "policy-refused", "this notice still waits on you; handle it before clearing it");
+      if (current.trigger === "command" && notificationStanding(current, sources)) reject(request, "policy-refused", "the result of this command is still unknown; check it before clearing this notice");
       return current;
     });
     const changes = rows.map(row => applyNotificationState(repositories, row, "clear", now));
