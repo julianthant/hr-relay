@@ -168,6 +168,35 @@ describe("canonical notification producers", () => {
     } finally { await f.close(); }
   });
 
+  it("records one notice occurrence for each failing backup across health passes", async () => {
+    const f = await fixture();
+    try {
+      const directory = join(f.root, "backups", "authority");
+      mkdirSync(directory, { recursive: true });
+      const first = join(directory, "first.manifest.json");
+      const second = join(directory, "second.manifest.json");
+      const ids = sequentialIdFactory("b");
+      const observe = async () => {
+        const { observer, inbox } = createTrustNotifications({ admission: syntheticStateRoot(f.root), database: f.db,
+          clock: f.clock, ids, reader: f.reader, stateRoot: f.root });
+        f.clock.advanceWall(60_000);
+        await observer.observe();
+        return inbox.list("local-operator").find(row => row.title.includes("backup"))?.count;
+      };
+      writeFileSync(first, "not a manifest");
+      expect(await observe()).toBe(1);
+      expect(await observe()).toBe(1);
+      rmSync(first);
+      expect(await observe()).toBe(1);
+      expect(f.db.authority.notificationHealth.get("backup")?.active).toBe(false);
+      writeFileSync(first, "not a manifest");
+      expect(await observe()).toBe(1);
+      writeFileSync(second, "another invalid manifest");
+      expect(await observe()).toBe(2);
+      expect(await observe()).toBe(2);
+    } finally { await f.close(); }
+  });
+
   it("inspects the store once while its change key is unchanged and again after a write", async () => {
     const f = await fixture();
     const inspect = vi.spyOn(authorityInspection, "inspectAuthorityOffThread");
