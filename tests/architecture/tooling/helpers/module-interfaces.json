@@ -1292,6 +1292,7 @@
       "private": ["src/backend/storage/sqlite/delegation-retry-lineage.ts"],
       "privateImporters": [
         "src/backend/runs/commands/command-kernel.ts",
+        "src/backend/runs/commands/run-lifecycle-commands.ts",
         "src/backend/runs/lifecycle/delegation-admission.ts",
         "src/backend/runs/lifecycle/ocr-review-authority.ts",
         "src/backend/runs/lifecycle/run-record-service.ts",

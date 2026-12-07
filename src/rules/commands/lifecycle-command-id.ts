@@ -2,7 +2,6 @@ import { canonicalJsonStringify } from "../validation/canonical-json.js";
 import { CommandIdSchema } from "../identity/ids.js";
 import { sha256Hex } from "../validation/sha256.js";
 
-/** Browser-safe deterministic identity for nested lifecycle commands. */
 export function lifecycleCommandId(operation: string, identity: unknown) {
   const hash = sha256Hex(`hrauto:worker-lifecycle:v1\0${operation}\0${canonicalJsonStringify(identity)}`);
   return CommandIdSchema.parse(`${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`);
@@ -14,4 +13,23 @@ export function delegationInvocationCommandId(identity: Readonly<{ runId: string
   return revision === undefined ? lifecycleCommandId("delegation-invocation", { runId,attempt,nodeId })
     : lifecycleCommandId("delegation-invocation-revision", { runId,attempt,nodeId, previousInvocationCommandId: revision.previousInvocationCommandId,
       refreshCommandId: revision.refreshCommandId, settlementCommandId: revision.settlementCommandId });
+}
+
+type StopTreeRun = Readonly<{ envelope: Readonly<{ runId: string; parent?: Readonly<{ runId: string }> | undefined }> }>;
+
+export function descendantPauseCommandId(rootPauseCommandId: string, runId: string) {
+  return lifecycleCommandId("descendant-pause", { rootPauseCommandId, runId });
+}
+
+export function stopPauseCommandId(rootPause: (rootRunId: string) => string, run: StopTreeRun, read: (runId: string) => StopTreeRun | undefined) {
+  const seen = new Set([run.envelope.runId]);
+  let root = run;
+  for (let parent = root.envelope.parent; parent !== undefined; parent = root.envelope.parent) {
+    const next = read(parent.runId);
+    if (next === undefined || seen.has(parent.runId)) throw new Error(`stop-pause-parent-unavailable: ${parent.runId}`);
+    seen.add(parent.runId);
+    root = next;
+  }
+  const rootPauseCommandId = rootPause(root.envelope.runId);
+  return root === run ? rootPauseCommandId : descendantPauseCommandId(rootPauseCommandId, run.envelope.runId);
 }

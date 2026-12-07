@@ -145,7 +145,7 @@ describe("write fence claim admission", () => {
     const { run, claim } = claimRunning(h.database, h.clock);
     const ownerCheck = new WorkerControlRefusal("worker-execution-lost");
     const database = new Proxy(h.database, { get: (target, key) => {
-      if (key === "assertCurrentExecution") return () => { throw ownerCheck; };
+      if (key === "runLifecycle") return { ...target.runLifecycle, assertCurrentExecution: () => { throw ownerCheck; } };
       const value: unknown = Reflect.get(target, key);
       return typeof value === "function" ? value.bind(target) as unknown : value;
     } });
