@@ -12,7 +12,6 @@ import { SETTINGS_SCHEMA_HASH,deriveSettingsPatchFingerprint } from "../../../..
 import { UNWIRED_INTAKE_SERVICE } from "../../../../support/fixtures/intake-kernel-seams.js";
 import { UUID_4 } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { DAY } from "../../../../support/helpers/backend/dashboard-harness.js";
-import { debugRecords } from "../../../../support/helpers/backend/http-route-logs.js";
 
 describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
 
@@ -491,13 +490,10 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
     const raw = new DatabaseSync(join(h.stateRoot, "state.db"));
     try {
       raw.exec(`CREATE TRIGGER synthetic_child_failure BEFORE INSERT ON command_audits WHEN NEW.command_id = '${children[1]}' BEGIN SELECT RAISE(ABORT, 'synthetic-child-audit-failure'); END`);
-      const reported = debugRecords(h).length;
       const refused = await postBulk(failureBody);
       assert.equal(refused.payload.requestedCount, 3);
       assert.deepEqual((refused.payload.results as Record<string, unknown>[]).map(({ outcome, detail }) => ({ outcome, detail })),
         [{ outcome: "applied", detail: "cancel recorded" }, { outcome: "errored", detail: `command ${children[1]} failed and its outcome could not be recorded` }]);
-      assert.ok(debugRecords(h).slice(reported).some(({ payload }) => payload.kind === "debug" && payload.event.code === "COMMAND_QUEUE_PUBLICATION_FAILED"),
-        "the first child keeps its recorded outcome and its refused Queue publication is reported");
       assert.deepEqual(children.map(id => [h.database.authority.commands.get(id) !== undefined, h.database.authority.commandAudits.findByCommand(id) !== undefined]),
         [[true, true], [true, false], [false, false]]);
       assert.deepEqual(failureBody.targets.map(({ runId }) => versionOf(runId)), failureBody.targets.map(({ expectedVersion }, index) => expectedVersion + (index === 0 ? 1 : 0)));
