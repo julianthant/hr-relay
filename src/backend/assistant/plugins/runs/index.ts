@@ -8,7 +8,7 @@ import { ErrorCodeSchema, WorkflowIdSchema } from "../../../../rules/identity/id
 import { JsonValueSchema } from "../../../../rules/validation/canonical-json.js";
 import { AssistantToolRefusal, referenceSchema, type AssistantPlugin, type AssistantToolContext } from "../plugin.js";
 import type { AssistantPluginDeps } from "../registry.js";
-import { RunStepStateSchema } from "../../../../models/dashboard/run-detail/timeline.js";
+import { RunStepStateSchema } from "../../../../models/dashboard/primitives.js";
 import { OperatorGateResolutionSchema } from "../../../../models/workflow/gates.js";
 import { RunReceiptResultSchema } from "../../../../models/trust/evidence.js";
 import { TerminalNotRunReasonSchema as SpanNotRunReasonSchema } from "../../../../models/run/result.js";

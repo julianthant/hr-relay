@@ -9,7 +9,7 @@ import { StartPlanRequestSchema, StartPlanWireSchema } from "../start-plan.js";
 import { AssistantAcceptedTurnSchema, AssistantApprovalModeSchema } from "./edits.js";
 import { ReplyLabelSchema } from "./shared.js";
 
-export const AssistantRunActionSchema = z.enum(["pause", "resume", "cancel"]);
+import { AssistantRunActionSchema } from "../../run/lifecycle-command.js";
 
 /** At most this many rows in one proposal or session. */
 export const ASSISTANT_START_ROWS_MAX = 20;

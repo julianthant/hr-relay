@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID, PositiveIntSchema, RunIdSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { AssistantRunActionSchema } from "../../../models/dashboard/assistant/proposals.js";
+import { AssistantRunActionSchema } from "../../../models/run/lifecycle-command.js";
 
 export const ASSISTANT_CHAIN_SCHEMA_VERSION = 50;
 const MAX_STEPS = 5;

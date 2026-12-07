@@ -7,3 +7,4 @@ export const RunLifecycleOperationSchema = z.enum([
   "requeue", "retry", "recover", "delete", "purge", "clear-history",
 ]);
 export const BasicRunCommandKindSchema = z.enum(["retry", "pause", "resume", "cancel", "bump"]);
+export const AssistantRunActionSchema = BasicRunCommandKindSchema.extract(["pause", "resume", "cancel"]);

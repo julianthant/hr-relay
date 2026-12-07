@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import {
   ASSISTANT_FAILURES, ASSISTANT_HISTORY_BODY_MAX_BYTES, ASSISTANT_HISTORY_METADATA_MAX_UNITS, AssistantModelPreferenceViewSchema, type AssistantM1ConversationWire, type AssistantFailureCode,
-  type AssistantHistoryOperation, type AssistantHistoryResult, type AssistantRunWatchEvent, type AssistantHistoryView, type AssistantModelPreferenceView, type AssistantReceipt,
+  AssistantMessageRoleSchema, type AssistantHistoryOperation, type AssistantHistoryResult, type AssistantRunWatchEvent, type AssistantHistoryView, type AssistantModelPreferenceView, type AssistantReceipt,
 } from '../../../models/dashboard/assistant.js';
 import { deriveStableUuid } from '../../../rules/identity/stable-uuid.js';
 import { systemClock } from '../../../rules/time/clock.js';
@@ -11,7 +11,6 @@ import type { HubChat, HubChatsPort } from '../shell/hub-shell-model.js';
 import { assistantNeeds } from '../shell/assistant-launcher-model.js';
 import type { AssistantMessage, AssistantState } from './assistant-model.js';
 import { replyText } from './assistant-reply-parts-model.js';
-import { AssistantMessageRoleSchema } from "../../../models/dashboard/assistant/edits.js";
 /** The stored caption of a card from before typed yes; restored history shows that the card is gone instead. */
 export const ASSISTANT_PROPOSAL_CAPTION = 'Review this proposal. No action has been applied.';
 const RESTORED_PROPOSAL = 'This earlier request is no longer available. Ask again.';

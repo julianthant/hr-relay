@@ -67,7 +67,7 @@ describe("span wire leaf parity with the domain vocabulary", () => {
       SpanEventWireSchema.parse({ ...QUEUED, resolvedInstance: { [system]: "prod" } });
     }
     for (const cause of RequeueCauseSchema.options) {
-      SpanEventWireSchema.parse({ t: "run.requeued", kind: "run", ...BASE, ...RUN_IDENTITY, cause, nextAttempt: 2 });
+      SpanEventWireSchema.parse({ t: "run.requeued", ...BASE, ...RUN_IDENTITY, cause, nextAttempt: 2 });
     }
     for (const outcome of SpanOutcomeWireSchema.options) {
       const event = { t: "span.ended", kind: "task", ts: BASE.ts, workflow: BASE.workflow, ...RUN_IDENTITY, outcome };

@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { IsoInstantSchema, LocalDateSchema, RunIdSchema } from "../../rules/identity/ids.js";
 import { ActionConfirmWireSchema } from "./actions.js";
-import { IdentityApprovalChoiceSchema } from "../../rules/separations/identity-approval.js";
+import { IdentityApprovalChoiceSchema } from "../workflows/separations/identity-approval-choice.js";
 
 export const RunDecisionTypeSchema = z.enum([
   "identity-mismatch", "pick-person", "pick-row", "review-before-write",

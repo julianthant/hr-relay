@@ -64,7 +64,7 @@ const SeparationPlanResolutionSchema = z.discriminatedUnion("state", [
 type SeparationPlanResolution = z.infer<typeof SeparationPlanResolutionSchema>;
 
 /** Where a reconciled date came from — the wording a Kuali comment names as its authority. */
-const SeparationDateSourceSchema = z.enum(["kronos-timesheet", "operator"]);
+export const SeparationDateSourceSchema = z.enum(["kronos-timesheet", "operator"]);
 type SeparationDateSource = z.infer<typeof SeparationDateSourceSchema>;
 
 export const ReconciledSeparationDatesSchema = z.strictObject({

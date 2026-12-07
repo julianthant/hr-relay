@@ -33,8 +33,8 @@ import {
   RowRevisionSchema,
   RunAppVersionSchema,
   RunDetailSectionSchema,
+  RunStepStateSchema,
 } from "./primitives.js";
-import { RunStepStateSchema } from "./run-detail/timeline.js";
 import { RunPrioritySchema } from "../run/envelope.js";
 import { RunOutcomeToneSchema } from "../workflow/presentation.js";
 import { RuntimeInstanceSchema } from "../config/instance.js";

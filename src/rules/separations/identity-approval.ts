@@ -9,14 +9,7 @@ import {
 } from "./identity-evidence.js";
 import type { IdentityEvidencePacket } from "./identity-evidence.js";
 import { NameSimilarityTierSchema } from "../matching/name-match.js";
-export const IdentityApprovalChoiceSchema = z.enum([
-  /** The EID the run checked — the document's own, or the one it was given. */
-  "checked",
-  /** The EID the document's NAME resolves to, when that is a different person. */
-  "name-search",
-  /** Another EID the packet SHOWED. */
-  "manual",
-]);
+import { IdentityApprovalChoiceSchema } from "../../models/workflows/separations/identity-approval-choice.js";
 type IdentityApprovalChoice = z.infer<typeof IdentityApprovalChoiceSchema>;
 
 export const IdentityApprovalResultSchema = z.discriminatedUnion("decision", [

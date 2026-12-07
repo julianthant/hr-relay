@@ -21,7 +21,6 @@ import { personLookupDescriptor } from "../../../support/helpers/registered-work
 import { doctorAuthorityStorage } from "../../../../src/backend/storage/sqlite/storage-doctor.js";
 import { boundProfileAdmission } from "../../../support/helpers/admission-fixture.js";
 import { RunLifecycleOperationSchema as RunLifecycleCommandOperationSchema } from "../../../../src/models/run/lifecycle-command.js";
-
 const {fixture, created, runningRun, failureTerminalRequest, parkedWriteIntent, raceConnection, closeRaceConnections, cleanup } = createRunRecordServiceTestWorld();
 
 afterEach(cleanup);

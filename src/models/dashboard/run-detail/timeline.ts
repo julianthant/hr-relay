@@ -11,7 +11,7 @@ import {
 import { TimelineCategoryKeySchema } from "../../workflow/presentation.js";
 import { TerminalNotRunReasonSchema as SpanNotRunReasonSchema } from "../../run/result.js";
 
-export const RunStepStateSchema = z.enum(["pending", "active", "done", "failed", "blocked", "cancelled", "skipped"]);
+import { RunStepStateSchema } from "../primitives.js";
 
 /** The closed `not-run` reasons a conditional node can record — the SAME vocabulary the durable result uses; the timeline never invents a third value. */
 export const TimelineNotRunReasonSchema = SpanNotRunReasonSchema;

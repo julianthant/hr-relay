@@ -18,7 +18,7 @@ import type { AssistantPluginDeps } from "./plugins/registry.js";
 import type { AssistantReferenceTable } from "./references.js";
 import { assistantFailurePart, assistantSessionPart } from "./replies.js";
 import { assistantProposalParts, type AssistantTypedProposals } from "./typed-proposals.js";
-import { AssistantRunActionSchema } from "../../models/dashboard/assistant/proposals.js";
+import { AssistantRunActionSchema } from "../../models/run/lifecycle-command.js";
 const text = z.string().min(1).max(400);
 const workflow = z.string().min(1).max(80);
 const staticEntries = z.array(text).min(1).max(20);
