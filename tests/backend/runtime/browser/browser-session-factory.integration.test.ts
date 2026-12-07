@@ -1,28 +1,23 @@
 import { BrowserProfileStillClosingError, BrowserSessionClosureUnprovedError } from "../../../../src/workflow-kit/session.js";
 import { mockBrowserRootPort } from "../../../support/helpers/browser/browser-roots.js";
 import { fixtureDuoSigningSource, fixtureWorkflowWorker } from "../../../support/helpers/browser/duo-signing.js";
-import { createBrowserSessionFactoryFixtures } from "../../../support/helpers/browser/session-factory-fixtures.js";
+import { createBrowserSessionFactoryFixtures, ucpathSessionFactoryInput } from "../../../support/helpers/browser/session-factory-fixtures.js";
 import { BrowserLoginError } from "../../../../src/backend/systems/browser-shared/login-contract.js";
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import assert from "node:assert/strict";
-import { PNG } from "pngjs";
 import { chmodSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join,resolve as resolvePath } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { tsImport } from "tsx/esm/api";
-import { beforeEach, describe,it } from "vitest";
+import { beforeEach, describe, it } from "vitest";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
-import { FullPageCaptureRestoreError } from "../../../../src/backend/runtime/browser/full-page-capture.js";
 import { applicationDataWorkspace,rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { assertFastDuoReady, BrowserProfileAdmissionSchema, browserSignInFingerprint, DuoProvisioningError, PlaywrightWorkerSessionFactory, ProfileCustodyUnavailableError, workerProfileDirectory, type BrowserDeadlineScheduler } from "../../../../src/backend/runtime/browser/browser-session-factory.js";
-import type {
-AuthenticatedApplicationEvidence, SystemLoginContext
-} from "../../../../src/backend/systems/browser-shared/login-contract.js";
+import type { AuthenticatedApplicationEvidence } from "../../../../src/backend/systems/browser-shared/login-contract.js";
 import type { Config } from "../../../../src/models/config/schema.js";
-import { FingerprintSchema,WorkerIdSchema,WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
+import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
-import { fixtureDuoCeremonyGate } from "../../../support/helpers/duo-ceremony-fixtures.js";
 import { protectedSecretSource } from "../../../support/helpers/protected-secret-source.js";
 import { workerSessionDiagnostics } from "../../../../src/backend/app/composition/worker-compose.js";
 import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
@@ -30,12 +25,9 @@ import { fillDiagnosticBudget } from "../../../support/helpers/backend/full-diag
 import { foundationFixture } from "../../../support/helpers/database-foundation/fixtures.js";
 
 const CLOCK = manualClock(new Date("2026-08-03T09:00:00.000Z"));
-const WORKER_ID = WorkerIdSchema.parse("person-lookup-worker-1");
-const FINGERPRINT = FingerprintSchema.parse("ab".repeat(32));
 const OTHER_FINGERPRINT = FingerprintSchema.parse("cd".repeat(32));
 const SESSION_ID = "00000000-0000-4000-8000-000000000001";
 
-/** Fires every scheduled deadline immediately, so the close-proof bound is real. */
 const IMMEDIATE_SCHEDULER: BrowserDeadlineScheduler = {
   schedule: (_deadline, onDeadline) => {
     const handle = setTimeout(onDeadline, 0);
@@ -50,30 +42,11 @@ const NEVER_SCHEDULER: BrowserDeadlineScheduler = {
 const { fakePage, verifierFor, fakeLauncher, recordingBindings, withTempRuntime, factoryFor } =
   createBrowserSessionFactoryFixtures(CLOCK, SESSION_ID, NEVER_SCHEDULER);
 
-const WORKFLOW_ID = WorkflowIdSchema.parse("person-lookup");
-
-const OPEN_INPUT_BASE = {
-  workerId: WORKER_ID,
-  workflowId: WORKFLOW_ID,
-  system: "ucpath",
-  instance: "prod",
-  configFingerprint: FINGERPRINT,
-  acceptDownloads: false,
-  exclusive: false,
-  signal: new AbortController().signal,
-} as const;
-let OPEN_INPUT: typeof OPEN_INPUT_BASE & { readonly duoCeremony: SystemLoginContext["duoCeremony"] };
+let OPEN_INPUT: ReturnType<typeof ucpathSessionFactoryInput>;
 beforeEach(() => {
-  let ceremony: ReturnType<typeof fixtureDuoCeremonyGate> | undefined;
-  OPEN_INPUT = { ...OPEN_INPUT_BASE, duoCeremony: {
-    async withCeremony(run) {
-      const gate = await (ceremony ??= fixtureDuoCeremonyGate("ucpath", WORKER_ID, CLOCK));
-      return gate.withCeremony(run);
-    },
-  } };
+  OPEN_INPUT = ucpathSessionFactoryInput(CLOCK);
 });
 
-// Browser and Duo broker closure failures arrive joined; match the exact underlying cause.
 const closureCause = (pattern: RegExp) => (error: unknown): boolean => error instanceof BrowserSessionClosureUnprovedError
   && error.errors.some(cause => cause instanceof Error && pattern.test(cause.message));
 
@@ -114,7 +87,7 @@ describe("worker browser session factory", () => {
         assertCurrent: () => undefined,
       admitProfile: async input => { profileAdmissions++; return BrowserProfileAdmissionSchema.parse({ ...input, profileRevision: 1, resetRequired: true }); },
         bindings: { ucpath: { ...binding, login: async () => { logins++; throw new Error("probe must not log in"); } } }, launcher: native.launcher });
-      await factory.probeProfile({ workerId: WORKER_ID, system: "ucpath", signal: new AbortController().signal });
+      await factory.probeProfile({ workerId: OPEN_INPUT.workerId, system: "ucpath", signal: new AbortController().signal });
       assert.equal(native.launches().length, 1); assert.equal(native.contextClosed(), true);
       assert.equal(profileAdmissions, 0); assert.equal(secretReads, 0); assert.equal(logins, 0);
       assert.equal(existsSync(workerProfileDirectory({ profileRoot: config.paths.browserProfileRoot, slotOrdinal: 1, system: "ucpath" })), true);
@@ -150,7 +123,6 @@ describe("worker browser session factory", () => {
     });
   });
   it("derives every profile segment from the isolation contract and an absolute root", () => {
-    // Assert production path derivation as a string; never create or remove a real runtime profile root.
     const production = resolveConfigWithProvenance({}, hostConfigFacts({}), CLOCK).config.paths;
     assert.equal(production.browserProfileRoot, join(applicationDataWorkspace(), rebuildRuntimeIsolation.browserProfileRoot));
     assert.equal(production.duoCredential, join(applicationDataWorkspace(), rebuildRuntimeIsolation.stateRoot, "credentials", "duo-webauthn.json"));
@@ -199,334 +171,12 @@ describe("worker browser session factory", () => {
         launch.profileDirectory,
         workerProfileDirectory({ profileRoot: config.paths.browserProfileRoot, slotOrdinal: 1, system: "ucpath" }),
       );
-      // The launch really created a profile directory — under the bound temp
-      // root, never the operator's credential home.
       assert.ok(typeof launch.profileDirectory === "string");
       assert.equal(existsSync(launch.profileDirectory), true);
       assert.equal(launch.profileDirectory.startsWith(`${config.paths.browserProfileRoot}/`), true);
-      assert.equal(resource.configFingerprint, FINGERPRINT);
+      assert.equal(resource.configFingerprint, OPEN_INPUT.configFingerprint);
       assert.equal(resource.system, "ucpath");
       await resource.close({ reason: "worker-stop" });
-    });
-  });
-
-  it("captures only PNG bytes and their actual dimensions", async () => {
-    await withTempRuntime(async ({ config }) => {
-      const launcher = fakeLauncher();
-      const mainFrame = launcher.page.mainFrame();
-      const emptyLocator = mainFrame.locator("");
-      const frames = [0, 1, 2].map(frameId => ({ ...mainFrame, locator: (selector: string) => ({ ...emptyLocator, selector, frameId }) }));
-      launcher.page.frames = () => frames;
-      let screenshotOptions: unknown;
-      const originalScreenshot = launcher.page.screenshot;
-      launcher.page.screenshot = async options => { screenshotOptions = options; return originalScreenshot(options); };
-      const factory = factoryFor(config, launcher, recordingBindings());
-      const resource = await factory.open(OPEN_INPUT);
-      await resource.authentication.authenticate("ucpath", {});
-      const screenshot = await resource.screenshot?.();
-      assert.ok(screenshot?.state === "available");
-      assert.deepEqual(Buffer.from(screenshot.bytes), PNG.sync.write(new PNG({ width: config.display.screenWidth + 24, height: config.display.screenHeight })));
-      assert.deepEqual(screenshotOptions, {
-        type: "png",
-        clip: { x: 0, y: 0, width: config.display.screenWidth + 24, height: Math.min(config.display.screenHeight, 1200) },
-        mask: frames.flatMap(frame => [frame.locator("[data-relay-capture-mask]"), frame.locator('[id="DERIVED_HCR_SM_SM_CHAR_INPUT$0"]')]),
-      });
-      assert.deepEqual(
-        { width: screenshot.width, height: screenshot.height },
-        { width: config.display.screenWidth + 24, height: config.display.screenHeight },
-      );
-      await resource.close({ reason: "worker-stop" });
-    });
-  });
-
-  it("captures a freshly verified authenticated page after navigation", async () => {
-    await withTempRuntime(async ({ config }) => {
-      const launcher = fakeLauncher();
-      const verifier = verifierFor();
-      const factory = factoryFor(config, launcher, recordingBindings({ verify: verifier.verify }));
-      const resource = await factory.open(OPEN_INPUT);
-      try {
-        await resource.authentication.authenticate("ucpath", {});
-        const url = "https://ucphrprdpub.universityofcalifornia.edu/psc/ucphrprd/results";
-        await launcher.page.goto(url);
-        const screenshot = await resource.screenshot?.();
-        assert.equal(screenshot?.state, "available");
-        assert.ok(screenshot?.state === "available");
-        assert.deepEqual(Buffer.from(screenshot.bytes), PNG.sync.write(new PNG({ width: config.display.screenWidth + 24, height: config.display.screenHeight })));
-        assert.equal(screenshot.pageVersion, 2);
-        assert.deepEqual(verifier.seen(), [url, url]);
-      } finally { await resource.close({ reason: "worker-stop" }); }
-    });
-  });
-
-  for (const refusal of ["authentication-unverified", "secret-controls-present", "page-changed", "verification-failed", "page-closed"] as const) {
-    it(`refuses ${refusal} after navigation without exposing image bytes`, async () => {
-      await withTempRuntime(async ({ config }) => {
-        const launcher = fakeLauncher();
-        const verifier = verifierFor({ authenticated: refusal !== "authentication-unverified" });
-        let imageReads = 0;
-        launcher.page.screenshot = async () => {
-          imageReads += 1;
-          await launcher.page.goto("https://ucphrprdpub.universityofcalifornia.edu/psc/ucphrprd/changed");
-          return Buffer.from([137, 80, 78, 71]);
-        };
-        if (refusal === "secret-controls-present") launcher.page.locator = () => ({ count: async () => 1 });
-        const factory = factoryFor(config, launcher, recordingBindings({
-          verify: refusal === "verification-failed" ? async () => { throw new Error("private verifier detail"); } : verifier.verify,
-        }));
-        const resource = await factory.open(OPEN_INPUT);
-        try {
-          await resource.authentication.authenticate("ucpath", {});
-          await launcher.page.goto("https://ucphrprdpub.universityofcalifornia.edu/psc/ucphrprd/results");
-          if (refusal === "page-closed") launcher.page.closed = true;
-          const screenshot = await resource.screenshot?.();
-          assert.deepEqual(screenshot, {
-            state: "unavailable", reason: refusal, pageVersion: 2,
-            sessionId: SESSION_ID, observedAt: CLOCK.now().toISOString(),
-            ...(refusal === "verification-failed" ? { detail: "sign-in-check-error" } : {}),
-            ...(refusal === "authentication-unverified" ? { detail: "sign-in-check-application-route" } : {}),
-          });
-          assert.equal(imageReads, refusal === "page-changed" ? 1 : 0);
-        } finally { await resource.close({ reason: "worker-stop" }); }
-      });
-    });
-  }
-
-  it("captures stable child frames while reporting navigation only for the main frame", async () => {
-    await withTempRuntime(async ({ config }) => {
-      const navigation: string[] = [];
-      class NavigationFactory extends PlaywrightWorkerSessionFactory {
-        constructor(options: ConstructorParameters<typeof PlaywrightWorkerSessionFactory>[0]) {
-          super({ ...options, onNavigation: url => navigation.push(url) });
-        }
-      }
-      const launcher = fakeLauncher();
-      const child = {
-        ...launcher.page.mainFrame(),
-        url: () => "https://ucphrprdpub.universityofcalifornia.edu/psc/ucphrprd/embedded",
-      };
-      const frames = [...launcher.page.frames(), child];
-      launcher.page.frames = () => frames;
-      const resource = await factoryFor(config, launcher, recordingBindings(), NEVER_SCHEDULER,
-        protectedSecretSource({ ucpathUserId: "fixture-user", ucpathPassword: "fixture-value" }), NavigationFactory).open(OPEN_INPUT);
-      try {
-        await resource.authentication.authenticate("ucpath", {});
-        launcher.page.emitFrameEvent("frameattached", child);
-        launcher.page.emitFrameEvent("framenavigated", child);
-        assert.deepEqual(navigation, []);
-        const url = "https://ucphrprdpub.universityofcalifornia.edu/psc/ucphrprd/results";
-        await launcher.page.goto(url);
-        assert.deepEqual(navigation, [url]);
-        const screenshot = await resource.screenshot?.();
-        assert.ok(screenshot?.state === "available");
-        assert.equal(screenshot.pageVersion, 4);
-        assert.deepEqual(Buffer.from(screenshot.bytes), PNG.sync.write(new PNG({ width: config.display.screenWidth + 24, height: config.display.screenHeight })));
-      } finally { await resource.close({ reason: "worker-stop" }); }
-    });
-  });
-
-  for (const phase of ["before", "after"] as const) {
-    for (const control of ['input[type="password"]', 'input[autocomplete="one-time-code"]']) {
-      it(`refuses a child-frame ${control} ${phase} capture without returning bytes`, async () => {
-        await withTempRuntime(async ({ config }) => {
-          const launcher = fakeLauncher();
-          let present = phase === "before";
-          let imageReads = 0;
-          const mainFrame = launcher.page.mainFrame();
-          const child = {
-            ...mainFrame,
-            url: () => "https://ucphrprdpub.universityofcalifornia.edu/psc/ucphrprd/embedded",
-            locator: (selector: string) => ({ ...mainFrame.locator(selector), count: async () => present && selector.includes(control) ? 1 : 0 }),
-          };
-          const frames = [...launcher.page.frames(), child];
-          launcher.page.frames = () => frames;
-          launcher.page.screenshot = async () => { imageReads += 1; present = true; return Buffer.from([137, 80, 78, 71]); };
-          const resource = await factoryFor(config, launcher, recordingBindings()).open(OPEN_INPUT);
-          try {
-            await resource.authentication.authenticate("ucpath", {});
-            assert.deepEqual(await resource.screenshot?.(), {
-              state: "unavailable", reason: "secret-controls-present", pageVersion: 1,
-              sessionId: SESSION_ID, observedAt: CLOCK.now().toISOString(),
-            });
-            assert.equal(imageReads, phase === "before" ? 0 : 1);
-          } finally { await resource.close({ reason: "worker-stop" }); }
-        });
-      });
-    }
-  }
-
-  for (const event of ["framenavigated", "frameattached", "framedetached"] as const) {
-    it(`refuses child-frame ${event} during capture without returning bytes`, async () => {
-      await withTempRuntime(async ({ config }) => {
-        const launcher = fakeLauncher();
-        const child = {
-          ...launcher.page.mainFrame(),
-          url: () => "https://ucphrprdpub.universityofcalifornia.edu/psc/ucphrprd/embedded",
-        };
-        const mainFrames = launcher.page.frames();
-        let frames = event === "frameattached" ? mainFrames : [...mainFrames, child];
-        launcher.page.frames = () => frames;
-        let imageReads = 0;
-        launcher.page.screenshot = async () => {
-          imageReads += 1;
-          frames = event === "framedetached" ? mainFrames : [...mainFrames, child];
-          launcher.page.emitFrameEvent(event, child);
-          return Buffer.from([137, 80, 78, 71]);
-        };
-        const resource = await factoryFor(config, launcher, recordingBindings()).open(OPEN_INPUT);
-        try {
-          await resource.authentication.authenticate("ucpath", {});
-          assert.deepEqual(await resource.screenshot?.(), {
-            state: "unavailable", reason: "page-changed", pageVersion: 1,
-            sessionId: SESSION_ID, observedAt: CLOCK.now().toISOString(),
-          });
-          assert.equal(imageReads, 1);
-        } finally { await resource.close({ reason: "worker-stop" }); }
-      });
-    });
-  }
-
-  it("returns the captured image when a child frame attaches after capture verification", async () => {
-    await withTempRuntime(async ({ config }) => {
-      const launcher = fakeLauncher();
-      const main = launcher.page.mainFrame();
-      const child = { ...main, url: () => "https://example.test/embedded" };
-      const evaluate = main.evaluate;
-      let imageReads = 0;
-      const takeImage = launcher.page.screenshot;
-      launcher.page.screenshot = options => { imageReads += 1; return takeImage(options); };
-      main.evaluate = async (callback, arg) => {
-        const result = await evaluate(callback, arg);
-        if (arg === undefined && callback.toString().includes("__relaySsnWatch?.stop()")) {
-          assert.ok(imageReads > 0);
-          launcher.page.frames = () => [main, child];
-          launcher.page.emitFrameEvent("frameattached", child);
-        }
-        return result;
-      };
-      const resource = await factoryFor(config, launcher, recordingBindings()).open(OPEN_INPUT);
-      try {
-        await resource.authentication.authenticate("ucpath", {});
-        const screenshot = await resource.screenshot?.();
-        assert.equal(launcher.page.frames().length, 2);
-        assert.ok(screenshot?.state === "available", screenshot?.state === "unavailable" ? screenshot.reason : "missing screenshot");
-        assert.equal(screenshot.pageVersion, 1);
-        assert.deepEqual(Buffer.from(screenshot.bytes), PNG.sync.write(new PNG({ width: config.display.screenWidth + 24, height: config.display.screenHeight })));
-      } finally { await resource.close({ reason: "worker-stop" }); }
-    });
-  });
-
-  const contextDestroyed = "Execution context was destroyed, most likely because of a navigation";
-  const unrelatedFailure = "Error: fixture operation failed";
-  const childInterruptions = [
-    { event: "framedetached", occurrence: "the child detaches", message: "Frame was detached", available: true },
-    { event: "framedetached", occurrence: "the child detaches with a genuine error", message: unrelatedFailure, available: false },
-    { event: "framenavigated", occurrence: "the attached child navigates", message: contextDestroyed, available: true },
-    { event: "framenavigated", occurrence: "the attached child navigates with a genuine error", message: unrelatedFailure, available: false },
-    { event: "framenavigated", occurrence: "a different child navigates", message: contextDestroyed, available: false, sibling: true },
-  ] as const;
-  for (const phase of ["observer cleanup", "final secret probe"] as const) {
-    for (const interruption of childInterruptions) {
-      const { event, occurrence, message, available } = interruption;
-      const result = available ? "returns the verified image" : "reports the operation error";
-      it(`${result} when ${occurrence} during ${phase}`, async () => {
-        await withTempRuntime(async ({ config }) => {
-          const launcher = fakeLauncher();
-          const main = launcher.page.mainFrame();
-          const childDocument = fakePage({ url: "https://example.test/embedded" }).mainFrame();
-          const sibling = "sibling" in interruption ? fakePage({ url: "https://example.test/sibling" }).mainFrame() : undefined;
-          let childDetached = false;
-          let observerStopped = false;
-          let emitted = false;
-          const call = phase === "observer cleanup" ? "frame.evaluate" : "locator.count";
-          const fault = new Error(`${call}: ${message}`);
-          const interruptCall = async (): Promise<never> => {
-            await Promise.resolve();
-            childDetached = event === "framedetached";
-            launcher.page.emitFrameEvent(event, sibling ?? child);
-            emitted = true;
-            throw fault;
-          };
-          const child: typeof main = {
-            ...childDocument,
-            isDetached: () => childDetached,
-            evaluate: async (callback, arg) => {
-              const stopsObserver = arg === undefined && callback.toString().includes("__relaySsnWatch?.stop()");
-              if (stopsObserver && phase === "observer cleanup") return interruptCall();
-              const value = await childDocument.evaluate(callback, arg);
-              if (stopsObserver) observerStopped = true;
-              return value;
-            },
-            locator(selector) {
-              const locator = childDocument.locator(selector);
-              return { ...locator, count: async () => {
-                if (observerStopped && selector.includes('input[type="password"]')) return interruptCall();
-                return locator.count();
-              } };
-            },
-          };
-          const attachedFrames = sibling === undefined ? [main, child] : [main, child, sibling];
-          launcher.page.frames = () => childDetached ? [main] : attachedFrames;
-          const resource = await factoryFor(config, launcher, recordingBindings()).open(OPEN_INPUT);
-          try {
-            await resource.authentication.authenticate("ucpath", {});
-            const pending = resource.screenshot?.();
-            assert.ok(pending);
-            if (!available && phase === "observer cleanup") {
-              await assert.rejects(pending, error => error instanceof FullPageCaptureRestoreError && error.errors.includes(fault));
-            } else {
-              const screenshot = await pending;
-              if (available) {
-                assert.ok(screenshot.state === "available", screenshot.state === "unavailable" ? screenshot.reason : "expected an available screenshot");
-                assert.equal(screenshot.pageVersion, 1);
-                assert.deepEqual(Buffer.from(screenshot.bytes), PNG.sync.write(new PNG({ width: config.display.screenWidth + 24, height: config.display.screenHeight })));
-              } else {
-                const detail = message === unrelatedFailure ? "secret-check-locator-count-error" : "secret-check-locator-count";
-                assert.deepEqual(screenshot, { state: "unavailable", reason: "verification-failed", detail,
-                  pageVersion: 1, sessionId: SESSION_ID, observedAt: CLOCK.now().toISOString() });
-              }
-            }
-            assert.equal(emitted, true);
-            assert.equal(child.isDetached(), event === "framedetached");
-          } finally { await resource.close({ reason: "worker-stop" }); }
-        });
-      });
-    }
-  }
-
-  it("refuses mismatched secret counts when a child navigation provides no context-loss error", async () => {
-    await withTempRuntime(async ({ config }) => {
-      const launcher = fakeLauncher();
-      const main = launcher.page.mainFrame();
-      const childDocument = fakePage({ url: "https://example.test/embedded" }).mainFrame();
-      let observerStopped = false;
-      let navigated = false;
-      const child: typeof main = {
-        ...childDocument,
-        evaluate: async (callback, arg) => {
-          if (observerStopped && typeof arg === "string" && arg.includes('input[type="password"]')) {
-            launcher.page.emitFrameEvent("framenavigated", child);
-            navigated = true;
-          }
-          const result = await childDocument.evaluate(callback, arg);
-          if (arg === undefined && callback.toString().includes("__relaySsnWatch?.stop()")) observerStopped = true;
-          return result;
-        },
-        locator(selector) {
-          const locator = childDocument.locator(selector);
-          if (!observerStopped || !selector.includes('input[type="password"]')) return locator;
-          return { ...locator, count: async () => 1, filter: () => locator };
-        },
-      };
-      launcher.page.frames = () => [main, child];
-      const resource = await factoryFor(config, launcher, recordingBindings()).open(OPEN_INPUT);
-      try {
-        await resource.authentication.authenticate("ucpath", {});
-        const screenshot = await resource.screenshot?.();
-        assert.equal(navigated, true);
-        assert.deepEqual(screenshot, { state: "unavailable", reason: "secret-controls-present", pageVersion: 1,
-          sessionId: SESSION_ID, observedAt: CLOCK.now().toISOString() });
-      } finally { await resource.close({ reason: "worker-stop" }); }
     });
   });
 
@@ -578,7 +228,6 @@ describe("worker browser session factory", () => {
         /Duo extension session provisioning could not be verified/,
       );
 
-      // Feature off is an explicit operator decision, not a silent skip.
       assert.doesNotThrow(() => {
         assertFastDuoReady({
           ...missingExtension,
@@ -600,11 +249,10 @@ describe("worker browser session factory", () => {
       assert.deepEqual(seen, [{
         userId: "fixture-user",
         password: "fixture-value",
-        label: `worker ${WORKER_ID} ucpath session`,
+        label: `worker ${OPEN_INPUT.workerId} ucpath session`,
         instance: "prod",
       }]);
 
-      // A cross-system or cross-instance authentication is a bug, not a hint.
       await assert.rejects(
         resource.authentication.authenticate("crm", {}),
         /cannot authenticate crm/,
@@ -679,14 +327,11 @@ describe("worker browser session factory", () => {
       const resource = await factory.open(OPEN_INPUT);
       await resource.reset({ signal: new AbortController().signal });
       assert.deepEqual(page.gotoUrls, [config.urls.ucpath.prod.smartHr]);
-      // The proof ran against the page AFTER the entry navigation, and what it
-      // observed is surfaced rather than assumed.
       assert.deepEqual(verifier.seen(), [config.urls.ucpath.prod.smartHr]);
       assert.equal(evidence.length, 1);
       assert.equal(evidence[0]?.positive, "fake PS_TOKEN session cookie");
       await resource.close({ reason: "worker-stop" });
 
-      // A PeopleSoft signon page passes a URL predicate and must NOT pass here.
       const droppedPage = fakePage();
       const droppedHarness = fakeLauncher({ page: droppedPage });
       const droppedFactory = factoryFor(
@@ -729,7 +374,6 @@ describe("worker browser session factory", () => {
       });
       assert.equal(clean.contextClosed(), true);
 
-      // The context never announced its own close: unprovable, so it throws.
       const silent = fakeLauncher({ emitCloseEvent: false });
       const silentResource = await factoryFor(config, silent, recordingBindings()).open(OPEN_INPUT);
       await assert.rejects(
@@ -737,7 +381,6 @@ describe("worker browser session factory", () => {
         closureCause(/never emitted its context close event/u),
       );
 
-      // A page that refuses to close is not "closed enough".
       const stuck = fakeLauncher({ page: fakePage({ refuseClose: true }) });
       const stuckResource = await factoryFor({ ...config, paths: { ...config.paths, browserProfileRoot: `${config.paths.browserProfileRoot}-stuck` } }, stuck, recordingBindings()).open(OPEN_INPUT);
       await assert.rejects(
@@ -745,7 +388,6 @@ describe("worker browser session factory", () => {
         closureCause(/injected page close failure/u),
       );
 
-      // A close that hangs must hit its bounded proof deadline, not wait forever.
       const hanging = fakeLauncher({ hangOnClose: true });
       const hangingResource = await factoryFor(
         { ...config, paths: { ...config.paths, browserProfileRoot: `${config.paths.browserProfileRoot}-hanging` } },
@@ -827,32 +469,6 @@ describe("required profile custody admission", () => {
         browser: { ...config.browser, headless: !config.browser.headless } }, source, "ucpath", "prod"), fingerprint);
       assert.equal(browserSignInFingerprint(config, protectedSecretSource({ ucpathUserId: "other-fixture-user", ucpathPassword: "other-fixture-password" }), "ucpath", "prod"), fingerprint);
       assert.notEqual(browserSignInFingerprint(config, protectedSecretSource({}), "ucpath", "prod"), fingerprint);
-    });
-  });
-  it("performs zero DOM and image reads while unauthenticated, then refuses fresh secret controls", async () => {
-    await withTempRuntime(async ({ config }) => {
-      const page = fakePage();
-      let domReads = 0, imageReads = 0;
-      page.locator = () => ({ count: async () => { domReads += 1; return 1; } });
-      page.screenshot = async () => { imageReads += 1; return Buffer.from([]); };
-      const harness = fakeLauncher({ page });
-      let authenticated = false;
-      const factory = factoryFor(config, harness, recordingBindings({
-        onLogin: () => { authenticated = true; },
-        verify: async context => verifierFor({ authenticated }).verify(context),
-      }));
-      const resource = await factory.open(OPEN_INPUT);
-      try {
-        assert.equal((await resource.screenshot?.())?.state, "unavailable");
-        assert.equal(domReads, 0);
-        assert.equal(imageReads, 0);
-        await resource.authentication.authenticate("ucpath", { signal: OPEN_INPUT.signal });
-        const screenshot = await resource.screenshot?.();
-        assert.equal(screenshot?.state, "unavailable");
-        if (screenshot?.state === "unavailable") assert.equal(screenshot.reason, "secret-controls-present");
-        assert.equal(domReads, 1);
-        assert.equal(imageReads, 0);
-      } finally { await resource.close({ reason: "worker-stop" }); }
     });
   });
   it("refuses an unavailable owner before profile creation, launch and secret access", async () => {
