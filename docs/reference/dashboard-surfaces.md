@@ -131,7 +131,10 @@ A run released into delegation keeps the same row, attempt, position and elapsed
 reads Running at its current step while children execute, including when a child owns an approval
 gate. Only that child reads Review. A `block-parent` hold reads Blocked on every waiting ancestor.
 Waiting parents are excluded from queued-work filters and counts. Manual child retry uses the
-parent's existing Paused/Resume control after the current retry has settled.
+parent's existing Paused/Resume control after the current retry has settled. Until then a paused or
+pausing parent serves no Resume, and its row, including an operation row with inline members, reads
+"Retried members are still running. Resume when they finish." A stopping parent does not show this
+message.
 
 `QueuePanel` accepts `QueueSurfaceWire[]`, `QueueViewState`, `QueueHandlers`, action descriptors,
 workflow labels and filter scope. Wire surfaces are single, preview or operation. Each carries one
@@ -765,7 +768,9 @@ Queue footers expose Pause and Resume from served `pauseControl`, preserving the
 trace and other actions. A recorded pause uses the outline Queued style with a Paused label; requests
 remain Pausing until recorded. Logs marks the corresponding timeline boundary. The queue toolbar
 pauses every run in the application lifecycle snapshot, including runs outside the selected day.
-When every target is paused it offers Resume all, retaining each command outcome. A single Resume,
+When every target is paused it offers Resume all, retaining each command outcome. Resume all
+leaves out a target whose snapshot marks `resumeUnavailable` because its retried members have not
+settled; the strip hides when no paused target remains eligible. A single Resume,
 Retry shows the queued-run worker warning instead of the confirmed toast when that result
 carries worker startup. Resume all keeps the confirmed toast and adds one warning naming how many
 runs have no worker, including when another run keeps the batch from confirming. While a workflow

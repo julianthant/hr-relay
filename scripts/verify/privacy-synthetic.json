@@ -491,8 +491,8 @@
         "tests/backend/logs/diagnostics/diagnostic-retention.integration.test.ts",
         "tests/backend/logs/loop-delay.integration.test.ts",
         "tests/backend/profiles/profile-onboarding.test.ts",
+        "tests/backend/profiles/profile-session.authority.integration.test.ts",
         "tests/backend/profiles/profile-session.file-identities.integration.test.ts",
-        "tests/backend/profiles/profile-session.integration.test.ts",
         "tests/backend/profiles/profile-session.logout-continuation.integration.test.ts",
         "tests/backend/runs/commands/run-lifecycle-commands.integration.test.ts",
         "tests/backend/runs/commands/settings-service.integration.test.ts",
@@ -850,6 +850,7 @@
       "rule": "account-email",
       "sha256": "da09332413c6fac6a25e19d9a39c091578a694ee791378d6f8d8c4dd3c89495e",
       "paths": [
+        "tests/backend/profiles/profile-session.authority.integration.test.ts",
         "tests/backend/profiles/profile-session.duo-reenrol.integration.test.ts",
         "tests/backend/profiles/profile-session.integration.test.ts",
         "tests/backend/profiles/profile-session.login-change.integration.test.ts",
@@ -888,6 +889,7 @@
       "rule": "account-email",
       "sha256": "efae4723657ab7b13e6dd285b73abd43742502e828b8f107e68651d04d7741a8",
       "paths": [
+        "tests/backend/profiles/profile-session.authority.integration.test.ts",
         "tests/backend/profiles/profile-session.duo-reenrol.integration.test.ts",
         "tests/backend/profiles/profile-session.integration.test.ts",
         "tests/backend/profiles/profile-session.login-change.integration.test.ts",
