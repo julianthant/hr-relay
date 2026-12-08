@@ -7,10 +7,11 @@ import { IsoInstantSchema, RunIdSchema, LOCAL_OPERATOR_ACTOR_ID, FingerprintSche
 import { deepFreeze } from "../../rules/validation/immutability.js";
 import { IntakeCommandRequestSchema, CommandResultSchema } from "../../rules/commands/commands.js";
 import { populatedSpreadsheetValue, workbookSizeIssue } from "../../rules/spreadsheets/workbook-size.js";
-export const WorkbookIdSchema = z.string().min(1);
-export const WorkbookRevisionSchema = z.number().int().positive();
-const NameSchema = z.string().refine(value => value.trim().length > 0);
-const IndexSchema = z.number().int().nonnegative();
+import {
+  WorkbookReceiptStateSchema, WorkbookIdSchema, WorkbookRevisionSchema, NameSchema, IndexSchema,
+  WorkbookMappedBasisSchema, WorkbookReferenceRowStateSchema, CustomRosterFieldIdSchema,
+} from "./workbook-vocabulary.js";
+export { CustomRosterFieldIdSchema, WorkbookReceiptStateSchema, WorkbookIdSchema, WorkbookRevisionSchema, WorkbookMappedBasisSchema } from "./workbook-vocabulary.js";
 const ColorSchema = z.strictObject({ argb: z.string().regex(/^(?:[a-f\d]{6}|[a-f\d]{8})$/iu).optional(), theme: IndexSchema.optional(), indexed: IndexSchema.optional(), tint: z.number().min(-1).max(1).optional() });
 const FontSchema = z.strictObject({ name: z.string().optional(), size: z.number().finite().optional(), family: z.number().finite().optional(), scheme: z.enum(['minor', 'major', 'none']).optional(), charset: z.number().finite().optional(), color: ColorSchema.optional(), bold: z.boolean().optional(), italic: z.boolean().optional(), underline: z.union([z.boolean(), z.enum(['none', 'single', 'double', 'singleAccounting', 'doubleAccounting'])]).optional(), vertAlign: z.enum(['superscript', 'subscript']).optional(), strike: z.boolean().optional(), outline: z.boolean().optional() });
 const RichTextSchema = z.array(z.strictObject({ text: z.string(), font: FontSchema.optional() }));
@@ -20,9 +21,8 @@ const FillSchema = z.union([
   z.strictObject({ type: z.literal("gradient"), gradient: z.literal("angle"), degree: z.number().finite(), stops: StopsSchema }),
   z.strictObject({ type: z.literal("gradient"), gradient: z.literal("path"), center: z.strictObject({ left: z.number().min(0).max(1), top: z.number().min(0).max(1) }), stops: StopsSchema }),
 ]);
-export const CustomRosterFieldIdSchema = z.string().regex(/^roster\.[a-zA-Z][a-zA-Z\d]*$/u);
 const FieldSchema = z.string().refine(value => CANONICAL_FIELD_IDS.some(id => id === value) || CustomRosterFieldIdSchema.safeParse(value).success);
-const BindingSchema = z.strictObject({ id: WorkbookIdSchema, sourceColumn: IndexSchema.nullable(), sourceHeader: z.string(), fieldId: FieldSchema.nullable(), basis: z.enum(["header", "values", "manual", "unmapped"]) });
+const BindingSchema = z.strictObject({ id: WorkbookIdSchema, sourceColumn: IndexSchema.nullable(), sourceHeader: z.string(), fieldId: FieldSchema.nullable(), basis: WorkbookMappedBasisSchema });
 const PrimitiveCellSchema = z.union([z.string(), z.number().finite(), z.boolean(), z.null()]);
 const DateCellWireSchema = z.strictObject({ type: z.literal("date"), value: IsoInstantSchema });
 function workbookSchema<Value extends z.ZodType>(value: Value) {
@@ -204,7 +204,7 @@ export const WorkbookCellChangeSchema = z.strictObject({ sheetId: WorkbookIdSche
   fieldId: z.string(), key: z.string().optional(), oldValue: WorkbookCellValueWireSchema, newValue: WorkbookCellValueWireSchema });
 export const WorkbookOperationReceiptSchema = z.strictObject({
   operationId: WorkbookIdSchema, sequence: z.number().int().positive(), libraryId: WorkbookIdSchema,
-  key: z.string().optional(), state: z.enum(['applied', 'resolve-required', 'refused']), version: z.number().int().positive(),
+  key: z.string().optional(), state: WorkbookReceiptStateSchema, version: z.number().int().positive(),
   reason: z.enum(['missing-key', 'duplicate-key', 'operator-edited', 'stale-selection', 'version-conflict', 'invalid', 'sync-ambiguous', 'metadata-unsupported']).optional(),
   candidates: z.array(z.strictObject({ sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema })),
   changes: z.array(WorkbookCellChangeSchema), source: WorkbookWriteSourceSchema, at: IsoInstantSchema,
@@ -227,7 +227,7 @@ export const WorkbookReferenceLookupSchema = z.union([WorkbookReferenceRequestSc
 export type WorkbookReferenceLookup = z.infer<typeof WorkbookReferenceLookupSchema>;
 export const WorkbookReferenceSnapshotSchema = z.strictObject({ libraryId: WorkbookIdSchema, version: WorkbookRevisionSchema,
   worksheets: z.array(z.strictObject({ sheetId: WorkbookIdSchema, name: NameSchema })).min(1),
-  type: WorkbookReferenceTypeSchema, rows: z.array(z.strictObject({ key: z.string(), state: z.enum(['matched', 'missing', 'ambiguous']),
+  type: WorkbookReferenceTypeSchema, rows: z.array(z.strictObject({ key: z.string(), state: WorkbookReferenceRowStateSchema,
     matches: z.array(z.strictObject({ sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema, values: WorkbookCellValuesSchema })) })) });
 type ReferenceSelection = z.infer<typeof WorkbookReferenceSelectionSchema>;
 type ReferenceSnapshot = z.infer<typeof WorkbookReferenceSnapshotSchema>;

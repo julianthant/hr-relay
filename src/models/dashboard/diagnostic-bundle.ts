@@ -7,16 +7,17 @@ import {
   IsoInstantSchema,
 } from "../../rules/identity/ids.js";
 import { RedactionResultSchema } from "../../rules/redaction/redaction.js";
+import { DiagnosticArtifactSensitivitySchema, DiagnosticSummaryKindSchema } from "../trust/diagnostic.js";
 
 export const DiagnosticBundleContentWireSchema = z.strictObject({
-  kind: z.enum(["screenshot", "accessibility-excerpt", "network-summary", "console-summary"]),
+  kind: z.enum(["screenshot", "accessibility-excerpt", ...DiagnosticSummaryKindSchema.options]),
   key: z.string().min(1),
   detail: z.string().min(1),
   artifactId: ArtifactIdSchema,
   mediaType: z.string().min(1),
   byteLength: z.number().int().nonnegative(),
   digest: FingerprintSchema,
-  sensitivity: z.enum(["redacted", "restricted"]),
+  sensitivity: DiagnosticArtifactSensitivitySchema,
   width: z.number().int().positive().optional(),
   height: z.number().int().positive().optional(),
 }).superRefine((content, context) => {

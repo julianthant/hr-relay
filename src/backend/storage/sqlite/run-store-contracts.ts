@@ -7,7 +7,6 @@ import { RunClaimTokenSchema } from "../../../models/run/worker.js";
 
 
 
-
 import { ParkedWriteResolutionBindingSchema } from "../../../rules/write-safety/write-safety.js";
 
 import { z } from "zod";
@@ -35,17 +34,14 @@ import { CheckpointPatchSchema } from "../../../models/workflow/checkpoint.js";
 import { RuntimeConfigClaimTokenSchema } from "../../../models/config/runtime-generation.js";
 import { RunEnvelopeSchema } from "../../../models/run/envelope.js";
 import {
-  RequeueCauseSchema,
-  RunLifecycleSchema,
-  RunInputStorageSchema,
-  RunRecordSchema,
-  RunStateSchema,
+  RunLifecycleSchema, RunInputStorageSchema, RunRecordSchema, RunStateSchema,
 } from "../../../models/run/record.js";
 import { RunRecordRefusalSchema } from "../../../models/config/authority.js";
 import {
   FailureTerminalizationRequestSchema,
   SuccessTerminalizationRequestSchema,
 } from "./run-terminal-contracts.js";
+import { RequeueCauseSchema } from "../../../models/run/lifecycle-vocabulary.js";
 
 
 export class ApplicationAdmissionRefusedError extends Error {
@@ -248,7 +244,7 @@ export const CanonicalWriteResolutionTransitionRequestSchema = z.strictObject({
       writeIntentId: WriteIntentIdSchema, generation: PositiveIntSchema,
       writeAttemptId: WriteAttemptIdSchema, bindingProofDigest: FingerprintSchema }),
     z.strictObject({kind:z.literal("recovery"),writeIntentId:WriteIntentIdSchema,generation:PositiveIntSchema,
-      writeAttemptId:WriteAttemptIdSchema,bindingProofDigest:FingerprintSchema,decision:z.enum(["present","absent"])}),
+      writeAttemptId:WriteAttemptIdSchema,bindingProofDigest:FingerprintSchema,decision:ParkedWriteResolutionBindingSchema.shape.decision}),
   ]),
   evidenceFingerprint: FingerprintSchema.optional(),
   startAt: NodeIdSchema,

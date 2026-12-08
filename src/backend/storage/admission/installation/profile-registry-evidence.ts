@@ -14,10 +14,11 @@ import { assertNoSymlinkComponents, lstatMaybe } from "../process-root.js";
 import { fail, privateDirectory, privateFile, readProfileEvidence } from "./control-files.js";
 import type { InstallationLocator } from "./locator-records.js";
 import { ProfileContinuitySchema, type StoppedProfileRegistryDocumentV3, type StoppedProfileRegistryDocumentV4 } from "./profile-control-formats.js";
+import { SqliteCompanionSuffixSchema } from "../../../../models/storage/storage-status.js";
 
 const ProfileOperationMutationSchema = z.union([z.strictObject({ kind: z.literal("write"), operation: ProfileOperationSchema }), z.strictObject({ kind: z.literal("delete"), operationId: z.uuid() })]);
 
-const ProfileAuthorityFilesSchema = z.array(z.strictObject({ suffix: z.enum(["", "-wal", "-shm", "-journal"]),
+const ProfileAuthorityFilesSchema = z.array(z.strictObject({ suffix: z.enum(["", ...SqliteCompanionSuffixSchema.options, "-journal"]),
   file: CanonicalCredentialPublicationSourceSchema.shape.head.optional() }));
 const DraftMembershipSchema = z.array(z.strictObject({ path: z.string(), directory: z.boolean(), ...FileIdentitySchema.shape, size: z.number(),
   mode: z.number(), modified: z.number(), changed: z.number() }));

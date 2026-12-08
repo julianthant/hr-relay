@@ -7,6 +7,7 @@ import { NativeRunEventWireSchema, NotePageSchema, NoteWireSchema, RunDetailSect
 import { NotificationObservationStatusSchema } from "../notifications/notifications.js";
 import { NotificationTargetSchema, type NotificationTarget } from "../notifications/notification-target.js";
 import { EditableSettingsWireSchema } from "./settings-editor.js";
+import { NotificationPublicationDispositionSchema } from "../notifications/notification-vocabulary.js";
 
 export const QueueDayCountsSchema = z.strictObject({
   monthCounts: DashboardDayWireSchema.shape.monthCounts,
@@ -126,7 +127,7 @@ const ChangeEnvelopeSchema = z.strictObject({
 export const NotificationPublicationWireSchema = z.strictObject({
   sourceId: FingerprintSchema,
   actorId: ActorIdSchema,
-  durable: z.enum(["created", "folded"]),
+  durable: NotificationPublicationDispositionSchema.exclude(["existing"]),
   notification: NotificationWireSchema,
 }).superRefine((publication, context) => {
   if (publication.actorId !== publication.notification.actorId) context.addIssue({ code: "custom", path: ["actorId"], message: "notification publication actor must match its row" });

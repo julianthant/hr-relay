@@ -1,11 +1,14 @@
 import { z } from "zod";
-import { WorkbookIdSchema, WorkbookCellValuesSchema, WorkbookOperationReceiptSchema } from "../../dashboard/workbooks.js";
+import { WorkbookIdSchema, WorkbookCellValuesSchema, WorkbookOperationReceiptSchema, WorkbookReceiptStateSchema } from "../../dashboard/workbooks.js";
 import { defineTaskContract } from "../../task/task-contract.js";
 import { FingerprintSchema, taskId } from "../../../rules/identity/ids.js";
 
+export const WorkbookRowSubjectSchema = z.enum(["person", "record"]);
+export const WorkbookRowResolutionReasonSchema = z.enum(["row-missing", "row-ambiguous"]);
+
 const text = z.string().min(1).refine(value => value.trim().length > 0);
 export const WorkbookTableSchema = z.strictObject({
-  name: text, columns: z.array(text).min(1), rowSubject: z.enum(["person", "record"]).optional(),
+  name: text, columns: z.array(text).min(1), rowSubject: WorkbookRowSubjectSchema.optional(),
   rows: z.array(z.strictObject({ id: text, values: z.array(z.union([z.string(), z.number().finite(), z.boolean(), z.null()])) })).min(1),
 }).superRefine((table, ctx) => {
   if (new Set(table.rows.map(row => row.id)).size !== table.rows.length
@@ -28,7 +31,7 @@ export const WorkbookBatchResultSchema = z.strictObject({ state: z.literal("batc
 export const WorkflowWorkbookResultSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("saved"), operationId: text, libraryId: WorkbookIdSchema, version: z.number().int().positive() }),
   z.strictObject({ state: z.literal("recorded"), operationId: text, libraryId: WorkbookIdSchema, version: z.number().int().positive(),
-    receiptState: z.enum(["applied", "resolve-required", "refused"]) }),
+    receiptState: WorkbookReceiptStateSchema }),
   WorkbookRefusalSchema,
   WorkbookBatchResultSchema,
 ]);

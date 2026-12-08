@@ -1,7 +1,9 @@
-/** The plain-data presentation/policy vocabularies a descriptor carries; every one of these is a CLOSED union, never a free string. */
 import { z } from "zod";
 import { ContractFieldPathSchema } from "../task/task-contract.js";
 import { BrowserSystemIdSchema, NodeIdSchema, slugSchema, TaskIdSchema } from "../../rules/identity/ids.js";
+import { ChildVisibilitySchema } from "./delegation-policy.js";
+import { ContractFieldSideSchema } from "../task/contract-vocabulary.js";
+import { DetailDisplayKindSchema, GateResolverKindSchema, RunOutcomeToneSchema, RowShapeSchema } from "./presentation-vocabulary.js";
 
 /** Compile-time icon union; the dashboard's icon map is exhaustive, so a name added here without a component fails to compile rather than rendering a hole. */
 export const ICON_NAMES = [
@@ -27,8 +29,6 @@ export type WorkflowCode = z.infer<typeof WorkflowCodeSchema>;
 export const InputSubjectSchema = z.enum(["eid", "name", "email", "document", "none"]);
 export type InputSubject = z.infer<typeof InputSubjectSchema>;
 
-/** Ref dashboard-surfaces's queue row model. `by-input` defers the shape to a per-run resolution. */
-export const RowShapeSchema = z.enum(["single", "preview", "operation", "operation-member"]);
 export type RowShape = z.infer<typeof RowShapeSchema>;
 
 export const SurfaceShapeSchema = z.union([
@@ -48,7 +48,7 @@ export type VerdictKey = z.infer<typeof VerdictKeySchema>;
 export const VerdictDefinitionSchema = z.strictObject({
   key: VerdictKeySchema,
   label: z.string().min(1),
-  tone: z.enum(["success", "warning", "danger", "neutral"]),
+  tone: z.enum([...RunOutcomeToneSchema.options, "danger"]),
   /** Renders as an inline tag beside the status rather than replacing it. */
   tag: z.boolean().optional(),
 });
@@ -107,7 +107,7 @@ export const WorkflowCapabilitiesSchema = z.strictObject({
   /** Checkpoint fields may be corrected from the Context rail (ref data-intake-and-edit-data ). */
   editData: EditDataPolicySchema,
   /** How this workflow's children render when it delegates. */
-  delegationDisplay: z.enum(["inline", "linked", "hidden-unless-failed"]).optional(),
+  delegationDisplay: ChildVisibilitySchema.optional(),
   /** Each home-worker claim may acquire a browser once per system, including any guarded Duo recovery. */
   singleAcquisitionPerSystemPerClaim: z.literal(true).optional(),
 });
@@ -129,7 +129,7 @@ export const DetailProjectionSpecRuntimeSchema = z.strictObject({
     z.strictObject({ kind: z.literal("result"), fieldPath: ContractFieldPathSchema }),
     z.strictObject({ kind: z.literal("input-title") }),
   ]),
-  display: z.enum(["text", "eid", "date", "count", "badge", "person-name"]),
+  display: DetailDisplayKindSchema,
   when: DetailConditionSchema.optional(),
 });
 export type DetailProjectionSpecRuntime = z.infer<typeof DetailProjectionSpecRuntimeSchema>;
@@ -160,7 +160,7 @@ export const OutcomeProjectionSchema = z.strictObject({
   cases: z.array(z.strictObject({
     value: z.string().min(1),
     label: z.string().min(1),
-    tone: z.enum(["success", "warning", "neutral"]),
+    tone: RunOutcomeToneSchema,
   })).min(1),
 }).superRefine((projection, context) => {
   if (new Set(projection.cases.map(entry => entry.value)).size !== projection.cases.length) {
@@ -210,7 +210,7 @@ export const WorkflowOperatorFieldSchema = z.strictObject({
   example: z.string().trim().min(1).optional(),
   label: z.string().trim().min(1),
   display: OperatorFieldDisplaySchema.optional(),
-  sources: z.array(z.strictObject({ nodeId: NodeIdSchema, kind: z.enum(["input", "output"]), fieldPath: ContractFieldPathSchema })).min(1),
+  sources: z.array(z.strictObject({ nodeId: NodeIdSchema, kind: ContractFieldSideSchema, fieldPath: ContractFieldPathSchema })).min(1),
 });
 
 export const TimelineCategorySpecSchema = z.strictObject({
@@ -283,6 +283,6 @@ export const GateProjectionDefinitionSchema = z.strictObject({
   nodeId: NodeIdSchema,
   label: z.string().min(1),
   statusKey: z.string().regex(/^[a-z][A-Za-z0-9]*$/, "status key must be camelCase").optional(),
-  resolvedBy: z.enum(["operator", "children-terminal", "external"]),
+  resolvedBy: GateResolverKindSchema,
 });
 export type GateProjectionDefinition = z.infer<typeof GateProjectionDefinitionSchema>;

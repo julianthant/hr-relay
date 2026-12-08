@@ -5,14 +5,16 @@ import { NotificationCommandRequestSchema } from "../../../../rules/commands/com
 import { observeEdit, operatorEditSource, requireEditRead, requireOperatorEdit, requireOperatorSource } from "../../applied-edits.js";
 import { AssistantChangeOutput, AssistantToolRefusal, referenceSchema, type AssistantPlugin } from "../plugin.js";
 import type { AssistantPluginDeps } from "../registry.js";
+import { NotificationSeveritySchema, NotificationWireStateSchema } from "../../../../models/notifications/notification-vocabulary.js";
+import { NotificationReadStateSchema } from "../../../../models/notifications/notification-vocabulary.js";
 
 const MAX_ITEMS = 50;
-const Change = z.strictObject({ note: referenceSchema("N"), state: z.enum(["read", "unread"]), source: z.string().min(1).max(6).nullable() });
+const Change = z.strictObject({ note: referenceSchema("N"), state: NotificationReadStateSchema, source: z.string().min(1).max(6).nullable() });
 
 export function notificationsPlugin(deps: AssistantPluginDeps): AssistantPlugin {
   const parameters = z.strictObject({ unreadOnly: z.boolean() });
   const Output = z.strictObject({ items: z.array(z.strictObject({ note: referenceSchema("N"), trigger: z.union([NotificationTriggerSchema, z.literal("backfill-gap")]),
-    severity: z.enum(["info", "warning", "error"]), state: z.enum(["unread", "read", "snoozed", "pinned"]), at: z.iso.datetime() })).max(MAX_ITEMS),
+    severity: NotificationSeveritySchema, state: z.enum([...NotificationWireStateSchema.options, "pinned"]), at: z.iso.datetime() })).max(MAX_ITEMS),
   counts: z.strictObject({ total: z.number().int().nonnegative(), unread: z.number().int().nonnegative() }) });
   const tools: AssistantPlugin["tools"][number][] = [{
     kind: "read", tier: "read", name: "list_notifications",

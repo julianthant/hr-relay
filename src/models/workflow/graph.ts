@@ -27,6 +27,7 @@ import type { DelegationEdgeId, FailureId, ItemId, NodeId, RunId, StableRecordId
 import type { RetryPolicy } from "../sessions/session.js";
 import type { DelegationPolicy } from "./delegation-policy.js";
 import type { NodeCondition } from "./node-condition.js";
+import { DelegationCancellationSchema } from "./delegation-policy.js";
 
 /** The proof type a commit contract's completion arm produces. */
 export type ProofOf<C extends AnyCommitTaskContract> =
@@ -233,8 +234,7 @@ export function childRunOutcomeSchema<ResultSchema extends z.ZodType>(result: Re
     z.strictObject({
       state: z.literal("cancelled"),
       ...identity,
-      reason: z.string().min(1),
-      cancelledBy: z.enum(["operator", "parent", "kernel"]),
+      ...DelegationCancellationSchema.shape,
     }),
     z.strictObject({
       state: z.literal("blocked"),

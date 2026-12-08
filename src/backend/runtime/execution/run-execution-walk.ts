@@ -37,6 +37,7 @@ import { RunAbandonedError, RunExecutionOutcomeSchema, RunTerminalAdmissionLostE
 import type { RunExecutionPlan } from "./run-execution-plan.js";
 import { createTaskExecution } from "./run-execution-task.js";
 import { WriteParkedError } from "./run-execution-write.js";
+import { VerifiedWriteDispositionSchema, WriteProofSourceSchema } from "../../../models/write-safety/write-resolution.js";
 
 export async function walkRunPlan(
   context: RunExecutionContext,
@@ -624,10 +625,8 @@ export async function walkRunPlan(
             signal: input.signal,
           }));
           const OutcomeSchema = z.strictObject({
-            disposition: z.enum(["committed", "already-present"]),
-            proofSource: z.enum([
-              "normal-output", "recovery-probe", "operator-attestation", "durable-intent", "live-probe",
-            ]),
+            disposition: VerifiedWriteDispositionSchema,
+            proofSource: WriteProofSourceSchema,
             output: node.commit.uses.output,
             proof: JsonValueSchema,
           });
