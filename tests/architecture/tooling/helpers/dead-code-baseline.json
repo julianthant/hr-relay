@@ -45,7 +45,6 @@
     "src/backend/storage/maintenance/fixed-layout.ts": 1,
     "src/backend/storage/maintenance/isolated-library-import.ts": 1,
     "src/backend/storage/maintenance/profile-inventory.ts": 1,
-    "src/backend/storage/maintenance/shutdown-backup-launch.ts": 1,
     "src/backend/storage/maintenance/startup-person-stores.ts": 1,
     "src/backend/storage/maintenance/transaction-export.ts": 1,
     "src/backend/storage/sqlite/assistant-chains.ts": 1,
