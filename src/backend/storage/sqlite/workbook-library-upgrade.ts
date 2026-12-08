@@ -4,11 +4,12 @@ import { PredecessorWorkbookStateSchema } from "../../../models/dashboard/workbo
 import { historicalWorkbookSelection } from "../../../models/dashboard/workbooks-historical.js";
 import { decodeEditableWorkbook, EditableWorkbookWireSchema, parseCurrentRunWorkbookReference, parseRunWorkbookReference, WorkbookReferenceWriteAuthoritySchema, type WorkbookOperation } from "../../../models/dashboard/workbooks.js";
 import { RunStateSchema } from "../../../models/run/record.js";
-import { SchemaBoundCanonicalValueSchema } from "../../../models/validation/schema-bound-value.js";
+import { SchemaBoundCanonicalValueSchema, type SchemaBoundCanonicalValue } from "../../../models/validation/schema-bound-value.js";
 import { RunIdSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
+import { projectCarriedKeyedReference, readReferenceRows } from "../../workbooks/reference-rows.js";
 import { WorkbookLibraryError } from "../../workbooks/workbook-library-error.js";
 
 const WorkbookDigestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
@@ -31,36 +32,55 @@ function retainedVersion(database: DatabaseSync, libraryId: string, versionId: s
   const digest = row.success && row.data.workbook_id === libraryId
     ? DigestEnvelope.safeParse(JSON.parse(row.data.payload_json)) : undefined;
   if (digest?.success !== true) return undefined;
-  return { libraryId, versionId, workbookDigest: digest.data.workbookDigest, selected: parsed.data.selectedVersionId === versionId };
+  const { workbookDigest } = digest.data;
+  return { libraryId, versionId, workbookDigest, selected: parsed.data.selectedVersionId === versionId,
+    workbook: readVersionWorkbook(database, libraryId, workbookDigest) };
+}
+
+type RetainedVersion = NonNullable<ReturnType<typeof retainedVersion>>;
+
+function resolveRetainedVersion(database: DatabaseSync, bound: SchemaBoundCanonicalValue, retained: ReadonlyMap<string, RetainedVersion>) {
+  const versionId = historicalWorkbookSelection(bound);
+  if (versionId === undefined) return undefined;
+  const reference = parseRunWorkbookReference(bound), { libraryId } = reference.snapshot;
+  const version = retained.get(runWorkbookVersionId(libraryId, versionId)) ?? retainedVersion(database, libraryId, versionId);
+  if (version !== undefined && !("mode" in reference.request)) {
+    const { request, snapshot } = projectCarriedKeyedReference(reference);
+    readReferenceRows({ workbook: version.workbook, request, snapshot, mode: "retained", normalizeKey: key => key });
+  }
+  return version;
 }
 
 export function collectRunWorkbookVersions(database: DatabaseSync) {
   const rows = database.prepare(`SELECT runs.id,runs.state,reference.value AS bound
     FROM runs,json_each(runs.lifecycle_json,'$.input.workbookReferences') reference WHERE runs.state<>'terminal'`).iterate();
-  const retained = new Map<string, NonNullable<ReturnType<typeof retainedVersion>>>(), blockers = new Set<string>();
+  const retained = new Map<string, RetainedVersion>(), blockers = new Set<string>();
   for (const row of rows) {
     const { id, state, bound } = ActiveReferenceRow.parse(row);
     const reference = SchemaBoundCanonicalValueSchema.parse(JSON.parse(bound));
     if (parseCurrentRunWorkbookReference(reference) !== undefined) continue;
-    const versionId = historicalWorkbookSelection(reference), { libraryId } = parseRunWorkbookReference(reference).snapshot;
-    const version = versionId === undefined ? undefined
-      : retained.get(runWorkbookVersionId(libraryId, versionId)) ?? retainedVersion(database, libraryId, versionId);
-    if (version === undefined) blockers.add(`${id} (${state})`);
-    else retained.set(runWorkbookVersionId(version.libraryId, version.versionId), version);
+    try {
+      const version = resolveRetainedVersion(database, reference, retained);
+      if (version === undefined) blockers.add(`${id} (${state})`);
+      else retained.set(runWorkbookVersionId(version.libraryId, version.versionId), version);
+    } catch (cause) {
+      if (!(cause instanceof WorkbookLibraryError) || !["WORKBOOK_STORAGE_CORRUPT", "WORKBOOK_VERSION_CONFLICT"].includes(cause.code)) throw cause;
+      blockers.add(`${id} (${state})`);
+    }
   }
   if (blockers.size > 0) {
-    throw new Error(`workbook-no-versions-historical-reference-unresolvable: ${[...blockers].sort().join(", ")}. The workbook version these runs started with is missing.`);
+    throw new Error(`workbook-no-versions-historical-reference-unresolvable: ${[...blockers].sort().join(", ")}. The captured workbook version is unavailable or cannot be read.`);
   }
   return () => insertRunWorkbookVersions(database, [...retained.entries()]);
 }
 
-function insertRunWorkbookVersions(database: DatabaseSync, versions: readonly [string, NonNullable<ReturnType<typeof retainedVersion>>][]) {
+function insertRunWorkbookVersions(database: DatabaseSync, versions: readonly [string, RetainedVersion][]) {
   const insert = database.prepare("INSERT INTO workbook_run_versions(id,payload_json) VALUES (?,?)");
-  for (const [id, { selected, ...version }] of versions) {
-    const library = LibraryRow.parse(database.prepare("SELECT version,payload_json FROM workbook_library WHERE id=?").get(version.libraryId));
+  for (const [id, { selected, libraryId, versionId, workbookDigest }] of versions) {
+    const library = LibraryRow.parse(database.prepare("SELECT version,payload_json FROM workbook_library WHERE id=?").get(libraryId));
     const currentDigest = z.looseObject({ workbookDigest: WorkbookDigestSchema }).parse(JSON.parse(library.payload_json)).workbookDigest;
-    const contentRevision = selected && sameSheets(database, currentDigest, version.workbookDigest) ? library.version : null;
-    insert.run(id, canonicalJsonStringify(RunWorkbookVersionSchema.parse({ ...version, contentRevision })));
+    const contentRevision = selected && sameSheets(database, currentDigest, workbookDigest) ? library.version : null;
+    insert.run(id, canonicalJsonStringify(RunWorkbookVersionSchema.parse({ libraryId, versionId, workbookDigest, contentRevision })));
   }
 }
 
@@ -74,12 +94,16 @@ export function readRunWorkbookVersion(database: DatabaseSync, libraryId: string
   const row = database.prepare("SELECT payload_json FROM workbook_run_versions WHERE id=?").get(runWorkbookVersionId(libraryId, versionId));
   if (row === undefined) return undefined;
   const version = RunWorkbookVersionSchema.parse(JSON.parse(StateRow.parse(row).payload_json));
-  const payload = StateRow.parse(database.prepare("SELECT payload_json FROM workbook_payloads WHERE digest=?").get(version.workbookDigest)).payload_json;
-  if (version.libraryId !== libraryId || version.versionId !== versionId || sha256Hex(payload) !== version.workbookDigest)
-    throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  const workbook = decodeEditableWorkbook(EditableWorkbookWireSchema.parse(JSON.parse(payload)));
-  if (workbook.libraryId !== libraryId) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  return deepFreeze({ contentRevision: version.contentRevision, workbook });
+  if (version.libraryId !== libraryId || version.versionId !== versionId) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
+  return deepFreeze({ contentRevision: version.contentRevision, workbook: readVersionWorkbook(database, libraryId, version.workbookDigest) });
+}
+
+function readVersionWorkbook(database: DatabaseSync, libraryId: string, digest: string) {
+  const row = StateRow.safeParse(database.prepare("SELECT payload_json FROM workbook_payloads WHERE digest=?").get(digest));
+  if (!row.success || sha256Hex(row.data.payload_json) !== digest) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
+  const workbook = EditableWorkbookWireSchema.safeParse(JSON.parse(row.data.payload_json));
+  if (!workbook.success || workbook.data.libraryId !== libraryId) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
+  return decodeEditableWorkbook(workbook.data);
 }
 
 export function validateRunWorkbookVersions(database: DatabaseSync): number {

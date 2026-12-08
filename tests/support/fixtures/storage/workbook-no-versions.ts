@@ -3,11 +3,11 @@ import { applyAuthorityMigrationsAfter } from "../../../../src/backend/storage/s
 import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { runRecordColumns } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { payloadJson } from "../../../../src/backend/storage/sqlite/workbook-storage-shared.js";
-import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/models/config/authority-schema-versions.js";
-import type { RunRecord } from "../../../../src/models/run/record.js";
+import { WORKBOOK_NO_VERSIONS_SCHEMA_VERSION } from "../../../../src/models/config/authority-schema-versions.js";
+import { RunStateSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import { CONFIG_SNAPSHOT } from "../phase1c-contract-fixtures.js";
 import { HISTORICAL_WORKBOOK_SCHEMA_HASHES, RunWorkbookNamedAllRowsReferenceSchema, RunWorkbookNamedReferenceSchema, RunWorkbookSelectedRowReferenceSchema } from "../../../../src/models/dashboard/workbooks-historical.js";
-import { sequentialIdFactory } from "../phase1f-run-fixtures.js";
+import { sequentialIdFactory, WORKER_ID } from "../phase1f-run-fixtures.js";
 import type { EditableWorkbookWire } from "../../../../src/models/dashboard/workbooks.js";
 
 export function predecessorWorkbookEdits(priorWorkbook: EditableWorkbookWire, at: string) {
@@ -33,7 +33,23 @@ export function predecessorWorkbookEdits(priorWorkbook: EditableWorkbookWire, at
 
 export const originalAt = "2026-11-01T00:00:00.000Z";
 const upgradeAt = "2026-12-04T01:00:00.000Z";
-const sourceVersion = CURRENT_AUTHORITY_SCHEMA_VERSION - 1;
+const sourceVersion = WORKBOOK_NO_VERSIONS_SCHEMA_VERSION - 1;
+const carriedAt = "2026-11-02T00:00:00.000Z";
+const claim = { workerId: WORKER_ID, claimedAt: carriedAt, heartbeatAt: carriedAt };
+const nonterminal = RunStateSchema.exclude(["terminal"]);
+const carryStates: Record<typeof nonterminal.options[number], object> = {
+  queued: { lifecycle: { state: "queued" } },
+  claimed: { lifecycle: { state: "claimed", ...claim }, claimGeneration: 1 },
+  validating: { lifecycle: { state: "validating", ...claim }, claimGeneration: 1 },
+  running: { lifecycle: { state: "running", ...claim, currentNodeId: "workbook-row" }, claimGeneration: 1 },
+  "parked-gate": { lifecycle: { state: "parked-gate", gateId: "workbook-row", resumeAt: "workbook-row", parkedAt: carriedAt }, claimGeneration: 1 },
+  "parked-write": { lifecycle: { state: "parked-write", writeIntentId: "8d7c7a41-5e1f-4d43-9f0e-0b0d6f3a2c10",
+    intentGeneration: 1, parkedAt: carriedAt, code: "unknown", message: "Write readback is unknown." }, claimGeneration: 1 },
+};
+export const workbookCarryLifecycles = [...nonterminal.options.map(label => ({ label, fields: carryStates[label] })), {
+  label: "paused", fields: { ...carryStates.queued, pause: { state: "paused", commandId: "8d7c7a41-5e1f-4d43-9f0e-0b0d6f3a2c11",
+    requestedAt: carriedAt, pausedAt: carriedAt } },
+}];
 
 export function initializeWorkbookPredecessor(database: DatabaseSync) {
   for (const migration of SQLITE_MIGRATIONS.filter(item => item.version <= sourceVersion)) {
@@ -55,7 +71,7 @@ export function workbook(libraryId: string, value: string) {
       { id: "code", sourceColumn: 0, sourceHeader: "Code", fieldId: "roster.code", basis: "header" as const },
       { id: "status", sourceColumn: 1, sourceHeader: "Status", fieldId: "roster.status", basis: "header" as const },
     ],
-  }] };
+  }, { id: "second", name: "Other", width: 1, hidden: [], rows: [{ id: "header", cells: [{ value: "Other" }] }] }] };
 }
 
 export function seedSpreadsheet(database: DatabaseSync, libraryId: string, selected: number) {

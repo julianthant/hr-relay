@@ -594,8 +594,8 @@ function promotePredecessorWorkbook(database: DatabaseSync, before: SavedWorkboo
 export function migrateWorkbookCurrentContent(database: DatabaseSync, now: string) {
   if (database.prepare('SELECT 1 FROM workbook_operations WHERE receipt_json IS NULL LIMIT 1').get() !== undefined)
     throw new Error('workbook-no-versions-unsettled-operation');
-  validateWorkbookLibrary(database, { version: WORKBOOK_NO_VERSIONS_SCHEMA_VERSION - 1 });
   const retainRunVersions = collectRunWorkbookVersions(database), read = (json: string) => decodeSavedWorkbook(withWorkbook(database, json));
+  validateWorkbookLibrary(database, { version: WORKBOOK_NO_VERSIONS_SCHEMA_VERSION - 1 });
   for (const raw of database.prepare('SELECT id,version,created_at,saved_at,payload_json FROM workbook_library ORDER BY id').all())
     promotePredecessorWorkbook(database, fromRow(read, raw), now);
   retainRunVersions();

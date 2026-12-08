@@ -79,7 +79,7 @@ it.each(workbookFormats)(
     const queued = before.runs?.[0];
     assert.ok(queued && typeof queued.id === 'string');
     await assert.rejects(upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, hostFacts, systemClock),
-      { message: `workbook-no-versions-historical-reference-unresolvable: ${queued.id} (queued). The workbook version these runs started with is missing.` });
+      { message: `workbook-no-versions-historical-reference-unresolvable: ${queued.id} (queued). The captured workbook version is unavailable or cannot be read.` });
     assert.deepEqual(rawEight(f.path, 24), before);
     assertHistoricalBackup(f.stateRoot, before, originalFingerprint);
   } finally { await f.close(); }

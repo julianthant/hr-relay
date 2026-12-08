@@ -8,16 +8,9 @@ import { liveRunWorkbookReference, readRetainedWorkbookReference } from "../../.
 import { parseRunWorkbookReference, WorkbookOperationSchema } from "../../../../src/models/dashboard/workbooks.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
-import { initializeWorkbookPredecessor, insertRun, namedReference, seedSpreadsheet, upgrade } from "../../../support/fixtures/storage/workbook-no-versions.js";
+import { initializeWorkbookPredecessor, insertRun, namedReference, seedSpreadsheet, upgrade, workbookCarryLifecycles } from "../../../support/fixtures/storage/workbook-no-versions.js";
 
-const at = "2026-11-02T00:00:00.000Z";
-const lifecycles = [
-  { label: "queued", fields: { lifecycle: { state: "queued" } } },
-  { label: "paused", fields: { lifecycle: { state: "queued" }, pause: { state: "paused", commandId: "8d7c7a41-5e1f-4d43-9f0e-0b0d6f3a2c11", requestedAt: at, pausedAt: at } } },
-  { label: "parked-gate", fields: { lifecycle: { state: "parked-gate", gateId: "workbook-row", resumeAt: "workbook-row", parkedAt: at } } },
-];
-
-function carry(database: DatabaseSync, reference: ReturnType<typeof namedReference>, fields: object = lifecycles[0].fields) {
+function carry(database: DatabaseSync, reference: ReturnType<typeof namedReference>, fields: object = {}) {
   const run = RunRecordSchema.parse({ ...QUEUED_RUN, ...fields, input: { ...QUEUED_RUN.input, workbookReferences: [reference] } });
   const columns = insertRun(database, run);
   return { run, columns };
@@ -30,7 +23,7 @@ const RetainedRow = z.strictObject({ libraryId: z.string(), versionId: z.string(
 const retainedRows = (database: DatabaseSync) => database.prepare("SELECT payload_json FROM workbook_run_versions ORDER BY id").all()
   .map(row => RetainedRow.parse(JSON.parse(String(row.payload_json))));
 
-it.each(lifecycles)("carries a $label run that started on an unselected version and reads that version's content", ({ fields }) => {
+it.each(workbookCarryLifecycles)("carries a $label run that started on an unselected version and reads that version's content", ({ fields }) => {
   using database = new DatabaseSync(":memory:");
   initializeWorkbookPredecessor(database);
   seedSpreadsheet(database, "Roster", 2);
@@ -131,14 +124,19 @@ it("refuses a missing carried row as corrupt storage", () => {
     { code: "WORKBOOK_STORAGE_CORRUPT" });
 });
 
-it("refuses a run whose started version is missing and rolls the upgrade back", () => {
+it.each(["missing version", "missing snapshot", "multiple worksheets", "changed captured cell"] as const)("names the run and rolls back for %s", fault => {
   using database = new DatabaseSync(":memory:");
   initializeWorkbookPredecessor(database);
   seedSpreadsheet(database, "Roster", 1);
-  const { run, columns } = carry(database, namedReference("Missing", 1));
+  const reference = namedReference(fault === "missing version" ? "Missing" : "Roster", 1);
+  if (fault === "missing snapshot") database.prepare("UPDATE workbook_library_state SET payload_json=json_set(payload_json,'$.versions[1].snapshotId',?) WHERE id=?")
+    .run(JSON.stringify(["Roster", "missing"]), "Roster");
+  if (fault === "multiple worksheets") reference.value.snapshot.worksheets.push({ sheetId: "second", name: "Other" });
+  if (fault === "changed captured cell") reference.value.snapshot.rows[0].matches[0].values["roster.status"] = "Edited";
+  const { run, columns } = carry(database, reference);
 
   assert.throws(() => upgrade(database), {
-    message: `workbook-no-versions-historical-reference-unresolvable: ${run.envelope.runId} (queued). The workbook version these runs started with is missing.`,
+    message: `workbook-no-versions-historical-reference-unresolvable: ${run.envelope.runId} (queued). The captured workbook version is unavailable or cannot be read.`,
   });
   assert.equal(lifecycleOf(database, run.envelope.runId), columns.lifecycle_json);
   assert.equal(database.prepare("SELECT count(*) AS count FROM workbook_library_snapshots").get()?.count, 3);

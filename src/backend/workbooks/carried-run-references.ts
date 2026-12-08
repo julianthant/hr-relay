@@ -1,11 +1,11 @@
 import { HistoricalCapturedWorkbookWriteSourceSchema, historicalWorkbookSelection } from "../../models/dashboard/workbooks-historical.js";
-import { CapturedWorkbookWriteSourceSchema, parseCurrentRunWorkbookReference, parseRunWorkbookReference, RunWorkbookReferenceSchema, type RunWorkbookReference } from "../../models/dashboard/workbooks.js";
+import { CapturedWorkbookWriteSourceSchema, parseCurrentRunWorkbookReference, parseRunWorkbookReference, type RunWorkbookReference } from "../../models/dashboard/workbooks.js";
 import type { SchemaBoundCanonicalValue } from "../../models/validation/schema-bound-value.js";
 import type { z } from "zod";
 import { WorkbookReferenceReadRequestSchema, WorkbookReferenceReadSchema, encodeWorkbookReference } from "../../models/processing/workbooks/read-reference.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../rules/validation/sha256.js";
-import { readReferenceRows } from "./reference-rows.js";
+import { projectCarriedKeyedReference, readReferenceRows } from "./reference-rows.js";
 import { WorkbookLibraryError } from "./workbook-library-error.js";
 import { verifyCurrentWorkbookReference, type WorkbookLibraryRepository } from "./workbook-library-service.js";
 
@@ -14,17 +14,11 @@ type WriteDeclaration = Readonly<{ keyFieldId: string; writableFields: readonly 
 
 function carriedReference(repository: WorkbookLibraryRepository, bound: SchemaBoundCanonicalValue) {
   const versionId = historicalWorkbookSelection(bound);
-  const { request, snapshot } = parseRunWorkbookReference(bound);
-  const worksheet = snapshot.worksheets[0];
-  if (versionId === undefined || "mode" in request || worksheet === undefined || snapshot.worksheets.length !== 1)
-    throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
-  const retained = repository.runVersion(snapshot.libraryId, versionId);
+  if (versionId === undefined) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
+  const reference = projectCarriedKeyedReference(parseRunWorkbookReference(bound));
+  const retained = repository.runVersion(reference.snapshot.libraryId, versionId);
   if (retained === undefined) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  const { typeId, keys, fields, selectedRow } = request;
-  const reference = RunWorkbookReferenceSchema.safeParse({ snapshot, request: { typeId, libraryId: snapshot.libraryId, sheetId: worksheet.sheetId,
-    expectedVersion: snapshot.version, keys, fields, ...selectedRow === undefined ? {} : { selectedRow } } });
-  if (!reference.success) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT", { cause: reference.error });
-  return { versionId, retained, reference: reference.data };
+  return { versionId, retained, reference };
 }
 
 function atRevision(reference: RunWorkbookReference, contentRevision: number | null): RunWorkbookReference {
@@ -51,7 +45,6 @@ export function retainedRunWorkbookRows(repository: WorkbookLibraryRepository, b
   if (current !== undefined) return { reference: current, ...verifyCurrentWorkbookReference(repository, current, "retained", normalizeKey, lookupKeyField) };
   const { retained, reference } = carriedReference(repository, bound);
   const { request, snapshot } = reference;
-  if ("mode" in request || !("sheetId" in request)) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
   return { reference, ...readReferenceRows({ workbook: retained.workbook, request, snapshot, mode: "retained", normalizeKey, lookupKeyField }) };
 }
 

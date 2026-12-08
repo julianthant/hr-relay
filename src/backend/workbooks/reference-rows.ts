@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { encodeWorkbookCellValue, type SavedWorkbook, type WorkbookReferenceRequestSchema, type WorkbookReferenceSnapshotSchema } from "../../models/dashboard/workbooks.js";
+import { encodeWorkbookCellValue, RunWorkbookReferenceSchema, type RunWorkbookReference, type SavedWorkbook, type WorkbookReferenceRequestSchema, type WorkbookReferenceSnapshotSchema } from "../../models/dashboard/workbooks.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { workbookKey } from "./master-changes.js";
 import { WorkbookLibraryError } from "./workbook-library-error.js";
@@ -20,6 +20,18 @@ export type ReferenceRowsOptions = Readonly<{
 
 function corrupt(): never {
   throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
+}
+
+export function projectCarriedKeyedReference({ request, snapshot }: RunWorkbookReference) {
+  const worksheet = snapshot.worksheets[0];
+  if ("mode" in request || worksheet === undefined || snapshot.worksheets.length !== 1)
+    throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
+  const { typeId, keys, fields, selectedRow } = request;
+  if (fields.some(field => !snapshot.type.fields.includes(field))) corrupt();
+  const reference = RunWorkbookReferenceSchema.safeParse({ snapshot, request: { typeId, libraryId: snapshot.libraryId, sheetId: worksheet.sheetId,
+    expectedVersion: snapshot.version, keys, fields, ...selectedRow === undefined ? {} : { selectedRow } } });
+  if (!reference.success) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT", { cause: reference.error });
+  return reference.data;
 }
 
 function fieldColumns(sheet: Sheet) {
