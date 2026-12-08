@@ -77,7 +77,7 @@ describe("posting to GitHub", () => {
     const args = vi.mocked(spawnSync).mock.calls[1]?.[1];
     if (!Array.isArray(args)) throw new Error("Expected gh CLI arguments.");
     expect(args).toContain(path);
-    const body = args.find((arg: string) => arg.startsWith("body="));
+    const body: unknown = args.find((arg: unknown) => typeof arg === "string" && arg.startsWith("body="));
     if (issue === undefined) {
       expect(args).toEqual(expect.arrayContaining(["title=ci / past-cap-red-files", "type=Bug", "milestone=2", "parent_issue_id=6845004172"]));
       for (const line of ["Outcome:", "Stop when:", "Owned paths:", "Branch: task/ci/past-cap-red-files", "Checks:", "Skills:", "Tier: normal", "Kind: backend", "Milestone: Mac fixes", "Parent: #2535", "Blocked by: none", "Gate: none"]) {
