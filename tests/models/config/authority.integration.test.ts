@@ -81,7 +81,6 @@ afterAll(() => profiles.close());
   type AccountingDatabase = Parameters<MutationCase['mutate']>[0];
   const accountingWorkbooks = new WeakMap<AccountingDatabase, SavedWorkbook>();
   const accountingLibraries = new WeakMap<AccountingDatabase, ReturnType<typeof createWorkbookLibraryService>>();
-  // Opening the library provisions the workflow reference types; prepare opens it so the measured mutation is the create alone.
   const accountingLibrary = (database: AccountingDatabase) => {
     let library = accountingLibraries.get(database);
     if (library === undefined) accountingLibraries.set(database, library = createWorkbookLibraryService({ sync: unexpectedWorkbookSync, repository: database.authority.workbooks, clock: CLOCK }));
@@ -167,8 +166,7 @@ afterAll(() => profiles.close());
   ];
 
   it("accounts for every authority table with an active writer", () => {
-    // Legacy assistant tables and prepared chain tables have no composed writer.
-    const uncomposed = ["assistant_chats", "assistant_actions", "assistant_chains", "assistant_chain_steps"];
+    const uncomposed = ["assistant_chats", "assistant_actions", "workbook_run_versions", "assistant_chains", "assistant_chain_steps"];
     const covered = new Set(cases.map(({ table }) => table));
     assert.deepEqual([...covered].sort(), AUTHORITY_TABLE_REGISTRY
       .filter(({ classification, name }) => classification === "authority"

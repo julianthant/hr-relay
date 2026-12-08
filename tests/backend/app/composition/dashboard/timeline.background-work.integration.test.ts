@@ -441,7 +441,7 @@ it("publishes a peer commit on the next tick while an earlier publication is sti
     parkedAt: f.clock.now().toISOString(), resumeAt: "collect" } });
   const first = seedRun(f, gate(1));
   const release = Promise.withResolvers<void>();
-  const read = vi.fn(() => readNotificationSources(f.db, f.reader));
+  const read = vi.fn(() => readNotificationSources(f.db));
   const publish = vi.fn(f.inbox.publish.bind(f.inbox)).mockImplementationOnce(async (event, source) => {
     await release.promise;
     return f.inbox.publish(event, source);

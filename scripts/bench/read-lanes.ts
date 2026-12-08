@@ -528,14 +528,14 @@ async function runG4(profile: CopyProfile, workspace: string, args: { days: stri
   process.stdout.write(`${JSON.stringify({ decision, shapes }, null, 2)}\nwrote ${path}\n`);
 }
 
-async function removeProfileClone(clone: string, lockPort: number) {
+export async function removeProfileClone(clone: string, lockPort: number) {
   const { acquireRuntimeLifetimeLock } = await import("../../src/backend/storage/admission/lifetime-lock.js");
   const lock = await acquireRuntimeLifetimeLock(lockPort);
   try { rmSync(clone, { recursive: true, force: true }); }
   finally { await lock.close(); }
 }
 
-async function cloneProfile(workspace: string, target: string, lockPort: number) {
+export async function cloneProfile(workspace: string, target: string, lockPort: number) {
   const { acquireRuntimeLifetimeLock } = await import("../../src/backend/storage/admission/lifetime-lock.js");
   const { copyDisposableProfile, rebindControlWorkspace } = await import("../verify/prelogin-rehearsal.js");
   const { upgradeRegisteredPersonStores } = await import("../../src/backend/app/composition/startup-person-stores.js");
