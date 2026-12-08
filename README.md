@@ -96,7 +96,7 @@ I build Relay with a team of coding agents. I decide what gets built and I sign 
 that touches a real record. The agents write, review and merge the code. Between late October and
 early December 2026 they merged more than 1,100 pull requests.
 
-![I tell the orchestrator what I want. The orchestrator opens a planner, and the planner writes the tickets on GitHub. A framework named fleet, which is still being built, has three parts that stay in sync. Tracking is the only part that reads GitHub, about every three seconds, and it streams every project to the roadmap page. The ticket store holds tickets, stages and leases. The loop checks about once a minute, starts a coder on each ready ticket and restarts one whose lease has died. The coder owns the ticket from start to merge and renews a 15-minute lease. It pushes, task CI runs on every push, and a red run goes back to the coder. On a green commit the coder starts a reviewer agent, a different model, which judges that commit and answers FIX or PUSH. A PUSH opens a pull request that merges itself into development. When development is pushed to staging, a full run covers every suite. A red full run goes to the orchestrator, which files a fix ticket for each failure. A green one lets me preview staging and release to main. The release is tagged and signed, and the Electron app receives the update request.](docs/images/agent-loop.svg)
+![I tell the orchestrator what I want. The orchestrator opens a planner, and the planner writes the tickets on GitHub. A framework named fleet has three parts that stay in sync. Tracking is the only part that reads GitHub, about every three seconds, and it streams every project to the roadmap page. The ticket store holds tickets, stages and leases. The loop checks about once a minute, starts a coder on each ready ticket and restarts one whose lease has died. The coder writes the ticket's change and renews a 15-minute lease. It pushes and hands the round back to the loop. Task CI runs on every push, and a red run goes back to the coder. On a green commit the loop starts a reviewer agent, a different model, which judges that commit and answers FIX or PUSH. On a PUSH the loop merges development, opens a pull request that merges itself into development, and cleans up after the merge. When development is pushed to staging, a full run covers every suite. A red full run goes to the orchestrator, which files a fix ticket for each failure. A green one lets me preview staging and release to main. The release is tagged and signed, and the Electron app receives the update request.](docs/images/agent-loop.svg)
 
 - **I say what I want.** I tell the orchestrator, which is an agent. It opens a planner, and the
   planner writes the tickets.
@@ -105,13 +105,11 @@ early December 2026 they merged more than 1,100 pull requests.
 - **A loop starts the work.** About once a minute it starts a coder agent on each ready ticket, in
   its own worktree, and restarts one whose lease has died. A ticket names the paths its coder
   owns, so many tickets run in parallel.
-- **The coder owns the ticket to the end.** It stays with the ticket from the first read until
-  the merge. It renews a 15-minute lease, pushes, watches CI and starts its own reviewer.
+- **The coder writes the change.** It stays with the ticket from the first read until it pushes.
+  It renews a 15-minute lease, pushes its task branch and hands the round back to the loop.
 - **CI on every push.** The fast plan runs lint, typecheck, the privacy scan, unit and architecture
   tests, and only the integration tests the change affects.
-- **A reviewer on a different model.** The coder starts it on a green commit and waits for the
-  answer. The reviewer judges that exact commit and answers PUSH or FIX. A new commit needs a new
-  verdict.
+- **A reviewer on a different model.** The loop starts it on a green commit. The reviewer judges that exact commit and answers PUSH or FIX. A new commit needs a new verdict unless Fleet carries the PUSH forward under the range-diff rule in `AGENTS.md`.
 - **Nobody merges by hand.** A pull request merges itself when its required checks pass.
 - **A full run before staging.** Every suite runs when `development` is pushed to staging. If it
   is red, the orchestrator files a fix ticket for each failure.
