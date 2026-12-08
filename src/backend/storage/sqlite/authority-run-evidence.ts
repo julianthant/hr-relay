@@ -23,7 +23,7 @@ import { RecoveryActivitySchema, recoveryActivitySpanPath } from "../../../model
 import { createWorkbookLibraryRepository } from "./workbook-library-repository.js";
 import type { RunEvidenceReceipt } from "../../../models/trust/evidence.js";
 import { FailureRecordSchema } from "../../../models/trust/failure.js";
-import { RunCheckpointRecordSchema, checkpointLookupKey } from "../../../models/workflow/checkpoint.js";
+import { checkpointLookupKey } from "../../../models/workflow/checkpoint.js";
 import { CommandAuditIdSchema, FailureIdSchema, PositiveIntSchema, RunIdSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
@@ -133,7 +133,7 @@ export function timelineEvidenceRepositories(database: DatabaseSync, read: Store
     runCheckpoints: {get(...[workflow, itemId, nodeId, attempt, claimGeneration, runId]: Parameters<AuthorityRepositories["runCheckpoints"]["get"]>) {
       const key=checkpointLookupKey(workflow,itemId,nodeId,attempt,claimGeneration);
       const row=database.prepare("SELECT * FROM run_checkpoints WHERE id=? AND run_id=?").get(key, RunIdSchema.parse(runId));
-      return row === undefined ? undefined : RunCheckpointRecordSchema.parse(nativeOrdinaryRecordFromRow("run_checkpoints",row));
+      return row === undefined ? undefined : nativeOrdinaryRecordFromRow("run_checkpoints",row);
     }},
   };
 }

@@ -11,9 +11,9 @@ import { RunResultRecordSchema } from "../../../models/run/result.js";
 import { deriveBulkChildCommand } from "../../../rules/commands/command-groups.js";
 import { BulkParentCommandRecordSchema } from "../../../rules/commands/commands.js";
 import { createAssistantModelPreferenceRepository } from "./assistant-model-preference.js";
-import { convertPredecessorCommandRowState, nativeAuditInspection } from "./command-record-row.js";
+import { convertPredecessorCommandRowState } from "./command-record-row.js";
 import { deletedRunFromRow } from "./deleted-run-row.js";
-import { isNativeOrdinaryTable, nativeOrdinaryRecordFromRow } from "./native-record-row.js";
+import { inspectNativeReadinessRows, isNativeOrdinaryTable, nativeOrdinaryRecordFromRow } from "./native-record-row.js";
 import { assertPredecessorWorkerHistory, isPredecessorWorkerHistory, predecessorWorkerSlotFromRow } from "./worker-custody-predecessor.js";
 import { SearchStateColumnSchema, runSearchIndexFromRow } from "./run-search-index.js";
 import { readAppSettings, readSettingsRecordConversion } from "./settings-storage.js";
@@ -273,7 +273,6 @@ export function nativeTableKey(table: MigrationTableName, database: DatabaseSync
 type StoredRowContext = Readonly<{ database: DatabaseSync; read: StoredReaders; expectedSchemaVersion: number; predecessorCustody: boolean;
   convertPreferences: (table: string, row: unknown) => unknown; commandOutcomeInSnapshot?: StatementSync;
   timelineOwnerInSnapshot?: (id: string) => ReturnType<typeof readTimelineRun> }>;
-
 const CommandOutcomeRowSchema = z.object({ outcome_json: z.string() });
 
 export function storedRowContext(database: DatabaseSync, expectedSchemaVersion: number): StoredRowContext {
@@ -297,7 +296,7 @@ export function validatedRowByRow(table: MigrationTableName): table is RowValida
 
 export function validateAuthorityRecordSchemas(database: DatabaseSync, validateSearch = true, expectedSchemaVersion: number = CURRENT_AUTHORITY_SCHEMA_VERSION,
   workbookPayloads = true, fingerprint?: Readonly<{ table(name: string): void; row(row: Record<string, unknown>): void }>): number {
-  return nativeAuditInspection.inspect(() => {
+  return inspectNativeReadinessRows(() => {
     const readers = storedRowContext(database, expectedSchemaVersion);
     const commandOutcomeInSnapshot = database.isTransaction && expectedSchemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION
       ? database.prepare("SELECT outcome_json FROM commands WHERE id=?") : undefined;
@@ -306,7 +305,8 @@ export function validateAuthorityRecordSchemas(database: DatabaseSync, validateS
       const prior = owners.get(id);
       if (prior !== undefined) return prior;
       const owner = readTimelineRun(database, id, readers.read);
-      if (owner !== undefined && owners.size < 256) owners.set(id, owner);
+      if (owners.size === 256) owners.delete(owners.keys().next().value ?? id);
+      if (owner !== undefined) owners.set(id, owner);
       return owner;
     };
     const context = { ...readers, commandOutcomeInSnapshot, timelineOwnerInSnapshot };
