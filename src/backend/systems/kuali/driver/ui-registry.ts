@@ -132,7 +132,7 @@ const ObservationDefinitionSchema = z.strictObject({
   label: z.string().min(1),
   searchTerms: z.array(z.string().min(1)).min(1),
   sensitivity: UiSensitivitySchema,
-  valueType: z.enum(["eid", "text", "document-number", "form-type"]),
+  valueType: z.enum([...UiObservationValueTypeSchema.options, "document-number", "form-type"]),
   read: KualiObservationRecipeSchema,
   authoritativeFor: z.array(UiObservationAuthoritySchema).min(1),
   verification: UiVerificationSchema,

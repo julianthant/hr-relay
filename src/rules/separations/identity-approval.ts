@@ -4,6 +4,7 @@ import { EidSchema, FingerprintSchema, type Fingerprint } from "../identity/ids.
 import { maskEidsInText, maskedEid } from "../redaction/redaction.js";
 import {
   IdentityEvidencePacketSchema, deriveIdentityEvidenceDigest,
+  IdentityEidSourceSchema,
 } from "./identity-evidence.js";
 import type { IdentityEvidencePacket } from "./identity-evidence.js";
 import { NameSimilarityTierSchema } from "../matching/name-match.js";
@@ -43,7 +44,7 @@ export const ApprovedIdentitySubjectSchema = z.strictObject({
 /** Machine evidence is a different authority from an operator's choice. */
 const VerifiedIdentitySubjectSchema = z.strictObject({
   authority: z.literal("machine-verification"),
-  source: z.enum(["document-eid", "canonical-eid"]),
+  source: IdentityEidSourceSchema.extract(["document-eid", "canonical-eid"]),
   emplId: EidSchema,
   evidenceDigest: FingerprintSchema,
   ucpathName: z.string().min(1),

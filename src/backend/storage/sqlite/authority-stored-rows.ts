@@ -330,7 +330,6 @@ export function validateAuthorityRecordSchemas(database: DatabaseSync, validateS
     let validated = 0;
     const searchReady = z.object({search_state:z.string()}).parse(database.prepare("SELECT search_state FROM database_states WHERE id=1").get()).search_state === "ready";
     for (const table of migrationTableNames(expectedSchemaVersion)) {
-      // The custody conversion validates the tables it drops.
       const validate = validatedRowByRow(table) && !(table === "assistant_actions" && expectedSchemaVersion < ASSISTANT_GRANT_RETIREMENT_VERSION)
         && !(table === "run_search" && (!validateSearch || !searchReady));
       if (!validate && fingerprint === undefined) continue;
@@ -445,7 +444,8 @@ export function validateStoredRow(context: StoredRowContext, table: RowValidated
         else if (table === "timeline_events") assertTimelineOwner(database,(expectedSchemaVersion < DEBUG_EVENTS_MIGRATION.version ? predecessorTimelineEventFromRow : timelineEventFromRow)(raw),false,read,context.timelineOwnerInSnapshot);
         else if (table === "debug_events") assertTimelineOwner(database,debugEventFromRow(raw),false,read,context.timelineOwnerInSnapshot);
         else if (table === "run_evidence") assertTimelineOwner(database,timelineEventFromRow(raw),false,read,context.timelineOwnerInSnapshot);
-        else if (table === "artifacts") validateStoredArtifactRow(raw, expectedSchemaVersion); else if (table === "command_audits" && predecessorCustody && isPredecessorWorkerHistory(database.prepare("SELECT * FROM commands WHERE id=?").get(String(raw.command_id)))) {
+        else if (table === "artifacts") validateStoredArtifactRow(raw, expectedSchemaVersion);
+        else if (table === "command_audits" && predecessorCustody && isPredecessorWorkerHistory(database.prepare("SELECT * FROM commands WHERE id=?").get(String(raw.command_id)))) {
           assertPredecessorWorkerHistory(database.prepare("SELECT * FROM commands WHERE id=?").get(String(raw.command_id)), raw);
         } else if (isNativeOrdinaryTable(table)) {
           let inspected = convertPreferences(table, raw);

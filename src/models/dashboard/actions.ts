@@ -3,15 +3,16 @@ import { z } from "zod";
 import { WriteIntentIdSchema, WriteAttemptIdSchema, FingerprintSchema } from "../../rules/identity/ids.js";
 import { ParkedWriteCheckTargetSchema, WorkbookRowChoiceTargetSchema, WorkbookReferenceRowChoiceTargetSchema } from "../../rules/commands/commands.js";
 import { OperatorGateResolutionSchema } from "../workflow/gates.js";
+import { BasicRunCommandKindSchema } from "../run/lifecycle-command.js";
 
 export const ActionPlacementSchema = z.enum(["footer", "banner", "outcome", "menu", "data", "review"]);
 export const ActionIntentSchema = z.enum(["primary", "neutral", "destructive", "violet", "success", "info", "warning"]);
 export const ActionIconKeySchema = z.enum(["retry", "cancel", "bump", "archive", "delete", "review", "resolve", "rename", "external", "drill", "pause", "resume"]);
 /** The command verbs a served action may name; parked-write decisions are INTENT-scoped rather than run-scoped, and every verb on this list has a durable reason it is here. */
 export const ActionCommandKeySchema = z.enum([
-  "retry", "cancel", "bump", "rename", "archive", "delete", "resolve-gate",
+  ...BasicRunCommandKindSchema.options, "rename", "archive", "delete", "resolve-gate",
   "recheck-write", "resolve-write-absent", "fail-read-back", "check-parked-write",
-  "resolve-workbook-row", "resolve-workbook-reference-row", "pause", "resume",
+  "resolve-workbook-row", "resolve-workbook-reference-row",
 ]);
 
 /** Parked-write actions bind the exact intent generation and original attempt. */

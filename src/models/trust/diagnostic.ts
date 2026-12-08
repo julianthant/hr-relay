@@ -14,6 +14,8 @@ import { RedactionResultSchema } from "../../rules/redaction/redaction.js";
 export const CapturedImageMediaTypeSchema = z.enum(["image/png", "image/jpeg"]);
 export const DiagnosticArtifactSensitivitySchema = z.enum(["redacted", "restricted"]);
 
+export const DiagnosticSummaryKindSchema = z.enum(["network-summary", "console-summary"]);
+
 export const DiagnosticAttachmentSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("screenshot"),
@@ -34,7 +36,7 @@ export const DiagnosticAttachmentSchema = z.discriminatedUnion("kind", [
     sensitivity: z.literal("redacted"),
   }),
   z.strictObject({
-    kind: z.enum(["network-summary", "console-summary"]),
+    kind: DiagnosticSummaryKindSchema,
     artifactId: ArtifactIdSchema,
     mediaType: z.literal("application/json"),
     byteLength: z.number().int().nonnegative(),

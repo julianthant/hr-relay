@@ -12,7 +12,11 @@ import { CommandEnvelopeFields } from "./families/envelope.js";
 import { CommandRequestSchema } from "./families/request.js";
 import { GateArmAnswerRequestSchema, IdentityGateAnswerRequestSchema } from "./families/gate.js";
 import { MarkedProtectedSettingsCommandRequestSchema, ProtectedSettingsCommandRequestSchema, SettingsCommandFamilyRequestSchema } from "./families/settings.js";
-import { MAX_WORKERS_PER_WORKFLOW, PlannedWorkerCountSchema } from "./families/worker.js";
+import { MAX_WORKERS_PER_WORKFLOW, PlannedWorkerCountSchema, WorkerPauseCommandKindSchema, WorkerRemovalCommandKindSchema } from "./families/worker.js";
+import { OcrRecordToggleCommandKindSchema } from "./families/ocr-review.js";
+import { BasicRunCommandKindSchema } from "../../models/run/lifecycle-command.js";
+import { WorkerBrowserCommandKindSchema } from "../../models/run/worker-control.js";
+import { CollectionNotificationCommandKindSchema, SingleNotificationCommandKindSchema } from "../../models/notifications/notification-vocabulary.js";
 
 export { RunDisplayNameSchema } from "../../models/run/display-name.js";
 export { OperatorReasonSchema } from "./families/envelope.js";
@@ -95,7 +99,7 @@ export const CommandFamilySchema = z.enum([
 ]);
 
 export const CommandActionSchema = z.enum([
-  "correct-ocr-record", "discard-ocr-record", "restore-ocr-record", "add-ocr-record",
+  "correct-ocr-record", ...OcrRecordToggleCommandKindSchema.options, "add-ocr-record",
   "pause-all",
   "pause-all-and-quit",
   "check-parked-write",
@@ -112,20 +116,13 @@ export const CommandActionSchema = z.enum([
   "plan-worker-count",
   "spawn-worker",
   "stop-worker",
-  "remove-worker",
-  "retry-worker",
-  "pause-worker",
-  "resume-worker",
-  "refresh-browser",
-  "reopen-browser",
+  ...WorkerRemovalCommandKindSchema.options,
+  ...WorkerPauseCommandKindSchema.options,
+  ...WorkerBrowserCommandKindSchema.options,
   "apply-settings",
   "apply-protected-settings",
-  "retry",
+  ...BasicRunCommandKindSchema.options,
   "recover-run",
-  "pause",
-  "resume",
-  "cancel",
-  "bump",
   "rename",
   "delete",
   "recheck-write",
@@ -134,11 +131,8 @@ export const CommandActionSchema = z.enum([
   "resolve-workbook-row",
   "resolve-workbook-reference-row",
   "resolve-gate",
-  "notification-read",
-  "notification-unread",
-  "notification-snooze",
-  "notification-unsnooze",
-  "notification-read-all", "notification-unread-all", "notification-snooze-all", "notification-unsnooze-all",
+  ...SingleNotificationCommandKindSchema.options,
+  ...CollectionNotificationCommandKindSchema.options,
   "notification-clear",
 ]);
 

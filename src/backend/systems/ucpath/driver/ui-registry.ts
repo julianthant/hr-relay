@@ -102,7 +102,7 @@ const ElementDefinitionSchema = z.strictObject({
   role: UiRoleSchema,
   effect: UiEffectSchema,
   sensitivity: UiSensitivitySchema,
-  valueType: z.enum(["eid", "text", "rows", "none"]),
+  valueType: z.enum([...UiObservationValueTypeSchema.options, "rows", "none"]),
   scope: z.enum(["page", "content-frame"]),
   locator: LocatorRecipeSchema,
   requiredStates: z.array(PageStateIdSchema),

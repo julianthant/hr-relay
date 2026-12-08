@@ -11,6 +11,7 @@ import { CommandRequestSchema } from "./families/request.js";
 import { ParkedWriteCheckAcknowledgementSchema } from "./families/worker.js";
 import { RunLifecycleOperationSchema } from "../../models/run/lifecycle-command.js";
 import { RunOutcomeSchema } from "../../models/run/lifecycle-vocabulary.js";
+import { SettingsApplyRejectionCodeSchema } from "../../models/config/settings.js";
 
 export const CommandTargetReferenceSchema = z.discriminatedUnion("family", [
   z.strictObject({ family: z.literal("ocr-review"), runId: RunIdSchema }),
@@ -52,17 +53,7 @@ export const CommandRejectionCodeSchema = z.enum([
   "replan-required",
   "authority-unavailable",
   "policy-refused",
-  "schema-mismatch",
-  "patch-fingerprint-mismatch",
-  "envelope-fingerprint-mismatch",
-  "not-editable",
-  "invalid-value",
-  "cross-field-invalid",
-  "document-too-large",
-  "directory-integrity",
-  "lock-unavailable",
-  "command-divergent",
-  "write-id-reused",
+  ...SettingsApplyRejectionCodeSchema.options,
   "active-version-blockers",
   "capability-unavailable",
   "bulk-child-errored",

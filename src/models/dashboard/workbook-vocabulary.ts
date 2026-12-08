@@ -14,3 +14,4 @@ export const WorkbookMappedBasisSchema = z.enum(["header", "values", "manual", "
 
 export const WorkbookReferenceRowStateSchema = z.enum(["matched", "missing", "ambiguous"]);
 export const CustomRosterFieldIdSchema = z.string().regex(/^roster\.[a-zA-Z][a-zA-Z\d]*$/u);
+export const WorkbookCoverageReasonSchema = z.enum(["WORKBOOK_FIELDS_MISSING", "WORKBOOK_FIELDS_DUPLICATE"]);

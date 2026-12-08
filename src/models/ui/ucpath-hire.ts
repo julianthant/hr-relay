@@ -40,7 +40,7 @@ export const UcpathHireScanSchema = z.strictObject({
   .refine(scan => scan.state !== "complete" || scan.rows.length < 300);
 export type UcpathHireScan = z.infer<typeof UcpathHireScanSchema>;
 export const UcpathHireProofSchema = UcpathHireFindingSchema.extend({ kind: z.literal("ucpath-hire"),
-  approvalStatus: z.enum(["Pending", "Approved", "Manually Processed"]), source: z.literal("ss-smart-hr-detail-read"),
+  approvalStatus: UcpathApprovalStatusSchema.extract(["Pending", "Approved", "Manually Processed"]), source: z.literal("ss-smart-hr-detail-read"),
 }).refine(value => !containsDryRunSample(value), "Preview samples cannot prove a filed hire");
 export type UcpathHireProof = z.infer<typeof UcpathHireProofSchema>;
 export const UcpathHireVerdictSchema = probeVerdictSchema(UcpathHireProofSchema);

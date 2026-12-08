@@ -314,7 +314,7 @@ export type AssistantM1ConversationWire = z.infer<typeof AssistantM1Conversation
 export type AssistantM1ConversationView = z.infer<typeof AssistantM1ConversationViewSchema>;
 export const AssistantM1SettlementSchema = z.strictObject({ delivery: AssistantDeliverySchema.extract(["answered", "refused", "delivery-unknown"]),
   code: FailureCode.optional(), usage: AssistantTurnUsageSchema,
-  reply: z.strictObject({ id: z.uuid(), kind: z.enum(["answer", "proposal"]), parts: AssistantReplyPartsSchema, modelText: z.string().max(16_000), actionId: z.uuid().optional(),
+  reply: z.strictObject({ id: z.uuid(), kind: AssistantMessageKindSchema.extract(["answer", "proposal"]), parts: AssistantReplyPartsSchema, modelText: z.string().max(16_000), actionId: z.uuid().optional(),
     navigation: AssistantDataTargetSchema.optional() }).optional(),
 }).refine(value => (value.delivery === "refused") === (value.code !== undefined)
   && (value.reply === undefined || (value.reply.kind === "proposal") === (value.reply.actionId !== undefined)), "assistant-settlement-mismatch");

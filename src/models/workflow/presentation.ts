@@ -48,7 +48,7 @@ export type VerdictKey = z.infer<typeof VerdictKeySchema>;
 export const VerdictDefinitionSchema = z.strictObject({
   key: VerdictKeySchema,
   label: z.string().min(1),
-  tone: z.enum(["success", "warning", "danger", "neutral"]),
+  tone: z.enum([...RunOutcomeToneSchema.options, "danger"]),
   /** Renders as an inline tag beside the status rather than replacing it. */
   tag: z.boolean().optional(),
 });

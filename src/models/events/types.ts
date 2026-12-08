@@ -39,7 +39,6 @@ const SpanPathSchema = z.string().min(1);
 export const SpanTaskIdSchema = z.string().regex(TASK_ID_PATTERN, "must be <registered-store>/<kebab-case-operation>");
 export const SpanFieldPathSchema = z.string().regex(FIELD_PATH_PATTERN, "must be a dot-delimited camelCase object path");
 
-/** `JsonValueSchema`, restated: the wire leaf must not drag the server module graph behind it. */
 const JsonValueWireSchema: z.ZodType<unknown> = z.lazy(() => z.union([
   z.null(),
   z.boolean(),
