@@ -222,7 +222,7 @@
     "src/models/systems/ucpath/read-transaction-findings.ts": 1,
     "src/models/systems/ucpath/stage-paypath-work-study.ts": 1,
     "src/models/systems/ucpath/verify-termination.ts": 1,
-    "src/models/task/task-contract.ts": 5,
+    "src/models/task/task-contract.ts": 4,
     "src/models/task/write-safety.ts": 1,
     "src/models/trust/diagnostic-capture.ts": 4,
     "src/models/trust/dry-run-scenario-result.ts": 4,
