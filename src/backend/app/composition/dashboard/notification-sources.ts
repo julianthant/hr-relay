@@ -51,7 +51,7 @@ export function* scanNotificationSources(database: AuthorityDatabase, unpublishe
     if (run.envelope.dryRun || run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "done" || receipt.result !== "verified-done" || receipt.confidence !== "verified") return;
     result.push(observation({ kind: "verified-done", runId: run.envelope.runId, workflowId: run.envelope.workflow }, receipt.receiptId, receipt.generatedAt));
   };
-  const limit = unpublishedOnly ? 12 : 1000;
+  const limit = unpublishedOnly ? 100 : 1000;
   for (let offset = 0;; offset += limit) {
     const rows = database.authority.runs.listNotificationSourcePage({ offset, limit });
     yield* yieldIfDue();
