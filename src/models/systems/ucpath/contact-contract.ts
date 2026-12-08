@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { PERSON_LOOKUP_EXAMPLE_EID } from "../../workflows/person-lookup/input.js";
-import { contactEffect } from "../../../rules/ucpath/emergency-contact.js";
+import { contactEffect, defaultEmergencyContactCountry, sameEffect } from "../../../rules/ucpath/emergency-contact.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { probeVerdictSchema } from "../../../rules/write-safety/write-safety-primitives.js";
 import { ContractFieldPathSchema } from "../../task/task-contract.js";
@@ -43,7 +43,9 @@ export const completeExample = UcpathContactSetSchema.parse({ ...example.contact
 export function emergencyContactIdempotencyKey(input: UcpathContactWriteTarget): string {
   const target = UcpathContactWriteTargetSchema.parse(input);
   const desired = contactEffect(target);
-  if (contactEffectIdentity(desired) !== contactEffectIdentity(input.plan.effect)) throw new UcpathContactRefusedError("contact-plan-refused");
+  if (!sameEffect(desired, target.plan.effect) && !sameEffect(defaultEmergencyContactCountry(desired), target.plan.effect)) {
+    throw new UcpathContactRefusedError("contact-plan-refused");
+  }
   const effectDigest = sha256Hex(JSON.stringify([target.emplId, contactEffectIdentity(desired)]));
   return `ucpath:emergency-contact|${effectDigest}`;
 }

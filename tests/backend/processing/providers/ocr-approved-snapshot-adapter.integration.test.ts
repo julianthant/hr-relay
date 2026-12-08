@@ -204,7 +204,6 @@ it("previews a nonempty parent through ordinary OCR, selected child preparations
     { employeeName: "Fixture, Cameron", contactName: "Drew Draft", correctedContactName: "Drew Corrected" },
   ];
   const selection = [2, 0];
-  // Every UCPath session opens each employee's persisted page afresh; a dry run never saves, so the persisted page stays the original.
   const ports = new Map<string, ReturnType<typeof createDeterministicUcpathContactPage>[]>();
   const captures = new Map<string, UcpathContactPageSnapshot[]>(), searched: string[] = [];
   const target = childWorkflowModuleOf("emergency-contact", "emergency-contact-member");
@@ -316,7 +315,6 @@ it("previews a nonempty parent through ordinary OCR, selected child preparations
     for (const member of members) {
       assert.equal(member.envelope.dryRun, true);
       const stored = f.database.authority.runResults.get(member.envelope.runId); assert.ok(stored);
-      // The member previews its Save and then its OnBase filing.
       const memberPreview = RunDelegatedDryRunPreviewResultSchema.parse(stored.result.value);
       assert.equal(memberPreview.externalCommit, "none");
       assert.equal(memberPreview.steps.find(step => step.nodeId === "contact-preview")?.state, "transaction-preview");
@@ -340,6 +338,8 @@ it("previews a nonempty parent through ordinary OCR, selected child preparations
   assert.equal(filing.imports(), 0, "a dry run never clicks Import");
   for (const member of members) {
     const input = EmergencyContactMemberInputSchema.parse(member.input.parsed.value), desired = contactEffect(approvedEmergencyContact(input.record));
+    assert.ok(desired.address.kind === "explicit");
+    desired.address.fields.country = "United States";
     assert.ok(input.record.assertedEid);
     const pages = ports.get(input.record.assertedEid) ?? [], port = pages[0]; assert.ok(port);
     assert.ok(port.actions.includes("demote-primary:0") && port.actions.includes("fill-fields:1") && port.actions.includes("fill-name:1"));

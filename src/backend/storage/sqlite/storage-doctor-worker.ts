@@ -1,11 +1,10 @@
 import { isMainThread, parentPort, Worker, type MessagePort } from "node:worker_threads";
 import { z } from "zod";
 import { SpanAuthorityReconciliationSchema, StorageHealthCauseSchema } from "../../../models/storage/storage-status.js";
-import { StorageDoctorReportSchema } from "./recovery-contracts.js";
+import { AuthorityCopyInspectionSchema, StorageDoctorReportSchema } from "./recovery-contracts.js";
 import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import { backendEntry, workerExecArgv } from "../../app/host/backend-entry.js";
 import { hasUnprovedSourceClosure } from "../source-closure.js";
-import { AdmittedChangePositionSchema } from "./admitted-change-position.js";
 
 const PROTOCOL = "relay.storage-doctor.v1";
 const AuthorityReadIdentitySchema = z.strictObject({
@@ -23,7 +22,7 @@ export type AuthorityIdentityRead = z.infer<typeof AuthorityIdentityReadSchema>;
 const ReadinessSnapshotRequestSchema = z.strictObject({
   path: z.string().min(1),
   preserved: z.array(z.string().min(1)).max(128).optional(), busyTimeoutMs: z.number().int().positive(),
-  admitted: AdmittedChangePositionSchema.optional(),
+  startupProof: z.strictObject({ digest: z.string().regex(/^[0-9a-f]{64}$/u), inspection: AuthorityCopyInspectionSchema }).optional(),
 });
 export type ReadinessSnapshotRequest = z.infer<typeof ReadinessSnapshotRequestSchema>;
 const ReadinessSnapshotEvidenceSchema = z.strictObject({

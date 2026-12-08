@@ -6,7 +6,7 @@ The [pull request instructions](../../AGENTS.md#pr-instructions) own branch nami
 
 `development` requires `development` and `PR metadata` and accepts Task, fix, chore and Dependabot
 pull requests. Task, fix and chore branches start from `origin/development` and open one pull
-request into `development`. Auto-merge uses merge commits, with no up-to-date rule.
+request into `development`; Fleet opens a Task pull request after the reviewer's PUSH. Auto-merge uses merge commits, with no up-to-date rule.
 `staging` receives one pull request from `development` per coherent batch, with the `staging`
 check and no up-to-date rule. A red full check is repaired through a pull request into `development`.
 `main` receives `staging` or `hotfix/*` and requires the operator's release go. Branches block
