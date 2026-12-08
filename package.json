@@ -29,6 +29,7 @@
     "smoke:test-target-document-number": "tsx scripts/dev/secure-env-bootstrap.ts test-target-document-number",
     "typecheck": "node node_modules/@typescript/native/bin/tsc --noEmit",
     "release": "tsx scripts/release/cli.ts",
+    "schema:record": "tsx scripts/native-schema-freeze.ts",
     "names:check": "node scripts/ci/names-check.ts",
     "privacy:check": "tsx scripts/verify/privacy.ts",
     "docs:check": "markdownlint-cli2",

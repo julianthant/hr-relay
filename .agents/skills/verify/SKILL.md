@@ -49,6 +49,8 @@ After sign-in, open Settings › Preflight and Run preflight, and read the stora
 
 ## Hand over for login
 
+Use the headed dashboard to check the current sign-in, Duo and ChatGPT connection state before requesting operator action. Continue the verification steps that the current state permits.
+
 Wait until the sign-in page shows the sign-in form, not a named refusal. If `GET http://127.0.0.1:3938/api/v1/profile/state` reports `resumable: true`, press Resume and confirm the dashboard opens. Ask the operator only when sign-in needs the password.
 
 1. `playwright-cli -s=verify snapshot` of the signed-out page only.
