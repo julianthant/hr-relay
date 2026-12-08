@@ -327,8 +327,10 @@ it("keeps another client and person epoch separate from a retained uncertain edi
 
 function approvalReadback(recorded: (request: ReturnType<typeof parseCommand>) => unknown) {
   const commandId = "00000000-0000-4000-8000-000000000701", page = ocrReviewPageFixture(), review = page.ocr; assert.ok(review);
+  const [first] = review.revision.records; assert.ok(first);
+  const ready = { ...first, assertedEid: "10800000", fields: { ...first.fields, blockingPaths: [] } };
   const snapshot = OcrApprovedSnapshotSchema.parse({ snapshotId: commandId, sourceRunId: SOURCE_RUN_ID, revision: review.revision.revision, reviewDigest: review.digest,
-    selectedRecordIds: review.revision.records.map(record => record.recordId), records: review.revision.records, approvedBy: "local-operator", approvedAt: "2026-12-07T05:45:22.000Z" });
+    selectedRecordIds: [ready.recordId], records: [ready], approvedBy: "local-operator", approvedAt: "2026-12-07T05:45:22.000Z" });
   const request = parseCommand({ commandId, requestedAt: "2026-12-07T05:45:21.400Z", requestedBy: "local-operator", source: "dashboard", family: "gate", type: "resolve-gate",
     target: { runId: SOURCE_RUN_ID, gateId: "approve-records", expectedVersion: 3 },
     payload: { result: { schemaHash: deriveSchemaHash(OcrApprovalReferenceSchema, "output"), value: { snapshotId: commandId, sourceRunId: SOURCE_RUN_ID, revision: snapshot.revision, digest: ocrSnapshotDigest(snapshot) } },
