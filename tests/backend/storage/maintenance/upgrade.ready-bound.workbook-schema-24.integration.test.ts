@@ -70,7 +70,7 @@ it.each(workbookFormats.flatMap(format => (['terminal-run', 'plan', 'consumed-pl
 });
 
 it.each(workbookFormats)(
-  'names the queued run blocking the schema 24 upgrade with an active $format reference and preserves the source rows', async ({ schema, value }) => {
+  'names the queued run whose $format reference has no retained version and preserves the source rows', async ({ schema, value }) => {
   const f = await readyBoundEight('queued', 24, false,
     { owner: 'run', schemaHash: deriveSchemaHash(schema, 'output'), value: JsonValueSchema.parse(schema.parse(value)) });
   try {
@@ -79,7 +79,7 @@ it.each(workbookFormats)(
     const queued = before.runs?.[0];
     assert.ok(queued && typeof queued.id === 'string');
     await assert.rejects(upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, hostFacts, systemClock),
-      { message: `workbook-no-versions-active-historical-reference: ${queued.id} (queued). Settle these runs in the dashboard before upgrading.` });
+      { message: `workbook-no-versions-historical-reference-unresolvable: ${queued.id} (queued). The workbook version these runs started with is missing.` });
     assert.deepEqual(rawEight(f.path, 24), before);
     assertHistoricalBackup(f.stateRoot, before, originalFingerprint);
   } finally { await f.close(); }
