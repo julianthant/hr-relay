@@ -836,6 +836,13 @@
     {
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/dashboard-read-host.ts"],
+      "private": ["src/backend/storage/sqlite/dashboard-read-lane-warm.ts"],
+      "privateImporters": ["src/backend/storage/sqlite/dashboard-read-lane-worker.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/dashboard-read-host.ts"],
       "private": ["src/backend/storage/sqlite/dashboard-read-protocol.ts"],
       "privateImporters": [
         "src/backend/storage/sqlite/dashboard-read-host.ts",

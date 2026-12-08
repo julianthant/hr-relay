@@ -130,7 +130,8 @@ export function defineRunDetailLaneRead(module: string, projectDetail: typeof bu
   return defineLaneRead(module, "run-detail", {
     lane: "navigation", priority: "interactive", processFacts: true, args: RunReadRequestSchema,
     prebuild(context) {
-      context.logs.timeline().withReadSnapshot(() => composedResources(laneResources, context, compose));
+      const timeline = context.logs.timeline();
+      timeline.withReadSnapshot(() => composedResources(laneResources, context, compose));
     },
     run(context, request) {
       const timeline = context.logs.timeline();
