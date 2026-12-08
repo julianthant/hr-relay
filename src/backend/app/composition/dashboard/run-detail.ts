@@ -12,7 +12,6 @@ import { gateNodeViewsOf, writeContractViewsOf, dataOriginViewsOf } from "./run-
 import { createItemAttemptHistoryQuery, createRunReadLaneReader } from "../../../runs/queries/item-attempt-history.js";
 import { createFailureResolutionQuery } from "../../../runs/queries/failure-resolution.js";
 import { ProjectionDegradedError } from "../../../runs/commands/refusals.js";
-import type { RunQueueProjection } from "../../../runs/projections/run-queue-projection.js";
 import { createTransactionHistory } from "../../../storage/sqlite/transaction-history.js";
 import { createOperatorProjection } from "./queue.js";
 import { PackageVersionSchema } from "./runtime-contracts.js";
@@ -68,12 +67,11 @@ function laneTimeline(events: RunDetailQueryDeps["timeline"], log: ReturnType<La
   return { ...events, page: log.page, highWaterMark: log.highWaterMark, withReadSnapshot: log.withReadSnapshot };
 }
 
-function replayRunLogs(projection: RunQueueProjection, through: number | undefined): RunQueueProjection {
+function replayRunLogs(projection: Pick<ReturnType<typeof createOperatorProjection>, "rebuildFromTimeline" | "logHealth" | "logPosition">, through: number | undefined): void {
   projection.rebuildFromTimeline();
   const health = projection.logHealth();
   if (health.state === "degraded") throw new ProjectionDegradedError(health.lastError ?? "run read lane projection is degraded");
   if (projection.logPosition() !== through) throw new ProjectionDegradedError("run read lane timeline position changed during replay");
-  return projection;
 }
 
 export const runDetailLane = defineRunDetailLaneRead(import.meta.url, buildRunDetail, ({ native, history, start, logs }, initialFacts) => {
@@ -83,16 +81,13 @@ export const runDetailLane = defineRunDetailLaneRead(import.meta.url, buildRunDe
   const reader = createRunReadLaneReader(history);
   const { authority } = history;
   const timeline = laneTimeline(authority.timelineEvents, logs.timeline());
-  const projectionInput = {
+  let scope: string | undefined;
+  const projection = createOperatorProjection({
     stateRoot, clock: systemClock,
+    timeline: { ...timeline, page: request => timeline.page({ ...request, runId: scope }) },
     appVersion: PackageVersionSchema.parse(JSON.parse(readFileSync(new URL("../../../../../package.json", import.meta.url), "utf8"))).version,
     descriptorSetHash: descriptorSetHash(DESCRIPTORS.map(descriptor => descriptor.contractFingerprint)),
     ledger: createTransactionHistory(authority), database: history, descriptors: { resolve: resolveWorkflow }, reader,
-  };
-  const projection = createOperatorProjection({ ...projectionInput, timeline });
-  const buildForRun = (runId: string) => createOperatorProjection({
-    ...projectionInput,
-    timeline: { ...timeline, page: request => timeline.page({ ...request, runId }) },
   });
   const failureResolution = createFailureResolutionQuery(authority);
   const deps = createOperatorRunDetail({
@@ -121,7 +116,9 @@ export const runDetailLane = defineRunDetailLaneRead(import.meta.url, buildRunDe
       through = logsPosition;
     },
     forRun(runId) {
-      return { ...deps, projection: replayRunLogs(buildForRun(runId), through) };
+      scope = runId;
+      replayRunLogs(projection, through);
+      return deps;
     },
   };
 });
