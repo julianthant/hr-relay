@@ -3,7 +3,7 @@ import { availableParallelism, loadavg } from "node:os";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
-import { runReadBenchOnClone } from "./profile-clone.js";
+import { runReadBench, SEEDED_OPTIONS, seededProfile } from "./seeded-store.js";
 import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
 import { DashboardStreamEnvelopeSchema } from "../../src/models/dashboard/subscription.js";
@@ -110,11 +110,12 @@ async function benchmark(profile: "staging" | "development", repetitions: number
 const entryPath = process.argv[1];
 if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
   const { positionals, values } = parseArgs({ allowPositionals: true,
-    options: { runs: { type: "string", default: "5" } } });
-  const [profile] = z.tuple([z.enum(["staging", "development"])]).parse(positionals);
+    options: { runs: { type: "string", default: "5" }, ...SEEDED_OPTIONS } });
+  const profile = values.seeded === true ? seededProfile(positionals, values)
+    : z.tuple([z.enum(["staging", "development"])]).parse(positionals)[0];
   const repetitions = z.coerce.number().int().min(1).max(20).parse(values.runs);
   process.env[RUNTIME_PROFILE_ENV] = profile;
-  await runReadBenchOnClone(profile, entryPath, async workspace => {
+  await runReadBench({ profile, entry: entryPath, values, run: async workspace => {
     process.stdout.write(`${JSON.stringify(await benchmark(profile, repetitions, workspace), null, 2)}\n`);
-  });
+  } });
 }

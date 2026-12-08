@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { isMainThread } from "node:worker_threads";
 import { z } from "zod";
-import { runReadBenchOnClone } from "./profile-clone.js";
+import { assertSeededNativeCounts, type SeededStoreSize, runReadBench, SEEDED_OPTIONS, seededProfile, seededSizeFromOptions } from "./seeded-store.js";
 import type { RuntimeAdmission } from "../../src/backend/storage/admission/admission.js";
 import type { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
 import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
@@ -21,8 +21,9 @@ const SCAN_PAUSE_US = 1;
 const CopyProfileSchema = z.enum(["staging", "development"]);
 const entry = process.argv[1];
 const cli = isMainThread && entry !== undefined && pathToFileURL(entry).href === import.meta.url
-  ? parseArgs({ allowPositionals: true, options: { runs: { type: "string", default: "5" } } }) : undefined;
-const profile = cli === undefined ? undefined : z.tuple([CopyProfileSchema]).parse(cli.positionals)[0];
+  ? parseArgs({ allowPositionals: true, options: { runs: { type: "string", default: "5" }, ...SEEDED_OPTIONS } }) : undefined;
+const profile = cli === undefined ? undefined
+  : cli.values.seeded === true ? seededProfile(cli.positionals, cli.values) : z.tuple([CopyProfileSchema]).parse(cli.positionals)[0];
 if (profile !== undefined) process.env[RUNTIME_PROFILE_ENV] = profile;
 
 const [{ notificationSourceScan }, { listCanonicalRuns }, { createTrustRunReader }, { createDashboardReadHost, defineLaneRead }, { runReadLaneWorker }] = await Promise.all([
@@ -98,7 +99,8 @@ async function readDashboardStartup(lanes: Pick<DashboardReadLanes, "read">): Pr
   return systemClock.monotonicMs() - started;
 }
 
-export async function measureNotificationScan(admission: RuntimeAdmission, database: AuthorityDatabase, runs: number) {
+export async function measureNotificationScan(admission: RuntimeAdmission, database: AuthorityDatabase, runs: number, seeded?: SeededStoreSize) {
+  if (seeded !== undefined) assertSeededNativeCounts(database, seeded);
   const reader = createTrustRunReader(database);
   const [target] = database.authority.runs.listPage({ offset: 0, limit: 1 });
   if (target === undefined) throw new Error("notification-scan-bench-native-runs-required");
@@ -146,7 +148,7 @@ export async function measureNotificationScan(admission: RuntimeAdmission, datab
   return { gate: "G2-4", passed, scanLimitMs: SCAN_LIMIT_MS, counts, samples };
 }
 
-async function measureProfileClone(workspace: string, runs: number) {
+async function measureProfileClone(workspace: string, runs: number, seeded?: SeededStoreSize) {
   const [{ acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { createCredentialStore }, { AuthorityDatabase }] = await Promise.all([
     import("../../src/backend/storage/admission/lifetime-lock.js"),
     import("../../src/backend/storage/admission/bootstrap-admission.js"),
@@ -165,8 +167,8 @@ async function measureProfileClone(workspace: string, runs: number) {
         const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000,
           migrationOwner: "notification-scan-bench" }, systemClock, undefined, undefined, undefined, credentials);
         try {
-          if (database.history.dashboardHistory() === database) throw new Error("notification-scan-bench-profile-copy-required");
-          return await measureNotificationScan(admission, database, runs);
+          if (seeded === undefined && database.history.dashboardHistory() === database) throw new Error("notification-scan-bench-profile-copy-required");
+          return await measureNotificationScan(admission, database, runs, seeded);
         } finally { database.close(); }
       } finally { admission.release(); }
     } finally { machine.release(); }
@@ -175,10 +177,10 @@ async function measureProfileClone(workspace: string, runs: number) {
 
 if (cli !== undefined && profile !== undefined && entry !== undefined) {
   const runs = z.coerce.number().int().min(1).max(10).parse(cli.values.runs);
-  await runReadBenchOnClone(profile, entry, async workspace => {
+  await runReadBench({ profile, entry, values: cli.values, run: async workspace => {
     const host = { cpus: availableParallelism(), loadavg: loadavg() };
-    const report = await measureProfileClone(workspace, runs);
+    const report = await measureProfileClone(workspace, runs, cli.values.seeded === true ? seededSizeFromOptions(cli.values) : undefined);
     process.stdout.write(`${JSON.stringify({ profile, node: process.version, host, ...report }, null, 2)}\n`);
     return report.passed;
-  });
+  } });
 }
