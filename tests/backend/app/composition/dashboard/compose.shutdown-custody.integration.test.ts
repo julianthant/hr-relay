@@ -26,8 +26,10 @@ it.each(["Pause all and quit", "SIGINT during logout"] as const)("%s closes and 
   const laneSources = { retained: 0, released: 0 };
   const open = AuthorityDatabase.open.bind(AuthorityDatabase);
   const observeReads = vi.fn();
+  const opened: ReturnType<typeof open>[] = [];
   using _opening = vi.spyOn(AuthorityDatabase, "open").mockImplementation((...args) => {
     const database = open(...args);
+    opened.push(database);
     const retain = database.history.retainDashboardReadSource;
     vi.spyOn(database.history, "retainDashboardReadSource").mockImplementation((...input) => {
       const release = retain(...input);
@@ -95,6 +97,12 @@ it.each(["Pause all and quit", "SIGINT during logout"] as const)("%s closes and 
       const logout = fetch(`${origin}/api/v1/profile/logout`, { method: "POST", headers, body: "{}" });
       await Promise.race([enteredDrain.promise, logout.then(response => { throw new Error(`logout returned before drain: ${response.status}`); })]);
       const slow = slowReads();
+      const store = opened.at(-1);
+      assert.ok(store);
+      store.withAuthorityTransaction(({ workerPools }) => {
+        assert.equal(workerPools.plan({ workflow: "person-lookup", desiredWorkers: 0, expectedVersion: workerPools.get("person-lookup")?.version ?? 0,
+          requestedBy: "local-operator", now: clock.now().toISOString() }).state, "applied");
+      });
       interrupt("SIGINT");
       const [response] = await Promise.all([logout.catch((error: unknown) => {
         if (!(error instanceof TypeError && error.cause instanceof Error && "code" in error.cause && error.cause.code === "UND_ERR_SOCKET")) throw error;
