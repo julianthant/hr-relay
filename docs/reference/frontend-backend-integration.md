@@ -227,6 +227,12 @@ readback confirms only when the reported runs equal those changes, the selected 
 at the expected version, a nested run's Resume changed that run alone, and each changed run reads
 back unpaused at or after its recorded version.
 
+The BFF stamps `requestedAt` when it admits an operator command, so OCR review readback compares
+every other field of the recorded request with the one sent. Shell command readback reads the
+served state again on the readback waits when a read is superseded by a newer read from the same
+tab, overtaken by the projection, retryable or disconnected. Any other read failure, and a state
+that still does not match, leaves the command uncertain.
+
 The review projection supplies edit availability and the current approval-gate target. The shared
 Records renderer receives canonical form fields, raw local drafts, native inclusion state and source
 artifact identities; an image URL refresh does not reset its zoom. Corrections re-admit changed

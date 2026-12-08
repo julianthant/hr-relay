@@ -1,4 +1,4 @@
-import type { ParkedWriteDetailWire,RunDetailWire } from "../../../models/dashboard/run-detail.js";
+import type { ParkedWriteDetailWire,RunDetailWire,RunWorkbookWritesWire } from "../../../models/dashboard/run-detail.js";
 import { safeParseCommand } from "../../../rules/commands/parse-command.js";
 import type { DashboardClient } from "../../client/index.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -21,7 +21,7 @@ import {
   type IdentityGatePayload,
 } from "../../surfaces/run-detail/identity/identity-ceremony.js";
 import { renameDraftProblem } from "../../surfaces/run-detail/identity/rename-draft.js";
-import type { RunWorkbookWritesWire } from "../../../models/dashboard/run-detail.js";
+import { readbackClient } from "./command-readback.js";
 import { deriveStableUuid } from "../../../rules/identity/stable-uuid.js";
 import { workbookReferenceMatchesReplay } from "../../surfaces/run-detail/logs/workbook-write-model.js";
 import { lookupBatchId } from "../../surfaces/queue/queue-model.js";
@@ -258,11 +258,11 @@ export function composeCommandRequest(
 export { composeStopWorkerCommand, composePlanWorkerCountCommand, composeSpawnWorkerCommand } from "./worker-command-dispatch.js";
 
 export async function verifyShellCommandEffect(
-  client: DashboardClient,
-  day: string,
+  served: DashboardClient, day: string,
   request: DashboardCommandRequest,
   reply: CommandResult | BulkRunCommandOutcome,
 ): Promise<CommandReadbackVerification> {
+  const client = readbackClient(served);
   const mismatch = (evidence: unknown) => ({ state: "mismatch" as const, evidence });
   let batchRetryDetails: readonly RunDetailWire[] | undefined;
   if (request.family === "run" && request.type === "resolve-workbook-reference-row") {

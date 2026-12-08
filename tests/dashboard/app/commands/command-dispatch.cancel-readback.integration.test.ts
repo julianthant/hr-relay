@@ -25,7 +25,13 @@ async function reopenedBatch() {
   return f;
 }
 
-function servedClient(f: Awaited<ReturnType<typeof reopenedBatch>>) {
+const LOST_DAY_READS = {
+  served: undefined,
+  superseded: { status: 409, body: { state: "error", code: "READ_SUPERSEDED", message: "A newer request from this tab replaced this one.", retryable: false } },
+  overtaken: { status: 500, body: { state: "error", code: "PROJECTION_DEGRADED", message: "queue-day-lane-read-overtaken", retryable: true } },
+} as const;
+
+function servedClient(f: Awaited<ReturnType<typeof reopenedBatch>>, lost: keyof typeof LOST_DAY_READS) {
   const { database, clock, resolve } = f, reader = f.canonical.lifecycle, descriptors = { resolve };
   const stateRoot = f.harness.authority.stateRoot;
   const projection = createOperatorProjection({ database, stateRoot, clock, reader, appVersion: "0.1.0",
@@ -33,8 +39,11 @@ function servedClient(f: Awaited<ReturnType<typeof reopenedBatch>>) {
   projection.rebuildFromAuthority();
   const detail = createOperatorRunDetail({ database, stateRoot, projection, runReader: reader, canonical: { database, reader, descriptors } });
   const reads: string[] = [];
+  let firstDayRead = true;
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async input => {
     const url = new URL(String(input)); reads.push(url.pathname);
+    const failure = LOST_DAY_READS[lost];
+    if (url.pathname === "/api/v1/dashboard" && firstDayRead && failure !== undefined) { firstDayRead = false; return Response.json(failure.body, { status: failure.status }); }
     if (url.pathname === "/api/v1/dashboard") return Response.json(projection.buildDashboardDayWire(url.searchParams.get("day") ?? ""));
     const history = /^\/api\/v1\/runs\/([^/]+)\/attempt-history$/u.exec(url.pathname)?.[1];
     if (history !== undefined) return new Response(await readRunAttemptHistoryBody(detail, history, ItemAttemptHistoryRequestSchema.parse({ cursor: url.searchParams.get("cursor") ?? undefined })), { headers: { "content-type": "application/json" } });
@@ -43,9 +52,9 @@ function servedClient(f: Awaited<ReturnType<typeof reopenedBatch>>) {
   return { client, projection, reads };
 }
 
-it("confirms an applied Cancel of a reopened Emergency Contact batch whose live descendants the Cancel also stopped", async () => {
+it.each(Object.keys(LOST_DAY_READS) as (keyof typeof LOST_DAY_READS)[])("confirms an applied Cancel of a reopened Emergency Contact batch when its first day read is %s", async lost => {
   const f = await reopenedBatch();
-  const { client, projection, reads } = servedClient(f);
+  const { client, projection, reads } = servedClient(f, lost);
   const root = f.current();
   const request = CommandRequestSchema.parse({ ...f.runCommand("retry", root), commandId: randomUUID(), type: "cancel" });
   const reply = CommandResultSchema.parse(f.canonical.kernel.execute(request));
@@ -55,4 +64,5 @@ it("confirms an applied Cancel of a reopened Emergency Contact batch whose live 
   const verified = await verifyShellCommandEffect(client, day, request, reply);
   const rows = projection.buildDashboardDayWire(day).queueSurfaces.map(row => ({ runId: row.runId, status: row.status, parent: row.parent?.runId ?? null }));
   assert.equal(verified.state, "matched", JSON.stringify({ affected: "affectedTargets" in reply ? reply.affectedTargets : [], rows, reads }));
+  assert.equal(reads.filter(path => path === "/api/v1/dashboard").length, lost === "served" ? 1 : 2);
 });
