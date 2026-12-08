@@ -1,44 +1,155 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { pcResultSchema, runPc, type PcHost } from "../../../scripts/test/pc.js";
 
-it("writes a monotonic PC run duration when the wall clock moves backward", () => {
-  const root = mkdtempSync(join(tmpdir(), "relay-pc-clock-"));
-  try {
-    const nodeModules = join(root, "node_modules");
-    mkdirSync(join(nodeModules, "vitest"), { recursive: true });
-    for (const pkg of ["tsx", "zod", "esbuild"]) symlinkSync(resolve("node_modules", pkg), join(nodeModules, pkg), "junction");
-    for (const file of ["scripts/test/pc.ts", "scripts/test/ci-files.ts", "scripts/test/scope-files.ts", "scripts/test/pc-source.ts",
-      "src/rules/time/clock.ts", "src/rules/identity/ids.ts"]) {
-      const target = join(root, file);
-      mkdirSync(dirname(target), { recursive: true });
-      copyFileSync(file, target);
-    }
-    writeFileSync(join(root, "package.json"), '{"type":"module"}');
-    writeFileSync(join(nodeModules, "vitest/vitest.mjs"), `
-      import { writeFileSync } from "node:fs";
-      const destination = process.argv.find(arg => arg.startsWith("--json=")).slice(7);
-      writeFileSync(destination, "[]");
-    `);
-    writeFileSync(join(root, "wall-clock.mjs"), `
-      let wall = 1793683200000;
-      Date.now = () => (wall -= 60000);
-    `);
-    execFileSync("git", ["init", "--quiet"], { cwd: root });
-    const result = spawnSync(process.execPath, ["--import", "tsx", "--import", "./wall-clock.mjs", "scripts/test/pc.ts"],
-      { cwd: root, env: { ...process.env, RELAY_TEST_HOST: "fixture.invalid" }, encoding: "utf8" });
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toContain("no portable affected files");
-    const receipts = join(root, ".work/test-pc");
-    const [run] = readdirSync(receipts);
-    const receipt: unknown = JSON.parse(readFileSync(join(receipts, run, "result.json"), "utf8"));
-    const numericDuration: unknown = expect.any(Number);
-    expect(receipt).toMatchObject({ exitCode: 0, files: [], durationMs: numericDuration });
-    if (!receipt || typeof receipt !== "object" || !("durationMs" in receipt)) throw new Error("Missing PC receipt duration");
-    expect(receipt.durationMs).toBeGreaterThanOrEqual(0);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+const green = "tests/models/a.test.ts";
+const red = "tests/backend/b.integration.test.ts";
+const roots: string[] = [];
+afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+
+function fixture(reportFiles?: (selected: readonly string[]) => readonly string[]) {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "relay-pc-run-")));
+  roots.push(base);
+  const root = join(base, "checkout");
+  const workflow = join(root, ".github/workflows/checks.yml");
+  mkdirSync(dirname(workflow), { recursive: true });
+  writeFileSync(workflow, 'env:\n  RELAY_TEST_RAM_MB: "2048"\n  RELAY_TEST_TIME_SCALE: "2.5"\n');
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  git("init", "--quiet");
+  git("add", ".");
+  git("-c", "user.name=PC fixture", "-c", "user.email=pc@example.invalid", "commit", "--quiet", "-m", "base");
+  const commands: string[][] = [];
+  const resultFile = join(base, "result.json");
+  const host: PcHost = {
+    root, resultFile, tempParent: base, env: {},
+    run: async (program, args) => {
+      commands.push([program, ...args]);
+      const listing = args.find(arg => arg.startsWith("--json="))?.slice("--json=".length);
+      if (listing) writeFileSync(listing, JSON.stringify([green, red].map(file => ({ file: join(root, file) }))));
+      const report = args[3] === "--vitest-report" ? args[4] : undefined;
+      if (!report) return 0;
+      const ran = [green, red].filter(file => args.includes(file));
+      writeFileSync(report, JSON.stringify({ testResults: (reportFiles?.(ran) ?? ran).map(file => ({
+        name: file, status: file === red ? "failed" : "passed",
+        error: file === red ? `Error: boom in ${root}\n    at ${root}/x.ts:1:1` : null,
+      })) }));
+      return ran.includes(red) ? 1 : 0;
+    },
+  };
+  return { host, commands, resultFile, sha: git("rev-parse", "HEAD"), read: () => pcResultSchema.parse(JSON.parse(readFileSync(resultFile, "utf8"))) };
+}
+
+describe("full-suite run command", () => {
+  it("writes a strict result listing each red file with its first error", async () => {
+    const f = fixture();
+    await expect(runPc(["--sha", f.sha], f.host)).resolves.toBe(1);
+    expect(f.read()).toMatchObject({ sha: f.sha, counts: { files: 2, passed: 1, failed: 1 }, files: [
+      { path: red, status: "fail", error: "Error: boom in <root>\n    at <root>/x.ts:1:1" },
+      { path: green, status: "pass", error: null, fingerprint: null },
+    ] });
+  });
+
+  it("reruns only the named files at the same SHA with the same result schema", async () => {
+    const f = fixture();
+    await expect(runPc(["--sha", f.sha, "--files", green], f.host)).resolves.toBe(0);
+    expect(f.read()).toMatchObject({ sha: f.sha, counts: { files: 1, passed: 1, failed: 0 } });
+    expect(f.commands.at(-1)).toContain(green);
+    expect(f.commands.at(-1)).not.toContain(red);
+  });
+
+  it("accepts --sha appended after --files, as the Fleet loop appends it", async () => {
+    const f = fixture();
+    await expect(runPc(["--files", green, "--sha", f.sha], f.host)).resolves.toBe(0);
+    expect(f.read().counts.files).toBe(1);
+  });
+
+  it("runs just the manifest paths when Fleet appends only --sha", async () => {
+    const f = fixture();
+    const manifest = join(dirname(f.resultFile), "confirmation.files");
+    writeFileSync(manifest, JSON.stringify([green]));
+    await expect(runPc(["--sha", f.sha], { ...f.host, manifestFile: manifest })).resolves.toBe(0);
+    expect(f.read().files.map(file => file.path)).toEqual([green]);
+    expect(f.commands.at(-1)).toContain(green);
+    expect(f.commands.at(-1)).not.toContain(red);
+  });
+
+  it.each(["{", "[]", "[1]", '["tests/missing.test.ts"]'])("refuses an invalid Fleet manifest %s", async content => {
+    const f = fixture();
+    const manifest = join(dirname(f.resultFile), "confirmation.files");
+    writeFileSync(manifest, content);
+    await expect(runPc(["--sha", f.sha], { ...f.host, manifestFile: manifest })).resolves.toBe(2);
+    expect(existsSync(f.resultFile)).toBe(false);
+  });
+
+  it("rejects simultaneous CLI and manifest selectors", async () => {
+    const f = fixture();
+    const manifest = join(dirname(f.resultFile), "confirmation.files");
+    writeFileSync(manifest, JSON.stringify([red]));
+    await expect(runPc(["--sha", f.sha, "--files", green], { ...f.host, manifestFile: manifest })).resolves.toBe(2);
+    expect(f.commands).toEqual([]);
+    expect(existsSync(f.resultFile)).toBe(false);
+  });
+
+  it.each([
+    { reason: "duplicate normalized rows", files: [green, "tests/models/../models/a.test.ts"] },
+    { reason: "an unselected row", files: [green, red] },
+    { reason: "a missing selected row", files: [] },
+  ])("refuses a report with $reason", async ({ files }) => {
+    const f = fixture(() => files);
+    await expect(runPc(["--sha", f.sha, "--files", green], f.host)).resolves.toBe(2);
+    expect(existsSync(f.resultFile)).toBe(false);
+  });
+
+  it("reports the original error from a real nested Vitest hook failure", async () => {
+    const f = fixture();
+    symlinkSync(resolve("node_modules"), join(f.host.root, "node_modules"), "junction");
+    writeFileSync(join(f.host.root, "vitest.config.mjs"), `export default {
+      cacheDir: ".vite-cache",
+      test: { projects: [{ test: { name: "unit", globals: true } }] },
+    };`);
+    const source = join(f.host.root, green);
+    mkdirSync(dirname(source), { recursive: true });
+    writeFileSync(source, `describe("outer suite", () => {
+      describe("nested suite", () => {
+        beforeAll(() => { throw new Error("nested hook could not open its store"); });
+        it("never reaches the test body", () => {});
+      });
+    });`);
+    const run: PcHost["run"] = async (program, args, env) => {
+      if (program !== process.execPath) return 0;
+      const child = spawnSync(program, args, { cwd: f.host.root, env, encoding: "utf8" });
+      if (child.status === null) throw child.error ?? new Error(`Vitest stopped by ${child.signal}`);
+      return child.status;
+    };
+    await expect(runPc(["--sha", f.sha], { ...f.host, run })).resolves.toBe(1);
+    const files = f.read().files;
+    expect(files).toHaveLength(1);
+    const [result] = files;
+    expect(result).toMatchObject({ path: green, status: "fail" });
+    expect(result?.error).toContain("Error: nested hook could not open its store");
+    expect(result?.fingerprint).toMatch(/^[a-f0-9]{64}$/u);
+  });
+
+  it("refuses a HEAD that differs from --sha before running anything", async () => {
+    const f = fixture();
+    await expect(runPc(["--sha", "0".repeat(40)], f.host)).resolves.toBe(2);
+    expect(f.commands).toEqual([]);
+    expect(existsSync(join(dirname(f.host.root), "result.json"))).toBe(false);
+  });
+
+  it.each([[[]], [["--sha", "abc"]], [["--files", green]]])("reports could-not-run for arguments %j", async argv => {
+    const f = fixture();
+    writeFileSync(f.resultFile, "stale receipt");
+    await expect(runPc(argv, f.host)).resolves.toBe(2);
+    expect(f.commands).toEqual([]);
+    expect(existsSync(f.resultFile)).toBe(false);
+  });
+
+  it("reports could-not-run when preparation fails", async () => {
+    const f = fixture();
+    await expect(runPc(["--sha", f.sha], { ...f.host, run: async () => 1 })).resolves.toBe(2);
+  });
 });

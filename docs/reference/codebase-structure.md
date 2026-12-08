@@ -13,6 +13,7 @@ This map names the current source, test, and documentation owners. Relay runs lo
 | `docs/README.md` | Index of every docs page. `docs/style-guide.md` owns how pages are written and linted. |
 | `docs/product/` | What Relay does, one page per feature. |
 | `docs/architecture.md` | Design reasoning. |
+| [`docs/decisions/`](../decisions/README.md) | Standing product and engineering decisions and their rationale. |
 | `docs/engineering/` | The agent loop, code quality, and branches and checks. |
 | `docs/guides/` | Running locally, the Windows launcher and workflow authoring. |
 | `docs/reference/` | Current contracts and this map. |
@@ -27,7 +28,7 @@ This map names the current source, test, and documentation owners. Relay runs lo
 | `scripts/build/` | Source-tool preparation and independent checks. `backend.ts` bundles every process and thread entry into `dist/backend/`. |
 | `scripts/dev/` | Dashboard launch and secure environment bootstrap. `preview.ts` builds and serves a seeded dashboard in temporary storage and owns cleanup of its optional ref worktree. `relay-start.ts` is the plain-Node start that holds the profile bind and builds under it; `relay.ts` owns the Windows production launcher and private loopback stop broker; `relay-backend.ts` reports shutdown only after bootstrap releases its lifetime. Root `relay.cmd` selects portable Node. `tests/support/processes/relay-drain-child.ts` supplies the controlled write-drain proof. |
 | `scripts/seeds/` | `scenarios.ts` seeds `empty`, `everyday`, and `needs-you` in a fresh temporary store. `seed-profile.ts` creates the synthetic sign-up. Run samples live in a read-only history archive. |
-| `scripts/test/` | Shared typed CI selection/proof/timing-history policy (`ci-plan.ts`), duration-balanced CI file selection, shared full-Chromium installation preflight (`chromium-preflight.ts`), direct-execution detection, suite policy, and artifact policy; `pc.ts` owns leased PC execution and receipts, and dependency-free `pc-source.ts` owns filtered Git deltas and source identity. |
+| `scripts/test/` | Shared typed CI selection/proof/timing-history policy (`ci-plan.ts`), duration-balanced CI file selection, shared full-Chromium installation preflight (`chromium-preflight.ts`), direct-execution detection, suite policy, and artifact policy; `pc.ts` owns the full-suite runner command and its result schema. |
 | `.github/workflows/` | `checks.yml` owns the shared fast, portable, release and full plans. `development.yml` posts the `development` result for Task pushes and runs the past-cap affected tests on each push to `development`. `pr.yml` posts `PR metadata` for development PRs and the `development` result for non-Task heads. `full.yml` runs the full plan on each push to `staging` or operator dispatch. `staging.yml` and `production.yml` run the portable plan; staging releases require a green staging full run through `scripts/ci/full-run.ts`. Hotfix and manual releases add macOS native proofs. |
 | `scripts/verify/` | Repository privacy and test-target verification, and disposable profile clones: `prelogin-rehearsal.ts` copies and rebinds one, and `disposable-clone-settings.ts` rebases its settings paths so it can be signed in. |
 | `src/` | Application source enters through `cli.ts` and `dashboard/app/main.tsx`. |
@@ -75,6 +76,9 @@ Briefs, receipts, and task evidence live in the main checkout's gitignored `.wor
 `src/backend/storage/configuration/protected-settings-upgrade.ts` owns stopped source authentication and
 protected-value retirement; `src/backend/storage/maintenance/protected-settings-upgrade.ts` sequences its
 verified backup and canonical replacement before runtime composition.
+
+The [authority table inventory](clock-config-secrets.md#authority-table-inventory) lists the
+current registered tables in the profile database.
 
 ## Source tree
 
@@ -149,7 +153,7 @@ Paths in this table are relative to `src/backend/`.
 | `runs/queries/run-logs-dry-run.ts` | Private to `run-logs.ts`: the dry-run stage summary in the backend Logs response. An already-present transaction is exercised, with UCPath- or OnBase-specific detail for those commit systems and generic detail otherwise. |
 | `runs/queries/run-detail/read-lane.ts` | Run Detail lane dispatch, refusal mapping and single-snapshot panel batches. `src/models/dashboard/run-panel-batch.ts` bounds batch requests and responses. |
 | `runs/commands/command-refusal.ts` | Shared command rejection construction; runtime recovery imports it directly. |
-| `runs/lifecycle/` | Import `run-record-service.ts` for run creation, claims, recovery, and settlement. Its private modules handle queued cancellation, recovery, and terminalization. `run-lifecycle-outcome.ts` supplies their shared refusal and journal helpers. |
+| `runs/lifecycle/` | Import `run-record-service.ts` for run creation, claims, recovery, and settlement. Its private modules handle queued cancellation, recovery, and terminalization. `run-lifecycle-outcome.ts` supplies their shared refusal and journal helpers. `application-lifecycle.ts` serves the application lifecycle read, reusing the authority facts from `application-lifecycle-facts.ts` until the authority change key moves. |
 | `runs/projections/` | Import `run-queue-projection.ts` for Queue days, rows, Activity and Logs reads. It coordinates the modules in its private `run-queue-projection/` folder. `run-timeline-fold.ts` folds timeline events and indexes observed log entries for the Logs observer. |
 | `runs/projections/run-queue-projection/` | `projection-activity.ts` serves indexed and fixture Activity reads. `projection-day-cache.ts` certifies and reuses days, and `projection-day-reads.ts` frames navigation reads and waits for the authority fold. `projection-day-builder.ts` assembles days and their proof with worker cards from `projection-worker-cards.ts`. `projection-row-reads.ts` opens snapshot-scoped reads, and `projection-rows.ts` assembles rows with `projection-row-evidence.ts` and `projection-row-pipeline.ts`. `projection-worker-authority.ts` owns the published worker authority and its background and foreground observations. `projection-logs.ts` owns the Logs cursor, generation, health and timeline fold, and `projection-background-poll.ts` routes each paged background read to the Logs and the worker authority. `projection-authority-fold.ts` owns the authority position, cursor, generation, health and fold waits, and `projection-publications.ts` decides the row patches or snapshot each refresh publishes. `projection-types.ts` defines the read contracts. |
 | `runs/provenance/` | Import `evidence-receipt.ts` for receipts and `task-provenance.ts` for task evidence. Only `evidence-receipt.ts` imports `receipt-persistence.ts`, which reads retained evidence and inserts the derived receipt. |
