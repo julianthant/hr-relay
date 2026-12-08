@@ -7,6 +7,7 @@ import { appendFileSync, chmodSync, existsSync, linkSync, mkdirSync, readFileSyn
 import { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import { afterEach,describe,it,vi } from "vitest";
+import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { AuthorityHealthPreflightRunner } from "../../../../src/backend/storage/sqlite/authority-health-runner.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { NativeCommandAuditSchema } from "../../../../src/backend/storage/sqlite/command-record-row.js";
@@ -20,7 +21,7 @@ import { AuthoritySourceClosureUnprovedError, hasUnprovedSourceClosure } from ".
 import { PreflightObservationChangedError } from "../../../../src/rules/preflight/preflight-admission.js";
 import type { ReadinessSnapshotRequest } from "../../../../src/backend/storage/sqlite/storage-doctor-worker.js";
 import { COMMAND_FIXTURES, CONFIG_SNAPSHOT, LATER, UUID_1, UUID_2, UUID_3 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { START_PLAN } from "../../../support/fixtures/phase1f-run-fixtures.js";
+import { QUEUED_RUN, START_PLAN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 
 const hooks = vi.hoisted(() => ({ offThread: undefined as ((run: () => Promise<unknown>) => Promise<unknown>) | undefined, beforePresence: undefined as (() => void) | undefined, inspectImage: undefined as (() => void) | undefined,
   rowScans: 0, referenceScans: 0, requests: [] as ReadinessSnapshotRequest[], inspectedPath: undefined as string | undefined }));
@@ -407,6 +408,35 @@ describe("readiness through the owner's startup image proof", () => {
     assert.equal(refused.state, "unhealthy");
     assert.match(refused.summary, /authority database is degraded/u);
     assert.equal(hooks.referenceScans, 1, `unlogged reference resulted in ${hooks.referenceScans} complete reference scans`);
+  });
+
+  it("validates a changed search projection and still refuses an invalid indexed row", async () => {
+    const f = await fixture();
+    f.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+    const { enqueuedAt, buildId: _buildId, ...identity } = QUEUED_RUN.envelope;
+    f.database.authority.runs.enqueue(QUEUED_RUN);
+    createTimelineEmitter({ repository: f.database.authority.timelineEvents, clock: systemClock }).emit({
+      ...identity, t: "run.queued", kind: "run", ts: enqueuedAt, spanPath: identity.traceId, actorId: "local-operator", title: "Readiness search fixture",
+    });
+    f.database.dashboard.rebuildRunSearchIndex({ restart: true, limit: 10 });
+    hooks.offThread = async () => ({ kind: "result", evidence: inspectReadinessSnapshot(lastRequest()) });
+    const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup);
+    const initial = await runner.run(CONTEXT);
+    assert.equal(initial.state, "healthy", initial.summary);
+
+    using raw = new DatabaseSync(f.options.authorityPath, { timeout: 1_000 });
+    assert.equal(raw.prepare("UPDATE run_search SET updated_at=? WHERE run_id=?").run(LATER, identity.runId).changes, 1);
+    hooks.rowScans = 0;
+    hooks.referenceScans = 0;
+    const refreshed = await runner.run(CONTEXT);
+    assert.equal(refreshed.state, "healthy", refreshed.summary);
+    assert.equal(hooks.rowScans, 0);
+    assert.equal(hooks.referenceScans, 1);
+
+    assert.equal(raw.prepare("UPDATE run_search SET state='invalid' WHERE run_id=?").run(identity.runId).changes, 1);
+    const refused = await runner.run(CONTEXT);
+    assert.equal(refused.state, "unhealthy");
+    assert.match(refused.summary, /authority database is degraded/u);
   });
 
   it.each(["logged", "unlogged"] as const)("refuses a %s malformed command after a healthy pass and succeeds after repair", async mode => {

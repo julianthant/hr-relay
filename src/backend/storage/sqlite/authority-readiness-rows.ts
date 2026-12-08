@@ -20,7 +20,8 @@ let retained: { token: string; rows?: ReadinessRows; image?: ImageProof } | unde
 const MAX_PROOF_ROWS = 80_000;
 const MAX_SCOPED_CHANGES = 1_000;
 const SCOPED_TABLES: ReadonlySet<string> = new Set([
-  "auth_leases", "exclusive_session_leases", "notification_states", "notifications", "run_requests", "settings", "settings_snapshots", "worker_pools", "worker_slots",
+  "auth_leases", "exclusive_session_leases", "notification_states", "notifications", "run_requests", "run_search",
+  "settings", "settings_snapshots", "worker_pools", "worker_slots",
 ]);
 const PROJECTION_NEUTRAL_TABLES: ReadonlySet<string> = new Set(["run_requests", "settings", "settings_snapshots"]);
 const RowKeySchema = z.array(z.union([z.string(), z.number()]));
