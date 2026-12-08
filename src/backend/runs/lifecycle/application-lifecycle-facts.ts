@@ -1,5 +1,5 @@
 import type { ApplicationLifecycle } from "../../../models/dashboard/application-lifecycle.js";
-import type { RunRecord } from "../../../models/run/record.js";
+import type { PredecessorRunRecord } from "../../../models/run/record.js";
 import { applicationPauseOf, interruptTransition } from "../../../rules/runs/run-interrupt.js";
 import { ApplicationAdmissionRefusedError } from "../../storage/sqlite/run-store-contracts.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
@@ -12,7 +12,7 @@ export type ApplicationLifecycleFacts = Readonly<{
   busy: boolean;
   runs: readonly Readonly<{
     runId: string; expectedVersion: number; workflow: string; parkedWrite: boolean;
-    pause: RunRecord["pause"]; resumeUnavailable: boolean; pauseRefused: boolean;
+    pause: PredecessorRunRecord["pause"]; resumeUnavailable: boolean; pauseRefused: boolean;
   }>[];
 }>;
 
