@@ -87,7 +87,7 @@ export const EXTRA_SQL = {
   [`${SQLITE}authority-inspection.ts`]: {
     reason: "Attests native storage shape, indexed projections, and row fingerprints during inspection.",
     tables: {
-      artifacts: 1, command_audits: 1, commands: 1, run_references: 1, run_search: 1, run_search_fts: 1, run_search_fts_config: 1,
+      artifacts: 1, command_audits: 1, commands: 1, run_search: 1, run_search_fts: 1, run_search_fts_config: 1,
       timeline_events: 1, write_intents: 1,
     },
     dynamic: "32b33a293ef785ec4b21c8279083679a414e093267425cbdc849644ac5f58fa6",

@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { basename } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { CHANGE_LOG_SCHEMA_VERSION } from "./authority-change-log.js";
+import { CHANGE_LOG_SCHEMA_VERSION, ORDERED_RUN_REFERENCES_SQL } from "./authority-change-log.js";
 import { AuthorityTableNameSchema, RETIRED_WORKBOOK_TABLES } from "../../../models/config/authority.js";
 import { validateNotificationMetadata } from "./notification-publications.js";
 import { readonlyAuthorityImage } from "./readonly-authority-snapshot.js";
@@ -216,7 +216,7 @@ export function commitVerifiedUpgrade(database: DatabaseSync, path: string, insp
 
 function verifyReferenceProjection(database: DatabaseSync, version: number): boolean {
   const unchanged = version === CURRENT_AUTHORITY_SCHEMA_VERSION && confirmReadinessProjections(() =>
-    database.prepare("SELECT run_id,table_name,row_key FROM run_references ORDER BY run_id,table_name,row_key").iterate());
+    database.prepare(ORDERED_RUN_REFERENCES_SQL).iterate());
   if (version >= CHANGE_LOG_SCHEMA_VERSION && !unchanged) assertRunReferences(database);
   return unchanged;
 }
