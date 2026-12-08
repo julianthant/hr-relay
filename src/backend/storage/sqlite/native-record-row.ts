@@ -1,11 +1,12 @@
 import { createNativeRecordReadMemo } from "./run-record-row.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, LIST_INDEX_SCHEMA_VERSION } from "./migrations.js";
 import { runSettlementContext } from "./run-settlement-row.js";
+import { nativeAuditInspection } from "./command-record-row.js";
 import { confirmationPublicationFromRow } from "../../../models/events/confirmed-operation.js";
 import { WriteIntentRecordSchema } from "../../../rules/write-safety/write-safety.js";
 import { validateNotificationPublicationArray } from "./notification-publications.js";
 import { z } from "zod";
-import { RunCheckpointRecordSchema, checkpointRecordKey } from "../../../models/workflow/checkpoint.js";
+import { RunCheckpointRecordSchema, checkpointRecordKey, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import { NotificationRecordSchema, type NotificationRecord } from "../../../models/notifications/notifications.js";
 import { deriveCheckpointOutputDigest } from "../../../models/run/result.js";
 import { AUTHORITY_RECORD_SCHEMA_REGISTRY } from "./storage-records.js";
@@ -13,6 +14,7 @@ import type { FailureRecord } from "../../../models/trust/failure.js";
 import { FailureResolutionSchema } from "../../../models/trust/failure-resolution.js";
 import { type AuthorityTableName } from "../../../models/config/authority.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+import { deepFreeze } from "../../../rules/validation/immutability.js";
 
 export function initialFailureColumns(record: FailureRecord) {
   return { id: record.failureId, run_id: record.runId, fingerprint: record.fingerprint, code: record.code,
@@ -75,9 +77,46 @@ function valueAt(record: unknown, path: string): string | number | null {
   return FieldValueSchema.parse(value);
 }
 export function isNativeOrdinaryTable(table: AuthorityTableName): table is NativeOrdinaryTable { return Object.hasOwn(fields,table); }
+type NativeRow = z.output<typeof RowSchema>;
+type CheckpointInspection = {
+  records: Map<string, Readonly<{ row: NativeRow; record: RunCheckpointRecord }>>;
+  remainingCharacters: number;
+};
+let activeCheckpointInspection: CheckpointInspection | undefined;
+
+export function inspectNativeReadinessRows<Result>(inspect: () => Result, reuse: boolean): Result {
+  const previous = activeCheckpointInspection;
+  activeCheckpointInspection = reuse ? { records: new Map(), remainingCharacters: 8 * 1024 * 1024 } : undefined;
+  try { return nativeAuditInspection.inspect(inspect, reuse); }
+  finally { activeCheckpointInspection = previous; }
+}
+
+function readInspectedCheckpoint(row: NativeRow, key: string, scope: CheckpointInspection): RunCheckpointRecord {
+  const previous = scope.records.get(key);
+  const columns = Object.keys(row);
+  if (previous !== undefined && columns.length === Object.keys(previous.row).length
+    && columns.every(column => Object.hasOwn(previous.row, column) && Object.is(previous.row[column], row[column]))) {
+    return previous.record;
+  }
+  const record = decodeNativeCheckpoint(row);
+  const characters = Object.values(row).reduce<number>((count, value) => count + (typeof value === "string" ? value.length : 0), 0);
+  if (previous === undefined && scope.records.size < 4096 && characters <= scope.remainingCharacters) {
+    deepFreeze(record);
+    scope.records.set(key, { row, record });
+    scope.remainingCharacters -= characters;
+  }
+  return record;
+}
+
+export function nativeOrdinaryRecordFromRow(table: "run_checkpoints", input: unknown, schemaVersion?: number): RunCheckpointRecord;
+export function nativeOrdinaryRecordFromRow(table: NativeOrdinaryTable, input: unknown, schemaVersion?: number): unknown;
 export function nativeOrdinaryRecordFromRow(table: NativeOrdinaryTable, input: unknown, schemaVersion = CURRENT_AUTHORITY_SCHEMA_VERSION): unknown {
   const row = RowSchema.parse(input);
-  return readNativeRecord(row, () => decodeNativeOrdinaryRecord(table, row, schemaVersion), `${table}:${schemaVersion}:`, nonIdKeys[table]);
+  if (table === "run_checkpoints" && typeof row.id === "string" && activeCheckpointInspection !== undefined) {
+    return readInspectedCheckpoint(row, row.id, activeCheckpointInspection);
+  }
+  return readNativeRecord(row, () => table === "run_checkpoints" ? decodeNativeCheckpoint(row) : decodeNativeOrdinaryRecord(table, row, schemaVersion),
+    `${table}:${schemaVersion}:`, nonIdKeys[table]);
 }
 
 const nativeRecordIntegrityFailures = new WeakSet<Error>();
@@ -103,13 +142,31 @@ function decodePrivateRecord<T>(schema: z.ZodType<T>, input: unknown, message: s
   throw failure === "invalid-record" ? nativeRecordIntegrityError(message) : new Error(message);
 }
 
-function decodeNativeOrdinaryRecord(table: NativeOrdinaryTable, row: z.infer<typeof RowSchema>, schemaVersion: number): unknown {
-  const record: unknown = table === "run_results"
-    ? decodePrivateRecord(AUTHORITY_RECORD_SCHEMA_REGISTRY[table], row.payload_json, "run-result-payload-invalid")
-    : AUTHORITY_RECORD_SCHEMA_REGISTRY[table].parse(JSON.parse(z.string().parse(row.payload_json)));
+function assertMappedColumns(table: NativeOrdinaryTable, row: NativeRow, record: unknown): void {
   for (const [column,path] of Object.entries(fields[table])) {
     if (row[column] !== valueAt(record,path)) throw nativeRecordIntegrityError(`${table}-row-${column}-mismatch`);
   }
+}
+
+function assertExtraColumns(table: NativeOrdinaryTable, row: NativeRow, extras: Readonly<Record<string, string | number | null>>): void {
+  for (const [key,value] of Object.entries(extras)) if (row[key] !== value) throw nativeRecordIntegrityError(`${table}-row-${key}-mismatch`);
+  const expectedKeys = [...Object.keys(fields[table]), ...Object.keys(extras), "payload_json"];
+  if (Object.keys(row).length !== expectedKeys.length || !expectedKeys.every(key => Object.hasOwn(row, key))) throw nativeRecordIntegrityError(`${table}-row-columns-mismatch`);
+}
+
+function decodeNativeCheckpoint(row: NativeRow): RunCheckpointRecord {
+  const record = RunCheckpointRecordSchema.parse(JSON.parse(z.string().parse(row.payload_json)));
+  assertMappedColumns("run_checkpoints", row, record);
+  assertExtraColumns("run_checkpoints", row, { id: checkpointRecordKey(record), output_digest: deriveCheckpointOutputDigest(record.output) });
+  return record;
+}
+
+function decodeNativeOrdinaryRecord(table: Exclude<NativeOrdinaryTable, "run_checkpoints">, row: NativeRow, schemaVersion: number): unknown {
+  const record: unknown = table === "run_results"
+    ? decodePrivateRecord(AUTHORITY_RECORD_SCHEMA_REGISTRY[table], row.payload_json, "run-result-payload-invalid")
+    : table === "command_audits" ? nativeAuditInspection.readPayload(z.string().parse(row.payload_json))
+      : AUTHORITY_RECORD_SCHEMA_REGISTRY[table].parse(JSON.parse(z.string().parse(row.payload_json)));
+  assertMappedColumns(table, row, record);
   const object = ValueObjectSchema.parse(record);
   const extras: Record<string,string | number | null> = {};
   if (schemaVersion >= 20 && table === "run_results") {
@@ -127,9 +184,6 @@ function decodeNativeOrdinaryRecord(table: NativeOrdinaryTable, row: z.infer<typ
     extras.terminal_run_json = z.string().parse(row.terminal_run_json);
   } else if (schemaVersion >= 20 && table === "run_receipts") {
     extras.settlement_version = z.number().int().positive().parse(row.settlement_version);
-  } else if (table === "run_checkpoints") {
-    extras.id = checkpointRecordKey(RunCheckpointRecordSchema.parse(record));
-    extras.output_digest = deriveCheckpointOutputDigest(object.output);
   } else if (schemaVersion >= LIST_INDEX_SCHEMA_VERSION && table === "delegation_dependencies") extras.parent_run_id = z.string().parse(object.parentRunId);
   else if (table === "gate_results") extras.id = `${String(object.runId)}:${String(object.gateId)}`;
   else if (table === "diagnostic_files") {
@@ -146,8 +200,6 @@ function decodeNativeOrdinaryRecord(table: NativeOrdinaryTable, row: z.infer<typ
     validateNotificationPublicationArray(record,JSON.parse(extras.publications_json));
     extras.run_id = NotificationRecordSchema.parse(record).links.find(link => "runId" in link)?.runId ?? null;
   }
-  for (const [key,value] of Object.entries(extras)) if (row[key] !== value) throw nativeRecordIntegrityError(`${table}-row-${key}-mismatch`);
-  const expectedKeys = [...Object.keys(fields[table]), ...Object.keys(extras), "payload_json"];
-  if (Object.keys(row).length !== expectedKeys.length || !expectedKeys.every(key => Object.hasOwn(row, key))) throw nativeRecordIntegrityError(`${table}-row-columns-mismatch`);
+  assertExtraColumns(table, row, extras);
   return record;
 }

@@ -9,6 +9,7 @@ import { isDeepStrictEqual } from "node:util";
 import { afterEach,describe,it,vi } from "vitest";
 import { AuthorityHealthPreflightRunner } from "../../../../src/backend/storage/sqlite/authority-health-runner.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
+import { NativeCommandAuditSchema } from "../../../../src/backend/storage/sqlite/command-record-row.js";
 import { doctorAuthorityStorage, inspectReadinessSnapshot } from "../../../../src/backend/storage/sqlite/storage-doctor.js";
 import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/workbook-library-service.js";
 import { unexpectedWorkbookSync } from "../../../support/helpers/backend/workbook-sync.js";
@@ -18,7 +19,7 @@ import { inspectDoctorOffThread } from "../../../../src/backend/storage/sqlite/s
 import { AuthoritySourceClosureUnprovedError, hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
 import { PreflightObservationChangedError } from "../../../../src/rules/preflight/preflight-admission.js";
 import type { ReadinessSnapshotRequest } from "../../../../src/backend/storage/sqlite/storage-doctor-worker.js";
-import { COMMAND_FIXTURES, UUID_1 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { COMMAND_FIXTURES, LATER, UUID_1, UUID_2, UUID_3 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 
 const hooks = vi.hoisted(() => ({ offThread: undefined as ((run: () => Promise<unknown>) => Promise<unknown>) | undefined, beforePresence: undefined as (() => void) | undefined, inspectImage: undefined as (() => void) | undefined,
   rowScans: 0, requests: [] as ReadinessSnapshotRequest[] }));
@@ -242,6 +243,26 @@ describe("live readiness with an attached owner", () => {
 });
 
 describe("readiness through the owner's startup image proof", () => {
+  it("validates the identical command outcome and audit payload once during a full inspection", async () => {
+    const f = await fixture();
+    const request = COMMAND_FIXTURES[0];
+    f.database.withAuthorityTransaction(({ commands, commandAudits }) => {
+      commands.insert(request);
+      commandAudits.insert({ auditId: UUID_3, request, completedAt: LATER, versionChanges: [], affectedDependencyIds: [],
+        result: { state: "applied", commandId: UUID_1, affectedTargets: [{ family: "run", runId: UUID_2 }] } });
+    });
+    const parse = vi.spyOn(NativeCommandAuditSchema, "parse");
+    try {
+      for (let pass = 0; pass < 2; pass += 1) {
+        parse.mockClear();
+        const report = inspectReadinessSnapshot({ path: f.options.authorityPath, busyTimeoutMs: 100 });
+        assert.equal(report.authority.state, "healthy");
+        const reads = parse.mock.calls.filter(([value]) => value !== null && typeof value === "object" && "auditId" in value && value.auditId === UUID_3);
+        assert.equal(reads.length, 1, "audits must be validated once within each pinned inspection");
+      }
+    } finally { parse.mockRestore(); }
+  });
+
   it("skips the row-schema scan for an image with the owner's matching digest", async () => {
     const f = await fixture();
     const startupProof = ownerProof(f);

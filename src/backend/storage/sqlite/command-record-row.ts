@@ -1,11 +1,12 @@
-import { createNativeRecordReadMemo } from "./run-record-row.js";
-import { validateNativeLifecycleRequest } from "./native-lifecycle-request.js";
+import { createNativeRecordReadMemo, withoutNativeRecordReadMemo } from "./run-record-row.js";
+import { validateDecodedNativeLifecycleRequest } from "./native-lifecycle-request.js";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { AssistantCommandAttributionSchema, CommandAuditRecordSchema, StoredAuthorityCommandRecordSchema, AuthorityCommandAuditRecordSchema, CommandIdentityConflictError, RunLifecycleCommandRecordSchema, RunLifecycleCommandAuditRecordSchema } from "../../../rules/commands/commands.js";
 import { SettingsInitializationCommandSchema, SettingsInitializationAuditSchema } from "../../../models/config/settings-initialization.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
+import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
 import type { CommandRowCurrent } from "../../../rules/commands/command-lifecycle.js";
@@ -40,6 +41,50 @@ export function assertCanonicalRunCommandScope(repositories: AuthorityRepositori
 
 export const NativeCommandRequestSchema = z.union([StoredAuthorityCommandRecordSchema, SettingsInitializationCommandSchema]);
 export const NativeCommandAuditSchema = z.union([AuthorityCommandAuditRecordSchema, SettingsInitializationAuditSchema]);
+type NativeAudit = z.output<typeof NativeCommandAuditSchema>;
+type AuditInspection = {
+  byPayload: Map<string, NativeAudit>;
+  decoded: WeakMap<object, NativeAudit>;
+  remainingCharacters: number;
+};
+let activeAuditInspection: AuditInspection | undefined;
+
+function inspectAudits<Result>(inspect: () => Result, reuse: boolean): Result {
+  return withoutNativeRecordReadMemo(() => {
+    const previous = activeAuditInspection;
+    activeAuditInspection = reuse
+      ? { byPayload: new Map(), decoded: new WeakMap(), remainingCharacters: 8 * 1024 * 1024 }
+      : undefined;
+    try { return inspect(); }
+    finally { activeAuditInspection = previous; }
+  });
+}
+
+function readAuditPayload(payload: string, directLifecycle = false): NativeAudit {
+  const scope = activeAuditInspection;
+  const prior = scope?.byPayload.get(payload);
+  if (prior !== undefined) return prior;
+  const input: unknown = JSON.parse(payload);
+  const audit = (scope !== undefined || directLifecycle) && isRunLifecycleCommand(input)
+    ? RunLifecycleCommandAuditRecordSchema.parse(input)
+    : NativeCommandAuditSchema.parse(input);
+  if (scope === undefined) return audit;
+  deepFreeze(audit);
+  scope.decoded.set(audit, audit);
+  if (payload.length <= scope.remainingCharacters) {
+    scope.byPayload.set(payload, audit);
+    scope.remainingCharacters -= payload.length;
+  }
+  return audit;
+}
+
+function validateAuditRecord(input: unknown): NativeAudit {
+  const proved = input !== null && typeof input === "object" ? activeAuditInspection?.decoded.get(input) : undefined;
+  return proved ?? NativeCommandAuditSchema.parse(input);
+}
+
+export const nativeAuditInspection = Object.freeze({ inspect: inspectAudits, readPayload: readAuditPayload, validateRecord: validateAuditRecord });
+
 export function settledRunDeletionIds(audit: z.infer<typeof NativeCommandAuditSchema>): readonly string[] | undefined {
   if (!("kind" in audit) || audit.kind !== "run-lifecycle") return undefined;
   if (audit.request.operation === "delete" && audit.result.kind === "deletion"
@@ -57,7 +102,7 @@ function isRunLifecycleCommand(input: unknown): boolean {
   return typeof input === "object" && input !== null && "kind" in input && input.kind === "run-lifecycle";
 }
 
-export function commandIdentity(input: unknown, validateLifecycle: (command: unknown) => void = validateNativeLifecycleRequest) {
+export function commandIdentity(input: unknown, validateLifecycle: (command: z.output<typeof RunLifecycleCommandRecordSchema>) => void = validateDecodedNativeLifecycleRequest) {
   const request = isRunLifecycleCommand(input)
     ? RunLifecycleCommandRecordSchema.parse(input)
     : NativeCommandRequestSchema.parse(input);
@@ -85,10 +130,7 @@ function decodeCommandRow(row: z.infer<typeof RowSchema>, validateLifecycle?: (c
     throw new Error("command-row-identity-mismatch");
   }
   if (row.outcome_json !== null) {
-    const outcome = JSON.parse(row.outcome_json) as unknown;
-    const audit = isRunLifecycleCommand(outcome)
-      ? RunLifecycleCommandAuditRecordSchema.parse(outcome)
-      : NativeCommandAuditSchema.parse(outcome);
+    const audit = readAuditPayload(row.outcome_json, true);
     if (canonicalJsonStringify(audit.request) !== identity.json || audit.completedAt !== row.updated_at
       || commandRowStateOf(nativeAuditEffect(audit)) !== row.state) throw new Error("command-row-outcome-mismatch");
   } else if (row.state !== "admitted") {
@@ -132,7 +174,6 @@ export function settleNativeCommand(database: DatabaseSync, input: unknown): voi
 
 const PredecessorCommandRowSchema = z.looseObject({ state: z.string(), outcome_json: z.string().nullable() });
 const PredecessorErroredOutcomeSchema = z.looseObject({ result: z.looseObject({ state: z.literal("rejected"), code: z.enum(UNKNOWN_EFFECT_CODES) }) });
-/** The image migration 33 gives a stored command row: an errored bulk child, stored `refused` below schema 33, is `uncertain`. */
 export function convertPredecessorCommandRowState(table: string, input: unknown): unknown {
   if (table !== "commands") return input;
   const row = PredecessorCommandRowSchema.safeParse(input);
@@ -148,7 +189,6 @@ export function convertPredecessorCommandRowState(table: string, input: unknown)
   return outcome.success ? { ...row.data, state: "uncertain" } : input;
 }
 
-// Unregistered source contracts; current native readers and writers remain unchanged.
 export const AssistantM1NativeCommandAuditSchema = z.union([
   CommandAuditRecordSchema.safeExtend({ attribution: AssistantCommandAttributionSchema }),
   RunLifecycleCommandAuditRecordSchema.safeExtend({ attribution: AssistantCommandAttributionSchema }),
@@ -178,7 +218,6 @@ export const AssistantM1NativeCommandRowSchema = RowSchema.extend({ attribution_
 });
 const CommandAuditRowSchema = z.strictObject({ id: z.string(), command_id: z.string(), code: z.string().nullable(), payload_json: z.string(), created_at: z.string() });
 
-/** Known-predecessor conversion only; authentic native/profile admission remains the activation owner's responsibility. */
 export function convertAssistantCommandPairToM1(commandInput: unknown, auditInput: unknown) {
   const command = RowSchema.parse(commandInput);
   commandFromRow(command);

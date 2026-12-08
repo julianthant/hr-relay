@@ -14,6 +14,7 @@ for folder owners and the [dashboard contract](../../docs/reference/dashboard-su
 - Keep components visually identical during wiring. Use every existing component, add none, remove
   none. Change a component only to receive data instead of importing a mock. Feed it through
   producers, view-model inputs, ports and callbacks.
+- Scope approved mock items through to served behavior, including the backend and projection work needed to fill them.
 - The component set is fixed, but what a workflow shows follows the real workflow: the count,
   order, text, branches and sources of Explorer timeline items, Run and Rerun steps and Logs steps,
   built only from existing components. The Explorer timeline comes from the workflow's registered

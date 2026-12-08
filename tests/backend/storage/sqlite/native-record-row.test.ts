@@ -1,5 +1,5 @@
-import { describe,expect,it } from "vitest";
-import { nativeOrdinaryRecordFromRow } from "../../../../src/backend/storage/sqlite/native-record-row.js";
+import { describe,expect,it,vi } from "vitest";
+import { inspectNativeReadinessRows, nativeOrdinaryRecordFromRow } from "../../../../src/backend/storage/sqlite/native-record-row.js";
 import { deriveCheckpointOutputDigest } from "../../../../src/models/run/result.js";
 import { WorkerPoolRecordSchema } from "../../../../src/models/run/worker-pool.js";
 import { RunCheckpointRecordSchema,checkpointRecordKey } from "../../../../src/models/workflow/checkpoint.js";
@@ -23,5 +23,20 @@ describe("native ordinary whole records", () => {
     expect(()=>nativeOrdinaryRecordFromRow("run_checkpoints",{...row,claim_generation:1})).toThrow(/claim_generation-mismatch/u);
     expect(()=>nativeOrdinaryRecordFromRow("run_checkpoints",{...row,output_digest:"b".repeat(64)})).toThrow(/output_digest-mismatch/u);
     expect(()=>nativeOrdinaryRecordFromRow("run_checkpoints",{...row,id:row.id.replaceAll("\u0000",":")})).toThrow(/id-mismatch/u);
+
+    const parse = vi.spyOn(RunCheckpointRecordSchema, "parse");
+    try {
+      inspectNativeReadinessRows(() => {
+        expect(nativeOrdinaryRecordFromRow("run_checkpoints", row)).toEqual(record);
+        expect(nativeOrdinaryRecordFromRow("run_checkpoints", { ...row })).toEqual(record);
+        expect(parse).toHaveBeenCalledTimes(1);
+        expect(() => nativeOrdinaryRecordFromRow("run_checkpoints", { ...row, claim_generation: 1 })).toThrow(/claim_generation-mismatch/u);
+      }, true);
+      parse.mockClear();
+      inspectNativeReadinessRows(() => {
+        expect(nativeOrdinaryRecordFromRow("run_checkpoints", row)).toEqual(record);
+        expect(parse).toHaveBeenCalledTimes(1);
+      }, true);
+    } finally { parse.mockRestore(); }
   });
 });

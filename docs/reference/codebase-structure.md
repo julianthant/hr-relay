@@ -13,6 +13,7 @@ This map names the current source, test, and documentation owners. Relay runs lo
 | `docs/README.md` | Index of every docs page. `docs/style-guide.md` owns how pages are written and linted. |
 | `docs/product/` | What Relay does, one page per feature. |
 | `docs/architecture.md` | Design reasoning. |
+| [`docs/decisions/`](../decisions/README.md) | Standing product and engineering decisions and their rationale. |
 | `docs/engineering/` | The agent loop, code quality, and branches and checks. |
 | `docs/guides/` | Running locally, the Windows launcher and workflow authoring. |
 | `docs/reference/` | Current contracts and this map. |
