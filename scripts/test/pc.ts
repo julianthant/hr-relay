@@ -90,7 +90,7 @@ function readResult(report: string, files: readonly string[], context: { sha: st
 
 function suiteEnvironment(host: PcHost, temp: string): NodeJS.ProcessEnv {
   const workflow = readFileSync(join(host.root, ".github/workflows/checks.yml"), "utf8");
-  const fromCi = ["RELAY_TEST_RAM_MB", "RELAY_TEST_TIME_SCALE"].map(key => {
+  const fromCi = ["RELAY_TEST_RAM_MB", "RELAY_TEST_TIME_SCALE"].map((key): [string, string] => {
     const value = new RegExp(`^  ${key}: "([0-9.]+)"$`, "mu").exec(workflow)?.[1];
     if (!value) throw new Error(`Missing CI test environment: ${key}`);
     return [key, value];
