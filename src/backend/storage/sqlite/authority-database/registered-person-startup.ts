@@ -119,6 +119,12 @@ function stoppedStartupNeedsContinuation(database: DatabaseSync, machine: Runtim
   return nativeContinuation || layoutContinuation;
 }
 
+function inspectStartupEvidence(database: DatabaseSync, version: number, digest: string | undefined, cached: StartupInspectionCheckpoint | undefined) {
+  const inspect = () => cached?.inspection === undefined ? inspectNativeAuthority(database, version) : AuthorityCopyInspectionSchema.parse(cached.inspection);
+  return digest !== undefined && cached?.readinessRows === undefined
+    ? captureStartupReadiness(database, inspect) : { result: inspect(), rows: cached?.readinessRows };
+}
+
 export function inspectRegisteredPersonAtStartup(machine: RuntimeAdmission, profileId: string, loadCheckpoints: () => StartupCheckpoints) {
   const id = z.uuid().parse(profileId);
   const path = registeredPersonPath(machine, id);
@@ -133,15 +139,12 @@ export function inspectRegisteredPersonAtStartup(machine: RuntimeAdmission, prof
     const image = source === undefined ? undefined : startupImageDigest(database);
     const digest = image?.state === "observed" ? image.digest : undefined;
     const cached = matchesStartupCheckpoint(prior, source, digest) ? prior : undefined;
-    const inspect = () => cached?.inspection === undefined ? inspectNativeAuthority(database, version) : AuthorityCopyInspectionSchema.parse(cached.inspection);
-    const verified = digest !== undefined && cached?.readinessRows === undefined
-      ? captureStartupReadiness(database, inspect) : { result: inspect(), rows: cached?.readinessRows };
-    const inspection = verified.result;
+    const { result: inspection, rows } = inspectStartupEvidence(database, version, digest, cached);
     machine.machine.assertOfflineMaintenance(machine.machine.maintenanceOperation());
     if (inspection.installationId !== machine.locator.installationId || inspection.profileId !== id) throw new Error("profile-startup-foreign-binding");
     const requiresContinuation = stoppedStartupNeedsContinuation(database, machine, id);
     if (source !== undefined && digest !== undefined) {
-      checkpoint = { file: source, digest, inspection: AuthorityCopyInspectionSchema.parse(inspection), readinessRows: verified.rows };
+      checkpoint = { file: source, digest, inspection: AuthorityCopyInspectionSchema.parse(inspection), readinessRows: rows };
       guarded = readonlyAuthorityImage(database);
     }
     return { ...inspection, requiresContinuation };

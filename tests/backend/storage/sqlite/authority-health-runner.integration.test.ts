@@ -360,7 +360,7 @@ describe("readiness through the owner's startup image proof", () => {
     using raw = new DatabaseSync(f.options.authorityPath, { timeout: 1_000 });
     raw.exec("BEGIN IMMEDIATE");
     const cursor = raw.prepare("SELECT seq FROM sqlite_sequence WHERE name='authority_changes'").get()?.seq;
-    assert.equal(typeof cursor, "number");
+    assert.ok(typeof cursor === "number");
     raw.prepare("INSERT INTO run_references(run_id,table_name,row_key) VALUES(?, 'commands', ?)").run(UUID_1, JSON.stringify([UUID_2]));
     raw.prepare("DELETE FROM authority_changes WHERE seq>?").run(cursor);
     raw.prepare("UPDATE sqlite_sequence SET seq=? WHERE name='authority_changes'").run(cursor);
