@@ -8,7 +8,7 @@ import { runRecordFromRow } from "../run-record-row.js";
 import { RunItemQuerySchema } from "../run-store-contracts.js";
 import type { AuthorityConnection, AuthorityNativeOperations, AuthorityRunQueryOperations } from "./connection.js";
 
-type RunQueryConnection = Pick<AuthorityConnection, "admission" | "authorityWrite" | "exec" | "prepare" | "validateExternalQuerySources" | "withReadSnapshot">
+type RunQueryConnection = Pick<AuthorityConnection, "admission" | "authorityWrite" | "exec" | "prepare" | "reused" | "validateExternalQuerySources" | "withReadSnapshot">
   & Readonly<{
     nativeOperations: Pick<AuthorityNativeOperations, "assertConfirmationPublication" | "executeNativeRunDeletion"
       | "prepareNativeRunDeletion" | "runIndex" | "runSearch">;
@@ -17,7 +17,7 @@ type RunQueryConnection = Pick<AuthorityConnection, "admission" | "authorityWrit
   }>;
 type Runs = AuthorityRepositories["runs"];
 type RunQueryRepository = Pick<Runs, "assertDeletionAllowed" | "countByTerminal" | "delete" | "findByTrace" | "get" | "listActiveOwners" | "listByItem"
-  | "listByPauseState" | "listBySession" | "listByWorker" | "listByWorkflow" | "listChildren" | "listCurrentByWorkflow" | "listNonTerminal" | "listPage"
+  | "listByPauseState" | "listBySession" | "listByWorker" | "listByWorkflow" | "listChildren" | "listCurrentByWorkflow" | "listNonTerminal" | "listNotificationSourcePage" | "listPage"
   | "listParkedAtGate" | "listWorkflows" | "nextItemAttempt" | "nextWorkflowRunNumber" | "search">;
 
 const RunPageInputSchema = z.strictObject({ workflow: z.string().optional(),
@@ -50,6 +50,17 @@ function listPage(connection: RunQueryConnection, input: Readonly<{ workflow?: s
   }
   return Object.freeze(connection.prepare(`SELECT r.* FROM canonical_run_page p CROSS JOIN runs r ON r.id=p.run_id
     WHERE p.position>? AND p.position<=? ORDER BY p.position`).all(offset,offset+limit).map(runRecordFromRow));
+}
+
+function listNotificationSourcePage(connection: RunQueryConnection, input: Readonly<{ offset: number; limit: number }>): readonly RunRecord[] {
+  const { offset, limit } = RunPageInputSchema.parse(input);
+  return connection.withReadSnapshot(() => {
+    connection.validateExternalQuerySources();
+    return Object.freeze(connection.reused.prepare(`SELECT r.* FROM runs r
+      WHERE r.state IN ('parked-gate','parked-write') OR (r.state='terminal' AND r.outcome='done' AND r.dry_run=0)
+        OR EXISTS (SELECT 1 FROM run_failures f WHERE f.run_id=r.id) OR EXISTS (SELECT 1 FROM run_receipts x WHERE x.run_id=r.id)
+      ORDER BY CASE r.priority WHEN 'interactive' THEN 0 ELSE 1 END,julianday(r.enqueued_at),r.id LIMIT ? OFFSET ?`).all(limit, offset).map(runRecordFromRow));
+  });
 }
 
 function listNonTerminal(connection: RunQueryConnection): readonly RunRecord[] {
@@ -181,6 +192,7 @@ export function createRunQueryRepository(connection: RunQueryConnection): RunQue
     }),
     listPage: (input) => listPage(connection, input),
     listNonTerminal: () => listNonTerminal(connection),
+    listNotificationSourcePage: (input) => listNotificationSourcePage(connection, input),
     countByTerminal: () => countByTerminal(connection),
     listByWorkflow: (workflow) => listByWorkflow(connection, workflow),
     listActiveOwners: (workflow) => listActiveOwners(connection, workflow),

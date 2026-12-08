@@ -15,8 +15,19 @@ import { authenticateDescendantHome } from "../delegation-authority.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import type { SessionReader } from "./session.js";
 
+type SessionDatabase = ReturnType<SessionReader<"database">>["database"];
+type ReusedStatement = ReturnType<SessionDatabase["prepare"]>;
+const reusedStatements = new WeakMap<object, Map<string, ReusedStatement>>();
+function reusedStatement(database: SessionDatabase, sql: string) {
+  const cache = reusedStatements.get(database) ?? new Map<string, ReusedStatement>();
+  reusedStatements.set(database, cache);
+  const cached = cache.get(sql) ?? database.prepare(sql);
+  cache.set(sql, cached);
+  return cached;
+}
+
 export type RowPorts = Readonly<{
-  rowAccess: Pick<AuthorityConnection, "authorityWrite" | "parseNativeRow" | "prepare" | "readRecord" | "transactionMode" | "withAuthorityTransaction">;
+  rowAccess: Pick<AuthorityConnection, "authorityWrite" | "parseNativeRow" | "prepare" | "reused" | "readRecord" | "transactionMode" | "withAuthorityTransaction">;
   delegation: ReturnType<typeof bindDelegationOperations>;
   delegationReads: ReturnType<typeof createDelegationReadMemo>;
   runRows: ReturnType<typeof createRunRows>;
@@ -26,8 +37,9 @@ export type RowPorts = Readonly<{
 }>;
 
 export function bindRowPorts(session: SessionReader<"changePosition" | "changePositionConnection" | "database" | "executionProofConnection" | "lifecycleHooks" | "nativeRows" | "readSnapshotConnection" | "readSnapshotState" | "repositories" | "transactionConnection" | "transactionState" | "withAuthorityTransaction">): RowPorts {
-  const rowAccess: Pick<AuthorityConnection, "authorityWrite" | "parseNativeRow" | "prepare" | "readRecord" | "transactionMode" | "withAuthorityTransaction"> = {
+  const rowAccess: Pick<AuthorityConnection, "authorityWrite" | "parseNativeRow" | "prepare" | "reused" | "readRecord" | "transactionMode" | "withAuthorityTransaction"> = {
     prepare: sql => session().database.prepare(sql),
+    reused: { prepare: sql => reusedStatement(session().database, sql) },
     readRecord: (table, key, schema) => session().nativeRows.readRecord(table, key, schema),
     parseNativeRow: (table, row, schema) => session().nativeRows.parseNativeRow(table, row, schema),
     authorityWrite: (table, operation) => authorityWrite(session().transactionConnection, table, operation),
