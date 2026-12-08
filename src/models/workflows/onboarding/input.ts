@@ -3,9 +3,10 @@ import { defineCanonicalInput } from "../../workflow/canonical-input.js";
 import { UsDateSchema } from "../../config/schema.js";
 import { OnboardingReadHirePlan, OnboardingPostalCodeSchema } from "./read-hire-plan.js";
 import { OnboardingRosterReadOutputSchema } from "./roster.js";
+import { UcpathHireModeSchema } from "../../ui/ucpath-hire.js";
 
 export const OnboardingInput = z.strictObject({
-  email: z.email(), mode: z.enum(["new-hire", "rehire"]), roster: OnboardingRosterReadOutputSchema.optional(),
+  email: z.email(), mode: UcpathHireModeSchema, roster: OnboardingRosterReadOutputSchema.optional(),
   postalCodeOverride: OnboardingPostalCodeSchema.optional(), configuredJobEndDate: UsDateSchema.optional(),
 }).refine(input => input.roster === undefined || input.email === (input.roster.state === "resolved" ? input.roster.row.binding : input.roster.binding).rowKey.email,
   "Onboarding input and roster snapshot must name the same email");

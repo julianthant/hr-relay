@@ -22,6 +22,24 @@ async function tick(): Promise<void> {
 }
 
 describe("openStream endings", () => {
+  it.each(["fetch", "body"] as const)("reports a failed stream %s with only the status observed", async phase => {
+    const failures: unknown[] = [];
+    const cause = new Error("PRIVATE_STREAM_FAILURE");
+    const transport = createDashboardTransport({
+      baseUrl: "http://bff.test",
+      onFailure: failure => { failures.push(failure); },
+      fetchImpl: async () => {
+        if (phase === "fetch") throw cause;
+        return new Response(new ReadableStream({ start(controller) { controller.error(cause); } }));
+      },
+    });
+    const stream = transport.openStream("/events/v1?topics=dashboard-day:2026-11-25", { onMessage: () => undefined });
+
+    await assert.rejects(stream.done, error => error instanceof DashboardClientError && error.kind === "network" && error.cause === cause);
+    assert.deepEqual(failures, [{ route: "/events/v1/dashboard-day", code: "DASHBOARD_READ_FAILED",
+      reason: "network-failed", ...(phase === "body" ? { status: 200 } : {}) }]);
+  });
+
   it("rejects with the NETWORK kind when the response body errors mid-read", async () => {
     const encoder = new TextEncoder();
     let controller: ReadableStreamDefaultController<Uint8Array>;
@@ -73,6 +91,37 @@ describe("openStream endings", () => {
     assert.equal(failure.code, "PROJECTION_DEGRADED");
     assert.equal(failure.message, "the day projection is unavailable");
     assert.equal(failure.retryable, true);
+  });
+
+  it.each(["fetch", "body"] as const)("does not report a browser abort during stream %s", async phase => {
+    const abort = new DOMException("The operation was aborted.", "AbortError");
+    const failures: unknown[] = [];
+    const transport = createDashboardTransport({
+      baseUrl: "http://bff.test",
+      onFailure: failure => { failures.push(failure); },
+      fetchImpl: async () => {
+        if (phase === "fetch") throw abort;
+        return new Response(new ReadableStream({ start(controller) { controller.error(abort); } }));
+      },
+    });
+    const stream = transport.openStream("/events/v1?topics=dashboard-day:2026-11-25", { onMessage: () => undefined });
+
+    await assert.rejects(stream.done, error => error instanceof DashboardClientError && error.kind === "network" && error.cause === abort);
+    assert.deepEqual(failures, []);
+  });
+
+  it.each(["STORAGE_SNAPSHOT_CHANGED", "DASHBOARD_SNAPSHOT_OVERTAKEN"])("keeps %s available for stream reconnection without reporting a failed read", async code => {
+    const failures: unknown[] = [];
+    const transport = createDashboardTransport({
+      baseUrl: "http://bff.test",
+      onFailure: failure => { failures.push(failure); },
+      fetchImpl: async () => Response.json({ state: "error", code, message: "overtaken", retryable: true }, { status: 503 }),
+    });
+    const stream = transport.openStream("/events/v1?topics=dashboard-day:2026-11-25", { onMessage: () => undefined });
+
+    await assert.rejects(stream.done, error => error instanceof DashboardClientError && error.kind === "http"
+      && error.status === 503 && error.code === code && error.retryable);
+    assert.deepEqual(failures, []);
   });
 
   it("RESOLVES done when the client closes a live stream", async () => {

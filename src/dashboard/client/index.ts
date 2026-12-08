@@ -8,7 +8,6 @@ type ProfileDetailsChangeResult = z.infer<typeof ProfileDetailsChangeResultSchem
 import { DASHBOARD_REQUEST_REPORT_MESSAGE, debugFailureOutcome, DashboardErrorReportSchema, type DashboardErrorReport } from "../../models/events/debug-report.js";
 import { parseOrThrow } from "./queries/query-parse.js";
 import { invalidatePreflightReadiness } from "./queries/preflight-state.js";
-/** The ONE typed dashboard client (ref frontend-backend-integration) */
 import { createDashboardCommands, type DashboardCommands } from "./commands.js";
 import { createDashboardQueries, type DashboardQueries } from "./queries.js";
 import {
@@ -17,7 +16,7 @@ import {
   type DashboardDaySubscriptionDeps,
 } from "./subscriptions/subscription.js";
 import { WIRE_ERROR_BODY, DashboardClientError, DashboardReportDeliveryError, dashboardErrorReported, schemaError } from "./errors.js";
-import { createDashboardTransport, type FetchLike } from "./transport.js";
+import { createDashboardTransport, type DashboardTransportFailure, type FetchLike } from "./transport.js";
 import { OcrSourceUploadSchema } from "../../models/ocr/review.js";
 import { RunIdSchema, PositiveIntSchema } from "../../rules/identity/ids.js";
 import { OcrCommandResultWireSchema } from "../../models/dashboard/run-detail.js";
@@ -114,10 +113,10 @@ export function createDashboardClient(input: Readonly<{
   const profileSessionListeners = new Set<Readonly<{ listener: () => void }>>();
   let profileAuthority: Readonly<Pick<Extract<PublicProfileState, { state: "active" }>, "profileId" | "epoch">> | undefined;
   let activation = { pending: false };
-  const reportFailure = (failure: NonNullable<ReturnType<typeof debugFailureOutcome>> & { route: string }): void => {
+  const reportFailure = (failure: DashboardTransportFailure): void => {
     if (surface === undefined || profileAuthority === undefined) return;
     void client.reportError({ reportId: crypto.randomUUID(), clientId, release: "dashboard",
-      route: failure.route, surface: surface(), code: failure.code, reason: failure.reason,
+      route: failure.route, surface: surface(), code: failure.code, reason: failure.reason, ...(failure.status === undefined ? {} : { status: failure.status }),
       message: DASHBOARD_REQUEST_REPORT_MESSAGE })
       .catch(() => { window.reportError(new DashboardReportDeliveryError()); });
   };
@@ -172,9 +171,9 @@ export function createDashboardClient(input: Readonly<{
         }
         return state;
       };
+      // The Web Lock holds other tabs until the successor proof is published to origin storage.
       return rotating ? settle() : withProofLock(settle);
     };
-    // Other tabs may discover or resume only after the successor proof is visible in origin storage.
     try { return await (rotating ? withProofLock(dispatch) : dispatch()); }
     finally { request.pending = false; }
   };

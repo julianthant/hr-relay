@@ -21,7 +21,7 @@ function runAdmission(connection: RunAdmissionConnection): ReturnType<Runs["admi
   const generation = connection.runtimeConfigGeneration() ?? 0;
   return connection.readProjectedAdmission(generation, () => {
     const indexed = connection.admissionHoldsIndexed();
-    const row = z.strictObject({ commandId: z.uuid(), hold: z.enum(["quit", "update", "shutdown", "logout"]) }).optional().parse(connection.prepare(`SELECT id AS commandId,
+    const row = z.strictObject({ commandId: z.uuid(), hold: z.enum(["quit", ...ApplicationAdmissionHoldSchema.shape.reason.options]) }).optional().parse(connection.prepare(`SELECT id AS commandId,
         CASE family WHEN 'application' THEN 'quit' ELSE json_extract(request_json,'$.request.reason') END AS hold FROM commands held
         WHERE state='succeeded' AND ((${unreleasedQuitHoldSql(indexed)}) OR (family='run-lifecycle'
         ${indexed ? "AND json_extract(request_json,'$.family') IS NULL" : ""}

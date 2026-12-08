@@ -11,7 +11,7 @@ import { z } from "zod";
 import { CreateRunRequestSchema, RunRecordService, requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { type RunRecord } from "../../../../src/models/run/record.js";
 import { retainedRunProtectedBindings, valueFreeProtectedData } from "../../../../src/models/write-safety/protected-input.js";
-import { RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandOperationSchema, RunLifecycleCommandRecordSchema } from "../../../../src/rules/commands/commands.js";
+import { RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema } from "../../../../src/rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
 import { COMMAND_FIXTURES, GATE_RESULT, HASH_A, NOW, UUID_5, UUID_6 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -20,7 +20,7 @@ import { makeWorld } from "../../../support/helpers/backend/dashboard-harness.js
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { doctorAuthorityStorage } from "../../../../src/backend/storage/sqlite/storage-doctor.js";
 import { boundProfileAdmission } from "../../../support/helpers/admission-fixture.js";
-
+import { RunLifecycleOperationSchema as RunLifecycleCommandOperationSchema } from "../../../../src/models/run/lifecycle-command.js";
 const {fixture, created, runningRun, failureTerminalRequest, parkedWriteIntent, raceConnection, closeRaceConnections, cleanup } = createRunRecordServiceTestWorld();
 
 afterEach(cleanup);

@@ -87,3 +87,5 @@ export function chatGptConnectionCurrent(connection: ChatGptAccountStatus["conne
 export const ChatGptOcrTestResultSchema = z.union([
   z.strictObject({ state: z.literal("completed"), model: z.string().min(1).max(128) }), RefusedSchema, UncertainSchema,
 ]);
+
+export const ChatGptImageMediaTypeSchema = z.enum(["image/png", "image/jpeg", "image/webp"]);

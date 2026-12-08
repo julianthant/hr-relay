@@ -23,8 +23,9 @@ export function settingsSectionFor(key: string): EditableSettingsSectionId {
   return "performance";
 }
 
+export const ScalarSettingsControlKindSchema = z.enum(["text", "number", "boolean", "date", "path", "url"]);
 const ScalarControlSchema = z.strictObject({
-  input: z.enum(["text", "number", "boolean", "date", "path", "url"]),
+  input: ScalarSettingsControlKindSchema,
   minimum: z.number().int().nonnegative().optional(),
 });
 export const SettingsControlSchema = z.union([

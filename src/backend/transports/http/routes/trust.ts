@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { ArtifactIdSchema, DiagnosticBundleIdSchema, RunIdSchema } from "../../../../rules/identity/ids.js";
-import { SectionNameSchema } from "../../../runs/queries/run-read.js";
 import { rawRouteQuery, RunSectionQuerySchema } from "./request-parameters.js";
 import type { TrustRouteDeps } from "./trust-types.js";
 
@@ -18,11 +17,12 @@ import { DiagnosticBundleBytesMissingError, SectionUnavailableError } from "../.
 
 import { verifiedByteResponse } from "./verified-byte-response.js";
 import type { DashboardApp } from "./api-types.js";
+import { RunDetailSectionSchema } from "../../../../models/dashboard/primitives.js";
 
 const BundlePathSchema = z.strictObject({ bundleId: DiagnosticBundleIdSchema });
 const BundleAttachmentPathSchema = BundlePathSchema.extend({ artifactId: ArtifactIdSchema });
 const ArtifactPathSchema = z.strictObject({ artifactId: ArtifactIdSchema });
-const SectionPathSchema = z.strictObject({ runId: RunIdSchema, section: SectionNameSchema.or(z.literal("explain")) });
+const SectionPathSchema = z.strictObject({ runId: RunIdSchema, section: RunDetailSectionSchema.or(z.literal("explain")) });
 
 export function registerTrustRoutes(app: DashboardApp, deps: TrustRouteDeps): void {
   // Failure responses are private evidence too. Install after the capture Host

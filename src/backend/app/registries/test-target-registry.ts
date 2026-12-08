@@ -36,6 +36,7 @@ import { i9CheckStartWorkflow } from "../../../workflows/i9-check-start/workflow
 import { onboardingWorkflow } from "../../../workflows/onboarding/workflow.js";
 import { workStudyWorkflow } from "../../../workflows/work-study/workflow.js";
 import { SeparationsKualiFinalizationInput } from "../../../workflows/separations/steps/kuali-finalization/step.js";
+import { DryRunSubjectKindSchema } from "../../../models/trust/dry-run-scenario.js";
 
 
 export const TEST_TARGET_REGISTRY_PATH = TEST_DATA_CONFIG_PATH;
@@ -50,8 +51,7 @@ export const SeparationsKualiFinalizationSubjectKindSchema = z.enum([
   "ordinary",
 ]);
 
-
-export const SeparationsChainSubjectKindSchema = z.enum([
+export const SeparationsChainSubjectKindSchema = DryRunSubjectKindSchema.extract([
   "full-chain-dry-run",
   "controlled-commit-candidate",
 ]);

@@ -632,7 +632,7 @@
   },
   "eslint/max-depth": {
     "scripts/bench/footprint-bench.ts": 12,
-    "scripts/bench/notification-scan.ts": 5,
+    "scripts/bench/notification-scan.ts": 2,
     "scripts/bench/queue-day.ts": 8,
     "scripts/bench/read-lanes.ts": 19,
     "scripts/bench/run-detail-lane.ts": 10,
@@ -1224,7 +1224,7 @@
     "src/dashboard/client/queries/workbook-library-queries.ts": 1,
     "src/dashboard/client/subscriptions/row-store.ts": 1,
     "src/dashboard/client/subscriptions/subscription.ts": 1,
-    "src/dashboard/client/transport.ts": 3,
+    "src/dashboard/client/transport.ts": 2,
     "src/dashboard/ds/primitives/primitives-data.tsx": 1,
     "src/dashboard/ds/primitives/primitives-form.tsx": 1,
     "src/dashboard/kit/sections/containers.tsx": 1,
