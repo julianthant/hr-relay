@@ -29,10 +29,8 @@ Read the [README](README.md) and the [terminology reference](docs/reference/term
   compatibility readers, shims, old-code backups, history comments or change ledgers.
 - Add a layer only for a second real use. Prefer one cohesive module to many tiny files.
 - Add a guard only for a real recurring mistake, with its reason in `docs/guard-inventory.json`.
-- Use `.js` relative imports and keep product `.tsx` in the dashboard. Use recursively strict Zod at durable, wire
-  and config boundaries. Avoid unchecked casts and `any`. Read time through `src/rules/time/clock.ts` and keep `manualClock` test-only.
-- Keep workflow definitions browser-safe: value imports only from Zod, `src/models/**`,
-  `src/rules/**` and audited `src/workflow-kit/**`. Read the authoring guide for source layout.
+- Use `.js` relative imports and keep product `.tsx` in the dashboard. Use recursively strict Zod at durable, wire and config boundaries. Avoid unchecked casts and `any`. Read time through `src/rules/time/clock.ts` and keep `manualClock` test-only.
+- Keep workflow definitions browser-safe: value imports only from Zod, `src/models/**`, `src/rules/**` and audited `src/workflow-kit/**`. Read the authoring guide for source layout.
 - Freeze registry exports recursively at module load. Use structured errors rather than
   `console.*` in `src/`. Add failure codes and display text together in
   `src/models/failures/error-catalog.ts`.
@@ -96,23 +94,20 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
 - Run tests, typecheck and lint in GitHub Actions only.
 - Push the task branch and end the round with `fleet done --pushed <sha>`. Fleet watches task CI on the pushed `task/**` SHA and starts the reviewer on green.
 - Resolve failures caused by the change before committing. Record evidence of base failures and report unrun tests.
+- Never rerun or widen a red test proven to fail on the branch base. Post the proof, wait for its fix ticket to merge, then merge `origin/development` once.
 - Mirror each source path once under `tests/`, dropping `src/` and retaining `scripts/`, `fast-duo/` and root paths.
   Put `<module>.test.ts` beside `<module>.integration.test.ts`. Keep architecture, mocks, perf and types in their own
   trees and shared fixtures and helpers in `tests/support/`. Follow the [test-layout guard](tests/architecture/test-layout.test.ts).
   Give each `src/` file over 400 lines a mirrored test or a coverage exception recorded by that guard.
-- Follow the [CI plans](docs/reference/guards-and-tests.md#ci-scheduling) and [required gates](docs/engineering/branches-and-checks.md).
-  Delete scratch `feasibility/**` branches after use. Only the operator starts full-release CI. Never dispatch or rerun CI, except one optional retry per SHA: when a required task job fails before running any check (a runner or checkout failure, such as a git fetch exit in paths-filter), the coder may run `fleet ci rerun <full-sha> --reason <failed-job-url>`. Report a second identical failure; do not rerun it.
-- Land on green task CI and any required PUSH verdict valid for the head. The full run happens only on the push to `staging`.
-  File and link a fix-forward ticket for each full-run failure.
+- Follow the [CI plans](docs/reference/guards-and-tests.md#ci-scheduling) and [required gates](docs/engineering/branches-and-checks.md). Delete scratch `feasibility/**` branches after use. Only the operator starts full-release CI. Never dispatch or rerun CI, except one optional retry per SHA: when a required task job fails before running any check (a runner or checkout failure, such as a git fetch exit in paths-filter), the coder may run `fleet ci rerun <full-sha> --reason <failed-job-url>`. Report a second identical failure; do not rerun it.
+- Land on green task CI and any required PUSH verdict valid for the head. The full run happens only on the push to `staging`. File and link a fix-forward ticket for each full-run failure.
 - Keep `NATIVE_FILES`, `SERIAL_FILES` and `SERIAL_STORAGE_FILES` out of Ubuntu shards. Retain release coverage and add native proofs to `scripts/test/ci-files.ts`.
 - Refresh `scripts/test/ci-durations.json` when job end times spread more than a minute.
-- Docs changes follow the [docs style guide](docs/style-guide.md) and pass `npm run docs:check`. They also need affected
-  generated-output checks and any tests that parse the edited documents; prose alone needs no runtime suite.
+- Docs changes follow the [docs style guide](docs/style-guide.md) and pass `npm run docs:check`. They also need affected generated-output checks and any tests that parse the edited documents; prose alone needs no runtime suite.
 
 ## PR instructions
 
-- Name each feature `<area>-<deliverable>` using a screen, workflow ID or area such as `storage`, `workers` or `ci`.
-  Name each ticket `<feature> / <lane>` with a one-to-three-word lane unique within the feature. Use each name consistently.
+- Name each feature `<area>-<deliverable>` using a screen, workflow ID or area such as `storage`, `workers` or `ci`. Name each ticket `<feature> / <lane>` with a one-to-three-word lane unique within the feature. Use each name consistently.
 - Any open Task with no open blocker is ready. Readiness is independent of dates.
 
 | Thing | Name |
@@ -150,10 +145,15 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
   - Size ceilings are absolute. If a move puts its destination or an importer over budget, split it as in [Code shape](#code-shape).
   - Fix move cycles by moving an unchanged dependency with its callers or extracting one shared function. Both count as move-only.
   - After needed splits and cycle fixes, close as not planned only if a weaker guard, higher ceiling or new public interface is still needed.
+- Every ticket may also do the following without asking, inside or outside its owned paths. List each use in the PR body.
+  - Make registration-only edits for a new authority table: `AuthorityTableNameSchema`, the storage record registry, the change-log coverage, `migrationTableNames`, the docs table lists and the table-count tests.
+  - Add one test-only case that pins behaviour a deleted comment stated.
+  - Make import-only or argument-only edits in files outside the owned paths when an owned change forces them.
+  - Export an existing bench helper instead of duplicating it.
+  - Carry a gate result (copy proof, live dry run, timing) to a later head that changes no migration, upgrade path or stored bytes. Name the head the gate ran on in the PR body.
 - When changing a catch you may re-pin its fingerprint and explanation in `reviewed-catch-defaults.ts`. Preserve its guard, reason and count.
 - Open the milestone's `development` to `staging` PR once its Features merge. The push to `staging` runs the full run.
-- Release only on the operator's go. Use the [release command](scripts/release/README.md) to merge `staging` into `main`,
-  publish the release tag and open the `main` to `staging` sync PR.
+- Release only on the operator's go. Use the [release command](scripts/release/README.md) to merge `staging` into `main`, publish the release tag and open the `main` to `staging` sync PR.
 - At the operator's request, update isolated copies with `npm run profile:staging` and `npm run profile:development`.
 
 ## Security considerations
