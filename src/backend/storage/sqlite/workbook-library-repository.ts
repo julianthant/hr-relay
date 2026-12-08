@@ -349,7 +349,7 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps): Workboo
     return { result: queued.length > 0, changes };
   };
   const drain = (id: string) => {
-    while (storage(() => deps.mutate(() => drainWork(id)))) { /* Each transaction settles only the admitted head. */ }
+    for (let settled = true; settled;) settled = storage(() => deps.mutate(() => drainWork(id)));
   };
   const operation = (id: string, value: unknown) => {
     const sequence = enqueue(id, value); drain(id);
