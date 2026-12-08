@@ -45,17 +45,19 @@ export function createG4LogProbe(measuring: () => boolean) {
   };
 }
 
-const PanelHeaderSchema = z.strictObject({ state: z.enum(["available", "refused"]), code: z.unknown().optional() });
+const PanelHeaderSchema = z.strictObject({ state: z.enum(["available", "refused"]), code: z.unknown().optional(), retryable: z.boolean().optional() });
 
-export function requireG4LogPanel(header: unknown): void {
+export function requireG4LogPanel(header: unknown): "available" | "retry" {
   const parsed = PanelHeaderSchema.safeParse(header);
   if (!parsed.success) {
     throw new Error(`read-lanes-g4-log-panel-unavailable state=${header === null ? "missing" : "invalid"}`);
   }
   if (parsed.data.state === "refused") {
     const code = WireErrorSchema.shape.code.safeParse(parsed.data.code);
+    if (code.success && code.data === "DASHBOARD_READ_FAILED" && parsed.data.retryable === true) return "retry";
     throw new Error(`read-lanes-g4-log-panel-unavailable state=refused code=${code.success ? code.data : "invalid"}`);
   }
+  return "available";
 }
 
 export function bindG4LogPush(source: string, probe: string): string {
@@ -98,36 +100,36 @@ async function captureG4LogPush({ path, token, expected, timeout, runId }: G4Pag
   const stream = {
     field(this: void, value: unknown, key: string): unknown { return typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined; },
     async next(): Promise<unknown> {
-      let end = buffer.indexOf("\n\n");
-      while (end === -1) {
+      while (!buffer.includes("\n\n")) {
         const { value, done } = await reader.read();
         if (done) throw new Error("read-lanes-g4-log-stream-ended");
         buffer += value;
-        end = buffer.indexOf("\n\n");
       }
+      const end = buffer.indexOf("\n\n");
       const data = buffer.slice(0, end).split("\n").find(line => line.startsWith("data: "));
       buffer = buffer.slice(end + 2);
       if (data === undefined) return undefined;
-      const frame: unknown = JSON.parse(data.slice(6));
-      const type = this.field(frame, "type");
+      const frame: unknown = JSON.parse(data.slice(6)), type = this.field(frame, "type");
       if (typeof type !== "string" || type === "reset-required") throw new Error("read-lanes-g4-log-stream-invalid");
       return frame;
     },
   };
-  const { field } = stream;
-  const pending = new Set<unknown>(expected), frames: unknown[] = [];
+  const { field } = stream, pending = new Set<unknown>(expected), frames: unknown[] = [];
   try {
-    let snapshot = await stream.next();
-    while (field(snapshot, "type") !== "snapshot") snapshot = await stream.next();
-    const rows = field(snapshot, "rows");
-    if (!Array.isArray(rows)) throw new Error("read-lanes-g4-log-snapshot-invalid");
-    const row: unknown = rows.find(candidate => field(candidate, "model") === "run-panel" && field(candidate, "key") === runId);
-    const panel = field(row, "value");
-    const header = row === undefined ? null : { state: field(panel, "state"), code: field(field(panel, "error"), "code") };
     const emit: unknown = Reflect.get(window, "relayG4EmitLogBatch");
     if (typeof emit !== "function") throw new Error("read-lanes-g4-log-trigger-unavailable");
-    const start: unknown = await Reflect.apply(emit, window, [header]);
-    if (typeof start !== "number") throw new Error("read-lanes-g4-log-trigger-time-invalid");
+    let start: unknown;
+    while (typeof start !== "number") {
+      const frame = await stream.next(), type = field(frame, "type"), rows = field(frame, "rows");
+      if (start === undefined && type !== "snapshot") continue;
+      if (type === "snapshot" && !Array.isArray(rows)) throw new Error("read-lanes-g4-log-snapshot-invalid");
+      const row: unknown = Array.isArray(rows) ? rows.find(candidate => field(candidate, "model") === "run-panel" && field(candidate, "key") === runId) : undefined;
+      if (start === null && row === undefined) continue;
+      const panel = field(row, "value"), error = field(panel, "error");
+      const header = row === undefined ? null : { state: field(panel, "state"), code: field(error, "code"), retryable: field(error, "retryable") };
+      start = await Reflect.apply(emit, window, [header]);
+      if (start !== null && typeof start !== "number") throw new Error("read-lanes-g4-log-trigger-time-invalid");
+    }
     while (pending.size > 0) {
       const frame = await stream.next();
       if (field(frame, "type") !== "run-notes") continue;
@@ -145,8 +147,14 @@ export async function readG4LogPush({ page, session, run, timeout }: {
 }, send: (request: G4LogPushRequest) => Promise<number>) {
   const batch = randomUUID();
   const expected = Array.from({ length: LOG_BATCH_SIZE }, (_, index) => `${batch}:${String(index)}`);
+  const retries: number[] = [];
   await page.exposeFunction("relayG4EmitLogBatch", (header: unknown) => {
-    requireG4LogPanel(header);
+    if (requireG4LogPanel(header) === "retry") {
+      retries.push(performance.now());
+      process.stderr.write("G4 log panel retry: DASHBOARD_READ_FAILED\n");
+      return null;
+    }
+    for (const at of retries) process.stderr.write("G4 log panel recovered after " + (performance.now() - at).toFixed(1) + " ms\n");
     return send({ type: "g4-log-push", runId: run.runId, batch, count: LOG_BATCH_SIZE });
   });
   const seen = await page.evaluate(captureG4LogPush,

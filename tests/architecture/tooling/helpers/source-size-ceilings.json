@@ -1,7 +1,7 @@
 {
   "roleBudgetVersion": 1,
   "files": {
-    "scripts/bench/footprint-bench.ts": 614,
+    "scripts/bench/footprint-bench.ts": 616,
     "scripts/bench/read-lanes.ts": 574,
     "scripts/dev/relay.ts": 369,
     "scripts/profiles/seed-copy.ts": 489,

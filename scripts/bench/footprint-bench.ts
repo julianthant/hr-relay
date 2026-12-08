@@ -279,14 +279,16 @@ async function readDashboard(page: Page, origin: string, target: { runId: string
 
   await page.getByRole("button", { name: "Search", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Search Relay" });
-  await dialog.waitFor();
+  const searchField = dialog.getByRole("combobox", { name: "Search Relay" });
   const [search] = await Promise.all([
     responseFor("/api/v1/search", ["q", target.runId]),
-    dialog.getByRole("combobox", { name: "Search Relay" }).fill(target.runId),
+    searchField.fill(target.runId),
   ]);
   if (!CrossDateSearchPageSchema.parse(await search.json()).results.some(result => result.runId === target.runId)) {
     throw new Error("footprint-dashboard-search-target-missing");
   }
+  process.stderr.write("Search response verified; closing palette\n");
+  await searchField.fill("");
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
   process.stderr.write("Search read verified\n");
