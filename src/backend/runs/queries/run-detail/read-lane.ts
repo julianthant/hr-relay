@@ -176,6 +176,30 @@ export function hasRunDetailReadLane(deps: RunDetailQueryDeps): boolean {
   return runReadBindings.has(deps);
 }
 
+const RUN_READ_PHASES = ["prepare", "log-batch", "lane", "finish"] as const;
+type RunReadPhase = typeof RUN_READ_PHASES[number];
+interface RunReadPhaseTrace { readonly clock: Pick<Clock, "monotonicMs">; phase: RunReadPhase; since: number; readonly spent: Record<RunReadPhase, number> }
+const phaseTraces = new WeakMap<AbortSignal, RunReadPhaseTrace>();
+
+export function traceRunReadPhases(signal: AbortSignal, clock: Pick<Clock, "monotonicMs">): () => string {
+  const trace: RunReadPhaseTrace = { clock, phase: "prepare", since: clock.monotonicMs(), spent: { prepare: 0, "log-batch": 0, lane: 0, finish: 0 } };
+  phaseTraces.set(signal, trace);
+  return () => {
+    const elapsed = clock.monotonicMs() - trace.since;
+    const spans = RUN_READ_PHASES.map(phase => `${phase}=${String(Math.round(trace.spent[phase] + (phase === trace.phase ? elapsed : 0)))}ms`);
+    return `in ${trace.phase}: ${spans.join(" ")}`;
+  };
+}
+
+function markRunReadPhase(signal: AbortSignal | undefined, phase: RunReadPhase): void {
+  const trace = signal === undefined ? undefined : phaseTraces.get(signal);
+  if (trace === undefined) return;
+  const now = trace.clock.monotonicMs();
+  trace.spent[trace.phase] += now - trace.since;
+  trace.phase = phase;
+  trace.since = now;
+}
+
 const readOptions = (slot: string, signal?: AbortSignal, tab?: string) => ({
   ...(signal === undefined ? {} : { signal }),
   ...(tab === undefined ? {} : { slot: { subscriberId: tab, slot } }),
@@ -193,6 +217,7 @@ export async function requestRunRead(
   const binding = runReadBindings.get(deps);
   if (binding === undefined) return undefined;
   signal?.throwIfAborted();
+  markRunReadPhase(signal, "log-batch");
   await binding.waitForLogBatch?.();
   signal?.throwIfAborted();
   const withWorkers = request.kind === "panel" || request.kind === "panels" || (request.kind === "section" && request.section === "parked-write");
@@ -204,9 +229,11 @@ export async function requestRunRead(
     binding.revision++;
   }
   const parsed = RunReadRequestSchema.parse(request);
+  markRunReadPhase(signal, "lane");
   const response = await binding.lanes.read(binding.definition, parsed, {
     ...readOptions(runReadSlot(parsed), signal, tab), processFacts: { revision: binding.revision, facts },
   });
+  markRunReadPhase(signal, "finish");
   const reply = LaneReplySchema.parse(JSON.parse(response.body));
   switch (reply.state) {
     case "served": return reply.body;

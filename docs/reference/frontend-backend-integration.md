@@ -407,7 +407,10 @@ refresh. Rows are never retained or replayed. The hub reads each run's panel one
 time in envelope order, and each connection's outbox hands envelopes out in cursor order once its
 own rows are in, so one connection's slow read holds no other connection. A read is cut off after
 5 s and sent as a retryable refusal; a timed-out or failed read is read again every 5 s while a
-connection still has the run open. A refusal the read returned is not retried. Overflow, close and
+connection still has the run open. A cut-off read's cause row names the phase it was in and the time
+it spent preparing, waiting for the log batch, on the read lane and finishing. Once ready, an idle
+read lane loads its lazily loaded read modules and runs their prebuilds, so the first run panel finds
+the run-detail resources already built. A refusal the read returned is not retried. Overflow, close and
 generation change empty the outbox and abort reads nobody else is owed.
 
 Eligible native step notes ride a `run-notes` envelope directly from the timeline writer after commit.
