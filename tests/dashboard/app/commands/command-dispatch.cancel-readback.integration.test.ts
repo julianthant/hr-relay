@@ -29,7 +29,7 @@ async function reopenedBatch() {
 
 const lostDayRead = (status: number, code: string, retryable: boolean) => Response.json({ state: "error", code, message: code, retryable }, { status });
 const OVERTAKEN = () => lostDayRead(500, "PROJECTION_DEGRADED", true);
-type DayScript = (read: number) => Response | Promise<Response> | undefined;
+type DayScript = (read: number, tab: string | null) => Response | Promise<Response> | undefined;
 
 function servedClient(f: Awaited<ReturnType<typeof reopenedBatch>>, script: DayScript = () => undefined) {
   const { database, clock, resolve } = f, reader = f.canonical.lifecycle, descriptors = { resolve };
@@ -47,7 +47,7 @@ function servedClient(f: Awaited<ReturnType<typeof reopenedBatch>>, script: DayS
       projection.refreshRun(f.current().envelope.runId);
       return Response.json(result);
     }
-    if (url.pathname === "/api/v1/dashboard") return await script(reads.filter(path => path === "/api/v1/dashboard").length)
+    if (url.pathname === "/api/v1/dashboard") return await script(reads.filter(path => path === "/api/v1/dashboard").length, new Headers(init?.headers).get("x-relay-tab"))
       ?? Response.json(projection.buildDashboardDayWire(url.searchParams.get("day") ?? ""));
     const history = /^\/api\/v1\/runs\/([^/]+)\/attempt-history$/u.exec(url.pathname)?.[1];
     if (history !== undefined) return new Response(await readRunAttemptHistoryBody(detail, history, ItemAttemptHistoryRequestSchema.parse({ cursor: url.searchParams.get("cursor") ?? undefined })), { headers: { "content-type": "application/json" } });
@@ -92,24 +92,23 @@ it("settles a Cancel uncertain with one POST when its day read is lost and the r
   assert.equal(served.dayReads(), 2);
 });
 
-it("leaves a same-tab foreground day read to finish when it supersedes the Cancel readback", async () => {
+it("leaves a same-tab foreground day read held through a Cancel readback retry to finish", async () => {
   const f = await reopenedBatch();
-  let supersede: ((reply: Response) => void) | undefined, release: (() => void) | undefined, arrived: (() => void) | undefined;
-  const readbackArrived = new Promise<void>(resolve => { arrived = resolve; });
-  const held = () => new Promise<Response>(resolve => { supersede?.(lostDayRead(409, "READ_SUPERSEDED", false)); supersede = resolve; });
-  const served = servedClient(f, read => {
-    if (read === 1) { const reply = held(); arrived?.(); return reply; }
-    if (read !== 2) { supersede?.(lostDayRead(409, "READ_SUPERSEDED", false)); return undefined; }
-    const reply = held(), resolveHeld = supersede;
-    release = () => { supersede = undefined; resolveHeld?.(Response.json(served.projection.buildDashboardDayWire(day))); };
-    return reply;
+  let release: (() => void) | undefined, arrived: (() => void) | undefined;
+  const firstLost = new Promise<void>(resolve => { arrived = resolve; });
+  const tabs: (string | null)[] = [];
+  const served = servedClient(f, (read, tab) => {
+    tabs.push(tab);
+    if (read === 1) { arrived?.(); return OVERTAKEN(); }
+    if (tab === null) return undefined;
+    return new Promise<Response>(resolve => { release = () => resolve(Response.json(served.projection.buildDashboardDayWire(day))); });
   }), { request, day } = cancelOf(f);
   const outcome = executeCancel(served, request, day);
-  await readbackArrived;
+  await firstLost;
   const foreground = served.client.dashboardDay(day);
-  assert.equal((await outcome).kind, "uncertain");
+  assert.equal((await outcome).kind, "confirmed");
   release?.();
   assert.equal((await foreground).day, day);
   assert.equal(served.posts.length, 1);
-  assert.equal(served.dayReads(), 2);
+  assert.deepEqual(tabs.map(tab => tab !== null), [false, true, false]);
 });

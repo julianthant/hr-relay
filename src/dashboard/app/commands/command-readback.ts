@@ -1,5 +1,5 @@
 import { DashboardClientError } from "../../client/errors.js";
-import type { DashboardClient } from "../../client/index.js";
+import { unslottedReads, type DashboardClient } from "../../client/index.js";
 
 export const READBACK_WAITS_MS: readonly number[] = [0, 250, 750, 1500];
 const READBACK_READ_DEADLINE_MS = 3000;
@@ -40,12 +40,12 @@ async function retriedRead<T>(read: () => Promise<T>, waits: readonly number[]):
 }
 
 export function readbackClient(client: DashboardClient, waits = READBACK_WAITS_MS): DashboardClient {
-  const retried = <T>(read: () => Promise<T>) => retriedRead(read, waits);
+  const retried = <T>(read: () => Promise<T>) => retriedRead(read, waits), reads = unslottedReads(client) ?? client;
   return { ...client,
-    runDetail: (...args) => retried(() => client.runDetail(...args)),
-    runSection: (...args) => retried(() => client.runSection(...args)),
-    dashboardDay: (...args) => retried(() => client.dashboardDay(...args)),
-    itemAttemptHistory: (...args) => retried(() => client.itemAttemptHistory(...args)),
-    applicationLifecycle: (...args) => retried(() => client.applicationLifecycle(...args)),
-    resumeCommandResult: (...args) => retried(() => client.resumeCommandResult(...args)) };
+    runDetail: (...args) => retried(() => reads.runDetail(...args)),
+    runSection: (...args) => retried(() => reads.runSection(...args)),
+    dashboardDay: (...args) => retried(() => reads.dashboardDay(...args)),
+    itemAttemptHistory: (...args) => retried(() => reads.itemAttemptHistory(...args)),
+    applicationLifecycle: (...args) => retried(() => reads.applicationLifecycle(...args)),
+    resumeCommandResult: (...args) => retried(() => reads.resumeCommandResult(...args)) };
 }

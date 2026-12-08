@@ -230,10 +230,11 @@ back unpaused at or after its recorded version.
 The BFF stamps `requestedAt` when it admits an operator command, so OCR review readback compares
 every other field of the recorded request with the one sent, both after the reply and on Check
 result. Shell command readback reads the served state again on the readback waits when a read is
-overtaken by the projection, retryable or disconnected, and gives each read a 10-second deadline. A
-read superseded by a newer read from the same tab is not repeated, so the readback never takes the
-tab's read slot back from the foreground. Any other read failure, a read past its deadline and a
-state that still does not match leave the command uncertain.
+overtaken by the projection, retryable or disconnected, and gives each read a 10-second deadline.
+Readback reads go out without the `x-relay-tab` header, so the BFF serves them outside the tab's
+latest-wins read slots: a readback read or retry never replaces a foreground read, and a foreground
+read never replaces a readback read. Any other read failure, a read past its deadline and a state
+that still does not match leave the command uncertain.
 
 The review projection supplies edit availability and the current approval-gate target. The shared
 Records renderer receives canonical form fields, raw local drafts, native inclusion state and source

@@ -63,3 +63,14 @@ it("keeps the last good read when the state never settles and none when every re
   assert.equal(await readBack(async () => ++reads, () => false, NO_WAITS), NO_WAITS.length);
   assert.equal(await readBack(async () => { throw new Error("lost"); }, () => true, NO_WAITS), undefined);
 });
+
+it("reads back without the tab header that lets a newer read from the same tab replace an older one", async () => {
+  const tabs: (string | null)[] = [];
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (_url, init) => {
+    tabs.push(new Headers(init?.headers).get("x-relay-tab"));
+    return Response.json(FIXTURE_DAY_WIRE);
+  } });
+  await readbackClient(client, NO_WAITS).dashboardDay(FIXTURE_DAY_WIRE.day);
+  await client.dashboardDay(FIXTURE_DAY_WIRE.day);
+  assert.deepEqual(tabs.map(tab => tab !== null), [false, true]);
+});
