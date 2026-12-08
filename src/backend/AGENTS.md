@@ -45,6 +45,7 @@ Read [the architecture](../../docs/architecture.md) and
 - Run resources first admit exact run membership through RunRecordService.read, then bind evidence
   to the immutable run/digest and retained capture metadata. Never reconstruct evidence from current
   inputs or infer purge from a deadline; preserve safe download headers.
+- A schema version on `development` is frozen. Use a new migration for any native shape change.
 - Boot upgrades supported registered person databases under stopped exclusive custody with a verified
   backup before mutation. Startup restores SQLite-damaged same-person authority only from a verified
   backup preserving current write evidence and credentials; missing, foreign, future, version-skewed or
