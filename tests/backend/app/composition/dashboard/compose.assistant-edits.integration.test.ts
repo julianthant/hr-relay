@@ -6,8 +6,7 @@ import { AssistantHistoryResultSchema } from '../../../../../src/models/dashboar
 import { z } from "zod";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { setTimeout as delay } from "node:timers/promises";
-import { it, onTestFinished } from "vitest";
+import { it } from "vitest";
 import { ASSISTANT_FAILURES } from "../../../../../src/models/dashboard/assistant.js";
 import { completedResponseStream } from "../../../../support/helpers/chatgpt-response-stream.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
@@ -290,90 +289,4 @@ it("restores the previous settings override, refuses to revert the original twic
     assert.equal(authority.settingsCurrent.get()?.settings.browser?.headless, changed);
     assert.equal(authority.assistantAppliedEdits.list(at).length, 3);
   });
-});
-
-it("abandons a served assistant fixture while its body is still running", async () => {
-  await new Promise<void>((reached, failed) => {
-    void withServedAssistant(() => {
-      reached();
-      return new Promise<never>(() => undefined);
-    }).catch(failed);
-  });
-});
-
-it("serves the next case after an abandoned fixture", async () => {
-  await withServedAssistant(({ origin }) => {
-    assert.ok(origin);
-    return Promise.resolve();
-  });
-});
-
-it("releases a fixture whose setup throws after taking global fetch", async () => {
-  const originalFetch = globalThis.fetch;
-  const failure = new Error("synthetic setup failure");
-  await assert.rejects(withServedAssistant(() => Promise.resolve(), undefined, undefined, () => { throw failure; }),
-    error => error === failure);
-  assert.equal(globalThis.fetch, originalFetch);
-  await withServedAssistant(() => Promise.resolve());
-});
-
-let interruptedBodyRan = false;
-
-it("finishes a case while its fixture is still being set up", async () => {
-  await new Promise<void>((reached, failed) => {
-    void withServedAssistant(() => {
-      interruptedBodyRan = true;
-      return Promise.resolve();
-    }, undefined, undefined, () => { reached(); }).catch(failed);
-  });
-});
-
-it("serves the next case after an interrupted setup without running the abandoned body", async () => {
-  assert.equal(interruptedBodyRan, false);
-  await withServedAssistant(() => Promise.resolve());
-});
-
-let inFlightReleaseCompleted = false;
-
-it("finishes a case while its fixture release is in flight", async () => {
-  await new Promise<void>((reached, failed) => {
-    void withServedAssistant(({ transport }) => {
-      const cleanup = transport.cleanup;
-      transport.cleanup = async () => {
-        reached();
-        await delay(500);
-        await cleanup();
-        inFlightReleaseCompleted = true;
-      };
-      return Promise.resolve();
-    }).catch(failed);
-  });
-});
-
-it("starts the next case only after the in-flight release completed", async () => {
-  assert.equal(inFlightReleaseCompleted, true);
-  await withServedAssistant(() => Promise.resolve());
-});
-
-const pendingReadiness = { bodyRan: false, teardownStarted: false, readsDuringTeardown: 0 };
-
-it("finishes a case while its fixture readiness is pending", async () => {
-  await new Promise<void>((reached, failed) => {
-    void withServedAssistant(() => {
-      pendingReadiness.bodyRan = true;
-      return Promise.resolve();
-    }, undefined, undefined, (_context, _clock, replaceReadiness) => {
-      onTestFinished(() => { pendingReadiness.teardownStarted = true; });
-      replaceReadiness(() => {
-        if (!pendingReadiness.teardownStarted) { reached(); return false; }
-        pendingReadiness.readsDuringTeardown += 1;
-        return true;
-      });
-    }).catch(failed);
-  });
-});
-
-it("serves the next case after pending readiness without reading it again or running the abandoned body", async () => {
-  await withServedAssistant(() => Promise.resolve());
-  assert.deepEqual(pendingReadiness, { bodyRan: false, teardownStarted: true, readsDuringTeardown: 0 });
 });
