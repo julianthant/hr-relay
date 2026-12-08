@@ -202,7 +202,7 @@ npm run test:pc -- --sha <full-sha> --files tests/<path>.test.ts tests/<path>.in
 
 `--sha` may come before or after `--files`. `FLEET_RESULT_FILE` names the result path. The command runs `npm ci`, installs Chromium, builds the dashboard and runs Vitest with three workers. It takes `RELAY_TEST_RAM_MB` and `RELAY_TEST_TIME_SCALE` from `checks.yml` and keeps test temp in `/dev/shm`. The host needs Node satisfying `package.json`, Git, one initial `npm ci` and Chromium's libraries (`npx playwright install --with-deps chromium`).
 
-The suite is every unit, integration and architecture file outside `NATIVE_FILES`, `SERIAL_FILES` and `SERIAL_STORAGE_FILES`; `LINUX_NATIVE_FILES` stay in, as on the Ubuntu shards. `--files` runs only the named suite files and refuses any other path.
+The suite is every unit, integration and architecture file outside `NATIVE_FILES`, `SERIAL_FILES` and `SERIAL_STORAGE_FILES`. `LINUX_NATIVE_FILES` stay in, as on the Ubuntu shards. `--files` runs only the named suite files. For automatic confirmation, Fleet sets `FLEET_RERUN_FILES` to the path of a nonempty JSON array of suite paths and passes only `--sha`. Both selectors reject paths outside the suite, and the command accepts only one selector per invocation.
 
 | Exit | Meaning | Result file |
 | --- | --- | --- |
@@ -223,7 +223,7 @@ The result is strict JSON (`pcResultSchema` in `scripts/test/pc.ts`):
 }
 ```
 
-`error` is the file's first error with checkout and temp paths replaced by `<root>` and `<tmp>`. `fingerprint` hashes the message without its stack, temp names, identifiers and numbers, so one cause keeps one value across runs and files.
+`error` is the first reported error in the file's task tree, including nested suites and tests, with checkout and temp paths replaced by `<root>` and `<tmp>`. `fingerprint` hashes the message without its stack, temp names, identifiers and numbers, so one cause keeps one value across runs and files. The runner requires exactly one result per selected file and clears any old result before validating the request.
 
 ### CI scheduling
 

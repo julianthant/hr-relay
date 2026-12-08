@@ -126,7 +126,7 @@ const SINGULAR_PROVIDER_MODEL_ENVIRONMENT_KEYS = [
 
 const TEST_ONLY_ENVIRONMENT_KEYS = [
   "TZ", "NODE_OPTIONS", "RELAY_TEST_KEYCHAIN", "RELAY_TEST_NATIVE", "RELAY_TEST_TIME_SCALE", "RELAY_TEST_PROCESS_IMPORT",
-  "FLEET_RESULT_FILE",
+  "FLEET_RESULT_FILE", "FLEET_RERUN_FILES",
   "TMPDIR", "TMP", "TEMP", "KEEP_TEST_TMP",
 ] as const;
 
@@ -147,11 +147,9 @@ const INERT_RETIRED_ENVIRONMENT_KEYS = [
   "PLAYWRIGHT_BROWSERS_PATH", "SEPARATIONS_ROSTER_URL",
 ] as const;
 
-export const RETIRED_ENVIRONMENT_KEYS = deepFreeze(
-  [...MIGRATED_SETTINGS_ENVIRONMENT_KEYS],
-);
+export const RETIRED_ENVIRONMENT_KEYS = deepFreeze([...MIGRATED_SETTINGS_ENVIRONMENT_KEYS]);
 
-const DOCUMENTED_ENVIRONMENT_KEYS: ReadonlySet<string> = new Set(["FLEET_RESULT_FILE"]);
+const DOCUMENTED_ENVIRONMENT_KEYS: ReadonlySet<string> = new Set(["FLEET_RESULT_FILE", "FLEET_RERUN_FILES"]);
 
 const TEST_ONLY_ENVIRONMENT_OWNERS = {
   NODE_OPTIONS: ["tests/support/duo-ceremony-setup.ts", "tests/support/helpers/credential-keychain-fake.ts"],
@@ -160,6 +158,7 @@ const TEST_ONLY_ENVIRONMENT_OWNERS = {
   RELAY_TEST_TIME_SCALE: ["tests/support/time-scale.ts"],
   RELAY_TEST_PROCESS_IMPORT: ["tests/support/compiled-process.ts", "tests/support/compiled-process-setup.ts"],
   FLEET_RESULT_FILE: ["scripts/test/pc.ts"],
+  FLEET_RERUN_FILES: ["scripts/test/pc.ts"],
   TMPDIR: [
     "tests/support/private-temp-setup.ts",
     "tests/backend/app/composition/dashboard/compose.public-profile-shell.integration.test.ts",
@@ -277,6 +276,7 @@ export const EXACT_ENVIRONMENT_READER_OWNERS = deepFreeze(ExactEnvironmentReader
   { key: "SystemRoot", paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER] },
   { key: PARENT_BUILD_ID_ENV, paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER] },
   { key: "FLEET_RESULT_FILE", paths: ["scripts/test/pc.ts"] },
+  { key: "FLEET_RERUN_FILES", paths: ["scripts/test/pc.ts"] },
   { key: "RELAY_TEST_NATIVE", paths: ["vitest.config.ts"] },
 ]));
 

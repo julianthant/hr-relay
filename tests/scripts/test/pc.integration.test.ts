@@ -1,7 +1,7 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { pcResultSchema, runPc, type PcHost } from "../../../scripts/test/pc.js";
 
@@ -10,7 +10,7 @@ const red = "tests/backend/b.integration.test.ts";
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
-function fixture() {
+function fixture(reportFiles?: (selected: readonly string[]) => readonly string[]) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "relay-pc-run-")));
   roots.push(base);
   const root = join(base, "checkout");
@@ -29,17 +29,17 @@ function fixture() {
       commands.push([program, ...args]);
       const listing = args.find(arg => arg.startsWith("--json="))?.slice("--json=".length);
       if (listing) writeFileSync(listing, JSON.stringify([green, red].map(file => ({ file: join(root, file) }))));
-      const report = args.find(arg => arg.startsWith("--outputFile.json="))?.slice("--outputFile.json=".length);
+      const report = args[3] === "--vitest-report" ? args[4] : undefined;
       if (!report) return 0;
       const ran = [green, red].filter(file => args.includes(file));
-      writeFileSync(report, JSON.stringify({ testResults: ran.map(file => ({
-        name: join(root, file), status: file === red ? "failed" : "passed", message: "",
-        assertionResults: [{ failureMessages: file === red ? [`Error: boom in ${root}\n    at ${root}/x.ts:1:1`] : [] }],
+      writeFileSync(report, JSON.stringify({ testResults: (reportFiles?.(ran) ?? ran).map(file => ({
+        name: file, status: file === red ? "failed" : "passed",
+        error: file === red ? `Error: boom in ${root}\n    at ${root}/x.ts:1:1` : null,
       })) }));
       return ran.includes(red) ? 1 : 0;
     },
   };
-  return { host, commands, sha: git("rev-parse", "HEAD"), read: () => pcResultSchema.parse(JSON.parse(readFileSync(resultFile, "utf8"))) };
+  return { host, commands, resultFile, sha: git("rev-parse", "HEAD"), read: () => pcResultSchema.parse(JSON.parse(readFileSync(resultFile, "utf8"))) };
 }
 
 describe("full-suite run command", () => {
@@ -66,6 +66,70 @@ describe("full-suite run command", () => {
     expect(f.read().counts.files).toBe(1);
   });
 
+  it("runs just the manifest paths when Fleet appends only --sha", async () => {
+    const f = fixture();
+    const manifest = join(dirname(f.resultFile), "confirmation.files");
+    writeFileSync(manifest, JSON.stringify([green]));
+    await expect(runPc(["--sha", f.sha], { ...f.host, manifestFile: manifest })).resolves.toBe(0);
+    expect(f.read().files.map(file => file.path)).toEqual([green]);
+    expect(f.commands.at(-1)).toContain(green);
+    expect(f.commands.at(-1)).not.toContain(red);
+  });
+
+  it.each(["{", "[]", "[1]", '["tests/missing.test.ts"]'])("refuses an invalid Fleet manifest %s", async content => {
+    const f = fixture();
+    const manifest = join(dirname(f.resultFile), "confirmation.files");
+    writeFileSync(manifest, content);
+    await expect(runPc(["--sha", f.sha], { ...f.host, manifestFile: manifest })).resolves.toBe(2);
+    expect(existsSync(f.resultFile)).toBe(false);
+  });
+
+  it("rejects simultaneous CLI and manifest selectors", async () => {
+    const f = fixture();
+    const manifest = join(dirname(f.resultFile), "confirmation.files");
+    writeFileSync(manifest, JSON.stringify([red]));
+    await expect(runPc(["--sha", f.sha, "--files", green], { ...f.host, manifestFile: manifest })).resolves.toBe(2);
+    expect(f.commands).toEqual([]);
+    expect(existsSync(f.resultFile)).toBe(false);
+  });
+
+  it.each([
+    { reason: "duplicate normalized rows", files: [green, "tests/models/../models/a.test.ts"] },
+    { reason: "an unselected row", files: [green, red] },
+    { reason: "a missing selected row", files: [] },
+  ])("refuses a report with $reason", async ({ files }) => {
+    const f = fixture(() => files);
+    await expect(runPc(["--sha", f.sha, "--files", green], f.host)).resolves.toBe(2);
+    expect(existsSync(f.resultFile)).toBe(false);
+  });
+
+  it("reports the original error from a real nested Vitest hook failure", async () => {
+    const f = fixture();
+    symlinkSync(resolve("node_modules"), join(f.host.root, "node_modules"), "junction");
+    writeFileSync(join(f.host.root, "vitest.config.mjs"), `export default {
+      cacheDir: ".vite-cache",
+      test: { projects: [{ test: { name: "unit", globals: true } }] },
+    };`);
+    const source = join(f.host.root, green);
+    mkdirSync(dirname(source), { recursive: true });
+    writeFileSync(source, `describe("outer suite", () => {
+      describe("nested suite", () => {
+        beforeAll(() => { throw new Error("nested hook could not open its store"); });
+        it("never reaches the test body", () => {});
+      });
+    });`);
+    const run: PcHost["run"] = async (program, args, env) => {
+      if (program !== process.execPath) return 0;
+      const child = spawnSync(program, args, { cwd: f.host.root, env, encoding: "utf8" });
+      if (child.status === null) throw child.error ?? new Error(`Vitest stopped by ${child.signal}`);
+      return child.status;
+    };
+    await expect(runPc(["--sha", f.sha], { ...f.host, run })).resolves.toBe(1);
+    expect(f.read().files).toEqual([
+      { path: green, status: "fail", error: expect.stringContaining("Error: nested hook could not open its store"), fingerprint: expect.any(String) },
+    ]);
+  });
+
   it("refuses a HEAD that differs from --sha before running anything", async () => {
     const f = fixture();
     await expect(runPc(["--sha", "0".repeat(40)], f.host)).resolves.toBe(2);
@@ -75,8 +139,10 @@ describe("full-suite run command", () => {
 
   it.each([[[]], [["--sha", "abc"]], [["--files", green]]])("reports could-not-run for arguments %j", async argv => {
     const f = fixture();
+    writeFileSync(f.resultFile, "stale receipt");
     await expect(runPc(argv, f.host)).resolves.toBe(2);
     expect(f.commands).toEqual([]);
+    expect(existsSync(f.resultFile)).toBe(false);
   });
 
   it("reports could-not-run when preparation fails", async () => {
