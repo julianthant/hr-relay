@@ -1,6 +1,5 @@
 import { createNativeRecordReadMemo } from "./run-record-row.js";
-import { BUILD_ID_ENVELOPE_SCHEMA_VERSION, CURRENT_AUTHORITY_SCHEMA_VERSION, LIST_INDEX_SCHEMA_VERSION } from "./migrations.js";
-import { PredecessorRunRecordSchema } from "../../../models/run/record.js";
+import { CURRENT_AUTHORITY_SCHEMA_VERSION, LIST_INDEX_SCHEMA_VERSION } from "./migrations.js";
 import { runSettlementContext } from "./run-settlement-row.js";
 import { confirmationPublicationFromRow } from "../../../models/events/confirmed-operation.js";
 import { WriteIntentRecordSchema } from "../../../rules/write-safety/write-safety.js";
@@ -101,7 +100,6 @@ function decodePrivateRecord<T>(schema: z.ZodType<T>, input: unknown, message: s
   } catch (error) {
     failure = error instanceof z.ZodError || error instanceof SyntaxError ? "invalid-record" : "unexpected-error";
   }
-  // The decoder's cause may contain the stored payload.
   throw failure === "invalid-record" ? nativeRecordIntegrityError(message) : new Error(message);
 }
 
@@ -115,7 +113,7 @@ function decodeNativeOrdinaryRecord(table: NativeOrdinaryTable, row: z.infer<typ
   const object = ValueObjectSchema.parse(record);
   const extras: Record<string,string | number | null> = {};
   if (schemaVersion >= 20 && table === "run_results") {
-    const terminal = schemaVersion < BUILD_ID_ENVELOPE_SCHEMA_VERSION ? runSettlementContext(row, PredecessorRunRecordSchema) : runSettlementContext(row);
+    const terminal = runSettlementContext(row, schemaVersion);
     if (terminal.lifecycle.state !== "terminal"
       || ([["runId","runId"],["workflow","workflowId"],["attempt","attempt"],["descriptorVersion","descriptorVersion"],
         ["contractFingerprint","contractFingerprint"],["configSnapshotId","configSnapshotId"],["configFingerprint","configFingerprint"]] as const).some(

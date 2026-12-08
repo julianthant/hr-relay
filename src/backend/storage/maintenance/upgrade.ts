@@ -17,13 +17,10 @@ import { AuthorityDatabase } from "../sqlite/authority-database.js";
 import { inspectAuthorityBackupReadOnly,openAuthorityBackupSourceReadOnly } from "../sqlite/backup-inspection.js";
 import { LOG_DATABASE_NAMES } from "../events/log-mutations.js";
 import { AuthorityBackupService,backupLogPaths,reconcileBackupsAfterBrowserClosure,verifyBackupManifestAtPath,verifyStoppedBackupManifestAtPath,type VerifiedBackup } from "../sqlite/backup-service.js";
-import { BASELINE_FROM_AUTHORITY_SCHEMA_VERSIONS, isUpgradeableAuthoritySchemaVersion } from "../../../models/config/authority-schema-versions.js";
+import { BASELINE_FROM_AUTHORITY_SCHEMA_VERSIONS, isUpgradeableAuthoritySchemaVersion, RUN_PAUSE_ORIGIN_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { BUILD_ID_ENVELOPE_SCHEMA_VERSION,CURRENT_AUTHORITY_SCHEMA_VERSION,deriveAuthorityUpgradePlanDigest,WORKER_CUSTODY_SCHEMA_VERSION } from "../sqlite/migrations.js";
 import { requireDatabaseSourcePath } from "../sqlite/recovery-admission.js";
 import { assertStoppedBackupClosure,prepareStoppedBackupClosure,readStoppedProfileUpgradeInventory,StorageBackupClosureUnprovedError,type ProfileBrowserClosure,type StoppedBackupClosure } from "./profile-inventory.js";
-
-
-
 export const StorageUpgradeReportSchema = z.strictObject({
   state: z.enum(["planned", "initialized", "upgraded", "already-upgraded"]),
   fromSchemaVersion: z.literal(BASELINE_FROM_AUTHORITY_SCHEMA_VERSIONS),
@@ -161,7 +158,10 @@ function assertReadyUpgradeInventory(before: ReadyUpgradeInventory, after: Ready
   const kept = new Set(nextFacts.runs.map(run => run.envelope.runId));
   const comparable = (facts: typeof priorFacts) => runsDeleted ? { ...facts, runs: [] }
     : custodyConverted ? { ...facts, runs: facts.runs.filter(run => kept.has(run.envelope.runId)) } : facts;
-  if (canonicalJsonStringify(comparable(priorFacts)) !== canonicalJsonStringify(comparable(nextFacts))) throw new Error("profile-stopped-upgrade-resources-changed");
+  const prior = comparable(priorFacts);
+  const expected = publication.kind === "upgraded" && publication.sourceSchemaVersion < RUN_PAUSE_ORIGIN_SCHEMA_VERSION
+    ? { ...prior, runs: prior.runs.map(run => run.pause === undefined ? run : { ...run, pause: { ...run.pause, origin: "operator" } }) } : prior;
+  if (canonicalJsonStringify(expected) !== canonicalJsonStringify(comparable(nextFacts))) throw new Error("profile-stopped-upgrade-resources-changed");
   if (publication.kind === "unchanged") {
     if (canonicalJsonStringify(priorUpgrades) !== canonicalJsonStringify(nextUpgrades)) throw new Error("profile-stopped-upgrade-journal-changed");
   } else {

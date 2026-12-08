@@ -264,7 +264,7 @@ describe("read-only Context Data projection", () => {
     ] }));
     const pausedAt = source.updatedAt;
     current.database.authority.runs.setPause({ runId: source.envelope.runId, expectedVersion: source.version, now: pausedAt,
-      pause: { state: "paused", requestedAt: pausedAt, pausedAt, commandId: uuidOf(640) } });
+      pause: { origin: "operator", state: "paused", requestedAt: pausedAt, pausedAt, commandId: uuidOf(640) } });
     const before = current.database.authority.runs.get(source.envelope.runId);
     assert.equal(before?.pause?.state, "paused");
     const generation = current.database.getMeta().authorityGeneration;

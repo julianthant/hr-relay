@@ -123,7 +123,7 @@ export function composeProfileActivity(input: Readonly<{
             repositories.runs.holdAdmission({ commandId: randomUUID(), runtimeGeneration: runtime.generation, reason: "shutdown" });
           }
           for (const run of input.database.dashboard.readApplicationActivity().runs) {
-            if (run.lifecycle.state !== "terminal" && run.lifecycle.state !== "parked-write") requireLifecycleApplied(input.lifecycle.pause({ commandId: stopPauseCommandId(root => lifecycleCommandId("shutdown-pause", { stopId, runId: root }), run, runId => repositories.runs.get(runId)), runId: run.envelope.runId, expectedVersion: run.version }));
+            if (run.lifecycle.state !== "terminal" && run.lifecycle.state !== "parked-write") requireLifecycleApplied(input.lifecycle.pause({ commandId: stopPauseCommandId(root => lifecycleCommandId("shutdown-pause", { stopId, runId: root }), run, runId => repositories.runs.get(runId)), runId: run.envelope.runId, expectedVersion: run.version, origin: "shutdown" }));
           }
         });
         if ("state" in input.supervisor) {
@@ -158,7 +158,7 @@ export function composeProfileActivity(input: Readonly<{
             if (runClaim(current.run) !== undefined && standalone) requireLifecycleApplied(input.lifecycle.transition({ commandId: randomUUID(), runId: current.run.envelope.runId,
               expectedVersion: current.run.version, lifecycle: { state: 'terminal', outcome: 'cancelled', endedAt: input.clock.now().toISOString(),
                 errorSummary: `RUN_LOGOUT_CANCELLED: ${ERROR_CATALOG.RUN_LOGOUT_CANCELLED.text}` } }));
-            else if (current.run.pause === undefined) requireLifecycleApplied(input.lifecycle.pause({ commandId: stopPauseCommandId(root => lifecycleCommandId("logout-pause", { stopId, runId: root }), current.run, runId => input.database.authority.runs.get(runId)), runId: current.run.envelope.runId, expectedVersion: current.run.version }));
+            else if (current.run.pause === undefined) requireLifecycleApplied(input.lifecycle.pause({ commandId: stopPauseCommandId(root => lifecycleCommandId("logout-pause", { stopId, runId: root }), current.run, runId => input.database.authority.runs.get(runId)), runId: current.run.envelope.runId, expectedVersion: current.run.version, origin: "sign-out" }));
           } catch (error) { failures.push(error); }
         }
       } catch (error) { failures.push(error); }

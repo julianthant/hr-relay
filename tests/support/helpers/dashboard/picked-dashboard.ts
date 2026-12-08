@@ -12,7 +12,6 @@ import { separationsDescriptor } from "../registered-workflows.js";
 import { TERMINATION_NODE, UCPATH_TRANSACTION_STEP } from "../../../../src/workflows/separations/steps/ucpath-transaction/step.js";
 import { FIXTURE_NOW, uuidOf } from "../../fixtures/dashboard/fixture-identity.js";
 
-// The mock runner loads this file in Node. status-model pulls in the CSS token sheet.
 function servedInterruptLabel(interrupt: StepInterruptWire | undefined): string | undefined {
   if (interrupt?.step === "finish-write") return "Finishing the save first";
   if (interrupt?.action === "pause") return "This step will restart";
@@ -41,7 +40,7 @@ export function pickedRunWorld(state: PickedRunState) {
     : pending ? { action: "pause" as const, step: "cancel" as const } : undefined;
   const interruptLabel = servedInterruptLabel(interrupt);
   const row = QueueSurfaceWireSchema.parse({ ...original, ...(safety ? { workflowId: separationsDescriptor.id, descriptorHash: separationsDescriptor.contractFingerprint, traceId: "sp-095200-0002" } : {}), status, pauseControl, dryRun: state === "dry-run",
-    ...(paused || pending ? { pause: { state: paused ? "paused" : "requested", commandId: uuidOf(963), requestedAt: FIXTURE_NOW, ...(paused ? { pausedAt: FIXTURE_NOW } : {}) } } : {}),
+    ...(paused || pending ? { pause: { origin: "operator", state: paused ? "paused" : "requested", commandId: uuidOf(963), requestedAt: FIXTURE_NOW, ...(paused ? { pausedAt: FIXTURE_NOW } : {}) } } : {}),
     ...(interrupt === undefined ? {} : { interrupt }),
     pipeline: safety ? [{ id: categoryKey, label: UCPATH_TRANSACTION_STEP.label, state: status === "done" ? "done" : status === "failed" ? "failed" : unknownWrite ? "blocked" : "active" }] : original.pipeline.map(stage => ({ ...stage, state: status === "failed" && stage.state === "active" ? "failed" : stage.state })),
     endedAt: terminal ? { state: "present", value: FIXTURE_NOW } : { state: "absent", reason: "The run is not terminal." },

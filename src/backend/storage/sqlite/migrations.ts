@@ -12,7 +12,7 @@ import { ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS, CHANGE_LOG_MIGRATION, WATCH_LI
 import { RUN_SEARCH_FTS_MIGRATION } from "./run-search-fts.js";
 import { DEBUG_EVENTS_MIGRATION, RUN_EVIDENCE_SQL } from "./timeline-repository.js";
 import { OCR_REVIEW_MIGRATION } from "./ocr-review.js";
-import { WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_MIGRATION, WORKBOOK_VERSION_NAMES_MIGRATION, WORKBOOK_NO_VERSIONS_MIGRATION } from "./workbook-migrations.js";
+import { WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_MIGRATION, WORKBOOK_VERSION_NAMES_MIGRATION, WORKBOOK_NO_VERSIONS_MIGRATION, WORKBOOK_RUN_VERSIONS_MIGRATION } from "./workbook-migrations.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { HISTORICAL_WORKBOOK_SCHEMA_HASHES } from "../../../models/dashboard/workbooks-historical.js";
 import { ASSISTANT_APPLIED_EDITS_STATEMENTS, ASSISTANT_APPLIED_EDITS_TABLE } from "./assistant-applied-edits.js";
@@ -27,17 +27,17 @@ import {
   isSupportedStoppedAuthoritySchemaVersion,
   isUpgradeableAuthoritySchemaVersion,
   LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION,
+  RUN_PAUSE_ORIGIN_SCHEMA_VERSION,
   type OpenableAuthoritySchemaVersion,
 } from "../../../models/config/authority-schema-versions.js";
 
 export {
   AUTHORITY_APPLICATION_ID,
-  BASELINE_FROM_AUTHORITY_SCHEMA_VERSIONS,
   BOUND_AUTHORITY_SCHEMA_VERSIONS,
   CURRENT_AUTHORITY_SCHEMA_VERSION,
-  EVIDENCE_SCHEMA_UPGRADE_VERSIONS,
   MAINTENANCE_AUTHORITY_SCHEMA_VERSIONS,
   RECOGNIZED_AUTHORITY_SCHEMA_VERSIONS,
+  RUN_PAUSE_ORIGIN_SCHEMA_VERSION,
   SUPPORTED_STOPPED_AUTHORITY_SCHEMA_VERSIONS,
   UNBOUND_PREDECESSOR_AUTHORITY_SCHEMA_VERSIONS,
   isCurrentAuthoritySchemaVersion,
@@ -46,6 +46,9 @@ export {
   isUpgradeableAuthoritySchemaVersion,
 } from "../../../models/config/authority-schema-versions.js";
 export const UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS: readonly number[] = upgradeableAuthoritySchemaVersions;
+export const RUN_PAUSE_ORIGIN_BACKFILL_SQL = `UPDATE runs SET lifecycle_json=json_insert(lifecycle_json,'$.pause.origin','operator') WHERE pause_state IS NOT NULL;
+  UPDATE run_results SET terminal_run_json=json_insert(terminal_run_json,'$.pause.origin','operator') WHERE json_type(terminal_run_json,'$.pause')='object'`;
+const RUN_RESULTS_IMMUTABLE_SQL = "CREATE TRIGGER run_results_immutable BEFORE UPDATE ON run_results BEGIN SELECT RAISE(ABORT,'retained-evidence-immutable'); END";
 export const OPENABLE_AUTHORITY_SCHEMA_VERSIONS: readonly number[] = openableAuthoritySchemaVersions;
 export const BUILD_ID_ENVELOPE_SCHEMA_VERSION = 22;
 export const OCR_SEARCH_TERMS_SCHEMA_VERSION = 41;
@@ -1127,7 +1130,7 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
     `CREATE TRIGGER run_results_no_replace BEFORE INSERT ON run_results
       WHEN EXISTS(SELECT 1 FROM run_results WHERE id=NEW.id OR (run_id=NEW.run_id AND settlement_version=NEW.settlement_version))
       BEGIN SELECT RAISE(ABORT,'retained-identity-conflict'); END`,
-    `CREATE TRIGGER run_results_immutable BEFORE UPDATE ON run_results BEGIN SELECT RAISE(ABORT,'retained-evidence-immutable'); END`,
+    RUN_RESULTS_IMMUTABLE_SQL,
     `CREATE TRIGGER run_results_owner_delete BEFORE DELETE ON run_results
       WHEN NOT EXISTS(SELECT 1 FROM deleted_runs WHERE run_id=OLD.run_id) BEGIN SELECT RAISE(ABORT,'owner-deletion-required'); END`,
     `CREATE TRIGGER run_receipts_no_replace BEFORE INSERT ON run_receipts
@@ -1311,6 +1314,8 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
   RUN_EVIDENCE_MIGRATION,
   { version: 58, statements: ["SELECT 'reused-write-checkpoint-link:v1'"] },
   WORKBOOK_NO_VERSIONS_MIGRATION,
+  { version: RUN_PAUSE_ORIGIN_SCHEMA_VERSION, statements: ["DROP TRIGGER run_results_immutable", RUN_PAUSE_ORIGIN_BACKFILL_SQL, RUN_RESULTS_IMMUTABLE_SQL] },
+  WORKBOOK_RUN_VERSIONS_MIGRATION,
 ]);
 
 export function deriveAuthorityUpgradePlanDigest(fromSchemaVersion: number, sourceContentFingerprint: string,
@@ -1354,7 +1359,7 @@ export function migrationTableNames(version: number): readonly MigrationTableNam
     && (version >= 17 || !name.startsWith("ocr_"))
     && (version >= 25 || name !== "workflow_workbook_selections")
     && (version >= WORKBOOK_PAYLOAD_MIGRATION.version || name !== "workbook_payloads")
-    && (version >= WORKBOOK_NO_VERSIONS_MIGRATION.version || name !== "workbook_run_versions")
+    && (version >= WORKBOOK_RUN_VERSIONS_MIGRATION.version || name !== "workbook_run_versions")
     && (version >= 18 || !["workbook_library_state", "workbook_library_actions", "workbook_library_snapshots"].includes(name))
     && (version >= 13 || !["workbook_creations", "workbook_types", "workbook_operations"].includes(name)))];
   if (version < 8 || version >= 29) return tables;

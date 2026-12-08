@@ -93,7 +93,7 @@ describe("stopped worker toast", () => {
   it("stays quiet while a worker can still take the run, or nothing waits", () => {
     assert.deepEqual(stoppedWorkerToasts(day(undefined), label), []);
     assert.deepEqual(stoppedWorkerToasts(day("crashed", []), label), []);
-    const paused = queued.map(row => ({ ...row, pause: { state: "paused", commandId: "00000000-0000-4000-8000-000000000123", requestedAt: FIXTURE_NOW, pausedAt: FIXTURE_NOW } }));
+    const paused = queued.map(row => ({ ...row, pause: { origin: "operator", state: "paused", commandId: "00000000-0000-4000-8000-000000000123", requestedAt: FIXTURE_NOW, pausedAt: FIXTURE_NOW } }));
     assert.deepEqual(stoppedWorkerToasts(day("crashed", DashboardDayWireSchema.shape.queueSurfaces.parse(paused)), label), []);
   });
 
@@ -105,7 +105,6 @@ describe("stopped worker toast", () => {
       workerAuthority: { ...FIXTURE_DAY_WIRE.workerAuthority, state: authority, members: FIXTURE_DAY_WIRE.workerAuthority.members.filter(member => member.workflow !== "person-lookup"),
         ...(authority === "present" ? {} : { reason: "Worker membership is unavailable." }) } });
     assert.deepEqual(stoppedWorkerToasts(none(), label), [{ tone: "warning", title: "Person Lookup has no worker. Open Sessions." }]);
-    // A preview plan asks for no worker, and unread membership proves nothing.
     assert.deepEqual(stoppedWorkerToasts(none(queued.filter(row => row.surfaceKind === "preview")), label), []);
     assert.deepEqual(stoppedWorkerToasts(none(queued, "unavailable"), label), []);
   });

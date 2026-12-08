@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { DuoTerminalRefusalError } from "../../../../src/backend/systems/browser-shared/login-contract.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
-import type { DuoCeremonyLeaseToken } from "../../../../src/workflow-kit/duo-ceremony-lease.js";
+import { assertDuoCeremonyLeaseToken, type DuoCeremonyLeaseToken } from "../../../../src/workflow-kit/duo-ceremony-lease.js";
 import { duoCeremonyGatesOver } from "../../../support/helpers/duo-ceremony-fixtures.js";
 import { ManualScheduler } from "../../../support/helpers/phase1f-executor-harness.js";
 
@@ -13,7 +13,7 @@ afterEach(cleanup);
 
 describe("two workers, one credential, one ceremony at a time", () => {
 
-  it("recovers from ONE Duo terminal refusal on a fresh profile under the SAME lease generation", async () => {
+  it("recovers from one Duo terminal refusal on a fresh profile under a new lease generation", async () => {
     const clock = manualClock(T0);
     const scheduler = new ManualScheduler(clock);
     const database = await sharedAuthority(clock);
@@ -21,6 +21,9 @@ describe("two workers, one credential, one ceremony at a time", () => {
     let refusalsLeft = 1;
     const a = recipeFactory(WORKER_A, {
       onCeremony: async (token, context) => {
+        const previous = tokens.at(-1);
+        if (previous !== undefined) assert.throws(() => assertDuoCeremonyLeaseToken(previous), /lease token is retired/u);
+        assertDuoCeremonyLeaseToken(token, { system: SYSTEM });
         tokens.push(token);
         if (refusalsLeft > 0) {
           refusalsLeft -= 1;
@@ -36,10 +39,8 @@ describe("two workers, one credential, one ceremony at a time", () => {
     assert.deepEqual(a.discards(), [{
       workerId: WORKER_A, system: SYSTEM, instance: "prod", configFingerprint: RUN_FINGERPRINT, browserMode: "headless",
     }]);
-    assert.equal(tokens.length, 2);
-    assert.equal(tokens[0], tokens[1], "the retry ran under the very token the first ceremony held");
-    assert.equal(tokens[0]?.generation, 1);
-    assert.equal(leaseRow(database).generation, 1, "no release and re-acquire happened between the two attempts");
+    assert.deepEqual(tokens.map(token => token.generation), [1, 2]);
+    assert.equal(leaseRow(database).generation, 2);
     assert.equal(leaseRow(database).state, "released");
     await manager.closeAll("worker-stop");
   });
@@ -67,7 +68,7 @@ describe("two workers, one credential, one ceremony at a time", () => {
     assert.equal(a.discards().length, 1, "the directory was recreated exactly once");
     assert.equal(a.opens(), 2);
     assert.equal(a.closes(), 2, "both burned contexts were closed with proof");
-    assert.equal(leaseRow(database).generation, 1);
+    assert.equal(leaseRow(database).generation, 2);
     assert.equal(leaseRow(database).state, "released", "the lease is released after the second refusal");
   });
 

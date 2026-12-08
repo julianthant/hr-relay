@@ -2,17 +2,19 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
 import { z } from "zod";
+import { applyAuthorityMigrationsAfter } from "../../../../src/backend/storage/sqlite/authority-upgrades.js";
+import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { runRecordFromRow } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { createWorkbookLibraryRepository } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
 import { admitsRunReferenceAuthority } from "../../../../src/backend/storage/sqlite/workbook-library-upgrade.js";
 import { liveRunWorkbookReference, readRetainedWorkbookReference } from "../../../../src/backend/workbooks/carried-run-references.js";
 import { parseRunWorkbookReference, WorkbookOperationSchema } from "../../../../src/models/dashboard/workbooks.js";
-import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import { RunRecordBeforePauseOriginSchema } from "../../../../src/models/run/record.js";
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { initializeWorkbookPredecessor, insertRun, namedReference, seedSpreadsheet, upgrade, workbookCarryLifecycles } from "../../../support/fixtures/storage/workbook-no-versions.js";
 
 function carry(database: DatabaseSync, reference: ReturnType<typeof namedReference>, fields: object = {}) {
-  const run = RunRecordSchema.parse({ ...QUEUED_RUN, ...fields, input: { ...QUEUED_RUN.input, workbookReferences: [reference] } });
+  const run = RunRecordBeforePauseOriginSchema.parse({ ...QUEUED_RUN, ...fields, input: { ...QUEUED_RUN.input, workbookReferences: [reference] } });
   const columns = insertRun(database, run);
   return { run, columns };
 }
@@ -20,6 +22,12 @@ function carry(database: DatabaseSync, reference: ReturnType<typeof namedReferen
 const repositoryOf = (database: DatabaseSync) =>
   createWorkbookLibraryRepository({ database, read: work => work(), mutate: () => { throw new Error("read-only proof"); } });
 const lifecycleOf = (database: DatabaseSync, runId: string) => database.prepare("SELECT lifecycle_json FROM runs WHERE id=?").get(runId)?.lifecycle_json;
+const expectedLifecycleBytes = (json: string) => {
+  const lifecycle = z.record(z.string(), z.unknown()).parse(JSON.parse(json));
+  if (lifecycle.pause === undefined) return json;
+  const pause = z.looseObject({}).parse(lifecycle.pause);
+  return JSON.stringify(Object.fromEntries(Object.entries(lifecycle).map(([key, value]) => [key, key === "pause" ? { ...pause, origin: "operator" } : value])));
+};
 const RetainedRow = z.strictObject({ libraryId: z.string(), versionId: z.string(), workbookDigest: z.string(), contentRevision: z.number().nullable() });
 const retainedRows = (database: DatabaseSync) => database.prepare("SELECT payload_json FROM workbook_run_versions ORDER BY id").all()
   .map(row => RetainedRow.parse(JSON.parse(String(row.payload_json))));
@@ -33,7 +41,7 @@ it.each(workbookCarryLifecycles)("carries a $label run that started on an unsele
 
   upgrade(database);
 
-  assert.equal(lifecycleOf(database, run.envelope.runId), columns.lifecycle_json);
+  assert.equal(lifecycleOf(database, run.envelope.runId), expectedLifecycleBytes(String(columns.lifecycle_json)));
   const repository = repositoryOf(database);
   const read = readRetainedWorkbookReference(repository, reference, { typeId: "roster", keys: ["Roster-reviewed"] });
   assert.deepEqual(read.reference.snapshot.rows, [{ key: "Roster-reviewed", state: "matched",
@@ -43,15 +51,24 @@ it.each(workbookCarryLifecycles)("carries a $label run that started on an unsele
   assert.throws(() => liveRunWorkbookReference(repository, reference), { code: "WORKBOOK_VERSION_CONFLICT" });
 });
 
-it.each(["selectedRow", "namedAll"] as const)("carries a %s reference and its exact workbook content", kind => {
+it.each(["selectedRow", "namedAll"] as const)("carries a schema-56 %s reference and its exact workbook content", kind => {
   using database = new DatabaseSync(":memory:");
-  initializeWorkbookPredecessor(database);
+  for (const migration of SQLITE_MIGRATIONS.filter(({ version }) => version <= 56)) {
+    for (const statement of migration.statements) database.exec(statement);
+  }
   seedSpreadsheet(database, "Roster", 2);
   const reference = namedReference("Roster", 1, kind);
   const { run, columns } = carry(database, reference);
+  const original = database.prepare(`SELECT p.digest,p.payload_json FROM workbook_payloads p
+    JOIN workbook_library_snapshots s ON p.digest=json_extract(s.payload_json,'$.workbookDigest') WHERE s.id=?`)
+    .get(JSON.stringify(["Roster", "pick-1"]));
+  assert.equal(typeof original?.digest, "string");
 
-  upgrade(database);
+  database.exec("BEGIN EXCLUSIVE");
+  applyAuthorityMigrationsAfter(database, 56, { now: "2026-12-04T01:00:00.000Z", captureFile: () => { throw new Error("capture unexpected"); } });
+  database.exec("COMMIT");
 
+  assert.deepEqual(database.prepare("SELECT digest,payload_json FROM workbook_payloads WHERE digest=?").get(original?.digest ?? null), original);
   assert.equal(lifecycleOf(database, run.envelope.runId), columns.lifecycle_json);
   const repository = repositoryOf(database);
   assert.equal(repository.runVersion("Roster", "pick-1")?.workbook.sheets[0].rows[1].cells[0].value, "Roster-reviewed");

@@ -25,7 +25,18 @@ the operator; red required checks prevent merging.
 
 ## Workflows and checks
 
-`Development` (`development.yml`) runs the `fast` plan in `checks.yml` on `task/**` pushes and the `feasibility` plan on `feasibility/**` pushes. Feasibility runs typecheck and the two architecture shards. A push to `development` runs every eligible affected integration test of the first-parent merge delta (`affected-tests.ts HEAD^1 HEAD --merge-delta`, with the merged tree's native and serial exclusions) and files one Bug titled `ci / past-cap: red files in run <id>` listing every red file with its shard job link, or one comment on that run's open Bug. A push to the scratch branch `feasibility/past-cap-demo` runs every test its diff affects through the same jobs. If GitHub rejects the request with a cooldown that fits the job budget, it is retried once; otherwise the job fails with the red files in its log.
+`Development` (`development.yml`) runs the `fast` plan in `checks.yml` on `task/**` pushes and the
+`feasibility` plan on `feasibility/**` pushes. Feasibility runs typecheck and the two architecture
+shards. A push to `development` runs every eligible affected integration test of the first-parent
+merge delta (`affected-tests.ts HEAD^1 HEAD --merge-delta`, with the merged tree's native and serial
+exclusions). A push to the scratch branch `feasibility/past-cap-demo` runs every test its diff affects
+through the same jobs.
+
+A red past-cap run reports its run ID, commit SHA, and each failed file with its shard job link. It
+comments on the lowest-numbered open `ci / past-cap-red-files` Bug or creates one when no match is
+open. The orchestrator adds the Bug to the Roadmap and closes duplicates if two runs file at once.
+If GitHub rejects a request with a cooldown that fits the job budget, the job retries once. If it
+cannot post the report, it fails with the red files in its log.
 `Pull request` (`pr.yml`) runs on pull requests into `development` and calls the same plan for
 fix, chore and Dependabot heads. `Full` (`full.yml`) calls the `full` plan on each push to `staging`. `Staging`
 (`staging.yml`) runs the `portable` plan on pull requests into `staging`. `Production`

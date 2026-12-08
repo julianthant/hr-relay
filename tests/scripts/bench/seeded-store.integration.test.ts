@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { expect, it } from "vitest";
+import { z } from "zod";
+import { RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
+
+const run = promisify(execFile);
+const STORE_PREFIX = "relay-bench-seeded-";
+const SIZE = { runs: 12, pausedRuns: 2, timelineEntries: 8, notifications: 5 };
+const SIZE_ARGS = ["--seed-runs", "12", "--seed-paused", "2", "--seed-timeline", "8", "--seed-notifications", "5"];
+const CountSchema = z.strictObject({ count: z.number() });
+
+const tmp = () => realpathSync(tmpdir());
+const seededStores = () => readdirSync(tmp()).filter(name => name.startsWith(STORE_PREFIX)).sort();
+const entry = (name: string) => join(import.meta.dirname, "../../../scripts/bench", name);
+
+function bench(script: string, args: string[], env: NodeJS.ProcessEnv = {}) {
+  return run(process.execPath, ["--import", "tsx", entry(script), "--seeded", ...args], {
+    env: { ...process.env, ...env, [RUNTIME_PROFILE_ENV]: "development" }, timeout: 170_000, maxBuffer: 16 * 1024 * 1024,
+  });
+}
+
+function count(path: string, sql: string): number {
+  const database = new DatabaseSync(path, { readOnly: true });
+  try { return CountSchema.parse(database.prepare(sql).get()).count; } finally { database.close(); }
+}
+
+function findFile(directory: string, name: string): string {
+  const [found, ...others] = readdirSync(directory, { recursive: true, encoding: "utf8" }).filter(path => path.endsWith(`/${name}`));
+  if (found === undefined || others.length > 0) throw new Error(`expected exactly one ${name}`);
+  return join(directory, found);
+}
+
+it("builds a store at the current schema with the requested sizes", async () => {
+  const directory = mkdtempSync(join(tmp(), STORE_PREFIX));
+  try {
+    await run(process.execPath, ["--import", "tsx", entry("seeded-store.ts"), directory, JSON.stringify(SIZE)],
+      { env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, timeout: 120_000 });
+    const archive = findFile(directory, "imported-history.sqlite");
+    const state = findFile(directory, "state.db");
+    expect(count(archive, "SELECT count(*) AS count FROM runs")).toBe(SIZE.runs);
+    expect(count(archive, "SELECT count(*) AS count FROM runs WHERE pause_state='paused'")).toBe(SIZE.pausedRuns);
+    expect(count(archive, "SELECT count(*) AS count FROM notifications")).toBe(SIZE.notifications);
+    expect(count(archive, `SELECT count(*) AS count FROM (SELECT run_id FROM timeline_events GROUP BY run_id HAVING count(*) < ${String(SIZE.timelineEntries)})`)).toBe(0);
+    expect(count(state, "SELECT count(*) AS count FROM runs")).toBe(SIZE.runs);
+    expect(count(state, "SELECT count(*) AS count FROM runs WHERE pause_state='paused'")).toBe(SIZE.pausedRuns);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+}, 180_000);
+
+it.each([
+  ["run-detail-lane.ts", ["--runs", "1"], '"results"'],
+  ["read-lanes.ts", ["--runs", "1"], '"verdict"'],
+  ["notification-scan.ts", ["--runs", "1"], '"passed": true'],
+])("completes %s in seeded mode and removes the store", async (script, args, marker) => {
+  const before = seededStores();
+  const { stdout } = await bench(script, [...args, ...SIZE_ARGS]);
+  expect(stdout).toContain(marker);
+  expect(seededStores()).toEqual(before);
+}, 180_000);
+
+it("removes the store when the bench fails", async () => {
+  const before = seededStores();
+  await assert.rejects(bench("run-detail-lane.ts", ["--runs", "1", "--seed-runs", "4", "--seed-paused", "4"]), {
+    stderr: /run-detail-bench-copy-run-required/u,
+  });
+  expect(seededStores()).toEqual(before);
+}, 180_000);
+
+it("reads no installed-profile path", async () => {
+  const home = mkdtempSync(join(tmp(), "relay-bench-home-"));
+  const env = { HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData"), LOCALAPPDATA: join(home, "Local"),
+    XDG_DATA_HOME: join(home, "share"), XDG_CONFIG_HOME: join(home, "config"), XDG_STATE_HOME: join(home, "state") };
+  mkdirSync(env.APPDATA);
+  try {
+    const { stdout } = await bench("notification-scan.ts", ["--runs", "1", ...SIZE_ARGS], env);
+    expect(stdout).toContain('"passed": true');
+    expect(readdirSync(home, { recursive: true }).filter(path => !String(path).startsWith("AppData"))).toEqual([]);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+}, 180_000);

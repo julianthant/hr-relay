@@ -14,7 +14,7 @@ const root = roots[0];
 const other = roots[1];
 assert.ok(root !== undefined && other !== undefined);
 const CHILD_VERSION = 4;
-const pause = { state: "paused" as const, commandId: "99999999-9999-4999-8999-999999999999", requestedAt: root.updatedAt, pausedAt: root.updatedAt };
+const pause = { origin: "operator", state: "paused", commandId: "99999999-9999-4999-8999-999999999999", requestedAt: root.updatedAt, pausedAt: root.updatedAt } as const;
 type Change = Readonly<{ runId: string; before: number; after: number }>;
 type World = Readonly<{ childPaused?: boolean; childRevision?: number; selected?: "root" | "child";
   evidence?: readonly Change[] | "unavailable"; evidenceTarget?: Readonly<{ runId?: string; expectedVersion?: number }> }>;

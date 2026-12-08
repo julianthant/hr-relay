@@ -14,7 +14,6 @@ import { canonicalJsonStringify } from "../../../../src/rules/validation/canonic
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
 import { unexpectedWorkbookSync } from "../../../support/helpers/backend/workbook-sync.js";
 
-/** Section 3 entry 34, observed through enqueue, drain and operation. */
 type Phase = "absent" | WorkbookOperationState;
 type Event = "enqueue-same" | "enqueue-other" | "settle" | "bind-resolution";
 type Effect = "queued" | "replay" | "replay-with-receipt" | "operation-conflict" | "not-queued" | "receipt" | "already-settled" | "admitted";
@@ -176,4 +175,18 @@ it("refuses bind-resolution when a resolution was already applied", () => {
   expect(() => opened.repository.enqueue(opened.id, resolution(original, digest, "resolve-twice", version))).toThrow(expect.objectContaining({ code: "WORKBOOK_OPERATION_CONFLICT" }));
   expect(queue(opened)).toEqual(before);
   expect(opened.repository.journal(opened.id).find(item => item.operationId === "resolve-once")?.state).toBe("applied");
+});
+
+it("keeps the queue head committed when the next operation cannot settle", () => {
+  const { database, repository, id } = open();
+  repository.enqueue(id, patch("first", "001", "first note"));
+  repository.enqueue(id, patch("blocked", "002", "second note"));
+  database.exec(`CREATE TEMP TRIGGER block_second_receipt BEFORE UPDATE OF receipt_json ON workbook_operations
+    WHEN OLD.operation_id = 'blocked' BEGIN SELECT RAISE(ABORT, 'blocked-receipt'); END`);
+
+  const message: unknown = expect.stringContaining("blocked-receipt");
+  const cause: unknown = expect.objectContaining({ message });
+  expect(() => repository.drain(id)).toThrow(expect.objectContaining({ code: "WORKBOOK_STORAGE_FAILED", cause }));
+  expect(repository.journal(id)).toMatchObject([{ operationId: "first", state: "applied" }]);
+  expect(repository.hasQueuedOperation(id)).toBe(true);
 });
