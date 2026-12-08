@@ -59,7 +59,7 @@ function schema33(): DatabaseSync {
 describe("failure note removal migration 34", () => {
   it("is schema version 34 and changes no table", () => {
     assert.equal(FAILURE_NOTE_REMOVAL_SCHEMA_VERSION, 34);
-    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 61);
+    assert.equal(SQLITE_MIGRATIONS.at(-1)?.version, CURRENT_AUTHORITY_SCHEMA_VERSION);
     assert.deepEqual(migrationTableNames(34), migrationTableNames(33));
     assert.deepEqual(auditMigrationTableCoverage(), []);
   });

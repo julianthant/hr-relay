@@ -152,14 +152,14 @@ const RETAINED_UPDATE_GUARDS = ['workbook_creations_immutable', 'workbook_librar
   if (statement === undefined) throw new Error(`workbook-retained-guard-missing:${name}`);
   return { name, statement };
 });
-export const WORKBOOK_PAYLOAD_CONVERSION_ID = 'workbook-payload-forward-conversion:v1';
+const WORKBOOK_PAYLOAD_CONVERSION_ID = 'workbook-payload-forward-conversion:v1';
 export const WORKBOOK_PAYLOAD_TABLE = deepFreeze({ statements: [
   `CREATE TABLE workbook_payloads (digest TEXT PRIMARY KEY CHECK(length(digest)=64), payload_json TEXT NOT NULL CHECK(json_valid(payload_json))) STRICT`,
   `CREATE TRIGGER workbook_payloads_immutable BEFORE UPDATE ON workbook_payloads BEGIN SELECT RAISE(ABORT,'workbook-evidence-immutable'); END`,
   `CREATE TRIGGER workbook_payloads_retained BEFORE DELETE ON workbook_payloads WHEN ${PAYLOAD_TABLES.map(({ table }) =>
     `EXISTS(SELECT 1 FROM ${table} WHERE json_extract(payload_json,'$.workbookDigest')=OLD.digest)`).join(' OR ')} BEGIN SELECT RAISE(ABORT,'workbook-payload-referenced'); END`,
 ] });
-export const WORKBOOK_PAYLOAD_MIGRATION = deepFreeze({ version: 38, statements: [
+export const WORKBOOK_PAYLOAD_MIGRATION = deepFreeze({ version: 38, conversionId: WORKBOOK_PAYLOAD_CONVERSION_ID, statements: [
   ...WORKBOOK_PAYLOAD_TABLE.statements,
   ...changeLogTriggers('workbook_payloads'),
   ...RETAINED_UPDATE_GUARDS.map(({ name }) => `DROP TRIGGER ${name}`),

@@ -84,7 +84,7 @@ it('adds an empty selection authority at 25 and preserves prior mappings, metada
     expect(validateWorkbookLibrary(f.database, { version: 25 })).toBeGreaterThan(0);
     expect(f.repository.lastUsed('person-lookup')).toBeUndefined();
     expect(f.database.prepare('SELECT * FROM workflow_workbook_selections').all()).toEqual([]);
-    expect(CURRENT_AUTHORITY_SCHEMA_VERSION).toBe(61);
+    expect(SQLITE_MIGRATIONS.at(-1)?.version).toBe(CURRENT_AUTHORITY_SCHEMA_VERSION);
     expect(migrationTableNames(25).filter(table => !migrationTableNames(24).includes(table))).toEqual(['workflow_workbook_selections']);
     expect(tableClassification('workflow_workbook_selections')).toBe('authority');
     expect(auditMigrationTableCoverage()).toEqual([]);

@@ -88,7 +88,7 @@ it.each([59, 60])("opens a stopped schema-%i profile with the original workbook 
     }
     const upgrade = await upgradeProfileAtStartup(profileBrowserClosure, profile.machine,
       profile.admission.profileBinding.profileId, hostFacts, systemClock);
-    assert.deepEqual(upgrade, { state: "upgraded", fromSchemaVersion: version, toSchemaVersion: 61, credentials: "unchanged" });
+    assert.deepEqual(upgrade, { state: "upgraded", fromSchemaVersion: version, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" });
     assertWorkbookSchema(profile.path);
     using database = new DatabaseSync(profile.path, { readOnly: true });
     assert.deepEqual(database.prepare("SELECT id FROM workbook_run_versions").all(), []);

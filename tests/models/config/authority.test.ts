@@ -8,6 +8,7 @@ AuthorityUpgradeRecordSchema,
 ProjectionTableNameSchema,
 auditAuthorityTableRegistry,
 } from "../../../src/models/config/authority.js";
+import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../src/models/config/authority-schema-versions.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../src/rules/identity/ids.js";
 
 describe("authority classification and command families", () => {
@@ -46,7 +47,8 @@ it("accepts the current library-capable authority baseline and refuses unsupport
   assert.equal(AuthorityUpgradeRecordSchema.safeParse({ ...baseline, toSchemaVersion: 21 }).success, true);
   assert.equal(AuthorityUpgradeRecordSchema.safeParse({ ...baseline, toSchemaVersion: 23 }).success, true);
   for (const toSchemaVersion of [24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60]) assert.equal(AuthorityUpgradeRecordSchema.safeParse({ ...baseline, toSchemaVersion }).success, true);
-  for (const toSchemaVersion of [0, 61, 16.5, 17.5, 18.5, 19.5]) {
+  assert.equal(AuthorityUpgradeRecordSchema.safeParse({ ...baseline, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION }).success, true);
+  for (const toSchemaVersion of [0, CURRENT_AUTHORITY_SCHEMA_VERSION + 1, 16.5, 17.5, 18.5, 19.5]) {
     assert.equal(AuthorityUpgradeRecordSchema.safeParse({ ...baseline, toSchemaVersion }).success, false);
   }
   assert.equal(AuthorityUpgradeRecordSchema.safeParse({ ...baseline, fromSchemaVersion: 11 }).success, false);

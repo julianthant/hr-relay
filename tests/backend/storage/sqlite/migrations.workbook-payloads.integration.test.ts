@@ -8,7 +8,7 @@ import { applyAuthorityMigrationsAfter } from "../../../../src/backend/storage/s
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS, auditMigrationTableCoverage, migrationTableNames } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { createWorkbookLibraryRepository, validateWorkbookLibrary } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
-import { migrateWorkbookPayloads, WORKBOOK_PAYLOAD_CONVERSION_ID, WORKBOOK_PAYLOAD_MIGRATION } from "../../../../src/backend/storage/sqlite/workbook-migrations.js";
+import { migrateWorkbookPayloads, WORKBOOK_PAYLOAD_MIGRATION } from "../../../../src/backend/storage/sqlite/workbook-migrations.js";
 import { encodeSavedWorkbook, type SavedWorkbook } from "../../../../src/models/dashboard/workbooks.js";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
@@ -59,7 +59,7 @@ function retainCopiesForSchema38(database: DatabaseSync) {
 function applySchema38(database: DatabaseSync) {
   for (const statement of WORKBOOK_PAYLOAD_MIGRATION.statements) {
     database.exec(statement);
-    if (statement === `SELECT '${WORKBOOK_PAYLOAD_CONVERSION_ID}'`) migrateWorkbookPayloads(database);
+    if (statement === `SELECT '${WORKBOOK_PAYLOAD_MIGRATION.conversionId}'`) migrateWorkbookPayloads(database);
   }
 }
 
@@ -82,7 +82,7 @@ const storedBytes = (database: DatabaseSync, tables: readonly string[]) => table
 describe("workbook payload migration 38", () => {
   it("is under the current schema 56 and adds only the payload table", () => {
     assert.equal(WORKBOOK_PAYLOAD_MIGRATION.version, 38);
-    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 61);
+    assert.equal(SQLITE_MIGRATIONS.at(-1)?.version, CURRENT_AUTHORITY_SCHEMA_VERSION);
     assert.deepEqual(migrationTableNames(38).filter(table => !migrationTableNames(37).includes(table)), ["workbook_payloads"]);
     assert.deepEqual(auditMigrationTableCoverage(), []);
   });

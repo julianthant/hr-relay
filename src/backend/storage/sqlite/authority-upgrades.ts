@@ -24,7 +24,7 @@ import { SearchStateColumnSchema, backfillRunSearchOcrSubjects } from "./run-sea
 import { readAppSettings, migrateSettingsRecords } from "./settings-storage.js";
 import { migrateWorkbookCurrentContent } from "./workbook-library-repository.js";
 import { migrateWorkbookAssistantEdits } from "./assistant-applied-edits.js";
-import { assertPreMasterWorkbookHistory, migrateWorkbookPayloads, migrateWorkbookVersionNames, WORKBOOK_MASTER_MIGRATION, WORKBOOK_PAYLOAD_CONVERSION_ID, WORKBOOK_VERSION_NAMES_MIGRATION, WORKBOOK_NO_VERSIONS_MIGRATION, WORKBOOK_RUN_VERSIONS_MIGRATION } from "./workbook-migrations.js";
+import { assertPreMasterWorkbookHistory, migrateWorkbookPayloads, migrateWorkbookVersionNames, WORKBOOK_MASTER_MIGRATION, WORKBOOK_PAYLOAD_MIGRATION, WORKBOOK_VERSION_NAMES_MIGRATION, WORKBOOK_NO_VERSIONS_MIGRATION, WORKBOOK_RUN_VERSIONS_MIGRATION } from "./workbook-migrations.js";
 import { FingerprintSchema, IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -156,7 +156,7 @@ export function applyAuthorityMigrationsAfter(database: DatabaseSync, version: n
       if (isSettingsRecordConversionMarker(statement)) migrateSettingsRecords(database);
       if (migration.version === ASSISTANT_EFFORT_SCALE_VERSION && index === 2) migrateAssistantEffortScale(database);
       if (statement === `SELECT '${FAILURE_NOTE_REMOVAL_CONVERSION_ID}'`) migrateFailureNotes(database);
-      if (statement === `SELECT '${WORKBOOK_PAYLOAD_CONVERSION_ID}'`) migrateWorkbookPayloads(database);
+      if (statement === `SELECT '${WORKBOOK_PAYLOAD_MIGRATION.conversionId}'`) migrateWorkbookPayloads(database);
       if (statement === `SELECT '${WORKBOOK_VERSION_NAMES_MIGRATION.conversionId}'`) migrateWorkbookVersionNames(database);
       if (statement === `SELECT '${WORKBOOK_NO_VERSIONS_MIGRATION.conversionId}'`) {
         retainRunVersions = migrateWorkbookCurrentContent(database, input.now);
