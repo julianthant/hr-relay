@@ -66,7 +66,7 @@ export const AuthorityTableNameSchema = z.enum([
   "workbook_library",
   "workbook_library_state",
   "workbook_library_actions",
-  "workbook_payloads",
+  "workbook_payloads", "workbook_run_versions",
   ...ASSISTANT_PHASE_ONE_TABLES,
   "assistant_applied_edits",
   ...ASSISTANT_CHAIN_TABLES,

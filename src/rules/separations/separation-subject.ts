@@ -3,12 +3,13 @@ import type { UcpathPersonSelection } from "../../models/systems/ucpath/search-p
 import type { KualiEidField } from "../../models/ui/kuali-separation-document.js";
 import { EidSchema, type Eid } from "../identity/ids.js";
 import { maskedEid } from "../redaction/redaction.js";
+import { IdentityEidSourceSchema } from "./identity-evidence.js";
 
 export const SEPARATION_SUBJECT_REFUSAL_CODES = ["employee-id-absent", "employee-id-no-match"] as const;
 
 export const SeparationSubjectSchema = z.strictObject({
   emplId: EidSchema,
-  emplIdSource: z.enum(["document-eid", "operator-entered"]),
+  emplIdSource: IdentityEidSourceSchema.extract(["document-eid", "operator-entered"]),
   searchedEmployeeId: EidSchema,
   candidateCount: z.number().int().positive(),
 });

@@ -1358,6 +1358,7 @@ export function migrationTableNames(version: number): readonly MigrationTableNam
     && (version >= 17 || !name.startsWith("ocr_"))
     && (version >= 25 || name !== "workflow_workbook_selections")
     && (version >= WORKBOOK_PAYLOAD_MIGRATION.version || name !== "workbook_payloads")
+    && (version >= WORKBOOK_NO_VERSIONS_MIGRATION.version || name !== "workbook_run_versions")
     && (version >= 18 || !["workbook_library_state", "workbook_library_actions", "workbook_library_snapshots"].includes(name))
     && (version >= 13 || !["workbook_creations", "workbook_types", "workbook_operations"].includes(name)))];
   if (version < 8 || version >= 29) return tables;

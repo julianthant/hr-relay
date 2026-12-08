@@ -1,29 +1,18 @@
-import { PublicTransactionKeyDigestSchema } from "../write-safety/protected-input.js";
 import { z } from "zod";
 import {
-  ActorIdSchema,
-  ArtifactIdSchema,
-  BrowserSystemIdSchema,
-  CommandIdSchema,
-  ErrorCodeSchema,
-  EvidenceEntryIdSchema,
-  EvidenceReceiptIdSchema,
-  EvidenceRefSchema,
-  FailureIdSchema,
-  FingerprintSchema,
-  GateIdSchema,
-  IsoInstantSchema,
-  PositiveIntSchema,
-  RunIdSchema,
-  TaskIdSchema,
-  TraceIdSchema,
-  WorkflowIdSchema,
+  ActorIdSchema, ArtifactIdSchema, CommandIdSchema, ErrorCodeSchema, EvidenceEntryIdSchema,
+  EvidenceReceiptIdSchema, EvidenceRefSchema, FailureIdSchema, FingerprintSchema, GateIdSchema,
+  IsoInstantSchema, PositiveIntSchema, RunIdSchema, TaskIdSchema, TraceIdSchema, WorkflowIdSchema,
   WriteBindingProofIdSchema,
 } from "../../rules/identity/ids.js";
 import { RedactedFieldSchema } from "../../rules/redaction/redaction.js";
 import { TimelineCategoryKeySchema } from "../workflow/presentation.js";
 import { WriteStateSchema } from "./failure.js";
-
+import { GateDecisionOutcomeSchema } from "./gate-decisions.js";
+import { GateSourceKindSchema } from "../workflow/gates.js";
+import { VerificationVerdictSchema, RunReceiptResultSchema, RunReceiptConfidenceSchema } from "./receipt-vocabulary.js";
+import { ActionWriteProofSchema } from "./action-write-proof.js";
+export { ActionWriteProofSchema, type ActionWriteProof } from "./action-write-proof.js";
 const EvidenceSourceSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("input"), inputFingerprint: FingerprintSchema }),
   z.strictObject({ kind: z.literal("system"), taskId: TaskIdSchema, observedAt: IsoInstantSchema }),
@@ -42,7 +31,7 @@ const EvidenceSourceSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("gate-source-event"),
     gateId: GateIdSchema,
-    sourceKind: z.enum(["workflow", "external"]),
+    sourceKind: GateSourceKindSchema,
     sourceId: z.string().min(1),
     eventId: z.string().min(1),
     eventDigest: FingerprintSchema,
@@ -77,21 +66,10 @@ export const DecisionEvidenceSchema = z.strictObject({
   id: EvidenceEntryIdSchema,
     /* The assertion arm adds its own closed kind: it is not a `branch` (no controller chose anything) and emphatically not a `gate` (nobody approved an observation). */
   kind: z.enum(["branch", "gate", "identity", "dedupe", "assertion"]),
-  outcome: z.enum(["taken", "not-taken", "blocked", "approved", "rejected"]),
+  outcome: GateDecisionOutcomeSchema,
   reason: z.string().min(1),
   evidence: z.array(EvidenceRefSchema).min(1),
 });
-
-/** What PROVED a commit — the fenced write's durable completion evidence, carried BESIDE the action it proves; every field is read from a durable authority row or the contract's own declaration. */
-export const ActionWriteProofSchema = z.strictObject({
-  system: BrowserSystemIdSchema,
-  idempotencyKeyDigest: PublicTransactionKeyDigestSchema,
-  completion: z.enum(["receipt", "save-verify", "upload-verify"]),
-  proofSource: z.enum(["normal-output", "recovery-probe", "operator-attestation", "durable-intent", "live-probe"]),
-  values: z.array(RedactedFieldSchema).min(1),
-  recordedAt: IsoInstantSchema,
-});
-export type ActionWriteProof = z.infer<typeof ActionWriteProofSchema>;
 
 export const ActionEvidenceSchema = z.strictObject({
   id: EvidenceEntryIdSchema,
@@ -118,7 +96,7 @@ export const VerificationEvidenceSchema = z.strictObject({
   id: EvidenceEntryIdSchema,
   obligation: z.string().regex(/^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/),
   mandatory: z.boolean(),
-  verdict: z.enum(["verified", "present", "absent", "unknown", "ambiguous"]),
+  verdict: VerificationVerdictSchema,
   evidence: z.array(EvidenceRefSchema),
 }).superRefine((verification, context) => {
   if (verification.verdict === "verified" && verification.evidence.length === 0) {
@@ -172,8 +150,8 @@ export const RunEvidenceReceiptSchema = z.strictObject({
   output: z.array(EvidenceFactSchema),
   reuse: z.array(ReuseEvidenceSchema),
   warnings: z.array(UncertaintyEvidenceSchema),
-  confidence: z.enum(["verified", "partial", "unknown"]),
-  result: z.enum(["verified-done", "done-with-warnings", "failed", "cancelled", "partial"]),
+  confidence: RunReceiptConfidenceSchema,
+  result: RunReceiptResultSchema,
 }).superRefine((receipt, context) => {
   const facts = [...receipt.input, ...receipt.observations, ...receipt.output];
   const evidenceIds = [

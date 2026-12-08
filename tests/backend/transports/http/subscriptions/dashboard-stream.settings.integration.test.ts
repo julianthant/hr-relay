@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { afterEach, it } from "vitest";
+import { afterEach, expect, it } from "vitest";
+import { z } from "zod";
 import { resolveConfigWithProvenance } from "../../../../../src/backend/app/config/resolve.js";
 import { buildSettingsEditor } from "../../../../../src/backend/runs/queries/settings-editor.js";
 import { createProtectedSettingsRuntimeReader } from "../../../../../src/backend/runtime/settings/settings-runtime.js";
@@ -14,8 +15,9 @@ import { DAY, makeWorld, type DashboardWorld } from "../../../../support/helpers
 const worlds: DashboardWorld[] = [], hubs: DashboardStreamHub[] = [];
 afterEach(async () => { for (const hub of hubs.splice(0)) hub.close(); for (const world of worlds.splice(0)) await world.dispose(); });
 
-/** A hub serving the editable document the test sets, whose read the test can make throw, and the commit signal it hears. */
-async function setup() {
+async function setup(failingRead: () => EditableSettingsWire | Promise<EditableSettingsWire> = () => {
+  throw Object.assign(new Error("PRIVATE_SETTINGS_ERROR"), { code: "STORAGE_PROFILE_NEWER_VERSION" });
+}) {
   const world = await makeWorld(); worlds.push(world);
   const record = initialSettingsFileRecord();
   const fingerprint = resolveConfigWithProvenance({}, hostConfigFacts({}), world.clock).fingerprint;
@@ -23,22 +25,22 @@ async function setup() {
     settings: { read: () => ({ record, runtimeStatus: { state: "current", identity: settingsRuntimeIdentity(record, fingerprint) } }) },
     environment: {}, clock: world.clock });
   let document: EditableSettingsWire = initial, throws = false;
-  const listeners = new Set<() => void>();
+  const listeners = new Set<() => void>(), diagnostics: unknown[] = [];
   const timers: { delayMs: number; task: () => void; cancelled: boolean }[] = [];
   const hub = createDashboardStreamHub({
     projection: world.projection,
+    readDiagnostics: { writer: { emit: event => diagnostics.push(event) }, onLoggingFault: () => assert.fail("unexpected logging fault") },
     backfillGaps: { detected: () => { throw new Error("no gap is expected"); } },
     settings: {
-      read: () => { if (throws) throw new Error("settings read failed"); return document; },
+      read: () => throws ? failingRead() : document,
       onChange: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     },
     schedule: (delayMs, task) => { const timer = { delayMs, task, cancelled: false }; timers.push(timer); return () => { timer.cancelled = true; }; },
   }); hubs.push(hub);
   return {
-    world, hub, initial, listeners,
+    world, hub, initial, listeners, diagnostics,
     commit: (revision: number) => {
       assert(initial.runtimeStatus.state === "current");
-      // The document's revision must match its runtime identity's, or the row fails its schema.
       document = EditableSettingsWireSchema.parse({ ...initial, revision,
         runtimeStatus: { state: "current", identity: { ...initial.runtimeStatus.identity, settingsRevision: revision } } });
       for (const listener of [...listeners]) listener();
@@ -87,14 +89,42 @@ it("carries the settings row in a resumed handoff", async () => {
 });
 
 it("sends a first settings row that cannot be read as unavailable, then the retry's document", async () => {
-  const { hub, initial, failReads, fire } = await setup();
+  const { hub, initial, failReads, fire, diagnostics } = await setup();
   failReads(true);
   const connection = await hub.connect({ day: DAY });
   assert.equal(settingsOf(connection.initial.find(envelope => envelope.type === "snapshot"))?.state, "unavailable");
+  const [outcome] = diagnostics;
+  assert.ok(outcome && typeof outcome === "object" && "correlationId" in outcome && typeof outcome.correlationId === "string");
+  assert.match(outcome.correlationId, /^[0-9a-f-]{36}$/u);
+  expect(diagnostics).toEqual([expect.objectContaining({ area: "settings", code: "DASHBOARD_READ_FAILED" }),
+    expect.objectContaining({ category: "sse", area: "settings", code: "STORAGE_PROFILE_NEWER_VERSION", correlationId: outcome.correlationId })]);
+  assert.doesNotMatch(JSON.stringify(diagnostics), /PRIVATE_SETTINGS_ERROR/u);
   failReads(false);
   assert.deepEqual(fire().map(timer => timer.delayMs), [5_000]);
   assert.equal(revisionOf(await connection.next()), initial.revision);
   assert.equal(fire().length, 0, "an available row is not read again");
+  connection.close();
+});
+
+it.each([
+  { label: "thrown schema", read: () => { throw new z.ZodError([]); }, code: "SCHEMA_INVALID" },
+  { label: "nested rejected schema", read: () => Promise.reject(new Error("PRIVATE_SETTINGS_ERROR", { cause: new z.ZodError([]) })), code: "SCHEMA_INVALID" },
+  { label: "unknown code", read: () => { throw Object.assign(new Error(), { code: "PRIVATE_SETTINGS_CODE" }); }, code: "ROW_REFUSAL_UNDESCRIBED" },
+])("keeps the $label cause beside a direct Settings refusal", async ({ read, code }) => {
+  const { hub, failReads, diagnostics } = await setup(read);
+  failReads(true);
+  const connection = await hub.connect({ day: DAY });
+  const snapshot = connection.initial.find(envelope => envelope.type === "snapshot") ?? await connection.next();
+  const row = settingsOf(snapshot);
+  assert.ok(row?.state === "unavailable");
+  assert.equal(row.error.code, "DASHBOARD_READ_FAILED");
+  const [outcome] = diagnostics;
+  assert.ok(outcome && typeof outcome === "object" && "correlationId" in outcome && typeof outcome.correlationId === "string");
+  expect(diagnostics).toEqual([
+    expect.objectContaining({ code: "DASHBOARD_READ_FAILED", correlationId: outcome.correlationId }),
+    expect.objectContaining({ code, reason: "row-read-cause", correlationId: outcome.correlationId }),
+  ]);
+  assert.doesNotMatch(JSON.stringify(diagnostics), /PRIVATE_/u);
   connection.close();
 });
 
@@ -117,7 +147,6 @@ it("drops its commit listener on close", async () => {
   assert.equal(listeners.size, 0);
 });
 
-/** A hub whose settings row answers later: each read waits until the test settles it, in any order. */
 async function asyncSetup() {
   const base = await setup();
   const reads: PromiseWithResolvers<EditableSettingsWire>[] = [];
@@ -139,12 +168,10 @@ async function asyncSetup() {
   };
   return { hub, initial: base.initial, reads, settle,
     commit: () => { for (const listener of [...listeners]) listener(); },
-    /** The re-reads still armed: every deadline of a settled read is cancelled, so these are retries. */
     armed: () => timers.filter(timer => !timer.cancelled),
     fire: () => { const due = timers.splice(0).filter(timer => !timer.cancelled); for (const timer of due) timer.task(); } };
 }
 
-/** The next `count` envelopes that carry the settings row, in delivery order. */
 async function take(connection: Awaited<ReturnType<DashboardStreamHub["connect"]>>, count: number): Promise<DashboardStreamEnvelope[]> {
   const out: DashboardStreamEnvelope[] = [];
   while (out.length < count) {

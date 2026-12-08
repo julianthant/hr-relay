@@ -1,4 +1,4 @@
-import type { DryRunPreviewStage } from "./dry-run-preview-model.js";
+import { previewStageState, type DryRunPreviewStage } from "./dry-run-preview-model.js";
 import { useCallback, useMemo } from "react";
 import { ArrowLeft, RotateCcw } from "lucide-react";
 import { LogActionButton } from "./log-action-button.js";
@@ -76,7 +76,7 @@ function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, review
   const preview = resource.snapshot?.logs.dryRunPreview;
   const lastStepId = projection.steps.at(-1)?.id;
   const previewRegion = useMemo(() => preview?.state === "available" ? <FullDryRunPreview
-    stages={preview.stages.map(stage => ({ ...stage, state: stage.submitNotClicked ? "not-clicked" : stage.state }))}
+    stages={preview.stages.map(stage => ({ ...stage, state: previewStageState(stage) }))}
     facts={preview.stages.flatMap(stage => stage.sample === undefined ? [] : [{ label: stage.label, value: stage.sample.value, sample: true }])} />
     : preview?.state === "unavailable" && preview.reason !== "preview-not-completed" ? <Banner tone="warning" title="Dry-run preview unavailable">{preview.reason === "preview-result-unreadable" ? "The result could not be read." : "Preview is unavailable."}</Banner> : undefined, [preview]);
   const emptyPreview = lastStepId === undefined && previewRegion !== undefined ? <div className="mt-4 min-w-0">{previewRegion}</div> : undefined;
@@ -136,9 +136,9 @@ function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, review
 
 export function FullDryRunPreview({ stages, facts }: { stages: readonly DryRunPreviewStage[]; facts: readonly { label: string; value: string; sample?: boolean }[] }) {
   const applicable = stages.filter(stage => stage.state !== "skipped");
-  const exercised = applicable.filter(stage => stage.state === "exercised" || stage.state === "not-clicked").length;
+  const exercised = applicable.filter(stage => stage.state === "exercised" || stage.state === "not-clicked" || stage.state === "done").length;
   return <Panel variant="card" role="region" aria-label="Full dry-run preview" className="max-w-[560px] overflow-hidden">
     <header className="flex items-center justify-between gap-3 border-b border-ui-stroke px-4 py-3"><h4 className="m-0 text-control font-medium">Dry run result</h4><span className="text-caption text-ui-muted">{exercised} of {applicable.length} steps exercised</span></header>
-    <dl className="m-0 divide-y divide-ui-stroke">{facts.map(fact => <div key={fact.label} role="group" aria-label={fact.label} className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-body"><dt>{fact.label}</dt><dd className="m-0 flex min-w-0 items-center gap-2 text-ui-muted"><span className="tabular-nums">{fact.value}</span>{fact.sample && <Badge tone="neutral" aria-label="Dry-run sample" className="border-dashed bg-transparent text-ui-info">Sample</Badge>}</dd></div>)}{stages.filter(stage => stage.state !== "exercised").map(stage => <div key={stage.id} role="group" aria-label={stage.label} className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-body"><dt>{stage.label}<span className="block text-caption text-ui-muted">{stage.detail}</span></dt><dd className="m-0"><Badge tone={stage.state === "unavailable" ? "warning" : "neutral"}>{stage.state === "not-clicked" ? "Not clicked" : stage.state === "unavailable" ? "Unavailable" : "Skipped"}</Badge></dd></div>)}</dl>
+    <dl className="m-0 divide-y divide-ui-stroke">{facts.map(fact => <div key={fact.label} role="group" aria-label={fact.label} className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-body"><dt>{fact.label}</dt><dd className="m-0 flex min-w-0 items-center gap-2 text-ui-muted"><span className="tabular-nums">{fact.value}</span>{fact.sample && <Badge tone="neutral" aria-label="Dry-run sample" className="border-dashed bg-transparent text-ui-info">Sample</Badge>}</dd></div>)}{stages.filter(stage => stage.state !== "exercised").map(stage => <div key={stage.id} role="group" aria-label={stage.label} className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-body"><dt>{stage.label}<span className="block text-caption text-ui-muted">{stage.detail}</span></dt><dd className="m-0"><Badge tone={stage.state === "unavailable" ? "warning" : "neutral"}>{stage.state === "not-clicked" ? "Not clicked" : stage.state === "done" ? "Done" : stage.state === "unavailable" ? "Unavailable" : "Skipped"}</Badge></dd></div>)}</dl>
   </Panel>;
 }

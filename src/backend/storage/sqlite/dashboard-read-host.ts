@@ -259,7 +259,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
       proveCustody();
       outcome = reply.kind === "read"
         ? { reply: Object.freeze({ body: reply.body, position: reply.position, cached: reply.cached, beginSeq: reply.beginSeq }) }
-        : { error: reply.code === undefined ? new ReadLaneReadError(reply.message) : new AuthoritySnapshotChangedError() };
+        : { error: reply.code === undefined ? new ReadLaneReadError(reply.message, reply.causeCode) : new AuthoritySnapshotChangedError() };
     } catch (error) { outcome = { error: error instanceof Error ? error : new Error("read-lane-admission-failed", { cause: error }) }; }
     for (const request of batch) {
       if (request === undefined) continue;

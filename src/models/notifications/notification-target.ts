@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { CommandIdSchema, FailureIdSchema, FingerprintSchema, PositiveIntSchema, RunIdSchema } from "../../rules/identity/ids.js";
 import { BulkRunCommandOutcomeSchema, CommandRequestSchema, CommandResultSchema } from "../../rules/commands/commands.js";
+import { BasicRunCommandKindSchema } from "../run/lifecycle-command.js";
 
 /** Closed destinations resolved afresh from authority when the operator opens a row. */
 export const NotificationTargetSchema = z.discriminatedUnion("kind", [
@@ -16,7 +17,7 @@ export const NotificationTargetSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("bulk-result"),
     bulkCommandId: CommandIdSchema,
-    type: z.enum(["retry", "pause", "resume", "cancel", "bump"]),
+    type: BasicRunCommandKindSchema,
     requestedCount: PositiveIntSchema,
     results: z.array(BulkRunCommandOutcomeSchema),
     notAttempted: z.array(RunIdSchema),

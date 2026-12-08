@@ -42,7 +42,7 @@ function assertWorkbookSchema(path: string): void {
   ).all(type).map(row => row.name);
   const tables = [
     "workbook_creations", "workbook_library", "workbook_library_actions",
-     "workbook_library_state", "workbook_operations", "workbook_payloads", "workbook_types",
+    "workbook_library_state", "workbook_operations", "workbook_payloads", "workbook_run_versions", "workbook_types",
   ];
   const operations = ["delete", "insert", "update"];
   assert.deepEqual(names("table"), tables);
@@ -52,6 +52,7 @@ function assertWorkbookSchema(path: string): void {
     "workbook_creations_immutable", "workbook_creations_no_replace", "workbook_creations_retained",
     "workbook_library_actions_delete", "workbook_library_actions_update",
     "workbook_operations_immutable", "workbook_operations_retained", "workbook_payloads_immutable", "workbook_payloads_retained",
+    "workbook_run_versions_immutable", "workbook_run_versions_no_replace", "workbook_run_versions_retained",
   ].sort());
 }
 

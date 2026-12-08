@@ -49,7 +49,7 @@ export function createTrustNotifications(input: { admission?: RuntimeAdmission; 
   const observeHealth = stateRoot === undefined ? undefined : createNotificationHealthObserver({ database, clock, inbox, signal, sampleLogWriterState,
     read: () => readNotificationHealth({ admission: requireRuntimeAdmission(input.admission), database, clock, reader: input.reader, stateRoot, signal, sampleLogWriterState }) });
   let healthDueAt = Infinity;
-  const read = input.readLanes === undefined ? () => readNotificationSources(database, input.reader) : createLaneNotificationSourceReader(input.readLanes, signal);
+  const read = input.readLanes === undefined ? () => readNotificationSources(database) : createLaneNotificationSourceReader(input.readLanes, signal);
   const observation = createNotificationObserver({ inbox, read,
     health: async () => {
       if (observeHealth === undefined) return;

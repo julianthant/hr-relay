@@ -56,7 +56,9 @@ it("proves native closure when Chromium fails to spawn", async () => {
         captured.resolve(owner);
       } });
     const owner = await Promise.race([captured.promise, launch.then(() => assert.fail("Chromium process owner was not captured"))]);
-    await assert.rejects(launch);
+    await assert.rejects(launch, error =>
+      error instanceof Error && error.message === "DUO_SETUP_OPEN_FAILED"
+      && error.cause instanceof Error && "code" in error.cause && error.cause.code === "ENOENT");
     assert.equal(owner.exited(), true);
     assert.equal(onExit.mock.calls.length, 1);
     await owner.stop(2_000, true);

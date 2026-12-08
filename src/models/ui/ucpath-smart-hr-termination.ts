@@ -13,6 +13,7 @@ import { UcpathTerminationTemplateSchema, UcpathUsDateSchema } from "../../rules
 import type { MutationCapability, UiActionProof } from "./driver.js";
 import { UcpathApprovalStatusSchema, UcpathTransactionReceiptSchema } from "./ucpath-ss-smart-hr.js";
 import type { UcpathTransactionFindings } from "./ucpath-transaction-findings.js";
+import { TerminationReceiptDispositionSchema } from "../write-safety/write-resolution.js";
 
 export { UcpathUsDateSchema } from "../../rules/separations/index.js";
 
@@ -250,7 +251,7 @@ export const UcpathTerminationFilingPresenceProofSchema = z.strictObject({
   displayedName: z.string().min(1),
   observedAt: IsoInstantSchema,
   source: z.literal("ss-smart-hr-detail-read"),
-  receiptDisposition: z.enum(["committed", "already-present", "operator-asserted"]),
+  receiptDisposition: TerminationReceiptDispositionSchema,
   authority: z.literal("kuali-finalization-precondition"),
 });
 export type UcpathTerminationFilingPresenceProof = z.infer<
@@ -291,7 +292,6 @@ export const UcpathPendingSweepSettlementProofSchema = z.strictObject({
 export type UcpathPendingSweepSettlementProof = z.infer<
   typeof UcpathPendingSweepSettlementProofSchema
 >;
-
 
 /** What `prepare` proved it staged, page by page. */
 export const UcpathTerminationStagingSchema = z.strictObject({

@@ -5,8 +5,8 @@ import { MIGRATED_SETTINGS_ENVIRONMENT_KEYS, RETIRED_PROTECTED_SETTINGS_ENVIRONM
 import { ProtectedStoreRecordSchema, type ProtectedStoreRecord } from "./protected-settings.js";
 import { establishHostPrimaryDisplay, hostPrimaryDisplayEnvironment, type HostDisplayProbe } from "./host-display.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
-import { EnvironmentSecretNameSchema, SecretNameSchema } from "./secret-names.js";
-import type { SecretName } from "./secret-names.js";
+import { EnvironmentSecretNameSchema, SecretNameSchema, type SecretName } from "./secret-names.js";
+import { DataClassificationSchema } from "../../rules/redaction/redaction-policy.js";
 export {
   EnvironmentSecretNameSchema,
   SecretNameSchema,
@@ -21,7 +21,7 @@ export const SecretSpecSchema = z.strictObject({
   name: EnvironmentSecretNameSchema,
   source: z.literal("protected-store"),
   requiredAtBoot: z.boolean(),
-  classification: z.enum(["secret", "direct-identifier"]),
+  classification: DataClassificationSchema.extract(["secret", "direct-identifier"]),
 });
 export const SECRET_SPECS = deepFreeze(SecretSpecSchema.array().parse([
   { name: "ucpathUserId", source: "protected-store", requiredAtBoot: false, classification: "direct-identifier" },

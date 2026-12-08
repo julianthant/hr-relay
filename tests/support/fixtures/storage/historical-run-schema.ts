@@ -59,8 +59,11 @@ export function withCurrentWorkbookLayout<T>(database: DatabaseSync, work: () =>
   const addsSyncStatus = !hasSyncStatusColumn(database);
   if (addsSyncStatus) for (const statement of WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION.statements) database.exec(statement);
   moveWorkbookPayloads(database);
-  database.exec(WORKBOOK_NO_VERSIONS_MIGRATION.statements[0]);
+  const carried = WORKBOOK_NO_VERSIONS_MIGRATION.statements.find(statement => statement.startsWith("CREATE TABLE workbook_run_versions "));
+  assert.ok(carried);
+  database.exec(`${WORKBOOK_NO_VERSIONS_MIGRATION.statements[0]}; ${carried}`);
   try { return work(); } finally {
+    database.exec("DROP TABLE workbook_run_versions");
     restoreWorkbookCatalogue(database);
     embedWorkbookPayloads(database);
     if (addsSyncStatus) dropSchema36WorkbookSyncStatusColumn(database);

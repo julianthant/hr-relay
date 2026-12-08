@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { IsoInstantSchema, LocalDateSchema, RunIdSchema } from "../../rules/identity/ids.js";
 import { ActionConfirmWireSchema } from "./actions.js";
+import { IdentityApprovalChoiceSchema } from "../workflows/separations/identity-approval-choice.js";
 
 export const RunDecisionTypeSchema = z.enum([
   "identity-mismatch", "pick-person", "pick-row", "review-before-write",
@@ -42,7 +43,7 @@ export const CandidateTableWireSchema = z.strictObject({
     sheetId: Text.optional(),
     rowId: Text.optional(),
     eid: z.string().regex(/^\d{8}$/u).optional(),
-    chosenFrom: z.enum(["checked", "name-search", "manual"]).optional(),
+    chosenFrom: IdentityApprovalChoiceSchema.optional(),
     /* The worksheet row number a typed row number matches. */
     rowNumber: z.number().int().positive().optional(),
     cells: z.array(z.strictObject({ columnId: Text, value: z.string(), tone: z.literal("attention").optional() })).min(1),

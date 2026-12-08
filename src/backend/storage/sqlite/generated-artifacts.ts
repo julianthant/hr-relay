@@ -86,7 +86,7 @@ export function createGeneratedArtifactRepository(ports: GeneratedArtifactPorts)
         });
       },
       fail(input: unknown) {
-        const request = PublicationIdentitySchema.extend({ state: z.enum(["failed", "conflict"]) }).parse(input);
+        const request = PublicationIdentitySchema.extend({ state: GeneratedArtifactSchema.shape.state.extract(["failed", "conflict"]) }).parse(input);
         return mutate(() => {
           const file = publicationFile(request.sinkId, request.updateId, request.expectedGeneration);
           save(file, { ...file, state: request.state, version: PositiveIntSchema.parse(file.version + 1) });

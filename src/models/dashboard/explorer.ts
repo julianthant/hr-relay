@@ -4,29 +4,40 @@ import { failureCodeFromTaskCode, operatorFailureSentence } from "../failures/er
 import { isUnlistedStorageFailure, operatorFailureLabel } from "../failures/failure-labels.js";
 import { ExplorerReviewSpecSchema } from "./explorer-review-spec.js";
 import { ContractSchemaLeafKindSchema } from "../validation/contract-boundary.js";
-
-import { ContractFieldPathSchema, TaskErrorCodeSchema } from "../task/task-contract.js";
+import { ContractFieldPathSchema, TaskErrorCodeSchema, TaskEffectSchema } from "../task/task-contract.js";
 import {
-  BrowserSystemIdSchema,
-  FingerprintSchema,
-  IsoInstantSchema,
-  NodeIdSchema,
-  ObservationIdSchema,
-  ProviderCapabilityIdSchema,
-  ScenarioIdSchema,
-  TaskIdSchema,
-  WorkflowIdSchema,
+  BrowserSystemIdSchema, FingerprintSchema, IsoInstantSchema, NodeIdSchema, ProviderCapabilityIdSchema,
+  ScenarioIdSchema, TaskIdSchema, WorkflowIdSchema,
 } from "../../rules/identity/ids.js";
 import { SecretNameSchema } from "../config/secret-names.js";
 import { SessionNeedSchema } from "../sessions/session.js";
 import { NodeConditionSchema } from "../workflow/node-condition.js";
 import { WorkflowModuleRoleSchema } from "../../workflow-kit/validation/module-role.js";
 import {
-  WorkflowOperatorFieldSchema,
-  TimelineCategoryKeySchema,
-  WorkflowCodeSchema,
+  WorkflowOperatorFieldSchema, TimelineCategoryKeySchema, WorkflowCodeSchema, StepProjectionSchema,
 } from "../workflow/presentation.js";
 import { DashboardWireVersionSchema } from "./primitives.js";
+import {
+  DelegationJoinSchema, ChildFailurePolicySchema, ChildCancelPolicySchema, ChildVisibilitySchema,
+  ChildRetryPolicySchema, DelegationCardinalitySchema,
+} from "../workflow/delegation-policy.js";
+import { WriteCompletionKindSchema } from "../write-safety/write-resolution.js";
+import {
+  FreshnessOverridePolicySchema, FactProvenanceSourceSchema,
+  ContractFieldSideSchema,
+} from "../task/contract-vocabulary.js";
+import {
+  DetailDisplayKindSchema, CoveragePointKindSchema, GateResolverKindSchema, RowShapeSchema,
+} from "../workflow/presentation-vocabulary.js";
+import {
+  ExplorerSubjectWireSchema, ExplorerFreshnessLimitWireSchema, ExplorerFreshnessWireSchema,
+  ExplorerProvenanceWireSchema,
+} from "./explorer-task-policy.js";
+export {
+  ExplorerSubjectWireSchema, type ExplorerSubjectWire, ExplorerFreshnessLimitWireSchema,
+  ExplorerFreshnessWireSchema, type ExplorerFreshnessWire, ExplorerProvenanceWireSchema,
+  type ExplorerProvenanceWire,
+} from "./explorer-task-policy.js";
 
 /** A repository-relative source path, anchored and slash-separated with no `..` segment and no leading slash: it is rendered as "the file that owns this fact". */
 export const SourcePathSchema = z
@@ -78,27 +89,9 @@ export const ExplorerTaskBindingWireSchema = z.discriminatedUnion("state", [
 ]);
 export type ExplorerTaskBindingWire = z.infer<typeof ExplorerTaskBindingWireSchema>;
 
-/** The contract's declared subject binding (ref task-contract), projected without its schemas. */
-export const ExplorerSubjectWireSchema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("none"),
-    reason: z.string().min(1).optional(),
-    reviewedReasonId: z.string().min(1).optional(),
-  }),
-  z.strictObject({
-    kind: z.enum(["person", "artifact"]),
-    fromInput: ContractFieldPathSchema,
-    identity: z.enum(["eid", "name", "eid-and-name", "artifact-id", "sha256", "document-id"]),
-    observe: ObservationIdSchema,
-    match: z.enum(["normalized-exact-eid", "normalized-exact-name", "eid-and-name", "exact"]),
-    requiredAt: z.enum(["before-subject-read", "after-prepare-before-fence"]),
-  }),
-]);
-export type ExplorerSubjectWire = z.infer<typeof ExplorerSubjectWireSchema>;
-
 /** The write-safety declaration of a `commit` contract, reduced to the facts that are DATA. */
 export const ExplorerWriteSafetyWireSchema = z.strictObject({
-  completionKind: z.enum(["receipt", "save-verify", "upload-verify"]),
+  completionKind: WriteCompletionKindSchema,
   /** The read contract that proves the write landed; `receipt` needs none. */
   verifyTaskId: TaskIdSchema.optional(),
   probeTaskId: TaskIdSchema,
@@ -119,39 +112,13 @@ export const ExplorerWriteSafetyWireSchema = z.strictObject({
 });
 export type ExplorerWriteSafetyWire = z.infer<typeof ExplorerWriteSafetyWireSchema>;
 
-/** A freshness bound, JSON-safe; an unbounded policy crossing this wire is stated as such rather than serialized to `null`. */
-export const ExplorerFreshnessLimitWireSchema = z.union([
-  z.number().int().nonnegative(),
-  z.literal("unbounded"),
-]);
-
-export const ExplorerFreshnessWireSchema = z.strictObject({
-  defaultMaxAge: ExplorerFreshnessLimitWireSchema,
-  defaultOverride: z.enum(["forbidden", "audited"]).optional(),
-  byField: z.array(z.strictObject({
-    path: ContractFieldPathSchema,
-    maxAge: ExplorerFreshnessLimitWireSchema,
-    override: z.enum(["forbidden", "audited"]).optional(),
-  })),
-});
-export type ExplorerFreshnessWire = z.infer<typeof ExplorerFreshnessWireSchema>;
-
-export const ExplorerProvenanceWireSchema = z.strictObject({
-  default: z.enum(["live", "derived"]),
-  byField: z.array(z.strictObject({
-    path: ContractFieldPathSchema,
-    source: z.enum(["live", "derived"]),
-  })),
-});
-export type ExplorerProvenanceWire = z.infer<typeof ExplorerProvenanceWireSchema>;
-
 /** How ONE field of a contract gets recorded — the "Recorded" column of the explorer's field table; no run is laid over the contract to fill it. */
 export const ExplorerFieldRecordedWireSchema = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("observed"),
-    source: z.enum(["live", "derived"]),
+    source: FactProvenanceSourceSchema.exclude(["operator"]),
     maxAge: ExplorerFreshnessLimitWireSchema,
-    override: z.enum(["forbidden", "audited"]).optional(),
+    override: FreshnessOverridePolicySchema.optional(),
   }),
   /** An INPUT leaf: the graph binds this value, so nothing observes it. */
   z.strictObject({ state: z.literal("bound"), reason: z.string().min(1) }),
@@ -166,7 +133,7 @@ export type ExplorerFieldRecordedWire = z.infer<typeof ExplorerFieldRecordedWire
 /** One FIELD of a task arm's contract, derived from the contract's own zod shape; `kind` and `presence` come from the same schema walk the hash uses. */
 export const ExplorerContractFieldWireSchema = z.strictObject({
   path: ContractFieldPathSchema,
-  side: z.enum(["input", "output"]),
+  side: ContractFieldSideSchema,
   kind: ContractSchemaLeafKindSchema,
   presence: z.enum(["always", "sometimes"]),
   /** The closed vocabulary an `enum`/`literal` field admits. */
@@ -177,10 +144,10 @@ export type ExplorerContractFieldWire = z.infer<typeof ExplorerContractFieldWire
 
 /** One task arm of a node: a `task` node has one, a `transaction` node has two. */
 export const ExplorerTaskWireSchema = z.strictObject({
-  arm: z.enum(["task", "prepare", "commit"]),
+  arm: StepProjectionSchema.shape.kind.extract(["task", "prepare", "commit"]),
   taskId: TaskIdSchema,
   title: z.string().min(1),
-  effect: z.enum(["read", "prepare", "commit"]),
+  effect: TaskEffectSchema,
   binding: ExplorerTaskBindingWireSchema,
   errorCodes: z.array(TaskErrorCodeSchema).min(1),
   requires: z.array(SecretNameSchema),
@@ -230,7 +197,7 @@ export const ExplorerNodeShapeWireSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("parallel"),
-    join: z.enum(["all", "all-settled"]),
+    join: DelegationJoinSchema.extract(["all", "all-settled"]),
     branches: z.array(z.strictObject({
       id: z.string().min(1),
       nodes: z.array(NodeIdSchema),
@@ -240,17 +207,17 @@ export const ExplorerNodeShapeWireSchema = z.discriminatedUnion("kind", [
     kind: z.literal("child-run"),
     edgeId: z.string().min(1),
     targetWorkflowId: WorkflowIdSchema,
-    cardinality: z.enum(["one", "many"]),
+    cardinality: DelegationCardinalitySchema,
     await: z.enum(["terminal", "none"]),
-    join: z.enum(["one", "all", "all-settled", "none"]),
-    onChildFailed: z.enum(["fail-parent", "block-parent", "allow-partial"]),
-    cascadeCancel: z.enum(["cascade", "independent"]),
-    afterChildRetry: z.enum(["resume-parent", "manual-parent-resume"]),
-    visibility: z.enum(["inline", "linked", "hidden-unless-failed"]),
+    join: DelegationJoinSchema,
+    onChildFailed: ChildFailurePolicySchema,
+    cascadeCancel: ChildCancelPolicySchema,
+    afterChildRetry: ChildRetryPolicySchema,
+    visibility: ChildVisibilitySchema,
   }),
   z.strictObject({
     kind: z.literal("gate"),
-    resolvedBy: z.enum(["operator", "children-terminal", "external"]),
+    resolvedBy: GateResolverKindSchema,
     condition: NodeConditionSchema.optional(),
     statusKey: z.string().min(1).optional(),
   }),
@@ -277,7 +244,7 @@ export const ExplorerNodeWireSchema = z.strictObject({
     key: z.string().min(1),
     label: z.string().min(1),
     fieldPath: ContractFieldPathSchema,
-    display: z.enum(["text", "eid", "date", "count", "badge", "person-name"]),
+    display: DetailDisplayKindSchema,
   })),
   /** Descriptor-allowlisted Edit Data fields sourced from this node (ref data-intake-and-edit-data ). */
   editableFields: z.array(z.strictObject({
@@ -287,7 +254,7 @@ export const ExplorerNodeWireSchema = z.strictObject({
   /** Graph coverage points this node contributes (ref operator-trust ). */
   coveragePoints: z.array(z.strictObject({
     id: z.string().min(1),
-    kind: z.enum(["branch-case", "gate", "delegation", "transaction"]),
+    kind: CoveragePointKindSchema,
     detail: z.string().min(1),
   })),
 });
@@ -346,7 +313,7 @@ export const ExplorerWorkflowWireSchema = z.strictObject({
     }),
   ]),
     /* `SurfaceShape` is either a declared row shape or `by-input`, which resolves per run; the explorer reports which of the two the descriptor declared and never resolves the second. */
-  surfaceShape: z.enum(["single", "preview", "operation", "operation-member", "by-input"]),
+  surfaceShape: z.enum([...RowShapeSchema.options, "by-input"]),
   enqueue: z.string().min(1),
     /* `inputSubject` is either a constant the descriptor declared or a function of the input; the explorer reports which of the two it is and never evaluates it against a fabricated input. */
   inputSubject: z.discriminatedUnion("state", [

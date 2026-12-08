@@ -16,6 +16,7 @@ import {
 } from "../../../rules/identity/ids.js";
 import { NoteFieldWireSchema, ObservedDataPointWireSchema } from "../../events/types.js";
 import { NativeRunEventWireSchema } from "./timeline.js";
+import { DeclaredActionReasonSchema, DeclaredActionStateSchema, ObservedDataDirectionSchema } from "../../workflow/operation-action-identity.js";
 
 export const NoteWireSchema = z.strictObject({
   native: NativeRunEventWireSchema.optional(),
@@ -33,8 +34,8 @@ export const NoteWireSchema = z.strictObject({
     registryLabel: z.literal(true).optional(),
     sessionId: BrowserSessionIdSchema.optional(),
     system: BrowserSystemIdSchema.optional(),
-    state: z.enum(["started", "completed", "failed", "not-run", "confirmed"]).optional(),
-    reason: z.enum(["condition-false", "dry-run", "cancelled", "callback-failed"]).optional(),
+    state: DeclaredActionStateSchema.optional(),
+    reason: DeclaredActionReasonSchema.optional(),
   }).optional(),
   screenshot: z.strictObject({ bundleId: DiagnosticBundleIdSchema, artifactId: ArtifactIdSchema, sessionId: BrowserSessionIdSchema }).optional(),
 });
@@ -68,7 +69,7 @@ export const ObservedLogRowWireSchema = z.strictObject({
   points: z.array(ObservedDataPointWireSchema).min(1),
   /* A field carries its observed value, or `unread` when the node's read failed before observing it. */
   displayFields: z.array(z.union([
-    z.strictObject({ direction: z.enum(["read", "write"]), label: z.string().min(1), value: z.string().min(1),
+    z.strictObject({ direction: ObservedDataDirectionSchema, label: z.string().min(1), value: z.string().min(1),
       causal: z.strictObject({ declaration: z.string().min(1), origin: DataObservationOriginSchema }).optional() }),
     z.strictObject({ direction: z.literal("read"), label: z.string().min(1), unread: z.literal(true) }),
   ])).optional(),

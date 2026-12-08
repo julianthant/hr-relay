@@ -1,23 +1,18 @@
-/** The ONE transport implementation (ref frontend-backend-integration ): nothing outside `src/dashboard/client/**` may call `fetch` or open an event stream.
- * The */
 import type { ErrorCatalogCode } from "../../models/failures/error-catalog.js";
 import { PROFILE_WAIT_CODES, PublicProfileStateSchema } from "../../models/profiles/public-profile.js";
 import { debugFailureOutcome, debugFailureOutcomes, diagnosticRequestRoute } from "../../models/events/debug-report.js";
 import { DashboardClientError, WIRE_ERROR_BODY, httpError,networkError,markDashboardErrorReported } from "./errors.js";
 import { BOUNDED_READ_ATTEMPTS, BOUNDED_READ_RETRY_MS, CHATGPT_ACCOUNT_READ_DEADLINE_MS, CHATGPT_COMPLETION_READ_DEADLINE_MS, SETTINGS_READ_DEADLINE_MS, readDeadlineExpired, readWithDeadline } from "./read-deadline.js";
 
-/** The closed cause of a request that ended without a response body. */
 const unansweredReason = (error: unknown): string => readDeadlineExpired(error) ? "read-deadline"
   : error instanceof DashboardClientError && error.kind === "http" ? "response-json-invalid" : "network-failed";
-
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+export type DashboardTransportFailure = NonNullable<ReturnType<typeof debugFailureOutcome>> & { route: string; status?: number };
 
-/** Refusals the caller shows as its own state, so they are not error reports: a preflight re-check turned away because one is running or too many started. */
 const EXPECTED_REFUSALS: Readonly<Record<string, readonly number[]>> = Object.freeze({
   "POST /api/v1/preflight/rerun": Object.freeze([429]),
 });
 
-/** A profile wait is shown as state, not reported. */
 function profileWait(body: unknown): boolean {
   const state = PublicProfileStateSchema.safeParse(body).data;
   return state?.state === "refused" && PROFILE_WAIT_CODES.has(state.code);
@@ -28,13 +23,17 @@ export interface SseMessage {
   readonly data: string;
 }
 
+type StreamOptions = Readonly<{
+  lastEventId?: string;
+  lastProjectionGeneration?: number;
+  onMessage: (message: SseMessage) => void;
+}>;
+
 export interface StreamHandle {
-  /** Resolves when the stream ends server-side; rejects on transport failure. */
   readonly done: Promise<void>;
   close(): void;
 }
 
-/** A response whose STATUS is part of the contract, kept beside its body. */
 export interface JsonResponse {
   readonly headers: Headers;
   readonly status: number;
@@ -48,41 +47,45 @@ export interface BinaryResponse {
 }
 
 export interface DashboardTransport {
-  /** `retry` asks a run-start read again, as the checks and workbook reads always are. */
   requestJson(path: string, init?: RequestInit, options?: Readonly<{ retry?: boolean }>): Promise<unknown>;
-  /** The same request, with the status line preserved.
- * Two routes make the status load-bearing rather than incidental: the command */
   requestJsonResponse(path: string, init?: RequestInit): Promise<JsonResponse>;
-  /** A strict binary response; non-2xx bodies still use the wire-error contract. */
   requestBinary(path: string, init?: RequestInit): Promise<BinaryResponse>;
-  /** The absolute URL this transport would request `path` at.
- * It exists for the ONE thing a typed client cannot do for a surface: hand */
   resolveUrl(path: string): string;
-  openStream(
-    path: string,
-    options: Readonly<{
-      lastEventId?: string;
-      lastProjectionGeneration?: number;
-      onMessage: (message: SseMessage) => void;
-    }>,
-  ): StreamHandle;
+  openStream(path: string, options: StreamOptions): StreamHandle;
 }
 
-/** Every request names its tab, the owner of the server's latest-wins read slots. */
 export const DASHBOARD_TAB_HEADER = "x-relay-tab";
 
-/** A newer read from this tab replaced the request; it is the caller's expected outcome, not a failure. */
 export function isReadSuperseded(error: unknown): boolean {
   return error instanceof DashboardClientError && error.kind === "http" && error.status === 409 && error.code === "READ_SUPERSEDED";
 }
 
+function isBrowserAbort(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "AbortError";
+}
+function streamHttpDiagnostic(path: string, failure: DashboardClientError, body: unknown): DashboardTransportFailure | undefined {
+  const status = failure.status;
+  if (status === undefined || isBrowserAbort(body)) return undefined;
+  if (status === 503 && failure.retryable
+    && (failure.code === "STORAGE_SNAPSHOT_CHANGED" || failure.code === "DASHBOARD_SNAPSHOT_OVERTAKEN")) return undefined;
+  const diagnostic = debugFailureOutcome(body, Math.max(400, status));
+  return diagnostic === undefined ? undefined : { ...diagnostic, route: diagnosticRequestRoute(path), status };
+}
+function dispatchSseBlock(block: string, onMessage: (message: SseMessage) => void): void {
+  let id: string | undefined;
+  const dataLines: string[] = [];
+  for (const line of block.split("\n")) {
+    if (line.startsWith("id: ")) id = line.slice(4);
+    else if (line.startsWith("data: ")) dataLines.push(line.slice(6));
+  }
+  if (dataLines.length > 0) onMessage({ ...(id === undefined ? {} : { id }), data: dataLines.join("\n") });
+}
 export function createDashboardTransport(input: Readonly<{
   baseUrl: string;
-  /** This tab's identity; one per page load unless the caller supplies it. */
   tabId?: string;
   fetchImpl?: FetchLike;
   profileHeaders?: (path: string) => Record<string, string>;
-  onFailure?: (failure: NonNullable<ReturnType<typeof debugFailureOutcome>> & { route: string }) => void;
+  onFailure?: (failure: DashboardTransportFailure) => void;
   captureProfileSessionStale?: () => () => void;
 }>): DashboardTransport {
   const baseUrl = input.baseUrl.replace(/\/$/, "");
@@ -100,9 +103,16 @@ export function createDashboardTransport(input: Readonly<{
     const parsed = PublicProfileStateSchema.safeParse(body);
     if (parsed.success && parsed.data.state === "refused" && parsed.data.code === "PROFILE_SESSION_STALE") notify?.();
   };
-
-  /** Every non-GET request carries the transport's own Origin. A browser sets
- * (and refuses to let a page override) this header itself, so in the real */
+  async function rejectStreamResponse(path: string, response: Response, signal: AbortSignal, notify: (() => void) | undefined): Promise<never> {
+    const body: unknown = await response.json().catch((error: unknown) => error);
+    observeProfileSession(path, response.status, body, notify);
+    const failure = httpError(response.status, body);
+    if (!signal.aborted) {
+      const diagnostic = streamHttpDiagnostic(path, failure, body);
+      if (diagnostic !== undefined) input.onFailure?.(diagnostic);
+    }
+    throw failure;
+  }
   const isMutation = (init?: RequestInit): boolean =>
     init?.method !== undefined && init.method.toUpperCase() !== "GET" && init.method.toUpperCase() !== "HEAD";
 
@@ -126,7 +136,6 @@ export function createDashboardTransport(input: Readonly<{
     } catch (error) {
       throw networkError(`${init?.method ?? "GET"} ${path}`, error);
     }
-    // A body that is not JSON is the server's answer; a body cut off in delivery is a lost connection.
     const body: unknown = await response.json().catch((error: unknown) => {
       throw error instanceof SyntaxError ? httpError(response.status, { unparseable: String(error) }) : networkError(`${init?.method ?? "GET"} ${path}`, error);
     });
@@ -190,7 +199,6 @@ export function createDashboardTransport(input: Readonly<{
   return Object.freeze({
     async requestJson(path: string, init?: RequestInit, options?: Readonly<{ retry?: boolean }>): Promise<unknown> {
       const response = await send(path, init, options?.retry);
-      // Typed command refusals use 409/422; other non-success responses follow the wire-error contract.
       if (!response.ok && !isTypedCommandResultStatus(path, response.status)) {
         const error = httpError(response.status, response.body);
         markDashboardErrorReported(error);
@@ -235,16 +243,10 @@ export function createDashboardTransport(input: Readonly<{
 
     resolveUrl: (path: string): string => `${baseUrl}${path}`,
 
-    openStream(
-      path: string,
-      options: Readonly<{
-        lastEventId?: string;
-        lastProjectionGeneration?: number;
-        onMessage: (message: SseMessage) => void;
-      }>,
-    ): StreamHandle {
+    openStream(path: string, options: StreamOptions): StreamHandle {
       const notify = input.captureProfileSessionStale?.();
       const controller = new AbortController();
+      let status: number | undefined;
       const done = (async (): Promise<void> => {
         let response: Response;
         try {
@@ -262,25 +264,11 @@ export function createDashboardTransport(input: Readonly<{
           if (controller.signal.aborted) return;
           throw networkError(`stream ${path}`, error);
         }
-        if (!response.ok || response.body === null) {
-          const body: unknown = await response.json().catch(() => ({ unparseable: true }));
-          observeProfileSession(path, response.status, body, notify);
-          throw httpError(response.status, body);
-        }
+        status = response.status;
+        if (!response.ok || response.body === null) return rejectStreamResponse(path, response, controller.signal, notify);
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
-        const dispatch = (block: string): void => {
-          let id: string | undefined;
-          const dataLines: string[] = [];
-          for (const line of block.split("\n")) {
-            if (line.startsWith("id: ")) id = line.slice(4);
-            else if (line.startsWith("data: ")) dataLines.push(line.slice(6));
-          }
-          if (dataLines.length > 0) {
-            options.onMessage({ ...(id === undefined ? {} : { id }), data: dataLines.join("\n") });
-          }
-        };
         try {
           for (;;) {
             const chunk = await reader.read();
@@ -289,7 +277,7 @@ export function createDashboardTransport(input: Readonly<{
             for (;;) {
               const boundary = buffer.indexOf("\n\n");
               if (boundary === -1) break;
-              dispatch(buffer.slice(0, boundary));
+              dispatchSseBlock(buffer.slice(0, boundary), options.onMessage);
               buffer = buffer.slice(boundary + 2);
             }
           }
@@ -297,7 +285,12 @@ export function createDashboardTransport(input: Readonly<{
           if (!controller.signal.aborted) throw networkError(`stream ${path}`, error);
         }
       })().catch((error: unknown) => {
-        if (!controller.signal.aborted) { reportFailure(path, { state: "error" }); markDashboardErrorReported(error); }
+        const transportError = error instanceof DashboardClientError ? error : undefined;
+        if (!controller.signal.aborted && !isBrowserAbort(transportError?.cause) && transportError?.kind !== "http") {
+          input.onFailure?.({ code: "DASHBOARD_READ_FAILED", reason: unansweredReason(error), route: diagnosticRequestRoute(path),
+            ...(status === undefined ? {} : { status }) });
+        }
+        markDashboardErrorReported(error);
         throw error;
       });
       return Object.freeze({

@@ -100,6 +100,7 @@ import {
   type ReceiptComposition,
   type ReceiptWriteEvidence,
 } from "./receipt-persistence.js";
+import { VerifiedWriteDispositionSchema } from "../../../models/write-safety/write-resolution.js";
 
 export type { EnsureReceiptOutcome, EvidenceReceiptStore, ReceiptBuildInput, ReceiptWriteEvidence };
 export { ReceiptWriteCompletionAuthorityUnavailableError };
@@ -340,7 +341,7 @@ function writeProofFromOutcome(taskId: WriteIntentRecord["taskId"], completion: 
     recordedAt: outcome.disposition === "committed" ? outcome.confirmedAt : outcome.observedAt,
   });
 }
-const verifiedOnbaseOutput = OnbaseImportOutputSchema.extend({ disposition: z.enum(["committed", "already-present"]) });
+const verifiedOnbaseOutput = OnbaseImportOutputSchema.extend({ disposition: VerifiedWriteDispositionSchema });
 function hasVerifiedOnbaseFiling(node: RuntimeFlowNode, delegations: readonly DelegationTerminalEvidence[], schemaReader?: EvidenceSchemaReader): boolean {
   if (node.kind !== "child-run" || node.id !== "onbase-filing" || node.join !== "all-settled" || node.target.id !== "onbase") return false;
   const evidence = delegations.find(row => row.nodeId === node.id && row.children.length === 1), child = evidence?.children[0];
@@ -1374,7 +1375,6 @@ interface GateEvidenceInput {
   readonly verification: Verification[];
   readonly composition: ReceiptComposition;
 }
-
 
 function emitGateEvidence(input: GateEvidenceInput): void {
   const { stored, nodeId, entryId, evidence } = input;

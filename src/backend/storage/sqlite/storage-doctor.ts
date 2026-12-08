@@ -15,7 +15,7 @@ import { capturePreservedImages, errnoCode, fingerprintForInspectedImage, readPr
 import { verifyBackupManifestAtPath } from "./backup-service.js";
 import { createReadonlyAuthoritySnapshot, isAuthoritySourceChanged, withActiveAuthorityObservation, withReadonlyAuthoritySnapshot, type AuthorityImageOwner } from "./readonly-authority-snapshot.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
-import { ProtectedSettingsInspectionSchema, RestoreCandidateSchema, SpanAuthorityReconciliationSchema, StorageHealthCauseSchema, type RestoreCandidate } from "../../../models/storage/storage-status.js";
+import { ProtectedSettingsInspectionSchema, RestoreCandidateSchema, StorageHealthCauseSchema, type RestoreCandidate } from "../../../models/storage/storage-status.js";
 import { StorageDoctorReportSchema, type AuthorityCopyInspection, type StorageDoctorReport } from "./recovery-contracts.js";
 import { validateSamePersonRestoreCandidate } from "./same-person-restore-candidate.js";
 import { inspectStorageRecovery, recoveryInspectionOf } from "./storage-recovery-status.js";
@@ -23,7 +23,6 @@ import { backupHealthOf } from "../../../rules/storage/backup-health.js";
 import { restoreEligibilityOf, type RestoreEligibility, type RestoreEligibilityFacts } from "../../../rules/storage/restore-eligibility.js";
 import { inspectAuthorityUpgradeStatus } from "./upgrade-status.js";
 import { inspectDoctorOffThread, type AuthorityIdentityRead, type AuthorityReadIdentity, type ReadinessSnapshotRequest } from "./storage-doctor-worker.js";
-import { withAdmittedChangePosition } from "./admitted-change-position.js";
 import { inspectAuthorityReadIdentityReadOnly, inspectExistingDatabaseReadOnly, inspectSpanRunAuthorityReadOnly, withDirectReaderAdmission } from "./authority-stopped-reads.js";
 import { spanAuthorityFold } from "./span-stream-validation.js";
 import { foldedCause, spanSourceFailure, authorityIdentityOf, reconcileSpanAuthority, displacedAuthorityProblems, timelineAuthorityCorpus, inspectPreservedDirectory, assertDirectAuthorityName, STORAGE_HEALTH_CAUSE_RULES, storageHealthCauseOf, StorageDoctorObservationChangedError } from "./storage-span-reconciliation.js";
@@ -85,33 +84,7 @@ function assertDoctorIdentity(initial: AuthorityIdentityRead, final: AuthorityId
   }
 }
 
-export const SpanAuthorityHealthSummarySchema = z.strictObject({
-  state: z.enum(["healthy", "degraded"]),
-  summary: z.string().min(1),
-});
-export type SpanAuthorityHealthSummary = z.infer<typeof SpanAuthorityHealthSummarySchema>;
-
-export function summarizeSpanAuthorityReconciliation(input: unknown): SpanAuthorityHealthSummary {
-  const reconciliation = SpanAuthorityReconciliationSchema.parse(input);
-  if (reconciliation.state === "reconciled") {
-    return SpanAuthorityHealthSummarySchema.parse({
-      state: "healthy",
-      summary: `span/authority identities reconcile (${String(reconciliation.liveRunCount)} current, `
-        + `${String(reconciliation.deleted.length)} deleted)`,
-    });
-  }
-  if (reconciliation.state === "degraded") {
-    const kinds = [...new Set(reconciliation.problems.map(({ state }) => state))].sort();
-    return SpanAuthorityHealthSummarySchema.parse({
-      state: "degraded",
-      summary: `span/authority reconciliation is degraded (${kinds.join(", ")})`,
-    });
-  }
-  return SpanAuthorityHealthSummarySchema.parse({
-    state: "degraded",
-    summary: `span/authority reconciliation is unavailable: ${reconciliation.cause.code}`,
-  });
-}
+export { summarizeSpanAuthorityReconciliation } from "./storage-doctor-span-health.js";
 
 export function candidateRestoreEligibility(admission: RuntimeAdmission, facts: RestoreEligibilityFacts): RestoreEligibility {
   admission.assertLive();
@@ -220,11 +193,11 @@ function readIsolatedSpanCorpus({ path, preserved, busyTimeoutMs }: ReadinessSna
   return { corpus: { ...timeline, roots: fold.roots() }, displaced };
 }
 
-export function inspectReadinessSnapshot({ path, preserved, busyTimeoutMs, admitted }: ReadinessSnapshotRequest) {
+export function inspectReadinessSnapshot({ path, preserved, busyTimeoutMs, startupProof }: ReadinessSnapshotRequest) {
   return withOperationProof(() => {
     let inspectedImage: string | undefined;
-    const { authorityInspection, authorityCause } = probeDoctorAuthority(() => withAdmittedChangePosition(admitted,
-      inspectExistingDatabaseReadOnly, path, busyTimeoutMs, false, location => { inspectedImage = location; }));
+    const { authorityInspection, authorityCause } = probeDoctorAuthority(() => inspectExistingDatabaseReadOnly(path, busyTimeoutMs, false,
+      { startupProof, onInspectedImage: location => { inspectedImage = location; } }));
     const fingerprint = authorityInspection === undefined ? undefined : fingerprintForInspectedImage(inspectedImage, authorityInspection.authorityContentFingerprint);
     const readIdentity = () => inspectAuthorityIdentity(() => inspectAuthorityReadIdentityReadOnly(path, busyTimeoutMs, undefined, fingerprint));
     const initial: AuthorityIdentityRead = authorityInspection === undefined ? readIdentity() : { state: "available", identity: authorityIdentityOf(authorityInspection) };
@@ -262,7 +235,7 @@ async function inspectLiveReadiness(admission: RuntimeAdmission, options: z.infe
     spanFailure = spanSourceFailure(error);
   }
   const report = source.state === "available" ? await readReadinessWorker(admission, {
-    path: source.image.path, busyTimeoutMs, preserved: preservedImages?.value.map(image => image.path), admitted: source.image.admitted,
+    path: source.image.path, busyTimeoutMs, preserved: preservedImages?.value.map(image => image.path), startupProof: source.image.startupProof,
   }, context.signal) : undefined;
   const protectedSettings = inspectCredentialPresence(admission, stateRoot, context.credentials), authorityUpgrades = inspectAuthorityUpgradeStatus(admission, authorityPath, busyTimeoutMs, context.clock);
   requireRuntimeAdmission(admission);

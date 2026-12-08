@@ -9,6 +9,7 @@ import { ActorIdSchema, FingerprintSchema, IsoInstantSchema, NotificationIdSchem
 import { NotificationDeliverabilitySchema, NotificationTriggerEventSchema, notificationDeliverability, projectNotificationTrigger } from "../../../rules/notifications/notification-triggers.js";
 import { NotificationRecordSchema, type NotificationRecord } from "../../../models/notifications/notifications.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
+import { NotificationPublicationDispositionSchema } from "../../../models/notifications/notification-vocabulary.js";
 
 const NotificationDeliveryOutcomeSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("suppressed-snoozed"), until: IsoInstantSchema }),
@@ -19,7 +20,7 @@ const NotificationDeliveryOutcomeSchema = z.discriminatedUnion("state", [
 const NotificationPublishReportSchema = z.strictObject({
   /** Always present: the durable row exists whatever delivery did. */
   notification: NotificationRecordSchema,
-  durable: z.enum(["created", "folded", "existing"]),
+  durable: NotificationPublicationDispositionSchema,
   delivery: NotificationDeliveryOutcomeSchema,
 });
 export type NotificationPublishReport = z.infer<typeof NotificationPublishReportSchema>;

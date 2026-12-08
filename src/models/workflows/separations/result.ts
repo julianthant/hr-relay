@@ -3,6 +3,7 @@ import { ResolvedIdentitySubjectSchema, TerminationReceiptSchema } from "../../.
 import { OmittedStepResultArmSchema } from "../../workflow/step-omission.js";
 import { KualiSavedFinalizationProofSchema } from "../../ui/kuali-separation-finalization.js";
 import { UcpathPendingSweepSettlementProofSchema } from "../../ui/ucpath-smart-hr-termination.js";
+import { VerifiedWriteDispositionSchema } from "../../write-safety/write-resolution.js";
 
 export const SeparationsResultSchema = z.strictObject({
   documentNumber: z.string().min(1),
@@ -32,7 +33,7 @@ export const SeparationsResultSchema = z.strictObject({
   /** Whether the sweep had anything to do, and what the grid showed after it. */
   pendingSweep: z.union([
     z.strictObject({
-      disposition: z.enum(["committed", "already-present"]),
+      disposition: VerifiedWriteDispositionSchema,
       proof: UcpathPendingSweepSettlementProofSchema,
     }),
     OmittedStepResultArmSchema,
@@ -42,7 +43,7 @@ export const SeparationsResultSchema = z.strictObject({
   // The landing proof is always the reload read-back's.
   finalization: z.union([
     z.strictObject({
-      disposition: z.enum(["committed", "already-present"]),
+      disposition: VerifiedWriteDispositionSchema,
       proof: KualiSavedFinalizationProofSchema,
     }),
     OmittedStepResultArmSchema,

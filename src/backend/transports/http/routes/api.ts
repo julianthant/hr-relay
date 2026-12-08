@@ -24,8 +24,8 @@ import { composeDataQueries } from "../../../app/composition/dashboard/data.js";
 import { withEmergencyTimelineWriter } from "../../../logs/emergency-faults.js";
 import { createDebugEventWriter } from "../../../logs/debug-events.js";
 import { serializeTokenedErrorCauses } from "../../../../models/failures/error-origins.js";
-import { randomUUID } from "node:crypto";
-import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
+import { ReadLaneReadError } from "../../../storage/sqlite/dashboard-read-host.js";
+import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../../../../models/failures/error-catalog.js";
 import { dashboardReportAccepted, DashboardErrorReportSchema } from "../../../../models/events/debug-report.js";
 import { Hono } from "hono";
 
@@ -36,7 +36,6 @@ import { failureStatus, wireError } from "./failure-status.js";
 import { preflightRunnerTimeout } from "../../../../models/preflight/preflight.js";
 import { readBoundedUpload } from "./bounded-upload.js";
 
-// Only fixed recorder failure tokens may travel from exception messages to the log.
 const debugReportCauseTokens = new Set([
   "debug-event-size-exceeded",
   "debug-identity-contains-credential-material",
@@ -46,11 +45,20 @@ const debugReportCauseTokens = new Set([
   "timeline-event-owner-missing",
 ]);
 
-/** A row names its cause: its own code, else its closed reason, else its class. Message text never reaches a code. */
-function causeCode({ code, reason, name }: ReturnType<typeof serializeTokenedErrorCauses>[number]): string {
-  if (code !== "INTERNAL_FAILURE" && code !== "ERR_SQLITE_ERROR") return code;
+function genericReadFailure(method: string, code: unknown, disconnected: boolean): boolean {
+  return (method === "GET" || method === "HEAD") && !disconnected && (code === "DASHBOARD_READ_FAILED" || code === "INTERNAL_FAILURE");
+}
+
+const approvedRowCode = (code: string): boolean => code === "INTERNAL_FAILURE" || code === "SCHEMA_INVALID" || ErrorCatalogCodeSchema.safeParse(code).success;
+
+function requestRowCode({ code, reason }: ReturnType<typeof serializeTokenedErrorCauses>[number]): string {
+  if (code !== "INTERNAL_FAILURE" && approvedRowCode(code)) return code;
   if (reason !== "cause-unavailable") return reason;
-  return code === "INTERNAL_FAILURE" ? name : code;
+  return code === "ERR_SQLITE_ERROR" ? code : "INTERNAL_FAILURE";
+}
+
+function debugReportRowCode({ code }: ReturnType<typeof serializeTokenedErrorCauses>[number]): string {
+  return approvedRowCode(code) ? code : "INTERNAL_FAILURE";
 }
 
 export function createDashboardApp(deps: DashboardAppDeps): DashboardApp {
@@ -66,14 +74,15 @@ export function createDashboardApp(deps: DashboardAppDeps): DashboardApp {
         const causes = serializeTokenedErrorCauses(error);
         const disconnected = causes.some(cause => cause.reason === "request-disconnected");
         const debugReportFailed = c.req.method === "POST" && c.req.path === "/api/v1/debug/errors";
-        const correlationId = randomUUID();
-        afterRequestOutcome(c.req.raw, async () => {
+        const readCode = genericReadFailure(c.req.method, body.code, disconnected) ? ReadLaneReadError.causeCode(error) : undefined;
+        const rowCode = debugReportFailed ? debugReportRowCode : requestRowCode;
+        afterRequestOutcome(c.req.raw, async correlationId => {
           await Promise.all(causes.map(cause => {
             const reportCause = cause.token !== undefined && debugReportCauseTokens.has(cause.token) ? cause.token : cause.reason;
             const reason = debugReportFailed ? reportCause : "request-cause";
             return debugEvents.emit({ category: "http", phase: "failed", correlationId, area: "request", reason,
               ...(debugReportFailed ? { method: "POST", route: "/api/v1/debug/errors" } : {}),
-              ...(disconnected ? {} : { status }), code: debugReportFailed ? cause.code : causeCode(cause), message: cause.name, stack: cause.stack });
+              ...(disconnected ? {} : { status }), code: readCode ?? rowCode(cause), message: cause.name, stack: cause.stack });
           }));
         });
       } catch {
@@ -82,8 +91,7 @@ export function createDashboardApp(deps: DashboardAppDeps): DashboardApp {
     }
     const timeout = preflightRunnerTimeout(error);
     if (timeout !== undefined) {
-      const correlationId = randomUUID();
-      afterRequestOutcome(c.req.raw, async () => {
+      afterRequestOutcome(c.req.raw, async correlationId => {
         await debugEvents.emit({ category: "http", phase: "failed", correlationId, area: "request", reason: "preflight-timeout",
           code: "PREFLIGHT_TIMEOUT", status, message: timeout.message });
       });
@@ -96,7 +104,6 @@ export function createDashboardApp(deps: DashboardAppDeps): DashboardApp {
     return next();
   });
 
-  // Admit browser-reachable mutations before reading body or touching authority or provider state.
   app.use("/api/v1/debug/errors", operatorMutationIngressGuard);
   app.use("/api/v1/commands", operatorMutationIngressGuard);
   app.use("/api/v1/commands/bulk", operatorMutationIngressGuard);
@@ -107,7 +114,6 @@ export function createDashboardApp(deps: DashboardAppDeps): DashboardApp {
   app.use("/api/v1/exports/search", operatorMutationIngressGuard);
   app.use("/api/v1/start-plans", operatorMutationIngressGuard);
   app.use("/api/v1/rerun-warnings", operatorMutationIngressGuard);
-  // OCR bytes use the file media type; Host/Origin admission still applies.
   app.use("/api/v1/ocr/files", operatorOpaqueIngressGuard);
   app.use("/api/v1/workbooks", operatorMutationIngressGuard);
   app.use("/api/v1/workbooks/types", operatorMutationIngressGuard);
@@ -133,7 +139,7 @@ export function createDashboardApp(deps: DashboardAppDeps): DashboardApp {
     const existence = report.runId === undefined ? undefined : debugReportRunReader?.read(report.runId);
     const run = existence?.state === "present" ? existence.run : undefined;
     await debugEvents.emit({ category: "client", phase: "failed", correlationId: report.reportId,
-      area: "dashboard", reason: report.reason,
+      area: "dashboard", reason: report.reason, status: report.status,
       route: report.route, surface: report.surface, release: report.release, code: report.code, message: report.message, stack: report.stack },
       run === undefined ? { kind: "client", clientId: report.clientId } : { kind: "run", runId: run.envelope.runId }, run?.envelope.workflow);
     return c.json({ state: "recorded", reportId: report.reportId }, 201);

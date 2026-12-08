@@ -4,6 +4,7 @@ import { DashboardStopSchema } from "../../../models/runtime/dashboard-control.j
 import type { RuntimeIsolation } from "../../../models/config/define-runtime-isolation.js";
 import { TEST_DATA_USAGE } from "../../runs/provenance/test-data-usage.js";
 import type { WorkerLoopReport } from "../../runtime/workers/worker-loop.js";
+import { DashboardFrontendModeSchema } from "../../../models/config/define-runtime-isolation.js";
 
 /** Raised only after the store, admission and backup have completed shutdown. */
 export class DashboardShutdownCompletedWithErrors extends AggregateError {}
@@ -46,8 +47,7 @@ export interface RebuildRuntimeStart {
   readonly dashboardReady?: () => void | Promise<void>;
 }
 
-export const DashboardFrontendSchema = z.enum(["vite-dev", "built-bundle"]);
-export const DashboardCommandOptionsSchema = z.strictObject({ frontend: DashboardFrontendSchema });
+export const DashboardCommandOptionsSchema = z.strictObject({ frontend: DashboardFrontendModeSchema });
 export type DashboardCommandOptions = z.infer<typeof DashboardCommandOptionsSchema>;
 type DashboardComposer = (isolation: RuntimeIsolation, options: DashboardCommandOptions) => Promise<RunningDashboard>;
 

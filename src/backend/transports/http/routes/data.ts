@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { RunDetailSectionSchema } from "../../../../models/dashboard/primitives.js";
 import { PositiveIntegerTextSchema, rawRouteQuery, RunSectionQuerySchema } from "./request-parameters.js";
 import { RerunValuesRequestSchema } from "../../../../models/dashboard/rerun-values.js";
 import type { DashboardApp } from "./api-types.js";
@@ -12,7 +13,7 @@ const RerunValuesRouteSchema = z.strictObject({
 
 const ContextSectionPathSchema = z.strictObject({
   runId: RunIdSchema,
-  section: z.enum(["context-data", "context-attempts"]),
+  section: RunDetailSectionSchema.extract(["context-data", "context-attempts"]),
 });
 
 /** Handle the data members of the existing section route before trust dispatch. */

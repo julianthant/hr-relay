@@ -13,7 +13,7 @@ import {
   RunIdSchema,
 } from "../identity/ids.js";
 /** Preserve one delegation vocabulary; validate policy JSON rather than narrowing it to a SQL enum. */
-import { DelegationPolicySchema } from "../../models/workflow/delegation-policy.js";
+import { DelegationPolicySchema, DelegationJoinSchema, DelegationCardinalitySchema } from "../../models/workflow/delegation-policy.js";
 
 export const RefreshedRunSettlementSchema = z.strictObject({
   commandId: CommandIdSchema,
@@ -60,8 +60,8 @@ export const DelegationManifestSchema = z.strictObject({
   edgeId: DelegationEdgeIdSchema,
   inputSchemaHash: FingerprintSchema,
   resultSchemaHash: FingerprintSchema,
-  cardinality: z.enum(["one", "many"]),
-  join: z.enum(["one", "all", "all-settled", "none"]),
+  cardinality: DelegationCardinalitySchema,
+  join: DelegationJoinSchema,
   policy: DelegationPolicySchema,
   children: z.array(DelegatedChildManifestEntrySchema),
   createdAt: IsoInstantSchema,

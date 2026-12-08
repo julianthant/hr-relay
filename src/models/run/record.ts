@@ -24,18 +24,12 @@ import { SchemaBoundCanonicalValueSchema } from "../validation/schema-bound-valu
 import { VerdictKeySchema } from "../workflow/presentation.js";
 import { PredecessorRunEnvelopeSchema, RunEnvelopeSchema } from "./envelope.js";
 import type { DependencyRecord } from "../../rules/workflow/dependencies.js";
+import { GateSourceKindSchema } from "../workflow/gates.js";
+import { RunOutcomeSchema, RequeueCauseSchema } from "./lifecycle-vocabulary.js";
 
-export const RunOutcomeSchema = z.enum([
-  "done",
-  "failed",
-  "cancelled",
-  "discarded",
-  "interrupted",
-  "superseded",
-]);
+export { RunOutcomeSchema } from "./lifecycle-vocabulary.js";
 export type RunOutcome = z.infer<typeof RunOutcomeSchema>;
 
-export const RequeueCauseSchema = z.enum(["reassign", "bump", "recovery", "provider-capacity"]);
 export type RequeueCause = z.infer<typeof RequeueCauseSchema>;
 
 export const RunStateSchema = z.enum([
@@ -74,7 +68,7 @@ export const RunLifecycleSchema = z.discriminatedUnion("state", [
     parkedAt: IsoInstantSchema,
     resumeAt: NodeIdSchema,
     sourceBinding: z.strictObject({
-      kind: z.enum(["workflow", "external"]),
+      kind: GateSourceKindSchema,
       sourceId: z.string().min(1),
       correlationKey: z.string().min(1),
       correlationDigest: FingerprintSchema,

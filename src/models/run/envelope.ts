@@ -18,13 +18,13 @@ import {
 import { CheckpointPatchSchema, FreshnessOverrideSchema } from "../workflow/checkpoint.js";
 import { JsonValueSchema } from "../../rules/validation/canonical-json.js";
 import { StepOmissionsSchema } from "../workflow/step-omission.js";
+import { RuntimeInstanceSchema } from "../config/instance.js";
+import { RowShapeSchema } from "../workflow/presentation-vocabulary.js";
 
-export const SystemInstanceSchema = z.enum(["prod", "test"]);
-export type SystemInstance = z.infer<typeof SystemInstanceSchema>;
+export type SystemInstance = z.infer<typeof RuntimeInstanceSchema>;
 
 /** The SHAPE axis (ref dashboard-surfaces ) — stamped once at enqueue, never recomputed. */
-export const RunShapeSchema = z.enum(["single", "preview", "operation", "operation-member"]);
-export type RunShape = z.infer<typeof RunShapeSchema>;
+export type RunShape = z.infer<typeof RowShapeSchema>;
 
 
 /** Server-stamped from the run surface; children inherit their root's value. */
@@ -36,7 +36,7 @@ export const BrowserPresentationModeSchema = z.enum(["headless", "headed"]);
 export type BrowserPresentationMode = z.infer<typeof BrowserPresentationModeSchema>;
 
 /** A partial map over the closed browser-system set, so an unknown system id fails rather than riding along. */
-export const InstanceSelectionSchema = z.partialRecord(BrowserSystemIdSchema, SystemInstanceSchema);
+export const InstanceSelectionSchema = z.partialRecord(BrowserSystemIdSchema, RuntimeInstanceSchema);
 export type InstanceSelection = z.infer<typeof InstanceSelectionSchema>;
 
 /** The operator's recovery choice for a NEW attempt: absent replays valid checkpoint ancestors, `restart-from-start` re-executes every read and computation. */
@@ -69,7 +69,7 @@ const RUN_ENVELOPE_SHAPE = {
   configFingerprint: FingerprintSchema,
   configSnapshotId: ConfigSnapshotIdSchema,
   parent: RunParentSchema.optional(),
-  shape: RunShapeSchema,
+  shape: RowShapeSchema,
   priority: RunPrioritySchema,
     /** The ONLY home of this flag. */
   dryRun: z.boolean(),

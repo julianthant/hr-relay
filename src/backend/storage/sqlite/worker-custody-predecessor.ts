@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { WorkerStandingPhaseSchema } from "../../../models/run/worker-control.js";
 import type { PredecessorRunRecord } from "../../../models/run/record.js";
 import type { WorkerSlotRecord } from "../../../models/run/worker-slot.js";
 import { RunLifecycleCommandRecordSchema } from "../../../rules/commands/commands.js";
@@ -13,7 +14,6 @@ import { workerSlotFromRow } from "./worker-slots.js";
 /** Stopped stores below the custody schema stored a claim's worker lifetime; only the custody conversion reads it. */
 const PredecessorWorkerLifetimeSchema = z.strictObject({ membershipRevision: PositiveIntSchema, leaseGeneration: PositiveIntSchema });
 const PredecessorResetSourceSchema = z.strictObject({ kind: z.literal("worker-reset"), commandId: CommandIdSchema, rootRunId: RunIdSchema });
-const PREDECESSOR_PHASES = ["starting", "running", "idle", "waiting", "paused", "failed"] as const;
 /** Lifecycle operations of the removed worker leases; with the worker-browser family they are the stopped store's worker history. */
 export const PREDECESSOR_WORKER_OPERATIONS: ReadonlySet<string> = new Set(["worker-admission", "worker-standing-recovery", "worker-verification-admission", "worker-verification-retirement"]);
 
@@ -39,7 +39,7 @@ export function predecessorCustodyRunFromRow(input: unknown): PredecessorRunReco
 }
 
 const PredecessorSlotRowSchema = z.strictObject({ id: WorkerIdSchema, workflow: WorkflowIdSchema, ordinal: PositiveIntSchema,
-  membership_revision: PositiveIntSchema, phase: z.enum(PREDECESSOR_PHASES), retired_at: IsoInstantSchema.nullable(),
+  membership_revision: PositiveIntSchema, phase: WorkerStandingPhaseSchema, retired_at: IsoInstantSchema.nullable(),
   retirement_command_id: z.string().nullable(), reservation_command_id: z.string().nullable(),
   payload_json: z.string(), created_at: IsoInstantSchema, updated_at: IsoInstantSchema });
 

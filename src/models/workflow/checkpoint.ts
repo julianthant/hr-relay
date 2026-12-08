@@ -12,12 +12,12 @@ import {
 import { SchemaBoundCanonicalValueSchema } from "../validation/schema-bound-value.js";
 import type { RuntimeFlowNode } from "./graph.js";
 import { DeclaredActionIdentitySchema } from "./operation-action-identity.js";
+import { FactProvenanceSourceSchema } from "../task/contract-vocabulary.js";
 
-/* ── the durable record ──────────────────────────────────────────────────── */
 /** Field-level fact provenance: `originalObservedAt` is the oldest contributing live capture, so a pure transform cannot refresh its inputs. */
 export const FactProvenanceSchema = z.strictObject({
   path: ContractFieldPathSchema,
-  source: z.enum(["live", "derived", "operator"]),
+  source: FactProvenanceSourceSchema,
   observedAt: IsoInstantSchema,
   originalObservedAt: IsoInstantSchema,
   /** Present only for an operator correction (ref workflow-model #3). */

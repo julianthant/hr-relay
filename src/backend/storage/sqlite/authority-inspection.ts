@@ -29,7 +29,6 @@ import { AuthorityFormatUnsupportedError, authorityIntegrityError, inspectStored
 import { inspectionRunReader } from "./authority-run-evidence.js";
 import { nativeTableKey, validateAuthorityRecordSchemas, assertRunReferences, invariantViolations } from "./authority-stored-rows.js";
 import { readStartupFile, type StartupFile } from "./startup-file-proof.js";
-import { rowsAdmittedAt, validateUnloggedRows } from "./admitted-change-position.js";
 
 export const QuickCheckRowSchema = z.strictObject({ quick_check: z.literal("ok") });
 
@@ -109,7 +108,6 @@ export function nonProjectionFingerprint(database: DatabaseSync): string {
   return hash.digest("hex");
 }
 
-/** Unpublished assistant builds numbered history 23 to 25, or ran 26-29 without staging's 24 and 25; such a store is never opened. */
 export function assertPublishedAssistantNumbering(database: DatabaseSync): void {
   const version = readIntPragma(database, "user_version");
   if (version < 23 || version > ASSISTANT_GRANT_RETIREMENT_VERSION) return;
@@ -125,6 +123,7 @@ export function assertNativeSchema(database: DatabaseSync, version = CURRENT_AUT
 }
 
 export type NativeInspection = ReturnType<typeof verifyNativeAuthority>;
+export type StartupInspectionProof = Readonly<{ digest: string; inspection: AuthorityCopyInspection }>;
 export type VerifiedUpgradeImage =
   | { kind: "snapshot"; marker: string; digest: string | undefined; source?: StartupFile; inspection: NativeInspection }
   | { kind: "committed"; digest: string; inspection: NativeInspection };
@@ -245,29 +244,26 @@ function checkNativeAuthority(database: DatabaseSync, expectedSchemaVersion: num
   }
   const meta = inspectStoredData(() => readMetaRow(database));
   if (meta.schema_version !== schemaVersion) throw authorityIntegrityError(`authority schema metadata ${String(meta.schema_version)} disagrees with user_version ${String(schemaVersion)}`);
-  const admitted = rowsAdmittedAt(database, expectedSchemaVersion) && !missingRunSearch;
-  inspectStoredData(() => admitted ? validateUnloggedRows(database, expectedSchemaVersion) : validateAuthorityRecordSchemas(database, !missingRunSearch, expectedSchemaVersion, workbookPayloads, fingerprint));
+  inspectStoredData(() => validateAuthorityRecordSchemas(database, !missingRunSearch, expectedSchemaVersion, workbookPayloads, fingerprint));
   if (schemaVersion >= CHANGE_LOG_SCHEMA_VERSION) assertRunReferences(database);
   inspectStoredData(() => validateNotificationMetadata(database));
   const violations = invariantViolations(database);
   if (violations.length > 0) throw authorityIntegrityError(`authority database invariant validation failed: ${violations.join("; ")}`);
   if (!missingRunSearch) inspectStoredData(() => {
-    if (!admitted) createRunSearchIndex(database, predecessorRunSearchSources(database, expectedSchemaVersion)).validateCoverage(inspectionRunReader(expectedSchemaVersion));
+    createRunSearchIndex(database, predecessorRunSearchSources(database, expectedSchemaVersion)).validateCoverage(inspectionRunReader(expectedSchemaVersion));
     if (schemaVersion >= RUN_SEARCH_FTS_SCHEMA_VERSION) assertRunSearchFts(database);
   });
   checkInspectionPragmas(database, requireOperationalPragmas);
   return { applicationId, schemaVersion, meta, names };
 }
 
-/** Read-lane admission needs every integrity check, without compiling a backup inspection report. */
 export function assertReadLaneDatabase(database: DatabaseSync): void {
   withoutNativeRecordReadMemo(() => checkNativeAuthority(database, CURRENT_AUTHORITY_SCHEMA_VERSION, false, false, true));
 }
 
 function verifyNativeAuthority(database: DatabaseSync, expectedSchemaVersion: number = CURRENT_AUTHORITY_SCHEMA_VERSION, requireOperationalPragmas = false,
   missingRunSearch = false, workbookPayloads = true) {
-  const fingerprint = database.isTransaction && expectedSchemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION && !missingRunSearch
-    && !rowsAdmittedAt(database, expectedSchemaVersion) ? createAuthorityFingerprint() : undefined;
+  const fingerprint = database.isTransaction && expectedSchemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION && !missingRunSearch ? createAuthorityFingerprint() : undefined;
   const { applicationId, schemaVersion, meta, names } = checkNativeAuthority(database, expectedSchemaVersion, requireOperationalPragmas,
     missingRunSearch, workbookPayloads, fingerprint);
   const currentTables = AuthorityCopyInspectionSchema.shape.tables;
@@ -296,18 +292,23 @@ function verifyNativeAuthority(database: DatabaseSync, expectedSchemaVersion: nu
   });
 }
 
-export function inspectOpenDatabase(database: DatabaseSync, requireOperationalPragmas: boolean, workbookPayloads = true): AuthorityCopyInspection {
+export function inspectOpenDatabase(database: DatabaseSync, requireOperationalPragmas: boolean, workbookPayloads = true, proof?: StartupInspectionProof): AuthorityCopyInspection {
+  if (proof?.inspection.schemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION && database.isTransaction) {
+    const observed = startupImageDigest(database);
+    if (observed.state === "observed" && observed.digest === proof.digest) {
+      checkInspectionPragmas(database, requireOperationalPragmas);
+      return AuthorityCopyInspectionSchema.parse(proof.inspection);
+    }
+  }
   return AuthorityCopyInspectionSchema.parse(inspectNativeAuthority(database, CURRENT_AUTHORITY_SCHEMA_VERSION, requireOperationalPragmas, false, workbookPayloads));
 }
 
 const startupCopyDigests = new WeakMap<object, string>();
 const startupCopySources = new WeakMap<object, StartupFile>();
-
 export function sameStartupFile(left: StartupFile, right: StartupFile): boolean {
   return left.identity === right.identity && left.main === right.main && left.wal === right.wal;
 }
 
-/** The guarded reader rechecks the source files at both ends of every borrow. */
 export function observeReadonlyStartupFile(database: DatabaseSync, path: string): ReturnType<typeof readStartupFile> {
   const image = readonlyAuthorityImage(database);
   const copy = database.isTransaction && image?.path === path ? image.copy : undefined;
@@ -319,7 +320,6 @@ export function observeReadonlyStartupFile(database: DatabaseSync, path: string)
 }
 
 export function startupImageDigest(database: DatabaseSync): { state: "observed"; digest: string } | { state: "unavailable" } {
-  // Readers of the same guarded private copy see the same main file and WAL.
   const copy = database.isTransaction ? readonlyAuthorityImage(database)?.copy : undefined;
   const prior = copy === undefined ? undefined : startupCopyDigests.get(copy);
   if (prior !== undefined) return { state: "observed", digest: prior };

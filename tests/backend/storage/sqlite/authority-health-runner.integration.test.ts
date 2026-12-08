@@ -2,7 +2,8 @@ import { join } from "node:path";
 import { createCredentialDoctorWriter } from "../../../support/helpers/credential-doctor-fixtures.js";
 import { createCredentialDoctorFixtures } from "../../../support/helpers/credential-doctor-fixtures.js";
 import assert from "node:assert/strict";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { hash } from "node:crypto";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import { afterEach,describe,it,vi } from "vitest";
@@ -66,19 +67,16 @@ const { fixture, snapshot } = createCredentialDoctorFixtures(cleanups);
 const writeCredentials = createCredentialDoctorWriter(COMMAND_ID, WRITE_ID);
 const CONTEXT = { signal: new AbortController().signal, timeoutMs: 10_000, deadlineMonotonicMs: 10_000, redaction: "presence-only" as const };
 
-function changePosition(path: string) {
-  const raw = new DatabaseSync(path, { readOnly: true });
-  try {
-    const sequence = raw.prepare("SELECT seq FROM sqlite_sequence WHERE name='authority_changes'").get();
-    const cookie = raw.prepare("PRAGMA schema_version").get();
-    return { changeLogSeq: Number(sequence?.seq ?? 0), schemaCookie: Number(cookie?.schema_version) };
-  } finally { raw.close(); }
+function ownerProof(f: Awaited<ReturnType<typeof fixture>>) {
+  const proof = f.database.backup.serializeCommittedImage()?.startupProof;
+  assert.ok(proof, "owner did not issue a startup proof");
+  return proof;
 }
 
-function lastAdmitted() {
+function lastRequest() {
   const request = hooks.requests.at(-1);
   assert.ok(request !== undefined, "readiness sent no worker request");
-  return request.admitted;
+  return request;
 }
 
 describe("credential presence doctor", () => {
@@ -243,35 +241,42 @@ describe("live readiness with an attached owner", () => {
   });
 });
 
-describe("readiness through the owner's admitted change log", () => {
-  it("skips the row-schema scan for an image at the owner's admitted position", async () => {
+describe("readiness through the owner's startup image proof", () => {
+  it("skips the row-schema scan for an image with the owner's matching digest", async () => {
     const f = await fixture();
+    const startupProof = ownerProof(f);
     hooks.rowScans = 0;
-    const report = inspectReadinessSnapshot({ path: f.options.authorityPath, busyTimeoutMs: 100, admitted: changePosition(f.options.authorityPath) });
+    const report = inspectReadinessSnapshot({ path: f.options.authorityPath, busyTimeoutMs: 100, startupProof });
     assert.equal(report.authority.state, "healthy");
     assert.equal(hooks.rowScans, 0);
+    const observation = await new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup).run(CONTEXT);
+    assert.equal(observation.state, "healthy", observation.summary);
+    assert.deepEqual(lastRequest().startupProof, startupProof);
   });
 
-  it.each([
-    ["a changed schema cookie", (position: ReturnType<typeof changePosition>) => ({ ...position, schemaCookie: position.schemaCookie + 1 })],
-    ["a different change-log position", (position: ReturnType<typeof changePosition>) => ({ ...position, changeLogSeq: position.changeLogSeq + 1 })],
-    ["no admitted position", () => undefined],
-  ])("runs the full row-schema scan for an image with %s", async (_name, admittedFor) => {
+  it.each(["a mismatching digest", "no digest proof"] as const)("runs the full row-schema scan for an image with %s", async state => {
     const f = await fixture();
+    const proof = ownerProof(f);
+    const startupProof = state === "no digest proof" ? undefined : { ...proof, digest: "0".repeat(64) };
     hooks.rowScans = 0;
-    const admitted = admittedFor(changePosition(f.options.authorityPath));
-    const report = inspectReadinessSnapshot({ path: f.options.authorityPath, busyTimeoutMs: 100, ...(admitted === undefined ? {} : { admitted }) });
+    const report = inspectReadinessSnapshot({ path: f.options.authorityPath, busyTimeoutMs: 100, startupProof });
     assert.equal(report.authority.state, "healthy");
     assert.equal(hooks.rowScans, 1);
   });
 
   it("runs the full pass on a malformed row another connection wrote after the owner's last check, and caches no failure", async () => {
     const f = await fixture();
+    const startupProof = ownerProof(f);
     f.database.authority.commands.insert(COMMAND_FIXTURES[0]);
+    hooks.offThread = run => {
+      const request = lastRequest();
+      assert.deepEqual(request.startupProof, startupProof);
+      assert.notEqual(hash("sha256", readFileSync(request.path)), startupProof.digest);
+      return run();
+    };
     const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup);
     const healthy = await runner.run(CONTEXT);
     assert.equal(healthy.state, "healthy", healthy.summary);
-    assert.deepEqual(lastAdmitted(), changePosition(f.options.authorityPath));
 
     const raw = new DatabaseSync(f.options.authorityPath, { timeout: 1_000 });
     try {
@@ -281,12 +286,10 @@ describe("readiness through the owner's admitted change log", () => {
       const refused = await runner.run(CONTEXT);
       assert.equal(refused.state, "unhealthy");
       assert.match(refused.summary, /authority database is degraded/u);
-      assert.equal(lastAdmitted(), undefined);
       raw.prepare("UPDATE commands SET request_json=? WHERE id=?").run(original, UUID_1);
     } finally { raw.close(); }
 
     const repaired = await runner.run(CONTEXT);
     assert.equal(repaired.state, "healthy", repaired.summary);
-    assert.deepEqual(lastAdmitted(), changePosition(f.options.authorityPath));
   });
 });
