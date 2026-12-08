@@ -14,7 +14,6 @@ afterEach(() => databases.splice(0).forEach(database => database.close()));
 const at = IsoInstantSchema.parse('2026-11-17T00:00:00.000Z');
 const url = 'https://relay-audit-fixture-one-1.sharepoint.com/sites/hr/Roster.csv';
 
-/** A schema-35 store holding one SharePoint-linked spreadsheet that has synced once, in the shape schema 35 wrote. */
 function schema35Store() {
   const database = new DatabaseSync(':memory:'); databases.push(database);
   for (const migration of SQLITE_MIGRATIONS.filter(value => value.version <= 35)) for (const statement of migration.statements) database.exec(statement);
@@ -32,7 +31,7 @@ const upgrade = (database: DatabaseSync) => applyAuthorityMigrationsAfter(databa
 
 it('is schema version 36, under the current schema 56, and adds no table', () => {
   expect(WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION.version).toBe(36);
-  expect(CURRENT_AUTHORITY_SCHEMA_VERSION).toBe(59);
+  expect(SQLITE_MIGRATIONS.at(-1)?.version).toBe(CURRENT_AUTHORITY_SCHEMA_VERSION);
   expect(migrationTableNames(36)).toEqual(migrationTableNames(35));
 });
 
