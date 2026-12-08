@@ -10,7 +10,9 @@ Emergency Contact (EC) is a served workflow. It owns its OCR: there is no OCR en
 
 ## How to get to it (user POV)
 
-Settings → ChatGPT account connected (OCR uses the operator's ChatGPT sign-in); OnBase signed in (the operator does the login). Run → Emergency Contact → choose the approved two-page fixture → Start with Dry run checked.
+Before starting a live dry run, resolve `files.emergency-contact-two-page` in the main checkout's ignored `config/test-data.local.json`. The operator registers the approved excerpt there. Confirm that the entry resolves to a PDF under the main checkout's ignored `tests/data/emergency-contact/` and that the PDF has exactly two pages. If the entry is missing or fails either check, stop and ask the operator for the approved fixture. Keep the PDF name and contents private.
+
+In Settings, confirm the operator has signed in to ChatGPT and OnBase. Open Run → Emergency Contact, choose the approved two-page PDF, confirm the plan, and start with Dry run checked.
 
 ## Driving it with playwright-cli
 
@@ -22,5 +24,5 @@ Logs open with the OCR reading steps, then the OCR review gate with record lines
 
 ## Gotchas
 
-- Reuse existing run evidence whenever it answers the question. Use an approved two-page synthetic PDF fixture for every new Emergency Contact dry run, including profiling and benchmarks. Record data refusals as results. If another run is needed because no record passed, use a different approved two-page fixture.
+- Reuse existing run evidence whenever it answers the question. Use the operator-approved two-page excerpt for each new live dry run, including profiling and benchmarks. Never upload the full packet. Record data refusals as results. If no record passes and another run is needed, resolve a different operator-approved two-page excerpt through the same private entry. Use synthetic PDFs only in committed tests.
 - `Test OCR` in Settings › Preflight is explicit and spends ChatGPT usage; run it only on operator say-so.

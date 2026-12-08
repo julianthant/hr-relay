@@ -10,7 +10,7 @@ This map names the current source, test, and documentation owners. Relay runs lo
 | `AGENTS.md` | Repository instructions. Nearer instructions own backend, registry, system, and dashboard constraints. |
 | `.agents/` | Project agent data: skill entrypoints in `skills/`, with each skill's references in its own `references/`. |
 | `config/` | Runtime isolation and test-data configuration. |
-| `docs/README.md` | Top-level documentation index. `docs/style-guide.md` owns how pages are written and linted. |
+| `docs/README.md` | Index of every docs page. `docs/style-guide.md` owns how pages are written and linted. |
 | `docs/product/` | What Relay does, one page per feature. |
 | `docs/architecture.md` | Design reasoning. |
 | [`docs/decisions/`](../decisions/README.md) | Standing product and engineering decisions and their rationale. |
