@@ -275,6 +275,23 @@ describe("readiness through the owner's startup image proof", () => {
     assert.deepEqual(lastRequest().startupProof, startupProof);
   });
 
+  it("reuses verified rows after a committed command changes the startup image", async () => {
+    const f = await fixture();
+    const startupProof = ownerProof(f);
+    f.database.authority.commands.insert(COMMAND_FIXTURES[0]);
+    const image = f.database.backup.serializeCommittedImage();
+    assert.ok(image);
+    assert.notEqual(hash("sha256", image.image), startupProof.digest);
+    hooks.rowScans = 0;
+    hooks.offThread = async () => ({ kind: "result", evidence: inspectReadinessSnapshot(lastRequest()) });
+
+    const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup);
+    const observation = await runner.run(CONTEXT);
+
+    assert.equal(observation.state, "healthy", observation.summary);
+    assert.equal(hooks.rowScans, 0, "a normal commit should not require revalidating every stored row");
+  });
+
   it.each(["a mismatching digest", "no digest proof"] as const)("runs the full row-schema scan for an image with %s", async state => {
     const f = await fixture();
     const proof = ownerProof(f);
