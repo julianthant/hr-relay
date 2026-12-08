@@ -204,6 +204,7 @@ export interface AuthorityConnection {
   readonly nativeOperations: AuthorityNativeOperations;
   now(): Date;
   prepare(sql: string): AuthorityStatement;
+  readonly reused: Readonly<{ prepare(sql: string): AuthorityStatement }>;
   readRecord<Schema extends z.ZodType>(table: TableName, key: string, schema: Schema): z.output<Schema> | undefined;
   parseNativeRow<Schema extends z.ZodType>(table: NativeOrdinaryTable, row: unknown, schema: Schema): z.output<Schema>;
   authorityWrite<Outcome extends Readonly<{ result: unknown; changes: number }>>(

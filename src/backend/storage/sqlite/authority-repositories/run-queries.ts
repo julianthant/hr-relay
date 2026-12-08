@@ -8,7 +8,7 @@ import { runRecordFromRow } from "../run-record-row.js";
 import { RunItemQuerySchema } from "../run-store-contracts.js";
 import type { AuthorityConnection, AuthorityNativeOperations, AuthorityRunQueryOperations } from "./connection.js";
 
-type RunQueryConnection = Pick<AuthorityConnection, "admission" | "authorityWrite" | "exec" | "prepare" | "validateExternalQuerySources" | "withReadSnapshot">
+type RunQueryConnection = Pick<AuthorityConnection, "admission" | "authorityWrite" | "exec" | "prepare" | "reused" | "validateExternalQuerySources" | "withReadSnapshot">
   & Readonly<{
     nativeOperations: Pick<AuthorityNativeOperations, "assertConfirmationPublication" | "executeNativeRunDeletion"
       | "prepareNativeRunDeletion" | "runIndex" | "runSearch">;
@@ -56,7 +56,7 @@ function listNotificationSourcePage(connection: RunQueryConnection, input: Reado
   const { offset, limit } = RunPageInputSchema.parse(input);
   return connection.withReadSnapshot(() => {
     connection.validateExternalQuerySources();
-    return Object.freeze(connection.prepare(`SELECT r.* FROM runs r
+    return Object.freeze(connection.reused.prepare(`SELECT r.* FROM runs r
       WHERE r.state IN ('parked-gate','parked-write') OR (r.state='terminal' AND r.outcome='done' AND r.dry_run=0)
         OR EXISTS (SELECT 1 FROM run_failures f WHERE f.run_id=r.id) OR EXISTS (SELECT 1 FROM run_receipts x WHERE x.run_id=r.id)
       ORDER BY CASE r.priority WHEN 'interactive' THEN 0 ELSE 1 END,julianday(r.enqueued_at),r.id LIMIT ? OFFSET ?`).all(limit, offset).map(runRecordFromRow));

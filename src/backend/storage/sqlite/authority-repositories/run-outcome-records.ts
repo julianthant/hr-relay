@@ -20,7 +20,7 @@ import type { RunAdmissionFact, RunStepFact } from "../run-state-facts.js";
 import { timelineEventFromRow } from "../timeline-repository.js";
 import type { AuthorityConnection, AuthorityNativeOperations } from "./connection.js";
 
-type OutcomeConnection = Pick<AuthorityConnection, "authorityWrite" | "insertSimpleRecord" | "parseNativeRow" | "prepare"
+type OutcomeConnection = Pick<AuthorityConnection, "authorityWrite" | "insertSimpleRecord" | "parseNativeRow" | "prepare" | "reused"
   | "readProjectedSettlement" | "readRecord" | "validateExternalQuerySources" | "withReadSnapshot"> & Readonly<{
   nativeOperations: Pick<AuthorityNativeOperations, "appendRunStateFact" | "assertTerminalEvidenceOwner" | "authenticatedPublicationDeletion"
     | "changeLogHighWater" | "countActivityConfirmations" | "readAuthorityChanges" | "readConfirmationPublication" | "readRunSettlementRow"
@@ -92,7 +92,7 @@ function listFailures(connection: OutcomeConnection, sql: string, parameter: str
 function listFailuresByRuns(connection: OutcomeConnection, runIds: readonly string[]): ReadonlyMap<string, readonly FailureRecord[]> {
   const grouped = new Map<string, FailureRecord[]>();
   if (runIds.length === 0) return grouped;
-  const rows = connection.prepare("SELECT * FROM run_failures WHERE run_id IN (SELECT value FROM json_each(?)) ORDER BY created_at, id")
+  const rows = connection.reused.prepare("SELECT * FROM run_failures WHERE run_id IN (SELECT value FROM json_each(?)) ORDER BY created_at, id")
     .all(JSON.stringify(runIds.map(runId => RunIdSchema.parse(runId))));
   for (const row of rows) {
     const failure = connection.parseNativeRow("run_failures", row, FailureRecordSchema);

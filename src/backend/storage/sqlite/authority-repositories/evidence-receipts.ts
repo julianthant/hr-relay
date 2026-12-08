@@ -14,7 +14,7 @@ import { extractedArtifactFromRow } from "../extracted-artifact-row.js";
 import { CURRENT_RUN_SETTLEMENT_SQL, runSettlementContext } from "../run-settlement-row.js";
 import type { AuthorityConnection, AuthorityNativeOperations } from "./connection.js";
 
-type EvidenceConnection = Pick<AuthorityConnection, "appendTimelineEvent" | "authorityWrite" | "now" | "parseNativeRow" | "prepare" | "readRecord"> & Readonly<{
+type EvidenceConnection = Pick<AuthorityConnection, "appendTimelineEvent" | "authorityWrite" | "now" | "parseNativeRow" | "prepare" | "reused" | "readRecord"> & Readonly<{
   nativeOperations: Pick<AuthorityNativeOperations, "assertRefreshedReceiptSettlement" | "readRunSettlementRow" | "runCheckpoints">;
 }>;
 type EvidenceReceiptRepositories = Pick<AuthorityRepositories, "evidenceReceipts" | "ocrExtractions" | "runCheckpoints">;
@@ -86,7 +86,7 @@ function findCurrentReceipt(connection: EvidenceConnection, runId: string) {
 function findCurrentReceipts(connection: EvidenceConnection, runIds: readonly string[]): ReadonlyMap<string, RunEvidenceReceipt> {
   const found = new Map<string, RunEvidenceReceipt>();
   if (runIds.length === 0) return found;
-  const rows = connection.prepare(`
+  const rows = connection.reused.prepare(`
             SELECT receipt.* FROM run_receipts receipt JOIN run_results settlement ON settlement.run_id=receipt.run_id
               AND settlement.settlement_version=receipt.settlement_version JOIN runs run ON run.id=settlement.run_id
             WHERE receipt.run_id IN (SELECT value FROM json_each(?)) AND ${CURRENT_RUN_SETTLEMENT_SQL}
