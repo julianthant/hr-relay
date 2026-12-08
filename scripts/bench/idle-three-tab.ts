@@ -1,8 +1,7 @@
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, lstatSync, mkdtempSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
-import { availableParallelism, loadavg, userInfo } from "node:os";
+import { availableParallelism, loadavg } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
@@ -10,9 +9,11 @@ import { parseArgs } from "node:util";
 import type { Page, Response } from "playwright";
 import { z } from "zod";
 import { ConfigSchema, type EditableSettingsOverride } from "../../src/models/config/schema.js";
-import { readRuntimeProfile, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
+import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { systemClock } from "../../src/rules/time/clock.js";
-import type { HeadlessCopySession } from "../profiles/headless-copy-signin.js";
+import { withBenchBrowser, withBenchmarkCheckout, type BenchBrowserSession } from "./clone-browser.js";
+import { serveCloneDashboard } from "./clone-dashboard.js";
+import { prepareBenchProfile, withBenchProfileClone } from "./profile-clone.js";
 
 const windowMs = 10 * 60 * 1000;
 const sampleMs = 20;
@@ -133,7 +134,7 @@ export function probe(path: string, command: "start" | "finish", signal: AbortSi
 
 const archiveRoot = (stateRoot: string) => join(stateRoot, "files", "imported-history.sqlite");
 
-async function measureTabs(session: HeadlessCopySession, socket: string) {
+async function measureTabs(session: BenchBrowserSession & { stateRoot: string }, socket: string) {
   const { context, origin, signal, stateRoot } = session;
   const { openReadOnlyDatabase } = await import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js");
   let errors = 0;
@@ -155,13 +156,10 @@ async function measureTabs(session: HeadlessCopySession, socket: string) {
   if (context.pages().length !== 3 || pages.some(page => page.isClosed() || page.url() !== `${origin}/`)) fail();
   const endLoad = loadavg()[0];
   const { pid, ...metrics } = measured;
-  const database = openReadOnlyDatabase(join(stateRoot, "state.db"), 250);
+  const database = openReadOnlyDatabase(join(stateRoot, "dashboard.db"), 250);
   try {
-    // The served store coalesces >200 ms diagnostics. Keep these alongside the complete >100 ms probe.
-    const table = database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='debug_events'").get() === undefined
-      ? "timeline_events" : "debug_events";
     const storeStalls = StallsSchema.parse(database.prepare(`SELECT count(*) AS count, coalesce(max(duration),0) AS longestMs,
-      coalesce(sum(duration),0) AS totalMs FROM (SELECT json_extract(payload_json,'$.payload.event.durationMs') AS duration FROM ${table}
+      coalesce(sum(duration),0) AS totalMs FROM (SELECT json_extract(payload_json,'$.payload.event.durationMs') AS duration FROM debug_events
       WHERE recorded_at BETWEEN ? AND ? AND json_extract(payload_json,'$.payload.event.pid')=?
       AND json_extract(payload_json,'$.payload.event.reason')='event-loop-stall') WHERE duration>?`)
       .get(metrics.start, metrics.end, pid, stallMs));
@@ -188,21 +186,13 @@ async function runBenchmark() {
   const base = shaSchema.optional().parse(values.base);
   if (process.platform !== "darwin") throw new Error("idle-benchmark-host-refused");
   if (target === base) throw new Error("idle-benchmark-base-matches-target");
-  const { checkoutGit, developmentCopyCheckout, withHeadlessCopySignin } = await import("../profiles/headless-copy-signin.js");
-  const { acquireRuntimeLifetimeLock } = await import("../../src/backend/storage/admission/lifetime-lock.js");
-  const { runtimeProfiles } = await import("../../src/models/config/define-runtime-isolation.js");
-  const { noSymlinkAncestry } = await import("../../src/backend/storage/configuration/credential-safe-file.js");
-  const { openReadOnlyDatabase } = await import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js");
-  const { readAppSettings } = await import("../../src/backend/storage/sqlite/settings-storage.js");
-  const checkout = developmentCopyCheckout();
-  if (realpathSync(process.cwd()) === checkout) throw new Error("idle-benchmark-use-separate-checkout");
+  process.env[RUNTIME_PROFILE_ENV] = "development";
   const stop = new AbortController();
   const interrupt = () => { stop.abort(new Error("idle-benchmark-interrupted")); };
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", interrupt);
   let inputDigest: string | undefined;
   try {
-    checkoutGit(checkout, ["fetch", "--prune", "origin"]);
     const comparison = base === undefined ? undefined : await runSha(base);
     const result = await runSha(target);
     const report = { schemaVersion: 1, sampleIntervalMs: sampleMs, requestedWindowMs: windowMs, stallThresholdMs: stallMs,
@@ -220,59 +210,26 @@ async function runBenchmark() {
 
   async function runSha(sha: string) {
     stop.signal.throwIfAborted();
-    const lock = await acquireRuntimeLifetimeLock(runtimeProfiles.development.lockPort);
-    try {
-      developmentCopyCheckout();
-      checkoutGit(checkout, ["cat-file", "-e", `${sha}:scripts/profiles/copy-signin.ts`]);
-      checkoutGit(checkout, ["checkout", "--detach", sha]);
-      if (checkoutGit(checkout, ["rev-parse", "HEAD"]) !== sha) throw new Error("idle-benchmark-sha-mismatch");
-      const dependencies = lstatSync(join(checkout, "node_modules"), { throwIfNoEntry: false });
-      if (dependencies !== undefined && !dependencies.isDirectory()) throw new Error("idle-benchmark-copy-dependencies-refused");
-      execFileSync("npm", ["ci"], { cwd: checkout, env: workerBootstrapEnvironment(), stdio: "inherit" });
-    } finally { await lock.close(); }
-    const runs = [await runOnce(sha), await runOnce(sha)] as const;
-    return { sha, runs, verdict: summarizeIdleRuns(runs) };
+    return await withBenchmarkCheckout(sha, async checkout => {
+      const runs = [await runOnce(checkout), await runOnce(checkout)] as const;
+      return { sha, runs, verdict: summarizeIdleRuns(runs) };
+    });
   }
 
-  async function runOnce(sha: string) {
+  async function runOnce(checkout: string) {
     stop.signal.throwIfAborted();
     const directory = mkdtempSync(join(realpathSync("/tmp"), "relay-idle-"));
     const socket = join(directory, "probe.sock");
     try {
       if (Buffer.byteLength(socket) >= 104) throw new Error("idle-benchmark-probe-path-too-long");
-      const preload = new URL(import.meta.url);
-      preload.searchParams.set("socket", socket);
-      return await withHeadlessCopySignin(async session => {
-        const digest = createHash("sha256");
-        for await (const chunk of createReadStream(archiveRoot(session.stateRoot))) {
-          if (!Buffer.isBuffer(chunk)) throw new Error("idle-benchmark-history-read-invalid");
-          digest.update(chunk);
-        }
-        const current = digest.digest("hex");
-        inputDigest ??= current;
-        if (inputDigest !== current) throw new Error("idle-benchmark-imported-history-changed");
-        return await measureTabs(session, socket);
-      }, { signal: stop.signal, expectedSha: sha, backendPreload: preload, beforeStart({ stateRoot, installationId, profileId }) {
-        const history = archiveRoot(stateRoot), local = join(stateRoot, "state.db");
-        for (const path of [history, local, `${local}-wal`, `${local}-shm`]) {
-          const stat = lstatSync(path, { throwIfNoEntry: false });
-          if (stat === undefined && path !== history && path !== local) continue;
-          if (!noSymlinkAncestry(dirname(path), new Map()) || !stat?.isFile() || stat.nlink !== 1) throw new Error("idle-benchmark-copy-file-refused");
-        }
-        const archive = openReadOnlyDatabase(history, 250);
-        try {
-          const binding = z.strictObject({ installation_id: z.uuid(), profile_id: z.uuid() }).parse(archive.prepare("SELECT installation_id, profile_id FROM history_header").get());
-          if (binding.installation_id !== installationId || binding.profile_id !== profileId
-            || archive.prepare("SELECT 1 FROM runs LIMIT 1").get() === undefined
-            || archive.prepare("SELECT 1 FROM runs WHERE state IS NOT 'terminal' LIMIT 1").get() !== undefined) throw new Error("idle-benchmark-imported-history-refused");
-        } finally { archive.close(); }
-        const database = openReadOnlyDatabase(local, 250);
-        try {
-          const settings = readAppSettings(database);
-          assertHeadlessCopySettings(settings?.saved?.settings ?? settings?.initialization.settings.settings);
-          if (database.prepare("SELECT 1 FROM runs WHERE state IS NOT 'terminal' LIMIT 1").get() !== undefined) throw new Error("idle-benchmark-active-copy-runs");
-        } finally { database.close(); }
-      } });
+      return await withBenchProfileClone("development", async (workspace, retainClone) => {
+        const { stateRoot, installationId, activeProfileId } = await prepareBenchProfile(workspace);
+        const digest = await checkIdleBenchSource({ stateRoot, installationId, profileId: activeProfileId });
+        inputDigest ??= digest;
+        if (inputDigest !== digest) throw new Error("idle-benchmark-imported-history-changed");
+        return await withBenchBrowser({ workspace, checkout, profileId: activeProfileId, signal: stop.signal, probeSocket: socket, retainClone },
+          session => measureTabs({ ...session, stateRoot }, socket));
+      });
     } finally {
       if (lstatSync(socket, { throwIfNoEntry: false })?.isSocket()) unlinkSync(socket);
       rmdirSync(directory);
@@ -280,22 +237,58 @@ async function runBenchmark() {
   }
 }
 
+async function checkIdleBenchSource({ stateRoot, installationId, profileId }: { stateRoot: string; installationId: string; profileId: string }) {
+  const [{ noSymlinkAncestry }, { openReadOnlyDatabase }, { readAppSettings }] = await Promise.all([
+    import("../../src/backend/storage/configuration/credential-safe-file.js"),
+    import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js"),
+    import("../../src/backend/storage/sqlite/settings-storage.js"),
+  ]);
+  const history = archiveRoot(stateRoot), local = join(stateRoot, "state.db");
+  for (const path of [history, local, `${local}-wal`, `${local}-shm`]) {
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (stat === undefined && path !== history && path !== local) continue;
+    if (!noSymlinkAncestry(dirname(path), new Map()) || !stat?.isFile() || stat.nlink !== 1) throw new Error("idle-benchmark-copy-file-refused");
+  }
+  const archive = openReadOnlyDatabase(history, 250);
+  try {
+    const binding = z.strictObject({ installation_id: z.uuid(), profile_id: z.uuid() }).parse(archive.prepare("SELECT installation_id, profile_id FROM history_header").get());
+    if (binding.installation_id !== installationId || binding.profile_id !== profileId
+      || archive.prepare("SELECT 1 FROM runs LIMIT 1").get() === undefined
+      || archive.prepare("SELECT 1 FROM runs WHERE state IS NOT 'terminal' LIMIT 1").get() !== undefined) throw new Error("idle-benchmark-imported-history-refused");
+  } finally { archive.close(); }
+  const database = openReadOnlyDatabase(local, 250);
+  try {
+    const settings = readAppSettings(database);
+    assertHeadlessCopySettings(settings?.saved?.settings ?? settings?.initialization.settings.settings);
+  } finally { database.close(); }
+  const digest = createHash("sha256");
+  for await (const chunk of createReadStream(history)) {
+    if (!Buffer.isBuffer(chunk)) throw new Error("idle-benchmark-history-read-invalid");
+    digest.update(chunk);
+  }
+  return digest.digest("hex");
+}
+
+async function serveIdleClone(workspace: string, socket: string | undefined) {
+  if (socket === undefined) { await serveCloneDashboard(workspace); return; }
+  const directory = dirname(socket);
+  if (basename(socket) !== "probe.sock" || !/^relay-idle-[\w-]{6}$/u.test(basename(directory)) || dirname(directory) !== realpathSync("/tmp")
+    || realpathSync(directory) !== directory || (lstatSync(directory).mode & 0o777) !== 0o700) throw new Error("idle-benchmark-probe-path-refused");
+  const server = serveBackendProbe(socket);
+  try { await serveCloneDashboard(workspace); }
+  finally { server.close(); }
+}
+
 const entryPath = process.argv[1];
 if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
-  try { await runBenchmark(); }
-  catch (error) {
-    const code = error instanceof Error && /^(?:idle-benchmark|copy-signin)-[a-z-]+$/u.test(error.message) ? error.message : "idle-benchmark-failed";
+  try {
+    if (process.argv[2] === "--serve-clone") {
+      const [workspace, socket] = z.tuple([z.string(), z.string().optional()]).parse(process.argv.slice(3));
+      await serveIdleClone(workspace, socket);
+    } else await runBenchmark();
+  } catch (error) {
+    const code = error instanceof Error && /^(?:idle-benchmark|bench)-(?:[a-z]+-)*[a-z]+$/u.test(error.message) ? error.message : "idle-benchmark-failed";
     process.stderr.write(`${code}\n`);
     process.exitCode = 1;
-  }
-} else {
-  const socket = new URL(import.meta.url).searchParams.get("socket");
-  if (socket !== null && readRuntimeProfile() === "development" && process.argv[2] === "--owned-backend"
-    && process.argv[3] === "development" && process.argv.length === 4
-    && entryPath === join(userInfo().homedir, "Projects", "hr-relay-dev", "scripts", "profiles", "copy-signin.ts")) {
-    const directory = dirname(socket);
-    if (basename(socket) !== "probe.sock" || !/^relay-idle-[\w-]{6}$/u.test(basename(directory)) || dirname(directory) !== realpathSync("/tmp")
-      || realpathSync(directory) !== directory || (lstatSync(directory).mode & 0o777) !== 0o700) throw new Error("idle-benchmark-probe-path-refused");
-    serveBackendProbe(socket);
   }
 }

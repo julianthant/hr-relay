@@ -125,6 +125,7 @@ const TABLE_OWNERS: Owners = {
   workbook_payloads: [`${SQLITE}workbook-migrations.ts`],
   workbook_pin_tags_upgrade_guard: [`${SQLITE}workbook-migrations.ts`],
   workbook_reference_upgrade_guard: [MIGRATIONS],
+  workbook_run_versions: [`${SQLITE}workbook-migrations.ts`],
   workbook_types: [`${SQLITE}workbook-migrations.ts`],
   workbook_versions: [`${SQLITE}workbook-migrations.ts`],
   worker_controls: [MIGRATIONS],
@@ -139,7 +140,6 @@ const TABLE_OWNERS: Owners = {
   write_attempts: [MIGRATIONS],
   write_intents: [MIGRATIONS],
 };
-
 
 type Use = Readonly<{
   type: "create" | "reference" | "dynamic" | "transaction";

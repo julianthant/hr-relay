@@ -83,7 +83,6 @@ const CURRENT_COMMAND_FIXTURES: readonly unknown[] = Object.freeze([
   },
 ]);
 
-/* ── harness ─────────────────────────────────────────────────────────────── */
 
 const profileFixtures: Awaited<ReturnType<typeof createBoundProfileFixture>>[] = [];
 const openDatabases: AuthorityDatabase[] = [];
@@ -215,7 +214,6 @@ describe("control-command-single-path", () => {
     const harness = await createHarness();
     const seen: string[] = [];
     for (const fixture of CURRENT_COMMAND_FIXTURES) {
-      // Refusals are journaled, so each arm needs its own command id.
       const parsed = { ...CommandRequestSchema.parse(fixture), commandId: nextCommandId() };
       if (parsed.type === "recover-run") continue;
       const request = parsed.family === "worker-browser" && "workflowId" in parsed.target
@@ -227,7 +225,6 @@ describe("control-command-single-path", () => {
         : request.family === "assistant-model-preference"
           ? await harness.kernel.executeAssistantModelPreference(structuredClone(request))
           : harness.kernel.execute(structuredClone(request)));
-      // Arms execute: against an empty store they refuse on exact authority lookups with a typed code.
       assert.notEqual(result.state, "applied", key);
       if (request.type === "fail-read-back") {
         assert.ok(result.state === "rejected" && result.code === "target-not-found", key);
@@ -278,6 +275,19 @@ describe("control-command-single-path", () => {
     } finally { await h.dispose(); }
   });
 
+  it.each([{ type: "pause-all", origin: "operator" }, { type: "pause-all-and-quit", origin: "shutdown" }] as const)("stores the $origin origin for $type", async ({ type, origin }) => {
+    const { database, kernel } = await createHarness();
+    const runtime = database.authority.runtimeConfig.get(); assert.ok(runtime);
+    const { envelope, version } = QUEUED_RUN;
+    assert.equal(database.authority.runs.enqueue({ ...QUEUED_RUN, envelope: { ...envelope,
+      configFingerprint: runtime.configFingerprint, configSnapshotId: runtime.configSnapshotId } }).state, "inserted");
+    const result = kernel.execute({ family: "application", type, commandId: nextCommandId(), requestedAt: NOW,
+      requestedBy: "local-operator", source: "dashboard", target: { runtimeGeneration: runtime.generation },
+      payload: { targets: [{ runId: envelope.runId, expectedVersion: version }], ...(type === "pause-all-and-quit" ? { confirmed: true } : {}) } });
+    assert.equal(result.state, "applied");
+    assert.equal(database.authority.runs.get(envelope.runId)?.pause?.origin, origin);
+  });
+
   it("CASes every run verb against the caller's version — presentation included", async () => {
     const harness = await createHarness();
     assert.equal(harness.database.authority.runs.enqueue({ ...QUEUED_RUN, envelope: { ...QUEUED_RUN.envelope,
@@ -317,8 +327,6 @@ describe("control-command-single-path", () => {
     });
     assert.equal(cancelled.state, "conflict", "cancel-tree is CAS-enforced");
 
-    // At the LIVE version both land, and rename is still presentation-only:
-    // the run row exists, its lifecycle is untouched.
     const renamed = harness.kernel.execute({
       ...base, commandId: nextCommandId(), type: "rename",
       target: { runId: UUID_2, expectedVersion: live },

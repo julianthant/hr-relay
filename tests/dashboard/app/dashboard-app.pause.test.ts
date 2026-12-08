@@ -26,7 +26,7 @@ async function mount(pause: "running" | "pause-pending" | "paused" | "one-paused
   let lifecycle = ApplicationLifecycleSchema.parse({ runtimeGeneration: 17, state: "ready", pause: pause === "one-paused" ? "running" : pause === "one-blocked" ? "paused" : pause, update: "installer-unavailable",
     targets: [{ runId: FIXTURE_DAY_WIRE.queueSurfaces[0].runId, expectedVersion: 7 },
       { runId: "00000000-0000-4000-8000-000000000099", expectedVersion: 11 }].map((target, index) => pause !== "paused" && pause !== "one-blocked" && !(pause === "one-paused" && index === 0) ? target : { ...target,
-        pause: { state: "paused", requestedAt: PAUSED_AT, pausedAt: PAUSED_AT, commandId: "00000000-0000-4000-8000-0000000000aa" },
+        pause: { origin: "operator", state: "paused", requestedAt: PAUSED_AT, pausedAt: PAUSED_AT, commandId: "00000000-0000-4000-8000-0000000000aa" },
         ...(pause === "one-blocked" ? { resumeUnavailable: index === 1 } : {}) }) });
   const reply = Promise.withResolvers<CommandResult>();
   const sent: Array<CommandRequest | BulkRunCommandRequest> = [];

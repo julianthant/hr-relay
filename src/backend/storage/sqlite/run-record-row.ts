@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { PredecessorRunRecordSchema, RunRecordSchema, runClaim, runTransitionViolation, type PredecessorRunRecord, type RunRecord } from "../../../models/run/record.js";
+import { PredecessorRunRecordSchema, RunRecordBeforePauseOriginSchema, RunRecordSchema, runClaim, runTransitionViolation, type PredecessorRunRecord, type RunRecord } from "../../../models/run/record.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
 import { interruptTransition } from "../../../rules/runs/run-interrupt.js";
@@ -56,10 +56,8 @@ export function runRecordColumns(input: PredecessorRunRecord, schema: z.ZodType<
 
 let nativeRecordReadScope = false;
 const MAX_MEMO_ROWS = 1024;
-// Large payloads can dominate retention well before the row limit.
 const MAX_MEMO_CHARACTERS = 8 * 1024 * 1024;
 
-/** Enables decoded-row reuse for synchronous SQL read snapshots. */
 export function withNativeRecordReadScope<Result>(read: () => Result): Result {
   return withNativeRecordReadMemo(true, read);
 }
@@ -130,9 +128,8 @@ export function requireTimelineRunOwner(workflow: TimelineAppend["workflow"], ru
   return run;
 }
 
-/** Reads a run stored before envelopes carried a build id, for the stopped upgrade that deletes it. */
-export function predecessorRunRecordFromRow(input: unknown): PredecessorRunRecord {
-  return readRunRow(RowSchema.parse(input), PredecessorRunRecordSchema);
+export function predecessorRunRecordFromRow(input: unknown, requireBuildId = false): PredecessorRunRecord {
+  return readRunRow(RowSchema.parse(input), requireBuildId ? RunRecordBeforePauseOriginSchema : PredecessorRunRecordSchema);
 }
 
 function readRunRow<Record extends PredecessorRunRecord>(row: z.infer<typeof RowSchema>, schema: z.ZodType<Record>): Record {
@@ -171,7 +168,6 @@ export function transitionStoredRun(current: PredecessorRunRecord, candidate: Pr
   const violation = runTransitionViolation(current.lifecycle, candidate.lifecycle);
   if (violation !== undefined) throw new Error(`run ${current.envelope.runId}: ${violation}`);
   const { pause: candidatePause, ...withoutPause } = candidate;
-  // The pause field moves on its own: a pending stop does not keep a released claim's pause from settling.
   const moved = interruptTransition({ lifecycle: current.lifecycle, ...(current.pause === undefined ? {} : { pause: current.pause }) },
     { kind: "lifecycle", to: candidate.lifecycle.state });
   if (moved.state === "refused") throw new Error(`run ${current.envelope.runId}: ${current.lifecycle.state} -> ${candidate.lifecycle.state} refused (${moved.reason})`);

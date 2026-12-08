@@ -16,7 +16,7 @@ const empty: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody
 };
 const queued = RunRecordSchema.parse(QUEUED_RUN);
 const paused = RunRecordSchema.parse({ ...queued, pause: {
-  state: "paused", commandId: UUID_1, requestedAt: NOW, pausedAt: NOW,
+  origin: "operator", state: "paused", commandId: UUID_1, requestedAt: NOW, pausedAt: NOW,
 } });
 
 it("requires exclusive browser identity release before shutdown can retain paused work", () => {
@@ -32,7 +32,7 @@ it("retains an acknowledged pause only for shutdown, keeping credential-copy clo
   assert.doesNotThrow(() => assertShutdownResourcesClosed({ ...empty, runs: [paused] }));
   assert.throws(() => assertCredentialCopyResourcesClosed({ ...empty, runs: [paused] }), /credential-maintenance-custody-unproved/u);
   assert.throws(() => assertShutdownResourcesClosed({ ...empty, runs: [queued] }), /profile-shutdown-custody-unproved/u);
-  const requested = RunRecordSchema.parse({ ...queued, pause: { state: "requested", commandId: UUID_1, requestedAt: NOW } });
+  const requested = RunRecordSchema.parse({ ...queued, pause: { origin: "operator", state: "requested", commandId: UUID_1, requestedAt: NOW } });
   assert.throws(() => assertShutdownResourcesClosed({ ...empty, runs: [requested] }), /profile-shutdown-custody-unproved/u);
 });
 

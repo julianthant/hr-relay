@@ -80,7 +80,7 @@ describe("the worker card from the pool member and its slot", () => {
 
   it("names the served step interrupt of the current run beside state and retains Stop availability", () => {
     const busy = memberView({ activity: { state: "busy", runId: RUN } });
-    const pause = { state: "requested", commandId: "aaaaaaaa-0002-4000-8000-000200000000", requestedAt: STARTED } as const;
+    const pause = { origin: "operator", state: "requested", commandId: "aaaaaaaa-0002-4000-8000-000200000000", requestedAt: STARTED } as const;
     const served = (run: typeof running, writeInFlight = false) => card({ view: busy, resolveRun: () => run, writeInFlight: () => writeInFlight });
     assert.equal(served(running).interrupt, undefined);
     assert.equal(workerDirectiveNote(served(running)), undefined);
