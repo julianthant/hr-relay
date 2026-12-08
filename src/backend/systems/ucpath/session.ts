@@ -40,7 +40,6 @@ const CAMPUS_LINK_NAME = "University of California, San Diego";
 
 const LOGIN_CONTROL_NAME = /log in to ucpath/i;
 
-// UC San Diego's public UCPath home links to this sign-in entry.
 const UCPATH_PORTAL_HOST = "ucpath.universityofcalifornia.edu";
 const UCPATH_PORTAL_SIGN_IN = `https://${UCPATH_PORTAL_HOST}/`;
 

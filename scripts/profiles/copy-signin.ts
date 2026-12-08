@@ -82,7 +82,6 @@ export function assertCopySigninFixture(profile: CopyProfile, workspace: string,
   const canonical = (path: string) => { try { return realpathSync(path); } catch { return path; } };
   let real: string;
   try { real = realpathSync(workspace); } catch { throw new CopySigninError("copy-signin-target-refused"); }
-  // Case-insensitive volumes alias one directory under several spellings, so existing live roots are matched by device and inode.
   const identity = (path: string) => { try { const { dev, ino } = statSync(path, { bigint: true }); return `${String(dev)}:${String(ino)}`; } catch { return undefined; } };
   const live = new Set(liveRoots.map(identity).filter(id => id !== undefined));
   const ancestry = (path: string): string[] => dirname(path) === path ? [path] : [path, ...ancestry(dirname(path))];
