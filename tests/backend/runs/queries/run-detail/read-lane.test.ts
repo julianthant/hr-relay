@@ -54,7 +54,8 @@ describe("the run-detail lane prebuild", () => {
     }) as unknown as typeof buildRunDetail;
     const prebuilt = defineRunDetailLaneRead(`${import.meta.url}?prebuild`, project, (_context, facts) => {
       composed += 1;
-      return { deps: { operatorName: () => facts.operatorName } as RunDetailQueryDeps, update: () => undefined };
+      const composedDeps = { operatorName: () => facts.operatorName } as RunDetailQueryDeps;
+      return { deps: composedDeps, update: () => undefined, forRun: () => composedDeps };
     });
     const history = {};
     prebuilt.prebuild?.({ history, logs } as unknown as LaneWarmContext);
