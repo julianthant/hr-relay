@@ -20,6 +20,7 @@ import type { ProfileRuntimeActivity, ProfileRuntimeLogout, ProfileRuntimeStorag
 import { startDashboardHttpServer,type DashboardHttpListener,type DashboardHttpServer } from "../../../transports/http/http-server.js";
 import { copySigninFixtureWorkspace, runtimeProfile } from "../../config/runtime-isolation.js";
 import { docsDemo, hasDocsDemoMarker } from "../../config/demo-profile.js";
+import { DashboardFrontendModeSchema } from "../../../../models/config/define-runtime-isolation.js";
 
 export function docsDemoRegistryBinding(machine: RuntimeAdmission) {
   const workspace = machine.readInstallationContext()?.workspace;
@@ -49,7 +50,6 @@ export interface DashboardRuntime {
   stop(): Promise<void>;
 }
 
-export const DashboardFrontendModeSchema = z.enum(["vite-dev", "built-bundle"]);
 export type DashboardFrontendMode = z.infer<typeof DashboardFrontendModeSchema>;
 
 export interface DashboardComposeInput {

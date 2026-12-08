@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { FingerprintSchema, GateIdSchema, LocalDateSchema, PositiveIntSchema, RunIdSchema, WriteAttemptIdSchema, WriteIntentIdSchema } from "../../identity/ids.js";
 import { CommandEnvelopeFields } from "./envelope.js";
+import { BasicRunCommandKindSchema } from "../../../models/run/lifecycle-command.js";
 
 export const RunVersionTargetSchema = z.strictObject({
   runId: RunIdSchema,
@@ -30,7 +31,7 @@ export const RunCommandRequestSchema = z.discriminatedUnion("type", [
     target: WorkbookRowChoiceTargetSchema,
     payload: z.strictObject({ sheetId: z.string().min(1), rowId: z.string().min(1) }) }),
     /** Native Retry remains distinct from explicit checkpoint recovery. */
-  z.strictObject({ ...CommandEnvelopeFields, family: z.literal("run"), type: z.enum(["retry", "pause", "resume", "cancel", "bump"]), target: RunVersionTargetSchema }),
+  z.strictObject({ ...CommandEnvelopeFields, family: z.literal("run"), type: BasicRunCommandKindSchema, target: RunVersionTargetSchema }),
   z.strictObject({ ...CommandEnvelopeFields, family: z.literal("run"), type: z.literal("recover-run"), target: RunVersionTargetSchema }),
   /** Delete means delete: a terminal queue run and every row it owns leave authority. */
   z.strictObject({ ...CommandEnvelopeFields, family: z.literal("run"), type: z.literal("delete"), target: RunVersionTargetSchema }),

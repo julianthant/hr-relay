@@ -5,11 +5,12 @@ import { sha256Hex } from "../../validation/sha256.js";
 import { AuthorityCommandRecordSchema, CommandRejectionCodeSchema, RunWorkerStartupFailureSchema } from "../command-records.js";
 import { CommandEnvelopeFields } from "./envelope.js";
 import { RunVersionTargetSchema } from "./run.js";
+import { BasicRunCommandKindSchema } from "../../../models/run/lifecycle-command.js";
 
 export const BulkRunCommandRequestSchema = z.strictObject({
   ...CommandEnvelopeFields,
   family: z.literal("run"),
-  type: z.enum(["retry", "pause", "resume", "cancel", "bump"]),
+  type: BasicRunCommandKindSchema,
   bulkCommandId: CommandIdSchema,
   targets: z.array(RunVersionTargetSchema).min(1),
   mode: z.literal("best-effort"),
@@ -106,7 +107,7 @@ export const BulkRunCommandResponseSchema = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("vector"),
     bulkCommandId: CommandIdSchema,
-    type: z.enum(["retry", "pause", "resume", "cancel", "bump"]),
+    type: BasicRunCommandKindSchema,
     requestedCount: PositiveIntSchema,
     results: z.array(BulkRunCommandOutcomeSchema).min(1),
   }),

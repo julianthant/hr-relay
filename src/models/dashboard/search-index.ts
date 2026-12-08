@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { ActorIdSchema, FingerprintSchema, IsoInstantSchema, NonNegativeIntSchema, PositiveIntSchema, ErrorCodeSchema, RunIdSchema, WorkflowIdSchema } from "../../rules/identity/ids.js";
-import { SearchMetadataSchema, CrossDateSearchStateFacetSchema, CrossDateSearchShapeFacetSchema, CrossDateSearchSystemFacetSchema } from "./search.js";
+import {
+  SearchMetadataSchema, CrossDateSearchStateFacetSchema, CrossDateSearchShapeFacetSchema,
+  CrossDateSearchSystemFacetSchema, CrossDateSearchScopeSchema, CrossDateSearchEvidenceFacetSchema,
+} from "./search.js";
 import { SubjectProjectionSpecRuntimeSchema } from "../workflow/presentation.js";
 
 /** Public declared projection addresses; no source values or value-derived identities. */
@@ -27,7 +30,7 @@ export const RunSearchActorLinkSchema = z.strictObject({ runId: RunIdSchema, act
 export const RunSearchRebuildRequestSchema = z.strictObject({ restart: z.boolean().default(false), limit: z.number().int().min(1).max(500).default(100) });
 export const RunSearchReadRequestSchema = z.strictObject({
   q: z.string().trim().max(160).transform(value => value.toLowerCase()),
-  scope: z.enum(["all", "run", "trace", "workflow", "subject", "actor"]),
+  scope: CrossDateSearchScopeSchema,
   facets: z.strictObject({
     workflow: WorkflowIdSchema.optional(),
     day: z.strictObject({ startsAt: IsoInstantSchema, endsBefore: IsoInstantSchema }).optional(),
@@ -35,7 +38,7 @@ export const RunSearchReadRequestSchema = z.strictObject({
     state: CrossDateSearchStateFacetSchema.optional(), shape: CrossDateSearchShapeFacetSchema.optional(), dryRun: z.boolean().optional(),
     system: CrossDateSearchSystemFacetSchema.optional(), subject: z.string().trim().min(1).max(160).optional(),
     actor: ActorIdSchema.optional(), version: PositiveIntSchema.optional(), failure: ErrorCodeSchema.optional(),
-    evidence: z.enum(["receipt", "failure", "diagnostic", "none"]).optional(),
+    evidence: CrossDateSearchEvidenceFacetSchema.optional(),
   }),
   limit: z.number().int().min(1).max(51),
   after: z.strictObject({ matchRank: NonNegativeIntSchema, enqueuedAt: IsoInstantSchema, runId: RunIdSchema }).optional(),

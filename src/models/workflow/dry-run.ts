@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TerminalNotRunReasonSchema } from "../run/lifecycle-vocabulary.js";
 import { NodeIdSchema } from "../../rules/identity/ids.js";
 import { TransactionDryRunPreviewSchema } from "../../rules/write-safety/write-safety-primitives.js";
 
@@ -24,7 +25,7 @@ export const DryRunStepSchema = z.discriminatedUnion("state", [
   z.strictObject({ nodeId: NodeIdSchema, state: z.literal("transaction-preview"), preview: TransactionDryRunPreviewSchema,
     samples: z.array(DryRunSampleSchema) }),
   z.strictObject({ nodeId: NodeIdSchema, state: z.literal("unavailable"), reason: z.literal("requires-unsubmitted-output") }),
-  z.strictObject({ nodeId: NodeIdSchema, state: z.literal("not-run"), reason: z.enum(["condition-false", "branch-not-selected", "step-omitted", "operator-asserted"]) }),
+  z.strictObject({ nodeId: NodeIdSchema, state: z.literal("not-run"), reason: TerminalNotRunReasonSchema.extract(["condition-false", "branch-not-selected", "step-omitted", "operator-asserted"]) }),
 ]);
 export type DryRunStep = z.infer<typeof DryRunStepSchema>;
 export const PublicationPreviewStepSchema = z.strictObject({ nodeId: NodeIdSchema, state: z.literal("publication-preview") });

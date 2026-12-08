@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { hostConfigFacts } from "../../../../models/config/host-display.js";
 import { ConfigSchema } from "../../../../models/config/schema.js";
-import { runtimeProfiles } from "../../../../models/config/define-runtime-isolation.js";
+import { runtimeProfiles, DashboardFrontendModeSchema } from "../../../../models/config/define-runtime-isolation.js";
 import { DashboardEnvironmentSchema } from "../../../../models/dashboard/environment.js";
 import { assertNoMigratedEnvironmentKeys,hostAwareResolutionEnvironment } from "../../../../models/config/secrets.js";
 import {
@@ -55,11 +55,7 @@ import { composeProfileRuntime } from "../profile-runtime.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
 import { registerProfileAccountRoutes } from "./profile-account-routes.js";
 import {
-  DashboardFrontendModeSchema,
-  PackageVersionSchema,
-  docsDemoRefuses,
-  docsDemoRegistryBinding,
-  type DashboardComposeInput,
+  PackageVersionSchema, docsDemoRefuses, docsDemoRegistryBinding, type DashboardComposeInput,
   type DashboardRuntime,
 } from "./runtime-contracts.js";
 import { composeDashboardRuntime } from "./runtime-startup.js";

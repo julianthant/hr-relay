@@ -5,10 +5,11 @@ import { probeVerdictSchema } from "../../../rules/write-safety/write-safety-pri
 import { ContractFieldPathSchema, defineTaskContract } from "../../task/task-contract.js";
 import { UcpathPayPathWorkStudyTargetSchema } from "../../ui/ucpath-paypath.js";
 import { UCPATH_SS_SMART_HR_DISPLAYED_NAME, UcpathUsDateSchema } from "../../ui/ucpath-smart-hr-termination.js";
-import { UcpathTransactionReceiptSchema } from "../../ui/ucpath-ss-smart-hr.js";
+import { UcpathTransactionReceiptSchema, UcpathApprovalStatusSchema } from "../../ui/ucpath-ss-smart-hr.js";
 
 /** Statuses under which a filed work-study transaction counts as filed; Denied, Error and Pushed Back leave the outcome to the operator. */
-export const WORK_STUDY_FILED_STATUSES = ["Approved", "Manually Processed", "Pending"] as const;
+const WorkStudyFiledStatusSchema = UcpathApprovalStatusSchema.extract(["Approved", "Manually Processed", "Pending"]);
+export const WORK_STUDY_FILED_STATUSES = WorkStudyFiledStatusSchema.options;
 
 /** One SS Smart HR transaction row proving the work-study transaction for this person and effective date, with an admissible status. */
 export const UcpathWorkStudyTransactionProofSchema = z.strictObject({
@@ -17,7 +18,7 @@ export const UcpathWorkStudyTransactionProofSchema = z.strictObject({
   effectiveDate: UcpathUsDateSchema,
   transactionId: UcpathTransactionReceiptSchema,
   action: z.string().min(1),
-  approvalStatus: z.enum(WORK_STUDY_FILED_STATUSES),
+  approvalStatus: WorkStudyFiledStatusSchema,
   displayedName: z.string().min(1),
   source: z.literal("ss-smart-hr-detail-read"),
 });

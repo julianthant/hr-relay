@@ -1,9 +1,12 @@
 import { z } from "zod";
 import { ErrorCatalogCodeSchema, type ErrorCatalogCode } from "../../../../models/failures/error-catalog.js";
-import { WorkerBrowserObservationSchema, WorkerSetupRefusalCodeSchema } from "../../../../models/run/worker-control.js";
+import {
+  WorkerBrowserObservationSchema, WorkerSetupRefusalCodeSchema, WorkerHeldReasonSchema,
+  WorkerMemberStateSchema, WorkerExitSettlementSchema, WorkerDirectiveSchema,
+} from "../../../../models/run/worker-control.js";
 import { WorkerPoolMemberSchema } from "../../../../models/run/worker-slot.js";
 import { BrowserSystemIdSchema, IsoInstantSchema, RunIdSchema } from "../../../../rules/identity/ids.js";
-import { WorkerActivitySchema, WorkerDirectiveSchema, WorkerStopReasonSchema } from "../../../runtime/workers/worker-messages.js";
+import { WorkerActivitySchema, WorkerStopReasonSchema } from "../../../runtime/workers/worker-messages.js";
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import { readStoredRunWorkflow } from "../stored-run-read.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
@@ -16,7 +19,6 @@ import { ProjectionDegradedError, LogIdentityRefusedError, LogDisplayRefusedErro
   DiagnosticBundleBytesMissingError, TargetNotFoundError, SectionUnavailableError } from "../../commands/refusals.js";
 import type { RunDetailQueryDeps } from "../run-detail-types.js";
 import type { buildRunDetail } from "../run-detail.js";
-import { SectionNameSchema } from "../run-read.js";
 import { requireTrustRun } from "../../trust/run-reader.js";
 import { buildRunLogsWhole, createRunNoteScanCache, searchRunStepNotes, type RunNoteScanCache } from "../run-logs.js";
 import { buildRunSection } from "../run-sections.js";
@@ -24,11 +26,12 @@ import { ItemAttemptHistoryRequestSchema, type ItemAttemptHistoryRequest, type I
 import { OcrReviewRefusedError } from "../../../processing/ocr/review-authority.js";
 import { ProtectedSubjectDisplayRefusedError } from "../../start/protected-input.js";
 import { WorkbookLibraryError } from "../../../workbooks/workbook-library-error.js";
+import { RunDetailSectionSchema } from "../../../../models/dashboard/primitives.js";
 
 export const PANEL_SECTIONS = ["captures", "identity-gate", "parked-write", "failure", "workbook-writes"] as const;
 
 const workerExitBase = {
-  code: z.int().nullable(), signal: z.string().nullable(), at: IsoInstantSchema, settlement: z.enum(["settled", "failed"]),
+  code: z.int().nullable(), signal: z.string().nullable(), at: IsoInstantSchema, settlement: WorkerExitSettlementSchema,
 };
 const WorkerExitSchema = z.discriminatedUnion("outcome", [
   z.strictObject({ ...workerExitBase, outcome: z.literal("stopped"), reason: WorkerStopReasonSchema.optional() }),
@@ -37,10 +40,10 @@ const WorkerExitSchema = z.discriminatedUnion("outcome", [
 ]);
 const WorkerMemberSchema = z.strictObject({
   member: WorkerPoolMemberSchema, lifetimeId: z.string().min(1), version: z.int().nonnegative(),
-  state: z.enum(["starting", "running", "stopping", "exited"]), directive: WorkerDirectiveSchema,
+  state: WorkerMemberStateSchema, directive: WorkerDirectiveSchema,
   pid: z.int().positive().optional(), startedAt: IsoInstantSchema, activity: WorkerActivitySchema.optional(),
   browsers: z.array(WorkerBrowserObservationSchema), browserSystems: z.array(BrowserSystemIdSchema).optional(),
-  exit: WorkerExitSchema.optional(), held: z.enum(["exit-unobserved", "kill-undelivered"]).optional(),
+  exit: WorkerExitSchema.optional(), held: WorkerHeldReasonSchema.optional(),
 }).transform((view): WorkerMemberView => ({
   ...view, pid: view.pid, activity: view.activity, exit: view.exit, held: view.held,
 }));
@@ -50,7 +53,7 @@ type ProcessFacts = z.output<typeof ProcessFactsSchema>;
 const RunPanelTargetSchema = z.strictObject({ runId: RunIdSchema, captures: RunCaptureAvailabilityWireSchema });
 const RunReadRequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("detail"), runId: RunIdSchema, captures: RunCaptureAvailabilityWireSchema }),
-  z.strictObject({ kind: z.literal("section"), runId: RunIdSchema, section: SectionNameSchema, cursor: z.string().optional() }),
+  z.strictObject({ kind: z.literal("section"), runId: RunIdSchema, section: RunDetailSectionSchema, cursor: z.string().optional() }),
   RunPanelTargetSchema.extend({ kind: z.literal("panel") }),
   z.strictObject({ kind: z.literal("panels"), targets: z.array(RunPanelTargetSchema).min(1).max(RUN_PANEL_BATCH_LIMIT) }),
   z.strictObject({ kind: z.literal("log-search"), runId: RunIdSchema, query: RunLogSearchQuerySchema }),

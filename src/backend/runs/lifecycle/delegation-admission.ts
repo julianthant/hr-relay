@@ -17,7 +17,7 @@ import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { delegationInvocationCommandId } from "../../../rules/commands/lifecycle-command-id.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { DelegationReadReuseSchema, DelegationManifestSchema, DependencyRecordSchema } from "../../../rules/workflow/dependencies.js";
-import { RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema, RunLifecycleCommandFenceSchema, RunLifecycleCommandOperationSchema } from "../../../rules/commands/commands.js";
+import { RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema, RunLifecycleCommandFenceSchema } from "../../../rules/commands/commands.js";
 import { DelegationAdmissionRequestSchema, DelegationInvocationRequestSchema, DelegationRefreshRequestSchema } from "../../storage/sqlite/delegation-contracts.js";
 import { allowsMultiChildStepOmissions, authenticateOriginalDelegationGroup, currentDelegationManifests, readDelegationScopeEvidence } from "../../storage/sqlite/delegation-authority.js";
 import { delegationAccountingExecution } from "../../storage/sqlite/delegation-retry-authority.js";
@@ -53,7 +53,7 @@ type Inspection = Readonly<{ state: "new"; command: Journal }> | Readonly<{ stat
   | Readonly<{ state: "replay"; command: Journal; result: JournalResult }>;
 interface AdmissionLifecycle {
   create(request: CreateRunRequest, publication: RunQueuedPublication): RunRecord;
-  inspectJournal(repositories: AuthorityRepositories, operation: z.infer<typeof RunLifecycleCommandOperationSchema>, request: unknown,
+  inspectJournal(repositories: AuthorityRepositories, operation: Journal["operation"], request: unknown,
     fence: z.input<typeof RunLifecycleCommandFenceSchema>): Inspection;
   recordJournal(repositories: AuthorityRepositories, command: Journal, result: JournalResult): void;
   release(request: unknown): RunRecoveryOutcome;

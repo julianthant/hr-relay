@@ -5,6 +5,7 @@ import { containsDryRunSample } from "../../workflow/dry-run.js";
 import { IsoInstantSchema, FingerprintSchema, RunIdSchema } from "../../../rules/identity/ids.js";
 import { WorkbookIdSchema } from "../../dashboard/workbooks.js";
 import { UcpathTransactionReceiptSchema } from "../../ui/ucpath-ss-smart-hr.js";
+import { WorkbookRowResolutionReasonSchema } from "../../processing/workbooks/read-result.js";
 
 const RosterNameCellSchema = z.string().min(1).refine(value => collapseWhitespace(value) === value);
 
@@ -43,7 +44,7 @@ export const OnboardingRosterReadOutputSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("resolved"), row: OnboardingRosterSnapshotRowSchema }),
   z.strictObject({
     state: z.literal("resolve-required"), binding: OnboardingRosterReferenceBindingSchema,
-    reason: z.enum(["row-missing", "row-ambiguous"]),
+    reason: WorkbookRowResolutionReasonSchema,
   }),
 ]);
 

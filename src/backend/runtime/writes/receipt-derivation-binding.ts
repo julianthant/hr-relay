@@ -17,7 +17,7 @@ import { sha256Hex } from "../../../rules/validation/sha256.js";
 import type { RunEvidenceReceipt } from "../../../models/trust/evidence.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
-
+import { WriteBindingStateSchema } from "../../../models/write-safety/write-resolution.js";
 
 export const ReceiptBindingCheckSchema = z.enum([
   "workflow-identity",
@@ -43,7 +43,7 @@ export type ReceiptEvidenceOwner = z.infer<typeof ReceiptEvidenceOwnerSchema>;
 export const ReceiptBindingCheckResultSchema = z.strictObject({
   check: ReceiptBindingCheckSchema,
   // Not-evaluated is distinct from held; a moved prerequisite supplies no equivalence proof.
-  state: z.enum(["held", "moved", "not-evaluated"]),
+  state: WriteBindingStateSchema,
   detail: z.string().min(1),
 });
 export type ReceiptBindingCheckResult = z.infer<typeof ReceiptBindingCheckResultSchema>;

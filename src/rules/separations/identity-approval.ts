@@ -3,20 +3,15 @@ import { z } from "zod";
 import { EidSchema, FingerprintSchema, type Fingerprint } from "../identity/ids.js";
 import { maskEidsInText, maskedEid } from "../redaction/redaction.js";
 import {
-  IdentityApprovalShapeSchema,
-  IdentityEvidencePacketSchema,
-  deriveIdentityEvidenceDigest,
+  IdentityEvidencePacketSchema, deriveIdentityEvidenceDigest,
+  IdentityEidSourceSchema,
 } from "./identity-evidence.js";
 import type { IdentityEvidencePacket } from "./identity-evidence.js";
-
-const IdentityApprovalChoiceSchema = z.enum([
-  /** The EID the run checked — the document's own, or the one it was given. */
-  "checked",
-  /** The EID the document's NAME resolves to, when that is a different person. */
-  "name-search",
-  /** Another EID the packet SHOWED. */
-  "manual",
-]);
+import { NameSimilarityTierSchema } from "../matching/name-match.js";
+import {
+  IdentityApprovalChoiceSchema,
+  IdentityApprovalShapeSchema,
+} from "../../models/workflows/separations/identity-approval-choice.js";
 type IdentityApprovalChoice = z.infer<typeof IdentityApprovalChoiceSchema>;
 
 export const IdentityApprovalResultSchema = z.discriminatedUnion("decision", [
@@ -42,18 +37,18 @@ export const ApprovedIdentitySubjectSchema = z.strictObject({
   evidenceDigest: FingerprintSchema,
   /** The name UCPath displayed for the checked EID, carried onto the receipt. */
   ucpathName: z.string().min(1),
-  nameTier: z.enum(["same", "similar", "different"]),
+  nameTier: NameSimilarityTierSchema,
   approvalShape: IdentityApprovalShapeSchema,
 });
 
 /** Machine evidence is a different authority from an operator's choice. */
 const VerifiedIdentitySubjectSchema = z.strictObject({
   authority: z.literal("machine-verification"),
-  source: z.enum(["document-eid", "canonical-eid"]),
+  source: IdentityEidSourceSchema.extract(["document-eid", "canonical-eid"]),
   emplId: EidSchema,
   evidenceDigest: FingerprintSchema,
   ucpathName: z.string().min(1),
-  nameTier: z.enum(["same", "similar", "different"]),
+  nameTier: NameSimilarityTierSchema,
 });
 export const ResolvedIdentitySubjectSchema = z.discriminatedUnion("authority", [
   ApprovedIdentitySubjectSchema,

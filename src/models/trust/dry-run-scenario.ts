@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TransactionSubjectMatchSchema } from "../events/types.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import {
   ErrorCodeSchema,
@@ -11,8 +12,10 @@ import {
 } from "../../rules/identity/ids.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
 import { sha256Hex } from "../../rules/validation/sha256.js";
-import { ObligationIdSchema } from "./evidence-obligations.js";
 import { DryRunSubjectLabelSchema } from "./dry-run-scenario-result.js";
+import { AlreadyPresentProofSourceSchema } from "../write-safety/write-resolution.js";
+import { DryRunReceiptExpectationSchema, LiveReadReceiptExpectationSchema } from "./dry-run-receipt-expectations.js";
+export { DryRunReceiptExpectationSchema, LiveReadReceiptExpectationSchema } from "./dry-run-receipt-expectations.js";
 
 /** What a manifest case's subject IS, across every workflow that has a dry-run pair; the vocabulary is one closed list because the runner, the corpus and the evaluator must agree. */
 export const DryRunSubjectKindSchema = z.enum([
@@ -60,26 +63,6 @@ export const DryRunGateExpectationSchema = z.strictObject({
   resolvedBy: slugSchema("dry-run gate resolver must be kebab-case"),
 });
 
-const ReceiptVerificationExpectationSchema = z.array(z.strictObject({
-  obligation: ObligationIdSchema,
-  verdict: z.enum(["verified", "present", "absent", "unknown", "ambiguous"]),
-  mandatory: z.boolean(),
-})).min(1);
-
-/** A rehearsal derives `partial` / `unknown`, never `verified`. */
-export const DryRunReceiptExpectationSchema = z.strictObject({
-  result: z.enum(["partial", "done-with-warnings", "failed", "cancelled"]),
-  confidence: z.enum(["partial", "unknown"]),
-  verification: ReceiptVerificationExpectationSchema,
-});
-
-/** A transaction-free live read previews no write, so its receipt may truthfully reach `verified-done` / `verified` when its task evidence supports that verdict. */
-export const LiveReadReceiptExpectationSchema = z.strictObject({
-  result: z.enum(["verified-done", "done-with-warnings", "partial", "failed", "cancelled"]),
-  confidence: z.enum(["verified", "partial", "unknown"]),
-  verification: ReceiptVerificationExpectationSchema,
-});
-
 export const DryRunTerminalExpectationSchema = z.discriminatedUnion("lifecycle", [
   z.strictObject({
     lifecycle: z.literal("done"),
@@ -100,12 +83,12 @@ export const DryRunTerminalExpectationSchema = z.discriminatedUnion("lifecycle",
 export const DryRunPreviewExpectationSchema = z.discriminatedUnion("outcome", [
   z.strictObject({
     outcome: z.literal("would-prepare"),
-    subject: z.enum(["match", "not-observed"]),
+    subject: TransactionSubjectMatchSchema.exclude(["mismatch", "unscoped"]),
     staged: z.boolean(),
   }),
   z.strictObject({
     outcome: z.literal("already-present"),
-    proofSource: z.enum(["durable-intent", "live-probe"]),
+    proofSource: AlreadyPresentProofSourceSchema,
   }),
   z.strictObject({
     outcome: z.literal("not-reached"),

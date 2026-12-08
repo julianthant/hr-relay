@@ -3,6 +3,8 @@ import { SchemaBoundCanonicalValueSchema } from "../validation/schema-bound-valu
 import { ProviderCapabilityIdSchema } from "../../rules/identity/ids.js";
 import { IsoInstantSchema, RunIdSchema, PositiveIntSchema, NodeIdSchema, TaskIdSchema } from "../../rules/identity/ids.js";
 
+export const GeocoderProviderIdSchema = z.enum(["census", "nominatim"]);
+
 export const ProviderUnavailableReasonSchema = z.strictObject({
   code: z.enum(["aborted", "timeout", "adapter-unavailable"]),
   message: z.string().min(1),

@@ -1,9 +1,12 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { SpanNotRunReasonSchema, SpanOutcomeWireSchema } from "../../../models/events/types.js";
 import type { PredecessorRunRecord } from "../../../models/run/record.js";
 import { ActorIdSchema, IsoInstantSchema, PositiveIntSchema, RunIdSchema, WorkerIdSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+import {
+  SpanOutcomeWireSchema,
+  TerminalNotRunReasonSchema,
+} from "../../../models/run/lifecycle-vocabulary.js";
 
 export const RUN_STATE_FACTS_SCHEMA_VERSION = 54;
 
@@ -22,7 +25,7 @@ export const RunStateFactSchema = z.discriminatedUnion("kind", [
   AdmittedRunSchema,
   ClaimedRunSchema,
   z.strictObject({ kind: z.literal("step-started"), ...StepIdentity, name: z.string().min(1) }),
-  z.strictObject({ kind: z.literal("step-finished"), ...StepIdentity, outcome: SpanOutcomeWireSchema, notRunReason: SpanNotRunReasonSchema.nullable() }),
+  z.strictObject({ kind: z.literal("step-finished"), ...StepIdentity, outcome: SpanOutcomeWireSchema, notRunReason: TerminalNotRunReasonSchema.nullable() }),
 ]);
 export type RunStateFact = z.infer<typeof RunStateFactSchema>;
 export type RunAdmissionFact = z.infer<typeof AdmittedRunSchema>;

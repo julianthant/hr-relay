@@ -9,6 +9,10 @@ import {
   PositiveIntSchema,
   RunIdSchema,
 } from "../../rules/identity/ids.js";
+import { NotificationChannelSchema, NotificationReadStateSchema } from "./notification-vocabulary.js";
+import { NotificationSnoozeSchema } from "./notification-state.js";
+export { NotificationStateRequestSchema } from "./notification-state.js";
+
 
 export const NotificationTriggerSchema = z.enum([
   "failed",
@@ -30,18 +34,13 @@ const NotificationLinkSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("bulk-result"), bulkCommandId: CommandIdSchema }),
 ]);
 
-const NotificationSnoozeSchema = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("not-snoozed") }),
-  z.strictObject({ state: z.literal("snoozed"), until: IsoInstantSchema }),
-]);
-
 export const NotificationRecordSchema = z.strictObject({
   notificationId: NotificationIdSchema,
   actorId: ActorIdSchema,
   dedupeFingerprint: FingerprintSchema,
   trigger: NotificationTriggerSchema,
-  channel: z.enum(["ping", "inbox"]),
-  status: z.enum(["unread", "read"]),
+  channel: NotificationChannelSchema,
+  status: NotificationReadStateSchema,
   snooze: NotificationSnoozeSchema,
   title: z.string().min(1).max(160),
   summary: z.string().min(1).max(1_000),
@@ -110,16 +109,6 @@ export const NotificationFoldRequestSchema = z.strictObject({
   seenAt: IsoInstantSchema,
   title: z.string().min(1).max(160),
   summary: z.string().min(1).max(1_000),
-});
-
-export const NotificationStateRequestSchema = z.strictObject({
-  notificationId: NotificationIdSchema,
-  expectedVersion: PositiveIntSchema,
-  status: z.enum(["unread", "read"]),
-  snooze: NotificationSnoozeSchema,
-  /** Present only to clear the row; otherwise the row keeps its clearedAt. */
-  clearedAt: IsoInstantSchema.optional(),
-  updatedAt: IsoInstantSchema,
 });
 
 export const NotificationRecordOutcomeSchema = z.discriminatedUnion("state", [

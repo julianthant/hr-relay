@@ -7,6 +7,7 @@ import { RunLifecycleCommandRecordSchema } from "../../../rules/commands/command
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { ApplicationAdmissionRequestSchema, CanonicalPauseRequestSchema, CanonicalAcknowledgePauseRequestSchema, CanonicalCreateRunRequestSchema, CanonicalClaimNextRequestSchema, CanonicalTransitionRequestSchema, CanonicalRenewClaimRequestSchema, CanonicalWorkerTransitionRequestSchema, CanonicalFailureTerminalizeRequestSchema, CanonicalSuccessTerminalizeRequestSchema, CanonicalCancellationTerminalizeRequestSchema, CanonicalRequeueRequestSchema, CanonicalRetrySourceRequestSchema, CanonicalRecoverRunRequestSchema, CanonicalDeleteRequestSchema, CanonicalPurgeRequestSchema } from "./run-store-contracts.js";
+import { RunLifecycleOperationSchema } from "../../../models/run/lifecycle-command.js";
 
 const schemas = {
   "application-admission": ApplicationAdmissionRequestSchema,
@@ -24,7 +25,6 @@ const schemas = {
   delete:CanonicalDeleteRequestSchema,purge:CanonicalPurgeRequestSchema,
   "clear-history": RunHistoryCommandSchema,
 };
-const LifecycleOperationSchema = z.enum(["application-admission","pause","resume","acknowledge-pause","delegation-invocation","delegation-admission","delegation-settlement","delegation-refresh","delegation-retry","create","claim-next","transition","recover-crash","renew-claim","worker-transition","terminalize","requeue","retry","recover","delete","purge","clear-history"]);
 const CommandBindingSchema = z.object({ commandId: z.string() });
 const VersionFenceSourceSchema = z.object({ expectedVersion: z.number() });
 const ClaimSchema = z.object({ workerId: z.string(), claimGeneration: z.number() });
@@ -45,7 +45,7 @@ export function runLifecycleRequestFingerprint(operation: string, request: unkno
 export function validateNativeLifecycleRequest(input: unknown): void {
   const command = RunLifecycleCommandRecordSchema.parse(input);
   if (!Object.hasOwn(schemas,command.operation)) throw new Error("run-lifecycle-operation-unavailable");
-  const operation = LifecycleOperationSchema.parse(command.operation);
+  const operation = RunLifecycleOperationSchema.parse(command.operation);
   const parsed = schemas[operation].parse(command.request);
   const requestJson = canonicalJsonStringify(parsed);
   if (CommandBindingSchema.parse(parsed).commandId !== command.commandId

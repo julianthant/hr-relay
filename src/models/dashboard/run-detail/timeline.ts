@@ -9,10 +9,12 @@ import {
   TraceIdSchema,
 } from "../../../rules/identity/ids.js";
 import { TimelineCategoryKeySchema } from "../../workflow/presentation.js";
-import { SpanNotRunReasonSchema } from "../../events/types.js";
+
+import { RunStepStateSchema } from "../primitives.js";
+import { TerminalNotRunReasonSchema } from "../../run/lifecycle-vocabulary.js";
 
 /** The closed `not-run` reasons a conditional node can record — the SAME vocabulary the durable result uses; the timeline never invents a third value. */
-export const TimelineNotRunReasonSchema = SpanNotRunReasonSchema;
+export const TimelineNotRunReasonSchema = TerminalNotRunReasonSchema;
 
 /** How long ONE step took, or why that is not a number: the executor's own span measurement for the SAME `(attempt, spanPath)` identity, never a wall-clock reconstruction. */
 const TimelineDurationSchema = z.discriminatedUnion("state", [
@@ -52,7 +54,7 @@ export const TimelineEventWireSchema = z.strictObject({
   at: IsoInstantSchema,
   label: z.string().min(1),
     /* `skipped` is its own arm and is NOT a flavour of `cancelled`: a node whose `when` was false was never started by anyone. */
-  state: z.enum(["pending", "active", "done", "failed", "blocked", "cancelled", "skipped"]),
+  state: RunStepStateSchema,
     /* WHY a `skipped` step did not run, carried through from the executor's span rather than re-derived; absence stays explicit, never borrowing a plausible reason. */
   notRun: z.discriminatedUnion("state", [
     z.strictObject({ state: z.literal("absent"), reason: z.string().min(1) }),
@@ -70,7 +72,7 @@ export const TimelineEventWireSchema = z.strictObject({
   }
 });
 /** `replayed` is its own arm, and it is NOT a flavour of `pending`: a replayed node emits NO spans by design, so the fold had nothing to measure. */
-const TimelineStepStateSchema = z.enum(["pending", "active", "done", "failed", "blocked", "cancelled", "skipped", "replayed"]);
+const TimelineStepStateSchema = z.enum([...RunStepStateSchema.options, "replayed"]);
 
 /** WHERE a replayed step's stored fact came from — the checkpoint row's own identity, never a derived one, with the claim generation absent for a row that names none. */
 const TimelineReplaySourceSchema = z.strictObject({

@@ -4,6 +4,10 @@ import { EditableWorkbookWireSchema, WorkbookIdSchema } from "../../../models/da
 import { AssistantAcceptedTurnSchema, AssistantValueSourceSchema } from "../../../models/dashboard/assistant.js";
 import { ActorIdSchema, FingerprintSchema, IsoInstantSchema, PositiveIntSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
+import {
+  NotificationReadStateSchema,
+  SingleNotificationCommandKindSchema,
+} from "../../../models/notifications/notification-vocabulary.js";
 
 export const ASSISTANT_APPLIED_EDITS_TABLE = "assistant_applied_edits";
 
@@ -18,14 +22,14 @@ export const ASSISTANT_APPLIED_EDITS_STATEMENTS = [
 ];
 
 const SettingValue = z.union([z.strictObject({ set: JsonValueSchema }), z.strictObject({ clear: z.literal(true) })]);
-const NoticeValue = z.strictObject({ status: z.enum(["read", "unread"]),
+const NoticeValue = z.strictObject({ status: NotificationReadStateSchema,
   snooze: z.discriminatedUnion("state", [z.strictObject({ state: z.literal("not-snoozed") }),
     z.strictObject({ state: z.literal("snoozed"), until: IsoInstantSchema })]) });
 const WorkbookRevision = z.strictObject({ version: PositiveIntSchema, revision: PositiveIntSchema });
 const NonWorkbookEditDetails = [
   z.strictObject({ kind: z.literal("settings"), path: z.string().min(1), command: z.literal("apply-settings"),
     revision: PositiveIntSchema, prior: SettingValue, next: SettingValue }),
-  z.strictObject({ kind: z.literal("notifications"), notificationId: z.uuid(), command: z.enum(["notification-read", "notification-unread"]),
+  z.strictObject({ kind: z.literal("notifications"), notificationId: z.uuid(), command: SingleNotificationCommandKindSchema.extract(["notification-read", "notification-unread"]),
     revision: PositiveIntSchema, prior: NoticeValue, next: NoticeValue }),
 ] as const;
 const EditDetailsSchema = z.discriminatedUnion("kind", [
