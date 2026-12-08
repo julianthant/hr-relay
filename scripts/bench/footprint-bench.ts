@@ -252,17 +252,17 @@ export function dashboardDayUrl(origin: string, day: string): URL {
 async function readDashboard(page: Page, origin: string, target: { runId: string; day: string }): Promise<void> {
   const { CrossDateSearchPageSchema } = await import("../../src/models/dashboard/search.js");
   const { EditableSettingsWireSchema } = await import("../../src/models/dashboard/settings-editor.js");
-  const responseFor = (path: string, topics?: string) => page.waitForResponse(response => {
+  const responseFor = (path: string, parameter?: readonly [string, string]) => page.waitForResponse(response => {
     const url = new URL(response.url());
     return url.origin === origin && url.pathname === path && response.request().method() === "GET"
-      && (topics === undefined || url.searchParams.get("topics") === topics);
+      && (parameter === undefined || url.searchParams.get(parameter[0]) === parameter[1]);
   }).then(response => {
     if (!response.ok()) throw new Error("footprint-dashboard-read-http-failed");
     return response;
   });
   const open = async (url: URL, topics: string) => {
     await Promise.all([
-      responseFor("/events/v1", topics),
+      responseFor("/events/v1", ["topics", topics]),
       page.goto(url.href, { waitUntil: "domcontentloaded" }),
     ]);
   };
@@ -277,13 +277,16 @@ async function readDashboard(page: Page, origin: string, target: { runId: string
   await page.getByRole("region", { name: "Selected run logs" }).getByRole("button", { name: "Search logs", exact: true }).waitFor();
   process.stderr.write("Logs read verified\n");
 
-  const [search] = await Promise.all([
-    responseFor("/api/v1/search"),
-    page.getByRole("button", { name: "Search", exact: true }).press("Enter"),
-  ]);
-  CrossDateSearchPageSchema.parse(await search.json());
+  await page.getByRole("button", { name: "Search", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Search Relay" });
   await dialog.waitFor();
+  const [search] = await Promise.all([
+    responseFor("/api/v1/search", ["q", target.runId]),
+    dialog.getByRole("combobox", { name: "Search Relay" }).fill(target.runId),
+  ]);
+  if (!CrossDateSearchPageSchema.parse(await search.json()).results.some(result => result.runId === target.runId)) {
+    throw new Error("footprint-dashboard-search-target-missing");
+  }
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
   process.stderr.write("Search read verified\n");
@@ -604,7 +607,8 @@ if (entry !== undefined && pathToFileURL(entry).href === import.meta.url) {
     }
   } catch (error) {
     const ownError = error instanceof Error ? /^footprint-[\w-]+(?: \d+)?$/u.exec(error.message)?.[0] : undefined;
-    process.stderr.write(`${ownError ?? "footprint-benchmark-failed"}\n`);
+    const kind = error instanceof Error && /^(?:TimeoutError|ZodError|TypeError|SyntaxError)$/u.test(error.name) ? ` (${error.name})` : "";
+    process.stderr.write(`${ownError ?? "footprint-benchmark-failed"}${kind}\n`);
     process.exitCode = 1;
   }
 }

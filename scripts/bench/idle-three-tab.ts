@@ -156,13 +156,10 @@ async function measureTabs(session: BenchBrowserSession & { stateRoot: string },
   if (context.pages().length !== 3 || pages.some(page => page.isClosed() || page.url() !== `${origin}/`)) fail();
   const endLoad = loadavg()[0];
   const { pid, ...metrics } = measured;
-  const database = openReadOnlyDatabase(join(stateRoot, "state.db"), 250);
+  const database = openReadOnlyDatabase(join(stateRoot, "dashboard.db"), 250);
   try {
-    // The served store coalesces >200 ms diagnostics. Keep these alongside the complete >100 ms probe.
-    const table = database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='debug_events'").get() === undefined
-      ? "timeline_events" : "debug_events";
     const storeStalls = StallsSchema.parse(database.prepare(`SELECT count(*) AS count, coalesce(max(duration),0) AS longestMs,
-      coalesce(sum(duration),0) AS totalMs FROM (SELECT json_extract(payload_json,'$.payload.event.durationMs') AS duration FROM ${table}
+      coalesce(sum(duration),0) AS totalMs FROM (SELECT json_extract(payload_json,'$.payload.event.durationMs') AS duration FROM debug_events
       WHERE recorded_at BETWEEN ? AND ? AND json_extract(payload_json,'$.payload.event.pid')=?
       AND json_extract(payload_json,'$.payload.event.reason')='event-loop-stall') WHERE duration>?`)
       .get(metrics.start, metrics.end, pid, stallMs));
