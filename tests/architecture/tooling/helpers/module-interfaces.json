@@ -824,6 +824,7 @@
         "src/backend/app/composition/dashboard/read-lane-entry.ts",
         "src/backend/storage/sqlite/dashboard-read-lane.ts",
         "tests/support/fixtures/backend/dashboard-lane-build-refused.ts",
+        "tests/support/fixtures/backend/dashboard-lane-lazy-entry.ts",
         "tests/support/fixtures/backend/dashboard-lane-reads.ts",
         "tests/support/fixtures/backend/dashboard-lane-source-proof.ts",
         "tests/support/fixtures/backend/dashboard-lane-warm-reads.ts",
