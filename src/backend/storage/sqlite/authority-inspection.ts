@@ -313,7 +313,7 @@ export function inspectOpenDatabase(database: DatabaseSync, requireOperationalPr
     const observed = database.isTransaction ? startupImageDigest(database) : undefined;
     return observed?.state === "observed" ? observed.digest : undefined;
   }, verify: () => checkInspectionPragmas(database, requireOperationalPragmas),
-  inspect: () => inspectNativeAuthority(database, CURRENT_AUTHORITY_SCHEMA_VERSION, requireOperationalPragmas, false, workbookPayloads),
+  inspect: () => AuthorityCopyInspectionSchema.parse(inspectNativeAuthority(database, CURRENT_AUTHORITY_SCHEMA_VERSION, requireOperationalPragmas, false, workbookPayloads)),
   seed: () => { if (!workbookPayloads) captureProvedReadinessRows(database, createAuthorityFingerprint(), observer => authorityContentFingerprint(database, undefined, observer)); },
   }));
 }
