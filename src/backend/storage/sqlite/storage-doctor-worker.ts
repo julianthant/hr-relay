@@ -67,8 +67,9 @@ export async function inspectDoctorOffThread(input: ReadinessSnapshotRequest, si
     return reply;
   } finally {
     if (reusable !== undefined && idleWorker === undefined) { worker.unref(); idleWorker = reusable; }
-    else try { await worker.terminate(); }
-    catch (error) { throw retainAuthoritySourceClosure([error], { nativeResource: worker }); }
+    else await worker.terminate().catch((error: unknown) => {
+      throw retainAuthoritySourceClosure([error], { nativeResource: worker });
+    });
   }
 }
 
