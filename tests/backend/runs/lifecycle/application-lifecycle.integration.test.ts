@@ -323,3 +323,34 @@ it("withholds Pause all and quit while an active run's workflow is missing from 
     new Map([[current.envelope.runId, false], [retired.envelope.runId, true]]));
   assert.equal(lifecycle(() => true).quitUnavailable, undefined);
 });
+
+it("reads authority once for repeated polls and again after any authority change", async () => {
+  const f = await settingsFixture(); cleanups.push(f.close);
+  const run = f.create();
+  const activity = vi.spyOn(f.database.dashboard, "readApplicationActivity");
+  cleanups.push(() => activity.mockRestore());
+  const lifecycle = createApplicationLifecycle({ database: f.database, requestQuit() {}, onFailure: error => { throw error; } });
+  cleanups.push(lifecycle.dispose);
+  const first = lifecycle.snapshot();
+  assert.deepEqual(lifecycle.snapshot(), first);
+  assert.deepEqual(lifecycle.snapshot(), first);
+  assert.equal(activity.mock.calls.length, 1);
+  assert.equal(f.service.pause({ commandId: "a1000000-0000-4000-8000-000000000031", runId: run.envelope.runId, expectedVersion: run.version }).state, "applied");
+  assert.equal(lifecycle.snapshot().targets[0]?.pause?.state, "paused");
+  const afterChange = activity.mock.calls.length;
+  assert.ok(afterChange > 1);
+  lifecycle.snapshot();
+  assert.equal(activity.mock.calls.length, afterChange);
+});
+
+it("applies workflow registration at every poll over cached authority facts", async () => {
+  const f = await settingsFixture(); cleanups.push(f.close);
+  const run = f.create();
+  let registered = true;
+  const lifecycle = createApplicationLifecycle({ database: f.database, workflowRegistered: () => registered, requestQuit() {}, onFailure: error => { throw error; } });
+  cleanups.push(lifecycle.dispose);
+  assert.equal(lifecycle.snapshot().targets[0]?.pauseUnavailable, false);
+  registered = false;
+  const retired = lifecycle.snapshot();
+  assert.deepEqual([retired.targets[0]?.runId, retired.targets[0]?.pauseUnavailable, retired.quitUnavailable], [run.envelope.runId, true, true]);
+});
