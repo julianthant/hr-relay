@@ -77,6 +77,7 @@ describe("run evidence records reached through authority and withAuthorityTransa
     assert.ok(failure);
     assert.equal(failure.runId, RUN_ID);
     assert.deepEqual(database.authority.failures.listByRun(RUN_ID), [failure]);
+    assert.deepEqual(database.authority.failures.listByRuns([RUN_ID, OTHER_RUN_ID]), new Map([[RUN_ID, [failure]]]));
     assert.deepEqual(database.authority.failures.listByFingerprint(FAILURE_RECORD.fingerprint), [failure]);
     assert.equal(database.authority.failures.countByFingerprint(FAILURE_RECORD.fingerprint), 1);
     assert.deepEqual(database.withAuthorityTransaction(repositories => repositories.failures.listByRun(OTHER_RUN_ID)), []);

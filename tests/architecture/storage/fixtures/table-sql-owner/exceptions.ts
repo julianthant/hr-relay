@@ -1,7 +1,6 @@
 import { STOPPED_AUTHORITY_SQL } from "./stopped-authority-exceptions.js";
 
 const SQLITE = "src/backend/storage/sqlite/";
-
 export const SQLITE_BOUNDARY_PATHS = Object.freeze([
   "assistant-applied-edits.ts", "assistant-chains.ts", "assistant-attachments.ts", "assistant-authorization.ts",
   "assistant-effort-migration.ts", "assistant-grant-retirement.ts", "assistant-history.ts", "assistant-model-preference.ts",
@@ -19,10 +18,9 @@ export const SQLITE_BOUNDARY_PATHS = Object.freeze([
   "notification-publications.ts", "pre-build-run-deletion.ts", "worker-custody-migration.ts", "ocr-review.ts",
   "profile-local-databases.ts", "readonly-authority-snapshot.ts", "run-checkpoint-reads.ts", "run-record-row.ts", "run-search-index.ts",
   "run-settlement-row.ts", "run-state-facts.ts", "run-summaries.ts", "settings-activation.ts", "settings-storage.ts", "terminal-reopen-authority.ts",
-  "timeline-repository.ts", "transaction-selection.ts", "workbook-library-repository.ts", "workbook-migrations.ts",
-  "workbook-storage-shared.ts", "worker-slots.ts",
+  "timeline-repository.ts", "transaction-selection.ts", "workbook-library-repository.ts", "workbook-library-upgrade.ts",
+  "workbook-migrations.ts", "workbook-storage-shared.ts", "worker-slots.ts",
 ].map(file => SQLITE + file));
-
 export const EXTRA_SQL = {
   "src/backend/app/composition/profile-credential-inventory.ts": {
     reason: "Reads every registered predecessor or native table to assess protected credential retirement.",
@@ -104,7 +102,7 @@ export const EXTRA_SQL = {
     reason: "Reads and persists Duo ceremony leases and their settlement state.",
     tables: { auth_leases: 2 },
   },
-  [`${SQLITE}authority-repositories/evidence-receipts.ts`]: { reason: "Stores evidence receipts and run checkpoints and reads them back by run or source.", tables: { artifacts: 2, run_checkpoints: 1, run_receipts: 3, run_results: 1, runs: 1 } },
+  [`${SQLITE}authority-repositories/evidence-receipts.ts`]: { reason: "Stores evidence receipts and run checkpoints and reads them back by run or source.", tables: { artifacts: 2, run_checkpoints: 1, run_receipts: 4, run_results: 2, runs: 2 } },
   [`${SQLITE}authority-repositories/lifecycle-command-lookups.ts`]: { reason: "Batches a read snapshot's lifecycle commands for the journal's lookups.", tables: { commands: 1, history_command_order: 1, run_references: 1 } },
   [`${SQLITE}authority-repositories/lifecycle-journal.ts`]: { reason: "Journals run lifecycle commands and audits and answers their indexed lookups.", tables: { command_audits: 2, commands: 10 } },
   [`${SQLITE}authority-repositories/notifications.ts`]: {
@@ -116,10 +114,10 @@ export const EXTRA_SQL = {
     tables: { run_batches: 4 },
   },
   [`${SQLITE}authority-repositories/run-outcome-records.ts`]: {
-    reason: "Stores run outcomes: failures, results, settlements, dry-run and gate results, evidence and deleted runs.", tables: { deleted_runs: 1, dryrun_results: 2, gate_results: 1, run_evidence: 1, run_failures: 3, run_results: 2, runs: 1 } },
+    reason: "Stores run outcomes: failures, results, settlements, dry-run and gate results, evidence and deleted runs.", tables: { deleted_runs: 1, dryrun_results: 2, gate_results: 1, run_evidence: 1, run_failures: 4, run_results: 2, runs: 1 } },
   [`${SQLITE}authority-repositories/run-admission.ts`]: { reason: "Reads application admission holds for the enqueue that honours them.", tables: { commands: 2 } },
   [`${SQLITE}authority-repositories/run-claims.ts`]: { reason: "Selects queued runs for a worker claim and patches its temp claim routes from the change log.", tables: { authority_changes: 2, runs: 6 } },
-  [`${SQLITE}authority-repositories/run-queries.ts`]: { reason: "Reads and lists runs, builds the canonical run page, and deletes a run.", tables: { runs: 15, write_intents: 1 } },
+  [`${SQLITE}authority-repositories/run-queries.ts`]: { reason: "Reads and lists runs, builds the canonical run page, and deletes a run.", tables: { run_failures: 1, run_receipts: 1, runs: 16, write_intents: 1 } },
   [`${SQLITE}authority-repositories/run-rows.ts`]: { reason: "Writes run rows and reads the next item attempt and workflow run number.", tables: { deleted_runs: 2, runs: 3 } },
   [`${SQLITE}authority-repositories/start-plans.ts`]: { reason: "Persists start plans and reads them back for request replay.", tables: { run_requests: 2 } },
   [`${SQLITE}authority-repositories/worker-pools.ts`]: { reason: "Persists and lists worker pool configuration by workflow.", tables: { worker_pools: 3 } },
@@ -308,11 +306,13 @@ export const EXTRA_SQL = {
   [`${SQLITE}workbook-library-repository.ts`]: {
     reason: "Persists current workbook content and Sync evidence, and verifies retained workbook and run references during the stopped upgrade.",
     tables: {
-      run_requests: 1, runs: 2, workbook_creations: 4, workbook_library: 12, workbook_library_actions: 3,
+      run_requests: 1, runs: 1, workbook_creations: 4, workbook_library: 12, workbook_library_actions: 3,
       workbook_library_history: 3, workbook_library_snapshots: 2, workbook_library_state: 7, workbook_operations: 18,
       workbook_payloads: 6, workbook_types: 6, workflow_workbook_selections: 2,
     },
   },
+  [`${SQLITE}workbook-library-upgrade.ts`]: { reason: "Carries and verifies workbook content bound to nonterminal runs.",
+    tables: { runs: 1, workbook_library: 1, workbook_library_snapshots: 1, workbook_library_state: 1, workbook_payloads: 3, workbook_run_versions: 3 } },
   [`${SQLITE}workbook-migrations.ts`]: {
     reason: "Backfills workbook payload references and deletes derived change entries for the retired workbook tables.",
     tables: { authority_changes: 1 }, dynamic: "ff6ab1edb6327729594693c5cf55f829bbccd72a1cabe3c63ff6c7cd1ce3509d",

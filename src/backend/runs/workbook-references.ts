@@ -27,7 +27,7 @@ import { taskImplFingerprint } from "../../workflow-kit/fingerprints.js";
 import type { AuthorityRepositories } from "../storage/sqlite/authority-repositories.js";
 import { readRunCheckpoint } from "../storage/sqlite/run-continuation.js";
 import { WorkbookLibraryError } from "../workbooks/workbook-library-error.js";
-import { readRetainedWorkbookReference } from "../workbooks/workbook-library-service.js";
+import { readRetainedWorkbookReference } from "../workbooks/carried-run-references.js";
 
 export type Reference = RunWorkbookReference;
 
