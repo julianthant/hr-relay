@@ -62,6 +62,7 @@ type ServedAssistantOwner = {
   primary?: { error: unknown };
   failures: unknown[];
   finished: boolean;
+  built: boolean;
   readiness?: () => boolean;
   released?: Promise<void>;
 };
@@ -79,9 +80,9 @@ async function closeServedAssistant(owner: ServedAssistantOwner) {
 
 const releaseServedAssistant = (owner: ServedAssistantOwner) => owner.released ??= closeServedAssistant(owner);
 
-async function finishServedAssistant(owner: ServedAssistantOwner, setup: Promise<ServedAssistantFixture>) {
+async function finishServedAssistant(owner: ServedAssistantOwner, entry: Promise<ServedAssistantFixture>) {
   owner.finished = true;
-  await Promise.allSettled([setup]);
+  await Promise.allSettled([entry]);
   await releaseServedAssistant(owner);
   if (owner.failures.length > 0) throw new AggregateError(owner.failures, 'Assistant fixture failed to close');
 }
@@ -148,15 +149,16 @@ function assertNoPredecessor() {
 const storageHealthReported = ({ context }: ServedAssistantFixture) => StorageHealthConcernSchema.options.every(concern => concern === "outbox-stalled"
   || context.database.authority.notificationHealth.get(concern) !== undefined);
 
-async function runServedAssistant(owner: ServedAssistantOwner, fixture: ServedAssistantFixture, body: (fixture: ServedAssistantFixture) => Promise<void>) {
-  if (owner.finished) return;
-  await vi.waitFor(() => assert.ok(owner.readiness === undefined ? storageHealthReported(fixture) : owner.readiness()), { timeout: 30_000, interval: 50 });
-  await body(fixture);
+async function awaitServedAssistant(owner: ServedAssistantOwner, setup: Promise<ServedAssistantFixture>) {
+  const fixture = await setup;
+  owner.built = true;
+  await vi.waitFor(() => assert.ok(owner.finished || (owner.readiness === undefined ? storageHealthReported(fixture) : owner.readiness())), { timeout: 30_000, interval: 50 });
+  return fixture;
 }
 
-function throwServedAssistantFailures(owner: ServedAssistantOwner, ready: boolean, primary: { error: unknown } | undefined) {
+function throwServedAssistantFailures(owner: ServedAssistantOwner, primary: { error: unknown } | undefined) {
   if (primary === undefined && owner.failures.length === 0) return;
-  if (!ready && owner.failures.length === 0 && primary?.error instanceof Error) throw primary.error;
+  if (!owner.built && owner.failures.length === 0 && primary?.error instanceof Error) throw primary.error;
   throw new AggregateError(
     [...(primary === undefined ? [] : [primary.error]), ...owner.failures],
     'Composed assistant fixture failed', { cause: primary === undefined ? owner.failures[0] : primary.error });
@@ -167,17 +169,15 @@ export async function withServedAssistant(body: (fixture: ServedAssistantFixture
   preflightRunnerFactory: ComposeInput["preflightRunnerFactory"] = healthyRuntimePreflightRunners,
   beforeDashboard?: ServedAssistantSetup["beforeDashboard"]) {
   assertNoPredecessor();
-  const owner: ServedAssistantOwner = { unsettled: new Error('Predecessor assistant fixture is unsettled'), failures: [], finished: false };
+  const owner: ServedAssistantOwner = { unsettled: new Error('Predecessor assistant fixture is unsettled'), failures: [], finished: false, built: false };
   servedAssistantOwner = owner;
-  const setup = buildServedAssistant(owner, { workerProcess, preflightRunnerFactory, beforeDashboard });
-  onTestFinished(() => finishServedAssistant(owner, setup));
-  let ready = false;
+  const entry = awaitServedAssistant(owner, buildServedAssistant(owner, { workerProcess, preflightRunnerFactory, beforeDashboard }));
+  onTestFinished(() => finishServedAssistant(owner, entry));
   let primary: { error: unknown } | undefined;
   try {
-    const fixture = await setup;
-    ready = true;
-    await runServedAssistant(owner, fixture, body);
+    const fixture = await entry;
+    if (!owner.finished) await body(fixture);
   } catch (error) { primary = { error }; owner.primary = primary; }
   await releaseServedAssistant(owner);
-  throwServedAssistantFailures(owner, ready, primary);
+  throwServedAssistantFailures(owner, primary);
 }
