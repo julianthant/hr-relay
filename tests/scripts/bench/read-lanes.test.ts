@@ -74,7 +74,10 @@ it("distinguishes a missing G4 log panel from the requested run's refusal", () =
     .toThrow("read-lanes-g4-log-panel-unavailable state=refused code=DASHBOARD_READ_FAILED");
   expect(() => requireG4LogPanel({ state: "refused", code: "private value" }))
     .toThrow("read-lanes-g4-log-panel-unavailable state=refused code=invalid");
-  expect(() => requireG4LogPanel({ state: "available" })).not.toThrow();
+  expect(requireG4LogPanel({ state: "refused", code: "DASHBOARD_READ_FAILED", retryable: true })).toBe("retry");
+  expect(() => requireG4LogPanel({ state: "refused", code: "SCHEMA_INVALID", retryable: true }))
+    .toThrow("read-lanes-g4-log-panel-unavailable state=refused code=SCHEMA_INVALID");
+  expect(requireG4LogPanel({ state: "available" })).toBe("available");
 });
 
 it("reports the G4 worker log cause using only safe diagnostic detail", () => {
