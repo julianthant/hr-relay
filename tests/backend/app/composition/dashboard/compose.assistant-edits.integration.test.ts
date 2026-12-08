@@ -7,7 +7,7 @@ import { z } from "zod";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { it } from "vitest";
+import { it, onTestFinished } from "vitest";
 import { ASSISTANT_FAILURES } from "../../../../../src/models/dashboard/assistant.js";
 import { completedResponseStream } from "../../../../support/helpers/chatgpt-response-stream.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
@@ -353,4 +353,27 @@ it("finishes a case while its fixture release is in flight", async () => {
 it("starts the next case only after the in-flight release completed", async () => {
   assert.equal(inFlightReleaseCompleted, true);
   await withServedAssistant(() => Promise.resolve());
+});
+
+const pendingReadiness = { bodyRan: false, teardownStarted: false, readsDuringTeardown: 0 };
+
+it("finishes a case while its fixture readiness is pending", async () => {
+  await new Promise<void>((reached, failed) => {
+    void withServedAssistant(() => {
+      pendingReadiness.bodyRan = true;
+      return Promise.resolve();
+    }, undefined, undefined, (_context, _clock, replaceReadiness) => {
+      onTestFinished(() => { pendingReadiness.teardownStarted = true; });
+      replaceReadiness(() => {
+        if (!pendingReadiness.teardownStarted) { reached(); return false; }
+        pendingReadiness.readsDuringTeardown += 1;
+        return true;
+      });
+    }).catch(failed);
+  });
+});
+
+it("serves the next case after pending readiness without reading it again or running the abandoned body", async () => {
+  await withServedAssistant(() => Promise.resolve());
+  assert.deepEqual(pendingReadiness, { bodyRan: false, teardownStarted: true, readsDuringTeardown: 0 });
 });

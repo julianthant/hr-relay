@@ -62,6 +62,7 @@ type ServedAssistantOwner = {
   primary?: { error: unknown };
   failures: unknown[];
   finished: boolean;
+  readiness?: () => boolean;
   released?: Promise<void>;
 };
 let servedAssistantOwner: ServedAssistantOwner | undefined;
@@ -89,7 +90,7 @@ type ComposeInput = Parameters<typeof composeDashboardRuntime>[0];
 type ServedAssistantSetup = {
   workerProcess: ComposeInput["workerProcess"];
   preflightRunnerFactory: ComposeInput["preflightRunnerFactory"];
-  beforeDashboard: ((context: ServedAssistantFixture["context"], clock: ServedAssistantFixture["clock"]) => void) | undefined;
+  beforeDashboard: ((context: ServedAssistantFixture["context"], clock: ServedAssistantFixture["clock"], replaceReadiness: (probe: () => boolean) => void) => void) | undefined;
 };
 
 function routeExternalFetch(originalFetch: typeof fetch, transport: ServedAssistantFixture["transport"]) {
@@ -124,7 +125,7 @@ async function buildServedAssistant(owner: ServedAssistantOwner, setup: ServedAs
   assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("selected fixture required");
   const context = runtime.storage.selectedContext(active.token);
   const authorization = await context.account.signIn({ usePlan: true }); await transport.callback(authorization); await authorization.completion;
-  beforeDashboard?.(context, clock);
+  beforeDashboard?.(context, clock, probe => { owner.readiness = probe; });
   const { composed: dashboard, flushLogs, debugRecords } = await composeWithLogWriter(f, () => composeDashboardRuntime({ lifetimeLock: f.lifetime, admission: f.machine, profile: { runtime, token: active.token }, repoRoot: f.workspace,
     clock, isolation: rebuildRuntimeIsolation, env: {}, backendPortOverride: 0, frontendPortOverride: 0, preflightRunnerFactory, loopDelay: exactHttpFaultLoopDelay,
     ...(workerProcess === undefined ? {} : { workerProcess }) }));
@@ -144,10 +145,12 @@ function assertNoPredecessor() {
   throw new AggregateError([error], 'Predecessor assistant fixture remains unproved', { cause: error });
 }
 
+const storageHealthReported = ({ context }: ServedAssistantFixture) => StorageHealthConcernSchema.options.every(concern => concern === "outbox-stalled"
+  || context.database.authority.notificationHealth.get(concern) !== undefined);
+
 async function runServedAssistant(owner: ServedAssistantOwner, fixture: ServedAssistantFixture, body: (fixture: ServedAssistantFixture) => Promise<void>) {
   if (owner.finished) return;
-  await vi.waitFor(() => assert.ok(StorageHealthConcernSchema.options.every(concern => concern === "outbox-stalled"
-    || fixture.context.database.authority.notificationHealth.get(concern) !== undefined)), { timeout: 30_000, interval: 50 });
+  await vi.waitFor(() => assert.ok(owner.readiness === undefined ? storageHealthReported(fixture) : owner.readiness()), { timeout: 30_000, interval: 50 });
   await body(fixture);
 }
 
