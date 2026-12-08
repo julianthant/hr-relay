@@ -1,14 +1,11 @@
 import { default as assert } from "node:assert/strict";
 import { describe, it } from "vitest";
 import {
-  RunDelegationRefreshSchema,
-  RunLifecycleSchema,
-  RunOutcomeSchema,
-  delegationDependencyTransitionViolation,
-  runTransitionViolation,
-  type RunLifecycle,
+  RunDelegationRefreshSchema, RunLifecycleSchema, delegationDependencyTransitionViolation,
+  runTransitionViolation, type RunLifecycle,
 } from "../../../src/models/run/record.js";
 import { LATER, NOW, UUID_1, UUID_7 } from "../../support/fixtures/phase1c-contract-fixtures.js";
+import { RunOutcomeSchema } from "../../../src/models/run/lifecycle-vocabulary.js";
 
 const claim = { workerId: "person-lookup-worker-1", claimedAt: LATER, heartbeatAt: LATER };
 const targets: readonly RunLifecycle[] = [

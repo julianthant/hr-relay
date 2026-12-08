@@ -3,8 +3,8 @@ import { z } from "zod";
 import { NodeIdSchema, ScenarioIdSchema } from "../../rules/identity/ids.js";
 import type { NodeId } from "../../rules/identity/ids.js";
 import type { RuntimeFlowNode } from "../../models/workflow/graph.js";
+import { CoveragePointKindSchema } from "../../models/workflow/presentation-vocabulary.js";
 
-const CoveragePointKindSchema = z.enum(["branch-case", "gate", "delegation", "transaction"]);
 
 export const GraphCoveragePointSchema = z.strictObject({
   /** Stable, derived from the graph — `branch-case:mode-branch/write`. */

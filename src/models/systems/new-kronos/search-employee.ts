@@ -1,7 +1,7 @@
 /** ONE visit to the WFD Employee Search results panel, returning the whole useful surface; every non-resolved outcome is a distinct FAILURE, never one combined negative. */
 import { z } from "zod";
 import { EidSchema, taskId } from "../../../rules/identity/ids.js";
-import { NewKronosSearchCandidateSchema } from "../../ui/new-kronos-timecard.js";
+import { NewKronosSearchCandidateSchema, NewKronosSearchPanelContextSchema } from "../../ui/new-kronos-timecard.js";
 import { defineTaskContract } from "../../task/task-contract.js";
 
 export const SearchEmployeeOutputSchema = z.strictObject({
@@ -16,7 +16,7 @@ export const SearchEmployeeOutputSchema = z.strictObject({
   /** WFD's `Selected [N]` counter after the pick — the Go To enable proof. */
   selectedCount: z.number().int().positive(),
     /* Which context rendered the panel, recorded because it is a real, observed property of the visit. */
-  panelContext: z.enum(["portal-frame", "top-level"]),
+  panelContext: NewKronosSearchPanelContextSchema,
 });
 export type SearchEmployeeOutput = z.infer<typeof SearchEmployeeOutputSchema>;
 

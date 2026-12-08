@@ -10,6 +10,7 @@ import {
   StoppedDuoContinuityRowSchema as DuoContinuityRowSchema,
 } from "../../configuration/credential-conversion.js";
 import { fail } from "./control-files.js";
+import { SqliteCompanionSuffixSchema } from "../../../../models/storage/storage-status.js";
 
 export const ProfileErasureHeadSchema = z.lazy(() => z.strictObject({ profileId: z.uuid(), originOperationId: z.uuid(), head: CredentialErasureHeadSchema, credentialKey: CredentialKeyWitnessSchema.optional() }));
 const PriorRestoreFileBindingSchema = z.strictObject({ dev: z.number().int().nonnegative(), ino: z.number().int().nonnegative(),
@@ -17,7 +18,7 @@ const PriorRestoreFileBindingSchema = z.strictObject({ dev: z.number().int().non
 const CompletedRestoreCustodySchema = z.strictObject({ operationId: z.uuid(), profile: ProfileDatabaseBindingSchema,
   sourceGeneration: z.number().int().nonnegative(), outcome: z.enum(["unchanged", "replaced"]),
   suspect: z.strictObject({ relativePath: z.string().min(1), file: PriorRestoreFileBindingSchema }),
-  companions: z.array(z.strictObject({ suffix: z.enum(["-wal", "-shm"]), file: PriorRestoreFileBindingSchema })).max(2)
+  companions: z.array(z.strictObject({ suffix: SqliteCompanionSuffixSchema, file: PriorRestoreFileBindingSchema })).max(2)
     .refine(rows => new Set(rows.map(row => row.suffix)).size === rows.length),
 });
 export type CompletedRestoreCustody = z.infer<typeof CompletedRestoreCustodySchema>;

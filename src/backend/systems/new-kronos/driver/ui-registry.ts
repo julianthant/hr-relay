@@ -1,4 +1,3 @@
-
 import { z } from "zod";
 import { deepFreeze } from "../../../../rules/validation/immutability.js";
 import {
@@ -48,6 +47,7 @@ import {
   NEW_KRONOS_TIMECARD_SELECT_RANGE_BUTTON,
 } from "../../../../models/ui/new-kronos-timecard.js";
 import { PREFLIGHT_SCENARIO_MANIFESTS } from "../../../../models/trust/preflight-scenarios.js";
+import { UiObservationAuthoritySchema, UiObservationValueTypeSchema } from "../../../../models/ui/driver.js";
 
 const FIXTURE_EVIDENCE = "tests/support/fixtures/ui/new-kronos/timecard.fixture.json";
 const LIVE_EVIDENCE = "tests/support/fixtures/ui/new-kronos/timecard.live.json";
@@ -102,7 +102,7 @@ const NewKronosObservationRecipeSchema = z.strictObject({
   element: ElementIdSchema,
   /** WFD pads header text; every read trims. */
   trim: z.literal(true),
-  valueType: z.enum(["eid", "text"]),
+  valueType: UiObservationValueTypeSchema,
 });
 
 const ScreenDefinitionSchema = z.strictObject({
@@ -149,9 +149,9 @@ const ObservationDefinitionSchema = z.strictObject({
   label: z.string().min(1),
   searchTerms: z.array(z.string().min(1)).min(1),
   sensitivity: UiSensitivitySchema,
-  valueType: z.enum(["eid", "text"]),
+  valueType: UiObservationValueTypeSchema,
   read: NewKronosObservationRecipeSchema,
-  authoritativeFor: z.array(z.enum(["subject", "completion", "page-state"])).min(1),
+  authoritativeFor: z.array(UiObservationAuthoritySchema).min(1),
   verification: UiVerificationSchema,
 });
 

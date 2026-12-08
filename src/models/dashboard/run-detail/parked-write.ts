@@ -20,6 +20,7 @@ import { ContractFieldPathSchema } from "../../task/task-contract.js";
 import { ActionDescriptorWireSchema } from "../actions.js";
 import { refineDecisionActions } from "./decision-actions.js";
 import { NativeRunEventWireSchema } from "./timeline.js";
+import { WriteSubjectIdentifierKindSchema, WriteCompletionKindSchema } from "../../write-safety/write-resolution.js";
 
 /* ── the parked-write vocabulary, mirrored across the browser boundary ────── */
 
@@ -28,7 +29,7 @@ import { NativeRunEventWireSchema } from "./timeline.js";
 export const ParkedWriteSubjectEvidenceSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("person"),
-    identifierKind: z.enum(["eid", "kuali-id", "email"]),
+    identifierKind: WriteSubjectIdentifierKindSchema,
     bindingDigest: FingerprintSchema,
     displaySuffix: z.string().regex(/^[A-Za-z0-9*@._-]{2,32}$/),
   }),
@@ -104,7 +105,7 @@ export const ProofContractWireSchema = z.discriminatedUnion("state", [
     /** The commit contract the proof belongs to, for the operator's record. */
     commitTaskId: TaskIdSchema,
       /* How this write WOULD have proved itself unattended; context the operator needs, because `save-verify` means a reload read-back is the only landing proof. */
-    completionKind: z.enum(["receipt", "save-verify", "upload-verify"]),
+    completionKind: WriteCompletionKindSchema,
     /** Schema identity of the completion proof. */
     schemaHash: FingerprintSchema,
     fields: z.array(ProofFieldWireSchema).min(1),

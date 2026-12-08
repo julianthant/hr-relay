@@ -10,6 +10,7 @@ import {
   SeparationDateSchema,
   shiftMonths,
 } from "../time/separation-calendar.js";
+export const SeparationDeterminingLeaveSchema = z.enum(["sick", "holiday"]);
 
 export const SEPARATION_PLAN_REFUSAL_CODES = [
   /** The form carries no employee name; nothing downstream can search on one. */
@@ -63,8 +64,7 @@ const SeparationPlanResolutionSchema = z.discriminatedUnion("state", [
 ]);
 type SeparationPlanResolution = z.infer<typeof SeparationPlanResolutionSchema>;
 
-/** Where a reconciled date came from — the wording a Kuali comment names as its authority. */
-const SeparationDateSourceSchema = z.enum(["kronos-timesheet", "operator"]);
+export const SeparationDateSourceSchema = z.enum(["kronos-timesheet", "operator"]);
 type SeparationDateSource = z.infer<typeof SeparationDateSourceSchema>;
 
 export const ReconciledSeparationDatesSchema = z.strictObject({
@@ -85,7 +85,7 @@ export const ReconciledSeparationDatesSchema = z.strictObject({
   firstHolidayDate: SeparationDateSchema.nullable(),
   latestHolidayDate: SeparationDateSchema.nullable(),
     /* Which leave day, if any, MOVED the separation date past the last day worked; `null` when leave changed nothing, which is the ordinary case and is stated rather than inferred. */
-  separationDeterminingLeave: z.enum(["sick", "holiday"]).nullable(),
+  separationDeterminingLeave: SeparationDeterminingLeaveSchema.nullable(),
     /* Surface uncounted pay codes verbatim for operator review. */
   unclassifiedPayCodes: z.array(z.string().min(1)),
   /** The UCPath transaction's Initiator Comments, composed from the above. */

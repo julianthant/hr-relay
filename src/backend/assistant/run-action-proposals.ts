@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AssistantRunActionSchema } from "../../models/run/lifecycle-command.js";
 import type { AssistantProposalRow, AssistantReplyPart, AssistantRowResultSchema } from "../../models/dashboard/assistant.js";
 import type { RunRecord } from "../../models/run/record.js";
 import type { CommandEnvelopeSchema, CommandRequest } from "../../rules/commands/commands.js";
@@ -18,7 +19,7 @@ export type SaveDecisionReview =
 export type ReadSaveDecision = (runId: string, checkId: string | null) => SaveDecisionReview;
 
 export const runActionParameters = z.strictObject({ run: referenceSchema("R"),
-  action: z.enum(["pause", "resume", "cancel", "answer-save"]), check: referenceSchema("R").nullable() }).refine(
+  action: z.enum([...AssistantRunActionSchema.options, "answer-save"]), check: referenceSchema("R").nullable() }).refine(
   input => input.action === "answer-save" || input.check === null,
 );
 

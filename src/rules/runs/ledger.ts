@@ -13,7 +13,6 @@ import {
   WorkflowIdSchema,
   WriteIntentIdSchema,
 } from "../identity/ids.js";
-import { LedgerCompletionKindSchema, LedgerProofSourceSchema } from "./ledger-primitives.js";
 import { SchemaBoundCanonicalValueSchema } from "../../models/validation/schema-bound-value.js";
 import {
   IdempotencyKeySchema,
@@ -21,6 +20,11 @@ import {
   TransactionOutcomeSchema,
   deriveIdempotencyKeyDigest,
 } from "../write-safety/write-safety.js";
+import { RuntimeInstanceSchema } from "../../models/config/instance.js";
+import {
+  WriteCompletionKindSchema,
+  CommittedWriteProofSourceSchema,
+} from "../../models/write-safety/write-resolution.js";
 
 const OptionalSubjectEvidenceSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("absent") }),
@@ -41,15 +45,15 @@ export const LedgerEntryPayloadSchema = z.strictObject({
   writeIntentId: WriteIntentIdSchema,
   intentGeneration: PositiveIntSchema,
   proof: SchemaBoundCanonicalValueSchema,
-  completionKind: LedgerCompletionKindSchema,
-  proofSource: LedgerProofSourceSchema,
+  completionKind: WriteCompletionKindSchema,
+  proofSource: CommittedWriteProofSourceSchema,
   bindingProofDigest: FingerprintSchema,
   subject: OptionalSubjectEvidenceSchema,
   runId: RunIdSchema,
   traceId: TraceIdSchema,
   attempt: PositiveIntSchema,
   operator: ActorIdSchema,
-  instance: z.enum(["prod", "test"]),
+  instance: RuntimeInstanceSchema,
   configFingerprint: FingerprintSchema,
   dryRun: z.literal(false),
   fencedAt: IsoInstantSchema,

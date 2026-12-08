@@ -3,6 +3,8 @@ import { FingerprintSchema, IsoInstantSchema, PositiveIntSchema } from "../../..
 import { ASSISTANT_ATTACHMENTS_PER_SEND, AssistantAttachmentNameSchema } from "./attachments.js";
 import { DisplayText, FailureCode } from "./shared.js";
 
+import { AssistantMessageRoleSchema } from "../primitives.js";
+
 export const AssistantRequestSchema = z.strictObject({
   conversationId: z.uuid(), expectedRevision: z.number().int().positive(), messageId: z.uuid(),
   message: z.string().min(1).max(4000), subjectRef: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/u).optional(),
@@ -15,7 +17,7 @@ export const AssistantMessageKindSchema = z.enum(["turn", "answer", "proposal", 
 
 /** The served chat list and the open proposals waiting on the operator. */
 export const AssistantStoredMessageSchema = z.strictObject({
-  id: z.uuid(), ordinal: z.number().int().min(1), role: z.enum(["operator", "assistant"]), kind: AssistantMessageKindSchema,
+  id: z.uuid(), ordinal: z.number().int().min(1), role: AssistantMessageRoleSchema, kind: AssistantMessageKindSchema,
   text: DisplayText, delivery: AssistantDeliverySchema, code: FailureCode.nullable(), actionId: z.uuid().nullable(),
   attachments: z.array(z.strictObject({ id: z.uuid(), name: AssistantAttachmentNameSchema })).max(ASSISTANT_ATTACHMENTS_PER_SEND),
 });

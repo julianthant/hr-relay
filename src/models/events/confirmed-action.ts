@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DeclaredActionStateSchema } from "../workflow/operation-action-identity.js";
 import { DeclaredActionOccurrenceSchema } from "../../rules/workflow/task-provenance.js";
 import { BrowserSystemIdSchema, IsoInstantSchema, RunSessionIdSchema, TraceIdSchema, WorkerIdSchema } from "../../rules/identity/ids.js";
 
@@ -44,7 +45,7 @@ const EventBaseSchema = z.strictObject({
 export const ConfirmedActionEventSchema = z.discriminatedUnion("kind", [
   EventBaseSchema.extend({
     kind: z.literal("trace"),
-    state: z.enum(["started", "completed", "failed", "not-run"]),
+    state: DeclaredActionStateSchema.exclude(["confirmed"]),
     reason: z.string().min(1).optional(),
   }).superRefine((event, context) => {
     if (event.action.state !== event.state) context.addIssue({ code: "custom", path: ["state"], message: "trace state differs from action occurrence" });

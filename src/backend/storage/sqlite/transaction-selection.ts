@@ -4,8 +4,9 @@ import { TransactionHistorySelectionSchema, TransactionSelectionRecordSchema } f
 import { TimelineAppendSchema, TimelineEventRecordSchema } from "../../../models/events/timeline.js";
 import { ACTIVITY_CONFIRMATION_TIME_SQL } from "./migrations.js";
 import { BrowserSystemIdSchema } from "../../../rules/identity/ids.js";
+import { RuntimeInstanceSchema } from "../../../models/config/instance.js";
 
-const ActivityConfirmationCountSchema = z.strictObject({ system: BrowserSystemIdSchema, instance: z.enum(["prod", "test"]), count: z.number().int().positive() });
+const ActivityConfirmationCountSchema = z.strictObject({ system: BrowserSystemIdSchema, instance: RuntimeInstanceSchema, count: z.number().int().positive() });
 
 function confirmationTimeBounds(from: string, to: string): readonly [string | undefined, string | undefined] {
   const first = from === "0001-01-01" ? undefined : new Date(`${from}T00:00:00`).toISOString();

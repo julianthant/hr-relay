@@ -6,6 +6,8 @@ import { ProtectedSettingsPresenceEntriesSchema } from "../config/protected-sett
 import { DeletedRunOriginSchema } from "../run/deleted-run.js";
 import { CommandIdSchema, IsoInstantSchema, PositiveIntSchema, RunIdSchema, TraceIdSchema, WorkflowIdSchema } from "../../rules/identity/ids.js";
 
+export const SqliteCompanionSuffixSchema = z.enum(["-wal", "-shm"]);
+
 const NonNegativeIntSchema = z.number().int().nonnegative();
 const DiagnosticTextSchema = z.string().min(1);
 export const SafeFileNameSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/);

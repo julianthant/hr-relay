@@ -2,10 +2,12 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID, PositiveIntSchema, RunIdSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+import { AssistantRunActionSchema } from "../../../models/run/lifecycle-command.js";
+import { AssistantChainProgressSchema } from "../../../models/dashboard/assistant.js";
 
 export const ASSISTANT_CHAIN_SCHEMA_VERSION = 50;
 const MAX_STEPS = 5;
-const ChainStateSchema = z.enum(["running", "waiting-for-yes", "stopped", "failed", "done"]);
+const ChainStateSchema = z.enum([...AssistantChainProgressSchema.shape.state.options, "waiting-for-yes", "failed", "done"]);
 const StepKindSchema = z.enum(["read-only", "saving"]);
 const StepStateSchema = z.enum(["pending", ...ChainStateSchema.options]);
 const OperatorIdSchema = z.literal(LOCAL_OPERATOR_ACTOR_ID);
@@ -36,7 +38,7 @@ const ChainReferenceSchema = z.strictObject({
 export const AssistantChainTextSchema = z.array(z.union([z.string().min(1).max(500), ChainReferenceSchema])).min(1).max(20);
 const entries = z.array(AssistantChainTextSchema).min(1).max(20);
 const workflow = z.string().min(1).max(80);
-const action = z.enum(["pause", "resume", "cancel"]);
+const action = AssistantRunActionSchema;
 const RunActionFields = { kind: z.literal("action"), run: ChainReferenceSchema.safeExtend({ kind: z.literal("R") }) };
 export const AssistantChainOperationSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("lookup"), query: AssistantChainTextSchema }),
