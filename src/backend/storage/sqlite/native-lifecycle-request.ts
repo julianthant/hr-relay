@@ -7,7 +7,6 @@ import { RunLifecycleCommandRecordSchema } from "../../../rules/commands/command
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { ApplicationAdmissionRequestSchema, CanonicalPauseRequestSchema, CanonicalAcknowledgePauseRequestSchema, CanonicalCreateRunRequestSchema, CanonicalClaimNextRequestSchema, CanonicalTransitionRequestSchema, CanonicalRenewClaimRequestSchema, CanonicalWorkerTransitionRequestSchema, CanonicalFailureTerminalizeRequestSchema, CanonicalSuccessTerminalizeRequestSchema, CanonicalCancellationTerminalizeRequestSchema, CanonicalRequeueRequestSchema, CanonicalRetrySourceRequestSchema, CanonicalRecoverRunRequestSchema, CanonicalDeleteRequestSchema, CanonicalPurgeRequestSchema } from "./run-store-contracts.js";
-import { RunLifecycleOperationSchema } from "../../../models/run/lifecycle-command.js";
 
 const schemas = {
   "application-admission": ApplicationAdmissionRequestSchema,
@@ -43,9 +42,12 @@ export function runLifecycleRequestFingerprint(operation: string, request: unkno
   return fingerprintCanonicalRequest(operation, canonicalJsonStringify(request));
 }
 export function validateNativeLifecycleRequest(input: unknown): void {
-  const command = RunLifecycleCommandRecordSchema.parse(input);
+  validateDecodedNativeLifecycleRequest(RunLifecycleCommandRecordSchema.parse(input));
+}
+
+export function validateDecodedNativeLifecycleRequest(command: z.output<typeof RunLifecycleCommandRecordSchema>): void {
   if (!Object.hasOwn(schemas,command.operation)) throw new Error("run-lifecycle-operation-unavailable");
-  const operation = RunLifecycleOperationSchema.parse(command.operation);
+  const operation = command.operation;
   const parsed = schemas[operation].parse(command.request);
   const requestJson = canonicalJsonStringify(parsed);
   if (CommandBindingSchema.parse(parsed).commandId !== command.commandId

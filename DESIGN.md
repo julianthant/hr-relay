@@ -267,6 +267,10 @@ Compose the primitives exported by `ds/ui.tsx`. Change a shared variant at its o
 
 ### Dialogs
 
+Action rows keep the title and any one-line description at the left and the action vertically
+centered at the right. Keep help and decisions brief for staff who know the workflow. Add context
+when it changes what the operator should do.
+
 - Three widths only: `sm` 520px, `md` 560px, `lg` 880px. Pick one with `DialogContent size`; never
   override the width with a class (`ds/primitives/primitives-overlay.tsx`,
   `tests/architecture/dashboard/dashboard-consistency.test.ts`).
@@ -403,7 +407,7 @@ Settings navigation uses the workflow rail's row height, spacing, padding, and h
 General's Storage group Clear run history row uses the existing destructive dialog with Cancel focused first. Active runs disable it with a visible reason; uncertain results offer a result-only Check clear result for the original action. Not recorded requires a new destructive confirmation. The Run picker hides parent-only previews; Explorer keeps them available for inspection.
 Account (nav id `credentials`) uses existing ResultRow components for the signed-in profile name and per-word initials. Both are read-only; their values come from bootstrap actor.label.
 
-Log in, sign-up (Your details, UCPath login), Duo and ready share one 440px column whose left edge and title position never move; the stepper sits in the gutter left of the column. Fields carry no asterisk; an error is red text and a danger border; password reveal is the eye icon button everywhere. The Duo setup window is Relay's own (the Relay lockup and "Duo setup"), built from ds primitives, with one status per method (Not started, Waiting for Duo, Added) and one primary action per state. The Relay session actions are "Log in" and "Log out" everywhere.
+Log in, sign-up (Your details, UCPath login), Duo and ready share one 440px column whose left edge and title position never move; the stepper sits in the gutter left of the column. Fields carry no asterisk; an error is red text and a danger border; password reveal is the eye icon button everywhere. The Duo setup and Duo portal use owned tabs in one regular Chromium window with native tab chrome. The Duo setup window is Relay's own (the Relay lockup and "Duo setup"), built from ds primitives, with one status per method (Not started, Waiting for Duo, Added) and one primary action per state. The Relay session actions are "Log in" and "Log out" everywhere.
 
 ### Assistant panel, Sessions console and proposals
 
@@ -416,7 +420,7 @@ Browser captures stay inline as their own screenshot rows, with equal cards and 
 
 ### Card-level failures and toast rules
 
-`FailureNotice` is for surface-level failures (a list, page or panel that did not load) and keeps 8px above the assistant chat bar. A failure that belongs to one card or control shows inside that card instead: a small triangle and a short status in the card's own description, and the card's own Retry button in its button spot (the Settings ChatGPT card); no separate notice above or below it. Settings changes are optimistic: the new value shows at once, nothing greys out and no "Saving" text shows; a failure reverts the value and toasts.
+`FailureNotice` is for surface-level failures (a list, page or panel that did not load) and keeps 8px above the assistant chat bar. A failure that belongs to one card or control shows inside that card instead: a small triangle and a short status in the card's own description, and the card's own Retry button in its button spot (the Settings ChatGPT card); no separate notice above or below it. Settings changes are optimistic: the new value shows at once, nothing greys out and no "Saving" text shows; an acknowledged save toasts success, and a failure reverts the value and toasts.
 
 A one-off result (an action failed or was refused) dismisses itself. A state the operator must act on (unavailable storage, unread settings, a pending check) is `sticky`, stays until closed, and shows again whenever its surface mounts while the state still holds. A toast only notifies: a title and at most one short line under it, wrapped so the whole sentence reads, never a button or an X; clicking it (or Enter) dismisses it. The open Sessions panel's top always ends 8px below the stack (expanded or at rest), its cards scrolling in what is left; It names only a page or control that exists, in plain words ("Fix it under Checks in the Start run dialog."); the control lives on that surface. These stay inline: field validation beside its input, anything inside a dialog or drawer (toasts are inert while one is open; a terminal Run/Rerun Start refusal closes the dialog and shows one 6000 ms “Run not started” toast with its catalog sentence), confirmations that need two choices, empty states, and a failed step's decision in Logs.
 A text field (the searches, a dialog input, a secret input) shows focus as the caret plus its thin border one step brighter; it has no second ring. A dialog's own surface is a script focus target (`tabindex="-1"`), not a Tab stop, and the focus rule does not count it as a control.
@@ -452,6 +456,8 @@ Shared by every workflow's served Logs (`projectRunLogs`); display only, so evid
 - A page card shows the page name and its mode (Fill, Read) on the right. Its values sit in rows under it, or in one table when the page lists records.
 - A click is a plain line with the pointer icon: "Clicked Search". Never draw it as a button.
 - Every finished step ends with one outcome line in Explorer's words, with a check icon.
+- Reference spreadsheet comparisons and their review belong under the step that uses them. Show
+  each comparison once and keep reads without operator-facing results in the background.
 
 #### Decisions
 
@@ -569,7 +575,9 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
 - Spreadsheets tags and pins: + on the draft page and on every list row opens one tag menu: search the library's tags, check to add, type to create. A list row shows a pin where Download was, filled when pinned; Download lives in ⋯.
 - Spreadsheets mapping: a Columns side panel sits beside the grid. Its top control lists the worksheets with "matched of total" and a search; a fully matched worksheet shows no note. Below it every field shows its column and sample values; picking one marks and scrolls its column. "Use for all N worksheets" copies this worksheet's mapping to worksheets with the same headers.
 - Analytics: Runs is the one chart, stacked bars in the Done, Failed and Needs attention status colours, under five figures that double as its legend. Each Workflows row carries a thin result bar in the same colours; Messages and Proposed actions are small neutral lines. Counts and times in one row come from the same runs.
-- Notifications: items of the same kind and subject fold into one with a count and the latest time. Every item names its workflow and run and shows a relative time.
+- The bell opens Notifications in its own popover and leaves the workflow rail in place. Storage
+  notices keep their details in Notifications. Items of the same kind and subject fold into one with a count
+  and the latest time. Every item names its workflow and run and shows a relative time.
 
 ### Motion
 
@@ -624,7 +632,11 @@ From `src/dashboard/AGENTS.md`:
 - Don't add a mobile layout, touch styling or a phone test variant.
 - Do keep the specimen page (`kit.html`) importing only `ds/**` and `lib/**`.
 
-Composition, from the approved dashboard (`src/dashboard/MOCKS.md`):
+Use the approved dashboard mock (`design/dashboard-mock` at `2e7b5c243`) and subsequent
+operator-approved changes as the visual reference. Align conflicting gallery assertions and specs
+with that reference. Get operator approval for a change to the approved UI.
+
+Composition and gallery references are in [the dashboard gallery guide](src/dashboard/MOCKS.md):
 
 - Keep the specimen limited to `ds/**` and `lib/**`, with local fixture identities rather than workflow IDs.
 - Read each attempt as a complete surface; do not invent an automatic cross-attempt comparison.
