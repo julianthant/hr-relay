@@ -11,10 +11,12 @@ export async function withDeadline<T>(work: Promise<T>, ms = READBACK_READ_DEADL
   } finally { clearTimeout(timer); }
 }
 
+const pause = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
 export async function readBack<T>(read: () => Promise<T>, settled: (value: T) => boolean = () => true, waits = READBACK_WAITS_MS): Promise<T | undefined> {
   let last: T | undefined;
   for (const wait of waits) {
-    await new Promise(resolve => setTimeout(resolve, wait));
+    await pause(wait);
     try { last = await withDeadline(read()); } catch { continue; }
     if (settled(last)) return last;
   }
@@ -27,7 +29,7 @@ const transientRead = (error: unknown): boolean => error instanceof DashboardCli
 async function retriedRead<T>(read: () => Promise<T>, waits: readonly number[]): Promise<T> {
   let failure: unknown;
   for (const wait of waits) {
-    await new Promise(resolve => setTimeout(resolve, wait));
+    if (wait > 0) await pause(wait);
     try { return await read(); } catch (error) {
       if (!transientRead(error)) throw error;
       failure = error;
@@ -37,8 +39,12 @@ async function retriedRead<T>(read: () => Promise<T>, waits: readonly number[]):
 }
 
 export function readbackClient(client: DashboardClient, waits = READBACK_WAITS_MS): DashboardClient {
-  const retried = <Args extends unknown[], T>(read: (...args: Args) => Promise<T>) => (...args: Args) => retriedRead(() => read(...args), waits);
-  return { ...client, runDetail: retried(client.runDetail.bind(client)), runSection: retried(client.runSection.bind(client)), dashboardDay: retried(client.dashboardDay.bind(client)),
-    itemAttemptHistory: retried(client.itemAttemptHistory.bind(client)), applicationLifecycle: retried(client.applicationLifecycle.bind(client)),
-    resumeCommandResult: retried(client.resumeCommandResult.bind(client)) };
+  const retried = <T>(read: () => Promise<T>) => retriedRead(read, waits);
+  return { ...client,
+    runDetail: (...args) => retried(() => client.runDetail(...args)),
+    runSection: (...args) => retried(() => client.runSection(...args)),
+    dashboardDay: (...args) => retried(() => client.dashboardDay(...args)),
+    itemAttemptHistory: (...args) => retried(() => client.itemAttemptHistory(...args)),
+    applicationLifecycle: (...args) => retried(() => client.applicationLifecycle(...args)),
+    resumeCommandResult: (...args) => retried(() => client.resumeCommandResult(...args)) };
 }
