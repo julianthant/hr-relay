@@ -62,7 +62,7 @@ export function prepareDashboardEnvironment(input: DashboardComposeInput, custod
   if (machineAdmission.lifetime !== input.lifetimeLock) throw new Error("runtime-lifetime-admission-mismatch");
   const installation = machineAdmission.readInstallationContext();
   if (installation === undefined) throw new Error("profile-application-installation-required");
-  if (input.copySignin?.skipQueuedRestore) assertDisposableReplayWorkspace(installation.workspace);
+  const replayWorkspace = input.copySignin?.skipQueuedRestore ? assertDisposableReplayWorkspace(installation.workspace) : undefined;
   const profile = input.profile;
   if (profile === undefined) throw new Error("PROFILE_AUTHORITY_UNAVAILABLE");
   profile.runtime.storage.assertMachineOwner(machineAdmission);
@@ -77,7 +77,7 @@ export function prepareDashboardEnvironment(input: DashboardComposeInput, custod
     JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")),
   ).version;
   const frontend = DashboardFrontendModeSchema.default("vite-dev").parse(input.frontend);
-  return { requireProducerClosure, requiredClosure, env, clock, ids, repoRoot, machineAdmission, profile, assertCurrent, selected, stateRoot, artifactRoot, runtimeStoragePair, appVersion, frontend };
+  return { requireProducerClosure, requiredClosure, env, clock, ids, repoRoot, machineAdmission, profile, assertCurrent, selected, stateRoot, artifactRoot, runtimeStoragePair, appVersion, frontend, replayWorkspace };
 }
 
 type DashboardEnvironment = ReturnType<typeof prepareDashboardEnvironment>;
@@ -124,7 +124,7 @@ export interface DashboardRuntimeResources extends Pick<DashboardEnvironment,
 }
 
 export function prepareDashboardRuntime(input: DashboardComposeInput, startupCleanups: StartupCleanup[], custody: StartupCustody, environment: ReturnType<typeof prepareDashboardEnvironment>, staticBundle: Awaited<ReturnType<typeof openStaticBundle>> | undefined, wakeForWork: (workflowId: string) => void): DashboardRuntimeResources {
-  const { requireProducerClosure, requiredClosure, env, clock, ids, repoRoot, machineAdmission, profile, assertCurrent, selected, stateRoot, artifactRoot, runtimeStoragePair, appVersion, frontend } = environment;
+  const { requireProducerClosure, requiredClosure, env, clock, ids, repoRoot, machineAdmission, profile, assertCurrent, selected, stateRoot, artifactRoot, runtimeStoragePair, appVersion, frontend, replayWorkspace } = environment;
   const hostFacts = hostConfigFacts(env);
   let databaseClosed = true;
   startupCleanups.push(() => {
@@ -286,7 +286,7 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     if (error instanceof AuthoritySourceClosureUnprovedError) custody.failedClosures.push(error);
     throw error;
   }
-  if (input.copySignin?.skipQueuedRestore) holdDisposableReplayQueue(machineAdmission.readInstallationContext()?.workspace, database, lifecycle);
+  holdDisposableReplayQueue(replayWorkspace, database, lifecycle);
   profile.runtime.activity.registerCommandActivity(profile.token, startSettingsKeepAwake({ database, debugEvents }));
   const { backfillGapNotifier, inbox: notificationInbox, observer: notificationObserver } = createTrustNotifications({
     admission, database, clock, ids, reader: lifecycle, readLanes, stateRoot, sampleLogWriterState: logWriter.sampleStateVersion,
