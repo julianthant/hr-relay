@@ -14,6 +14,17 @@ import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/a
 const world = createRunRecordServiceTestWorld();
 afterEach(async () => { await world.cleanup(); vi.restoreAllMocks(); });
 
+it("settles an interrupted run without reading the backup and artifact inventory", async () => {
+  const f = await world.interruptedFixture();
+  vi.spyOn(f.database.custody, "readProfileResourceCustody").mockImplementation(() => {
+    throw new Error("backup and artifact inventory must not be read during crash recovery");
+  });
+  reconcileStartupCrash({ ...f, lifecycle: f.service });
+  const run = f.database.authority.runs.get(f.run.envelope.runId);
+  assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
+  assert.equal(f.database.authority.failures.listByRun(f.run.envelope.runId)[0]?.code, "RUN_INTERRUPTED_BY_CRASH");
+});
+
 it("cancels only previous-local-day pristine queues, records notifications, and repeats without effects", async () => {
   const f = await world.fixture(), lock = f.lifetime;
   const reconcile = () => reconcileStartupCrash({ ...f, lifecycle: f.service, lock });
