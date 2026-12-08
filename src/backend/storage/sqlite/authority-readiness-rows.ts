@@ -33,10 +33,12 @@ const SPAN_INPUT_TABLES = [
 const RowKeySchema = z.array(z.union([z.string(), z.number()]));
 const DigestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
 const RowEvidenceSchema = z.strictObject({ digest: DigestSchema, startCommand: z.boolean() });
+const RowProofSchema = z.map(z.string(), RowEvidenceSchema);
 const ContentProofSchema = z.strictObject({
   tables: z.map(z.string(), DigestSchema),
-  rows: z.map(z.string(), RowEvidenceSchema).refine(rows => rows.size <= MAX_PROOF_ROWS),
-});
+  rows: RowProofSchema,
+  commands: RowProofSchema,
+}).refine(({ rows, commands }) => rows.size + commands.size <= MAX_PROOF_ROWS);
 export const ReadinessRowsSchema = z.strictObject({
   position: z.strictObject({ cursor: z.int().nonnegative(), schemaCookie: z.int().nonnegative(), singleton: SingletonImageSchema.strict() }),
   content: ContentProofSchema,
@@ -76,13 +78,13 @@ export function createAuthorityFingerprint() {
   };
 }
 
-export function withReadinessRows<T extends object>({ token, startup, ownedPath, operations }:
-  Readonly<{ token: string | null | undefined; startup?: ReadinessRows; ownedPath?: string; operations: ReadinessOperations }>,
+export function withReadinessRows<T extends object>({ token, startup, ownedPath, preserved, operations }:
+  Readonly<{ token: string | null | undefined; startup?: ReadinessRows; ownedPath?: string; preserved?: readonly string[]; operations: ReadinessOperations }>,
   inspect: () => T, accept: (report: T) => boolean): T & { proofToken?: string } {
-  if (token === undefined) return withReadinessOwnedImage(ownedPath, inspect);
+  if (token === undefined) return withReadinessOwnedImage(ownedPath, preserved, inspect);
   const previous = retained !== undefined && retained.token === token ? retained : undefined;
   const state: ProofScope = { operations, startup, prior: previous === undefined ? startup : previous.rows, priorImage: previous?.image, priorSpan: previous?.span };
-  const report = scope.run(state, () => withReadinessOwnedImage(ownedPath, inspect));
+  const report = scope.run(state, () => withReadinessOwnedImage(ownedPath, preserved, inspect));
   if (((state.next ?? state.nextImage) === undefined) || !accept(report)) return report;
   const proofToken = randomUUID();
   retained = { token: proofToken, rows: state.next ?? undefined, image: state.nextImage, span: state.nextSpan };
@@ -148,10 +150,10 @@ function readPosition(database: AuthorityImage, { baseline }: ReadinessOperation
 
 const rowId = (table: string, rowKey: readonly (number | string)[]): string => `${table}\0${JSON.stringify(rowKey)}`;
 
-function collectContent(fingerprint: ReadinessFingerprint) {
-  const tables = new Map<string, string>(), rows = new Map<string, RowEvidence>();
+function collectContent(fingerprint: ReadinessFingerprint, provedCommands?: ContentProof["commands"]) {
+  const tables = new Map<string, string>(), rows = new Map<string, RowEvidence>(), commands = provedCommands ?? new Map<string, RowEvidence>();
   let stable: { table: string; digest: ReturnType<typeof createHash> } | undefined;
-  let scoped: { table: string; key: readonly string[] } | undefined;
+  let scoped: { table: string; key: readonly string[]; entries: ContentProof["rows"] } | undefined;
   const flush = () => {
     if (stable !== undefined) tables.set(stable.table, stable.digest.digest("hex"));
   };
@@ -162,23 +164,24 @@ function collectContent(fingerprint: ReadinessFingerprint) {
         stable = undefined;
         scoped = undefined;
         fingerprint.table(table);
-        if (SCOPED_TABLES.has(table) || table === "commands") scoped = { table, key: currentRowKey(AuthorityTableNameSchema.parse(table)) };
+        const entries = table === "commands" ? (provedCommands === undefined ? commands : undefined) : SCOPED_TABLES.has(table) ? rows : undefined;
+        if (entries !== undefined) scoped = { table, key: currentRowKey(AuthorityTableNameSchema.parse(table)), entries };
         if (table === "commands" || (scoped === undefined && table !== "database_states")) stable = { table, digest: createHash("sha256") };
       },
       row(row: Record<string, unknown>): string {
         const encoded = fingerprint.row(row);
         stable?.digest.update(encoded);
-        if (scoped !== undefined && rows.size <= MAX_PROOF_ROWS) {
+        if (scoped !== undefined && rows.size + commands.size <= MAX_PROOF_ROWS) {
           const id = rowId(scoped.table, RowKeySchema.parse(scoped.key.map(column => row[column])));
-          if (rows.has(id)) throw new Error("authority-readiness-duplicate-row-key");
-          rows.set(id, { digest: hash("sha256", encoded), startCommand: scoped.table === "commands" && row.family === "start" });
+          if (scoped.entries.has(id)) throw new Error("authority-readiness-duplicate-row-key");
+          scoped.entries.set(id, { digest: hash("sha256", encoded), startCommand: scoped.table === "commands" && row.family === "start" });
         }
         return encoded;
       },
     },
     finish(): ContentProof | undefined {
       flush();
-      return rows.size > MAX_PROOF_ROWS ? undefined : { tables, rows };
+      return rows.size + commands.size > MAX_PROOF_ROWS ? undefined : { tables, rows, commands };
     },
   };
 }
@@ -200,18 +203,24 @@ function validatesNewRow(entry: ChangeEntry | undefined, row: RowEvidence): bool
     && (entry.table !== "commands" || (entry.op === "insert" && row.startCommand));
 }
 
-function changesCoverRows(prior: ContentProof, next: ContentProof, entries: readonly ChangeEntry[]): boolean {
-  for (const [table, digest] of prior.tables) if (table !== "commands" && digest !== next.tables.get(table)) return false;
-  const logged = new Map(entries.map(entry => [rowId(entry.table, entry.rowKey), entry]));
-  for (const [id, row] of prior.rows) {
-    if (row.digest === next.rows.get(id)?.digest) continue;
+function coversRowChanges(prior: ContentProof["rows"], next: ContentProof["rows"], logged: ReadonlyMap<string, ChangeEntry>): boolean {
+  for (const [id, row] of prior) {
+    if (row.digest === next.get(id)?.digest) continue;
     if (id.startsWith("commands\0") || id.startsWith("settings_snapshots\0") || !logged.has(id)) return false;
   }
-  for (const [id, row] of next.rows) {
-    if (row.digest === prior.rows.get(id)?.digest) continue;
+  for (const [id, row] of next) {
+    if (row.digest === prior.get(id)?.digest) continue;
     if (!validatesNewRow(logged.get(id), row)) return false;
   }
   return true;
+}
+
+function changesCoverRows(prior: ContentProof, next: ContentProof, entries: readonly ChangeEntry[]): boolean {
+  for (const [table, digest] of prior.tables) if (table !== "commands" && digest !== next.tables.get(table)) return false;
+  const logged = new Map(entries.map(entry => [rowId(entry.table, entry.rowKey), entry]));
+  const commandsMatch = prior.tables.get("commands") === next.tables.get("commands");
+  return (commandsMatch || prior.commands !== next.commands && coversRowChanges(prior.commands, next.commands, logged))
+    && coversRowChanges(prior.rows, next.rows, logged);
 }
 
 export function validateReadinessRows(database: AuthorityImage, fingerprint: ReadinessFingerprint,
@@ -219,16 +228,20 @@ export function validateReadinessRows(database: AuthorityImage, fingerprint: Rea
   const state = scope.getStore();
   if (state === undefined || workbookPayloads && state.captureOnly !== true) return false;
   const position = readPosition(database, state.operations), entries = loggedChanges(database, state, position);
-  const collector = collectContent(fingerprint);
+  const provedCommands = entries?.every(entry => entry.table !== "commands") ? state.prior?.content.commands : undefined;
+  const collector = collectContent(fingerprint, provedCommands);
   if (entries === undefined) full(collector.fingerprint);
   else scan(collector.fingerprint);
-  const content = collector.finish();
+  let content = collector.finish();
   if (entries !== undefined) {
     if (state.prior !== undefined && content !== undefined && changesCoverRows(state.prior.content, content, entries)) {
       const touchesSettings = entries.some(entry => entry.table === "settings" || entry.table === "settings_snapshots");
       state.operations.validate(database, entries, touchesSettings ? ["family:settings"] : []);
       state.projectionInputsUnchanged = entries.every(entry => PROJECTION_NEUTRAL_TABLES.has(entry.table));
-    } else full();
+    } else {
+      full();
+      if (provedCommands !== undefined) content = undefined;
+    }
   }
   state.next = content === undefined ? null : { position, content };
   return true;

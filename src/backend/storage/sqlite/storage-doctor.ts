@@ -173,7 +173,7 @@ function probeDoctorAuthority(read: () => AuthorityCopyInspection) {
 
 export function inspectReadinessSnapshot({ path, preserved, busyTimeoutMs, startupProof, proofToken, startupRows, pointInTime }: ReadinessSnapshotRequest) {
   const operations = { baseline: changeLogBaseline, changes: readAuthorityChanges, validate: validateAuthorityChanges };
-  return withReadinessRows({ token: proofToken, startup: startupRows, ownedPath: pointInTime ? path : undefined, operations }, () => {
+  return withReadinessRows({ token: proofToken, startup: startupRows, ownedPath: pointInTime ? path : undefined, preserved, operations }, () => {
     let inspectedImage: string | undefined;
     const { authorityInspection, authorityCause } = probeDoctorAuthority(() => inspectExistingDatabaseReadOnly(path, busyTimeoutMs, false,
       { startupProof, onInspectedImage: location => { inspectedImage = location; } }));

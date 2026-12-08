@@ -13,7 +13,7 @@ export class AuthoritySourceChangedError extends Error {
 export const readonlyAuthorityCopyPrefix = runtimeProfile === "production" ? "relay-readonly-authority-pid" : `relay-${runtimeProfile}-readonly-authority-pid`;
 
 type BorrowedImage = Readonly<{ path: string; assertUnchanged(): void; dispose(): void }>;
-const borrowedImage = new AsyncLocalStorage<BorrowedImage>();
+const borrowedImages = new AsyncLocalStorage<ReadonlyMap<string, BorrowedImage>>();
 const companionSuffixes = ["-wal", "-shm", "-journal"] as const;
 const stat = (path: string) => lstatSync(path, { bigint: true, throwIfNoEntry: false });
 
@@ -32,14 +32,17 @@ function safeReaderCompanions(path: string): boolean {
   });
 }
 
-function pinOwnedImage(path: string): BorrowedImage {
+function pinOwnedImage(path: string, preserved: boolean): BorrowedImage | undefined {
   const directory = dirname(path);
   const ownerPrefix = `${readonlyAuthorityCopyPrefix}${process.pid}-`;
   if (basename(path) !== "authority.sqlite" || dirname(directory) !== realpathSync(tmpdir())
     || !basename(directory).startsWith(ownerPrefix))
     throw new Error("authority-readiness-image-not-private");
   const owner = statDirectory(directory, "authority readiness image", 0o700);
-  if (companionSuffixes.some(suffix => stat(path + suffix) !== undefined)) throw new AuthoritySourceChangedError();
+  const wal = stat(path + "-wal");
+  if (preserved && wal !== undefined && wal.size > 0n) return undefined;
+  if ((!preserved && wal !== undefined) || stat(path + "-shm") !== undefined || stat(path + "-journal") !== undefined
+    || !safeReaderCompanions(path)) throw new AuthoritySourceChangedError();
   const identity = privateImageIdentity(path);
   return Object.freeze({ path, dispose() {}, assertUnchanged() {
     if (!sameDirectory(statDirectory(directory, "authority readiness image", 0o700), owner)
@@ -48,18 +51,23 @@ function pinOwnedImage(path: string): BorrowedImage {
 }
 
 export function readinessOwnedImage(path: string): BorrowedImage | undefined {
-  const image = borrowedImage.getStore();
-  if (image?.path !== path) return undefined;
-  image.assertUnchanged();
+  const image = borrowedImages.getStore()?.get(path);
+  image?.assertUnchanged();
   return image;
 }
 
-export function withReadinessOwnedImage<T>(path: string | undefined, work: () => T): T {
+export function withReadinessOwnedImage<T>(path: string | undefined, preserved: readonly string[] | undefined, work: () => T): T {
   return withOperationProof(() => {
     if (path === undefined) return work();
-    const image = pinOwnedImage(path);
-    const result = borrowedImage.run(image, work);
-    image.assertUnchanged();
+    const image = pinOwnedImage(path, false);
+    if (image === undefined) throw new Error("authority-readiness-owner-image-unavailable");
+    const images = new Map([[path, image]]);
+    for (const candidate of preserved ?? []) {
+      const copy = pinOwnedImage(candidate, true);
+      if (copy !== undefined) images.set(candidate, copy);
+    }
+    const result = borrowedImages.run(images, work);
+    for (const value of images.values()) value.assertUnchanged();
     return result;
   });
 }

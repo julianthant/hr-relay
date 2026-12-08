@@ -25,7 +25,15 @@ import { COMMAND_FIXTURES, CONFIG_SNAPSHOT, LATER, UUID_1, UUID_2, UUID_3 } from
 import { QUEUED_RUN, START_PLAN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 
 const hooks = vi.hoisted(() => ({ offThread: undefined as ((run: () => Promise<unknown>) => Promise<unknown>) | undefined, beforePresence: undefined as (() => void) | undefined, inspectImage: undefined as (() => void) | undefined,
-  rowScans: 0, referenceScans: 0, spanReads: 0, requests: [] as ReadinessSnapshotRequest[], inspectedPath: undefined as string | undefined }));
+  rowScans: 0, referenceScans: 0, spanReads: 0, requests: [] as ReadinessSnapshotRequest[],
+  inspectedPath: undefined as string | undefined, copiedImages: [] as string[] }));
+vi.mock("../../../../src/backend/storage/sqlite/readonly-authority-copy.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../../../src/backend/storage/sqlite/readonly-authority-copy.js")>();
+  return { ...actual, copyAuthorityFilesSync: (...args: Parameters<typeof actual.copyAuthorityFilesSync>) => {
+    hooks.copiedImages.push(...args[0].sources.map(source => source.path));
+    return actual.copyAuthorityFilesSync(...args);
+  } };
+});
 vi.mock("../../../../src/backend/storage/sqlite/authority-stored-rows.js", async importOriginal => {
   const actual = await importOriginal<typeof import("../../../../src/backend/storage/sqlite/authority-stored-rows.js")>();
   return { ...actual, assertRunReferences: (...args: Parameters<typeof actual.assertRunReferences>) => {
@@ -70,7 +78,7 @@ const cleanups: (() => void | Promise<void>)[] = [];
 
 afterEach(async () => {
   hooks.offThread = undefined; hooks.beforePresence = undefined; hooks.inspectImage = undefined; hooks.rowScans = 0; hooks.referenceScans = 0;
-  hooks.spanReads = 0; hooks.requests = []; hooks.inspectedPath = undefined;
+  hooks.spanReads = 0; hooks.requests = []; hooks.inspectedPath = undefined; hooks.copiedImages = [];
   for (const cleanup of cleanups.reverse()) await cleanup();
   cleanups.length = 0;
 });
@@ -235,16 +243,24 @@ describe("live readiness with an attached owner", () => {
     assert.equal(existsSync(`${suspect}-shm`), false);
   });
 
-  it("opens the host-owned image in place and releases it after the inspection", async () => {
+  it("opens host-owned images in place and releases them after inspection", async () => {
     const f = await fixture();
+    const suspect = preserveAuthority(f);
+    writeFileSync(`${suspect}-wal`, "", { mode: 0o600 });
     hooks.offThread = async () => ({ kind: "result", evidence: inspectReadinessSnapshot(lastRequest()) });
     const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup);
     const observation = await runner.run(CONTEXT);
     assert.equal(observation.state, "healthy", observation.summary);
-    const { path, pointInTime } = lastRequest();
+    const { path, pointInTime, preserved } = lastRequest();
     assert.equal(pointInTime, true);
     assert.equal(hooks.inspectedPath, path);
     assert.equal(existsSync(dirname(path)), false);
+    assert.equal(preserved?.length, 1);
+    for (const image of preserved ?? []) {
+      assert.equal(hooks.copiedImages.includes(image), false);
+      assert.equal(existsSync(dirname(image)), false);
+    }
+    assert.equal(existsSync(`${suspect}-shm`), false);
     assert.throws(() => inspectReadinessSnapshot({ path: f.options.authorityPath, busyTimeoutMs: 100, pointInTime: true }),
       /authority-readiness-image-not-private/u);
   });

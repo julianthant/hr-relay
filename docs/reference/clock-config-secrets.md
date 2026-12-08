@@ -998,9 +998,10 @@ Delegation join spans use the matching step facts written under that claim. Othe
 after the refresh stay flagged. The next run end must match the next retained settlement,
 including its worker and failure, and a run end without a claim needs the applied cancellation
 audit. Start readiness reads refresh evidence only when a native event follows a terminal
-span. On the live path, the worker reads the writer's private image in place after authenticating
-its file and directory identity. The main process checks live source custody and releases the
-image after the worker settles. The worker matches the image against a verified byte digest
+span. On the live path, the worker reads the writer's private image and eligible preserved copies
+without copying them again. It authenticates the file and directory identity and keeps the
+independent copy path for a preserved database with a nonempty WAL. The main process checks
+live source custody and releases the images after the worker settles. The worker matches the current image against a verified byte digest
 from the writer or the last accepted readiness inspection. For changed images it compares content
 with rows verified at startup or by the worker. Row reuse requires a contiguous change-log interval
 and a proved validation scope for every changed row. A gap, schema change, or change outside that
