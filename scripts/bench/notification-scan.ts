@@ -1,13 +1,12 @@
-import { mkdtempSync, realpathSync } from "node:fs";
-import { availableParallelism, loadavg, tmpdir } from "node:os";
+import { availableParallelism, loadavg } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { isMainThread } from "node:worker_threads";
 import { z } from "zod";
+import { runReadBenchOnClone } from "./profile-clone.js";
 import type { RuntimeAdmission } from "../../src/backend/storage/admission/admission.js";
 import type { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
-import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
 import type { DashboardReadLanes } from "../../src/backend/storage/sqlite/dashboard-read-host.js";
@@ -147,21 +146,14 @@ export async function measureNotificationScan(admission: RuntimeAdmission, datab
   return { gate: "G2-4", passed, scanLimitMs: SCAN_LIMIT_MS, counts, samples };
 }
 
-const CLONE_PREFIX = "relay-notification-scan-";
-
-async function measureProfileClone(workspace: string, lockPort: number, runs: number) {
-  const [{ acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { createCredentialStore }, { AuthorityDatabase }, { rebaseCloneSettings },
-    { hostConfigFacts }, { hostAwareResolutionEnvironment }, { probePrimaryDisplay }] = await Promise.all([
+async function measureProfileClone(workspace: string, runs: number) {
+  const [{ acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { createCredentialStore }, { AuthorityDatabase }] = await Promise.all([
     import("../../src/backend/storage/admission/lifetime-lock.js"),
     import("../../src/backend/storage/admission/bootstrap-admission.js"),
     import("../../src/backend/storage/configuration/credential-store.js"),
     import("../../src/backend/storage/sqlite/authority-database.js"),
-    import("../verify/disposable-clone-settings.js"),
-    import("../../src/models/config/host-display.js"),
-    import("../../src/models/config/secrets.js"),
-    import("../../src/backend/app/host/primary-display.js"),
   ]);
-  const lock = await acquireRuntimeLifetimeLock(lockPort);
+  const lock = await acquireRuntimeLifetimeLock(0);
   try {
     const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
     try {
@@ -169,7 +161,6 @@ async function measureProfileClone(workspace: string, lockPort: number, runs: nu
       if (activeProfileId === null) throw new Error("notification-scan-bench-sign-in-required");
       const admission = machine.profiles.admitProfile(activeProfileId);
       try {
-        rebaseCloneSettings({ person: admission, workspace, host: hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay)), owner: "notification-scan-bench" });
         const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
         const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000,
           migrationOwner: "notification-scan-bench" }, systemClock, undefined, undefined, undefined, credentials);
@@ -182,19 +173,12 @@ async function measureProfileClone(workspace: string, lockPort: number, runs: nu
   } finally { await lock.close(); }
 }
 
-if (cli !== undefined && profile !== undefined) {
+if (cli !== undefined && profile !== undefined && entry !== undefined) {
   const runs = z.coerce.number().int().min(1).max(10).parse(cli.values.runs);
-  const [{ applicationDataWorkspace }, { cloneProfile, removeProfileClone }] = await Promise.all([
-    import("../../src/backend/app/config/runtime-isolation.js"),
-    import("./read-lanes.js"),
-  ]);
-  const { lockPort } = runtimeProfiles[profile];
-  const clone = mkdtempSync(join(realpathSync(tmpdir()), CLONE_PREFIX));
-  try {
-    await cloneProfile(applicationDataWorkspace(undefined, profile), clone, lockPort);
+  await runReadBenchOnClone(profile, entry, async workspace => {
     const host = { cpus: availableParallelism(), loadavg: loadavg() };
-    const report = await measureProfileClone(clone, lockPort, runs);
+    const report = await measureProfileClone(workspace, runs);
     process.stdout.write(`${JSON.stringify({ profile, node: process.version, host, ...report }, null, 2)}\n`);
-    if (!report.passed) process.exitCode = 1;
-  } finally { await removeProfileClone(clone, lockPort); }
+    return report.passed;
+  });
 }
