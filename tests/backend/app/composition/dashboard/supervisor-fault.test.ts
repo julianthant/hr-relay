@@ -3,10 +3,11 @@ import { it } from "vitest";
 import { supervisorFaultMessage } from "../../../../../src/backend/app/composition/dashboard/supervisor-fault.js";
 import { WorkerPoolError } from "../../../../../src/backend/runtime/workers/worker-pool.js";
 import { PreflightRunnerTimeoutError } from "../../../../../src/models/preflight/preflight.js";
+import { PreflightCheckIdSchema } from "../../../../../src/models/preflight/preflight-contract.js";
 import { PreflightAdmissionRefusal } from "../../../../../src/rules/preflight/preflight-admission.js";
 
 const ORIGIN = { workerId: "worker-7" };
-const TIMED_OUT = new PreflightRunnerTimeoutError("authority.health", 10_000);
+const TIMED_OUT = new PreflightRunnerTimeoutError(PreflightCheckIdSchema.parse("authority.health"), 10_000);
 const REFUSED = new PreflightAdmissionRefusal("unavailable", "Preflight detectors could not verify readiness.", { cause: TIMED_OUT });
 
 it.each([

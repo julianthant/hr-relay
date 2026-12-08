@@ -498,7 +498,8 @@ describe("readiness through the owner's startup image proof", () => {
     raw.exec("BEGIN IMMEDIATE");
     const cursor = raw.prepare("SELECT seq FROM sqlite_sequence WHERE name='authority_changes'").get()?.seq;
     assert.ok(typeof cursor === "number");
-    assert.equal(raw.prepare("UPDATE command_audits SET payload_json=? WHERE id=?").run(JSON.stringify({ kind: "unknown" }), UUID_3).changes, 1);
+    assert.equal(raw.prepare("INSERT INTO command_audits (id, command_id, code, payload_json, created_at) VALUES (?, ?, NULL, ?, ?)")
+      .run(UUID_2, UUID_1, JSON.stringify({ kind: "unknown" }), LATER).changes, 1);
     if (mode === "unlogged") {
       raw.prepare("DELETE FROM authority_changes WHERE seq>?").run(cursor);
       raw.prepare("UPDATE sqlite_sequence SET seq=? WHERE name='authority_changes'").run(cursor);

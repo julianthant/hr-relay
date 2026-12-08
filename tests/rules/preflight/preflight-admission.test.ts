@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "vitest";
 import { PreflightRunnerTimeoutError, requiredPreflightChecks } from "../../../src/models/preflight/preflight.js";
 import { PREFLIGHT_CHECKS } from "../../../src/models/runtime/runtime-dependencies.js";
+import { PreflightCheckIdSchema } from "../../../src/models/preflight/preflight-contract.js";
 import {
   createPreflightAdmission,
   PreflightAdmissionRefusal,
@@ -88,7 +89,7 @@ it("reuses a settled failed refresh's slot while the other reports are still fre
   await assert.rejects(prepare(SCOPE_CAPACITY + 1), /Preflight scope capacity reached/);
 });
 
-const TIMED_OUT = new PreflightRunnerTimeoutError("authority.health", 10_000);
+const TIMED_OUT = new PreflightRunnerTimeoutError(PreflightCheckIdSchema.parse("authority.health"), 10_000);
 
 it.each([
   ["the timeout itself", TIMED_OUT],
