@@ -11,7 +11,7 @@ import { RunReview } from "../../../src/dashboard/surfaces/run-detail/review/rev
 import { QueueSurfaceWireSchema, type QueueSurfaceWire } from "../../../src/models/dashboard/projection.js";
 import { ocrReviewPageFixture } from "../../support/fixtures/dashboard/ocr-review.js";
 import { SOURCE_RUN_ID } from "../../support/fixtures/ocr/source-pages.js";
-import { RunIdSchema } from "../../../src/rules/identity/ids.js";
+import { ActorIdSchema, RunIdSchema } from "../../../src/rules/identity/ids.js";
 import { OcrApprovedSnapshotSchema, ocrSnapshotDigest } from "../../../src/models/ocr/review.js";
 import { OcrApprovalReferenceSchema } from "../../../src/models/workflows/ocr/result.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
@@ -185,6 +185,25 @@ it("retains an uncertain save across remount and checks its original command wit
   await act(async () => { await vi.advanceTimersByTimeAsync(ROW_REVISION_WAIT_MS * 2); });
   assert.equal(h.dayRefreshes(), 0);
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.value, "Retained Edit");
+});
+
+it.each([
+  { recorded: "a server-stamped requestedAt", requestedBy: undefined, confirmed: true },
+  { recorded: "another operator's intent", requestedBy: ActorIdSchema.parse("another-operator"), confirmed: false },
+])("confirms a lost-reply save on Check result only when the recorded command carries $recorded with the same intent", async ({ requestedBy, confirmed }) => {
+  const h = editorWorld(true, false), host = await mountEditor(h);
+  await act(async () => changeInput(host, "contact.name", "Lost Reply Edit")); await saveEdits();
+  assert.ok(button(host, "Check result"));
+  h.recordedLookup("mismatched-request");
+  const lookup = h.client.ocrCommandResult.bind(h.client);
+  vi.spyOn(h.client, "ocrCommandResult").mockImplementation(async (...args) => {
+    const recorded = await lookup(...args);
+    return recorded.state === "recorded" && requestedBy !== undefined ? { ...recorded, request: { ...recorded.request, requestedBy } } : recorded;
+  });
+  await act(async () => button(host, "Check result").click()); await saveEdits();
+  assert.equal([...host.querySelectorAll("button")].some(button => button.textContent === "Check result"), !confirmed);
+  assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.disabled, !confirmed);
+  assert.equal(h.commands.length, 1);
 });
 
 it("recovers a superseded uncertain save through historical proof and explicit draft discard without redispatch", async () => {
