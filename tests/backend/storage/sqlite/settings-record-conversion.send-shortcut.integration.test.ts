@@ -50,7 +50,6 @@ function open(path: string, clock: Parameters<typeof AuthorityDatabase.open>[1])
 }
 function close(database: AuthorityDatabase) { world.databases.splice(world.databases.indexOf(database), 1)[0]?.close(); }
 
-/** A store an older build wrote at schema 34: one saved settings revision, every settings row before the send shortcut existed. */
 async function schema34Store() {
   const f = await world.fixture();
   assert.equal(f.execute(save(1, SAVED_BEFORE)).state, "applied");
@@ -65,7 +64,7 @@ async function schema34Store() {
 
 it("converts settings records in migration 35", () => {
   assert.ok(SQLITE_MIGRATIONS.find(migration => migration.version === 35)?.statements.includes(SEND_SHORTCUT_CONVERSION_MARKER));
-  assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 59);
+  assert.equal(SQLITE_MIGRATIONS.at(-1)?.version, CURRENT_AUTHORITY_SCHEMA_VERSION);
   assert.deepEqual(migrationTableNames(35), migrationTableNames(34));
 });
 

@@ -29,6 +29,31 @@ export RELAY_DISPOSABLE_PROFILE_WORKSPACE="$(node --import tsx scripts/bench/pro
 Start with an unset `RELAY_DISPOSABLE_PROFILE_WORKSPACE` when taking a snapshot. Omit the export
 when measuring directly from a stopped copy under your custody.
 
+## Seeded store
+
+`read-lanes.ts` (G2), `run-detail-lane.ts` and `notification-scan.ts` take `--seeded` instead of a
+profile. The bench builds its own disposable Development store at the current schema, runs on its
+own ports and removes the store afterwards, whether it passes or fails. It reads no installed
+profile, takes no custody of the Development copy and needs no clone snapshot.
+
+```sh
+node --import tsx scripts/bench/read-lanes.ts --seeded
+node --import tsx scripts/bench/run-detail-lane.ts --seeded --runs 5 --seed-runs 913
+node --import tsx scripts/bench/notification-scan.ts --seeded --seed-paused 40
+```
+
+Size options: `--seed-runs` (default 913, the Development copy's count), `--seed-paused`
+(20), `--seed-timeline` (14, the least timeline entries each run holds) and `--seed-notifications`
+(100). Runs and timeline entries go to the history archive, as in a copy. `notification-scan`
+reads native runs, so the store also holds that many native runs: the paused ones plus runs parked
+at a gate. Native runs use templates that require no artifact files. The bench checks those counts
+before timing, so an empty scan cannot pass as fast. Native failures and receipts are not seeded.
+
+Use `--seeded` for speed tickets: it is not blocked by a schema change, a busy Development copy or
+the Mac custody queue. Use `staging` or `development` for final acceptance (#2531): only a copy
+carries real history, and a seeded G2 report records `freshCopy: false`, so G4 refuses it as G2
+evidence. `--seeded` is G2 only; G4 and the other benches keep their copy modes.
+
 ## Idle dashboard benchmark
 
 Use the stopped Development copy or a snapshot.

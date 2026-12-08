@@ -13,7 +13,7 @@ import { predecessorRunRecordFromRow, runRecordColumns } from "../../../../src/b
 import { PredecessorRunRecordSchema, type PredecessorRunRecord } from "../../../../src/models/run/record.js";
 import { SavedWorkbookWireSchema } from "../../../../src/models/dashboard/workbooks.js";
 import { PredecessorWorkbookSnapshotSchema } from "../../../../src/models/dashboard/workbook-library.js";
-import { migrateWorkbookPayloads, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_MIGRATION, WORKBOOK_PAYLOAD_TABLE, WORKBOOK_NO_VERSIONS_MIGRATION } from "../../../../src/backend/storage/sqlite/workbook-migrations.js";
+import { migrateWorkbookPayloads, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_MIGRATION, WORKBOOK_PAYLOAD_TABLE, WORKBOOK_NO_VERSIONS_MIGRATION, WORKBOOK_RUN_VERSIONS_MIGRATION } from "../../../../src/backend/storage/sqlite/workbook-migrations.js";
 
 function restoreSchema32CommandTable(database: DatabaseSync): void {
   const table = /CREATE TABLE commands \([^;]+?\) STRICT/u.exec(SQLITE_MIGRATIONS[0].statements.join("\n"))?.[0];
@@ -59,7 +59,7 @@ export function withCurrentWorkbookLayout<T>(database: DatabaseSync, work: () =>
   const addsSyncStatus = !hasSyncStatusColumn(database);
   if (addsSyncStatus) for (const statement of WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION.statements) database.exec(statement);
   moveWorkbookPayloads(database);
-  const carried = WORKBOOK_NO_VERSIONS_MIGRATION.statements.find(statement => statement.startsWith("CREATE TABLE workbook_run_versions "));
+  const carried = WORKBOOK_RUN_VERSIONS_MIGRATION.statements.find(statement => statement.startsWith("CREATE TABLE workbook_run_versions "));
   assert.ok(carried);
   database.exec(`${WORKBOOK_NO_VERSIONS_MIGRATION.statements[0]}; ${carried}`);
   try { return work(); } finally {

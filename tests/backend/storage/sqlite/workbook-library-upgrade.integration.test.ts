@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
 import { z } from "zod";
+import { applyAuthorityMigrationsAfter } from "../../../../src/backend/storage/sqlite/authority-upgrades.js";
+import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { runRecordFromRow } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { createWorkbookLibraryRepository } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
 import { admitsRunReferenceAuthority } from "../../../../src/backend/storage/sqlite/workbook-library-upgrade.js";
@@ -49,15 +51,24 @@ it.each(workbookCarryLifecycles)("carries a $label run that started on an unsele
   assert.throws(() => liveRunWorkbookReference(repository, reference), { code: "WORKBOOK_VERSION_CONFLICT" });
 });
 
-it.each(["selectedRow", "namedAll"] as const)("carries a %s reference and its exact workbook content", kind => {
+it.each(["selectedRow", "namedAll"] as const)("carries a schema-56 %s reference and its exact workbook content", kind => {
   using database = new DatabaseSync(":memory:");
-  initializeWorkbookPredecessor(database);
+  for (const migration of SQLITE_MIGRATIONS.filter(({ version }) => version <= 56)) {
+    for (const statement of migration.statements) database.exec(statement);
+  }
   seedSpreadsheet(database, "Roster", 2);
   const reference = namedReference("Roster", 1, kind);
   const { run, columns } = carry(database, reference);
+  const original = database.prepare(`SELECT p.digest,p.payload_json FROM workbook_payloads p
+    JOIN workbook_library_snapshots s ON p.digest=json_extract(s.payload_json,'$.workbookDigest') WHERE s.id=?`)
+    .get(JSON.stringify(["Roster", "pick-1"]));
+  assert.equal(typeof original?.digest, "string");
 
-  upgrade(database);
+  database.exec("BEGIN EXCLUSIVE");
+  applyAuthorityMigrationsAfter(database, 56, { now: "2026-12-04T01:00:00.000Z", captureFile: () => { throw new Error("capture unexpected"); } });
+  database.exec("COMMIT");
 
+  assert.deepEqual(database.prepare("SELECT digest,payload_json FROM workbook_payloads WHERE digest=?").get(original?.digest ?? null), original);
   assert.equal(lifecycleOf(database, run.envelope.runId), columns.lifecycle_json);
   const repository = repositoryOf(database);
   assert.equal(repository.runVersion("Roster", "pick-1")?.workbook.sheets[0].rows[1].cells[0].value, "Roster-reviewed");
