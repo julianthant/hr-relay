@@ -17,7 +17,7 @@ const slot = WorkerSlotRecordSchema.parse({ workerId: "emergency-contact-worker-
   ordinal: 1, poolIndex: 1, paused: false, retiredAt: null, createdAt: STARTED, updatedAt: STARTED });
 const served = { runId, served: "detail" };
 const projectDetail = ((): unknown => served) as unknown as typeof buildRunDetail;
-const lane = defineRunDetailLaneRead(import.meta.url, projectDetail, () => ({ deps: {} as RunDetailQueryDeps, update: () => undefined }));
+const lane = defineRunDetailLaneRead(import.meta.url, projectDetail, () => ({ forRequest: () => () => ({} as RunDetailQueryDeps) }));
 
 function stoppedWorker(reason: WorkerStopReason): WorkerMemberView {
   return { member: workerPoolMember(slot), lifetimeId: "aaaaaaaa-0001-4000-8000-000100000000", version: 2, state: "exited", directive: "run",
