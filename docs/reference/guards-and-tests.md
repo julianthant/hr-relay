@@ -430,6 +430,13 @@ case; a negative control establishes that the actual guard rejects the defect. A
 must resolve a nonempty production file set. A literal name, comment, or unused function is not
 executable enforcement.
 
+`touched-file-comments` scans the committed TypeScript files a task changes under `src/`,
+`scripts/`, `tests/`, and `electron/` against the development merge base. It reports each
+comment by path and line. Files changed only on import lines are exempt. The scanner allows
+shebangs, coverage directives, and lint and type suppressions with a reason. A kept comment
+must match the approved path and exact text in
+[`kept-comments.json`](../../tests/architecture/tooling/helpers/kept-comments.json).
+
 `one-home-enums` scans literal Zod enum sets across source modules, including options declared
 as module-level constant arrays. Share the owning schema
 across process and wire boundaries and derive narrower readers from that schema. Each exception
