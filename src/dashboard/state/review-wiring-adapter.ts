@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { CommandOutcome } from "../app/commands/command-executor.js";
 import { commandAttemptView } from "../app/commands/command-outcome.js";
 import { ReviewPageSchema, type ReviewPage } from "../../models/dashboard/run-detail.js";
-import type { DashboardClient } from "../client/index.js";
+import { unslottedReads, type DashboardClient } from "../client/index.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../models/failures/error-catalog.js";
 import type { LogSelection } from "../surfaces/run-detail/logs/log-selection-model.js";
@@ -74,7 +74,7 @@ export async function verifyOcrReviewEffect(client: DashboardClient, request: Da
   const recorded = await client.ocrCommandResult(request.target.runId, request.commandId);
   if (recorded.state !== "recorded" || !sameOcrIntent(recorded.request, request)) return { state: "mismatch" as const, evidence: recorded };
   if (checkedCommandResult(request, recorded.result).state !== "applied") return { state: "mismatch" as const, evidence: recorded };
-  const section = await client.runSection(request.target.runId, "review");
+  const section = await (unslottedReads(client) ?? client).runSection(request.target.runId, "review");
   if (section.section !== "review" || section.payload.runId !== request.target.runId || section.payload.ocr === undefined) return { state: "mismatch" as const, evidence: section };
   const page = section.payload, review = section.payload.ocr;
   if (request.family === "gate") {

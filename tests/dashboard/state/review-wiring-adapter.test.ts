@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, it, vi } from "vitest";
+import { CommandExecutor } from "../../../src/dashboard/app/commands/command-executor.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
 import { readRunReview, verifyOcrReviewEffect } from "../../../src/dashboard/state/review-wiring-adapter.js";
@@ -344,7 +345,7 @@ it("keeps another client and person epoch separate from a retained uncertain edi
   assert.equal(first.commands.length, 1); assert.equal(next.commands.length, 0);
 });
 
-function approvalReadback(recorded: (request: ReturnType<typeof parseCommand>) => unknown) {
+function approvalWorld(recorded: (request: ReturnType<typeof parseCommand>) => unknown, refreshHeld?: Promise<void>) {
   const commandId = "00000000-0000-4000-8000-000000000701", page = ocrReviewPageFixture(), review = page.ocr; assert.ok(review);
   const [first] = review.revision.records; assert.ok(first);
   const ready = { ...first, assertedEid: "10800000", fields: { ...first.fields, blockingPaths: [] } };
@@ -355,10 +356,18 @@ function approvalReadback(recorded: (request: ReturnType<typeof parseCommand>) =
     payload: { result: { schemaHash: deriveSchemaHash(OcrApprovalReferenceSchema, "output"), value: { snapshotId: commandId, sourceRunId: SOURCE_RUN_ID, revision: snapshot.revision, digest: ocrSnapshotDigest(snapshot) } },
       ocrApproval: { expectedRevision: snapshot.revision, reviewDigest: review.digest, selectedRecordIds: snapshot.selectedRecordIds } } });
   const result = CommandResultSchema.parse({ state: "applied", commandId, affectedTargets: [{ family: "gate", runId: SOURCE_RUN_ID, gateId: "approve-records" }, { family: "run", runId: SOURCE_RUN_ID }] });
-  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async input => Response.json(String(input).endsWith("/review")
-    ? { section: "review", payload: { ...page, ocr: { ...review, approvedSnapshots: [snapshot] } } } : { state: "recorded", request: recorded(request), result }) });
-  return verifyOcrReviewEffect(client, request);
+  const posts: string[] = [], reviewTabs: boolean[] = [];
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (input, init) => {
+    const path = new URL(String(input)).pathname, slotted = new Headers(init?.headers).get("x-relay-tab") !== null;
+    if (init?.method === "POST") { posts.push(path); return Response.json(result); }
+    if (!path.endsWith("/review")) return Response.json({ state: "recorded", request: recorded(request), result });
+    reviewTabs.push(slotted);
+    if (slotted) await refreshHeld;
+    return Response.json({ section: "review", payload: { ...page, ocr: { ...review, approvedSnapshots: [snapshot] } } });
+  } });
+  return { client, request, posts, reviewTabs };
 }
+const approvalReadback = (recorded: (request: ReturnType<typeof parseCommand>) => unknown) => { const world = approvalWorld(recorded); return verifyOcrReviewEffect(world.client, world.request); };
 
 it.each([
   { recorded: "the BFF's own requestedAt", state: "matched", stamp: (request: ReturnType<typeof parseCommand>) => ({ ...request, requestedAt: "2026-12-07T05:45:22.000Z" }) },
@@ -366,4 +375,17 @@ it.each([
     target: { runId: SOURCE_RUN_ID, gateId: "approve-records", expectedVersion: 4 } }) },
 ])("confirms an applied OCR approval whose recorded command carries $recorded only when every intent field matches", async ({ state, stamp }) => {
   assert.equal((await approvalReadback(stamp)).state, state);
+});
+
+it("confirms an OCR approval with one POST while the review pane's refresh of the same section is still held", async () => {
+  let release = (): void => undefined;
+  const world = approvalWorld(request => ({ ...request, requestedAt: "2026-12-07T05:45:22.000Z" }), new Promise<void>(resolve => { release = resolve; }));
+  const scope = { actorId: world.request.requestedBy, client: world.client, authority: {}, dayRequest: {} };
+  const refresh = world.client.runSection(SOURCE_RUN_ID, "review");
+  const outcome = await new CommandExecutor(() => scope).execute(world.request, { scope, readback: input => verifyOcrReviewEffect(world.client, input) });
+  assert.equal(outcome.kind, "confirmed");
+  release();
+  assert.equal((await refresh).section, "review");
+  assert.equal(world.posts.length, 1);
+  assert.deepEqual(world.reviewTabs, [true, false]);
 });
