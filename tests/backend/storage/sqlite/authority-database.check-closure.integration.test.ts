@@ -11,6 +11,7 @@ import { NotificationCommandRequestSchema } from "../../../../src/rules/commands
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { seedCheckClosureStore } from "../../../support/fixtures/storage/check-closure-store.js";
+import { seedWorkbookRunVersion } from "../../../support/fixtures/storage/workbook-no-versions.js";
 import { seedAssistantPhaseOne } from "../../../support/helpers/assistant-m1-history-fixture.js";
 import { createAssistantRunWatcher } from "../../../../src/backend/assistant/run-watcher.js";
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
@@ -37,7 +38,6 @@ function jsonObject(value: unknown): Row {
   return parsed.success ? parsed.data : {};
 }
 
-/** A constraint the schema itself enforces, or a generated column that cannot parse the edited JSON, makes the edit impossible for any writer, so the case is skipped. */
 function applied(raw: DatabaseSync, sql: string, values: readonly SQLInputValue[]): number | bigint | undefined {
   try { return raw.prepare(sql).run(...values).lastInsertRowid; }
   catch (error) {
@@ -46,7 +46,6 @@ function applied(raw: DatabaseSync, sql: string, values: readonly SQLInputValue[
   }
 }
 
-/** One raw edit per column of every row (a value from another row, a changed value, NULL), plus a delete and a copy of each row. */
 function mutations(raw: DatabaseSync, table: AuthorityTableName): Mutation[] {
   const columns = z.array(ColumnSchema).parse(raw.prepare(`PRAGMA table_info(${table})`).all());
   const rows = raw.prepare(`SELECT rowid AS rowid_, * FROM ${table} ORDER BY rowid`).all()
@@ -65,7 +64,6 @@ function mutations(raw: DatabaseSync, table: AuthorityTableName): Mutation[] {
       for (const [field, leaf] of Object.entries(jsonObject(current))) {
         const changed = typeof leaf === "string" ? `${leaf}x` : typeof leaf === "number" ? leaf + 1 : typeof leaf === "boolean" ? !leaf : undefined;
         if (changed !== undefined) result.push(update(`a changed ${field}`, name, JSON.stringify({ ...jsonObject(current), [field]: changed })));
-        // A well-formed value of the same field from another row passes the row's own schema and reaches cross-row checks.
         const borrowed = rows.map(entry => jsonObject(entry.values[name])[field]).find(value => value !== undefined && JSON.stringify(value) !== JSON.stringify(leaf));
         if (borrowed !== undefined) result.push(update(`another row's ${field}`, name, JSON.stringify({ ...jsonObject(current), [field]: borrowed })));
       }
@@ -123,6 +121,7 @@ describe("authority check closure", () => {
     });
     store.closeDatabase();
     raw = new DatabaseSync(store.databasePath);
+    expect(seedWorkbookRunVersion(raw)).toBe(1);
     const conversationId = seedAssistantPhaseOne(raw, profileId, expiresAt);
     chainId = randomUUID();
     raw.prepare("INSERT INTO assistant_chains(id,conversation_id,operator_id,revision,state) VALUES(?,?,?,2,'running')")
@@ -133,8 +132,6 @@ describe("authority check closure", () => {
     raw.prepare(`INSERT INTO assistant_chain_steps(id,chain_id,ordinal,kind,state,session_claim_id)
       SELECT ?,?,2,'read-only','pending',action_id FROM assistant_session_claims WHERE conversation_id=?`)
       .run(randomUUID(), chainId, conversationId);
-    // Another process's raw writer: no foreign keys and no guard triggers, inside a transaction this test rolls back. The
-    // capture triggers stay, as they do for every writer that has not changed the schema.
     raw.exec("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE");
     dropGuardTriggers(raw);
   });

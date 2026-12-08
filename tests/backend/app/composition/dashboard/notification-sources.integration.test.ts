@@ -3,12 +3,19 @@ import { copyFileSync, cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createNotificationCompositionTestWorld } from "../../../../support/helpers/backend/notification-composition-world.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../../../src/models/failures/error-catalog.js";
+import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { createLaneNotificationSourceReader, NOTIFICATION_SOURCE_TABLES, readNotificationSources, scanNotificationSources } from "../../../../../src/backend/app/composition/dashboard/notification-sources.js";
 import { createTrustNotifications } from "../../../../../src/backend/app/composition/dashboard/notifications.js";
-import { RunRecordService } from "../../../../../src/backend/runs/lifecycle/run-record-service.js";
-import { createNotificationObserver } from "../../../../../src/backend/runs/notifications/observation.js";
+import { createNotificationObserver, type NotificationObservation } from "../../../../../src/backend/runs/notifications/observation.js";
 import type { RunRecord } from "../../../../../src/models/run/record.js";
+import type { FailureRecord } from "../../../../../src/models/trust/failure.js";
+import { seedUnknownContactWrite } from "../../../../support/helpers/backend/unknown-contact-write.js";
+import contactFixture from "../../../../support/fixtures/ui/ucpath/emergency-contact.fixture.json";
+import { UcpathContactPageSnapshotSchema } from "../../../../../src/models/ui/ucpath-emergency-contact.js";
+import { EMERGENCY_CONTACT_MEMBER_EXAMPLE } from "../../../../../src/models/workflows/emergency-contact-member/input.js";
+import { interpretContactPage } from "../../../../../src/backend/systems/ucpath/driver/contact-operation.js";
+import { approvedEmergencyContact, contactEffect, planEmergencyContact } from "../../../../../src/rules/ucpath/emergency-contact.js";
 import { sequentialIdFactory } from "../../../../support/fixtures/phase1f-run-fixtures.js";
 import { seedPersonLookupExitRun } from "../../../../support/fixtures/receipt-run-fixtures.js";
 import { cleanReceiptOf, failureRecordOf, runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
@@ -16,10 +23,13 @@ import { personLookupDescriptor } from "../../../../support/helpers/registered-w
 import { AuthorityDatabase, syntheticStateRoot } from "../../../../support/helpers/synthetic-storage-admission.js";
 import { createDashboardReadHost } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { sha256Hex } from "../../../../../src/rules/validation/sha256.js";
+import { canonicalJsonStringify } from "../../../../../src/rules/validation/canonical-json.js";
 import { measureNotificationScan } from "../../../../../scripts/bench/notification-scan.js";
 import { createDashboardPortTestWorld } from "../../../../support/helpers/backend/dashboard-port-world.js";
 import { writeDashboardBuildIdentity } from "../../../../../src/backend/app/composition/dashboard/build-identity.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
+import { createEmergencyContactRetryWorld } from "../../../../support/helpers/backend/emergency-contact-retry-world.js";
+import { FailureFingerprintSchema, PositiveIntSchema } from "../../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
 import { CONFIG_SNAPSHOT } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -53,13 +63,26 @@ function failRun(f: Awaited<ReturnType<typeof fixture>>, seed: number, code: str
     contractFingerprint: run.envelope.contractFingerprint, expectedVersion: run.version,
     claim: { workerId: run.lifecycle.workerId, claimGeneration: run.claimGeneration }, authorizedAt: f.clock.now().toISOString(), failureId: failure.failureId } });
 }
+function countSourcePageQueries() {
+  using sqlite = new DatabaseSync(":memory:");
+  const prototype = Object.getPrototypeOf(sqlite.prepare("SELECT 1")) as {
+    all: (this: StatementSync, ...args: SQLInputValue[]) => ReturnType<StatementSync["all"]>;
+  };
+  const original = prototype.all;
+  let queries = 0;
+  const spy = vi.spyOn(prototype, "all").mockImplementation(function (this: StatementSync, ...args: SQLInputValue[]) {
+    if (this.sourceSQL.includes("OR EXISTS (SELECT 1 FROM run_failures")) queries += 1;
+    return original.apply(this, args);
+  });
+  return { queries: () => queries, stop: () => { spy.mockRestore(); } };
+}
 describe("canonical notification producers", () => {
   it("retries an actual failed publication without folding its source twice", async () => {
     const f = await fixture();
     try {
       seedRun(f, runRecordOf({ seed: 1, lifecycle: { state: "parked-gate", gateId: "confirm", parkedAt: f.clock.now().toISOString(), resumeAt: "collect" } }));
       let fail = true, healthReads = 0, reads = 0;
-      const observer = createNotificationObserver({ read: () => ++reads === 1 ? readNotificationSources(f.db, f.reader) : { observations: [], diagnostics: [] }, health: async () => { healthReads += 1; }, inbox: { publish: async (event, source) => { if (fail) throw new Error("private publication error"); return f.inbox.publish(event, source); } } });
+      const observer = createNotificationObserver({ read: () => ++reads === 1 ? readNotificationSources(f.db) : { observations: [], diagnostics: [] }, health: async () => { healthReads += 1; }, inbox: { publish: async (event, source) => { if (fail) throw new Error("private publication error"); return f.inbox.publish(event, source); } } });
       await observer.observe(); expect(observer.status()).toEqual({ state: "failed", code: "NOTIFICATION_OBSERVATION_FAILED", pending: 1 }); expect(healthReads).toBe(1);
       fail = false; await observer.observe(); await observer.observe();
       expect(observer.status()).toEqual({ state: "ready", pending: 0 }); expect(f.inbox.list("local-operator")[0].count).toBe(1);
@@ -68,55 +91,35 @@ describe("canonical notification producers", () => {
   });
   it("reads the runs once while the store key is unchanged and again after a write", async () => {
     const f = await fixture();
+    const counter = countSourcePageQueries();
     try {
       seedRun(f, runRecordOf({ seed: 1, lifecycle: { state: "parked-gate", gateId: "confirm", parkedAt: f.clock.now().toISOString(), resumeAt: "collect" } }));
-      const list = vi.spyOn(f.reader, "list");
-      const first = readNotificationSources(f.db, f.reader);
-      const reads = list.mock.calls.length;
+      const first = readNotificationSources(f.db);
       expect(first.observations).toHaveLength(1);
-      expect(readNotificationSources(f.db, f.reader)).toEqual({ observations: [], diagnostics: first.diagnostics });
-      expect(list).toHaveBeenCalledTimes(reads);
+      expect(counter.queries()).toBe(1);
+      expect(readNotificationSources(f.db)).toEqual({ observations: [], diagnostics: first.diagnostics });
+      expect(counter.queries()).toBe(1);
       seedRun(f, runRecordOf({ seed: 2, lifecycle: { state: "parked-gate", gateId: "confirm", parkedAt: f.clock.now().toISOString(), resumeAt: "collect" } }));
-      expect(readNotificationSources(f.db, f.reader).observations).toHaveLength(2);
-      expect(list.mock.calls.length).toBeGreaterThan(reads);
-    } finally { await f.close(); }
+      expect(readNotificationSources(f.db).observations).toHaveLength(2);
+      expect(counter.queries()).toBe(2);
+    } finally { counter.stop(); await f.close(); }
   });
   it("reuses the scan across its own health writes and unrelated generation changes", async () => {
     const f = await fixture();
+    const counter = countSourcePageQueries();
     try {
       seedRun(f, runRecordOf({ seed: 1, lifecycle: { state: "parked-gate", gateId: "confirm",
         parkedAt: f.clock.now().toISOString(), resumeAt: "collect" } }));
-      const list = vi.spyOn(f.reader, "list");
-      expect(readNotificationSources(f.db, f.reader).observations).toHaveLength(1);
+      expect(readNotificationSources(f.db).observations).toHaveLength(1);
+      expect(counter.queries()).toBe(1);
       const generation = f.db.getMeta().authorityGeneration;
       const now = f.clock.now().toISOString();
       f.db.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false,
         occurrence: 0, observedAt: now, createdAt: now, samples: [] }));
       expect(f.db.getMeta().authorityGeneration).toBeGreaterThan(generation);
-      expect(readNotificationSources(f.db, f.reader)).toEqual({ observations: [], diagnostics: [] });
-      expect(list).toHaveBeenCalledTimes(1);
-    } finally { await f.close(); }
-  });
-  it("fails the whole scan if a later canonical page refuses its cursor and starts over on the next tick", async () => {
-    const f = await fixture();
-    try {
-      for (const seed of [1, 2]) seedRun(f, runRecordOf({ seed, lifecycle: { state: "parked-gate", gateId: "confirm",
-        parkedAt: f.clock.now().toISOString(), resumeAt: "collect" } }));
-      const list = f.reader.list.bind(f.reader);
-      const expected = list({ disposition: "live", limit: 2 });
-      if (expected.state !== "listed") throw new Error("fixture run list refused");
-      const pages = vi.spyOn(f.reader, "list")
-        .mockImplementationOnce(input => list({ ...input, limit: 1 }))
-        .mockImplementationOnce(input => {
-          if (input.cursor === undefined) throw new Error("fixture expected a continuation cursor");
-          return list({ ...input, cursor: { ...input.cursor, generation: input.cursor.generation + 1 } });
-        });
-      expect(() => readNotificationSources(f.db, f.reader)).toThrow("notification-scan-cursor-stale");
-      expect(pages).toHaveBeenCalledTimes(2);
-      expect(readNotificationSources(f.db, f.reader).observations.map(item => item.event)).toEqual(
-        expected.rows.map(run => ({ kind: "gate-opened", runId: run.envelope.runId, workflowId: run.envelope.workflow, gateId: "confirm" })),
-      );
-    } finally { await f.close(); }
+      expect(readNotificationSources(f.db)).toEqual({ observations: [], diagnostics: [] });
+      expect(counter.queries()).toBe(1);
+    } finally { counter.stop(); await f.close(); }
   });
   it("reuses the lane scan after an unrelated commit and delivers an intervening publication in failure order", async () => {
     const f = await fixture();
@@ -151,44 +154,41 @@ describe("canonical notification producers", () => {
       } finally { await lanes.close(); }
     } finally { await f.close(); }
   });
-  it("rebinds the canonical run cursor after a proved unrelated commit between scan pages", async () => {
+  it("pages the scan source runs across a proved unrelated commit after a real page boundary", async () => {
     const f = await fixture();
+    const counter = countSourcePageQueries();
     try {
       const now = f.clock.now().toISOString();
-      for (let seed = 1; seed <= 15; seed++) seedRun(f, runRecordOf({ seed, lifecycle: { state: "parked-gate", gateId: "confirm", parkedAt: now, resumeAt: "collect" } }));
+      for (let seed = 1; seed <= 115; seed++) seedRun(f, runRecordOf({ seed, lifecycle: { state: "parked-gate", gateId: "confirm", parkedAt: now, resumeAt: "collect" } }));
       let elapsed = 0;
-      const list = vi.fn((input: Parameters<typeof f.reader.list>[0]) => {
-        elapsed += 8;
-        return f.reader.list(input);
-      });
-      const scan = scanNotificationSources(f.db, { list }, true, { monotonicMs: () => elapsed });
+      const scan = scanNotificationSources(f.db, true, { monotonicMs: () => elapsed += 8 });
       const before = f.db.withAuthorityReadSnapshot(() => {
         expect(scan.next().done).toBe(false);
         return f.db.changes.capturedChangeKey();
       });
-      expect(list).toHaveBeenCalledTimes(1);
+      for (let step = 0; step < 115 && counter.queries() < 2; step++) {
+        expect(f.db.withAuthorityReadSnapshot(() => scan.next()).done).toBe(false);
+      }
+      expect(counter.queries()).toBe(2);
       f.db.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false,
         occurrence: 0, observedAt: now, createdAt: now, samples: [] }));
-      let generation = 0;
       const advance = () => f.db.withAuthorityReadSnapshot(() => {
         expect(f.db.changes.readChangeInterval(before.changeLogSeq, NOTIFICATION_SOURCE_TABLES).clear).toBe(true);
-        generation = f.db.getMeta().authorityGeneration;
         return scan.next();
       });
       let next = advance();
       while (!next.done) next = advance();
-      expect(next.value.observations).toHaveLength(15);
-      expect(list).toHaveBeenCalledTimes(2);
-      expect(list.mock.calls[1][0].cursor?.generation).toBe(generation);
-    } finally { await f.close(); }
+      expect(next.value.observations.map(row => row.event)).toEqual(f.db.authority.runs.listPage({ offset: 0, limit: 1000 })
+        .map(run => ({ kind: "gate-opened", runId: run.envelope.runId, workflowId: run.envelope.workflow, gateId: "confirm" })));
+    } finally { counter.stop(); await f.close(); }
   });
-  it("measures the G2-4 lane scenario with real seeded evidence and a queued interactive read", async () => {
+  it("measures the G2-4 lane scenario after dashboard startup reads with a queued interactive read", async () => {
     const f = await fixture();
     try {
       failRun(f, 1, "REPEATED_TEST_FAILURE");
       const { run } = seedPersonLookupExitRun(f.db);
       f.db.authority.evidenceReceipts.insert(receiptOf(run, 3));
-      const [failed] = readNotificationSources(f.db, f.reader).observations.filter(item => item.event.kind === "run-failed");
+      const [failed] = readNotificationSources(f.db).observations.filter(item => item.event.kind === "run-failed");
       if (failed === undefined) throw new Error("fixture failure observation missing");
       await f.inbox.publish(failed.event, failed.source);
 
@@ -197,6 +197,7 @@ describe("canonical notification producers", () => {
       expect(report.samples).toHaveLength(1);
       const [sample] = report.samples;
       expect(sample.order).toEqual(["click", "scan", "rerun"]);
+      expect(sample.startupMs).toBeGreaterThan(0);
       expect(sample.scanMs).toBeGreaterThan(0);
       expect(sample.clickMs).toBeGreaterThan(0);
     } finally { await f.close(); }
@@ -206,10 +207,10 @@ describe("canonical notification producers", () => {
     try {
       for (let seed = 10; seed <= 12; seed += 1) {
         failRun(f, seed, "REPEATED_TEST_FAILURE");
-        const before = readNotificationSources(f.db, f.reader);
+        const before = readNotificationSources(f.db);
         expect(before.observations.filter(item => item.event.kind === "repeating-failure")).toHaveLength(seed === 12 ? 1 : 0);
         for (const item of before.observations) await f.inbox.publish(item.event, item.source);
-        expect(readNotificationSources(f.db, f.reader)).toEqual(before);
+        expect(readNotificationSources(f.db)).toEqual(before);
       }
       const beforeRestart = f.inbox.list("local-operator");
       await createTrustNotifications({ database: f.db, clock: f.clock, ids: sequentialIdFactory("b"), reader: f.reader }).observer.observe();
@@ -222,12 +223,12 @@ describe("canonical notification producers", () => {
     try {
       for (let n = 1; n <= 4; n += 1) {
         failRun(f, n, "SUBJECT_MISMATCH");
-        const rows = readNotificationSources(f.db, f.reader).observations;
+        const rows = readNotificationSources(f.db).observations;
         expect(rows.filter(row => row.event.kind === "repeating-failure")).toHaveLength(Math.max(0, n - 2));
         for (const row of rows) await f.inbox.publish(row.event, row.source);
       }
       const rows = f.inbox.list("local-operator"); expect(rows.find(row => row.trigger === "repeating")?.count).toBe(2);
-      for (const row of readNotificationSources(f.db, f.reader).observations) await f.inbox.publish(row.event, row.source);
+      for (const row of readNotificationSources(f.db).observations) await f.inbox.publish(row.event, row.source);
       expect(f.inbox.list("local-operator").find(row => row.trigger === "repeating")?.count).toBe(2);
       expect(JSON.stringify(rows)).not.toContain(failureRecordOf({ seed: 1, code: "SUBJECT_MISMATCH" }).summary);
     } finally { await f.close(); }
@@ -236,11 +237,11 @@ describe("canonical notification producers", () => {
     const f = await fixture();
     try {
       failRun(f, 3, "SUBJECT_MISMATCH");
-      const [mismatch] = readNotificationSources(f.db, f.reader).observations;
+      const [mismatch] = readNotificationSources(f.db).observations;
       if (mismatch?.event.kind !== "subject-mismatch") throw new Error("fixture mismatch observation missing");
       const { kind: _kind, ...shared } = mismatch.event;
       await f.inbox.publish({ kind: "run-failed", ...shared, code: "SUBJECT_MISMATCH" }, { identity: sha256Hex(`notification-occurrence:run-failed:${mismatch.event.failureId}`), occurredAt: mismatch.source.occurredAt });
-      const upgraded = readNotificationSources(f.db, f.reader);
+      const upgraded = readNotificationSources(f.db);
       expect(upgraded.observations.map(row => row.event.kind)).toEqual(["run-failed"]);
       for (const row of upgraded.observations) await f.inbox.publish(row.event, row.source);
       expect(f.inbox.list("local-operator")).toHaveLength(1);
@@ -252,19 +253,19 @@ describe("canonical notification producers", () => {
       const queued = seedRun(f, runRecordOf({ seed: 5 }));
       expect(testRunService(f.db, f.clock).transition({ commandId: id(5), runId: queued.envelope.runId, expectedVersion: queued.version,
         lifecycle: { state: "terminal", outcome: "cancelled", endedAt: f.clock.now().toISOString() } }).state).toBe("applied");
-      expect(readNotificationSources(f.db, f.reader).observations).toEqual([]);
+      expect(readNotificationSources(f.db).observations).toEqual([]);
       failRun(f, 6, "SUBJECT_MISMATCH");
-      for (const row of readNotificationSources(f.db, f.reader).observations) await f.inbox.publish(row.event, row.source);
+      for (const row of readNotificationSources(f.db).observations) await f.inbox.publish(row.event, row.source);
       expect(f.inbox.list("local-operator").map(row => row.trigger)).toEqual(["failed"]);
     } finally { await f.close(); }
   });
   it("publishes only verified canonical receipts and refuses mismatched evidence", async () => {
     const f = await fixture();
     try {
-      expect(readNotificationSources(f.db, f.reader).observations).toEqual([]);
+      expect(readNotificationSources(f.db).observations).toEqual([]);
       const { run } = seedPersonLookupExitRun(f.db);
       f.db.authority.evidenceReceipts.insert(receiptOf(run, 1));
-      expect(readNotificationSources(f.db, f.reader).observations.map(row => row.event.kind)).toEqual(["verified-done"]);
+      expect(readNotificationSources(f.db).observations.map(row => row.event.kind)).toEqual(["verified-done"]);
     } finally { await f.close(); }
   });
   it("reads retained native failures and receipts across reopen without replay", async () => {
@@ -273,16 +274,15 @@ describe("canonical notification producers", () => {
       const { run } = seedPersonLookupExitRun(f.db);
       f.db.authority.evidenceReceipts.insert(receiptOf(run, 3));
       failRun(f, 3, "SUBJECT_MISMATCH");
-      const before = readNotificationSources(f.db, f.reader);
+      const before = readNotificationSources(f.db);
       expect(before.observations.map(row => row.event.kind)).toEqual(["verified-done", "subject-mismatch"]);
       for (const row of before.observations) await f.inbox.publish(row.event, row.source);
       const rows = f.inbox.list("local-operator");
       const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "notification-reopen" }, f.clock);
       try {
-        const reader = new RunRecordService({ database: reopened, clock: f.clock, ids: sequentialIdFactory("e"), publishQueued: () => {} });
-        expect(readNotificationSources(reopened, reader)).toEqual(before);
+        expect(readNotificationSources(reopened)).toEqual(before);
       } finally { reopened.close(); }
-      const after = readNotificationSources(f.db, f.reader);
+      const after = readNotificationSources(f.db);
       expect(after).toEqual(before);
       for (const row of after.observations) await f.inbox.publish(row.event, row.source);
       expect(f.inbox.list("local-operator")).toEqual(rows);
@@ -294,7 +294,7 @@ describe("canonical notification producers", () => {
       if (kind === "dry-run") {
         const { run } = seedPersonLookupExitRun(f.db, { dryRun: true });
         f.db.authority.evidenceReceipts.insert(receiptOf(run, 4));
-        expect(readNotificationSources(f.db, f.reader).observations).toEqual([]);
+        expect(readNotificationSources(f.db).observations).toEqual([]);
       } else {
         const run = kind === "missing" ? seedRun(f, runRecordOf({ seed: 4, lifecycle: { state: "queued" } })) : seedPersonLookupExitRun(f.db).run;
         if (kind === "missing") {
@@ -310,8 +310,8 @@ describe("canonical notification producers", () => {
           if (kind === "corrupt") expect(() => f.db.authority.evidenceReceipts.insert(receipt)).toThrow();
           else f.db.authority.evidenceReceipts.insert(receipt);
         }
-        if (kind === "mismatch") expect(() => readNotificationSources(f.db, f.reader)).toThrow(/NOTIFICATION_RECEIPT_IDENTITY_MISMATCH/);
-        else expect(readNotificationSources(f.db, f.reader).observations).toEqual([]);
+        if (kind === "mismatch") expect(() => readNotificationSources(f.db)).toThrow(/NOTIFICATION_RECEIPT_IDENTITY_MISMATCH/);
+        else expect(readNotificationSources(f.db).observations).toEqual([]);
         expect(f.inbox.list("local-operator")).toEqual([]);
       }
     } finally { await f.close(); }
@@ -327,12 +327,12 @@ it("reports a real successful run's missing completion receipt through observer 
     expect(f.db.authority.runResults.get(run.envelope.runId)).toBeDefined();
     expect(f.db.authority.evidenceReceipts.listByRun(run.envelope.runId)).toEqual([]);
     const before = f.db.getMeta();
-    const first = readNotificationSources(f.db, f.reader);
+    const first = readNotificationSources(f.db);
     expect.soft(first).toEqual({ observations: [], diagnostics: ["NOTIFICATION_RECEIPT_MISSING"] });
-    expect(readNotificationSources(f.db, f.reader)).toEqual(first);
+    expect(readNotificationSources(f.db)).toEqual(first);
     expect(f.db.getMeta()).toEqual(before);
     expect(f.db.authority.evidenceReceipts.listByRun(run.envelope.runId)).toEqual([]);
-    const observer = createNotificationObserver({ read: () => readNotificationSources(f.db, f.reader), inbox: f.inbox, health: async () => undefined });
+    const observer = createNotificationObserver({ read: () => readNotificationSources(f.db), inbox: f.inbox, health: async () => undefined });
     try {
       await observer.observe();
       expect.soft(observer.status()).toEqual({ state: "failed", code: "NOTIFICATION_RECEIPT_MISSING", pending: 1 });
@@ -344,7 +344,7 @@ it("reports a real successful run's missing completion receipt through observer 
       expect(observer.status()).toEqual({ state: "ready", pending: 0 });
       expect(f.inbox.list("local-operator").map(row => row.trigger)).toEqual(["verified-done"]);
       const settled = f.db.getMeta();
-      expect(readNotificationSources(f.db, f.reader).diagnostics).toEqual([]);
+      expect(readNotificationSources(f.db).diagnostics).toEqual([]);
       expect(f.db.getMeta()).toEqual(settled);
     } finally { await observer.stop(); }
   } finally { await f.close(); }
@@ -358,8 +358,130 @@ it("does not report a missing completion receipt for queued or dry-run success",
     expect(f.db.authority.evidenceReceipts.listByRun(queued.envelope.runId)).toEqual([]);
     expect(f.db.authority.evidenceReceipts.listByRun(run.envelope.runId)).toEqual([]);
     const before = f.db.getMeta();
-    expect(readNotificationSources(f.db, f.reader)).toEqual({ observations: [], diagnostics: [] });
+    expect(readNotificationSources(f.db)).toEqual({ observations: [], diagnostics: [] });
     expect(f.db.getMeta()).toEqual(before);
+  } finally { await f.close(); }
+});
+
+function expectedObservation(event: NotificationObservation["event"], occurrence: string, occurredAt: string): NotificationObservation {
+  return { event, source: { identity: sha256Hex(`notification-occurrence:${event.kind}:${occurrence}`), occurredAt } };
+}
+
+function expectedRunObservations(f: Awaited<ReturnType<typeof fixture>>, run: RunRecord): NotificationObservation[] {
+  const { runId, workflow: workflowId } = run.envelope;
+  const state = run.lifecycle;
+  if (state.state === "parked-gate") {
+    return [expectedObservation({ kind: "gate-opened", runId, workflowId, gateId: state.gateId },
+      `${runId}:${state.gateId}:${state.parkedAt}`, state.parkedAt)];
+  }
+  if (state.state === "parked-write") {
+    return [expectedObservation({ kind: "write-parked", runId, workflowId, writeIntentId: state.writeIntentId },
+      `${state.writeIntentId}:${String(state.intentGeneration)}:${state.parkedAt}`, state.parkedAt)];
+  }
+  const receipt = f.db.authority.evidenceReceipts.findByRun(runId);
+  return receipt === undefined ? [] : [expectedObservation({ kind: "verified-done", runId, workflowId }, receipt.receiptId, receipt.generatedAt)];
+}
+
+function expectedFailureObservations(failures: FailureRecord[]): NotificationObservation[] {
+  failures.sort((x, y) => x.occurredAt.localeCompare(y.occurredAt) || x.failureId.localeCompare(y.failureId));
+  const repeated = failures.filter(failure => failure.code === "REPEATED_TEST_FAILURE");
+  const thresholdFailure = repeated[2];
+  return failures.flatMap(failure => {
+    const { runId, workflowId, failureId, code, fingerprint, occurredAt } = failure;
+    const observed = expectedObservation({ kind: "run-failed", runId, workflowId, failureId, code, failureFingerprint: fingerprint }, failureId, occurredAt);
+    if (failure !== thresholdFailure) return [observed];
+    const failureFingerprint = FailureFingerprintSchema.parse(sha256Hex(canonicalJsonStringify({ workflow: workflowId, step: "searching", code })));
+    const threshold = PositiveIntSchema.parse(3);
+    return [observed, expectedObservation({ kind: "repeating-failure", runId, workflowId, failureId, failureFingerprint,
+      occurrences: threshold, threshold }, failureId, occurredAt)];
+  });
+}
+
+function readPagedScan(database: AuthorityDatabase) {
+  let elapsed = 0;
+  const scan = scanNotificationSources(database, true, { monotonicMs: () => elapsed += 8 });
+  let step = database.withAuthorityReadSnapshot(() => scan.next());
+  while (!step.done) step = database.withAuthorityReadSnapshot(() => scan.next());
+  return step.value;
+}
+
+it("pages ordered observations and diagnostics across run states and retained evidence", async () => {
+  const f = await fixture();
+  try {
+    const now = f.clock.now().toISOString();
+    const gate = { state: "parked-gate", gateId: "confirm", parkedAt: now, resumeAt: "collect" } as const;
+    for (let seed = 200; seed < 305; seed++) seedRun(f, runRecordOf({ seed, lifecycle: gate }));
+    for (const seed of [310, 311, 312]) failRun(f, seed, "REPEATED_TEST_FAILURE");
+    const done = seedPersonLookupExitRun(f.db).run;
+    const page = UcpathContactPageSnapshotSchema.parse(contactFixture.page);
+    const contact = approvedEmergencyContact(EMERGENCY_CONTACT_MEMBER_EXAMPLE.record);
+    seedUnknownContactWrite(f.db, { ...contact, plan: planEmergencyContact(interpretContactPage(page, contact), contactEffect(contact)) }, now, true);
+    seedRun(f, runRecordOf({ seed: 321, lifecycle: { state: "queued" } }));
+    const canonical = f.db.authority.runs.listPage({ offset: 0, limit: 1000 });
+    const failures = expectedFailureObservations(canonical.flatMap(run => f.db.authority.failures.listByRun(run.envelope.runId)));
+    expect(failures.map(row => row.event.kind)).toEqual(["run-failed", "run-failed", "run-failed", "repeating-failure"]);
+    const ordered = () => [...canonical.flatMap(run => expectedRunObservations(f, run)), ...failures];
+    expect(readPagedScan(f.db)).toEqual({ observations: ordered(), diagnostics: ["NOTIFICATION_RECEIPT_MISSING"] });
+    f.db.authority.evidenceReceipts.insert(receiptOf(done, 8));
+    expect(readPagedScan(f.db)).toEqual({ observations: ordered(), diagnostics: [] });
+  } finally { await f.close(); }
+});
+
+it("reads a retained failure after the same run is reopened, paused, and running again", async () => {
+  const world = createEmergencyContactRetryWorld();
+  try {
+    const f = await world.startAfterMemberFailure();
+    const signal = new AbortController().signal;
+    f.control.failAccounting = true;
+    expect((await f.canonical.step(f.parentRun, signal)).outcome.state).toBe("failed");
+    const { runId } = f.parentRun.envelope;
+    const [failure] = f.database.authority.failures.listByRun(runId);
+    const failedChild = f.children().find(child => child.completion?.kind === "failed");
+    if (failure === undefined || failedChild === undefined) throw new Error("fixture needs a failed parent and child");
+    const [expected] = expectedFailureObservations([failure]);
+    const observedFailure = () => readPagedScan(f.database).observations.filter(({ event }) => event.kind === "run-failed" && event.runId === runId);
+
+    f.control.failAccounting = false;
+    expect(f.canonical.kernel.execute(f.runCommand("retry", failedChild)).state).toBe("applied");
+    expect(f.current()).toMatchObject({ lifecycle: { state: "queued" }, pause: { state: "paused" } });
+    expect(observedFailure()).toEqual([expected]);
+    expect((await f.canonical.step(f.parentRun, signal)).outcome.state).toBe("done");
+    expect(f.canonical.kernel.execute(f.runCommand("resume", f.current())).state).toBe("applied");
+
+    let runningObservations: NotificationObservation[] | undefined;
+    f.hooks.onSpan = event => {
+      if (event.t !== "span.started" || event.kind !== "task" || event.runId !== runId || !event.spanPath.includes("/read-result")) return;
+      expect(f.current().lifecycle.state).toBe("running");
+      runningObservations = observedFailure();
+    };
+    expect((await f.canonical.step(f.parentRun, signal)).outcome.state).toBe("done");
+    expect(runningObservations).toEqual([expected]);
+  } finally { await world.cleanup(); }
+}, scaledMs(30_000));
+
+it("leaves queued and dry-run success out of the scan source page", async () => {
+  const f = await fixture();
+  try {
+    seedRun(f, runRecordOf({ seed: 95, lifecycle: { state: "queued" } }));
+    seedPersonLookupExitRun(f.db, { dryRun: true });
+    expect(f.db.authority.runs.listNotificationSourcePage({ offset: 0, limit: 100 })).toEqual([]);
+  } finally { await f.close(); }
+});
+
+it("batched failure and receipt reads match the per-run reads", async () => {
+  const f = await fixture();
+  try {
+    const queued = seedRun(f, runRecordOf({ seed: 92, lifecycle: { state: "queued" } }));
+    const { run } = seedPersonLookupExitRun(f.db);
+    f.db.authority.evidenceReceipts.insert(receiptOf(run, 6));
+    const ids = [queued.envelope.runId, run.envelope.runId];
+    const receipts = f.db.authority.evidenceReceipts.findByRuns(ids);
+    expect([...receipts.keys()]).toEqual([run.envelope.runId]);
+    expect(receipts.get(run.envelope.runId)).toEqual(f.db.authority.evidenceReceipts.findByRun(run.envelope.runId));
+    expect(f.db.authority.evidenceReceipts.findByRuns([])).toEqual(new Map());
+    const failures = f.db.authority.failures.listByRuns(ids);
+    for (const id of ids) expect(failures.get(id) ?? []).toEqual(f.db.authority.failures.listByRun(id));
+    expect(f.db.authority.failures.listByRuns([])).toEqual(new Map());
   } finally { await f.close(); }
 });
 
