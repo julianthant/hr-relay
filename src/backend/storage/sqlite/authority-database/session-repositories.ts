@@ -36,7 +36,7 @@ export type RowPorts = Readonly<{
 }>;
 
 export function bindRowPorts(session: SessionReader<"changePosition" | "changePositionConnection" | "database" | "executionProofConnection" | "lifecycleHooks" | "nativeRows" | "readSnapshotConnection" | "readSnapshotState" | "repositories" | "transactionConnection" | "transactionState" | "withAuthorityTransaction">): RowPorts {
-  const rowAccess: Pick<AuthorityConnection, "authorityWrite" | "parseNativeRow" | "prepare" | "reused" | "prepareReused" | "readRecord" | "transactionMode" | "withAuthorityTransaction"> = {
+  const rowAccess: Pick<AuthorityConnection, "authorityWrite" | "parseNativeRow" | "prepare" | "reused" | "readRecord" | "transactionMode" | "withAuthorityTransaction"> = {
     prepare: sql => session().database.prepare(sql),
     reused: { prepare: sql => reusedStatement(session().database, sql) },
     readRecord: (table, key, schema) => session().nativeRows.readRecord(table, key, schema),
