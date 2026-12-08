@@ -1,4 +1,3 @@
-import type { DatabaseSync } from "node:sqlite";
 import { rawChangeKey } from "./change-position.js";
 import { assertCurrentExecution } from "./terminal-evidence-checks.js";
 import { readProjectionRecord, validateExternalQuerySources, withReadSnapshot } from "./read-snapshots.js";
@@ -16,9 +15,11 @@ import { authenticateDescendantHome } from "../delegation-authority.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import type { SessionReader } from "./session.js";
 
-const reusedStatements = new WeakMap<object, Map<string, ReturnType<DatabaseSync["prepare"]>>>();
-function reusedStatement(database: DatabaseSync, sql: string) {
-  const cache = reusedStatements.get(database) ?? new Map<string, ReturnType<DatabaseSync["prepare"]>>();
+type SessionDatabase = ReturnType<SessionReader<"database">>["database"];
+type ReusedStatement = ReturnType<SessionDatabase["prepare"]>;
+const reusedStatements = new WeakMap<object, Map<string, ReusedStatement>>();
+function reusedStatement(database: SessionDatabase, sql: string) {
+  const cache = reusedStatements.get(database) ?? new Map<string, ReusedStatement>();
   reusedStatements.set(database, cache);
   const cached = cache.get(sql) ?? database.prepare(sql);
   cache.set(sql, cached);
