@@ -1,7 +1,7 @@
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import type { RunRecord } from "../../../../models/run/record.js";
-import { FailureRecordSchema, type FailureRecord } from "../../../../models/trust/failure.js";
-import { RunEvidenceReceiptSchema } from "../../../../models/trust/evidence.js";
+import type { FailureRecord } from "../../../../models/trust/failure.js";
+import type { RunEvidenceReceipt } from "../../../../models/trust/evidence.js";
 import type { NotificationObservation, NotificationSourceRead } from "../../../runs/notifications/observation.js";
 import { notificationSourceId } from "../../../runs/notifications/inbox.js";
 import { z } from "zod";
@@ -38,15 +38,13 @@ export function* scanNotificationSources(database: AuthorityDatabase, unpublishe
   yield* yieldIfDue();
   const publishedFailed = new Set(publications.flatMap(source => source.event.kind === "run-failed" ? [source.event.failureId] : []));
   const repeated = new Map(publications.flatMap(source => source.event.kind === "repeating-failure" ? [[source.event.failureId, source.event] as const] : []));
-  const consumeFailure = (input: unknown, run: RunRecord) => {
-    const failure = FailureRecordSchema.parse(input);
+  const consumeFailure = (failure: FailureRecord, run: RunRecord) => {
     if (failure.runId !== run.envelope.runId || failure.workflowId !== run.envelope.workflow || failure.attempt !== run.envelope.attempt || failure.traceId !== run.envelope.traceId) throw new Error("NOTIFICATION_FAILURE_IDENTITY_MISMATCH");
     const prior = failures.get(failure.failureId);
     if (prior !== undefined && canonicalJsonStringify(prior) !== canonicalJsonStringify(failure)) throw new Error("NOTIFICATION_FAILURE_SOURCE_CONFLICT");
     failures.set(failure.failureId, failure);
   };
-  const consumeReceipt = (input: unknown, run: RunRecord) => {
-    const receipt = RunEvidenceReceiptSchema.parse(input);
+  const consumeReceipt = (receipt: RunEvidenceReceipt, run: RunRecord) => {
     if (receipt.runId !== run.envelope.runId || receipt.workflowId !== run.envelope.workflow || receipt.attempt !== run.envelope.attempt || receipt.traceId !== run.envelope.traceId || receipt.descriptorFingerprint !== run.envelope.contractFingerprint || receipt.configFingerprint !== run.envelope.configFingerprint) throw new Error("NOTIFICATION_RECEIPT_IDENTITY_MISMATCH");
     if (run.envelope.dryRun || run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "done" || receipt.result !== "verified-done" || receipt.confidence !== "verified") return;
     result.push(observation({ kind: "verified-done", runId: run.envelope.runId, workflowId: run.envelope.workflow }, receipt.receiptId, receipt.generatedAt));
