@@ -1340,7 +1340,13 @@
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/authority-inspection.ts", "src/backend/storage/sqlite/storage-doctor.ts"],
       "private": ["src/backend/storage/sqlite/authority-readiness-rows.ts"],
-      "privateImporters": ["src/backend/storage/sqlite/authority-inspection.ts", "src/backend/storage/sqlite/storage-doctor.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database/startup-checkpoints.ts",
+        "src/backend/storage/sqlite/authority-inspection.ts",
+        "src/backend/storage/sqlite/readonly-authority-snapshot.ts",
+        "src/backend/storage/sqlite/storage-doctor-worker.ts",
+        "src/backend/storage/sqlite/storage-doctor.ts"
+      ],
       "frozenImports": []
     },
     {

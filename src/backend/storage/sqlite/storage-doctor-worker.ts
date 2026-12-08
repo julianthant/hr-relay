@@ -2,6 +2,7 @@ import { isMainThread, parentPort, Worker, type MessagePort } from "node:worker_
 import { z } from "zod";
 import { SpanAuthorityReconciliationSchema, StorageHealthCauseSchema } from "../../../models/storage/storage-status.js";
 import { AuthorityCopyInspectionSchema, StorageDoctorReportSchema } from "./recovery-contracts.js";
+import { ReadinessRowsSchema } from "./authority-readiness-rows.js";
 import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import { backendEntry, workerExecArgv } from "../../app/host/backend-entry.js";
 import { hasUnprovedSourceClosure } from "../source-closure.js";
@@ -23,6 +24,7 @@ const ReadinessSnapshotRequestSchema = z.strictObject({
   path: z.string().min(1),
   preserved: z.array(z.string().min(1)).max(128).optional(), busyTimeoutMs: z.number().int().positive(),
   startupProof: z.strictObject({ digest: z.string().regex(/^[0-9a-f]{64}$/u), inspection: AuthorityCopyInspectionSchema }).optional(),
+  startupRows: ReadinessRowsSchema.optional(),
   proofToken: z.uuid().nullable().optional(),
 });
 export type ReadinessSnapshotRequest = z.infer<typeof ReadinessSnapshotRequestSchema>;
@@ -39,28 +41,30 @@ const ReadinessWorkerReplySchema = z.discriminatedUnion("kind", [
 
 const RequestSchema = z.strictObject({ protocol: z.literal(PROTOCOL), inspection: ReadinessSnapshotRequestSchema });
 
-let idleWorker: Worker | undefined;
+type IdleInspector = Readonly<{ worker: Worker; proofToken?: string }>;
+let idleWorker: IdleInspector | undefined;
 
 function startWorker(): Worker {
   const worker = new Worker(backendEntry(new URL("./storage-doctor-worker.js", import.meta.url)), {
     name: "relay-storage-doctor", execArgv: workerExecArgv(), env: workerBootstrapEnvironment(),
   });
-  const drop = () => { if (idleWorker === worker) idleWorker = undefined; };
+  const drop = () => { if (idleWorker?.worker === worker) idleWorker = undefined; };
   return worker.on("error", drop).on("exit", drop);
 }
 
 export async function inspectDoctorOffThread(input: ReadinessSnapshotRequest, signal?: AbortSignal) {
   signal?.throwIfAborted();
-  const worker = idleWorker ?? startWorker();
+  const idle = idleWorker, worker = idle?.worker ?? startWorker();
   idleWorker = undefined;
-  let reusable = false;
+  let reusable: IdleInspector | undefined;
   try {
     worker.ref();
-    const reply = ReadinessWorkerReplySchema.parse(await requestInspection(worker, { protocol: PROTOCOL, inspection: input }, signal));
-    reusable = reply.kind === "result";
+    const inspection = idle?.proofToken !== undefined && idle.proofToken === input.proofToken ? { ...input, startupRows: undefined } : input;
+    const reply = ReadinessWorkerReplySchema.parse(await requestInspection(worker, { protocol: PROTOCOL, inspection }, signal));
+    if (reply.kind === "result") reusable = { worker, proofToken: reply.evidence.proofToken ?? idle?.proofToken };
     return reply;
   } finally {
-    if (reusable && idleWorker === undefined) { worker.unref(); idleWorker = worker; } else await worker.terminate();
+    if (reusable !== undefined && idleWorker === undefined) { worker.unref(); idleWorker = reusable; } else await worker.terminate();
   }
 }
 

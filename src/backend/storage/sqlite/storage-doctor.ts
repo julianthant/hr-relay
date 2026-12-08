@@ -171,9 +171,9 @@ function probeDoctorAuthority(read: () => AuthorityCopyInspection) {
   catch (error) { return { authorityInspection: undefined, authorityCause: foldedCause(error) }; }
 }
 
-export function inspectReadinessSnapshot({ path, preserved, busyTimeoutMs, startupProof, proofToken }: ReadinessSnapshotRequest) {
+export function inspectReadinessSnapshot({ path, preserved, busyTimeoutMs, startupProof, proofToken, startupRows }: ReadinessSnapshotRequest) {
   const operations = { baseline: changeLogBaseline, changes: readAuthorityChanges, validate: validateAuthorityChanges };
-  return withReadinessRows(proofToken, operations, () => withOperationProof(() => {
+  return withReadinessRows({ token: proofToken, startup: startupRows, operations }, () => withOperationProof(() => {
     let inspectedImage: string | undefined;
     const { authorityInspection, authorityCause } = probeDoctorAuthority(() => inspectExistingDatabaseReadOnly(path, busyTimeoutMs, false,
       { startupProof, onInspectedImage: location => { inspectedImage = location; } }));
@@ -218,7 +218,7 @@ async function inspectLiveReadiness(admission: RuntimeAdmission, options: z.infe
   }
   const report = source.state === "available" ? await readReadinessWorker(admission, {
     path: source.image.path, busyTimeoutMs, preserved: preservedImages?.value.map(image => image.path), startupProof: source.image.startupProof,
-    proofToken: source.image.pointInTime === true ? readinessProofTokens.get(admission) ?? null : undefined,
+    startupRows: source.image.startupRows, proofToken: source.image.pointInTime === true ? readinessProofTokens.get(admission) ?? null : undefined,
   }, context.signal) : undefined;
   const protectedSettings = inspectCredentialPresence(admission, stateRoot, context.credentials), authorityUpgrades = inspectAuthorityUpgradeStatus(admission, authorityPath, busyTimeoutMs, context.clock);
   requireRuntimeAdmission(admission);

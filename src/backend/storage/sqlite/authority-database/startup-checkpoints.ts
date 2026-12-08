@@ -11,6 +11,7 @@ import { assertNativeSchema, checkSqliteIntegrity, checkInspectionPragmas, inspe
 import { validateNotificationMetadata } from "../notification-publications.js";
 import { AuthorityCopyInspectionSchema, type AuthorityCopyInspection } from "../recovery-contracts.js";
 import { readStartupFile, type StartupFile } from "../startup-file-proof.js";
+import { captureStartupRows, type ReadinessRows } from "../authority-readiness-rows.js";
 
 type StartupInspectionCheckpoint = Readonly<{ file: StartupFile; digest: string; inspection?: AuthorityCopyInspection }>;
 
@@ -19,6 +20,7 @@ type StartupCheckpoint = {
   file: StartupFile;
   digest: string;
   inspection?: AuthorityCopyInspection;
+  readinessRows?: ReadinessRows;
   pending?: StartupPosition;
 };
 
@@ -62,6 +64,7 @@ export type StartupOwner = {
   position: StartupPosition;
   dataVersion: number;
   inspection?: AuthorityCopyInspection;
+  readinessRows?: ReadinessRows;
 };
 
 export function validateStartupCheckpoint(db: DatabaseSync, admission: RuntimeAdmission, path: string, dataVersion: number):
@@ -73,15 +76,22 @@ export function validateStartupCheckpoint(db: DatabaseSync, admission: RuntimeAd
   const file = observation.state === "observed" ? observation.file : undefined;
   const image = file === undefined ? undefined : startupImageDigest(db);
   const digest = image?.state === "observed" ? image.digest : undefined;
-  let inspection: AuthorityCopyInspection | undefined;
+  let inspection: AuthorityCopyInspection | undefined, readinessRows: ReadinessRows | undefined;
   if (matchesStartupCheckpoint(prior, file, digest)
     && (prior.pending === undefined || checkStartupChanges(db, prior.pending) === "proved")) {
     checkInspectionPragmas(db, true);
     inspection = prior.inspection;
-  } else inspection = AuthorityCopyInspectionSchema.parse(inspectStoppedTransaction(db, path, CURRENT_AUTHORITY_SCHEMA_VERSION, true));
+    readinessRows = prior.readinessRows;
+  } else {
+    const read = () => AuthorityCopyInspectionSchema.parse(inspectStoppedTransaction(db, path, CURRENT_AUTHORITY_SCHEMA_VERSION, true));
+    const captured = digest === undefined ? { result: read(), rows: undefined }
+      : captureStartupRows({ baseline: changeLogBaseline, changes: readAuthorityChanges, validate: validateAuthorityChanges }, read);
+    inspection = captured.result;
+    readinessRows = captured.rows;
+  }
   if (file !== undefined && digest !== undefined) {
     const reader = changeLogBaseline(db);
-    return { reader, owner: { checkpoints, file, digest, inspection, position: { ...reader }, dataVersion } };
+    return { reader, owner: { checkpoints, file, digest, inspection, readinessRows, position: { ...reader }, dataVersion } };
   }
   return undefined;
 }
@@ -91,7 +101,7 @@ function closingCheckpointCandidate(
 ): StartupCheckpoint | undefined {
   const image = startupImageDigest(db);
   const digest = image.state === "observed" ? image.digest : undefined;
-  if (digest === owner.digest && file.wal === owner.file.wal) return { file, digest, inspection: owner.inspection };
+  if (digest === owner.digest && file.wal === owner.file.wal) return { file, digest, inspection: owner.inspection, readinessRows: owner.readinessRows };
   if (digest !== undefined && owner.file.wal === null && file.wal !== null
     && reader !== undefined && reader.failed === undefined && reader.cursor === changeLogHighWater(db)
     && reader.cursor > owner.position.cursor) return { file, digest, pending: owner.position };

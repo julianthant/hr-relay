@@ -22,10 +22,13 @@ import type { ReadinessSnapshotRequest } from "../../../../src/backend/storage/s
 import { COMMAND_FIXTURES, LATER, UUID_1, UUID_2, UUID_3 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 
 const hooks = vi.hoisted(() => ({ offThread: undefined as ((run: () => Promise<unknown>) => Promise<unknown>) | undefined, beforePresence: undefined as (() => void) | undefined, inspectImage: undefined as (() => void) | undefined,
-  rowScans: 0, requests: [] as ReadinessSnapshotRequest[] }));
+  rowScans: 0, referenceScans: 0, requests: [] as ReadinessSnapshotRequest[] }));
 vi.mock("../../../../src/backend/storage/sqlite/authority-stored-rows.js", async importOriginal => {
   const actual = await importOriginal<typeof import("../../../../src/backend/storage/sqlite/authority-stored-rows.js")>();
-  return { ...actual, validateAuthorityRecordSchemas: (...args: Parameters<typeof actual.validateAuthorityRecordSchemas>) => {
+  return { ...actual, assertRunReferences: (...args: Parameters<typeof actual.assertRunReferences>) => {
+    hooks.referenceScans += 1;
+    actual.assertRunReferences(...args);
+  }, validateAuthorityRecordSchemas: (...args: Parameters<typeof actual.validateAuthorityRecordSchemas>) => {
     hooks.rowScans += 1;
     return actual.validateAuthorityRecordSchemas(...args);
   } };
@@ -58,7 +61,7 @@ const WRITE_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const cleanups: (() => void | Promise<void>)[] = [];
 
 afterEach(async () => {
-  hooks.offThread = undefined; hooks.beforePresence = undefined; hooks.inspectImage = undefined; hooks.rowScans = 0; hooks.requests = [];
+  hooks.offThread = undefined; hooks.beforePresence = undefined; hooks.inspectImage = undefined; hooks.rowScans = 0; hooks.referenceScans = 0; hooks.requests = [];
   for (const cleanup of cleanups.reverse()) await cleanup();
   cleanups.length = 0;
 });
@@ -292,7 +295,7 @@ describe("readiness through the owner's startup image proof", () => {
     assert.deepEqual(lastRequest().startupProof, startupProof);
   });
 
-  it("reuses verified rows after a committed command changes the startup image", async () => {
+  it.each(["cold", "warm"] as const)("reuses verified rows after a committed command changes the startup image on a %s worker", async worker => {
     const f = await fixture();
     const startupProof = ownerProof(f);
     const workerReports: ReturnType<typeof inspectReadinessSnapshot>[] = [];
@@ -302,8 +305,10 @@ describe("readiness through the owner's startup image proof", () => {
       return { kind: "result", evidence };
     };
     const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup);
-    const initial = await runner.run(CONTEXT);
-    assert.equal(initial.state, "healthy", initial.summary);
+    if (worker === "warm") {
+      const initial = await runner.run(CONTEXT);
+      assert.equal(initial.state, "healthy", initial.summary);
+    }
 
     f.database.authority.commands.insert(COMMAND_FIXTURES[0]);
     const image = f.database.backup.serializeCommittedImage();
@@ -316,6 +321,11 @@ describe("readiness through the owner's startup image proof", () => {
     assert.equal(observation.state, "healthy", observation.summary);
     assert.equal(hooks.rowScans, 0, "a normal commit should not require revalidating every stored row");
     const complete = inspectReadinessSnapshot({ path: f.options.authorityPath, busyTimeoutMs: 100 });
+    assert.deepEqual(workerReports.at(-1)?.authority, complete.authority);
+    hooks.referenceScans = 0;
+    const repeated = await runner.run(CONTEXT);
+    assert.equal(repeated.state, "healthy", repeated.summary);
+    assert.equal(hooks.referenceScans, 0, "an exact accepted image should reuse the prior native inspection");
     assert.deepEqual(workerReports.at(-1)?.authority, complete.authority);
   });
 

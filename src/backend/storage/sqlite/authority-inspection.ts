@@ -11,7 +11,6 @@ import { execMigrationStatement } from "./worker-custody-migration.js";
 import { withoutNativeRecordReadMemo } from "./run-record-row.js";
 import { createRunSearchIndex } from "./run-search-index.js";
 import { RUN_STATE_FACTS_SCHEMA_VERSION } from "./run-state-facts.js";
-
 export function predecessorRunSearchSources(database: DatabaseSync, version: number) {
   if (version >= RUN_STATE_FACTS_SCHEMA_VERSION) return undefined;
   return (runId: string) => database.prepare("SELECT payload_json FROM timeline_events WHERE run_id=? AND kind='run.queued' ORDER BY cursor").all(runId);
@@ -27,12 +26,11 @@ import { AuthorityCopyInspectionSchema, type AuthorityCopyInspection } from "./r
 import { readIntPragma, CountRowSchema, readTextPragma, inspectionTableNames, readMetaRow, PageCountRowSchema } from "./authority-connection.js";
 import { AuthorityFormatUnsupportedError, authorityIntegrityError, inspectStoredData, AuthoritySchemaVersionError } from "./authority-errors.js";
 import { inspectionRunReader } from "./authority-run-evidence.js";
-import { nativeTableKey, validateAuthorityRecordSchemas, assertRunReferences, invariantViolations } from "./authority-stored-rows.js";
+import { nativeTableKey, validateAuthorityRecordSchemas, assertRunReferences, invariantViolations, storedRowContext, validateStoredRow } from "./authority-stored-rows.js";
 import type { StartupFile } from "./startup-file-proof.js";
 import { observeReadonlyStartupFile, sameStartupFile, startupImageDigest } from "./authority-startup-image-proof.js";
+import { captureProvedReadinessRows, inspectReadinessImage, validateReadinessRows, type ReadinessFingerprint } from "./authority-readiness-rows.js";
 export { observeReadonlyStartupFile, sameStartupFile, startupImageDigest } from "./authority-startup-image-proof.js";
-import { captureProvedReadinessRows, validateReadinessRows, type ReadinessFingerprint } from "./authority-readiness-rows.js";
-
 export const QuickCheckRowSchema = z.strictObject({ quick_check: z.literal("ok") });
 
 const FingerprintRowSchema = z.record(z.string(), z.union([z.string(), z.number(), z.null(), z.instanceof(Uint8Array)]));
@@ -59,6 +57,7 @@ export function authorityContentFingerprint(database: DatabaseSync, excludedUpgr
     fingerprint.table(table);
     for (const row of database.prepare(`SELECT * FROM ${table} ORDER BY ${nativeTableKey(table, database)}`).iterate()) {
       if (table === "database_upgrades" && row.id === excludedUpgradeRecord) continue;
+      if (observer !== undefined && table === "database_states") validateStoredRow(storedRowContext(database, CURRENT_AUTHORITY_SCHEMA_VERSION), table, row);
       fingerprint.row(row);
     }
   }
@@ -223,6 +222,7 @@ export function inspectStoppedTransaction(database: DatabaseSync, path: string, 
   const scope = upgradeInspections.getStore(), previous = scope?.active ? scope.images.get(path) : undefined;
   if (previous?.digest !== undefined && previous.inspection.schemaVersion === version && previous.digest === upgradeImageDigest(database)) {
     checkInspectionPragmas(database, requireOperationalPragmas);
+    if (version === CURRENT_AUTHORITY_SCHEMA_VERSION) captureProvedReadinessRows(database, createAuthorityFingerprint(), observer => authorityContentFingerprint(database, undefined, observer));
     return structuredClone(previous.inspection);
   }
   return inspectNativeAuthority(database, version, requireOperationalPragmas);
@@ -257,7 +257,7 @@ function checkNativeAuthority(database: DatabaseSync, expectedSchemaVersion: num
   inspectStoredData(() => {
     const full = (observer?: ReadinessFingerprint) => validateAuthorityRecordSchemas(database, !missingRunSearch, expectedSchemaVersion, workbookPayloads, observer);
     const scan = (observer: ReadinessFingerprint) => authorityContentFingerprint(database, undefined, observer);
-    if (!workbookPayloads && fingerprint !== undefined && validateReadinessRows(database, fingerprint, { full, scan })) return;
+    if (fingerprint !== undefined && validateReadinessRows(database, fingerprint, { full, scan, workbookPayloads })) return;
     full(fingerprint);
   });
   if (schemaVersion >= CHANGE_LOG_SCHEMA_VERSION) assertRunReferences(database);
@@ -308,15 +308,14 @@ function verifyNativeAuthority(database: DatabaseSync, expectedSchemaVersion: nu
 }
 
 export function inspectOpenDatabase(database: DatabaseSync, requireOperationalPragmas: boolean, workbookPayloads = true, proof?: StartupInspectionProof): AuthorityCopyInspection {
-  if (proof?.inspection.schemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION && database.isTransaction) {
-    const observed = startupImageDigest(database);
-    if (observed.state === "observed" && observed.digest === proof.digest) {
-      checkInspectionPragmas(database, requireOperationalPragmas);
-      if (!workbookPayloads) captureProvedReadinessRows(database, createAuthorityFingerprint(), observer => authorityContentFingerprint(database, undefined, observer));
-      return AuthorityCopyInspectionSchema.parse(proof.inspection);
-    }
-  }
-  return AuthorityCopyInspectionSchema.parse(inspectNativeAuthority(database, CURRENT_AUTHORITY_SCHEMA_VERSION, requireOperationalPragmas, false, workbookPayloads));
+  const startup = proof?.inspection.schemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION ? proof : undefined;
+  return AuthorityCopyInspectionSchema.parse(inspectReadinessImage({ startup, digest: () => {
+    const observed = database.isTransaction ? startupImageDigest(database) : undefined;
+    return observed?.state === "observed" ? observed.digest : undefined;
+  }, verify: () => checkInspectionPragmas(database, requireOperationalPragmas),
+  inspect: () => inspectNativeAuthority(database, CURRENT_AUTHORITY_SCHEMA_VERSION, requireOperationalPragmas, false, workbookPayloads),
+  seed: () => { if (!workbookPayloads) captureProvedReadinessRows(database, createAuthorityFingerprint(), observer => authorityContentFingerprint(database, undefined, observer)); },
+  }));
 }
 
 export function inspectNormalAuthority(database: DatabaseSync): AuthorityCopyInspection {
