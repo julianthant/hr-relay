@@ -6,7 +6,7 @@ I build Relay with a team of coding agents. I decide what gets built and I sign 
 that touches a real record. The agents write, review and merge the code. Between late October and
 early December 2026 this loop merged more than 1,100 pull requests into `development`.
 
-![I tell the orchestrator what I want. The orchestrator opens a planner, and the planner writes the tickets on GitHub. A framework named fleet, which is still being built, has three parts that stay in sync. Tracking is the only part that reads GitHub, about every three seconds, and it streams every project to the roadmap page. The ticket store holds tickets, stages and leases. The loop checks about once a minute, starts a coder on each ready ticket and restarts one whose lease has died. The coder owns the ticket from start to merge and renews a 15-minute lease. It pushes, task CI runs on every push, and a red run goes back to the coder. On a green commit the coder starts a reviewer agent, a different model, which judges that commit and answers FIX or PUSH. A PUSH opens a pull request that merges itself into development. When development is pushed to staging, a full run covers every suite. A red full run goes to the orchestrator, which files a fix ticket for each failure. A green one lets me preview staging and release to main. The release is tagged and signed, and the Electron app receives the update request.](../images/agent-loop.svg)
+![I tell the orchestrator what I want. The orchestrator opens a planner, and the planner writes the tickets on GitHub. A framework named fleet has three parts that stay in sync. Tracking is the only part that reads GitHub, about every three seconds, and it streams every project to the roadmap page. The ticket store holds tickets, stages and leases. The loop checks about once a minute, starts a coder on each ready ticket and restarts one whose lease has died. The coder writes the ticket's change and renews a 15-minute lease. It pushes and hands the round back to the loop. Task CI runs on every push, and a red run goes back to the coder. On a green commit the loop starts a reviewer agent, a different model, which judges that commit and answers FIX or PUSH. On a PUSH the loop merges development, opens a pull request that merges itself into development, and cleans up after the merge. When development is pushed to staging, a full run covers every suite. A red full run goes to the orchestrator, which files a fix ticket for each failure. A green one lets me preview staging and release to main. The release is tagged and signed, and the Electron app receives the update request.](../images/agent-loop.svg)
 
 ## The roles
 
@@ -17,9 +17,9 @@ early December 2026 this loop merged more than 1,100 pull requests into `develop
 | Planner | An agent the orchestrator opens. It works out the design with me and writes the tickets. It writes no code. |
 | Tracking | The only part that reads GitHub, about every three seconds. Everything else reads from it, and it streams every project to the roadmap page. |
 | Ticket store | Holds each ticket's stage and its lease. |
-| Loop | Checks about once a minute. It starts a coder on each ready ticket and restarts a coder whose lease has died. It does nothing else. |
-| Coder | Owns one ticket in one worktree from the first read until the merge. It stays inside the paths the ticket names, pushes only its own `task/**` branch, watches CI, starts and watches its own reviewer and waits for the verdict. It renews a 15-minute lease while it works and removes it when it is done. |
-| Reviewer | Started by the coder, and always a different model from it. It judges one exact commit against the ticket and answers PUSH or FIX. It edits nothing. |
+| Loop | Checks about once a minute. It starts a coder on each ready ticket and restarts a coder whose lease has died. When a coder ends its round with `fleet done`, it takes the coder's lease, parks the terminal and owns CI, review and landing from there. |
+| Coder | Owns one ticket's code in one worktree from the first read until it pushes. It stays inside the paths the ticket names, pushes only its own `task/**` branch and ends the round with `fleet done`. It renews a 15-minute lease while it works, and `fleet done` hands the lease to Fleet. Fleet watches CI, starts the reviewer, merges development, opens the pull request and cleans up. |
+| Reviewer | Started by the loop on a green commit, and always a different model from it. It judges one exact commit against the ticket and answers PUSH or FIX. It edits nothing. |
 
 The coders and reviewers are Claude Code, Codex and Gemini sessions. Which tool takes which ticket
 changes with the work; the pairing rule does not.
@@ -38,17 +38,15 @@ changes with the work; the pairing rule does not.
    behavior starts with a failing test.
 4. **Task CI.** Every push runs the fast plan on that commit: lint, typecheck and build, the
    privacy scan, unit and architecture shards, and only the integration shards the change affects.
-   The coder watches the run. A red run is the coder's to fix.
-5. **Review.** On a green commit the coder starts a reviewer for that exact commit and waits for
-   the answer. The reviewer reads the commit against the ticket and the repository's rules and
+   The loop watches the run. A red run goes back to the coder to fix.
+5. **Review.** On a green commit the loop starts a reviewer for that exact commit. The reviewer reads the commit against the ticket and the repository's rules and
    answers `REVIEW VERDICT: PUSH <sha>` or `REVIEW VERDICT: FIX <sha>` with findings.
-6. **FIX rounds.** The coder fixes every blocking finding, pushes, waits for green and asks again.
-   A verdict covers one commit, so a new commit needs a new verdict. A third FIX goes to the
+6. **FIX rounds.** The coder fixes every blocking finding and pushes. The loop watches CI and asks again.
+   A verdict covers one commit, so a new commit needs a new verdict unless Fleet carries the PUSH forward under the range-diff rule in [`AGENTS.md`](../../AGENTS.md). A third FIX goes to the
    orchestrator for a ruling instead of a fourth round.
-7. **Merge.** The coder opens a pull request whose body says `Closes #<issue>` and turns on
-   auto-merge. GitHub merges it when the required checks pass. Nobody merges by hand, and nothing
+7. **Merge.** The loop merges `development`, carries a PUSH forward only as the range-diff rule in [`AGENTS.md`](../../AGENTS.md) allows and opens a pull request whose body says `Closes #<issue>` with auto-merge on. GitHub merges it when the required checks pass. Nobody merges by hand, and nothing
    is pushed straight to `development`, `staging` or `main`.
-8. **Clean up.** The worktree and the branch are removed after the merge.
+8. **Clean up.** The loop removes the worktree and the branch after the merge.
 
 ## After the merge
 
@@ -75,16 +73,9 @@ changes with the work; the pairing rule does not.
 
 The loop, the ticket store and tracking are one framework named `fleet`, in
 [`agentic-loop`](https://github.com/julianthant/agentic-loop). It works for any codebase, and one
-roadmap page shows every project. This page describes that design, which I am still building:
-
-- 13 of its 20 tickets are merged.
-- It has not run against live GitHub or live agents yet.
-- Until it takes over, an older script called the sweep does the loop's job. It runs every few
-  minutes, reads the project board and starts a coder on each ready ticket.
-
-The leases, tracking as the only GitHub reader and the roadmap page for every project belong to
-the new design. The rest already runs as written: the coder owns its ticket, starts its own
-reviewer and merges through required checks, and the full run and the release work as described.
+roadmap page shows every project. This page describes it. It runs live: tracking reads GitHub, the loop starts coders, and after
+`fleet done` it watches task CI, starts the reviewer and lands the ticket. The full run and the
+release work as described.
 
 [`dot-agents`](https://github.com/julianthant/dot-agents) holds what the agents read: the skills,
 hooks and instructions they load on every machine.
