@@ -295,7 +295,7 @@ export function useInboxWiring({ client, enabled, binding }: { client: Dashboard
   const statusNotice = list?.unavailable === true || status?.unavailable === true ? inboxMessage("DASHBOARD_READ_FAILED")
     : observation === undefined || observation.state === "ready" ? ""
     : observation.code === "NOTIFICATION_RECEIPT_MISSING"
-      ? "Notification history is incomplete. Missing completion receipts."
+      ? "Some earlier notifications could not be loaded."
       : inboxMessage(observation.code ?? "NOTIFICATION_OBSERVATION_FAILED");
   const state: NotificationsState = rows !== undefined
     ? inboxProjection(rows, binding.authority.now(), gone?.request === request ? gone.ids : undefined, clearedIds).state
