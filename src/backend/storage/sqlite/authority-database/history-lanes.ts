@@ -9,6 +9,7 @@ import { sameDirectory, type DirectoryIdentity } from "../../configuration/crede
 import { fileStatus } from "../../file-identity.js";
 import { privatePathRejects } from "../../private-path.js";
 import type { AuthorityDatabase } from "../authority-database.js";
+import type { SingletonImage } from "../authority-change-log.js";
 import { createDashboardSnapshotQuery } from "../authority-dashboard-snapshot.js";
 import { type AuthorityDatabaseOpenModeSchema, readIntPragma, readTextPragma } from "../authority-connection.js";
 import { historyArchivePath } from "../isolated-history-store.js";
@@ -17,10 +18,13 @@ import type { SessionReader } from "./session.js";
 
 const SQLITE_DEFAULT_AUTOCHECKPOINT_PAGES = 1000;
 
+type LanePosition = Readonly<{ cursor: number; schemaCookie: number; singleton: SingletonImage }>;
+type LaneProof = Readonly<{ digest?: string; position?: LanePosition }>;
+
 export type HistoryLaneState = {
   reader?: AuthorityDatabase;
   owner?: AuthorityDatabase;
-  readLaneImageDigest?: string;
+  readLanePosition?: LanePosition;
   cursorOffset: number;
   checkpointCustodians: number;
   readSources: Set<symbol>;
@@ -47,8 +51,8 @@ export type HistoryLaneConnection = Readonly<{
   fileIdentity(): DirectoryIdentity | undefined;
   openMode(): z.infer<typeof AuthorityDatabaseOpenModeSchema>;
   assertOpen(): void;
-  openReader(mode: "dashboard-history" | "read-lane-history", provedDigest: string | undefined): HistoryReader;
-  startupDigest(): string | undefined;
+  openReader(mode: "dashboard-history" | "read-lane-history", proof: LaneProof | undefined): HistoryReader;
+  startupProof(): Readonly<{ digest: string; position: LanePosition }> | undefined;
   exec: DatabaseSync["exec"];
   prepare: DatabaseSync["prepare"];
   nativeOpen(): boolean;
@@ -56,8 +60,12 @@ export type HistoryLaneConnection = Readonly<{
   createTimelineQuery(): ReturnType<typeof createDashboardSnapshotQuery>;
 }>;
 
+function digestProof(proof: ReturnType<HistoryLaneConnection["startupProof"]>): LaneProof | undefined {
+  return proof === undefined ? undefined : { digest: proof.digest };
+}
+
 function dashboardHistory(
-  connection: Pick<HistoryLaneConnection, "state" | "admission" | "database" | "openReader" | "startupDigest">,
+  connection: Pick<HistoryLaneConnection, "state" | "admission" | "database" | "openReader" | "startupProof">,
 ): AuthorityDatabase {
   const { state, database } = connection;
   const owner = connection.admission();
@@ -66,7 +74,7 @@ function dashboardHistory(
   if (!(owner.lifetime instanceof RuntimeLifetimeLock) || owner.lifetime.port === runtimeProfiles.production.lockPort) return database;
   const path = historyArchivePath(owner.stateRoot);
   if (fileStatus(path, true) === undefined) return database;
-  const reader = connection.openReader("dashboard-history", connection.startupDigest());
+  const reader = connection.openReader("dashboard-history", digestProof(connection.startupProof()));
   try {
     reader.exec("PRAGMA query_only=OFF; PRAGMA trusted_schema=OFF");
     reader.state.cursorOffset = reader.attach(path);
@@ -95,7 +103,7 @@ function readLaneHistory(
   if (state.reader !== undefined) throw new Error("read-lane-history-already-attached");
   if (archive.path !== historyArchivePath(owner.stateRoot)) throw new Error("read-lane-history-path-refused");
   assertLaneArchive(archive);
-  const reader = connection.openReader("read-lane-history", state.readLaneImageDigest);
+  const reader = connection.openReader("read-lane-history", state.readLanePosition === undefined ? undefined : { position: state.readLanePosition });
   try {
     reader.state.cursorOffset = reader.attach(archive.path, "validate");
     reader.exec("PRAGMA history.cache_size=-2000; PRAGMA history.mmap_size=0");
@@ -177,8 +185,11 @@ export function bindHistoryLaneConnection(session: SessionReader<"admission" | "
     fileIdentity: () => session().openedFileIdentity,
     openMode: () => session().openMode,
     assertOpen: () => session().assertOpen(),
-    openReader: (mode, provedDigest) => session().openHistoryReader(mode, provedDigest),
-    startupDigest: () => session().nativeClosureState.startupOwner?.digest,
+    openReader: (mode, proof) => session().openHistoryReader(mode, proof),
+    startupProof: () => {
+      const owner = session().nativeClosureState.startupOwner;
+      return owner === undefined ? undefined : { digest: owner.digest, position: owner.position };
+    },
     exec: sql => session().database.exec(sql),
     prepare: sql => session().database.prepare(sql),
     nativeOpen: () => session().database.isOpen,
@@ -201,10 +212,10 @@ export function bindHistory(session: SessionReader<"historyLaneConnection">) {
     assertOpenedByExclusive: (admission: RuntimeAdmission): void => {
       assertOpenedByExclusive(session().historyLaneConnection, admission);
   },
-    dashboardStartupDigest: (admission: RuntimeAdmission, identity: Readonly<z.infer<typeof FileIdentitySchema>>): string | undefined => {
+    dashboardStartupPosition: (admission: RuntimeAdmission, identity: Readonly<z.infer<typeof FileIdentitySchema>>): LanePosition | undefined => {
       const connection = session().historyLaneConnection;
       assertDashboardReadSource(connection, admission, identity);
-      return connection.startupDigest();
+      return connection.startupProof()?.position;
     },
     retainDashboardReadSource: (admission: RuntimeAdmission, identity: Readonly<z.infer<typeof FileIdentitySchema>>): () => void => retainDashboardReadSource(session().historyLaneConnection, admission, identity),
   } as const;

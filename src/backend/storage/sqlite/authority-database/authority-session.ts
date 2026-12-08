@@ -107,7 +107,7 @@ export function completeAuthoritySession(session: AuthoritySession, opened: Open
     clock: session.clock, laneImage, holdCheckpointCustody: () => { session.holdCheckpointCustody(); },
   });
   session.openedFileIdentity = proof.fileIdentity;
-  session.historyLanes.readLaneImageDigest = proof.readLaneDigest;
+  session.historyLanes.readLanePosition = proof.readLanePosition;
   session.changePosition.reader = proof.reader;
   session.nativeClosureState.startupOwner = proof.startupOwner;
   session.readSnapshotState.validatedExternalDataVersion = proof.validatedExternalDataVersion;
