@@ -76,6 +76,9 @@ Briefs, receipts, and task evidence live in the main checkout's gitignored `.wor
 protected-value retirement; `src/backend/storage/maintenance/protected-settings-upgrade.ts` sequences its
 verified backup and canonical replacement before runtime composition.
 
+The [authority table inventory](clock-config-secrets.md#authority-table-inventory) lists the
+current registered tables in the profile database.
+
 ## Source tree
 
 Shared run lifecycle operation names and basic control verbs live in

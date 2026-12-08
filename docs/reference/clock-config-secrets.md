@@ -647,6 +647,69 @@ Dry-run scenario manifest availability is checked before runtime admission. Norm
 check migrated environment names after admission; storage and test-data commands bypass that check.
 The bootstrap retains admission through runner shutdown and releases it in `finally`.
 
+### Authority table inventory
+
+The current profile database has these registered authority tables. The change log, run reference
+index, and full-text search tables are derived and have separate registrations.
+
+- `artifacts`
+- `assistant_actions`
+- `assistant_applied_edits`
+- `assistant_attachments`
+- `assistant_chain_steps`
+- `assistant_chains`
+- `assistant_chats`
+- `assistant_conversations`
+- `assistant_messages`
+- `assistant_model_preference`
+- `assistant_proposal_rows`
+- `assistant_proposals`
+- `assistant_run_watches`
+- `assistant_session_claims`
+- `auth_leases`
+- `command_audits`
+- `commands`
+- `database_states`
+- `database_upgrades`
+- `delegation_dependencies`
+- `deleted_runs`
+- `diagnostic_files`
+- `diagnostic_snapshots`
+- `dryrun_results`
+- `exclusive_session_leases`
+- `gate_results`
+- `notification_states`
+- `notifications`
+- `ocr_approved_snapshots`
+- `ocr_review_revisions`
+- `ocr_source_uploads`
+- `run_batches`
+- `run_checkpoints`
+- `run_delegations`
+- `run_evidence`
+- `run_failures`
+- `run_receipts`
+- `run_requests`
+- `run_results`
+- `run_search`
+- `run_state_facts`
+- `runs`
+- `settings`
+- `settings_snapshots`
+- `workbook_creations`
+- `workbook_library`
+- `workbook_library_actions`
+- `workbook_library_state`
+- `workbook_operations`
+- `workbook_payloads`
+- `workbook_run_versions`
+- `workbook_types`
+- `worker_pools`
+- `worker_slots`
+- `workflow_workbook_selections`
+- `write_attempts`
+- `write_intents`
+
 ### Current authority schema and boot states
 
 Each spreadsheet stores one current content revision, an immutable creation record and operation receipts.
