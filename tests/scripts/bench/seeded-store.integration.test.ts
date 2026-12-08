@@ -54,13 +54,27 @@ it("builds a store at the current schema with the requested sizes", async () => 
 
 it.each([
   ["run-detail-lane.ts", ["--runs", "1"], '"results"'],
-  ["read-lanes.ts", ["--runs", "1"], '"verdict"'],
   ["notification-scan.ts", ["--runs", "1"], '"passed": true'],
 ])("completes %s in seeded mode and removes the store", async (script, args, marker) => {
   const before = seededStores();
   const { stdout } = await bench(script, [...args, ...SIZE_ARGS]);
   expect(stdout).toContain(marker);
   expect(seededStores()).toEqual(before);
+}, 180_000);
+
+it("writes the seeded G2 report outside the checkout and removes the store", async () => {
+  const reports = () => readdirSync(process.cwd()).filter(name => name.startsWith("read-lanes-g2-")).sort();
+  const before = { stores: seededStores(), reports: reports() };
+  const directory = mkdtempSync(join(tmp(), "relay-bench-report-"));
+  try {
+    const { stdout } = await bench("read-lanes.ts", ["--runs", "1", "--g2-output-dir", directory, ...SIZE_ARGS]);
+    expect(stdout).toContain('"verdict"');
+    const [report, ...others] = readdirSync(directory);
+    expect(report).toMatch(/^read-lanes-g2-.*\.json$/u);
+    expect(others).toEqual([]);
+    expect(seededStores()).toEqual(before.stores);
+    expect(reports()).toEqual(before.reports);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 }, 180_000);
 
 it("removes the store when the bench fails", async () => {
