@@ -68,6 +68,30 @@ it("keeps a previous-day queue resumed across another start before a worker clai
   assert.deepEqual(f.database.authority.lifecycleJournal.findRunResume(runId), audit);
 });
 
+it("keeps a startup-resumed queue after an operator pause and Resume before its first claim", async () => {
+  const f = await world.fixture();
+  const run = world.created(f.service, { ...f.request, dryRun: true });
+  const { runId } = run.envelope;
+  requireLifecycleApplied(f.service.pause({ commandId: randomUUID(), runId, expectedVersion: run.version, origin: "shutdown" }));
+  f.clock.advanceWall(24 * 60 * 60 * 1000);
+  const start = () => {
+    reconcileStartupCrash({ ...f, lifecycle: f.service, lock: f.lifetime });
+    resumeSystemPausedRuns(f.database, f.service);
+  };
+  start();
+  const startupResume = f.database.authority.lifecycleJournal.findRunResume(runId); assert.ok(startupResume);
+  const autoResumed = f.database.authority.runs.get(runId); assert.ok(autoResumed);
+  const operatorPaused = requireLifecycleApplied(f.service.pause({ commandId: randomUUID(), runId, expectedVersion: autoResumed.version }));
+  const operatorResumed = requireLifecycleApplied(f.service.resumePaused({ commandId: randomUUID(), runId, expectedVersion: operatorPaused.version }));
+  assert.notDeepEqual(f.database.authority.lifecycleJournal.findRunResume(runId), startupResume);
+  const manual = f.database.authority.runs.get(runId); assert.ok(manual);
+  assert.equal(manual.version, operatorResumed.version);
+  start();
+  assert.deepEqual(f.database.authority.runs.get(runId), manual);
+  assert.equal(manual.lifecycle.state, "queued");
+  assert.deepEqual(f.database.authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID).filter(note => note.title === "RUN_STALE_QUEUE_CANCELLED"), []);
+});
+
 for (const mode of ["none", "attempting", "parked"] as const) it(`recovers an interrupted run with ${mode} write state and releases its resources once`, async () => {
   const f = await world.interruptedFixture(), now = f.clock.now().toISOString();
   const workerId = f.recoveryRequest.claim.workerId;

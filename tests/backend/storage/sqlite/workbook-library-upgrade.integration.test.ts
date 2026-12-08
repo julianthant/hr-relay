@@ -20,9 +20,9 @@ function carry(database: DatabaseSync, reference: ReturnType<typeof namedReferen
 const repositoryOf = (database: DatabaseSync) =>
   createWorkbookLibraryRepository({ database, read: work => work(), mutate: () => { throw new Error("read-only proof"); } });
 const lifecycleOf = (database: DatabaseSync, runId: string) => database.prepare("SELECT lifecycle_json FROM runs WHERE id=?").get(runId)?.lifecycle_json;
-const withOperatorPauseOrigin = (json: string) => {
+const expectedLifecycleBytes = (json: string) => {
   const lifecycle = z.looseObject({ pause: z.looseObject({}).optional() }).parse(JSON.parse(json));
-  return lifecycle.pause === undefined ? lifecycle : { ...lifecycle, pause: { ...lifecycle.pause, origin: "operator" } };
+  return lifecycle.pause === undefined ? json : JSON.stringify({ ...lifecycle, pause: { ...lifecycle.pause, origin: "operator" } });
 };
 const RetainedRow = z.strictObject({ libraryId: z.string(), versionId: z.string(), workbookDigest: z.string(), contentRevision: z.number().nullable() });
 const retainedRows = (database: DatabaseSync) => database.prepare("SELECT payload_json FROM workbook_run_versions ORDER BY id").all()
@@ -37,7 +37,7 @@ it.each(workbookCarryLifecycles)("carries a $label run that started on an unsele
 
   upgrade(database);
 
-  assert.deepEqual(JSON.parse(String(lifecycleOf(database, run.envelope.runId))), withOperatorPauseOrigin(String(columns.lifecycle_json)));
+  assert.equal(lifecycleOf(database, run.envelope.runId), expectedLifecycleBytes(String(columns.lifecycle_json)));
   const repository = repositoryOf(database);
   const read = readRetainedWorkbookReference(repository, reference, { typeId: "roster", keys: ["Roster-reviewed"] });
   assert.deepEqual(read.reference.snapshot.rows, [{ key: "Roster-reviewed", state: "matched",

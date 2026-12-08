@@ -11,8 +11,11 @@ function startupResumeCommandId(runId: string, pausedVersion: number) {
 }
 
 export function hasStartupResume(repositories: Pick<AuthorityRepositories, "lifecycleJournal">, runId: string, version: number): boolean {
-  const audit = repositories.lifecycleJournal.findRunResume(runId, version);
-  return audit?.result.kind === "run" && audit.request.commandId === startupResumeCommandId(runId, audit.result.appliedVersion - 1);
+  for (let audit = repositories.lifecycleJournal.findRunResume(runId, version); audit?.result.kind === "run";
+    audit = repositories.lifecycleJournal.findRunResume(runId, audit.result.appliedVersion - 1)) {
+    if (audit.request.commandId === startupResumeCommandId(runId, audit.result.appliedVersion - 1)) return true;
+  }
+  return false;
 }
 
 export function resumeSystemPausedRuns(database: Pick<AuthorityDatabase, "withAuthorityTransaction">, lifecycle: Pick<RunRecordService, "resumePaused">): void {
