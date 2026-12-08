@@ -360,7 +360,7 @@
     "tests/support/fixtures/dashboard/workflow-mocks/workflow-mock-model.ts": 408,
     "tests/support/fixtures/phase1c-contract-fixtures.ts": 343,
     "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts": 323,
-    "tests/support/fixtures/storage/historical-run-schema.ts": 583,
+    "tests/support/fixtures/storage/historical-run-schema.ts": 544,
     "tests/support/fixtures/write-sequencer-fixtures.ts": 767,
     "tests/support/helpers/admission-fixture.ts": 344,
     "tests/support/helpers/assistant-scenario.ts": 412,
