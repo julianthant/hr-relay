@@ -3,15 +3,21 @@ import type { DatabaseSync } from "node:sqlite";
 import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION,
   WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_TABLE,
-  WORKBOOK_NO_VERSIONS_MIGRATION } from "../../../../src/backend/storage/sqlite/workbook-migrations.js";
+  WORKBOOK_NO_VERSIONS_MIGRATION, WORKBOOK_RUN_VERSIONS_MIGRATION } from "../../../../src/backend/storage/sqlite/workbook-migrations.js";
 
 export function installCurrentWorkbookTables(database: DatabaseSync): void {
   for (const migration of [WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION,
     WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_TABLE])
     for (const statement of migration.statements) database.exec(statement);
-  for (const statement of WORKBOOK_NO_VERSIONS_MIGRATION.statements) {
+  for (const statement of [...WORKBOOK_NO_VERSIONS_MIGRATION.statements, ...WORKBOOK_RUN_VERSIONS_MIGRATION.statements]) {
     if (!statement.includes("assistant_applied_edits") && !statement.startsWith("DELETE FROM authority_changes")) database.exec(statement);
   }
+}
+
+export function restoreSchema59WorkbookLayout(database: DatabaseSync) {
+  const guard = WORKBOOK_NO_VERSIONS_MIGRATION.statements.find(statement => statement.startsWith("CREATE TRIGGER workbook_payloads_retained "));
+  assert.ok(guard);
+  database.exec(`DROP TRIGGER workbook_payloads_retained; DROP TABLE workbook_run_versions; ${guard}`);
 }
 
 function stampPredecessorCatalogue(database: DatabaseSync) {

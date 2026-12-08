@@ -353,7 +353,6 @@ function attach(database: DatabaseSync, path: string, binding: ProfileDatabaseBi
   const header = ArchiveHeaderSchema.parse(database.prepare("SELECT * FROM history.history_header").get());
   if (header.installation_id !== binding.installationId || header.profile_id !== binding.profileId) throw new Error("isolated-history-binding-mismatch");
 }
-
 function upgradeArchivedSettings(archive: DatabaseSync, format: number): void {
   if (format === 1) return;
   const update = archive.prepare("UPDATE settings_snapshots SET payload_json=? WHERE id=?");
@@ -402,6 +401,7 @@ export const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, f
   57: () => undefined,
   58: () => undefined,
   59: archive => archive.exec(RUN_PAUSE_ORIGIN_BACKFILL_SQL),
+  60: () => undefined,
 };
 function archiveIsCurrent(native: DatabaseSync, path: string, binding: ProfileDatabaseBinding): boolean {
   const probe = new DatabaseSync(path, { readOnly: true });

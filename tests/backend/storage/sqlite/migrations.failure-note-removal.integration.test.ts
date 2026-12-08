@@ -15,7 +15,6 @@ import { LATER, NOW, UUID_1, UUID_2, UUID_3, UUID_4, UUID_5, UUID_6, UUID_7 } fr
 const AT = "2026-11-17T00:00:00.000Z";
 const CAPTURE = { now: AT, captureFile: () => { throw new Error("no capture expected"); } };
 
-/** A failure resolution request as schema 33 stored it: `resolve` could carry a note. */
 function resolution(commandId: string, payload: Record<string, unknown>) {
   return { commandId, requestedAt: NOW, requestedBy: "local-operator", source: "dashboard", reason: "Synthetic failure follow-up",
     family: "failure-resolution", type: "annotate-failure", target: { runId: UUID_2, failureId: UUID_3, expectedVersion: 1 }, payload };
@@ -26,7 +25,6 @@ function auditOf(auditId: string, request: ReturnType<typeof resolution>) {
     versionChanges: [{ target, before: 1, after: 2 }], affectedDependencyIds: [] };
 }
 
-/** Writes a command and its audit as schema 33 wrote them, bypassing the current grammar. */
 function insertSettled(database: DatabaseSync, request: ReturnType<typeof resolution>, auditId: string): void {
   const json = canonicalJsonStringify(request), audit = canonicalJsonStringify(auditOf(auditId, request));
   database.prepare(`INSERT INTO commands(id,family,actor_id,parent_id,target_id,request_digest,request_json,state,outcome_json,created_at,updated_at)
@@ -61,7 +59,7 @@ function schema33(): DatabaseSync {
 describe("failure note removal migration 34", () => {
   it("is schema version 34 and changes no table", () => {
     assert.equal(FAILURE_NOTE_REMOVAL_SCHEMA_VERSION, 34);
-    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 59);
+    assert.equal(SQLITE_MIGRATIONS.at(-1)?.version, CURRENT_AUTHORITY_SCHEMA_VERSION);
     assert.deepEqual(migrationTableNames(34), migrationTableNames(33));
     assert.deepEqual(auditMigrationTableCoverage(), []);
   });
