@@ -6,6 +6,7 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import type { changeLogBaseline, readAuthorityChanges, validateAuthorityChanges } from "./authority-change-admission.js";
 import { currentRowKey, singletonChangeKeys, SingletonImageSchema, type ChangeEntry } from "./authority-change-log.js";
 import type { AuthorityCopyInspection } from "./recovery-contracts.js";
+import { withReadinessOwnedImage } from "./authority-readiness-image.js";
 
 export type ReadinessFingerprint = Readonly<{ table(name: string): void; row(row: Record<string, unknown>): string }>;
 type AuthorityImage = Parameters<typeof changeLogBaseline>[0];
@@ -68,13 +69,13 @@ export function createAuthorityFingerprint() {
   };
 }
 
-export function withReadinessRows<T extends object>({ token, startup, operations }:
-  Readonly<{ token: string | null | undefined; startup?: ReadinessRows; operations: ReadinessOperations }>,
+export function withReadinessRows<T extends object>({ token, startup, ownedPath, operations }:
+  Readonly<{ token: string | null | undefined; startup?: ReadinessRows; ownedPath?: string; operations: ReadinessOperations }>,
   inspect: () => T, accept: (report: T) => boolean): T & { proofToken?: string } {
-  if (token === undefined) return inspect();
+  if (token === undefined) return withReadinessOwnedImage(ownedPath, inspect);
   const previous = retained !== undefined && retained.token === token ? retained : undefined;
   const state: ProofScope = { operations, startup, prior: previous === undefined ? startup : previous.rows, priorImage: previous?.image };
-  const report = scope.run(state, inspect);
+  const report = scope.run(state, () => withReadinessOwnedImage(ownedPath, inspect));
   if (((state.next ?? state.nextImage) === undefined) || !accept(report)) return report;
   const proofToken = randomUUID();
   retained = { token: proofToken, rows: state.next ?? undefined, image: state.nextImage };

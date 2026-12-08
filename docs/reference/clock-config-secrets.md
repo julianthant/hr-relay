@@ -998,12 +998,14 @@ Delegation join spans use the matching step facts written under that claim. Othe
 after the refresh stay flagged. The next run end must match the next retained settlement,
 including its worker and failure, and a run end without a claim needs the applied cancellation
 audit. Start readiness reads refresh evidence only when a native event follows a terminal
-span. On the live path, the worker matches the pinned private image against a verified byte digest
+span. On the live path, the worker reads the writer's private image in place after authenticating
+its file and directory identity. The main process checks live source custody and releases the
+image after the worker settles. The worker matches the image against a verified byte digest
 from the writer or the last accepted readiness inspection. For changed images it compares content
 with rows verified at startup or by the worker. Row reuse requires a contiguous change-log interval
 and a proved validation scope for every changed row. A gap, schema change, or change outside that
 scope runs complete validation. Native SQLite integrity and the FTS check run on changed images.
-The worker can prove the reference and search coverage from unchanged source rows and an identical
+The worker can prove composite invariants, reference and search coverage from unchanged source rows and an identical
 reference table. Span reconciliation and the credential and source checks run on every request. The `authority.health` remediation
 names `storage doctor` and `storage repair-span-root`.
 

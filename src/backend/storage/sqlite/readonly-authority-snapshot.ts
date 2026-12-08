@@ -1,4 +1,3 @@
-import { runtimeProfile } from "../../app/config/runtime-isolation.js";
 import { createPrivateDirectory, privatePathRejects } from "../private-path.js";
 import { AuthoritySourceClosureUnprovedError, hasUnprovedSourceClosure, isRetainedSnapshot, retainAuthoritySourceClosure, retainUnprovedSourceOwners } from "../source-closure.js";
 import { z } from "zod";
@@ -16,10 +15,8 @@ import type { StartupInspectionProof } from "./authority-inspection.js";
 import type { ReadinessRows } from "./authority-readiness-rows.js";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-
-export class AuthoritySourceChangedError extends Error {
-  constructor() { super("authority-readonly-source-changed"); this.name = "AuthoritySourceChangedError"; }
-}
+import { AuthoritySourceChangedError, readinessOwnedImage, readonlyAuthorityCopyPrefix } from "./authority-readiness-image.js";
+export { AuthoritySourceChangedError, readonlyAuthorityCopyPrefix } from "./authority-readiness-image.js";
 
 export function isAuthoritySourceChanged(error: unknown): boolean {
   return error instanceof AuthoritySourceChangedError || error instanceof Error && error.cause !== undefined && isAuthoritySourceChanged(error.cause);
@@ -108,6 +105,7 @@ export async function withActiveAuthorityObservation<T>(statePath: string, owner
   let result: T;
   try { result = await activeObservation.run(scope, body); }
   catch (error) {
+    if (scope.snapshot !== undefined && hasUnprovedSourceClosure(error)) retainUnprovedSourceOwners(error, { snapshot: scope.snapshot });
     try { releaseObservation(scope); }
     catch (cleanup) { throw new AggregateError([error, cleanup], "authority-observation-failed", { cause: cleanup }); }
     throw error;
@@ -116,9 +114,8 @@ export async function withActiveAuthorityObservation<T>(statePath: string, owner
   return result;
 }
 
-function releaseObservation(scope: ActiveObservation): void {
-  if (scope.view !== undefined && isRetainedSnapshot(scope.view)) return;
-  scope.snapshot?.dispose();
+function releaseObservation({ view, snapshot }: ActiveObservation): void {
+  if (snapshot !== undefined && !isRetainedSnapshot(snapshot) && (view === undefined || !isRetainedSnapshot(view))) snapshot.dispose();
 }
 
 function snapshotMarker(sourcePath: string): string {
@@ -129,6 +126,8 @@ function snapshotMarker(sourcePath: string): string {
 }
 
 export function createReadonlyAuthoritySnapshot(sourcePath: string): ReadonlySnapshot {
+  const owned = readinessOwnedImage(sourcePath);
+  if (owned !== undefined) return owned;
   const scope = activeObservation.getStore();
   if (scope?.owner !== undefined && existsSync(sourcePath) && realpathSync(sourcePath) === scope.statePath) {
     scope.snapshot ??= copyReadonlyAuthoritySnapshot(sourcePath, scope.owner);
@@ -179,8 +178,6 @@ export function createReadonlyAuthoritySnapshot(sourcePath: string): ReadonlySna
   proof.release.push(() => { snapshot.dispose(); });
   return Object.freeze({ ...snapshot, dispose() { if (!proof.active) snapshot.dispose(); } });
 }
-
-export const readonlyAuthorityCopyPrefix = runtimeProfile === "production" ? "relay-readonly-authority-pid" : `relay-${runtimeProfile}-readonly-authority-pid`;
 
 export function sweepLeakedReadonlyAuthorityCopies(root = realpathSync(tmpdir())): void {
   for (const name of readdirSync(root)) {

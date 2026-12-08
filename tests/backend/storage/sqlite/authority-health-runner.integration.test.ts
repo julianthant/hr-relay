@@ -1,9 +1,9 @@
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createCredentialDoctorWriter } from "../../../support/helpers/credential-doctor-fixtures.js";
 import { createCredentialDoctorFixtures } from "../../../support/helpers/credential-doctor-fixtures.js";
 import assert from "node:assert/strict";
 import { hash } from "node:crypto";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, linkSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import { afterEach,describe,it,vi } from "vitest";
@@ -23,7 +23,7 @@ import { COMMAND_FIXTURES, CONFIG_SNAPSHOT, LATER, UUID_1, UUID_2, UUID_3 } from
 import { START_PLAN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 
 const hooks = vi.hoisted(() => ({ offThread: undefined as ((run: () => Promise<unknown>) => Promise<unknown>) | undefined, beforePresence: undefined as (() => void) | undefined, inspectImage: undefined as (() => void) | undefined,
-  rowScans: 0, referenceScans: 0, requests: [] as ReadinessSnapshotRequest[] }));
+  rowScans: 0, referenceScans: 0, requests: [] as ReadinessSnapshotRequest[], inspectedPath: undefined as string | undefined }));
 vi.mock("../../../../src/backend/storage/sqlite/authority-stored-rows.js", async importOriginal => {
   const actual = await importOriginal<typeof import("../../../../src/backend/storage/sqlite/authority-stored-rows.js")>();
   return { ...actual, assertRunReferences: (...args: Parameters<typeof actual.assertRunReferences>) => {
@@ -36,9 +36,11 @@ vi.mock("../../../../src/backend/storage/sqlite/authority-stored-rows.js", async
 });
 vi.mock("../../../../src/backend/storage/sqlite/authority-stopped-reads.js", async importOriginal => {
   const actual = await importOriginal<typeof import("../../../../src/backend/storage/sqlite/authority-stopped-reads.js")>();
-  return { ...actual, inspectExistingDatabaseReadOnly: (...args: Parameters<typeof actual.inspectExistingDatabaseReadOnly>) => {
+  return { ...actual, inspectExistingDatabaseReadOnly: (...[path, busy, workbook, options]: Parameters<typeof actual.inspectExistingDatabaseReadOnly>) => {
     hooks.inspectImage?.();
-    return actual.inspectExistingDatabaseReadOnly(...args);
+    return actual.inspectExistingDatabaseReadOnly(path, busy, workbook, {
+      ...options, onInspectedImage(location) { hooks.inspectedPath = location; options?.onInspectedImage?.(location); },
+    });
   } };
 });
 vi.mock("../../../../src/backend/storage/sqlite/storage-doctor-worker.js", async importOriginal => {
@@ -62,7 +64,8 @@ const WRITE_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const cleanups: (() => void | Promise<void>)[] = [];
 
 afterEach(async () => {
-  hooks.offThread = undefined; hooks.beforePresence = undefined; hooks.inspectImage = undefined; hooks.rowScans = 0; hooks.referenceScans = 0; hooks.requests = [];
+  hooks.offThread = undefined; hooks.beforePresence = undefined; hooks.inspectImage = undefined; hooks.rowScans = 0; hooks.referenceScans = 0;
+  hooks.requests = []; hooks.inspectedPath = undefined;
   for (const cleanup of cleanups.reverse()) await cleanup();
   cleanups.length = 0;
 });
@@ -220,6 +223,31 @@ describe("live readiness with an attached owner", () => {
     }
     assert.equal(existsSync(`${suspect}-wal`), false);
     assert.equal(existsSync(`${suspect}-shm`), false);
+  });
+
+  it("opens the host-owned image in place and releases it after the inspection", async () => {
+    const f = await fixture();
+    hooks.offThread = async () => ({ kind: "result", evidence: inspectReadinessSnapshot(lastRequest()) });
+    const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup);
+    const observation = await runner.run(CONTEXT);
+    assert.equal(observation.state, "healthy", observation.summary);
+    const { path, pointInTime } = lastRequest();
+    assert.equal(pointInTime, true);
+    assert.equal(hooks.inspectedPath, path);
+    assert.equal(existsSync(dirname(path)), false);
+    assert.throws(() => inspectReadinessSnapshot({ path: f.options.authorityPath, busyTimeoutMs: 100, pointInTime: true }),
+      /authority-readiness-image-not-private/u);
+  });
+
+  it.each(["linked", "changed"] as const)("refuses a %s host-owned image", async damage => {
+    const f = await fixture();
+    hooks.offThread = async () => {
+      if (damage === "linked") linkSync(lastRequest().path, join(dirname(lastRequest().path), "second-link"));
+      else hooks.inspectImage = () => appendFileSync(lastRequest().path, "changed");
+      return { kind: "result", evidence: inspectReadinessSnapshot(lastRequest()) };
+    };
+    const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup);
+    await assert.rejects(runner.run(CONTEXT), PreflightObservationChangedError);
   });
 
   it("reports an unsafe preserved directory as an invalid span stream", async () => {

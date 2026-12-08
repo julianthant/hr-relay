@@ -5,7 +5,8 @@ import { AuthorityCopyInspectionSchema, StorageDoctorReportSchema } from "./reco
 import { ReadinessRowsSchema } from "./authority-readiness-rows.js";
 import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import { backendEntry, workerExecArgv } from "../../app/host/backend-entry.js";
-import { hasUnprovedSourceClosure } from "../source-closure.js";
+import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../source-closure.js";
+import { AuthoritySourceChangedError } from "./authority-readiness-image.js";
 
 const PROTOCOL = "relay.storage-doctor.v1";
 const AuthorityReadIdentitySchema = z.strictObject({
@@ -25,6 +26,7 @@ const ReadinessSnapshotRequestSchema = z.strictObject({
   preserved: z.array(z.string().min(1)).max(128).optional(), busyTimeoutMs: z.number().int().positive(),
   startupProof: z.strictObject({ digest: z.string().regex(/^[0-9a-f]{64}$/u), inspection: AuthorityCopyInspectionSchema }).optional(),
   startupRows: ReadinessRowsSchema.optional(),
+  pointInTime: z.literal(true).optional(),
   proofToken: z.uuid().nullable().optional(),
 });
 export type ReadinessSnapshotRequest = z.infer<typeof ReadinessSnapshotRequestSchema>;
@@ -64,7 +66,9 @@ export async function inspectDoctorOffThread(input: ReadinessSnapshotRequest, si
     if (reply.kind === "result") reusable = { worker, proofToken: reply.evidence.proofToken ?? idle?.proofToken };
     return reply;
   } finally {
-    if (reusable !== undefined && idleWorker === undefined) { worker.unref(); idleWorker = reusable; } else await worker.terminate();
+    if (reusable !== undefined && idleWorker === undefined) { worker.unref(); idleWorker = reusable; }
+    else try { await worker.terminate(); }
+    catch (error) { throw retainAuthoritySourceClosure([error], { nativeResource: worker }); }
   }
 }
 
@@ -90,8 +94,8 @@ async function inspectSnapshot(port: MessagePort, input: ReadinessSnapshotReques
   try {
     port.postMessage({ kind: "result", evidence: inspectReadinessSnapshot(input) });
   } catch (error) {
-    if (error instanceof StorageDoctorObservationChangedError) port.postMessage({ kind: "changed" });
-    else if (hasUnprovedSourceClosure(error)) port.postMessage({ kind: "closure-unproved" });
+    if (hasUnprovedSourceClosure(error)) port.postMessage({ kind: "closure-unproved" });
+    else if (error instanceof StorageDoctorObservationChangedError || error instanceof AuthoritySourceChangedError) port.postMessage({ kind: "changed" });
     else throw error;
   }
 }

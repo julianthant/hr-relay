@@ -171,9 +171,9 @@ function probeDoctorAuthority(read: () => AuthorityCopyInspection) {
   catch (error) { return { authorityInspection: undefined, authorityCause: foldedCause(error) }; }
 }
 
-export function inspectReadinessSnapshot({ path, preserved, busyTimeoutMs, startupProof, proofToken, startupRows }: ReadinessSnapshotRequest) {
+export function inspectReadinessSnapshot({ path, preserved, busyTimeoutMs, startupProof, proofToken, startupRows, pointInTime }: ReadinessSnapshotRequest) {
   const operations = { baseline: changeLogBaseline, changes: readAuthorityChanges, validate: validateAuthorityChanges };
-  return withReadinessRows({ token: proofToken, startup: startupRows, operations }, () => withOperationProof(() => {
+  return withReadinessRows({ token: proofToken, startup: startupRows, ownedPath: pointInTime ? path : undefined, operations }, () => {
     let inspectedImage: string | undefined;
     const { authorityInspection, authorityCause } = probeDoctorAuthority(() => inspectExistingDatabaseReadOnly(path, busyTimeoutMs, false,
       { startupProof, onInspectedImage: location => { inspectedImage = location; } }));
@@ -184,7 +184,7 @@ export function inspectReadinessSnapshot({ path, preserved, busyTimeoutMs, start
       roots => inspectSpanRunAuthorityReadOnly(path, roots, busyTimeoutMs, fingerprint));
     const authority = authorityInspection === undefined ? { state: "degraded", cause: authorityCause } : { state: "healthy", inspection: authorityInspection };
     return { initial, final: readIdentity(), authority, spanAuthority: span.reconciliation, spanIdentity: span.authorityIdentity };
-  }), report => report.authority.state === "healthy" && report.spanAuthority.state === "reconciled");
+  }, report => report.authority.state === "healthy" && report.spanAuthority.state === "reconciled");
 }
 
 function observePreservedImages(options: z.infer<typeof StorageDoctorOptionsSchema>) {
@@ -218,7 +218,7 @@ async function inspectLiveReadiness(admission: RuntimeAdmission, options: z.infe
   }
   const report = source.state === "available" ? await readReadinessWorker(admission, {
     path: source.image.path, busyTimeoutMs, preserved: preservedImages?.value.map(image => image.path), startupProof: source.image.startupProof,
-    startupRows: source.image.startupRows, proofToken: source.image.pointInTime === true ? readinessProofTokens.get(admission) ?? null : undefined,
+    startupRows: source.image.startupRows, pointInTime: source.image.pointInTime, proofToken: source.image.pointInTime === true ? readinessProofTokens.get(admission) ?? null : undefined,
   }, context.signal) : undefined;
   const protectedSettings = inspectCredentialPresence(admission, stateRoot, context.credentials), authorityUpgrades = inspectAuthorityUpgradeStatus(admission, authorityPath, busyTimeoutMs, context.clock);
   requireRuntimeAdmission(admission);
