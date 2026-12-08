@@ -1,9 +1,21 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { it } from "vitest";
+import { expect, it } from "vitest";
 import { ASSISTANT_CHAIN_EXECUTION_MIGRATION, ASSISTANT_CHAIN_STATEMENTS, createAssistantChainRepository } from "../../../../src/backend/storage/sqlite/assistant-chains.js";
+import { expectedNativeSchema } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
+
+it.each([
+  ["assistant_chains", "CHECK(state IN ('running','waiting-for-yes','stopped','failed','done'))"],
+  ["assistant_chain_steps", "CHECK(state IN ('pending','running','waiting-for-yes','stopped','failed','done'))"],
+])("preserves the schema-59 state constraint for %s", (name, constraint) => {
+  expect(JSON.parse(expectedNativeSchema(59, false))).toContainEqual(expect.objectContaining({
+    type: "table",
+    name,
+    sql: expect.stringContaining(constraint),
+  }));
+});
 
 it("persists ordered chain steps and the exact confirmation binding across progress writes", () => {
   using database = new DatabaseSync(":memory:");
