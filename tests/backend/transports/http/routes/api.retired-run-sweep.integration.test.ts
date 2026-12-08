@@ -7,7 +7,6 @@ import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run
 import { readRunCaptureSection } from "../../../../../src/backend/runs/queries/run-captures.js";
 import * as api from "../../../../../src/backend/transports/http/routes/api.js";
 import { createContentAddressedArtifactWriter } from "../../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
-import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { RunDetailSectionResponseSchema } from "../../../../../src/models/dashboard/run-detail.js";
 import { DashboardStreamEnvelopeSchema } from "../../../../../src/models/dashboard/subscription.js";
@@ -208,7 +207,7 @@ it("waits for the terminating blank line before parsing an SSE envelope", () => 
   assert.deepEqual(envelopesOf(`${dataLine}\n`).map(({ type }) => type), ["hello", "snapshot"]);
 });
 
-async function readStream(url: string, done: (text: string) => boolean, afterOpen: () => Promise<void>): Promise<string> {
+async function readStream(url: string, advance: (text: string) => Promise<boolean>): Promise<string> {
   const abort = new AbortController();
   const deadline = setTimeout(() => abort.abort(), 20_000);
   let text = "";
@@ -217,15 +216,14 @@ async function readStream(url: string, done: (text: string) => boolean, afterOpe
     assert.equal(response.status, 200);
     assert.ok(response.body);
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-    let opened = false;
-    while (!done(text)) {
+    for (;;) {
       const chunk = await reader.read().catch((error: unknown) => {
         if (abort.signal.aborted) return { done: true as const, value: undefined };
         throw error;
       });
       if (chunk.done) break;
       text += chunk.value;
-      if (!opened) { opened = true; await afterOpen(); }
+      if (await advance(text)) break;
     }
     await reader.cancel().catch(() => undefined);
     return text;
@@ -350,28 +348,34 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
   ];
   let later: RunRecord | undefined;
   let owed: number | undefined;
-  const drive = async () => {
-    owed = envelopesOf(served.get("stream")?.body ?? "").filter(envelope => envelope.type === "notification-publication").length + notices.length;
-    for (const notice of notices) assert.ok(await inbox?.publish(notice), `the inbox publishes ${notice.kind}`);
-    createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }).emitNote({ workflow: RETIRED_WORKFLOW,
-      address: { runId: retiredRunId, traceId: retired.envelope.traceId, attempt: retired.envelope.attempt, spanPath: retired.envelope.traceId },
-      level: "step", message: "Sweepsentinel committed note" });
-    later = seedLaterRetiredRun(database, clock, config);
-  };
+  let noteEmitted = false;
+  const hasRetiredNotes = (envelopes: ReturnType<typeof envelopesOf>) => envelopes.some(envelope =>
+    envelope.type === "run-notes" && envelope.text.includes(retiredRunId));
   const streamCovered = (text: string) => {
     const envelopes = envelopesOf(text);
     const laterRunId = later?.envelope.runId;
     return owed !== undefined && laterRunId !== undefined
       && PAYLOAD_ENVELOPES.every(type => envelopes.some(envelope => envelope.type === type))
       && envelopes.filter(envelope => envelope.type === "notification-publication").length >= owed
-      && envelopes.some(envelope => envelope.type === "run-notes" && envelope.text.includes(retiredRunId))
+      && hasRetiredNotes(envelopes)
       && envelopes.some(envelope => envelope.type === "change" && (envelope.text.includes(retiredRunId) || envelope.text.includes(laterRunId)))
       && envelopes.some(envelope => (envelope.type === "change" || envelope.type === "snapshot") && envelope.text.includes(laterRunId));
   };
-  const streamBody = await readStream(`${origin}/events/v1?topics=dashboard-day:${DAY},run:${retiredRunId}`, text => {
-    served.set("stream", { status: 200, body: text });
+  const streamBody = await readStream(`${origin}/events/v1?topics=dashboard-day:${DAY},run:${retiredRunId}`, async text => {
+    const envelopes = envelopesOf(text);
+    if (!noteEmitted && envelopes.some(envelope => envelope.type === "health" && envelope.text.includes('"state":"live"'))) {
+      runtime.noteWriter.emitNote({ workflow: RETIRED_WORKFLOW,
+        address: { runId: retiredRunId, traceId: retired.envelope.traceId, attempt: retired.envelope.attempt, spanPath: retired.envelope.traceId },
+        level: "step", message: "Sweepsentinel committed note" });
+      noteEmitted = true;
+    }
+    if (owed === undefined && hasRetiredNotes(envelopes)) {
+      owed = envelopes.filter(envelope => envelope.type === "notification-publication").length + notices.length;
+      for (const notice of notices) assert.ok(await inbox?.publish(notice), `the inbox publishes ${notice.kind}`);
+      later = seedLaterRetiredRun(database, clock, config);
+    }
     return streamCovered(text);
-  }, drive);
+  });
   inspect("GET /events/v1", 200, streamBody);
   assert.ok(streamCovered(streamBody), `the stream carries every payload envelope (${PAYLOAD_ENVELOPES.join(", ")}): `
     + JSON.stringify({ owed, later: later?.envelope.runId, envelopes: envelopesOf(streamBody).map(({ type, text }) => `${type} ${text.slice(0, 200)}`) }));
