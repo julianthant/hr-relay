@@ -20,7 +20,7 @@ export const STOPPED_AUTHORITY_SQL = {
   },
   [`${STOPPED}profile-custody.ts`]: {
     reason: "Reads admitted profile custody and its run, worker, and assistant evidence.",
-    tables: { auth_leases: 2, commands: 1, exclusive_session_leases: 1, settings_snapshots: 1 },
+    tables: { auth_leases: 2, commands: 1, deleted_runs: 1, exclusive_session_leases: 1, settings_snapshots: 1 },
   },
   [`${STOPPED}run-deletion-files.ts`]: {
     reason: "Proves, resumes, and settles file deletion against committed run deletion records.",

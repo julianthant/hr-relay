@@ -16,6 +16,8 @@ Derive public types from their schema. Keep nested storage and wire objects stri
 smallest owning schema so importing a leaf does not start a larger registration graph. Keep these
 modules safe to load in the browser and put decisions and effects in their rule or runtime owners.
 
+Preserve the full delegation policy and entry vocabulary during cleanup. Keep supported join, cardinality, await, failure, cancellation, retry and visibility arms available for workflow ports. Keep the term run for workflow executions and reserve process and PID for operating-system concepts.
+
 ## Checks
 
 Select the affected files in GitHub Actions.

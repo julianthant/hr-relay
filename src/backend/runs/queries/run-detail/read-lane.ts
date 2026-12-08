@@ -109,7 +109,8 @@ function throwLaneRefusal(name: string, message: string): never {
 
 interface RunDetailLaneResources {
   readonly deps: RunDetailQueryDeps;
-  update(facts: ProcessFacts, through: number): void;
+  update(facts: ProcessFacts, logsPosition: number): void;
+  forRun(runId: string): RunDetailQueryDeps;
 }
 
 type LaneComposeContext = Pick<LaneReadContext, "native" | "history" | "start" | "logs">;
@@ -148,14 +149,15 @@ export function defineRunDetailLaneRead(module: string, projectDetail: typeof bu
         const logsPosition = timeline.highWaterMark();
         resources.update(facts, logsPosition);
         if (request.kind === "section") {
-          return buildRunSection(deps, request.runId, request.section, request.cursor, noteScanCache);
+          return buildRunSection(resources.forRun(request.runId), request.runId, request.section, request.cursor, noteScanCache);
         }
-        if (request.kind === "detail") return projectDetail(deps, request.runId, request.captures);
+        if (request.kind === "detail") return projectDetail(resources.forRun(request.runId), request.runId, request.captures);
         const panel = ({ runId, captures }: z.output<typeof RunPanelTargetSchema>): ServedLanePanel => {
-          const detail = projectDetail(deps, runId, captures);
-          const logs = readWholePanelLogs(deps, runId, detail);
+          const scoped = resources.forRun(runId);
+          const detail = projectDetail(scoped, runId, captures);
+          const logs = readWholePanelLogs(scoped, runId, detail);
           const sections = PANEL_SECTIONS.filter(name => name !== "captures" && detail.availableSections.includes(name))
-            .map(name => buildRunSection(deps, runId, name));
+            .map(name => buildRunSection(scoped, runId, name));
           return { detail, logs, logsPosition, sections };
         };
         return request.kind === "panel" ? panel(request) : request.targets.map(panel);

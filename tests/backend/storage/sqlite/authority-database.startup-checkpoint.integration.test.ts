@@ -168,7 +168,7 @@ it.each(["clean close", "crash before close"] as const)("starts a fresh validato
   expect(restart.status, restart.stderr).toBe(0);
 });
 
-it("carries the registered startup inspection through the second startup pass and first writable open", async () => {
+it.each(["first", "second"] as const)("carries the registered startup inspection and row proof through the %s writable open", async pass => {
   const f = await store();
   const { profileId } = f.profile.admission.profileBinding;
   await f.profile.closeController();
@@ -181,15 +181,25 @@ it("carries the registered startup inspection through the second startup pass an
   };
   const first = inspect();
   expect(scansRuns(() => expect(inspect()).toEqual(first))).toBe(false);
-  const machine = acquireEntrypointAdmission(f.profile.workspace, "exclusive", lifetime);
-  try {
-    const profile = machine.profiles.admitProfile(profileId);
+  const open = (verifyRows: boolean) => {
+    const machine = acquireEntrypointAdmission(f.profile.workspace, "exclusive", lifetime);
     try {
-      expect(scansRuns(() => AuthorityDatabase.open(profile, { path: f.profile.path, busyTimeoutMs: 250,
-        migrationOwner: "startup-resume" }).close())).toBe(false);
-      expect(scansRuns(() => AuthorityDatabase.stopped.inspectExistingReadOnly(profile, f.profile.path))).toBe(true);
-    } finally { profile.release(); }
-  } finally { machine.release(); }
+      const profile = machine.profiles.admitProfile(profileId);
+      try {
+        expect(scansRuns(() => {
+          using db = AuthorityDatabase.open(profile, { path: f.profile.path, busyTimeoutMs: 250, migrationOwner: "startup-resume" });
+          if (verifyRows) {
+            const image = db.backup.serializeCommittedImage();
+            expect(image?.startupProof).toBeDefined();
+            expect(image?.startupRows).toBeDefined();
+          }
+        })).toBe(false);
+        expect(scansRuns(() => AuthorityDatabase.stopped.inspectExistingReadOnly(profile, f.profile.path))).toBe(true);
+      } finally { profile.release(); }
+    } finally { machine.release(); }
+  };
+  if (pass === "second") { open(false); inspect(); }
+  open(true);
 });
 
 it("reuses a verified stopped image across a fresh copy of the same source bytes", async () => {

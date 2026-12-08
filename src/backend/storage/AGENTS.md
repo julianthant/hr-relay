@@ -18,6 +18,9 @@ Keep the state root, settings, and authority database bound to the same admitted
 resource membership at the operation boundary. Supply the browser closure port from runtime when
 maintenance must prove browser custody.
 
+- Before merging an authority schema change or starting live verification on it, prove upgrade and sign-in on an isolated copy of an operator store.
+- Before running a store-copy rig, block refresh of credentials copied from the live profile, bind browser launches and profile paths to the copy, and reset stale browser state only inside the copy.
+
 ## Checks
 
 Select the affected files in GitHub Actions.
