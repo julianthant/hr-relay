@@ -60,6 +60,12 @@ describe("full-suite run command", () => {
     expect(f.commands.at(-1)).not.toContain(red);
   });
 
+  it("accepts --sha appended after --files, as the Fleet loop appends it", async () => {
+    const f = fixture();
+    await expect(runPc(["--files", green, "--sha", f.sha], f.host)).resolves.toBe(0);
+    expect(f.read().counts.files).toBe(1);
+  });
+
   it("refuses a HEAD that differs from --sha before running anything", async () => {
     const f = fixture();
     await expect(runPc(["--sha", "0".repeat(40)], f.host)).resolves.toBe(2);

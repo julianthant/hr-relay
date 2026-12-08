@@ -41,11 +41,13 @@ export type PcHost = {
 };
 
 function parsePcArgs(argv: readonly string[]) {
-  const [shaFlag, sha, filesFlag, ...files] = argv;
+  const at = argv.indexOf("--sha");
+  const sha = shaSchema.safeParse(argv[at + 1]);
+  const [filesFlag, ...files] = argv.toSpliced(at, 2);
   const usage = "Usage: test:pc --sha <full-sha> [--files <path...>]";
-  if (shaFlag !== "--sha" || !shaSchema.safeParse(sha).success) throw new Error(usage);
+  if (at < 0 || !sha.success) throw new Error(usage);
   if (filesFlag !== undefined && (filesFlag !== "--files" || files.length === 0)) throw new Error(usage);
-  return { sha: shaSchema.parse(sha), files: filesFlag === undefined ? undefined : files };
+  return { sha: sha.data, files: filesFlag === undefined ? undefined : files };
 }
 
 export function selectPcFiles(listed: readonly string[], named?: readonly string[]): string[] {

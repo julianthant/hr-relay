@@ -200,7 +200,7 @@ npm run test:pc -- --sha <full-sha>
 npm run test:pc -- --sha <full-sha> --files tests/<path>.test.ts tests/<path>.integration.test.ts
 ```
 
-`FLEET_RESULT_FILE` names the result path. The command runs `npm ci`, installs Chromium, builds the dashboard and runs Vitest with three workers. It takes `RELAY_TEST_RAM_MB` and `RELAY_TEST_TIME_SCALE` from `checks.yml` and keeps test temp in `/dev/shm`. The host needs Node satisfying `package.json`, Git, one initial `npm ci` and Chromium's libraries (`npx playwright install --with-deps chromium`).
+`--sha` may come before or after `--files`. `FLEET_RESULT_FILE` names the result path. The command runs `npm ci`, installs Chromium, builds the dashboard and runs Vitest with three workers. It takes `RELAY_TEST_RAM_MB` and `RELAY_TEST_TIME_SCALE` from `checks.yml` and keeps test temp in `/dev/shm`. The host needs Node satisfying `package.json`, Git, one initial `npm ci` and Chromium's libraries (`npx playwright install --with-deps chromium`).
 
 The suite is every unit, integration and architecture file outside `NATIVE_FILES`, `SERIAL_FILES` and `SERIAL_STORAGE_FILES`; `LINUX_NATIVE_FILES` stay in, as on the Ubuntu shards. `--files` runs only the named suite files and refuses any other path.
 
