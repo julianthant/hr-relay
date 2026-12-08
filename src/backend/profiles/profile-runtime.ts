@@ -81,7 +81,7 @@ export function composeProfileActivity(input: Readonly<{
     if (!("state" in input.supervisor)) holds.children = input.supervisor.snapshot().filter(member => member.state !== "exited"
       && (workerCustody === "all" || member.activity?.runId !== undefined)).length;
     const after = input.database.custody.readProfileResourceCustody();
-    if (canonicalJsonStringify(before) !== canonicalJsonStringify(after)) throw new Error("profile-resource-custody-changed");
+    if (before !== after && canonicalJsonStringify(before) !== canonicalJsonStringify(after)) throw new Error("profile-resource-custody-changed");
     if (includeCommands) for (const activity of input.commandActivities ?? []) if (activity.hasUnquiescedWork(profileId)) holds.commands++;
     return holds;
   };

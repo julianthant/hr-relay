@@ -6,14 +6,14 @@ import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { type RuntimeAdmission } from "../admission/admission.js";
 import { hasUnprovedSourceClosure } from "../source-closure.js";
 import { AuthorityDatabase } from "./authority-database.js";
-import { errnoCode, isDirectPreservedFile, readPreservedRecoveryEvidence, readTimelineAuthoritySnapshot, SafeSpanCorpusError, sameDirectoryIdentity, samePreservedFile, withPreservedAuthorityDirectory } from "./authority-doctor-reads.js";
-import { isAuthoritySourceChanged } from "./readonly-authority-snapshot.js";
+import { errnoCode, fingerprintForInspectedImage, isDirectPreservedFile, readPreservedRecoveryEvidence, readTimelineAuthoritySnapshot, SafeSpanCorpusError, sameDirectoryIdentity, samePreservedFile, withPreservedAuthorityDirectory } from "./authority-doctor-reads.js";
+import { isAuthoritySourceChanged, withReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
 import { SpanAuthorityReconciliationSchema, StorageHealthCauseSchema, type StorageHealthCause } from "../../../models/storage/storage-status.js";
 import { type SpanAuthorityReadSnapshot, type SpanAuthorityRunRoot } from "./recovery-contracts.js";
 import { TimelineRecordError } from "./timeline-repository.js";
 import { bindErrorOrigin } from "../../../models/failures/error-origins.js";
 import { visitTimelineLogSpans } from "./profile-local-databases.js";
-import { type AuthorityReadIdentity } from "./storage-doctor-worker.js";
+import type { AuthorityIdentityRead, AuthorityReadIdentity, ReadinessSnapshotRequest } from "./storage-doctor-worker.js";
 import { spanAuthorityFold } from "./span-stream-validation.js";
 
 export const STORAGE_HEALTH_CAUSE_RULES = deepFreeze([
@@ -102,7 +102,6 @@ function verifyPreservedDirectory(directory: Parameters<typeof sameDirectoryIden
     || names.some((name) => !afterNames.includes(name))) {
     throw new SafeSpanCorpusError("preserved authority directory changed during inspection");
   }
-  // A read-only SQLite open can create WAL and shared-memory companions.
   for (const name of afterNames.filter((name) => !observed.has(name))) {
     const file = fileStatus(name);
     const cache = accepted.has(name) && (name.endsWith("-shm") || (name.endsWith("-wal") && privateFileNumber(file.size) === 0));
@@ -272,4 +271,27 @@ export function spanSourceFailure(error: unknown) {
   foldedCause(error);
   return SpanAuthorityReconciliationSchema.parse({ state: "unavailable", cause: { code: "span-stream-invalid",
     summary: error instanceof SafeSpanCorpusError || error instanceof TimelineRecordError ? error.message : `span corpus spans could not be safely inspected (${errnoCode(error)})` } });
+}
+
+export function readIsolatedSpanCorpus({ path, preserved, busyTimeoutMs }: ReadinessSnapshotRequest, fingerprint?: ReturnType<typeof fingerprintForInspectedImage>) {
+  const fold = spanAuthorityFold();
+  const timeline = readTimelineAuthoritySnapshot(path, fold.visit, { busyTimeoutMs, includeRecoveryEvidence: preserved !== undefined, ...(fingerprint === undefined ? {} : { fingerprint }) });
+  const displaced = preserved === undefined ? [] : displacedAuthorityProblems(timeline.recoveryEvidence, preserved,
+    candidate => withReadonlyAuthoritySnapshot(candidate, readPreservedRecoveryEvidence, busyTimeoutMs));
+  return { corpus: { ...timeline, roots: fold.roots() }, displaced };
+}
+
+export function sameAuthorityIdentity(left: AuthorityReadIdentity, right: AuthorityReadIdentity): boolean {
+  return left.authorityGeneration === right.authorityGeneration
+    && left.authorityContentFingerprint === right.authorityContentFingerprint;
+}
+
+export function inspectAuthorityIdentity(read: () => AuthorityReadIdentity): AuthorityIdentityRead {
+  try {
+    return { state: "available", identity: authorityIdentityOf(read()) };
+  } catch (error) { return { state: "unavailable", cause: foldedCause(error, false) }; }
+}
+
+export function authorityIdentityState(read: AuthorityIdentityRead): string {
+  return read.state === "available" ? "available" : read.cause.code;
 }

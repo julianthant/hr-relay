@@ -98,7 +98,7 @@ function serializeCommittedImage(connection: Pick<NativeClosure, "assertOpen" | 
   const proved = connection.state.startupOwner;
   const startupProof = proved?.inspection === undefined ? undefined : { digest: proved.digest, inspection: structuredClone(proved.inspection) };
   database.exec("PRAGMA shrink_memory");
-  return Object.freeze({ identity, image: database.serialize(), startupProof });
+  return Object.freeze({ identity, image: database.serialize(), startupProof, startupRows: proved?.readinessRows });
 }
 
 async function onlineBackupTo(connection: Pick<NativeClosure, "assertOpen" | "database">, destinationPath: string): Promise<number> {
