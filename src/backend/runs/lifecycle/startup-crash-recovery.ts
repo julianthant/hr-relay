@@ -12,7 +12,7 @@ import { deriveStableUuid, lifecycleCommandId } from "../../../rules/identity/id
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { runClaim } from "../../../models/run/record.js";
-import { requireLifecycleApplied, RunRecordService } from "./run-record-service.js";
+import { hasStartupResume, requireLifecycleApplied, RunRecordService } from "./run-record-service.js";
 
 export class StartupCrashRecoveryRefusedError extends Error {
   readonly code = "STARTUP_CRASH_RECOVERY_REFUSED";
@@ -76,7 +76,7 @@ function reconcileInterruptedRuns(input: RecoveryInput, lock: RuntimeLifetimeLoc
     if (!(lock instanceof RuntimeLifetimeLock)) throw new Error("crash-recovery-lock-required");
     lock.assertHeld();
     if (machine.lifetime !== lock || admission.lifetime !== lock) throw new Error("crash-recovery-controller-mismatch");
-    database.withAuthorityTransaction(() => {
+    database.withAuthorityTransaction(repositories => {
       const runs = workerId === undefined ? database.custody.readProfileResourceCustody().runs : database.authority.runs.listByWorker(workerId);
       for (const run of runs) {
         const claim = runClaim(run);
@@ -87,7 +87,7 @@ function reconcileInterruptedRuns(input: RecoveryInput, lock: RuntimeLifetimeLoc
             now: clock.now().toISOString() }, lock));
           if (result.lifecycle.state === "parked-write") notify("RUN_CRASH_WRITE_UNRESOLVED", { runId: run.envelope.runId, version: run.version }, run.envelope.runId);
         } else if (workerId === undefined && run.lifecycle.state === "queued" && run.pause === undefined && run.claimGeneration === 0
-          && searchPartitionDay(new Date(run.envelope.enqueuedAt)) < searchPartitionDay(clock.now())) {
+          && searchPartitionDay(new Date(run.envelope.enqueuedAt)) < searchPartitionDay(clock.now()) && !hasStartupResume(repositories, run.envelope.runId, run.version)) {
           database.runLifecycle.assertPristineQueuedRun(run.envelope.runId, run.version);
           requireLifecycleApplied(lifecycle.transition({ commandId: lifecycleCommandId("startup-stale-queue", { runId: run.envelope.runId, version: run.version }),
             runId: run.envelope.runId, expectedVersion: run.version,

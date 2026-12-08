@@ -5,7 +5,7 @@ import { z } from "zod";
 import { confirmationPublicationFromRow, reconstructConfirmedOperation, type ConfirmationPublication } from "../../../models/events/confirmed-operation.js";
 import { timelineAppendContent, timelineCheckpointReference, type TimelineAppend } from "../../../models/events/timeline.js";
 import { completionFromAuthorization } from "../../../models/run/completion.js";
-import { PredecessorRunRecordSchema, type PredecessorRunRecord } from "../../../models/run/record.js";
+import type { PredecessorRunRecord } from "../../../models/run/record.js";
 import { RunResultRecordSchema, createRunTerminalEvidenceResult, deriveTerminalFailureDigest, terminalEvidenceResult, type RunResultRecord } from "../../../models/run/result.js";
 import { CanonicalCrashRecoveryRequestSchema } from "../../../models/run/worker.js";
 import { AuthorityCommandAuditRecordSchema, AuthorityCommandRecordSchema, RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema } from "../../../rules/commands/commands.js";
@@ -28,7 +28,7 @@ import { CommandAuditIdSchema, FailureIdSchema, PositiveIntSchema, RunIdSchema }
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import { authenticateDelegationRefresh } from "./delegation-refresh.js";
-import { BUILD_ID_ENVELOPE_SCHEMA_VERSION, CURRENT_AUTHORITY_SCHEMA_VERSION, WORKER_CUSTODY_SCHEMA_VERSION } from "./migrations.js";
+import { BUILD_ID_ENVELOPE_SCHEMA_VERSION, CURRENT_AUTHORITY_SCHEMA_VERSION, RUN_PAUSE_ORIGIN_SCHEMA_VERSION, WORKER_CUSTODY_SCHEMA_VERSION } from "./migrations.js";
 import { FailureTerminalizationRequestSchema, SuccessTerminalizationRequestSchema } from "./run-terminal-contracts.js";
 import { authorityIntegrityError } from "./authority-errors.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
@@ -47,12 +47,9 @@ export function authenticateStoredParkedWriteRecheck(
 }
 
 export const JsonRowSchema = z.strictObject({ payload_json: z.string() });
-// Notes are the timeline's high-volume stream; storage inspection never reads them, nor a predecessor store's debug rows.
 export const INSPECTED_TIMELINE_KINDS = "kind NOT IN ('debug','note')";
 
-/** How stored runs and commands are read; a stopped store below the custody schema reads both through the predecessor readers. */
 export type StoredReaders = Readonly<{ run: (raw: unknown) => PredecessorRunRecord; command: (raw: unknown) => ReturnType<typeof commandFromRow>;
-  /** A lifecycle request in the current grammar, for checks that parse it with a current request schema. */
   lifecycleRequest: (operation: string, request: unknown) => unknown }>;
 export const CURRENT_READERS: StoredReaders = { run: runRecordFromRow, command: raw => commandFromRow(raw), lifecycleRequest: (_operation, request) => request };
 export const PREDECESSOR_CUSTODY_READERS: StoredReaders = { run: predecessorCustodyRunFromRow, command: predecessorCommandFromRow, lifecycleRequest: predecessorLifecycleRequest };
@@ -218,7 +215,6 @@ export function assertTimelineOwner(database: DatabaseSync, record: TimelineAppe
         || facts.instance !== run.envelope.resolvedInstance[facts.system] || run.envelope.dryRun) {
         throw refuse("confirmed-history-run-mismatch");
       }
-      // The resolver validates all exact proof/output/attempt references before append.
       reconstructConfirmedOperation(timelineEvidenceRepositories(database, read), record);
     }
     if (record.payload.kind === "checkpoint-replayed" || record.payload.kind === "checkpoint-recorded") {
@@ -302,7 +298,7 @@ export function assertRefreshedReceiptSettlement(database: DatabaseSync, record:
   if (database.prepare("SELECT 1 FROM run_results WHERE run_id=? AND settlement_version<? LIMIT 1").get(record.runId,version) === undefined) return;
   const raw = readRunSettlementRow(database,record.runId,version);
   if (raw === undefined) throw authorityIntegrityError("receipt-settlement-unavailable");
-  const run = schemaVersion < BUILD_ID_ENVELOPE_SCHEMA_VERSION ? runSettlementContext(raw, PredecessorRunRecordSchema) : runSettlementContext(raw);
+  const run = runSettlementContext(raw, schemaVersion);
   if (record.receiptId !== deriveEvidenceReceiptId(record.runId,record.attempt,version)
     || record.workflowId !== run.envelope.workflow || record.traceId !== run.envelope.traceId || record.attempt !== run.envelope.attempt
     || record.descriptorFingerprint !== run.envelope.contractFingerprint || record.configFingerprint !== run.envelope.configFingerprint
@@ -330,7 +326,7 @@ export function assertTerminalEvidenceOwner(database: DatabaseSync, record: RunR
       runResults: { getSettlement: (runId, version) => {
         const row = readRunSettlementRow(database,runId,version);
         if (row === undefined) return undefined;
-        const result = RunResultRecordSchema.parse(nativeOrdinaryRecordFromRow("run_results",row,schemaVersion)), terminal = schemaVersion < BUILD_ID_ENVELOPE_SCHEMA_VERSION ? runSettlementContext(row, PredecessorRunRecordSchema) : runSettlementContext(row);
+        const result = RunResultRecordSchema.parse(nativeOrdinaryRecordFromRow("run_results",row,schemaVersion)), terminal = runSettlementContext(row, schemaVersion);
         assertTerminalEvidenceOwner(database,result,read,terminal,path,schemaVersion);
         return { run: terminal, result };
       } },
@@ -406,9 +402,9 @@ export function assertTerminalEvidenceOwner(database: DatabaseSync, record: RunR
   if (canonicalJsonStringify(createRunTerminalEvidenceResult(run,evidence)) !== canonicalJsonStringify(record)) throw authorityIntegrityError("terminal-evidence-result-mismatch");
 }
 
-/** Reads runs at a stopped store's own schema; envelopes before 22 carry no build id and are never given one. */
 export function inspectionRunReader(expectedSchemaVersion: number): (raw: unknown) => PredecessorRunRecord {
-  const strict = expectedSchemaVersion >= BUILD_ID_ENVELOPE_SCHEMA_VERSION ? runRecordFromRow : predecessorRunRecordFromRow;
+  if (expectedSchemaVersion >= RUN_PAUSE_ORIGIN_SCHEMA_VERSION) return runRecordFromRow;
+  const strict = (raw: unknown) => predecessorRunRecordFromRow(raw, expectedSchemaVersion >= BUILD_ID_ENVELOPE_SCHEMA_VERSION);
   const read = expectedSchemaVersion >= WORKER_CUSTODY_SCHEMA_VERSION ? strict : (raw: unknown) => strict(predecessorCustodyRunRow(raw));
   return expectedSchemaVersion >= 15 ? read : (raw: unknown) => {
     const row = z.record(z.string(), z.unknown()).parse(raw);
