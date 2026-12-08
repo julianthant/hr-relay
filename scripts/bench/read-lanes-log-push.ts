@@ -96,17 +96,24 @@ async function captureG4LogPush({ path, token, expected, timeout, runId }: G4Pag
   if (!response.ok || response.body === null || !response.headers.get("content-type")?.startsWith("text/event-stream"))
     throw new Error("read-lanes-g4-log-stream-refused");
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = "";
+  let buffer = "", start: unknown;
   const stream = {
     field(this: void, value: unknown, key: string): unknown { return typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined; },
+    panel(frame: unknown, first: boolean) {
+      const type = this.field(frame, "type"), rows = this.field(frame, "rows");
+      if (first && type !== "snapshot") return undefined;
+      if (type === "snapshot" && !Array.isArray(rows)) throw new Error("read-lanes-g4-log-snapshot-invalid");
+      const row: unknown = Array.isArray(rows) ? rows.find(candidate => this.field(candidate, "model") === "run-panel" && this.field(candidate, "key") === runId) : undefined;
+      const panel = this.field(row, "value"), error = this.field(panel, "error");
+      return row === undefined ? (first ? null : undefined) : { state: this.field(panel, "state"), code: this.field(error, "code"), retryable: this.field(error, "retryable") };
+    },
     async next(): Promise<unknown> {
       while (!buffer.includes("\n\n")) {
         const { value, done } = await reader.read();
         if (done) throw new Error("read-lanes-g4-log-stream-ended");
         buffer += value;
       }
-      const end = buffer.indexOf("\n\n");
-      const data = buffer.slice(0, end).split("\n").find(line => line.startsWith("data: "));
+      const end = buffer.indexOf("\n\n"), data = buffer.slice(0, end).split("\n").find(line => line.startsWith("data: "));
       buffer = buffer.slice(end + 2);
       if (data === undefined) return undefined;
       const frame: unknown = JSON.parse(data.slice(6)), type = this.field(frame, "type");
@@ -118,15 +125,9 @@ async function captureG4LogPush({ path, token, expected, timeout, runId }: G4Pag
   try {
     const emit: unknown = Reflect.get(window, "relayG4EmitLogBatch");
     if (typeof emit !== "function") throw new Error("read-lanes-g4-log-trigger-unavailable");
-    let start: unknown;
     while (typeof start !== "number") {
-      const frame = await stream.next(), type = field(frame, "type"), rows = field(frame, "rows");
-      if (start === undefined && type !== "snapshot") continue;
-      if (type === "snapshot" && !Array.isArray(rows)) throw new Error("read-lanes-g4-log-snapshot-invalid");
-      const row: unknown = Array.isArray(rows) ? rows.find(candidate => field(candidate, "model") === "run-panel" && field(candidate, "key") === runId) : undefined;
-      if (start === null && row === undefined) continue;
-      const panel = field(row, "value"), error = field(panel, "error");
-      const header = row === undefined ? null : { state: field(panel, "state"), code: field(error, "code"), retryable: field(error, "retryable") };
+      const header = stream.panel(await stream.next(), start === undefined);
+      if (header === undefined) continue;
       start = await Reflect.apply(emit, window, [header]);
       if (start !== null && typeof start !== "number") throw new Error("read-lanes-g4-log-trigger-time-invalid");
     }
@@ -135,8 +136,7 @@ async function captureG4LogPush({ path, token, expected, timeout, runId }: G4Pag
       if (field(frame, "type") !== "run-notes") continue;
       const notes = field(frame, "notes");
       if (!Array.isArray(notes)) throw new Error("read-lanes-g4-log-stream-invalid");
-      for (const note of notes) pending.delete(field(note, "message"));
-      frames.push(frame);
+      notes.forEach(note => pending.delete(field(note, "message"))); frames.push(frame);
     }
     return { frames, deliveryMs: performance.timeOrigin + performance.now() - start };
   } finally { await reader.cancel(); }

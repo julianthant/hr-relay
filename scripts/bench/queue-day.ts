@@ -1,3 +1,4 @@
+import { strictEqual } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -150,7 +151,7 @@ async function measure(workspace: string, lockPort: number, requestedDay: string
             const reading = performance.now();
             const first = await main.requestDashboardDay(day);
             const laneBuildMs = performance.now() - reading;
-            if (first.facts.position !== main.position()) throw new Error("queue-day-bench-authority-fold-mismatch");
+            strictEqual(first.facts.position, main.position(), "queue-day-bench-authority-fold-mismatch");
             const foldBeforeReady = laneBuildMs < coldFoldMs;
             const laneDayBuilt = first.facts.built;
 
