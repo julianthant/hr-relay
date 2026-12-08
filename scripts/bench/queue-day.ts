@@ -1,3 +1,4 @@
+import { strictEqual } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -8,7 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
-import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
+import { runReadBenchOnClone } from "./profile-clone.js";
 import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import type { DashboardApp } from "../../src/backend/transports/http/routes/api-types.js";
@@ -113,7 +114,7 @@ async function measure(workspace: string, lockPort: number, requestedDay: string
                 const foldMs = performance.now() - folding;
                 try { inSnapshot(() => queueDayRead.prebuild?.(context)); } catch (error) { void error; }
                 const building = performance.now();
-                const body = inSnapshot(() => queueDayRead.run(context, queueDayRead.args.parse({ day: readDay, publications: [] })));
+                const body = inSnapshot(() => queueDayRead.run(context, queueDayRead.args.parse({ day: readDay })));
                 const buildMs = performance.now() - building;
                 const serializing = performance.now();
                 JSON.stringify(body);
@@ -124,6 +125,7 @@ async function measure(workspace: string, lockPort: number, requestedDay: string
 
           const folding = performance.now();
           const local = createOperatorProjection(options);
+          local.ingestAuthority();
           local.ingestFromTimeline();
           const coldFoldMs = performance.now() - folding;
           const day = requestedDay ?? busiestDay(local);
@@ -144,11 +146,13 @@ async function measure(workspace: string, lockPort: number, requestedDay: string
             await lanes.ready;
             const laneReadyMs = performance.now() - booting;
             const main = createOperatorProjection({ ...options, readLanes: lanes });
+            main.ingestAuthority();
             main.ingestFromTimeline();
             const reading = performance.now();
             const first = await main.requestDashboardDay(day);
             const laneBuildMs = performance.now() - reading;
-            const foldBeforeReady = first.facts.position === main.position() && laneBuildMs < coldFoldMs;
+            strictEqual(first.facts.position, main.position(), "queue-day-bench-authority-fold-mismatch");
+            const foldBeforeReady = laneBuildMs < coldFoldMs;
             const laneDayBuilt = first.facts.built;
 
             const stampMs: number[] = [];
@@ -257,15 +261,15 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   const [profile] = z.tuple([CopyProfileSchema]).parse(positionals);
   const day = values.day === undefined ? undefined : z.iso.date().parse(values.day);
   process.env[RUNTIME_PROFILE_ENV] = profile;
-  const { applicationDataWorkspace } = await import("../../src/backend/app/config/runtime-isolation.js");
-  const workspace = applicationDataWorkspace(undefined, profile), lockPort = runtimeProfiles[profile].lockPort;
   const count = z.coerce.number().int().min(1).max(10).parse(values.runs);
-  const runs: Run[] = [];
-  for (let index = 0; index < count; index++) runs.push(await measure(workspace, lockPort, day));
-  const report = { gate: "G1", runtime: "tsx (the dashboard:prod backend loader)", node: process.version, profile,
-    commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(), host: { cpus: availableParallelism(), loadavg: loadavg() },
-    summary: summarize(runs), runs };
-  const path = join(process.cwd(), `queue-day-g1-${new Date(systemClock.nowMs()).toISOString().replaceAll(":", "-")}.json`);
-  writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
-  process.stdout.write(`${JSON.stringify(report.summary, null, 2)}\nwrote ${path}\n`);
+  await runReadBenchOnClone(profile, entryPath, async workspace => {
+    const runs: Run[] = [];
+    for (let index = 0; index < count; index++) runs.push(await measure(workspace, 0, day));
+    const report = { gate: "G1", runtime: "tsx (the dashboard:prod backend loader)", node: process.version, profile,
+      commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(), host: { cpus: availableParallelism(), loadavg: loadavg() },
+      summary: summarize(runs), runs };
+    const path = join(process.cwd(), `queue-day-g1-${new Date(systemClock.nowMs()).toISOString().replaceAll(":", "-")}.json`);
+    writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
+    process.stdout.write(`${JSON.stringify(report.summary, null, 2)}\nwrote ${path}\n`);
+  });
 }

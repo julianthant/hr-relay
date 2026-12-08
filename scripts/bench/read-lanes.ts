@@ -1,25 +1,24 @@
 import { execFileSync, fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { availableParallelism, loadavg, tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
+import { availableParallelism, loadavg } from "node:os";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { z } from "zod";
-import { hasUnprovedSourceClosure } from "../../src/backend/storage/source-closure.js";
-import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { WorkflowIdSchema } from "../../src/rules/identity/ids.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { G4LogRunSchema, readG4LogPush, type G4LogPushRequest } from "./read-lanes-log-push.js";
 import { G4ProbeSchema, serveG4 } from "./read-lanes-g4-backend.js";
+import { CloneDashboardReadySchema } from "./clone-dashboard.js";
+import { assertBenchRunsParked, runReadBenchOnClone, withBenchProfileClone } from "./profile-clone.js";
 import { armG4QueueClick, readG4QueueClick } from "./read-lanes-queue-ready.js";
 
 const READY_LIMIT_MS = 5_000;
 const ADDED_RSS_LIMIT_BYTES = 350 * 1024 * 1024;
 const SETTLE_MS = 500;
-const CLONE_PREFIX = "relay-read-lanes-";
 const G4_READ_HOST_URL = new URL("../../src/backend/storage/sqlite/dashboard-read-host.ts", import.meta.url).href;
 
 const ShapeSchema = z.enum(["A", "B"]);
@@ -33,7 +32,7 @@ const RunSchema = z.strictObject({ shape: ShapeSchema, readyMs: z.number().nonne
   historyArchive: z.boolean(), cursorOffset: z.int().nonnegative(), timelineHighWater: z.int().nonnegative() });
 type Run = z.infer<typeof RunSchema>;
 
-async function measure(shape: Shape, workspace: string, lockPort: number): Promise<Run> {
+async function measure(shape: Shape, workspace: string): Promise<Run> {
   const [{ acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { createCredentialStore }, { AuthorityDatabase },
     { createDashboardReadHost }, { createDashboardBackgroundReader }] = await Promise.all([
     import("../../src/backend/storage/admission/lifetime-lock.js"),
@@ -43,7 +42,7 @@ async function measure(shape: Shape, workspace: string, lockPort: number): Promi
     import("../../src/backend/storage/sqlite/dashboard-read-host.js"),
     import("../../src/backend/storage/sqlite/dashboard-background-read-worker.js"),
   ]);
-  const lock = await acquireRuntimeLifetimeLock(lockPort);
+  const lock = await acquireRuntimeLifetimeLock(0);
   try {
     const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
     try {
@@ -132,19 +131,23 @@ const percentile = (values: readonly number[], fraction: number) => {
   return [...values].sort((a, b) => a - b)[Math.ceil(values.length * fraction) - 1];
 };
 
-async function admitG4Copy(profile: CopyProfile, workspace: string) {
+async function admitG4Copy(workspace: string) {
   const [{ acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { openReadOnlyDatabase },
-    { hostConfigFacts }, { hostAwareResolutionEnvironment }, { probePrimaryDisplay }, { rebaseCloneSettings }] = await Promise.all([
+    { hostConfigFacts }, { hostAwareResolutionEnvironment }, { probePrimaryDisplay },
+    { upgradeRegisteredPersonStores }, { rebaseCloneSettings }] = await Promise.all([
     import("../../src/backend/storage/admission/lifetime-lock.js"),
     import("../../src/backend/storage/admission/bootstrap-admission.js"),
     import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js"),
     import("../../src/models/config/host-display.js"),
     import("../../src/models/config/secrets.js"),
     import("../../src/backend/app/host/primary-display.js"),
+    import("../../src/backend/app/composition/startup-person-stores.js"),
     import("../verify/disposable-clone-settings.js"),
   ]);
-  const lock = await acquireRuntimeLifetimeLock(runtimeProfiles[profile].lockPort);
+  const lock = await acquireRuntimeLifetimeLock(0);
   try {
+    const host = hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay));
+    await upgradeRegisteredPersonStores(workspace, lock, host);
     const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
     try {
       const { activeProfileId, installationId, profiles } = machine.readProfileRegistry();
@@ -162,12 +165,8 @@ async function admitG4Copy(profile: CopyProfile, workspace: string) {
         } finally { archive.close(); }
         const path = join(person.stateRoot, "state.db");
         const database = openReadOnlyDatabase(path, 250);
-        try {
-          if (database.prepare("SELECT 1 FROM runs WHERE state IS NOT 'terminal' LIMIT 1").get() !== undefined) {
-            throw new Error("read-lanes-g4-copy-has-active-runs");
-          }
-        } finally { database.close(); }
-        rebaseCloneSettings({ person, workspace, host: hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay)), owner: "read-lanes-g4" });
+        try { assertBenchRunsParked(database); } finally { database.close(); }
+        rebaseCloneSettings({ person, workspace, host, owner: "read-lanes-g4" });
         return row.profileId;
       } finally { person.release(); }
     } finally { machine.release(); }
@@ -203,7 +202,7 @@ async function finishG4Probe(receive: G4Receive, input: { page: import("playwrig
 }
 
 async function measureG4(shape: Shape, profile: CopyProfile, workspace: string,
-  input: { days: readonly [string, string]; workflow: string; query: string; profileId: string; logRun?: G4LogRun; workerArgs: readonly string[] }) {
+  input: { days: readonly [string, string]; workflow: string; query: string; profileId: string; logRun?: G4LogRun; workerArgs: readonly string[]; retainClone: () => void }) {
   const [
     { chromium }, { createDashboardClient }, { operatorCredentials, resumeKey }, { CrossDateSearchPageSchema },
     { CalendarWireSchema }, { DashboardStreamEnvelopeSchema }, { CommandResultSchema, SettingsCommandRequestSchema }, { deriveSettingsPatchFingerprint, SettingsPatchSchema },
@@ -218,7 +217,7 @@ async function measureG4(shape: Shape, profile: CopyProfile, workspace: string,
   ]);
   const startLoad = loadavg();
   const child = fork(fileURLToPath(import.meta.url), [profile, "--g4-backend", shape, "--cloned-workspace", workspace, ...input.workerArgs], {
-    execArgv: ["--import", "tsx"], env: { ...workerBootstrapEnvironment(), [DISPOSABLE_PROFILE_WORKSPACE_ENV]: workspace }, stdio: ["ignore", "ignore", "inherit", "ipc"],
+    execArgv: ["--import", "tsx"], env: { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: profile, [DISPOSABLE_PROFILE_WORKSPACE_ENV]: workspace }, stdio: ["ignore", "ignore", "inherit", "ipc"],
   });
   const closed = new Promise<boolean>(resolve => {
     child.once("close", (code, signal) => resolve(code === 0 && signal === null));
@@ -242,8 +241,8 @@ async function measureG4(shape: Shape, profile: CopyProfile, workspace: string,
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   return await withG4Cleanup(async () => {
-    await receive("hrauto-dashboard-ready", undefined, SHUTDOWN_BACKUP_WAIT_MS + G4_TIMEOUT_MS);
-    const origin = `http://127.0.0.1:${String(runtimeProfiles[profile].backendPort)}`;
+    const { port } = CloneDashboardReadySchema.parse(await receive("hrauto-dashboard-ready", undefined, SHUTDOWN_BACKUP_WAIT_MS + G4_TIMEOUT_MS));
+    const origin = `http://127.0.0.1:${String(port)}`;
     const auth: { proof?: string; session?: string } = {};
     const client = createDashboardClient({ baseUrl: origin, async fetchImpl(url, init) {
       const response = await fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(G4_TIMEOUT_MS) });
@@ -442,12 +441,12 @@ async function measureG4(shape: Shape, profile: CopyProfile, workspace: string,
           if (restoredLeaf?.source !== original.source || restoredLeaf.settingsValue !== original.settingsValue) throw new Error("read-lanes-g4-settings-restore-unproved");
         }
       });
-    }, () => browser.close());
+    }, () => browser.close().catch((error: unknown) => { input.retainClone(); throw error; }));
   }, async () => {
     process.removeListener("SIGINT", stop);
     process.removeListener("SIGTERM", stop);
     stop();
-    if (!await closed) throw new Error("read-lanes-g4-backend-close-unproved");
+    if (!await closed) { input.retainClone(); throw new Error("read-lanes-g4-backend-close-unproved"); }
   });
 }
 
@@ -482,7 +481,7 @@ export function summarizeG4(shape: Shape, runs: readonly G4Run[], startGate: z.i
   return { shape, g2: startup, passesG2, verdict: inconclusive ? "inconclusive" : limits.length === 0 ? "pass" : "fail", limits, summaries };
 }
 
-async function runG4(profile: CopyProfile, workspace: string, args: { days: string | undefined; workflow: string | undefined; query: string | undefined;
+async function runG4(profile: CopyProfile, args: { days: string | undefined; workflow: string | undefined; query: string | undefined;
   g2: string | undefined; runs: string | undefined; shape: string | undefined; logPush: string | undefined }) {
   const days = z.tuple([z.iso.date(), z.iso.date()]).parse(args.days?.split(","));
   if (days[0] === days[1] || days[0].slice(0, 7) !== days[1].slice(0, 7)) throw new Error("read-lanes-g4-requires-two-distinct-days-in-one-month");
@@ -494,7 +493,6 @@ async function runG4(profile: CopyProfile, workspace: string, args: { days: stri
   const selected = args.shape === undefined ? ["B", "A"] as const : [ShapeSchema.parse(args.shape)];
   const logRun = args.logPush === undefined ? undefined : G4LogRunSchema.parse(JSON.parse(readFileSync(args.logPush, "utf8")));
   const workerArgs = logRun === undefined ? [] : ["--g4-log-push-backend"];
-  const lockPort = runtimeProfiles[profile].lockPort, cloneRoot = realpathSync(tmpdir());
   const results: Record<Shape, G4Run[]> = { A: [], B: [] };
   const path = join(process.cwd(), `read-lanes-g4-${String(systemClock.nowMs())}.json`);
   const report = { gate: "G4", limits: G4_LIMITS, g2Commit: startGate.commit, profile, node: process.version,
@@ -508,12 +506,11 @@ async function runG4(profile: CopyProfile, workspace: string, args: { days: stri
     for (let index = 0; index < repetitions; index++) {
       for (const shape of selected) {
         process.stderr.write(`G4 ${shape} ${String(index + 1)}/${String(repetitions)}\n`);
-        const clone = mkdtempSync(join(cloneRoot, CLONE_PREFIX));
-        const result = await withG4Cleanup(async () => {
-          await cloneProfile(workspace, clone, lockPort);
-          const profileId = await admitG4Copy(profile, clone);
-          return await measureG4(shape, profile, clone, { days, workflow, query, profileId, workerArgs, ...(logRun === undefined ? {} : { logRun }) });
-        }, () => removeProfileClone(clone, lockPort));
+        const result = await withBenchProfileClone(profile, async (clone, retainClone) => {
+          const profileId = await admitG4Copy(clone);
+          return await measureG4(shape, profile, clone, { days, workflow, query, profileId, workerArgs, retainClone,
+            ...(logRun === undefined ? {} : { logRun }) });
+        });
         results[shape].push(result);
       }
     }
@@ -528,84 +525,50 @@ async function runG4(profile: CopyProfile, workspace: string, args: { days: stri
   process.stdout.write(`${JSON.stringify({ decision, shapes }, null, 2)}\nwrote ${path}\n`);
 }
 
-export async function removeProfileClone(clone: string, lockPort: number) {
-  const { acquireRuntimeLifetimeLock } = await import("../../src/backend/storage/admission/lifetime-lock.js");
-  const lock = await acquireRuntimeLifetimeLock(lockPort);
-  try { rmSync(clone, { recursive: true, force: true }); }
-  finally { await lock.close(); }
-}
-
-export async function cloneProfile(workspace: string, target: string, lockPort: number) {
-  const { acquireRuntimeLifetimeLock } = await import("../../src/backend/storage/admission/lifetime-lock.js");
-  const { copyDisposableProfile, rebindControlWorkspace } = await import("../verify/prelogin-rehearsal.js");
-  const { upgradeRegisteredPersonStores } = await import("../../src/backend/app/composition/startup-person-stores.js");
-  const { hostConfigFacts } = await import("../../src/models/config/host-display.js");
-  const { hostAwareResolutionEnvironment } = await import("../../src/models/config/secrets.js");
-  const { probePrimaryDisplay } = await import("../../src/backend/app/host/primary-display.js");
-  const lock = await acquireRuntimeLifetimeLock(lockPort);
-  try {
-    copyDisposableProfile(workspace, target, "tracker");
-    rebindControlWorkspace(target, target);
-    await upgradeRegisteredPersonStores(target, lock, hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay)));
-  } catch (error) {
-    if (hasUnprovedSourceClosure(error)) lock.retainSourceClosure(error);
-    throw error;
-  } finally { await lock.close(); }
-}
-
 const entryPath = process.argv[1];
 if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
   const { positionals, values } = parseArgs({ allowPositionals: true, options: {
-    runs: { type: "string" }, shape: { type: "string" }, "fresh-copy": { type: "boolean" }, "cloned-workspace": { type: "string" },
+    runs: { type: "string" }, shape: { type: "string" }, "cloned-workspace": { type: "string" },
     g4: { type: "boolean" }, "g4-backend": { type: "string" }, days: { type: "string" }, workflow: { type: "string" }, query: { type: "string" }, g2: { type: "string" },
     "log-push": { type: "string" }, "g4-log-push-backend": { type: "boolean" },
   } });
   const [profile] = z.tuple([CopyProfileSchema]).parse(positionals);
   process.env[RUNTIME_PROFILE_ENV] = profile;
-  const lockPort = runtimeProfiles[profile].lockPort;
-  const cloneRoot = realpathSync(tmpdir());
   const clonedWorkspace = values["cloned-workspace"];
-  if (clonedWorkspace !== undefined && ((values.shape === undefined && values["g4-backend"] === undefined) || dirname(clonedWorkspace) !== cloneRoot
-    || !basename(clonedWorkspace).startsWith(CLONE_PREFIX) || realpathSync(clonedWorkspace) !== clonedWorkspace)) {
-    throw new Error("read-lanes-bench-clone-refused");
-  }
   const g4Backend = values["g4-backend"];
   if (values["log-push"] !== undefined && values.g4 !== true) throw new Error("read-lanes-log-push-requires-g4");
   if (g4Backend !== undefined) {
-    if (clonedWorkspace === undefined) throw new Error("read-lanes-g4-fresh-copy-required");
+    if (clonedWorkspace === undefined) throw new Error("read-lanes-g4-cloned-workspace-required");
     await serveG4(LANES[ShapeSchema.parse(g4Backend)], clonedWorkspace, values["g4-log-push-backend"] === true, G4_READ_HOST_URL);
   } else {
-    const { applicationDataWorkspace } = await import("../../src/backend/app/config/runtime-isolation.js");
-    const workspace = applicationDataWorkspace(undefined, profile);
     if (values.g4 === true) {
-      if (!values["fresh-copy"]) throw new Error("read-lanes-g4-fresh-copy-required");
-      await runG4(profile, workspace, { days: values.days, workflow: values.workflow, query: values.query,
+      await runG4(profile, { days: values.days, workflow: values.workflow, query: values.query,
         g2: values.g2, runs: values.runs, shape: values.shape, logPush: values["log-push"] });
     } else if (values.shape !== undefined) {
-      if (values["fresh-copy"]) throw new Error("read-lanes-bench-fresh-copy-requires-both-shapes");
-      process.stdout.write(`${JSON.stringify(await measure(ShapeSchema.parse(values.shape), clonedWorkspace ?? workspace, lockPort))}\n`);
+      const { disposableProfileWorkspace } = await import("../../src/backend/app/config/runtime-isolation.js");
+      if (clonedWorkspace === undefined || disposableProfileWorkspace !== clonedWorkspace) throw new Error("read-lanes-bench-clone-refused");
+      process.stdout.write(`${JSON.stringify(await measure(ShapeSchema.parse(values.shape), clonedWorkspace))}\n`);
     } else {
-      const runs = z.coerce.number().int().min(1).max(10).parse(values.runs ?? "3");
-      const script = fileURLToPath(import.meta.url);
-      const results: Record<Shape, Run[]> = { A: [], B: [] };
-      const clone = values["fresh-copy"] ? mkdtempSync(join(cloneRoot, CLONE_PREFIX)) : undefined;
-      try {
-        if (clone !== undefined) await cloneProfile(workspace, clone, lockPort);
-        const cloneArgs = clone === undefined ? [] : ["--cloned-workspace", clone];
+      await runReadBenchOnClone(profile, entryPath, async workspace => {
+        const runs = z.coerce.number().int().min(1).max(10).parse(values.runs ?? "3");
+        const script = fileURLToPath(import.meta.url);
+        const env = { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: profile };
+        const results: Record<Shape, Run[]> = { A: [], B: [] };
         for (let index = 0; index < runs; index++) {
           for (const shape of ShapeSchema.options) {
-            const output = execFileSync(process.execPath, ["--import", "tsx", script, profile, "--shape", shape, ...cloneArgs], { encoding: "utf8" });
+            const output = execFileSync(process.execPath,
+              ["--import", "tsx", script, profile, "--shape", shape, "--cloned-workspace", workspace], { encoding: "utf8", env });
             results[shape].push(RunSchema.parse(JSON.parse(output.trim().split("\n").at(-1) ?? "")));
           }
         }
-      } finally { if (clone !== undefined) await removeProfileClone(clone, lockPort); }
-      const report = { gate: "G2", runtime: "tsx (the dashboard:prod backend loader; no packaged build exists)", node: process.version,
-        profile, freshCopy: clone !== undefined, commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
-        host: { cpus: availableParallelism(), loadavg: loadavg() },
-        shapes: ShapeSchema.options.map(shape => summarizeShape(shape, results[shape])), runs: results };
-      const path = join(process.cwd(), `read-lanes-g2-${new Date(systemClock.nowMs()).toISOString().replaceAll(":", "-")}.json`);
-      writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
-      process.stdout.write(`${JSON.stringify(report.shapes, null, 2)}\nwrote ${path}\n`);
+        const report = { gate: "G2", runtime: "tsx (the dashboard:prod backend loader; no packaged build exists)", node: process.version, profile,
+          freshCopy: true, commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+          host: { cpus: availableParallelism(), loadavg: loadavg() },
+          shapes: ShapeSchema.options.map(shape => summarizeShape(shape, results[shape])), runs: results };
+        const path = join(process.cwd(), `read-lanes-g2-${new Date(systemClock.nowMs()).toISOString().replaceAll(":", "-")}.json`);
+        writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
+        process.stdout.write(`${JSON.stringify(report.shapes, null, 2)}\nwrote ${path}\n`);
+      });
     }
   }
 }
