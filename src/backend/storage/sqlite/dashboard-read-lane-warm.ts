@@ -13,7 +13,7 @@ export function proved<T>(lane: ReturnType<typeof admitReadLane>, definition: La
 export interface LanePrebuild {
   readonly lane: ReturnType<typeof admitReadLane>;
   readonly history: AuthorityDatabase;
-  warmContext(): LaneWarmContext;
+  readonly warmContext: () => LaneWarmContext;
 }
 
 export function prebuildAll({ lane, history, warmContext }: LanePrebuild, selected: readonly LaneRead[]): void {

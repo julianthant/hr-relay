@@ -846,6 +846,7 @@
       "private": ["src/backend/storage/sqlite/dashboard-read-protocol.ts"],
       "privateImporters": [
         "src/backend/storage/sqlite/dashboard-read-host.ts",
+        "src/backend/storage/sqlite/dashboard-read-lane-warm.ts",
         "src/backend/storage/sqlite/dashboard-read-lane-worker.ts",
         "tests/support/helpers/backend/failure-pattern-lane-observer.ts"
       ],
