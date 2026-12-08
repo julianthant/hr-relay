@@ -49,12 +49,10 @@ afterEach(world.cleanup);
 type SourceVersion = 20 | 21 | 22 | 23;
 type Variant = "converted" | "attempting-write" | "kept-reference";
 const hostFacts = { primaryDisplay: null };
-// Tables the conversion (and on 20/21 the pre-build run deletion) rewrites; every other table must come through byte for byte.
 const CHANGED_TABLES = new Set(["runs", "deleted_runs", "run_failures", "run_batches", "database_upgrades", "commands", "command_audits", "timeline_events", "run_state_facts", "run_search", "run_results", "run_receipts",
   "run_checkpoints", "run_delegations", "delegation_dependencies", "run_requests", "worker_slots", "notifications", "write_intents", "write_attempts",
   "artifact_outbox", "database_states", ...RUN_SEARCH_FTS_TABLES]);
 
-/** The table order every schema 18-23 build hashed into a backup manifest's authorityContentFingerprint; a predecessor store must still match it. */
 const PRE_CUSTODY_FINGERPRINT_TABLES = ["assistant_model_preference", "database_states", "database_upgrades", "settings_snapshots", "commands", "command_audits", "settings",
   "assistant_grants", "assistant_chats", "assistant_actions", "run_batches", "deleted_runs", "runs", "run_requests", "run_delegations", "delegation_dependencies", "run_checkpoints",
   "gate_results", "run_results", "run_failures", "run_receipts", "write_intents", "write_attempts", "worker_pools", "worker_slots", "worker_leases", "worker_controls",
@@ -76,12 +74,6 @@ function readTriggers(raw: DatabaseSync) {
   return raw.prepare("SELECT name, sql FROM sqlite_schema WHERE type='trigger' ORDER BY name").all();
 }
 
-/**
- * A real delegation tree on the current schema, then returned to schema 20-22: a cancelled member recovered from a worker crash
- * (claim, recover-crash, lifecycle-evidence result and receipt, all carrying the worker lifetime), the parent's join of its
- * resultDigest and the operator's retry embedding it, beside a kept unrelated run with its receipt, a library type and saved settings.
- * The kept-reference variant adds a library row written by a closure run.
- */
 async function predecessorStore(version: SourceVersion, variant: Variant) {
   const { root: compiled, modules } = childPolicyModules("cascade");
   bindWorkflowDelegationTargets(modules.map(module => module.descriptor));
@@ -113,7 +105,6 @@ async function predecessorStore(version: SourceVersion, variant: Variant) {
   const root = execution.start(compiled.descriptor, { emplId: "10800000", text: "same", mode: "ok" }, { dryRun: false });
   assert.equal((await execution.step(root, world.SIGNAL)).outcome.state, "yielded-delegation");
   const [queuedChild] = database.authority.runs.listChildren(root.envelope.runId); assert.ok(queuedChild);
-  // A second worker crashes, so the root's home worker stays live for the join.
   const owner = testAdmittedWorker(database, clock, { path, workflow: root.envelope.workflow, poolIndex: 2, browserSystems: [] }), active = database.authority.runtimeConfig.get(); assert.ok(active);
   const claimed = execution.lifecycle.claimNext({ commandId: randomUUID(), workflow: root.envelope.workflow, workerId: owner.workerId,
     runtimeConfig: { generation: active.generation, settingsRevision: active.settingsRevision, settingsFingerprint: active.settingsFingerprint, configFingerprint: active.configFingerprint } });
@@ -127,7 +118,6 @@ async function predecessorStore(version: SourceVersion, variant: Variant) {
       lifecycle: { state: "running", workerId: owner.workerId, claimedAt: clock.now().toISOString(), heartbeatAt: clock.now().toISOString(), currentNodeId: "crm-dates" } }));
     await attemptingOwnedWrite({ database, fence: async input => database.authority.writeIntents.fenceAttempt(input) }, running);
   }
-  // The operator's cancel of the claimed member only requests it; the worker exit settles it cancelled. A fenced write refuses the cancel.
   if (variant !== "attempting-write") {
     assert.equal(execution.kernel.execute(CommandRequestSchema.parse({ commandId: randomUUID(), family: "run", type: "cancel", source: "dashboard", requestedBy: "local-operator",
       requestedAt: clock.now().toISOString(), reason: "Synthetic member cancel", target: { runId: childId, expectedVersion: current(childId).version } })).state, "applied");
@@ -143,7 +133,6 @@ async function predecessorStore(version: SourceVersion, variant: Variant) {
     const evidence = database.authority.runResults.get(childId); assert.ok(evidence);
     assert.equal(terminalEvidenceResult(evidence)?.kind, "lifecycle-evidence");
     receipt(cancelled);
-    // The parent's dependency reconcile settles the cancelled member (the join binds its result), then the operator retries it.
     database.withAuthorityTransaction(repositories => repositories.dependencies.reconcile(root.envelope.runId, clock.now().toISOString()));
     const retried = execution.kernel.execute(CommandRequestSchema.parse({ commandId: randomUUID(), family: "run", type: "retry", source: "dashboard",
       requestedBy: "local-operator", requestedAt: clock.now().toISOString(), target: { runId: childId, expectedVersion: current(childId).version } }));
@@ -177,7 +166,6 @@ async function predecessorStore(version: SourceVersion, variant: Variant) {
     raw.exec("BEGIN EXCLUSIVE; PRAGMA defer_foreign_keys=ON");
     assert.notEqual(writePredecessorWorkerLifetimes(raw, childId).length, 0);
     if (previousDigest !== undefined) {
-      // The member's lifetime changes its recover-crash fingerprint and so its result digest; the join and retry follow it.
       childDigest = String(raw.prepare("SELECT result_digest FROM run_results WHERE run_id=?").get(childId)?.result_digest);
       assert.notEqual(childDigest, previousDigest);
       assert.equal(rebindPredecessorResultDigest(raw, previousDigest, childDigest).length, 2);
@@ -189,7 +177,6 @@ async function predecessorStore(version: SourceVersion, variant: Variant) {
     raw.exec("COMMIT");
     const inspection = inspectNativeAuthority(raw, version);
     assert.equal(inspection.schemaVersion, version);
-    // Backups this store's own build wrote must keep verifying after the custody build arrives.
     assert.equal(inspection.authorityContentFingerprint, preCustodyFingerprint(raw));
     return { profile, path, stateRoot, profileId, closure, keptRunId: kept.envelope.runId, childId, previousDigest, childDigest, freshTriggers };
   } finally { raw.close(); }
@@ -235,7 +222,6 @@ it.each([20, 21, 22, 23] as const)("deletes the schema %s digest-linked recover-
   assert.deepEqual([settlement.request.runId, settlement.request.resultDigest, settlement.request.state], [s.childId, digest, "cancelled"]);
   assert.deepEqual([retry.request.previousRunId, retry.request.resultDigest, retry.request.dependencyId], [s.childId, digest, settlement.request.dependencyId]);
   for (const journal of journals) assert.equal(before.count("SELECT count(*) AS count FROM command_audits WHERE command_id=? AND json_extract(payload_json,'$.request.request.resultDigest')=?", journal.id, digest), 1, journal.operation);
-  // Only a schema-23 store already carries the worker-claim index; the upgrade leaves it exactly once.
   assert.equal(before.count("SELECT count(*) AS count FROM sqlite_schema WHERE type='index' AND name='timeline_worker_claim_idx'"), version === 23 ? 1 : 0);
   assert.equal((await upgrade(s)).state, "upgraded");
 
@@ -246,34 +232,28 @@ it.each([20, 21, 22, 23] as const)("deletes the schema %s digest-linked recover-
   const { workflow_workbook_selections: selections, assistant_conversations: conversations, assistant_messages: messages, assistant_attachments: attachments,
     assistant_proposals: proposals, assistant_proposal_rows: proposalRows, assistant_session_claims: sessionClaims, run_evidence: evidence, ...kept } = after.kept;
   assert.deepEqual([selections, conversations, messages, attachments, proposals, proposalRows, sessionClaims], [[], [], [], [], [], [], []]);
-  // Schema 29 drops the empty grant table.
-  // Schema 57 drops `debug_events` from state.db and keeps the run evidence as `run_evidence`; timeline rows of other kinds moved to the log files.
   const { assistant_grants: grants, workbook_library_history: history, workbook_library_snapshots: snapshots, ...keptBefore } = before.kept;
   assert.deepEqual([grants, history, snapshots], [[], [], []]);
-  assert.deepEqual(kept, { ...keptBefore, workbook_payloads: [], assistant_applied_edits: [],
+  assert.deepEqual(kept, { ...keptBefore, workbook_payloads: [], workbook_run_versions: [], assistant_applied_edits: [],
     assistant_chains: [], assistant_chain_steps: [], assistant_run_watches: [] });
   assert.ok(Array.isArray(evidence));
   assert.equal(after.count("SELECT count(*) AS count FROM sqlite_schema WHERE name IN ('timeline_events','debug_events')"), 0);
-  // Schema 54 admits each kept run from its queued evidence row.
   assert.deepEqual(after.rows("SELECT run_id FROM run_state_facts WHERE kind='admitted' ORDER BY run_id"),
     after.rows("SELECT run_id FROM run_evidence WHERE kind='run.queued' ORDER BY run_id"));
   assert.deepEqual(after.upgrades.slice(0, before.upgrades.length), before.upgrades);
   assert.ok(after.upgrades.length > before.upgrades.length);
   assert.deepEqual(after.triggers, s.freshTriggers, "the upgraded trigger definitions match a fresh current authority");
-  // These predecessor triggers are rewritten or retired by the completion, custody, grant and log-cutover migrations.
   const preserved = before.triggers.filter(({ name }) => (version > 20 || name !== "runs_completion_immutable")
     && name !== "assistant_grants_revision" && !/^(worker|browser|timeline_events|debug_events|workbook_library_history|workbook_library_snapshots)_/u.test(String(name)));
   const preservedNames = new Set(preserved.map(row => row.name));
   assert.deepEqual(after.triggers.filter(row => preservedNames.has(row.name)), preserved, "untouched predecessor triggers retain their SQL");
   assert.ok(after.triggers.some(row => row.name === "runs_completion_immutable"));
   assert.deepEqual(after.foreignKeys, []);
-  // Schema 57 drops timeline_events with its worker-claim index.
   assert.equal(after.count("SELECT count(*) AS count FROM sqlite_schema WHERE type='index' AND name='timeline_worker_claim_idx'"), 0);
   for (const runId of s.closure) {
     assert.equal(after.count("SELECT count(*) AS count FROM runs WHERE id=?", runId), 0, runId);
     assert.equal(after.count("SELECT count(*) AS count FROM deleted_runs WHERE run_id=?", runId), 1, runId);
   }
-  // On 20 and 21 the pre-build deletion clears history like the operator's Clear history: notifications and journals keep naming the tombstones.
   const runOwned = ["run_delegations", "delegation_dependencies", "run_results", "run_receipts", "run_failures", "run_evidence", ...version >= 22 ? ["notifications"] : []];
   for (const table of runOwned) {
     assert.ok(after.everyRow().filter(row => row.table === table).every(row => s.closure.every(runId => !row.json.includes(runId))), table);
@@ -282,7 +262,6 @@ it.each([20, 21, 22, 23] as const)("deletes the schema %s digest-linked recover-
   assert.ok(after.everyRow().every(row => !row.json.includes("workerLifetime") && !row.json.includes("membershipRevision") && !row.json.includes("controlBasis")),
     "the removed custody grammar is gone");
   assert.equal(after.count("SELECT count(*) AS count FROM commands WHERE family='worker-browser'"), 0);
-  // Schema 22 keeps every run built by this release; 20 and 21 tombstone the pre-build runs, the kept one among them.
   if (version >= 22) assert.deepEqual(after.run(s.keptRunId), keptRun);
   else assert.equal(after.count("SELECT count(*) AS count FROM deleted_runs WHERE run_id=?", s.keptRunId), 1);
 

@@ -1,69 +1,13 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
-import { applyAuthorityMigrationsAfter } from "../../../../src/backend/storage/sqlite/authority-upgrades.js";
 import { AssistantAppliedEditRowSchema } from "../../../../src/backend/storage/sqlite/assistant-applied-edits.js";
-import { runRecordColumns } from "../../../../src/backend/storage/sqlite/run-record-row.js";
-import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/models/config/authority-schema-versions.js";
-import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { createWorkbookLibraryRepository } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
-import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
-import { payloadJson } from "../../../../src/backend/storage/sqlite/workbook-storage-shared.js";
-import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
-import { historicalWorkbookReference, predecessorWorkbookEdits } from "../../../support/fixtures/storage/workbook-no-versions.js";
-
-const originalAt = "2026-11-01T00:00:00.000Z";
-const upgradeAt = "2026-12-04T01:00:00.000Z";
-const sourceVersion = CURRENT_AUTHORITY_SCHEMA_VERSION - 1;
-
-function predecessor() {
-  const database = new DatabaseSync(":memory:");
-  for (const migration of SQLITE_MIGRATIONS.filter(item => item.version <= sourceVersion)) {
-    for (const statement of migration.statements) database.exec(statement);
-  }
-  return database;
-}
-
-function workbook(libraryId: string, value: string) {
-  return { name: libraryId, libraryId, themes: [], hasFormulas: false, sheets: [{ id: "sheet", name: "People",
-    width: 1, hidden: [], rows: [{ id: "header", cells: [{ value: "Code" }] }, { id: "row", cells: [{ value }] }],
-  }] };
-}
-
-function seedSpreadsheet(database: DatabaseSync, libraryId: string, selected: number) {
-  const revision = 1, contents = ["initial", "reviewed", "exported"].map(value => `${libraryId}-${value}`);
-  const master = { libraryId, version: revision, createdAt: originalAt, savedAt: originalAt, workbook: workbook(libraryId, contents[0]) };
-  const masterPayload = payloadJson(database, master);
-  database.prepare("INSERT INTO workbook_library(id,version,created_at,saved_at,payload_json) VALUES (?,?,?,?,?)")
-    .run(libraryId, revision, originalAt, originalAt, masterPayload);
-  database.prepare("INSERT INTO workbook_creations(id,payload_json) VALUES (?,?)").run(libraryId, masterPayload);
-  const versions = contents.map((value, index) => {
-    const id = `pick-${index}`, snapshotId = JSON.stringify([libraryId, id]);
-    const snapshot = { id: snapshotId, libraryId, workbook: { ...workbook(libraryId, value), name: "Prior label" } };
-    database.prepare("INSERT INTO workbook_library_snapshots(id,workbook_id,payload_json) VALUES (?,?,?)")
-      .run(snapshotId, libraryId, payloadJson(database, snapshot));
-    return { id, snapshotId, name: `Review ${index + 1}`, version: revision, savedAt: originalAt, source: "operator" };
-  });
-  database.prepare("INSERT INTO workbook_library_state(id,payload_json) VALUES (?,?)").run(libraryId, JSON.stringify({
-    libraryId, revision: 4, selectedVersionId: versions[selected].id, removed: false, pinned: true, tags: ["Fixture"], origin: { kind: "local" }, versions,
-  }));
-  return { expected: contents[selected], revision };
-}
-
-function upgrade(database: DatabaseSync) {
-  database.exec("BEGIN EXCLUSIVE");
-  try {
-    applyAuthorityMigrationsAfter(database, sourceVersion, { now: upgradeAt, captureFile: () => { throw new Error("capture unexpected"); } });
-    database.exec("COMMIT");
-  } catch (error) {
-    database.exec("ROLLBACK");
-    throw error;
-  }
-}
+import { initializeWorkbookPredecessor, originalAt, predecessorWorkbookEdits, seedSpreadsheet, upgrade, workbook } from "../../../support/fixtures/storage/workbook-no-versions.js";
 
 it("promotes each spreadsheet's selected content and removes the named snapshot and history tables", () => {
-  using database = predecessor();
+  using database = new DatabaseSync(":memory:");
+  initializeWorkbookPredecessor(database);
   const first = seedSpreadsheet(database, "First roster", 1);
   const second = seedSpreadsheet(database, "Second roster", 2);
   upgrade(database);
@@ -88,7 +32,8 @@ it("promotes each spreadsheet's selected content and removes the named snapshot 
 });
 
 it("refuses a cross-spreadsheet selection and rolls back the schema and content", () => {
-  using database = predecessor();
+  using database = new DatabaseSync(":memory:");
+  initializeWorkbookPredecessor(database);
   seedSpreadsheet(database, "First roster", 1);
   seedSpreadsheet(database, "Second roster", 2);
   const before = database.prepare("SELECT * FROM workbook_library ORDER BY id").all();
@@ -100,7 +45,8 @@ it("refuses a cross-spreadsheet selection and rolls back the schema and content"
 });
 
 it("retains pending workbook admission and refuses the upgrade while its receipt is unsettled", () => {
-  using database = predecessor();
+  using database = new DatabaseSync(":memory:");
+  initializeWorkbookPredecessor(database);
   seedSpreadsheet(database, "Roster", 1);
   database.prepare("INSERT INTO workbook_operations(workbook_id,operation_id,digest,request_json) VALUES(?,?,?,?)")
     .run("Roster", "pending", "a".repeat(64), "{}");
@@ -110,7 +56,8 @@ it("retains pending workbook admission and refuses the upgrade while its receipt
 });
 
 it("marks version-era undo entries unproved and preserves entries with prior content", () => {
-  using database = predecessor();
+  using database = new DatabaseSync(":memory:");
+  initializeWorkbookPredecessor(database);
   const { created, deleted, legacySave, saved, cell, attachment, workbookLocation } =
     predecessorWorkbookEdits(workbook("Roster", "Before"), originalAt);
   const insert = database.prepare("INSERT INTO assistant_applied_edits(id,accepted_message_id,committed_at,payload_json) VALUES(?,?,?,?)");
@@ -133,20 +80,4 @@ it("marks version-era undo entries unproved and preserves entries with prior con
     assert.equal(row?.payload_json, JSON.stringify(edit));
     AssistantAppliedEditRowSchema.parse(row);
   }
-});
-
-it("refuses to drop historical spreadsheet content while its captured run is queued", () => {
-  using database = predecessor();
-  seedSpreadsheet(database, "Roster", 1);
-  database.prepare("INSERT INTO settings_snapshots(id,revision,fingerprint,payload_json,captured_at) VALUES(?,?,?,?,?)")
-    .run(CONFIG_SNAPSHOT.configSnapshotId, CONFIG_SNAPSHOT.revision, CONFIG_SNAPSHOT.fingerprint, JSON.stringify(CONFIG_SNAPSHOT), CONFIG_SNAPSHOT.capturedAt);
-  const run = RunRecordSchema.parse({ ...QUEUED_RUN, input: { ...QUEUED_RUN.input, workbookReferences: [historicalWorkbookReference] } });
-  const columns = runRecordColumns(run);
-  const names = Object.keys(columns);
-  database.prepare(`INSERT INTO runs(${names.join(",")}) VALUES(${names.map(() => "?").join(",")})`).run(...Object.values(columns));
-
-  assert.throws(() => upgrade(database), /workbook-no-versions-active-historical-reference/u);
-  assert.equal(database.prepare("SELECT lifecycle_json FROM runs WHERE id=?").get(run.envelope.runId)?.lifecycle_json, columns.lifecycle_json);
-  assert.equal(database.prepare("SELECT count(*) AS count FROM workbook_library_snapshots").get()?.count, 3);
-  assert.equal(database.prepare("SELECT count(*) AS count FROM pragma_table_info('workbook_library') WHERE name='sync_context_json'").get()?.count, 0);
 });

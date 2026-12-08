@@ -7,7 +7,8 @@ import { AssistantChainProgressSchema } from "../../../models/dashboard/assistan
 
 export const ASSISTANT_CHAIN_SCHEMA_VERSION = 50;
 const MAX_STEPS = 5;
-const ChainStateSchema = z.enum([...AssistantChainProgressSchema.shape.state.options, "waiting-for-yes", "failed", "done"]);
+const { running, stopped } = AssistantChainProgressSchema.shape.state.enum;
+const ChainStateSchema = z.enum([running, "waiting-for-yes", stopped, "failed", "done"]);
 const StepKindSchema = z.enum(["read-only", "saving"]);
 const StepStateSchema = z.enum(["pending", ...ChainStateSchema.options]);
 const OperatorIdSchema = z.literal(LOCAL_OPERATOR_ACTOR_ID);

@@ -173,7 +173,8 @@ it("automatically upgrades schema 25 with queued work intact", async () => {
     assert.deepEqual(tables(), [...migrationTableNames(CURRENT_AUTHORITY_SCHEMA_VERSION), ...AUTHORITY_DERIVED_TABLES].sort());
     const after = rawEight(f.path, CURRENT_AUTHORITY_SCHEMA_VERSION);
     assert.deepEqual(Object.keys(after).sort(), [...Object.keys(before).filter(table => !retiredAuthorityTables.has(table)), "assistant_applied_edits", "assistant_attachments", "assistant_chain_steps", "assistant_chains",
-      "assistant_conversations", "assistant_messages", "assistant_proposal_rows", "assistant_proposals", "assistant_run_watches", "assistant_session_claims", "run_evidence", "run_state_facts", "workbook_payloads"].sort());
+      "assistant_conversations", "assistant_messages", "assistant_proposal_rows", "assistant_proposals", "assistant_run_watches", "assistant_session_claims",
+      "run_evidence", "run_state_facts", "workbook_payloads", "workbook_run_versions"].sort());
     for (const [table, rows] of Object.entries(before)) {
       if (assertEmptyRetiredWorkbookTable(f.path, table, rows)) continue;
       if (table === "timeline_events" || table === "debug_events") { assertRelocatedFixtureLogRows(f.path, table, rows); continue; }
@@ -182,7 +183,8 @@ it("automatically upgrades schema 25 with queued work intact", async () => {
       else if (table === "run_search") assert.deepEqual(after[table]?.map(row => ({ ...row })), upgradedRunSearch(rows));
       else assert.deepEqual(after[table].map(row => ({ ...row })), rows.map(row => ({ ...row })), table);
     }
-    assert.deepEqual([after.assistant_conversations, after.assistant_messages, after.assistant_proposal_rows, after.assistant_proposals, after.assistant_session_claims, after.workbook_payloads], [[], [], [], [], [], []]);
+    assert.deepEqual([after.assistant_conversations, after.assistant_messages, after.assistant_proposal_rows, after.assistant_proposals, after.assistant_session_claims,
+      after.workbook_payloads, after.workbook_run_versions], [[], [], [], [], [], [], []]);
     assert.deepEqual([after.assistant_applied_edits, after.assistant_chains, after.assistant_chain_steps, after.assistant_run_watches], [[], [], [], []]);
   } finally { await f.close(); }
 });
@@ -196,7 +198,8 @@ it("automatically upgrades schema 28 at startup, retiring the empty grant table 
     assertGrantTableRetired(f.path);
     const after = rawEight(f.path, CURRENT_AUTHORITY_SCHEMA_VERSION);
     assert.deepEqual(Object.keys(after).sort(), [...Object.keys(before).filter(table => !retiredAuthorityTables.has(table)), "assistant_applied_edits", "assistant_chain_steps", "assistant_chains",
-      "assistant_proposal_rows", "assistant_proposals", "assistant_run_watches", "assistant_session_claims", "run_evidence", "run_state_facts", "workbook_payloads"].sort());
+      "assistant_proposal_rows", "assistant_proposals", "assistant_run_watches", "assistant_session_claims", "run_evidence", "run_state_facts",
+      "workbook_payloads", "workbook_run_versions"].sort());
     for (const [table, rows] of Object.entries(before)) {
       if (assertEmptyRetiredWorkbookTable(f.path, table, rows)) continue;
       if (table === "timeline_events" || table === "debug_events") { assertRelocatedFixtureLogRows(f.path, table, rows); continue; }
@@ -205,7 +208,8 @@ it("automatically upgrades schema 28 at startup, retiring the empty grant table 
       else if (table === "run_search") assert.deepEqual(after[table]?.map(row => ({ ...row })), upgradedRunSearch(rows));
       else assert.deepEqual(after[table].map(row => ({ ...row })), rows.map(row => ({ ...row })), table);
     }
-    assert.deepEqual([after.assistant_proposal_rows, after.assistant_proposals, after.assistant_session_claims, after.workbook_payloads], [[], [], [], []]);
+    assert.deepEqual([after.assistant_proposal_rows, after.assistant_proposals, after.assistant_session_claims,
+      after.workbook_payloads, after.workbook_run_versions], [[], [], [], [], []]);
     assert.deepEqual([after.assistant_applied_edits, after.assistant_chains, after.assistant_chain_steps, after.assistant_run_watches], [[], [], [], []]);
   } finally { await f.close(); }
 });
