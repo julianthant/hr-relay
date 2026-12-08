@@ -16,7 +16,7 @@ import { createTimelineEmitter } from "../events/timeline-emitter.js";
 import type { ProfileDatabaseBinding } from "../../../models/profiles/profile.js";
 import { deriveStableUuid } from "../../../rules/identity/stable-uuid.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
-import { CURRENT_AUTHORITY_SCHEMA_VERSION, OCR_SEARCH_TERMS_COLUMN_SQL, RUN_SEARCH_ADMISSION_BACKFILL_SQL, RUN_STATE_FACTS_BACKFILL_SELECT } from "./migrations.js";
+import { CURRENT_AUTHORITY_SCHEMA_VERSION, OCR_SEARCH_TERMS_COLUMN_SQL, RUN_PAUSE_ORIGIN_BACKFILL_SQL, RUN_SEARCH_ADMISSION_BACKFILL_SQL, RUN_STATE_FACTS_BACKFILL_SELECT } from "./migrations.js";
 import { initialFailureColumns, initialNotificationColumns } from "./native-record-row.js";
 import { backupReadOnlyDatabase, openReadOnlyDatabase } from "./readonly-authority-snapshot.js";
 import { runRecordColumns, runRecordFromRow } from "./run-record-row.js";
@@ -55,7 +55,6 @@ const Column = z.string().regex(/^[a-z_][a-z0-9_]*$/u);
 type HistoryValidation = Readonly<{ version: number; schemaCookie: number; through: number }>;
 const historyValidation = new WeakMap<DatabaseSync, HistoryValidation | undefined>();
 
-/** The archive answers the statements written for the native tables, so it carries their indexes: without one a lookup scans every archived row. */
 function missingNativeIndexes(native: DatabaseSync, archive: DatabaseSync): string[] {
   const present = new Set(archive.prepare("SELECT name FROM sqlite_master WHERE type='index'").all().map(row => z.object({ name: z.string() }).parse(row).name));
   return native.prepare(`SELECT name,sql FROM main.sqlite_master WHERE type='index' AND sql IS NOT NULL
@@ -63,7 +62,6 @@ function missingNativeIndexes(native: DatabaseSync, archive: DatabaseSync): stri
     .map(row => z.object({ name: z.string(), sql: z.string() }).parse(row)).filter(index => !present.has(index.name)).map(index => index.sql);
 }
 
-/** An index hint applies to a native table. The planner selects each side's index independently on the history union. */
 export function runIndex(database: DatabaseSync, name: "runs_day_idx" | "runs_workflow_day_idx" | "runs_parent_idx" | "runs_nonterminal_idx"): string {
   return historyValidation.has(database) ? "" : `INDEXED BY ${name}`;
 }
@@ -79,12 +77,10 @@ export function checkpointHistoryTable(database: DatabaseSync, runId: string | u
 
 type HistoryArchiveContents = Readonly<{ at: IsoInstant; timelineLog?: string | undefined }>;
 
-/** `timelineLog` is a private verified backup or migrated predecessor log. */
 export function writeHistoryArchive(source: DatabaseSync, path: string, binding: ProfileDatabaseBinding, contents: HistoryArchiveContents) {
   return materializeHistoryArchive(source, path, binding, contents);
 }
 
-/** The archive keeps its own `timeline_events` log beside its run evidence: Logs reads archived history from it. */
 function writeArchivedLog(source: DatabaseSync, archive: DatabaseSync, timelineLog: string | undefined): number {
   const columns = source.prepare("SELECT * FROM run_evidence LIMIT 0").columns().map(column => Column.parse(column.name));
   createHistoryTable(archive, "timeline_events", columns);
@@ -95,7 +91,6 @@ function writeArchivedLog(source: DatabaseSync, archive: DatabaseSync, timelineL
     return z.object({ count: z.number().int() }).parse(archive.prepare("SELECT count(*) AS count FROM timeline_events").get()).count;
   }
   const runs = new Set(archive.prepare("SELECT id FROM runs").all().map(row => z.object({ id: z.string() }).parse(row).id));
-  // The verified image is self-contained, so read it without creating SQLite companions.
   const logUrl = pathToFileURL(timelineLog);
   logUrl.search = "mode=ro&immutable=1";
   const log = new DatabaseSync(logUrl, { readOnly: true });
@@ -160,9 +155,7 @@ export type CopyHistorySeed = Readonly<{
     runs: readonly Readonly<{ run: RunRecord; failure?: FailureRecord; events: readonly SpanEventWire[];
       write?: Readonly<{ intent: WriteIntentRecord; attempt: WriteAttemptRecord; nodeId: NodeId }> }>[];
     notifications: readonly NotificationRecord[];
-    /** Run groups the generated runs belong to; seed-owned, never a real session. */
     batches: readonly RunSessionRecord[];
-    /** Sample Sessions cards, served beside the pool's members on a copy and never given to it. */
     sessions: readonly Readonly<{ workerId: string; payload: unknown }>[];
   }>;
 }>;
@@ -176,7 +169,6 @@ export async function cloneHistoryArchive(path: string, stage: string): Promise<
 
 const SeedMemberSchema = z.strictObject({ kind: z.enum(["run", "notification"]), id: z.uuid() });
 
-/** A seed member run must still be the seed's own synthetic run; anything else in the membership list is refused. */
 function assertSeedRun(archive: DatabaseSync, id: string): RunRecord {
   const row = archive.prepare("SELECT * FROM runs WHERE id=?").get(id);
   const run = row === undefined ? undefined : runRecordFromRow(row);
@@ -200,7 +192,6 @@ function removePreviousSeed(archive: DatabaseSync): void {
   for (const table of ["write_attempts", "write_intents", "run_search", "run_evidence", "timeline_events", "run_state_facts", "run_failures", "runs"] as const) {
     archive.exec(`DELETE FROM ${table} WHERE ${table === "runs" ? "id" : "run_id"} IN (SELECT id FROM copy_seed_members WHERE kind='run')`);
   }
-  // Seed members are gone, so any run still in a seed batch is foreign.
   const foreignMember = archive.prepare("SELECT 1 FROM runs WHERE batch_id=? LIMIT 1");
   for (const raw of archive.prepare("SELECT id FROM copy_seed_batches").iterate()) {
     if (foreignMember.get(z.object({ id: z.string() }).parse(raw).id) !== undefined) throw new Error("copy-seed-batch-membership-mismatch");
@@ -246,13 +237,11 @@ export function writeCopyHistorySeed(local: DatabaseSync, path: string, binding:
       insert("runs", runRecordColumns(run));
       if (failure !== undefined) insert("run_failures", initialFailureColumns(failure));
       let admission: RunAdmissionFact | undefined, index = 0;
-      // The archive's side of the span writer: every ID is derived from the run and event position, so a reseed is identical.
       const repository: Pick<TimelineRepository, "append"> = { append: input => {
         const append = TimelineAppendSchema.parse(input);
         const found = archive.prepare("SELECT 1 FROM timeline_events WHERE id=?").get(append.eventId) !== undefined;
         const record = TimelineEventRecordSchema.parse({ ...append, cursor: found ? cursor : ++cursor });
         if (found) return { state: "existing", record };
-        // Like a live store: evidence in run_evidence, and every record in the log under the same cursor.
         if (isRunEvidence(record)) insert("run_evidence", timelineEventColumns(record));
         insert("timeline_events", timelineEventColumns(record));
         return { state: "inserted", record };
@@ -303,7 +292,6 @@ export function writeCopyHistorySeed(local: DatabaseSync, path: string, binding:
   } finally { archive.close(); }
 }
 
-/** The copy seed's sample run IDs and Sessions cards, read once when a copy dashboard starts; an archive without a seed has none. */
 export function readCopySeedSamples(path: string, binding: ProfileDatabaseBinding) {
   assertArchiveFile(path);
   const archive = new DatabaseSync(path, { readOnly: true });
@@ -334,7 +322,6 @@ export function validateHistoryRead(database: DatabaseSync, version: number): vo
   if (changes?.length === count && changes.every((change, index) => change.seq === through - count + index + 1
     && (change.table === "settings" || change.table === "notification_states" || change.table === "settings_snapshots"
       || change.table === "commands" || change.table === "command_audits"))) {
-    // Settings transactions can add archive keys even though they leave runs and checkpoints alone.
     for (const { table, rowKey, op } of changes) {
       if (op === "delete" || (table !== "settings_snapshots" && table !== "commands" && table !== "command_audits")) continue;
       const [id] = z.tuple([z.string()]).parse(rowKey);
@@ -354,7 +341,6 @@ export function checkStagedHistory(localPath: string, archivePath: string, bindi
   } finally { local.close(); }
 }
 
-/** `upgrade` lifts a stale archive in place; `validate` refuses it and opens the archive read-only only. */
 type ArchiveAttach = "upgrade" | "validate";
 
 function attach(database: DatabaseSync, path: string, binding: ProfileDatabaseBinding, mode: ArchiveAttach = "upgrade") {
@@ -369,7 +355,7 @@ function attach(database: DatabaseSync, path: string, binding: ProfileDatabaseBi
 }
 
 function upgradeArchivedSettings(archive: DatabaseSync, format: number): void {
-  if (format === 1) return; // Format 1 predates archived settings snapshots.
+  if (format === 1) return;
   const update = archive.prepare("UPDATE settings_snapshots SET payload_json=? WHERE id=?");
   const snapshotRow = z.object({ id: z.string(), payload_json: z.string() });
   for (const row of archive.prepare("SELECT id,payload_json FROM settings_snapshots").all()) {
@@ -378,7 +364,6 @@ function upgradeArchivedSettings(archive: DatabaseSync, format: number): void {
     if (after.payload_json !== before.payload_json) update.run(after.payload_json, before.id);
   }
 }
-/** Each step lifts an archive written at its key's schema to the next one; the archive keeps every row it imported. */
 export const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, format: number) => void>> = {
   39: archive => archive.exec(`ALTER TABLE delegation_dependencies ADD COLUMN parent_run_id;
     UPDATE delegation_dependencies SET parent_run_id=json_extract(payload_json,'$.parentRunId')`),
@@ -387,17 +372,17 @@ export const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, f
     backfillRunSearchOcrSubjects(archive);
   },
   41: upgradeArchivedSettings,
-  42: () => undefined, // The new assistant tables live in the person database.
-  43: () => undefined, // Assistant message payloads live in the person database.
+  42: () => undefined,
+  43: () => undefined,
   44: upgradeArchivedSettings,
   45: archive => { for (const statement of RUN_SEARCH_FTS_MIGRATION.statements) archive.exec(statement); },
-  46: () => undefined, // Applied assistant edits live in the person database.
-  47: () => undefined, // Version names live in the workbook catalogue in the person database.
-  48: () => undefined, // Activity's confirmation index is copied from the native store below.
-  49: () => undefined, // Assistant chains live in the person database.
-  50: () => undefined, // Chain plans and attempts live in the person database.
-  51: () => undefined, // Assistant attachments live in the person database.
-  52: () => undefined, // Assistant run watches live in the person database.
+  46: () => undefined,
+  47: () => undefined,
+  48: () => undefined,
+  49: () => undefined,
+  50: () => undefined,
+  51: () => undefined,
+  52: () => undefined,
   53: archive => {
     createHistoryTable(archive, "run_state_facts", ["cursor", "run_id", "payload_json", "kind", "worker_id"]);
     archive.exec(`INSERT INTO run_state_facts
@@ -405,21 +390,19 @@ export const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, f
       FROM (${RUN_STATE_FACTS_BACKFILL_SELECT})`);
     archive.exec(RUN_SEARCH_ADMISSION_BACKFILL_SQL);
   },
-  54: () => undefined, // Change-log capture triggers live in the person database.
-  55: () => undefined, // Assistant turn queues and replies live in the person database.
-  // The archive's timeline stays its log; the evidence that decides run state is copied beside it, as in the person database.
+  54: () => undefined,
+  55: () => undefined,
   56: archive => {
-    // An archive built since the cutover already holds its evidence, whatever schema its source backup had.
     if (archive.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='run_evidence'").get() !== undefined) return;
     const columns = archive.prepare("SELECT * FROM timeline_events LIMIT 0").columns().map(column => Column.parse(column.name));
     createHistoryTable(archive, "run_evidence", columns);
     archive.exec(`INSERT INTO run_evidence SELECT ${columns.join(",")} FROM timeline_events
       WHERE ${RUN_EVIDENCE_SQL} ORDER BY cursor`);
   },
-  57: () => undefined, // Reused write checkpoint links add no archive tables.
-  58: () => undefined, // Workbook snapshots and history lived in the person database.
+  57: () => undefined,
+  58: () => undefined,
+  59: archive => archive.exec(RUN_PAUSE_ORIGIN_BACKFILL_SQL),
 };
-/** Whether an archive is at the current schema and format with every native index, read through a read-only probe. */
 function archiveIsCurrent(native: DatabaseSync, path: string, binding: ProfileDatabaseBinding): boolean {
   const probe = new DatabaseSync(path, { readOnly: true });
   try {
@@ -429,7 +412,6 @@ function archiveIsCurrent(native: DatabaseSync, path: string, binding: ProfileDa
   } finally { probe.close(); }
 }
 
-/** Upgrades an archive's schema, format and native indexes in one transaction. */
 function upgradeHistoryArchive(native: DatabaseSync, path: string, binding: ProfileDatabaseBinding): void {
   if (archiveIsCurrent(native, path, binding)) return;
   const archive = new DatabaseSync(path);
@@ -464,7 +446,6 @@ export function attachHistoryArchive(database: DatabaseSync, path: string, bindi
     database.prepare("SELECT coalesce(max(cursor),0) AS offset FROM history.timeline_events").get());
   const { offset: stateOffset } = z.strictObject({ offset: z.number().int().nonnegative() }).parse(
     database.prepare("SELECT coalesce(max(cursor),0) AS offset FROM history.run_state_facts").get());
-  // A predecessor store still holds its timeline, so it reads the archive's log beside its own.
   const native = new Set(database.prepare("SELECT name FROM main.sqlite_schema WHERE type='table'").all()
     .map(row => z.object({ name: z.string() }).parse(row).name));
   for (const name of [...tables.map(([table]) => table), "timeline_events"].filter(table => native.has(table))) {

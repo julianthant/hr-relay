@@ -59,7 +59,7 @@ it("keeps native6 fixture reads and writes behind exact inspection while ordinar
     expect(readNative6RunRecord(database, database.prepare("SELECT * FROM runs").get())).toEqual(updated);
     expect(() => updateNative6RunFixture(database, updated)).toThrow("native6 fixture run-version-fence-lost");
     const paused = RunRecordSchema.parse({ ...updated, version: updated.version + 1,
-      pause: { state: "paused", commandId: UUID_1, requestedAt: NOW, pausedAt: LATER } });
+      pause: { origin: "operator", state: "paused", commandId: UUID_1, requestedAt: NOW, pausedAt: LATER } });
     expect(() => updateNative6RunFixture(database, paused)).toThrow();
     expect(readNative6RunRecord(database, database.prepare("SELECT * FROM runs").get())).toEqual(updated);
     expect(database.prepare("PRAGMA table_info(runs)").all().some(column => column.name === "pause_state")).toBe(false);

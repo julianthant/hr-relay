@@ -2,7 +2,9 @@ import { terminalEvidenceResult, type RunResultRecord } from "../../../models/ru
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { RunRecordSchema, type PredecessorRunRecord, type RunRecord } from "../../../models/run/record.js";
+import { PredecessorRunRecordSchema, RunRecordBeforePauseOriginSchema, RunRecordSchema, type PredecessorRunRecord, type RunRecord } from "../../../models/run/record.js";
+import { CURRENT_AUTHORITY_SCHEMA_VERSION, RUN_PAUSE_ORIGIN_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
+import { BUILD_ID_ENVELOPE_SCHEMA_VERSION } from "./migrations.js";
 
 export const CURRENT_RUN_SETTLEMENT_SQL = `run.state='terminal'
   AND json_extract(settlement.terminal_run_json,'$.lifecycle.state')=run.state
@@ -22,9 +24,11 @@ export function readRunSettlementRow(database: DatabaseSync, runId: string, appl
 }
 
 export function runSettlementContext(raw: unknown): RunRecord;
-export function runSettlementContext(raw: unknown, schema: z.ZodType<PredecessorRunRecord>): PredecessorRunRecord;
-export function runSettlementContext(raw: unknown, schema: z.ZodType<PredecessorRunRecord> = RunRecordSchema): PredecessorRunRecord {
+export function runSettlementContext(raw: unknown, schemaVersion: number): PredecessorRunRecord;
+export function runSettlementContext(raw: unknown, schemaVersion: number = CURRENT_AUTHORITY_SCHEMA_VERSION): PredecessorRunRecord {
   const row = z.object({ run_id: z.string(), settlement_version: z.number().int().positive(), terminal_run_json: z.string() }).parse(raw);
+  const schema = schemaVersion >= RUN_PAUSE_ORIGIN_SCHEMA_VERSION ? RunRecordSchema
+    : schemaVersion >= BUILD_ID_ENVELOPE_SCHEMA_VERSION ? RunRecordBeforePauseOriginSchema : PredecessorRunRecordSchema;
   const run = schema.parse(JSON.parse(row.terminal_run_json));
   if (run.envelope.runId !== row.run_id || run.version !== row.settlement_version || run.lifecycle.state !== "terminal"
     || run.completion !== undefined && run.completion.expectedVersion + 1 !== row.settlement_version) throw new Error("run-settlement-context-mismatch");

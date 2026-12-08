@@ -116,7 +116,7 @@ it("keeps polling while a run is paused so Resume all follows retry availability
     reads++;
     return ApplicationLifecycleSchema.parse({ runtimeGeneration: 2, state: "ready", pause: "paused", update: "installer-unavailable",
       targets: [{ runId: "00000000-0000-4000-8000-000000000099", expectedVersion: 3, resumeUnavailable,
-        pause: { state: "paused", commandId: crypto.randomUUID(), requestedAt: "2026-12-06T10:00:00.000Z", pausedAt: "2026-12-06T10:00:01.000Z" } }] });
+        pause: { origin: "operator", state: "paused", commandId: crypto.randomUUID(), requestedAt: "2026-12-06T10:00:00.000Z", pausedAt: "2026-12-06T10:00:01.000Z" } }] });
   } };
   const authority = {};
   let result: ReturnType<typeof useApplicationLifecycle> | undefined;

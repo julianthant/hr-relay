@@ -81,7 +81,7 @@ describe("native run rows", () => {
   });
 
   it.each(["absent", "undefined"] as const)("clears a held pause when the candidate pause is %s and keeps the native row JSON serializable", kind => {
-    const current = RunRecordSchema.parse({ ...QUEUED_RUN, pause: { state: "paused", commandId: UUID_1, requestedAt: NOW, pausedAt: NOW } });
+    const current = RunRecordSchema.parse({ ...QUEUED_RUN, pause: { origin: "operator", state: "paused", commandId: UUID_1, requestedAt: NOW, pausedAt: NOW } });
     const { pause: _pause, ...withoutPause } = current;
     const candidate = RunRecordSchema.parse({ ...withoutPause, ...(kind === "undefined" ? { pause: undefined } : {}) });
     const updated = transitionRunRecord(current, candidate, LATER);
@@ -95,7 +95,7 @@ describe("native run rows", () => {
   it.each(["queued", "parked-gate"] as const)("retains requested-pause acknowledgement when an active claim releases to %s", state => {
     const current = RunRecordSchema.parse({ ...QUEUED_RUN, claimGeneration: 1,
       lifecycle: { state: "running", workerId: "worker-1", claimedAt: NOW, heartbeatAt: NOW },
-      pause: { state: "requested", commandId: UUID_1, requestedAt: NOW } });
+      pause: { origin: "operator", state: "requested", commandId: UUID_1, requestedAt: NOW } });
     const candidate = RunRecordSchema.parse({ ...current, lifecycle: state === "queued" ? { state, requeuedFrom: "recovery" }
       : { state, gateId: "approval", resumeAt: "finish", parkedAt: LATER } });
     const updated = transitionRunRecord(current, candidate, LATER);

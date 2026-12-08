@@ -125,7 +125,7 @@ it("shows Queued and Paused with their recorded times before the Paused card for
   queuedEventOf(w, { seed: 83, descriptor: personLookupModule.descriptor });
   const queued = w.authority.records.get(uuidOf(83)); assert.ok(queued);
   const pausedAt = new Date(Date.parse(queued.envelope.enqueuedAt) + 90_000).toISOString();
-  const run = RunRecordSchema.parse({ ...queued, claimGeneration: 1, pause: { state: "paused", commandId: uuidOf(84), requestedAt: pausedAt, pausedAt } });
+  const run = RunRecordSchema.parse({ ...queued, claimGeneration: 1, pause: { origin: "operator", state: "paused", commandId: uuidOf(84), requestedAt: pausedAt, pausedAt } });
   w.authority.put(run);
   w.writer.emit({ t: "run.claimed", ts: pausedAt, workflow: "person-lookup", runId: run.envelope.runId, attempt: 1, traceId: run.envelope.traceId,
     spanPath: run.envelope.traceId, workerId: "person-lookup-worker-1", claimGeneration: 1 });
