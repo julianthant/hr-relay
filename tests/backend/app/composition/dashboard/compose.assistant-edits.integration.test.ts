@@ -6,7 +6,7 @@ import { AssistantHistoryResultSchema } from '../../../../../src/models/dashboar
 import { z } from "zod";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { afterEach, beforeEach, it } from "vitest";
+import { it } from "vitest";
 import { ASSISTANT_FAILURES } from "../../../../../src/models/dashboard/assistant.js";
 import { completedResponseStream } from "../../../../support/helpers/chatgpt-response-stream.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
@@ -306,8 +306,3 @@ it("serves the next case after an abandoned fixture", async () => {
     return Promise.resolve();
   });
 });
-
-let probeStart = 0;
-beforeEach(() => { probeStart = performance.now(); });
-afterEach(({ task }) => { process.stdout.write(`\n::error::PROBE ${String(Math.round(performance.now() - probeStart))}ms ${task.name.slice(0, 80)}\n`); });
-it("probe fails to surface durations", () => { assert.fail("PROBE"); });
