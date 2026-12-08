@@ -12,7 +12,7 @@ import { ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS, CHANGE_LOG_MIGRATION, WATCH_LI
 import { RUN_SEARCH_FTS_MIGRATION } from "./run-search-fts.js";
 import { DEBUG_EVENTS_MIGRATION, RUN_EVIDENCE_SQL } from "./timeline-repository.js";
 import { OCR_REVIEW_MIGRATION } from "./ocr-review.js";
-import { WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_MIGRATION, WORKBOOK_VERSION_NAMES_MIGRATION, WORKBOOK_NO_VERSIONS_MIGRATION } from "./workbook-migrations.js";
+import { WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_MIGRATION, WORKBOOK_VERSION_NAMES_MIGRATION, WORKBOOK_NO_VERSIONS_MIGRATION, WORKBOOK_RUN_VERSIONS_MIGRATION } from "./workbook-migrations.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { HISTORICAL_WORKBOOK_SCHEMA_HASHES } from "../../../models/dashboard/workbooks-historical.js";
 import { ASSISTANT_APPLIED_EDITS_STATEMENTS, ASSISTANT_APPLIED_EDITS_TABLE } from "./assistant-applied-edits.js";
@@ -1315,6 +1315,7 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
   { version: 58, statements: ["SELECT 'reused-write-checkpoint-link:v1'"] },
   WORKBOOK_NO_VERSIONS_MIGRATION,
   { version: RUN_PAUSE_ORIGIN_SCHEMA_VERSION, statements: ["DROP TRIGGER run_results_immutable", RUN_PAUSE_ORIGIN_BACKFILL_SQL, RUN_RESULTS_IMMUTABLE_SQL] },
+  WORKBOOK_RUN_VERSIONS_MIGRATION,
 ]);
 
 export function deriveAuthorityUpgradePlanDigest(fromSchemaVersion: number, sourceContentFingerprint: string,
@@ -1358,7 +1359,7 @@ export function migrationTableNames(version: number): readonly MigrationTableNam
     && (version >= 17 || !name.startsWith("ocr_"))
     && (version >= 25 || name !== "workflow_workbook_selections")
     && (version >= WORKBOOK_PAYLOAD_MIGRATION.version || name !== "workbook_payloads")
-    && (version >= WORKBOOK_NO_VERSIONS_MIGRATION.version || name !== "workbook_run_versions")
+    && (version >= WORKBOOK_RUN_VERSIONS_MIGRATION.version || name !== "workbook_run_versions")
     && (version >= 18 || !["workbook_library_state", "workbook_library_actions", "workbook_library_snapshots"].includes(name))
     && (version >= 13 || !["workbook_creations", "workbook_types", "workbook_operations"].includes(name)))];
   if (version < 8 || version >= 29) return tables;

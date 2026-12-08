@@ -11,7 +11,6 @@ const databases: DatabaseSync[] = [];
 afterEach(() => databases.splice(0).forEach(database => database.close()));
 const CAPTURE = { now: '2026-11-03T00:00:00.000Z', captureFile: () => { throw new Error('no capture expected'); } };
 
-/** A current store holding one spreadsheet with one recorded library action. */
 function currentStore() {
   const database = new DatabaseSync(':memory:'); databases.push(database);
   for (const migration of SQLITE_MIGRATIONS) for (const statement of migration.statements) database.exec(statement);
@@ -25,7 +24,6 @@ function currentStore() {
   return database;
 }
 
-/** The same store in the shape schema 29 wrote it: states and recorded actions carry no pin or tags. */
 function schema29Store() {
   const database = currentStore();
   restoreSchema29WorkbookPinTags(database);
@@ -34,7 +32,7 @@ function schema29Store() {
 
 it('is schema version 30, under the current schema 56', () => {
   expect(WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION.version).toBe(30);
-  expect(CURRENT_AUTHORITY_SCHEMA_VERSION).toBe(59);
+  expect(CURRENT_AUTHORITY_SCHEMA_VERSION).toBe(61);
 });
 
 it('validates a schema-29 library as a predecessor and refuses it as current', () => {

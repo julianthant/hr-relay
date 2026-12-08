@@ -11,7 +11,6 @@ const references = (database: DatabaseSync) => database.prepare("SELECT run_id,t
   .map(row => ({ ...row }));
 const schemaObjects = (database: DatabaseSync) => database.prepare("SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name").all().map(row => ({ ...row }));
 
-/** A store at schema 30, the change log migration's predecessor. */
 function schema30(): DatabaseSync {
   const database = new DatabaseSync(":memory:");
   database.exec("PRAGMA foreign_keys=ON");
@@ -39,7 +38,7 @@ describe("change log migration 31", () => {
       migrateTo31(database);
       for (const value of prior) assert.deepEqual(schemaObjects(database).find(object => object.name === value.name), value);
       assert.deepEqual(migrationTableNames(30).map(table => ({ table, rows: database.prepare(`SELECT * FROM ${table}`).all() })), rows);
-      assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 59);
+      assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 61);
       assert.deepEqual(migrationTableNames(31), migrationTableNames(30));
       assert.deepEqual(auditMigrationTableCoverage(), []);
       assert.deepEqual(schemaObjects(database).filter(object => object.type === "table" && !prior.some(value => value.name === object.name)).map(object => object.name),

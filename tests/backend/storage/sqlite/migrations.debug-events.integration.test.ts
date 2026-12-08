@@ -19,7 +19,6 @@ const AT = new Date("2026-11-20T12:00:00.000Z");
 const databases: DatabaseSync[] = [];
 afterEach(() => databases.splice(0).forEach(database => database.close()));
 
-/** A store as schema 56 left it: its log rows in its own timeline_events and debug_events. */
 function predecessorStore() {
   const database = new DatabaseSync(":memory:"); databases.push(database);
   database.exec("PRAGMA foreign_keys=ON");
@@ -28,7 +27,6 @@ function predecessorStore() {
   return database;
 }
 
-/** Writes each log row where a schema-56 store kept it, at the next cursor of its own table. */
 function predecessorLogs(database: DatabaseSync) {
   const append = (input: unknown) => {
     const record = input as TimelineAppend;
@@ -45,7 +43,6 @@ function predecessorLogs(database: DatabaseSync) {
   return { append, get: () => undefined } as unknown as TimelineRepository;
 }
 
-/** Debug entries between notes, pinned and not, as a schema-38 store held them in its timeline. */
 function seed(repository: TimelineRepository) {
   const clock = manualClock(AT);
   const debug = createDebugEventWriter({ repository, clock, build: "test" });
@@ -57,14 +54,12 @@ function seed(repository: TimelineRepository) {
   }
 }
 
-/** Migration 39 alone: the later migrations drop both tables from the current store. */
 function applyMigration39(database: DatabaseSync) {
   database.exec("BEGIN");
   for (const statement of DEBUG_EVENTS_MIGRATION.statements) database.exec(statement);
   database.exec("COMMIT");
 }
 
-/** The schema-38 timeline as stored, read without the current reader, which refuses a debug row there. */
 const storedTimeline = (database: DatabaseSync) => database.prepare("SELECT payload_json FROM timeline_events ORDER BY cursor").all()
   .map(row => TimelineEventRecordSchema.parse(JSON.parse(z.object({ payload_json: z.string() }).parse(row).payload_json)));
 const storedDebug = (database: DatabaseSync) => database.prepare("SELECT payload_json FROM debug_events ORDER BY cursor").all()
@@ -76,7 +71,7 @@ const sequence = (database: DatabaseSync, table: string) => z.object({ seq: z.nu
 describe("debug event migration 39", () => {
   it("is below the current schema 58 and adds only the debug table", () => {
     assert.equal(DEBUG_EVENTS_MIGRATION.version, 39);
-    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 59);
+    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 61);
     assert.deepEqual(migrationTableNames(39).filter(table => !migrationTableNames(38).includes(table)), ["debug_events"]);
     assert.deepEqual(auditMigrationTableCoverage(), []);
   });
@@ -101,7 +96,6 @@ describe("debug event migration 39", () => {
     assert.equal(count(database, "debug_events WHERE pinned=1"), 1);
     assert.equal(sequence(database, "timeline_events"), timelineHigh);
     assert.equal(sequence(database, "debug_events"), timelineHigh);
-    // The move adds no change entry and drops the entries that named the moved rows.
     assert.equal(sequence(database, "authority_changes"), changes.high);
     assert.equal(count(database, "authority_changes"), changes.entries - debug.length);
     assert.equal(count(database, `authority_changes WHERE table_name='timeline_events'
@@ -113,7 +107,6 @@ describe("debug event migration 39", () => {
     const database = predecessorStore();
     seed(predecessorLogs(database));
     restoreSchema38DebugEvents(database);
-    // Retention already removed the newest debug entry, so the retained debug rows end below the timeline's high-water mark.
     database.exec("DELETE FROM timeline_events WHERE cursor=(SELECT MAX(cursor) FROM timeline_events WHERE kind='debug')");
     const issued = sequence(database, "timeline_events");
     assert.ok(Math.max(...storedTimeline(database).filter(record => record.payload.kind === "debug").map(record => record.cursor)) < issued);

@@ -35,6 +35,12 @@ it("preserves the ordered workbook migration SQL and conversion IDs", () => {
   ]), statementDigests);
 });
 
+it("keeps the published schema-59 migration SQL byte-identical", () => {
+  const published = SQLITE_MIGRATIONS.find(({ version }) => version === 59);
+  assert.ok(published);
+  assert.equal(sha256Hex(JSON.stringify(published.statements)), "8bef506095c470d4e2a9a648ecb59f196ef17cb59d9ac5c960be48184635d0da");
+});
+
 function assertWorkbookSchema(path: string): void {
   using database = new DatabaseSync(path, { readOnly: true });
   const names = (type: "table" | "trigger") => database.prepare(
@@ -64,7 +70,7 @@ it("creates the workbook tables and triggers when initializing an empty profile"
   } finally { await profile.close(); }
 });
 
-it("opens a stopped schema-59 profile with the original workbook layout", async () => {
+it.each([59, 60])("opens a stopped schema-%i profile with the original workbook layout", async version => {
   const profile = await createBoundProfileFixture();
   try {
     {
@@ -76,16 +82,31 @@ it("opens a stopped schema-59 profile with the original workbook layout", async 
           WHEN EXISTS(SELECT 1 FROM workbook_library WHERE json_extract(payload_json,'$.workbookDigest')=OLD.digest)
             OR EXISTS(SELECT 1 FROM workbook_creations WHERE json_extract(payload_json,'$.workbookDigest')=OLD.digest)
           BEGIN SELECT RAISE(ABORT,'workbook-payload-referenced'); END;
-        UPDATE database_states SET schema_version=59;
-        PRAGMA user_version=59;
+        UPDATE database_states SET schema_version=${version};
+        PRAGMA user_version=${version};
         COMMIT`);
     }
     const upgrade = await upgradeProfileAtStartup(profileBrowserClosure, profile.machine,
       profile.admission.profileBinding.profileId, hostFacts, systemClock);
-    assert.deepEqual(upgrade, { state: "upgraded", fromSchemaVersion: 59, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" });
+    assert.deepEqual(upgrade, { state: "upgraded", fromSchemaVersion: version, toSchemaVersion: 61, credentials: "unchanged" });
     assertWorkbookSchema(profile.path);
     using database = new DatabaseSync(profile.path, { readOnly: true });
     assert.deepEqual(database.prepare("SELECT id FROM workbook_run_versions").all(), []);
+  } finally { await profile.close(); }
+});
+
+it.each([59, 60])("refuses schema %i with an early workbook run-versions table", async version => {
+  const profile = await createBoundProfileFixture();
+  try {
+    {
+      using predecessor = new DatabaseSync(profile.path);
+      predecessor.exec(`UPDATE database_states SET schema_version=${version}; PRAGMA user_version=${version}`);
+    }
+    await assert.rejects(upgradeProfileAtStartup(profileBrowserClosure, profile.machine,
+      profile.admission.profileBinding.profileId, hostFacts, systemClock), /authority-native-schema-shape-mismatch/u);
+    using database = new DatabaseSync(profile.path, { readOnly: true });
+    assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, version);
+    assertWorkbookSchema(profile.path);
   } finally { await profile.close(); }
 });
 

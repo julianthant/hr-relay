@@ -17,7 +17,6 @@ const rows = (database: DatabaseSync) => migrationTableNames(36).map(table => ({
 const plan = (database: DatabaseSync, sql: string) => database.prepare(`EXPLAIN QUERY PLAN ${sql}`).all()
   .map(row => z.object({ detail: z.string() }).parse(row).detail).join("\n");
 
-/** A store at schema 36, the query index migration's predecessor, holding one command. */
 function schema36(): DatabaseSync {
   const database = new DatabaseSync(":memory:");
   database.exec("PRAGMA foreign_keys=ON");
@@ -37,7 +36,7 @@ function applyQueryIndexMigration(database: DatabaseSync): void {
 describe("query index migration 37", () => {
   it("is schema version 37 and changes no table", () => {
     assert.equal(QUERY_INDEX_SCHEMA_VERSION, 37);
-    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 59);
+    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 61);
     assert.deepEqual(migrationTableNames(37), migrationTableNames(36));
     assert.deepEqual(auditMigrationTableCoverage(), []);
   });

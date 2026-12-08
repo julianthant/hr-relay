@@ -24,7 +24,7 @@ import { SearchStateColumnSchema, backfillRunSearchOcrSubjects } from "./run-sea
 import { readAppSettings, migrateSettingsRecords } from "./settings-storage.js";
 import { migrateWorkbookCurrentContent } from "./workbook-library-repository.js";
 import { migrateWorkbookAssistantEdits } from "./assistant-applied-edits.js";
-import { assertPreMasterWorkbookHistory, migrateWorkbookPayloads, migrateWorkbookVersionNames, WORKBOOK_MASTER_MIGRATION, WORKBOOK_PAYLOAD_CONVERSION_ID, WORKBOOK_VERSION_NAMES_MIGRATION, WORKBOOK_NO_VERSIONS_MIGRATION } from "./workbook-migrations.js";
+import { assertPreMasterWorkbookHistory, migrateWorkbookPayloads, migrateWorkbookVersionNames, WORKBOOK_MASTER_MIGRATION, WORKBOOK_PAYLOAD_CONVERSION_ID, WORKBOOK_VERSION_NAMES_MIGRATION, WORKBOOK_NO_VERSIONS_MIGRATION, WORKBOOK_RUN_VERSIONS_MIGRATION } from "./workbook-migrations.js";
 import { FingerprintSchema, IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -133,13 +133,11 @@ export function fixedLayoutAppSettings(database: DatabaseSync) {
   return value;
 }
 
-/** Internal stopped-upgrade barrier; never exported through the repository entrypoint. */
-/** Applies every migration after `version` with the data steps that run between its statements; the caller owns the transaction and the version stamp. */
 export function applyAuthorityMigrationsAfter(database: DatabaseSync, version: number, input: Readonly<{ now: string;
   binding?: Readonly<{ installationId: string; profileId: string }>; captureFile: Parameters<typeof convertWorkerCustody>[2];
-  /** The profile root whose log files must hold every retired log row before migration 57 drops them; a disposable copy has none. */
   logRoot?: string }>): void {
   const settleEvidence = (record: Parameters<typeof settlePredecessorRunEvidence>[1], run: Parameters<typeof settlePredecessorRunEvidence>[2]) => settlePredecessorRunEvidence(database, record, run);
+  let retainRunVersions: (() => void) | undefined;
   for (const migration of SQLITE_MIGRATIONS.filter(item => item.version > version)) {
     for (const [index, statement] of migration.statements.entries()) {
       if (migration.version === 7 && index === 1) {
@@ -161,9 +159,10 @@ export function applyAuthorityMigrationsAfter(database: DatabaseSync, version: n
       if (statement === `SELECT '${WORKBOOK_PAYLOAD_CONVERSION_ID}'`) migrateWorkbookPayloads(database);
       if (statement === `SELECT '${WORKBOOK_VERSION_NAMES_MIGRATION.conversionId}'`) migrateWorkbookVersionNames(database);
       if (statement === `SELECT '${WORKBOOK_NO_VERSIONS_MIGRATION.conversionId}'`) {
-        migrateWorkbookCurrentContent(database, input.now);
+        retainRunVersions = migrateWorkbookCurrentContent(database, input.now);
         migrateWorkbookAssistantEdits(database);
       }
+      if (statement === `SELECT '${WORKBOOK_RUN_VERSIONS_MIGRATION.conversionId}'`) retainRunVersions?.();
       if (statement === `SELECT '${OCR_SEARCH_TERMS_BACKFILL_ID}'`) backfillRunSearchOcrSubjects(database);
       if (statement === `SELECT '${WORKER_CUSTODY_SCAN_ID}'`) assertWorkerCustodyConverted(database);
       if (statement === `SELECT '${ASSISTANT_RUN_WATCH_SEED_ID}'`) seedAssistantRunWatchObservations(database, input.now);
@@ -179,7 +178,6 @@ export function readAuthorityUpgradeRecords(database: DatabaseSync) {
 
 export const readAuthorityUpgradeJournal = (database: DatabaseSync) => authorityUpgradeJournalOf(readAuthorityUpgradeRecords(database));
 
-/** Refuses a row the journal's transition table does not allow, before the writer inserts it. */
 export function assertAuthorityUpgradeAppend(database: DatabaseSync, event: AuthorityUpgradeJournalEvent, phase: "baseline" | "settled") {
   const transition = authorityUpgradeTransition(readAuthorityUpgradeJournal(database), event);
   if (!("append" in transition)) throw new Error(`authority-upgrade-journal-${transition.refused}`);
@@ -190,7 +188,6 @@ export function evidenceSchemaPlanDigest(upgradeId: string, conversion: Evidence
   return sha256Hex(`relay:evidence-schema-conversion:v1\0${upgradeId}\0${canonicalJsonStringify(conversion)}`);
 }
 
-/** Each conversion id is recorded at most once and remains sealed at the schema where it settled. */
 export function verifiedEvidenceSchemaRecords(database: DatabaseSync, admission: RuntimeAdmission,
   binding: Readonly<{ installationId?: string; profileId?: string }>): ReadonlyMap<EvidenceSchemaConversion["id"], AuthorityEvidenceSchemaUpgradeRecord> {
   const records = new Map<EvidenceSchemaConversion["id"], AuthorityEvidenceSchemaUpgradeRecord>();

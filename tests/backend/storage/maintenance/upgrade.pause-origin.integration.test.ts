@@ -14,6 +14,7 @@ import { runRecordFromRow } from "../../../../src/backend/storage/sqlite/run-rec
 import { runSettlementContext } from "../../../../src/backend/storage/sqlite/run-settlement-row.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { restoreSchema59WorkbookLayout } from "../../../support/fixtures/storage/workbook-library-layout.js";
 import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { createBackupFixtures } from "../../../support/helpers/storage/backup-fixtures.js";
 
@@ -71,6 +72,7 @@ it.each([
     const preserved = predecessor.prepare("UPDATE run_results SET terminal_run_json=json_set(terminal_run_json,'$.pause',json(?)) WHERE run_id=?")
       .run(JSON.stringify(legacyPause), terminalId);
     assert.equal(Number(preserved.changes), 1);
+    restoreSchema59WorkbookLayout(predecessor);
     predecessor.exec(`${String(guard)};
       UPDATE database_states SET schema_version=59;
       PRAGMA user_version=59;

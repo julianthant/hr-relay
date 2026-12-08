@@ -17,7 +17,6 @@ import { WriteIntentRecordSchema, WriteAttemptRecordSchema } from '../../../../s
 import { sha256Hex } from '../../../../src/rules/validation/sha256.js';
 
 const at = '2026-11-02T00:00:00.000Z';
-/** A schema-23 store, the selection migration's predecessor, or a current store upgraded from schema 24. */
 function fixture(version: 23 | 'current' = 23) {
   const database = new DatabaseSync(':memory:');
   database.exec('PRAGMA foreign_keys=ON');
@@ -85,7 +84,7 @@ it('adds an empty selection authority at 25 and preserves prior mappings, metada
     expect(validateWorkbookLibrary(f.database, { version: 25 })).toBeGreaterThan(0);
     expect(f.repository.lastUsed('person-lookup')).toBeUndefined();
     expect(f.database.prepare('SELECT * FROM workflow_workbook_selections').all()).toEqual([]);
-    expect(CURRENT_AUTHORITY_SCHEMA_VERSION).toBe(59);
+    expect(CURRENT_AUTHORITY_SCHEMA_VERSION).toBe(61);
     expect(migrationTableNames(25).filter(table => !migrationTableNames(24).includes(table))).toEqual(['workflow_workbook_selections']);
     expect(tableClassification('workflow_workbook_selections')).toBe('authority');
     expect(auditMigrationTableCoverage()).toEqual([]);
