@@ -21,11 +21,8 @@ import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, OPENABLE_AU
 import { readonlyAuthorityImage, withReadonlyAuthoritySnapshot } from "../readonly-authority-snapshot.js";
 import { requireDatabaseSourcePath } from "../recovery-admission.js";
 import { createRunSearchIndex } from "../run-search-index.js";
-import type { StartupFile } from "../startup-file-proof.js";
+import { captureStartupReadiness, matchesStartupCheckpoint, type StartupInspectionCheckpoint } from "./startup-checkpoints.js";
 
-import { matchesStartupCheckpoint } from "./startup-checkpoints.js";
-
-type StartupInspectionCheckpoint = Readonly<{ file: StartupFile; digest: string; inspection?: AuthorityCopyInspection }>;
 type StartupCheckpoints = Pick<Map<string, StartupInspectionCheckpoint>, "get" | "set">;
 
 function registeredPersonPath(machine: RuntimeAdmission, profileId: string): string {
@@ -135,13 +132,16 @@ export function inspectRegisteredPersonAtStartup(machine: RuntimeAdmission, prof
     const source = observation?.state === "observed" ? observation.file : undefined;
     const image = source === undefined ? undefined : startupImageDigest(database);
     const digest = image?.state === "observed" ? image.digest : undefined;
-    const cached = matchesStartupCheckpoint(prior, source, digest) ? prior.inspection : undefined;
-    const inspection = cached === undefined ? inspectNativeAuthority(database, version) : AuthorityCopyInspectionSchema.parse(cached);
+    const cached = matchesStartupCheckpoint(prior, source, digest) ? prior : undefined;
+    const inspect = () => cached?.inspection === undefined ? inspectNativeAuthority(database, version) : AuthorityCopyInspectionSchema.parse(cached.inspection);
+    const verified = digest !== undefined && cached?.readinessRows === undefined
+      ? captureStartupReadiness(database, inspect) : { result: inspect(), rows: cached?.readinessRows };
+    const inspection = verified.result;
     machine.machine.assertOfflineMaintenance(machine.machine.maintenanceOperation());
     if (inspection.installationId !== machine.locator.installationId || inspection.profileId !== id) throw new Error("profile-startup-foreign-binding");
     const requiresContinuation = stoppedStartupNeedsContinuation(database, machine, id);
     if (source !== undefined && digest !== undefined) {
-      checkpoint = { file: source, digest, inspection: AuthorityCopyInspectionSchema.parse(inspection) };
+      checkpoint = { file: source, digest, inspection: AuthorityCopyInspectionSchema.parse(inspection), readinessRows: verified.rows };
       guarded = readonlyAuthorityImage(database);
     }
     return { ...inspection, requiresContinuation };

@@ -29,24 +29,9 @@ import { inspectionRunReader } from "./authority-run-evidence.js";
 import { nativeTableKey, validateAuthorityRecordSchemas, assertRunReferences, invariantViolations, storedRowContext, validateStoredRow } from "./authority-stored-rows.js";
 import type { StartupFile } from "./startup-file-proof.js";
 import { observeReadonlyStartupFile, sameStartupFile, startupImageDigest } from "./authority-startup-image-proof.js";
-import { captureProvedReadinessRows, inspectReadinessImage, validateReadinessRows, type ReadinessFingerprint } from "./authority-readiness-rows.js";
+import { captureProvedReadinessRows, createAuthorityFingerprint, inspectReadinessImage, validateReadinessRows, type ReadinessFingerprint } from "./authority-readiness-rows.js";
 export { observeReadonlyStartupFile, sameStartupFile, startupImageDigest } from "./authority-startup-image-proof.js";
 export const QuickCheckRowSchema = z.strictObject({ quick_check: z.literal("ok") });
-
-const FingerprintRowSchema = z.record(z.string(), z.union([z.string(), z.number(), z.null(), z.instanceof(Uint8Array)]));
-
-function createAuthorityFingerprint() {
-  const hash = createHash("sha256");
-  return {
-    table: (name: string) => { hash.update(canonicalJsonStringify(name)); },
-    row: (row: Record<string, unknown>) => {
-      const encoded = canonicalJsonStringify(byteAwareRow(FingerprintRowSchema.parse(row)));
-      hash.update(encoded);
-      return encoded;
-    },
-    finish: () => hash.digest("hex"),
-  };
-}
 
 export function authorityContentFingerprint(database: DatabaseSync, excludedUpgradeRecord: undefined, observer: ReadinessFingerprint): void;
 export function authorityContentFingerprint(database: DatabaseSync, excludedUpgradeRecord?: string): string;
@@ -222,7 +207,6 @@ export function inspectStoppedTransaction(database: DatabaseSync, path: string, 
   const scope = upgradeInspections.getStore(), previous = scope?.active ? scope.images.get(path) : undefined;
   if (previous?.digest !== undefined && previous.inspection.schemaVersion === version && previous.digest === upgradeImageDigest(database)) {
     checkInspectionPragmas(database, requireOperationalPragmas);
-    if (version === CURRENT_AUTHORITY_SCHEMA_VERSION) captureProvedReadinessRows(database, createAuthorityFingerprint(), observer => authorityContentFingerprint(database, undefined, observer));
     return structuredClone(previous.inspection);
   }
   return inspectNativeAuthority(database, version, requireOperationalPragmas);
@@ -314,7 +298,7 @@ export function inspectOpenDatabase(database: DatabaseSync, requireOperationalPr
     return observed?.state === "observed" ? observed.digest : undefined;
   }, verify: () => checkInspectionPragmas(database, requireOperationalPragmas),
   inspect: () => AuthorityCopyInspectionSchema.parse(inspectNativeAuthority(database, CURRENT_AUTHORITY_SCHEMA_VERSION, requireOperationalPragmas, false, workbookPayloads)),
-  seed: () => { if (!workbookPayloads) captureProvedReadinessRows(database, createAuthorityFingerprint(), observer => authorityContentFingerprint(database, undefined, observer)); },
+  seed: () => { if (!workbookPayloads) captureProvedReadinessRows(database, observer => authorityContentFingerprint(database, undefined, observer)); },
   }));
 }
 

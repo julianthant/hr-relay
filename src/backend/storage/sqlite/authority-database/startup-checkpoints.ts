@@ -6,14 +6,14 @@ import { readAuthorityChanges, changeLogHighWater, CHANGE_LOG_RETAINED_ENTRIES, 
 import { singletonChangeKeys, type ChangeEntry } from "../authority-change-log.js";
 import { readIntPragma, AUTHORITY_WAL_SIZE_LIMIT_BYTES } from "../authority-connection.js";
 import { inspectStoredData } from "../authority-errors.js";
-import { assertNativeSchema, checkSqliteIntegrity, checkInspectionPragmas, inspectStoppedTransaction, sameStartupFile,
+import { assertNativeSchema, authorityContentFingerprint, checkSqliteIntegrity, checkInspectionPragmas, inspectStoppedTransaction, sameStartupFile,
   startupImageDigest } from "../authority-inspection.js";
 import { validateNotificationMetadata } from "../notification-publications.js";
 import { AuthorityCopyInspectionSchema, type AuthorityCopyInspection } from "../recovery-contracts.js";
 import { readStartupFile, type StartupFile } from "../startup-file-proof.js";
-import { captureStartupRows, type ReadinessRows } from "../authority-readiness-rows.js";
+import { captureProvedReadinessRows, captureStartupRows, type ReadinessRows } from "../authority-readiness-rows.js";
 
-type StartupInspectionCheckpoint = Readonly<{ file: StartupFile; digest: string; inspection?: AuthorityCopyInspection }>;
+export type StartupInspectionCheckpoint = Readonly<{ file: StartupFile; digest: string; inspection?: AuthorityCopyInspection; readinessRows?: ReadinessRows }>;
 
 type StartupPosition = Pick<ChangeLogReader, "cursor" | "singleton" | "schemaCookie">;
 type StartupCheckpoint = {
@@ -67,6 +67,11 @@ export type StartupOwner = {
   readinessRows?: ReadinessRows;
 };
 
+export function captureStartupReadiness<T>(db: DatabaseSync, inspect: () => T) {
+  const operations = { baseline: changeLogBaseline, changes: readAuthorityChanges, validate: validateAuthorityChanges };
+  return captureStartupRows(operations, inspect, () => captureProvedReadinessRows(db, observer => authorityContentFingerprint(db, undefined, observer)));
+}
+
 export function validateStartupCheckpoint(db: DatabaseSync, admission: RuntimeAdmission, path: string, dataVersion: number):
   { reader: ChangeLogReader; owner: StartupOwner } | undefined {
   const checkpoints = checkpointsFor(admission);
@@ -81,11 +86,11 @@ export function validateStartupCheckpoint(db: DatabaseSync, admission: RuntimeAd
     && (prior.pending === undefined || checkStartupChanges(db, prior.pending) === "proved")) {
     checkInspectionPragmas(db, true);
     inspection = prior.inspection;
-    readinessRows = prior.readinessRows;
+    readinessRows = prior.readinessRows ?? (inspection === undefined ? undefined : captureStartupReadiness(db, () => inspection).rows);
   } else {
     const read = () => AuthorityCopyInspectionSchema.parse(inspectStoppedTransaction(db, path, CURRENT_AUTHORITY_SCHEMA_VERSION, true));
     const captured = digest === undefined ? { result: read(), rows: undefined }
-      : captureStartupRows({ baseline: changeLogBaseline, changes: readAuthorityChanges, validate: validateAuthorityChanges }, read);
+      : captureStartupReadiness(db, read);
     inspection = captured.result;
     readinessRows = captured.rows;
   }

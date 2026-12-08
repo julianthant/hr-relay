@@ -2,6 +2,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, hash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { AuthorityTableNameSchema, RUN_REFERENCES_TABLE } from "../../../models/config/authority.js";
+import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+import { byteAwareRow } from "./assistant-attachments.js";
 import type { changeLogBaseline, readAuthorityChanges, validateAuthorityChanges } from "./authority-change-admission.js";
 import { currentRowKey, singletonChangeKeys, SingletonImageSchema, type ChangeEntry } from "./authority-change-log.js";
 import type { AuthorityCopyInspection } from "./recovery-contracts.js";
@@ -10,7 +12,7 @@ export type ReadinessFingerprint = Readonly<{ table(name: string): void; row(row
 type AuthorityImage = Parameters<typeof changeLogBaseline>[0];
 type ReadinessOperations = Readonly<{ baseline: typeof changeLogBaseline; changes: typeof readAuthorityChanges; validate: typeof validateAuthorityChanges }>;
 type ImageProof = Readonly<{ digest: string; inspection: AuthorityCopyInspection }>;
-type ProofScope = { operations: ReadinessOperations; captureOnly?: true; prior?: ReadinessRows; next?: ReadinessRows; priorImage?: ImageProof; nextImage?: ImageProof };
+type ProofScope = { operations: ReadinessOperations; captureOnly?: true; startup?: ReadinessRows; prior?: ReadinessRows; next?: ReadinessRows | null; priorImage?: ImageProof; nextImage?: ImageProof };
 
 const scope = new AsyncLocalStorage<ProofScope>();
 let retained: { token: string; rows?: ReadinessRows; image?: ImageProof } | undefined;
@@ -34,16 +36,31 @@ export type ReadinessRows = z.infer<typeof ReadinessRowsSchema>;
 type RowEvidence = z.infer<typeof RowEvidenceSchema>;
 type ContentProof = z.infer<typeof ContentProofSchema>;
 
+const FingerprintRowSchema = z.record(z.string(), z.union([z.string(), z.number(), z.null(), z.instanceof(Uint8Array)]));
+
+export function createAuthorityFingerprint() {
+  const digest = createHash("sha256");
+  return {
+    table: (name: string) => { digest.update(canonicalJsonStringify(name)); },
+    row: (row: Record<string, unknown>) => {
+      const encoded = canonicalJsonStringify(byteAwareRow(FingerprintRowSchema.parse(row)));
+      digest.update(encoded);
+      return encoded;
+    },
+    finish: () => digest.digest("hex"),
+  };
+}
+
 export function withReadinessRows<T extends object>({ token, startup, operations }:
   Readonly<{ token: string | null | undefined; startup?: ReadinessRows; operations: ReadinessOperations }>,
   inspect: () => T, accept: (report: T) => boolean): T & { proofToken?: string } {
   if (token === undefined) return inspect();
   const previous = retained !== undefined && retained.token === token ? retained : undefined;
-  const state: ProofScope = { operations, prior: previous === undefined ? startup : previous.rows, priorImage: previous?.image };
+  const state: ProofScope = { operations, startup, prior: previous === undefined ? startup : previous.rows, priorImage: previous?.image };
   const report = scope.run(state, inspect);
-  if ((state.next === undefined && state.nextImage === undefined) || !accept(report)) return report;
+  if (((state.next ?? state.nextImage) === undefined) || !accept(report)) return report;
   const proofToken = randomUUID();
-  retained = { token: proofToken, rows: state.next, image: state.nextImage };
+  retained = { token: proofToken, rows: state.next ?? undefined, image: state.nextImage };
   return { ...report, proofToken };
 }
 
@@ -61,17 +78,22 @@ export function inspectReadinessImage({ startup, digest, verify, inspect, seed }
   let inspection: AuthorityCopyInspection;
   if (observed !== undefined && startup?.digest === observed) {
     verify();
-    seed();
+    if (state?.startup === undefined) seed();
+    else state.next = state.startup;
     inspection = startup.inspection;
   } else inspection = inspect();
   if (state !== undefined && observed !== undefined) state.nextImage = { digest: observed, inspection };
   return inspection;
 }
 
-export function captureStartupRows<T>(operations: ReadinessOperations, inspect: () => T): { result: T; rows: ReadinessRows | undefined } {
+export function captureStartupRows<T>(operations: ReadinessOperations, inspect: () => T, seed: () => void): { result: T; rows: ReadinessRows | undefined } {
   const state: ProofScope = { operations, captureOnly: true };
-  const result = scope.run(state, inspect);
-  return { result, rows: state.next };
+  const result = scope.run(state, () => {
+    const verified = inspect();
+    if (state.next === undefined) seed();
+    return verified;
+  });
+  return { result, rows: state.next ?? undefined };
 }
 
 function readPosition(database: AuthorityImage, { baseline }: ReadinessOperations): ReadinessRows["position"] {
@@ -159,15 +181,15 @@ export function validateReadinessRows(database: AuthorityImage, fingerprint: Rea
     if (state.prior !== undefined && content !== undefined && changesCoverRows(state.prior.content, content, entries)) state.operations.validate(database, entries, []);
     else full();
   }
-  state.next = content === undefined ? undefined : { position, content };
+  state.next = content === undefined ? null : { position, content };
   return true;
 }
 
-export function captureProvedReadinessRows(database: AuthorityImage, fingerprint: ReadinessFingerprint, scan: (fingerprint: ReadinessFingerprint) => void): void {
+export function captureProvedReadinessRows(database: AuthorityImage, scan: (fingerprint: ReadinessFingerprint) => void): void {
   const state = scope.getStore();
   if (state === undefined) return;
-  const collector = collectContent(fingerprint), position = readPosition(database, state.operations);
+  const collector = collectContent(createAuthorityFingerprint()), position = readPosition(database, state.operations);
   scan(collector.fingerprint);
   const content = collector.finish();
-  state.next = content === undefined ? undefined : { position, content };
+  state.next = content === undefined ? null : { position, content };
 }
