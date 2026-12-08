@@ -543,7 +543,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     if (failures.length > 0) throw new RuntimeCustodyUncertainError(failures);
   }));
   dashboardPreflightRunners.markBackendOwned(server.port);
-  startWorkerCapacity.restore(workers.queuedWorkflows(DESCRIPTORS.map(descriptor => descriptor.id)), configSnapshotId, clock.now());
+  if (!input.copySignin?.skipQueuedRestore) startWorkerCapacity.restore(workers.queuedWorkflows(DESCRIPTORS.map(descriptor => descriptor.id)), configSnapshotId, clock.now());
   const gateParkTimer = startNotificationPolling(database, clock, notificationObserver, notifications.pollList);
   startupCleanups.push(() => clearInterval(gateParkTimer));
   const historyTimer = startAssistantHistoryCleanup(() => { database.authority.assistantHistory.reclaimExpired(clock.now().toISOString()); }, error => {

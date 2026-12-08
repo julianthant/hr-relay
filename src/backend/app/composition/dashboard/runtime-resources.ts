@@ -39,6 +39,7 @@ import { composeSettings } from "./settings.js";
 import { createDashboardReadHost, ReadLaneStartError,type DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { assertRetainedProfileBrowserRoot } from "../../../storage/maintenance/profile-custody.js";
+import { assertDisposableReplayWorkspace, holdDisposableReplayQueue } from "./disposable-replay.js";
 
 export function createComposedDashboardReadHost(input: Omit<Parameters<typeof createDashboardReadHost>[0], "entry">) {
   return createDashboardReadHost({ ...input, entry: backendEntry(new URL("./read-lane-entry.js", import.meta.url)) });
@@ -61,6 +62,7 @@ export function prepareDashboardEnvironment(input: DashboardComposeInput, custod
   if (machineAdmission.lifetime !== input.lifetimeLock) throw new Error("runtime-lifetime-admission-mismatch");
   const installation = machineAdmission.readInstallationContext();
   if (installation === undefined) throw new Error("profile-application-installation-required");
+  if (input.copySignin?.skipQueuedRestore) assertDisposableReplayWorkspace(installation.workspace);
   const profile = input.profile;
   if (profile === undefined) throw new Error("PROFILE_AUTHORITY_UNAVAILABLE");
   profile.runtime.storage.assertMachineOwner(machineAdmission);
@@ -242,13 +244,11 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
       activatedAt: now,
     });
   });
-
   const backupDirectory = join(stateRoot, "backups", "authority");
   const backupServiceState: BackupServiceState = BackupServiceStateSchema.parse({
     state: "never-run",
     reason: "verified backups run hourly while the dashboard is open and after clean shutdown; one in-session backup and the last three shutdown backups are retained",
   });
-
   const loggingRepository = withEmergencyTimelineWriter(database.authority.timelineEvents, { stateRoot, clock, build: appVersion });
   const bootImport = (async () => {
     await Promise.all([importAvailableBootDiagnostics(stateRoot, logWriter.appendDebug), logWriter.flush()]);
@@ -282,11 +282,11 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
   try {
     reconcileStartupCrash({ machine: machineAdmission, admission, database, lifecycle, lock: input.lifetimeLock,
       clock });
-  }
-  catch (error) {
+  } catch (error) {
     if (error instanceof AuthoritySourceClosureUnprovedError) custody.failedClosures.push(error);
     throw error;
   }
+  if (input.copySignin?.skipQueuedRestore) holdDisposableReplayQueue(machineAdmission.readInstallationContext()?.workspace, database, lifecycle);
   profile.runtime.activity.registerCommandActivity(profile.token, startSettingsKeepAwake({ database, debugEvents }));
   const { backfillGapNotifier, inbox: notificationInbox, observer: notificationObserver } = createTrustNotifications({
     admission, database, clock, ids, reader: lifecycle, readLanes, stateRoot, sampleLogWriterState: logWriter.sampleStateVersion,

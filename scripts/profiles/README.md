@@ -92,6 +92,13 @@ It then prints `attach: playwright-cli attach relay-<profile>`: the signed-in wi
 127.0.0.1 for `playwright-cli attach relay-<profile>` until the window closes. The endpoint
 and the resume proof never appear in the output.
 
+For an approved dry run on a prepared disposable Development clone, set
+`RELAY_RUNTIME_PROFILE=development` and `RELAY_DISPOSABLE_PROFILE_WORKSPACE` to the clone's
+absolute workspace path. Then run `npx tsx scripts/profiles/copy-signin.ts development --skip-queued-restore`.
+The launcher pauses copied queued jobs in the clone before startup completes. Use **Start dry run**
+to queue the approved run. If sign-in requires Duo, disable Fast Duo in the clone's settings and
+have the operator approve the prompt.
+
 ## Dashboard preview for documentation
 
 Run `npm run preview -- --scenario everyday` and open the printed URL. The everyday scenario

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Browser } from "playwright";
-import { assertCopySigninFixture, assertCopySigninTarget, bindCopySigninBrowser, copySigninLaunchOptions, driveCopySignin, useCopySigninFixture, readCopySigninCredentials, formatCopyDuoScreens } from "../../../scripts/profiles/copy-signin.js";
+import { assertCopySigninFixture, assertCopySigninTarget, bindCopySigninBrowser, copySigninLaunchOptions, driveCopySignin, useCopySigninFixture, readCopySigninCredentials, formatCopyDuoScreens, parseCopySigninLaunch } from "../../../scripts/profiles/copy-signin.js";
 import { runDevDashboard } from "../../../scripts/dev/dashboard.js";
 import { copySigninFixtureBrowser } from "../../../src/backend/runtime/browser/onboarding-duo-provider.js";
 import { osCredentialSecretStore, selectedCredentialSecretStore } from "../../../src/backend/storage/configuration/credential-key-custody.js";
@@ -65,6 +65,12 @@ it("refuses production ports or roots, including the production launcher profile
     .toThrow("copy-signin-target-refused");
   expect(() => runDevDashboard({ profile: "production", copySignin: { backendEntry: "", ready: () => undefined, phone: () => undefined } }))
     .toThrow("copy-signin-profile-refused");
+});
+
+it.each([
+  "development", "staging", "development --fixture-workspace fixture", "--owned-backend development",
+])("refuses replay mode outside a disposable Development clone (%s)", args => {
+  expect(() => parseCopySigninLaunch([...args.split(" "), "--skip-queued-restore"])).toThrow("copy-signin-disposable-replay-required");
 });
 
 it("refuses a fixture under any live profile root even when the temporary root resolves there", () => {
