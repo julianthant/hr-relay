@@ -13,7 +13,7 @@ import { type SpanAuthorityReadSnapshot, type SpanAuthorityRunRoot } from "./rec
 import { TimelineRecordError } from "./timeline-repository.js";
 import { bindErrorOrigin } from "../../../models/failures/error-origins.js";
 import { visitTimelineLogSpans } from "./profile-local-databases.js";
-import type { AuthorityReadIdentity, ReadinessSnapshotRequest } from "./storage-doctor-worker.js";
+import type { AuthorityIdentityRead, AuthorityReadIdentity, ReadinessSnapshotRequest } from "./storage-doctor-worker.js";
 import { spanAuthorityFold } from "./span-stream-validation.js";
 
 export const STORAGE_HEALTH_CAUSE_RULES = deepFreeze([
@@ -102,7 +102,6 @@ function verifyPreservedDirectory(directory: Parameters<typeof sameDirectoryIden
     || names.some((name) => !afterNames.includes(name))) {
     throw new SafeSpanCorpusError("preserved authority directory changed during inspection");
   }
-  // A read-only SQLite open can create WAL and shared-memory companions.
   for (const name of afterNames.filter((name) => !observed.has(name))) {
     const file = fileStatus(name);
     const cache = accepted.has(name) && (name.endsWith("-shm") || (name.endsWith("-wal") && privateFileNumber(file.size) === 0));
@@ -280,4 +279,19 @@ export function readIsolatedSpanCorpus({ path, preserved, busyTimeoutMs }: Readi
   const displaced = preserved === undefined ? [] : displacedAuthorityProblems(timeline.recoveryEvidence, preserved,
     candidate => withReadonlyAuthoritySnapshot(candidate, readPreservedRecoveryEvidence, busyTimeoutMs));
   return { corpus: { ...timeline, roots: fold.roots() }, displaced };
+}
+
+export function sameAuthorityIdentity(left: AuthorityReadIdentity, right: AuthorityReadIdentity): boolean {
+  return left.authorityGeneration === right.authorityGeneration
+    && left.authorityContentFingerprint === right.authorityContentFingerprint;
+}
+
+export function inspectAuthorityIdentity(read: () => AuthorityReadIdentity): AuthorityIdentityRead {
+  try {
+    return { state: "available", identity: authorityIdentityOf(read()) };
+  } catch (error) { return { state: "unavailable", cause: foldedCause(error, false) }; }
+}
+
+export function authorityIdentityState(read: AuthorityIdentityRead): string {
+  return read.state === "available" ? "available" : read.cause.code;
 }

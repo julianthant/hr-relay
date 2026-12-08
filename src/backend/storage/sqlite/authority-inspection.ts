@@ -28,8 +28,9 @@ import { readIntPragma, CountRowSchema, readTextPragma, inspectionTableNames, re
 import { AuthorityFormatUnsupportedError, authorityIntegrityError, inspectStoredData, AuthoritySchemaVersionError } from "./authority-errors.js";
 import { inspectionRunReader } from "./authority-run-evidence.js";
 import { nativeTableKey, validateAuthorityRecordSchemas, assertRunReferences, invariantViolations } from "./authority-stored-rows.js";
-import { observeReadonlyStartupFile, sameStartupFile, startupImageDigest, type StartupFile } from "./startup-file-proof.js";
-export { observeReadonlyStartupFile, sameStartupFile, startupImageDigest } from "./startup-file-proof.js";
+import type { StartupFile } from "./startup-file-proof.js";
+import { observeReadonlyStartupFile, sameStartupFile, startupImageDigest } from "./authority-startup-image-proof.js";
+export { observeReadonlyStartupFile, sameStartupFile, startupImageDigest } from "./authority-startup-image-proof.js";
 import { captureProvedReadinessRows, validateReadinessRows, type ReadinessFingerprint } from "./authority-readiness-rows.js";
 
 export const QuickCheckRowSchema = z.strictObject({ quick_check: z.literal("ok") });
@@ -49,7 +50,11 @@ function createAuthorityFingerprint() {
   };
 }
 
-function scanAuthorityContent(database: DatabaseSync, fingerprint: ReadinessFingerprint, excludedUpgradeRecord?: string): void {
+export function authorityContentFingerprint(database: DatabaseSync, excludedUpgradeRecord: undefined, observer: ReadinessFingerprint): void;
+export function authorityContentFingerprint(database: DatabaseSync, excludedUpgradeRecord?: string): string;
+export function authorityContentFingerprint(database: DatabaseSync, excludedUpgradeRecord?: string, observer?: ReadinessFingerprint): string | void {
+  const owned = createAuthorityFingerprint();
+  const fingerprint = observer ?? owned;
   for (const table of migrationTableNames(readIntPragma(database, "user_version"))) {
     fingerprint.table(table);
     for (const row of database.prepare(`SELECT * FROM ${table} ORDER BY ${nativeTableKey(table, database)}`).iterate()) {
@@ -57,12 +62,7 @@ function scanAuthorityContent(database: DatabaseSync, fingerprint: ReadinessFing
       fingerprint.row(row);
     }
   }
-}
-
-export function authorityContentFingerprint(database: DatabaseSync, excludedUpgradeRecord?: string): string {
-  const fingerprint = createAuthorityFingerprint();
-  scanAuthorityContent(database, fingerprint, excludedUpgradeRecord);
-  return fingerprint.finish();
+  if (observer === undefined) return owned.finish();
 }
 
 function pendingCounts(database: DatabaseSync) {
@@ -256,7 +256,7 @@ function checkNativeAuthority(database: DatabaseSync, expectedSchemaVersion: num
   if (meta.schema_version !== schemaVersion) throw authorityIntegrityError(`authority schema metadata ${String(meta.schema_version)} disagrees with user_version ${String(schemaVersion)}`);
   inspectStoredData(() => {
     const full = (observer?: ReadinessFingerprint) => validateAuthorityRecordSchemas(database, !missingRunSearch, expectedSchemaVersion, workbookPayloads, observer);
-    const scan = (observer: ReadinessFingerprint) => scanAuthorityContent(database, observer);
+    const scan = (observer: ReadinessFingerprint) => authorityContentFingerprint(database, undefined, observer);
     if (!workbookPayloads && fingerprint !== undefined && validateReadinessRows(database, fingerprint, { full, scan })) return;
     full(fingerprint);
   });
@@ -312,7 +312,7 @@ export function inspectOpenDatabase(database: DatabaseSync, requireOperationalPr
     const observed = startupImageDigest(database);
     if (observed.state === "observed" && observed.digest === proof.digest) {
       checkInspectionPragmas(database, requireOperationalPragmas);
-      if (!workbookPayloads) captureProvedReadinessRows(database, createAuthorityFingerprint(), observer => scanAuthorityContent(database, observer));
+      if (!workbookPayloads) captureProvedReadinessRows(database, createAuthorityFingerprint(), observer => authorityContentFingerprint(database, undefined, observer));
       return AuthorityCopyInspectionSchema.parse(proof.inspection);
     }
   }

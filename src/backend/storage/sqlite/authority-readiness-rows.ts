@@ -1,16 +1,17 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, hash, randomUUID } from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { AuthorityTableNameSchema, RUN_REFERENCES_TABLE } from "../../../models/config/authority.js";
-import { changeLogBaseline, readAuthorityChanges, validateAuthorityChanges, type ChangeLogReader } from "./authority-change-admission.js";
+import type { changeLogBaseline, readAuthorityChanges, validateAuthorityChanges, ChangeLogReader } from "./authority-change-admission.js";
 import { currentRowKey, singletonChangeKeys, type ChangeEntry } from "./authority-change-log.js";
 
 type RowEvidence = Readonly<{ digest: string; startCommand: boolean }>;
 type ContentProof = Readonly<{ tables: ReadonlyMap<string, string>; rows: ReadonlyMap<string, RowEvidence> }>;
 type ImageProof = Readonly<{ position: ChangeLogReader; content: ContentProof }>;
 export type ReadinessFingerprint = Readonly<{ table(name: string): void; row(row: Record<string, unknown>): string }>;
-type ProofScope = { prior?: ImageProof; next?: ImageProof };
+type AuthorityImage = Parameters<typeof changeLogBaseline>[0];
+type ReadinessOperations = Readonly<{ baseline: typeof changeLogBaseline; changes: typeof readAuthorityChanges; validate: typeof validateAuthorityChanges }>;
+type ProofScope = { operations: ReadinessOperations; prior?: ImageProof; next?: ImageProof };
 
 const scope = new AsyncLocalStorage<ProofScope>();
 let retained: { token: string; proof: ImageProof } | undefined;
@@ -21,9 +22,10 @@ const SCOPED_TABLES: ReadonlySet<string> = new Set([
 ]);
 const RowKeySchema = z.array(z.union([z.string(), z.number()]));
 
-export function withReadinessRows<T extends object>(token: string | null | undefined, inspect: () => T, accept: (report: T) => boolean): T & { proofToken?: string } {
+export function withReadinessRows<T extends object>(token: string | null | undefined, operations: ReadinessOperations,
+  inspect: () => T, accept: (report: T) => boolean): T & { proofToken?: string } {
   if (token === undefined) return inspect();
-  const state: ProofScope = { prior: retained !== undefined && retained.token === token ? retained.proof : undefined };
+  const state: ProofScope = { operations, prior: retained !== undefined && retained.token === token ? retained.proof : undefined };
   const report = scope.run(state, inspect);
   if (state.next === undefined || !accept(report)) return report;
   const proofToken = randomUUID();
@@ -68,15 +70,20 @@ function collectContent(fingerprint: ReadinessFingerprint) {
   };
 }
 
-function loggedChanges(database: DatabaseSync, prior: ImageProof | undefined, to: ChangeLogReader): readonly ChangeEntry[] | undefined {
+function loggedChanges(database: AuthorityImage, state: ProofScope, to: ChangeLogReader): readonly ChangeEntry[] | undefined {
+  const { prior, operations } = state;
   if (prior === undefined) return undefined;
   const from = prior.position, count = to.cursor - from.cursor;
   if (from.schemaCookie !== to.schemaCookie || count < 0 || count > MAX_SCOPED_CHANGES
     || singletonChangeKeys(from.singleton, to.singleton).length !== 0) return undefined;
-  const entries = readAuthorityChanges(database, from.cursor, MAX_SCOPED_CHANGES + 1);
+  const entries = operations.changes(database, from.cursor, MAX_SCOPED_CHANGES + 1);
   if (entries.length !== count || entries.some((entry, index) => entry.seq !== from.cursor + index + 1
     || (entry.table !== RUN_REFERENCES_TABLE && entry.table !== "commands" && !SCOPED_TABLES.has(entry.table)))) return undefined;
   return entries;
+}
+
+function validatesNewRow(entry: ChangeEntry | undefined, row: RowEvidence): boolean {
+  return entry !== undefined && entry.op !== "delete" && (entry.table !== "commands" || (entry.op === "insert" && row.startCommand));
 }
 
 function changesCoverRows(prior: ContentProof, next: ContentProof, entries: readonly ChangeEntry[]): boolean {
@@ -88,33 +95,32 @@ function changesCoverRows(prior: ContentProof, next: ContentProof, entries: read
   }
   for (const [id, row] of next.rows) {
     if (row.digest === prior.rows.get(id)?.digest) continue;
-    const entry = logged.get(id);
-    if (entry === undefined || entry.op === "delete" || (entry.table === "commands" && (entry.op !== "insert" || !row.startCommand))) return false;
+    if (!validatesNewRow(logged.get(id), row)) return false;
   }
   return true;
 }
 
-export function validateReadinessRows(database: DatabaseSync, fingerprint: ReadinessFingerprint,
+export function validateReadinessRows(database: AuthorityImage, fingerprint: ReadinessFingerprint,
   { full, scan }: Readonly<{ full: (fingerprint?: ReadinessFingerprint) => void; scan: (fingerprint: ReadinessFingerprint) => void }>): boolean {
   const state = scope.getStore();
   if (state === undefined) return false;
-  const position = changeLogBaseline(database), entries = loggedChanges(database, state.prior, position);
+  const position = state.operations.baseline(database), entries = loggedChanges(database, state, position);
   const collector = collectContent(fingerprint);
   if (entries === undefined) full(collector.fingerprint);
   else scan(collector.fingerprint);
   const content = collector.finish();
   if (entries !== undefined) {
-    if (state.prior !== undefined && content !== undefined && changesCoverRows(state.prior.content, content, entries)) validateAuthorityChanges(database, entries, []);
+    if (state.prior !== undefined && content !== undefined && changesCoverRows(state.prior.content, content, entries)) state.operations.validate(database, entries, []);
     else full();
   }
   state.next = content === undefined ? undefined : { position, content };
   return true;
 }
 
-export function captureProvedReadinessRows(database: DatabaseSync, fingerprint: ReadinessFingerprint, scan: (fingerprint: ReadinessFingerprint) => void): void {
+export function captureProvedReadinessRows(database: AuthorityImage, fingerprint: ReadinessFingerprint, scan: (fingerprint: ReadinessFingerprint) => void): void {
   const state = scope.getStore();
   if (state === undefined) return;
-  const collector = collectContent(fingerprint), position = changeLogBaseline(database);
+  const collector = collectContent(fingerprint), position = state.operations.baseline(database);
   scan(collector.fingerprint);
   const content = collector.finish();
   state.next = content === undefined ? undefined : { position, content };

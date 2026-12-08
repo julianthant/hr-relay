@@ -214,6 +214,8 @@ describe("live readiness with an attached owner", () => {
       assert.ok(![f.options.authorityPath, suspect].includes(image.path), image.path);
       assert.deepEqual({ atStart: image.atStart, atReply: image.atReply }, { atStart: true, atReply: true }, image.path);
     }
+    assert.equal(existsSync(`${suspect}-wal`), false);
+    assert.equal(existsSync(`${suspect}-shm`), false);
   });
 
   it("reports an unsafe preserved directory as an invalid span stream", async () => {
@@ -225,12 +227,27 @@ describe("live readiness with an attached owner", () => {
     assert.match(observation.summary, /span-stream-invalid/u);
   });
 
-  it("treats a preserved directory that turns unsafe during the pass as a changed observation", async () => {
+  it("treats an unsafe preserved directory as a changed observation and keeps the last accepted proof", async () => {
     const f = await fixture();
     const suspects = join(f.root, "backups", "suspects");
     mkdirSync(suspects, { recursive: true, mode: 0o700 });
-    hooks.offThread = run => { writeFileSync(join(suspects, "unexpected"), "", { mode: 0o600 }); return run(); };
-    await assert.rejects(new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup).run(CONTEXT), PreflightObservationChangedError);
+    const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup);
+    assert.equal((await runner.run(CONTEXT)).state, "healthy");
+
+    const unexpected = join(suspects, "unexpected");
+    hooks.offThread = async run => {
+      const reply = await run();
+      writeFileSync(unexpected, "", { mode: 0o600 });
+      return reply;
+    };
+    await assert.rejects(runner.run(CONTEXT), PreflightObservationChangedError);
+    const prior = lastRequest().proofToken;
+    assert.ok(typeof prior === "string");
+
+    hooks.offThread = undefined;
+    unlinkSync(unexpected);
+    assert.equal((await runner.run(CONTEXT)).state, "healthy");
+    assert.equal(lastRequest().proofToken, prior);
   });
 
   it("treats a store that becomes available during the pass as a changed observation", async () => {

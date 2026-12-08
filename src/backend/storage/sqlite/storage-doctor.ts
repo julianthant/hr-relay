@@ -22,10 +22,11 @@ import { inspectStorageRecovery, recoveryInspectionOf } from "./storage-recovery
 import { backupHealthOf } from "../../../rules/storage/backup-health.js";
 import { restoreEligibilityOf, type RestoreEligibility, type RestoreEligibilityFacts } from "../../../rules/storage/restore-eligibility.js";
 import { inspectAuthorityUpgradeStatus } from "./upgrade-status.js";
+import { changeLogBaseline, readAuthorityChanges, validateAuthorityChanges } from "./authority-change-admission.js";
 import { withReadinessRows } from "./authority-readiness-rows.js";
 import { inspectDoctorOffThread, type AuthorityIdentityRead, type AuthorityReadIdentity, type ReadinessSnapshotRequest } from "./storage-doctor-worker.js";
 import { inspectAuthorityReadIdentityReadOnly, inspectExistingDatabaseReadOnly, inspectSpanRunAuthorityReadOnly, withDirectReaderAdmission } from "./authority-stopped-reads.js";
-import { foldedCause, spanSourceFailure, authorityIdentityOf, reconcileSpanAuthority, displacedAuthorityProblems, readIsolatedSpanCorpus, timelineAuthorityCorpus, inspectPreservedDirectory, assertDirectAuthorityName, STORAGE_HEALTH_CAUSE_RULES, storageHealthCauseOf, StorageDoctorObservationChangedError } from "./storage-span-reconciliation.js";
+import { foldedCause, spanSourceFailure, authorityIdentityOf, authorityIdentityState, inspectAuthorityIdentity, sameAuthorityIdentity, reconcileSpanAuthority, displacedAuthorityProblems, readIsolatedSpanCorpus, timelineAuthorityCorpus, inspectPreservedDirectory, assertDirectAuthorityName, STORAGE_HEALTH_CAUSE_RULES, storageHealthCauseOf, StorageDoctorObservationChangedError } from "./storage-span-reconciliation.js";
 export { STORAGE_HEALTH_CAUSE_RULES, storageHealthCauseOf, StorageDoctorObservationChangedError };
 
 export const StorageDoctorOptionsSchema = z.strictObject({
@@ -35,21 +36,6 @@ export const StorageDoctorOptionsSchema = z.strictObject({
   backupDirectory: z.string().min(1),
   busyTimeoutMs: z.number().int().positive(),
 });
-
-function sameAuthorityIdentity(left: AuthorityReadIdentity, right: AuthorityReadIdentity): boolean {
-  return left.authorityGeneration === right.authorityGeneration
-    && left.authorityContentFingerprint === right.authorityContentFingerprint;
-}
-
-function inspectAuthorityIdentity(read: () => AuthorityReadIdentity): AuthorityIdentityRead {
-  try {
-    return { state: "available", identity: authorityIdentityOf(read()) };
-  } catch (error) { return { state: "unavailable", cause: foldedCause(error, false) }; }
-}
-
-function authorityIdentityState(read: AuthorityIdentityRead): string {
-  return read.state === "available" ? "available" : read.cause.code;
-}
 
 function authorityIdentityChanged(
   initial: AuthorityIdentityRead,
@@ -186,7 +172,8 @@ function probeDoctorAuthority(read: () => AuthorityCopyInspection) {
 }
 
 export function inspectReadinessSnapshot({ path, preserved, busyTimeoutMs, startupProof, proofToken }: ReadinessSnapshotRequest) {
-  return withReadinessRows(proofToken, () => withOperationProof(() => {
+  const operations = { baseline: changeLogBaseline, changes: readAuthorityChanges, validate: validateAuthorityChanges };
+  return withReadinessRows(proofToken, operations, () => withOperationProof(() => {
     let inspectedImage: string | undefined;
     const { authorityInspection, authorityCause } = probeDoctorAuthority(() => inspectExistingDatabaseReadOnly(path, busyTimeoutMs, false,
       { startupProof, onInspectedImage: location => { inspectedImage = location; } }));
@@ -211,9 +198,10 @@ function observePreservedImages(options: z.infer<typeof StorageDoctorOptionsSche
 }
 
 const readinessProofTokens = new WeakMap<RuntimeAdmission, string>();
+type LiveReadinessScope = Readonly<{ signal: AbortSignal | undefined; prove: (token: string) => void }>;
 
 async function inspectLiveReadiness(admission: RuntimeAdmission, options: z.infer<typeof StorageDoctorOptionsSchema>,
-  context: Readonly<{ clock: Clock; credentials: CredentialStore | undefined; signal?: AbortSignal }>) {
+  context: LiveReadinessScope & Readonly<{ clock: Clock; credentials: CredentialStore | undefined }>) {
   const { authorityPath, stateRoot, busyTimeoutMs } = options;
   const readImage = () => probeReadinessImage(() => {
     admission.checks.assertReadOnlyAuthorityDatabase(authorityPath);
@@ -241,9 +229,13 @@ async function inspectLiveReadiness(admission: RuntimeAdmission, options: z.infe
   if (report !== undefined) assertDoctorIdentity(report.initial, report.final, report.spanIdentity);
   const readiness = StorageReadinessReportSchema.parse({ ...liveReadinessFindings(source, report, spanFailure), protectedSettings, authorityUpgrades });
   context.signal?.throwIfAborted();
-  if (report?.proofToken !== undefined && readiness.authority.state === "healthy" && readiness.spanAuthority.state === "reconciled"
-    && protectedSettings.state === "available" && authorityUpgrades.state === "available") readinessProofTokens.set(admission, report.proofToken);
+  acceptReadinessProof(readiness, report?.proofToken, context.prove);
   return readiness;
+}
+
+function acceptReadinessProof(report: StorageReadinessReport, token: string | undefined, prove: (token: string) => void): void {
+  if (token !== undefined && report.authority.state === "healthy" && report.spanAuthority.state === "reconciled"
+    && report.protectedSettings.state === "available" && report.authorityUpgrades.state === "available") prove(token);
 }
 
 function assertSameUnavailableImage(initial: z.infer<typeof StorageHealthCauseSchema>, final: ReturnType<typeof probeReadinessImage>) {
@@ -280,7 +272,14 @@ export async function doctorAuthorityStorage(admission: RuntimeAdmission, input:
 export async function doctorAuthorityStorage(admission: RuntimeAdmission, input: unknown, clock: Clock = systemClock, credentials?: CredentialStore, owner?: AuthorityImageOwner, readiness = false, signal?: AbortSignal): Promise<StorageDoctorReport | StorageReadinessReport> {
   try {
     const authorityPath = resolve(StorageDoctorOptionsSchema.parse(input).authorityPath);
-    return await withActiveAuthorityObservation(authorityPath, owner, () => inspectAuthorityStorage(admission, input, clock, { credentials, readiness, ...(readiness && owner !== undefined ? { offThread: { signal } } : {}) }));
+    let proofToken: string | undefined;
+    const offThread = readiness && owner !== undefined ? { signal, prove: (token: string) => { proofToken = token; } } : undefined;
+    const report = await withActiveAuthorityObservation(authorityPath, owner, () => inspectAuthorityStorage(admission, input, clock, { credentials, readiness, offThread }));
+    if (proofToken !== undefined) {
+      signal?.throwIfAborted();
+      readinessProofTokens.set(admission, proofToken);
+    }
+    return report;
   }
   catch (error) {
     if (isAuthoritySourceChanged(error)) throw new StorageDoctorObservationChangedError({ cause: error });
@@ -304,7 +303,7 @@ function readStoppedSpanAuthority(admission: RuntimeAdmission, options: z.infer<
 }
 
 async function inspectAuthorityStorage(admission: RuntimeAdmission, input: unknown, clock: Clock,
-  { credentials, readiness, offThread }: Readonly<{ credentials: CredentialStore | undefined; readiness: boolean; offThread?: { signal: AbortSignal | undefined } }>,
+  { credentials, readiness, offThread }: Readonly<{ credentials: CredentialStore | undefined; readiness: boolean; offThread: LiveReadinessScope | undefined }>,
 ): Promise<StorageDoctorReport | StorageReadinessReport> {
   return withOperationProof(async () => {
     requireRuntimeAdmission(admission);
@@ -318,7 +317,7 @@ async function inspectAuthorityStorage(admission: RuntimeAdmission, input: unkno
       throw new Error("runtime-admission: storage doctor roots differ from active locator");
     }
     if (offThread !== undefined) return inspectLiveReadiness(admission, { ...options, authorityPath, stateRoot, stateRootTrustAnchor },
-      { clock, credentials, ...(offThread.signal === undefined ? {} : { signal: offThread.signal }) }).catch((error: unknown) => withDirectReaderAdmission(admission, () => { throw error; }));
+      { clock, credentials, ...offThread }).catch((error: unknown) => withDirectReaderAdmission(admission, () => { throw error; }));
     const sourceDatabaseIdentity = AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource());
     const readIdentity = () => inspectAuthorityIdentity(() => AuthorityDatabase.stopped.inspectAuthorityReadIdentityReadOnly(admission, authorityPath, options.busyTimeoutMs));
     const { authorityInspection, authorityCause } = probeDoctorAuthority(() =>

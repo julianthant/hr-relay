@@ -1,11 +1,7 @@
-import { createHash } from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
 import { spawnSync } from "node:child_process";
 import { z } from "zod";
 import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import { windowsObserverPolicyPrelude } from "../windows-observer-policy.js";
-import { PageCountRowSchema } from "./authority-connection.js";
-import { readonlyAuthorityImage } from "./readonly-authority-snapshot.js";
 
 const hashSchema = z.string().regex(/^[0-9a-f]{64}$/u);
 const fileSchema = z.strictObject({ identity: z.string().min(1), main: hashSchema, wal: hashSchema.nullable() });
@@ -58,6 +54,7 @@ function bytes(fd, length) {
   requireMatch(fs.readSync(fd, data, 0, length, 0) === length);
   return data;
 }
+// Check the committed WAL frame chain and both copies of SQLite's index header for a dirty close.
 function verifyWal(wal) {
   const index = source("-shm", fd => bytes(fd, 96));
   requireMatch(index.subarray(0, 48).equals(index.subarray(48, 96)) && index[12] === 1);
@@ -116,35 +113,5 @@ export function readStartupFile(path: string, verifyWalUpTo?: number):
       stdio: ["ignore", "pipe", "ignore"], maxBuffer: 4096, timeout: 5000, killSignal: "SIGKILL", windowsHide: true });
     if (result.status !== 0 || result.error !== undefined) return { state: "unavailable" };
     return { state: "observed", file: fileSchema.parse(JSON.parse(result.stdout)) };
-  } catch { return { state: "unavailable" }; }
-}
-
-const startupCopyDigests = new WeakMap<object, string>();
-const startupCopySources = new WeakMap<object, StartupFile>();
-export function sameStartupFile(left: StartupFile, right: StartupFile): boolean {
-  return left.identity === right.identity && left.main === right.main && left.wal === right.wal;
-}
-
-export function observeReadonlyStartupFile(database: DatabaseSync, path: string): ReturnType<typeof readStartupFile> {
-  const image = readonlyAuthorityImage(database);
-  const copy = database.isTransaction && image?.path === path ? image.copy : undefined;
-  const prior = copy === undefined ? undefined : startupCopySources.get(copy);
-  if (prior !== undefined) return { state: "observed", file: prior };
-  const result = readStartupFile(path);
-  if (copy !== undefined && result.state === "observed") startupCopySources.set(copy, result.file);
-  return result;
-}
-
-export function startupImageDigest(database: DatabaseSync): { state: "observed"; digest: string } | { state: "unavailable" } {
-  const copy = database.isTransaction ? readonlyAuthorityImage(database)?.copy : undefined;
-  const prior = copy === undefined ? undefined : startupCopyDigests.get(copy);
-  if (prior !== undefined) return { state: "observed", digest: prior };
-  try {
-    const pages = PageCountRowSchema.parse(database.prepare("PRAGMA page_count").get()).page_count;
-    const size = z.strictObject({ page_size: z.number().int().positive() }).parse(database.prepare("PRAGMA page_size").get()).page_size;
-    if (pages * size > 256 * 1024 * 1024) return { state: "unavailable" };
-    const digest = createHash("sha256").update(database.serialize()).digest("hex");
-    if (copy !== undefined) startupCopyDigests.set(copy, digest);
-    return { state: "observed", digest };
   } catch { return { state: "unavailable" }; }
 }
