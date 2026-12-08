@@ -1,11 +1,15 @@
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { fileRunBug, pastCapRunBug, readPastCapReports, retryDelaySeconds, type SendResult } from "../../../scripts/test/past-cap-bug.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fileRunBug, findOpenIssue, ghSend, pastCapRunBug, readPastCapReports, retryDelaySeconds, type SendResult } from "../../../scripts/test/past-cap-bug.js";
+
+vi.mock("node:child_process", () => ({ spawnSync: vi.fn() }));
 
 const dirs: string[] = [];
 afterEach(() => {
+  vi.resetAllMocks();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -15,13 +19,15 @@ const report = (shard: string, ...results: [string, string, string?][]) => ({
 });
 
 describe("past-cap run Bug", () => {
-  it("lists every red file once with its shard job link under one run title", () => {
+  it("lists every red file once with its shard job link under a title shared across runs", () => {
     const { files, bug } = pastCapRunBug({ ...run, reports: [
       report("1", ["/work/tests/b.integration.test.ts", "failed", "boom"], ["/work/tests/ok.integration.test.ts", "passed"]),
       report("2", ["/work/tests/a.integration.test.ts", "failed"], ["/work/tests/b.integration.test.ts", "failed", "again"]),
     ] });
     expect(files).toEqual(["tests/a.integration.test.ts", "tests/b.integration.test.ts"]);
-    expect(bug.title).toBe("ci / past-cap: red files in run 77");
+    expect(bug.title).toBe("ci / past-cap-red-files");
+    expect(pastCapRunBug({ ...run, runId: "78", reports: [] }).bug.title).toBe(bug.title);
+    expect(bug.body).toContain("[77](https://example.test/run/77) on abc123");
     expect(bug.body).toContain("- tests/a.integration.test.ts ([shard 2](https://example.test/job/2))");
     expect(bug.body).toContain("- tests/b.integration.test.ts ([shard 2](https://example.test/job/2))");
     expect(bug.body).toContain("again");
@@ -45,7 +51,7 @@ describe("past-cap run Bug", () => {
     expect(reports[0]?.shard).toBe("1");
   });
 
-  it("files one Bug for a broad failure and one comment when the run already has an open Bug", () => {
+  it("includes every red file from a broad failure", () => {
     const names = Array.from({ length: 80 }, (_, i) => `/work/tests/red-${i}.integration.test.ts`);
     const { files, bug } = pastCapRunBug({ ...run, reports: [report("1", ...names.map((name): [string, string] => [name, "failed"]))] });
     expect(files).toHaveLength(80);
@@ -53,8 +59,39 @@ describe("past-cap run Bug", () => {
   });
 });
 
+describe("posting to GitHub", () => {
+  const repo = "owner/repo";
+  const { bug } = pastCapRunBug({ ...run, reports: [report("1", ["/work/tests/red.integration.test.ts", "failed"])] });
+
+  it.each([
+    { listed: "12\tci / past-cap-login-contract\n", issue: undefined, path: "repos/owner/repo/issues" },
+    { listed: "300\tci / past-cap-red-files\n12\tci / past-cap-login-contract\n25\tci / past-cap-red-files\n", issue: 25, path: "repos/owner/repo/issues/25/comments" },
+  ])("posts once to $path", async ({ listed, issue, path }) => {
+    vi.mocked(spawnSync)
+      .mockReturnValueOnce({ pid: 1, output: [], status: 0, signal: null, stdout: listed, stderr: "" })
+      .mockReturnValueOnce({ pid: 1, output: [], status: 0, signal: null, stdout: "HTTP/2 201\n", stderr: "" });
+    const openIssue = findOpenIssue(repo, bug.title);
+    expect(openIssue).toBe(issue);
+    expect(await fileRunBug({ bug, openIssue, send: ghSend(repo), sleep: vi.fn(), remainingMs: () => 540_000 })).toBe(true);
+    expect(spawnSync).toHaveBeenCalledTimes(2);
+    const args = vi.mocked(spawnSync).mock.calls[1]?.[1];
+    if (!Array.isArray(args)) throw new Error("Expected gh CLI arguments.");
+    expect(args).toContain(path);
+    const body = args.find((arg: string) => arg.startsWith("body="));
+    if (issue === undefined) {
+      expect(args).toEqual(expect.arrayContaining(["title=ci / past-cap-red-files", "type=Bug", "milestone=2", "parent_issue_id=6845004172"]));
+      for (const line of ["Outcome:", "Stop when:", "Owned paths:", "Branch: task/ci/past-cap-red-files", "Checks:", "Skills:", "Tier: normal", "Kind: backend", "Milestone: Mac fixes", "Parent: #2535", "Blocked by: none", "Gate: none"]) {
+        expect(body).toContain(line);
+      }
+      expect(body).toContain(bug.body);
+    } else {
+      expect(args).toEqual(["api", "--include", "-X", "POST", path, "-f", `body=${bug.body}`]);
+    }
+  });
+});
+
 describe("filing the run Bug", () => {
-  const bug = { title: "ci / past-cap: red files in run 77", body: "body" };
+  const bug = { title: "ci / past-cap-red-files", body: "body" };
   const attempt = async (results: SendResult[], openIssue?: number, remainingMs = 540_000) => {
     const requests: { kind: string; issue?: number }[] = [];
     const sleeps: number[] = [];
@@ -69,7 +106,7 @@ describe("filing the run Bug", () => {
     return { filed, requests, sleeps };
   };
 
-  it("sends one create request, or one comment on the open Bug of the run", async () => {
+  it("sends one create request or one comment on the open tracking Bug", async () => {
     expect(await attempt([{ status: 201 }])).toEqual({ filed: true, requests: [{ kind: "create", issue: undefined }], sleeps: [] });
     expect((await attempt([{ status: 201 }], 12)).requests).toEqual([{ kind: "comment", issue: 12 }]);
   });
