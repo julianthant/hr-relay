@@ -1,11 +1,12 @@
 import { z } from "zod";
+import { RunOutcomeSchema } from "../../../models/run/lifecycle-vocabulary.js";
 const RouteVersionSchema = z.strictObject({ major: z.number().int().positive(), minor: z.number().int().nonnegative() });
 const ArchiveRouteFiltersSchema = z.strictObject({
   workflow: z.string().min(1).max(160).optional(), title: z.string().max(160).optional(),
   search: z.string().trim().min(1).max(120).optional(), capturedFrom: z.string().datetime().optional(),
   capturedTo: z.string().datetime().optional(), from: z.string().datetime().optional(), to: z.string().datetime().optional(),
   descriptorVersion: z.string().max(120).optional(),
-  outcome: z.enum(["done", "failed", "cancelled", "discarded", "interrupted", "superseded"]).optional(),
+  outcome: RunOutcomeSchema.optional(),
   dashboardVersion: RouteVersionSchema.optional(), workflowVersion: RouteVersionSchema.optional(),
   versionState: z.enum(["stamped", "adopted", "unrecorded"]).optional(),
 });

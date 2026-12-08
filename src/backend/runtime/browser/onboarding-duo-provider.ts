@@ -18,7 +18,7 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import { type BrowserRoots, type BrowserRootLaunch, type BrowserRootLaunchInput, type SignupBrowserRootInput } from "../../storage/browser-roots.js";
 import { createTimeoutDeadlineScheduler } from "../scheduling/timeout-deadline-scheduler.js";
 import type { DraftDuoAttempt, DraftDuoBrowserOwner, DraftDuoCapability, DraftDuoObservedContext, ProfileOnboardingDuoProvider } from "../../profiles/onboarding-duo.js";
-import { COPY_DUO_FRAME_LIMIT, DUO_SCREENS, DuoFrameOriginSchema, DuoScreenSchema, type CopyDuoScreen, DuoDiagnosticExceptionTypeSchema, DuoPortalDiagnosticCodeSchema, ProfileOnboardingDuoEventSchema, type ProfileOnboardingDuoEvent, type ProfileOnboardingDuoFailure } from "../../../models/profiles/profile.js";
+import { COPY_DUO_FRAME_LIMIT, DUO_SCREENS, DuoFrameOriginSchema, DuoScreenSchema, type CopyDuoScreen, DuoDiagnosticExceptionTypeSchema, DuoPortalDiagnosticCodeSchema, ProfileOnboardingDuoEventSchema, ProfileOnboardingDuoFailureSchema, type ProfileOnboardingDuoEvent, type ProfileOnboardingDuoFailure } from "../../../models/profiles/profile.js";
 
 export class ProfileOnboardingDuoProviderError extends Error {
   constructor(readonly kind: "unavailable" | "refused" | "unknown",
@@ -49,7 +49,7 @@ const PendingSchema = z.strictObject({
   isResidentCredential: z.boolean(), createdAt: z.iso.datetime(),
 });
 const BrokerRequestSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ id: z.uuid(), kind: z.literal("enrollment-failed"), data: z.strictObject({ requestId: z.uuid(), reason: z.enum(["aborted", "timed-out", "request-refused"]) }) }),
+  z.strictObject({ id: z.uuid(), kind: z.literal("enrollment-failed"), data: z.strictObject({ requestId: z.uuid(), reason: ProfileOnboardingDuoFailureSchema.shape.causeTag.extract(["aborted", "timed-out", "request-refused"]) }) }),
   z.strictObject({ id: z.uuid(), kind: z.literal("bind"), data: z.strictObject({
     documentId: BrowserDocumentIdSchema, tabId: z.number().int().nonnegative(), origin: z.url(), rpId: z.literal("duosecurity.com"),
   }) }),

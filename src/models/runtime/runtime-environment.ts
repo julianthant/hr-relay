@@ -2,7 +2,7 @@ import { z } from "zod";
 import { MIGRATED_SETTINGS_ENVIRONMENT_KEYS, RETIRED_PROTECTED_SETTINGS_ENVIRONMENT_KEYS, RETIRED_TEST_TARGET_ENVIRONMENT_KEYS } from "../config/catalog.js";
 import { HOST_PRIMARY_DISPLAY_ENV } from "../config/host-display.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
-import { WORKER_PROCESS_MECHANIC_KEYS, SECRET_SPECS, DEVELOPMENT_DEBUG_MIRROR_ENV, DISPOSABLE_PROFILE_WORKSPACE_ENV, PARENT_BUILD_ID_ENV, PREVIEW_RUNTIME_ENV, RUNTIME_PROFILE_ENV } from "../config/secrets.js";
+import { WORKER_PROCESS_MECHANIC_KEYS, SECRET_SPECS, SecretSpecSchema, DEVELOPMENT_DEBUG_MIRROR_ENV, DISPOSABLE_PROFILE_WORKSPACE_ENV, PARENT_BUILD_ID_ENV, PREVIEW_RUNTIME_ENV, RUNTIME_PROFILE_ENV } from "../config/secrets.js";
 
 const EnvironmentKeySchema = z.union([z.string().regex(/^[A-Z_][A-Z0-9_]*$/), z.enum(["SystemRoot", "ProgramFiles", "ProgramFiles(x86)"])]);
 const PROCESS_MECHANICS_ENVIRONMENT_OWNER = "src/models/config/secrets.ts";
@@ -11,7 +11,7 @@ const SourcePathSchema = z.string().regex(/^[a-z0-9_.-]+(?:\/[a-z0-9_.-]+)*\.(?:
 export const RuntimeEnvironmentExactSpecSchema = z.discriminatedUnion("disposition", [
   z.strictObject({
     key: EnvironmentKeySchema,
-    classification: z.enum(["secret", "direct-identifier", "non-secret-config"]),
+    classification: z.enum([...SecretSpecSchema.shape.classification.options, "non-secret-config"]),
     disposition: z.literal("active"),
     channel: z.enum(["config", "config-default", "secret", "config-and-secret", "provider-model", "process-ownership", "development-diagnostics", "process-mechanics", "host-storage", "host-programs"]),
     owner: z.string().regex(/^src\/[a-z0-9/_-]+\.ts$/),
@@ -19,7 +19,7 @@ export const RuntimeEnvironmentExactSpecSchema = z.discriminatedUnion("dispositi
   }),
   z.strictObject({
     key: EnvironmentKeySchema,
-    classification: z.enum(["secret", "direct-identifier", "non-secret-config"]),
+    classification: z.enum([...SecretSpecSchema.shape.classification.options, "non-secret-config"]),
     disposition: z.literal("migrated-refused"),
     reason: z.string().min(1),
     documented: z.boolean(),

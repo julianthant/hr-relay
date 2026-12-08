@@ -133,7 +133,10 @@ async function launchOwnedChromium(input: Parameters<PersistentContextLauncher["
     return await Promise.race([stopped(), timeout()]).finally(() => clearTimeout(timer));
   }
   const transport: ConnectOverCDPTransport = {
-    send(message) { writePipe.write(JSON.stringify(message) + "\0"); },
+    send(message) {
+      if (birthFailure !== undefined) throw new Error("DUO_SETUP_OPEN_FAILED", { cause: birthFailure });
+      writePipe.write(JSON.stringify(message) + "\0");
+    },
     close() { writePipe.end(); readPipe.destroy(); },
   };
   const decoder = new StringDecoder("utf8");

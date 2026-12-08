@@ -10,6 +10,7 @@ import {
   UcpathUsDateSchema,
 } from "../../ui/ucpath-smart-hr-termination.js";
 import { defineTaskContract } from "../../task/task-contract.js";
+import { VerifiedWriteDispositionSchema } from "../../write-safety/write-resolution.js";
 
 export const VerifyTerminationReceiptOutputSchema = TerminationReceiptSchema;
 export type VerifyTerminationReceiptOutput = z.infer<typeof VerifyTerminationReceiptOutputSchema>;
@@ -22,7 +23,7 @@ export const SeparationsVerifyTerminationReceipt = defineTaskContract({
     /** The transaction node's landing proof, exactly as authority stored it. */
     proof: UcpathTerminationProofSchema,
     /** Whether this run filed it, or the probe found it already there. */
-    disposition: z.enum(["committed", "already-present"]),
+    disposition: VerifiedWriteDispositionSchema,
     /** The EID a human approved at the gate. */
     approvedEmplId: EidSchema,
     /** The effective date this run computed and filed. */

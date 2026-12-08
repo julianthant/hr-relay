@@ -1,19 +1,21 @@
 import { z } from "zod";
 import { ArtifactIdSchema, FingerprintSchema } from "../../rules/identity/ids.js";
 import { WireErrorSchema } from "./primitives.js";
+import { CapturedImageMediaTypeSchema } from "../trust/diagnostic.js";
+import { DiagnosticArtifactSensitivitySchema } from "../trust/diagnostic.js";
 
 const ArtifactBaseSchema = z.strictObject({
   artifactId: ArtifactIdSchema,
   sha256: FingerprintSchema,
   byteLength: z.number().int().nonnegative(),
-  sensitivity: z.enum(["safe", "redacted", "restricted"]),
+  sensitivity: z.enum(["safe", ...DiagnosticArtifactSensitivitySchema.options]),
   redaction: z.enum(["not-required", "applied", "restricted-access"]),
 });
 
 export const ArtifactRefWireSchema = z.discriminatedUnion("mediaKind", [
   ArtifactBaseSchema.extend({
     mediaKind: z.literal("image"),
-    mediaType: z.enum(["image/png", "image/jpeg"]),
+    mediaType: CapturedImageMediaTypeSchema,
     width: z.number().int().positive(),
     height: z.number().int().positive(),
   }),

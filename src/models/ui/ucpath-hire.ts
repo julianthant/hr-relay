@@ -9,12 +9,14 @@ import { containsDryRunSample } from "../workflow/dry-run.js";
 import { probeVerdictSchema } from "../../rules/write-safety/write-safety-primitives.js";
 import type { MutationCapability } from "./driver.js";
 
+export const UcpathHireModeSchema = z.enum(["new-hire", "rehire"]);
+
 export const UCPATH_HIRE_SUBJECT = ObservationIdSchema.parse("ucpath.hire.displayed-name");
 export const UCPATH_HIRE_STAGED = PageStateIdSchema.parse("ucpath.hire.staged");
 export const UcpathHireIdentitySchema = z.strictObject({ employee: HireEmployeeSchema, expectedName: z.string().min(1) });
 export type UcpathHireIdentity = z.infer<typeof UcpathHireIdentitySchema>;
 export const UcpathHireQuerySchema = UcpathHireIdentitySchema.extend({
-  mode: z.enum(["new-hire", "rehire"]), emplId: EidSchema.nullable(),
+  mode: UcpathHireModeSchema, emplId: EidSchema.nullable(),
 }).refine(value => isHireNameForm(value.employee, value.expectedName))
   .refine(value => value.mode === "rehire" ? value.emplId !== null : value.emplId === null);
 export const UcpathHireTargetSchema = UcpathHireQuerySchema.safeExtend({
@@ -38,7 +40,7 @@ export const UcpathHireScanSchema = z.strictObject({
   .refine(scan => scan.state !== "complete" || scan.rows.length < 300);
 export type UcpathHireScan = z.infer<typeof UcpathHireScanSchema>;
 export const UcpathHireProofSchema = UcpathHireFindingSchema.extend({ kind: z.literal("ucpath-hire"),
-  approvalStatus: z.enum(["Pending", "Approved", "Manually Processed"]), source: z.literal("ss-smart-hr-detail-read"),
+  approvalStatus: UcpathApprovalStatusSchema.extract(["Pending", "Approved", "Manually Processed"]), source: z.literal("ss-smart-hr-detail-read"),
 }).refine(value => !containsDryRunSample(value), "Preview samples cannot prove a filed hire");
 export type UcpathHireProof = z.infer<typeof UcpathHireProofSchema>;
 export const UcpathHireVerdictSchema = probeVerdictSchema(UcpathHireProofSchema);

@@ -1,7 +1,10 @@
 import { z } from "zod";
-import { SpanEventWireSchema, SpanNotRunReasonSchema, type RunQueuedWire, type SpanEventWire } from "../../../models/events/types.js";
+import { SpanEventWireSchema, type RunQueuedWire, type SpanEventWire } from "../../../models/events/types.js";
 import type { TimelineLine } from "../../storage/events/timeline-reader.js";
 import { nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
+import {
+  SpanOutcomeWireSchema, RunOutcomeSchema, TerminalNotRunReasonSchema,
+} from "../../../models/run/lifecycle-vocabulary.js";
 
 const TaskSpanFoldSchema = z.strictObject({
   nativeEventId: z.uuid().optional(),
@@ -11,9 +14,9 @@ const TaskSpanFoldSchema = z.strictObject({
   name: z.string().min(1),
   startedAt: z.iso.datetime({ offset: true }).optional(),
   endedAt: z.iso.datetime({ offset: true }).optional(),
-  outcome: z.enum(["done", "failed", "cancelled", "discarded", "skipped", "interrupted", "superseded"]).optional(),
+  outcome: SpanOutcomeWireSchema.optional(),
 
-  notRunReason: SpanNotRunReasonSchema.optional(),
+  notRunReason: TerminalNotRunReasonSchema.optional(),
 });
 
 const RunFoldRecordSchema = z.strictObject({
@@ -30,7 +33,7 @@ const RunFoldRecordSchema = z.strictObject({
     resolvedAt: z.iso.datetime({ offset: true }),
   })),
   ended: z.strictObject({
-    outcome: z.enum(["done", "failed", "cancelled", "discarded", "interrupted", "superseded"]),
+    outcome: RunOutcomeSchema,
     endedAt: z.iso.datetime({ offset: true }),
     failureId: z.string().min(1).optional(),
   }).optional(),

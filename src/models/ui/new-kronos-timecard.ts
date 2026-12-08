@@ -9,7 +9,7 @@ import {
   ScreenIdSchema,
 } from "../../rules/identity/ids.js";
 import { TimecardDateSchema, TimecardPayCodeDaySchema } from "../../rules/kronos/separation-timecard.js";
-
+export const NewKronosSearchPanelContextSchema = z.enum(["portal-frame", "top-level"]);
 export const NEW_KRONOS_EMPLOYEE_SEARCH_SCREEN = ScreenIdSchema.parse("new-kronos.employee-search");
 export const NEW_KRONOS_TIMECARD_SCREEN = ScreenIdSchema.parse("new-kronos.timecard");
 
@@ -106,7 +106,7 @@ export const NewKronosSearchReadSchema = z.discriminatedUnion("state", [
     /** WFD's `Selected [N]` counter AFTER the pick; the Go To enable proof. */
     selectedCount: z.number().int().positive(),
     /** Which context rendered the panel on this visit. */
-    panelContext: z.enum(["portal-frame", "top-level"]),
+    panelContext: NewKronosSearchPanelContextSchema,
     observedAt: IsoInstantSchema,
   }),
   z.strictObject({
@@ -115,7 +115,7 @@ export const NewKronosSearchReadSchema = z.discriminatedUnion("state", [
     totalCount: z.number().int().positive(),
     /** Every row WFD did render, so the operator can see WHO it offered instead. */
     candidates: z.array(NewKronosSearchCandidateSchema).min(1),
-    panelContext: z.enum(["portal-frame", "top-level"]),
+    panelContext: NewKronosSearchPanelContextSchema,
     observedAt: IsoInstantSchema,
   }),
   z.strictObject({
@@ -123,7 +123,7 @@ export const NewKronosSearchReadSchema = z.discriminatedUnion("state", [
     query: z.string().min(1),
     /** The sentinel text observed, verbatim. */
     sentinel: z.literal(NEW_KRONOS_NO_RESULTS_SENTINEL),
-    panelContext: z.enum(["portal-frame", "top-level"]),
+    panelContext: NewKronosSearchPanelContextSchema,
     observedAt: IsoInstantSchema,
   }),
   z.strictObject({

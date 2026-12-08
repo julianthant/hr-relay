@@ -20,6 +20,7 @@ import { commandFromRow, convertPredecessorCommandRowState } from "./command-rec
 import { assertPredecessorWorkerHistory, isPredecessorWorkerHistory, predecessorCommandFromRow, predecessorCustodyRunRow } from "./worker-custody-predecessor.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { DeletionFilesSchema, deletedRunFromRow, type DeletionFileSchema } from "./deleted-run-row.js";
+import { StoredArtifactKindSchema } from "../../../models/storage/storage-vocabulary.js";
 
 export class RunDeletionRefusedError extends Error {
   constructor(readonly reason: "shared-checkpoint" | "unresolved-write") {
@@ -146,7 +147,7 @@ export function prepareNativeRunDeletion(database: DatabaseSync, run: Predecesso
         continue;
       }
       if (table === "artifacts") {
-        const {kind} = z.object({kind:z.enum(["imported","generated","extracted"])}).parse(raw);
+        const {kind} = z.object({kind:StoredArtifactKindSchema}).parse(raw);
         checkRetained(kind === "imported" ? importedArtifactFromRow(raw) : kind === "generated" ? generatedArtifactFromRow(raw) : extractedArtifactFromRow(raw));
         continue;
       }

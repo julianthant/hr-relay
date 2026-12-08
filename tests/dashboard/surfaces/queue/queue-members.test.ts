@@ -1,0 +1,36 @@
+import assert from "node:assert/strict";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, it } from "vitest";
+import { MEMBER_WELL_LINES } from "../../../../src/dashboard/surfaces/queue/layout-metrics.js";
+import { GroupMemberList } from "../../../../src/dashboard/surfaces/queue/queue-members.js";
+import { QueueSurfaceWireSchema } from "../../../../src/models/dashboard/projection.js";
+import { FIXTURE_DAY, FIXTURE_DAY_WIRE, FIXTURE_NOW } from "../../../support/fixtures/dashboard/fixture-day.js";
+
+const source = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.surfaceKind === "operation" && row.memberRunIds.length === 3);
+
+function memberListMarkup(open: boolean, onOpenRoster?: () => void): string {
+  assert.ok(source && source.surfaceKind === "operation", "operation fixture missing");
+  const [runId] = source.memberRunIds;
+  const target = { partitionDay: FIXTURE_DAY, panelKind: "member", section: "logs", runId, workflowId: "emergency-contact-member", label: "Emergency Contact", status: "done" };
+  const members = Array.from({ length: MEMBER_WELL_LINES + 1 }, (_, index) => ({ kind: "record",
+    record: { runId: source.runId, recordId: `${"a".repeat(64)}#emergency-contact#${index + 1}` }, title: `Example, Person ${index + 1}`,
+    status: "done", statusLabel: "Done", childRunIds: [runId], target }));
+  const surface = QueueSurfaceWireSchema.parse({ ...source, recordMembers: { runIds: [runId], members } });
+  assert.ok(surface.surfaceKind === "operation");
+  return renderToStaticMarkup(createElement(GroupMemberList, {
+    surface, itemKey: "group", members: [], workflowLabelOf: () => "Emergency Contact",
+    state: { nowIso: FIXTURE_NOW, openWells: new Set(open ? ["group"] : []) },
+    handlers: { onSelect: () => undefined, onToggleWell: () => undefined, onOpenRoster },
+  }));
+}
+
+describe("queue member roster link", () => {
+  it.each([false, true])("offers the full list when the well is open: %s", open => {
+    assert.match(memberListMarkup(open, () => undefined), /View full list/u);
+  });
+
+  it("offers no full list without a destination handler", () => {
+    assert.doesNotMatch(memberListMarkup(false), /View full list/u);
+  });
+});

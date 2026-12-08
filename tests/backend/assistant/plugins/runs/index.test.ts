@@ -7,12 +7,12 @@ import type { AssistantPluginDeps } from "../../../../../src/backend/assistant/p
 import { createAssistantReferenceTable } from "../../../../../src/backend/assistant/references.js";
 import { RunDetailWireSchema, type RunDetailWire } from "../../../../../src/models/dashboard/run-detail.js";
 import { CrossDateSearchPageSchema, CROSS_DATE_SEARCH_ORDER } from "../../../../../src/models/dashboard/search.js";
-import type { SpanNotRunReasonSchema } from "../../../../../src/models/events/types.js";
 import { NodeIdSchema } from "../../../../../src/rules/identity/ids.js";
 import type { z } from "zod";
+import { type TerminalNotRunReasonSchema } from "../../../../../src/models/run/lifecycle-vocabulary.js";
 
 const AT = "2026-11-08T12:00:00.000Z";
-function failedRun(skipped: z.infer<typeof SpanNotRunReasonSchema> = "branch-not-selected"): RunDetailWire {
+function failedRun(skipped: z.infer<typeof TerminalNotRunReasonSchema> = "branch-not-selected"): RunDetailWire {
   const runId = randomUUID(), traceId = "ws-120000-abcd";
   return RunDetailWireSchema.parse({ runId, rowRevision: 3, panelKind: "run",
     header: { runId, traceId, workflowId: "work-study", title: "Synthetic private run title", status: "failed", attempt: 1 },

@@ -26,6 +26,7 @@ import { KUALI_RRSS_IDENTITY_ROWS } from "./rrss-identity-ui-registry.js";
 import { KUALI_RRSS_READ_ROWS } from "./rrss-read-ui-registry.js";
 import { KUALI_RRSS_FINALIZATION_ROWS } from "./rrss-finalization-ui-registry.js";
 import { KUALI_ACTION_LIST_ROWS } from "./action-list-ui-registry.js";
+import { UiObservationAuthoritySchema, UiObservationValueTypeSchema } from "../../../../models/ui/driver.js";
 
 const SelectorKeySchema = z.string().regex(/^[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*\(\)$/u);
 
@@ -64,7 +65,7 @@ const KualiObservationRecipeSchema = z.discriminatedUnion("kind", [
     element: ElementIdSchema,
     // Kuali inputs may return whitespace-padded values.
     trim: z.literal(true),
-    valueType: z.enum(["eid", "text"]),
+    valueType: UiObservationValueTypeSchema,
   }),
   /** Read off the page, not off a form control — the document's own identity. */
   z.strictObject({
@@ -131,9 +132,9 @@ const ObservationDefinitionSchema = z.strictObject({
   label: z.string().min(1),
   searchTerms: z.array(z.string().min(1)).min(1),
   sensitivity: UiSensitivitySchema,
-  valueType: z.enum(["eid", "text", "document-number", "form-type"]),
+  valueType: z.enum([...UiObservationValueTypeSchema.options, "document-number", "form-type"]),
   read: KualiObservationRecipeSchema,
-  authoritativeFor: z.array(z.enum(["subject", "completion", "page-state"])).min(1),
+  authoritativeFor: z.array(UiObservationAuthoritySchema).min(1),
   verification: UiVerificationSchema,
 });
 

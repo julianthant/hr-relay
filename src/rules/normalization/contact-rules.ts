@@ -1,9 +1,9 @@
 /** Deterministic contact normalization only. */
 import { z } from "zod";
 import { parseUsStateCode } from "../../models/fields/cell-coercion.js";
+import { CanonicalFieldIdSchema } from "../../models/fields/field-definition.js";
 
-/** Shared field vocabulary for contact rules and normalization tasks. */
-export const ContactFieldIdSchema = z.enum([
+export const ContactFieldIdSchema = CanonicalFieldIdSchema.extract([
   "relationship", "cellPhone", "homePhone", "address1", "address2",
   "city", "state", "postalCode", "country",
 ]);

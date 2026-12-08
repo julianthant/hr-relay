@@ -2,6 +2,7 @@ import { z } from "zod";
 import { NodeIdSchema, WorkflowIdSchema } from "../../rules/identity/ids.js";
 import { ContractFieldPathSchema } from "../task/task-contract.js";
 import { OperatorFieldDisplaySchema } from "./presentation.js";
+import { ContractFieldSideSchema } from "../task/contract-vocabulary.js";
 
 const ReviewIdSchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u);
 const ReviewTextSchema = z.string().trim().min(1);
@@ -26,7 +27,7 @@ export const WorkflowReviewSourceSchema = z.strictObject({
   chain: z.array(z.strictObject({ label: ReviewTextSchema, detail: ReviewTextSchema,
     read: ReviewReadLocationSchema.optional() })),
 });
-const NodeFieldSchema = z.strictObject({ nodeId: NodeIdSchema, kind: z.enum(["input", "output"]), fieldPath: ContractFieldPathSchema });
+const NodeFieldSchema = z.strictObject({ nodeId: NodeIdSchema, kind: ContractFieldSideSchema, fieldPath: ContractFieldPathSchema });
 const FieldSchema = {
   id: ReviewIdSchema,
   source: WorkflowReviewSourceSchema,

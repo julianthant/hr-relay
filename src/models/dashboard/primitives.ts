@@ -16,6 +16,8 @@ export const RevisionSchema = z.number().int().positive().brand<"Revision">();
 export const RowRevisionSchema = z.number().int().positive().brand<"RowRevision">();
 export const RecordRevisionSchema = z.number().int().positive().brand<"RecordRevision">();
 
+export const RunStepStateSchema = z.enum(["pending", "active", "done", "failed", "blocked", "cancelled", "skipped"]);
+export const AssistantMessageRoleSchema = z.enum(["operator", "assistant"]);
 export const PanelKindSchema = z.enum(["run", "member", "review", "group"]);
 export const RunDetailSectionSchema = z.enum([
   "logs", "receipt", "review", "people", "context-data", "context-evidence",

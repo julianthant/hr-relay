@@ -2,6 +2,12 @@ import { z } from "zod";
 import { ContractFieldPathSchema } from "../task/task-contract.js";
 import { BrowserSessionIdSchema, DelegationEdgeIdSchema, FingerprintSchema, NodeIdSchema, PositiveIntSchema, IsoInstantSchema, RunIdSchema, TaskIdSchema, slugSchema } from "../../rules/identity/ids.js";
 
+export const DeclaredActionReasonSchema = z.enum(["condition-false", "dry-run", "cancelled", "callback-failed"]);
+export const ActionProtectionRefusalReasonSchema = z.enum(["protection-unresolved", "classification-required"]);
+export const DeclaredActionStateSchema = z.enum(["started", "completed", "failed", "not-run", "confirmed"]);
+export const ActionProducerInputStateSchema = z.enum(["retained", "definition-source", "unavailable"]);
+export const ObservedDataDirectionSchema = z.enum(["read", "write"]);
+
 /** Recorded operation identities: stored events, checkpoints and results still carry these fields as plain data. */
 export const OperationIdSchema = slugSchema("operation id must be kebab-case").brand<"OperationId">();
 export const OperationActionIdSchema = slugSchema("operation action id must be kebab-case").brand<"OperationActionId">();
@@ -44,9 +50,9 @@ export const DeclaredActionIdentitySchema = z.strictObject({
   occurrence: PositiveIntSchema,
   logicalSessionId: OperationSessionIdSchema,
   physicalSessionId: BrowserSessionIdSchema.optional(),
-  state: z.enum(["started", "completed", "failed", "not-run", "confirmed"]).optional(),
+  state: DeclaredActionStateSchema.optional(),
   confirmation: z.strictObject({ verificationActionId: OperationActionIdSchema, verificationOccurrence: PositiveIntSchema, verifiedAt: IsoInstantSchema }).optional(),
-  reason: z.enum(["condition-false", "dry-run", "cancelled", "callback-failed"]).optional(),
+  reason: DeclaredActionReasonSchema.optional(),
 }).superRefine((identity, context) => {
   if ((identity.state === "confirmed") !== (identity.confirmation !== undefined)) context.addIssue({ code: "custom", path: ["confirmation"], message: "confirmed action requires exact verification evidence" });
 });

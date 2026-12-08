@@ -15,7 +15,7 @@ import { capturePreservedImages, errnoCode, fingerprintForInspectedImage, readPr
 import { verifyBackupManifestAtPath } from "./backup-service.js";
 import { createReadonlyAuthoritySnapshot, isAuthoritySourceChanged, withActiveAuthorityObservation, withReadonlyAuthoritySnapshot, type AuthorityImageOwner } from "./readonly-authority-snapshot.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
-import { ProtectedSettingsInspectionSchema, RestoreCandidateSchema, SpanAuthorityReconciliationSchema, StorageHealthCauseSchema, type RestoreCandidate } from "../../../models/storage/storage-status.js";
+import { ProtectedSettingsInspectionSchema, RestoreCandidateSchema, StorageHealthCauseSchema, type RestoreCandidate } from "../../../models/storage/storage-status.js";
 import { StorageDoctorReportSchema, type AuthorityCopyInspection, type StorageDoctorReport } from "./recovery-contracts.js";
 import { validateSamePersonRestoreCandidate } from "./same-person-restore-candidate.js";
 import { inspectStorageRecovery, recoveryInspectionOf } from "./storage-recovery-status.js";
@@ -84,33 +84,7 @@ function assertDoctorIdentity(initial: AuthorityIdentityRead, final: AuthorityId
   }
 }
 
-export const SpanAuthorityHealthSummarySchema = z.strictObject({
-  state: z.enum(["healthy", "degraded"]),
-  summary: z.string().min(1),
-});
-export type SpanAuthorityHealthSummary = z.infer<typeof SpanAuthorityHealthSummarySchema>;
-
-export function summarizeSpanAuthorityReconciliation(input: unknown): SpanAuthorityHealthSummary {
-  const reconciliation = SpanAuthorityReconciliationSchema.parse(input);
-  if (reconciliation.state === "reconciled") {
-    return SpanAuthorityHealthSummarySchema.parse({
-      state: "healthy",
-      summary: `span/authority identities reconcile (${String(reconciliation.liveRunCount)} current, `
-        + `${String(reconciliation.deleted.length)} deleted)`,
-    });
-  }
-  if (reconciliation.state === "degraded") {
-    const kinds = [...new Set(reconciliation.problems.map(({ state }) => state))].sort();
-    return SpanAuthorityHealthSummarySchema.parse({
-      state: "degraded",
-      summary: `span/authority reconciliation is degraded (${kinds.join(", ")})`,
-    });
-  }
-  return SpanAuthorityHealthSummarySchema.parse({
-    state: "degraded",
-    summary: `span/authority reconciliation is unavailable: ${reconciliation.cause.code}`,
-  });
-}
+export { summarizeSpanAuthorityReconciliation } from "./storage-doctor-span-health.js";
 
 export function candidateRestoreEligibility(admission: RuntimeAdmission, facts: RestoreEligibilityFacts): RestoreEligibility {
   admission.assertLive();

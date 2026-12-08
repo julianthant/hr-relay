@@ -35,6 +35,7 @@ import {
   CRM_ONBOARDING_SEARCH_SCREEN,
 } from "../../../../models/ui/crm-onboarding.js";
 import { PREFLIGHT_SCENARIO_MANIFESTS } from "../../../../models/trust/preflight-scenarios.js";
+import { UiObservationAuthoritySchema } from "../../../../models/ui/driver.js";
 
 const FIXTURE_EVIDENCE = "tests/support/fixtures/ui/crm/onboarding.fixture.json";
 const LIVE_EVIDENCE = "tests/support/fixtures/ui/crm/onboarding.live.json";
@@ -139,7 +140,7 @@ const ObservationDefinitionSchema = z.strictObject({
   sensitivity: UiSensitivitySchema,
   valueType: z.literal("eid"),
   read: CrmObservationRecipeSchema,
-  authoritativeFor: z.array(z.enum(["subject", "completion", "page-state"])).min(1),
+  authoritativeFor: z.array(UiObservationAuthoritySchema).min(1),
   verification: UiVerificationSchema,
 });
 
@@ -179,7 +180,6 @@ function verification(scenario: string, legacyKey: string) {
     portMapRows: [{ system: "crm" as const, legacyKey }],
   };
 }
-
 
 
 export const CRM_UI_REGISTRY = deepFreeze(CrmUiRegistrySchema.parse({

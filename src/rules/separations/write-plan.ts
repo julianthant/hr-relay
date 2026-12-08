@@ -1,6 +1,8 @@
 import { ProtectedInputBindingSchema } from "../../models/write-safety/protected-input.js";
 /** What the writes will consume: inside the decision packet, so an approval binds to the exact values a digest covers, and a date that moves after approval re-opens the gate. */
 import { z } from "zod";
+import { SeparationDeterminingLeaveSchema, SeparationDateSourceSchema } from "./separation-dates.js";
+import { TerminationClassificationSchema } from "./termination-type.js";
 
 export const SeparationWritePlanSchema = z.discriminatedUnion("state", [
   z.strictObject({
@@ -14,7 +16,7 @@ export const SeparationWritePlanSchema = z.discriminatedUnion("state", [
     termination: z.strictObject({
       /** The Kuali *Type of Termination*, verbatim — the map's input. */
       terminationType: z.string().min(1),
-      classification: z.enum(["voluntary", "involuntary"]),
+      classification: TerminationClassificationSchema,
       template: z.string().min(1),
       reasonCode: z.string().min(1),
       /** The employment row it is filed against. */
@@ -46,11 +48,11 @@ export const SeparationWritePlanSchema = z.discriminatedUnion("state", [
       separationDate: z.string().min(1),
       separationDateChanged: z.boolean(),
       /** Which leave day moved the separation date, or `null` when none did. */
-      separationDeterminingLeave: z.enum(["sick", "holiday"]).nullable(),
+      separationDeterminingLeave: SeparationDeterminingLeaveSchema.nullable(),
             /* Surface uncounted pay codes so the operator can recognize missed holidays. */
       unclassifiedPayCodes: z.array(z.string().min(1)),
       /** `operator` when the Kronos step was omitted and these dates were typed; the digest binds it. */
-      source: z.enum(["kronos-timesheet", "operator"]),
+      source: SeparationDateSourceSchema,
     }),
   }),
 ]);

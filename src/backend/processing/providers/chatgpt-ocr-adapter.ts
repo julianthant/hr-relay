@@ -13,6 +13,7 @@ import { ChatGptAccountError, ChatGptResourceClosureUnprovedError, type ChatGptA
 import { createChatGptOcrTestService } from "../../accounts/chatgpt-ocr-test.js";
 import { ChatGptCredentialError } from "../../storage/configuration/chatgpt-credential-repository.js";
 import { CHATGPT_OCR_PROVIDER_POLICY } from "./chatgpt-ocr-policy.js";
+import { ChatGptImageMediaTypeSchema } from "../../../models/dashboard/chatgpt-account.js";
 
 export const CHATGPT_OCR_PROVIDER_ID = "chatgpt-subscription";
 export const CHATGPT_OCR_MODEL = "gpt-6.1-sol";
@@ -34,7 +35,7 @@ export function createChatGptOcrPageReader(deps: ChatGptOcrPageDependencies) {
       const current = (): void => { if (signal.aborted) throw new ChatGptAccountError("CHATGPT_OCR_CANCELLED"); deps.assertCurrent(); operation.assertCurrent(); };
       current();
       const capturedAt = deps.clock.now().toISOString(), input = OcrExtractionRequestSchema.parse(inputValue);
-      const mediaType = z.enum(["image/png", "image/jpeg", "image/webp", "application/pdf"]).parse(input.page.mediaType);
+      const mediaType = z.enum([...ChatGptImageMediaTypeSchema.options, "application/pdf"]).parse(input.page.mediaType);
       if (input.page.bytes === 0 || input.page.bytes > 21_000_000) throw new ChatGptAccountError("CHATGPT_OCR_INVALID");
       const chunks: Buffer[] = []; let size = 0;
       const stream = await deps.artifacts.open(input.page).catch(error => {

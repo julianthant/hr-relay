@@ -1,7 +1,7 @@
 import { AssistantCallUsageSchema } from "../../models/dashboard/assistant-usage.js";
 import { AssistantModelPreferenceSchema, type AssistantModelPreference } from "../../models/config/assistant-model-preference.js";
 import { ASSISTANT_CONTEXT_MEDIA_MAX_BYTES, ASSISTANT_REQUEST_MAX_BYTES, AssistantInferenceRequestSchema, AssistantInferenceResultSchema, AssistantModelCatalogSchema, type AssistantModelCatalog, assistantInputMedia, assistantUserParts, type AssistantInferenceRequest } from "../../models/dashboard/assistant.js";
-import { ChatGptAccountStatusSchema, ChatGptCheckedConnectionSchema, chatGptConnectionCurrent, type ChatGptAccountStatus, type ChatGptAccountState, type ChatGptSignInRequest, type ChatGptSignedOut } from "../../models/dashboard/chatgpt-account.js";
+import { ChatGptAccountStatusSchema, ChatGptImageMediaTypeSchema, ChatGptCheckedConnectionSchema, chatGptConnectionCurrent, type ChatGptAccountStatus, type ChatGptAccountState, type ChatGptSignInRequest, type ChatGptSignedOut } from "../../models/dashboard/chatgpt-account.js";
 import { createHash, createPublicKey, randomBytes, randomUUID, verify } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { z } from "zod";
@@ -89,7 +89,7 @@ export function nextChatGptLifecycle(state: ChatGptLifecycle, event: ChatGptLife
 export const ChatGptOcrRequestSchema = z.strictObject({
   model: ResponsesModelSchema, instruction: z.string().min(1).max(100_000),
   input: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("image"), mediaType: z.enum(["image/png", "image/jpeg", "image/webp"]), base64: z.string().min(1).max(28_000_000) }),
+    z.strictObject({ kind: z.literal("image"), mediaType: ChatGptImageMediaTypeSchema, base64: z.string().min(1).max(28_000_000) }),
     z.strictObject({ kind: z.literal("pdf"), filename: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,127}\.pdf$/u), base64: z.string().min(1).max(28_000_000) }),
   ]),
 });

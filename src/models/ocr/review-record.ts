@@ -1,9 +1,10 @@
 import { z } from "zod";
+import { OcrPageKindSchema } from "./form-registry.js";
 import { AdmittedRecordSchema } from "./extraction.js";
 import { CommandIdSchema, EidSchema, IsoInstantSchema, PositiveIntSchema, StableRecordIdSchema } from "../../rules/identity/ids.js";
 
 export const OcrOperatorPagesSchema = z.array(z.strictObject({
-  pageKind: z.enum(["oath", "emergency-contact", "i9-section1", "i9-section2"]), sourcePage: PositiveIntSchema,
+  pageKind: OcrPageKindSchema.extract(["oath", "emergency-contact", "i9-section1", "i9-section2"]), sourcePage: PositiveIntSchema,
 })).min(1).max(2);
 
 export const OcrReviewRecordSchema = z.strictObject({
