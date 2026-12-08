@@ -6,6 +6,7 @@ import { seedScenarios } from "../../../scripts/seeds/scenarios.js";
 import { demoDuo } from "../../../scripts/seeds/seed-profile.js";
 import { isDirectExecution } from "../../../scripts/test/scope-files.js";
 import { composeDashboardApplication } from "../../../src/backend/app/composition/dashboard/compose.js";
+import { backupRegisteredPeopleAtCleanShutdown } from "../../../src/backend/app/composition/shutdown-backup.js";
 import { PREVIEW_FOLDER_MARKERS } from "../../../src/backend/app/config/launch-workspace.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { acquireEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
@@ -44,15 +45,27 @@ async function readDashboard(directory: string) {
     try {
       const { activeProfileId: profileId, installationId, sessionGeneration: epoch, profiles } = machine.readProfileRegistry();
       if (profiles.length !== 1 || profileId === null) throw new Error("scenario did not complete sign-up");
+      let backupMs = 0;
       const app = await composeDashboardApplication({ admission: machine, lifetimeLock: lifetime, isolation: rebuildRuntimeIsolation,
         backendPortOverride: 0, frontendPortOverride: 0, env: {}, clock, loopDelay: false,
         preflightRunnerFactory: healthyRuntimePreflightRunners, onboardingDuo: demoDuo,
+        shutdownBackup: async (workspace, lock, backupClock) => {
+          const start = performance.now();
+          process.stdout.write(`scenario backup started at ${Math.round(start)}ms\n`);
+          try { await backupRegisteredPeopleAtCleanShutdown(workspace, lock, backupClock); }
+          finally { backupMs = Math.round(performance.now() - start); }
+        },
         workerProcess: { spawn() { throw new Error("scenario tried to start a worker"); } } });
       try {
         const origin = `http://127.0.0.1:${String(app.port)}`;
         const proof = createProfileVerifiers(machine.stateRoot).issueResumeProof({ installationId, profileId, epoch, origin });
         return await readProfile(origin, proof);
-      } finally { await app.stop(); }
+      } finally {
+        const start = performance.now();
+        process.stdout.write(`scenario shutdown started at ${Math.round(start)}ms\n`);
+        await app.stop();
+        process.stdout.write(`scenario shutdown took ${Math.round(performance.now() - start)}ms including ${backupMs}ms for backup\n`);
+      }
     } finally { machine.release(); }
   } finally { await lifetime.close(); }
 }
