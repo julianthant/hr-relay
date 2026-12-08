@@ -48,6 +48,20 @@ it("rejects at the read deadline when a read after a lost one never answers", as
   } finally { vi.useRealTimers(); }
 });
 
+it("aborts an unslotted read that has not answered by the read deadline", async () => {
+  vi.useFakeTimers();
+  try {
+    const signals: (AbortSignal | null | undefined)[] = [];
+    const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: (_url, init) => { signals.push(init?.signal); return new Promise<Response>(() => undefined); } });
+    const read = assert.rejects(readbackClient(client, NO_WAITS).dashboardDay(FIXTURE_DAY_WIRE.day), /READBACK_DEADLINE/u);
+    await vi.advanceTimersByTimeAsync(RETRIED_READ_DEADLINE_MS - 1);
+    assert.deepEqual(signals.map(signal => signal?.aborted), [false]);
+    await vi.advanceTimersByTimeAsync(1);
+    await read;
+    assert.deepEqual(signals.map(signal => signal?.aborted), [true]);
+  } finally { vi.useRealTimers(); }
+});
+
 it("rejects with the last lost read once every wait is spent", async () => {
   const { client, dashboardDay } = stubbedDay(lost.disconnected, lost.overtaken);
   await assert.rejects(client.dashboardDay(FIXTURE_DAY_WIRE.day), lost.overtaken);

@@ -29,7 +29,7 @@ async function reopenedBatch() {
 
 const lostDayRead = (status: number, code: string, retryable: boolean) => Response.json({ state: "error", code, message: code, retryable }, { status });
 const OVERTAKEN = () => lostDayRead(500, "PROJECTION_DEGRADED", true);
-type DayScript = (read: number, tab: string | null) => Response | Promise<Response> | undefined;
+type DayScript = (read: number, tab: string | null, signal: AbortSignal | null | undefined) => Response | Promise<Response> | undefined;
 
 function servedClient(f: Awaited<ReturnType<typeof reopenedBatch>>, script: DayScript = () => undefined) {
   const { database, clock, resolve } = f, reader = f.canonical.lifecycle, descriptors = { resolve };
@@ -47,7 +47,7 @@ function servedClient(f: Awaited<ReturnType<typeof reopenedBatch>>, script: DayS
       projection.refreshRun(f.current().envelope.runId);
       return Response.json(result);
     }
-    if (url.pathname === "/api/v1/dashboard") return await script(reads.filter(path => path === "/api/v1/dashboard").length, new Headers(init?.headers).get("x-relay-tab"))
+    if (url.pathname === "/api/v1/dashboard") return await script(reads.filter(path => path === "/api/v1/dashboard").length, new Headers(init?.headers).get("x-relay-tab"), init?.signal)
       ?? Response.json(projection.buildDashboardDayWire(url.searchParams.get("day") ?? ""));
     const history = /^\/api\/v1\/runs\/([^/]+)\/attempt-history$/u.exec(url.pathname)?.[1];
     if (history !== undefined) return new Response(await readRunAttemptHistoryBody(detail, history, ItemAttemptHistoryRequestSchema.parse({ cursor: url.searchParams.get("cursor") ?? undefined })), { headers: { "content-type": "application/json" } });
@@ -81,12 +81,18 @@ it.each([
   assert.equal(served.dayReads(), dayReads);
 });
 
-it("settles a Cancel uncertain with one POST when its day read is lost and the read after it never answers", async () => {
+it("settles a Cancel uncertain with one POST and aborts the read when its day read is lost and the read after it never answers", async () => {
   const f = await reopenedBatch();
-  const served = servedClient(f, read => read === 1 ? OVERTAKEN() : new Promise<Response>(() => undefined)), { request, day } = cancelOf(f);
+  let unanswered: AbortSignal | null | undefined;
+  const served = servedClient(f, (read, _tab, signal) => {
+    if (read === 1) return OVERTAKEN();
+    unanswered = signal;
+    return new Promise<Response>(() => undefined);
+  }), { request, day } = cancelOf(f);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const outcome = executeCancel(served, request, day);
   await vi.advanceTimersByTimeAsync((READBACK_WAITS_MS[1] ?? 0) + RETRIED_READ_DEADLINE_MS);
+  assert.equal(unanswered?.aborted, true);
   assert.equal((await outcome).kind, "uncertain");
   assert.equal(served.posts.length, 1);
   assert.equal(served.dayReads(), 2);
