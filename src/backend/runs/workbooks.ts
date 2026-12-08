@@ -123,7 +123,6 @@ function referenceOfOperation(run: RunRecord, entry: WorkbookOperationRecord) {
   return found;
 }
 
-/** D11's answer: the resolving write's recorded command, at the time it was recorded. */
 function rowAnswer(repositories: AuthorityRepositories, run: RunRecord, resolving: WorkbookOperationRecord, answer: DecisionAnswerer) {
   const event = repositories.timelineEvents.get(operationEventId(run.envelope.runId, resolving.libraryId, resolving.operation.operationId));
   if (event?.payload.kind !== "workbook-write-recorded" || event.payload.resolvedBy === undefined) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
@@ -428,7 +427,6 @@ type PickCandidate = Readonly<{ sheetId: string; rowId: string; label: string; r
   referenceDigest?: string; workbookVersion?: number;
   values?: z.infer<typeof WorkbookReferenceRowCandidateWireSchema>["values"] }>;
 
-/** D3 / D11: confirm one served candidate row. A typed row number is offered only when every candidate's row number is known and unique. */
 export function rowPickDecision(type: "pick-row" | "workbook-row", title: string, action: ActionDescriptorWire, candidates: readonly PickCandidate[]): RunDecisionWire {
   const fields = candidates[0]?.values?.map(({ fieldId }) => fieldId) ?? [];
   const numbers = candidates.flatMap(({ rowNumber }) => rowNumber === undefined ? [] : [rowNumber]);
@@ -644,7 +642,6 @@ export function buildRunWorkbookSection(repositories: AuthorityRepositories, run
   }) });
 }
 
-/** The run as the worker claimed it: still running, same claim, same envelope and input. */
 function claimedRun(repositories: AuthorityRepositories, captured: RunRecord): RunRecord {
   const run = repositories.runs.get(captured.envelope.runId);
   if (run?.lifecycle.state !== "running" || run.cancelRequested === true || repositories.deletedRuns.get(captured.envelope.runId) !== undefined

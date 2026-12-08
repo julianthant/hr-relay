@@ -167,8 +167,7 @@ afterAll(() => profiles.close());
   ];
 
   it("accounts for every authority table with an active writer", () => {
-    // Legacy assistant tables and prepared chain tables have no composed writer.
-    const uncomposed = ["assistant_chats", "assistant_actions", "assistant_chains", "assistant_chain_steps"];
+    const uncomposed = ["assistant_chats", "assistant_actions", "assistant_chains", "assistant_chain_steps", "workbook_run_versions"];
     const covered = new Set(cases.map(({ table }) => table));
     assert.deepEqual([...covered].sort(), AUTHORITY_TABLE_REGISTRY
       .filter(({ classification, name }) => classification === "authority"

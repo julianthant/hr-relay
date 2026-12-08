@@ -150,6 +150,7 @@ const TABLE_KEYS = deepFreeze<Record<CapturedTable, (image: Image) => string[]>>
   workbook_library_actions: constant("family:workbook"),
   workbook_library_snapshots: constant("family:workbook"),
   workbook_payloads: constant("family:workbook"),
+  workbook_run_versions: constant("family:workbook"),
 });
 
 /** The JSON columns whose `runId` members, at any depth, `run_references` indexes: the journal names runs only inside JSON. */

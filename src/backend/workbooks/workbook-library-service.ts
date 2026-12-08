@@ -33,17 +33,14 @@ export interface WorkbookLibraryRepository {
   drain(libraryId: string): void;
   operation(libraryId: string, value: unknown): WorkbookOperationReceipt;
   journal(libraryId: string): readonly WorkbookOperationReceipt[];
-  /** Whether an operation for the entry is admitted but not yet settled. */
   hasQueuedOperation(libraryId: string): boolean;
   runOperations(runId: string): readonly WorkbookOperationRecord[];
   catalog(): readonly WorkbookLibraryEntry[];
   libraryState(libraryId: string): WorkbookLibraryState;
   runVersion(libraryId: string, versionId: string): Readonly<{ contentRevision: number | null; workbook: SavedWorkbook["workbook"] }> | undefined;
-  /** Replaces the entry's last finished SharePoint sync. */
   recordSync(libraryId: string, record: WorkbookLibrarySyncRecord): void;
   libraryActionRecord(libraryId: string, operationId: string): WorkbookLibraryActionRecord | undefined;
   libraryAction(libraryId: string, value: unknown, at: string, sharePointWorkbook?: EditableWorkbookWire): WorkbookLibraryActionResult;
-  /** Runs `work`'s repository writes as one write: all of them commit or none do. */
   atomically<T>(work: () => T): T;
 }
 function input<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -186,7 +183,6 @@ export interface WorkbookSyncDownload {
   ) => Promise<Result>): Promise<Result>;
 }
 export type WorkbookReferenceWorkflow = WorkflowWorkbookRequirementInput;
-/** The first catalog code on the failure or its causes; a failure without one records WORKBOOK_SYNC_FAILED. */
 function syncFailureCode(error: unknown): ErrorCatalogCode {
   const seen = new Set<unknown>();
   for (let current = error; current instanceof Error && !seen.has(current); current = current.cause) {
@@ -197,7 +193,6 @@ function syncFailureCode(error: unknown): ErrorCatalogCode {
   return catalogCodeForThrown(error) ?? 'WORKBOOK_SYNC_FAILED';
 }
 type SyncOutcome = Readonly<{ result: 'ok' } | { result: 'failed'; code: ErrorCatalogCode }>;
-/** A legacy sync resolves with its receipt; only an applied receipt is a successful sync. */
 function receiptOutcome(receipt: WorkbookOperationReceipt): SyncOutcome {
   if (receipt.state === 'applied') return { result: 'ok' };
   return { result: 'failed', code: receipt.reason === 'version-conflict' ? 'WORKBOOK_VERSION_CONFLICT'
@@ -304,7 +299,6 @@ export function createWorkbookLibraryService(deps: Readonly<{ repository: Workbo
       assertNameAvailable(deps.repository, request.name);
       const libraryId = randomUUID(), operationId = randomUUID();
       const link = { url: request.url, verifiedAt: IsoInstantSchema.parse(deps.clock.now().toISOString()) };
-      // The provider still checks its context after this callback returns, so nothing is written until it settles.
       const { workbook, assertCurrent } = await withImportedDownload({ libraryId, operationId, expectedVersion: 1, link, signal },
         (workbook, assertCurrent) => ({ workbook, assertCurrent }));
       return deps.repository.atomically(() => {
@@ -336,7 +330,6 @@ export function createWorkbookLibraryService(deps: Readonly<{ repository: Workbo
         : (!WorkbookLibraryActionSchema.safeParse(record.action).success) ? { state: 'retired', code: 'WORKBOOK_ACTION_RETIRED', message: ERROR_CATALOG.WORKBOOK_ACTION_RETIRED.text }
           : { state: 'recorded', record });
     },
-    /** Uses the library command's CAS and journal inside the caller's authority transaction. */
     localLibraryAction(libraryId: string, value: unknown, at: string) {
       const action = input(WorkbookLibraryActionSchema, value);
       const { change } = action;
@@ -344,7 +337,6 @@ export function createWorkbookLibraryService(deps: Readonly<{ repository: Workbo
       const replay = deps.repository.libraryActionRecord(libraryId, action.operationId);
       return deps.repository.libraryAction(libraryId, action, replay?.at ?? at);
     },
-    /** `assertCurrent` runs after any SharePoint download and import and immediately before the repository write. */
     async libraryAction(libraryId: string, value: unknown, signal: AbortSignal, assertCurrent: () => void = () => {}) {
       const action = input(WorkbookLibraryActionSchema, value);
       const replay = deps.repository.libraryActionRecord(libraryId, action.operationId);
@@ -381,7 +373,6 @@ export function createWorkbookLibraryService(deps: Readonly<{ repository: Workbo
       return wire;
     }),
     save,
-    /** Saves the spreadsheet so every worksheet with `worksheetId`'s headers takes its column mapping. */
     copyMapping(libraryId: string, expectedVersion: number, worksheetId: string): SavedWorkbook {
       const current = read(libraryId);
       if (current.version !== expectedVersion) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
