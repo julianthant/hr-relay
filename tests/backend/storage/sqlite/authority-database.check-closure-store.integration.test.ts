@@ -4,7 +4,8 @@ import { z } from "zod";
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { validateAuthorityStore } from "../../../../src/backend/storage/sqlite/authority-change-admission.js";
 import { AUTHORITY_TABLE_REGISTRY } from "../../../../src/models/config/authority.js";
-import { CHECK_CLOSURE_TABLES, seedCheckClosureStore } from "../../../support/fixtures/storage/check-closure-store.js";
+import { CHECK_CLOSURE_TABLES } from "../../../support/fixtures/storage/authority-table-inventory.js";
+import { seedCheckClosureStore } from "../../../support/fixtures/storage/check-closure-store.js";
 
 it("seeds one authority store that passes the whole-store check", async () => {
   const store = await seedCheckClosureStore();

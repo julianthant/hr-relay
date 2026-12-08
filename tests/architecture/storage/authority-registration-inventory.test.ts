@@ -65,7 +65,8 @@ function replayUpgradeFixture(path: string, version: number): string[] {
 
 function nativeUpgradeAdditions(source: string, version: 25 | 28): string[] {
   const upgrade = source.split(/^it\(/mu).find(test => test.includes(`const before = rawEight(f.path, ${String(version)});`));
-  const additions = upgrade?.match(/assert\.deepEqual\(Object\.keys\(after\)\.sort\(\), \[\.\.\.Object\.keys\(before\)\.filter\(table => !retiredAuthorityTables\.has\(table\)\),([\s\S]*?)\]\.sort\(\)\);/u)?.[1] ?? "";
+  const additions = upgrade?.match(/assert\.deepEqual\(Object\.keys\(after\)\.sort\(\), \[\.\.\.Object\.keys\(before\)\.filter\(table => !retiredAuthorityTables\.has\(table\)\),([\s\S]*?)\]\.sort\(\)\);/u)?.[1];
+  assert.ok(additions !== undefined, `${NATIVE_CUSTODY} (schema ${String(version)}): could not parse the table list in the native upgrade assertion`);
   return Array.from(additions.matchAll(/"([a-z_][a-z_0-9]*)"/gu), match => match[1]);
 }
 
@@ -117,6 +118,12 @@ beforeAll(() => {
 });
 
 describe("authority table registration inventory", () => {
+  it("names the native assertion and schema version when it cannot read the table list", () => {
+    const source = "it(\nconst before = rawEight(f.path, 25);\nassert.deepEqual(Object.keys(after), expectedTables);";
+    expect(() => nativeUpgradeAdditions(source, 25))
+      .toThrow(`${NATIVE_CUSTODY} (schema 25): could not parse the table list in the native upgrade assertion`);
+  });
+
   it("registers each table from the current migration replay at every required site", () => {
     assert.ok(authorityTables.includes(previouslyMissed));
     assertRegistrations(authorityTables, registrations);

@@ -18,8 +18,6 @@ import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound
 import { PersonLookupCanonicalInput } from "../../../../src/workflows/person-lookup/workflow.js";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 
-export { CHECK_CLOSURE_TABLES } from "./authority-table-inventory.js";
-
 type World = ReturnType<typeof createAuthorityAccountingTestWorld>;
 type RunningRun = ReturnType<World["prepareRunning"]>;
 
