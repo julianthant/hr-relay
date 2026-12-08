@@ -13,7 +13,7 @@ import { predecessorRunRecordFromRow, runRecordColumns } from "../../../../src/b
 import { PredecessorRunRecordSchema, type PredecessorRunRecord } from "../../../../src/models/run/record.js";
 import { SavedWorkbookWireSchema } from "../../../../src/models/dashboard/workbooks.js";
 import { PredecessorWorkbookSnapshotSchema } from "../../../../src/models/dashboard/workbook-library.js";
-import { migrateWorkbookPayloads, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_MIGRATION, WORKBOOK_PAYLOAD_TABLE, WORKBOOK_NO_VERSIONS_MIGRATION } from "../../../../src/backend/storage/sqlite/workbook-migrations.js";
+import { migrateWorkbookPayloads, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_MIGRATION, WORKBOOK_PAYLOAD_TABLE, WORKBOOK_NO_VERSIONS_MIGRATION, WORKBOOK_RUN_VERSIONS_MIGRATION } from "../../../../src/backend/storage/sqlite/workbook-migrations.js";
 
 function restoreSchema32CommandTable(database: DatabaseSync): void {
   const table = /CREATE TABLE commands \([^;]+?\) STRICT/u.exec(SQLITE_MIGRATIONS[0].statements.join("\n"))?.[0];
@@ -59,7 +59,7 @@ export function withCurrentWorkbookLayout<T>(database: DatabaseSync, work: () =>
   const addsSyncStatus = !hasSyncStatusColumn(database);
   if (addsSyncStatus) for (const statement of WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION.statements) database.exec(statement);
   moveWorkbookPayloads(database);
-  const carried = WORKBOOK_NO_VERSIONS_MIGRATION.statements.find(statement => statement.startsWith("CREATE TABLE workbook_run_versions "));
+  const carried = WORKBOOK_RUN_VERSIONS_MIGRATION.statements.find(statement => statement.startsWith("CREATE TABLE workbook_run_versions "));
   assert.ok(carried);
   database.exec(`${WORKBOOK_NO_VERSIONS_MIGRATION.statements[0]}; ${carried}`);
   try { return work(); } finally {
@@ -218,7 +218,7 @@ export function restoreSchema43AssistantPayloads(database: DatabaseSync): void {
   const current = database.prepare("PRAGMA user_version").get()?.user_version;
   if (typeof current === "number" && current >= 46) restoreSchema45RunSearch(database);
   const version = database.prepare("PRAGMA user_version").get()?.user_version;
-  assert.ok(version === 44 || version === 45); // The Settings-only step has the same physical layout.
+  assert.ok(version === 44 || version === 45);
   database.exec(`DROP TRIGGER assistant_messages_settle_only;
     UPDATE assistant_messages SET payload_json=json_object('text',COALESCE(json_extract(payload_json,'$.parts[0].runs[0].text'),''))
       WHERE json_extract(payload_json,'$.recording.kind')='unrecorded';
@@ -390,7 +390,7 @@ export function restoreSchema22WorkerCustodyFixture(database: DatabaseSync): voi
   restoreSchema56LogTables(database);
   restoreSchema53ActorSources(database);
   dropRunSearchFts(database);
-  database.exec("ALTER TABLE run_search DROP COLUMN ocr_subject_terms");
+  database.exec("ALTER TABLE run_search DROP COLUMN ocr_subject_terms; UPDATE runs SET lifecycle_json=json_remove(lifecycle_json,'$.pause.origin') WHERE pause_state IS NOT NULL");
   dropListIndexObjects(database);
   embedWorkbookPayloads(database);
   dropSchema36WorkbookSyncStatusColumn(database);

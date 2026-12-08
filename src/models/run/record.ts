@@ -1,5 +1,4 @@
 import { ProtectedInputBindingsSchema, valueFreeProtectedInput } from "../write-safety/protected-input.js";
-/** The durable run record: lifecycle as one discriminated union, with the claim generation as the ownership fence. */
 import { z } from "zod";
 import { RunCompletionSchema } from "./completion.js";
 import { DiagnosticSafetyVersionSchema } from "../trust/failure.js";
@@ -28,14 +27,11 @@ import type { DependencyRecord } from "../../rules/workflow/dependencies.js";
 import { GateSourceKindSchema } from "../workflow/gates.js";
 import { RunOutcomeSchema, RequeueCauseSchema } from "./lifecycle-vocabulary.js";
 
-/** The outcome union; `cancelled`, `discarded`, `interrupted` and `superseded` are first-class outcomes. */
 export { RunOutcomeSchema } from "./lifecycle-vocabulary.js";
 export type RunOutcome = z.infer<typeof RunOutcomeSchema>;
 
-/** Why a queued row is queued — a requeue is never indistinguishable from a first enqueue. */
 export type RequeueCause = z.infer<typeof RequeueCauseSchema>;
 
-/** The lifecycle discriminants, as a value — the `tasks.state` column's domain. */
 export const RunStateSchema = z.enum([
   "queued",
   "claimed",
@@ -56,7 +52,6 @@ const ClaimFields = {
 export const RunLifecycleSchema = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("queued"),
-    /** Retry backoff rides here; a worker never sleeps holding a run (ref execution-and-sessions ). */
     notBefore: IsoInstantSchema.optional(),
     requeuedFrom: RequeueCauseSchema.optional(),
   }),
@@ -71,9 +66,7 @@ export const RunLifecycleSchema = z.discriminatedUnion("state", [
     state: z.literal("parked-gate"),
     gateId: GateIdSchema,
     parkedAt: IsoInstantSchema,
-    /** The node execution resumes at once the gate resolves (ref workflow-model ). */
     resumeAt: NodeIdSchema,
-    /** A source subscription is bound to retained run authority at the park boundary. */
     sourceBinding: z.strictObject({
       kind: GateSourceKindSchema,
       sourceId: z.string().min(1),
@@ -90,7 +83,6 @@ export const RunLifecycleSchema = z.discriminatedUnion("state", [
     writeIntentId: WriteIntentIdSchema,
     intentGeneration: PositiveIntSchema,
     parkedAt: IsoInstantSchema,
-    /** There is no generic Done/Retry from here. */
     code: WriteParkCodeSchema,
     message: z.string().min(1),
   }),
@@ -99,7 +91,6 @@ export const RunLifecycleSchema = z.discriminatedUnion("state", [
     outcome: RunOutcomeSchema,
     endedAt: IsoInstantSchema,
     failureId: FailureIdSchema.optional(),
-    /** Display-safe summary; never the only failure evidence (ref dashboard-surfaces ). */
     errorSummary: z.string().min(1).optional(),
     diagnosticSafetyVersion: DiagnosticSafetyVersionSchema.optional(),
     verdict: VerdictKeySchema.optional(),
@@ -124,7 +115,6 @@ export const RunLifecycleSchema = z.discriminatedUnion("state", [
 });
 export type RunLifecycle = z.infer<typeof RunLifecycleSchema>;
 
-/** The lifecycle states in which exactly one worker owns the row. */
 export const ClaimedRunStateSchema = z.enum(["claimed", "validating", "running"]);
 export type ClaimedRunState = z.infer<typeof ClaimedRunStateSchema>;
 
@@ -136,33 +126,23 @@ export function isTerminalRunState(lifecycle: RunLifecycle): boolean {
   return lifecycle.state === "terminal";
 }
 
-/** The state machine as data; everything absent is illegal, and a terminal row reopens only through a named requeue in TERMINAL_RUN_REQUEUES. */
 const LEGAL_RUN_TRANSITIONS: ReadonlyMap<RunState, readonly RunState[]> = new Map([
-  // Every non-terminal state may also update in place; `terminal` deliberately has no
-  // self-edge: a settled outcome is settled.
   ["queued", ["queued", "claimed", "terminal"]],
   ["claimed", ["claimed", "validating", "parked-write", "queued", "terminal"]],
   ["validating", ["validating", "running", "parked-write", "queued", "terminal"]],
   ["running", ["running", "parked-gate", "parked-write", "queued", "terminal"]],
-  // A gate or write resolution re-enqueues; the fresh claim reacquires sessions
-  // (ref workflow-model ). A parked run holds no worker, so it can never resume in place.
   ["parked-gate", ["parked-gate", "queued", "terminal"]],
   ["parked-write", ["parked-write", "queued", "terminal"]],
   ["terminal", ["queued"]],
 ]);
 
-/** The named terminal → queued edges and the outcomes each reopens; every other terminal outcome is final. */
 export const TERMINAL_RUN_REQUEUES = Object.freeze({
   "interrupted-requeue": Object.freeze(["interrupted"] as const),
-  /** A member Retry reopens a finished parent; the requeued row must carry a waiting delegation refresh. */
   "delegation-refresh-reopen": Object.freeze(["done", "failed"] as const),
 });
 
-/** `undefined` when the transition is legal, otherwise the reason it is not; `target` is the row the transition writes. */
 export function runTransitionViolation(from: RunLifecycle, to: RunLifecycle,
   target?: Readonly<{ delegationRefresh?: RunDelegationRefresh }>): string | undefined {
-  // Lifecycle equality is not itself a lifecycle edge. Callers separately
-  // authorize in-place mutations such as rename or archive revision advance.
   if (canonicalJsonStringify(from) === canonicalJsonStringify(to)) return undefined;
   const allowed = LEGAL_RUN_TRANSITIONS.get(from.state);
   if (allowed === undefined) return `unknown run state ${from.state}`;
@@ -187,16 +167,13 @@ export function runTransitionViolation(from: RunLifecycle, to: RunLifecycle,
 }
 
 type DelegationDependencyState = DependencyRecord["state"];
-/** One parent-to-child edge: an active member settles to its child's outcome; a member Retry reopens a failed or cancelled one. */
 const LEGAL_DELEGATION_DEPENDENCY_TRANSITIONS: ReadonlyMap<DelegationDependencyState, readonly DelegationDependencyState[]> = new Map([
   ["active", ["satisfied", "failed", "cancelled"]],
   ["failed", ["active"]],
   ["cancelled", ["active"]],
-  // A satisfied member is never retried.
   ["satisfied", []],
 ]);
 
-/** `undefined` when the dependency edge is legal, otherwise the reason it is not. */
 export function delegationDependencyTransitionViolation(from: DelegationDependencyState, to: DelegationDependencyState): string | undefined {
   const allowed = LEGAL_DELEGATION_DEPENDENCY_TRANSITIONS.get(from) ?? [];
   if (allowed.includes(to)) return undefined;
@@ -204,11 +181,9 @@ export function delegationDependencyTransitionViolation(from: DelegationDependen
     : `a ${from} delegation member cannot become ${to}; legal next states are ${allowed.join(", ")}`;
 }
 
-/** The raw submission, the parsed canonical value and both schema hashes, stored separately; Edit Data can patch neither. */
 export const RunInputStorageSchema = z.strictObject({
   workbookReferences: z.array(SchemaBoundCanonicalValueSchema).optional(),
   raw: JsonValueSchema,
-  /** Parsed through the workflow's canonical-input schema, bound to its hash. */
   parsed: SchemaBoundCanonicalValueSchema.extend({protectedBindings:ProtectedInputBindingsSchema}).superRefine((parsed, context) => {
     try { valueFreeProtectedInput(parsed.value, parsed.protectedBindings); }
     catch (error) { context.addIssue({ code: "custom", message: error instanceof Error ? error.message : String(error) }); }
@@ -217,9 +192,12 @@ export const RunInputStorageSchema = z.strictObject({
 });
 export type RunInputStorage = z.infer<typeof RunInputStorageSchema>;
 
+const RequestedPauseSchema = z.strictObject({ state: z.literal("requested"), commandId: z.uuid(), requestedAt: IsoInstantSchema });
+const SettledPauseSchema = RequestedPauseSchema.extend({ state: z.literal("paused"), pausedAt: IsoInstantSchema });
+export const RunPauseOriginSchema = z.enum(["operator", "shutdown", "sign-out"]);
 export const RunPauseSchema = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("requested"), commandId: z.uuid(), requestedAt: IsoInstantSchema }),
-  z.strictObject({ state: z.literal("paused"), commandId: z.uuid(), requestedAt: IsoInstantSchema, pausedAt: IsoInstantSchema }),
+  RequestedPauseSchema.extend({ origin: RunPauseOriginSchema }),
+  SettledPauseSchema.extend({ origin: RunPauseOriginSchema }),
 ]);
 export type RunPause = z.infer<typeof RunPauseSchema>;
 
@@ -236,23 +214,15 @@ const RunRecordBaseSchema = z.strictObject({
   envelope: RunEnvelopeSchema,
   input: RunInputStorageSchema,
   lifecycle: RunLifecycleSchema,
-    /* Monotonic across the row's whole life — 0 before the first claim, +1 on every claim — persisting through parks and requeues so a zombie worker fails its next write. */
   claimGeneration: NonNegativeIntSchema,
-    /** Operator intent; a claimed worker alone settles the cancellation. */
   cancelRequested: z.literal(true).optional(),
-    /** The errorSummary a Relay-requested cancel settles with; absent when the operator cancelled. */
   cancelSummary: z.string().min(1).optional(),
-  pause: RunPauseSchema.optional(),
+  pause: z.discriminatedUnion("state", [RequestedPauseSchema, SettledPauseSchema]).optional(),
   delegationRefresh: RunDelegationRefreshSchema.optional(),
-    /** Operator-assigned label over a stable id; never identity. */
   displayName: RunDisplayNameSchema.optional(),
-    /* The app build this run was enqueued under, stamped once and never rewritten; optional because it is read forward, never back-filled. */
   appVersion: AppVersionSchema.optional(),
-    /* This run's ordinal within its workflow — the queue footer's `#N`, assigned once at enqueue and never rewritten; optional because it is read forward. */
   runNumber: PositiveIntSchema.optional(),
-    /* The dashboard-started GROUP this run belongs to, stamped at the fan-out transaction and never rewritten; optional because it is read forward. */
   sessionId: RunSessionIdSchema.optional(),
-  /** Optimistic-concurrency token every command target carries. */
   version: PositiveIntSchema,
   createdAt: IsoInstantSchema,
   updatedAt: IsoInstantSchema,
@@ -262,7 +232,6 @@ function refineRunRecord(record: RefinedRunRecord, context: z.RefinementCtx): vo
   if (Date.parse(record.updatedAt) < Date.parse(record.createdAt)) {
     context.addIssue({ code: "custom", path: ["updatedAt"], message: "run record updatedAt precedes createdAt" });
   }
-    // The anchor is the record's VERSION, not its attempt: version 1 is exactly "as enqueued".
   if (record.createdAt !== record.envelope.enqueuedAt && record.version === 1) {
     context.addIssue({
       code: "custom",
@@ -306,12 +275,11 @@ function refineRunCompletion(run: RefinedRunRecord, context: z.RefinementCtx): v
     || (completion.kind === "failed" && run.lifecycle.failureId !== completion.failureId)) {
     context.addIssue({ code: "custom", path: ["completion"], message: "completion does not bind the exact terminal consequence" });
   }
-
 }
 
 const RunRecordShapeSchema = RunRecordBaseSchema.extend({ completion: RunCompletionSchema.optional() });
-export const RunRecordSchema = RunRecordShapeSchema.superRefine(refineRunRecord);
-/** A pre-22 run. A build id already stored is kept; the upgrade does not insert one. */
+export const RunRecordSchema = RunRecordShapeSchema.extend({ pause: RunPauseSchema.optional() }).superRefine(refineRunRecord);
+export const RunRecordBeforePauseOriginSchema = RunRecordShapeSchema.superRefine(refineRunRecord);
 export const PredecessorRunRecordSchema = RunRecordShapeSchema.extend({ envelope: PredecessorRunEnvelopeSchema })
   .superRefine(refineRunRecord);
 export type PredecessorRunRecord = z.infer<typeof PredecessorRunRecordSchema>;
@@ -319,13 +287,11 @@ export type RunRecord = z.infer<typeof RunRecordSchema>;
 
 export const RunClaimSchema = z.strictObject({
   workerId: WorkerIdSchema,
-  /** At least 1: a claimed row has been claimed. */
   claimGeneration: PositiveIntSchema,
   heartbeatAt: IsoInstantSchema,
 });
 export type RunClaim = z.infer<typeof RunClaimSchema>;
 
-/** No claim is explicit absence; callers must branch. */
 export function runClaim(record: Pick<RunRecord, "lifecycle" | "claimGeneration">): RunClaim | undefined {
   const { lifecycle } = record;
   if (!isClaimedRunState(lifecycle.state)) return undefined;

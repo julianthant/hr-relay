@@ -57,7 +57,7 @@ function seedStorageNotice(database: Parameters<Populate>[0], { now }: { now: Da
     diagnosticFingerprint: sha256Hex("preview-storage-repair-example") });
 }
 
-async function seedPreview({ scenario, directory, now }: Readonly<{ scenario: string; directory: string; now: Date }>, content: Content): Promise<void> {
+export async function seedPreview({ scenario, directory, now }: Readonly<{ scenario: string; directory: string; now: Date }>, content: Content): Promise<void> {
   if (runtimeProfile !== "development") throw new Error("preview-seed-requires-development-process");
   validatePreviewStoreDirectory(directory);
   statDirectory(directory, "preview seed store", 0o700);

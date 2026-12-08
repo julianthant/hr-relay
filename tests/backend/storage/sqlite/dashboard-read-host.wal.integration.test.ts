@@ -9,6 +9,7 @@ import { z } from "zod";
 import { commitFixtureHealthObservation } from "../../../support/helpers/backend/dashboard-harness.js";
 import * as identities from "../../../../src/backend/storage/file-identity.js";
 import { createDashboardReadHost, ReadLaneRestartedError, type DashboardReadLanes } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
+import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/models/config/authority-schema-versions.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { LANE_READS_ENTRY, laneRollbackFails, laneSearchBarrier, laneTimedBackground, laneTimedSleep } from "../../../support/fixtures/backend/dashboard-lane-reads.js";
 import { openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
@@ -43,6 +44,7 @@ it("checks WAL size after a write and skips idle ticks", async () => {
 async function walHost(checkpoint: typeof POLICY = POLICY, withSearch = false) {
   const fixture = await openBoundDatabaseFixture("read-lane-wal");
   cleanups.push(() => fixture.close());
+  assert.equal(fixture.database.getMeta().schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
   const lanes = createDashboardReadHost({ admission: fixture.profile.admission, database: fixture.database, clock: systemClock,
     lanes: withSearch ? ["navigation", "search"] : ["navigation"], entry: LANE_READS_ENTRY, checkpoint });
   cleanups.push(() => lanes.close());
