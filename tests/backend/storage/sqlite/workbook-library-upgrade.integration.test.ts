@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
 import { z } from "zod";
+import { runRecordFromRow } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { createWorkbookLibraryRepository } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
 import { admitsRunReferenceAuthority } from "../../../../src/backend/storage/sqlite/workbook-library-upgrade.js";
 import { liveRunWorkbookReference, readRetainedWorkbookReference } from "../../../../src/backend/workbooks/carried-run-references.js";
@@ -51,11 +52,11 @@ it.each(["selectedRow", "namedAll"] as const)("carries a %s reference and its ex
 
   upgrade(database);
 
-  const stored = JSON.parse(String(lifecycleOf(database, run.envelope.runId)));
   assert.equal(lifecycleOf(database, run.envelope.runId), columns.lifecycle_json);
   const repository = repositoryOf(database);
   assert.equal(repository.runVersion("Roster", "pick-1")?.workbook.sheets[0].rows[1].cells[0].value, "Roster-reviewed");
-  const [bound] = RunRecordSchema.parse({ ...stored, envelope: run.envelope }).input.workbookReferences ?? [];
+  const stored = runRecordFromRow(database.prepare("SELECT * FROM runs WHERE id=?").get(run.envelope.runId));
+  const [bound] = stored.input.workbookReferences ?? [];
   assert.ok(bound);
   const { snapshot } = parseRunWorkbookReference(bound);
   assert.deepEqual(snapshot.rows, [{ key: "Roster-reviewed", state: "matched",
