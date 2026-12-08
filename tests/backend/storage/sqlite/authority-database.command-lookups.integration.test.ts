@@ -10,7 +10,15 @@ import { childPolicyModules, childSettledObservationModules } from "../../../sup
 import { plan1ControlledFailureStores, plan1Stores } from "../../../support/fixtures/plan1-operation-workflows.js";
 import { createDelegationExecutionWorld } from "../../../support/helpers/backend/delegation-execution-world.js";
 import { mappedReadDescriptor } from "../../../support/fixtures/rerun-values-fixtures.js";
-import { RunIdSchema } from "../../../../src/rules/identity/ids.js";
+import { ConfigSnapshotIdSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
+import { join } from "node:path";
+import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { importIsolatedProfileData } from "../../../../src/backend/storage/maintenance/isolated-library-import.js";
+import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
+import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
+import { createBackupFixtures } from "../../../support/helpers/storage/backup-fixtures.js";
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -37,9 +45,9 @@ it("reads continuation issuance for several runs without rescanning the journal 
   const scans: string[] = [];
   const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function(this: DatabaseSync, sql: string) {
     const statement = original.call(this, sql);
-    if (/^SELECT/u.test(sql.trim()) && /\bcommands\b/u.test(sql)) {
+    if (/^(?:SELECT|WITH candidates)\b/u.test(sql.trim()) && /\bcommands\b/u.test(sql)) {
       const plan = original.call(this, `EXPLAIN QUERY PLAN ${sql}`).all();
-      if (/SCAN commands\b/u.test(JSON.stringify(plan))) scans.push(sql);
+      if (/SCAN (?:(?:main|history)\.)?(?:commands|run_references)\b/u.test(JSON.stringify(plan))) scans.push(sql);
     }
     return statement;
   });
@@ -54,11 +62,11 @@ it("reads continuation issuance for several runs without rescanning the journal 
         assert.equal(audit.result.appliedVersion, entry.version);
       }
     });
-    assert.ok(scans.length <= 1, `one projection scanned commands ${scans.length} times`);
+    assert.deepEqual(scans, [], "projection lookups use indexes for commands and run references");
   } finally { spy.mockRestore(); }
 });
 
-it("shares one command batch while preserving retry and delegation lookup rows and order", async () => {
+async function settledRetriedDelegation() {
   const world = createDelegationExecutionWorld(childSettledObservationModules);
   cleanups.push(world.cleanup);
   let fail = true;
@@ -83,9 +91,14 @@ it("shares one command batch while preserving retry and delegation lookup rows a
   const runs = [parent, ...f.database.authority.runs.listChildren(parent.envelope.runId)];
   const manifests = f.database.authority.delegationManifests.listByParentRun(parent.envelope.runId);
   assert.ok(manifests.length > 0);
-  const journal = f.database.authority.lifecycleJournal;
-  assert.ok(journal.listDelegationRefreshes(parent.envelope.runId).length >= 3);
-  const read = () => ({
+  assert.ok(f.database.authority.lifecycleJournal.listDelegationRefreshes(parent.envelope.runId).length >= 3);
+  return { f, runs, manifests, retryIds };
+}
+
+type LookupRun = Readonly<{ envelope: { runId: string }; version: number; claimGeneration: number }>;
+
+function lookupRead(journal: AuthorityDatabase["authority"]["lifecycleJournal"], runs: readonly LookupRun[], manifests: readonly { manifestId: string }[], retryIds: readonly string[]) {
+  return {
     runs: runs.map(run => {
       const id = run.envelope.runId;
       return {
@@ -98,27 +111,93 @@ it("shares one command batch while preserving retry and delegation lookup rows a
       };
     }),
     invocations: manifests.map(manifest => journal.findDelegationInvocation(manifest.manifestId)),
-  });
-  const expected = read();
-  f.database.dashboard.summaryWorkflows();
+  };
+}
+
+function unseekedTableReads(plan: readonly string[]): string[] {
+  const attached = plan.some(line => /\b(?:main|history)\.(?:commands|run_references)\b/u.test(line));
+  const table = attached ? /^(?:SCAN|SEARCH) (?:main|history)\.(?:commands|run_references)\b/u : /^(?:SCAN|SEARCH) (?:commands|run_references)\b/u;
+  return plan.filter(line => table.test(line) && !/^SEARCH .*\([^)]*(?:\bid|run_id|row_key|<expr>)=\?/u.test(line));
+}
+
+function observeLookups() {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
   const prepare = DatabaseSync.prototype.prepare;
-  let commandReads = 0;
+  const reads = new Map<string, number>(), statements: string[] = [], scans: string[] = [];
   const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function(this: DatabaseSync, sql: string) {
-    if (/^SELECT/u.test(sql.trim()) && /\bcommands\b/u.test(sql)) commandReads++;
-    return prepare.call(this, sql);
+    const statement = prepare.call(this, sql);
+    if (/\bAS lookup_json\b/u.test(sql)) {
+      statements.push(sql);
+      const plan = prepare.call(this, `EXPLAIN QUERY PLAN ${sql}`).all().map(row => typeof row.detail === "string" ? row.detail : "");
+      if (unseekedTableReads(plan).length > 0) scans.push(`${sql}\n${plan.join("\n")}`);
+      const all = statement.all.bind(statement);
+      vi.spyOn(statement, "all").mockImplementation((key, ...parameters) => {
+        assert.ok(typeof key === "string");
+        reads.set(key, (reads.get(key) ?? 0) + 1);
+        return all(key, ...parameters);
+      });
+    }
+    return statement;
   });
+  return { reads, statements, scans, restore: () => { spy.mockRestore(); } };
+}
+
+it("reads each run or manifest once per snapshot while preserving retry and delegation lookup rows and order", async () => {
+  const { f, runs, manifests, retryIds } = await settledRetriedDelegation();
+  const journal = f.database.authority.lifecycleJournal;
+  const expected = lookupRead(journal, runs, manifests, retryIds);
+  f.database.dashboard.summaryWorkflows();
+  const observed = observeLookups();
   try {
     f.database.withAuthorityReadSnapshot(() => {
       f.database.dashboard.summaryWorkflows();
-      const actual = read();
+      const actual = lookupRead(journal, runs, manifests, retryIds);
       assert.deepEqual(actual, expected);
       const command = actual.invocations[0]; assert.ok(command);
       assert.equal(Reflect.set(command, "recordedAt", "2000-01-01T00:00:00.000Z"), true);
-      assert.deepEqual(read(), expected);
+      assert.deepEqual(lookupRead(journal, runs, manifests, retryIds), expected);
     });
-    assert.equal(commandReads, 1, "one projection reads its command candidates once");
-  } finally { spy.mockRestore(); }
+    const keys = [...runs.map(run => run.envelope.runId), ...manifests.map(manifest => manifest.manifestId)];
+    assert.deepEqual(observed.reads, new Map(keys.map(key => [key, 1])));
+    assert.deepEqual(observed.scans, []);
+  } finally { observed.restore(); }
+});
+
+it("reads archived and current lifecycle commands through the attached history in archive-then-native order", async () => {
+  const { f, runs: archivedRuns, manifests, retryIds } = await settledRetriedDelegation();
+  const backups = new AuthorityBackupService(f.profile.admission, f.database.backup, { directory: join(f.stateRoot, "backups", "authority") }, f.clock);
+  const report = await backups.request({ trigger: "schema-migration", requiredGeneration: f.database.getMeta().authorityGeneration });
+  const manifest = report.manifests[0]; assert.ok(manifest);
+  const { openCurrentWorld } = createBackupFixtures(cleanups, f.clock);
+  const copy = await openCurrentWorld();
+  const configSnapshotId = ConfigSnapshotIdSchema.parse(randomUUID());
+  copy.database.authority.runtimeConfig.initialize({ ...CONFIG_SNAPSHOT, configSnapshotId });
+  await importIsolatedProfileData(copy.admission, copy.database, { source: { manifestPath: join(f.stateRoot, "backups", "authority", `${manifest.backupFileName}.manifest.json`),
+    binding: f.profile.admission.profileBinding }, destination: copy.admission.profileBinding }, f.clock);
+  const native = runRecordOf({ seed: 886, enqueuedAt: f.clock.now().toISOString() });
+  native.envelope.configSnapshotId = configSnapshotId;
+  copy.database.authority.runs.enqueue(native);
+  const lifecycle = new RunRecordService({ database: copy.database, clock: f.clock, ids: { uuid: randomUUID }, publishQueued: () => {} });
+  let current = requireLifecycleApplied(lifecycle.pause({ commandId: randomUUID(), runId: native.envelope.runId, expectedVersion: native.version }));
+  current = requireLifecycleApplied(lifecycle.resumePaused({ commandId: randomUUID(), runId: native.envelope.runId, expectedVersion: current.version }));
+  const history = copy.database.history.dashboardHistory();
+  const runs = [...archivedRuns, current];
+  const journal = history.authority.lifecycleJournal;
+  const expected = lookupRead(journal, runs, manifests, retryIds);
+  assert.ok(expected.runs.some(run => run.refreshes.length > 0) && expected.invocations.every(command => command !== undefined));
+  assert.ok(expected.runs.at(-1)?.resume !== undefined);
+  history.dashboard.summaryWorkflows();
+  const observed = observeLookups();
+  try {
+    history.withAuthorityReadSnapshot(() => {
+      history.dashboard.summaryWorkflows();
+      assert.deepEqual(lookupRead(journal, runs, manifests, retryIds), expected);
+    });
+    assert.ok(observed.statements.length > 0 && observed.statements.every(sql => sql.trim().startsWith("WITH candidates")));
+    const keys = [...runs.map(run => run.envelope.runId), ...manifests.map(entry => entry.manifestId)];
+    assert.deepEqual(observed.reads, new Map(keys.map(key => [key, 1])));
+    assert.deepEqual(observed.scans, [], "archive lookups seek commands and run references by index");
+  } finally { observed.restore(); }
 });
 
 it("keeps recovery issuance on the new run and respects exact resume versions", async () => {
