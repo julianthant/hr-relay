@@ -55,7 +55,7 @@ it.each(["selectedRow", "namedAll"] as const)("carries a %s reference and its ex
   assert.equal(lifecycleOf(database, run.envelope.runId), columns.lifecycle_json);
   const repository = repositoryOf(database);
   assert.equal(repository.runVersion("Roster", "pick-1")?.workbook.sheets[0].rows[1].cells[0].value, "Roster-reviewed");
-  const [bound] = RunRecordSchema.parse(stored).input.workbookReferences ?? [];
+  const [bound] = RunRecordSchema.parse({ ...stored, envelope: run.envelope }).input.workbookReferences ?? [];
   assert.ok(bound);
   const { snapshot } = parseRunWorkbookReference(bound);
   assert.deepEqual(snapshot.rows, [{ key: "Roster-reviewed", state: "matched",
