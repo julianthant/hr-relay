@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
+import { NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { QUEUED_RUN, WORKFLOW_ID } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { createAuthorityAccountingTestWorld } from "../../../support/helpers/backend/authority-accounting-world.js";
 
-const { cleanup, openDatabase, prepareRunning } = createAuthorityAccountingTestWorld();
+const { cleanup, openDatabase, prepareRunning, prepareWorkerSlot } = createAuthorityAccountingTestWorld();
 
 afterEach(cleanup);
 
@@ -22,5 +24,22 @@ describe("polled change position", () => {
     });
     database.close();
     assert.throws(() => database.changes.pollCapturedChangeKey(), /authority database is closed/u);
+  });
+
+  it("does not move when a claim rebuilds its temporary routes and takes no run", async () => {
+    const database = await openDatabase();
+    const { workerId } = prepareWorkerSlot(database);
+    database.authority.runs.enqueue(QUEUED_RUN);
+    const config = database.authority.runtimeConfig.get();
+    assert.ok(config !== undefined);
+    const { generation, settingsRevision, settingsFingerprint, configFingerprint } = config;
+    const offered: string[] = [];
+    const before = database.changeKey();
+    const outcome = database.authority.runs.claimEligible(
+      { workflow: WORKFLOW_ID, workerId, now: NOW, runtimeConfig: { generation, settingsRevision, settingsFingerprint, configFingerprint } },
+      undefined, run => { offered.push(run.envelope.runId); return false; });
+    assert.equal(outcome.state, "idle");
+    assert.deepEqual(offered, [QUEUED_RUN.envelope.runId]);
+    assert.deepEqual(database.changeKey(), before);
   });
 });
