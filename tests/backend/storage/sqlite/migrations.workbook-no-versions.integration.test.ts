@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
 import { AssistantAppliedEditRowSchema } from "../../../../src/backend/storage/sqlite/assistant-applied-edits.js";
 import { createWorkbookLibraryRepository } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
-import { originalAt, predecessor, predecessorWorkbookEdits, seedSpreadsheet, upgrade, workbook } from "../../../support/fixtures/storage/workbook-no-versions.js";
+import { initializeWorkbookPredecessor, originalAt, predecessorWorkbookEdits, seedSpreadsheet, upgrade, workbook } from "../../../support/fixtures/storage/workbook-no-versions.js";
 
 it("promotes each spreadsheet's selected content and removes the named snapshot and history tables", () => {
-  using database = predecessor();
+  using database = new DatabaseSync(":memory:");
+  initializeWorkbookPredecessor(database);
   const first = seedSpreadsheet(database, "First roster", 1);
   const second = seedSpreadsheet(database, "Second roster", 2);
   upgrade(database);
@@ -30,7 +32,8 @@ it("promotes each spreadsheet's selected content and removes the named snapshot 
 });
 
 it("refuses a cross-spreadsheet selection and rolls back the schema and content", () => {
-  using database = predecessor();
+  using database = new DatabaseSync(":memory:");
+  initializeWorkbookPredecessor(database);
   seedSpreadsheet(database, "First roster", 1);
   seedSpreadsheet(database, "Second roster", 2);
   const before = database.prepare("SELECT * FROM workbook_library ORDER BY id").all();
@@ -42,7 +45,8 @@ it("refuses a cross-spreadsheet selection and rolls back the schema and content"
 });
 
 it("retains pending workbook admission and refuses the upgrade while its receipt is unsettled", () => {
-  using database = predecessor();
+  using database = new DatabaseSync(":memory:");
+  initializeWorkbookPredecessor(database);
   seedSpreadsheet(database, "Roster", 1);
   database.prepare("INSERT INTO workbook_operations(workbook_id,operation_id,digest,request_json) VALUES(?,?,?,?)")
     .run("Roster", "pending", "a".repeat(64), "{}");
@@ -52,7 +56,8 @@ it("retains pending workbook admission and refuses the upgrade while its receipt
 });
 
 it("marks version-era undo entries unproved and preserves entries with prior content", () => {
-  using database = predecessor();
+  using database = new DatabaseSync(":memory:");
+  initializeWorkbookPredecessor(database);
   const { created, deleted, legacySave, saved, cell, attachment, workbookLocation } =
     predecessorWorkbookEdits(workbook("Roster", "Before"), originalAt);
   const insert = database.prepare("INSERT INTO assistant_applied_edits(id,accepted_message_id,committed_at,payload_json) VALUES(?,?,?,?)");

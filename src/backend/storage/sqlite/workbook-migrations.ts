@@ -8,7 +8,6 @@ import { WorkbookLibraryError } from "../../workbooks/workbook-library-error.js"
 import { WORKBOOK_NO_VERSIONS_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { ASSISTANT_APPLIED_EDITS_STATEMENTS } from "./assistant-applied-edits.js";
 import { changeLogTriggers } from "./authority-change-log.js";
-import { RUN_WORKBOOK_VERSIONS_STATEMENTS } from "./workbook-library-upgrade.js";
 import { availableVersionName, parseWorkbookRow, payloadJson, stored, versionNames } from "./workbook-storage-shared.js";
 
 export const WORKBOOK_LIBRARY_MIGRATION = Object.freeze({
@@ -179,14 +178,17 @@ export function migrateWorkbookPayloads(database: DatabaseSync): void {
 
 
 const WORKBOOK_NO_VERSIONS_CONVERSION_ID = 'workbook-current-content:v1';
-const RETAINING_TABLES = ['workbook_library', 'workbook_creations', 'workbook_run_versions'];
-const UNREFERENCED_WORKBOOK_PAYLOAD = RETAINING_TABLES.map(table =>
-  `NOT EXISTS(SELECT 1 FROM ${table} WHERE json_extract(payload_json,'$.workbookDigest')=workbook_payloads.digest)`).join(' AND ');
+const UNREFERENCED_WORKBOOK_PAYLOAD = `NOT EXISTS(SELECT 1 FROM workbook_library WHERE json_extract(payload_json,'$.workbookDigest')=workbook_payloads.digest)
+  AND NOT EXISTS(SELECT 1 FROM workbook_creations WHERE json_extract(payload_json,'$.workbookDigest')=workbook_payloads.digest)
+  AND NOT EXISTS(SELECT 1 FROM workbook_run_versions WHERE json_extract(payload_json,'$.workbookDigest')=workbook_payloads.digest)`;
 export const WORKBOOK_NO_VERSIONS_MIGRATION = deepFreeze({ version: WORKBOOK_NO_VERSIONS_SCHEMA_VERSION,
   conversionId: WORKBOOK_NO_VERSIONS_CONVERSION_ID, unreferencedPayload: UNREFERENCED_WORKBOOK_PAYLOAD, statements: [
   `ALTER TABLE workbook_library ADD COLUMN sync_context_json TEXT NOT NULL DEFAULT '{"witnesses":[],"captured":false}' CHECK(json_valid(sync_context_json))`,
   'DROP TRIGGER assistant_applied_edits_immutable',
-  ...RUN_WORKBOOK_VERSIONS_STATEMENTS,
+  `CREATE TABLE workbook_run_versions (id TEXT PRIMARY KEY, payload_json TEXT NOT NULL CHECK(json_valid(payload_json))) STRICT`,
+  `CREATE TRIGGER workbook_run_versions_immutable BEFORE UPDATE ON workbook_run_versions BEGIN SELECT RAISE(ABORT,'workbook-evidence-immutable'); END`,
+  `CREATE TRIGGER workbook_run_versions_retained BEFORE DELETE ON workbook_run_versions BEGIN SELECT RAISE(ABORT,'workbook-evidence-immutable'); END`,
+  `CREATE TRIGGER workbook_run_versions_no_replace BEFORE INSERT ON workbook_run_versions WHEN EXISTS(SELECT 1 FROM workbook_run_versions WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'workbook-evidence-immutable'); END`,
   ...changeLogTriggers('workbook_run_versions'),
   `SELECT '${WORKBOOK_NO_VERSIONS_CONVERSION_ID}'`,
   ...ASSISTANT_APPLIED_EDITS_STATEMENTS.filter(statement => statement.startsWith('CREATE TRIGGER ')),
@@ -197,7 +199,10 @@ export const WORKBOOK_NO_VERSIONS_MIGRATION = deepFreeze({ version: WORKBOOK_NO_
   'DROP TABLE workbook_library_history',
   'DROP TABLE workbook_library_snapshots',
   `DELETE FROM authority_changes WHERE table_name IN ('workbook_library_history','workbook_library_snapshots')`,
-  `CREATE TRIGGER workbook_payloads_retained BEFORE DELETE ON workbook_payloads WHEN ${RETAINING_TABLES.map(table =>
-    `EXISTS(SELECT 1 FROM ${table} WHERE json_extract(payload_json,'$.workbookDigest')=OLD.digest)`).join(' OR ')} BEGIN SELECT RAISE(ABORT,'workbook-payload-referenced'); END`,
+  `CREATE TRIGGER workbook_payloads_retained BEFORE DELETE ON workbook_payloads
+    WHEN EXISTS(SELECT 1 FROM workbook_library WHERE json_extract(payload_json,'$.workbookDigest')=OLD.digest)
+      OR EXISTS(SELECT 1 FROM workbook_creations WHERE json_extract(payload_json,'$.workbookDigest')=OLD.digest)
+      OR EXISTS(SELECT 1 FROM workbook_run_versions WHERE json_extract(payload_json,'$.workbookDigest')=OLD.digest)
+    BEGIN SELECT RAISE(ABORT,'workbook-payload-referenced'); END`,
   `DELETE FROM workbook_payloads WHERE ${UNREFERENCED_WORKBOOK_PAYLOAD}`,
 ] });

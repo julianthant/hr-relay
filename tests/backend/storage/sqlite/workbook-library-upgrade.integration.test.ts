@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import type { DatabaseSync } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
 import { z } from "zod";
 import { createWorkbookLibraryRepository } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
@@ -8,7 +8,7 @@ import { liveRunWorkbookReference, readRetainedWorkbookReference } from "../../.
 import { WorkbookOperationSchema } from "../../../../src/models/dashboard/workbooks.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
-import { insertRun, namedReference, predecessor, seedSpreadsheet, upgrade } from "../../../support/fixtures/storage/workbook-no-versions.js";
+import { initializeWorkbookPredecessor, insertRun, namedReference, seedSpreadsheet, upgrade } from "../../../support/fixtures/storage/workbook-no-versions.js";
 
 const at = "2026-11-02T00:00:00.000Z";
 const lifecycles = [
@@ -31,7 +31,8 @@ const retainedRows = (database: DatabaseSync) => database.prepare("SELECT payloa
   .map(row => RetainedRow.parse(JSON.parse(String(row.payload_json))));
 
 it.each(lifecycles)("carries a $label run that started on an unselected version and reads that version's content", ({ fields }) => {
-  using database = predecessor();
+  using database = new DatabaseSync(":memory:");
+  initializeWorkbookPredecessor(database);
   seedSpreadsheet(database, "Roster", 2);
   const reference = namedReference("Roster", 1);
   const { run, columns } = carry(database, reference, fields);
@@ -49,7 +50,8 @@ it.each(lifecycles)("carries a $label run that started on an unselected version 
 });
 
 it("pins a run on the selected version to the promoted revision and admits its writes only there", () => {
-  using database = predecessor();
+  using database = new DatabaseSync(":memory:");
+  initializeWorkbookPredecessor(database);
   seedSpreadsheet(database, "Roster", 1);
   const reference = namedReference("Roster", 1);
   carry(database, reference);
@@ -63,13 +65,15 @@ it("pins a run on the selected version to the promoted revision and admits its w
   const write = (expectedVersion: number) => WorkbookOperationSchema.parse({ operationId: "8d7c7a41-5e1f-4d43-9f0e-0b0d6f3a2c12", at,
     source: { kind: "run-reference", runId: QUEUED_RUN.envelope.runId, referenceDigest: "a".repeat(64),
       authority: { versionId: "pick-1", sheetId: "sheet", keyFieldId: "roster.code", requiredFields: ["roster.code"], writableFields: ["roster.code"] } },
-    change: { kind: "patch", key: "Roster-reviewed", values: { "roster.code": "Roster-reviewed" }, expectedVersion } });
+    change: { kind: "patch", key: "Roster-reviewed", values: { "roster.code": "Roster-reviewed" }, expectedVersion,
+      selection: { sheetId: "sheet", rowId: "row", expectedVersion } } });
   assert.equal(admitsRunReferenceAuthority(database, "Roster", write(revision)), true);
   assert.equal(admitsRunReferenceAuthority(database, "Roster", write(revision + 1)), false);
 });
 
 it("keeps the retained copy and its workbook payload immutable", () => {
-  using database = predecessor();
+  using database = new DatabaseSync(":memory:");
+  initializeWorkbookPredecessor(database);
   seedSpreadsheet(database, "Roster", 2);
   carry(database, namedReference("Roster", 1));
 
@@ -79,11 +83,13 @@ it("keeps the retained copy and its workbook payload immutable", () => {
   assert.ok(retained);
   assert.throws(() => database.prepare("UPDATE workbook_run_versions SET payload_json='{}'").run(), /workbook-evidence-immutable/u);
   assert.throws(() => database.prepare("DELETE FROM workbook_run_versions").run(), /workbook-evidence-immutable/u);
+  assert.throws(() => database.exec("INSERT OR REPLACE INTO workbook_run_versions SELECT id,payload_json FROM workbook_run_versions"), /workbook-evidence-immutable/u);
   assert.throws(() => database.prepare("DELETE FROM workbook_payloads WHERE digest=?").run(retained.workbookDigest), /workbook-payload-referenced/u);
 });
 
 it("refuses a run whose started version is missing and rolls the upgrade back", () => {
-  using database = predecessor();
+  using database = new DatabaseSync(":memory:");
+  initializeWorkbookPredecessor(database);
   seedSpreadsheet(database, "Roster", 1);
   const { run, columns } = carry(database, namedReference("Missing", 1));
 

@@ -41,14 +41,13 @@ export function restoreWorkbookCatalogue(database: DatabaseSync) {
     ALTER TABLE workbook_library DROP COLUMN sync_context_json`);
 }
 
-/** Recreates the catalogue layout for historical upgrade fixtures from their current content. */
 export function restoreSchema58WorkbookTables(database: DatabaseSync, reference: DatabaseSync) {
   for (const migration of SQLITE_MIGRATIONS.filter(item => item.version <= 58))
     for (const statement of migration.statements) reference.exec(statement);
   const objects = reference.prepare(`SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL
     AND (tbl_name IN ('workbook_library_history','workbook_library_snapshots') OR name='workbook_payloads_retained')
     ORDER BY CASE WHEN type='table' THEN 0 ELSE 1 END,rowid`).all();
-  database.exec("DROP TRIGGER workbook_payloads_retained");
+  database.exec("DROP TRIGGER workbook_payloads_retained; DROP TABLE workbook_run_versions");
   for (const { sql } of objects) {
     assert.equal(typeof sql, "string");
     if (typeof sql === "string") database.exec(sql);

@@ -1,4 +1,4 @@
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { applyAuthorityMigrationsAfter } from "../../../../src/backend/storage/sqlite/authority-upgrades.js";
 import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { runRecordColumns } from "../../../../src/backend/storage/sqlite/run-record-row.js";
@@ -35,12 +35,17 @@ export const originalAt = "2026-11-01T00:00:00.000Z";
 const upgradeAt = "2026-12-04T01:00:00.000Z";
 const sourceVersion = CURRENT_AUTHORITY_SCHEMA_VERSION - 1;
 
-export function predecessor() {
-  const database = new DatabaseSync(":memory:");
+export function initializeWorkbookPredecessor(database: DatabaseSync) {
   for (const migration of SQLITE_MIGRATIONS.filter(item => item.version <= sourceVersion)) {
     for (const statement of migration.statements) database.exec(statement);
   }
-  return database;
+}
+
+export function seedWorkbookRunVersion(database: DatabaseSync) {
+  return database.prepare(`INSERT INTO workbook_run_versions(id,payload_json)
+    SELECT json_array(id,'retained-fixture'),json_object('libraryId',id,'versionId','retained-fixture',
+      'workbookDigest',json_extract(payload_json,'$.workbookDigest'),'contentRevision',NULL)
+    FROM workbook_library ORDER BY id LIMIT 1`).run().changes;
 }
 
 export function workbook(libraryId: string, value: string) {

@@ -45,10 +45,8 @@ export {
   isSupportedStoppedAuthoritySchemaVersion,
   isUpgradeableAuthoritySchemaVersion,
 } from "../../../models/config/authority-schema-versions.js";
-// Callers pass a number to includes. The literal tuples stay in the schema-version module.
 export const UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS: readonly number[] = upgradeableAuthoritySchemaVersions;
 export const OPENABLE_AUTHORITY_SCHEMA_VERSIONS: readonly number[] = openableAuthoritySchemaVersions;
-/** Runs stored before this version may omit buildId. Later versions keep the strict envelope. */
 export const BUILD_ID_ENVELOPE_SCHEMA_VERSION = 22;
 export const OCR_SEARCH_TERMS_SCHEMA_VERSION = 41;
 export const ASSISTANT_PHASE_ONE_SCHEMA_VERSION = 43;
@@ -96,9 +94,7 @@ const RUN_STATE_FACTS_MIGRATION_STATEMENTS = [
 ] as const;
 export const LOG_DATABASE_CUTOVER_VERSION = LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION;
 export const RETIRED_STATE_LOG_TABLES = ["timeline_events", "debug_events"] as const;
-/** The stopped upgrade proves both log files hold every retired log row before the drop statements that follow it. */
 export const LOG_DATABASE_CUTOVER_ID = "log-database-cutover:v1";
-/** Migration 57 keeps the evidence that decides run state as `run_evidence` and drops both log tables from `state.db`. */
 const RUN_EVIDENCE_MIGRATION = deepFreeze({ version: LOG_DATABASE_CUTOVER_VERSION, statements: [
   `CREATE TABLE run_evidence (
     cursor INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
@@ -113,7 +109,6 @@ const RUN_EVIDENCE_MIGRATION = deepFreeze({ version: LOG_DATABASE_CUTOVER_VERSIO
     CHECK(kind<>'operation-confirmed' OR (run_id IS NOT NULL AND operation_id IS NOT NULL AND operation_generation>0 AND confirmed_at IS NOT NULL AND system IS NOT NULL))
   ) STRICT`,
   `INSERT INTO run_evidence SELECT * FROM timeline_events WHERE ${RUN_EVIDENCE_SQL} ORDER BY cursor`,
-  // Evidence cursors continue past every cursor the timeline issued.
   `INSERT INTO sqlite_sequence(name,seq) SELECT 'run_evidence',seq FROM sqlite_sequence
     WHERE name='timeline_events' AND NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='run_evidence')`,
   `UPDATE sqlite_sequence SET seq=max(seq,coalesce((SELECT seq FROM sqlite_sequence WHERE name='timeline_events'),0))
@@ -134,29 +129,23 @@ const RUN_EVIDENCE_MIGRATION = deepFreeze({ version: LOG_DATABASE_CUTOVER_VERSIO
     BEGIN SELECT RAISE(ABORT,'run-evidence-owner-deletion-required'); END`,
   ...changeLogTriggers("run_evidence"),
   `SELECT '${LOG_DATABASE_CUTOVER_ID}'`,
-  // Moved rows keep no timeline change entries: no reader re-validates a row of a dropped table.
   "DELETE FROM authority_changes WHERE table_name='timeline_events'",
   "DROP TABLE timeline_events",
   "DROP TABLE debug_events",
 ] });
-/** Migration 22 deletes every run approved before envelopes carried a build id, through the native run deletion. */
 export const PRE_BUILD_RUN_DELETION_ID = "pre-build-run-deletion:v1";
-/** Migration 24 drops durable worker custody; the pool holds it in memory. */
 export const WORKER_CUSTODY_SCHEMA_VERSION = 24;
-/** Tables migration 24 drops; only stopped inspection of an older source still names them. */
 export const WORKER_CUSTODY_DROPPED_TABLES = ["worker_leases", "worker_controls", "browser_sessions"] as const;
 export const isWorkerCustodyDroppedTable = (table: string): table is typeof WORKER_CUSTODY_DROPPED_TABLES[number] => (WORKER_CUSTODY_DROPPED_TABLES as readonly string[]).includes(table);
 export const WORKER_CUSTODY_CONVERSION_ID = "worker-custody-forward-conversion:v1";
 export const WORKER_CUSTODY_SCAN_ID = "worker-custody-grammar-scan:v1";
 
-/** Durable worker custody becomes in-memory pool state: leases, controls and browser rows go, slots keep ordinal, pool index and pause. */
 export const WORKER_CUSTODY_MIGRATION_STATEMENTS: readonly string[] = [
   `CREATE TEMP TABLE worker_pause_capture AS SELECT worker_id, directive='pause' AS paused FROM worker_leases lease
     WHERE lease_generation=(SELECT MAX(lease_generation) FROM worker_leases WHERE worker_id=lease.worker_id)`,
   "DROP TABLE worker_controls",
   "DROP TABLE browser_sessions",
   "DROP TABLE worker_leases",
-  // Slot children keep their rows and keys; the commit-time foreign key check proves every slot came back.
   "PRAGMA defer_foreign_keys=ON",
   `CREATE TEMP TABLE worker_slot_capture AS SELECT slot.id, slot.workflow, slot.ordinal, json_extract(slot.payload_json,'$.poolIndex') AS pool_index,
     COALESCE(pause.paused,0) AS paused, slot.retired_at, slot.created_at, slot.updated_at
@@ -183,16 +172,9 @@ BEGIN SELECT RAISE(ABORT,'worker-slot-identity-conflict'); END`,
   `SELECT '${WORKER_CUSTODY_SCAN_ID}'`,
 ];
 
-/** Migration 33 drops the never-written command row state `executing` and ties every row's state to its outcome. */
 export const COMMAND_ROW_STATE_SCHEMA_VERSION = 33;
-/** The change-log, run-reference and lookup objects migration 31 put on `commands`; dropping the table drops them. */
 const COMMANDS_CHANGE_LOG_OBJECTS = CHANGE_LOG_MIGRATION.statements
   .filter(statement => /^CREATE (?:TRIGGER commands_(?:change|run_references)_|INDEX commands_request_family_idx )/u.test(statement));
-/**
- * SQLite cannot change a CHECK in place, so the table is captured, dropped and refilled under deferred foreign keys;
- * the commit-time check proves every referenced command came back. The errored bulk children are rewritten first,
- * while the change-log triggers still record them.
- */
 export const COMMAND_ROW_STATE_MIGRATION = deepFreeze({ version: COMMAND_ROW_STATE_SCHEMA_VERSION, statements: [
   "PRAGMA defer_foreign_keys=ON",
   `UPDATE commands SET state='uncertain' WHERE state='refused'
@@ -229,12 +211,10 @@ export const COMMAND_ROW_STATE_MIGRATION = deepFreeze({ version: COMMAND_ROW_STA
   ...COMMANDS_CHANGE_LOG_OBJECTS,
 ] });
 
-/** Migration 37 indexes the dashboard and worker statements that scanned a table growing with runs. */
 export const QUERY_INDEX_SCHEMA_VERSION = 37;
 export const SCHEMA_37_QUERY_INDEXES = deepFreeze({
   checkpoints_run_idx: { on: "run_checkpoints(run_id,node_id,attempt,claim_generation)",
     serves: "a run's checkpoints in run deletion, the search index's latest node checkpoint and the stale-queue custody probe" },
-  // The run state and pause indexes are partial, so reads of terminal or unpaused runs keep their own lookups.
   runs_queued_idx: { on: "runs(created_at,id) WHERE state='queued'", serves: "the cross-workflow claim of queued runs" },
   runs_parked_gate_idx: { on: "runs(created_at,id) WHERE state='parked-gate'", serves: "runs.listParkedAtGate" },
   runs_pause_idx: { on: "runs(pause_state,created_at,id) WHERE pause_state IS NOT NULL", serves: "runs.listByPauseState" },
@@ -258,7 +238,6 @@ export const SCHEMA_37_QUERY_INDEXES = deepFreeze({
   diagnostics_retention_idx: { on: "diagnostic_snapshots(retention_kind,purge_after,id)",
     serves: "the ordinary diagnostic retention sweep, listRetentionDue and the retained-bytes total" },
 });
-/** The unique key UNIQUE(workflow,item_id,node_id,attempt,claim_generation) already serves checkpoint replay. */
 export const QUERY_INDEX_MIGRATION = deepFreeze({ version: QUERY_INDEX_SCHEMA_VERSION, statements: [
   "DROP INDEX checkpoints_replay_idx",
   ...Object.entries(SCHEMA_37_QUERY_INDEXES).map(([name, index]) => `CREATE INDEX ${name} ON ${index.on}`),
@@ -272,12 +251,10 @@ const SCHEMA_38_QUERY_INDEXES = deepFreeze({
     serves: "the command kernel's active-run check, including state drift" },
 });
 
-/** The current query indexes exercised by the store query plan test. */
 export const QUERY_INDEXES = deepFreeze({ ...SCHEMA_37_QUERY_INDEXES, ...SCHEMA_38_QUERY_INDEXES });
 
 export const ACTIVITY_CONFIRMATION_TIME_SQL = "julianday(json_extract(publication_json,'$.ledger.confirmedAt'))";
 
-/** Migration 40 indexes the lookups that scanned on an operator-sized store and the foreign keys whose parent rows are deleted. */
 export const LIST_INDEX_SCHEMA_VERSION = 40;
 export const LIST_INDEXES = deepFreeze({
   commands_child_idx: { on: "commands(parent_id) WHERE parent_id IS NOT NULL",
@@ -299,7 +276,6 @@ export const LIST_INDEXES = deepFreeze({
   receipts_failure_idx: { on: "run_receipts(failure_id)", serves: "the failure foreign key when run deletion removes a failure" },
   attachments_conversation_idx: { on: "assistant_attachments(conversation_id)", serves: "the cascade when an expired conversation is deleted" },
 });
-/** The dependency's parent run, kept in its record, becomes an indexed generated column; the record stays the source. */
 export const LIST_INDEX_MIGRATION = deepFreeze({ version: LIST_INDEX_SCHEMA_VERSION, statements: [
   "ALTER TABLE delegation_dependencies ADD COLUMN parent_run_id TEXT GENERATED ALWAYS AS (json_extract(payload_json,'$.parentRunId')) VIRTUAL",
   ...Object.entries(LIST_INDEXES).map(([name, index]) => `CREATE INDEX ${name} ON ${index.on}`),
@@ -1331,7 +1307,6 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
     ...changeLogTriggers("run_state_facts"),
   ] },
   { version: WATCH_LINK_CAPTURE_SCHEMA_VERSION, statements: WATCH_LINK_UPDATE_STATEMENTS },
-  // Existing rows are valid in the new format without rewriting their contents.
   { version: 56, statements: ["SELECT 'assistant-turn-queue-payload:v1'"] },
   RUN_EVIDENCE_MIGRATION,
   { version: 58, statements: ["SELECT 'reused-write-checkpoint-link:v1'"] },
@@ -1351,7 +1326,6 @@ export type MigrationTableName = AuthorityTableName | "explorer_overrides" | typ
   | typeof RETIRED_ASSISTANT_GRANT_TABLE | typeof RETIRED_STATE_LOG_TABLES[number] | typeof RETIRED_WORKBOOK_TABLES[number];
 
 export function migrationTableNames(version: number): readonly MigrationTableName[] {
-  // Content fingerprints hash tables in this order, so pre-custody stores keep the dropped tables where their backups hashed them.
   const registry = AuthorityTableNameSchema.options.flatMap<MigrationTableName>(name => {
     if (version >= WORKBOOK_NO_VERSIONS_MIGRATION.version) return [name];
     if (name === "workbook_library") return [name, RETIRED_WORKBOOK_TABLES[0]];
@@ -1383,7 +1357,6 @@ export function migrationTableNames(version: number): readonly MigrationTableNam
     && (version >= WORKBOOK_NO_VERSIONS_MIGRATION.version || name !== "workbook_run_versions")
     && (version >= 18 || !["workbook_library_state", "workbook_library_actions", "workbook_library_snapshots"].includes(name))
     && (version >= 13 || !["workbook_creations", "workbook_types", "workbook_operations"].includes(name)))];
-  // The retired grant table keeps its registry position (after settings) so predecessor content fingerprints are unchanged.
   if (version < 8 || version >= 29) return tables;
   const at = tables.indexOf("settings") + 1;
   return [...tables.slice(0, at), RETIRED_ASSISTANT_GRANT_TABLE, ...tables.slice(at)];

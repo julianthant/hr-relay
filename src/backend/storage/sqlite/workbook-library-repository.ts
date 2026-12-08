@@ -13,7 +13,7 @@ import { decodeSavedWorkbook, encodeSavedWorkbook, EditableWorkbookWireSchema, S
 import { WorkbookOperationRecordSchema } from "../../../models/dashboard/workbooks.js";
 import { IsoInstantSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import { parseWorkbookRow, payloadJson, stored } from "./workbook-storage-shared.js";
-import { admitsRunReferenceAuthority, collectRunWorkbookVersions, readRunWorkbookVersion } from "./workbook-library-upgrade.js";
+import { admitsRunReferenceAuthority, collectRunWorkbookVersions, readRunWorkbookVersion, validateRunWorkbookVersions } from "./workbook-library-upgrade.js";
 import { WORKBOOK_NO_VERSIONS_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { WORKBOOK_NO_VERSIONS_MIGRATION } from "./workbook-migrations.js";
 const WorkbookDigestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
@@ -217,7 +217,6 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps): Workboo
       return previous.record;
     }
     const record = fromRow(readSaved, row);
-    // Date setters can still change a frozen Date's time value.
     const frozen = deepFreeze({ ...record, workbook: { ...record.workbook,
       sheets: record.workbook.sheets.map(sheet => ({ ...sheet, rows: sheet.rows.map(row => ({ ...row,
         cells: row.cells.map(cell => {
@@ -680,7 +679,7 @@ export function validateWorkbookLibrary(database: DatabaseSync, options: Readonl
       count += validateWorkbookCatalogue(database, state, layout);
     }
   }
-  return count;
+  return count + (layout.current ? validateRunWorkbookVersions(database) : 0);
 }
 
 function validatePreMasterHistory(database: DatabaseSync, records: SavedWorkbook[], readSaved: SavedWorkbookReader) {

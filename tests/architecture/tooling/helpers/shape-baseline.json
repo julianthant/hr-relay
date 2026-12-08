@@ -278,7 +278,7 @@
     "src/backend/transports/http/subscriptions/stream-outbox.ts": 1,
     "src/backend/transports/http/subscriptions/stream-snapshot.ts": 1,
     "src/backend/workbooks/master-changes.ts": 3,
-    "src/backend/workbooks/workbook-library-service.ts": 2,
+    "src/backend/workbooks/workbook-library-service.ts": 1,
     "src/dashboard/app/commands/command-dispatch.ts": 2,
     "src/dashboard/app/commands/command-executor.ts": 4,
     "src/dashboard/app/commands/command-outcome.ts": 2,
