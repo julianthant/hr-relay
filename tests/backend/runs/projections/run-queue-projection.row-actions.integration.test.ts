@@ -46,7 +46,7 @@ it("serves Resume in a paused run's footer with its current revision", async () 
   queuedEventOf(w, { seed: 1, descriptor: personLookupDescriptor });
   const run = w.authority.getRun(uuidOf(1));
   assert.ok(run);
-  w.authority.put({ ...run, version: PositiveIntSchema.parse(7), pause: RunPauseSchema.parse({ state: "paused", commandId: uuidOf(90),
+  w.authority.put({ ...run, version: PositiveIntSchema.parse(7), pause: RunPauseSchema.parse({ origin: "operator", state: "paused", commandId: uuidOf(90),
     requestedAt: instantOffsetOf(0), pausedAt: instantOffsetOf(0) }) });
   w.projection.rebuildFromTimeline();
   const row = w.projection.queueSurface(uuidOf(1));

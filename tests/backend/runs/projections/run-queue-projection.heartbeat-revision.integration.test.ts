@@ -45,7 +45,7 @@ const member = (version: number) => runRecordOf({ seed: 2, parentSeed: 1, shape:
 it.each([
   ["a claimed standalone run", (version: number) => claimedLookup(5, version)],
   ["a claimed run with a pause requested", (version: number) => RunRecordSchema.parse({ ...claimedLookup(6, version),
-    pause: { state: "requested", commandId: uuidOf(40), requestedAt: instantOffsetOf(0, 100) } })],
+    pause: { origin: "operator", state: "requested", commandId: uuidOf(40), requestedAt: instantOffsetOf(0, 100) } })],
   ["a parked write", (version: number) => runRecordOf({ seed: 7, version, descriptor: personLookupDescriptor,
     lifecycle: { state: "parked-write", writeIntentId: uuidOf(91), intentGeneration: 1, parkedAt: instantOffsetOf(0),
       code: "unknown", message: "Check whether the change was saved." } })],

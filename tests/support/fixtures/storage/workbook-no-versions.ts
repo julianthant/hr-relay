@@ -4,7 +4,7 @@ import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrat
 import { runRecordColumns } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { payloadJson } from "../../../../src/backend/storage/sqlite/workbook-storage-shared.js";
 import { WORKBOOK_NO_VERSIONS_SCHEMA_VERSION } from "../../../../src/models/config/authority-schema-versions.js";
-import { RunStateSchema, type RunRecord } from "../../../../src/models/run/record.js";
+import { RunRecordBeforePauseOriginSchema, RunStateSchema, type PredecessorRunRecord } from "../../../../src/models/run/record.js";
 import { CONFIG_SNAPSHOT } from "../phase1c-contract-fixtures.js";
 import { HISTORICAL_WORKBOOK_SCHEMA_HASHES, RunWorkbookNamedAllRowsReferenceSchema, RunWorkbookNamedReferenceSchema, RunWorkbookSelectedRowReferenceSchema } from "../../../../src/models/dashboard/workbooks-historical.js";
 import { sequentialIdFactory, WORKER_ID } from "../phase1f-run-fixtures.js";
@@ -119,10 +119,10 @@ export function namedReference(libraryId: string, index: number, kind: "namedKey
   return { schemaHash, value: RunWorkbookNamedReferenceSchema.parse({ request: { ...request, keys: [key] }, snapshot }) };
 }
 
-export function insertRun(database: DatabaseSync, run: RunRecord) {
+export function insertRun(database: DatabaseSync, run: PredecessorRunRecord) {
   database.prepare("INSERT OR IGNORE INTO settings_snapshots(id,revision,fingerprint,payload_json,captured_at) VALUES(?,?,?,?,?)")
     .run(CONFIG_SNAPSHOT.configSnapshotId, CONFIG_SNAPSHOT.revision, CONFIG_SNAPSHOT.fingerprint, JSON.stringify(CONFIG_SNAPSHOT), CONFIG_SNAPSHOT.capturedAt);
-  const columns = runRecordColumns(run), names = Object.keys(columns);
+  const columns = runRecordColumns(run, RunRecordBeforePauseOriginSchema), names = Object.keys(columns);
   database.prepare(`INSERT INTO runs(${names.join(",")}) VALUES(${names.map(() => "?").join(",")})`).run(...Object.values(columns));
   return columns;
 }

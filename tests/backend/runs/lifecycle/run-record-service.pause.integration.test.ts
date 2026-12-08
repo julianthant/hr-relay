@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
-import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { requireLifecycleApplied, resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { runClaim } from "../../../../src/models/run/record.js";
 import { deriveWriteBindingProofDigest } from "../../../../src/rules/write-safety/write-safety.js";
 import { WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -17,6 +17,7 @@ it("persists queued pause, excludes claims, replays exactly, and resumes only by
   const request = { commandId: randomUUID(), runId: run.envelope.runId, expectedVersion: run.version };
   const paused = requireLifecycleApplied(f.service.pause(request));
   assert.equal(paused.pause?.state, "paused");
+  assert.equal(paused.pause?.origin, "operator");
   assert.equal(paused.lifecycle.state, "queued");
   assert.equal(runClaim(paused), undefined);
   assert.deepEqual(requireLifecycleApplied(f.service.pause(request)), paused);
@@ -29,6 +30,30 @@ it("persists queued pause, excludes claims, replays exactly, and resumes only by
   assert.equal(Object.hasOwn(persisted, "pause"), false);
   assert.equal(resumed.envelope.continuation?.sources[0]?.runId, run.envelope.runId);
   assert.equal(resumed.version, paused.version + 1);
+});
+
+it.each(["shutdown", "sign-out", "operator"] as const)("applies the startup Resume policy once for a %s pause", async origin => {
+  const f = await world.fixture();
+  const run = world.created(f.service, { ...f.request, dryRun: true });
+  const { runId } = run.envelope;
+  const paused = requireLifecycleApplied(f.service.pause({ commandId: randomUUID(), runId, expectedVersion: run.version, origin }));
+  resumeSystemPausedRuns(f.database, f.service);
+  const started = f.database.authority.runs.get(runId); assert.ok(started);
+  const audit = f.database.authority.lifecycleJournal.findRunResume(runId);
+  if (origin === "operator") {
+    assert.deepEqual(started, paused);
+    assert.equal(audit, undefined);
+  } else {
+    assert.equal(started.pause, undefined);
+    assert.equal(started.lifecycle.state, "queued");
+    assert.equal(started.envelope.dryRun, true);
+    assert.equal(started.version, paused.version + 1);
+    assert.equal(audit?.result.kind, "run");
+    assert.equal(audit?.request.operation, "resume");
+  }
+  resumeSystemPausedRuns(f.database, f.service);
+  assert.deepEqual(f.database.authority.runs.get(runId), started);
+  assert.deepEqual(f.database.authority.lifecycleJournal.findRunResume(runId), audit);
 });
 
 it("requests running pause and accepts only the real kebab-case worker claim at its boundary", async () => {
@@ -63,7 +88,6 @@ it("withdraws a requested pause on Resume and keeps the claim and envelope of th
   assert.deepEqual(resumed.envelope, pausing.envelope);
   assert.equal(resumed.version, pausing.version + 1);
   assert.deepEqual(f.database.authority.runs.get(resumed.envelope.runId), resumed);
-  // The journal records the withdrawal as a pause change, never as a Resume, and a replay reads it back as stored.
   const journaled = f.database.authority.lifecycleJournal.getCommand(withdrawal.commandId);
   assert.ok(journaled !== undefined && "kind" in journaled && journaled.kind === "run-lifecycle");
   assert.equal(journaled.operation, "pause");

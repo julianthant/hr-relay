@@ -137,7 +137,7 @@ function dispatchActive(
         requireStoredRunWorkflow(dependencies, request, run);
         const next = lifecycleRun(request, dependencies.lifecycle.pause({
           commandId: applicationPauseCommandId(repositories, request, run),
-          runId: run.envelope.runId, expectedVersion: run.version,
+          runId: run.envelope.runId, expectedVersion: run.version, ...(request.type === "pause-all-and-quit" ? { origin: "shutdown" } : {}),
         }));
         changes.push({ target: runTarget(run.envelope.runId), before: run.version, after: next.version });
       }

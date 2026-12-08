@@ -7,7 +7,6 @@ import { z } from "zod";
 import { CHANGE_LOG_SCHEMA_VERSION, RunReferenceSourceSchema, currentRowKey, expectedRunReferences } from "./authority-change-log.js";
 import { AuthorityTableNameSchema, RUN_REFERENCES_TABLE, type AuthorityTableName } from "../../../models/config/authority.js";
 import { AssistantActionRecordSchema,AssistantChatRecordSchema } from "../../../models/profiles/assistant-authorization.js";
-import { PredecessorRunRecordSchema } from "../../../models/run/record.js";
 import { RunResultRecordSchema } from "../../../models/run/result.js";
 import { deriveBulkChildCommand } from "../../../rules/commands/command-groups.js";
 import { BulkParentCommandRecordSchema } from "../../../rules/commands/commands.js";
@@ -35,14 +34,13 @@ import { assistantAttachmentFromRow } from "./assistant-attachments.js";
 import { assertAssistantChainStepOwners } from "./assistant-chains.js";
 import { ASSISTANT_RUN_WATCHES_SCHEMA_VERSION } from "./assistant-run-watches.js";
 import { assistantRunWatchPart } from "../../../models/dashboard/assistant.js";
-import { ASSISTANT_HISTORY_PAYLOAD_SCHEMA_VERSION, ASSISTANT_PHASE_ONE_SCHEMA_VERSION, BUILD_ID_ENVELOPE_SCHEMA_VERSION, COMMAND_ROW_STATE_SCHEMA_VERSION, CURRENT_AUTHORITY_SCHEMA_VERSION, type MigrationTableName, type RETIRED_STATE_LOG_TABLES, WORKER_CUSTODY_SCHEMA_VERSION, isWorkerCustodyDroppedTable, migrationTableNames } from "./migrations.js";
+import { ASSISTANT_HISTORY_PAYLOAD_SCHEMA_VERSION, ASSISTANT_PHASE_ONE_SCHEMA_VERSION, COMMAND_ROW_STATE_SCHEMA_VERSION, CURRENT_AUTHORITY_SCHEMA_VERSION, type MigrationTableName, type RETIRED_STATE_LOG_TABLES, WORKER_CUSTODY_SCHEMA_VERSION, isWorkerCustodyDroppedTable, migrationTableNames } from "./migrations.js";
 import { AUTHORITY_RECORD_SCHEMA_REGISTRY } from "./storage-records.js";
 import { assertRunStateFactOwner, runStateFactFromRow } from "./run-state-facts.js";
 import { readIntPragma, CountRowSchema, errorMessage, readMetaRow } from "./authority-connection.js";
 import { authorityIntegrityError } from "./authority-errors.js";
 import { type StoredReaders, PREDECESSOR_CUSTODY_READERS, CURRENT_READERS, inspectionRunReader, readTimelineRun, assertTimelineOwner, assertTerminalEvidenceOwner, assertRefreshedReceiptSettlement, authenticateStoredWriteResolution, assertConfirmationPublication, authenticateStoredResolutionAudit } from "./authority-run-evidence.js";
 
-/** A confirmed Pause all and quit of the bound runtime generation (`held`) that no application-admission release names; binds the generation twice. */
 export function unreleasedQuitHoldSql(indexed = false): string { return `held.family='application'
   ${indexed ? "AND json_extract(held.request_json,'$.family')='application'" : ""}
   AND json_extract(held.request_json,'$.type')='pause-all-and-quit'
@@ -54,7 +52,6 @@ export function unreleasedQuitHoldSql(indexed = false): string { return `held.fa
     AND json_extract(release.request_json,'$.request.releases')=held.id
     ${indexed ? "AND json_extract(release.request_json,'$.family') IS NULL" : ""})`; }
 
-/** Each invariant declares the key kind it is grouped by; `scoped` limits it to the rows of the given keys, bound as one JSON array. */
 export function invariantQueries(schemaVersion = CURRENT_AUTHORITY_SCHEMA_VERSION, scoped = false) {
   const only = (column: string) => scoped ? `${column} IN (SELECT value FROM json_each(?))` : "1";
   return Object.freeze([
@@ -163,7 +160,6 @@ export function invariantQueries(schemaVersion = CURRENT_AUTHORITY_SCHEMA_VERSIO
     `,
   },
 {
-    // Check one-active-run ownership before claiming; a second active row is a loop defect.
     name: "worker-owns-at-most-one-active-run", scope: "worker",
     sql: `
       SELECT count(*) AS count FROM (
@@ -222,9 +218,7 @@ export function invariantQueries(schemaVersion = CURRENT_AUTHORITY_SCHEMA_VERSIO
   }
 ] as const); }
 
-/** The keys an invariant check is limited to, by the kind each invariant is grouped by; omitted, every row is checked. */
 type InvariantScope = Readonly<{ run: ReadonlySet<string>; worker: ReadonlySet<string>; snapshot: ReadonlySet<string>; intent: ReadonlySet<string>;
-  /** Commands whose group links are re-derived: changed commands, and the children of changed parents. */
   command: ReadonlySet<string> }>;
 
 export function invariantViolations(database: DatabaseSync, scope?: InvariantScope): readonly string[] {
@@ -237,11 +231,6 @@ export function invariantViolations(database: DatabaseSync, scope?: InvariantSco
   return [...violations, ...commandGroupLinkViolations(database, scope)];
 }
 
-/**
- * Validate both declared links and missing links from each immutable parent selection; `scope` limits the links checked to its
- * commands. A child's request names the run its parent targets, so the parents that could claim a scoped command are the bulk
- * parents referencing a scoped run, and the scope's runs include every run a scoped command referenced before or after.
- */
 function commandGroupLinkViolations(database: DatabaseSync, scope?: Readonly<{ command: ReadonlySet<string>; run: ReadonlySet<string> }>): readonly string[] {
   if (scope?.command.size === 0) return [];
   const commands = scope?.command;
@@ -282,7 +271,6 @@ export function nativeTableKey(table: MigrationTableName, database: DatabaseSync
   return current.success ? currentRowKey(current.data).join(",") : "id";
 }
 
-/** What validating one stored row needs: the store, its schema's readers and the row conversions of the schemas above it. */
 type StoredRowContext = Readonly<{ database: DatabaseSync; read: StoredReaders; expectedSchemaVersion: number; predecessorCustody: boolean;
   convertPreferences: (table: string, row: unknown) => unknown; commandOutcomeInSnapshot?: StatementSync;
   timelineOwnerInSnapshot?: (id: string) => ReturnType<typeof readTimelineRun> }>;
@@ -302,7 +290,6 @@ export function storedRowContext(database: DatabaseSync, expectedSchemaVersion: 
   return { database, read, expectedSchemaVersion, predecessorCustody, convertPreferences };
 }
 
-/** Tables validated as a whole family (workbooks) or by a conversion (retired and custody-dropped tables), never row by row. */
 type RowValidatedTable = AuthorityTableName | typeof RETIRED_STATE_LOG_TABLES[number];
 
 export function validatedRowByRow(table: MigrationTableName): table is RowValidatedTable {
@@ -313,10 +300,8 @@ export function validateAuthorityRecordSchemas(database: DatabaseSync, validateS
   workbookPayloads = true, fingerprint?: Readonly<{ table(name: string): void; row(row: Record<string, unknown>): void }>): number {
   return withoutNativeRecordReadMemo(() => {
     const readers = storedRowContext(database, expectedSchemaVersion);
-    // The full current-schema scan validates every command, including the binding between its request and outcome.
     const commandOutcomeInSnapshot = database.isTransaction && expectedSchemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION
       ? database.prepare("SELECT outcome_json FROM commands WHERE id=?") : undefined;
-    // All timeline owners are read and strictly parsed against this scan's SQLite snapshot.
     const owners = new Map<string, ReturnType<StoredReaders["run"]>>();
     const timelineOwnerInSnapshot = !database.isTransaction ? undefined : (id: string) => {
       const prior = owners.get(id);
@@ -345,19 +330,16 @@ export function validateAuthorityRecordSchemas(database: DatabaseSync, validateS
   });
 }
 
-/** `payloadDigests` limits the workbook payload check to those rows; omitted, every payload is checked. */
 export function validateAuthorityFamilies(context: StoredRowContext, workbookPayloads = true, families: ReadonlySet<AuthorityFamily> = ALL_AUTHORITY_FAMILIES,
   payloadDigests?: ReadonlySet<string>): number {
   const { database, expectedSchemaVersion, convertPreferences } = context;
   let validated = 0;
   if (families.has("workbook") && workbookPayloads && expectedSchemaVersion >= 4) validated += validateWorkbookLibrary(database, { version: expectedSchemaVersion, payloadDigests });
-  // Below schema 27 the stored effort is converted only by the upgrade; the upgraded copy is inspected again at the current version.
   if (families.has("assistant-preference") && expectedSchemaVersion >= ASSISTANT_EFFORT_SCALE_VERSION) createAssistantModelPreferenceRepository({ database, read: work => work(), mutate: () => { throw new Error("assistant-preference-readonly"); } }).get();
   if (families.has("settings")) try{readAppSettings(database, convertPreferences);}catch(error){throw new Error(`authority table settings failed native record validation: ${errorMessage(error)}`,{cause:error});}
   return validated;
 }
 
-/** Validates one stored row exactly as the whole-store check does. */
 export function validateStoredRow(context: StoredRowContext, table: RowValidatedTable, raw: Record<string, unknown>): void {
   const { database, read, expectedSchemaVersion, predecessorCustody, convertPreferences } = context;
       try {
@@ -467,7 +449,7 @@ export function validateStoredRow(context: StoredRowContext, table: RowValidated
             const chat = AssistantChatRecordSchema.parse(nativeOrdinaryRecordFromRow("assistant_chats", rawChat));
             if (chat.profileId !== action.binding.profileId || chat.epoch !== action.binding.accountSessionEpoch) throw authorityIntegrityError("assistant-action-chat-mismatch");
           }
-          if (table === "run_results") assertTerminalEvidenceOwner(database,RunResultRecordSchema.parse(record),read,expectedSchemaVersion >= 20 ? expectedSchemaVersion < BUILD_ID_ENVELOPE_SCHEMA_VERSION ? runSettlementContext(raw, PredecessorRunRecordSchema) : runSettlementContext(raw) : undefined, new Set(), expectedSchemaVersion);
+          if (table === "run_results") assertTerminalEvidenceOwner(database,RunResultRecordSchema.parse(record),read,expectedSchemaVersion >= 20 ? runSettlementContext(raw, expectedSchemaVersion) : undefined, new Set(), expectedSchemaVersion);
           if (table === "run_receipts" && expectedSchemaVersion >= 20) assertRefreshedReceiptSettlement(database,RunEvidenceReceiptSchema.parse(record),raw,expectedSchemaVersion);
           if (table === "write_intents") { authenticateStoredWriteResolution(database,record,read); assertConfirmationPublication(database,z.object({writeIntentId:z.string()}).parse(record).writeIntentId,read); }
           if (table === "command_audits") {
@@ -495,9 +477,7 @@ export type StoredRow = Record<string, unknown>;
 
 const ReferenceRowsSchema = z.array(z.object({ run_id: z.string(), table_name: z.string(), row_key: z.string() }));
 
-/** Every stored link must equal the set the source rows imply. */
 export function assertRunReferences(database: DatabaseSync): void {
-  // Each side is a subquery: a bare `a EXCEPT b UNION c` groups as `(a EXCEPT b) UNION c`.
   const expected = `SELECT * FROM (${RunReferenceSourceSchema.options.map(table => expectedRunReferences(table)).join(" UNION ")})`;
   const stored = `SELECT * FROM (SELECT run_id,table_name,row_key FROM ${RUN_REFERENCES_TABLE})`;
   const differing = ReferenceRowsSchema.parse(database.prepare(`SELECT * FROM (${stored} EXCEPT ${expected}) UNION ALL SELECT * FROM (${expected} EXCEPT ${stored}) LIMIT 1`).all());
