@@ -6,7 +6,7 @@ import { payloadJson } from "../../../../src/backend/storage/sqlite/workbook-sto
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/models/config/authority-schema-versions.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import { CONFIG_SNAPSHOT } from "../phase1c-contract-fixtures.js";
-import { HISTORICAL_WORKBOOK_SCHEMA_HASHES, RunWorkbookNamedReferenceSchema } from "../../../../src/models/dashboard/workbooks-historical.js";
+import { HISTORICAL_WORKBOOK_SCHEMA_HASHES, RunWorkbookNamedAllRowsReferenceSchema, RunWorkbookNamedReferenceSchema, RunWorkbookSelectedRowReferenceSchema } from "../../../../src/models/dashboard/workbooks-historical.js";
 import { sequentialIdFactory } from "../phase1f-run-fixtures.js";
 import type { EditableWorkbookWire } from "../../../../src/models/dashboard/workbooks.js";
 
@@ -50,8 +50,11 @@ export function seedWorkbookRunVersion(database: DatabaseSync) {
 
 export function workbook(libraryId: string, value: string) {
   return { name: libraryId, libraryId, themes: [], hasFormulas: false, sheets: [{ id: "sheet", name: "People",
-    width: 1, hidden: [], rows: [{ id: "header", cells: [{ value: "Code" }] }, { id: "row", cells: [{ value }] }],
-    columnBindings: [{ id: "code", sourceColumn: 0, sourceHeader: "Code", fieldId: "roster.code", basis: "header" as const }],
+    width: 2, hidden: [], rows: [{ id: "header", cells: [{ value: "Code" }, { value: "Status" }] }, { id: "row", cells: [{ value }, { value: null }] }],
+    columnBindings: [
+      { id: "code", sourceColumn: 0, sourceHeader: "Code", fieldId: "roster.code", basis: "header" as const },
+      { id: "status", sourceColumn: 1, sourceHeader: "Status", fieldId: "roster.status", basis: "header" as const },
+    ],
   }] };
 }
 
@@ -86,14 +89,18 @@ export function upgrade(database: DatabaseSync) {
   }
 }
 
-export function namedReference(libraryId: string, index: number) {
+export function namedReference(libraryId: string, index: number, kind: "namedKeyed" | "namedAll" | "selectedRow" = "namedKeyed") {
   const versionId = `pick-${index}`, key = `${libraryId}-${["initial", "reviewed", "exported"][index]}`;
-  return { schemaHash: HISTORICAL_WORKBOOK_SCHEMA_HASHES.namedKeyed, value: RunWorkbookNamedReferenceSchema.parse({
-    request: { typeId: "roster", libraryId, versionId, keys: [key], fields: ["roster.code"] },
-    snapshot: { libraryId, version: 1, versionId, versionName: `Review ${index + 1}`, worksheets: [{ sheetId: "sheet", name: "People" }],
-      type: { id: "roster", name: "Roster", keyFieldId: "roster.code", fields: ["roster.code"], defaultWorkbookId: libraryId },
-      rows: [{ key, state: "matched", matches: [{ sheetId: "sheet", rowId: "row", values: { "roster.code": key } }] }] },
-  }) };
+  const fields = ["roster.code", "roster.status"];
+  const request = { typeId: "roster", libraryId, versionId, fields };
+  const selectedRow = { sheetId: "sheet", rowId: "row" };
+  const snapshot = { libraryId, version: 1, versionId, versionName: `Review ${index + 1}`, worksheets: [{ sheetId: "sheet", name: "People" }],
+    type: { id: "roster", name: "Roster", keyFieldId: "roster.code", fields, defaultWorkbookId: libraryId },
+    rows: [{ key, state: "matched", matches: [{ ...selectedRow, values: { "roster.code": key, "roster.status": null } }] }] };
+  const schemaHash = HISTORICAL_WORKBOOK_SCHEMA_HASHES[kind];
+  if (kind === "namedAll") return { schemaHash, value: RunWorkbookNamedAllRowsReferenceSchema.parse({ request: { ...request, mode: "all", expectedVersion: 1 }, snapshot }) };
+  if (kind === "selectedRow") return { schemaHash, value: RunWorkbookSelectedRowReferenceSchema.parse({ request: { ...request, keys: [key], selectedRow }, snapshot }) };
+  return { schemaHash, value: RunWorkbookNamedReferenceSchema.parse({ request: { ...request, keys: [key] }, snapshot }) };
 }
 
 export function insertRun(database: DatabaseSync, run: RunRecord) {

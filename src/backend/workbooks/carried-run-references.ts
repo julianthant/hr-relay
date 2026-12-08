@@ -19,7 +19,7 @@ function carriedReference(repository: WorkbookLibraryRepository, bound: SchemaBo
   if (versionId === undefined || "mode" in request || worksheet === undefined || snapshot.worksheets.length !== 1)
     throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
   const retained = repository.runVersion(snapshot.libraryId, versionId);
-  if (retained === undefined) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
+  if (retained === undefined) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
   const { typeId, keys, fields, selectedRow } = request;
   const reference = RunWorkbookReferenceSchema.safeParse({ snapshot, request: { typeId, libraryId: snapshot.libraryId, sheetId: worksheet.sheetId,
     expectedVersion: snapshot.version, keys, fields, ...selectedRow === undefined ? {} : { selectedRow } } });

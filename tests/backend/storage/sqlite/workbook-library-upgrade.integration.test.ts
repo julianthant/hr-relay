@@ -5,7 +5,7 @@ import { z } from "zod";
 import { createWorkbookLibraryRepository } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
 import { admitsRunReferenceAuthority } from "../../../../src/backend/storage/sqlite/workbook-library-upgrade.js";
 import { liveRunWorkbookReference, readRetainedWorkbookReference } from "../../../../src/backend/workbooks/carried-run-references.js";
-import { WorkbookOperationSchema } from "../../../../src/models/dashboard/workbooks.js";
+import { parseRunWorkbookReference, WorkbookOperationSchema } from "../../../../src/models/dashboard/workbooks.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { initializeWorkbookPredecessor, insertRun, namedReference, seedSpreadsheet, upgrade } from "../../../support/fixtures/storage/workbook-no-versions.js";
@@ -43,10 +43,35 @@ it.each(lifecycles)("carries a $label run that started on an unselected version 
   const repository = repositoryOf(database);
   const read = readRetainedWorkbookReference(repository, reference, { typeId: "roster", keys: ["Roster-reviewed"] });
   assert.deepEqual(read.reference.snapshot.rows, [{ key: "Roster-reviewed", state: "matched",
-    matches: [{ sheetId: "sheet", rowId: "row", values: [{ fieldId: "roster.code", value: "Roster-reviewed" }] }] }]);
+    matches: [{ sheetId: "sheet", rowId: "row", values: [{ fieldId: "roster.code", value: "Roster-reviewed" }, { fieldId: "roster.status", value: null }] }] }]);
   assert.equal(repository.read("Roster")?.workbook.sheets[0].rows[1].cells[0].value, "Roster-exported");
   assert.deepEqual(retainedRows(database).map(({ versionId, contentRevision }) => ({ versionId, contentRevision })), [{ versionId: "pick-1", contentRevision: null }]);
   assert.throws(() => liveRunWorkbookReference(repository, reference), { code: "WORKBOOK_VERSION_CONFLICT" });
+});
+
+it.each(["selectedRow", "namedAll"] as const)("carries a %s reference and its exact workbook content", kind => {
+  using database = new DatabaseSync(":memory:");
+  initializeWorkbookPredecessor(database);
+  seedSpreadsheet(database, "Roster", 2);
+  const reference = namedReference("Roster", 1, kind);
+  const { run, columns } = carry(database, reference);
+
+  upgrade(database);
+
+  const stored = JSON.parse(String(lifecycleOf(database, run.envelope.runId)));
+  assert.equal(lifecycleOf(database, run.envelope.runId), columns.lifecycle_json);
+  const repository = repositoryOf(database);
+  assert.equal(repository.runVersion("Roster", "pick-1")?.workbook.sheets[0].rows[1].cells[0].value, "Roster-reviewed");
+  const [bound] = RunRecordSchema.parse(stored).input.workbookReferences ?? [];
+  assert.ok(bound);
+  const { snapshot } = parseRunWorkbookReference(bound);
+  assert.deepEqual(snapshot.rows, [{ key: "Roster-reviewed", state: "matched",
+    matches: [{ sheetId: "sheet", rowId: "row", values: { "roster.code": "Roster-reviewed", "roster.status": null } }] }]);
+  if (kind === "selectedRow") {
+    const result = readRetainedWorkbookReference(repository, bound, { typeId: "roster", keys: ["Roster-reviewed"] });
+    assert.deepEqual(result.reference.snapshot.rows[0]?.matches[0]?.values,
+      [{ fieldId: "roster.code", value: "Roster-reviewed" }, { fieldId: "roster.status", value: null }]);
+  }
 });
 
 it("pins a run on the selected version to the promoted revision and admits its writes only there", () => {
@@ -58,17 +83,24 @@ it("pins a run on the selected version to the promoted revision and admits its w
 
   upgrade(database);
 
-  const repository = repositoryOf(database), revision = repository.read("Roster")?.version;
+  const repository = createWorkbookLibraryRepository({ database, read: work => work(), mutate: work => work().result });
+  const revision = repository.read("Roster")?.version;
   assert.ok(revision !== undefined);
   assert.deepEqual(retainedRows(database).map(({ contentRevision }) => contentRevision), [revision]);
   assert.equal(liveRunWorkbookReference(repository, reference).current.version, revision);
-  const write = (expectedVersion: number) => WorkbookOperationSchema.parse({ operationId: "8d7c7a41-5e1f-4d43-9f0e-0b0d6f3a2c12", at,
+  const write = (expectedVersion: number) => WorkbookOperationSchema.parse({ operationId: "8d7c7a41-5e1f-4d43-9f0e-0b0d6f3a2c12", at: "2026-12-05T01:00:00.000Z",
     source: { kind: "run-reference", runId: QUEUED_RUN.envelope.runId, referenceDigest: "a".repeat(64),
-      authority: { versionId: "pick-1", sheetId: "sheet", keyFieldId: "roster.code", requiredFields: ["roster.code"], writableFields: ["roster.code"] } },
-    change: { kind: "patch", key: "Roster-reviewed", values: { "roster.code": "Roster-reviewed" }, expectedVersion,
+      authority: { versionId: "pick-1", sheetId: "sheet", keyFieldId: "roster.code", requiredFields: ["roster.code", "roster.status"], writableFields: ["roster.status"] } },
+    change: { kind: "patch", key: "Roster-reviewed", values: { "roster.status": "Filed" }, expectedVersion,
       selection: { sheetId: "sheet", rowId: "row", expectedVersion } } });
   assert.equal(admitsRunReferenceAuthority(database, "Roster", write(revision)), true);
   assert.equal(admitsRunReferenceAuthority(database, "Roster", write(revision + 1)), false);
+  const receipt = repository.operation("Roster", write(revision));
+  assert.equal(receipt.state, "applied");
+  assert.equal(repository.read("Roster")?.version, revision + 1);
+  assert.equal(repository.read("Roster")?.workbook.sheets[0].rows[1].cells[1].value, "Filed");
+  assert.equal(repository.runVersion("Roster", "pick-1")?.workbook.sheets[0].rows[1].cells[1].value, null);
+  assert.throws(() => liveRunWorkbookReference(repository, reference), { code: "WORKBOOK_VERSION_CONFLICT" });
 });
 
 it("keeps the retained copy and its workbook payload immutable", () => {
@@ -85,6 +117,18 @@ it("keeps the retained copy and its workbook payload immutable", () => {
   assert.throws(() => database.prepare("DELETE FROM workbook_run_versions").run(), /workbook-evidence-immutable/u);
   assert.throws(() => database.exec("INSERT OR REPLACE INTO workbook_run_versions SELECT id,payload_json FROM workbook_run_versions"), /workbook-evidence-immutable/u);
   assert.throws(() => database.prepare("DELETE FROM workbook_payloads WHERE digest=?").run(retained.workbookDigest), /workbook-payload-referenced/u);
+});
+
+it("refuses a missing carried row as corrupt storage", () => {
+  using database = new DatabaseSync(":memory:");
+  initializeWorkbookPredecessor(database);
+  seedSpreadsheet(database, "Roster", 2);
+  const reference = namedReference("Roster", 1);
+  upgrade(database);
+  carry(database, reference);
+
+  assert.throws(() => readRetainedWorkbookReference(repositoryOf(database), reference, { typeId: "roster", keys: ["Roster-reviewed"] }),
+    { code: "WORKBOOK_STORAGE_CORRUPT" });
 });
 
 it("refuses a run whose started version is missing and rolls the upgrade back", () => {
