@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { it } from "vitest";
+import { it, vi } from "vitest";
 import { runDetailLane } from "../../../../../src/backend/app/composition/dashboard/run-detail.js";
 import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run-queued-span.js";
+import { RunRecordService } from "../../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { openLogDatabases } from "../../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { prepareReadLaneStart, readLaneLogSources } from "../../../../../src/backend/storage/sqlite/read-lane-admission.js";
@@ -29,8 +30,7 @@ it("opens Run Detail by reading timeline pages for its run alone", async () => {
     const logSources = readLaneLogSources(start, 500, resource => sources.push(resource));
     const timeline = logSources.timeline();
     const requestedRuns: (string | undefined)[] = [];
-    const { runId } = original.envelope;
-    const reply = runDetailLane.run({
+    const read = (runId: typeof original.envelope.runId) => runDetailLane.run({
       start, native: database, history: database, nowMs: clock.nowMs(),
       processFacts: { operatorName: "Fixture operator", workers: [] },
       snapshotAt() {},
@@ -40,12 +40,21 @@ it("opens Run Detail by reading timeline pages for its run alone", async () => {
         return timeline.page(request);
       } }) },
     }, { kind: "detail", runId, captures: { state: "absent", reason: "no captures" } });
+    const { runId } = original.envelope;
+    const reply = read(runId);
 
     assert.equal(reply.state, "served");
     if (reply.state !== "served") assert.fail("Run Detail refused");
     assert.equal(RunDetailWireSchema.parse(JSON.parse(reply.body)).runId, runId);
     assert.ok(requestedRuns.length > 0);
     assert.deepEqual([...new Set(requestedRuns)], [runId]);
+
+    requestedRuns.length = 0;
+    const listing = vi.spyOn(RunRecordService.prototype, "list");
+    assert.equal(read(peer.envelope.runId).state, "served");
+    assert.equal(listing.mock.calls.length, 0);
+    assert.deepEqual([...new Set(requestedRuns)], [peer.envelope.runId]);
+    listing.mockRestore();
   } finally {
     for (const source of sources) source.close();
     store.close();
