@@ -132,7 +132,7 @@ it("applies spreadsheet and settings edits in the accepted turn, keeps values lo
       assert.equal(db.authority.assistantAppliedEdits.list(since).length, ++applied);
     }
     say(`total ${String(Math.round(performance.now() - began))}ms`);
-    for (let at = 0; at < marks.length && at < 120; at += 30) say(marks.slice(at, at + 30).join(" "));
+    for (let at = 0; at < marks.length && at < 60; at += 30) say(marks.slice(at, at + 30).join(" "));
     const { profile } = await inspector.post("Profiler.stop");
     const self = new Map<number, number>();
     profile.samples?.forEach((id, i) => self.set(id, (self.get(id) ?? 0) + (profile.timeDeltas?.[i] ?? 0)));
@@ -143,6 +143,19 @@ it("applies spreadsheet and settings edits in the accepted turn, keeps values lo
     }
     const top = [...totals].sort((a, b) => b[1] - a[1]).slice(0, 15).map(([key, us]) => `${key}=${String(Math.round(us / 1000))}`);
     for (let at = 0; at < top.length; at += 5) say(top.slice(at, at + 5).join(" "));
+    const parents = new Map<number, number>(), nodes = new Map(profile.nodes.map(node => [node.id, node]));
+    for (const node of profile.nodes) for (const child of node.children ?? []) parents.set(child, node.id);
+    const chains = new Map<string, number>();
+    for (const [id, us] of self) {
+      if (!nodes.get(id)?.callFrame.functionName.startsWith("lstat")) continue;
+      const chain: string[] = [];
+      for (let at: number | undefined = id; at !== undefined && chain.length < 5; at = parents.get(at)) {
+        const frame = nodes.get(at)?.callFrame;
+        if (frame?.url.includes("/src/")) chain.push(`${frame.functionName || "anon"}@${frame.url.split("/").slice(-1).join("")}:${String(frame.lineNumber)}`);
+      }
+      chains.set(chain.join("<"), (chains.get(chain.join("<")) ?? 0) + us);
+    }
+    for (const [chain, us] of [...chains].sort((a, b) => b[1] - a[1]).slice(0, 2)) say(`lstat ${String(Math.round(us / 1000))} ${chain}`);
     assert.fail("PROBE");
     const activity = await client.assistantActivity?.();
     assert.ok(activity?.rows.some(row => row.label === "Renamed the spreadsheet"));
