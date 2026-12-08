@@ -78,8 +78,9 @@ cannot grow unnoticed.
 - The reviewer is never the coder's model, and its verdict names one commit.
 - Stale documentation is a finding. A change updates the pages that describe it in the same pull
   request.
-- After a merge from `development`, the verdict carries forward only when `git range-diff` shows
-  the ticket's own diff unchanged.
+- After a merge from `development`, Fleet carries the verdict forward only as the
+  range-diff rule in [`AGENTS.md`](../../AGENTS.md) allows: the ticket's own diff is unchanged, apart
+  from conflict resolution in the three files that rule names.
 
 The [guards and tests reference](../reference/guards-and-tests.md) has the full rules, and
 [`AGENTS.md`](../../AGENTS.md) is what the agents read.
