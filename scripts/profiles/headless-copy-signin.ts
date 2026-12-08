@@ -26,7 +26,7 @@ export function checkoutGit(checkout: string, args: readonly string[]): string {
   return execFileSync("git", ["-C", checkout, ...args], { env: workerBootstrapEnvironment(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
-export function developmentCopyCheckout(): string {
+function developmentCopyCheckout(): string {
   const checkout = join(userInfo().homedir, "Projects", "hr-relay-dev");
   const commonDir = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
   if (realpathSync(checkout) !== checkout || !lstatSync(join(checkout, ".git")).isFile()
