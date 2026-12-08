@@ -182,7 +182,7 @@ describe("canonical notification producers", () => {
         .map(run => ({ kind: "gate-opened", runId: run.envelope.runId, workflowId: run.envelope.workflow, gateId: "confirm" })));
     } finally { counter.stop(); await f.close(); }
   });
-  it("measures the G2-4 lane scenario with real seeded evidence and a queued interactive read", async () => {
+  it("measures the G2-4 lane scenario after dashboard startup reads with a queued interactive read", async () => {
     const f = await fixture();
     try {
       failRun(f, 1, "REPEATED_TEST_FAILURE");
@@ -197,6 +197,7 @@ describe("canonical notification producers", () => {
       expect(report.samples).toHaveLength(1);
       const [sample] = report.samples;
       expect(sample.order).toEqual(["click", "scan", "rerun"]);
+      expect(sample.startupMs).toBeGreaterThan(0);
       expect(sample.scanMs).toBeGreaterThan(0);
       expect(sample.clickMs).toBeGreaterThan(0);
     } finally { await f.close(); }
