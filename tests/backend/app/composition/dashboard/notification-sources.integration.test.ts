@@ -3,11 +3,13 @@ import { copyFileSync, cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createNotificationCompositionTestWorld } from "../../../../support/helpers/backend/notification-composition-world.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../../../src/models/failures/error-catalog.js";
-import { afterAll, describe, expect, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { createLaneNotificationSourceReader, NOTIFICATION_SOURCE_TABLES, readNotificationSources, scanNotificationSources } from "../../../../../src/backend/app/composition/dashboard/notification-sources.js";
 import { createTrustNotifications } from "../../../../../src/backend/app/composition/dashboard/notifications.js";
 import { createNotificationObserver } from "../../../../../src/backend/runs/notifications/observation.js";
 import type { RunRecord } from "../../../../../src/models/run/record.js";
+import type { FailureRecord } from "../../../../../src/models/trust/failure.js";
 import { seedUnknownContactWrite } from "../../../../support/helpers/backend/unknown-contact-write.js";
 import contactFixture from "../../../../support/fixtures/ui/ucpath/emergency-contact.fixture.json";
 import { UcpathContactPageSnapshotSchema } from "../../../../../src/models/ui/ucpath-emergency-contact.js";
@@ -21,6 +23,7 @@ import { personLookupDescriptor } from "../../../../support/helpers/registered-w
 import { AuthorityDatabase, syntheticStateRoot } from "../../../../support/helpers/synthetic-storage-admission.js";
 import { createDashboardReadHost } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { sha256Hex } from "../../../../../src/rules/validation/sha256.js";
+import { canonicalJsonStringify } from "../../../../../src/rules/validation/canonical-json.js";
 import { measureNotificationScan } from "../../../../../scripts/bench/notification-scan.js";
 import { createDashboardPortTestWorld } from "../../../../support/helpers/backend/dashboard-port-world.js";
 import { writeDashboardBuildIdentity } from "../../../../../src/backend/app/composition/dashboard/build-identity.js";
@@ -58,6 +61,16 @@ function failRun(f: Awaited<ReturnType<typeof fixture>>, seed: number, code: str
     contractFingerprint: run.envelope.contractFingerprint, expectedVersion: run.version,
     claim: { workerId: run.lifecycle.workerId, claimGeneration: run.claimGeneration }, authorizedAt: f.clock.now().toISOString(), failureId: failure.failureId } });
 }
+const StatementPrototype = Object.getPrototypeOf(new DatabaseSync(":memory:").prepare("SELECT 1")) as { all(...args: unknown[]): unknown[] };
+function countSourcePageQueries() {
+  const original = StatementPrototype.all;
+  let queries = 0;
+  const spy = vi.spyOn(StatementPrototype, "all").mockImplementation(function (this: { sourceSQL: string }, ...args: unknown[]) {
+    if (this.sourceSQL.includes("OR EXISTS (SELECT 1 FROM run_failures")) queries += 1;
+    return original.apply(this, args);
+  });
+  return { queries: () => queries, stop: () => { spy.mockRestore(); } };
+}
 describe("canonical notification producers", () => {
   it("retries an actual failed publication without folding its source twice", async () => {
     const f = await fixture();
@@ -73,28 +86,35 @@ describe("canonical notification producers", () => {
   });
   it("reads the runs once while the store key is unchanged and again after a write", async () => {
     const f = await fixture();
+    const counter = countSourcePageQueries();
     try {
       seedRun(f, runRecordOf({ seed: 1, lifecycle: { state: "parked-gate", gateId: "confirm", parkedAt: f.clock.now().toISOString(), resumeAt: "collect" } }));
       const first = readNotificationSources(f.db);
       expect(first.observations).toHaveLength(1);
+      expect(counter.queries()).toBe(1);
       expect(readNotificationSources(f.db)).toEqual({ observations: [], diagnostics: first.diagnostics });
+      expect(counter.queries()).toBe(1);
       seedRun(f, runRecordOf({ seed: 2, lifecycle: { state: "parked-gate", gateId: "confirm", parkedAt: f.clock.now().toISOString(), resumeAt: "collect" } }));
       expect(readNotificationSources(f.db).observations).toHaveLength(2);
-    } finally { await f.close(); }
+      expect(counter.queries()).toBe(2);
+    } finally { counter.stop(); await f.close(); }
   });
   it("reuses the scan across its own health writes and unrelated generation changes", async () => {
     const f = await fixture();
+    const counter = countSourcePageQueries();
     try {
       seedRun(f, runRecordOf({ seed: 1, lifecycle: { state: "parked-gate", gateId: "confirm",
         parkedAt: f.clock.now().toISOString(), resumeAt: "collect" } }));
       expect(readNotificationSources(f.db).observations).toHaveLength(1);
+      expect(counter.queries()).toBe(1);
       const generation = f.db.getMeta().authorityGeneration;
       const now = f.clock.now().toISOString();
       f.db.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false,
         occurrence: 0, observedAt: now, createdAt: now, samples: [] }));
       expect(f.db.getMeta().authorityGeneration).toBeGreaterThan(generation);
       expect(readNotificationSources(f.db)).toEqual({ observations: [], diagnostics: [] });
-    } finally { await f.close(); }
+      expect(counter.queries()).toBe(1);
+    } finally { counter.stop(); await f.close(); }
   });
   it("reuses the lane scan after an unrelated commit and delivers an intervening publication in failure order", async () => {
     const f = await fixture();
@@ -129,17 +149,18 @@ describe("canonical notification producers", () => {
       } finally { await lanes.close(); }
     } finally { await f.close(); }
   });
-  it("pages the scan source runs across a proved unrelated commit between scan pages", async () => {
+  it("pages the scan source runs across a proved unrelated commit after a real page boundary", async () => {
     const f = await fixture();
     try {
       const now = f.clock.now().toISOString();
-      for (let seed = 1; seed <= 15; seed++) seedRun(f, runRecordOf({ seed, lifecycle: { state: "parked-gate", gateId: "confirm", parkedAt: now, resumeAt: "collect" } }));
+      for (let seed = 1; seed <= 115; seed++) seedRun(f, runRecordOf({ seed, lifecycle: { state: "parked-gate", gateId: "confirm", parkedAt: now, resumeAt: "collect" } }));
       let elapsed = 0;
       const scan = scanNotificationSources(f.db, true, { monotonicMs: () => elapsed += 8 });
       const before = f.db.withAuthorityReadSnapshot(() => {
         expect(scan.next().done).toBe(false);
         return f.db.changes.capturedChangeKey();
       });
+      for (let step = 0; step < 110; step++) expect(f.db.withAuthorityReadSnapshot(() => scan.next()).done).toBe(false);
       f.db.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false,
         occurrence: 0, observedAt: now, createdAt: now, samples: [] }));
       const advance = () => f.db.withAuthorityReadSnapshot(() => {
@@ -148,7 +169,8 @@ describe("canonical notification producers", () => {
       });
       let next = advance();
       while (!next.done) next = advance();
-      expect(next.value.observations).toHaveLength(15);
+      expect(next.value.observations.map(row => row.event)).toEqual(f.db.authority.runs.listPage({ offset: 0, limit: 1000 })
+        .map(run => ({ kind: "gate-opened", runId: run.envelope.runId, workflowId: run.envelope.workflow, gateId: "confirm" })));
     } finally { await f.close(); }
   });
   it("measures the G2-4 lane scenario with real seeded evidence and a queued interactive read", async () => {
@@ -342,6 +364,7 @@ it("pages the scan source in canonical order across every run state and evidence
     const page = UcpathContactPageSnapshotSchema.parse(contactFixture.page);
     const contact = approvedEmergencyContact(EMERGENCY_CONTACT_MEMBER_EXAMPLE.record);
     seedUnknownContactWrite(f.db, { ...contact, plan: planEmergencyContact(interpretContactPage(page, contact), contactEffect(contact)) }, now, true);
+    seedRun(f, runRecordOf({ seed: 319, claimGeneration: 1, lifecycle: { state: "running", workerId: "person-lookup-worker-1", claimedAt: now, heartbeatAt: now } }));
     seedRun(f, runRecordOf({ seed: 320, lifecycle: { state: "queued" } }));
     const canonical = f.db.authority.runs.listPage({ offset: 0, limit: 1000 });
     const notifies = (run: RunRecord) => run.lifecycle.state === "parked-gate" || run.lifecycle.state === "parked-write"
@@ -361,10 +384,32 @@ it("pages the scan source in canonical order across every run state and evidence
     const scan = scanNotificationSources(f.db, true, { monotonicMs: () => elapsed += 8 });
     let step = scan.next();
     while (!step.done) step = scan.next();
+    const events: unknown[] = [];
+    const diagnostics: string[] = [];
+    const failures: FailureRecord[] = [];
+    for (const run of canonical) {
+      const { runId } = run.envelope, shared = { runId, workflowId: run.envelope.workflow };
+      failures.push(...f.db.authority.failures.listByRun(runId));
+      const receipt = f.db.authority.evidenceReceipts.findByRun(runId);
+      const settledDone = run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done" && !run.envelope.dryRun;
+      if (settledDone && receipt?.result === "verified-done" && receipt.confidence === "verified") events.push({ kind: "verified-done", ...shared });
+      if (settledDone && receipt === undefined) diagnostics.push("NOTIFICATION_RECEIPT_MISSING");
+      if (run.lifecycle.state === "parked-gate") events.push({ kind: "gate-opened", ...shared, gateId: run.lifecycle.gateId });
+      if (run.lifecycle.state === "parked-write") events.push({ kind: "write-parked", ...shared, writeIntentId: run.lifecycle.writeIntentId });
+    }
+    const groups = new Map<string, number>();
+    for (const failure of failures.sort((x, y) => x.occurredAt.localeCompare(y.occurredAt) || x.failureId.localeCompare(y.failureId))) {
+      const shared = { runId: failure.runId, workflowId: failure.workflowId, failureId: failure.failureId, failureFingerprint: failure.fingerprint };
+      events.push({ kind: "run-failed", ...shared, code: failure.code });
+      const fingerprint = sha256Hex(canonicalJsonStringify({ workflow: failure.workflowId, step: failure.nodeId ?? failure.taskId ?? null, code: failure.code }));
+      const count = (groups.get(fingerprint) ?? 0) + 1;
+      groups.set(fingerprint, count);
+      if (count >= 3) events.push({ kind: "repeating-failure", ...shared, failureFingerprint: fingerprint, occurrences: count, threshold: 3 });
+    }
+    expect(step.value.observations.map(row => row.event)).toMatchObject(events);
+    expect(step.value.diagnostics).toEqual(diagnostics);
+    expect(events).toHaveLength(111);
     expect(step.value).toEqual(readNotificationSources(f.db));
-    const kinds = new Map<string, number>();
-    for (const row of step.value.observations) kinds.set(row.event.kind, (kinds.get(row.event.kind) ?? 0) + 1);
-    expect(Object.fromEntries(kinds)).toEqual({ "gate-opened": 105, "write-parked": 1, "run-failed": 3, "repeating-failure": 1, "verified-done": 1 });
   } finally { await f.close(); }
 });
 
