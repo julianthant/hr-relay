@@ -226,7 +226,7 @@
     "src/models/task/write-safety.ts": 1,
     "src/models/trust/diagnostic-capture.ts": 4,
     "src/models/trust/dry-run-scenario-result.ts": 4,
-    "src/models/trust/dry-run-scenario.ts": 14,
+    "src/models/trust/dry-run-scenario.ts": 13,
     "src/models/trust/evidence-classification.ts": 1,
     "src/models/trust/evidence-obligations.ts": 2,
     "src/models/trust/evidence.ts": 5,
