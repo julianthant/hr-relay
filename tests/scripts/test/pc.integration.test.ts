@@ -125,9 +125,12 @@ describe("full-suite run command", () => {
       return child.status;
     };
     await expect(runPc(["--sha", f.sha], { ...f.host, run })).resolves.toBe(1);
-    expect(f.read().files).toEqual([
-      { path: green, status: "fail", error: expect.stringContaining("Error: nested hook could not open its store"), fingerprint: expect.any(String) },
-    ]);
+    const files = f.read().files;
+    expect(files).toHaveLength(1);
+    const [result] = files;
+    expect(result).toMatchObject({ path: green, status: "fail" });
+    expect(result?.error).toContain("Error: nested hook could not open its store");
+    expect(result?.fingerprint).toMatch(/^[a-f0-9]{64}$/u);
   });
 
   it("refuses a HEAD that differs from --sha before running anything", async () => {
