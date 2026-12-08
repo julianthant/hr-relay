@@ -6,6 +6,7 @@ import { AssistantHistoryResultSchema } from '../../../../../src/models/dashboar
 import { z } from "zod";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { it } from "vitest";
 import { ASSISTANT_FAILURES } from "../../../../../src/models/dashboard/assistant.js";
 import { completedResponseStream } from "../../../../support/helpers/chatgpt-response-stream.js";
@@ -305,4 +306,51 @@ it("serves the next case after an abandoned fixture", async () => {
     assert.ok(origin);
     return Promise.resolve();
   });
+});
+
+it("releases a fixture whose setup throws after taking global fetch", async () => {
+  const originalFetch = globalThis.fetch;
+  const failure = new Error("synthetic setup failure");
+  await assert.rejects(withServedAssistant(() => Promise.resolve(), undefined, undefined, () => { throw failure; }),
+    error => error === failure);
+  assert.equal(globalThis.fetch, originalFetch);
+  await withServedAssistant(() => Promise.resolve());
+});
+
+let interruptedBodyRan = false;
+
+it("finishes a case while its fixture is still being set up", async () => {
+  await new Promise<void>((reached, failed) => {
+    void withServedAssistant(() => {
+      interruptedBodyRan = true;
+      return Promise.resolve();
+    }, undefined, undefined, () => { reached(); }).catch(failed);
+  });
+});
+
+it("serves the next case after an interrupted setup without running the abandoned body", async () => {
+  assert.equal(interruptedBodyRan, false);
+  await withServedAssistant(() => Promise.resolve());
+});
+
+let inFlightReleaseCompleted = false;
+
+it("finishes a case while its fixture release is in flight", async () => {
+  await new Promise<void>((reached, failed) => {
+    void withServedAssistant(({ transport }) => {
+      const cleanup = transport.cleanup;
+      transport.cleanup = async () => {
+        reached();
+        await delay(500);
+        await cleanup();
+        inFlightReleaseCompleted = true;
+      };
+      return Promise.resolve();
+    }).catch(failed);
+  });
+});
+
+it("starts the next case only after the in-flight release completed", async () => {
+  assert.equal(inFlightReleaseCompleted, true);
+  await withServedAssistant(() => Promise.resolve());
 });
