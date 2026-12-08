@@ -27,7 +27,6 @@ import {
 import { StreamSnapshots, type SnapshotProjection } from "./stream-snapshot.js";
 import { StreamRunPanels, type DashboardStreamRunPanels, type StreamRowContext } from "./stream-run-panel.js";
 import { StreamSyncRows, type StreamSyncRowSources } from "./stream-sync-rows.js";
-
 export { framedEnvelopeText } from "./stream-outbox.js";
 export type { DashboardStreamRunPanels } from "./stream-run-panel.js";
 
@@ -57,6 +56,7 @@ export interface DashboardStreamHubDeps extends StreamSyncRowSources {
   readonly runPanels?: DashboardStreamRunPanels;
   readonly retention?: number;
   readonly maxPending?: number;
+  readonly readDiagnostics?: StreamRowContext["readDiagnostics"];
   readonly schedule?: NonNullable<StreamRowContext["schedule"]>;
   readonly clock?: Pick<Clock, "monotonicMs">;
 }
@@ -91,14 +91,14 @@ export class DashboardStreamHub {
     this.#replay = new StreamReplay(z.number().int().positive().parse(deps.retention ?? 256));
     this.#maxPending = z.number().int().positive().parse(deps.maxPending ?? 64);
     this.#backfillGaps = deps.backfillGaps;
-    const runPanels = deps.runPanels;
     const rows: StreamRowContext = {
       subscribers: this.#subscribers,
       schedule: deps.schedule,
+      readDiagnostics: deps.readDiagnostics,
       clock: deps.clock ?? systemClock,
       change: position => this.#unstamped({ cursor: this.#projection.takeCursor(), position: position ?? this.#projection.position() }),
     };
-    this.#runPanels = new StreamRunPanels(runPanels, this.#projection, rows);
+    this.#runPanels = new StreamRunPanels(deps.runPanels, this.#projection, rows);
     this.#syncRows = new StreamSyncRows(rows);
     this.#snapshots = new StreamSnapshots(this.#projection, {
       readRows: (owners, inboxOwners) => {
