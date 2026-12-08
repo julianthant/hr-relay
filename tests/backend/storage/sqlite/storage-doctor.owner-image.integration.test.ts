@@ -8,7 +8,8 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
 import { z } from "zod";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
-import { doctorAuthorityStorage, StorageDoctorObservationChangedError } from "../../../../src/backend/storage/sqlite/storage-doctor.js";
+import { createReadonlyAuthoritySnapshot, withActiveAuthorityObservation } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
+import { doctorAuthorityStorage, inspectReadinessSnapshot, StorageDoctorObservationChangedError } from "../../../../src/backend/storage/sqlite/storage-doctor.js";
 import { AuthorityHealthPreflightRunner } from "../../../../src/backend/storage/sqlite/authority-health-runner.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { createCredentialDoctorFixtures } from "../../../support/helpers/credential-doctor-fixtures.js";
@@ -22,6 +23,24 @@ const context = { signal: new AbortController().signal, timeoutMs: 10_000, deadl
 const SNAPSHOT_DIRECTORY = /relay-readonly-authority-/u;
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
+
+it.each(["identical", "missing", "changed"] as const)("inspects Readiness with an %s startup image proof", async state => {
+  const f = await fixture();
+  if (state === "changed") journalWrite(f);
+  await withActiveAuthorityObservation(f.options.authorityPath, f.database.backup, async () => {
+    const snapshot = createReadonlyAuthoritySnapshot(f.options.authorityPath);
+    assert.ok(snapshot.startupProof);
+    const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+    try {
+      const startupProof = state === "missing" ? undefined : snapshot.startupProof;
+      const report = inspectReadinessSnapshot({ path: snapshot.path, startupProof, busyTimeoutMs: 100 });
+      assert.ok(report.authority.state === "healthy");
+      assert.ok(report.authority.inspection);
+      assert.equal(prepare.mock.calls.some(([sql]) => sql === "SELECT * FROM runs ORDER BY id"), state !== "identical");
+      assert.equal(report.authority.inspection.authorityContentFingerprint === snapshot.startupProof.inspection.authorityContentFingerprint, state !== "changed");
+    } finally { prepare.mockRestore(); }
+  });
+});
 
 function journalWrite(f: Fixture): void {
   f.database.authority.notifications.create({ notificationId: randomUUID(), actorId: "local-operator", dedupeFingerprint: randomUUID().replaceAll("-", "").padEnd(64, "e"),
