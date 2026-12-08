@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
-import { upgradeReadyProfileStorage } from "../../../../src/backend/storage/maintenance/upgrade.js";
+import { upgradeProfileAtStartup, upgradeReadyProfileStorage } from "../../../../src/backend/storage/maintenance/upgrade.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
@@ -35,6 +35,12 @@ it("preserves the ordered workbook migration SQL and conversion IDs", () => {
   ]), statementDigests);
 });
 
+it("keeps the published schema-59 migration SQL byte-identical", () => {
+  const published = SQLITE_MIGRATIONS.find(({ version }) => version === 59);
+  assert.ok(published);
+  assert.equal(sha256Hex(JSON.stringify(published.statements)), "8bef506095c470d4e2a9a648ecb59f196ef17cb59d9ac5c960be48184635d0da");
+});
+
 function assertWorkbookSchema(path: string): void {
   using database = new DatabaseSync(path, { readOnly: true });
   const names = (type: "table" | "trigger") => database.prepare(
@@ -42,7 +48,7 @@ function assertWorkbookSchema(path: string): void {
   ).all(type).map(row => row.name);
   const tables = [
     "workbook_creations", "workbook_library", "workbook_library_actions",
-     "workbook_library_state", "workbook_operations", "workbook_payloads", "workbook_types",
+    "workbook_library_state", "workbook_operations", "workbook_payloads", "workbook_run_versions", "workbook_types",
   ];
   const operations = ["delete", "insert", "update"];
   assert.deepEqual(names("table"), tables);
@@ -52,6 +58,7 @@ function assertWorkbookSchema(path: string): void {
     "workbook_creations_immutable", "workbook_creations_no_replace", "workbook_creations_retained",
     "workbook_library_actions_delete", "workbook_library_actions_update",
     "workbook_operations_immutable", "workbook_operations_retained", "workbook_payloads_immutable", "workbook_payloads_retained",
+    "workbook_run_versions_immutable", "workbook_run_versions_no_replace", "workbook_run_versions_retained",
   ].sort());
 }
 
@@ -59,6 +66,46 @@ it("creates the workbook tables and triggers when initializing an empty profile"
   const profile = await createBoundProfileFixture({ pending: "storage" });
   try {
     AuthorityDatabase.stopped.initializeProfile(profile.admission, systemClock);
+    assertWorkbookSchema(profile.path);
+  } finally { await profile.close(); }
+});
+
+it.each([59, 60])("opens a stopped schema-%i profile with the original workbook layout", async version => {
+  const profile = await createBoundProfileFixture();
+  try {
+    {
+      using predecessor = new DatabaseSync(profile.path);
+      predecessor.exec(`BEGIN EXCLUSIVE;
+        DROP TRIGGER workbook_payloads_retained;
+        DROP TABLE workbook_run_versions;
+        CREATE TRIGGER workbook_payloads_retained BEFORE DELETE ON workbook_payloads
+          WHEN EXISTS(SELECT 1 FROM workbook_library WHERE json_extract(payload_json,'$.workbookDigest')=OLD.digest)
+            OR EXISTS(SELECT 1 FROM workbook_creations WHERE json_extract(payload_json,'$.workbookDigest')=OLD.digest)
+          BEGIN SELECT RAISE(ABORT,'workbook-payload-referenced'); END;
+        UPDATE database_states SET schema_version=${version};
+        PRAGMA user_version=${version};
+        COMMIT`);
+    }
+    const upgrade = await upgradeProfileAtStartup(profileBrowserClosure, profile.machine,
+      profile.admission.profileBinding.profileId, hostFacts, systemClock);
+    assert.deepEqual(upgrade, { state: "upgraded", fromSchemaVersion: version, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" });
+    assertWorkbookSchema(profile.path);
+    using database = new DatabaseSync(profile.path, { readOnly: true });
+    assert.deepEqual(database.prepare("SELECT id FROM workbook_run_versions").all(), []);
+  } finally { await profile.close(); }
+});
+
+it.each([59, 60])("refuses schema %i with an early workbook run-versions table", async version => {
+  const profile = await createBoundProfileFixture();
+  try {
+    {
+      using predecessor = new DatabaseSync(profile.path);
+      predecessor.exec(`UPDATE database_states SET schema_version=${version}; PRAGMA user_version=${version}`);
+    }
+    await assert.rejects(upgradeProfileAtStartup(profileBrowserClosure, profile.machine,
+      profile.admission.profileBinding.profileId, hostFacts, systemClock), /authority-native-schema-shape-mismatch/u);
+    using database = new DatabaseSync(profile.path, { readOnly: true });
+    assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, version);
     assertWorkbookSchema(profile.path);
   } finally { await profile.close(); }
 });

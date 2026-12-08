@@ -20,7 +20,7 @@ import {
 } from "../../rules/identity/ids.js";
 import { operatorFailureSentence } from "../failures/error-catalog.js";
 import { WriteAuthorityReasonSchema } from "../../rules/write-safety/write-authority-reason.js";
-
+export const FailureActionOperationSchema = z.enum(["goto", "wait", "read", "fill", "click", "choose", "commit"]);
 export const WriteStateSchema = z.enum([
   "not-attempted", "prepared", "attempting", "committed", "verified", "unknown",
 ]);
@@ -71,7 +71,7 @@ const FailurePageSchema = z.strictObject({
 
 const FailureActionSchema = z.strictObject({
   elementId: ElementIdSchema.optional(),
-  operation: z.enum(["goto", "wait", "read", "fill", "click", "choose", "commit"]).optional(),
+  operation: FailureActionOperationSchema.optional(),
   sequence: PositiveIntSchema.optional(),
 }).superRefine((action, context) => {
   if (Object.keys(action).length === 0) context.addIssue({ code: "custom", message: "failure action cannot be empty" });

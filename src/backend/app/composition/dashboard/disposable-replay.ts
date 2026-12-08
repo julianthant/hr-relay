@@ -1,4 +1,4 @@
-import { lifecycleCommandId, requireLifecycleApplied, type RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
+import { lifecycleCommandId, requireLifecycleApplied, resumeSystemPausedRuns, type RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { disposableProfileWorkspace, runtimeProfile } from "../../config/runtime-isolation.js";
 
@@ -9,10 +9,10 @@ export function assertDisposableReplayWorkspace(workspace: string | undefined): 
   return disposableProfileWorkspace;
 }
 
-export function holdDisposableReplayQueue(
-  workspace: string | undefined, database: AuthorityDatabase, lifecycle: Pick<RunRecordService, "pause">,
+export function prepareDashboardStartupQueue(
+  workspace: string | undefined, database: AuthorityDatabase, lifecycle: Pick<RunRecordService, "pause" | "resumePaused">,
 ): void {
-  if (workspace === undefined) return;
+  if (workspace === undefined) return resumeSystemPausedRuns(database, lifecycle);
   assertDisposableReplayWorkspace(workspace);
   for (const run of database.authority.runs.listNonTerminal()) {
     if (run.lifecycle.state !== "queued" || run.pause?.state === "paused") continue;

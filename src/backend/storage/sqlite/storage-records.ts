@@ -80,6 +80,7 @@ const AssistantSessionClaimStorageRowSchema = z.strictObject({
 }, "assistant-session-claim-storage-row-mismatch");
 
 import { RunStateFactSchema } from "./run-state-facts.js";
+import { RunWorkbookVersionSchema } from "./workbook-library-upgrade.js";
 
 export const AUTHORITY_RECORD_SCHEMA_REGISTRY = Object.freeze({
   assistant_model_preference: AssistantModelPreferenceRecordSchema,
@@ -137,6 +138,7 @@ export const AUTHORITY_RECORD_SCHEMA_REGISTRY = Object.freeze({
   workbook_library_state: WorkbookLibraryStateSchema,
   workbook_library_actions: WorkbookLibraryActionRecordSchema,
   workbook_payloads: EditableWorkbookWireSchema,
+  workbook_run_versions: RunWorkbookVersionSchema,
 } satisfies Record<Exclude<AuthorityTableName, "database_states">, z.ZodType>);
 
 export type DiagnosticAttachmentStorageRecord = z.infer<typeof DiagnosticAttachmentStorageRecordSchema>;

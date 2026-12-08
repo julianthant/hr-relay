@@ -1,10 +1,10 @@
 import { ERROR_CATALOG, type ErrorCatalogCode } from "../../../models/failures/error-catalog.js";
-import type { WorkerSetupRefusalCode } from "../../../models/run/worker-control.js";
+import type { WorkerDirective, WorkerSetupRefusalCode } from "../../../models/run/worker-control.js";
 import type { JsonValue } from "../../../rules/validation/canonical-json.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { IsoInstantSchema, type BrowserSystemId } from "../../../rules/identity/ids.js";
 import type { MonotonicDeadlineHandle, MonotonicDeadlineScheduler } from "../scheduling/deadline-scheduler.js";
-import { WorkerChildMessageSchema, type WorkerActivity, type WorkerChildBrowserObservation, type WorkerControlRequest, type WorkerDirective, type WorkerParentMessage, type WorkerStopReason } from "./worker-messages.js";
+import { WorkerChildMessageSchema, type WorkerActivity, type WorkerChildBrowserObservation, type WorkerControlRequest, type WorkerParentMessage, type WorkerStopReason } from "./worker-messages.js";
 import { isWorkerIpcChannelClosed, WorkerIpcProtocolError } from "./worker-ipc-router.js";
 import { refreshIdleTimers, type IdleWorker } from "./worker-pool-idle.js";
 import { settledWithin, settleWorkerExit, WORKER_EXIT_SETTLEMENT_TIMEOUT_MS, type ExitSettlement } from "./worker-pool-settlement.js";

@@ -20,7 +20,7 @@ import * as servedRunProjection from "../../../src/backend/runs/projections/serv
 import { availableSections,readRunDetail,readRunSection } from "../../../src/backend/runs/queries/run-detail.js";
 import { createCrossDateSearchService } from "../../../src/backend/runs/queries/search.js";
 import { ActionCommandKeySchema } from "../../../src/models/dashboard/actions.js";
-import { DashboardDayWireSchema,QueuePrioritySchema,QueueStatusSchema,QueueSurfaceWireSchema } from "../../../src/models/dashboard/projection.js";
+import { DashboardDayWireSchema, QueueStatusSchema, QueueSurfaceWireSchema } from "../../../src/models/dashboard/projection.js";
 import { CrossDateSearchResultSchema } from "../../../src/models/dashboard/search.js";
 import { searchPartitionDay } from "../../../src/models/dashboard/search-calendar.js";
 import { bindRunWorkbookReference } from "../../../src/models/dashboard/workbooks.js";
@@ -614,7 +614,7 @@ describe("wire connectivity — declared arms, served arms, and the manifest bet
         // The browser-safe scheduling enum must match the server contract without importing its Node dependencies.
         name: "run priority",
         durable: RunPrioritySchema,
-        wire: QueuePrioritySchema,
+        wire: RunPrioritySchema,
       },
     ] as const;
 

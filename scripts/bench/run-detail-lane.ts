@@ -3,7 +3,7 @@ import { availableParallelism, loadavg } from "node:os";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
-import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
+import { runReadBench, SEEDED_OPTIONS, seededProfile } from "./seeded-store.js";
 import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
 import { DashboardStreamEnvelopeSchema } from "../../src/models/dashboard/subscription.js";
@@ -56,9 +56,8 @@ export async function measureRunDetailReads(origin: string, runId: string, day: 
   return { routes, panelMs: systemClock.monotonicMs() - started, panel };
 }
 
-async function benchmark(profile: "staging" | "development", repetitions: number) {
-  process.env[RUNTIME_PROFILE_ENV] = profile;
-  const [{ applicationDataWorkspace, rebuildRuntimeIsolation }, { composeDashboardRuntime }, { composeProfileRuntime },
+async function benchmark(profile: "staging" | "development", repetitions: number, workspace: string) {
+  const [{ rebuildRuntimeIsolation }, { composeDashboardRuntime }, { composeProfileRuntime },
     { acquireEntrypointAdmission }, { acquireRuntimeLifetimeLock }] = await Promise.all([
     import("../../src/backend/app/config/runtime-isolation.js"),
     import("../../src/backend/app/composition/dashboard/compose.js"),
@@ -66,9 +65,9 @@ async function benchmark(profile: "staging" | "development", repetitions: number
     import("../../src/backend/storage/admission/bootstrap-admission.js"),
     import("../../src/backend/storage/admission/lifetime-lock.js"),
   ]);
-  const lock = await acquireRuntimeLifetimeLock(runtimeProfiles[profile].lockPort);
+  const lock = await acquireRuntimeLifetimeLock(0);
   try {
-    const admission = acquireEntrypointAdmission(applicationDataWorkspace(undefined, profile), "exclusive", lock);
+    const admission = acquireEntrypointAdmission(workspace, "exclusive", lock);
     try {
       const owner = composeProfileRuntime({ admission, clock: systemClock, hostFacts: { primaryDisplay: null } });
       try {
@@ -82,9 +81,15 @@ async function benchmark(profile: "staging" | "development", repetitions: number
             after: 0, limit: 1, runId: candidate.envelope.runId,
           }).length > 0);
         if (run === undefined) throw new Error("run-detail-bench-copy-run-required");
+        const unexpectedWorker = new AbortController();
         const runtime = await composeDashboardRuntime({ admission, lifetimeLock: lock, repoRoot: process.cwd(),
           profile: { runtime: owner, token: selected.token }, isolation: rebuildRuntimeIsolation,
-          backendPortOverride: 0, frontendPortOverride: 0 });
+          backendPortOverride: 0, frontendPortOverride: 0, workerProcess: { spawn() {
+            const error = new Error("run-detail-bench-workflow-start-refused");
+            unexpectedWorker.abort(error);
+            throw error;
+          } },
+        });
         try {
           const origin = `http://127.0.0.1:${runtime.port}`;
           const day = searchPartitionDay(new Date(run.envelope.enqueuedAt));
@@ -93,6 +98,7 @@ async function benchmark(profile: "staging" | "development", repetitions: number
             const { routes, panelMs } = await measureRunDetailReads(origin, run.envelope.runId, day);
             results.push({ routes, panelMs });
           }
+          unexpectedWorker.signal.throwIfAborted();
           return { profile, node: process.version, commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
             host: { cpus: availableParallelism(), loadavg: loadavg() }, results };
         } finally { await runtime.stop(); }
@@ -104,8 +110,12 @@ async function benchmark(profile: "staging" | "development", repetitions: number
 const entryPath = process.argv[1];
 if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
   const { positionals, values } = parseArgs({ allowPositionals: true,
-    options: { runs: { type: "string", default: "5" } } });
-  const [profile] = z.tuple([z.enum(["staging", "development"])]).parse(positionals);
+    options: { runs: { type: "string", default: "5" }, ...SEEDED_OPTIONS } });
+  const profile = values.seeded === true ? seededProfile(positionals, values)
+    : z.tuple([z.enum(["staging", "development"])]).parse(positionals)[0];
   const repetitions = z.coerce.number().int().min(1).max(20).parse(values.runs);
-  process.stdout.write(`${JSON.stringify(await benchmark(profile, repetitions), null, 2)}\n`);
+  process.env[RUNTIME_PROFILE_ENV] = profile;
+  await runReadBench({ profile, entry: entryPath, values, run: async workspace => {
+    process.stdout.write(`${JSON.stringify(await benchmark(profile, repetitions, workspace), null, 2)}\n`);
+  } });
 }

@@ -6,7 +6,6 @@ import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storag
 import { AUTHORITY_DERIVED_TABLES, AUTHORITY_TABLE_REGISTRY } from "../../../../src/models/config/authority.js";
 import { foundationFixture } from "../../../support/helpers/database-foundation/fixtures.js";
 
-// Independent target literals detect missing and extra physical tables.
 const CURRENT_TABLES = [
   ...CHECK_CLOSURE_TABLES,
   "assistant_actions",
@@ -15,6 +14,7 @@ const CURRENT_TABLES = [
   "assistant_chains",
   "assistant_chats",
   "assistant_run_watches",
+  "workbook_run_versions",
 ].sort();
 it("fresh native authority has the exact current physical inventory", async () => {
   const f = await foundationFixture();
@@ -22,7 +22,7 @@ it("fresh native authority has the exact current physical inventory", async () =
     const raw = new DatabaseSync(f.path, { readOnly: true });
     try {
       const actual = raw.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map(row => String(row.name));
-      assert.equal(CURRENT_TABLES.length, 56);
+      assert.equal(CURRENT_TABLES.length, 57);
       assert.deepEqual(actual, [...CURRENT_TABLES, ...AUTHORITY_DERIVED_TABLES].sort());
       assert.deepEqual(AUTHORITY_TABLE_REGISTRY.map(row => row.name).sort(), CURRENT_TABLES);
       assert.equal(raw.prepare("PRAGMA user_version").get()?.user_version, CURRENT_AUTHORITY_SCHEMA_VERSION);

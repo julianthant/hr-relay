@@ -17,10 +17,8 @@ import type { DelegationPlan } from "../../../models/workflow/delegation.js";
 import type { AnyWorkflowRef } from "../../../models/workflow/graph.js";
 import { retainedRunProtectedBindings,valueFreeProtectedData } from "../../../models/write-safety/protected-input.js";
 import {
-RunLifecycleCommandAuditRecordSchema,
-RunLifecycleCommandFenceSchema,
-RunLifecycleCommandRecordSchema,
-type RunLifecycleCommandOperationSchema,
+  RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandFenceSchema,
+  RunLifecycleCommandRecordSchema,
 } from "../../../rules/commands/commands.js";
 import { deriveItemId,deriveTraceId,lifecycleCommandId,type IdFactory } from "../../../rules/identity/identifiers.js";
 import {
@@ -74,11 +72,11 @@ import { journalRun, refused, requireLifecycleApplied, RunLifecycleRefusedError 
 import { approvalBuildId, parentRefreshAuthorization, recordAdmission, recover as recoverRun, requeue as requeueRun, retry as retryRun } from "./run-recovery.js";
 import { cancelClaim, terminalDependencyRefusal, terminalize as terminalizeRun } from "./run-terminalization.js";
 import { claimSettlingCancellations } from "./queued-cancellation.js";
+import { type RunLifecycleOperationSchema as RunLifecycleCommandOperationSchema } from "../../../models/run/lifecycle-command.js";
 const TERMINAL_SELF_EDGE_REFUSAL = "terminal has no self-edge; a settled outcome is settled";
 
 export const CreateRunRequestSchema = CanonicalCreateRunRequestSchema;
 export type CreateRunRequest = z.input<typeof CreateRunRequestSchema>;
-
 export type RelatedRunChange = Readonly<{ runId: RunRecord["envelope"]["runId"]; before: number; after: number }>;
 
 export type RunMutationOutcome =
@@ -122,7 +120,7 @@ export function runContinuationPort(service: RunRecordService): RunContinuationP
 
 export { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 export { requireLifecycleApplied, RunLifecycleRefusedError } from "./run-lifecycle-outcome.js";
-
+export { hasStartupResume, resumeSystemPausedRuns } from "./system-paused-runs.js";
 export function ownerLostRefusal(error: unknown): unknown {
   return error instanceof WorkerControlRefusal && error.message === "worker-execution-lost"
     ? new RunLifecycleRefusedError(refused({ reason: "lost" }), { cause: error }) : error;
@@ -734,8 +732,8 @@ export class RunRecordService {
       }
       const result = repositories.runs.setPause({ runId: request.runId, expectedVersion: request.expectedVersion, now,
         ...(operation === "resume" && !accountingResume && !withdrawn ? { continuation: captureRunContinuation(repositories, current) } : {}),
-        pause: next.interrupt === "paused" ? { state: "paused", requestedAt: now, pausedAt: now, commandId: request.commandId }
-          : next.interrupt === "pause-requested" ? { state: "requested", requestedAt: now, commandId: request.commandId } : undefined },
+        pause: next.interrupt === "paused" ? { state: "paused", requestedAt: now, pausedAt: now, commandId: request.commandId, origin: request.origin ?? "operator" }
+          : next.interrupt === "pause-requested" ? { state: "requested", requestedAt: now, commandId: request.commandId, origin: request.origin ?? "operator" } : undefined },
         accountingResume ? resumeAuthorization : undefined);
       if (result.state === "conflict") return refused({ reason: "conflict", currentVersion: result.currentVersion });
       this.recordJournal(repositories, journal.command, journalRun(result.run));

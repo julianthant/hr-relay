@@ -35,14 +35,11 @@ import {
   WorkflowIdSchema,
   WriteBindingProofIdSchema,
 } from "../../rules/identity/ids.js";
-import { ContractFieldPathSchema } from "../task/task-contract.js";
 import { TimelineCategoryKeySchema } from "../workflow/presentation.js";
 import { RunEvidenceReceiptSchema } from "../trust/evidence.js";
 import {
-  FailureCauseSchema,
-  RemediationActionSchema,
-  SubjectEvidenceWireSchema,
-  WriteStateSchema,
+  FailureCauseSchema, RemediationActionSchema, SubjectEvidenceWireSchema, WriteStateSchema,
+  FailureActionOperationSchema,
 } from "../trust/failure.js";
 import {
   PanelKindSchema,
@@ -59,6 +56,11 @@ import { NotePageSchema, ObservedLogRowWireSchema } from "./run-detail/logs.js";
 import { ParkedWriteDetailWireSchema } from "./run-detail/parked-write.js";
 import { NativeRunEventWireSchema, TimelineWireSchema, TypedValueMarkSchema } from "./run-detail/timeline.js";
 import { refineDecisionActions } from "./run-detail/decision-actions.js";
+import { OperatorGateResolutionSchema } from "../workflow/gates.js";
+import { ObservedDataDirectionSchema } from "../workflow/operation-action-identity.js";
+import { WorkbookRowResolutionReasonSchema } from "../processing/workbooks/read-result.js";
+import { ContractFieldPathSchema, FreshnessOverridePolicySchema, FactProvenanceSourceSchema } from "../task/contract-vocabulary.js";
+import { RunReceiptResultSchema } from "../trust/receipt-vocabulary.js";
 
 export * from "./run-detail/captures.js";
 export * from "./run-detail/identity-gate.js";
@@ -92,18 +94,17 @@ const RunIdentityWireSchema = z.strictObject({
   attempt: z.number().int().positive(),
 });
 
-/** The `resolved` arm carries the APPROVER: `resolvedBy` is REQUIRED and safe to require, because the arm is newly reachable and no stored record predates the field. */
 export const GateDecisionWireSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("absent"), reason: z.string().min(1) }),
   z.strictObject({ state: z.literal("open"), gateId: NoteIdSchema, nodeId: NodeIdSchema.optional(), label: z.string().min(1), openedAt: IsoInstantSchema, revision: RecordRevisionSchema, decision: RunDecisionWireSchema.optional() }),
-  z.strictObject({ state: z.literal("resolved"), gateId: NoteIdSchema, nodeId: NodeIdSchema.optional(), label: z.string().min(1), resolution: z.enum(["approved", "rejected"]), resolvedBy: ActorIdSchema, resolvedAt: IsoInstantSchema, revision: RecordRevisionSchema, answer: DecisionAnswerWireSchema.optional() }),
+  z.strictObject({ state: z.literal("resolved"), gateId: NoteIdSchema, nodeId: NodeIdSchema.optional(), label: z.string().min(1), resolution: OperatorGateResolutionSchema, resolvedBy: ActorIdSchema, resolvedAt: IsoInstantSchema, revision: RecordRevisionSchema, answer: DecisionAnswerWireSchema.optional() }),
 ]);
 /** A REHEARSAL's terminal outcome: `rehearsal` states that this run's terminal record is a dry-run PREVIEW, so nothing downstream reads it as a completed workflow. */
 export const OutcomeWireSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("absent"), reason: z.string().min(1) }),
   z.strictObject({
     state: z.literal("terminal"),
-    result: z.enum(["verified-done", "done-with-warnings", "failed", "cancelled", "partial"]),
+    result: RunReceiptResultSchema,
     completedAt: IsoInstantSchema,
     rehearsal: z.literal(true).optional(),
   }).superRefine((outcome, context) => {
@@ -292,19 +293,18 @@ const ContextDataCheckpointSchema = z.discriminatedUnion("state", [
   }),
 ]);
 
-/** WHERE a ledger value came from: the step that recorded it, whether it READ or WROTE it, and the system against it; every leaf is DECLARED, not sniffed. */
 const ContextDataOriginSchema = z.strictObject({
   nodeId: NodeIdSchema,
   /** The node's display label — what the timeline calls the same step. */
   step: z.string().min(1),
-  dir: z.enum(["read", "write"]),
+  dir: ObservedDataDirectionSchema,
   system: BrowserSystemIdSchema.optional(),
 });
 
 /** The REUSE bound this value is recorded under — `maxAge` and `override` from the producing read contract's own policy, resolved at this entry's exact field path. */
 const ContextDataFreshnessSchema = z.strictObject({
   maxAge: z.union([z.number().int().nonnegative(), z.literal("unbounded")]),
-  override: z.enum(["forbidden", "audited"]),
+  override: FreshnessOverridePolicySchema,
   feeds: z.array(z.strictObject({ nodeId: NodeIdSchema, label: z.string().min(1) })),
 });
 
@@ -319,7 +319,7 @@ export const ContextDataSectionSchema = z.strictObject({
     checkpoint: ContextDataCheckpointSchema,
     valueState: z.enum(["present", "absent", "redacted", "malformed"]),
     observedAt: IsoInstantSchema.optional(),
-    source: z.enum(["live", "derived", "operator"]).optional(),
+    source: FactProvenanceSourceSchema.optional(),
     correctedAt: IsoInstantSchema.optional(),
     assertedStep: TimelineCategoryKeySchema.optional(),
     typedMark: TypedValueMarkSchema.optional(),
@@ -424,7 +424,7 @@ export const FailureDetailWireSchema = z.strictObject({
   }).optional(),
   action: z.strictObject({
     elementId: ElementIdSchema.optional(),
-    operation: z.enum(["goto", "wait", "read", "fill", "click", "choose", "commit"]).optional(),
+    operation: FailureActionOperationSchema.optional(),
     sequence: z.number().int().positive().optional(),
   }).optional(),
   causeChain: z.array(FailureCauseSchema).min(1),
@@ -471,7 +471,7 @@ export const WorkbookReferenceRowCandidateWireSchema = z.strictObject({
 export const RunWorkbookReferenceChoiceWireSchema = z.strictObject({
   native: NativeRunEventWireSchema,
   libraryId: z.string().min(1), typeId: z.string().min(1), referenceDigest: FingerprintSchema,
-  key: z.string().min(1), reason: z.enum(["row-missing", "row-ambiguous"]),
+  key: z.string().min(1), reason: WorkbookRowResolutionReasonSchema,
   resolution: z.discriminatedUnion("state", [
     z.strictObject({ state: z.literal("unavailable"), code: z.literal("WORKBOOK_ROW_CHOICE_UNAVAILABLE"), candidates: z.tuple([]) }),
     z.strictObject({ state: z.literal("available"), target: WorkbookReferenceRowChoiceTargetSchema,

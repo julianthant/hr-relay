@@ -8,6 +8,7 @@ import { PREFLIGHT_SCENARIO_MANIFESTS, PreflightScenarioIdSchema } from "../trus
 import { PreflightCheckIdSchema, RuntimeCapabilitySchema } from "../preflight/preflight-contract.js";
 import { auditPreflightSemanticRegistry, BROWSER_SESSION_CAPABILITIES } from "../../rules/preflight/preflight-semantics.js";
 import { directIdentifierDisplay } from "../../rules/redaction/redaction.js";
+import { GeocoderProviderIdSchema } from "../providers/providers.js";
 
 export {
   PreflightCheckIdSchema,
@@ -110,10 +111,9 @@ export const SYSTEM_RUNTIME_SPECS = deepFreeze(SystemRuntimeSpecSchema.array().p
   { system: "sharepoint", configKey: "sharepoint", routes: ["entry"], credential: "sharepoint-url", consumer: "system-driver" },
 ]));
 
-export const ProviderIdSchema = z.enum(["census", "nominatim"]);
 
 export const ProviderAdapterSpecSchema = z.strictObject({
-  provider: ProviderIdSchema,
+  provider: GeocoderProviderIdSchema,
   capabilities: z.array(ProviderCapabilityIdSchema).min(1),
   endpoint: z.url(),
   consumer: RuntimeConsumerIdSchema,
@@ -430,7 +430,7 @@ export function auditRuntimeDependencyCoverage(input: unknown): readonly string[
     }
   }
   const providersById = new Map(registry.providers.map((provider) => [provider.provider, provider]));
-  for (const provider of ProviderIdSchema.options) {
+  for (const provider of GeocoderProviderIdSchema.options) {
     if (!providersById.has(provider)) violations.push(`provider ${provider} has no adapter or explicit target disposition`);
   }
   for (const capability of ProviderCapabilityIdSchema.options) {
@@ -544,7 +544,7 @@ export function auditRuntimeDependencyCoverage(input: unknown): readonly string[
   }
   for (const dependency of registry.dependencies.filter(({ id }) => id.startsWith("provider."))) {
     const provider = dependency.id.slice("provider.".length);
-    const parsedProvider = ProviderIdSchema.safeParse(provider);
+    const parsedProvider = GeocoderProviderIdSchema.safeParse(provider);
     if (!parsedProvider.success) {
       violations.push(`provider dependency ${dependency.id} has no closed provider id`);
     } else if (!providersById.has(parsedProvider.data)) {

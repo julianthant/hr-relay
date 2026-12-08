@@ -219,7 +219,7 @@ describe("explain run next safe action", () => {
     const at = fixture.run.lifecycle.state === "terminal" ? fixture.run.lifecycle.endedAt : fixture.run.updatedAt;
     const { completion: _completion, ...unsettled } = fixture.run;
     const running = { ...unsettled, lifecycle: RunLifecycleSchema.parse({ state: "running", workerId: "person-lookup-worker-1", claimedAt: at, heartbeatAt: at }) };
-    const pause = RunPauseSchema.parse({ state: "requested", commandId: "a1000000-0000-4000-8000-000000000090", requestedAt: at });
+    const pause = RunPauseSchema.parse({ origin: "operator", state: "requested", commandId: "a1000000-0000-4000-8000-000000000090", requestedAt: at });
     const nextOf = (run: typeof running) => buildExplainRunView({ run, checkpoints: fixture.checkpoints, writes: [],
       nodeIds: [], dependencies: [] }).nextSafeAction;
     assert.match(nextOf({ ...running, pause }), /A pause is requested/u);

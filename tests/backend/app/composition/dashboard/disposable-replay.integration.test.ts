@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { it, vi } from "vitest";
-import { holdDisposableReplayQueue } from "../../../../../src/backend/app/composition/dashboard/disposable-replay.js";
+import { prepareDashboardStartupQueue } from "../../../../../src/backend/app/composition/dashboard/disposable-replay.js";
 import { requireLifecycleApplied } from "../../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../../../../../src/backend/runs/settings/run-settings.js";
 import { testAdmittedWorker } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
@@ -19,7 +19,7 @@ it("refuses a hold on another workspace and keeps its queued job available", asy
   try {
     const { runId } = f.create().envelope;
     clone.workspace = `${f.root}-disposable`;
-    assert.throws(() => holdDisposableReplayQueue(f.root, f.database, f.service), /copy-signin-disposable-replay-required/u);
+    assert.throws(() => prepareDashboardStartupQueue(f.root, f.database, f.service), /copy-signin-disposable-replay-required/u);
     assert.equal(f.database.authority.runs.get(runId)?.pause, undefined);
   } finally { clone.workspace = undefined; await f.close(); }
 });
@@ -27,14 +27,16 @@ it("refuses a hold on another workspace and keeps its queued job available", asy
 it("holds copied queued jobs before a worker can claim them and allows a fresh dry run", async () => {
   const f = await settingsFixture();
   try {
-    const copied = f.create({ dryRun: false }), queued = f.create();
+    const copied = f.create({ dryRun: false }), queued = f.create(), stopped = f.create();
+    const stoppedPause = requireLifecycleApplied(f.service.pause({ commandId: randomUUID(), runId: stopped.envelope.runId,
+      expectedVersion: stopped.version, origin: "shutdown" }));
     const worker = testAdmittedWorker(f.database, f.clock,
       { path: f.path, workflow: "person-lookup", poolIndex: 1, browserSystems: ["ucpath", "crm"] });
     const claim = () => f.service.claimNext({ commandId: randomUUID(), workerId: worker.workerId,
       workflow: "person-lookup", runtimeConfig: selectRunRuntime(f.database.authority) });
     clone.workspace = f.root;
-    holdDisposableReplayQueue(f.root, f.database, f.service);
-    holdDisposableReplayQueue(f.root, f.database, f.service);
+    prepareDashboardStartupQueue(f.root, f.database, f.service);
+    prepareDashboardStartupQueue(f.root, f.database, f.service);
     assert.deepEqual(claim(), { state: "refused", refusal: { reason: "none-eligible" } });
     const started = f.create();
     const claimed = requireLifecycleApplied(claim());
@@ -43,5 +45,6 @@ it("holds copied queued jobs before a worker can claim them and allows a fresh d
     for (const run of [copied, queued]) {
       assert.equal(f.database.authority.runs.get(run.envelope.runId)?.pause?.state, "paused");
     }
+    assert.deepEqual(f.database.authority.runs.get(stopped.envelope.runId), stoppedPause);
   } finally { clone.workspace = undefined; await f.close(); }
 });

@@ -1,7 +1,7 @@
 
 import { z } from "zod";
 import { DataObservationOriginsSchema } from "../../models/events/data-observation-origin.js";
-import { SpanNotRunReasonSchema } from "../../models/events/types.js";
+import { WorkerExecutionSpanKindSchema, TransactionSubjectMatchSchema } from "../../models/events/types.js";
 import { DiagnosticSafetyVersionSchema } from "../../models/trust/failure.js";
 import {
   BrowserSessionIdSchema,
@@ -27,23 +27,10 @@ import type {
 } from "../../rules/identity/ids.js";
 import { ContractFieldPathSchema } from "../../models/task/task-contract.js";
 import { RedactedFieldSchema } from "../../rules/redaction/redaction.js";
-import { RequeueCauseSchema } from "../../models/run/record.js";
+import { ObservedDataDirectionSchema } from "../../models/workflow/operation-action-identity.js";
+import { SpanOutcomeWireSchema, RequeueCauseSchema, TerminalNotRunReasonSchema } from "../../models/run/lifecycle-vocabulary.js";
 
 const SpanPathSchema = z.string().min(1);
-
-/** Ref dashboard-surfaces's task/run outcome vocabulary; `skipped` is a task-span outcome. */
-export const SpanOutcomeSchema = z.enum([
-  "done",
-  "failed",
-  "cancelled",
-  "discarded",
-  "skipped",
-  "interrupted",
-  "superseded",
-]);
-
-
-export { SpanNotRunReasonSchema };
 
 /** Run/task span identity — `(runId, attempt, spanPath)` (ref dashboard-surfaces ). */
 const RunSpanIdentityFields = {
@@ -68,7 +55,7 @@ const BaseFields = {
 
 
 export const ObservedDataPointSchema = z.strictObject({
-  direction: z.enum(["read", "write"]),
+  direction: ObservedDataDirectionSchema,
   field: ContractFieldPathSchema,
   values: z.array(RedactedFieldSchema).min(1),
   origins: DataObservationOriginsSchema.optional(),
@@ -104,13 +91,13 @@ export const ExecutorSpanEventSchema = z.union([
     kind: z.literal("task"),
     ...BaseFields,
     ...RunSpanIdentityFields,
-    outcome: SpanOutcomeSchema,
+    outcome: SpanOutcomeWireSchema,
     failureId: FailureIdSchema.optional(),
     /** Display-safe summary; never the only failure evidence (ref dashboard-surfaces ). */
     errorSummary: z.string().min(1).optional(),
     diagnosticSafetyVersion: DiagnosticSafetyVersionSchema.optional(),
 
-    notRunReason: SpanNotRunReasonSchema.optional(),
+    notRunReason: TerminalNotRunReasonSchema.optional(),
   }),
   z.strictObject({
     t: z.literal("span.ended"),
@@ -119,7 +106,7 @@ export const ExecutorSpanEventSchema = z.union([
     claimGeneration: PositiveIntSchema.optional(),
     ...BaseFields,
     ...RunSpanIdentityFields,
-    outcome: SpanOutcomeSchema,
+    outcome: SpanOutcomeWireSchema,
     failureId: FailureIdSchema.optional(),
   }),
   z.strictObject({
@@ -134,7 +121,7 @@ export const ExecutorSpanEventSchema = z.union([
     ...BaseFields,
     ...RunSpanIdentityFields,
     node: NodeIdSchema,
-    subject: z.enum(["match", "mismatch", "unscoped", "not-observed"]),
+    subject: TransactionSubjectMatchSchema,
     externalCommit: z.literal("none"),
   }),
   // A durable fence is kernel authority, not a page observation or synthetic DataPoint.
@@ -157,7 +144,7 @@ export const ExecutorSpanEventSchema = z.union([
   }),
   z.strictObject({
     t: z.literal("span.started"),
-    kind: z.enum(["worker", "browser"]),
+    kind: WorkerExecutionSpanKindSchema,
     ...BaseFields,
     ...WorkerSpanIdentityFields,
     name: z.string().min(1),
@@ -165,10 +152,10 @@ export const ExecutorSpanEventSchema = z.union([
   }),
   z.strictObject({
     t: z.literal("span.ended"),
-    kind: z.enum(["worker", "browser"]),
+    kind: WorkerExecutionSpanKindSchema,
     ...BaseFields,
     ...WorkerSpanIdentityFields,
-    outcome: SpanOutcomeSchema,
+    outcome: SpanOutcomeWireSchema,
     errorSummary: z.string().min(1).optional(),
     diagnosticSafetyVersion: DiagnosticSafetyVersionSchema.optional(),
   }),

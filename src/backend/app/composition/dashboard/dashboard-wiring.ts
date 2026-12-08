@@ -50,6 +50,7 @@ import { startDashboardHttpServer,type DashboardHttpServer } from "../../../tran
 import { createSoloRequestIdentityCheckpoint } from "../../../transports/http/request-identity.js";
 import { createDashboardApp } from "../../../transports/http/routes/api.js";
 import { openStaticBundle } from "../../../transports/http/static-bundle.js";
+import { recordStreamLoggingFault } from "../../../transports/http/subscriptions/stream-read-diagnostics.js";
 import { createSharePointWorkbookSync } from "../../../workbooks/sharepoint-sync.js";
 import { WorkbookLibraryError } from "../../../workbooks/workbook-library-error.js";
 import { createWorkbookLibraryService } from "../../../workbooks/workbook-library-service.js";
@@ -65,8 +66,7 @@ import { composeExplorer } from "./explorer.js";
 import { composeFailureResolution } from "./failure-resolution.js";
 import { composeIntake } from "./intake.js";
 import { composeNotificationPublications,composeNotificationRoutes,createHistoryNotificationTarget,notificationDescriptors } from "./notification-wiring.js";
-import type { DashboardRuntime } from "./runtime-contracts.js";
-import { type DashboardComposeInput,type StartupCleanup,type StartupCustody } from "./runtime-contracts.js";
+import type { DashboardRuntime, DashboardComposeInput, StartupCleanup, StartupCustody } from "./runtime-contracts.js";
 import { prepareDashboardEnvironment,prepareDashboardRuntime } from "./runtime-resources.js";
 import { composeShell } from "./shell.js";
 import { composeDashboardShutdown } from "./shutdown-custody.js";
@@ -295,7 +295,6 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     plannedBy: LOCAL_OPERATOR_ACTOR_ID,
   });
   const startPlans = samples?.guardStartPlans(nativeStartPlans) ?? nativeStartPlans;
-
   const notificationTarget = createHistoryNotificationTarget(history, reader, notificationDescriptors);
   const notifications = composeNotificationRoutes({ database: history, clock, lifecycle: reader, descriptors: notificationDescriptors, assertCurrent, notificationObserver, notificationTarget, notificationReads, readLanes,
     reportListReadFailure: () => { emitOptionalDiagnostic(() => debugEvents.emit({ category: "sse", phase: "failed",
@@ -421,7 +420,8 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
       if (person === undefined) throw new Error("PROFILE_AUTHORITY_UNAVAILABLE");
       return `${person.firstName} ${person.lastName}`;
     },
-    appVersion, descriptorSetHash: setHash, backfillGaps: backfillGapNotifier,
+    appVersion, descriptorSetHash: setHash, backfillGaps: backfillGapNotifier, readDiagnostics: { writer: debugEvents,
+      onLoggingFault: fault => recordStreamLoggingFault({ ...fault, stateRoot, build: appVersion, now: clock.now() }) },
     notificationPublications: composeNotificationPublications({ database, clock, lifecycle, descriptors: notificationDescriptors, notificationInbox, target: notifications.target }),
     notificationList: notifications.streamList,
     notificationStatus: { read: () => notifications.status(), onChange: listener => notificationObserver.onStatusChange(listener) },

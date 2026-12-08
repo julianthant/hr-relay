@@ -2,6 +2,7 @@ import type { Locator } from "playwright";
 import { z } from "zod";
 import { EidSchema } from "../../../../rules/identity/ids.js";
 import type { PersonOrgDetailRecipe } from "./ui-person-org-detail.js";
+import { EmploymentInstancesExpansionSchema } from "../../../../models/ui/ucpath-job-summary.js";
 
 const EmploymentInstanceSchema = z.strictObject({
   // Keep raw cells until assignment validation; identity checks need neither department nor job description.
@@ -13,7 +14,7 @@ export const PersonOrgDetailSchema = z.strictObject({
   observedEid: EidSchema,
   displayedName: z.string().min(1),
   instances: z.tuple([EmploymentInstanceSchema], EmploymentInstanceSchema),
-  employmentInstances: z.enum(["already-complete", "expanded"]),
+  employmentInstances: EmploymentInstancesExpansionSchema,
 });
 export type PersonOrgDetail = z.infer<typeof PersonOrgDetailSchema>;
 

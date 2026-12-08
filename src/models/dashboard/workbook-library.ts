@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../failures/error-catalog.js";
 import { IsoInstantSchema, RunIdSchema, WorkflowIdSchema, DateOnlySchema, CommandIdSchema } from "../../rules/identity/ids.js";
-import { WorkbookIdSchema, WorkbookRevisionSchema, WorkbookMetadataSchema, WorkbookTypeSchema, EditableWorkbookWireSchema, WorkbookLinkSchema, WorkbookImportRequestSchema } from "./workbooks.js";
+import { WorkbookIdSchema, WorkbookRevisionSchema, WorkbookMetadataSchema, WorkbookTypeSchema, EditableWorkbookWireSchema, WorkbookLinkSchema, WorkbookImportRequestSchema, WorkbookMappedBasisSchema } from "./workbooks.js";
 import { SPREADSHEET_FIELDS } from "../fields/workbook-fields.js";
+import { WorkbookRowSubjectSchema } from "../processing/workbooks/read-result.js";
+import { WorkbookCoverageReasonSchema } from "./workbook-vocabulary.js";
 export const WorkbookSourceSelectionSchema = z.strictObject({
   libraryId: WorkbookIdSchema, sheetId: WorkbookIdSchema,
 });
@@ -57,11 +59,11 @@ export interface WorkflowWorkbookSelectionInput {
 }
 const WorkbookCoverageSchema = z.strictObject({
   workflowId: WorkflowIdSchema, status: z.enum(["compatible", "missing-fields", "duplicate-fields"]),
-  reasonCode: z.enum(["WORKBOOK_FIELDS_MISSING", "WORKBOOK_FIELDS_DUPLICATE"]).nullable(),
+  reasonCode: WorkbookCoverageReasonSchema.nullable(),
   missingFields: z.array(KnownWorkbookFieldSchema), duplicateFields: z.array(KnownWorkbookFieldSchema),
 });
 export const WorkbookMappedFieldSchema = z.strictObject({ fieldId: z.string().min(1),
-  column: z.number().int().nonnegative(), basis: z.enum(["header", "values", "manual"]) });
+  column: z.number().int().nonnegative(), basis: WorkbookMappedBasisSchema.exclude(["unmapped"]) });
 export function workbookFieldCoverage(requiredFields: readonly string[], mappedFields: readonly string[]) {
   const missingFields = requiredFields.filter(field => !mappedFields.includes(field));
   const duplicateFields = requiredFields.filter(field => mappedFields.filter(mapped => mapped === field).length > 1);
@@ -199,7 +201,6 @@ export function projectWorkbookCompatibility(workflowsInput: readonly WorkflowWo
   }; }) });
 }
 
-
 const NameSchema = z.string().refine(value => value.trim().length > 0);
 /** Tags the operator typed; workflow-derived tags come from `origin` and are never stored here. */
 export const WorkbookLibraryTagsSchema = z.array(z.string().min(1).max(40).refine(tag => tag.trim() === tag, { message: "tags are trimmed" })).max(20)
@@ -215,7 +216,7 @@ export const WorkbookLibraryImportRequestSchema = z.union([WorkbookLocalImportRe
 export const WorkbookLibraryOriginSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("local") }),
   z.strictObject({ kind: z.literal("workflow"), runId: RunIdSchema, partitionDay: DateOnlySchema, workflowId: WorkflowIdSchema, workflowLabel: NameSchema,
-    rowCount: z.number().int().nonnegative(), rowSubject: z.enum(["person", "record"]) }),
+    rowCount: z.number().int().nonnegative(), rowSubject: WorkbookRowSubjectSchema }),
   z.strictObject({ kind: z.literal("unavailable"), code: z.literal("WORKBOOK_OUTPUT_SOURCE_UNAVAILABLE") }),
 ]);
 const PredecessorWorkbookVersionSchema = z.strictObject({
@@ -252,7 +253,6 @@ export const WorkbookLibrarySyncStatusSchema = z.strictObject({
   && (sync.lastFailureCode !== undefined) === (sync.lastResult === "failed"), { message: "a finished sync carries its result, and only a failure carries a code" });
 export const WorkbookLibraryEntrySchema = z.strictObject({
   libraryId: WorkbookIdSchema, version: WorkbookRevisionSchema, name: NameSchema,
-  /** Saved time of the current spreadsheet. */
   updatedAt: IsoInstantSchema,
   worksheets: z.array(z.strictObject({ id: WorkbookIdSchema, name: z.string().min(1) })).min(1),
   rowCount: z.number().int().nonnegative(), metadata: WorkbookMetadataSchema, type: WorkbookTypeSchema,

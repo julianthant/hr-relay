@@ -3,7 +3,7 @@ import { WorkflowWorkbookSelectionInputSchema, WorkflowWorkbookSelectionRecordSc
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { applyMasterChange, replaceWorkbookContent, WorkbookOwnershipSchema } from "../../workbooks/master-changes.js";
-import { WorkbookTypeSchema, WorkbookMetadataSchema, WorkbookReferenceWriteAuthoritySchema, WorkbookOperationSchema, WorkbookOperationReceiptSchema, decodeEditableWorkbook } from "../../../models/dashboard/workbooks.js";
+import { WorkbookTypeSchema, WorkbookMetadataSchema, WorkbookOperationSchema, WorkbookOperationReceiptSchema, decodeEditableWorkbook } from "../../../models/dashboard/workbooks.js";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
@@ -13,9 +13,9 @@ import { decodeSavedWorkbook, encodeSavedWorkbook, EditableWorkbookWireSchema, S
 import { WorkbookOperationRecordSchema } from "../../../models/dashboard/workbooks.js";
 import { IsoInstantSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import { parseWorkbookRow, payloadJson, stored } from "./workbook-storage-shared.js";
-import { assertNoActiveHistoricalWorkbookReferences } from "./workbook-library-upgrade.js";
-import { WORKBOOK_NO_VERSIONS_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
-import { WORKBOOK_NO_VERSIONS_MIGRATION } from "./workbook-migrations.js";
+import { admitsRunReferenceAuthority, collectRunWorkbookVersions, readRunWorkbookVersion, validateRunWorkbookVersions } from "./workbook-library-upgrade.js";
+import { CURRENT_AUTHORITY_SCHEMA_VERSION, WORKBOOK_NO_VERSIONS_SCHEMA_VERSION, WORKBOOK_RUN_VERSIONS_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
+import { WORKBOOK_RUN_VERSIONS_MIGRATION } from "./workbook-migrations.js";
 const WorkbookDigestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
 const WorkbookReferenceSchema = z.looseObject({ workbookDigest: WorkbookDigestSchema });
 const WorkbookPayloadRowSchema = z.strictObject({ digest: WorkbookDigestSchema, payload_json: z.string() });
@@ -217,7 +217,6 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps): Workboo
       return previous.record;
     }
     const record = fromRow(readSaved, row);
-    // Date setters can still change a frozen Date's time value.
     const frozen = deepFreeze({ ...record, workbook: { ...record.workbook,
       sheets: record.workbook.sheets.map(sheet => ({ ...sheet, rows: sheet.rows.map(row => ({ ...row,
         cells: row.cells.map(cell => {
@@ -278,8 +277,7 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps): Workboo
   const enqueueWork = (id: string, value: unknown) => {
     required(id);
     const operation = WorkbookOperationSchema.parse(value), json = canonicalJsonStringify(JSON.parse(JSON.stringify(operation))), digest = sha256Hex(json);
-    if (operation.change.kind === 'version' || operation.source.kind === 'run-reference' && !WorkbookReferenceWriteAuthoritySchema.safeParse(operation.source.authority).success)
-      throw new WorkbookLibraryError('WORKBOOK_INVALID');
+    if (operation.change.kind === 'version' || !admitsRunReferenceAuthority(database, id, operation)) throw new WorkbookLibraryError('WORKBOOK_INVALID');
     const existing = database.prepare('SELECT * FROM workbook_operations WHERE workbook_id=? AND operation_id=?').get(id, operation.operationId);
     if (existing !== undefined) {
       const row = QueueRow.parse(existing);
@@ -339,7 +337,7 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps): Workboo
         if (state.removed || operation.change.kind === 'version') throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
         changes += writeCurrentWorkbook(database, { before, at: operation.at, workbook: applied.workbook, ownership: applied.ownership,
           context, metadata: nextMeta, previousType: meta.typeId });
-        changes += Number(database.prepare(`DELETE FROM workbook_payloads WHERE digest=? AND ${WORKBOOK_NO_VERSIONS_MIGRATION.unreferencedPayload}`).run(payloadDigest).changes);
+        changes += Number(database.prepare(`DELETE FROM workbook_payloads WHERE digest=? AND ${WORKBOOK_RUN_VERSIONS_MIGRATION.unreferencedPayload}`).run(payloadDigest).changes);
         putLibraryState({ ...state, revision: state.revision + 1 });
         result = { ...result, version: before.version + 1 };
         changes++;
@@ -351,7 +349,7 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps): Workboo
     return { result: queued.length > 0, changes };
   };
   const drain = (id: string) => {
-    while (storage(() => deps.mutate(() => drainWork(id)))) { /* Each transaction settles only the admitted head. */ }
+    for (let settled = true; settled;) settled = storage(() => deps.mutate(() => drainWork(id)));
   };
   const operation = (id: string, value: unknown) => {
     const sequence = enqueue(id, value); drain(id);
@@ -473,6 +471,7 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps): Workboo
       const record = current(id);
       return record === undefined || libraryState(id).removed ? undefined : record;
     })),
+    runVersion: (libraryId, versionId) => storage(() => deps.read(() => readRunWorkbookVersion(database, libraryId, versionId))),
     creation: id => storage(() => deps.read(() => {
       const row = database.prepare('SELECT payload_json FROM workbook_creations WHERE id=?').get(id);
       return row === undefined ? undefined : stored(() => readSaved(z.object({ payload_json: z.string() }).parse(row).payload_json));
@@ -595,13 +594,11 @@ function promotePredecessorWorkbook(database: DatabaseSync, before: SavedWorkboo
 export function migrateWorkbookCurrentContent(database: DatabaseSync, now: string) {
   if (database.prepare('SELECT 1 FROM workbook_operations WHERE receipt_json IS NULL LIMIT 1').get() !== undefined)
     throw new Error('workbook-no-versions-unsettled-operation');
-  const activeReferences = database.prepare(`SELECT runs.id,runs.state,reference.value AS bound
-    FROM runs,json_each(runs.lifecycle_json,'$.input.workbookReferences') reference WHERE runs.state<>'terminal'`);
-  assertNoActiveHistoricalWorkbookReferences(activeReferences.iterate());
+  const retainRunVersions = collectRunWorkbookVersions(database), read = (json: string) => decodeSavedWorkbook(withWorkbook(database, json));
   validateWorkbookLibrary(database, { version: WORKBOOK_NO_VERSIONS_SCHEMA_VERSION - 1 });
-  const read = (json: string) => decodeSavedWorkbook(withWorkbook(database, json));
   for (const raw of database.prepare('SELECT id,version,created_at,saved_at,payload_json FROM workbook_library ORDER BY id').all())
     promotePredecessorWorkbook(database, fromRow(read, raw), now);
+  return retainRunVersions;
 }
 
 function validateWorkbookPayload(raw: unknown) {
@@ -650,7 +647,7 @@ function workbookInspectionReaders(database: DatabaseSync) {
 }
 
 export function validateWorkbookLibrary(database: DatabaseSync, options: Readonly<{ version?: number; payloadDigests?: ReadonlySet<string> }> = {}): number {
-  const { version = WORKBOOK_NO_VERSIONS_SCHEMA_VERSION, payloadDigests } = options;
+  const { version = CURRENT_AUTHORITY_SCHEMA_VERSION, payloadDigests } = options;
   const layout = { master: version >= 13, catalog: version >= 18, pinTags: version >= 30, syncStatus: version >= 36,
     payloads: version >= 38, current: version >= WORKBOOK_NO_VERSIONS_SCHEMA_VERSION };
   const read: PayloadReader = layout.payloads ? json => withWorkbook(database, json) : embeddedPayload;
@@ -682,7 +679,7 @@ export function validateWorkbookLibrary(database: DatabaseSync, options: Readonl
       count += validateWorkbookCatalogue(database, state, layout);
     }
   }
-  return count;
+  return count + (version >= WORKBOOK_RUN_VERSIONS_SCHEMA_VERSION ? validateRunWorkbookVersions(database) : 0);
 }
 
 function validatePreMasterHistory(database: DatabaseSync, records: SavedWorkbook[], readSaved: SavedWorkbookReader) {

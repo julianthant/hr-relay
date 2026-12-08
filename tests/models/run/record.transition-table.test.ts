@@ -1,14 +1,11 @@
 import { default as assert } from "node:assert/strict";
 import { describe, it } from "vitest";
 import {
-  RunDelegationRefreshSchema,
-  RunLifecycleSchema,
-  RunOutcomeSchema,
-  delegationDependencyTransitionViolation,
-  runTransitionViolation,
-  type RunLifecycle,
+  RunDelegationRefreshSchema, RunLifecycleSchema, delegationDependencyTransitionViolation,
+  runTransitionViolation, type RunLifecycle,
 } from "../../../src/models/run/record.js";
 import { LATER, NOW, UUID_1, UUID_7 } from "../../support/fixtures/phase1c-contract-fixtures.js";
+import { RunOutcomeSchema } from "../../../src/models/run/lifecycle-vocabulary.js";
 
 const claim = { workerId: "person-lookup-worker-1", claimedAt: LATER, heartbeatAt: LATER };
 const targets: readonly RunLifecycle[] = [
@@ -25,6 +22,19 @@ const terminal = (outcome: string) => RunLifecycleSchema.parse({ state: "termina
   ...(outcome === "failed" ? { failureId: UUID_1 } : {}) });
 const refresh = (phase: "waiting" | "settled") => ({ delegationRefresh: RunDelegationRefreshSchema.parse({
   commandId: UUID_1, nodeId: "lookup-members", phase, retryCommandIds: [UUID_7] }) });
+
+it.each([
+  { from: "queued", allowed: ["queued", "claimed", "terminal"] },
+  { from: "claimed", allowed: ["claimed", "validating", "queued", "parked-write", "terminal"] },
+  { from: "validating", allowed: ["validating", "running", "queued", "parked-write", "terminal"] },
+  { from: "running", allowed: ["running", "queued", "parked-gate", "parked-write", "terminal"] },
+  { from: "parked-gate", allowed: ["parked-gate", "queued", "terminal"] },
+  { from: "parked-write", allowed: ["parked-write", "queued", "terminal"] },
+])("allows only the declared edges out of $from", ({ from, allowed }) => {
+  const source = targets.find(target => target.state === from); assert.ok(source);
+  const observed = targets.filter(target => runTransitionViolation(source, target) === undefined).map(target => target.state);
+  assert.deepEqual(new Set(observed), new Set(allowed));
+});
 
 describe("run transition table: out of a terminal run", () => {
   it("reopens a done or failed parent only through a waiting delegation refresh", () => {

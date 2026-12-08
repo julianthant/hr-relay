@@ -34,13 +34,13 @@ import { DESCRIPTORS, READABLE_WORKFLOW_MODULES, SERVER_REGISTRY, descriptorSetH
 import { type composeSelectedProfileStorage } from "../profile-runtime.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
 import { createTrustNotifications } from "./notifications.js";
-import { DashboardFrontendModeSchema,PackageVersionSchema,type DashboardComposeInput,type StartupCleanup,type StartupCustody } from "./runtime-contracts.js";
+import { PackageVersionSchema, type DashboardComposeInput, type StartupCleanup, type StartupCustody } from "./runtime-contracts.js";
 import { composeSettings } from "./settings.js";
 import { createDashboardReadHost, ReadLaneStartError,type DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { assertRetainedProfileBrowserRoot } from "../../../storage/maintenance/profile-custody.js";
-import { assertDisposableReplayWorkspace, holdDisposableReplayQueue } from "./disposable-replay.js";
-
+import { DashboardFrontendModeSchema } from "../../../../models/config/define-runtime-isolation.js";
+import { assertDisposableReplayWorkspace, prepareDashboardStartupQueue } from "./disposable-replay.js";
 export function createComposedDashboardReadHost(input: Omit<Parameters<typeof createDashboardReadHost>[0], "entry">) {
   return createDashboardReadHost({ ...input, entry: backendEntry(new URL("./read-lane-entry.js", import.meta.url)) });
 }
@@ -280,13 +280,12 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     },
   });
   try {
-    reconcileStartupCrash({ machine: machineAdmission, admission, database, lifecycle, lock: input.lifetimeLock,
-      clock });
+    reconcileStartupCrash({ machine: machineAdmission, admission, database, lifecycle, lock: input.lifetimeLock, clock });
+    prepareDashboardStartupQueue(replayWorkspace, database, lifecycle);
   } catch (error) {
     if (error instanceof AuthoritySourceClosureUnprovedError) custody.failedClosures.push(error);
     throw error;
   }
-  holdDisposableReplayQueue(replayWorkspace, database, lifecycle);
   profile.runtime.activity.registerCommandActivity(profile.token, startSettingsKeepAwake({ database, debugEvents }));
   const { backfillGapNotifier, inbox: notificationInbox, observer: notificationObserver } = createTrustNotifications({
     admission, database, clock, ids, reader: lifecycle, readLanes, stateRoot, sampleLogWriterState: logWriter.sampleStateVersion,

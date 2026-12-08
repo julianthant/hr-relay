@@ -95,7 +95,7 @@ and the resume proof never appear in the output.
 For an approved dry run on a prepared disposable Development clone, set
 `RELAY_RUNTIME_PROFILE=development` and `RELAY_DISPOSABLE_PROFILE_WORKSPACE` to the clone's
 absolute workspace path. Then run `npx tsx scripts/profiles/copy-signin.ts development --skip-queued-restore`.
-The launcher pauses copied queued jobs in the clone before startup completes. Use **Start dry run**
+The launcher pauses copied queued jobs and keeps shutdown-paused runs parked before startup completes. Use **Start dry run**
 to queue the approved run. If sign-in requires Duo, disable Fast Duo in the clone's settings and
 have the operator approve the prompt.
 

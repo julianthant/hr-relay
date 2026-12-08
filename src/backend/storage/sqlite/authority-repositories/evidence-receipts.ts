@@ -1,7 +1,7 @@
 import { timelineCheckpointReference } from "../../../../models/events/timeline.js";
 import { StoredOcrExtractionSchema } from "../../../../models/ocr/stored-extraction.js";
 import { deriveCheckpointOutputDigest } from "../../../../models/run/result.js";
-import { RunEvidenceReceiptSchema } from "../../../../models/trust/evidence.js";
+import { RunEvidenceReceiptSchema, type RunEvidenceReceipt } from "../../../../models/trust/evidence.js";
 import { RunCheckpointRecordSchema, checkpointRecordKey } from "../../../../models/workflow/checkpoint.js";
 import { OcrPageReadingSchema } from "../../../../models/workflows/ocr/page-accounting.js";
 import { deriveStableUuid } from "../../../../rules/identity/identifiers.js";
@@ -14,7 +14,7 @@ import { extractedArtifactFromRow } from "../extracted-artifact-row.js";
 import { CURRENT_RUN_SETTLEMENT_SQL, runSettlementContext } from "../run-settlement-row.js";
 import type { AuthorityConnection, AuthorityNativeOperations } from "./connection.js";
 
-type EvidenceConnection = Pick<AuthorityConnection, "appendTimelineEvent" | "authorityWrite" | "now" | "parseNativeRow" | "prepare" | "readRecord"> & Readonly<{
+type EvidenceConnection = Pick<AuthorityConnection, "appendTimelineEvent" | "authorityWrite" | "now" | "parseNativeRow" | "prepare" | "reused" | "readRecord"> & Readonly<{
   nativeOperations: Pick<AuthorityNativeOperations, "assertRefreshedReceiptSettlement" | "readRunSettlementRow" | "runCheckpoints">;
 }>;
 type EvidenceReceiptRepositories = Pick<AuthorityRepositories, "evidenceReceipts" | "ocrExtractions" | "runCheckpoints">;
@@ -83,6 +83,22 @@ function findCurrentReceipt(connection: EvidenceConnection, runId: string) {
   return connection.parseNativeRow("run_receipts",row,RunEvidenceReceiptSchema);
 }
 
+function findCurrentReceipts(connection: EvidenceConnection, runIds: readonly string[]): ReadonlyMap<string, RunEvidenceReceipt> {
+  const found = new Map<string, RunEvidenceReceipt>();
+  if (runIds.length === 0) return found;
+  const rows = connection.reused.prepare(`
+            SELECT receipt.* FROM run_receipts receipt JOIN run_results settlement ON settlement.run_id=receipt.run_id
+              AND settlement.settlement_version=receipt.settlement_version JOIN runs run ON run.id=settlement.run_id
+            WHERE receipt.run_id IN (SELECT value FROM json_each(?)) AND ${CURRENT_RUN_SETTLEMENT_SQL}
+          `).all(JSON.stringify(runIds.map(runId => RunIdSchema.parse(runId))));
+  for (const row of rows) {
+    const receipt = connection.parseNativeRow("run_receipts", row, RunEvidenceReceiptSchema);
+    if (found.has(receipt.runId)) throw new Error("run-current-receipt-ambiguous");
+    found.set(receipt.runId, receipt);
+  }
+  return found;
+}
+
 function insertRunCheckpoint(connection: EvidenceConnection, input: unknown) {
   const record = RunCheckpointRecordSchema.parse(input);
   const claimGeneration = record.claimGeneration;
@@ -136,6 +152,7 @@ export function createEvidenceReceiptRepositories(connection: EvidenceConnection
         `).all(RunIdSchema.parse(runId)).map((row) =>
         connection.parseNativeRow("run_receipts",row,RunEvidenceReceiptSchema)),
       findByRun: (runId: string) => findCurrentReceipt(connection, runId),
+      findByRuns: (runIds: readonly string[]) => findCurrentReceipts(connection, runIds),
     }),
     runCheckpoints: Object.freeze({
       insert: (input: unknown) => insertRunCheckpoint(connection, input),

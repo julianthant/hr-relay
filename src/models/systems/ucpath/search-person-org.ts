@@ -3,6 +3,8 @@ import { z } from "zod";
 import { EidSchema, taskId } from "../../../rules/identity/ids.js";
 import { defineTaskContract } from "../../task/task-contract.js";
 
+export const UcpathEmployeeStatusSchema = z.enum(["active", "inactive", "terminated", "unknown"]);
+
 
 
 export const UcpathCandidateSchema = z.strictObject({
@@ -10,7 +12,7 @@ export const UcpathCandidateSchema = z.strictObject({
   name: z.string().min(1),
   department: z.string().min(1),
   jobTitle: z.string().min(1),
-  employeeStatus: z.enum(["active", "inactive", "terminated", "unknown"]),
+  employeeStatus: UcpathEmployeeStatusSchema,
   /** Housing/Dining/Hospitality affiliation, which the operator can choose to keep. */
   hdh: z.boolean(),
   hrStatus: z.string(),

@@ -2,13 +2,16 @@ import { runTimelineOwnerResolver } from "../../../../rules/runs/run-timeline-ow
 import { z } from "zod";
 import { CrossDateSearchStateFacetSchema, type CrossDateSearchResult } from "../../../../models/dashboard/search.js";
 import { QueueStatusSchema } from "../../../../models/dashboard/projection.js";
-import { SpanNotRunReasonSchema } from "../../../../models/events/types.js";
 import { operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
 import { UcpathCheckResult } from "../../../../models/workflows/ucpath-check/input.js";
 import { ErrorCodeSchema, WorkflowIdSchema } from "../../../../rules/identity/ids.js";
 import { JsonValueSchema } from "../../../../rules/validation/canonical-json.js";
 import { AssistantToolRefusal, referenceSchema, type AssistantPlugin, type AssistantToolContext } from "../plugin.js";
 import type { AssistantPluginDeps } from "../registry.js";
+import { RunStepStateSchema } from "../../../../models/dashboard/primitives.js";
+import { OperatorGateResolutionSchema } from "../../../../models/workflow/gates.js";
+import { RunReceiptResultSchema } from "../../../../models/trust/receipt-vocabulary.js";
+import { TerminalNotRunReasonSchema } from "../../../../models/run/lifecycle-vocabulary.js";
 
 const RunRow = z.strictObject({
   run: referenceSchema("R"), person: referenceSchema("P").nullable(), workflow: WorkflowIdSchema, status: CrossDateSearchStateFacetSchema,
@@ -34,15 +37,15 @@ export function runsPlugin(deps: AssistantPluginDeps, workflowLabel: (id: string
   const ReadRun = z.strictObject({
     run: referenceSchema("R"), person: referenceSchema("P").nullable(), workflow: WorkflowIdSchema, status: QueueStatusSchema,
     attempt: z.number().int().positive(), version: z.number().int().positive(),
-    gate: z.strictObject({ state: z.enum(["absent", "open", "resolved"]), label: z.string().nullable(), resolution: z.enum(["approved", "rejected"]).nullable(), reason: z.string().nullable() }),
-    outcome: z.strictObject({ state: z.enum(["absent", "terminal"]), result: z.enum(["verified-done", "done-with-warnings", "failed", "cancelled", "partial"]).nullable(),
+    gate: z.strictObject({ state: z.enum(["absent", "open", "resolved"]), label: z.string().nullable(), resolution: OperatorGateResolutionSchema.nullable(), reason: z.string().nullable() }),
+    outcome: z.strictObject({ state: z.enum(["absent", "terminal"]), result: RunReceiptResultSchema.nullable(),
       dryRunPreview: z.boolean(), completedAt: z.iso.datetime().nullable(), reason: z.string().nullable() }),
     failure: z.strictObject({ code: ErrorCodeSchema, text: z.string().nullable() }).nullable(),
     ucpathCheck: UcpathCheckResult.nullable(),
   });
   const Logs = z.strictObject({ total: z.number().int().nonnegative(), steps: z.array(z.strictObject({
-    at: z.iso.datetime(), label: z.string(), stepLabel: z.string(), state: z.enum(["pending", "active", "done", "failed", "blocked", "cancelled", "skipped"]),
-    skipped: SpanNotRunReasonSchema.nullable() })) });
+    at: z.iso.datetime(), label: z.string(), stepLabel: z.string(), state: RunStepStateSchema,
+    skipped: TerminalNotRunReasonSchema.nullable() })) });
   /** A pinned reference (the selected run) refuses once its row has moved on, before any fact is read out. */
   const currentDetail = (token: string, context: AssistantToolContext) => {
     const entry = context.references.resolve(token, ["R"]), detail = deps.runDetail(entry.target);

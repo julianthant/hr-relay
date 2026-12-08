@@ -2,7 +2,7 @@ import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js
 import { sha256Hex } from "../../rules/validation/sha256.js";
 import { z } from "zod";
 import { ActorIdSchema, ConfigSnapshotIdSchema, FingerprintSchema, IsoInstantSchema, PositiveIntSchema } from "../../rules/identity/ids.js";
-import { ConfigLeafPathSchema } from "./provenance.js";
+import { ConfigLeafPathSchema, ConfigProvenanceSchema } from "./provenance.js";
 import { PersonPreferencesSchema, derivePersonPreferencesFingerprint } from "./person-preferences.js";
 import { ConfigSchema } from "./schema.js";
 
@@ -35,7 +35,7 @@ export const ConfigSnapshotRecordSchema = z.strictObject({
   config: StoredConfigSchema,
   preferences: PersonPreferencesSchema,
   preferencesFingerprint: FingerprintSchema,
-  provenance: z.record(ConfigLeafPathSchema, z.enum(["settings", "default"])),
+  provenance: z.record(ConfigLeafPathSchema, ConfigProvenanceSchema),
 }).superRefine((record,context)=>{
   if (record.preferencesFingerprint !== derivePersonPreferencesFingerprint(record.preferences)) context.addIssue({ code: "custom", path: ["preferencesFingerprint"], message: "person-preferences-fingerprint-mismatch" });
   if(record.fingerprint !== sha256Hex(canonicalJsonStringify(record.config)))context.addIssue({code:"custom",path:["fingerprint"],message:"config-snapshot-fingerprint-mismatch"});

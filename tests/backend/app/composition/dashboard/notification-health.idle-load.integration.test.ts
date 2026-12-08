@@ -17,7 +17,7 @@ import { AuthorityBackupService, syntheticStateRoot } from "../../../../support/
 
 const { fixture, seedRun } = createNotificationCompositionTestWorld();
 const IDLE_MS = 10 * 60_000;
-const idle = (backups: number) => ({ wholeStore: 1 + backups, liveRunLists: 2 });
+const idle = (backups: number) => ({ wholeStore: 1 + backups, liveRunLists: 1 });
 
 async function idleReads(backups: number, churn?: "debug" | "mixed"): Promise<ReturnType<typeof idle>> {
   const f = await fixture();
@@ -85,6 +85,6 @@ describe("dashboard idle load", () => {
   });
 
   it("inspects an unrelated peer commit in the same interval as a queued debug batch", async () => {
-    expect(await idleReads(1, "mixed")).toEqual({ wholeStore: 3, liveRunLists: 3 });
+    expect(await idleReads(1, "mixed")).toEqual({ wholeStore: 3, liveRunLists: 2 });
   });
 });

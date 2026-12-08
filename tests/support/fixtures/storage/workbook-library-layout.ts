@@ -3,15 +3,21 @@ import type { DatabaseSync } from "node:sqlite";
 import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION,
   WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_TABLE,
-  WORKBOOK_NO_VERSIONS_MIGRATION } from "../../../../src/backend/storage/sqlite/workbook-migrations.js";
+  WORKBOOK_NO_VERSIONS_MIGRATION, WORKBOOK_RUN_VERSIONS_MIGRATION } from "../../../../src/backend/storage/sqlite/workbook-migrations.js";
 
 export function installCurrentWorkbookTables(database: DatabaseSync): void {
   for (const migration of [WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION,
     WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_TABLE])
     for (const statement of migration.statements) database.exec(statement);
-  for (const statement of WORKBOOK_NO_VERSIONS_MIGRATION.statements) {
+  for (const statement of [...WORKBOOK_NO_VERSIONS_MIGRATION.statements, ...WORKBOOK_RUN_VERSIONS_MIGRATION.statements]) {
     if (!statement.includes("assistant_applied_edits") && !statement.startsWith("DELETE FROM authority_changes")) database.exec(statement);
   }
+}
+
+export function restoreSchema59WorkbookLayout(database: DatabaseSync) {
+  const guard = WORKBOOK_NO_VERSIONS_MIGRATION.statements.find(statement => statement.startsWith("CREATE TRIGGER workbook_payloads_retained "));
+  assert.ok(guard);
+  database.exec(`DROP TRIGGER workbook_payloads_retained; DROP TABLE workbook_run_versions; ${guard}`);
 }
 
 function stampPredecessorCatalogue(database: DatabaseSync) {
@@ -41,14 +47,13 @@ export function restoreWorkbookCatalogue(database: DatabaseSync) {
     ALTER TABLE workbook_library DROP COLUMN sync_context_json`);
 }
 
-/** Recreates the catalogue layout for historical upgrade fixtures from their current content. */
 export function restoreSchema58WorkbookTables(database: DatabaseSync, reference: DatabaseSync) {
   for (const migration of SQLITE_MIGRATIONS.filter(item => item.version <= 58))
     for (const statement of migration.statements) reference.exec(statement);
   const objects = reference.prepare(`SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL
     AND (tbl_name IN ('workbook_library_history','workbook_library_snapshots') OR name='workbook_payloads_retained')
     ORDER BY CASE WHEN type='table' THEN 0 ELSE 1 END,rowid`).all();
-  database.exec("DROP TRIGGER workbook_payloads_retained");
+  database.exec("DROP TRIGGER workbook_payloads_retained; DROP TABLE workbook_run_versions");
   for (const { sql } of objects) {
     assert.equal(typeof sql, "string");
     if (typeof sql === "string") database.exec(sql);

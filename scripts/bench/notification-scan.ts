@@ -1,13 +1,16 @@
-import { loadavg, availableParallelism } from "node:os";
+import { availableParallelism, loadavg } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { isMainThread } from "node:worker_threads";
 import { z } from "zod";
+import { assertSeededNativeCounts, type SeededStoreSize, runReadBench, SEEDED_OPTIONS, seededProfile, seededSizeFromOptions } from "./seeded-store.js";
 import type { RuntimeAdmission } from "../../src/backend/storage/admission/admission.js";
 import type { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
-import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
+import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
+import type { DashboardReadLanes } from "../../src/backend/storage/sqlite/dashboard-read-host.js";
+import { decodeLaneDay } from "../../src/backend/runs/projections/run-queue-projection.js";
 import { RunIdSchema } from "../../src/rules/identity/ids.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 
@@ -18,8 +21,9 @@ const SCAN_PAUSE_US = 1;
 const CopyProfileSchema = z.enum(["staging", "development"]);
 const entry = process.argv[1];
 const cli = isMainThread && entry !== undefined && pathToFileURL(entry).href === import.meta.url
-  ? parseArgs({ allowPositionals: true, options: { runs: { type: "string", default: "5" } } }) : undefined;
-const profile = cli === undefined ? undefined : z.tuple([CopyProfileSchema]).parse(cli.positionals)[0];
+  ? parseArgs({ allowPositionals: true, options: { runs: { type: "string", default: "5" }, ...SEEDED_OPTIONS } }) : undefined;
+const profile = cli === undefined ? undefined
+  : cli.values.seeded === true ? seededProfile(cli.positionals, cli.values) : z.tuple([CopyProfileSchema]).parse(cli.positionals)[0];
 if (profile !== undefined) process.env[RUNTIME_PROFILE_ENV] = profile;
 
 const [{ notificationSourceScan }, { listCanonicalRuns }, { createTrustRunReader }, { createDashboardReadHost, defineLaneRead }, { runReadLaneWorker }] = await Promise.all([
@@ -74,9 +78,29 @@ export function notificationScanBarrier() {
 }
 
 export const NOTIFICATION_SCAN_BENCH_ENTRY = new URL(import.meta.url);
-runReadLaneWorker();
+runReadLaneWorker(new Map<string, () => Promise<unknown>>([
+  [import.meta.resolve("../../src/backend/runs/queries/bootstrap.js"), () => import("../../src/backend/runs/queries/bootstrap.js")],
+  [import.meta.resolve("../../src/backend/app/composition/dashboard/queue.js"), () => import("../../src/backend/app/composition/dashboard/queue.js")],
+]));
 
-export async function measureNotificationScan(admission: RuntimeAdmission, database: AuthorityDatabase, runs: number) {
+async function readDashboardStartup(lanes: Pick<DashboardReadLanes, "read">): Promise<number> {
+  const [{ laneAuthorityMeta }, { queueDayRead }] = await Promise.all([
+    import("../../src/backend/runs/queries/bootstrap.js"),
+    import("../../src/backend/app/composition/dashboard/queue.js"),
+  ]);
+  const started = systemClock.monotonicMs();
+  await laneAuthorityMeta(lanes)();
+  const day = searchPartitionDay(systemClock.now());
+  const reply = await lanes.read(queueDayRead, queueDayRead.args.parse({ day }), {
+    initialSnapshot: true, processFacts: { revision: 1, facts: { workers: [], startupPending: [] } },
+  });
+  if (reply.cached) throw new Error("notification-scan-bench-cached-startup-day");
+  decodeLaneDay(reply.body);
+  return systemClock.monotonicMs() - started;
+}
+
+export async function measureNotificationScan(admission: RuntimeAdmission, database: AuthorityDatabase, runs: number, seeded?: SeededStoreSize) {
+  if (seeded !== undefined) assertSeededNativeCounts(database, seeded);
   const reader = createTrustRunReader(database);
   const [target] = database.authority.runs.listPage({ offset: 0, limit: 1 });
   if (target === undefined) throw new Error("notification-scan-bench-native-runs-required");
@@ -86,6 +110,7 @@ export async function measureNotificationScan(admission: RuntimeAdmission, datab
     const barrier = notificationScanBarrier();
     try {
       await lanes.ready;
+      const startupMs = await readDashboardStartup(lanes);
       const order: string[] = [];
       const started = systemClock.monotonicMs();
       const scan = lanes.read(heldNotificationSourceScan, {}, barrier.options).then(reply => {
@@ -107,7 +132,7 @@ export async function measureNotificationScan(admission: RuntimeAdmission, datab
       if (!rerun.cached) throw new Error("notification-scan-bench-store-moved");
       if (rerun.body !== body) throw new Error("notification-scan-bench-cache-body-mismatch");
       if (lanes.status().checkpoints.length !== 0) throw new Error("notification-scan-bench-checkpoint-overlap");
-      samples.push({ scanMs, clickMs, order });
+      samples.push({ startupMs, scanMs, clickMs, order });
     } finally { barrier.release(); await lanes.close(); }
   }
   const counts = database.withAuthorityReadSnapshot(() => {
@@ -123,18 +148,16 @@ export async function measureNotificationScan(admission: RuntimeAdmission, datab
   return { gate: "G2-4", passed, scanLimitMs: SCAN_LIMIT_MS, counts, samples };
 }
 
-if (cli !== undefined && profile !== undefined) {
-  const runs = z.coerce.number().int().min(1).max(10).parse(cli.values.runs);
-  const [{ applicationDataWorkspace }, { acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { createCredentialStore }, { AuthorityDatabase }] = await Promise.all([
-    import("../../src/backend/app/config/runtime-isolation.js"),
+async function measureProfileClone(workspace: string, runs: number, seeded?: SeededStoreSize) {
+  const [{ acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { createCredentialStore }, { AuthorityDatabase }] = await Promise.all([
     import("../../src/backend/storage/admission/lifetime-lock.js"),
     import("../../src/backend/storage/admission/bootstrap-admission.js"),
     import("../../src/backend/storage/configuration/credential-store.js"),
     import("../../src/backend/storage/sqlite/authority-database.js"),
   ]);
-  const lock = await acquireRuntimeLifetimeLock(runtimeProfiles[profile].lockPort);
+  const lock = await acquireRuntimeLifetimeLock(0);
   try {
-    const machine = acquireEntrypointAdmission(applicationDataWorkspace(undefined, profile), "exclusive", lock);
+    const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
     try {
       const { activeProfileId } = machine.readProfileRegistry();
       if (activeProfileId === null) throw new Error("notification-scan-bench-sign-in-required");
@@ -144,13 +167,20 @@ if (cli !== undefined && profile !== undefined) {
         const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000,
           migrationOwner: "notification-scan-bench" }, systemClock, undefined, undefined, undefined, credentials);
         try {
-          if (database.history.dashboardHistory() === database) throw new Error("notification-scan-bench-profile-copy-required");
-          const host = { cpus: availableParallelism(), loadavg: loadavg() };
-          const report = await measureNotificationScan(admission, database, runs);
-          process.stdout.write(`${JSON.stringify({ profile, node: process.version, host, ...report }, null, 2)}\n`);
-          if (!report.passed) process.exitCode = 1;
+          if (seeded === undefined && database.history.dashboardHistory() === database) throw new Error("notification-scan-bench-profile-copy-required");
+          return await measureNotificationScan(admission, database, runs, seeded);
         } finally { database.close(); }
       } finally { admission.release(); }
     } finally { machine.release(); }
   } finally { await lock.close(); }
+}
+
+if (cli !== undefined && profile !== undefined && entry !== undefined) {
+  const runs = z.coerce.number().int().min(1).max(10).parse(cli.values.runs);
+  await runReadBench({ profile, entry, values: cli.values, run: async workspace => {
+    const host = { cpus: availableParallelism(), loadavg: loadavg() };
+    const report = await measureProfileClone(workspace, runs, cli.values.seeded === true ? seededSizeFromOptions(cli.values) : undefined);
+    process.stdout.write(`${JSON.stringify({ profile, node: process.version, host, ...report }, null, 2)}\n`);
+    return report.passed;
+  } });
 }
