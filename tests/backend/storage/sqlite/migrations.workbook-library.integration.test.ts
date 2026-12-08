@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
-import { upgradeReadyProfileStorage } from "../../../../src/backend/storage/maintenance/upgrade.js";
+import { upgradeProfileAtStartup, upgradeReadyProfileStorage } from "../../../../src/backend/storage/maintenance/upgrade.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
@@ -61,6 +61,31 @@ it("creates the workbook tables and triggers when initializing an empty profile"
   try {
     AuthorityDatabase.stopped.initializeProfile(profile.admission, systemClock);
     assertWorkbookSchema(profile.path);
+  } finally { await profile.close(); }
+});
+
+it("opens a stopped schema-59 profile with the original workbook layout", async () => {
+  const profile = await createBoundProfileFixture();
+  try {
+    {
+      using predecessor = new DatabaseSync(profile.path);
+      predecessor.exec(`BEGIN EXCLUSIVE;
+        DROP TRIGGER workbook_payloads_retained;
+        DROP TABLE workbook_run_versions;
+        CREATE TRIGGER workbook_payloads_retained BEFORE DELETE ON workbook_payloads
+          WHEN EXISTS(SELECT 1 FROM workbook_library WHERE json_extract(payload_json,'$.workbookDigest')=OLD.digest)
+            OR EXISTS(SELECT 1 FROM workbook_creations WHERE json_extract(payload_json,'$.workbookDigest')=OLD.digest)
+          BEGIN SELECT RAISE(ABORT,'workbook-payload-referenced'); END;
+        UPDATE database_states SET schema_version=59;
+        PRAGMA user_version=59;
+        COMMIT`);
+    }
+    const upgrade = await upgradeProfileAtStartup(profileBrowserClosure, profile.machine,
+      profile.admission.profileBinding.profileId, hostFacts, systemClock);
+    assert.deepEqual(upgrade, { state: "upgraded", fromSchemaVersion: 59, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" });
+    assertWorkbookSchema(profile.path);
+    using database = new DatabaseSync(profile.path, { readOnly: true });
+    assert.deepEqual(database.prepare("SELECT id FROM workbook_run_versions").all(), []);
   } finally { await profile.close(); }
 });
 
