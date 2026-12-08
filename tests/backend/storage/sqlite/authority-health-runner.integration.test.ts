@@ -340,22 +340,32 @@ describe("readiness through the owner's startup image proof", () => {
     assert.equal(hooks.rowScans, 1);
   });
 
-  it("checks a startup settings commit and a new Start plan, then refuses an unlogged reference", async () => {
+  it("checks settings activation and a new Start plan, then refuses an unlogged reference", async () => {
     const f = await fixture();
     ownerProof(f);
     hooks.offThread = async () => ({ kind: "result", evidence: inspectReadinessSnapshot(lastRequest()) });
     const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup);
-    f.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+    const initialized = f.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+    const healthy = await runner.run(CONTEXT);
+    assert.equal(healthy.state, "healthy", healthy.summary);
+
+    f.database.withAuthorityTransaction(({ configSnapshots, runtimeConfig }) => {
+      configSnapshots.insert({ ...CONFIG_SNAPSHOT, configSnapshotId: UUID_3, capturedAt: LATER });
+      runtimeConfig.activate({
+        settingsRevision: initialized.settingsRevision, settingsFingerprint: initialized.settingsFingerprint,
+        configSnapshotId: UUID_3, configFingerprint: CONFIG_SNAPSHOT.fingerprint, activatedAt: LATER,
+      });
+    });
     hooks.rowScans = 0;
-    const cold = await runner.run(CONTEXT);
-    assert.equal(cold.state, "healthy", cold.summary);
-    assert.equal(hooks.rowScans, 0);
+    const activated = await runner.run(CONTEXT);
+    assert.equal(activated.state, "healthy", activated.summary);
+    assert.equal(hooks.rowScans, 0, `settings activation made ${hooks.rowScans} complete row scans`);
 
     f.database.authority.startPlans.create(START_PLAN);
     hooks.referenceScans = 0;
     const planned = await runner.run(CONTEXT);
     assert.equal(planned.state, "healthy", planned.summary);
-    assert.equal(hooks.referenceScans, 0);
+    assert.equal(hooks.referenceScans, 0, `Start planning made ${hooks.referenceScans} complete reference scans`);
 
     using raw = new DatabaseSync(f.options.authorityPath, { timeout: 1_000 });
     raw.exec("BEGIN IMMEDIATE");
@@ -368,7 +378,7 @@ describe("readiness through the owner's startup image proof", () => {
     const refused = await runner.run(CONTEXT);
     assert.equal(refused.state, "unhealthy");
     assert.match(refused.summary, /authority database is degraded/u);
-    assert.equal(hooks.referenceScans, 1);
+    assert.equal(hooks.referenceScans, 1, `unlogged reference resulted in ${hooks.referenceScans} complete reference scans`);
   });
 
   it.each(["logged", "unlogged"] as const)("refuses a %s malformed command after a healthy pass and succeeds after repair", async mode => {
