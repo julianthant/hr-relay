@@ -11,11 +11,10 @@ import { RunResultRecordSchema } from "../../../models/run/result.js";
 import { deriveBulkChildCommand } from "../../../rules/commands/command-groups.js";
 import { BulkParentCommandRecordSchema } from "../../../rules/commands/commands.js";
 import { createAssistantModelPreferenceRepository } from "./assistant-model-preference.js";
-import { convertPredecessorCommandRowState } from "./command-record-row.js";
+import { convertPredecessorCommandRowState, nativeAuditInspection } from "./command-record-row.js";
 import { deletedRunFromRow } from "./deleted-run-row.js";
 import { isNativeOrdinaryTable, nativeOrdinaryRecordFromRow } from "./native-record-row.js";
 import { assertPredecessorWorkerHistory, isPredecessorWorkerHistory, predecessorWorkerSlotFromRow } from "./worker-custody-predecessor.js";
-import { withoutNativeRecordReadMemo } from "./run-record-row.js";
 import { SearchStateColumnSchema, runSearchIndexFromRow } from "./run-search-index.js";
 import { readAppSettings, readSettingsRecordConversion } from "./settings-storage.js";
 import { DEBUG_EVENTS_MIGRATION, debugEventFromRow, predecessorTimelineEventFromRow, timelineEventFromRow } from "./timeline-repository.js";
@@ -298,7 +297,7 @@ export function validatedRowByRow(table: MigrationTableName): table is RowValida
 
 export function validateAuthorityRecordSchemas(database: DatabaseSync, validateSearch = true, expectedSchemaVersion: number = CURRENT_AUTHORITY_SCHEMA_VERSION,
   workbookPayloads = true, fingerprint?: Readonly<{ table(name: string): void; row(row: Record<string, unknown>): void }>): number {
-  return withoutNativeRecordReadMemo(() => {
+  return nativeAuditInspection.inspect(() => {
     const readers = storedRowContext(database, expectedSchemaVersion);
     const commandOutcomeInSnapshot = database.isTransaction && expectedSchemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION
       ? database.prepare("SELECT outcome_json FROM commands WHERE id=?") : undefined;
@@ -327,7 +326,7 @@ export function validateAuthorityRecordSchemas(database: DatabaseSync, validateS
       }
     }
     return validated + validateAuthorityFamilies(context, workbookPayloads);
-  });
+  }, !workbookPayloads && database.isTransaction && expectedSchemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION);
 }
 
 export function validateAuthorityFamilies(context: StoredRowContext, workbookPayloads = true, families: ReadonlySet<AuthorityFamily> = ALL_AUTHORITY_FAMILIES,
@@ -342,6 +341,7 @@ export function validateAuthorityFamilies(context: StoredRowContext, workbookPay
 
 export function validateStoredRow(context: StoredRowContext, table: RowValidatedTable, raw: Record<string, unknown>): void {
   const { database, read, expectedSchemaVersion, predecessorCustody, convertPreferences } = context;
+  const readRunOwner = context.timelineOwnerInSnapshot ?? ((id: string) => readTimelineRun(database, id, read));
       try {
         if (table === "database_states") {
           const row = z.strictObject({id:z.literal(1),schema_version:z.literal(expectedSchemaVersion),authority_generation:z.number().int().nonnegative(),updated_at:IsoInstantSchema,
@@ -351,7 +351,7 @@ export function validateStoredRow(context: StoredRowContext, table: RowValidated
         } else if (table === "runs") read.run(raw);
         else if (table === "run_state_facts") {
           const fact = runStateFactFromRow(raw);
-          const run = readTimelineRun(database, fact.runId, read);
+          const run = readRunOwner(fact.runId);
           if (run === undefined) throw authorityIntegrityError("run-state-fact-owner-missing");
           assertRunStateFactOwner(run, fact);
         }
@@ -361,7 +361,7 @@ export function validateStoredRow(context: StoredRowContext, table: RowValidated
         }
         else if (table === "run_search") {
           const id = z.object({run_id:z.string()}).parse(raw).run_id;
-          const run = readTimelineRun(database,id,read);
+          const run = readRunOwner(id);
           if (run === undefined) throw authorityIntegrityError("run-search-owner-missing");
           runSearchIndexFromRow(raw,run,z.object({search_state:z.string()}).parse(database.prepare("SELECT search_state FROM database_states WHERE id=1").get()).search_state === "ready");
         }

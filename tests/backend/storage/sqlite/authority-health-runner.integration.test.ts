@@ -253,10 +253,13 @@ describe("readiness through the owner's startup image proof", () => {
     });
     const parse = vi.spyOn(NativeCommandAuditSchema, "parse");
     try {
-      const report = inspectReadinessSnapshot({ path: f.options.authorityPath, busyTimeoutMs: 100 });
-      assert.equal(report.authority.state, "healthy");
-      const reads = parse.mock.calls.filter(([value]) => value !== null && typeof value === "object" && "auditId" in value && value.auditId === UUID_3);
-      assert.equal(reads.length, 1);
+      for (let pass = 0; pass < 2; pass += 1) {
+        parse.mockClear();
+        const report = inspectReadinessSnapshot({ path: f.options.authorityPath, busyTimeoutMs: 100 });
+        assert.equal(report.authority.state, "healthy");
+        const reads = parse.mock.calls.filter(([value]) => value !== null && typeof value === "object" && "auditId" in value && value.auditId === UUID_3);
+        assert.equal(reads.length, 1, "audits must be validated once within each pinned inspection");
+      }
     } finally { parse.mockRestore(); }
   });
 

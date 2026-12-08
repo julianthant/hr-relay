@@ -1,6 +1,7 @@
 import { createNativeRecordReadMemo } from "./run-record-row.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, LIST_INDEX_SCHEMA_VERSION } from "./migrations.js";
 import { runSettlementContext } from "./run-settlement-row.js";
+import { nativeAuditInspection } from "./command-record-row.js";
 import { confirmationPublicationFromRow } from "../../../models/events/confirmed-operation.js";
 import { WriteIntentRecordSchema } from "../../../rules/write-safety/write-safety.js";
 import { validateNotificationPublicationArray } from "./notification-publications.js";
@@ -106,7 +107,8 @@ function decodePrivateRecord<T>(schema: z.ZodType<T>, input: unknown, message: s
 function decodeNativeOrdinaryRecord(table: NativeOrdinaryTable, row: z.infer<typeof RowSchema>, schemaVersion: number): unknown {
   const record: unknown = table === "run_results"
     ? decodePrivateRecord(AUTHORITY_RECORD_SCHEMA_REGISTRY[table], row.payload_json, "run-result-payload-invalid")
-    : AUTHORITY_RECORD_SCHEMA_REGISTRY[table].parse(JSON.parse(z.string().parse(row.payload_json)));
+    : table === "command_audits" ? nativeAuditInspection.readPayload(z.string().parse(row.payload_json))
+      : AUTHORITY_RECORD_SCHEMA_REGISTRY[table].parse(JSON.parse(z.string().parse(row.payload_json)));
   for (const [column,path] of Object.entries(fields[table])) {
     if (row[column] !== valueAt(record,path)) throw nativeRecordIntegrityError(`${table}-row-${column}-mismatch`);
   }
