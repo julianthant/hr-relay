@@ -23,7 +23,9 @@ function readRows(connection: LookupConnection, order: LookupOrder, index: Looku
   const references = `FROM ${RUN_REFERENCES_TABLE} WHERE table_name='commands'`;
   // SQLite can choose the family index over the command ID index on the history union.
   const scope = index === "run"
-    ? `+family='run-lifecycle' AND id IN (SELECT json_extract(row_key,'$[0]') ${references} AND run_id=?)`
+    ? `+family='run-lifecycle' AND id IN (SELECT json_extract(row_key,'$[0]') ${references} AND run_id=?)
+        AND ? IN (target_id,json_extract(request_json,'$.request.runId'),json_extract(outcome_json,'$.result.runId'),
+          json_extract(request_json,'$.request.continuationOwner.runId'))`
     : `family='run-lifecycle' AND json_extract(request_json,'$.request.manifestId')=?
         AND EXISTS (SELECT 1 ${references} AND row_key=json_array(commands.id))`;
   const selection = `SELECT commands.*, json_object(
@@ -49,11 +51,9 @@ function readRows(connection: LookupConnection, order: LookupOrder, index: Looku
         CROSS JOIN candidates ON candidates.id=position.command_id
         WHERE position.command_id IN (SELECT id FROM candidates)
         ORDER BY position.source,position.ordinal`;
-  return connection.prepare(sql).all(key).flatMap(stored => {
+  return connection.prepare(sql).all(...(index === "run" ? [key, key] : [key])).map(stored => {
     const { lookup_json, ...row } = LookupRowSchema.parse(stored);
-    const fields = LifecycleLookupSchema.parse(JSON.parse(lookup_json));
-    if (index === "run" && ![fields.requestRunId, fields.resultRunId, fields.continuationOwnerRunId, fields.targetId].includes(key)) return [];
-    return [{ ...fields, row }];
+    return { ...LifecycleLookupSchema.parse(JSON.parse(lookup_json)), row };
   });
 }
 

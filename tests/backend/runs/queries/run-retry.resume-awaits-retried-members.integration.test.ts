@@ -59,8 +59,20 @@ it("withholds Resume with its catalogued reason while a retried member runs and 
   assert.equal(command("resume", middleId).state, "applied");
 });
 
+function nestedOnlyCommandIds(path: string, runId: string): string[] {
+  const peer = new DatabaseSync(path, { readOnly: true });
+  try {
+    return peer.prepare(`SELECT id FROM commands WHERE id IN (SELECT json_extract(row_key,'$[0]') FROM run_references
+      WHERE table_name='commands' AND run_id=?) AND ? NOT IN (coalesce(target_id,''),coalesce(json_extract(request_json,'$.request.runId'),''),
+      coalesce(json_extract(outcome_json,'$.result.runId'),''),coalesce(json_extract(request_json,'$.request.continuationOwner.runId'),''))`)
+      .all(runId, runId).flatMap(row => typeof row.id === "string" ? [row.id] : []);
+  } finally { peer.close(); }
+}
+
 it("reads only related lifecycle commands when checking whether a paused parent can resume", async () => {
-  const { f, resumeUnavailable } = await pausedParentWithRetriedMember();
+  const { f, middleId, resumeUnavailable } = await pausedParentWithRetriedMember();
+  const nestedOnly = nestedOnlyCommandIds(f.path, middleId);
+  assert.ok(nestedOnly.length > 0, "another run's command references the paused parent only through a nested field");
   const descriptor = f.modules.find(module => module.descriptor.id === f.run.envelope.workflow)?.descriptor;
   assert.ok(descriptor);
   const unrelated = f.execution.start(descriptor, { emplId: "10800001", text: "parallel", mode: "ok" }, { dryRun: false });
@@ -71,13 +83,20 @@ it("reads only related lifecycle commands when checking whether a paused parent 
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
   const prepare = DatabaseSync.prototype.prepare;
   const returnedCommandIds = new Set<unknown>();
+  const foreign: unknown[] = [];
   const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function(this: DatabaseSync, sql: string) {
     const statement = prepare.call(this, sql);
     if (/\bAS lookup_json\b/u.test(sql)) {
       const all = statement.all.bind(statement);
-      vi.spyOn(statement, "all").mockImplementation((...parameters) => {
-        const rows = all(...parameters);
-        for (const row of rows) returnedCommandIds.add(row.id);
+      vi.spyOn(statement, "all").mockImplementation((key, ...parameters) => {
+        const rows = all(key, ...parameters);
+        for (const row of rows) {
+          returnedCommandIds.add(row.id);
+          const lookup: unknown = typeof row.lookup_json === "string" ? JSON.parse(row.lookup_json) : undefined;
+          const members = typeof lookup === "object" && lookup !== null
+            ? ["targetId", "requestRunId", "resultRunId", "continuationOwnerRunId", "manifestId"].map(field => Reflect.get(lookup, field)) : [];
+          if (!members.includes(key)) foreign.push(row.id);
+        }
         return rows;
       });
     }
@@ -87,6 +106,8 @@ it("reads only related lifecycle commands when checking whether a paused parent 
     assert.equal(resumeUnavailable(), true);
     assert.ok(returnedCommandIds.size > 0);
     assert.ok(!returnedCommandIds.has(unrelatedOrigin.commandId));
+    assert.deepEqual(foreign, [], "each lookup returns only commands of its own run or manifest");
+    assert.ok(nestedOnly.every(id => !returnedCommandIds.has(id)));
   } finally { spy.mockRestore(); }
 });
 
