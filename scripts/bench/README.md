@@ -46,8 +46,8 @@ Size options: `--seed-runs` (default 913, the Development copy's count), `--seed
 (20), `--seed-timeline` (14, the least timeline entries each run holds) and `--seed-notifications`
 (100). Runs and timeline entries go to the history archive, as in a copy. `notification-scan`
 reads native runs, so the store also holds that many native runs: the paused ones plus runs parked
-at a gate. It checks those counts before timing, so an empty scan cannot pass as fast. Native
-failures and receipts are not seeded.
+at a gate. Native runs use templates that require no artifact files. The bench checks those counts
+before timing, so an empty scan cannot pass as fast. Native failures and receipts are not seeded.
 
 Use `--seeded` for speed tickets: it is not blocked by a schema change, a busy Development copy or
 the Mac custody queue. Use `staging` or `development` for final acceptance (#2531): only a copy

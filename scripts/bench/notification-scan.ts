@@ -99,7 +99,8 @@ async function readDashboardStartup(lanes: Pick<DashboardReadLanes, "read">): Pr
   return systemClock.monotonicMs() - started;
 }
 
-export async function measureNotificationScan(admission: RuntimeAdmission, database: AuthorityDatabase, runs: number) {
+export async function measureNotificationScan(admission: RuntimeAdmission, database: AuthorityDatabase, runs: number, seeded?: SeededStoreSize) {
+  if (seeded !== undefined) assertSeededNativeCounts(database, seeded);
   const reader = createTrustRunReader(database);
   const [target] = database.authority.runs.listPage({ offset: 0, limit: 1 });
   if (target === undefined) throw new Error("notification-scan-bench-native-runs-required");
@@ -167,8 +168,7 @@ async function measureProfileClone(workspace: string, runs: number, seeded?: See
           migrationOwner: "notification-scan-bench" }, systemClock, undefined, undefined, undefined, credentials);
         try {
           if (seeded === undefined && database.history.dashboardHistory() === database) throw new Error("notification-scan-bench-profile-copy-required");
-          if (seeded !== undefined) assertSeededNativeCounts(database, seeded);
-          return await measureNotificationScan(admission, database, runs);
+          return await measureNotificationScan(admission, database, runs, seeded);
         } finally { database.close(); }
       } finally { admission.release(); }
     } finally { machine.release(); }

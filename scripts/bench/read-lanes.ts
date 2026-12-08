@@ -14,7 +14,7 @@ import { G4LogRunSchema, readG4LogPush, type G4LogPushRequest } from "./read-lan
 import { G4ProbeSchema, serveG4 } from "./read-lanes-g4-backend.js";
 import { CloneDashboardReadySchema } from "./clone-dashboard.js";
 import { assertBenchRunsParked, withBenchProfileClone } from "./profile-clone.js";
-import { bindSeededStore, runReadBench, SEEDED_OPTIONS, seededProfile, seededStoreEnvironment } from "./seeded-store.js";
+import { bindSeededStore, runReadBench, SEEDED_OPTIONS, seededProfile } from "./seeded-store.js";
 import { armG4QueueClick, readG4QueueClick } from "./read-lanes-queue-ready.js";
 
 const READY_LIMIT_MS = 5_000;
@@ -547,17 +547,17 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
         g2: values.g2, runs: values.runs, shape: values.shape, logPush: values["log-push"] });
     } else if (values.shape !== undefined) {
       const { disposableProfileWorkspace } = await import("../../src/backend/app/config/runtime-isolation.js");
-      if (clonedWorkspace === undefined || (await bindSeededStore() ?? disposableProfileWorkspace) !== clonedWorkspace) throw new Error("read-lanes-bench-clone-refused");
+      if (clonedWorkspace === undefined || (await bindSeededStore(values) ?? disposableProfileWorkspace) !== clonedWorkspace) throw new Error("read-lanes-bench-clone-refused");
       process.stdout.write(`${JSON.stringify(await measure(ShapeSchema.parse(values.shape), clonedWorkspace))}\n`);
     } else {
       await runReadBench({ profile, entry: entryPath, values, run: async workspace => {
         const runs = z.coerce.number().int().min(1).max(10).parse(values.runs ?? "3");
-        const env = { ...workerBootstrapEnvironment(), ...seededStoreEnvironment(), [RUNTIME_PROFILE_ENV]: profile };
+        const env = { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: profile }, fixtureArgs = values.seeded === true ? ["--seeded", "--seeded-workspace", workspace] : [];
         const results: Record<Shape, Run[]> = { A: [], B: [] };
         for (let index = 0; index < runs; index++) {
           for (const shape of ShapeSchema.options) {
             const output = execFileSync(process.execPath,
-              ["--import", "tsx", fileURLToPath(import.meta.url), profile, "--shape", shape, "--cloned-workspace", workspace], { encoding: "utf8", env });
+              ["--import", "tsx", fileURLToPath(import.meta.url), profile, "--shape", shape, "--cloned-workspace", workspace, ...fixtureArgs], { encoding: "utf8", env });
             results[shape].push(RunSchema.parse(JSON.parse(output.trim().split("\n").at(-1) ?? "")));
           }
         }

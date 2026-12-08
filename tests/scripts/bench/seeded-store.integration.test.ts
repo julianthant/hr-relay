@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -64,8 +65,8 @@ it.each([
 
 it("removes the store when the bench fails", async () => {
   const before = seededStores();
-  await expect(bench("run-detail-lane.ts", ["--runs", "1", "--seed-runs", "4", "--seed-paused", "4"])).rejects.toMatchObject({
-    stderr: expect.stringContaining("run-detail-bench-copy-run-required"),
+  await assert.rejects(bench("run-detail-lane.ts", ["--runs", "1", "--seed-runs", "4", "--seed-paused", "4"]), {
+    stderr: /run-detail-bench-copy-run-required/u,
   });
   expect(seededStores()).toEqual(before);
 }, 180_000);
