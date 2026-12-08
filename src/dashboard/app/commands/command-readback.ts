@@ -2,7 +2,8 @@ import { DashboardClientError } from "../../client/errors.js";
 import type { DashboardClient } from "../../client/index.js";
 
 export const READBACK_WAITS_MS: readonly number[] = [0, 250, 750, 1500];
-export const READBACK_READ_DEADLINE_MS = 3000;
+const READBACK_READ_DEADLINE_MS = 3000;
+export const RETRIED_READ_DEADLINE_MS = 10_000;
 
 export async function withDeadline<T>(work: Promise<T>, ms = READBACK_READ_DEADLINE_MS): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -30,7 +31,7 @@ async function retriedRead<T>(read: () => Promise<T>, waits: readonly number[]):
   let failure: unknown;
   for (const wait of waits) {
     if (wait > 0) await pause(wait);
-    try { return await withDeadline(read()); } catch (error) {
+    try { return await withDeadline(read(), RETRIED_READ_DEADLINE_MS); } catch (error) {
       if (!transientRead(error)) throw error;
       failure = error;
     }

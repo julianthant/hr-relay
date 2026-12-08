@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it, vi } from "vitest";
-import { READBACK_READ_DEADLINE_MS, readBack, readbackClient, withDeadline } from "../../../../src/dashboard/app/commands/command-readback.js";
+import { RETRIED_READ_DEADLINE_MS, readBack, readbackClient, withDeadline } from "../../../../src/dashboard/app/commands/command-readback.js";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { DashboardClientError } from "../../../../src/dashboard/client/errors.js";
 import { FIXTURE_DAY_WIRE } from "../../../support/fixtures/dashboard/fixture-queue.js";
@@ -42,7 +42,7 @@ it("rejects at the read deadline when a read after a lost one never answers", as
     const dashboardDay = vi.fn(async () => dashboardDay.mock.calls.length === 1 ? Promise.reject(lost.overtaken) : new Promise<never>(() => undefined));
     const client = readbackClient({ ...createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async () => Response.json({}) }), dashboardDay }, NO_WAITS);
     const read = assert.rejects(client.dashboardDay(FIXTURE_DAY_WIRE.day), /READBACK_DEADLINE/u);
-    await vi.advanceTimersByTimeAsync(READBACK_READ_DEADLINE_MS);
+    await vi.advanceTimersByTimeAsync(RETRIED_READ_DEADLINE_MS);
     await read;
     assert.equal(dashboardDay.mock.calls.length, 2);
   } finally { vi.useRealTimers(); }

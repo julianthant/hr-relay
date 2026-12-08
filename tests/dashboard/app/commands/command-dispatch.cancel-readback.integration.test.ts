@@ -6,7 +6,7 @@ import { readRunAttemptHistoryBody } from "../../../../src/backend/runs/queries/
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { verifyShellCommandEffect } from "../../../../src/dashboard/app/commands/command-dispatch.js";
 import { CommandExecutor } from "../../../../src/dashboard/app/commands/command-executor.js";
-import { READBACK_READ_DEADLINE_MS, READBACK_WAITS_MS } from "../../../../src/dashboard/app/commands/command-readback.js";
+import { READBACK_WAITS_MS, RETRIED_READ_DEADLINE_MS } from "../../../../src/dashboard/app/commands/command-readback.js";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { ItemAttemptHistoryRequestSchema } from "../../../../src/models/dashboard/item-attempt-history.js";
 import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
@@ -86,7 +86,7 @@ it("settles a Cancel uncertain with one POST when its day read is lost and the r
   const served = servedClient(f, read => read === 1 ? OVERTAKEN() : new Promise<Response>(() => undefined)), { request, day } = cancelOf(f);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const outcome = executeCancel(served, request, day);
-  await vi.advanceTimersByTimeAsync((READBACK_WAITS_MS[1] ?? 0) + READBACK_READ_DEADLINE_MS);
+  await vi.advanceTimersByTimeAsync((READBACK_WAITS_MS[1] ?? 0) + RETRIED_READ_DEADLINE_MS);
   assert.equal((await outcome).kind, "uncertain");
   assert.equal(served.posts.length, 1);
   assert.equal(served.dayReads(), 2);
