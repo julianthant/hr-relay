@@ -94,14 +94,14 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
 ## Testing instructions
 
 - Run tests, typecheck and lint in GitHub Actions only.
-- Wait for green CI on the pushed `task/**` SHA with `gh run watch <run-id> --exit-status` before requesting review.
+- Push the task branch and end the round with `fleet done --pushed <sha>`. Fleet watches task CI on the pushed `task/**` SHA and starts the reviewer on green.
 - Resolve failures caused by the change before committing. Record evidence of base failures and report unrun tests.
 - Mirror each source path once under `tests/`, dropping `src/` and retaining `scripts/`, `fast-duo/` and root paths.
   Put `<module>.test.ts` beside `<module>.integration.test.ts`. Keep architecture, mocks, perf and types in their own
   trees and shared fixtures and helpers in `tests/support/`. Follow the [test-layout guard](tests/architecture/test-layout.test.ts).
   Give each `src/` file over 400 lines a mirrored test or a coverage exception recorded by that guard.
 - Follow the [CI plans](docs/reference/guards-and-tests.md#ci-scheduling) and [required gates](docs/engineering/branches-and-checks.md).
-  Delete scratch `feasibility/**` branches after use. Only the operator starts full-release CI. Never dispatch or rerun CI.
+  Delete scratch `feasibility/**` branches after use. Only the operator starts full-release CI. Never dispatch or rerun CI, except one optional retry per SHA: when a required task job fails before running any check (a runner or checkout failure, such as a git fetch exit in paths-filter), the coder may run `fleet ci rerun <full-sha> --reason <failed-job-url>`. Report a second identical failure; do not rerun it.
 - Land on green task CI and any required PUSH verdict valid for the head. The full run happens only on the push to `staging`.
   File and link a fix-forward ticket for each full-run failure.
 - Keep `NATIVE_FILES`, `SERIAL_FILES` and `SERIAL_STORAGE_FILES` out of Ubuntu shards. Retain release coverage and add native proofs to `scripts/test/ci-files.ts`.
@@ -129,10 +129,10 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
 
 - Use only the branch prefixes above. Keep the main checkout clean for verified release tags. Work in task worktrees. Keep a ticket on one machine and transfer it only by pushing its branch. Commit before handoff.
 - Workers push their own `task/**` and `feasibility/**` branches without asking.
-- Fetch and merge `origin/development` just before the final Task push. Open the Task PR after the reviewer clears the green SHA. Remove the worktree and branch after merge.
-- After merging `development`, run `git range-diff` on the reviewed and new ranges against their development bases.
-  Check the merge resolution. Carry the PUSH verdict forward only if the diff is identical except for conflict resolution in
-  `source-size-ceilings.json`, `module-interfaces.json` or `codebase-structure.md`. Post the summary on the issue and land on green CI at the new head.
+- Fleet merges `origin/development`, carries a PUSH forward under the range-diff rule, opens the Task PR with `Closes #<n>` from `roadmap/tickets/<n>/pr-body.md` and removes the worktree and branch after merge. A coder resolves conflicts in a landing round.
+- After Fleet merges `development`, Fleet runs `git range-diff` on the reviewed and new ranges against their development bases and checks the merge resolution.
+  Fleet carries the PUSH verdict forward only if the diff is identical except for conflict resolution in
+  `source-size-ceilings.json`, `module-interfaces.json` or `codebase-structure.md`. Fleet posts the summary on the issue and lands on green CI at the new head. A coder never evaluates or carries a verdict; it resolves conflicts only in a landing round.
 - Update affected `docs/reference/` pages, folder `AGENTS.md`, `README.md` and `DESIGN.md` in the same PR.
   Treat those paths as implicitly owned. Use Read by task for references and flag stale documentation as FIX.
 - Separate backend and UI lanes for one area; merge the backend first.

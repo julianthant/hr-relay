@@ -3,7 +3,7 @@ import { ErrorCatalogCodeSchema, type ErrorCatalogCode } from "../../../../model
 import { WorkerBrowserObservationSchema, WorkerSetupRefusalCodeSchema } from "../../../../models/run/worker-control.js";
 import { WorkerPoolMemberSchema } from "../../../../models/run/worker-slot.js";
 import { BrowserSystemIdSchema, IsoInstantSchema, RunIdSchema } from "../../../../rules/identity/ids.js";
-import { WorkerActivitySchema, WorkerDirectiveSchema } from "../../../runtime/workers/worker-messages.js";
+import { WorkerActivitySchema, WorkerDirectiveSchema, WorkerStopReasonSchema } from "../../../runtime/workers/worker-messages.js";
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import { readStoredRunWorkflow } from "../stored-run-read.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
@@ -31,7 +31,7 @@ const workerExitBase = {
   code: z.int().nullable(), signal: z.string().nullable(), at: IsoInstantSchema, settlement: z.enum(["settled", "failed"]),
 };
 const WorkerExitSchema = z.discriminatedUnion("outcome", [
-  z.strictObject({ ...workerExitBase, outcome: z.literal("stopped"), reason: z.enum(["operator", "shutdown", "logout", "reset", "remove", "fault"]).optional() }),
+  z.strictObject({ ...workerExitBase, outcome: z.literal("stopped"), reason: WorkerStopReasonSchema.optional() }),
   z.strictObject({ ...workerExitBase, outcome: z.literal("crashed"), failureCode: ErrorCatalogCodeSchema.optional() }),
   z.strictObject({ ...workerExitBase, outcome: z.literal("setup-refused"), failureCode: WorkerSetupRefusalCodeSchema }),
 ]);

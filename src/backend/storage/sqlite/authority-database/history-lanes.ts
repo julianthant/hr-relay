@@ -147,16 +147,22 @@ function assertOpenedByExclusive(
   if (resolve(connection.path()) !== join(admission.stateRoot, "state.db")) throw new Error("authority-database-owner-mismatch");
 }
 
-function retainDashboardReadSource(
-  connection: Pick<HistoryLaneConnection, "state" | "assertOpen" | "admission" | "path" | "fileIdentity" | "writableWal">,
+function assertDashboardReadSource(
+  connection: Pick<HistoryLaneConnection, "assertOpen" | "admission" | "path" | "fileIdentity" | "writableWal">,
   admission: RuntimeAdmission, identity: Readonly<z.infer<typeof FileIdentitySchema>>,
-): () => void {
+): void {
   connection.assertOpen();
   admission.assertProfileRuntime();
   const openedFileIdentity = connection.fileIdentity();
   if (admission !== connection.admission() || resolve(connection.path()) !== join(admission.stateRoot, "state.db")
     || openedFileIdentity === undefined || !sameDirectory(openedFileIdentity, identity)
     || !connection.writableWal()) throw new Error("dashboard-background-source-mismatch");
+}
+
+function retainDashboardReadSource(
+  connection: HistoryLaneConnection, admission: RuntimeAdmission, identity: Readonly<z.infer<typeof FileIdentitySchema>>,
+): () => void {
+  assertDashboardReadSource(connection, admission, identity);
   const reader = Symbol();
   connection.state.readSources.add(reader);
   return () => { connection.state.readSources.delete(reader); };
@@ -195,6 +201,11 @@ export function bindHistory(session: SessionReader<"historyLaneConnection">) {
     assertOpenedByExclusive: (admission: RuntimeAdmission): void => {
       assertOpenedByExclusive(session().historyLaneConnection, admission);
   },
+    dashboardStartupDigest: (admission: RuntimeAdmission, identity: Readonly<z.infer<typeof FileIdentitySchema>>): string | undefined => {
+      const connection = session().historyLaneConnection;
+      assertDashboardReadSource(connection, admission, identity);
+      return connection.startupDigest();
+    },
     retainDashboardReadSource: (admission: RuntimeAdmission, identity: Readonly<z.infer<typeof FileIdentitySchema>>): () => void => retainDashboardReadSource(session().historyLaneConnection, admission, identity),
   } as const;
 }

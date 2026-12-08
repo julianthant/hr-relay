@@ -132,20 +132,17 @@ const percentile = (values: readonly number[], fraction: number) => {
 };
 
 async function admitG4Copy(workspace: string) {
-  const [{ acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { openReadOnlyDatabase }, { AuthorityDatabase },
-    { createCredentialStore }, { resolveConfigWithProvenance }, { hostConfigFacts }, { hostAwareResolutionEnvironment },
-    { probePrimaryDisplay }, { readBootSettings }, { LOCAL_OPERATOR_ACTOR_ID }, { upgradeRegisteredPersonStores }] = await Promise.all([
+  const [{ acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { openReadOnlyDatabase },
+    { hostConfigFacts }, { hostAwareResolutionEnvironment }, { probePrimaryDisplay },
+    { upgradeRegisteredPersonStores }, { rebaseCloneSettings }] = await Promise.all([
     import("../../src/backend/storage/admission/lifetime-lock.js"),
     import("../../src/backend/storage/admission/bootstrap-admission.js"),
     import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js"),
-    import("../../src/backend/storage/sqlite/authority-database.js"),
-    import("../../src/backend/storage/configuration/credential-store.js"),
-    import("../../src/backend/app/config/resolve.js"),
     import("../../src/models/config/host-display.js"),
     import("../../src/models/config/secrets.js"),
     import("../../src/backend/app/host/primary-display.js"),
-    import("../../src/backend/runtime/settings/settings-runtime.js"),
-    import("../../src/rules/identity/ids.js"), import("../../src/backend/app/composition/startup-person-stores.js"),
+    import("../../src/backend/app/composition/startup-person-stores.js"),
+    import("../verify/disposable-clone-settings.js"),
   ]);
   const lock = await acquireRuntimeLifetimeLock(0);
   try {
@@ -169,22 +166,7 @@ async function admitG4Copy(workspace: string) {
         const path = join(person.stateRoot, "state.db");
         const database = openReadOnlyDatabase(path, 250);
         try { assertBenchRunsParked(database); } finally { database.close(); }
-        const credentials = createCredentialStore({ admission: person, stateRoot: person.stateRoot });
-        const authority = AuthorityDatabase.open(person, { path, busyTimeoutMs: 5000, migrationOwner: "read-lanes-bench" },
-          systemClock, undefined, undefined, undefined, credentials);
-        try {
-          authority.withAuthorityTransaction(repositories => {
-            const saved = readBootSettings(repositories);
-            if (repositories.runtimeConfig.get() === undefined) throw new Error("read-lanes-g4-active-settings-required");
-            const resolved = resolveConfigWithProvenance(saved.settings, host, systemClock, { stateRoot: person.stateRoot, artifactRoot: person.artifactRoot });
-            const { config, fingerprint, provenance, preferences, preferencesFingerprint } = resolved;
-            const configSnapshotId = randomUUID(), at = systemClock.now().toISOString();
-            repositories.configSnapshots.insert({ configSnapshotId, revision: saved.revision, config, fingerprint, provenance, preferences,
-              preferencesFingerprint, capturedAt: at, capturedBy: LOCAL_OPERATOR_ACTOR_ID });
-            repositories.runtimeConfig.activate({ settingsRevision: saved.revision, settingsFingerprint: saved.settingsFingerprint,
-              configSnapshotId, configFingerprint: fingerprint, activatedAt: at });
-          });
-        } finally { authority.close(); }
+        rebaseCloneSettings({ person, workspace, host, owner: "read-lanes-g4" });
         return row.profileId;
       } finally { person.release(); }
     } finally { machine.release(); }

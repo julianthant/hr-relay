@@ -34,11 +34,11 @@ type StoppedOpenAccess = {
   classify(database: AuthorityDatabase, intent: FixedLayoutActivation, backupPath: string, startup?: boolean): "prestate" | "committed";
 };
 
-function openLane(access: StoppedOpenAccess, ...args: [admission: RuntimeAdmission, path: string, busyTimeoutMs: number, withHistory: boolean]): AuthorityDatabase {
-  const [admission, path, busyTimeoutMs, withHistory] = args;
+function openLane(access: StoppedOpenAccess, ...args: [admission: RuntimeAdmission, path: string, busyTimeoutMs: number, laneImage: ReadLaneImage | undefined]): AuthorityDatabase {
+  const [admission, path, busyTimeoutMs, laneImage] = args;
   admission.assertProfileRuntime();
   return access.open(admission, { path, busyTimeoutMs, migrationOwner: "dashboard-read-lane",
-    openMode: "dashboard-read-worker-read-only-no-migrate" }, { clock: systemClock, laneImage: withHistory ? "capture" : undefined });
+    openMode: "dashboard-read-worker-read-only-no-migrate" }, { clock: systemClock, laneImage });
 }
 
 function openStoppedStartupRecovery(access: StoppedOpenAccess, admission: RuntimeAdmission, clock: Clock, slowOperation?: SlowOperationHook): AuthorityDatabase {

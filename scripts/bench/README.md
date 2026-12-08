@@ -12,7 +12,9 @@ with [profile copy](../profiles/README.md) so the benchmark can read its importe
 any required profile enrollment before benchmarking. Parked dry runs and fully paused queued
 dry runs can remain in the source. Runnable or nonterminal live runs cause the clone to be refused.
 The source lifetime lock covers the snapshot. Benchmarks open their own loopback ports and run
-against the private clone. Browser benchmarks reject any attempt to launch a workflow worker.
+against the private clone. Before measuring, the clone refreshes its settings snapshot against its
+own workspace and clears external saved paths through the settings command. Dashboard benchmarks
+reject any attempt to launch a workflow worker.
 
 For a series, take one snapshot during the Development copy custody window. This lets you
 release the stopped source before taking measurements. Use the same snapshot for each command

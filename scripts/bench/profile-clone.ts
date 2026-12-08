@@ -4,6 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import type { DatabaseSync } from "node:sqlite";
+import type { HostConfigFacts } from "../../src/models/config/host-display.js";
 import { runtimeProfiles, type RuntimeProfile } from "../../src/models/config/define-runtime-isolation.js";
 import type { RuntimeAdmission } from "../../src/backend/storage/admission/admission.js";
 import { acquireRuntimeLifetimeLock } from "../../src/backend/storage/admission/lifetime-lock.js";
@@ -106,9 +107,10 @@ export async function prepareBenchProfile(workspace: string) {
   ]);
   const lock = await acquireRuntimeLifetimeLock(0);
   try {
-    await upgradeRegisteredPersonStores(workspace, lock, hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay)));
+    const host = hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay));
+    await upgradeRegisteredPersonStores(workspace, lock, host);
     const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
-    try { return await inspectBenchProfile(machine); }
+    try { return await inspectBenchProfile(machine, workspace, host); }
     finally { machine.release(); }
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) lock.retainSourceClosure(error);
@@ -116,17 +118,17 @@ export async function prepareBenchProfile(workspace: string) {
   } finally { await lock.close(); }
 }
 
-async function inspectBenchProfile(machine: RuntimeAdmission) {
+async function inspectBenchProfile(machine: RuntimeAdmission, workspace: string, host: HostConfigFacts) {
   const { openReadOnlyDatabase } = await import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js");
+  const { rebaseCloneSettings } = await import("../verify/disposable-clone-settings.js");
   const { activeProfileId, installationId } = machine.readProfileRegistry();
   if (activeProfileId === null) throw new Error("bench-clone-copy-sign-in-required");
   const person = machine.profiles.admitProfile(activeProfileId);
   try {
     const database = openReadOnlyDatabase(join(person.stateRoot, "state.db"), 250);
-    try {
-      assertBenchRunsParked(database);
-      return { stateRoot: person.stateRoot, activeProfileId, installationId };
-    } finally { database.close(); }
+    try { assertBenchRunsParked(database); } finally { database.close(); }
+    rebaseCloneSettings({ person, workspace, host, owner: "bench-clone" });
+    return { stateRoot: person.stateRoot, activeProfileId, installationId };
   } finally { person.release(); }
 }
 

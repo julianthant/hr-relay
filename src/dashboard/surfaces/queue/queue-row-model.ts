@@ -9,6 +9,13 @@ import {
   type LinkedRunWire, type QueueBatch, type QueueSurfaceWire,
 } from "./queue-model.js";
 
+const TITLE_TAIL_LENGTH = 16;
+
+export function splitRowTitle(title: string): { head: string; tail: string } {
+  if (title.length <= TITLE_TAIL_LENGTH * 2) return { head: title, tail: "" };
+  return { head: title.slice(0, -TITLE_TAIL_LENGTH), tail: title.slice(-TITLE_TAIL_LENGTH) };
+}
+
 type PipelineStep = QueueSurfaceWire["pipeline"][number];
 
 const STEP_TONE: Record<PipelineStep["state"], string> = {
