@@ -104,7 +104,7 @@ export const EXTRA_SQL = {
     reason: "Reads and persists Duo ceremony leases and their settlement state.",
     tables: { auth_leases: 2 },
   },
-  [`${SQLITE}authority-repositories/evidence-receipts.ts`]: { reason: "Stores evidence receipts and run checkpoints and reads them back by run or source.", tables: { artifacts: 2, run_checkpoints: 1, run_receipts: 3, run_results: 1, runs: 1 } },
+  [`${SQLITE}authority-repositories/evidence-receipts.ts`]: { reason: "Stores evidence receipts and run checkpoints and reads them back by run or source.", tables: { artifacts: 2, run_checkpoints: 1, run_receipts: 4, run_results: 2, runs: 2 } },
   [`${SQLITE}authority-repositories/lifecycle-command-lookups.ts`]: { reason: "Batches a read snapshot's lifecycle commands for the journal's lookups.", tables: { commands: 1, history_command_order: 1, run_references: 1 } },
   [`${SQLITE}authority-repositories/lifecycle-journal.ts`]: { reason: "Journals run lifecycle commands and audits and answers their indexed lookups.", tables: { command_audits: 2, commands: 10 } },
   [`${SQLITE}authority-repositories/notifications.ts`]: {
@@ -116,10 +116,10 @@ export const EXTRA_SQL = {
     tables: { run_batches: 4 },
   },
   [`${SQLITE}authority-repositories/run-outcome-records.ts`]: {
-    reason: "Stores run outcomes: failures, results, settlements, dry-run and gate results, evidence and deleted runs.", tables: { deleted_runs: 1, dryrun_results: 2, gate_results: 1, run_evidence: 1, run_failures: 3, run_results: 2, runs: 1 } },
+    reason: "Stores run outcomes: failures, results, settlements, dry-run and gate results, evidence and deleted runs.", tables: { deleted_runs: 1, dryrun_results: 2, gate_results: 1, run_evidence: 1, run_failures: 4, run_results: 2, runs: 1 } },
   [`${SQLITE}authority-repositories/run-admission.ts`]: { reason: "Reads application admission holds for the enqueue that honours them.", tables: { commands: 2 } },
   [`${SQLITE}authority-repositories/run-claims.ts`]: { reason: "Selects queued runs for a worker claim and patches its temp claim routes from the change log.", tables: { authority_changes: 2, runs: 6 } },
-  [`${SQLITE}authority-repositories/run-queries.ts`]: { reason: "Reads and lists runs, builds the canonical run page, and deletes a run.", tables: { runs: 15, write_intents: 1 } },
+  [`${SQLITE}authority-repositories/run-queries.ts`]: { reason: "Reads and lists runs, builds the canonical run page, and deletes a run.", tables: { run_failures: 1, run_receipts: 1, runs: 16, write_intents: 1 } },
   [`${SQLITE}authority-repositories/run-rows.ts`]: { reason: "Writes run rows and reads the next item attempt and workflow run number.", tables: { deleted_runs: 2, runs: 3 } },
   [`${SQLITE}authority-repositories/start-plans.ts`]: { reason: "Persists start plans and reads them back for request replay.", tables: { run_requests: 2 } },
   [`${SQLITE}authority-repositories/worker-pools.ts`]: { reason: "Persists and lists worker pool configuration by workflow.", tables: { worker_pools: 3 } },

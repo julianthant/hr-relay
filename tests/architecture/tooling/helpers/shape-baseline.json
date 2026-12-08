@@ -632,7 +632,7 @@
   },
   "eslint/max-depth": {
     "scripts/bench/footprint-bench.ts": 12,
-    "scripts/bench/notification-scan.ts": 5,
+    "scripts/bench/notification-scan.ts": 2,
     "scripts/bench/queue-day.ts": 8,
     "scripts/bench/read-lanes.ts": 19,
     "scripts/bench/run-detail-lane.ts": 10,
