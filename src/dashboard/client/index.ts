@@ -17,6 +17,7 @@ import {
 } from "./subscriptions/subscription.js";
 import { WIRE_ERROR_BODY, DashboardClientError, DashboardReportDeliveryError, dashboardErrorReported, schemaError } from "./errors.js";
 import { createDashboardTransport, type DashboardTransportFailure, type FetchLike } from "./transport.js";
+import { withUnslottedReads } from "./unslotted-reads.js";
 import { OcrSourceUploadSchema } from "../../models/ocr/review.js";
 import { RunIdSchema, PositiveIntSchema } from "../../rules/identity/ids.js";
 import { OcrCommandResultWireSchema } from "../../models/dashboard/run-detail.js";
@@ -93,8 +94,7 @@ export function createDashboardClient(input: Readonly<{
   const surface = input.surface;
   const origin = new URL(input.baseUrl).origin;
   const browser = typeof window !== "undefined" && window.location?.origin === origin ? window : undefined;
-  const resumeKey = "relay.profile.resume", draftKey = "relay.profile.draft";
-  const endingKey = "relay.profile.ending";
+  const resumeKey = "relay.profile.resume", draftKey = "relay.profile.draft", endingKey = "relay.profile.ending";
   let session = browser?.sessionStorage.getItem(endingKey) ?? null;
   let memoryProof: string | null = null, memoryDraft: string | null = null;
   const resumeProof = () => browser === undefined ? memoryProof : browser.localStorage.getItem(resumeKey);
@@ -120,7 +120,7 @@ export function createDashboardClient(input: Readonly<{
       message: DASHBOARD_REQUEST_REPORT_MESSAGE })
       .catch(() => { window.reportError(new DashboardReportDeliveryError()); });
   };
-  const transport = createDashboardTransport({ ...input, profileHeaders(path) {
+  const transportInput = { ...input, profileHeaders(path: string) {
     const state = path === "/api/v1/profile/state";
     const credential = /^\/api\/v1\/profile\/onboarding\//u.test(path) ? draft() : session ?? (state ? draft() : null);
     const proof = state || path === "/api/v1/profile/resume" ? resumeProof() : null;
@@ -136,7 +136,8 @@ export function createDashboardClient(input: Readonly<{
       for (const recipient of recipients) if (profileSessionListeners.has(recipient)) recipient.listener();
     };
   },
-    ...(surface === undefined ? {} : { onFailure: reportFailure }) });
+    ...(surface === undefined ? {} : { onFailure: reportFailure }) };
+  const transport = createDashboardTransport(transportInput);
   const withProofLock = async <T>(run: () => T | Promise<T>): Promise<T> =>
     browser === undefined ? run() : await browser.navigator.locks.request(resumeKey, run);
   const activateProfile = async (path: string, init: RequestInit): Promise<PublicProfileState> => {
@@ -441,17 +442,14 @@ export function createDashboardClient(input: Readonly<{
       } });
     }
   }
-  return Object.freeze(client);
+  return withUnslottedReads(Object.freeze(client), transportInput);
 }
 
 export type { NotificationQueries } from "./queries/notification-queries.js";
-
 export type { RerunQueries } from "./queries/rerun-queries.js";
-
 export { StartPlanRefusalError } from "./commands/start-commands.js";
-
 export type { WorkbookLibraryQueries } from "./queries/workbook-library-queries.js";
-
+export { unslottedReads } from "./unslotted-reads.js";
 export type { AssistantQueries } from "./queries/assistant-queries.js";
 export type { AssistantModelPreferenceView, AssistantM1Request } from "../../models/dashboard/assistant.js";
 
