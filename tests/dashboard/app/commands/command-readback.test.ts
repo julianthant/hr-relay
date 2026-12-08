@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { it, vi } from "vitest";
-import { readBack, readbackClient, withDeadline } from "../../../../src/dashboard/app/commands/command-readback.js";
+import { READBACK_READ_DEADLINE_MS, readBack, readbackClient, withDeadline } from "../../../../src/dashboard/app/commands/command-readback.js";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { DashboardClientError } from "../../../../src/dashboard/client/errors.js";
 import { FIXTURE_DAY_WIRE } from "../../../support/fixtures/dashboard/fixture-queue.js";
 
 const NO_WAITS = [0, 0, 0, 0];
+const superseded = new DashboardClientError({ kind: "http", status: 409, code: "READ_SUPERSEDED", message: "superseded" });
 const lost = {
-  superseded: new DashboardClientError({ kind: "http", status: 409, code: "READ_SUPERSEDED", message: "superseded" }),
   overtaken: new DashboardClientError({ kind: "http", status: 500, code: "PROJECTION_DEGRADED", message: "queue-day-lane-read-overtaken", retryable: true }),
   disconnected: new DashboardClientError({ kind: "network", message: "GET /api/v1/dashboard" }),
 };
@@ -27,15 +27,29 @@ it.each(Object.entries(lost))("reads the served state again after a %s read", as
   assert.equal(dashboardDay.mock.calls.length, 2);
 });
 
-it("rejects a refused read at once without asking again", async () => {
-  const refused = new DashboardClientError({ kind: "http", status: 404, code: "TARGET_NOT_FOUND", message: "missing" });
-  const { client, dashboardDay } = stubbedDay(refused, "served");
-  await assert.rejects(client.dashboardDay(FIXTURE_DAY_WIRE.day), refused);
+it.each([
+  { failure: "refused", error: new DashboardClientError({ kind: "http", status: 404, code: "TARGET_NOT_FOUND", message: "missing" }) },
+  { failure: "superseded by a newer read from this tab", error: superseded },
+])("rejects a $failure read at once without asking again", async ({ error }) => {
+  const { client, dashboardDay } = stubbedDay(error, "served");
+  await assert.rejects(client.dashboardDay(FIXTURE_DAY_WIRE.day), error);
   assert.equal(dashboardDay.mock.calls.length, 1);
 });
 
+it("rejects at the read deadline when a read after a lost one never answers", async () => {
+  vi.useFakeTimers();
+  try {
+    const dashboardDay = vi.fn(async () => dashboardDay.mock.calls.length === 1 ? Promise.reject(lost.overtaken) : new Promise<never>(() => undefined));
+    const client = readbackClient({ ...createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async () => Response.json({}) }), dashboardDay }, NO_WAITS);
+    const read = assert.rejects(client.dashboardDay(FIXTURE_DAY_WIRE.day), /READBACK_DEADLINE/u);
+    await vi.advanceTimersByTimeAsync(READBACK_READ_DEADLINE_MS);
+    await read;
+    assert.equal(dashboardDay.mock.calls.length, 2);
+  } finally { vi.useRealTimers(); }
+});
+
 it("rejects with the last lost read once every wait is spent", async () => {
-  const { client, dashboardDay } = stubbedDay(lost.superseded, lost.overtaken);
+  const { client, dashboardDay } = stubbedDay(lost.disconnected, lost.overtaken);
   await assert.rejects(client.dashboardDay(FIXTURE_DAY_WIRE.day), lost.overtaken);
   assert.equal(dashboardDay.mock.calls.length, NO_WAITS.length);
 });

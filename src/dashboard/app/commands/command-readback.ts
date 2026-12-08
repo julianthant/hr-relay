@@ -24,13 +24,13 @@ export async function readBack<T>(read: () => Promise<T>, settled: (value: T) =>
 }
 
 const transientRead = (error: unknown): boolean => error instanceof DashboardClientError
-  && (error.kind === "network" || error.retryable || error.status === 409 && error.code === "READ_SUPERSEDED");
+  && (error.kind === "network" || error.retryable);
 
 async function retriedRead<T>(read: () => Promise<T>, waits: readonly number[]): Promise<T> {
   let failure: unknown;
   for (const wait of waits) {
     if (wait > 0) await pause(wait);
-    try { return await read(); } catch (error) {
+    try { return await withDeadline(read()); } catch (error) {
       if (!transientRead(error)) throw error;
       failure = error;
     }

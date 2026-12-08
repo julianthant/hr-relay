@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { afterAll, afterEach, it } from "vitest";
+import { afterAll, afterEach, it, vi } from "vitest";
 import { createOperatorProjection, createOperatorRunDetail } from "../../../../src/backend/app/composition/dashboard/operator.js";
 import { readRunAttemptHistoryBody } from "../../../../src/backend/runs/queries/run-detail/read-lane.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { verifyShellCommandEffect } from "../../../../src/dashboard/app/commands/command-dispatch.js";
+import { CommandExecutor } from "../../../../src/dashboard/app/commands/command-executor.js";
+import { READBACK_READ_DEADLINE_MS, READBACK_WAITS_MS } from "../../../../src/dashboard/app/commands/command-readback.js";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { ItemAttemptHistoryRequestSchema } from "../../../../src/models/dashboard/item-attempt-history.js";
 import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
@@ -13,7 +15,7 @@ import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { createEmergencyContactRetryWorld } from "../../../support/helpers/backend/emergency-contact-retry-world.js";
 
 const world = createEmergencyContactRetryWorld();
-afterEach(world.cleanup);
+afterEach(() => { vi.useRealTimers(); return world.cleanup(); });
 afterAll(world.releaseTemplates);
 
 async function reopenedBatch() {
@@ -25,44 +27,89 @@ async function reopenedBatch() {
   return f;
 }
 
-const LOST_DAY_READS = {
-  served: undefined,
-  superseded: { status: 409, body: { state: "error", code: "READ_SUPERSEDED", message: "A newer request from this tab replaced this one.", retryable: false } },
-  overtaken: { status: 500, body: { state: "error", code: "PROJECTION_DEGRADED", message: "queue-day-lane-read-overtaken", retryable: true } },
-} as const;
+const lostDayRead = (status: number, code: string, retryable: boolean) => Response.json({ state: "error", code, message: code, retryable }, { status });
+const OVERTAKEN = () => lostDayRead(500, "PROJECTION_DEGRADED", true);
+type DayScript = (read: number) => Response | Promise<Response> | undefined;
 
-function servedClient(f: Awaited<ReturnType<typeof reopenedBatch>>, lost: keyof typeof LOST_DAY_READS) {
+function servedClient(f: Awaited<ReturnType<typeof reopenedBatch>>, script: DayScript = () => undefined) {
   const { database, clock, resolve } = f, reader = f.canonical.lifecycle, descriptors = { resolve };
   const stateRoot = f.harness.authority.stateRoot;
   const projection = createOperatorProjection({ database, stateRoot, clock, reader, appVersion: "0.1.0",
     descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(database.authority), descriptors });
   projection.rebuildFromAuthority();
   const detail = createOperatorRunDetail({ database, stateRoot, projection, runReader: reader, canonical: { database, reader, descriptors } });
-  const reads: string[] = [];
-  let firstDayRead = true;
-  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async input => {
+  const reads: string[] = [], posts: string[] = [];
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (input, init) => {
     const url = new URL(String(input)); reads.push(url.pathname);
-    const failure = LOST_DAY_READS[lost];
-    if (url.pathname === "/api/v1/dashboard" && firstDayRead && failure !== undefined) { firstDayRead = false; return Response.json(failure.body, { status: failure.status }); }
-    if (url.pathname === "/api/v1/dashboard") return Response.json(projection.buildDashboardDayWire(url.searchParams.get("day") ?? ""));
+    if (url.pathname === "/api/v1/commands" && typeof init?.body === "string") {
+      posts.push(init.body);
+      const result = f.canonical.kernel.execute(CommandRequestSchema.parse(JSON.parse(init.body)));
+      projection.refreshRun(f.current().envelope.runId);
+      return Response.json(result);
+    }
+    if (url.pathname === "/api/v1/dashboard") return await script(reads.filter(path => path === "/api/v1/dashboard").length)
+      ?? Response.json(projection.buildDashboardDayWire(url.searchParams.get("day") ?? ""));
     const history = /^\/api\/v1\/runs\/([^/]+)\/attempt-history$/u.exec(url.pathname)?.[1];
     if (history !== undefined) return new Response(await readRunAttemptHistoryBody(detail, history, ItemAttemptHistoryRequestSchema.parse({ cursor: url.searchParams.get("cursor") ?? undefined })), { headers: { "content-type": "application/json" } });
     return Response.json({ code: "UNSERVED", message: url.pathname }, { status: 500 });
   } });
-  return { client, projection, reads };
+  const dayReads = () => reads.filter(path => path === "/api/v1/dashboard").length;
+  return { client, projection, reads, posts, dayReads };
 }
 
-it.each(Object.keys(LOST_DAY_READS) as (keyof typeof LOST_DAY_READS)[])("confirms an applied Cancel of a reopened Emergency Contact batch when its first day read is %s", async lost => {
-  const f = await reopenedBatch();
-  const { client, projection, reads } = servedClient(f, lost);
+function cancelOf(f: Awaited<ReturnType<typeof reopenedBatch>>) {
   const root = f.current();
-  const request = CommandRequestSchema.parse({ ...f.runCommand("retry", root), commandId: randomUUID(), type: "cancel" });
+  return { request: CommandRequestSchema.parse({ ...f.runCommand("retry", root), commandId: randomUUID(), type: "cancel" }), day: searchPartitionDay(new Date(root.envelope.enqueuedAt)) };
+}
+
+function executeCancel(served: ReturnType<typeof servedClient>, request: ReturnType<typeof cancelOf>["request"], day: string) {
+  const scope = { actorId: request.requestedBy, client: served.client, authority: {}, dayRequest: { day } };
+  return new CommandExecutor(() => scope).execute(request, { scope, readback: (child, reply) => verifyShellCommandEffect(served.client, day, child, reply) });
+}
+
+it.each([
+  { lost: "served", script: undefined, dayReads: 1 },
+  { lost: "overtaken", script: (read: number) => read === 1 ? OVERTAKEN() : undefined, dayReads: 2 },
+])("confirms an applied Cancel of a reopened Emergency Contact batch when its first day read is $lost", async ({ script, dayReads }) => {
+  const f = await reopenedBatch();
+  const served = servedClient(f, script), { request, day } = cancelOf(f);
   const reply = CommandResultSchema.parse(f.canonical.kernel.execute(request));
   assert.equal(reply.state, "applied");
-  projection.refreshRun(root.envelope.runId);
-  const day = searchPartitionDay(new Date(root.envelope.enqueuedAt));
-  const verified = await verifyShellCommandEffect(client, day, request, reply);
-  const rows = projection.buildDashboardDayWire(day).queueSurfaces.map(row => ({ runId: row.runId, status: row.status, parent: row.parent?.runId ?? null }));
-  assert.equal(verified.state, "matched", JSON.stringify({ affected: "affectedTargets" in reply ? reply.affectedTargets : [], rows, reads }));
-  assert.equal(reads.filter(path => path === "/api/v1/dashboard").length, lost === "served" ? 1 : 2);
+  served.projection.refreshRun(f.current().envelope.runId);
+  const verified = await verifyShellCommandEffect(served.client, day, request, reply);
+  assert.equal(verified.state, "matched", JSON.stringify({ reads: served.reads }));
+  assert.equal(served.dayReads(), dayReads);
+});
+
+it("settles a Cancel uncertain with one POST when its day read is lost and the read after it never answers", async () => {
+  const f = await reopenedBatch();
+  const served = servedClient(f, read => read === 1 ? OVERTAKEN() : new Promise<Response>(() => undefined)), { request, day } = cancelOf(f);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const outcome = executeCancel(served, request, day);
+  await vi.advanceTimersByTimeAsync((READBACK_WAITS_MS[1] ?? 0) + READBACK_READ_DEADLINE_MS);
+  assert.equal((await outcome).kind, "uncertain");
+  assert.equal(served.posts.length, 1);
+  assert.equal(served.dayReads(), 2);
+});
+
+it("leaves a same-tab foreground day read to finish when it supersedes the Cancel readback", async () => {
+  const f = await reopenedBatch();
+  let supersede: ((reply: Response) => void) | undefined, release: (() => void) | undefined, arrived: (() => void) | undefined;
+  const readbackArrived = new Promise<void>(resolve => { arrived = resolve; });
+  const held = () => new Promise<Response>(resolve => { supersede?.(lostDayRead(409, "READ_SUPERSEDED", false)); supersede = resolve; });
+  const served = servedClient(f, read => {
+    if (read === 1) { const reply = held(); arrived?.(); return reply; }
+    if (read !== 2) { supersede?.(lostDayRead(409, "READ_SUPERSEDED", false)); return undefined; }
+    const reply = held(), resolveHeld = supersede;
+    release = () => { supersede = undefined; resolveHeld?.(Response.json(served.projection.buildDashboardDayWire(day))); };
+    return reply;
+  }), { request, day } = cancelOf(f);
+  const outcome = executeCancel(served, request, day);
+  await readbackArrived;
+  const foreground = served.client.dashboardDay(day);
+  assert.equal((await outcome).kind, "uncertain");
+  release?.();
+  assert.equal((await foreground).day, day);
+  assert.equal(served.posts.length, 1);
+  assert.equal(served.dayReads(), 2);
 });
