@@ -1,4 +1,5 @@
 import { StartPlanRequestSchema } from "../start-plan.js";
+import { IdentityApprovalShapeSchema } from "../../workflows/separations/identity-approval-choice.js";
 import { ActionConfirmWireSchema, ActionDescriptorWireSchema } from "../actions.js";
 import { RunDecisionWireSchema } from "../run-decision.js";
 import { z } from "zod";
@@ -31,7 +32,7 @@ export const IdentityGateDetailWireSchema = z.strictObject({
   comparisons: z.array(z.strictObject({ label: z.string().min(1), request: z.string().min(1), ucpath: z.string().min(1), agrees: z.boolean() })).min(1),
   options: z.array(IdentityGateOptionWireSchema).min(1),
     /* The SERVER decides how much ceremony the decision costs, so a surface cannot quietly turn a risky approval into one click. */
-  approvalShape: z.enum(["one-click", "choose-a-candidate"]),
+  approvalShape: IdentityApprovalShapeSchema.exclude(["type-the-eid"]),
   /** Ref frontend-backend-integration: an interactive control exists only because the server said so. */
   actions: z.array(ActionDescriptorWireSchema).min(1),
   decision: RunDecisionWireSchema.optional(),

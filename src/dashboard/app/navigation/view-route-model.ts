@@ -4,6 +4,8 @@ import { QueueMemberSelectionSchema } from "../../../models/dashboard/projection
 import { RunIdSchema, FailureIdSchema } from "../../../rules/identity/ids.js";
 import { RerunValuesRequestSchema } from "../../../models/dashboard/rerun-values.js";
 import type { AppRouteState } from "./url-state.js";
+import { ActivitySortDirectionSchema, ActivityMetricSchema, ActivitySortColumnSchema } from "../../../models/dashboard/activity-browse.js";
+import { AssistantQueueFilterSchema } from "../../../models/dashboard/assistant.js";
 
 const identity = z.string().max(200);
 const stage = z.enum(["Input", "Steps", "Start"]);
@@ -15,7 +17,7 @@ export const ViewRouteCoordinatesSchema = z.object({
   launchRerun: RerunValuesRequestSchema.extend({ label: identity.optional(), traceId: identity.optional() }).optional(), launchServed: identity.optional(), launchWorkflow: identity.optional(), launchSource: identity.optional(), launchStage: stage.optional(), launchCustomize: z.boolean().optional(),
   reviewPages: z.record(identity, z.number().int().min(0).max(10000)).refine(value => Object.keys(value).length <= 200).optional(),
   queueOpen: z.array(identity).max(200).optional(),
-  queueFilter: z.array(z.enum(["all", "needsYou", "queued", "running", "cancelling", "blocked", "awaiting-approval", "done", "failed", "cancelled", "partial"])).max(12).optional(), queueSort: z.enum(["attention", "newest", "oldest", "longest"]).optional(), queueOrder: z.enum(["newest", "oldest", "longest"]).optional(),
+  queueFilter: z.array(AssistantQueueFilterSchema).max(12).optional(), queueSort: z.enum(["attention", "newest", "oldest", "longest"]).optional(), queueOrder: z.enum(["newest", "oldest", "longest"]).optional(),
 
   workerWorkflow: identity.optional(), sessions: z.boolean().optional(), addWorkers: z.boolean().optional(),
   search: z.boolean().optional(), searchQuery: z.string().max(500).optional(), settingsQuery: z.string().max(500).optional(),
@@ -25,9 +27,9 @@ export const ViewRouteCoordinatesSchema = z.object({
   spreadsheetSheet: identity.optional(), spreadsheetPage: z.number().int().min(0).max(100000).optional(), spreadsheetRowsQuery: z.string().max(500).optional(), spreadsheetColumnPage: z.number().int().min(0).max(100000).optional(),
   explorerSource: z.object({ field: identity, step: z.number().int().min(1).max(10000), form: identity.optional() }).optional(), explorerWorkflow: identity.optional(), explorerOpen: z.record(z.string().max(200), z.boolean()).refine(value => Object.keys(value).length <= 200).optional(),
   keyboardQuery: z.string().max(500).optional(),
-  activityBrowse: z.object({ metric: z.enum(['completed', 'outstanding', 'failed', 'timed']), workflow: identity.optional(),
+  activityBrowse: z.object({ metric: ActivityMetricSchema, workflow: identity.optional(),
     page: z.number().int().min(0).max(100000), run: identity.optional(), query: z.string().max(500).optional(),
-    sort: z.object({ column: z.enum(['name', 'duration']), direction: z.enum(['ascending', 'descending']) }).strict().optional() }).strict().nullable().optional(),
+    sort: z.object({ column: ActivitySortColumnSchema, direction: ActivitySortDirectionSchema }).strict().optional() }).strict().nullable().optional(),
   activityPreview: z.enum(['normal', 'empty', 'incomplete', 'loading', 'unavailable']).optional(),
 }).strict();
 export type ViewRoute = z.infer<typeof ViewRouteCoordinatesSchema>;

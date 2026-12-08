@@ -6,7 +6,7 @@ import { AssistantModelSlugSchema } from "../../config/assistant-model-preferenc
 import { ErrorCatalogCodeSchema } from "../../failures/error-catalog.js";
 import { ActionDescriptorWireSchema } from "../actions.js";
 import { AssistantCallUsageSchema, AssistantTurnUsageSchema } from "../assistant-usage.js";
-import { RowRevisionSchema, RunDetailSectionSchema } from "../primitives.js";
+import { AssistantMessageRoleSchema, RowRevisionSchema, RunDetailSectionSchema } from "../primitives.js";
 import { QueueStatusSchema, TERMINAL_QUEUE_STATUSES } from "../projection.js";
 import { CrossDateSearchQuerySchema } from "../search.js";
 import { WorkbookCellChangeSchema, WorkbookIdSchema, WorkbookRevisionSchema } from "../workbooks.js";
@@ -112,7 +112,7 @@ export const AssistantConversationRecordSchema = z.strictObject({
 });
 export type AssistantConversationRecord = z.infer<typeof AssistantConversationRecordSchema>;
 export const AssistantMessageRecordSchema = z.strictObject({
-  id: z.uuid(), conversationId: z.uuid(), ordinal: z.number().int().min(1), role: z.enum(["operator", "assistant"]), kind: AssistantMessageKindSchema,
+  id: z.uuid(), conversationId: z.uuid(), ordinal: z.number().int().min(1), role: AssistantMessageRoleSchema, kind: AssistantMessageKindSchema,
   modelText: z.string().max(16_000).nullable(), subjectRef: AssistantRequestSchema.shape.subjectRef.unwrap().nullable(), actionId: z.uuid().nullable(),
   delivery: AssistantDeliverySchema, code: FailureCode.nullable(), text: DisplayText, createdAt: z.iso.datetime(), updatedAt: z.iso.datetime(),
 }).refine(value => (value.kind === "inert") === (value.modelText === null)
@@ -133,7 +133,7 @@ const AssistantConversationViewSchema = z.strictObject({
 });
 const Target = { conversationId: z.uuid() };
 const Cas = { ...Target, expectedRevision: Revision };
-const AssistantImportMessageSchema = z.strictObject({ messageId: z.uuid(), role: z.enum(["operator", "assistant"]), text: DisplayText });
+const AssistantImportMessageSchema = z.strictObject({ messageId: z.uuid(), role: AssistantMessageRoleSchema, text: DisplayText });
 export const AssistantHistoryOperationSchema = z.discriminatedUnion("operation", [
   z.strictObject({ operation: z.literal("create"), ...Target, title: Title }),
   z.strictObject({ operation: z.literal("rename"), ...Cas, title: Title }),
@@ -314,7 +314,7 @@ export type AssistantM1ConversationWire = z.infer<typeof AssistantM1Conversation
 export type AssistantM1ConversationView = z.infer<typeof AssistantM1ConversationViewSchema>;
 export const AssistantM1SettlementSchema = z.strictObject({ delivery: AssistantDeliverySchema.extract(["answered", "refused", "delivery-unknown"]),
   code: FailureCode.optional(), usage: AssistantTurnUsageSchema,
-  reply: z.strictObject({ id: z.uuid(), kind: z.enum(["answer", "proposal"]), parts: AssistantReplyPartsSchema, modelText: z.string().max(16_000), actionId: z.uuid().optional(),
+  reply: z.strictObject({ id: z.uuid(), kind: AssistantMessageKindSchema.extract(["answer", "proposal"]), parts: AssistantReplyPartsSchema, modelText: z.string().max(16_000), actionId: z.uuid().optional(),
     navigation: AssistantDataTargetSchema.optional() }).optional(),
 }).refine(value => (value.delivery === "refused") === (value.code !== undefined)
   && (value.reply === undefined || (value.reply.kind === "proposal") === (value.reply.actionId !== undefined)), "assistant-settlement-mismatch");

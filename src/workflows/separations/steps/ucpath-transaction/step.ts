@@ -56,6 +56,7 @@ import type { SeparationsCanonicalInput, SeparationsInput } from "../../workflow
 import type { buildIdentity, readJobs } from "../identity-check/step.js";
 import type { buildTimecard } from "../kronos-timecard/step.js";
 import type { buildExtraction } from "../kuali-extraction/step.js";
+import { VerifiedWriteDispositionSchema } from "../../../../models/write-safety/write-resolution.js";
 type Author = WorkflowAuthor<typeof SeparationsInput>;
 type Extraction = ReturnType<typeof buildExtraction>;
 type Jobs = ReturnType<typeof readJobs>;
@@ -399,7 +400,6 @@ export const UCPATH_TRANSACTION_OMISSION: StepManualDeclaration = {
     : [{ field: "transactionNumber", message: "Enter T followed by 6–12 digits." }],
 };
 
-
 const TerminationInputShape = {
   documentNumber: KualiDocumentNumberSchema,
   employeeName: z.string().min(1),
@@ -437,11 +437,11 @@ const SeparationsUcpathTerminationResultSchema = z.strictObject({
   documentNumber: z.string().min(1),
   approved: ResolvedIdentitySubjectSchema,
   pendingSweep: z.strictObject({
-    disposition: z.enum(["committed", "already-present"]),
+    disposition: VerifiedWriteDispositionSchema,
     proof: UcpathPendingSweepSettlementProofSchema,
   }),
   termination: z.strictObject({
-    disposition: z.enum(["committed", "already-present"]),
+    disposition: VerifiedWriteDispositionSchema,
     proof: UcpathTerminationProofSchema,
   }),
 });

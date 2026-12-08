@@ -7,7 +7,7 @@ import { HireSubjectSchema } from "./match-hire-subject.js";
 import { SearchPersonMatchOutputSchema } from "../../systems/ucpath/search-person-match.js";
 import { OnboardingI9LookupSchema } from "./read-i9-lookup.js";
 import { I9ProfileTargetSchema, I9_PROFILE_EXAMPLE } from "../../ui/i9-creation.js";
-import { UcpathHireQuerySchema, UcpathHireScanSchema } from "../../ui/ucpath-hire.js";
+import { UcpathHireQuerySchema, UcpathHireScanSchema, UcpathHireModeSchema } from "../../ui/ucpath-hire.js";
 import { containsDryRunSample } from "../../workflow/dry-run.js";
 
 export const ONBOARDING_WRITE_REVIEW_GATE = "hire-review";
@@ -21,7 +21,7 @@ export const OnboardingWritePlanSchema = z.strictObject({
   .refine(value => !containsDryRunSample(value), "Preview samples cannot become a write plan");
 export const OnboardingReadWritePlan = defineTaskContract({
   id: taskId("workflow:onboarding/read-write-plan"), title: "Verify the reviewed hire path", effect: "read",
-  input: z.strictObject({ mode: z.enum(["new-hire", "rehire"]), plan: HirePlanSchema, subject: HireSubjectSchema, match: SearchPersonMatchOutputSchema,
+  input: z.strictObject({ mode: UcpathHireModeSchema, plan: HirePlanSchema, subject: HireSubjectSchema, match: SearchPersonMatchOutputSchema,
     lookup: OnboardingI9LookupSchema, findings: UcpathHireScanSchema, approval: OnboardingWriteApprovalSchema.optional() }), output: OnboardingWritePlanSchema,
   errorCodes: ["ONBOARDING_WRITE_REVIEW_REFUSED"], subject: { kind: "none", reason: "Validates an operator's run-bound choice against independent UCPath Match and complete transaction findings" },
   freshness: { defaultMaxAgeMs: 0, defaultOverride: "forbidden" }, provenance: { default: "derived" }, scenarios: ["onboarding/write-transactions"],

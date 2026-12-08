@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { UiEffectSchema } from "./contracts.js";
 import { BrowserSystemIdSchema, ElementIdSchema, PageStateIdSchema } from "../../rules/identity/ids.js";
 import type {
   BrowserSystemId,
@@ -8,6 +9,9 @@ import type {
   ScreenId,
 } from "../../rules/identity/ids.js";
 import type { Fingerprint, PositiveInt } from "../../rules/identity/ids.js";
+
+export const UiObservationAuthoritySchema = z.enum(["subject", "completion", "page-state"]);
+export const UiObservationValueTypeSchema = z.enum(["eid", "text"]);
 
 declare const mutationCapabilityBrand: unique symbol;
 
@@ -25,7 +29,7 @@ export const PageStateProofSchema = z.strictObject({
 });
 export const UiActionProofSchema = z.strictObject({
   elementId: ElementIdSchema,
-  effect: z.enum(["navigate", "prepare", "external-commit"]),
+  effect: UiEffectSchema.exclude(["observe"]),
   performed: z.literal(true),
 });
 

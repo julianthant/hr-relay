@@ -14,6 +14,7 @@ import { assertNoSymlinkComponents, lstatMaybe } from "../process-root.js";
 import { DigestSchema, fail } from "./control-files.js";
 import { RuntimeLocatorSchema, type InstallationLocator } from "./locator-records.js";
 import { ProfileContinuitySchema, type CompletedRestoreCustody } from "./profile-control-formats.js";
+import { SqliteCompanionSuffixSchema } from "../../../../models/storage/storage-status.js";
 
 const RestoreFileBindingSchema = z.strictObject({ byteSize: z.number().int().nonnegative(), sha256: z.string().regex(/^[0-9a-f]{64}$/u) });
 
@@ -29,7 +30,7 @@ export const AuthorityRestoreInputSchema = z.strictObject({ operationId: z.uuid(
   authorityContentFingerprint: DigestSchema,
   browserMembershipDigest: DigestSchema, retainedFilesDigest: DigestSchema, unresolvedWriteDigest: DigestSchema, backupTime: z.iso.datetime(), restoredAt: z.iso.datetime(),
   live: RestoreFileBindingSchema, staged: RestoreFileBindingSchema, suspect: RestoreFileBindingSchema,
-  companions: z.array(z.strictObject({ suffix: z.enum(["-wal", "-shm"]), binding: RestoreFileBindingSchema, suspect: RestoreFileBindingSchema })).max(2) });
+  companions: z.array(z.strictObject({ suffix: SqliteCompanionSuffixSchema, binding: RestoreFileBindingSchema, suspect: RestoreFileBindingSchema })).max(2) });
 export const AuthorityRestoreJournalSchema = z.strictObject({ schemaVersion: z.literal(3), phase: z.literal("restoring"),
   installationId: z.uuid(), source: RuntimeLocatorSchema, restoreAdmissionId: z.uuid(),
   restore: AuthorityRestoreInputSchema,

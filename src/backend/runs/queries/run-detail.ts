@@ -38,7 +38,7 @@ import {
   SectionUnavailableError,
 } from "../commands/refusals.js";
 import type { RunDetailQueryDeps } from "./run-detail-types.js";
-import { requireCanonicalRun, SectionNameSchema } from "./run-read.js";
+import { requireCanonicalRun } from "./run-read.js";
 import { assertRunTimelineCompatible, hasRunDescriptorDrift } from "./run-timeline-compatibility.js";
 import { readDelegationCancellation } from "../../storage/sqlite/delegation-authority.js";
 import type { RunPanel } from "../../../models/dashboard/subscription.js";
@@ -52,6 +52,7 @@ import { projectRunTimeline } from "../../../workflow-kit/workflow-definition.js
 import { RunPanelBatchIdsSchema, RunPanelBatchSchema } from "../../../models/dashboard/run-panel-batch.js";
 import { withOperationProof } from "../../storage/configuration/credential-safe-file.js";
 import { hasRunDetailReadLane, LanePanelSchema, LanePanelsSchema, PANEL_SECTIONS, readWholePanelLogs, requestRunRead } from "./run-detail/read-lane.js";
+import { RunDetailSectionSchema } from "../../../models/dashboard/primitives.js";
 
 export { bindRunDetailReadLane, readRunAttemptHistoryBody } from "./run-detail/read-lane.js";
 export { availableSections } from "./run-detail/availability.js";
@@ -67,7 +68,6 @@ export type {
   RunDetailDescriptorView,
   RunDetailQueryDeps,
 } from "./run-detail-types.js";
-
 
 function spanDuration(span: Readonly<{ startedAt?: string; endedAt?: string }>): TimelineDuration {
   if (span.endedAt === undefined) {
@@ -561,7 +561,7 @@ export async function readRunLogSearchBody(deps: RunDetailQueryDeps, runId: stri
 export async function readRunSectionBody(deps: RunDetailQueryDeps, runId: string, sectionInput: string,
   cursor?: string, signal?: AbortSignal, tab?: string): Promise<string> {
   RunIdSchema.parse(runId);
-  const section = SectionNameSchema.parse(sectionInput);
+  const section = RunDetailSectionSchema.parse(sectionInput);
   const body = section === "captures" ? undefined : await requestRunRead(deps, {
     kind: "section", runId, section, ...(cursor === undefined ? {} : { cursor }),
   }, signal, tab);

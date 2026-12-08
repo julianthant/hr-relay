@@ -12,6 +12,7 @@ import {
   TaskIdSchema,
   WorkflowIdSchema,
 } from "../../rules/identity/ids.js";
+import { RunReceiptResultSchema } from "./receipt-vocabulary.js";
 
 export const ScenarioScopeSchema = z.strictObject({
   runtime: z.literal("preflight").optional(),
@@ -39,7 +40,7 @@ export const ScenarioInjectionSchema = z.discriminatedUnion("kind", [
 ]);
 
 export const ScenarioExpectationSchema = z.strictObject({
-  terminal: z.enum(["verified-done", "done-with-warnings", "failed", "cancelled", "partial", "parked"]),
+  terminal: z.enum([...RunReceiptResultSchema.options, "parked"]),
   actionCount: z.number().int().nonnegative(),
   externalCommitCount: z.number().int().nonnegative(),
   requiredEvidence: z.array(z.string().regex(/^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/)),

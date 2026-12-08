@@ -34,16 +34,9 @@ import { deriveSchemaHash, SchemaBoundCanonicalValueSchema } from "../validation
 import { sha256Hex } from "../../rules/validation/sha256.js";
 import { RunCheckpointRecordSchema } from "../workflow/checkpoint.js";
 import { GateResultRecordSchema, deriveGateResultCheckpointFingerprint, type GateResultRecord } from "../workflow/gates.js";
+import { DelegationCancellationActorSchema } from "../workflow/delegation-policy.js";
+import { RunOutcomeSchema, TerminalNotRunReasonSchema } from "./lifecycle-vocabulary.js";
 
-export const TerminalNotRunReasonSchema = z.enum([
-  "condition-false",
-  "branch-not-selected",
-    /* ONE vocabulary across result, span and timeline: an omitted step's producer-rebuilt node is `operator-asserted` on its span and the `asserted` arm in the terminal record. */
-  "operator-asserted",
-    /** A transaction, or a task no producer rebuilds, in a step the operator omitted. */
-  "step-omitted",
-  "required-evidence-unavailable",
-]);
 
 export const ResolvedTerminalDependencySchema = z.strictObject({
   state: z.literal("resolved"),
@@ -103,7 +96,7 @@ export const DelegationTerminalMemberSchema = z.strictObject({
   attempt: PositiveIntSchema, descriptorVersion: PositiveIntSchema,
   contractFingerprint: FingerprintSchema, resultSchemaHash: FingerprintSchema,
   resultDigest: FingerprintSchema, dependencyDigest: FingerprintSchema,
-  lifecycle: z.enum(["done", "failed", "cancelled"]),
+  lifecycle: RunOutcomeSchema.extract(["done", "failed", "cancelled"]),
 });
 
 export const DelegationTerminalDependencySchema = z.strictObject({
@@ -164,7 +157,7 @@ export const DelegationTerminalEvidenceSchema = z.strictObject({
     parentRunId: RunIdSchema, edgeId: DelegationEdgeIdSchema, invocationCommandId: CommandIdSchema,
     manifest: DelegationManifestSchema,
     children: z.array(z.strictObject({ run: z.lazy(() => RunRecordSchema), result: z.lazy(() => RunResultRecordSchema),
-      cancellation: z.strictObject({ cancelledBy: z.enum(["operator", "parent", "kernel"]), reason: z.string().min(1) }).optional() })),
+      cancellation: z.strictObject({ cancelledBy: DelegationCancellationActorSchema, reason: z.string().min(1) }).optional() })),
   });
 export type DelegationTerminalEvidence = z.infer<typeof DelegationTerminalEvidenceSchema>;
 
@@ -273,7 +266,6 @@ export function readRunPreviewResult(result: Pick<RunResultRecord, "resultSchema
   return decoder.parse(result.result.value);
 }
 
-
 export const RunTerminalEvidenceResultSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("failed-evidence"),
@@ -282,7 +274,7 @@ export const RunTerminalEvidenceResultSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("lifecycle-evidence"),
-    outcome: z.enum(["cancelled", "discarded", "superseded"]),
+    outcome: RunOutcomeSchema.extract(["cancelled", "discarded", "superseded"]),
     commandId: CommandIdSchema,
     auditId: CommandAuditIdSchema,
     requestFingerprint: FingerprintSchema,

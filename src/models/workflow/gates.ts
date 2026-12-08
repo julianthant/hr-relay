@@ -13,6 +13,9 @@ import {
 } from "../../rules/identity/ids.js";
 import { SchemaBoundCanonicalValueSchema } from "../validation/schema-bound-value.js";
 
+export const OperatorGateResolutionSchema = z.enum(["approved", "rejected"]);
+export const GateSourceKindSchema = z.enum(["workflow", "external"]);
+
 const GateResultRecordFields = {
   runId: RunIdSchema,
   nodeId: NodeIdSchema,
@@ -38,7 +41,7 @@ export const SourceGateResultRecordSchema = z.strictObject({
   resolvedAt: IsoInstantSchema,
   checkpointFingerprint: FingerprintSchema,
   source: z.strictObject({
-    kind: z.enum(["workflow", "external"]),
+    kind: GateSourceKindSchema,
     sourceId: z.string().min(1),
     eventId: z.string().min(1),
     eventDigest: FingerprintSchema,

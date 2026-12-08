@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { AssistantRunWatchEventSchema, AssistantRunWatchStateSchema, type AssistantRunWatchEvent } from "../../../models/dashboard/assistant.js";
-import { RunOutcomeSchema } from "../../../models/run/record.js";
 import { IsoInstantSchema, PositiveIntSchema, RunIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+import { RunOutcomeSchema } from "../../../models/run/lifecycle-vocabulary.js";
 
 export type RunWatchScope = Readonly<{ kind: "run" | "batch"; id: string }>;
 const WatchSnapshotSchema = z.strictObject({ workflow: WorkflowIdSchema, runNumber: PositiveIntSchema.nullable(),

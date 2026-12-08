@@ -10,12 +10,16 @@ import {
   PageStateIdSchema,
 } from "../identity/ids.js";
 import { SchemaBoundEvidenceValueSchema } from "../../models/validation/schema-bound-value.js";
+import {
+  DurableWriteDispositionSchema, AlreadyPresentProofSourceSchema, WriteSubjectIdentifierKindSchema,
+  CommittedWriteProofSourceSchema,
+} from "../../models/write-safety/write-resolution.js";
 
 /** The identity a write is fenced against; it lives in the browser-safe half because a descriptor closure has to be able to hash a schema that embeds it. */
 export const SubjectEvidenceSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("person"),
-    identifierKind: z.enum(["eid", "kuali-id", "email"]),
+    identifierKind: WriteSubjectIdentifierKindSchema,
     bindingDigest: FingerprintSchema,
     displaySuffix: z.string().regex(/^[A-Za-z0-9*@._-]{2,32}$/),
   }),
@@ -75,14 +79,14 @@ export const NegativeSettlementPolicySchema = z.discriminatedUnion("kind", [
 export const TransactionOutcomeSchema = z.discriminatedUnion("disposition", [
   z.strictObject({
     disposition: z.literal("committed"),
-    proofSource: z.enum(["normal-output", "recovery-probe", "operator-attestation"]),
+    proofSource: CommittedWriteProofSourceSchema,
     proof: SchemaBoundEvidenceValueSchema,
     output: SchemaBoundEvidenceValueSchema,
     confirmedAt: IsoInstantSchema,
   }),
   z.strictObject({
     disposition: z.literal("already-present"),
-    proofSource: z.enum(["live-probe", "durable-intent"]),
+    proofSource: AlreadyPresentProofSourceSchema,
     proof: SchemaBoundEvidenceValueSchema,
     output: SchemaBoundEvidenceValueSchema,
     observedAt: IsoInstantSchema,
@@ -94,7 +98,7 @@ export const TransactionOutcomeSchema = z.discriminatedUnion("disposition", [
 export const DryRunProbeObservationSchema = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("durable-intent"),
-    status: z.enum(["committed", "observed-present"]),
+    status: DurableWriteDispositionSchema,
     proof: SchemaBoundEvidenceValueSchema,
     output: SchemaBoundEvidenceValueSchema,
   }),
@@ -132,7 +136,7 @@ export const TransactionDryRunPreviewSchema = z.strictObject({
     }),
     z.strictObject({
       state: z.literal("already-present"),
-      proofSource: z.enum(["live-probe", "durable-intent"]),
+      proofSource: AlreadyPresentProofSourceSchema,
     }),
   ]),
   observedAt: IsoInstantSchema,

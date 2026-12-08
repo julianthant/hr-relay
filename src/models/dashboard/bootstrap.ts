@@ -29,6 +29,7 @@ import {
   FeatureAvailabilityWireSchema,
   ProjectionGenerationSchema,
 } from "./primitives.js";
+import { WorkbookCoverageReasonSchema } from "./workbook-vocabulary.js";
 
 export const ActorWireSchema = LocalOperatorActorSchema;
 export const ServerClockWireSchema = z.strictObject({
@@ -46,7 +47,7 @@ export const WorkflowStartReadinessSchema = z.discriminatedUnion("state", [
   z.strictObject({ scope: z.literal("workbook-sources"), state: z.literal("selection-needed"),
     fixAction: z.strictObject({ kind: z.literal("choose-workbook-sources"), workflowId: WorkflowIdSchema }) }),
   z.strictObject({ scope: z.literal("workbook-sources"), state: z.literal("unavailable"), reason: z.string().min(1),
-    reasonCode: z.enum(["WORKBOOK_LIBRARY_EMPTY", "WORKBOOK_FIELDS_MISSING", "WORKBOOK_FIELDS_DUPLICATE"]),
+    reasonCode: z.enum(["WORKBOOK_LIBRARY_EMPTY", ...WorkbookCoverageReasonSchema.options]),
     fixAction: z.discriminatedUnion("kind", [
       z.strictObject({ kind: z.literal("import-workbook"), workflowId: WorkflowIdSchema }),
       z.strictObject({ kind: z.literal("review-workbook-fields"), workflowId: WorkflowIdSchema,

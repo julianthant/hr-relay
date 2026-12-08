@@ -2,6 +2,8 @@
 import { z } from "zod";
 import { EidSchema, IsoInstantSchema } from "../../rules/identity/ids.js";
 
+export const EmploymentInstancesExpansionSchema = z.enum(["already-complete", "expanded"]);
+
 /** One optional grid cell; the `absent` arm carries a reason, because a blank that cannot say why is indistinguishable from a selector that matched nothing. */
 export const UcpathJobCellSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("present"), value: z.string().min(1) }),
@@ -36,7 +38,7 @@ export const UcpathJobSummaryRenderContextSchema = z.strictObject({
   entry: z.enum(["auto-detail", "drilled-from-grid"]),
   /** Rows the search grid rendered before the drill-in; `0` on `auto-detail`. */
   searchResultRows: z.number().int().nonnegative(),
-  employmentInstances: z.enum(["already-complete", "expanded"]),
+  employmentInstances: EmploymentInstancesExpansionSchema,
 });
 export type UcpathJobSummaryRenderContext = z.infer<typeof UcpathJobSummaryRenderContextSchema>;
 
