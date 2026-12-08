@@ -778,13 +778,8 @@ The served pause record identifies its origin as `operator`, `shutdown`, or `sig
 pauses remain held for Resume. Relay applies the normal Resume lifecycle operation to eligible
 shutdown and sign-out pauses after startup recovery. Pauses from older stores migrate as operator
 pauses. Parked or unknown writes keep their existing resolution flow.
-When every target is paused it offers Resume all, retaining each command outcome. Resume all
-leaves out a target whose snapshot marks `resumeUnavailable` because its retried members have not
-settled; the strip hides when no paused target remains eligible. A single Resume,
-Retry shows the queued-run worker warning instead of the confirmed toast when that result
-carries worker startup. Resume all keeps the confirmed toast and adds one warning naming how many
-runs have no worker, including when another run keeps the batch from confirming. While a workflow
-has unpaused queued runs and every one of its workers has stopped, a sticky warning names how the
+A Resume or Retry shows the queued-run worker warning instead of the confirmed toast when that
+result carries worker startup. While a workflow has unpaused queued runs and every one of its workers has stopped, a sticky warning names how the
 worker stopped and points to Retry in Sessions. When served membership shows the workflow has no
 worker and a run other than a preview waits, the warning says so and points to Add workers in Sessions.
 This notice is how a Start learns its worker failed to start, since Start replies before startup; while
