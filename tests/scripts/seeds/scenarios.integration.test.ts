@@ -28,20 +28,13 @@ const ReadbackSchema = z.strictObject({
 
 async function seedAndRead(name: string) {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-scenario-")));
-  const timingLines = (output: string) => output.split("\n").filter(line => /^scenario (?:shutdown|backup) \w+/u.test(line));
   try {
     const { stdout } = await run(process.execPath, ["--conditions=development", "--import", "tsx", scenarioProbePath, name, directory], {
       env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, timeout: 25_000,
     });
-    process.stdout.write(`Scenario deadline error diagnostics (${name}): ${timingLines(stdout).join(", ")}\n`);
     const result = stdout.split("\n").find(line => line.startsWith("scenario-result "));
     if (result === undefined) throw new Error("scenario probe produced no dashboard readback");
     return ReadbackSchema.parse(JSON.parse(result.slice("scenario-result ".length)));
-  } catch (error) {
-    if (error instanceof Error && "stdout" in error && typeof error.stdout === "string") {
-      throw new Error(`Scenario probe failed (${name}): ${timingLines(error.stdout).join(", ")}`, { cause: error });
-    }
-    throw error;
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }
 
