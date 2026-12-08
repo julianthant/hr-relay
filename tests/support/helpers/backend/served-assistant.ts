@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { vi } from "vitest";
+import { onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import configuredSources from "../../../../config/dashboard-workflow-sources.json";
 import { composeDashboardRuntime } from "../../../../src/backend/app/composition/dashboard/compose.js";
@@ -25,7 +25,6 @@ type Door = { history(operation: AssistantHistoryOperation): Promise<unknown>; r
 export const clientDoor = (client: ReturnType<typeof createDashboardClient>): Door => ({
   history: operation => { if (client.assistantHistoryWrite === undefined) throw new Error('assistant history owner required'); return client.assistantHistoryWrite(operation); },
   respond: request => client.assistantRespond(request) });
-/** One message in a new served chat. Returns the settled result. */
 export async function send(door: Door, input: Omit<AssistantM1Request, 'conversationId' | 'expectedRevision' | 'messageId'>) {
   const conversationId = randomUUID();
   assert.equal(AssistantHistoryResultSchema.parse(await door.history({ operation: 'create', conversationId, title: 'Chat' })).state, 'saved');
@@ -62,8 +61,32 @@ type ServedAssistantOwner = {
   unsettled: Error;
   primary?: { error: unknown };
   failures: unknown[];
+  released?: Promise<void>;
 };
 let servedAssistantOwner: ServedAssistantOwner | undefined;
+
+async function closeServedAssistant(owner: ServedAssistantOwner) {
+  try {
+    assert.ok(owner.runtime);
+    assert.ok(owner.transport);
+    assert.ok(owner.fetchProbe);
+    assert.ok(owner.profile);
+    if (owner.dashboard !== undefined) await owner.dashboard.stop(); else await owner.runtime.logout.close();
+    await owner.transport.cleanup();
+    owner.fetchProbe.mockRestore();
+    await owner.profile.close();
+    servedAssistantOwner = undefined;
+  } catch (error) { owner.failures.push(error); owner.primary ??= { error }; }
+}
+
+const releaseServedAssistant = (owner: ServedAssistantOwner) => owner.released ??= closeServedAssistant(owner);
+
+async function releaseAbandonedAssistant(owner: ServedAssistantOwner) {
+  if (owner.released !== undefined) return;
+  await releaseServedAssistant(owner);
+  if (owner.failures.length > 0) throw new AggregateError(owner.failures, 'Abandoned assistant fixture failed to close');
+}
+
 export async function withServedAssistant(body: (fixture: ServedAssistantFixture) => Promise<void>,
   workerProcess?: Parameters<typeof composeDashboardRuntime>[0]["workerProcess"],
   preflightRunnerFactory: Parameters<typeof composeDashboardRuntime>[0]["preflightRunnerFactory"] = healthyRuntimePreflightRunners,
@@ -113,7 +136,7 @@ export async function withServedAssistant(body: (fixture: ServedAssistantFixture
     };
 
     ready = true;
-    // The startup storage-health pass writes its rows on its own schedule; settle it so no checked span contains it.
+    onTestFinished(() => releaseAbandonedAssistant(owner));
     await vi.waitFor(() => assert.ok(StorageHealthConcernSchema.options.every(concern => concern === "outbox-stalled"
       || context.database.authority.notificationHealth.get(concern) !== undefined)), { timeout: 30_000, interval: 50 });
     await body({ profile: f, context, transport, clock, originalFetch, origin, post, flushLogs, debugRecords });
@@ -123,17 +146,7 @@ export async function withServedAssistant(body: (fixture: ServedAssistantFixture
     if (error instanceof Error) throw error;
     throw new AggregateError([error], 'Assistant fixture construction failed', { cause: error });
   }
-  try {
-    assert.ok(owner.runtime);
-    assert.ok(owner.transport);
-    assert.ok(owner.fetchProbe);
-    assert.ok(owner.profile);
-    if (owner.dashboard !== undefined) await owner.dashboard.stop(); else await owner.runtime.logout.close();
-    await owner.transport.cleanup();
-    owner.fetchProbe.mockRestore();
-    await owner.profile.close();
-    servedAssistantOwner = undefined;
-  } catch (error) { owner.failures.push(error); owner.primary ??= { error }; }
+  await releaseServedAssistant(owner);
   if (primary !== undefined || owner.failures.length > 0) throw new AggregateError(
     [...(primary === undefined ? [] : [primary.error]), ...owner.failures],
     'Composed assistant fixture failed', { cause: primary === undefined ? owner.failures[0] : primary.error });
