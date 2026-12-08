@@ -13,7 +13,8 @@ import { systemClock } from "../../src/rules/time/clock.js";
 import { G4LogRunSchema, readG4LogPush, type G4LogPushRequest } from "./read-lanes-log-push.js";
 import { G4ProbeSchema, serveG4 } from "./read-lanes-g4-backend.js";
 import { CloneDashboardReadySchema } from "./clone-dashboard.js";
-import { assertBenchRunsParked, runReadBenchOnClone, withBenchProfileClone } from "./profile-clone.js";
+import { assertBenchRunsParked, withBenchProfileClone } from "./profile-clone.js";
+import { bindSeededStore, runReadBench, SEEDED_OPTIONS, seededProfile, seededStoreEnvironment } from "./seeded-store.js";
 import { armG4QueueClick, readG4QueueClick } from "./read-lanes-queue-ready.js";
 
 const READY_LIMIT_MS = 5_000;
@@ -530,9 +531,9 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   const { positionals, values } = parseArgs({ allowPositionals: true, options: {
     runs: { type: "string" }, shape: { type: "string" }, "cloned-workspace": { type: "string" },
     g4: { type: "boolean" }, "g4-backend": { type: "string" }, days: { type: "string" }, workflow: { type: "string" }, query: { type: "string" }, g2: { type: "string" },
-    "log-push": { type: "string" }, "g4-log-push-backend": { type: "boolean" },
+    "log-push": { type: "string" }, "g4-log-push-backend": { type: "boolean" }, ...SEEDED_OPTIONS,
   } });
-  const [profile] = z.tuple([CopyProfileSchema]).parse(positionals);
+  const profile = values.seeded === true ? seededProfile(positionals, values) : z.tuple([CopyProfileSchema]).parse(positionals)[0];
   process.env[RUNTIME_PROFILE_ENV] = profile;
   const clonedWorkspace = values["cloned-workspace"];
   const g4Backend = values["g4-backend"];
@@ -546,29 +547,28 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
         g2: values.g2, runs: values.runs, shape: values.shape, logPush: values["log-push"] });
     } else if (values.shape !== undefined) {
       const { disposableProfileWorkspace } = await import("../../src/backend/app/config/runtime-isolation.js");
-      if (clonedWorkspace === undefined || disposableProfileWorkspace !== clonedWorkspace) throw new Error("read-lanes-bench-clone-refused");
+      if (clonedWorkspace === undefined || (await bindSeededStore() ?? disposableProfileWorkspace) !== clonedWorkspace) throw new Error("read-lanes-bench-clone-refused");
       process.stdout.write(`${JSON.stringify(await measure(ShapeSchema.parse(values.shape), clonedWorkspace))}\n`);
     } else {
-      await runReadBenchOnClone(profile, entryPath, async workspace => {
+      await runReadBench({ profile, entry: entryPath, values, run: async workspace => {
         const runs = z.coerce.number().int().min(1).max(10).parse(values.runs ?? "3");
-        const script = fileURLToPath(import.meta.url);
-        const env = { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: profile };
+        const env = { ...workerBootstrapEnvironment(), ...seededStoreEnvironment(), [RUNTIME_PROFILE_ENV]: profile };
         const results: Record<Shape, Run[]> = { A: [], B: [] };
         for (let index = 0; index < runs; index++) {
           for (const shape of ShapeSchema.options) {
             const output = execFileSync(process.execPath,
-              ["--import", "tsx", script, profile, "--shape", shape, "--cloned-workspace", workspace], { encoding: "utf8", env });
+              ["--import", "tsx", fileURLToPath(import.meta.url), profile, "--shape", shape, "--cloned-workspace", workspace], { encoding: "utf8", env });
             results[shape].push(RunSchema.parse(JSON.parse(output.trim().split("\n").at(-1) ?? "")));
           }
         }
         const report = { gate: "G2", runtime: "tsx (the dashboard:prod backend loader; no packaged build exists)", node: process.version, profile,
-          freshCopy: true, commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+          freshCopy: values.seeded !== true, commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
           host: { cpus: availableParallelism(), loadavg: loadavg() },
           shapes: ShapeSchema.options.map(shape => summarizeShape(shape, results[shape])), runs: results };
         const path = join(process.cwd(), `read-lanes-g2-${new Date(systemClock.nowMs()).toISOString().replaceAll(":", "-")}.json`);
         writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
         process.stdout.write(`${JSON.stringify(report.shapes, null, 2)}\nwrote ${path}\n`);
-      });
+      } });
     }
   }
 }
