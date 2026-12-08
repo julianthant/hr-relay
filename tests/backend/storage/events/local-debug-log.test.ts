@@ -4,12 +4,26 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { it, vi } from "vitest";
-import { appendLocalDebug, appendProfileSelectionChange, importLocalDebugLogViaWriter, ProfileSessionLogUnavailableError, readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
+import { appendLocalDebug, appendProfileSelectionChange, importLocalDebugLogViaWriter, mirrorDebugEvent, ProfileSessionLogUnavailableError, readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
 import { ProfileSelectionChangeSchema } from "../../../../src/models/profiles/profile.js";
 import type { DebugTimelineAppend } from "../../../../src/backend/storage/events/log-mutations.js";
+import { IsoInstantSchema, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { debugTimelineFixture } from "../../../support/helpers/backend/debug-timeline-fixture.js";
 
 const AT = new Date("2026-10-10T12:00:00.000Z");
+
+it("mirrors status with only the static client stream routes", () => {
+  const lines: string[] = [];
+  for (const route of ["/events/v1/dashboard-day/run", "/events/v1?topics=dashboard-day:2026-11-25,run:PRIVATE_STREAM"]) {
+    mirrorDebugEvent({ recordedAt: IsoInstantSchema.parse(AT.toISOString()), scope: { kind: "client", clientId: "fixture" },
+      event: { category: "client", phase: "failed", correlationId: "fixture", route, status: 503,
+        code: "PROJECTION_DEGRADED", build: "test", pid: PositiveIntSchema.parse(process.pid), pinned: false } },
+    { development: true, writeStderr: line => { lines.push(line); } });
+  }
+  assert.equal(lines.length, 2);
+  assert.match(lines[0] ?? "", /"route":"\/events\/v1\/dashboard-day\/run","status":503/u);
+  assert.doesNotMatch(lines[1] ?? "", /"route"|"status"|PRIVATE_STREAM/u);
+});
 
 function fixture() {
   const { records, repository } = debugTimelineFixture();

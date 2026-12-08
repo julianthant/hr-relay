@@ -1,6 +1,8 @@
 import { channel } from "node:diagnostics_channel";
 import { z } from "zod";
 import type { AuthorityTableName } from "../../../models/config/authority.js";
+import { ErrorCatalogCodeSchema } from "../../../models/failures/error-catalog.js";
+import { serializeErrorCauses } from "../../../models/failures/error-origins.js";
 import type { AuthorityDatabase } from "./authority-database.js";
 import { ReadLaneNameSchema, type ReadLaneName, type ReadLaneStart, type readLaneLogSources } from "./read-lane-admission.js";
 
@@ -116,12 +118,15 @@ export const CheckpointRowSchema = z.strictObject({ busy: z.number().int(), log:
 const CheckpointSpanSchema = z.strictObject({ startedAtMs: z.number(), finishedAtMs: z.number() });
 export type LaneReadCheckpoint = z.infer<typeof CheckpointRowSchema> & z.infer<typeof CheckpointSpanSchema>;
 const ReadIdsSchema = z.array(z.number().int().positive()).min(1);
+const ReadCauseCodeSchema = z.union([ErrorCatalogCodeSchema, z.enum(["SCHEMA_INVALID", "ROW_READ_DEADLINE_EXCEEDED", "ROW_REFUSAL_UNDESCRIBED"])]);
+type ReadCauseCode = z.infer<typeof ReadCauseCodeSchema>;
+
 export const ReplySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("ready") }),
   z.strictObject({ kind: z.literal("read"), ids: ReadIdsSchema, body: z.string(), position: ReadPositionSchema, cached: z.boolean(),
     beginSeq: z.number().int().nonnegative() }),
   z.strictObject({ kind: z.literal("read-failed"), ids: ReadIdsSchema, message: z.string().min(1),
-    code: z.literal("STORAGE_SNAPSHOT_CHANGED").optional() }),
+    code: z.literal("STORAGE_SNAPSHOT_CHANGED").optional(), causeCode: ReadCauseCodeSchema.optional() }),
   z.strictObject({ kind: z.literal("cancelled"), id: z.number().int().positive() }),
   z.strictObject({ kind: z.literal("checkpoint"), id: z.number().int().positive(), ...CheckpointRowSchema.shape, ...CheckpointSpanSchema.shape }),
   z.strictObject({ kind: z.literal("checkpoint-failed"), id: z.number().int().positive(), message: z.string().min(1) }),
@@ -147,6 +152,36 @@ export class ReadLaneClosedError extends Error {
   readonly code = "read-lane-closed";
   constructor() { super("read-lane-closed"); this.name = "ReadLaneClosedError"; }
 }
+
+function approvedReadCause(code: unknown): ReadCauseCode | undefined {
+  if (code === "SCHEMA_INVALID") return code;
+  if (code === "DASHBOARD_READ_FAILED" || code === "INTERNAL_FAILURE") return undefined;
+  return ErrorCatalogCodeSchema.safeParse(code).data;
+}
+
+function cataloguedReadCause(error: Error): ReadCauseCode | undefined {
+  const own = approvedReadCause("code" in error ? error.code : undefined);
+  return own ?? approvedReadCause(serializeErrorCauses(error)[0]?.code);
+}
+
 export class ReadLaneReadError extends Error {
-  constructor(message: string) { super(message); this.name = "ReadLaneReadError"; }
+  constructor(message: string, readonly code?: ReadCauseCode) { super(message); this.name = "ReadLaneReadError"; }
+
+  static causeCode(error: unknown, fallback: ReadCauseCode = "ROW_REFUSAL_UNDESCRIBED"): ReadCauseCode {
+    if (fallback === "SCHEMA_INVALID") return fallback;
+    const pending = [error], seen = new Set<Error>();
+    let first: ReadCauseCode | undefined;
+    while (pending.length > 0 && seen.size < 16) {
+      const cause = pending.shift();
+      if (cause instanceof z.ZodError) return "SCHEMA_INVALID";
+      if (!(cause instanceof Error) || seen.has(cause)) continue;
+      seen.add(cause);
+      const code = cataloguedReadCause(cause);
+      if (code === "SCHEMA_INVALID") return code;
+      first ??= code;
+      pending.push(cause.cause);
+      if (cause instanceof AggregateError) pending.push(...(cause.errors as readonly unknown[]));
+    }
+    return first ?? fallback;
+  }
 }
