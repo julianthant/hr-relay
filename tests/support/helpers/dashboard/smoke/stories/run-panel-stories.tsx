@@ -235,12 +235,12 @@ const LOGS = {
 const preview = (state: DryRunState): Story => {
   const stages: DryRunPreviewStage[] = [
     { id: "read", label: "Read the request", state: "exercised", detail: "Request read" },
-    { id: "write", label: "File the termination", state, detail: state === "not-clicked" ? "Submit not clicked" : state === "skipped" ? "Not needed" : state === "unavailable" ? "Not exercised" : "Filled" },
+    { id: "write", label: "File the termination", state, detail: state === "not-clicked" ? "Submit not clicked" : state === "skipped" ? "Not needed" : state === "unavailable" ? "Not exercised" : state === "done" ? "Already in UCPath; the form was not staged." : "Filled" },
   ];
   const content = <div className="mt-4 min-w-0 p-4"><FullDryRunPreview stages={stages} facts={[{ label: "Read the request", value: "Morgan, Alex", sample: true }]} /></div>;
   return panel(`A dry-run plan with a ${state} step`, { steps: [], timeline: [], content }, "section[aria-label='Full dry-run preview'], [role='region'][aria-label='Full dry-run preview']");
 };
-const DRY_RUN = { exercised: preview("exercised"), "not-clicked": preview("not-clicked"), unavailable: preview("unavailable"), skipped: preview("skipped") } satisfies Record<DryRunState, Story>;
+const DRY_RUN = { exercised: preview("exercised"), "not-clicked": preview("not-clicked"), done: preview("done"), unavailable: preview("unavailable"), skipped: preview("skipped") } satisfies Record<DryRunState, Story>;
 
 const reviewStory = (title: string, cards: RecordReviewProps["cards"], extra: Partial<Parameters<typeof RecordReview>[0]> = {}): Story => ({
   title, ready: "section[aria-label='OCR records']",
