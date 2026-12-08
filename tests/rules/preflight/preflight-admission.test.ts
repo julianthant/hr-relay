@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { requiredPreflightChecks } from "../../../src/models/preflight/preflight.js";
+import { PreflightRunnerTimeoutError, requiredPreflightChecks } from "../../../src/models/preflight/preflight.js";
 import { PREFLIGHT_CHECKS } from "../../../src/models/runtime/runtime-dependencies.js";
 import {
   createPreflightAdmission,
+  PreflightAdmissionRefusal,
   PreflightAdmissionScopeSchema,
   PreflightEvidenceExpiredError,
   PreflightEvidenceMissingError,
@@ -85,4 +86,36 @@ it("reuses a settled failed refresh's slot while the other reports are still fre
   assert.deepEqual(admission.read(scope(SCOPE_CAPACITY)), replacement);
   assert.deepEqual(admission.read(scope(1)), fresh);
   await assert.rejects(prepare(SCOPE_CAPACITY + 1), /Preflight scope capacity reached/);
+});
+
+const TIMED_OUT = new PreflightRunnerTimeoutError("authority.health", 10_000);
+
+it.each([
+  ["the timeout itself", TIMED_OUT],
+  ["a wrapper around the timeout", new Error("refresh failed", { cause: TIMED_OUT })],
+  ["an aggregate of runner failures", new AggregateError([new Error("detector failed"), TIMED_OUT], "runners failed")],
+])("names the timed-out check when the refusal's cause is %s", (_title, cause) => {
+  const refusal = new PreflightAdmissionRefusal("unavailable", "Preflight detectors could not verify readiness.", { cause });
+  assert.equal(refusal.message, "Preflight detectors could not verify readiness. Timed out: authority.health.");
+  assert.equal(refusal.cause, cause);
+});
+
+it("leaves a refusal's message unchanged when no detector timed out", () => {
+  const refusal = new PreflightAdmissionRefusal("unavailable", "Preflight detectors could not verify readiness.", { cause: new Error("detector failed") });
+  assert.equal(refusal.message, "Preflight detectors could not verify readiness.");
+  assert.equal(new PreflightAdmissionRefusal("stale", "Run prerequisites changed; re-check readiness.").message, "Run prerequisites changed; re-check readiness.");
+});
+
+it("names the check in the admission refusal when a detector exceeds its deadline", async () => {
+  const [check] = requiredPreflightChecks(["dashboard.serve"]);
+  assert.ok(check, "a required check");
+  const { prepare } = setup(async index => {
+    if (index === 0) throw new PreflightRunnerTimeoutError(check, 10_000);
+  });
+  await assert.rejects(prepare(0), (error: unknown) => {
+    assert.ok(error instanceof PreflightAdmissionRefusal);
+    assert.equal(error.reason, "unavailable");
+    assert.equal(error.message, `Preflight detectors could not verify readiness. Timed out: ${check}.`);
+    return true;
+  });
 });

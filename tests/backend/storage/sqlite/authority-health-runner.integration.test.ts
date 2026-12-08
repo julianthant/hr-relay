@@ -475,6 +475,42 @@ describe("readiness through the owner's startup image proof", () => {
     assert.match(refused.summary, damage === "indexed row" ? /authority database is degraded/u : /span authority is degraded/u);
   });
 
+  it.each(["logged", "unlogged"] as const)("validates a committed command and audit without a full row scan, then refuses a %s malformed audit", async mode => {
+    const f = await fixture();
+    ownerProof(f);
+    hooks.offThread = async () => ({ kind: "result", evidence: inspectReadinessSnapshot(lastRequest()) });
+    const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup);
+    const initial = await runner.run(CONTEXT);
+    assert.equal(initial.state, "healthy", initial.summary);
+
+    const request = COMMAND_FIXTURES[0];
+    f.database.withAuthorityTransaction(({ commands, commandAudits }) => {
+      commands.insert(request);
+      commandAudits.insert({ auditId: UUID_3, request, completedAt: LATER, versionChanges: [], affectedDependencyIds: [],
+        result: { state: "applied", commandId: UUID_1, affectedTargets: [{ family: "run", runId: UUID_2 }] } });
+    });
+    hooks.rowScans = 0;
+    const changed = await runner.run(CONTEXT);
+    assert.equal(changed.state, "healthy", changed.summary);
+    assert.equal(hooks.rowScans, 0, "a logged command and its audit should be validated through their change closure");
+
+    using raw = new DatabaseSync(f.options.authorityPath, { timeout: 1_000 });
+    raw.exec("BEGIN IMMEDIATE");
+    const cursor = raw.prepare("SELECT seq FROM sqlite_sequence WHERE name='authority_changes'").get()?.seq;
+    assert.ok(typeof cursor === "number");
+    assert.equal(raw.prepare("UPDATE command_audits SET payload_json=? WHERE id=?").run(JSON.stringify({ kind: "unknown" }), UUID_3).changes, 1);
+    if (mode === "unlogged") {
+      raw.prepare("DELETE FROM authority_changes WHERE seq>?").run(cursor);
+      raw.prepare("UPDATE sqlite_sequence SET seq=? WHERE name='authority_changes'").run(cursor);
+    }
+    raw.exec("COMMIT");
+    hooks.rowScans = 0;
+    const refused = await runner.run(CONTEXT);
+    assert.equal(refused.state, "unhealthy");
+    assert.match(refused.summary, /authority database is degraded/u);
+    assert.equal(hooks.rowScans, mode === "logged" ? 0 : 1, "only an unlogged change takes the full row scan");
+  });
+
   it.each(["logged", "unlogged"] as const)("refuses a %s malformed command after a healthy pass and succeeds after repair", async mode => {
     const f = await fixture();
     const startupProof = ownerProof(f);
