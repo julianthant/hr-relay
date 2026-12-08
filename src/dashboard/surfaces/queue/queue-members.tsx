@@ -143,7 +143,6 @@ export function GroupMemberList({
   const rollup = queueMemberRollup(surface, members, membersOf);
   const wellOpen = state.openWells.has(itemKey);
   const canExpand = ordered.length > MEMBER_WELL_LINES;
-  /** Offer roster navigation only when its destination handler exists. */
   const batch = "kind" in surface ? surface : undefined;
   const title = "kind" in surface ? "Person Lookup" : queueRowTitle(surface);
   const workflowLabel = "kind" in surface ? title : workflowLabelOf(surface.workflowId);
@@ -166,7 +165,6 @@ export function GroupMemberList({
           {wellOpen ? "Collapse" : "Expand"}
         </BareButton>
       )}
-      {/* Inline inspection and roster navigation serve different tasks; expansion does not remove the route. */}
       {canOpenRoster && onOpenRoster !== undefined && (
         <BareButton
           type="button"

@@ -289,7 +289,6 @@ describe('compact run headers', () => {
       createElement(ToastProvider, null, children));
     await act(async () => root.render(wrap(createElement(Session))));
     const failure: NotificationItem = { id: 'failed', title: 'Run failed notice', tone: 'danger', subject: 'Jordan', workflow: 'Person Lookup', detail: 'Review the failed run.', age: 'Just now', read: false, action: 'Open log', kind: 'run', destination: { kind: 'refused', reason: 'target-unavailable' } };
-    // A cancelled run publishes nothing; a failed one is published once through the rail while its run is open.
     await act(async () => { if (status === 'failed') for (const listener of listeners) listener({ sourceId: 'failed', item: failure }); });
     const delivered = (document.body.textContent ?? '').match(/Run failed notice/g)?.length ?? 0;
     assert.deepEqual(emissions, status === 'failed' ? ['failed'] : []);

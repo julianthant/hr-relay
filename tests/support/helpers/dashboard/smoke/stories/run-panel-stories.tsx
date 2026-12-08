@@ -1,4 +1,3 @@
-/** Run panel stories: header, timeline, Logs, decision and failure cards, write states, captures, OCR review and the dry-run plan. */
 import type { Page } from "@playwright/test";
 import { ArrowLeft, Pause, Square } from "lucide-react";
 import type { ReactNode } from "react";
@@ -43,7 +42,6 @@ type WriteState = z.infer<typeof WriteStateSchema>;
 type NoteTone = NonNullable<Extract<LogEntry, { kind: "note" }>["tone"]> | "plain";
 type CaptureKind = NonNullable<LogScreenshot["kind"]> | "plain";
 type PauseState = "paused" | "pause-pending";
-/** The cases `projectFailureDisplay` titles by error code, and every other code. */
 type FailureCase = "SUBJECT_MISMATCH" | "EMPLOYMENT_RECORD_MISMATCH" | "PROTECTED_SUBJECT_DISPLAY_REFUSED" | "DOCUMENT_READ_TIMEOUT" | "other";
 type CaptureProblem = "load-error" | "dimension-mismatch" | "unavailable";
 type LogsResource = "loading" | "refreshing" | "refresh-failed" | "load-failed" | "unavailable" | "empty" | "needs-duo" | "claimed";
@@ -71,7 +69,6 @@ interface PanelProps {
   rerun?: { label: string; run: () => void };
 }
 
-/** The Logs column as the dashboard lays it out, beside an empty queue column. */
 function PanelStory({ steps, timeline, operator, ...rest }: PanelProps) {
   return <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
     <div className="dashboard-queue-column" />
@@ -87,7 +84,6 @@ const panel = (title: string, props: PanelProps, ready = READY): Story => ({ tit
 const reading = logTimelineSample("reading");
 const readingSteps = separationLogs.slice(0, 6);
 
-/** The state of the run's own decision, in the steps and timeline a log fixture scenario pairs with it. */
 const exampleStory = (title: string, id: string): Story => {
   const { steps, timeline } = exampleScenario(id);
   return panel(title, { steps, timeline, initialStepId: steps.at(-1)?.id }, DECISION_READY);
@@ -154,7 +150,6 @@ const DECISION: Record<RunDecisionType, Story> = {
   cancelling: decisionStory("A run being cancelled", RUN_DECISIONS.cancelling),
 };
 
-/** The eight card states, each with the fixture that shows it. */
 const CARD: Record<LogDecision["state"], Story> = {
   parked: exampleStory("A write waiting on the operator", "parked"),
   failed: exampleStory("A failed step", "failure-no-write"),
@@ -257,7 +252,6 @@ const REVIEW = {
   empty: reviewStory("A review with no records", REVIEW_CARDS.empty),
 } satisfies Record<ReviewCase, Story>;
 
-/** The real Review panel on a client whose reads fail, so its notice is the shipped one. */
 const REVIEW_NOTICE = {
   unavailable: {
     title: "Review records that could not be read", ready: '[role="alert"]',

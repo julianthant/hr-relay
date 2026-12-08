@@ -1,4 +1,3 @@
-/** Every story the gallery page can mount and the check loop iterates. Add a surface's table here. */
 import type { CatalogueEntry } from "../story-catalogue.js";
 import { COMMAND_NOTICE_STORIES } from "./command-notice-stories.js";
 import { EXPLORER_STORIES } from "./explorer-stories.js";

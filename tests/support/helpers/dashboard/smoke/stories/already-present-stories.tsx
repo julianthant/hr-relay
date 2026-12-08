@@ -1,4 +1,3 @@
-/** Emergency Contact already-present stories: queue people already saved or filed, and the Logs preview rows that name the system. */
 import type { z } from "zod";
 import type { QueueSurfaceWireSchema } from "../../../../../../src/models/dashboard/projection.js";
 import { QueuePanel } from "../../../../../../src/dashboard/surfaces/queue/queue.js";
