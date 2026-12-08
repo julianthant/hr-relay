@@ -4,7 +4,7 @@ import { EmptyState, IconButton, Popover, PopoverContent, PopoverTrigger, Segmen
 import { cn } from "../../lib/utils.js";
 import { useServedView } from "../../state/served-clock.js";
 import { LoadingRegion } from "../shared/loading/loading.js";
-import { itemClearable, itemSweepable, notificationAge, type NotificationControl, type NotificationItem, type NotificationsState } from "./notifications-view-model.js";
+import { itemClearable, itemSweepable, notificationAge, notificationLead, type NotificationControl, type NotificationItem, type NotificationsState } from "./notifications-view-model.js";
 import "./notifications-popover.css";
 
 type RowHandlers = Readonly<{ onOpen: (item: NotificationItem) => void; onControl: (id: string, control: NotificationControl) => void; onClear: (id: string) => void; canAct: (id: string) => boolean; canClear: (id: string) => boolean }>;
@@ -30,7 +30,7 @@ function ToneIcon({ item }: { item: NotificationItem }) {
 
 function NoticeRow({ item, handlers }: { item: NotificationItem; handlers: RowHandlers }) {
   const enabled = handlers.canAct(item.id);
-  const lead = (item.kind === "run" || item.kind === "command") && item.subject !== "" ? item.subject : item.title;
+  const { lead, parts } = notificationLead(item);
   const text = <>
     <span className="notice-head">
       <ToneIcon item={item} />
@@ -40,7 +40,7 @@ function NoticeRow({ item, handlers }: { item: NotificationItem; handlers: RowHa
       {!item.read && <><span aria-hidden className="notice-unread" /><span className="sr-only">Unread</span></>}
       <Age item={item} />
     </span>
-    <span className="notice-detail">{[item.workflow, item.gone ? "This run was deleted." : item.detail].filter(part => part !== "").join(" · ")}</span>
+    <span className="notice-detail">{parts.join(" · ")}</span>
   </>;
   return <li className="notice-row" data-id={item.id} data-unread={!item.read || undefined} data-gone={item.gone || undefined} data-clearable={itemClearable(item) || undefined} data-read-only-history={item.readOnlyHistory}>
     {item.gone || item.kind === "storage" ? <div className="notice-main">{text}</div>
