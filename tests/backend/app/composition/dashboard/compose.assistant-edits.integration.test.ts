@@ -7,6 +7,7 @@ import { z } from "zod";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { it } from "vitest";
+import { Session } from "node:inspector/promises";
 import { ASSISTANT_FAILURES } from "../../../../../src/models/dashboard/assistant.js";
 import { completedResponseStream } from "../../../../support/helpers/chatgpt-response-stream.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
@@ -14,7 +15,12 @@ import { IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/ru
 import { assertEditBudget, measureWithoutNavigation, readFixtureAuthority, seedAssistantReadRun } from "./compose.assistant-harness.js";
 
 it("applies spreadsheet and settings edits in the accepted turn, keeps values local and refuses unsafe or stale edits", async () => {
+  const began = performance.now(), marks: string[] = [];
+  const say = (text: string) => process.stdout.write(`\n::error::PROBE ${text}\n`);
+  const inspector = new Session(); inspector.connect();
+  await inspector.post("Profiler.enable"); await inspector.post("Profiler.setSamplingInterval", { interval: 2000 }); await inspector.post("Profiler.start");
   await withServedAssistant(async ({ context, transport, origin, clock }) => {
+    say(`fixture ${String(Math.round(performance.now() - began))}ms`);
     const client = createDashboardClient({ baseUrl: origin });
     const db = context.database, libraryId = randomUUID(), at = IsoInstantSchema.parse(clock.now().toISOString());
     const privateName = "Synthetic private workbook";
@@ -28,6 +34,8 @@ it("applies spreadsheet and settings edits in the accepted turn, keeps values lo
     assert.equal(initialVersion, 1);
     let applied = 0;
     for (const [index, scenario] of editScenarios.entries()) {
+      if (performance.now() - began > 55_000) break;
+      const started = performance.now(), stamp = (label: string) => { marks.push(`${String(index)}${label}=${String(Math.round(performance.now() - started))}`); };
       const calls = [...scenario.calls];
       const measured: number[] = [];
       const settingsBefore = db.authority.settingsCurrent.get();
@@ -35,6 +43,7 @@ it("applies spreadsheet and settings edits in the accepted turn, keeps values lo
       transport.setResponse(init => {
         assert.ok(typeof init.body === "string");
         const request = AssistantTransportRequestSchema.parse(JSON.parse(init.body));
+        stamp(`p${String(measured.length)}`);
         measured.push(measureWithoutNavigation(init.body, request));
         for (const value of [privateName, privateCell.slice(0, 200), libraryId]) assert.ok(!init.body.includes(value));
         if ("maskedSource" in scenario) {
@@ -57,7 +66,9 @@ it("applies spreadsheet and settings edits in the accepted turn, keeps values lo
       const conversationId = randomUUID(), messageId = randomUUID();
       assert.equal(AssistantHistoryResultSchema.parse(await client.assistantHistoryWrite?.({ operation: "create", conversationId, title: "Edit scenario" })).state, "saved");
       const message = { conversationId, expectedRevision: 1, messageId, message: scenario.message };
+      stamp("c");
       const envelope = AssistantM1RespondEnvelopeSchema.parse(await client.assistantRespond(message));
+      stamp("r");
       assert.equal(calls.length, 0);
       assertEditBudget(measured, scenario.calls.length, scenario);
       const edits = db.authority.assistantAppliedEdits.list(since);
@@ -120,6 +131,19 @@ it("applies spreadsheet and settings edits in the accepted turn, keeps values lo
       assert.equal(repeated.kind, "delivery");
       assert.equal(db.authority.assistantAppliedEdits.list(since).length, ++applied);
     }
+    say(`total ${String(Math.round(performance.now() - began))}ms`);
+    for (let at = 0; at < marks.length && at < 120; at += 30) say(marks.slice(at, at + 30).join(" "));
+    const { profile } = await inspector.post("Profiler.stop");
+    const self = new Map<number, number>();
+    profile.samples?.forEach((id, i) => self.set(id, (self.get(id) ?? 0) + (profile.timeDeltas?.[i] ?? 0)));
+    const totals = new Map<string, number>();
+    for (const node of profile.nodes) {
+      const frame = node.callFrame, key = `${frame.functionName || "anon"}@${frame.url.split("/").slice(-2).join("/")}:${String(frame.lineNumber)}`;
+      totals.set(key, (totals.get(key) ?? 0) + (self.get(node.id) ?? 0));
+    }
+    const top = [...totals].sort((a, b) => b[1] - a[1]).slice(0, 15).map(([key, us]) => `${key}=${String(Math.round(us / 1000))}`);
+    for (let at = 0; at < top.length; at += 5) say(top.slice(at, at + 5).join(" "));
+    assert.fail("PROBE");
     const activity = await client.assistantActivity?.();
     assert.ok(activity?.rows.some(row => row.label === "Renamed the spreadsheet"));
     assert.ok(activity?.rows.some(row => row.label === "Changed Headless browser"));
