@@ -71,7 +71,7 @@ export function useRunReview(client: DashboardClient, selection: LogSelection, b
 export async function verifyOcrReviewEffect(client: DashboardClient, request: DashboardCommandRequest) {
   if (!(request.family === "ocr-review" || request.family === "gate" && request.type === "resolve-gate" && request.payload.ocrApproval !== undefined)) throw new Error("RUN_REVIEW_COMMAND_MISMATCH");
   const recorded = await client.ocrCommandResult(request.target.runId, request.commandId);
-  if (recorded.state !== "recorded" || canonicalJsonStringify(recorded.request) !== canonicalJsonStringify(request)) return { state: "mismatch" as const, evidence: recorded };
+  if (recorded.state !== "recorded" || canonicalJsonStringify({ ...recorded.request, requestedAt: request.requestedAt }) !== canonicalJsonStringify(request)) return { state: "mismatch" as const, evidence: recorded };
   if (checkedCommandResult(request, recorded.result).state !== "applied") return { state: "mismatch" as const, evidence: recorded };
   const section = await client.runSection(request.target.runId, "review");
   if (section.section !== "review" || section.payload.runId !== request.target.runId || section.payload.ocr === undefined) return { state: "mismatch" as const, evidence: section };

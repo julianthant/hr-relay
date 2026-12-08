@@ -5,13 +5,18 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, it, vi } from "vitest";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
-import { readRunReview } from "../../../src/dashboard/state/review-wiring-adapter.js";
+import { readRunReview, verifyOcrReviewEffect } from "../../../src/dashboard/state/review-wiring-adapter.js";
 import { ROW_REVISION_WAIT_MS } from "../../../src/dashboard/state/row-wait.js";
 import { RunReview } from "../../../src/dashboard/surfaces/run-detail/review/review.js";
 import { QueueSurfaceWireSchema, type QueueSurfaceWire } from "../../../src/models/dashboard/projection.js";
 import { ocrReviewPageFixture } from "../../support/fixtures/dashboard/ocr-review.js";
 import { SOURCE_RUN_ID } from "../../support/fixtures/ocr/source-pages.js";
 import { RunIdSchema } from "../../../src/rules/identity/ids.js";
+import { OcrApprovedSnapshotSchema, ocrSnapshotDigest } from "../../../src/models/ocr/review.js";
+import { OcrApprovalReferenceSchema } from "../../../src/models/workflows/ocr/result.js";
+import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
+import { CommandResultSchema } from "../../../src/rules/commands/commands.js";
+import { parseCommand } from "../../../src/rules/commands/parse-command.js";
 import { button, changeInput, detail, editorWorld, hostedReviewRow, mountEditorHost, parentRow, saveEdits, selection, stubEditorGlobals } from "../../support/helpers/dashboard/ocr-review-editor-world.js";
 
 let root: Root | undefined;
@@ -215,7 +220,7 @@ it("recovers a superseded uncertain save through historical proof and explicit d
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.disabled, false);
 });
 
-it.each(["missing", "mismatched-request", "mismatched-result"] as const)("keeps a superseded save uncertain when its recorded command is %s", async mode => {
+it.each(["missing", "mismatched-result"] as const)("keeps a superseded save uncertain when its recorded command is %s", async mode => {
   const h = editorWorld(true), host = await mountEditor(h);
   await act(async () => changeInput(host, "contact.name", "Unproven Edit")); await saveEdits();
   await act(async () => h.externalChange({ "contact.name": "Later Native Edit" }));
@@ -318,4 +323,26 @@ it("keeps another client and person epoch separate from a retained uncertain edi
   assert.notEqual(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.value, "Earlier Session");
   assert.equal([...host.querySelectorAll("button")].some(button => button.textContent === "Check result"), false);
   assert.equal(first.commands.length, 1); assert.equal(next.commands.length, 0);
+});
+
+function approvalReadback(recorded: (request: ReturnType<typeof parseCommand>) => unknown) {
+  const commandId = "00000000-0000-4000-8000-000000000701", page = ocrReviewPageFixture(), review = page.ocr; assert.ok(review);
+  const snapshot = OcrApprovedSnapshotSchema.parse({ snapshotId: commandId, sourceRunId: SOURCE_RUN_ID, revision: review.revision.revision, reviewDigest: review.digest,
+    selectedRecordIds: review.revision.records.map(record => record.recordId), records: review.revision.records, approvedBy: "local-operator", approvedAt: "2026-12-07T05:45:22.000Z" });
+  const request = parseCommand({ commandId, requestedAt: "2026-12-07T05:45:21.400Z", requestedBy: "local-operator", source: "dashboard", family: "gate", type: "resolve-gate",
+    target: { runId: SOURCE_RUN_ID, gateId: "approve-records", expectedVersion: 3 },
+    payload: { result: { schemaHash: deriveSchemaHash(OcrApprovalReferenceSchema, "output"), value: { snapshotId: commandId, sourceRunId: SOURCE_RUN_ID, revision: snapshot.revision, digest: ocrSnapshotDigest(snapshot) } },
+      ocrApproval: { expectedRevision: snapshot.revision, reviewDigest: review.digest, selectedRecordIds: snapshot.selectedRecordIds } } });
+  const result = CommandResultSchema.parse({ state: "applied", commandId, affectedTargets: [{ family: "gate", runId: SOURCE_RUN_ID, gateId: "approve-records" }, { family: "run", runId: SOURCE_RUN_ID }] });
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async input => Response.json(String(input).endsWith("/review")
+    ? { section: "review", payload: { ...page, ocr: { ...review, approvedSnapshots: [snapshot] } } } : { state: "recorded", request: recorded(request), result }) });
+  return verifyOcrReviewEffect(client, request);
+}
+
+it.each([
+  { recorded: "the BFF's own requestedAt", state: "matched", stamp: (request: ReturnType<typeof parseCommand>) => ({ ...request, requestedAt: "2026-12-07T05:45:22.000Z" }) },
+  { recorded: "a different gate target", state: "mismatch", stamp: (request: ReturnType<typeof parseCommand>) => ({ ...request, requestedAt: "2026-12-07T05:45:22.000Z",
+    target: { runId: SOURCE_RUN_ID, gateId: "approve-records", expectedVersion: 4 } }) },
+])("confirms an applied OCR approval whose recorded command carries $recorded only when every intent field matches", async ({ state, stamp }) => {
+  assert.equal((await approvalReadback(stamp)).state, state);
 });
