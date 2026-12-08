@@ -61,93 +61,120 @@ type ServedAssistantOwner = {
   unsettled: Error;
   primary?: { error: unknown };
   failures: unknown[];
+  finished: boolean;
   released?: Promise<void>;
 };
 let servedAssistantOwner: ServedAssistantOwner | undefined;
 
 async function closeServedAssistant(owner: ServedAssistantOwner) {
   try {
-    assert.ok(owner.runtime);
-    assert.ok(owner.transport);
-    assert.ok(owner.fetchProbe);
-    assert.ok(owner.profile);
-    if (owner.dashboard !== undefined) await owner.dashboard.stop(); else await owner.runtime.logout.close();
-    await owner.transport.cleanup();
-    owner.fetchProbe.mockRestore();
-    await owner.profile.close();
+    if (owner.dashboard !== undefined) await owner.dashboard.stop(); else await owner.runtime?.logout.close();
+    await owner.transport?.cleanup();
+    owner.fetchProbe?.mockRestore();
+    await owner.profile?.close();
     servedAssistantOwner = undefined;
   } catch (error) { owner.failures.push(error); owner.primary ??= { error }; }
 }
 
 const releaseServedAssistant = (owner: ServedAssistantOwner) => owner.released ??= closeServedAssistant(owner);
 
-async function releaseAbandonedAssistant(owner: ServedAssistantOwner) {
-  if (owner.released !== undefined) return;
+async function finishServedAssistant(owner: ServedAssistantOwner, setup: Promise<ServedAssistantFixture>) {
+  owner.finished = true;
+  await Promise.allSettled([setup]);
   await releaseServedAssistant(owner);
-  if (owner.failures.length > 0) throw new AggregateError(owner.failures, 'Abandoned assistant fixture failed to close');
+  if (owner.failures.length > 0) throw new AggregateError(owner.failures, 'Assistant fixture failed to close');
 }
 
-export async function withServedAssistant(body: (fixture: ServedAssistantFixture) => Promise<void>,
-  workerProcess?: Parameters<typeof composeDashboardRuntime>[0]["workerProcess"],
-  preflightRunnerFactory: Parameters<typeof composeDashboardRuntime>[0]["preflightRunnerFactory"] = healthyRuntimePreflightRunners,
-  beforeDashboard?: (context: ServedAssistantFixture["context"], clock: ServedAssistantFixture["clock"]) => void) {
-  if (servedAssistantOwner !== undefined) {
-    const error = servedAssistantOwner.primary === undefined ? servedAssistantOwner.unsettled : servedAssistantOwner.primary.error;
-    if (error instanceof Error) throw error;
-    throw new AggregateError([error], 'Predecessor assistant fixture remains unproved', { cause: error });
-  }
-  const owner: ServedAssistantOwner = { unsettled: new Error('Predecessor assistant fixture is unsettled'), failures: [] };
-  servedAssistantOwner = owner;
-  let ready = false;
-  let primary: { error: unknown } | undefined;
-  try {
-    const f = await createBoundProfileFixture();
-    owner.profile = f;
-    const transport = await chatGptFixture(f.admission);
-    owner.transport = transport;
-    const originalFetch = globalThis.fetch;
-    const fetchProbe = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+type ComposeInput = Parameters<typeof composeDashboardRuntime>[0];
+type ServedAssistantSetup = {
+  workerProcess: ComposeInput["workerProcess"];
+  preflightRunnerFactory: ComposeInput["preflightRunnerFactory"];
+  beforeDashboard: ((context: ServedAssistantFixture["context"], clock: ServedAssistantFixture["clock"]) => void) | undefined;
+};
+
+function routeExternalFetch(originalFetch: typeof fetch, transport: ServedAssistantFixture["transport"]) {
+  return vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
     if (url.hostname === "127.0.0.1" || url.hostname === "localhost") return originalFetch(input, init);
     return transport.transport(input, init);
   });
-    owner.fetchProbe = fetchProbe;
-    const clock = transport.clock;
-    const runtime = composeProfileRuntime({ admission: f.machine, clock, hostFacts: { primaryDisplay: null } });
-    owner.runtime = runtime;
-    for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
-    const sources = WorkflowSourcePolicySchema.parse(configuredSources);
-    const target = join(f.workspace, ASSISTANT_WORKFLOW_FACTS_PATH);
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, `${assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => servesWorkflowRuns(sources[descriptor.id]))).bytes}\n`);
-    const active = runtime.storage.session.signIn({ ...BOUND_FIXTURE_SIGN_IN, at: clock.now().toISOString() });
-    assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("selected fixture required");
-    const context = runtime.storage.selectedContext(active.token);
-    const authorization = await context.account.signIn({ usePlan: true }); await transport.callback(authorization); await authorization.completion;
-    beforeDashboard?.(context, clock);
-    const { composed: dashboard, flushLogs, debugRecords } = await composeWithLogWriter(f, () => composeDashboardRuntime({ lifetimeLock: f.lifetime, admission: f.machine, profile: { runtime, token: active.token }, repoRoot: f.workspace,
-      clock, isolation: rebuildRuntimeIsolation, env: {}, backendPortOverride: 0, frontendPortOverride: 0, preflightRunnerFactory, loopDelay: exactHttpFaultLoopDelay,
-      ...(workerProcess === undefined ? {} : { workerProcess }) }));
-    owner.dashboard = dashboard;
-    const origin = `http://127.0.0.1:${String(dashboard.port)}`;
-    const post = async (path: string, value: unknown): Promise<unknown> => {
-      const response = await originalFetch(`${origin}/api/v1/${path}`, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(value) });
-      const body: unknown = await response.json(); return body;
-    };
+}
 
-    ready = true;
-    onTestFinished(() => releaseAbandonedAssistant(owner));
-    await vi.waitFor(() => assert.ok(StorageHealthConcernSchema.options.every(concern => concern === "outbox-stalled"
-      || context.database.authority.notificationHealth.get(concern) !== undefined)), { timeout: 30_000, interval: 50 });
-    await body({ profile: f, context, transport, clock, originalFetch, origin, post, flushLogs, debugRecords });
-  } catch (error) { primary = { error }; owner.primary = primary; }
-  if (!ready) {
-    const error = primary?.error;
-    if (error instanceof Error) throw error;
-    throw new AggregateError([error], 'Assistant fixture construction failed', { cause: error });
-  }
-  await releaseServedAssistant(owner);
-  if (primary !== undefined || owner.failures.length > 0) throw new AggregateError(
+function seedAssistantWorkspace(workspace: string) {
+  for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(workspace, name));
+  const sources = WorkflowSourcePolicySchema.parse(configuredSources);
+  const target = join(workspace, ASSISTANT_WORKFLOW_FACTS_PATH);
+  mkdirSync(dirname(target), { recursive: true });
+  writeFileSync(target, `${assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => servesWorkflowRuns(sources[descriptor.id]))).bytes}\n`);
+}
+
+async function buildServedAssistant(owner: ServedAssistantOwner, setup: ServedAssistantSetup): Promise<ServedAssistantFixture> {
+  const { workerProcess, preflightRunnerFactory, beforeDashboard } = setup;
+  const f = await createBoundProfileFixture();
+  owner.profile = f;
+  const transport = await chatGptFixture(f.admission);
+  owner.transport = transport;
+  const originalFetch = globalThis.fetch;
+  owner.fetchProbe = routeExternalFetch(originalFetch, transport);
+  const clock = transport.clock;
+  const runtime = composeProfileRuntime({ admission: f.machine, clock, hostFacts: { primaryDisplay: null } });
+  owner.runtime = runtime;
+  seedAssistantWorkspace(f.workspace);
+  const active = runtime.storage.session.signIn({ ...BOUND_FIXTURE_SIGN_IN, at: clock.now().toISOString() });
+  assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("selected fixture required");
+  const context = runtime.storage.selectedContext(active.token);
+  const authorization = await context.account.signIn({ usePlan: true }); await transport.callback(authorization); await authorization.completion;
+  beforeDashboard?.(context, clock);
+  const { composed: dashboard, flushLogs, debugRecords } = await composeWithLogWriter(f, () => composeDashboardRuntime({ lifetimeLock: f.lifetime, admission: f.machine, profile: { runtime, token: active.token }, repoRoot: f.workspace,
+    clock, isolation: rebuildRuntimeIsolation, env: {}, backendPortOverride: 0, frontendPortOverride: 0, preflightRunnerFactory, loopDelay: exactHttpFaultLoopDelay,
+    ...(workerProcess === undefined ? {} : { workerProcess }) }));
+  owner.dashboard = dashboard;
+  const origin = `http://127.0.0.1:${String(dashboard.port)}`;
+  const post = async (path: string, value: unknown): Promise<unknown> => {
+    const response = await originalFetch(`${origin}/api/v1/${path}`, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(value) });
+    const body: unknown = await response.json(); return body;
+  };
+  return { profile: f, context, transport, clock, originalFetch, origin, post, flushLogs, debugRecords };
+}
+
+function assertNoPredecessor() {
+  if (servedAssistantOwner === undefined) return;
+  const error = servedAssistantOwner.primary === undefined ? servedAssistantOwner.unsettled : servedAssistantOwner.primary.error;
+  if (error instanceof Error) throw error;
+  throw new AggregateError([error], 'Predecessor assistant fixture remains unproved', { cause: error });
+}
+
+async function runServedAssistant(owner: ServedAssistantOwner, fixture: ServedAssistantFixture, body: (fixture: ServedAssistantFixture) => Promise<void>) {
+  if (owner.finished) return;
+  await vi.waitFor(() => assert.ok(StorageHealthConcernSchema.options.every(concern => concern === "outbox-stalled"
+    || fixture.context.database.authority.notificationHealth.get(concern) !== undefined)), { timeout: 30_000, interval: 50 });
+  await body(fixture);
+}
+
+function throwServedAssistantFailures(owner: ServedAssistantOwner, ready: boolean, primary: { error: unknown } | undefined) {
+  if (primary === undefined && owner.failures.length === 0) return;
+  if (!ready && owner.failures.length === 0 && primary?.error instanceof Error) throw primary.error;
+  throw new AggregateError(
     [...(primary === undefined ? [] : [primary.error]), ...owner.failures],
     'Composed assistant fixture failed', { cause: primary === undefined ? owner.failures[0] : primary.error });
+}
+
+export async function withServedAssistant(body: (fixture: ServedAssistantFixture) => Promise<void>,
+  workerProcess?: ComposeInput["workerProcess"],
+  preflightRunnerFactory: ComposeInput["preflightRunnerFactory"] = healthyRuntimePreflightRunners,
+  beforeDashboard?: ServedAssistantSetup["beforeDashboard"]) {
+  assertNoPredecessor();
+  const owner: ServedAssistantOwner = { unsettled: new Error('Predecessor assistant fixture is unsettled'), failures: [], finished: false };
+  servedAssistantOwner = owner;
+  const setup = buildServedAssistant(owner, { workerProcess, preflightRunnerFactory, beforeDashboard });
+  onTestFinished(() => finishServedAssistant(owner, setup));
+  let ready = false;
+  let primary: { error: unknown } | undefined;
+  try {
+    const fixture = await setup;
+    ready = true;
+    await runServedAssistant(owner, fixture, body);
+  } catch (error) { primary = { error }; owner.primary = primary; }
+  await releaseServedAssistant(owner);
+  throwServedAssistantFailures(owner, ready, primary);
 }
