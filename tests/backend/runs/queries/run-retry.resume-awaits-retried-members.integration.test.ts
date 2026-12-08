@@ -93,8 +93,8 @@ it("reads only related lifecycle commands when checking whether a paused parent 
         for (const row of rows) {
           returnedCommandIds.add(row.id);
           const lookup: unknown = typeof row.lookup_json === "string" ? JSON.parse(row.lookup_json) : undefined;
-          const members = typeof lookup === "object" && lookup !== null
-            ? ["targetId", "requestRunId", "resultRunId", "continuationOwnerRunId", "manifestId"].map(field => Reflect.get(lookup, field)) : [];
+          const members: unknown[] = typeof lookup === "object" && lookup !== null
+            ? ["targetId", "requestRunId", "resultRunId", "continuationOwnerRunId", "manifestId"].map((field): unknown => Reflect.get(lookup, field)) : [];
           if (!members.includes(key)) foreign.push(row.id);
         }
         return rows;

@@ -122,8 +122,8 @@ function observeLookups() {
     const statement = prepare.call(this, sql);
     if (/\bAS lookup_json\b/u.test(sql)) {
       statements.push(sql);
-      const plan = prepare.call(this, `EXPLAIN QUERY PLAN ${sql}`).all();
-      if (/SCAN (?:(?:main|history)\.)?(?:commands|run_references)\b/u.test(JSON.stringify(plan))) scans.push(sql);
+      const plan = prepare.call(this, `EXPLAIN QUERY PLAN ${sql}`).all().map(row => typeof row.detail === "string" ? row.detail : "");
+      if (/SCAN (?:(?:main|history)\.)?(?:commands|run_references)\b/u.test(JSON.stringify(plan))) scans.push(`${sql}\n${plan.join("\n")}`);
       const all = statement.all.bind(statement);
       vi.spyOn(statement, "all").mockImplementation((key, ...parameters) => {
         assert.ok(typeof key === "string");
