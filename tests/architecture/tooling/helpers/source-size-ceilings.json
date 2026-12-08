@@ -194,7 +194,7 @@
     "src/models/run/result.ts": 596,
     "src/models/run/transaction-resolution.ts": 210,
     "src/models/runtime/runtime-dependencies.ts": 558,
-    "src/models/runtime/runtime-environment.ts": 504,
+    "src/models/runtime/runtime-environment.ts": 497,
     "src/models/task/task-contract.ts": 453,
     "src/models/trust/dry-run-scenario.ts": 213,
     "src/models/trust/evidence-classification.ts": 212,

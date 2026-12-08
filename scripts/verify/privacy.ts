@@ -3,8 +3,12 @@ import { createHash, hash } from "node:crypto";
 import { isIP } from "node:net";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { isCredentialPath } from "../test/pc-source.js";
 import synthetic from "./privacy-synthetic.json" with { type: "json" };
+
+function isCredentialPath(path: string): boolean {
+  return /(?:^|\/)\.?(?:credentials?|secrets?|auth|tokens?)(?:\.(?:json|ya?ml|toml|txt|ini|conf|cfg|properties|env|csv|xml|db|sqlite3?))?$|(?:^|\/)(?:id_rsa|id_dsa|id_ecdsa|id_ed25519|\.npmrc|\.pypirc|\.netrc|\.git-credentials|test-data\.local\.json)$|\.(?:pem|key|p12|pfx|jks)$/iu.test(path)
+    || /(?:^|\/)(?:credentials|\.ssh|\.aws|\.kube)\//iu.test(path);
+}
 
 export interface PrivacyFinding { readonly path: string; readonly rule: string }
 
