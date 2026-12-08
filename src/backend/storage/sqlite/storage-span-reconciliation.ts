@@ -6,14 +6,14 @@ import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { type RuntimeAdmission } from "../admission/admission.js";
 import { hasUnprovedSourceClosure } from "../source-closure.js";
 import { AuthorityDatabase } from "./authority-database.js";
-import { errnoCode, isDirectPreservedFile, readPreservedRecoveryEvidence, readTimelineAuthoritySnapshot, SafeSpanCorpusError, sameDirectoryIdentity, samePreservedFile, withPreservedAuthorityDirectory } from "./authority-doctor-reads.js";
-import { isAuthoritySourceChanged } from "./readonly-authority-snapshot.js";
+import { errnoCode, fingerprintForInspectedImage, isDirectPreservedFile, readPreservedRecoveryEvidence, readTimelineAuthoritySnapshot, SafeSpanCorpusError, sameDirectoryIdentity, samePreservedFile, withPreservedAuthorityDirectory } from "./authority-doctor-reads.js";
+import { isAuthoritySourceChanged, withReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
 import { SpanAuthorityReconciliationSchema, StorageHealthCauseSchema, type StorageHealthCause } from "../../../models/storage/storage-status.js";
 import { type SpanAuthorityReadSnapshot, type SpanAuthorityRunRoot } from "./recovery-contracts.js";
 import { TimelineRecordError } from "./timeline-repository.js";
 import { bindErrorOrigin } from "../../../models/failures/error-origins.js";
 import { visitTimelineLogSpans } from "./profile-local-databases.js";
-import { type AuthorityReadIdentity } from "./storage-doctor-worker.js";
+import type { AuthorityReadIdentity, ReadinessSnapshotRequest } from "./storage-doctor-worker.js";
 import { spanAuthorityFold } from "./span-stream-validation.js";
 
 export const STORAGE_HEALTH_CAUSE_RULES = deepFreeze([
@@ -272,4 +272,12 @@ export function spanSourceFailure(error: unknown) {
   foldedCause(error);
   return SpanAuthorityReconciliationSchema.parse({ state: "unavailable", cause: { code: "span-stream-invalid",
     summary: error instanceof SafeSpanCorpusError || error instanceof TimelineRecordError ? error.message : `span corpus spans could not be safely inspected (${errnoCode(error)})` } });
+}
+
+export function readIsolatedSpanCorpus({ path, preserved, busyTimeoutMs }: ReadinessSnapshotRequest, fingerprint?: ReturnType<typeof fingerprintForInspectedImage>) {
+  const fold = spanAuthorityFold();
+  const timeline = readTimelineAuthoritySnapshot(path, fold.visit, { busyTimeoutMs, includeRecoveryEvidence: preserved !== undefined, ...(fingerprint === undefined ? {} : { fingerprint }) });
+  const displaced = preserved === undefined ? [] : displacedAuthorityProblems(timeline.recoveryEvidence, preserved,
+    candidate => withReadonlyAuthoritySnapshot(candidate, readPreservedRecoveryEvidence, busyTimeoutMs));
+  return { corpus: { ...timeline, roots: fold.roots() }, displaced };
 }

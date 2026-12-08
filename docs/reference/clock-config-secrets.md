@@ -998,7 +998,11 @@ Delegation join spans use the matching step facts written under that claim. Othe
 after the refresh stay flagged. The next run end must match the next retained settlement,
 including its worker and failure, and a run end without a claim needs the applied cancellation
 audit. Start readiness reads refresh evidence only when a native event follows a terminal
-span. The `authority.health` remediation names `storage doctor` and `storage repair-span-root`.
+span. On the live path, the worker compares content from its pinned private image with its last
+verified image. Reuse requires a contiguous change-log interval and a proved validation scope for
+every changed row. A gap, schema change, or change outside that scope runs the complete validation.
+Native integrity, authority reference, and span checks still run. The `authority.health` remediation
+names `storage doctor` and `storage repair-span-root`.
 
 ## Fiscal dates
 

@@ -23,11 +23,13 @@ const ReadinessSnapshotRequestSchema = z.strictObject({
   path: z.string().min(1),
   preserved: z.array(z.string().min(1)).max(128).optional(), busyTimeoutMs: z.number().int().positive(),
   startupProof: z.strictObject({ digest: z.string().regex(/^[0-9a-f]{64}$/u), inspection: AuthorityCopyInspectionSchema }).optional(),
+  proofToken: z.uuid().nullable().optional(),
 });
 export type ReadinessSnapshotRequest = z.infer<typeof ReadinessSnapshotRequestSchema>;
 const ReadinessSnapshotEvidenceSchema = z.strictObject({
   authority: StorageDoctorReportSchema.shape.authority, spanAuthority: SpanAuthorityReconciliationSchema,
   initial: AuthorityIdentityReadSchema, final: AuthorityIdentityReadSchema, spanIdentity: AuthorityReadIdentitySchema.optional(),
+  proofToken: z.uuid().optional(),
 });
 const ReadinessWorkerReplySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("result"), evidence: ReadinessSnapshotEvidenceSchema }),

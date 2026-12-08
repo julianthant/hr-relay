@@ -278,18 +278,28 @@ describe("readiness through the owner's startup image proof", () => {
   it("reuses verified rows after a committed command changes the startup image", async () => {
     const f = await fixture();
     const startupProof = ownerProof(f);
+    const workerReports: ReturnType<typeof inspectReadinessSnapshot>[] = [];
+    hooks.offThread = async () => {
+      const evidence = inspectReadinessSnapshot(lastRequest());
+      workerReports.push(evidence);
+      return { kind: "result", evidence };
+    };
+    const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup);
+    const initial = await runner.run(CONTEXT);
+    assert.equal(initial.state, "healthy", initial.summary);
+
     f.database.authority.commands.insert(COMMAND_FIXTURES[0]);
     const image = f.database.backup.serializeCommittedImage();
     assert.ok(image);
     assert.notEqual(hash("sha256", image.image), startupProof.digest);
     hooks.rowScans = 0;
-    hooks.offThread = async () => ({ kind: "result", evidence: inspectReadinessSnapshot(lastRequest()) });
 
-    const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup);
     const observation = await runner.run(CONTEXT);
 
     assert.equal(observation.state, "healthy", observation.summary);
     assert.equal(hooks.rowScans, 0, "a normal commit should not require revalidating every stored row");
+    const complete = inspectReadinessSnapshot({ path: f.options.authorityPath, busyTimeoutMs: 100 });
+    assert.deepEqual(workerReports.at(-1)?.authority, complete.authority);
   });
 
   it.each(["a mismatching digest", "no digest proof"] as const)("runs the full row-schema scan for an image with %s", async state => {
@@ -302,7 +312,7 @@ describe("readiness through the owner's startup image proof", () => {
     assert.equal(hooks.rowScans, 1);
   });
 
-  it("runs the full pass on a malformed row another connection wrote after the owner's last check, and caches no failure", async () => {
+  it.each(["logged", "unlogged"] as const)("refuses a %s malformed command after a healthy pass and succeeds after repair", async mode => {
     const f = await fixture();
     const startupProof = ownerProof(f);
     f.database.authority.commands.insert(COMMAND_FIXTURES[0]);
@@ -320,7 +330,15 @@ describe("readiness through the owner's startup image proof", () => {
     try {
       const original = raw.prepare("SELECT request_json FROM commands WHERE id=?").get(UUID_1)?.request_json;
       assert.ok(typeof original === "string");
+      raw.exec("BEGIN IMMEDIATE");
+      const cursor = raw.prepare("SELECT seq FROM sqlite_sequence WHERE name='authority_changes'").get()?.seq;
+      assert.ok(typeof cursor === "number");
       raw.prepare("UPDATE commands SET request_json=? WHERE id=?").run(JSON.stringify({ family: "start" }), UUID_1);
+      if (mode === "unlogged") {
+        raw.prepare("DELETE FROM authority_changes WHERE seq>?").run(cursor);
+        raw.prepare("UPDATE sqlite_sequence SET seq=? WHERE name='authority_changes'").run(cursor);
+      }
+      raw.exec("COMMIT");
       const refused = await runner.run(CONTEXT);
       assert.equal(refused.state, "unhealthy");
       assert.match(refused.summary, /authority database is degraded/u);
