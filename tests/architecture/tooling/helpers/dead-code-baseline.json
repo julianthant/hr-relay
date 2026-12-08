@@ -566,7 +566,7 @@
     "src/models/run/summary.ts": 1,
     "src/models/run/transaction-resolution.ts": 1,
     "src/models/runtime/runtime-dependencies.ts": 3,
-    "src/models/storage/storage-status.ts": 2,
+    "src/models/storage/storage-status.ts": 1,
     "src/models/systems/crm/read-onboarding-record.ts": 1,
     "src/models/systems/kuali/read-separation-document.ts": 1,
     "src/models/systems/kuali/save-separation-finalization.ts": 1,
