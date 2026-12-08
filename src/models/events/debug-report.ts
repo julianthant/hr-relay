@@ -8,15 +8,13 @@ import { BulkRunCommandResponseSchema, CommandRejectionCodeSchema, CommandResult
 export const DashboardErrorReportSchema = z.strictObject({
   reportId: z.uuid(), clientId: z.string().min(1).max(128), release: z.string().min(1).max(128),
   route: z.string().min(1).max(512), surface: z.string().min(1).max(128), code: z.string().min(1).max(128),
-  message: z.string().max(32768), stack: z.string().max(32768).optional(),
+  message: z.string().max(32768), stack: z.string().max(32768).optional(), status: z.number().int().min(100).max(599).optional(),
   runId: RunIdSchema.optional(),
   reason: z.string().min(1).max(128).regex(/^[a-z0-9-]+$/u).optional(),
 });
 export type DashboardErrorReport = z.infer<typeof DashboardErrorReportSchema>;
 
-/** The fixed message of a failed-request report; a report that is neither this nor an unhandled error carries one closed cause row. */
 export const DASHBOARD_REQUEST_REPORT_MESSAGE = "Dashboard request did not complete successfully";
-/** An unhandled browser error that no closed cause row names. */
 export const DASHBOARD_UNHANDLED_ERROR = "DASHBOARD_UNHANDLED_ERROR";
 
 export function dashboardReportAccepted(report: DashboardErrorReport): boolean {
@@ -27,10 +25,8 @@ export function dashboardReportAccepted(report: DashboardErrorReport): boolean {
 const FailureOutcomeSchema = z.object({ state: z.enum(["error", "failed", "refused", "rejected", "conflict", "unknown", "uncertain", "unavailable"]), code: z.string().optional() });
 const TRANSPORT_CODES = new Set(["SCHEMA_INVALID", "INTERNAL_FAILURE", "REQUEST_IDENTITY_REFUSED", "ROUTE_NOT_FOUND", "SECTION_UNAVAILABLE", "PROJECTION_DEGRADED", "DEBUG_REPORT_INVALID", "DEBUG_REPORT_RATE_LIMIT", "DEBUG_REPORT_SIZE_LIMIT"]);
 
-/** Readiness answers the checks act on by preparing again; any other unavailable readiness is a failure. */
 const EXPECTED_READINESS_CODES = new Set(["PREFLIGHT_EVIDENCE_EXPIRED", "PREFLIGHT_EVIDENCE_MISSING", "PREFLIGHT_EVIDENCE_STALE"]);
 
-/** `readRoute` is the exact route of a GET; only the preflight read's 200 is held to the readiness contract. */
 export function debugFailureOutcome(value: unknown, status = 200, readRoute?: string): { code: string; reason: string } | undefined {
   if (status === 200 && readRoute === "/api/v1/preflight") {
     const readiness = PreflightReadinessWireSchema.safeParse(value);
@@ -80,6 +76,14 @@ export function debugFailureOutcomes(value: unknown, status = 200, readRoute?: s
 const DIAGNOSTIC_ROUTE_ROOTS = new Set(["application-lifecycle", "bootstrap", "calendar", "dashboard", "search", "exports", "commands", "settings", "preflight", "profile", "runs", "queue", "start-plans", "rerun-warnings", "intake", "ocr", "workbooks", "assistant", "storage", "notifications", "explorer", "reports", "data", "trust"]);
 
 export function diagnosticRequestRoute(path: string): string {
-  const root = path.split(/[?#]/u)[0]?.split("/")[3];
+  const [route, query] = path.split(/[?#]/u, 2);
+  if (route === "/events/v1") {
+    const topics = new URLSearchParams(query).get("topics");
+    if (/^dashboard-day:\d{4}-\d{2}-\d{2},run:[^,]+$/u.test(topics ?? "")) return "/events/v1/dashboard-day/run";
+    if (/^dashboard-day:\d{4}-\d{2}-\d{2}$/u.test(topics ?? "")) return "/events/v1/dashboard-day";
+    return route;
+  }
+  if (route === "/events/v1/dashboard-day" || route === "/events/v1/dashboard-day/run") return route;
+  const root = route?.split("/")[3];
   return root !== undefined && DIAGNOSTIC_ROUTE_ROOTS.has(root) ? `/api/v1/${root}` : "/api/v1";
 }

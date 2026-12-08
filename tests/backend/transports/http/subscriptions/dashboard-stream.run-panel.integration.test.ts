@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { afterAll, afterEach, describe, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { BackfillGapObservationSchema } from "../../../../../src/backend/runs/notifications/backfill-gap.js";
 import { SectionUnavailableError, TargetNotFoundError } from "../../../../../src/backend/runs/commands/refusals.js";
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
@@ -28,21 +29,26 @@ import {
   type DashboardWorld,
 } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
-
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
 const worlds: DashboardWorld[] = [];
 const hubs: DashboardStreamHub[] = [];
 const closers: (() => void)[] = [];
-
 afterEach(async () => {
   for (const close of closers.splice(0)) close();
   for (const hub of hubs.splice(0)) hub.close();
   for (const w of worlds.splice(0)) await w.dispose();
 });
-
 type AvailablePanel = Extract<RunPanel, { state: "available" }>;
-
+function expectReadDiagnostic(diagnostics: unknown[], code: string, outcomeCode = "DASHBOARD_READ_FAILED"): void {
+  const [outcome] = diagnostics;
+  assert.ok(outcome && typeof outcome === "object" && "correlationId" in outcome && typeof outcome.correlationId === "string");
+  assert.match(outcome.correlationId, /^[0-9a-f-]{36}$/u);
+  const common = { category: "sse", phase: "failed", area: "run-panel", correlationId: outcome.correlationId };
+  expect(diagnostics).toEqual([expect.objectContaining({ ...common, code: outcomeCode, reason: "row-read-refused" }),
+    expect.objectContaining({ ...common, code, reason: "row-read-cause" })]);
+  assert.doesNotMatch(JSON.stringify(diagnostics), /PRIVATE_/u);
+}
 function panelOf(runId: string, rowRevision: number): AvailablePanel {
   const detail = RunDetailWireSchema.parse({
     runId, rowRevision, panelKind: "run",
@@ -54,14 +60,12 @@ function panelOf(runId: string, rowRevision: number): AvailablePanel {
   const logs = NotePageSchema.parse({ runId, rows: [], notes: [], nextCursor: { state: "absent", reason: "end-of-page" } });
   return { state: "available", detail, logs, logsPosition: 0, sections: [] };
 }
-
 interface HeldRead {
   readonly runId: RunId;
   readonly signal: AbortSignal;
   resolve(rowRevision: number): void;
   reject(error: unknown): void;
 }
-
 function heldReader() {
   const reads: HeldRead[] = [];
   return {
@@ -73,7 +77,6 @@ function heldReader() {
     },
   };
 }
-
 function manualTimers() {
   const timers: { delayMs: number; task: () => void; cancelled: boolean }[] = [];
   return {
@@ -99,19 +102,17 @@ function manualTimers() {
     },
   };
 }
-
 type Gap = ReturnType<typeof BackfillGapObservationSchema.parse>;
-
 async function harness(options: Readonly<{ maxPending?: number; reader?: ReturnType<typeof heldReader> }> = {}) {
   const w = await makeLogFoldedWorld({ profileFixture: profileFixtures.create });
   worlds.push(w);
-  const gaps: Gap[] = [];
+  const gaps: Gap[] = [], diagnostics: unknown[] = [];
   const reader = options.reader ?? heldReader();
   const timers = manualTimers();
   const clock = { ms: 0 };
   let noteListener: ((notes: readonly TimelineEventRecord[]) => void) | undefined;
   const hub = createDashboardStreamHub({
-    projection: w.projection,
+    projection: w.projection, readDiagnostics: { writer: { emit: event => diagnostics.push(event) }, onLoggingFault: () => assert.fail("unexpected logging fault") },
     runPanels: { read: (runId, signal) => reader.read(runId, signal), describeRefusal: failureStatus,
       committedNotes: {
         subscribe(listener) { noteListener = listener; return () => { noteListener = undefined; }; },
@@ -131,9 +132,8 @@ async function harness(options: Readonly<{ maxPending?: number; reader?: ReturnT
     },
   });
   hubs.push(hub);
-  return { w, hub, gaps, reader, timers, clock, commitNotes: (notes: readonly TimelineEventRecord[]) => noteListener?.(notes) };
+  return { w, hub, gaps, reader, timers, clock, diagnostics, commitNotes: (notes: readonly TimelineEventRecord[]) => noteListener?.(notes) };
 }
-
 const Q = RunIdSchema.parse(uuidOf(1));
 const R = RunIdSchema.parse(uuidOf(2));
 
@@ -143,11 +143,9 @@ function seedTwoRuns(w: DashboardWorld): void {
   claimRunOf(w, 1);
   claimRunOf(w, 2);
 }
-
 function cursorNumberOf(cursor: string): number {
   return Number(cursor.slice(3));
 }
-
 function changeOf(envelope: DashboardStreamEnvelope | undefined): Extract<DashboardStreamEnvelope, { type: "change" }> {
   if (envelope?.type !== "change") assert.fail(`expected a change, got ${String(envelope?.type)}`);
   return envelope;
@@ -419,19 +417,19 @@ describe("dashboard stream run panel rows", () => {
   });
 
   it("sends a read past its deadline as a retryable refusal, then the queued changes, then the retried value", async () => {
-    const { w, hub, reader, timers } = await harness();
+    const { w, hub, reader, timers, diagnostics } = await harness();
     seedTwoRuns(w);
     const connection = await hub.connect({ day: DAY, run: R });
     const dayOnly = await hub.connect({ day: DAY });
     taskEventsOf(w, 1, "a");
     assert.equal(timers.fire(), 1, "the handoff read's deadline");
     assert.equal(reader.reads[0]?.signal.aborted, true);
-
     const [snapshot, health, queued] = await take(connection, 3);
     const refused = snapshotOf(snapshot).rows[0]?.value;
     assert.equal(refused?.state, "refused");
     if (refused?.state !== "refused") assert.fail("expected the timed-out panel");
     assert.deepEqual({ code: refused.error.code, retryable: refused.error.retryable }, { code: "DASHBOARD_READ_FAILED", retryable: true });
+    expectReadDiagnostic(diagnostics, "ROW_READ_DEADLINE_EXCEEDED");
     assert.equal(health?.type, "health");
     assert.equal(changeOf(queued).day?.target.runId, Q);
     reader.reads[0]?.resolve(9);
@@ -554,7 +552,7 @@ describe("dashboard stream run panel rows", () => {
   }
 
   it("settles a panel that fails validation as a refusal it retries, and reads its key again", async () => {
-    const { w, hub, timers } = await harness({ reader: {
+    const { w, hub, timers, diagnostics } = await harness({ reader: {
       reads: [],
       read: (runId: RunId) => Promise.resolve(panelOf(runId === R ? Q : R, 1)),
     } as unknown as ReturnType<typeof heldReader> });
@@ -565,7 +563,7 @@ describe("dashboard stream run panel rows", () => {
     if (refused?.state !== "refused") assert.fail("expected the invalid panel to be refused");
     assert.deepEqual({ code: refused.error.code, retryable: refused.error.retryable }, { code: "INTERNAL_FAILURE", retryable: false });
     assert.equal(timers.live(), 1, "the retry is scheduled and the read's deadline cancelled");
-
+    expectReadDiagnostic(diagnostics, "SCHEMA_INVALID", "INTERNAL_FAILURE");
     taskEventsOf(w, 2, "a");
     const [change] = await take(connection, 1);
     assert.deepEqual(panelRevisions(changeOf(change).rows), ["INTERNAL_FAILURE"], "the key is not stranded");
@@ -609,26 +607,28 @@ describe("dashboard stream run panel rows", () => {
   });
 
   it("settles a rejection that cannot become text as a refusal it retries", async () => {
-    const { w, hub, reader, timers } = await harness();
+    const { w, hub, reader, timers, diagnostics } = await harness();
     seedTwoRuns(w);
     const connection = await hub.connect({ day: DAY, run: R });
-    reader.reads[0]?.reject({ toString: () => { throw new Error("no text"); } });
+    reader.reads[0]?.reject({ toString: () => { throw new Error("PRIVATE_ROW_ERROR"); } });
     const [snapshot] = await take(connection, 2);
     const refused = snapshotOf(snapshot).rows[0]?.value;
     if (refused?.state !== "refused") assert.fail("expected the failed read to be refused");
     assert.equal(refused.error.code, "DASHBOARD_READ_FAILED");
+    expectReadDiagnostic(diagnostics, "ROW_REFUSAL_UNDESCRIBED");
     assert.equal(timers.live(), 1, "the failed read is read again");
   });
 
-  it("settles a rejection whose message is empty as a refusal it retries", async () => {
-    const { w, hub, reader, timers } = await harness();
+  it.each([false, true])("settles an empty panel rejection and names a nested schema cause when present (%s)", async schema => {
+    const { w, hub, reader, timers, diagnostics } = await harness();
     seedTwoRuns(w);
     const connection = await hub.connect({ day: DAY, run: R });
-    reader.reads[0]?.reject(new Error(""));
+    reader.reads[0]?.reject(new Error("", schema ? { cause: new z.ZodError([]) } : undefined));
     const [snapshot] = await take(connection, 2);
     const refused = snapshotOf(snapshot).rows[0]?.value;
     if (refused?.state !== "refused") assert.fail("expected the failed read to be refused");
     assert.equal(refused.error.code, "DASHBOARD_READ_FAILED");
+    expectReadDiagnostic(diagnostics, schema ? "SCHEMA_INVALID" : "ROW_REFUSAL_UNDESCRIBED");
     assert.equal(timers.live(), 1, "the failed read is read again");
   });
 
