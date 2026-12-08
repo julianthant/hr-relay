@@ -1002,8 +1002,9 @@ span. On the live path, the worker matches the pinned private image against a ve
 from the writer or the last accepted readiness inspection. For changed images it compares content
 with rows verified at startup or by the worker. Row reuse requires a contiguous change-log interval
 and a proved validation scope for every changed row. A gap, schema change, or change outside that
-scope runs complete validation. Native integrity and authority reference checks run on changed
-images. Span reconciliation and the credential and source checks run on every request. The `authority.health` remediation
+scope runs complete validation. Native SQLite integrity and the FTS check run on changed images.
+The worker can prove the reference and search coverage from unchanged source rows and an identical
+reference table. Span reconciliation and the credential and source checks run on every request. The `authority.health` remediation
 names `storage doctor` and `storage repair-span-root`.
 
 ## Fiscal dates

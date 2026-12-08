@@ -19,7 +19,8 @@ import { inspectDoctorOffThread } from "../../../../src/backend/storage/sqlite/s
 import { AuthoritySourceClosureUnprovedError, hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
 import { PreflightObservationChangedError } from "../../../../src/rules/preflight/preflight-admission.js";
 import type { ReadinessSnapshotRequest } from "../../../../src/backend/storage/sqlite/storage-doctor-worker.js";
-import { COMMAND_FIXTURES, LATER, UUID_1, UUID_2, UUID_3 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { COMMAND_FIXTURES, CONFIG_SNAPSHOT, LATER, UUID_1, UUID_2, UUID_3 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { START_PLAN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 
 const hooks = vi.hoisted(() => ({ offThread: undefined as ((run: () => Promise<unknown>) => Promise<unknown>) | undefined, beforePresence: undefined as (() => void) | undefined, inspectImage: undefined as (() => void) | undefined,
   rowScans: 0, referenceScans: 0, requests: [] as ReadinessSnapshotRequest[] }));
@@ -337,6 +338,37 @@ describe("readiness through the owner's startup image proof", () => {
     const report = inspectReadinessSnapshot({ path: f.options.authorityPath, busyTimeoutMs: 100, startupProof });
     assert.equal(report.authority.state, "healthy");
     assert.equal(hooks.rowScans, 1);
+  });
+
+  it("checks a startup settings commit and a new Start plan, then refuses an unlogged reference", async () => {
+    const f = await fixture();
+    ownerProof(f);
+    hooks.offThread = async () => ({ kind: "result", evidence: inspectReadinessSnapshot(lastRequest()) });
+    const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup);
+    f.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+    hooks.rowScans = 0;
+    const cold = await runner.run(CONTEXT);
+    assert.equal(cold.state, "healthy", cold.summary);
+    assert.equal(hooks.rowScans, 0);
+
+    f.database.authority.startPlans.create(START_PLAN);
+    hooks.referenceScans = 0;
+    const planned = await runner.run(CONTEXT);
+    assert.equal(planned.state, "healthy", planned.summary);
+    assert.equal(hooks.referenceScans, 0);
+
+    using raw = new DatabaseSync(f.options.authorityPath, { timeout: 1_000 });
+    raw.exec("BEGIN IMMEDIATE");
+    const cursor = raw.prepare("SELECT seq FROM sqlite_sequence WHERE name='authority_changes'").get()?.seq;
+    assert.equal(typeof cursor, "number");
+    raw.prepare("INSERT INTO run_references(run_id,table_name,row_key) VALUES(?, 'commands', ?)").run(UUID_1, JSON.stringify([UUID_2]));
+    raw.prepare("DELETE FROM authority_changes WHERE seq>?").run(cursor);
+    raw.prepare("UPDATE sqlite_sequence SET seq=? WHERE name='authority_changes'").run(cursor);
+    raw.exec("COMMIT");
+    const refused = await runner.run(CONTEXT);
+    assert.equal(refused.state, "unhealthy");
+    assert.match(refused.summary, /authority database is degraded/u);
+    assert.equal(hooks.referenceScans, 1);
   });
 
   it.each(["logged", "unlogged"] as const)("refuses a %s malformed command after a healthy pass and succeeds after repair", async mode => {
