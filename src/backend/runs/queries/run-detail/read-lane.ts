@@ -107,7 +107,9 @@ function throwLaneRefusal(name: string, message: string): never {
 }
 
 interface RunDetailLaneResources {
-  forRequest(facts: ProcessFacts): (runId?: string) => RunDetailQueryDeps;
+  readonly deps: RunDetailQueryDeps;
+  update(facts: ProcessFacts, logsPosition: number): void;
+  forRun(runId: string): RunDetailQueryDeps;
 }
 
 export function defineRunDetailLaneRead(module: string, projectDetail: typeof buildRunDetail, compose: (context: LaneReadContext, facts: ProcessFacts) => RunDetailLaneResources) {
@@ -123,25 +125,24 @@ export function defineRunDetailLaneRead(module: string, projectDetail: typeof bu
           resources = { ...compose(context, facts), noteScanCache: createRunNoteScanCache() };
           laneResources.set(context.history, resources);
         }
-        const { noteScanCache } = resources;
-        const depsForRun = resources.forRequest(facts);
+        const { deps, noteScanCache } = resources;
         if (request.kind === "log-search") {
-          const deps = depsForRun();
           const run = requireTrustRun(deps.runReader, request.runId);
           return serveRunProjection(RunLogSearchResponseSchema, searchRunStepNotes(run, readStoredRunWorkflow(deps, run), request.query, timeline), run);
         }
-        if (request.kind === "attempt-history") return attemptHistoryOf(depsForRun()).read(request.runId, request.request);
+        if (request.kind === "attempt-history") return attemptHistoryOf(deps).read(request.runId, request.request);
         const logsPosition = timeline.highWaterMark();
+        resources.update(facts, logsPosition);
         if (request.kind === "section") {
-          return buildRunSection(depsForRun(request.runId), request.runId, request.section, request.cursor, noteScanCache);
+          return buildRunSection(resources.forRun(request.runId), request.runId, request.section, request.cursor, noteScanCache);
         }
-        if (request.kind === "detail") return projectDetail(depsForRun(request.runId), request.runId, request.captures);
+        if (request.kind === "detail") return projectDetail(resources.forRun(request.runId), request.runId, request.captures);
         const panel = ({ runId, captures }: z.output<typeof RunPanelTargetSchema>): ServedLanePanel => {
-          const deps = depsForRun(runId);
-          const detail = projectDetail(deps, runId, captures);
-          const logs = readWholePanelLogs(deps, runId, detail);
+          const scoped = resources.forRun(runId);
+          const detail = projectDetail(scoped, runId, captures);
+          const logs = readWholePanelLogs(scoped, runId, detail);
           const sections = PANEL_SECTIONS.filter(name => name !== "captures" && detail.availableSections.includes(name))
-            .map(name => buildRunSection(deps, runId, name));
+            .map(name => buildRunSection(scoped, runId, name));
           return { detail, logs, logsPosition, sections };
         };
         return request.kind === "panel" ? panel(request) : request.targets.map(panel);

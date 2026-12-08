@@ -68,24 +68,17 @@ function laneTimeline(events: RunDetailQueryDeps["timeline"], log: ReturnType<La
   return { ...events, page: log.page, highWaterMark: log.highWaterMark, withReadSnapshot: log.withReadSnapshot };
 }
 
-function depsForRequest(deps: RunDetailQueryDeps, buildForRun: (runId: string) => RunQueueProjection) {
-  const runs = new Map<string, RunDetailQueryDeps>();
-  return (runId?: string) => {
-    if (runId === undefined) return deps;
-    const held = runs.get(runId);
-    if (held !== undefined) return held;
-    const projection = buildForRun(runId);
-    projection.rebuildFromTimeline();
-    const health = projection.logHealth();
-    if (health.state === "degraded") throw new ProjectionDegradedError(health.lastError ?? "run read lane projection is degraded");
-    const scoped = { ...deps, projection };
-    runs.set(runId, scoped);
-    return scoped;
-  };
+function replayRunLogs(projection: RunQueueProjection, through: number | undefined): RunQueueProjection {
+  projection.rebuildFromTimeline();
+  const health = projection.logHealth();
+  if (health.state === "degraded") throw new ProjectionDegradedError(health.lastError ?? "run read lane projection is degraded");
+  if (projection.logPosition() !== through) throw new ProjectionDegradedError("run read lane timeline position changed during replay");
+  return projection;
 }
 
 export const runDetailLane = defineRunDetailLaneRead(import.meta.url, buildRunDetail, ({ native, history, start, logs }, initialFacts) => {
   let facts = initialFacts;
+  let through: number | undefined;
   const { stateRoot } = start;
   const reader = createRunReadLaneReader(history);
   const { authority } = history;
@@ -122,9 +115,13 @@ export const runDetailLane = defineRunDetailLaneRead(import.meta.url, buildRunDe
     } },
   });
   return {
-    forRequest(next) {
+    deps,
+    update(next, logsPosition) {
       facts = next;
-      return depsForRequest(deps, buildForRun);
+      through = logsPosition;
+    },
+    forRun(runId) {
+      return { ...deps, projection: replayRunLogs(buildForRun(runId), through) };
     },
   };
 });
