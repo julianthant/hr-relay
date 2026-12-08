@@ -15,9 +15,9 @@ type CachedFacts = Readonly<{ key: ChangeKey; position: ReturnType<AuthorityData
 const sameKey = (a: ChangeKey, b: ChangeKey) =>
   a.authorityGeneration === b.authorityGeneration && a.dataVersion === b.dataVersion && a.totalChanges === b.totalChanges;
 
-function onlyHealthWritten(database: AuthorityDatabase, cached: CachedFacts, key: ChangeKey): boolean {
+function onlyHealthWritten(database: AuthorityDatabase, cached: CachedFacts): boolean {
   const position = database.changes.capturedChangeKey();
-  return cached.key.authorityGeneration === key.authorityGeneration && cached.position.schemaCookie === position.schemaCookie
+  return cached.position.schemaCookie === position.schemaCookie
     && position.changeLogSeq > cached.position.changeLogSeq && database.changes.readChangeInterval(cached.position.changeLogSeq, FACT_TABLES).clear;
 }
 
@@ -40,7 +40,7 @@ export function createApplicationLifecycle(input: Readonly<{
     const key = input.database.changeKey();
     if (reuse && cached !== undefined) {
       if (sameKey(cached.key, key)) return cached.facts;
-      if (onlyHealthWritten(input.database, cached, key)) {
+      if (onlyHealthWritten(input.database, cached)) {
         cached = { key, position: input.database.changes.capturedChangeKey(), facts: cached.facts };
         return cached.facts;
       }
