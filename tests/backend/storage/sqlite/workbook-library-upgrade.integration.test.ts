@@ -21,8 +21,10 @@ const repositoryOf = (database: DatabaseSync) =>
   createWorkbookLibraryRepository({ database, read: work => work(), mutate: () => { throw new Error("read-only proof"); } });
 const lifecycleOf = (database: DatabaseSync, runId: string) => database.prepare("SELECT lifecycle_json FROM runs WHERE id=?").get(runId)?.lifecycle_json;
 const expectedLifecycleBytes = (json: string) => {
-  const lifecycle = z.looseObject({ pause: z.looseObject({}).optional() }).parse(JSON.parse(json));
-  return lifecycle.pause === undefined ? json : JSON.stringify({ ...lifecycle, pause: { ...lifecycle.pause, origin: "operator" } });
+  const lifecycle = z.record(z.string(), z.unknown()).parse(JSON.parse(json));
+  if (lifecycle.pause === undefined) return json;
+  const pause = z.looseObject({}).parse(lifecycle.pause);
+  return JSON.stringify(Object.fromEntries(Object.entries(lifecycle).map(([key, value]) => [key, key === "pause" ? { ...pause, origin: "operator" } : value])));
 };
 const RetainedRow = z.strictObject({ libraryId: z.string(), versionId: z.string(), workbookDigest: z.string(), contentRevision: z.number().nullable() });
 const retainedRows = (database: DatabaseSync) => database.prepare("SELECT payload_json FROM workbook_run_versions ORDER BY id").all()
