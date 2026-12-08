@@ -13,7 +13,7 @@ import { deriveStableUuid,lifecycleCommandId } from "../../../rules/identity/ide
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { DelegationManifestSchema } from "../../../rules/workflow/dependencies.js";
 import { authenticateAuditedParkedWriteResolution,authenticateParkedWriteRecheck,authenticateParkedWriteResolution } from "../../../rules/write-safety/parked-resolution.js";
-import { NativeCommandAuditSchema, commandFromRow, settledRunDeletionIds } from "./command-record-row.js";
+import { NativeCommandAuditSchema, commandFromRow, nativeAuditInspection, settledRunDeletionIds } from "./command-record-row.js";
 import { deletedRunFromRow } from "./deleted-run-row.js";
 import { nativeOrdinaryRecordFromRow } from "./native-record-row.js";
 import { predecessorCommandFromRow, predecessorCustodyRunFromRow, predecessorCustodyRunRow, predecessorLifecycleRequest } from "./worker-custody-predecessor.js";
@@ -23,7 +23,7 @@ import { RecoveryActivitySchema, recoveryActivitySpanPath } from "../../../model
 import { createWorkbookLibraryRepository } from "./workbook-library-repository.js";
 import type { RunEvidenceReceipt } from "../../../models/trust/evidence.js";
 import { FailureRecordSchema } from "../../../models/trust/failure.js";
-import { RunCheckpointRecordSchema, checkpointLookupKey } from "../../../models/workflow/checkpoint.js";
+import { checkpointLookupKey } from "../../../models/workflow/checkpoint.js";
 import { CommandAuditIdSchema, FailureIdSchema, PositiveIntSchema, RunIdSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
@@ -133,7 +133,7 @@ export function timelineEvidenceRepositories(database: DatabaseSync, read: Store
     runCheckpoints: {get(...[workflow, itemId, nodeId, attempt, claimGeneration, runId]: Parameters<AuthorityRepositories["runCheckpoints"]["get"]>) {
       const key=checkpointLookupKey(workflow,itemId,nodeId,attempt,claimGeneration);
       const row=database.prepare("SELECT * FROM run_checkpoints WHERE id=? AND run_id=?").get(key, RunIdSchema.parse(runId));
-      return row === undefined ? undefined : RunCheckpointRecordSchema.parse(nativeOrdinaryRecordFromRow("run_checkpoints",row));
+      return row === undefined ? undefined : nativeOrdinaryRecordFromRow("run_checkpoints",row);
     }},
   };
 }
@@ -273,7 +273,7 @@ export function authenticateStoredWriteResolution(database: DatabaseSync, input:
 }
 
 export function authenticateStoredResolutionAudit(database: DatabaseSync,input:unknown,read: StoredReaders = CURRENT_READERS) {
-  const audit=NativeCommandAuditSchema.parse(input);
+  const audit=nativeAuditInspection.validateRecord(input);
   if (!("writeResolution" in audit) || audit.writeResolution === undefined) return audit;
   const intent=audit.writeResolution;
   if (intent.status !== "parked" && ((intent.status !== "committed" && intent.status !== "retryable") || intent.resolution === undefined)) throw authorityIntegrityError("parked-write-resolution-audit-authority-missing");

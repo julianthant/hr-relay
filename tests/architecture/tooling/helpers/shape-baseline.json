@@ -213,7 +213,7 @@
     "src/backend/storage/sqlite/authority-stored-rows.ts": 3,
     "src/backend/storage/sqlite/authority-upgrades.ts": 3,
     "src/backend/storage/sqlite/backup-service.ts": 3,
-    "src/backend/storage/sqlite/command-record-row.ts": 2,
+    "src/backend/storage/sqlite/command-record-row.ts": 1,
     "src/backend/storage/sqlite/dashboard-read-host.ts": 2,
     "src/backend/storage/sqlite/dashboard-read-lane-worker.ts": 2,
     "src/backend/storage/sqlite/delegation-authority.ts": 10,
