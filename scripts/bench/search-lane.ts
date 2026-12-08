@@ -199,6 +199,6 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
     const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     process.stdout.write(`${JSON.stringify({ gate: "G3", profile, commit, node: process.version,
       host: { cpus: availableParallelism(), loadavg: loadavg() }, ...result }, null, 2)}\n`);
-    if (!result.passed) process.exitCode = 1;
+    return result.passed;
   });
 }

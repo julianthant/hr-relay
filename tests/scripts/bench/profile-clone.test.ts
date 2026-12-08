@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
-import { expect, it } from "vitest";
-import { assertBenchRunsParked } from "../../../scripts/bench/profile-clone.js";
+import { expect, it, vi } from "vitest";
+import { assertBenchRunsParked, readBenchChildExit } from "../../../scripts/bench/profile-clone.js";
 
 it.each([
   ["terminal", 0, null, true],
@@ -18,4 +18,20 @@ it.each([
   const admit = () => assertBenchRunsParked(database);
   if (allowed) expect(admit).not.toThrow();
   else expect(admit).toThrow("bench-clone-runnable-or-live-run");
+});
+
+it.each([
+  [0, null, 0, false],
+  [1, null, 1, false],
+  [1, null, undefined, true],
+  [0, null, undefined, true],
+  [1, null, 0, true],
+  [null, "SIGTERM", 1, true],
+] as const)("preserves custody for child exit %s, signal %s and closure receipt %s", (code, signal, receipt, retained) => {
+  const retainClone = vi.fn();
+  const finish = () => readBenchChildExit({ code, signal }, receipt, retainClone);
+  if (code === null) expect(finish).toThrow("bench-clone-child-interrupted");
+  else if (code === 0 && retained) expect(finish).toThrow("bench-clone-closure-unproved");
+  else expect(finish()).toBe(code);
+  expect(retainClone).toHaveBeenCalledTimes(Number(retained));
 });

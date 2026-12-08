@@ -57,33 +57,58 @@ export async function withBenchProfileClone<T>(profile: BenchSource, run: (works
   }
 }
 
+const ReadBenchClosedSchema = z.strictObject({ kind: z.literal("read-bench-closed"), code: z.union([z.literal(0), z.literal(1)]) });
+type ChildExit = { code: number | null; signal: NodeJS.Signals | null };
+
+export function readBenchChildExit(exit: ChildExit, receipt: 0 | 1 | undefined, retainClone: () => void): number {
+  const { code, signal } = exit;
+  if (signal !== null || code !== receipt) retainClone();
+  if (signal !== null || code === null) throw new Error("bench-clone-child-interrupted");
+  if (code === 0 && receipt !== 0) throw new Error("bench-clone-closure-unproved");
+  return code;
+}
+
+async function reportReadBenchClosure(code: 0 | 1): Promise<void> {
+  const send = process.send?.bind(process);
+  if (send === undefined) throw new Error("bench-clone-closure-channel-required");
+  await new Promise<void>((resolve, reject) => {
+    send({ kind: "read-bench-closed", code }, error => error === null ? resolve() : reject(error));
+  });
+}
+
 export async function runReadBenchOnClone(
-  profile: BenchSource, entry: string, run: (workspace: string) => Promise<void>,
+  profile: BenchSource, entry: string, run: (workspace: string) => Promise<void | boolean>,
 ): Promise<void> {
   const { applicationDataWorkspace, disposableProfileWorkspace } = await import("../../src/backend/app/config/runtime-isolation.js");
   if (disposableProfileWorkspace !== undefined && !isSnapshot(disposableProfileWorkspace)) {
     if (!basename(disposableProfileWorkspace).startsWith("relay-bench-run-") || applicationDataWorkspace(undefined, profile) !== disposableProfileWorkspace) throw new Error("bench-clone-binding-unproved");
     await prepareBenchProfile(disposableProfileWorkspace);
-    await run(disposableProfileWorkspace);
+    const passed = await run(disposableProfileWorkspace);
+    const code = passed === false ? 1 : 0;
+    await reportReadBenchClosure(code);
+    process.exitCode = code;
     return;
   }
   const { spawn } = await import("node:child_process");
   await withBenchProfileClone(profile, async (workspace, retainClone) => {
     const child = spawn(process.execPath, ["--import", "tsx", entry, ...process.argv.slice(2)], {
       env: { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: profile, [DISPOSABLE_PROFILE_WORKSPACE_ENV]: workspace },
-      stdio: "inherit",
+      stdio: ["inherit", "inherit", "inherit", "ipc"],
+    });
+    let receipt: 0 | 1 | undefined;
+    child.on("message", (message: unknown) => {
+      const parsed = ReadBenchClosedSchema.safeParse(message);
+      if (parsed.success) receipt = parsed.data.code;
     });
     const stop = () => { child.kill("SIGTERM"); };
     process.on("SIGINT", stop);
     process.on("SIGTERM", stop);
     try {
-      const result = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+      const result = await new Promise<ChildExit>((resolve, reject) => {
         child.once("error", reject);
         child.once("close", (code, signal) => resolve({ code, signal }));
       });
-      if (result.signal !== null || result.code !== 0) retainClone();
-      if (result.signal !== null || result.code === null) throw new Error("bench-clone-child-interrupted");
-      process.exitCode = result.code;
+      process.exitCode = readBenchChildExit(result, receipt, retainClone);
     } finally {
       process.off("SIGINT", stop);
       process.off("SIGTERM", stop);

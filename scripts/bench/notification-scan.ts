@@ -179,6 +179,6 @@ if (cli !== undefined && profile !== undefined && entry !== undefined) {
     const host = { cpus: availableParallelism(), loadavg: loadavg() };
     const report = await measureProfileClone(workspace, runs);
     process.stdout.write(`${JSON.stringify({ profile, node: process.version, host, ...report }, null, 2)}\n`);
-    if (!report.passed) process.exitCode = 1;
+    return report.passed;
   });
 }

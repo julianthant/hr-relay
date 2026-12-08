@@ -9,7 +9,7 @@ import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, workerBootstrapE
 import { systemClock } from "../../src/rules/time/clock.js";
 import type { OwnedBrowserProcess } from "../../src/backend/runtime/browser/native-browser.js";
 import type { Page } from "playwright";
-import { CloneDashboardReadySchema, serveCloneDashboard } from "./footprint-serve.js";
+import { CloneDashboardReadySchema, serveCloneDashboard } from "./clone-dashboard.js";
 import { assertBenchRunsParked, withBenchProfileClone } from "./profile-clone.js";
 
 const profile = "development";

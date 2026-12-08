@@ -55,7 +55,6 @@ export async function serveG4(lanes: readonly string[], workspace: string, logPu
   const { emit, result, ...logProbe } = createG4LogProbe(() => measuring && logPush);
   Object.defineProperty(globalThis, g4Probe, { configurable: true, value: {
     ...logProbe,
-    // The real poll drives a full scan during contention while baseline polls keep their normal cache key.
     scanKey: () => measuring ? `:g4:${String(++scanNumber)}` : "",
     observe(reply: Promise<{ cached: boolean }>) {
       if (!measuring) return;

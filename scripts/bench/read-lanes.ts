@@ -528,7 +528,7 @@ async function runG4(profile: CopyProfile, args: { days: string | undefined; wor
 const entryPath = process.argv[1];
 if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
   const { positionals, values } = parseArgs({ allowPositionals: true, options: {
-    runs: { type: "string" }, shape: { type: "string" }, "fresh-copy": { type: "boolean" }, "cloned-workspace": { type: "string" },
+    runs: { type: "string" }, shape: { type: "string" }, "cloned-workspace": { type: "string" },
     g4: { type: "boolean" }, "g4-backend": { type: "string" }, days: { type: "string" }, workflow: { type: "string" }, query: { type: "string" }, g2: { type: "string" },
     "log-push": { type: "string" }, "g4-log-push-backend": { type: "boolean" },
   } });
@@ -538,7 +538,7 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   const g4Backend = values["g4-backend"];
   if (values["log-push"] !== undefined && values.g4 !== true) throw new Error("read-lanes-log-push-requires-g4");
   if (g4Backend !== undefined) {
-    if (clonedWorkspace === undefined) throw new Error("read-lanes-g4-fresh-copy-required");
+    if (clonedWorkspace === undefined) throw new Error("read-lanes-g4-cloned-workspace-required");
     await serveG4(LANES[ShapeSchema.parse(g4Backend)], clonedWorkspace, values["g4-log-push-backend"] === true, G4_READ_HOST_URL);
   } else {
     if (values.g4 === true) {

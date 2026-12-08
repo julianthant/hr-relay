@@ -19,7 +19,8 @@ reject any attempt to launch a workflow worker.
 For a series, take one snapshot during the Development copy custody window. This lets you
 release the stopped source before taking measurements. Use the same snapshot for each command
 and keep the directory private. Remove it after the commands have closed. The launcher removes
-its working clone after clean closure and names any clone that needs closure verification.
+its working clone after clean closure, even when a timing limit is missed. It keeps and names
+any clone whose shutdown could not be verified.
 
 ```sh
 export RELAY_DISPOSABLE_PROFILE_WORKSPACE="$(node --import tsx scripts/bench/profile-clone.ts development --snapshot)"

@@ -1,7 +1,5 @@
 import { BACKEND_BUNDLE } from "../../src/backend/app/host/backend-entry.js";
-import { CloneDashboardReadySchema, serveCloneDashboard } from "./clone-dashboard.js";
-
-export { CloneDashboardReadySchema, serveCloneDashboard };
+import { serveCloneDashboard } from "./clone-dashboard.js";
 
 if (BACKEND_BUNDLE) {
   try { await serveCloneDashboard(process.argv[2] ?? ""); }
