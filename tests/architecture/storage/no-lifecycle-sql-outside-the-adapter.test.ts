@@ -109,6 +109,15 @@ function allowedSettlementMigrationSql(relative: string, node: ts.Node): boolean
   }
   return false;
 }
+function allowedPauseOriginBackfillSql(relative: string, node: ts.Node): boolean {
+  if (relative !== "src/backend/storage/sqlite/migrations.ts" || !ts.isStringLiteralLike(node)
+    || sha256Hex(node.text) !== "d0b5037f0b211cbf7f06c2614c7bef7810138559a53e4747ed0f125b354acb95") return false;
+  const declaration = node.parent;
+  return ts.isVariableDeclaration(declaration) && declaration.initializer === node
+    && declaration.name.getText() === "RUN_PAUSE_ORIGIN_BACKFILL_SQL"
+    && (declaration.parent.flags & ts.NodeFlags.Const) !== 0
+    && ts.isSourceFile(declaration.parent.parent.parent);
+}
 function nativeLifecycleSqlFixture(path: string, functionName: string, sql: string): boolean {
   const source = ts.createSourceFile(path, `function ${functionName}() { database.prepare(${JSON.stringify(sql)}); }`, ts.ScriptTarget.Latest, true);
   let accepted = false;
@@ -241,7 +250,7 @@ function collectAudit(): readonly string[] {
         const text = node.getText();
         if (checkLifecycleSql && LIFECYCLE_SQL.test(text)
           && !allowedArchiveSectionSql(relative, node) && !allowedCompletionSql(relative, node) && !allowedNativeLifecycleSql(relative, node)
-          && !allowedSettlementMigrationSql(relative, node) && !allowedPredecessorEvidenceSql(relative, node)
+          && !allowedSettlementMigrationSql(relative, node) && !allowedPauseOriginBackfillSql(relative, node) && !allowedPredecessorEvidenceSql(relative, node)
           && !allowedTerminalResultSql(relative, node)) report("sql", node);
         if (checkViewSql && RUNS_VIEW_SQL.test(text)) report("runs-view", node);
       }
@@ -317,6 +326,24 @@ describe("no-lifecycle-sql-outside-the-adapter", () => {
     assert.equal(check(sql,path,20,"ordinaryRuntime"),false);
     assert.equal(check(sql.replace("JOIN runs", "LEFT JOIN runs")),false);
     assert.equal(check("DELETE FROM run_results"),false);
+  });
+  it("admits the exact pause origin backfill only in its migration declaration", () => {
+    const path = "src/backend/storage/sqlite/migrations.ts", owner = "RUN_PAUSE_ORIGIN_BACKFILL_SQL";
+    const source = ts.createSourceFile(path, readFileSync(resolve(REPO_ROOT, path), "utf8"), ts.ScriptTarget.Latest, true);
+    const declaration = source.statements.filter(ts.isVariableStatement).flatMap(statement => statement.declarationList.declarations)
+      .find(candidate => candidate.name.getText() === owner);
+    assert.ok(declaration?.initializer && ts.isStringLiteralLike(declaration.initializer));
+    const sql = declaration.initializer.text;
+    const admits = (relative: string, name: string, statement: string) => {
+      const fixture = ts.createSourceFile(relative, `export const ${name} = ${JSON.stringify(statement)};`, ts.ScriptTarget.Latest, true);
+      const first = fixture.statements[0]; assert.ok(first && ts.isVariableStatement(first));
+      const literal = first.declarationList.declarations[0]?.initializer; assert.ok(literal);
+      return allowedPauseOriginBackfillSql(relative, literal);
+    };
+    assert.equal(admits(path, owner, sql), true);
+    assert.equal(admits(path, owner, sql.replace("'operator'", "'shutdown'")), false);
+    assert.equal(admits(path, "UNREVIEWED_BACKFILL_SQL", sql), false);
+    assert.equal(admits("src/core/forged.ts", owner, sql), false);
   });
   it("admits only exact frozen-section SQL in its stopped converter", () => {
     const check = (sql: string, path: string, name: string) => {

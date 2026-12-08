@@ -22,7 +22,6 @@ const states = (database: DatabaseSync) => Object.fromEntries(z.array(z.object({
   .parse(database.prepare("SELECT id,state FROM commands ORDER BY id").all()).map(row => [row.id, row.state]));
 const changes = (database: DatabaseSync) => database.prepare("SELECT table_name,row_key,op FROM authority_changes ORDER BY seq").all().map(row => ({ ...row }));
 
-/** A store at schema 32, the command row migration's predecessor. */
 function schema32(): DatabaseSync {
   const database = new DatabaseSync(":memory:");
   database.exec("PRAGMA foreign_keys=ON");
@@ -30,7 +29,6 @@ function schema32(): DatabaseSync {
   return database;
 }
 
-/** Applies migration 33 alone, so the schema it leaves is schema 33's. */
 function migrateTo33(database: DatabaseSync): void {
   database.exec("BEGIN");
   for (const statement of COMMAND_ROW_STATE_MIGRATION.statements) database.exec(statement);
@@ -44,7 +42,6 @@ function insertCommand(database: DatabaseSync, id: string, row: Readonly<{ famil
       row.outcome === undefined ? null : JSON.stringify(row.outcome), AT, AT);
 }
 
-/** A bulk parent with one errored child, one refused child and one unsettled single command. */
 function seed(database: DatabaseSync): void {
   insertCommand(database, "parent", { family: "bulk-parent", state: "succeeded" });
   insertCommand(database, "errored", { parent: "parent", state: "refused", outcome: ERRORED });
@@ -56,7 +53,7 @@ function seed(database: DatabaseSync): void {
 describe("command row state migration 33", () => {
   it("is schema version 33, under the current schema 56", () => {
     assert.equal(COMMAND_ROW_STATE_SCHEMA_VERSION, 33);
-    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 59);
+    assert.equal(SQLITE_MIGRATIONS.at(-1)?.version, CURRENT_AUTHORITY_SCHEMA_VERSION);
     assert.deepEqual(migrationTableNames(33), migrationTableNames(32));
     assert.deepEqual(auditMigrationTableCoverage(), []);
   });

@@ -40,7 +40,6 @@ const CopyProfileSchema = z.enum(["development", "staging"]);
 type CopyProfile = z.infer<typeof CopyProfileSchema>;
 const seedStates = ["succeeded", "failed", "waiting", "paused", "cancelled", "needs-review"] as const;
 type SeedState = typeof seedStates[number];
-/** Today's live queue: the history states plus the ones a worker holds. */
 const liveStates = ["queued", "running", "cancelling", "needs-duo", ...seedStates] as const;
 type LiveState = typeof liveStates[number];
 type SeedSlot = Readonly<{ workflow: AnyWorkflowDescriptor; state: SeedState; day: string }>
@@ -48,7 +47,6 @@ type SeedSlot = Readonly<{ workflow: AnyWorkflowDescriptor; state: SeedState; da
 const dayMs = 86_400_000;
 const workflowSources = WorkflowSourcePolicySchema.parse(configuredWorkflowSources);
 
-/** The instant today began in Pacific time; on a DST day wall-clock hours and elapsed hours differ by one. */
 export function pacificDayStart(now: Date): number {
   const day = searchPartitionDay(now);
   const parts = new Intl.DateTimeFormat("en-US", { timeZone: PACIFIC_TIME_ZONE, hourCycle: "h23", hour: "numeric", minute: "numeric", second: "numeric" }).formatToParts(now);
@@ -119,13 +117,11 @@ function planSeedRuns(now: Date, existing: readonly RunRecord[], descriptors: re
   return slots;
 }
 
-/** The sample worker that holds a claimed state; the one on the cancelling run is stopping. */
 const heldBy = (state: LiveState) => state === "running" || state === "needs-duo" ? "busy" as const : state === "cancelling" ? "stopping" as const : undefined;
 const spareWorkers = ["idle", "waiting", "starting", "stopped"] as const;
 
 type QueueCapabilities = (workflowId: string) => Readonly<{ groupedBatchLayout?: boolean }> | undefined;
 
-/** Every live state for every served workflow today, the sample workers that hold the claimed ones, and a Partial group. */
 function planLiveRuns(now: Date, descriptors: readonly AnyWorkflowDescriptor[], capabilities: QueueCapabilities, profileId: string) {
   const day = searchPartitionDay(now);
   let ordinal = SAMPLE_WORKER_ORDINAL_FLOOR;
@@ -135,7 +131,6 @@ function planLiveRuns(now: Date, descriptors: readonly AnyWorkflowDescriptor[], 
   for (const workflow of descriptors) {
     const browsers = workflowProjections(workflow).systems.length > 0;
     for (const [order, state] of liveStates.entries()) {
-      // A Duo wait needs a browser; without one the run reads as a second Running row.
       if (state === "needs-duo" && !browsers) continue;
       const held = heldBy(state);
       if (held === undefined) { slots.push({ workflow, state, day, live: { order } }); continue; }
@@ -144,13 +139,11 @@ function planLiveRuns(now: Date, descriptors: readonly AnyWorkflowDescriptor[], 
       sessions.push({ session, state, workflow });
     }
     if (capabilities(workflow.id)?.groupedBatchLayout === true) {
-      // A finished group with a done and a cancelled member reads Partial.
       const sessionId = deriveStableUuid(seedNamespace, `batch/${profileId}/${workflow.id}/${day}`);
       for (const state of ["succeeded", "cancelled"] as const) slots.push({ workflow, state, day, live: { order: liveStates.length, sessionId } });
       batches.push({ sessionId, workflow });
     }
   }
-  // Spare cards go to workflows with browsers, so each card shows its sign-in and last browsers.
   const browsered = descriptors.filter(workflow => workflowProjections(workflow).systems.length > 0);
   for (const [index, state] of spareWorkers.entries()) {
     const workflow = browsered[index % browsered.length];
@@ -159,7 +152,6 @@ function planLiveRuns(now: Date, descriptors: readonly AnyWorkflowDescriptor[], 
   return { slots, sessions, batches };
 }
 
-/** A worker's browsers: busy on its first system, ready on the rest; a Duo wait holds its first system's sign-in. */
 function sampleSession({ session, state, workflow }: ReturnType<typeof planLiveRuns>["sessions"][number], runId: string | undefined): CopySampleSession {
   const systems = BrowserSystemIdSchema.array().parse(workflowProjections(workflow).systems);
   const browsers = systems.map((system, index) => ({ system, duo: state === "needs-duo" && index === 0,
@@ -201,7 +193,6 @@ function seedInput(workflow: AnyWorkflowDescriptor, raw = seedInputs.get(workflo
 
 const parkedTaskId = "ucpath/create-termination";
 
-/** The parked intent and its attempt a review card reads. Synthetic: the sample run refuses every answer. */
 function seedParkedWrite({ run, nodeId, parked, id, at }: Readonly<{ run: RunRecord; nodeId: string; at: string;
   parked: Readonly<{ writeIntentId: string; code: "unknown"; message: string }>; id: (kind: string) => string }>) {
   const { runId, itemId, workflow, traceId } = run.envelope;
@@ -229,7 +220,6 @@ function seedRun(slot: SeedSlot, profileId: string, now: Date, buildId: string, 
   const hash = sha256Hex(key);
   const durationMs = 35_000 + Number.parseInt(hash.slice(0, 4), 16) * 5;
   const minuteOffsetMs = Number.parseInt(hash.slice(8, 12), 16) % 3_600_000;
-  // A live run started minutes ago, never before today began in Pacific time.
   const timeMs = live === undefined ? Math.min(now.getTime(), Date.parse(`${day}T19:00:00.000Z`) + minuteOffsetMs)
     : Math.max(todayStart, now.getTime() - (live.order + 2) * 240_000);
   const enqueuedAt = new Date(timeMs).toISOString();
@@ -239,20 +229,16 @@ function seedRun(slot: SeedSlot, profileId: string, now: Date, buildId: string, 
   const title = `Synthetic ${workflow.label} ${live === undefined ? day : "today"} ${state}`;
   const runtimeNodes = descriptorRuntimeNodes(workflow);
   const gate = runtimeNodes.find(node => node.kind === "gate" && node.resolvedBy === "operator");
-  // Gates and child runs own no task span.
   const spanless = new Set<string>(runtimeNodes.filter(node => node.kind === "gate" || node.kind === "child-run").map(node => node.id));
   const timelineNodes = projectRunTimeline(workflow.timeline).flatMap(category => category.nodes);
   const steps = timelineNodes.filter(node => !spanless.has(node.id));
-  // Today's separation under review is parked on its termination write; history and other workflows stay interrupted.
   const writeNode = live === undefined || state !== "needs-review" ? undefined
     : runtimeNodes.find(node => node.kind === "transaction" && node.commit.uses.id === parkedTaskId);
   const writeStep = steps.findIndex(node => node.id === writeNode?.id);
   if (writeNode !== undefined && writeStep < 0) throw new SeedCopyError(`seed-copy-write-step-missing: ${workflow.id}`);
-  // A Duo wait holds the first sign-in; any other state has at least one step behind it.
   const current = writeNode !== undefined ? writeStep : state === "needs-duo" ? 0 : Math.max(Math.min(1, steps.length - 1),
     live?.workerId !== undefined ? Math.floor(steps.length / 2) : Number.parseInt(hash.slice(4, 8), 16) % steps.length);
   const step = steps[current];
-  // A waiting run stops at its gate: every step before it is done.
   const stepsBeforeGate = timelineNodes.slice(0, Math.max(0, timelineNodes.findIndex(node => node.id === gate?.id))).filter(node => !spanless.has(node.id)).length;
   const claim = { workerId: seedNamespace, claimGeneration: 1 };
   const completionFields = { schemaVersion: 1, expectedVersion: 2, claim, authorizedAt: settledAt } as const;
@@ -285,7 +271,7 @@ function seedRun(slot: SeedSlot, profileId: string, now: Date, buildId: string, 
     lifecycle, claimGeneration: state === "queued" ? 0 : 1, displayName: title,
     ...(live?.sessionId === undefined ? {} : { sessionId: live.sessionId }),
     ...(state === "cancelling" ? { cancelRequested: true } : {}),
-    ...(state === "paused" ? { pause: { state: "paused", commandId: id("pause"), requestedAt: settledAt, pausedAt: settledAt } } : {}),
+    ...(state === "paused" ? { pause: { state: "paused", origin: "operator", commandId: id("pause"), requestedAt: settledAt, pausedAt: settledAt } } : {}),
     ...(state === "succeeded" ? { completion: { ...completionFields, kind: "done", resultDigest: seedDigest } } : {}),
     ...(failure === undefined ? {} : { completion: { ...completionFields, kind: "failed", failureId: failure.failureId } }),
     version: 3, createdAt: enqueuedAt, updatedAt: settledAt,
@@ -296,7 +282,6 @@ function seedRun(slot: SeedSlot, profileId: string, now: Date, buildId: string, 
   if (run.claimGeneration > 0 && step !== undefined) {
     const startedMs = Date.parse(claimed?.claimedAt ?? enqueuedAt);
     events.push({ ...common, t: "run.claimed", workerId: claimed?.workerId ?? claim.workerId, claimGeneration: 1, ts: new Date(startedMs).toISOString(), spanPath });
-    // Steps before the current one finished. A held run's current step is open, a paused or parked run has not reached the next one.
     const reached = state === "succeeded" ? steps.length : state === "waiting" && gate !== undefined ? stepsBeforeGate : state === "paused" || state === "waiting" ? Math.max(1, current) : current + 1;
     const stepMs = (Date.parse(claimed === undefined ? settledAt : now.toISOString()) - startedMs) / reached;
     const outcome = run.lifecycle.state === "terminal" ? run.lifecycle.outcome : undefined;
@@ -405,7 +390,6 @@ async function withStoppedCopy<T>(profile: CopyProfile, work: (admission: Runtim
 
 type SeedModule = Readonly<{ descriptor: AnyWorkflowDescriptor }>;
 
-/** The whole generated set for one copy: history, today's live runs and groups, notifications and Sessions cards. */
 export function planCopySeed(input: Readonly<{ now: Date; existing: readonly RunRecord[]; modules: readonly SeedModule[];
   capabilities: QueueCapabilities; profileId: string; buildId: string; inputFor?: (workflowId: string, state: LiveState) => unknown }>) {
   const { now, profileId } = input;

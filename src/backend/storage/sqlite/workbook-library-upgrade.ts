@@ -34,7 +34,7 @@ function retainedVersion(database: DatabaseSync, libraryId: string, versionId: s
   if (digest?.success !== true) return undefined;
   const { workbookDigest } = digest.data;
   return { libraryId, versionId, workbookDigest, selected: parsed.data.selectedVersionId === versionId,
-    workbook: readVersionWorkbook(database, libraryId, workbookDigest) };
+    ...readVersionWorkbook(database, libraryId, workbookDigest) };
 }
 
 type RetainedVersion = NonNullable<ReturnType<typeof retainedVersion>>;
@@ -76,18 +76,19 @@ export function collectRunWorkbookVersions(database: DatabaseSync) {
 
 function insertRunWorkbookVersions(database: DatabaseSync, versions: readonly [string, RetainedVersion][]) {
   const insert = database.prepare("INSERT INTO workbook_run_versions(id,payload_json) VALUES (?,?)");
-  for (const [id, { selected, libraryId, versionId, workbookDigest }] of versions) {
+  const restorePayload = database.prepare("INSERT INTO workbook_payloads(digest,payload_json) VALUES (?,?) ON CONFLICT(digest) DO NOTHING");
+  for (const [id, { selected, libraryId, versionId, workbookDigest, json }] of versions) {
     const library = LibraryRow.parse(database.prepare("SELECT version,payload_json FROM workbook_library WHERE id=?").get(libraryId));
     const currentDigest = z.looseObject({ workbookDigest: WorkbookDigestSchema }).parse(JSON.parse(library.payload_json)).workbookDigest;
-    const contentRevision = selected && sameSheets(database, currentDigest, workbookDigest) ? library.version : null;
+    const contentRevision = selected && sameSheets(database, libraryId, currentDigest, json) ? library.version : null;
+    restorePayload.run(workbookDigest, json);
     insert.run(id, canonicalJsonStringify(RunWorkbookVersionSchema.parse({ libraryId, versionId, workbookDigest, contentRevision })));
   }
 }
 
-function sameSheets(database: DatabaseSync, left: string, right: string) {
-  const sheets = (digest: string) => canonicalJsonStringify(z.looseObject({ sheets: z.unknown() })
-    .parse(JSON.parse(StateRow.parse(database.prepare("SELECT payload_json FROM workbook_payloads WHERE digest=?").get(digest)).payload_json)).sheets);
-  return sheets(left) === sheets(right);
+function sameSheets(database: DatabaseSync, libraryId: string, digest: string, snapshotJson: string) {
+  const sheets = (json: string) => canonicalJsonStringify(z.looseObject({ sheets: z.unknown() }).parse(JSON.parse(json)).sheets);
+  return sheets(readVersionWorkbook(database, libraryId, digest).json) === sheets(snapshotJson);
 }
 
 export function readRunWorkbookVersion(database: DatabaseSync, libraryId: string, versionId: string) {
@@ -95,7 +96,7 @@ export function readRunWorkbookVersion(database: DatabaseSync, libraryId: string
   if (row === undefined) return undefined;
   const version = RunWorkbookVersionSchema.parse(JSON.parse(StateRow.parse(row).payload_json));
   if (version.libraryId !== libraryId || version.versionId !== versionId) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  return deepFreeze({ contentRevision: version.contentRevision, workbook: readVersionWorkbook(database, libraryId, version.workbookDigest) });
+  return deepFreeze({ contentRevision: version.contentRevision, workbook: readVersionWorkbook(database, libraryId, version.workbookDigest).workbook });
 }
 
 function readVersionWorkbook(database: DatabaseSync, libraryId: string, digest: string) {
@@ -103,7 +104,7 @@ function readVersionWorkbook(database: DatabaseSync, libraryId: string, digest: 
   if (!row.success || sha256Hex(row.data.payload_json) !== digest) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
   const workbook = EditableWorkbookWireSchema.safeParse(JSON.parse(row.data.payload_json));
   if (!workbook.success || workbook.data.libraryId !== libraryId) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  return decodeEditableWorkbook(workbook.data);
+  return { workbook: decodeEditableWorkbook(workbook.data), json: row.data.payload_json };
 }
 
 export function validateRunWorkbookVersions(database: DatabaseSync): number {

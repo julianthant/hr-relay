@@ -15,6 +15,23 @@ const retryableStatuses = [403, 429];
 const secondaryLimitSeconds = 60;
 const messageLimit = 1000;
 const reportReserveMs = 30_000;
+const bugTitle = "ci / past-cap-red-files";
+const macFixesMilestone = 2;
+const macReliabilityParentId = 6845004172;
+const ticketLines = [
+  "Outcome: The integration tests reported below pass on development.",
+  "Stop when: The causes are documented and each failing file has a passing CI result after its fix.",
+  "Owned paths: The reported test files and the source modules responsible for their failures.",
+  "Branch: task/ci/past-cap-red-files",
+  "Checks: Task CI on the pushed SHA and the affected past-cap shards on development.",
+  "Skills: worker, diagnose, tdd, done-check, pr",
+  "Tier: normal",
+  "Kind: backend",
+  "Milestone: Mac fixes",
+  "Parent: #2535",
+  "Blocked by: none",
+  "Gate: none",
+];
 
 export type RunBug = { title: string; body: string };
 export type SendResult = { status: number; retryAfterSeconds?: number };
@@ -41,8 +58,8 @@ export function pastCapRunBug(input: unknown): { files: string[]; bug: RunBug } 
     const link = jobUrls[shard] === undefined ? `shard ${shard}` : `[shard ${shard}](${jobUrls[shard]})`;
     return `- ${file} (${link})${message ? `\n\n  \`\`\`\n  ${message.slice(0, messageLimit).split("\n").join("\n  ")}\n  \`\`\`` : ""}`;
   });
-  const body = [`Outcome: these tests pass on development.`, `Evidence: they failed in the past-cap run ${runUrl} on ${sha}.`, "", ...lines].join("\n");
-  return { files, bug: { title: `ci / past-cap: red files in run ${runId}`, body } };
+  const body = [`Past-cap run [${runId}](${runUrl}) on ${sha} reported these failures.`, "", ...lines].join("\n");
+  return { files, bug: { title: bugTitle, body } };
 }
 
 export function retryDelaySeconds(headers: Readonly<Record<string, string>>, nowSeconds: number): number | undefined {
@@ -68,7 +85,10 @@ export async function fileRunBug(input: {
 export function ghSend(repo: string): Send {
   return async ({ kind, issue, bug }) => {
     const path = kind === "create" ? `repos/${repo}/issues` : `repos/${repo}/issues/${issue}/comments`;
-    const fields = kind === "create" ? ["-f", `title=${bug.title}`, "-f", `body=${bug.body}`, "-f", "type=Bug"] : ["-f", `body=${bug.body}`];
+    const fields = kind === "create"
+      ? ["-f", `title=${bug.title}`, "-f", `body=${[...ticketLines, "", bug.body].join("\n")}`, "-f", "type=Bug",
+        "-F", `milestone=${macFixesMilestone}`, "-F", `parent_issue_id=${macReliabilityParentId}`]
+      : ["-f", `body=${bug.body}`];
     const run = spawnSync("gh", ["api", "--include", "-X", "POST", path, ...fields], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
     const [statusLine = "", ...lines] = run.stdout.split("\n");
     const headers = Object.fromEntries(lines.map(line => line.split(/:\s*/u)).filter(parts => parts.length === 2)
@@ -81,6 +101,8 @@ export function findOpenIssue(repo: string, title: string): number | undefined {
   const run = spawnSync("gh", ["api", "--paginate", `repos/${repo}/issues?state=open&per_page=100`,
     "--jq", ".[] | select(.pull_request | not) | [.number, .title] | @tsv"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   if (run.status !== 0) throw new Error(`Could not list open issues: ${run.stderr}`);
-  const line = run.stdout.split("\n").find(entry => entry.slice(entry.indexOf("\t") + 1) === title);
-  return line === undefined ? undefined : Number(line.slice(0, line.indexOf("\t")));
+  return run.stdout.split("\n")
+    .filter(entry => entry.slice(entry.indexOf("\t") + 1) === title)
+    .map(entry => Number(entry.slice(0, entry.indexOf("\t"))))
+    .sort((a, b) => a - b)[0];
 }

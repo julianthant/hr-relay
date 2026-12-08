@@ -641,14 +641,14 @@ describe("explain run", () => {
     assert.ok((reuse.get("searching")?.ageMs ?? 0) > 0);
   });
 
-  it("says a paused run needs Resume or Cancel, for a parent and a child alike", async () => {
+  it.each(["operator", "shutdown", "sign-out"] as const)("explains a %s pause for a parent and a child alike", async origin => {
     const run = requireTrustRun(createTrustRunReader(await seeded()), EXIT_RUN_ID);
     for (const shape of ["operation", "operation-member"] as const) {
       const paused = { ...run, envelope: { ...run.envelope, shape }, lifecycle: { state: "queued" as const },
-        pause: { state: "paused" as const, commandId: randomUUID(), requestedAt: run.createdAt, pausedAt: run.createdAt } };
+        pause: { state: "paused" as const, origin, commandId: randomUUID(), requestedAt: run.createdAt, pausedAt: run.createdAt } };
       const view = buildExplainRunView({ run: paused, checkpoints: [], writes: [], nodeIds: [], dependencies: [] });
       assert.equal(view.pause, "paused");
-      assert.match(view.nextSafeAction, /does not resume by itself.*Resume or Cancel it from Logs/u);
+      assert.match(view.nextSafeAction, origin === "operator" ? /does not resume by itself.*Resume or Cancel it from Logs/u : new RegExp(`Paused for ${origin}.*resumes eligible work at the next start, after recovery`, "u"));
       assert.doesNotMatch(view.nextSafeAction, /A worker will claim/u);
       assert.match(renderExplainRun(view), /queued \(paused\)/u);
     }
