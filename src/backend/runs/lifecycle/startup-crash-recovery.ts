@@ -11,7 +11,7 @@ import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js
 import { deriveStableUuid, lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-import { runClaim } from "../../../models/run/record.js";
+import { runClaim, type RunRecord } from "../../../models/run/record.js";
 import { hasStartupResume, requireLifecycleApplied, RunRecordService } from "./run-record-service.js";
 
 export class StartupCrashRecoveryRefusedError extends Error {
@@ -53,6 +53,11 @@ export function reconcileStoppedLogout(database: AuthorityDatabase, operation: L
 type RecoveryInput = Readonly<{ machine: RuntimeAdmission; admission: RuntimeAdmission; database: AuthorityDatabase;
   lifecycle: RunRecordService; clock: Clock; lock: RuntimeLifetimeLock }>;
 
+function compareRunId(left: RunRecord, right: RunRecord): number {
+  const leftId = left.envelope.runId, rightId = right.envelope.runId;
+  return leftId < rightId ? -1 : leftId > rightId ? 1 : 0;
+}
+
 export function reconcileStartupCrash(input: RecoveryInput): void {
   reconcileInterruptedRuns(input, input.lock);
 }
@@ -77,7 +82,9 @@ function reconcileInterruptedRuns(input: RecoveryInput, lock: RuntimeLifetimeLoc
     lock.assertHeld();
     if (machine.lifetime !== lock || admission.lifetime !== lock) throw new Error("crash-recovery-controller-mismatch");
     database.withAuthorityTransaction(repositories => {
-      const runs = workerId === undefined ? database.custody.readProfileResourceCustody().runs : database.authority.runs.listByWorker(workerId);
+      const runs = workerId === undefined
+        ? repositories.runs.listNonTerminal().toSorted(compareRunId)
+        : repositories.runs.listByWorker(workerId);
       for (const run of runs) {
         const claim = runClaim(run);
         if (claim !== undefined) {

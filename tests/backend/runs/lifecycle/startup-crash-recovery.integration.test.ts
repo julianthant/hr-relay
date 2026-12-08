@@ -211,6 +211,6 @@ it("refuses an unrelated held controller before changing any interrupted run or 
 it("preserves the source-closure error identity for composition custody retention", async () => {
   const f = await world.interruptedFixture();
   const failure = new AuthoritySourceClosureUnprovedError([new Error("synthetic unclosed reader")]);
-  vi.spyOn(f.database.custody, "readProfileResourceCustody").mockImplementationOnce(() => { throw failure; });
+  vi.spyOn(f.database, "withAuthorityTransaction").mockImplementationOnce(() => { throw failure; });
   assert.throws(() => reconcileStartupCrash({ ...f, lifecycle: f.service }), error => error === failure);
 });
