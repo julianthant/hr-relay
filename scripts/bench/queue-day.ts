@@ -124,6 +124,7 @@ async function measure(workspace: string, lockPort: number, requestedDay: string
 
           const folding = performance.now();
           const local = createOperatorProjection(options);
+          local.ingestAuthority();
           local.ingestFromTimeline();
           const coldFoldMs = performance.now() - folding;
           const day = requestedDay ?? busiestDay(local);
@@ -144,11 +145,13 @@ async function measure(workspace: string, lockPort: number, requestedDay: string
             await lanes.ready;
             const laneReadyMs = performance.now() - booting;
             const main = createOperatorProjection({ ...options, readLanes: lanes });
+            main.ingestAuthority();
             main.ingestFromTimeline();
             const reading = performance.now();
             const first = await main.requestDashboardDay(day);
             const laneBuildMs = performance.now() - reading;
-            const foldBeforeReady = first.facts.position === main.position() && laneBuildMs < coldFoldMs;
+            if (first.facts.position !== main.position()) throw new Error("queue-day-bench-authority-fold-mismatch");
+            const foldBeforeReady = laneBuildMs < coldFoldMs;
             const laneDayBuilt = first.facts.built;
 
             const stampMs: number[] = [];
