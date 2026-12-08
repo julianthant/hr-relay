@@ -1,10 +1,11 @@
+import { CURRENT_AUTHORITY_TABLES } from "../../../support/fixtures/storage/authority-table-inventory.js";
 import { AUTHORITY_DERIVED_TABLES } from "../../../../src/models/config/authority.js";
 import { encodeSavedWorkbook } from "../../../../src/models/dashboard/workbooks.js";
 import { createWorkbookLibraryRepository } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
-import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
+import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS, migrationTableNames } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { applyAuthorityMigrationsAfter } from "../../../../src/backend/storage/sqlite/authority-upgrades.js";
 import { inspectNativeAuthority, inspectNormalAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { extractedArtifactFromRow } from "../../../../src/backend/storage/sqlite/extracted-artifact-row.js";
@@ -107,7 +108,7 @@ it("upgrades populated OCR schema twelve to workbook masters without rewriting s
       '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222');
     database.exec(`PRAGMA application_id=${AUTHORITY_APPLICATION_ID}; PRAGMA user_version=12`);
     assert.equal(inspectNativeAuthority(database, 12).schemaVersion, 12);
-    assert.equal(database.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").get()?.count, 39);
+    assert.equal(database.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").get()?.count, migrationTableNames(12).length);
     assert.throws(() => inspectNormalAuthority(database), /normal-authority-schema-mismatch/u);
     const before = database.prepare('SELECT * FROM artifacts').all();
     const master = SQLITE_MIGRATIONS.find(value => value.version === 13); assert.ok(master);
@@ -116,13 +117,13 @@ it("upgrades populated OCR schema twelve to workbook masters without rewriting s
     database.exec('UPDATE database_states SET schema_version=13; PRAGMA user_version=13; COMMIT');
     assert.equal(inspectNativeAuthority(database, 13).schemaVersion, 13);
     assert.throws(() => inspectNormalAuthority(database), /normal-authority-schema-mismatch/u);
-    assert.equal(database.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").get()?.count, 42);
+    assert.equal(database.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").get()?.count, migrationTableNames(13).length);
     assert.deepEqual(database.prepare('SELECT * FROM artifacts').all(), before);
     database.exec('BEGIN EXCLUSIVE');
     applyAuthorityMigrationsAfter(database, 13, { now: '2026-11-03T00:00:00.000Z', captureFile: () => { throw new Error('no capture expected'); } });
     database.exec(`UPDATE database_states SET schema_version=${CURRENT_AUTHORITY_SCHEMA_VERSION}; PRAGMA user_version=${CURRENT_AUTHORITY_SCHEMA_VERSION}; COMMIT`);
     assert.equal(inspectNormalAuthority(database).schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
-    assert.equal(database.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").get()?.count, 57 + AUTHORITY_DERIVED_TABLES.length);
+    assert.equal(database.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").get()?.count, CURRENT_AUTHORITY_TABLES.length + AUTHORITY_DERIVED_TABLES.length);
     assert.deepEqual(database.prepare('SELECT * FROM artifacts').all(), before);
     assert.deepEqual(extractedArtifactFromRow(before[0]), stored);
     const repository = createWorkbookLibraryRepository({ database, read: work => work(), mutate: () => { throw new Error('migration-read-only-proof'); } });
