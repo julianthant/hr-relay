@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, hash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { AuthorityTableNameSchema, RUN_REFERENCES_TABLE } from "../../../models/config/authority.js";
+import type { SpanAuthorityReconciliation } from "../../../models/storage/storage-status.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { changeLogBaseline, readAuthorityChanges, validateAuthorityChanges } from "./authority-change-admission.js";
 import { currentRowKey, singletonChangeKeys, SingletonImageSchema, type ChangeEntry } from "./authority-change-log.js";
@@ -12,11 +13,13 @@ export type ReadinessFingerprint = Readonly<{ table(name: string): void; row(row
 type AuthorityImage = Parameters<typeof changeLogBaseline>[0];
 type ReadinessOperations = Readonly<{ baseline: typeof changeLogBaseline; changes: typeof readAuthorityChanges; validate: typeof validateAuthorityChanges }>;
 type ImageProof = Readonly<{ digest: string; inspection: AuthorityCopyInspection }>;
+type ReconciledSpan = Extract<SpanAuthorityReconciliation, { state: "reconciled" }>;
+type SpanInspection = Readonly<{ reconciliation: SpanAuthorityReconciliation; authorityIdentity?: Readonly<{ authorityGeneration: number; authorityContentFingerprint: string }> }>;
 type ProofScope = { operations: ReadinessOperations; captureOnly?: true; startup?: ReadinessRows; prior?: ReadinessRows; next?: ReadinessRows | null;
-  priorImage?: ImageProof; nextImage?: ImageProof; projectionInputsUnchanged?: boolean };
+  priorImage?: ImageProof; nextImage?: ImageProof; projectionInputsUnchanged?: boolean; priorSpan?: ReconciledSpan; nextSpan?: ReconciledSpan };
 
 const scope = new AsyncLocalStorage<ProofScope>();
-let retained: { token: string; rows?: ReadinessRows; image?: ImageProof } | undefined;
+let retained: { token: string; rows?: ReadinessRows; image?: ImageProof; span?: ReconciledSpan } | undefined;
 const MAX_PROOF_ROWS = 80_000;
 const MAX_SCOPED_CHANGES = 1_000;
 const SCOPED_TABLES: ReadonlySet<string> = new Set([
@@ -24,6 +27,9 @@ const SCOPED_TABLES: ReadonlySet<string> = new Set([
   "settings", "settings_snapshots", "worker_pools", "worker_slots",
 ]);
 const PROJECTION_NEUTRAL_TABLES: ReadonlySet<string> = new Set(["run_requests", "settings", "settings_snapshots"]);
+const SPAN_INPUT_TABLES = [
+  "command_audits", "commands", "deleted_runs", "run_evidence", "run_results", "run_state_facts", "runs", "write_attempts",
+] as const;
 const RowKeySchema = z.array(z.union([z.string(), z.number()]));
 const DigestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
 const RowEvidenceSchema = z.strictObject({ digest: DigestSchema, startCommand: z.boolean() });
@@ -75,11 +81,11 @@ export function withReadinessRows<T extends object>({ token, startup, ownedPath,
   inspect: () => T, accept: (report: T) => boolean): T & { proofToken?: string } {
   if (token === undefined) return withReadinessOwnedImage(ownedPath, inspect);
   const previous = retained !== undefined && retained.token === token ? retained : undefined;
-  const state: ProofScope = { operations, startup, prior: previous === undefined ? startup : previous.rows, priorImage: previous?.image };
+  const state: ProofScope = { operations, startup, prior: previous === undefined ? startup : previous.rows, priorImage: previous?.image, priorSpan: previous?.span };
   const report = scope.run(state, () => withReadinessOwnedImage(ownedPath, inspect));
   if (((state.next ?? state.nextImage) === undefined) || !accept(report)) return report;
   const proofToken = randomUUID();
-  retained = { token: proofToken, rows: state.next ?? undefined, image: state.nextImage };
+  retained = { token: proofToken, rows: state.next ?? undefined, image: state.nextImage, span: state.nextSpan };
   return { ...report, proofToken };
 }
 
@@ -115,6 +121,26 @@ export function captureStartupRows<T>(operations: ReadinessOperations, inspect: 
   return { result, rows: state.next ?? undefined };
 }
 
+function sameSpanInputs(prior: ReadinessRows | undefined, next: ReadinessRows | null | undefined): boolean {
+  if (prior === undefined || next === undefined || next === null || prior.position.schemaCookie !== next.position.schemaCookie) return false;
+  return SPAN_INPUT_TABLES.every(table => {
+    const digest = prior.content.tables.get(table);
+    return digest !== undefined && digest === next.content.tables.get(table);
+  });
+}
+
+export function inspectReadinessSpans(inspection: AuthorityCopyInspection | undefined, preserved: readonly string[] | undefined,
+  reconcile: () => SpanInspection): SpanInspection {
+  const state = scope.getStore();
+  if (state === undefined || inspection === undefined || (preserved?.length ?? 0) > 0) return reconcile();
+  const { authorityGeneration, authorityContentFingerprint } = inspection;
+  const result = state.priorSpan !== undefined && sameSpanInputs(state.prior, state.next)
+    ? { reconciliation: state.priorSpan, authorityIdentity: { authorityGeneration, authorityContentFingerprint } }
+    : reconcile();
+  if (result.reconciliation.state === "reconciled") state.nextSpan = result.reconciliation;
+  return result;
+}
+
 function readPosition(database: AuthorityImage, { baseline }: ReadinessOperations): ReadinessRows["position"] {
   const { cursor, schemaCookie, singleton } = baseline(database);
   return { cursor, schemaCookie, singleton };
@@ -137,7 +163,7 @@ function collectContent(fingerprint: ReadinessFingerprint) {
         scoped = undefined;
         fingerprint.table(table);
         if (SCOPED_TABLES.has(table) || table === "commands") scoped = { table, key: currentRowKey(AuthorityTableNameSchema.parse(table)) };
-        else if (table !== "database_states") stable = { table, digest: createHash("sha256") };
+        if (table === "commands" || (scoped === undefined && table !== "database_states")) stable = { table, digest: createHash("sha256") };
       },
       row(row: Record<string, unknown>): string {
         const encoded = fingerprint.row(row);
@@ -175,7 +201,7 @@ function validatesNewRow(entry: ChangeEntry | undefined, row: RowEvidence): bool
 }
 
 function changesCoverRows(prior: ContentProof, next: ContentProof, entries: readonly ChangeEntry[]): boolean {
-  for (const [table, digest] of prior.tables) if (digest !== next.tables.get(table)) return false;
+  for (const [table, digest] of prior.tables) if (table !== "commands" && digest !== next.tables.get(table)) return false;
   const logged = new Map(entries.map(entry => [rowId(entry.table, entry.rowKey), entry]));
   for (const [id, row] of prior.rows) {
     if (row.digest === next.rows.get(id)?.digest) continue;

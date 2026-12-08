@@ -23,7 +23,7 @@ import { backupHealthOf } from "../../../rules/storage/backup-health.js";
 import { restoreEligibilityOf, type RestoreEligibility, type RestoreEligibilityFacts } from "../../../rules/storage/restore-eligibility.js";
 import { inspectAuthorityUpgradeStatus } from "./upgrade-status.js";
 import { changeLogBaseline, readAuthorityChanges, validateAuthorityChanges } from "./authority-change-admission.js";
-import { withReadinessRows } from "./authority-readiness-rows.js";
+import { inspectReadinessSpans, withReadinessRows } from "./authority-readiness-rows.js";
 import { inspectDoctorOffThread, type AuthorityIdentityRead, type AuthorityReadIdentity, type ReadinessSnapshotRequest } from "./storage-doctor-worker.js";
 import { inspectAuthorityReadIdentityReadOnly, inspectExistingDatabaseReadOnly, inspectSpanRunAuthorityReadOnly, withDirectReaderAdmission } from "./authority-stopped-reads.js";
 import { foldedCause, spanSourceFailure, authorityIdentityOf, authorityIdentityState, inspectAuthorityIdentity, sameAuthorityIdentity, reconcileSpanAuthority, displacedAuthorityProblems, readIsolatedSpanCorpus, timelineAuthorityCorpus, inspectPreservedDirectory, assertDirectAuthorityName, STORAGE_HEALTH_CAUSE_RULES, storageHealthCauseOf, StorageDoctorObservationChangedError } from "./storage-span-reconciliation.js";
@@ -180,8 +180,8 @@ export function inspectReadinessSnapshot({ path, preserved, busyTimeoutMs, start
     const fingerprint = authorityInspection === undefined ? undefined : fingerprintForInspectedImage(inspectedImage, authorityInspection.authorityContentFingerprint);
     const readIdentity = () => inspectAuthorityIdentity(() => inspectAuthorityReadIdentityReadOnly(path, busyTimeoutMs, undefined, fingerprint));
     const initial: AuthorityIdentityRead = authorityInspection === undefined ? readIdentity() : { state: "available", identity: authorityIdentityOf(authorityInspection) };
-    const span = reconcileSpanAuthority("state.db", () => readIsolatedSpanCorpus({ path, preserved, busyTimeoutMs }, fingerprint),
-      roots => inspectSpanRunAuthorityReadOnly(path, roots, busyTimeoutMs, fingerprint));
+    const span = inspectReadinessSpans(authorityInspection, preserved, () => reconcileSpanAuthority("state.db",
+      () => readIsolatedSpanCorpus({ path, preserved, busyTimeoutMs }, fingerprint), roots => inspectSpanRunAuthorityReadOnly(path, roots, busyTimeoutMs, fingerprint)));
     const authority = authorityInspection === undefined ? { state: "degraded", cause: authorityCause } : { state: "healthy", inspection: authorityInspection };
     return { initial, final: readIdentity(), authority, spanAuthority: span.reconciliation, spanIdentity: span.authorityIdentity };
   }, report => report.authority.state === "healthy" && report.spanAuthority.state === "reconciled");

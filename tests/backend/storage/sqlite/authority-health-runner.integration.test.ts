@@ -13,6 +13,7 @@ import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/b
 import { NativeCommandAuditSchema } from "../../../../src/backend/storage/sqlite/command-record-row.js";
 import { doctorAuthorityStorage, inspectReadinessSnapshot } from "../../../../src/backend/storage/sqlite/storage-doctor.js";
 import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/workbook-library-service.js";
+import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { unexpectedWorkbookSync } from "../../../support/helpers/backend/workbook-sync.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { ProtectedSettingsNameSchema } from "../../../../src/models/config/protected-settings.js";
@@ -24,7 +25,7 @@ import { COMMAND_FIXTURES, CONFIG_SNAPSHOT, LATER, UUID_1, UUID_2, UUID_3 } from
 import { QUEUED_RUN, START_PLAN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 
 const hooks = vi.hoisted(() => ({ offThread: undefined as ((run: () => Promise<unknown>) => Promise<unknown>) | undefined, beforePresence: undefined as (() => void) | undefined, inspectImage: undefined as (() => void) | undefined,
-  rowScans: 0, referenceScans: 0, requests: [] as ReadinessSnapshotRequest[], inspectedPath: undefined as string | undefined }));
+  rowScans: 0, referenceScans: 0, spanReads: 0, requests: [] as ReadinessSnapshotRequest[], inspectedPath: undefined as string | undefined }));
 vi.mock("../../../../src/backend/storage/sqlite/authority-stored-rows.js", async importOriginal => {
   const actual = await importOriginal<typeof import("../../../../src/backend/storage/sqlite/authority-stored-rows.js")>();
   return { ...actual, assertRunReferences: (...args: Parameters<typeof actual.assertRunReferences>) => {
@@ -37,7 +38,10 @@ vi.mock("../../../../src/backend/storage/sqlite/authority-stored-rows.js", async
 });
 vi.mock("../../../../src/backend/storage/sqlite/authority-stopped-reads.js", async importOriginal => {
   const actual = await importOriginal<typeof import("../../../../src/backend/storage/sqlite/authority-stopped-reads.js")>();
-  return { ...actual, inspectExistingDatabaseReadOnly: (...[path, busy, workbook, options]: Parameters<typeof actual.inspectExistingDatabaseReadOnly>) => {
+  return { ...actual, inspectSpanRunAuthorityReadOnly: (...args: Parameters<typeof actual.inspectSpanRunAuthorityReadOnly>) => {
+    hooks.spanReads += 1;
+    return actual.inspectSpanRunAuthorityReadOnly(...args);
+  }, inspectExistingDatabaseReadOnly: (...[path, busy, workbook, options]: Parameters<typeof actual.inspectExistingDatabaseReadOnly>) => {
     hooks.inspectImage?.();
     return actual.inspectExistingDatabaseReadOnly(path, busy, workbook, {
       ...options, onInspectedImage(location) { hooks.inspectedPath = location; options?.onInspectedImage?.(location); },
@@ -66,7 +70,7 @@ const cleanups: (() => void | Promise<void>)[] = [];
 
 afterEach(async () => {
   hooks.offThread = undefined; hooks.beforePresence = undefined; hooks.inspectImage = undefined; hooks.rowScans = 0; hooks.referenceScans = 0;
-  hooks.requests = []; hooks.inspectedPath = undefined;
+  hooks.spanReads = 0; hooks.requests = []; hooks.inspectedPath = undefined;
   for (const cleanup of cleanups.reverse()) await cleanup();
   cleanups.length = 0;
 });
@@ -86,6 +90,16 @@ function lastRequest() {
   const request = hooks.requests.at(-1);
   assert.ok(request !== undefined, "readiness sent no worker request");
   return request;
+}
+
+function preserveAuthority(f: Awaited<ReturnType<typeof fixture>>) {
+  const suspects = join(f.root, "backups", "suspects");
+  mkdirSync(suspects, { recursive: true, mode: 0o700 });
+  const suspect = join(suspects, `suspect-${"2".repeat(17)}-${UUID_1}.sqlite`);
+  using live = new DatabaseSync(f.options.authorityPath, { readOnly: true });
+  live.exec(`VACUUM INTO '${suspect}'`);
+  chmodSync(suspect, 0o600);
+  return suspect;
 }
 
 describe("credential presence doctor", () => {
@@ -199,12 +213,7 @@ describe("live readiness with an attached owner", () => {
 
   it("hands the worker only private copies that stay on disk until the worker replies", async () => {
     const f = await fixture();
-    const suspects = join(f.root, "backups", "suspects");
-    mkdirSync(suspects, { recursive: true, mode: 0o700 });
-    const suspect = join(suspects, `suspect-${"2".repeat(17)}-${UUID_1}.sqlite`);
-    const live = new DatabaseSync(f.options.authorityPath, { readOnly: true });
-    try { live.exec(`VACUUM INTO '${suspect}'`); } finally { live.close(); }
-    chmodSync(suspect, 0o600);
+    const suspect = preserveAuthority(f);
     const seen: { path: string; atStart: boolean; atReply: boolean }[] = [];
     hooks.offThread = async run => {
       const request = hooks.requests.at(-1);
@@ -392,9 +401,16 @@ describe("readiness through the owner's startup image proof", () => {
 
     f.database.authority.startPlans.create(START_PLAN);
     hooks.referenceScans = 0;
+    hooks.spanReads = 0;
     const planned = await runner.run(CONTEXT);
     assert.equal(planned.state, "healthy", planned.summary);
     assert.equal(hooks.referenceScans, 0, `Start planning made ${hooks.referenceScans} complete reference scans`);
+    assert.equal(hooks.spanReads, 0);
+
+    preserveAuthority(f);
+    const preserved = await runner.run(CONTEXT);
+    assert.equal(preserved.state, "healthy", preserved.summary);
+    assert.equal(hooks.spanReads, 1);
 
     using raw = new DatabaseSync(f.options.authorityPath, { timeout: 1_000 });
     raw.exec("BEGIN IMMEDIATE");
@@ -410,7 +426,7 @@ describe("readiness through the owner's startup image proof", () => {
     assert.equal(hooks.referenceScans, 1, `unlogged reference resulted in ${hooks.referenceScans} complete reference scans`);
   });
 
-  it("validates a changed search projection and still refuses an invalid indexed row", async () => {
+  it.each(["indexed row", "span input"] as const)("validates a changed projection and refuses a malformed %s", async damage => {
     const f = await fixture();
     f.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     const { enqueuedAt, buildId: _buildId, ...identity } = QUEUED_RUN.envelope;
@@ -428,15 +444,19 @@ describe("readiness through the owner's startup image proof", () => {
     assert.equal(raw.prepare("UPDATE run_search SET updated_at=? WHERE run_id=?").run(LATER, identity.runId).changes, 1);
     hooks.rowScans = 0;
     hooks.referenceScans = 0;
+    hooks.spanReads = 0;
     const refreshed = await runner.run(CONTEXT);
     assert.equal(refreshed.state, "healthy", refreshed.summary);
     assert.equal(hooks.rowScans, 0);
     assert.equal(hooks.referenceScans, 1);
+    assert.equal(hooks.spanReads, 0);
 
-    assert.equal(raw.prepare("UPDATE run_search SET state='invalid' WHERE run_id=?").run(identity.runId).changes, 1);
+    if (damage === "indexed row") assert.equal(raw.prepare("UPDATE run_search SET state='invalid' WHERE run_id=?").run(identity.runId).changes, 1);
+    else assert.equal(f.database.authority.runs.enqueue(runRecordOf({ seed: 12 })).state, "inserted");
     const refused = await runner.run(CONTEXT);
     assert.equal(refused.state, "unhealthy");
-    assert.match(refused.summary, /authority database is degraded/u);
+    assert.equal(hooks.spanReads, 1);
+    assert.match(refused.summary, damage === "indexed row" ? /authority database is degraded/u : /span authority is degraded/u);
   });
 
   it.each(["logged", "unlogged"] as const)("refuses a %s malformed command after a healthy pass and succeeds after repair", async mode => {
