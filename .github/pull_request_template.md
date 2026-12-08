@@ -6,7 +6,6 @@ Package ID / linked brief or issue:
 
 ## Verification
 
-- [ ] `npm run test:pc`
 - [ ] Typecheck and lint
 - [ ] Manifest and store catalog checks
 - [ ] Unit, integration and architecture CI checks

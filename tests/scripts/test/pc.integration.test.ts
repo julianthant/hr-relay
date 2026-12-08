@@ -1,44 +1,80 @@
-import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { expect, it } from "vitest";
+import { dirname, join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { pcResultSchema, runPc, type PcHost } from "../../../scripts/test/pc.js";
 
-it("writes a monotonic PC run duration when the wall clock moves backward", () => {
-  const root = mkdtempSync(join(tmpdir(), "relay-pc-clock-"));
-  try {
-    const nodeModules = join(root, "node_modules");
-    mkdirSync(join(nodeModules, "vitest"), { recursive: true });
-    for (const pkg of ["tsx", "zod", "esbuild"]) symlinkSync(resolve("node_modules", pkg), join(nodeModules, pkg), "junction");
-    for (const file of ["scripts/test/pc.ts", "scripts/test/ci-files.ts", "scripts/test/scope-files.ts", "scripts/test/pc-source.ts",
-      "src/rules/time/clock.ts", "src/rules/identity/ids.ts"]) {
-      const target = join(root, file);
-      mkdirSync(dirname(target), { recursive: true });
-      copyFileSync(file, target);
-    }
-    writeFileSync(join(root, "package.json"), '{"type":"module"}');
-    writeFileSync(join(nodeModules, "vitest/vitest.mjs"), `
-      import { writeFileSync } from "node:fs";
-      const destination = process.argv.find(arg => arg.startsWith("--json=")).slice(7);
-      writeFileSync(destination, "[]");
-    `);
-    writeFileSync(join(root, "wall-clock.mjs"), `
-      let wall = 1793683200000;
-      Date.now = () => (wall -= 60000);
-    `);
-    execFileSync("git", ["init", "--quiet"], { cwd: root });
-    const result = spawnSync(process.execPath, ["--import", "tsx", "--import", "./wall-clock.mjs", "scripts/test/pc.ts"],
-      { cwd: root, env: { ...process.env, RELAY_TEST_HOST: "fixture.invalid" }, encoding: "utf8" });
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toContain("no portable affected files");
-    const receipts = join(root, ".work/test-pc");
-    const [run] = readdirSync(receipts);
-    const receipt: unknown = JSON.parse(readFileSync(join(receipts, run, "result.json"), "utf8"));
-    const numericDuration: unknown = expect.any(Number);
-    expect(receipt).toMatchObject({ exitCode: 0, files: [], durationMs: numericDuration });
-    if (!receipt || typeof receipt !== "object" || !("durationMs" in receipt)) throw new Error("Missing PC receipt duration");
-    expect(receipt.durationMs).toBeGreaterThanOrEqual(0);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+const green = "tests/models/a.test.ts";
+const red = "tests/backend/b.integration.test.ts";
+const roots: string[] = [];
+afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+
+function fixture() {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "relay-pc-run-")));
+  roots.push(base);
+  const root = join(base, "checkout");
+  const workflow = join(root, ".github/workflows/checks.yml");
+  mkdirSync(dirname(workflow), { recursive: true });
+  writeFileSync(workflow, 'env:\n  RELAY_TEST_RAM_MB: "2048"\n  RELAY_TEST_TIME_SCALE: "2.5"\n');
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  git("init", "--quiet");
+  git("add", ".");
+  git("-c", "user.name=PC fixture", "-c", "user.email=pc@example.invalid", "commit", "--quiet", "-m", "base");
+  const commands: string[][] = [];
+  const resultFile = join(base, "result.json");
+  const host: PcHost = {
+    root, resultFile, tempParent: base, env: {},
+    run: async (program, args) => {
+      commands.push([program, ...args]);
+      const listing = args.find(arg => arg.startsWith("--json="))?.slice("--json=".length);
+      if (listing) writeFileSync(listing, JSON.stringify([green, red].map(file => ({ file: join(root, file) }))));
+      const report = args.find(arg => arg.startsWith("--outputFile.json="))?.slice("--outputFile.json=".length);
+      if (!report) return 0;
+      const ran = [green, red].filter(file => args.includes(file));
+      writeFileSync(report, JSON.stringify({ testResults: ran.map(file => ({
+        name: join(root, file), status: file === red ? "failed" : "passed", message: "",
+        assertionResults: [{ failureMessages: file === red ? [`Error: boom in ${root}\n    at ${root}/x.ts:1:1`] : [] }],
+      })) }));
+      return ran.includes(red) ? 1 : 0;
+    },
+  };
+  return { host, commands, sha: git("rev-parse", "HEAD"), read: () => pcResultSchema.parse(JSON.parse(readFileSync(resultFile, "utf8"))) };
+}
+
+describe("full-suite run command", () => {
+  it("writes a strict result listing each red file with its first error", async () => {
+    const f = fixture();
+    await expect(runPc(["--sha", f.sha], f.host)).resolves.toBe(1);
+    expect(f.read()).toMatchObject({ sha: f.sha, counts: { files: 2, passed: 1, failed: 1 }, files: [
+      { path: red, status: "fail", error: "Error: boom in <root>\n    at <root>/x.ts:1:1" },
+      { path: green, status: "pass", error: null, fingerprint: null },
+    ] });
+  });
+
+  it("reruns only the named files at the same SHA with the same result schema", async () => {
+    const f = fixture();
+    await expect(runPc(["--sha", f.sha, "--files", green], f.host)).resolves.toBe(0);
+    expect(f.read()).toMatchObject({ sha: f.sha, counts: { files: 1, passed: 1, failed: 0 } });
+    expect(f.commands.at(-1)).toContain(green);
+    expect(f.commands.at(-1)).not.toContain(red);
+  });
+
+  it("refuses a HEAD that differs from --sha before running anything", async () => {
+    const f = fixture();
+    await expect(runPc(["--sha", "0".repeat(40)], f.host)).resolves.toBe(2);
+    expect(f.commands).toEqual([]);
+    expect(existsSync(join(dirname(f.host.root), "result.json"))).toBe(false);
+  });
+
+  it.each([[[]], [["--sha", "abc"]], [["--files", green]]])("reports could-not-run for arguments %j", async argv => {
+    const f = fixture();
+    await expect(runPc(argv, f.host)).resolves.toBe(2);
+    expect(f.commands).toEqual([]);
+  });
+
+  it("reports could-not-run when preparation fails", async () => {
+    const f = fixture();
+    await expect(runPc(["--sha", f.sha], { ...f.host, run: async () => 1 })).resolves.toBe(2);
+  });
 });

@@ -74,7 +74,6 @@ const ComputedReaderBulkTargetSchema = z.strictObject({
   reason: z.string().min(1),
 });
 
-/** Worker spawn mechanics are not settings or provider bindings. */
 const WorkerProcessMechanicsTargetsSchema = z.strictObject({
   kind: z.literal("closed-process-mechanics"),
   exact: z.array(z.enum(WORKER_PROCESS_MECHANIC_KEYS)).length(WORKER_PROCESS_MECHANIC_KEYS.length),
@@ -112,7 +111,6 @@ const SECRET_ENVIRONMENT_SPECS = [
   { key: "HRAUTO_ACTIVITY_PERSON_PSEUDONYM_KEY_GENERATION", classification: "non-secret-config" },
 ] as const;
 
-/** Retired canary names stay refused by name; their home is `config/test-data.local.json`. */
 const TEST_TARGET_SECRET_ENVIRONMENT_KEY_SET: ReadonlySet<string> = new Set(
   RETIRED_TEST_TARGET_ENVIRONMENT_KEYS,
 );
@@ -128,7 +126,7 @@ const SINGULAR_PROVIDER_MODEL_ENVIRONMENT_KEYS = [
 
 const TEST_ONLY_ENVIRONMENT_KEYS = [
   "TZ", "NODE_OPTIONS", "RELAY_TEST_KEYCHAIN", "RELAY_TEST_NATIVE", "RELAY_TEST_TIME_SCALE", "RELAY_TEST_PROCESS_IMPORT",
-  "RELAY_TEST_HOST",
+  "FLEET_RESULT_FILE",
   "TMPDIR", "TMP", "TEMP", "KEEP_TEST_TMP",
 ] as const;
 
@@ -149,12 +147,11 @@ const INERT_RETIRED_ENVIRONMENT_KEYS = [
   "PLAYWRIGHT_BROWSERS_PATH", "SEPARATIONS_ROSTER_URL",
 ] as const;
 
-/** Names whose values moved to settings/protected authority and now refuse boot. */
 export const RETIRED_ENVIRONMENT_KEYS = deepFreeze(
   [...MIGRATED_SETTINGS_ENVIRONMENT_KEYS],
 );
 
-const DOCUMENTED_ENVIRONMENT_KEYS: ReadonlySet<string> = new Set(["RELAY_TEST_HOST"]);
+const DOCUMENTED_ENVIRONMENT_KEYS: ReadonlySet<string> = new Set(["FLEET_RESULT_FILE"]);
 
 const TEST_ONLY_ENVIRONMENT_OWNERS = {
   NODE_OPTIONS: ["tests/support/duo-ceremony-setup.ts", "tests/support/helpers/credential-keychain-fake.ts"],
@@ -162,7 +159,7 @@ const TEST_ONLY_ENVIRONMENT_OWNERS = {
   RELAY_TEST_NATIVE: ["vitest.config.ts", "tests/architecture/tooling/guard-manifest.test.ts"],
   RELAY_TEST_TIME_SCALE: ["tests/support/time-scale.ts"],
   RELAY_TEST_PROCESS_IMPORT: ["tests/support/compiled-process.ts", "tests/support/compiled-process-setup.ts"],
-  RELAY_TEST_HOST: ["scripts/test/pc.ts"],
+  FLEET_RESULT_FILE: ["scripts/test/pc.ts"],
   TMPDIR: [
     "tests/support/private-temp-setup.ts",
     "tests/backend/app/composition/dashboard/compose.public-profile-shell.integration.test.ts",
@@ -233,8 +230,6 @@ export const RUNTIME_ENVIRONMENT_EXACT = deepFreeze(RuntimeEnvironmentExactSpecS
     documented: false,
   },
   {
-    // The host's primary display, published once per process tree by the
-    // composition that first resolves config and inherited by every child.
     key: HOST_PRIMARY_DISPLAY_ENV,
     classification: "non-secret-config",
     disposition: "active",
@@ -275,14 +270,13 @@ export const EXACT_ENVIRONMENT_READER_OWNERS = deepFreeze(ExactEnvironmentReader
   { key: "ProgramFiles", paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER] },
   { key: "ProgramFiles(x86)", paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER] },
   { key: "LOCALAPPDATA", paths: ["src/models/config/secrets.ts"] },
-  // relay-start.ts runs under plain Node before any build, so it reads the profile itself; a test holds its port equal to the owner's.
   { key: RUNTIME_PROFILE_ENV, paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER, "scripts/dev/relay-start.ts"] },
   { key: DISPOSABLE_PROFILE_WORKSPACE_ENV, paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER] },
   { key: PREVIEW_RUNTIME_ENV, paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER] },
   { key: DEVELOPMENT_DEBUG_MIRROR_ENV, paths: ["src/models/config/secrets.ts"] },
   { key: "SystemRoot", paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER] },
   { key: PARENT_BUILD_ID_ENV, paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER] },
-  { key: "RELAY_TEST_HOST", paths: ["scripts/test/pc.ts"] },
+  { key: "FLEET_RESULT_FILE", paths: ["scripts/test/pc.ts"] },
   { key: "RELAY_TEST_NATIVE", paths: ["vitest.config.ts"] },
 ]));
 
@@ -328,8 +322,7 @@ export const COMPUTED_ENVIRONMENT_READERS = deepFreeze(ComputedEnvironmentReader
   computedReader({ path: "src/models/config/secrets.ts", enclosingSymbol: "hostAwareResolutionEnvironment", accessKind: "bulk", occurrenceCount: 2, expressionFingerprint: "a7f05948ce91ea69218acec2e51b3c4f2783ab3c908b4330831213b1f2b7c007", classification: "target-accessor", targets: { kind: "closed-targets", exact: [HOST_PRIMARY_DISPLAY_ENV], families: [] } }),
   computedReader({ path: "scripts/dev/dashboard.ts", enclosingSymbol: "runDevDashboard", accessKind: "bulk", occurrenceCount: 1, expressionFingerprint: "e4db44daa6ead5a1e592c02fa32cfe50b23a07fb388949c32664a0ea298f82ea", classification: "target-bootstrap", targets: { kind: "bulk-pass-through", boundary: "dashboard-child-processes", reason: "the dashboard launcher forwards its inherited environment plus one owned nonce to the two same-runtime child processes" } }),
   computedReader({ path: "vite.dashboard.config.ts", enclosingSymbol: "<module>", accessKind: "unresolved", occurrenceCount: 1, expressionFingerprint: "5c77e74cb49d532097f685ae27e9a8029afb783349dbaff9f709b90a7cece316", classification: "target-bootstrap", targets: { kind: "closed-targets", exact: ["HRAUTO_DASHBOARD_LAUNCH_NONCE"], families: [] } }),
-  computedReader({ path: "scripts/test/pc.ts", enclosingSymbol: "mac", accessKind: "bulk", occurrenceCount: 1, expressionFingerprint: "e4db44daa6ead5a1e592c02fa32cfe50b23a07fb388949c32664a0ea298f82ea", classification: "test-only", targets: { kind: "bulk-pass-through", boundary: "test-command-child", reason: "the PC Vitest listing passes the inherited environment with RELAY_TEST_NATIVE set" } }),
-  computedReader({ path: "scripts/test/pc.ts", enclosingSymbol: "remote", accessKind: "bulk", occurrenceCount: 1, expressionFingerprint: "e4db44daa6ead5a1e592c02fa32cfe50b23a07fb388949c32664a0ea298f82ea", classification: "test-only", targets: { kind: "bulk-pass-through", boundary: "test-command-child", reason: "the PC remote Vitest run passes the inherited environment with RELAY_TEST_NATIVE set" } }),
+  computedReader({ path: "scripts/test/pc.ts", enclosingSymbol: "<module>", accessKind: "bulk", occurrenceCount: 1, expressionFingerprint: "e4db44daa6ead5a1e592c02fa32cfe50b23a07fb388949c32664a0ea298f82ea", classification: "test-only", targets: { kind: "bulk-pass-through", boundary: "test-command-child", reason: "the full-suite runner passes the inherited environment to its install, build and Vitest children" } }),
 ]));
 
 export const RuntimeEnvironmentRegistrySchema = z.strictObject({
