@@ -35,7 +35,7 @@ import { SpanAuthorityReadSnapshotSchema, SpanAuthorityRunResolutionSchema, Span
 import { readIntPragma, inspectionTableNames, readMetaRow } from "./authority-connection.js";
 import type { AuthorityDatabase } from "./authority-database.js";
 import { AuthoritySchemaVersionError } from "./authority-errors.js";
-import { inspectNativeAuthority, inspectOpenDatabase, authorityContentFingerprint, assertPublishedAssistantNumbering, assertNativeSchema } from "./authority-inspection.js";
+import { inspectNativeAuthority, inspectOpenDatabase, authorityContentFingerprint, assertPublishedAssistantNumbering, assertNativeSchema, type StartupInspectionProof } from "./authority-inspection.js";
 import { inspectionRunReader, readRunPages } from "./authority-run-evidence.js";
 import { readAuthorityUpgradeRecords } from "./authority-upgrades.js";
 
@@ -93,11 +93,11 @@ export function requireStoppedUpgradeSource(admission: RuntimeAdmission, path: s
   assertOfflineMaintenanceForProcessRoot(operation, processLockRoot);
 }
 
-export function inspectExistingDatabaseReadOnly(path: string, busyTimeoutMs: number, workbookPayloads = true, onInspectedImage?: (location: string) => void): AuthorityCopyInspection {
+export function inspectExistingDatabaseReadOnly(path: string, busyTimeoutMs: number, workbookPayloads = true,
+  { onInspectedImage, startupProof }: Readonly<{ onInspectedImage?: (location: string) => void; startupProof?: StartupInspectionProof }> = {}): AuthorityCopyInspection {
   const parsedPath = z.string().min(1).parse(path);
-  if (!existsSync(parsedPath) || statSync(parsedPath).size === 0) {
+  if (!existsSync(parsedPath) || statSync(parsedPath).size === 0)
     throw new Error(`authority database ${parsedPath} is missing or empty`);
-  }
   const snapshotCopy = createReadonlyAuthoritySnapshot(parsedPath);
   let database: DatabaseSync;
   try {
@@ -120,7 +120,7 @@ export function inspectExistingDatabaseReadOnly(path: string, busyTimeoutMs: num
     database.exec("PRAGMA query_only = ON");
     database.exec("BEGIN");
     transactionOpen = true;
-    const inspection = inspectOpenDatabase(database, false, workbookPayloads);
+    const inspection = inspectOpenDatabase(database, false, workbookPayloads, startupProof);
     database.exec("COMMIT");
     transactionOpen = false;
     const location = database.location(); if (location !== null) onInspectedImage?.(location);

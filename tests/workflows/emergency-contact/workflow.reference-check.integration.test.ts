@@ -8,7 +8,6 @@ import { createEmergencyContactReferenceWorld } from "../../support/helpers/back
 const world = createEmergencyContactReferenceWorld();
 afterEach(world.cleanup);
 const AVERY = "10800000", BLAKE = "10800001";
-/** A name no fixture carries, so finding it anywhere in a run proves a row value leaked. */
 const ROW_ONLY_NAME = "Zebedee Quillfeather";
 const BOTH = { name: "Fall roster", sheet: "Hires", fields: ["eid", "fullName"], rows: [[AVERY, "Avery Example"], [BLAKE, "Blake Example"]] };
 const AVERY_ONLY = { name: "Badge list", sheet: "Issued", fields: ["eid"], rows: [[AVERY]] };
@@ -110,9 +109,10 @@ describe("Emergency Contact reference spreadsheet check", () => {
     assert.ok(filing?.lifecycle.state === "parked-gate");
     const rows = readQueueRecordMembers(f.database.authority, f.canonical.lifecycle, parent,
       f.database.authority.runs.listChildren(parent.envelope.runId), f.resolve);
-    const row = rows?.members.find(row => row.target.runId === filing.envelope.runId);
-    assert.equal(row?.status, "awaiting-approval");
-    assert.equal(row.target.section, "logs");
+    const row = rows?.members.find(row => row.target.runId === member.envelope.runId);
+    assert.ok(row?.kind === "record" && row.filing);
+    assert.equal(row.filing.state, "review");
+    assert.deepEqual([row.filing.current.runId, row.filing.current.status, row.filing.current.section], [filing.envelope.runId, "awaiting-approval", "logs"]);
     assert.match(f.card(filing).context ?? "", /Not in Issued/u);
     assert.equal(f.continueAnyway(filing).state, "applied");
     const settled = await f.execute();

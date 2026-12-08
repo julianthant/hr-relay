@@ -15,7 +15,7 @@ import { UCPATH_PENDING_CONTACT_RECIPES as recipes } from "../../../../../src/ba
 
 const input = UcpathEmergencyContactInputSchema.parse(fixture.input);
 assert.ok(input.contact.address.kind === "explicit");
-input.contact.address.fields.country = null;
+input.contact.address.fields.country = "United States";
 const backgroundStyle = `<style id="fixture-background">
   @keyframes fixture-background { to { transform: translateX(600px); } }
   button, a, input[type=checkbox] { animation: fixture-background 10s linear infinite; }

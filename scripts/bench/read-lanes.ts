@@ -14,6 +14,7 @@ import { WorkflowIdSchema } from "../../src/rules/identity/ids.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { G4LogRunSchema, readG4LogPush, type G4LogPushRequest } from "./read-lanes-log-push.js";
 import { G4ProbeSchema, serveG4 } from "./read-lanes-g4-backend.js";
+import { armG4QueueClick, readG4QueueClick } from "./read-lanes-queue-ready.js";
 
 const READY_LIMIT_MS = 5_000;
 const ADDED_RSS_LIMIT_BYTES = 350 * 1024 * 1024;
@@ -132,20 +133,15 @@ const percentile = (values: readonly number[], fraction: number) => {
 };
 
 async function admitG4Copy(profile: CopyProfile, workspace: string) {
-  const [{ acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { openReadOnlyDatabase }, { AuthorityDatabase },
-    { createCredentialStore }, { resolveConfigWithProvenance }, { hostConfigFacts }, { hostAwareResolutionEnvironment },
-    { probePrimaryDisplay }, { readBootSettings }, { LOCAL_OPERATOR_ACTOR_ID }] = await Promise.all([
+  const [{ acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { openReadOnlyDatabase },
+    { hostConfigFacts }, { hostAwareResolutionEnvironment }, { probePrimaryDisplay }, { rebaseCloneSettings }] = await Promise.all([
     import("../../src/backend/storage/admission/lifetime-lock.js"),
     import("../../src/backend/storage/admission/bootstrap-admission.js"),
     import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js"),
-    import("../../src/backend/storage/sqlite/authority-database.js"),
-    import("../../src/backend/storage/configuration/credential-store.js"),
-    import("../../src/backend/app/config/resolve.js"),
     import("../../src/models/config/host-display.js"),
     import("../../src/models/config/secrets.js"),
     import("../../src/backend/app/host/primary-display.js"),
-    import("../../src/backend/runtime/settings/settings-runtime.js"),
-    import("../../src/rules/identity/ids.js"),
+    import("../verify/disposable-clone-settings.js"),
   ]);
   const lock = await acquireRuntimeLifetimeLock(runtimeProfiles[profile].lockPort);
   try {
@@ -171,23 +167,7 @@ async function admitG4Copy(profile: CopyProfile, workspace: string) {
             throw new Error("read-lanes-g4-copy-has-active-runs");
           }
         } finally { database.close(); }
-        const credentials = createCredentialStore({ admission: person, stateRoot: person.stateRoot });
-        const authority = AuthorityDatabase.open(person, { path, busyTimeoutMs: 5000, migrationOwner: "read-lanes-bench" },
-          systemClock, undefined, undefined, undefined, credentials);
-        try {
-          const host = hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay));
-          authority.withAuthorityTransaction(repositories => {
-            const saved = readBootSettings(repositories);
-            if (repositories.runtimeConfig.get() === undefined) throw new Error("read-lanes-g4-active-settings-required");
-            const resolved = resolveConfigWithProvenance(saved.settings, host, systemClock, { stateRoot: person.stateRoot, artifactRoot: person.artifactRoot });
-            const { config, fingerprint, provenance, preferences, preferencesFingerprint } = resolved;
-            const configSnapshotId = randomUUID(), at = systemClock.now().toISOString();
-            repositories.configSnapshots.insert({ configSnapshotId, revision: saved.revision, config, fingerprint, provenance, preferences,
-              preferencesFingerprint, capturedAt: at, capturedBy: LOCAL_OPERATOR_ACTOR_ID });
-            repositories.runtimeConfig.activate({ settingsRevision: saved.revision, settingsFingerprint: saved.settingsFingerprint,
-              configSnapshotId, configFingerprint: fingerprint, activatedAt: at });
-          });
-        } finally { authority.close(); }
+        rebaseCloneSettings({ person, workspace, host: hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay)), owner: "read-lanes-g4" });
         return row.profileId;
       } finally { person.release(); }
     } finally { machine.release(); }
@@ -327,18 +307,7 @@ async function measureG4(shape: Shape, profile: CopyProfile, workspace: string,
         }
         const label = new Intl.DateTimeFormat("en-US", { dateStyle: "full", timeZone: "UTC" }).format(new Date(`${day}T00:00:00Z`));
         const cell = calendar.getByRole("button", { name: new RegExp(label, "u") });
-        await cell.evaluate((node, timeout) => {
-          Reflect.deleteProperty(window, "relayG4Click");
-          const started = Promise.withResolvers<void>();
-          Reflect.set(window, "relayG4WorkStart", started.promise);
-          const deadline = setTimeout(() => { started.reject(new Error("read-lanes-g4-pointerup-timeout")); }, timeout);
-          void started.promise.catch(() => undefined);
-          node.addEventListener("pointerup", () => {
-            clearTimeout(deadline);
-            Reflect.set(window, "relayG4Click", performance.timeOrigin + performance.now());
-            started.resolve();
-          }, { once: true });
-        }, G4_TIMEOUT_MS);
+        await cell.evaluate(armG4QueueClick, { day, readySelector: readyQueueRow, timeout: G4_TIMEOUT_MS });
         return async () => {
           const stream = queue.waitForResponse(response => {
             const url = new URL(response.url());
@@ -348,13 +317,7 @@ async function measureG4(shape: Shape, profile: CopyProfile, workspace: string,
           if (!(await stream).ok()) throw new Error("read-lanes-g4-queue-stream-http");
           await queue.waitForURL(url => url.searchParams.get("day") === day);
           await queue.locator(readyQueueRow).first().waitFor();
-          const span = await queue.evaluate(async () => {
-            const start: unknown = Reflect.get(window, "relayG4Click");
-            if (typeof start !== "number") throw new Error("read-lanes-g4-click-missing");
-            await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-            return { start, end: performance.timeOrigin + performance.now() };
-          });
-          return span;
+          return queue.evaluate(readG4QueueClick);
         };
       }
 

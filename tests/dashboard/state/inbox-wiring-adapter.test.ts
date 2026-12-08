@@ -44,13 +44,11 @@ function commandRow(sourceKind: "command-refused" | "command-unknown" | "bulk-in
   return NotificationWireSchema.parse({ kind: "command", notificationId: id, actorId: "local-operator", channel: "ping", count: 1, publicationId: "c".repeat(64), severity: sourceKind === "command-unknown" ? "error" : "warning", title: "Command notice", summary: "Served summary.", state: "unread", readState: "unread", revision: 1, occurredAt: now, priority: true,
     context: { state: "available", subject: "Exact subject", workflow: "Person Lookup" }, sourceEvent: { state: "available", kind: sourceKind }, link, ...overrides });
 }
-/** What the server resolves for a row's link, as `GET /notifications/{id}/target` would. */
 function targetOf(notification: NotificationWire, refused = false): NotificationTarget {
   if (refused || notification.kind !== "notification" || notification.link === undefined) return { kind: "refused", reason: "run-unavailable" };
   return NotificationTargetSchema.parse(notification.link.kind === "storage" ? { kind: "storage" } : { ...notification.link, day: "2026-08-03" });
 }
 function publication(notification: NotificationWire, n = 1, listed: NotificationWire = notification, target: NotificationTarget = targetOf(notification)): NotificationArrival {
-  // The harness stamps the cursor of the snapshot the stream holds when it delivers the arrival.
   return { publication: NotificationPublicationWireSchema.parse({ sourceId: String(n).repeat(64), actorId: notification.actorId, durable: "created", notification }), listed, target };
 }
 const ERROR = WireErrorSchema.parse({ state: "error", code: "DASHBOARD_READ_FAILED", message: "Relay could not load this.", retryable: true });
@@ -79,12 +77,10 @@ async function harness(enabled = true, initiallyFailed = false, statusDelivered 
       await postWait;
       const target = command.target;
       if (command.type === "notification-clear" && "members" in target) {
-        // As the server does: every named row clears, or none does.
         const cleared = rows.filter(item => item.kind !== "backfill-gap" && target.members.some(member => member.notificationId === item.notificationId && Number(member.expectedVersion) === Number(item.revision)));
-        if (refuseClear || cleared.length !== target.members.length || cleared.some(item => item.kind !== "backfill-gap" && item.standing === true)) {
+        if (refuseClear || cleared.length !== target.members.length || cleared.some(item => item.kind === "command" && item.standing === true)) {
           return Response.json({ state: "rejected", commandId: command.commandId, code: "policy-refused", message: "This notice still waits on you." });
         }
-        // A repeat committed after the clear folds each row back in as unread news.
         rows = rows.flatMap(item => !cleared.includes(item) ? [item] : repeatClear && item.kind !== "backfill-gap"
           ? [NotificationWireSchema.parse({ ...item, revision: item.revision + 2, readState: "unread", state: "unread" })] : []);
         return Response.json({ state: "applied", commandId: command.commandId, affectedTargets: cleared.map(item => ({ family: "notification", notificationId: item.notificationId })),
@@ -104,7 +100,6 @@ async function harness(enabled = true, initiallyFailed = false, statusDelivered 
     throw new Error(`unexpected ${path}`);
   } });
   const epoch = { client, bootstrap: FIXTURE_BOOTSTRAP }, dayRequest = {};
-  // The day the stream holds carries the inbox rows; the status row arrives on the same stream.
   const store = createRowStore();
   const status = (value: Extract<StreamRow, { model: "notification-status" }>["value"]) =>
     act(async () => { store.apply([{ model: "notification-status", key: ActorIdSchema.parse("local-operator"), value }]); });
@@ -130,16 +125,13 @@ async function harness(enabled = true, initiallyFailed = false, statusDelivered 
   root = createRoot(document.createElement("div"));
   const render = async (served = enabled, currentBinding = binding, currentClient = client) => { activeScope = currentBinding.scope; await act(async () => { deliverList(); root?.render(createElement(Probe, { served, currentBinding, currentClient })); await new Promise(resolve => setTimeout(resolve, 0)); }); };
   await render();
-  /** Deliver pending list rows before a publication queued behind them. */
   const publishers = () => listeners.map(listener => (arrival: NotificationArrival) => {
     deliverList();
     store.applyNotification(arrival.listed);
     listener(arrival);
   });
   return { client, binding, requests, commands, get listeners() { return publishers(); }, render, status, get refreshes() { return refreshes; }, get value() { assert(value); return value; },
-    /** The rows the server serves, and the day the stream next delivers. */
     setRows: (next: readonly NotificationWire[]) => { rows = next; dayServed = next; },
-    /** A day snapshot the stream delivers without changing what the server serves, such as one frozen before a command. */
     serveDay: (next: readonly NotificationWire[]) => { dayServed = next; }, lose: () => { lose = true; }, refuseTarget: () => { refuseTarget = true; },
     connect: (next: SubscriptionState["state"]) => { connection = { state: next }; }, reload: (next: boolean) => { reloading = next; },
     refuseClear: () => { refuseClear = true; }, repeatClears: () => { repeatClear = true; }, feedbacks,
@@ -337,7 +329,7 @@ it("shows stored notifications without a history warning after a dashboard strea
 it("names missing completion receipts and clears the warning when notification sources recover", async () => {
   const h = await harness();
   await h.status({ state: "available", value: { state: "failed", code: "NOTIFICATION_RECEIPT_MISSING", pending: 1 } });
-  assert.equal(h.value.notice, "Notification history is incomplete. Missing completion receipts.");
+  assert.equal(h.value.notice, "Some earlier notifications could not be loaded.");
   assert.equal(firstItem(h.value).id, id);
 
   await h.status({ state: "available", value: { state: "ready", pending: 0 } });
@@ -446,7 +438,6 @@ it("takes a replacement snapshot whose storage group holds more members than a h
   assert(h.value.state.state === "ready");
   assert.deepEqual(h.value.state.items.map(item => [item.id, item.count]), [[b, 2]]);
 
-  // After a gap or reset the stream sends a new snapshot, frozen after the publication, whose group has grown.
   h.setRows([group([[c, 1], [b, 1], [a, 1]], 3)]);
   await h.render();
   assert(h.value.state.state === "ready");
@@ -611,16 +602,17 @@ it("puts a refused clear back with one failure toast", async () => {
   assert.deepEqual(h.feedbacks, ["refused"], "one toast");
 });
 
-it("does not clear a standing notice and Clear all leaves it listed", async () => {
+it("clears a standing notice on its own while Clear all leaves another listed", async () => {
   const h = await harness();
   const waiting = row("gate-opened", { notificationId: "00000000-0000-4000-8000-000000000521", standing: true });
   const done = row("verified-done", { notificationId: "00000000-0000-4000-8000-000000000522" });
-  h.setRows([waiting, done]); await h.render();
+  const parked = row("write-parked", { notificationId: "00000000-0000-4000-8000-000000000523", standing: true });
+  h.setRows([waiting, done, parked]); await h.render();
   assert.equal(h.value.state.state === "ready" && h.value.state.items.find(item => item.id === waiting.notificationId)?.standing, true);
-  await act(async () => { assert.equal(await h.value.clear(waiting.notificationId), false); });
-  assert.equal(h.commands.length, 0, "a standing notice sends no clear");
   await act(async () => { await h.value.clearAll("all"); });
-  assert.deepEqual(h.commands.map(command => "members" in command.target ? command.target.members.map(member => member.notificationId) : []), [[done.notificationId]]);
+  assert.deepEqual([...shownIds(h.value)].sort(), [waiting.notificationId, parked.notificationId].sort());
+  await act(async () => { assert.equal(await h.value.clear(parked.notificationId), true); });
+  assert.deepEqual(h.commands.map(command => "members" in command.target ? command.target.members.map(member => member.notificationId) : []), [[done.notificationId], [parked.notificationId]]);
   assert.deepEqual(shownIds(h.value), [waiting.notificationId]);
 });
 

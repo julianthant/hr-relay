@@ -50,6 +50,7 @@ import { startDashboardHttpServer,type DashboardHttpServer } from "../../../tran
 import { createSoloRequestIdentityCheckpoint } from "../../../transports/http/request-identity.js";
 import { createDashboardApp } from "../../../transports/http/routes/api.js";
 import { openStaticBundle } from "../../../transports/http/static-bundle.js";
+import { recordStreamLoggingFault } from "../../../transports/http/subscriptions/stream-read-diagnostics.js";
 import { createSharePointWorkbookSync } from "../../../workbooks/sharepoint-sync.js";
 import { WorkbookLibraryError } from "../../../workbooks/workbook-library-error.js";
 import { createWorkbookLibraryService } from "../../../workbooks/workbook-library-service.js";
@@ -59,13 +60,13 @@ import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/start
 
 import { composeActivity } from "./activity.js";
 import { composeDashboardReads } from "./dashboard-reads.js";
+import { createAssistantSessionRead } from "./queue.js";
 import { composeDataQueries } from "./data.js";
 import { composeExplorer } from "./explorer.js";
 import { composeFailureResolution } from "./failure-resolution.js";
 import { composeIntake } from "./intake.js";
 import { composeNotificationPublications,composeNotificationRoutes,createHistoryNotificationTarget,notificationDescriptors } from "./notification-wiring.js";
-import type { DashboardRuntime } from "./runtime-contracts.js";
-import { type DashboardComposeInput,type StartupCleanup,type StartupCustody } from "./runtime-contracts.js";
+import type { DashboardRuntime, DashboardComposeInput, StartupCleanup, StartupCustody } from "./runtime-contracts.js";
 import { prepareDashboardEnvironment,prepareDashboardRuntime } from "./runtime-resources.js";
 import { composeShell } from "./shell.js";
 import { composeDashboardShutdown } from "./shutdown-custody.js";
@@ -183,7 +184,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     admission,
   });
   await artifactReader.ready;
-  const { intakeParser, intakeProjections, trustReads, runDetailDeps } = composeWriteSafety({ database, lifecycle, history, reader, stateRoot, projection, workerMembers, artifacts, artifactReader, readLanes, waitForLogBatch: logWriter.waitForPending, timeline: openMainThreadTimelineLog(history.authority.timelineEvents, stateRoot, admission.profileBinding, close => startupCleanups.push(requiredClosure(close))),
+  const { intakeParser, intakeProjections, trustReads, runDetailDeps } = composeWriteSafety({ admission, database, lifecycle, history, reader, stateRoot, projection, workerMembers, artifacts, artifactReader, readLanes, waitForLogBatch: logWriter.waitForPending, timeline: openMainThreadTimelineLog(history.authority.timelineEvents, stateRoot, admission.profileBinding, close => startupCleanups.push(requiredClosure(close))),
     operatorName: () => { assertCurrent(); return readAdmittedProfileIdentity(machineAdmission, admission).displayName; } });
   const explorerBoundary = composeExplorer({ clock, descriptorSetHash: setHash });
 
@@ -294,7 +295,6 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     plannedBy: LOCAL_OPERATOR_ACTOR_ID,
   });
   const startPlans = samples?.guardStartPlans(nativeStartPlans) ?? nativeStartPlans;
-
   const notificationTarget = createHistoryNotificationTarget(history, reader, notificationDescriptors);
   const notifications = composeNotificationRoutes({ database: history, clock, lifecycle: reader, descriptors: notificationDescriptors, assertCurrent, notificationObserver, notificationTarget, notificationReads, readLanes,
     reportListReadFailure: () => { emitOptionalDiagnostic(() => debugEvents.emit({ category: "sse", phase: "failed",
@@ -378,8 +378,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
       runReferenceLabel: (runId, version) => assistantPluginDeps.runReferenceLabel(runId, version),
       selectedModel: () => { const captured = captureSelectedModel(); return { preference: captured.view.preference, assertCurrent: captured.assertPreferenceCurrent }; },
       readModelPreference: () => captureSelectedModel().view,
-      readSession: runId => { const read = lifecycle.read(runId), surface = runDetailDeps.projection.queueSurface(runId);
-        return read.state === "present" && surface !== undefined ? { run: read.run, surface } : undefined; },
+      readSession: createAssistantSessionRead(readLanes, workerMembers, startupPending, samples),
       clock },
   });
   const assistant = assistantAccess === undefined ? composedAssistant.assistant : { ...composedAssistant.assistant, models: assistantAccess.models };
@@ -421,7 +420,8 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
       if (person === undefined) throw new Error("PROFILE_AUTHORITY_UNAVAILABLE");
       return `${person.firstName} ${person.lastName}`;
     },
-    appVersion, descriptorSetHash: setHash, backfillGaps: backfillGapNotifier,
+    appVersion, descriptorSetHash: setHash, backfillGaps: backfillGapNotifier, readDiagnostics: { writer: debugEvents,
+      onLoggingFault: fault => recordStreamLoggingFault({ ...fault, stateRoot, build: appVersion, now: clock.now() }) },
     notificationPublications: composeNotificationPublications({ database, clock, lifecycle, descriptors: notificationDescriptors, notificationInbox, target: notifications.target }),
     notificationList: notifications.streamList,
     notificationStatus: { read: () => notifications.status(), onChange: listener => notificationObserver.onStatusChange(listener) },

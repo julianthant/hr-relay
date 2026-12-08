@@ -6,7 +6,7 @@ The [pull request instructions](../../AGENTS.md#pr-instructions) own branch nami
 
 `development` requires `development` and `PR metadata` and accepts Task, fix, chore and Dependabot
 pull requests. Task, fix and chore branches start from `origin/development` and open one pull
-request into `development`. Auto-merge uses merge commits, with no up-to-date rule.
+request into `development`; Fleet opens a Task pull request after the reviewer's PUSH. Auto-merge uses merge commits, with no up-to-date rule.
 `staging` receives one pull request from `development` per coherent batch, with the `staging`
 check and no up-to-date rule. A red full check is repaired through a pull request into `development`.
 `main` receives `staging` or `hotfix/*` and requires the operator's release go. Branches block
@@ -25,7 +25,7 @@ the operator; red required checks prevent merging.
 
 ## Workflows and checks
 
-`Development` (`development.yml`) runs the `fast` plan in `checks.yml` on `task/**` pushes and the `feasibility` plan on `feasibility/**` pushes. Feasibility runs typecheck and the two architecture shards.
+`Development` (`development.yml`) runs the `fast` plan in `checks.yml` on `task/**` pushes and the `feasibility` plan on `feasibility/**` pushes. Feasibility runs typecheck and the two architecture shards. A push to `development` runs every eligible affected integration test of the first-parent merge delta (`affected-tests.ts HEAD^1 HEAD --merge-delta`, with the merged tree's native and serial exclusions) and files one Bug titled `ci / past-cap: red files in run <id>` listing every red file with its shard job link, or one comment on that run's open Bug. A push to the scratch branch `feasibility/past-cap-demo` runs every test its diff affects through the same jobs. If GitHub rejects the request with a cooldown that fits the job budget, it is retried once; otherwise the job fails with the red files in its log.
 `Pull request` (`pr.yml`) runs on pull requests into `development` and calls the same plan for
 fix, chore and Dependabot heads. `Full` (`full.yml`) calls the `full` plan on each push to `staging`. `Staging`
 (`staging.yml`) runs the `portable` plan on pull requests into `staging`. `Production`

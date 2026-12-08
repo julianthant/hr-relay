@@ -21,6 +21,7 @@ import { EXECUTOR_EID } from "../../../../support/helpers/phase1f-executor-harne
 import { ScriptedWorkerChild, scriptedWorkerSpawner } from "../../../../support/helpers/backend/fake-worker-port.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { buildRunResult } from "../../../../../src/backend/runs/lifecycle/run-result.js";
+import { RunQueueProjection } from "../../../../../src/backend/runs/projections/run-queue-projection.js";
 import { RunCheckpointRecordSchema } from "../../../../../src/models/workflow/checkpoint.js";
 import { ReadActiveStatus } from "../../../../../src/models/workflows/person-lookup/read-active-status.js";
 import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bound-value.js";
@@ -103,6 +104,18 @@ it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session afte
     assert.deepEqual(deliveries, [{ messageId: accepted.messageId, kind: 'result' }, { messageId: accepted.messageId, kind: 'delivery' }]);
     const chip = controller.snapshot().sessions?.[0]; assert.ok(chip?.stop);
     const { runId } = chip;
+
+    const projectOnMain = vi.spyOn(RunQueueProjection.prototype, 'queueSurface');
+    try {
+      const conversation = served.assistantConversation?.bind(served); assert.ok(conversation);
+      const current = (await conversation(chatId)).sessions.find(session => session.runId === runId);
+      assert.ok(current?.stop);
+      assert.equal(current.stop.descriptor.expectedVersion, current.rowRevision);
+      assert.equal(current.label, chip.label);
+      assert.equal(projectOnMain.mock.calls.some(([projected]) => projected === runId), false, 'Assistant projected the Queue row on the BFF thread');
+    } finally {
+      projectOnMain.mockRestore();
+    }
 
     const starts = context.database.authority.assistantProposals.sessions;
     const commandId = z.object({ id: z.string() }).array().parse(readFixtureAuthority(context, database =>
