@@ -46,7 +46,7 @@ export function predecessor() {
 export function workbook(libraryId: string, value: string) {
   return { name: libraryId, libraryId, themes: [], hasFormulas: false, sheets: [{ id: "sheet", name: "People",
     width: 1, hidden: [], rows: [{ id: "header", cells: [{ value: "Code" }] }, { id: "row", cells: [{ value }] }],
-    columnBindings: [{ id: "code", sourceColumn: 0, sourceHeader: "Code", fieldId: "roster.code", basis: "header" }],
+    columnBindings: [{ id: "code", sourceColumn: 0, sourceHeader: "Code", fieldId: "roster.code", basis: "header" as const }],
   }] };
 }
 

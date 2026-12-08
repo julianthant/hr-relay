@@ -249,7 +249,7 @@ function runReferenceCaptureTriggers(): string[] {
 
 const SOURCES = RunReferenceSourceSchema.options;
 /** Authority tables created after migration 31. */
-const TABLES_AFTER_CHANGE_LOG: ReadonlySet<AuthorityTableName> = new Set(["workbook_payloads", ...ASSISTANT_PHASE_ONE_TABLES, "assistant_applied_edits", ...ASSISTANT_CHAIN_TABLES, "assistant_run_watches", "run_state_facts", "run_evidence"]);
+const TABLES_AFTER_CHANGE_LOG: ReadonlySet<AuthorityTableName> = new Set(["workbook_payloads", ...ASSISTANT_PHASE_ONE_TABLES, "assistant_applied_edits", ...ASSISTANT_CHAIN_TABLES, "assistant_run_watches", "run_state_facts", "run_evidence", "workbook_run_versions"]);
 
 /**
  * Migration 31. Adds the change log and the run references with their backfill, the capture and reference triggers, and

@@ -23,6 +23,7 @@ export const RUN_WORKBOOK_VERSIONS_STATEMENTS = Object.freeze([
 ]);
 
 const ActiveReferenceRow = z.strictObject({ id: RunIdSchema, state: RunStateSchema.exclude(["terminal"]), bound: z.string() });
+const DigestEnvelope = z.looseObject({ workbookDigest: WorkbookDigestSchema });
 const SnapshotRow = z.strictObject({ workbook_id: z.string(), payload_json: z.string() });
 const StateRow = z.strictObject({ payload_json: z.string() });
 const LibraryRow = z.strictObject({ version: z.number().int().positive(), payload_json: z.string() });
@@ -34,9 +35,9 @@ function retainedVersion(database: DatabaseSync, libraryId: string, versionId: s
   if (parsed?.success !== true || version === undefined) return undefined;
   const row = SnapshotRow.safeParse(database.prepare("SELECT workbook_id,payload_json FROM workbook_library_snapshots WHERE id=?").get(version.snapshotId));
   const digest = row.success && row.data.workbook_id === libraryId
-    ? WorkbookDigestSchema.safeParse(JSON.parse(row.data.payload_json).workbookDigest) : undefined;
+    ? DigestEnvelope.safeParse(JSON.parse(row.data.payload_json)) : undefined;
   if (digest?.success !== true) return undefined;
-  return { libraryId, versionId, workbookDigest: digest.data, selected: parsed.data.selectedVersionId === versionId };
+  return { libraryId, versionId, workbookDigest: digest.data.workbookDigest, selected: parsed.data.selectedVersionId === versionId };
 }
 
 export function collectRunWorkbookVersions(database: DatabaseSync) {

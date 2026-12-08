@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import type { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
+import { z } from "zod";
 import { createWorkbookLibraryRepository } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
 import { admitsRunReferenceAuthority } from "../../../../src/backend/storage/sqlite/workbook-library-upgrade.js";
 import { liveRunWorkbookReference, readRetainedWorkbookReference } from "../../../../src/backend/workbooks/carried-run-references.js";
@@ -25,8 +26,9 @@ function carry(database: DatabaseSync, reference: ReturnType<typeof namedReferen
 const repositoryOf = (database: DatabaseSync) =>
   createWorkbookLibraryRepository({ database, read: work => work(), mutate: () => { throw new Error("read-only proof"); } });
 const lifecycleOf = (database: DatabaseSync, runId: string) => database.prepare("SELECT lifecycle_json FROM runs WHERE id=?").get(runId)?.lifecycle_json;
-const retainedRows = (database: DatabaseSync) => database.prepare("SELECT id,payload_json FROM workbook_run_versions ORDER BY id").all()
-  .map(row => ({ id: row.id, ...JSON.parse(String(row.payload_json)) }));
+const RetainedRow = z.strictObject({ libraryId: z.string(), versionId: z.string(), workbookDigest: z.string(), contentRevision: z.number().nullable() });
+const retainedRows = (database: DatabaseSync) => database.prepare("SELECT payload_json FROM workbook_run_versions ORDER BY id").all()
+  .map(row => RetainedRow.parse(JSON.parse(String(row.payload_json))));
 
 it.each(lifecycles)("carries a $label run that started on an unselected version and reads that version's content", ({ fields }) => {
   using database = predecessor();

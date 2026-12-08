@@ -167,7 +167,7 @@ afterAll(() => profiles.close());
   ];
 
   it("accounts for every authority table with an active writer", () => {
-    const uncomposed = ["assistant_chats", "assistant_actions", "assistant_chains", "assistant_chain_steps", "workbook_run_versions"];
+    const uncomposed = ["workbook_run_versions", "assistant_chats", "assistant_actions", "assistant_chains", "assistant_chain_steps"];
     const covered = new Set(cases.map(({ table }) => table));
     assert.deepEqual([...covered].sort(), AUTHORITY_TABLE_REGISTRY
       .filter(({ classification, name }) => classification === "authority"
