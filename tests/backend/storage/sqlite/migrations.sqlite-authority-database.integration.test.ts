@@ -6,6 +6,7 @@ import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/
 import { authorityMutationCases, type MutationCase } from "../../../support/helpers/backend/authority-accounting-world.js";
 import { createAuthorityAccountingTestWorld } from "../../../support/helpers/backend/authority-accounting-world.js";
 import assert from "node:assert/strict";
+import { seedWorkbookRunVersion } from "../../../support/fixtures/storage/workbook-no-versions.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, it } from "vitest";
@@ -145,6 +146,7 @@ describe("authority generation accounting", () => {
       }
       const raw = new DatabaseSync(path);
       try {
+        if (trigger.tableName === "workbook_run_versions") assert.equal(seedWorkbookRunVersion(raw), 1);
         const count = raw.prepare(`SELECT count(*) AS count FROM "${trigger.tableName}"`).get();
         assert.ok(typeof count?.count === "number" && count.count > 0, `${trigger.name} must be driven against a real row`);
         assert.throws(() => raw.exec(`DELETE FROM "${trigger.tableName}"`),
