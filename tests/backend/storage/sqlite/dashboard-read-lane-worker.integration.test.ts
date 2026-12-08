@@ -3,7 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, it } from "vitest";
 import { createDashboardReadHost, type DashboardReadLanes } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
-import { LANE_LAZY_ENTRY, laneLazyStatus } from "../../../support/fixtures/backend/dashboard-lane-lazy-entry.js";
+import { LANE_LAZY_ENTRY, laneLazySearchStatus, laneLazyStatus } from "../../../support/fixtures/backend/dashboard-lane-lazy-entry.js";
 import { laneLazyPrebuilt } from "../../../support/fixtures/backend/dashboard-lane-lazy-read.js";
 import { openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
 
@@ -31,5 +31,20 @@ describe("a lane whose read module loads lazily", () => {
     const askedAt = systemClock.nowMs();
     const reply = JSON.parse((await lanes.read(laneLazyPrebuilt, {})).body) as { prebuiltAt: number | null };
     assert.ok(reply.prebuiltAt !== null && reply.prebuiltAt <= askedAt, "the first read found its resources already built");
+  });
+
+  it("leaves a navigation module unloaded in the search lane, which never serves it", async () => {
+    const fixture = await openBoundDatabaseFixture("read-lane-lazy-own-lane");
+    cleanups.push(() => fixture.close());
+    const lanes = createDashboardReadHost({ admission: fixture.profile.admission, database: fixture.database, clock: systemClock,
+      lanes: ["navigation", "search"], entry: LANE_LAZY_ENTRY });
+    cleanups.push(() => lanes.close());
+    await lanes.ready;
+    await idleUntilPrebuilt(lanes);
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const status = JSON.parse((await lanes.read(laneLazySearchStatus, {})).body) as { loaded: boolean };
+      assert.equal(status.loaded, false, "the search lane loaded a module declared for the navigation lane");
+      await delay(25);
+    }
   });
 });

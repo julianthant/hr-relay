@@ -26,9 +26,19 @@ export function prebuildAll({ lane, history, warmContext }: LanePrebuild, select
   }
 }
 
+export type LaneWarmModules = Readonly<Partial<Record<ReadLaneName, readonly string[]>>>;
+
+export function warmModulesFor(lane: ReadLaneName, warm: LaneWarmModules, modules: ReadonlyMap<string, unknown>): readonly string[] {
+  const selected = warm[lane] ?? [];
+  const unknown = selected.find(module => !modules.has(module));
+  if (unknown !== undefined) throw new Error(`read-lane-warm-module-unknown ${unknown}`);
+  return selected;
+}
+
 export interface LaneWarmer {
   readonly lane: ReadLaneName;
   readonly prebuilds: LaneRead[];
+  readonly warmable: readonly string[];
   readonly unloaded: Map<string, () => Promise<unknown>>;
   enterRead(): boolean;
   waitForGate(): void;
@@ -50,9 +60,9 @@ export function warmNext(warmer: LaneWarmer): void {
     warmer.leaveRead();
     return;
   }
-  const next = warmer.unloaded.entries().next();
-  if (next.done === true) return;
-  const [module, load] = next.value;
+  const module = warmer.warmable.find(candidate => warmer.unloaded.has(candidate));
+  const load = module === undefined ? undefined : warmer.unloaded.get(module);
+  if (module === undefined || load === undefined) return;
   const known = new Set(definitions.keys());
   warmer.loading(true);
   void load().then(() => {
