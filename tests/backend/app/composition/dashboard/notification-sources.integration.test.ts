@@ -8,6 +8,12 @@ import { createLaneNotificationSourceReader, NOTIFICATION_SOURCE_TABLES, readNot
 import { createTrustNotifications } from "../../../../../src/backend/app/composition/dashboard/notifications.js";
 import { createNotificationObserver } from "../../../../../src/backend/runs/notifications/observation.js";
 import type { RunRecord } from "../../../../../src/models/run/record.js";
+import { seedUnknownContactWrite } from "../../../../support/helpers/backend/unknown-contact-write.js";
+import contactFixture from "../../../../support/fixtures/ui/ucpath/emergency-contact.fixture.json";
+import { UcpathContactPageSnapshotSchema } from "../../../../../src/models/ui/ucpath-emergency-contact.js";
+import { EMERGENCY_CONTACT_MEMBER_EXAMPLE } from "../../../../../src/models/workflows/emergency-contact-member/input.js";
+import { interpretContactPage } from "../../../../../src/backend/systems/ucpath/driver/contact-operation.js";
+import { approvedEmergencyContact, contactEffect, planEmergencyContact } from "../../../../../src/rules/ucpath/emergency-contact.js";
 import { sequentialIdFactory } from "../../../../support/fixtures/phase1f-run-fixtures.js";
 import { seedPersonLookupExitRun } from "../../../../support/fixtures/receipt-run-fixtures.js";
 import { cleanReceiptOf, failureRecordOf, runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
@@ -325,18 +331,40 @@ it("does not report a missing completion receipt for queued or dry-run success",
   } finally { await f.close(); }
 });
 
-it("scans only runs that can notify and keeps the notification set for every run state", async () => {
+it("pages the scan source in canonical order across every run state and evidence case", async () => {
   const f = await fixture();
   try {
-    const parked = seedRun(f, runRecordOf({ seed: 94, lifecycle: { state: "parked-gate", gateId: "confirm", parkedAt: f.clock.now().toISOString(), resumeAt: "collect" } }));
+    const now = f.clock.now().toISOString();
+    for (let seed = 200; seed < 305; seed++) seedRun(f, runRecordOf({ seed, lifecycle: { state: "parked-gate", gateId: "confirm", parkedAt: now, resumeAt: "collect" } }));
+    for (const seed of [310, 311, 312]) failRun(f, seed, "REPEATED_TEST_FAILURE");
     const done = seedPersonLookupExitRun(f.db).run;
     f.db.authority.evidenceReceipts.insert(receiptOf(done, 8));
-    const queued = seedRun(f, runRecordOf({ seed: 93, lifecycle: { state: "queued" } }));
-    const listed = f.db.authority.runs.listNotificationSourcePage({ offset: 0, limit: 100 }).map(run => run.envelope.runId).sort();
-    expect(listed).toEqual([parked.envelope.runId, done.envelope.runId].sort());
-    expect(listed).not.toContain(queued.envelope.runId);
-    expect(f.db.authority.runs.listNotificationSourcePage({ offset: 1, limit: 1 })).toHaveLength(1);
-    expect(readNotificationSources(f.db).observations.map(row => row.event.kind).sort()).toEqual(["gate-opened", "verified-done"]);
+    const page = UcpathContactPageSnapshotSchema.parse(contactFixture.page);
+    const contact = approvedEmergencyContact(EMERGENCY_CONTACT_MEMBER_EXAMPLE.record);
+    seedUnknownContactWrite(f.db, { ...contact, plan: planEmergencyContact(interpretContactPage(page, contact), contactEffect(contact)) }, now, true);
+    seedRun(f, runRecordOf({ seed: 320, lifecycle: { state: "queued" } }));
+    const canonical = f.db.authority.runs.listPage({ offset: 0, limit: 1000 });
+    const notifies = (run: RunRecord) => run.lifecycle.state === "parked-gate" || run.lifecycle.state === "parked-write"
+      || run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done" && !run.envelope.dryRun
+      || f.db.authority.failures.listByRun(run.envelope.runId).length > 0 || f.db.authority.evidenceReceipts.listByRun(run.envelope.runId).length > 0;
+    const wanted = canonical.filter(notifies);
+    const paged: RunRecord[] = [];
+    for (let offset = 0;; offset += 100) {
+      const rows = f.db.authority.runs.listNotificationSourcePage({ offset, limit: 100 });
+      paged.push(...rows);
+      if (rows.length < 100) break;
+    }
+    expect(wanted.length).toBeGreaterThan(100);
+    expect(new Set(wanted.map(run => run.lifecycle.state))).toEqual(new Set(["parked-gate", "parked-write", "terminal"]));
+    expect(paged.map(run => run.envelope.runId)).toEqual(wanted.map(run => run.envelope.runId));
+    let elapsed = 0;
+    const scan = scanNotificationSources(f.db, true, { monotonicMs: () => elapsed += 8 });
+    let step = scan.next();
+    while (!step.done) step = scan.next();
+    expect(step.value).toEqual(readNotificationSources(f.db));
+    const kinds = new Map<string, number>();
+    for (const row of step.value.observations) kinds.set(row.event.kind, (kinds.get(row.event.kind) ?? 0) + 1);
+    expect(Object.fromEntries(kinds)).toEqual({ "gate-opened": 105, "write-parked": 1, "run-failed": 3, "repeating-failure": 1, "verified-done": 1 });
   } finally { await f.close(); }
 });
 

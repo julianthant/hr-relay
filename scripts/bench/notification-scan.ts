@@ -127,11 +127,16 @@ export async function measureNotificationScan(admission: RuntimeAdmission, datab
 const CLONE_PREFIX = "relay-notification-scan-";
 
 async function measureProfileClone(workspace: string, lockPort: number, runs: number) {
-  const [{ acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { createCredentialStore }, { AuthorityDatabase }] = await Promise.all([
+  const [{ acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { createCredentialStore }, { AuthorityDatabase }, { rebaseCloneSettings },
+    { hostConfigFacts }, { hostAwareResolutionEnvironment }, { probePrimaryDisplay }] = await Promise.all([
     import("../../src/backend/storage/admission/lifetime-lock.js"),
     import("../../src/backend/storage/admission/bootstrap-admission.js"),
     import("../../src/backend/storage/configuration/credential-store.js"),
     import("../../src/backend/storage/sqlite/authority-database.js"),
+    import("../verify/disposable-clone-settings.js"),
+    import("../../src/models/config/host-display.js"),
+    import("../../src/models/config/secrets.js"),
+    import("../../src/backend/app/host/primary-display.js"),
   ]);
   const lock = await acquireRuntimeLifetimeLock(lockPort);
   try {
@@ -141,6 +146,7 @@ async function measureProfileClone(workspace: string, lockPort: number, runs: nu
       if (activeProfileId === null) throw new Error("notification-scan-bench-sign-in-required");
       const admission = machine.profiles.admitProfile(activeProfileId);
       try {
+        rebaseCloneSettings({ person: admission, workspace, host: hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay)), owner: "notification-scan-bench" });
         const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
         const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000,
           migrationOwner: "notification-scan-bench" }, systemClock, undefined, undefined, undefined, credentials);
