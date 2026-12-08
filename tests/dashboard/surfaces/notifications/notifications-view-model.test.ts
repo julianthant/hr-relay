@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { notificationsSample } from "../../../support/fixtures/dashboard/notifications-sample.js";
-import { applyNotificationReads, withCommandNotices, type NotificationItem, type NotificationsState } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
+import { applyNotificationReads, notificationLead, withCommandNotices, type NotificationItem, type NotificationsState } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
 
 function ready(state: NotificationsState) {
   if (state.state !== "ready") throw new Error("Expected ready notifications");
@@ -55,5 +55,27 @@ describe("local command notices", () => {
       const state = notificationsSample(scenario);
       assert.equal(withCommandNotices(state, []), state);
     }
+  });
+});
+
+describe("notification row lead", () => {
+  const reason = "This task stopped for an unknown reason. Open the run in Logs.";
+  const row: NotificationItem = { id: "run:1", kind: "run", priority: true, title: "Run failed", subject: "Jane Doe", workflow: "Separations", detail: reason,
+    tone: "danger", age: "Just now", read: false, action: "Open log", destination: { kind: "none" } };
+
+  it("keeps the whole reason and leads with the name", () => {
+    const { lead, parts } = notificationLead(row);
+    assert.equal(lead, "Jane Doe");
+    assert.deepEqual(parts, ["Separations", reason]);
+  });
+
+  it("does not title a row with a bare employee ID", () => {
+    const { lead, parts } = notificationLead({ ...row, subject: "48201937" });
+    assert.equal(lead, "Separations");
+    assert.deepEqual(parts, ["ID 48201937", reason]);
+  });
+
+  it("falls back to the title when no subject is known", () => {
+    assert.equal(notificationLead({ ...row, subject: "", workflow: "" }).lead, "Run failed");
   });
 });

@@ -23,6 +23,15 @@ export type NotificationItem = Readonly<{
 export const itemClearable = (item: NotificationItem) => item.readOnlyHistory !== true && !(item.kind === "command" && item.standing === true);
 export const itemSweepable = (item: NotificationItem) => itemClearable(item) && item.standing !== true;
 
+const BARE_ID = /^\d+$/;
+export function notificationLead(item: NotificationItem): Readonly<{ lead: string; parts: readonly string[] }> {
+  const named = (item.kind === "run" || item.kind === "command") && item.subject !== "";
+  const idOnly = named && BARE_ID.test(item.subject) && item.workflow !== "";
+  const lead = idOnly ? item.workflow : named ? item.subject : item.title;
+  const parts = idOnly ? [`ID ${item.subject}`] : [item.workflow];
+  return { lead, parts: [...parts, item.gone ? "This run was deleted." : item.detail].filter(part => part !== "") };
+}
+
 export function notificationAge(at: string, nowIso: string): string {
   const elapsed = Math.max(0, Math.floor((Date.parse(nowIso) - Date.parse(at)) / 60000));
   return elapsed < 1 ? "Just now" : elapsed < 60 ? `${elapsed} min ago` : elapsed < 1440 ? `${Math.floor(elapsed / 60)} hr ago` : `${Math.floor(elapsed / 1440)} days ago`;

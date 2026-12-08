@@ -3,13 +3,13 @@ import { DashboardStreamEnvelopeSchema, StreamRowSchema, type DashboardStreamEnv
 import { WireErrorSchema } from "../../../../models/dashboard/primitives.js";
 import type { NoteWireSchema } from "../../../../models/dashboard/run-detail.js";
 import type { TimelineEventRecord } from "../../../../models/events/timeline.js";
-import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import type { RunId } from "../../../../rules/identity/ids.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import { TargetNotFoundError } from "../../../runs/commands/refusals.js";
 import { errorText } from "../../../runs/lifecycle/support.js";
 import type { failureStatus } from "../routes/failure-status.js";
 import type { RowRead, RunPanelRow, StreamOutbox as Subscriber, UnstampedChange } from "./stream-outbox.js";
+import { readFailed, recordReadFailure, type ReadFailureCause, type StreamReadDiagnostics } from "./stream-read-diagnostics.js";
 
 export const ROW_READ_DEADLINE_MS = 5_000;
 export const ROW_RETRY_MS = 5_000;
@@ -19,6 +19,7 @@ export interface StreamRowContext {
   readonly change: (position?: number) => UnstampedChange;
   readonly schedule: ((delayMs: number, task: () => void) => () => void) | undefined;
   readonly clock: Pick<Clock, "monotonicMs">;
+  readonly readDiagnostics?: StreamReadDiagnostics | undefined;
 }
 
 interface RunPanelProjection {
@@ -42,25 +43,20 @@ function defaultSchedule(delayMs: number, task: () => void): () => void {
   return () => clearTimeout(timer);
 }
 
-function refusedRow(key: RunId, error: unknown, describe: typeof failureStatus): { row: RunPanelRow; retry: boolean } {
+function describeRow(error: unknown, describe: typeof failureStatus): { wire: z.infer<typeof WireErrorSchema>; retry: boolean } {
   try {
-    if (errorText(error) === "") return { row: failedRow(key), retry: true };
+    if (errorText(error) === "") return { wire: readFailed(), retry: true };
     const { status, body } = describe(error);
     const wire = WireErrorSchema.parse({ state: "error", code: body.code, message: body.message, retryable: body.retryable });
-    return { row: { model: "run-panel", key, value: { state: "refused", error: wire } }, retry: status >= 500 };
+    return { wire, retry: status >= 500 };
   } catch {
-    return { row: failedRow(key), retry: true };
+    return { wire: readFailed(), retry: true };
   }
 }
 
-export const readFailed = (): z.infer<typeof WireErrorSchema> => WireErrorSchema.parse({
-  state: "error", code: "DASHBOARD_READ_FAILED", message: ERROR_CATALOG.DASHBOARD_READ_FAILED.text, retryable: true,
-});
-
-function failedRow(key: RunId): RunPanelRow {
-  return { model: "run-panel", key, value: { state: "refused", error: readFailed() } };
+function refusedRow(key: RunId, error: z.infer<typeof WireErrorSchema>): RunPanelRow {
+  return { model: "run-panel", key, value: { state: "refused", error } };
 }
-
 export class StreamRunPanels {
   readonly #source: DashboardStreamRunPanels | undefined;
   readonly #projection: RunPanelProjection;
@@ -156,6 +152,14 @@ export class StreamRunPanels {
     this.#keyTails.set(key, tail);
     void tail.then(() => { if (this.#keyTails.get(key) === tail) this.#keyTails.delete(key); });
     let cancelDeadline: () => void = () => undefined;
+    const failure = (error: unknown, fallback: ReadFailureCause): { row: RunPanelRow; retry: boolean } => {
+      const { wire, retry } = describeRow(error, runPanels.describeRefusal);
+      const outcome = wire.code;
+      if (outcome === "DASHBOARD_READ_FAILED" || outcome === "INTERNAL_FAILURE") {
+        recordReadFailure(this.#context.readDiagnostics, { area: "run-panel", fallback, error, outcome: outcome === "INTERNAL_FAILURE" ? "INTERNAL_FAILURE" : "DASHBOARD_READ_FAILED" });
+      }
+      return { row: refusedRow(key, wire), retry };
+    };
     const finish = (row: RunPanelRow | undefined, retry: boolean): void => {
       if (read.settled) return;
       read.settled = true;
@@ -168,7 +172,7 @@ export class StreamRunPanels {
         read.row = parsed.data;
         read.retry = retry;
       } else {
-        const refused = refusedRow(key, new Error(`run panel ${key} failed validation: ${parsed.error.message}`), runPanels.describeRefusal);
+        const refused = failure(new Error(`run panel ${key} failed validation: ${parsed.error.message}`), "SCHEMA_INVALID");
         read.row = refused.row;
         read.retry = refused.retry;
       }
@@ -176,7 +180,9 @@ export class StreamRunPanels {
     };
     read.controller.signal.addEventListener("abort", () => finish(undefined, false), { once: true });
     const timedOut = (): void => {
-      finish(failedRow(key), true);
+      if (read.settled) return;
+      recordReadFailure(this.#context.readDiagnostics, { area: "run-panel", fallback: "ROW_READ_DEADLINE_EXCEEDED" });
+      finish(refusedRow(key, readFailed()), true);
       read.controller.abort();
     };
     const begin = (): void => {
@@ -195,7 +201,7 @@ export class StreamRunPanels {
             timedOut();
             return;
           }
-          const refused = refusedRow(key, error, runPanels.describeRefusal);
+          const refused = failure(error, "ROW_REFUSAL_UNDESCRIBED");
           finish(refused.row, refused.retry);
         },
       );
@@ -204,7 +210,6 @@ export class StreamRunPanels {
     else void previous.then(begin);
     return read;
   }
-
   #afterRead(read: RowRead): void {
     const owedElsewhere = [...this.#context.subscribers].some(subscriber => subscriber.run === read.key
       && subscriber.isOpen && !read.owners.has(subscriber));

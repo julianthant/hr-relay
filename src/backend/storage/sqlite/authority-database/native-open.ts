@@ -34,7 +34,7 @@ export type NativeOpenPurpose =
   | "stopped-span-root-repair"
   | "stopped-logout-settlement"
   | "stopped-logout-inspection";
-export type ReadLaneImage = "capture" | Readonly<{ digest: string }>;
+export type ReadLaneImage = Readonly<{ digest?: string; capture?: boolean }>;
 type OpenOptions = z.infer<typeof AuthorityDatabaseOptionsSchema>;
 
 function mutationAdmission(admission: RuntimeAdmission, purpose: NativeOpenPurpose, path: string): () => void {
@@ -142,15 +142,11 @@ function validateReadOnlyDatabase(database: DatabaseSync, openMode: OpenOptions[
 
 function captureReadLaneImage(handle: NativeHandle, existingVersion: number | undefined, laneImage?: ReadLaneImage): string | undefined {
   const { database, options } = handle;
-  const expected = laneImage === "capture" ? undefined : laneImage?.digest;
-  const observed = expected === undefined ? undefined : startupImageDigest(database);
-  if (observed?.state !== "observed" || observed.digest !== expected) validateReadOnlyDatabase(database, options.openMode, existingVersion);
+  const observed = laneImage === undefined ? undefined : startupImageDigest(database);
+  const digest = observed?.state === "observed" ? observed.digest : undefined;
+  if (digest === undefined || digest !== laneImage?.digest) validateReadOnlyDatabase(database, options.openMode, existingVersion);
   else checkInspectionPragmas(database, false);
-  if (laneImage === "capture") {
-    const inspected = startupImageDigest(database);
-    if (inspected.state === "observed") return inspected.digest;
-  }
-  return undefined;
+  return laneImage?.capture === true ? digest : undefined;
 }
 
 function inspectWritableOpen(handle: NativeHandle, dataVersion: number) {
@@ -172,11 +168,11 @@ function admitOpenedSchema(handle: NativeHandle): number | undefined {
   return existingVersion;
 }
 
-function configureConnection(handle: NativeHandle, existingVersion: number | undefined,
+function configureConnection(handle: NativeHandle,
   { clock, holdCheckpointCustody }: Pick<FinishOpenOptions, "clock" | "holdCheckpointCustody">): void {
   const { database, admission, options, existed, purpose } = handle;
   if (options.openMode !== "read-write") { configureReadOnlyConnection(database, options); return; }
-  if (!existed && purpose !== "stopped-restore-projection" && existingVersion === undefined) runMigrations(database, admission, clock);
+  if (!existed && purpose !== "stopped-restore-projection") runMigrations(database, admission, clock);
   configureWritableConnection(database, options.busyTimeoutMs);
   if (options.checkpointOwner === "dashboard-navigation") holdCheckpointCustody();
 }
@@ -186,12 +182,12 @@ type FinishOpenOptions = { clock: Clock; laneImage?: ReadLaneImage; holdCheckpoi
 function inspectOpenedDatabase(handle: NativeHandle, { clock, laneImage, holdCheckpointCustody }: FinishOpenOptions, dataVersion: number) {
   const { database, options } = handle;
   const fileIdentity = verifyOpenedFile(handle);
-  const existingVersion = admitOpenedSchema(handle);
-  configureConnection(handle, existingVersion, { clock, holdCheckpointCustody });
+  if (options.openMode === "read-write") admitOpenedSchema(handle);
+  configureConnection(handle, { clock, holdCheckpointCustody });
   database.exec("BEGIN");
   let readLaneDigest: string | undefined;
   let checkpoint: ReturnType<typeof validateStartupCheckpoint> = undefined;
-  if (options.openMode !== "read-write") readLaneDigest = captureReadLaneImage(handle, existingVersion, laneImage);
+  if (options.openMode !== "read-write") readLaneDigest = captureReadLaneImage(handle, admitOpenedSchema(handle), laneImage);
   else checkpoint = inspectWritableOpen(handle, dataVersion);
   readAppSettings(database);
   const canTrackChanges = readIntPragma(database, "user_version") >= CHANGE_LOG_SCHEMA_VERSION;
