@@ -47,6 +47,7 @@ async function readDashboard(directory: string) {
       const app = await composeDashboardApplication({ admission: machine, lifetimeLock: lifetime, isolation: rebuildRuntimeIsolation,
         backendPortOverride: 0, frontendPortOverride: 0, env: {}, clock, loopDelay: false,
         preflightRunnerFactory: healthyRuntimePreflightRunners, onboardingDuo: demoDuo,
+        shutdownBackup: async () => {},
         workerProcess: { spawn() { throw new Error("scenario tried to start a worker"); } } });
       try {
         const origin = `http://127.0.0.1:${String(app.port)}`;
