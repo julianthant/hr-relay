@@ -10,7 +10,7 @@ Emergency Contact (EC) is a served workflow. It owns its OCR: there is no OCR en
 
 ## How to get to it (user POV)
 
-Settings → ChatGPT account connected (OCR uses the operator's ChatGPT sign-in); OnBase signed in (the operator does the login). Run → Emergency Contact → choose a PDF (`config/test-data.json` `files.synthetic-sample-pdf`, synthetic, no HR content) → Confirm → Start with dryRun checked.
+Settings → ChatGPT account connected (OCR uses the operator's ChatGPT sign-in); OnBase signed in (the operator does the login). Run → Emergency Contact → choose the approved two-page fixture → Start with Dry run checked.
 
 ## Driving it with playwright-cli
 
@@ -22,5 +22,5 @@ Logs open with the OCR reading steps, then the OCR review gate with record lines
 
 ## Gotchas
 
-- Real HR documents are never used for verification; synthetic PDF only.
+- Reuse existing run evidence whenever it answers the question. Use an approved two-page synthetic PDF fixture for every new Emergency Contact dry run, including profiling and benchmarks. Record data refusals as results. If another run is needed because no record passed, use a different approved two-page fixture.
 - `Test OCR` in Settings › Preflight is explicit and spends ChatGPT usage; run it only on operator say-so.
