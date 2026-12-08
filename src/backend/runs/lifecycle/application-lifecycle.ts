@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { ApplicationLifecycleSchema } from "../../../models/dashboard/application-lifecycle.js";
 import { runClaim } from "../../../models/run/record.js";
-import { applicationPauseOf, applicationStateOf, interruptTransition } from "../../../rules/runs/run-interrupt.js";
+import { applicationStateOf } from "../../../rules/runs/run-interrupt.js";
 import { ApplicationAdmissionRefusedError } from "../../storage/sqlite/run-store-contracts.js";
-import { resumeAwaitsRetriedMembers } from "../queries/run-retry.js";
+import { readApplicationLifecycleFacts, type ApplicationLifecycleFacts } from "./application-lifecycle-facts.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 
 export interface ApplicationUpdateHost {
@@ -20,28 +20,31 @@ export function createApplicationLifecycle(input: Readonly<{
 }>) {
   let quitting = false;
   let scheduled: ReturnType<typeof setTimeout> | undefined;
-  const snapshot = () => input.database.withAuthorityReadSnapshot(() => {
-    const { runs: active, writeIntents, duoLeases, pendingArtifacts } = input.database.dashboard.readApplicationActivity("non-terminal");
-    const admission = input.database.authority.runs.admission();
-    const blocked = active.some(run => run.lifecycle.state === "parked-write")
-      || writeIntents.some(intent => !["committed", "observed-present"].includes(intent.status));
-    const busy = active.length > 0 || duoLeases.some(lease => lease.state === "held") || pendingArtifacts.length > 0;
-    const runtime = input.database.authority.runtimeConfig.get();
-    if (runtime === undefined) throw new ApplicationAdmissionRefusedError("application-runtime-unavailable");
-    return ApplicationLifecycleSchema.parse({ runtimeGeneration: runtime.generation,
-      state: applicationStateOf({ quitting, admission: admission.state }), pause: applicationPauseOf(active),
-      targets: active.map(run => ({ runId: run.envelope.runId, expectedVersion: run.version,
-        ...(run.pause === undefined ? {} : { pause: run.pause, resumeUnavailable: resumeAwaitsRetriedMembers(input.database.authority, run.envelope.runId) }),
-        pauseUnavailable: input.workflowRegistered?.(run.envelope.workflow) === false || interruptTransition(run, { kind: "pause" }).state === "refused" })),
-      update: input.updateHost === undefined ? "installer-unavailable" : busy || blocked ? "deferred" : input.updateHost.pending() ? "pending" : "idle",
-      ...(active.some(run => run.lifecycle.state !== "parked-write" && input.workflowRegistered?.(run.envelope.workflow) === false)
-        ? { quitUnavailable: true } : {}),
+  let cached: Readonly<{ key: string; facts: ApplicationLifecycleFacts }> | undefined;
+  const factsAt = (reuse: boolean) => {
+    const key = JSON.stringify(input.database.changeKey());
+    if (reuse && cached?.key === key) return cached.facts;
+    const facts = readApplicationLifecycleFacts(input.database);
+    cached = { key, facts };
+    return facts;
+  };
+  const snapshotOf = (reuse: boolean) => input.database.withAuthorityReadSnapshot(() => {
+    const facts = factsAt(reuse);
+    const registered = (workflow: string) => input.workflowRegistered?.(workflow) !== false;
+    return ApplicationLifecycleSchema.parse({ runtimeGeneration: facts.runtimeGeneration,
+      state: applicationStateOf({ quitting, admission: facts.admission }), pause: facts.pause,
+      targets: facts.runs.map(run => ({ runId: run.runId, expectedVersion: run.expectedVersion,
+        ...(run.pause === undefined ? {} : { pause: run.pause, resumeUnavailable: run.resumeUnavailable }),
+        pauseUnavailable: !registered(run.workflow) || run.pauseRefused })),
+      update: input.updateHost === undefined ? "installer-unavailable" : facts.busy ? "deferred" : input.updateHost.pending() ? "pending" : "idle",
+      ...(facts.runs.some(run => !run.parkedWrite && !registered(run.workflow)) ? { quitUnavailable: true } : {}),
     });
   });
+  const snapshot = () => snapshotOf(true);
   const observeQuit = () => {
     scheduled = undefined;
     try {
-      snapshot();
+      snapshotOf(false);
       if (input.database.authority.runs.quitAdmission() === undefined) return;
       const ready = input.database.dashboard.readApplicationActivity("non-terminal-runs")
         .every(run => run.lifecycle.state === "parked-write" || runClaim(run) === undefined && run.pause?.state === "paused");
@@ -55,7 +58,7 @@ export function createApplicationLifecycle(input: Readonly<{
     async installIdleUpdate() {
       if (input.updateHost === undefined) throw new ApplicationAdmissionRefusedError("application-update-installer-unavailable");
       input.database.withAuthorityTransaction(repositories => {
-        const current = snapshot();
+        const current = snapshotOf(false);
         if (current.update !== "pending" || repositories.runs.admission().state !== "open") throw new ApplicationAdmissionRefusedError("application-update-work-active");
         repositories.runs.holdAdmission({ commandId: randomUUID(), runtimeGeneration: current.runtimeGeneration, reason: "update" });
       });
