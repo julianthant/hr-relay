@@ -184,10 +184,9 @@ it("keeps the queue head committed when the next operation cannot settle", () =>
   database.exec(`CREATE TEMP TRIGGER block_second_receipt BEFORE UPDATE OF receipt_json ON workbook_operations
     WHEN OLD.operation_id = 'blocked' BEGIN SELECT RAISE(ABORT, 'blocked-receipt'); END`);
 
-  expect(() => repository.drain(id)).toThrow(expect.objectContaining({
-    code: "WORKBOOK_STORAGE_FAILED",
-    cause: expect.objectContaining({ message: expect.stringContaining("blocked-receipt") }),
-  }));
+  const message: unknown = expect.stringContaining("blocked-receipt");
+  const cause: unknown = expect.objectContaining({ message });
+  expect(() => repository.drain(id)).toThrow(expect.objectContaining({ code: "WORKBOOK_STORAGE_FAILED", cause }));
   expect(repository.journal(id)).toMatchObject([{ operationId: "first", state: "applied" }]);
   expect(repository.hasQueuedOperation(id)).toBe(true);
 });
