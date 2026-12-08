@@ -9,7 +9,7 @@ import { createLaneNotificationSourceReader, NOTIFICATION_SOURCE_TABLES, readNot
 import { createTrustNotifications } from "../../../../../src/backend/app/composition/dashboard/notifications.js";
 import { createNotificationObserver, type NotificationObservation } from "../../../../../src/backend/runs/notifications/observation.js";
 import type { RunRecord } from "../../../../../src/models/run/record.js";
-import { FailureRecordSchema, type FailureRecord } from "../../../../../src/models/trust/failure.js";
+import type { FailureRecord } from "../../../../../src/models/trust/failure.js";
 import { seedUnknownContactWrite } from "../../../../support/helpers/backend/unknown-contact-write.js";
 import contactFixture from "../../../../support/fixtures/ui/ucpath/emergency-contact.fixture.json";
 import { UcpathContactPageSnapshotSchema } from "../../../../../src/models/ui/ucpath-emergency-contact.js";
@@ -28,6 +28,8 @@ import { measureNotificationScan } from "../../../../../scripts/bench/notificati
 import { createDashboardPortTestWorld } from "../../../../support/helpers/backend/dashboard-port-world.js";
 import { writeDashboardBuildIdentity } from "../../../../../src/backend/app/composition/dashboard/build-identity.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
+import { createEmergencyContactRetryWorld } from "../../../../support/helpers/backend/emergency-contact-retry-world.js";
+import { FailureFingerprintSchema, PositiveIntSchema } from "../../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
 import { CONFIG_SNAPSHOT } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -360,14 +362,6 @@ it("does not report a missing completion receipt for queued or dry-run success",
   } finally { await f.close(); }
 });
 
-function storeRetainedFailure(f: Awaited<ReturnType<typeof fixture>>, run: RunRecord, seed: number) {
-  const failure = FailureRecordSchema.parse(retainedFailure(f, run, seed, "RETAINED_TEST_FAILURE"));
-  using raw = new DatabaseSync(f.path);
-  raw.prepare(`INSERT INTO run_failures (id, run_id, fingerprint, code, resolution_json, resolution_version, payload_json, created_at)
-    VALUES (?, ?, ?, ?, '{"status":"unresolved","version":1}', 1, ?, ?)`)
-    .run(failure.failureId, failure.runId, failure.fingerprint, failure.code, canonicalJsonStringify(failure), failure.occurredAt);
-}
-
 function expectedObservation(event: NotificationObservation["event"], occurrence: string, occurredAt: string): NotificationObservation {
   return { event, source: { identity: sha256Hex(`notification-occurrence:${event.kind}:${occurrence}`), occurredAt } };
 }
@@ -395,17 +389,18 @@ function expectedFailureObservations(failures: FailureRecord[]): NotificationObs
     const { runId, workflowId, failureId, code, fingerprint, occurredAt } = failure;
     const observed = expectedObservation({ kind: "run-failed", runId, workflowId, failureId, code, failureFingerprint: fingerprint }, failureId, occurredAt);
     if (failure !== thresholdFailure) return [observed];
-    const failureFingerprint = sha256Hex(canonicalJsonStringify({ workflow: workflowId, step: "searching", code }));
+    const failureFingerprint = FailureFingerprintSchema.parse(sha256Hex(canonicalJsonStringify({ workflow: workflowId, step: "searching", code })));
+    const threshold = PositiveIntSchema.parse(3);
     return [observed, expectedObservation({ kind: "repeating-failure", runId, workflowId, failureId, failureFingerprint,
-      occurrences: 3, threshold: 3 }, failureId, occurredAt)];
+      occurrences: threshold, threshold }, failureId, occurredAt)];
   });
 }
 
-function readPagedScan(f: Awaited<ReturnType<typeof fixture>>) {
+function readPagedScan(database: AuthorityDatabase) {
   let elapsed = 0;
-  const scan = scanNotificationSources(f.db, true, { monotonicMs: () => elapsed += 8 });
-  let step = f.db.withAuthorityReadSnapshot(() => scan.next());
-  while (!step.done) step = f.db.withAuthorityReadSnapshot(() => scan.next());
+  const scan = scanNotificationSources(database, true, { monotonicMs: () => elapsed += 8 });
+  let step = database.withAuthorityReadSnapshot(() => scan.next());
+  while (!step.done) step = database.withAuthorityReadSnapshot(() => scan.next());
   return step.value;
 }
 
@@ -420,29 +415,48 @@ it("pages ordered observations and diagnostics across run states and retained ev
     const page = UcpathContactPageSnapshotSchema.parse(contactFixture.page);
     const contact = approvedEmergencyContact(EMERGENCY_CONTACT_MEMBER_EXAMPLE.record);
     seedUnknownContactWrite(f.db, { ...contact, plan: planEmergencyContact(interpretContactPage(page, contact), contactEffect(contact)) }, now, true);
-    const running = seedRun(f, runRecordOf({ seed: 319, claimGeneration: 1, lifecycle: {
-      state: "running", workerId: "person-lookup-worker-1", claimedAt: now, heartbeatAt: now } }));
-    if (running.lifecycle.state !== "running") throw new Error("fixture not running");
-    try {
-      const paused = seedRun(f, runRecordOf({ seed: 320, lifecycle: { state: "queued" } }));
-      expect(f.db.authority.runs.setPause({ runId: paused.envelope.runId, expectedVersion: paused.version, now,
-        pause: { state: "paused", commandId: id(320), requestedAt: now, pausedAt: now } }).state).toBe("applied");
-      storeRetainedFailure(f, running, 319);
-      storeRetainedFailure(f, paused, 320);
-      seedRun(f, runRecordOf({ seed: 321, lifecycle: { state: "queued" } }));
-      const canonical = f.db.authority.runs.listPage({ offset: 0, limit: 1000 });
-      const failures = expectedFailureObservations(canonical.flatMap(run => f.db.authority.failures.listByRun(run.envelope.runId)));
-      expect(failures.map(row => row.event.kind)).toEqual(["run-failed", "run-failed", "run-failed", "repeating-failure", "run-failed", "run-failed"]);
-      const ordered = () => [...canonical.flatMap(run => expectedRunObservations(f, run)), ...failures];
-      expect(readPagedScan(f)).toEqual({ observations: ordered(), diagnostics: ["NOTIFICATION_RECEIPT_MISSING"] });
-      f.db.authority.evidenceReceipts.insert(receiptOf(done, 8));
-      expect(readPagedScan(f)).toEqual({ observations: ordered(), diagnostics: [] });
-    } finally {
-      expect(f.db.authority.runs.transition({ runId: running.envelope.runId, expectedVersion: running.version,
-        claim: { workerId: running.lifecycle.workerId, claimGeneration: running.claimGeneration }, now, lifecycle: gate }).state).toBe("applied");
-    }
+    seedRun(f, runRecordOf({ seed: 321, lifecycle: { state: "queued" } }));
+    const canonical = f.db.authority.runs.listPage({ offset: 0, limit: 1000 });
+    const failures = expectedFailureObservations(canonical.flatMap(run => f.db.authority.failures.listByRun(run.envelope.runId)));
+    expect(failures.map(row => row.event.kind)).toEqual(["run-failed", "run-failed", "run-failed", "repeating-failure"]);
+    const ordered = () => [...canonical.flatMap(run => expectedRunObservations(f, run)), ...failures];
+    expect(readPagedScan(f.db)).toEqual({ observations: ordered(), diagnostics: ["NOTIFICATION_RECEIPT_MISSING"] });
+    f.db.authority.evidenceReceipts.insert(receiptOf(done, 8));
+    expect(readPagedScan(f.db)).toEqual({ observations: ordered(), diagnostics: [] });
   } finally { await f.close(); }
 });
+
+it("reads a retained failure after the same run is reopened, paused, and running again", async () => {
+  const world = createEmergencyContactRetryWorld();
+  try {
+    const f = await world.startAfterMemberFailure();
+    const signal = new AbortController().signal;
+    f.control.failAccounting = true;
+    expect((await f.canonical.step(f.parentRun, signal)).outcome.state).toBe("failed");
+    const { runId } = f.parentRun.envelope;
+    const [failure] = f.database.authority.failures.listByRun(runId);
+    const failedChild = f.children().find(child => child.completion?.kind === "failed");
+    if (failure === undefined || failedChild === undefined) throw new Error("fixture needs a failed parent and child");
+    const [expected] = expectedFailureObservations([failure]);
+    const observedFailure = () => readPagedScan(f.database).observations.filter(({ event }) => event.kind === "run-failed" && event.runId === runId);
+
+    f.control.failAccounting = false;
+    expect(f.canonical.kernel.execute(f.runCommand("retry", failedChild)).state).toBe("applied");
+    expect(f.current()).toMatchObject({ lifecycle: { state: "queued" }, pause: { state: "paused" } });
+    expect(observedFailure()).toEqual([expected]);
+    expect((await f.canonical.step(f.parentRun, signal)).outcome.state).toBe("done");
+    expect(f.canonical.kernel.execute(f.runCommand("resume", f.current())).state).toBe("applied");
+
+    let runningObservations: NotificationObservation[] | undefined;
+    f.hooks.onSpan = event => {
+      if (event.t !== "span.started" || event.kind !== "task" || event.runId !== runId || !event.spanPath.includes("/read-result")) return;
+      expect(f.current().lifecycle.state).toBe("running");
+      runningObservations = observedFailure();
+    };
+    expect((await f.canonical.step(f.parentRun, signal)).outcome.state).toBe("done");
+    expect(runningObservations).toEqual([expected]);
+  } finally { await world.cleanup(); }
+}, scaledMs(30_000));
 
 it("leaves queued and dry-run success out of the scan source page", async () => {
   const f = await fixture();
