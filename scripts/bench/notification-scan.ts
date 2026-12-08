@@ -11,7 +11,7 @@ import { runtimeProfiles } from "../../src/models/config/define-runtime-isolatio
 import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
 import type { DashboardReadLanes } from "../../src/backend/storage/sqlite/dashboard-read-host.js";
-import { decodeLaneDay } from "../../src/backend/runs/projections/run-queue-projection/projection-day-reads.js";
+import { decodeLaneDay } from "../../src/backend/runs/projections/run-queue-projection.js";
 import { RunIdSchema } from "../../src/rules/identity/ids.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 
