@@ -114,6 +114,12 @@ function lookupRead(journal: AuthorityDatabase["authority"]["lifecycleJournal"],
   };
 }
 
+function unseekedTableReads(plan: readonly string[]): string[] {
+  const attached = plan.some(line => /\b(?:main|history)\.(?:commands|run_references)\b/u.test(line));
+  const table = attached ? /^(?:SCAN|SEARCH) (?:main|history)\.(?:commands|run_references)\b/u : /^(?:SCAN|SEARCH) (?:commands|run_references)\b/u;
+  return plan.filter(line => table.test(line) && !/^SEARCH .*\([^)]*(?:\bid|run_id|row_key|<expr>)=\?/u.test(line));
+}
+
 function observeLookups() {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
   const prepare = DatabaseSync.prototype.prepare;
@@ -123,7 +129,7 @@ function observeLookups() {
     if (/\bAS lookup_json\b/u.test(sql)) {
       statements.push(sql);
       const plan = prepare.call(this, `EXPLAIN QUERY PLAN ${sql}`).all().map(row => typeof row.detail === "string" ? row.detail : "");
-      if (/SCAN (?:(?:main|history)\.)?(?:commands|run_references)\b/u.test(JSON.stringify(plan))) scans.push(`${sql}\n${plan.join("\n")}`);
+      if (unseekedTableReads(plan).length > 0) scans.push(`${sql}\n${plan.join("\n")}`);
       const all = statement.all.bind(statement);
       vi.spyOn(statement, "all").mockImplementation((key, ...parameters) => {
         assert.ok(typeof key === "string");
