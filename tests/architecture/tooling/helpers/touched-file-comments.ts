@@ -37,8 +37,12 @@ function parseSource(path: string, text: string): ts.SourceFile {
 
 function* tokens(node: ts.Node, source: ts.SourceFile): Generator<ts.Node> {
   if (ts.isJSDoc(node)) return;
+  if (node === source.endOfFileToken) {
+    yield node;
+    return;
+  }
   const children = node.getChildren(source);
-  if (children.length === 0 && (node.getFullWidth() > 0 || node === source.endOfFileToken)) yield node;
+  if (children.length === 0 && node.getFullWidth() > 0) yield node;
   for (const child of children) yield* tokens(child, source);
 }
 

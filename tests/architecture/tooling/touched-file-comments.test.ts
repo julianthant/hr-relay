@@ -71,6 +71,15 @@ describe("touched-file comments", () => {
     ]);
   });
 
+  it.each([
+    { after: `${statement}\n/** trailing */\n`, expected: ["2: /** trailing */"] },
+    { after: `${statement}\n// line\n/** block */`, expected: ["2: // line", "3: /** block */"] },
+    { after: "/** only */", expected: ["1: /** only */"] },
+  ])("reports end-of-file JSDoc comments in $after", ({ after, expected }) => {
+    expect(auditTouchedFile({ path: sourcePath, after }))
+      .toEqual(expected.map(violation => `${sourcePath}:${violation}`));
+  });
+
   it("matches a kept comment by path and exact text", () => {
     const text = "// The vendor rejects empty requests.";
     const kept = [{ path: sourcePath, text }];
