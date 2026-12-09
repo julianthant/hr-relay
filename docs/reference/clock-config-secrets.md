@@ -1245,7 +1245,15 @@ Backups are automatic. After clean application resource closure, the `dashboard`
 
 Shutdown admits each current profile through the sign-in-independent backup purpose under the held stopped machine owner, verifies worker, browser, Duo and control custody closed before and after backup, and repeats native browser closure against the exact source. Never-initialized settings and retained ordinary files keep their meaning; parked write evidence is copied without resubmission.
 
-The actual native browser closure step precedes source capture. A private in-memory closure observation binds the exact operation, admitted source, browser census and directory identities. Backup revalidates that observation and read-only OS closure at IO boundaries; copied, foreign, expired or changed observations refuse. Unproved closure retains actual owners and the lifetime listener. Manual backup, restore and recovery commands do not exist. Automatic repairs retain their records and logging on disk without publishing a dashboard notice.
+Shutdown pins the source database and its WAL, SHM and journal before the first custody read.
+Each person’s backup reuses one full inspection of that source while repeating browser and resource
+checks. A changed source refuses the backup. The written copy receives its own full inspection.
+Native browser closure precedes copying the source. A private in-memory closure observation binds
+the exact operation, admitted source, browser census and directory identities. Backup revalidates
+that observation and read-only OS closure at IO boundaries. Copied, foreign, expired or changed
+observations refuse. Unproved closure retains actual owners and the lifetime listener. Manual backup,
+restore and recovery commands do not exist. Automatic repairs retain their records and logging on
+disk without publishing a dashboard notice.
 
 The flat archive copies the original SQLite database and every present sidecar unchanged, along
 with recognized HR-managed files. Its schema2 source intent records files, directories and absent

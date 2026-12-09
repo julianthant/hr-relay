@@ -11,11 +11,12 @@ import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.j
 import { trustWorld } from "../../../../support/helpers/backend/trust-authority-fixture.js";
 import { captureLogs } from "../../../../support/helpers/storage/captured-logs.js";
 
-it("opens Run Detail by reading timeline pages for its run alone", async () => {
+it("opens Run Detail using scoped timeline pages without listing all runs", async () => {
   const fixture = await trustWorld();
   const { database, profile, world: { clock } } = fixture;
   const store = openLogDatabases(profile.path, profile.stateRoot);
   const sources: { close(): void }[] = [];
+  const listing = vi.spyOn(RunRecordService.prototype, "list");
   try {
     const captured = captureLogs(database);
     const original = fixture.create(830);
@@ -41,6 +42,7 @@ it("opens Run Detail by reading timeline pages for its run alone", async () => {
       } }) },
     }, { kind: "detail", runId, captures: { state: "absent", reason: "no captures" } });
     const { runId } = original.envelope;
+    listing.mockClear();
     const reply = read(runId);
 
     assert.equal(reply.state, "served");
@@ -48,14 +50,14 @@ it("opens Run Detail by reading timeline pages for its run alone", async () => {
     assert.equal(RunDetailWireSchema.parse(JSON.parse(reply.body)).runId, runId);
     assert.ok(requestedRuns.length > 0);
     assert.deepEqual([...new Set(requestedRuns)], [runId]);
+    assert.equal(listing.mock.calls.length, 0);
 
     requestedRuns.length = 0;
-    const listing = vi.spyOn(RunRecordService.prototype, "list");
     assert.equal(read(peer.envelope.runId).state, "served");
     assert.equal(listing.mock.calls.length, 0);
     assert.deepEqual([...new Set(requestedRuns)], [peer.envelope.runId]);
-    listing.mockRestore();
   } finally {
+    listing.mockRestore();
     for (const source of sources) source.close();
     store.close();
     await fixture.dispose();

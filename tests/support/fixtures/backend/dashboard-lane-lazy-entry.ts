@@ -21,6 +21,8 @@ const LAZY_READ = import.meta.resolve("./dashboard-lane-lazy-read.js");
 export const LANE_WARM_STALL_SUFFIX = ".lane-warm-stall";
 export const LANE_WARM_STALLED_SUFFIX = ".lane-warm-stalled";
 export const LANE_IMPORT_BARRIER_SUFFIX = ".lane-import-barrier";
+export const LANE_EVALUATION_STALL_SUFFIX = ".lane-evaluation-stall";
+export const LANE_EVALUATING_SUFFIX = ".lane-evaluating";
 const LANE_WARM_STALL_MS = 30_000;
 
 async function pauseImportForCheckpoint(barrier: string): Promise<void> {
@@ -38,6 +40,7 @@ async function loadLazyRead(): Promise<unknown> {
   const { start: { path } } = z.object({ start: z.object({ path: z.string().min(1) }) }).parse(workerData);
   const barrier = path + LANE_IMPORT_BARRIER_SUFFIX;
   if (existsSync(barrier)) await pauseImportForCheckpoint(barrier);
+  if (existsSync(path + LANE_EVALUATION_STALL_SUFFIX)) return import("./dashboard-lane-evaluating-read.js");
   if (existsSync(path + LANE_WARM_STALL_SUFFIX)) {
     writeFileSync(path + LANE_WARM_STALLED_SUFFIX, "");
     await delay(LANE_WARM_STALL_MS);

@@ -92,6 +92,8 @@ it("names a blocked module load after a checkpoint interrupted the pending impor
   writeFileSync(join(barrier, "release"), "");
   await vi.waitFor(() => assert.ok(existsSync(join(barrier, "blocked"))), { timeout: 5_000 });
   const forced: string[] = [];
+  const closing = performance.now();
   await lanes.close(error => { forced.push(error.message); });
-  assert.deepEqual(forced, ["dashboard read lane exceeded its graceful shutdown deadline: navigation (asked to close while loading dashboard-lane-lazy-read.ts; at the deadline loading dashboard-lane-lazy-read.ts)"]);
+  assert.ok(performance.now() - closing < 2_000, "the loading lane outlived its graceful shutdown deadline");
+  assert.deepEqual(forced, []);
 }, 60_000);
