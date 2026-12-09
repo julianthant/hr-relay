@@ -844,13 +844,6 @@
     {
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/dashboard-read-host.ts"],
-      "private": ["src/backend/storage/sqlite/dashboard-read-lane-checkpoint.ts"],
-      "privateImporters": ["src/backend/storage/sqlite/dashboard-read-lane-worker.ts"],
-      "frozenImports": []
-    },
-    {
-      "folder": "src/backend/storage/sqlite",
-      "interfaces": ["src/backend/storage/sqlite/dashboard-read-host.ts"],
       "private": ["src/backend/storage/sqlite/dashboard-read-lane-close.ts"],
       "privateImporters": ["src/backend/storage/sqlite/dashboard-read-host.ts", "src/backend/storage/sqlite/dashboard-read-lane-worker.ts"],
       "frozenImports": []
@@ -861,7 +854,6 @@
       "private": ["src/backend/storage/sqlite/dashboard-read-protocol.ts"],
       "privateImporters": [
         "src/backend/storage/sqlite/dashboard-read-host.ts",
-        "src/backend/storage/sqlite/dashboard-read-lane-checkpoint.ts",
         "src/backend/storage/sqlite/dashboard-read-lane-warm.ts",
         "src/backend/storage/sqlite/dashboard-read-lane-worker.ts",
         "tests/support/helpers/backend/failure-pattern-lane-observer.ts"
