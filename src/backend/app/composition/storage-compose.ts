@@ -7,6 +7,7 @@ import { createDebugEventWriter } from "../../logs/debug-events.js";
 import { withEmergencyTimelineWriter } from "../../logs/emergency-faults.js";
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
 import { createNativeBrowserProbe } from "../../runtime/browser/native-browser.js";
+import { withOperationProof } from "../../storage/configuration/credential-safe-file.js";
 import { RuntimeAdmission as StorageAdmission, type RuntimeAdmission } from "../../storage/admission/admission.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 
@@ -15,8 +16,10 @@ export async function withStoppedMachineStorage<Result>(workspace: string, lifet
   const machine = StorageAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime), owned: RuntimeAdmission[] = [];
   let outcome: { value: Result } | undefined, primary: { error: unknown } | undefined;
   try {
-    await machine.stopped.upgradeBrowserRoots(createNativeBrowserProbe, systemClock);
-    outcome = { value: await work(machine, owned) };
+    outcome = { value: await withOperationProof(async () => {
+      await machine.stopped.upgradeBrowserRoots(createNativeBrowserProbe, systemClock);
+      return work(machine, owned);
+    }) };
   }
   catch (error) { primary = { error }; }
   if (primary !== undefined && hasUnprovedSourceClosure(primary.error)) {
