@@ -1,7 +1,8 @@
 import { posix } from "node:path";
 import ts from "typescript";
 
-const fixtureLiteral = /^\.{1,2}\/(?:[\w.-]+\/)*processes\/[\w-]+\.[cm]?[jt]s$|(?:^|\/)support\/processes\/[\w-]+\.[cm]?[jt]s$/u;
+const fixtureLiteral = /^\.\/[\w-]+\.[cm]?ts$|^\.{1,2}\/(?:[\w.-]+\/)*processes\/[\w-]+\.[cm]?[jt]s$|(?:^|\/)support\/processes\/[\w-]+\.[cm]?[jt]s$/u;
+const mayReference = /processes|["'`]\.\/[\w-]+\.[cm]?ts["'`]/u;
 const fixtureFolder = "tests/support/processes/";
 
 function segmentedPath(call: ts.CallExpression): string | undefined {
@@ -13,11 +14,11 @@ function segmentedPath(call: ts.CallExpression): string | undefined {
 }
 
 export function pathReferenceLiterals(content: string): string[] {
-  if (!content.includes("processes")) return [];
+  if (!mayReference.test(content)) return [];
   const source = ts.createSourceFile("reference.ts", content, ts.ScriptTarget.Latest, true);
   const literals = new Set<string>();
   function visit(node: ts.Node): void {
-    if (ts.isStringLiteralLike(node) && fixtureLiteral.test(node.text)) literals.add(node.text);
+    if (ts.isStringLiteralLike(node) && !ts.isImportDeclaration(node.parent) && !ts.isExportDeclaration(node.parent) && fixtureLiteral.test(node.text)) literals.add(node.text);
     else if (ts.isCallExpression(node)) {
       const joined = segmentedPath(node);
       if (joined !== undefined && fixtureLiteral.test(joined)) literals.add(joined);

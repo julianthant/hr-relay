@@ -4,6 +4,7 @@ import { join, posix } from "node:path";
 import { expect, it } from "vitest";
 import { addPathReferences, pathReferenceLiterals } from "../../../scripts/test/path-references.js";
 
+const folder = "tests/support/processes";
 const helper = "tests/support/helpers/credential-source-retention.ts";
 
 it("resolves every fixture path reference in the tracked files, including relative ones from tests/support/helpers", () => {
@@ -19,4 +20,5 @@ it("resolves every fixture path reference in the tracked files, including relati
   for (const literal of relative) {
     expect(importers.get(posix.join(posix.dirname(helper), literal))).toContain(helper);
   }
+  expect(importers.get(`${folder}/relay-drain-child.ts`)).toContain(`${folder}/relay-launcher-parent.ts`);
 });
