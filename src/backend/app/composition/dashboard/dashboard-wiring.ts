@@ -1,6 +1,6 @@
 import { resolveWriteCommandTarget } from "../../../runs/commands/write-command-target.js";
 import { randomUUID } from "node:crypto";
-import { setImmediate as nextTurn } from "node:timers/promises";
+import { yieldToTimersAndRequests } from "./startup-turn.js";
 import { emitFaultWithCauses, emitOptionalDiagnostic } from "../../../logs/debug-events.js";
 import { join } from "node:path";
 import configuredWorkflowSources from "../../../../../config/dashboard-workflow-sources.json" with { type: 'json' };
@@ -95,7 +95,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const resources = await prepareDashboardRuntime(input, startupCleanups, custody, environment, staticBundle, workflowId => wakeForWork(workflowId));
   const { settingsProcesses, logWriter, stopLogWriter } = resources;
   const { requiredClosure, requireProducerClosure, dashboardPreflightRunners, env, clock, ids, machineAdmission, profile, assertCurrent, selected, stateRoot, appVersion, context, database, admission, chatGptAccount, selectedModelProfileId, selectedModelEpoch, assertSelectedModelContext, captureSelectedModel, resolved, protectedSettingsAuthority, protectedSecrets, settingsBoundary, configSnapshotId, backupDirectory, backupServiceState, loggingRepository, debugEvents, loopDelayMonitor, descriptors, setHash, runtimePreflight, lifecycle, backfillGapNotifier, notificationInbox, notificationObserver, preflightAuthority, readLanes } = resources;
-  await nextTurn();
+  await yieldToTimersAndRequests();
   const subscriptionAccount = { ...chatGptAccount, ...context.accountAuthority };
   const assistantAccess = createCopyAssistantAccess(runtimeProfile, assertSelectedModelContext, subscriptionAccount,
     { clock, retainOcrClosure: error => { custody.failedClosures.push(error); } });
@@ -110,7 +110,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const { samples, projection, workerMembers, notificationReads } = composeDashboardReads({ database, history, reader, ledger, reports, clock, stateRoot,
     appVersion, setHash, binding: admission.profileBinding, readLanes, timeline: foldOnlyTimeline(history.authority.timelineEvents),
     snapshotWorkers: () => snapshotWorkers(), startupPending: id => startupPending(id) });
-  await nextTurn();
+  await yieldToTimersAndRequests();
   const runHistory = createRunHistoryService({ database, lifecycle, afterClear: () => { assertCurrent(); projection.rebuildFromAuthority(); projection.rebuildFromTimeline(); } });
   const confirmedHistoryCommand = (request: ClearRunHistoryRequest) => {
     if (request.target.profileId !== admission.profileBinding.profileId || request.target.epoch !== context.profileEpoch) {
@@ -123,7 +123,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   };
   const { noteWriter, stopTimeline, diagnosticRetentionTimer } = composeDashboardTimeline({ database, clock, loggingRepository, projection,
     startupCleanups, admission, readLanes, logs: logWriter, lifecycle, debugEvents });
-  await nextTurn();
+  await yieldToTimersAndRequests();
   const reportSupervisorFault = (error: Error, origin?: Readonly<{ workerId: string; pid?: number }>): void => {
     if (error instanceof RunWorkerStartupError && error.cause instanceof WorkerSetupRefusedError) return;
     if (error instanceof WorkerSetupRefusedError) {
@@ -189,9 +189,9 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   await artifactReader.ready;
   const { intakeParser, intakeProjections, trustReads, runDetailDeps } = composeWriteSafety({ admission, database, lifecycle, history, reader, stateRoot, projection, workerMembers, artifacts, artifactReader, readLanes, waitForLogBatch: async () => { await logWriter.flush(); }, timeline: openMainThreadTimelineLog(history.authority.timelineEvents, stateRoot, admission.profileBinding, close => startupCleanups.push(requiredClosure(close))),
     operatorName: () => { assertCurrent(); return readAdmittedProfileIdentity(machineAdmission, admission).displayName; } });
-  await nextTurn();
+  await yieldToTimersAndRequests();
   const explorerBoundary = composeExplorer({ clock, descriptorSetHash: setHash });
-  await nextTurn();
+  await yieldToTimersAndRequests();
   const assistantDescriptors = DESCRIPTORS.filter(descriptor => servesWorkflowRuns(workflowSources[descriptor.id]));
   const factsSha256 = assistantWorkflowFacts(assistantDescriptors).sha256;
   let pinnedFacts: AssistantWorkflowFacts | undefined;

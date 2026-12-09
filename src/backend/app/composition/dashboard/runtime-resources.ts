@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { setImmediate as nextTurn } from "node:timers/promises";
+import { yieldToTimersAndRequests } from "./startup-turn.js";
 import { hostConfigFacts } from "../../../../models/config/host-display.js";
 import { assertNoMigratedEnvironmentKeys,hostAwareResolutionEnvironment } from "../../../../models/config/secrets.js";
 import { ASSISTANT_DEFAULT_EFFORT,ASSISTANT_DEFAULT_MODEL,AssistantModelPreferenceViewSchema,type AssistantModelPreferenceView } from '../../../../models/dashboard/assistant.js';
@@ -177,11 +177,11 @@ export async function prepareDashboardRuntime(input: DashboardComposeInput, star
     await profile.runtime.logout.close();
     databaseClosed = true;
   });
-  await nextTurn();
+  await yieldToTimersAndRequests();
   const statePath = join(stateRoot, "state.db");
   admission.checks.assertAuthorityDatabase(statePath);
   database.history.dashboardHistory();
-  await nextTurn();
+  await yieldToTimersAndRequests();
   const logWriter = startLogWriter({ statePath, root: stateRoot, onFault: () => {
     try { appendEmergencyFault({ stateRoot, build: appVersion, now: clock.now(),
       code: "LOG_WRITER_FAILED", area: "log-writer", reason: "database-unavailable" }); }
