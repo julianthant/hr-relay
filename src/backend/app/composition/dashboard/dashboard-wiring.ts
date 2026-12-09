@@ -9,7 +9,7 @@ import type { ClearRunHistoryRequest } from "../../../../models/dashboard/run-hi
 import { parseDashboardWorkflowSources, servesWorkflowRuns } from "../../../../models/config/dashboard-workflow-sources.js";
 import { createOcrStartReadiness } from "../../../runs/start/ocr-readiness.js";
 import { WorkerPoolMemberSchema } from "../../../../models/run/worker-slot.js";
-import { WorkerPoolError, WorkerSetupRefusedError, type WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
+import { WorkerSetupRefusedError, type WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import { LOCAL_OPERATOR_ACTOR_ID, WorkerIdSchema } from "../../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { createCopyAssistantAccess } from "../../../accounts/assistant-api-key-account.js";
@@ -76,6 +76,7 @@ import { composeDashboardTimeline } from "./timeline.js";
 import { foldOnlyTimeline, openMainThreadTimelineLog } from "./timeline-log-views.js";
 import { createCanaryStartAdmission } from "./canary-start.js";
 import { composeWorkerPool,productionWorkerLaunch,realWorkerProcessSpawner } from "./worker-process.js";
+import { supervisorFaultMessage } from "./supervisor-fault.js";
 import { closingSharedBrowser, createWorkflowBrowserServer } from "../../../runtime/browser/workflow-browser-server.js";
 import { createParentLoginMutex } from "../../../runtime/browser/parent-login-mutex.js";
 import { authorizeWorkflowBrowser, createBrowserControlAdmissions } from "./workflow-browser-scope.js";
@@ -128,11 +129,9 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
       input.workerProcess?.faultSink?.(JSON.stringify(event));
       return;
     }
-    const detail = error instanceof WorkerPoolError ? error.detail : {}, pid = origin?.pid ?? detail.pid;
+    const message = supervisorFaultMessage(error, origin);
     emitFaultWithCauses(debugEvents, input.workerProcess?.faultSink, error, { category: "worker", area: "supervisor", code: "WORKER_SUPERVISOR_FAILED",
-      reason: error instanceof RuntimeCustodyUncertainError ? "custody-unproved" : "supervisor-failed",
-      ...(origin === undefined ? {} : { message: [`workerId=${origin.workerId}`, ...(pid === undefined ? [] : [`pid=${String(pid)}`]),
-        ...(detail.field === undefined ? [] : [`field=${detail.field}`])].join(" ") }) });
+      reason: error instanceof RuntimeCustodyUncertainError ? "custody-unproved" : "supervisor-failed", ...(message === undefined ? {} : { message }) });
   };
   const reportDashboardTransferFault = (error: Error): void => {
     emitFaultWithCauses(debugEvents, input.workerProcess?.faultSink, error, { category: "http", area: "response-transfer", code: "DASHBOARD_TRANSFER_FAILED",
@@ -184,7 +183,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     admission,
   });
   await artifactReader.ready;
-  const { intakeParser, intakeProjections, trustReads, runDetailDeps } = composeWriteSafety({ admission, database, lifecycle, history, reader, stateRoot, projection, workerMembers, artifacts, artifactReader, readLanes, waitForLogBatch: logWriter.waitForPending, timeline: openMainThreadTimelineLog(history.authority.timelineEvents, stateRoot, admission.profileBinding, close => startupCleanups.push(requiredClosure(close))),
+  const { intakeParser, intakeProjections, trustReads, runDetailDeps } = composeWriteSafety({ admission, database, lifecycle, history, reader, stateRoot, projection, workerMembers, artifacts, artifactReader, readLanes, waitForLogBatch: async () => { await logWriter.flush(); }, timeline: openMainThreadTimelineLog(history.authority.timelineEvents, stateRoot, admission.profileBinding, close => startupCleanups.push(requiredClosure(close))),
     operatorName: () => { assertCurrent(); return readAdmittedProfileIdentity(machineAdmission, admission).displayName; } });
   const explorerBoundary = composeExplorer({ clock, descriptorSetHash: setHash });
 

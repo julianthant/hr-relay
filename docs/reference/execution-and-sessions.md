@@ -454,6 +454,10 @@ Run recovery follows an observed child exit once the worker's shared-browser tab
 closed, even if log reconciliation fails. A tab closure failure holds the worker's runs and leases.
 Either failure still refuses custody. On uncertain dashboard shutdown, Relay reports the named refusal
 and exits nonzero. Each surviving worker keeps its inherited listener until it exits.
+Each quiet check and closure check reads the profile's resource custody twice and refuses a
+change between the two. The store hands back the same reading while its database is unchanged:
+no commit from this or another connection, no open write transaction and no run deletion
+pending cleanup. Any of those makes the next check read the custody again.
 Closing the supervisor cancels its timers and returns any remaining live-child evidence for the
 structured fault sink. The dashboard closes its database before releasing its process lock and
 runtime admission. After clean resource closure, the held lifetime owns verified person backups and last-three shutdown retention before it can release the listener. Failed closure or backup verification prevents a successful shutdown.

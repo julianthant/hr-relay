@@ -193,6 +193,10 @@ Both platforms select from this one list; platform refusals remain failures unti
 
 The WSL host is a dedicated full-suite runner driven by the Fleet loop, so a failing test that no change selects shows up on `development`. It is not a GitHub runner or a required check and blocks nothing. The loop compares results, reruns newly red files and files Bugs. The [root test instructions](../../AGENTS.md#testing-instructions) still require agents to use GitHub Actions for tests, typecheck and lint.
 
+[Fleet configuration](../../fleet.toml) enables the suite for development merges. Before enabling
+a runner checkout, verify a clean `npm ci`, Chromium's shared libraries and a parseable full-suite
+result at a `development` SHA on that checkout.
+
 Run the command in the checkout whose HEAD is the commit under test:
 
 ```sh
@@ -415,6 +419,8 @@ its last frame under `tests/smoke/.output/states/`, the folder CI uploads.
 
 The SQLite authority boundary requires the dashboard runtime and boot import to hand debug
 appends to the log writer thread. The BFF repository refuses direct debug appends once bound.
+
+A schema version on `development` is frozen. Use a new migration for shape changes and append its entry with `npm run schema:record`.
 
 `names-check` (`tests/architecture/tooling/names-check.test.ts`) runs the shipped `names:check`
 command over the shared table in `tests/support/helpers/names-check-cases.ts`. A wrong name was
