@@ -7,7 +7,7 @@ import { hasUnprovedSourceClosure,retainAuthoritySourceClosure } from '../../sto
 import { connect } from "node:net";
 import { join,resolve } from "node:path";
 import { z } from "zod";
-import { establishHostPrimaryDisplayAsync, hostConfigFacts, type HostConfigFacts } from "../../../models/config/host-display.js";
+import { hostAwareResolutionEnvironmentAsync, hostConfigFacts, type HostConfigFacts } from "../../../models/config/host-display.js";
 import { assertNoMigratedEnvironmentKeys } from "../../../models/config/secrets.js";
 import { systemClock } from "../../../rules/time/clock.js";
 import { acquireExclusiveRuntimeAdmission,RuntimeAdmission } from "../../storage/admission/admission.js";
@@ -113,8 +113,8 @@ type SettledHostFacts = Readonly<{ facts: HostConfigFacts }> | Readonly<{ error:
 function hostConfigFactsOnce(eager: boolean): () => Promise<HostConfigFacts> {
   let pending: Promise<SettledHostFacts> | undefined;
   const settle = (): Promise<SettledHostFacts> => {
-    pending ??= establishHostPrimaryDisplayAsync(() => probePrimaryDisplayAsync(), process.env)
-      .then(() => ({ facts: hostConfigFacts(process.env) }), (error: unknown) => ({ error }));
+    pending ??= hostAwareResolutionEnvironmentAsync(() => probePrimaryDisplayAsync())
+      .then(env => ({ facts: hostConfigFacts(env) }), (error: unknown) => ({ error }));
     return pending;
   };
   if (eager) void settle();
