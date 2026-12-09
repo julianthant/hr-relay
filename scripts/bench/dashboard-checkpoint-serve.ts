@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
+import { BACKEND_BUNDLE } from "../../src/backend/app/host/backend-entry.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { createHeapProbe, HeapBreakdownSchema } from "./dashboard-checkpoint-heap.js";
 
@@ -115,7 +116,7 @@ function startCheckpointProbe(directory: string): void {
 }
 
 const entryPath = process.argv[1];
-if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
+if (BACKEND_BUNDLE || (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url)) {
   try {
     const [, workspace, directory] = z.tuple([z.literal("--serve-clone"), z.string(), z.string()]).parse(process.argv.slice(2));
     startCheckpointProbe(directory);
