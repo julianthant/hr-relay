@@ -407,7 +407,7 @@ it("refuses authenticated Windows account deletion without logging out and keeps
   }
 });
 
-for (const replacement of ["other-profile", "new-epoch"] as const) it(`refuses stale shared-credential ${replacement} deletion before Windows custody admission`, async () => {
+it.each(["other-profile", "new-epoch"] as const)("refuses stale shared-credential %s deletion before Windows custody admission", async replacement => {
   const f = await createBoundProfileFixture();
   const application = await composeDashboardApplication({ lifetimeLock: f.lifetime, admission: f.machine,
     isolation: rebuildRuntimeIsolation, repoRoot: process.cwd(), backendPortOverride: 0, frontendPortOverride: 0,

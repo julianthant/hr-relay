@@ -83,8 +83,9 @@ describe("development task push", () => {
 });
 
 describe("separate event and admitted proof workflows", () => {
-  it("pins every setup-node step to the Node 26 version file", () => {
-    expect(readFileSync(new URL("../../../.node-version", import.meta.url), "utf8")).toBe("26\n");
+  it("pins every setup-node step to the Node 26.14.0 version file", () => {
+    expect(readFileSync(new URL("../../../.node-version", import.meta.url), "utf8")).toBe("26.14.0\n");
+    expect(JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8"))).toMatchObject({ engines: { node: ">=26.14.0" } });
     for (const name of readdirSync(new URL("../../../.github/workflows/", import.meta.url))) {
       if (!name.endsWith(".yml")) continue;
       const body = readFileSync(new URL(`../../../.github/workflows/${name}`, import.meta.url), "utf8");
