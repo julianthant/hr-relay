@@ -1,7 +1,8 @@
 import { posix } from "node:path";
 import ts from "typescript";
 
-const fixtureLiteral = /(?:^|\/)support\/processes\/[\w-]+\.[cm]?[jt]s$/u;
+const fixtureLiteral = /^\.{1,2}\/(?:[\w.-]+\/)*processes\/[\w-]+\.[cm]?[jt]s$|(?:^|\/)support\/processes\/[\w-]+\.[cm]?[jt]s$/u;
+const fixtureFolder = "tests/support/processes/";
 
 function segmentedPath(call: ts.CallExpression): string | undefined {
   const callee = ts.isIdentifier(call.expression) ? call.expression.text : undefined;
@@ -40,6 +41,7 @@ export function addPathReferences(
   for (const file of files.keys()) {
     for (const literal of literalsOf(file)) {
       const target = resolveLiteral(file, literal);
+      if (literal.startsWith(".") && !target.startsWith(fixtureFolder)) continue;
       if (!files.has(target)) throw new Error(`Unresolved fixture path "${literal}" in ${file}`);
       const current = importers.get(target);
       if (current) current.push(file);
