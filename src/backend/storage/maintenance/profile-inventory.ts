@@ -410,7 +410,6 @@ export function inventoryFileIdentity(path: string) {
     mode: privateFileNumber(info.mode), modified: "mtimeNs" in info ? info.mtimeNs.toString() : info.mtimeMs, changed: "ctimeNs" in info ? info.ctimeNs.toString() : info.ctimeMs };
 }
 
-// Chromium on macOS stores the running version in this app shim symlink.
 function staleChromeVersionLink(path: string, profileDirectories: ReadonlySet<string>): boolean {
   if (basename(path) !== "RunningChromeVersion" || !profileDirectories.has(dirname(path))) return false;
   const info = fileStatus(path);

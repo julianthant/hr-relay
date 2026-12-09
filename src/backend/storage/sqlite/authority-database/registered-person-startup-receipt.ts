@@ -1,14 +1,18 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { rmSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { LogoutOperationSchema } from "../../../../models/profiles/profile.js";
 import { FingerprintSchema } from "../../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../rules/validation/sha256.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
 import { readPrivateFile } from "../../configuration/credential-safe-file.js";
+import { readFixedLayoutIntent } from "../../maintenance/fixed-layout.js";
 import { fsyncPath, replacePrivateFile, writePrivateStage } from "../../private-path.js";
 import { hasUnprovedSourceClosure } from "../../source-closure.js";
+import { readAuthorityUpgradeJournal } from "../authority-upgrades.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../migrations.js";
 import { AuthorityCopyInspectionSchema, type AuthorityCopyInspection } from "../recovery-contracts.js";
 import type { StartupFile } from "../startup-file-proof.js";
@@ -51,6 +55,20 @@ function imageBinding(owner: ReceiptOwner, image: ExactImage) {
 function matchingProfile(owner: ReceiptOwner, inspection: AuthorityCopyInspection): boolean {
   return inspection.schemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION && inspection.profileId === owner.profileId
     && inspection.installationId === owner.machine.locator.installationId;
+}
+
+export function stoppedStartupNeedsContinuation(database: DatabaseSync, machine: RuntimeAdmission, id: string): boolean {
+  const journal = readAuthorityUpgradeJournal(database);
+  const continuation = journal.journal === "settled" ? journal.latestForward?.startupLogout : undefined;
+  const file = continuation === undefined ? undefined : readPrivateFile(join(machine.stateRoot, "machine", "operations", `${continuation.operation.operationId}.json`), { label: "lock", maxBytes: 1_048_576 });
+  const nativeContinuation = file !== undefined && canonicalJsonStringify(LogoutOperationSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)))) === canonicalJsonStringify(continuation?.operation);
+  const context = machine.readInstallationContext();
+  if (context === undefined) throw new Error("profile-startup-installation-required");
+  const layout = readFixedLayoutIntent(context.workspace);
+  const layoutLogout = layout?.phase === "complete" ? layout.profiles.find(plan => plan.profileId === id)?.logout : undefined;
+  const layoutFile = layoutLogout?.settlement === undefined ? undefined : readPrivateFile(join(machine.stateRoot, "machine", "operations", `${layoutLogout.operationId}.json`), { label: "lock", maxBytes: 1_048_576 });
+  const layoutContinuation = layoutFile !== undefined && canonicalJsonStringify(LogoutOperationSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(layoutFile.bytes)))) === canonicalJsonStringify(layoutLogout);
+  return nativeContinuation || layoutContinuation;
 }
 
 export function readStartupReceipt(owner: ReceiptOwner, image: ExactImage): ReceiptRead {

@@ -69,7 +69,7 @@
     "src/backend/storage/configuration/test-data-local.ts": 308,
     "src/backend/storage/events/log-writer.ts": 342,
     "src/backend/storage/maintenance/fixed-layout.ts": 400,
-    "src/backend/storage/maintenance/profile-inventory.ts": 575,
+    "src/backend/storage/maintenance/profile-inventory.ts": 574,
     "src/backend/storage/maintenance/startup-person-stores.ts": 620,
     "src/backend/storage/maintenance/upgrade.ts": 346,
     "src/backend/storage/sqlite/assistant-history.ts": 562,
