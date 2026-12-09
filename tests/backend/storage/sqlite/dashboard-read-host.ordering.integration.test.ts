@@ -30,7 +30,6 @@ async function host(options: Partial<Pick<Parameters<typeof createDashboardReadH
   return { fixture, lanes };
 }
 
-/** A directory the barrier read signals `started` in and the test releases it through. */
 function barrierDir() {
   const dir = mkdtempSync(join(tmpdir(), "read-lane-barrier-"));
   cleanups.push(() => { rmSync(dir, { recursive: true, force: true }); });
@@ -48,7 +47,6 @@ it("dispatches a queued click before the next background message after a backgro
   const { lanes } = await host();
   const { dir, release } = barrierDir();
   const scan = lanes.read(laneBackgroundBarrier, { tag: "scan", dir });
-  // The lane picks its own next message: the scan is running on its barrier before the others arrive.
   await until(() => existsSync(join(dir, "started")));
   const nextScan = lanes.read(laneBackground, { tag: "next-scan", ms: 0 });
   const click = lanes.read(laneSleep, { tag: "click", ms: 0 });
@@ -147,7 +145,6 @@ it("starts a click queued behind a background read while the main thread is stil
   const scan = lanes.read(laneBackgroundBarrier, { tag: "scan", dir });
   await until(() => existsSync(join(dir, "started")));
   const click = lanes.read(laneTimedSleep, { tag: "click", ms: 0 });
-  // The main thread releases the scan and then stays blocked: it cannot take the scan's reply or post anything until it wakes.
   const heldFrom = systemClock.nowMs();
   release();
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
@@ -159,7 +156,6 @@ it("starts a click queued behind a background read while the main thread is stil
 
 it("runs a queued checkpoint first, then the interactive request before the background one", async () => {
   const { fixture, lanes } = await host({ checkpoint: { thresholdBytes: 0 } });
-  // Drain any boot checkpoint before observing the checkpoint triggered by the test write.
   await run(lanes.read(laneSleep, { tag: "settle", ms: 0 }));
   const { dir, release } = barrierDir();
   const held = lanes.read(laneBackgroundBarrier, { tag: "held", dir });
@@ -170,7 +166,6 @@ it("runs a queued checkpoint first, then the interactive request before the back
     await until(() => existsSync(join(dir, "started")));
     const before = lanes.status().checkpoints.length;
     commitFixtureHealthObservation(fixture.database, systemClock.now().toISOString());
-    // Keep the lane held until the asynchronous WAL watcher posts the checkpoint.
     await until(() => postMessage.mock.calls.some(call => checkpointPost.safeParse(call).success));
     const scan = lanes.read(laneBackground, { tag: "scan", ms: 0 });
     const click = run(lanes.read(laneSleep, { tag: "click", ms: 0 })).then(order => {
@@ -195,10 +190,8 @@ it("fails every read in flight to an exited lane and dispatches the interactive 
   const restarted = (error: unknown) => error instanceof ReadLaneRestartedError && error.code === "READ_LANE_RESTARTED";
   await assert.rejects(stuck, restarted);
   await assert.rejects(queued, restarted);
-  // Both reads arrive while the replacement lane boots: the host holds them and posts the interactive one first.
   const scan = lanes.read(laneBackground, { tag: "scan", ms: 0 });
   const click = lanes.read(laneSleep, { tag: "click", ms: 0 });
-  // The restarted lane is a new isolate: its first run is the click.
   assert.deepEqual(await Promise.all([run(click), run(scan)]), [1, 2]);
   assert.equal(lanes.status().restarts, 1);
 });
@@ -207,7 +200,6 @@ it("holds a checkpoint until the other lane's running read ends, so the checkpoi
   const { fixture, lanes } = await host({ lanes: ["navigation", "search"], checkpoint: { thresholdBytes: 0 } });
   await run(lanes.read(laneSleep, { tag: "settle", ms: 0 }));
   const searchStarted = systemClock.nowMs();
-  // The search lane holds its read snapshot for 300 ms; a TRUNCATE run beside it would report busy.
   const search = lanes.read(laneSearch, { tag: "search", ms: 300 });
   await new Promise(resolve => setTimeout(resolve, 50));
   commitFixtureHealthObservation(fixture.database, systemClock.now().toISOString());
@@ -230,7 +222,7 @@ it("truncates at the boundary between a running Search read and its queued succe
   const gate = new Int32Array(new SharedArrayBuffer(3 * Int32Array.BYTES_PER_ELEMENT));
   async function launch(name: ReadLaneName) {
     const worker = new Worker(LANE_READS_ENTRY, { workerData: {
-      start: prepareReadLaneStart(fixture.profile.admission, fixture.database, name), gate, clock: "host",
+      start: prepareReadLaneStart(fixture.profile.admission, fixture.database, name), gate, activity: new Uint8Array(new SharedArrayBuffer(192)), clock: "host",
     }, execArgv: workerExecArgv(), env: workerBootstrapEnvironment() });
     cleanups.push(async () => { await worker.terminate(); });
     const replies: { kind: string; busy?: number }[] = [];
@@ -277,12 +269,11 @@ it("routes search to the navigation worker in shape A and to its own worker in s
 it("keeps reads queued and answers a cancel while a checkpoint holds the gate, then runs interactive work first", async () => {
   const fixture = await openBoundDatabaseFixture("read-lane-gate");
   cleanups.push(() => fixture.close());
-  // The gate is a checkpoint flag and one reading flag per lane; the raised flag stands in for the navigation lane's checkpoint.
   const gate = new Int32Array(new SharedArrayBuffer(3 * Int32Array.BYTES_PER_ELEMENT));
   const SEARCH_READING = 2;
   Atomics.store(gate, 0, 1);
   const worker = new Worker(LANE_READS_ENTRY, { workerData: { start: prepareReadLaneStart(fixture.profile.admission, fixture.database, "search"),
-    gate, clock: "host" }, execArgv: workerExecArgv(), env: workerBootstrapEnvironment() });
+    gate, activity: new Uint8Array(new SharedArrayBuffer(192)), clock: "host" }, execArgv: workerExecArgv(), env: workerBootstrapEnvironment() });
   cleanups.push(async () => { await worker.terminate(); });
   const replies: { kind: string; id?: number; ids?: number[]; body?: string }[] = [];
   worker.on("message", (reply: { kind: string }) => { replies.push(reply); });
@@ -292,13 +283,11 @@ it("keeps reads queued and answers a cancel while a checkpoint holds the gate, t
     worker.postMessage({ kind: "read", id, beginSeq: id, module: definition.module, name: definition.name, key: `${definition.name}:${tag}`,
       args, priority: definition.priority, nowMs: systemClock.nowMs(), processRevision: null, processFacts: null });
   };
-  // A background read arrives first; the interactive ones arrive while the gate is still held.
   read(1, laneBackground, "scan");
   read(2, laneSleep, "click");
   read(3, laneSleep, "stale");
   worker.postMessage({ kind: "cancel", id: 3 });
   await until(() => replies.some(reply => reply.kind === "cancelled"));
-  // The lane answered the cancel while the gate was held, and never marked itself reading or replied to a read.
   assert.deepEqual(replies.filter(reply => reply.kind !== "ready"), [{ kind: "cancelled", id: 3 }]);
   assert.equal(Atomics.load(gate, SEARCH_READING), 0);
   Atomics.store(gate, 0, 0);
@@ -306,6 +295,5 @@ it("keeps reads queued and answers a cancel while a checkpoint holds the gate, t
   await until(() => replies.filter(reply => reply.kind === "read").length === 2);
   const reads = replies.filter(reply => reply.kind === "read").map(reply => ({ ids: reply.ids, ...RunSchema.parse(JSON.parse(reply.body ?? "")) }));
   assert.deepEqual(reads, [{ ids: [2], tag: "click", run: 1 }, { ids: [1], tag: "scan", run: 2 }]);
-  // The worker posts the reply before it clears the shared reading flag.
   await until(() => Atomics.load(gate, SEARCH_READING) === 0);
 });

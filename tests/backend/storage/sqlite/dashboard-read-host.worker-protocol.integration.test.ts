@@ -158,7 +158,7 @@ it.each(PROBED_ENTRIES)("opens the store handles %s reads through read-only, so 
   copyFileSync(held, fixture.path);
   chmodSync(fixture.path, 0o600);
   try {
-    const worker = new Worker(entry ?? DEFAULT_ENTRY, { workerData: { start, gate: new Int32Array(new SharedArrayBuffer(4)), clock: "host" },
+    const worker = new Worker(entry ?? DEFAULT_ENTRY, { workerData: { start, gate: new Int32Array(new SharedArrayBuffer(4)), activity: new Uint8Array(new SharedArrayBuffer(192)), clock: "host" },
       execArgv: workerExecArgv(), env: workerBootstrapEnvironment() });
     const failure = await new Promise<unknown>(resolve => worker.once("error", resolve));
     assert.ok(failure instanceof Error);
