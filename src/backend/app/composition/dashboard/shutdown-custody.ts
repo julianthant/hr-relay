@@ -14,7 +14,7 @@ import { backupRegisteredPeopleAtCleanShutdown } from "../shutdown-backup.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
 import type { DashboardComposeInput, DashboardStopFailure } from "./runtime-contracts.js";
 import { type DashboardRuntime,type StartupCleanup,type StartupCustody } from "./runtime-contracts.js";
-import type { prepareDashboardRuntime } from "./runtime-resources.js";
+import type { DashboardRuntimeResources } from "./runtime-resources.js";
 
 export function retainPublicFailureCustody(error: Error, retainedCustodyFailures: unknown[]): boolean {
   const causes: unknown[] = [error], seen = new Set<unknown>();
@@ -31,7 +31,7 @@ export function retainPublicFailureCustody(error: Error, retainedCustodyFailures
   return custodyUnproved;
 }
 
-export function composeDashboardShutdown(input: Pick<ReturnType<typeof prepareDashboardRuntime>, "selected" | "requireProducerClosure" | "notificationObserver" | "loopDelayMonitor" | "stopLogWriter"> & Partial<Pick<ReturnType<typeof prepareDashboardRuntime>, "settingsProcesses">> & { stopTimeline: () => Promise<void>; stopAssistant?: () => Promise<void>; readLanes: Pick<DashboardReadLanes, "close">; diagnosticRetentionTimer: ReturnType<typeof setInterval>; hub: { close: StartupCleanup; readonly subscriptionsClosed: boolean }; stopWorkerControl: StartupCleanup; takeWorkerStopFailures(): readonly unknown[]; shutdownRequested: Promise<void>; noteWriter: DashboardRuntime["noteWriter"] } & { server: DashboardHttpServer; gateParkTimer: ReturnType<typeof setInterval>; historyTimer: ReturnType<typeof setInterval>; watchTimer?: ReturnType<typeof setInterval>; custody: StartupCustody;
+export function composeDashboardShutdown(input: Pick<DashboardRuntimeResources, "selected" | "requireProducerClosure" | "notificationObserver" | "loopDelayMonitor" | "stopLogWriter"> & Partial<Pick<DashboardRuntimeResources, "settingsProcesses">> & { stopTimeline: () => Promise<void>; stopAssistant?: () => Promise<void>; readLanes: Pick<DashboardReadLanes, "close">; diagnosticRetentionTimer: ReturnType<typeof setInterval>; hub: { close: StartupCleanup; readonly subscriptionsClosed: boolean }; stopWorkerControl: StartupCleanup; takeWorkerStopFailures(): readonly unknown[]; shutdownRequested: Promise<void>; noteWriter: DashboardRuntime["noteWriter"] } & { server: DashboardHttpServer; gateParkTimer: ReturnType<typeof setInterval>; historyTimer: ReturnType<typeof setInterval>; watchTimer?: ReturnType<typeof setInterval>; custody: StartupCustody;
   profile: Readonly<{ token: string; runtime: Readonly<{
     activity: Pick<ProfileRuntimeActivity, "registerCommandActivity">;
     logout: Pick<ProfileRuntimeLogout, "beginClose" | "drainForLogout" | "awaitClosurePreparation" | "close">;
@@ -69,7 +69,6 @@ export function composeDashboardShutdown(input: Pick<ReturnType<typeof prepareDa
         if (!hub.subscriptionsClosed) failures.push(cause);
       }
       await Promise.all([timelineClosure, assistantClosure, notificationClosure, editorClosure, commandClosure]);
-      // Lanes close after their readers stop and before restore, logout or shutdown closes the store they read.
       try { await readLanes.close(cause => stepFailures.push({ step: "read-lane-force-terminated", cause })); }
       catch (error) { failures.push(error); }
       if (failures.length > 0) throw new RuntimeCustodyUncertainError(failures);
@@ -107,7 +106,6 @@ export function composeDashboardShutdown(input: Pick<ReturnType<typeof prepareDa
     noteWriter,
     async drainForLogout(): Promise<void> {
       await profile.runtime.logout.drainForLogout(profile.token);
-      // Logout binds the database image after this drain, so queued debug rows must already be committed.
       await input.stopLogWriter();
     },
     async detach(onStopFailure?: (failure: DashboardStopFailure) => void): Promise<void> {

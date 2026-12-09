@@ -58,6 +58,7 @@ function dashboardShutdown(closeLanes: () => Promise<void>, prepareClosure = asy
         beginClose: () => { events.push("beginClose"); },
         awaitClosurePreparation: prepareClosure,
         close: async () => { events.push("store.close"); },
+        drainForLogout: async () => { events.push("logout.drain"); },
       },
     } },
     selected: {}, requireProducerClosure: () => undefined,
@@ -68,7 +69,7 @@ function dashboardShutdown(closeLanes: () => Promise<void>, prepareClosure = asy
     diagnosticRetentionTimer: undefined, gateParkTimer: undefined, historyTimer: undefined,
     hub: { close: async () => { events.push("hub.close"); }, subscriptionsClosed: true },
     stopWorkerControl: async () => { events.push("workers.stop"); },
-    takeWorkerStopFailures: () => [],
+    takeWorkerStopFailures: () => [], stopLogWriter: async () => { events.push("logWriter.stop"); },
     shutdownRequested: Promise.resolve(), noteWriter: {},
     server: { close: async () => { events.push("transport.close"); }, port: 0 },
     custody: { transportClosed: false, failedClosures: [] },
@@ -79,6 +80,11 @@ it("closes the read lanes after their readers stop and before the store closes",
   await dashboardShutdown(async () => { events.push("lanes.close"); }).stop();
   assert.deepEqual(events, ["beginClose", "transport.close", "timeline.stop", "notifications.stop", "hub.close", "lanes.close",
     "closurePreparation", "workers.stop", "store.close"]);
+});
+
+it("drains logout work before it stops the log writer, so queued debug rows commit before logout binds the store image", async () => {
+  await dashboardShutdown(async () => { events.push("lanes.close"); }).drainForLogout();
+  assert.deepEqual(events, ["logout.drain", "logWriter.stop"]);
 });
 
 it("keeps the store open and reports uncertain custody when the read lanes fail to close", async () => {
