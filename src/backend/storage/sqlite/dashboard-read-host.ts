@@ -13,6 +13,7 @@ import type { AuthorityDatabase } from "./authority-database.js";
 import { backendEntry, workerExecArgv } from "../../app/host/backend-entry.js";
 import { definitions, laneGate, ReadLaneClosedError, ReadLaneReadError, ReadLaneRestartedError, ReadLaneStartError, ReadSupersededError, ReplySchema,
   type LaneReadCheckpoint, type LaneReadDefinition, type LaneReadMessage, type LaneReply, type LaneRequest, type ReadPosition } from "./dashboard-read-protocol.js";
+import { closeReadLane, createLaneActivity } from "./dashboard-read-lane-close.js";
 import { prepareReadLaneStart, readLaneSourceIdentity, type ReadLaneName, type ReadLaneStart } from "./read-lane-admission.js";
 
 export { defineLaneRead, ReadLaneClosedError, ReadLaneReadError, ReadLaneRestartedError, ReadLaneStartError, ReadSupersededError } from "./dashboard-read-protocol.js";
@@ -20,8 +21,6 @@ export type { LaneReadContext, LaneReadDefinition, LaneWarmContext, ReadPosition
 
 const { GATE_FLAG, GATE_LENGTH, laneIndex, readingAt } = laneGate;
 const LANE_RESTART_LIMIT = 3;
-const LANE_CLOSE_GRACE_MS = 2_000;
-const LANE_EXIT_PROOF_MS = 5_000;
 export const WAL_CHECKPOINT_DEFAULTS: Readonly<{ thresholdBytes: number; minRetryMs: number; maxRetryMs: number }> = Object.freeze({ thresholdBytes: 4 * 1024 * 1024, minRetryMs: 250, maxRetryMs: 2_000 });
 
 export interface DashboardReadReply {
@@ -55,13 +54,6 @@ export interface DashboardReadLanes {
   close(onForcedExit?: (error: Error) => void): Promise<void>;
 }
 
-async function exitsWithin(exit: Promise<unknown>, timeoutMs: number): Promise<boolean> {
-  const deadline = Promise.withResolvers<false>();
-  const timer = setTimeout(() => deadline.resolve(false), timeoutMs);
-  try { return await Promise.race([exit.then(() => true), deadline.promise]); }
-  finally { clearTimeout(timer); }
-}
-
 interface LaneReadRequest {
   readonly id: number;
   readonly dispatchSeq: number;
@@ -91,6 +83,7 @@ interface Lane {
   consecutiveFailures: number;
   failure: Error | undefined;
   exited: Promise<void>;
+  readonly activity: Uint8Array;
 }
 
 export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmission; database: AuthorityDatabase; clock: Clock;
@@ -323,7 +316,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
     const releaseSource = database.history.retainDashboardReadSource(owner, start.identity);
     let worker: Worker;
     try {
-      worker = new Worker(entry, { name: `relay-dashboard-read-${lane.name}`, workerData: { start, gate, clock: clock === systemClock ? "system" : "host" },
+      worker = new Worker(entry, { name: `relay-dashboard-read-${lane.name}`, workerData: { start, gate, activity: lane.activity, clock: clock === systemClock ? "system" : "host" },
         execArgv: workerExecArgv(), env: workerBootstrapEnvironment() });
     } catch (error) { releaseSource(); throw error; }
     lane.worker = worker;
@@ -379,7 +372,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
     for (const name of names) {
       const lane: Lane = { name, index: laneIndex(name), worker: undefined, ready: false, held: [], sent: new Map(), checkpoint: undefined,
         initialReady: Promise.withResolvers(),
-        consecutiveFailures: 0, failure: undefined, exited: Promise.resolve() };
+        consecutiveFailures: 0, failure: undefined, exited: Promise.resolve(), activity: createLaneActivity() };
       lanes.set(name, lane);
     }
     for (const lane of lanes.values()) {
@@ -440,20 +433,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
           for (const request of lane.held.splice(0)) settleRequest(request, { error: new ReadLaneClosedError() });
           const worker = lane.worker;
           if (worker === undefined) return;
-          let forceReason: Error | undefined;
-          if (lane.ready) {
-            const message: LaneRequest = { kind: "close" };
-            try { worker.postMessage(message); }
-            catch (cause) { forceReason = new Error(`dashboard read lane shutdown delivery failed: ${lane.name}`, { cause }); }
-            if (forceReason === undefined) {
-              if (await exitsWithin(lane.exited, LANE_CLOSE_GRACE_MS)) return;
-              forceReason = new Error(`dashboard read lane exceeded its graceful shutdown deadline: ${lane.name}`);
-            }
-          }
-          if (!await exitsWithin(Promise.all([worker.terminate(), lane.exited]), LANE_EXIT_PROOF_MS)) {
-            throw new Error(`dashboard read lane exit unobserved: ${lane.name}`, { cause: forceReason });
-          }
-          if (forceReason !== undefined) onForcedExit?.(forceReason);
+          await closeReadLane({ name: lane.name, worker, ready: lane.ready, exited: lane.exited, activity: lane.activity }, onForcedExit);
         }));
         const failures: unknown[] = [];
         for (const exit of exits) if (exit.status === "rejected") failures.push(exit.reason);

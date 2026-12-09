@@ -1,7 +1,7 @@
 # Running Relay on Windows
 
 On Windows, build the production dashboard with `npm run web:build`; `relay.cmd` runs under plain Node and rebuilds the backend bundle in a short-lived child after it takes its per-profile lock, so a second start never rebuilds under a running app. In Command Prompt, set
-`RELAY_NODE` to the full path of your portable Node 26 `node.exe`, then run `relay.cmd` or `relay.cmd start` from the
+`RELAY_NODE` to the full path of your portable Node 26.14.0 or later `node.exe`, then run `relay.cmd` or `relay.cmd start` from the
 checkout. The default is `tools\node\node.exe` inside the checkout. Relay opens its local dashboard
 in a dedicated Edge app window. Keep the launcher console open; use `relay.cmd stop` in a second
 console to wait for active work and stop the backend. You can then close the Edge window.
