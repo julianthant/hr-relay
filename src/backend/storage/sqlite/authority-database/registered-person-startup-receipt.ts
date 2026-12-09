@@ -1,9 +1,8 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { LogoutOperationSchema } from "../../../../models/profiles/profile.js";
+import { LogoutOperationSchema, type LogoutOperation } from "../../../../models/profiles/profile.js";
 import { FingerprintSchema } from "../../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../rules/validation/sha256.js";
@@ -12,7 +11,6 @@ import { readPrivateFile } from "../../configuration/credential-safe-file.js";
 import { readFixedLayoutIntent } from "../../maintenance/fixed-layout.js";
 import { fsyncPath, replacePrivateFile, writePrivateStage } from "../../private-path.js";
 import { hasUnprovedSourceClosure } from "../../source-closure.js";
-import { readAuthorityUpgradeJournal } from "../authority-upgrades.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../migrations.js";
 import { AuthorityCopyInspectionSchema, type AuthorityCopyInspection } from "../recovery-contracts.js";
 import type { StartupFile } from "../startup-file-proof.js";
@@ -57,11 +55,9 @@ function matchingProfile(owner: ReceiptOwner, inspection: AuthorityCopyInspectio
     && inspection.installationId === owner.machine.locator.installationId;
 }
 
-export function stoppedStartupNeedsContinuation(database: DatabaseSync, machine: RuntimeAdmission, id: string): boolean {
-  const journal = readAuthorityUpgradeJournal(database);
-  const continuation = journal.journal === "settled" ? journal.latestForward?.startupLogout : undefined;
-  const file = continuation === undefined ? undefined : readPrivateFile(join(machine.stateRoot, "machine", "operations", `${continuation.operation.operationId}.json`), { label: "lock", maxBytes: 1_048_576 });
-  const nativeContinuation = file !== undefined && canonicalJsonStringify(LogoutOperationSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)))) === canonicalJsonStringify(continuation?.operation);
+export function hasStartupLogoutContinuation(machine: RuntimeAdmission, id: string, operation: LogoutOperation | undefined): boolean {
+  const file = operation === undefined ? undefined : readPrivateFile(join(machine.stateRoot, "machine", "operations", `${operation.operationId}.json`), { label: "lock", maxBytes: 1_048_576 });
+  const nativeContinuation = file !== undefined && canonicalJsonStringify(LogoutOperationSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)))) === canonicalJsonStringify(operation);
   const context = machine.readInstallationContext();
   if (context === undefined) throw new Error("profile-startup-installation-required");
   const layout = readFixedLayoutIntent(context.workspace);

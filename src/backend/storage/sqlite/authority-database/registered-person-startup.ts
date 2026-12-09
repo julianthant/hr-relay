@@ -12,11 +12,12 @@ import { AuthorityFormatUnsupportedError, AuthoritySchemaVersionError, isSqliteD
 import { assertPublishedAssistantNumbering, checkInspectionPragmas, expectedNativeSchema, inspectNativeAuthority, nonProjectionFingerprint, normalizedNativeSchema,
   observeReadonlyStartupFile, predecessorRunSearchSources, runSearchDefinitions, startupImageDigest, upgradeInspections } from "../authority-inspection.js";
 import { inspectionRunReader } from "../authority-run-evidence.js";
+import { readAuthorityUpgradeJournal } from "../authority-upgrades.js";
 import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, OPENABLE_AUTHORITY_SCHEMA_VERSIONS } from "../migrations.js";
 import { readonlyAuthorityImage, withReadonlyAuthoritySnapshot } from "../readonly-authority-snapshot.js";
 import { requireDatabaseSourcePath } from "../recovery-admission.js";
 import { createRunSearchIndex } from "../run-search-index.js";
-import { readStartupReceipt, stoppedStartupNeedsContinuation, writeStartupReceipt } from "./registered-person-startup-receipt.js";
+import { hasStartupLogoutContinuation, readStartupReceipt, writeStartupReceipt } from "./registered-person-startup-receipt.js";
 import { captureStartupReadiness, matchesStartupCheckpoint, type StartupInspectionCheckpoint } from "./startup-checkpoints.js";
 
 type StartupCheckpoints = Pick<Map<string, StartupInspectionCheckpoint>, "get" | "set">;
@@ -123,6 +124,11 @@ function reuseStartupReceipt(database: DatabaseSync, owner: Parameters<typeof re
   const meta = readMetaRow(database);
   if (receipt.installationId !== meta.installation_id || receipt.profileId !== meta.profile_id || receipt.schemaVersion !== meta.schema_version) return undefined;
   return receipt;
+}
+
+function stoppedStartupNeedsContinuation(database: DatabaseSync, machine: RuntimeAdmission, id: string): boolean {
+  const journal = readAuthorityUpgradeJournal(database);
+  return hasStartupLogoutContinuation(machine, id, journal.journal === "settled" ? journal.latestForward?.startupLogout?.operation : undefined);
 }
 
 function startupReceiptDecision(database: DatabaseSync, { owner, image, cached }: {
