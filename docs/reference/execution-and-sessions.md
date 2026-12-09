@@ -308,9 +308,13 @@ same verifier. There is one definition of authentication for login and reuse.
 ### 4.2 Duo refusal and extension credentials
 
 `waitForAuthenticatedLanding` in `src/backend/systems/browser-shared/ucsd-sso.ts` races landing
-against Duo's rendered terminal refusal. The canceled-or-timed-out screen throws
-`DuoTerminalRefusalError`; the runtime does not click Try again or wait for the acquisition envelope
-to expire before reporting that outcome.
+against Duo's rendered terminal refusal. The runtime does not click Try again or wait for the
+acquisition envelope to expire before reporting that outcome. With Fast Duo, the
+canceled-or-timed-out screen throws `DuoTerminalRefusalError`, which starts the
+[fresh-profile recovery](#105-one-fresh-profile-recovery). With `features.duoWebAuthn` off, the
+same screen fails the login with `DUO_TERMINAL_REFUSAL` and no recovery, because no browser
+credential is involved. `duo-landing-screens.ts` owns that choice. It also clicks
+"Yes, this is my device" when Duo asks after an approval whether to trust the browser.
 
 The operator sentence is the catalog text for `DUO_TERMINAL_REFUSAL`. A nonadvancing WebAuthn
 count is a cloned-key signal. Check the backend's durable reservation lineage before changing
@@ -592,7 +596,7 @@ failure as its cause. These failures never report a released or successful cerem
 
 ### 10.5 One fresh-profile recovery
 
-On the first `DuoTerminalRefusalError`, the gate retains its lease. Outside operator browser
+On the first `DuoTerminalRefusalError`, which only Fast Duo sessions raise, the gate retains its lease. Outside operator browser
 controls, the session manager proves closure and calls the factory's `discardProfile` for the
 admitted profile. After discard, it releases the Duo lease, then the parent login mutex. The
 pinned reopen takes a new turn on the mutex and uses a new Duo gate for one authentication attempt

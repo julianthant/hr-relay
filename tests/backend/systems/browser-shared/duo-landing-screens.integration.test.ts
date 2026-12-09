@@ -1,0 +1,50 @@
+import assert from "node:assert/strict";
+import { chromium, type Browser } from "playwright";
+import { afterAll, beforeAll, it } from "vitest";
+import { BrowserLoginError, DuoTerminalRefusalError } from "../../../../src/backend/systems/browser-shared/login-contract.js";
+import { waitForAuthenticatedLanding } from "../../../../src/backend/systems/browser-shared/ucsd-sso.js";
+import { createSystemSessionTestWorld } from "../../../support/helpers/backend/system-session-world.js";
+
+const { contextFor, CONFIG } = createSystemSessionTestWorld();
+const DUO = "https://fixture.duosecurity.com/frame/v4/auth/prompt";
+const APP = "https://application.example.invalid/home";
+const TRUST = `<h1>Is this your device?</h1><button id="trust-browser-button" onclick="location.href='${APP}'">Yes, this is my device</button>`
+  + "<button id=\"dont-trust-browser-button\">No, other people use this device</button>";
+
+let browser: Browser;
+beforeAll(async () => { browser = await chromium.launch({ channel: "chromium", headless: true }); });
+afterAll(async () => { await browser?.close(); });
+
+async function landing(body: string, duoWebAuthn: boolean) {
+  const browserContext = await browser.newContext();
+  await browserContext.route("**/*", route => route.fulfill({ contentType: "text/html",
+    body: route.request().url() === APP ? "<main>Application</main>" : body }));
+  const page = await browserContext.newPage();
+  await page.goto(DUO);
+  const { context } = await contextFor({ url: "about:blank" });
+  const config = { ...CONFIG, features: { ...CONFIG.features, duoWebAuthn } };
+  const settled = await context.duoCeremony.withCeremony(token => waitForAuthenticatedLanding(
+    "ucpath", { ...context, config, page }, token, url => url === APP, 3_000,
+  )).then(() => undefined, (error: unknown) => error);
+  return { settled, url: page.url(), close: () => browserContext.close() };
+}
+
+it.each([true, false])("accepts Duo's post-approval device trust screen and lands (Fast Duo %s)", async duoWebAuthn => {
+  const run = await landing(TRUST, duoWebAuthn);
+  try {
+    assert.equal(run.settled, undefined);
+    assert.equal(run.url, APP);
+  } finally { await run.close(); }
+});
+
+it.each([
+  [true, "a fresh-profile WebAuthn refusal"],
+  [false, "a terminal manual Duo refusal"],
+] as const)("classifies Duo's canceled or timed out page (Fast Duo %s) as %s", async (duoWebAuthn) => {
+  const run = await landing("<p>Login request was canceled or timed out</p>", duoWebAuthn);
+  try {
+    assert.ok(run.settled instanceof BrowserLoginError);
+    assert.equal(run.settled.code, "DUO_TERMINAL_REFUSAL");
+    assert.equal(run.settled instanceof DuoTerminalRefusalError, duoWebAuthn);
+  } finally { await run.close(); }
+});

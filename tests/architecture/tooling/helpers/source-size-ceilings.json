@@ -92,7 +92,7 @@
     "src/backend/storage/sqlite/workbook-library-repository.ts": 757,
     "src/backend/storage/sqlite/worker-custody-migration.ts": 327,
     "src/backend/storage/windows-private-path.ts": 370,
-    "src/backend/systems/browser-shared/ucsd-sso.ts": 650,
+    "src/backend/systems/browser-shared/ucsd-sso.ts": 643,
     "src/backend/systems/crm/driver/interpreter.ts": 610,
     "src/backend/systems/crm/driver/ui-registry.ts": 567,
     "src/backend/systems/kuali/driver/fake.ts": 620,

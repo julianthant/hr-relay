@@ -294,7 +294,7 @@ export const REVIEWED_CATCH_DEFAULTS = [
   },
   {
     "path": "src/backend/systems/browser-shared/ucsd-sso.ts",
-    "reason": "The navigation rejection observer preserves the original promise raced by the training-reminder wait; the landing wait owns timeout and diagnosis. An empty diagnostic title accompanies LANDING_PROBE_UNAVAILABLE and a thrown BrowserLandingStallError with the original landing cause, never authenticated success. Probe uncertainty stays explicit; initiated clicks drain before settlement, and compound click, disposal and landing failures retain their causes. Pinned credential submission attempts every handle disposal and rethrows the primary error or aggregates all cleanup failures.",
+    "reason": "The navigation rejection observer preserves the original promise raced by the training-reminder wait; the landing wait owns timeout and diagnosis. An empty diagnostic title accompanies LANDING_PROBE_UNAVAILABLE and a thrown BrowserLandingStallError with the original landing cause, never authenticated success. A Duo terminal refusal found by that diagnosis is still thrown, as the Fast Duo or manual Duo refusal. Probe uncertainty stays explicit; initiated clicks, including the Duo device trust click, drain before settlement, and compound click, disposal and landing failures retain their causes. Pinned credential submission attempts every handle disposal and rethrows the primary error or aggregates all cleanup failures.",
     "statements": [
       {
         "kind": "promise",
@@ -303,7 +303,7 @@ export const REVIEWED_CATCH_DEFAULTS = [
       },
       {
         "kind": "try",
-        "sha256": "9f252f9116a72867e93e9fa9d2111e3ced5cc76f20ea35c0864ac9b0515c0af0",
+        "sha256": "22661d9b1cb282152b695762cb103fd5a165cd5f286b8468fe5fca1e3a5677f4",
         "occurrences": 1
       }
     ]
