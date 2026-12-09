@@ -10,7 +10,7 @@ import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runt
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { acquireInstallation } from "../../../../src/backend/storage/admission/installation.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
-import { createProfileBrowserClosure } from "../../../../src/backend/storage/browser-roots.js";
+import { createProfileBrowserClosure } from "../../../../src/backend/storage/browser-root-closure.js";
 import * as processClosure from "../../../../src/backend/storage/maintenance/process-closure.js";
 import { prepareStoppedBackupClosure } from "../../../../src/backend/storage/maintenance/profile-inventory.js";
 import { backupStoppedAuthority, releaseStoppedMachineControlUpgrade } from "../../../../src/backend/storage/maintenance/upgrade.js";

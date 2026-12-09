@@ -75,7 +75,7 @@ Briefs, receipts, and task evidence live in the main checkout's gitignored `.wor
 `src/models/profiles/profile-identity.ts` owns the derived name/initials runtime shape.
 `src/backend/storage/configuration/protected-settings-upgrade.ts` owns stopped source authentication and
 protected-value retirement; `src/backend/storage/maintenance/protected-settings-upgrade.ts` sequences its
-verified backup and canonical replacement before runtime composition.
+verified backup and canonical replacement before runtime composition. The evidence conversion planner derives the current and predecessor hashes once per schema and direction in each plan and checks each retained value.
 
 The [authority table inventory](clock-config-secrets.md#authority-table-inventory) lists the
 current registered tables in the profile database.
@@ -128,6 +128,7 @@ in the same pull request.
 `storage/maintenance/account-deletion.ts` owns captured local-account erasure and startup continuation.
 `storage/maintenance/custody-availability.ts` owns the Windows maintenance refusal shared by backup/export, restore, retirement, upgrades, layout migration and ready-account deletion. Normal reads and initial profile cleanup remain outside that contract.
 `storage/browser-root-launch.ts` binds launch handles to the browser registry and owns their native closure recovery.
+`storage/browser-root-closure.ts` proves retained browser roots closed for maintenance and reuses a closure the same runtime lifetime proved while the registry revision, the row's launch and the directory identity are unchanged. Its maintenance probes go through `storage/browser-root-batch.ts`, which marks every root probing in one registry write, launches one native probe per root with source checks before and after it, and records observation and closure in one write each. `storage/browser-root-rows.ts` holds the registry row helpers both share.
 `runtime/browser/native-browser-focus.ts` activates the exact owned Duo process and captured Relay return target on macOS and Windows.
 
 Paths in this table are relative to `src/backend/`.
@@ -316,7 +317,7 @@ lists every registration by hand; no dashboard entry imports it.
 `src/models/workflow/delegated-record.ts` owns stable review-owner/record references and their child histories.
 `src/backend/runs/queries/ocr-record-members.ts` binds OCR records to authenticated original delegation scope and projects Queue lines.
 `src/dashboard/surfaces/run-detail/review/review.tsx` owns the shared record cards, served OCR review and mock review adapter;
-`state/review-wiring-adapter.ts` owns its lazy exact-run reads, and its private `state/ocr-review-command-state.ts` keeps each OCR run's draft, command attempt and owed row refresh while Records is closed. The command binding provider hands every new binding to the reviews held for its client, epoch, actor and day, and a retired day request releases their row watches. Workflow mocks supply their own data and editing rules to the same cards.
+`state/review-wiring-adapter.ts` owns its lazy exact-run reads, `state/review-read.ts` fetches the run detail and review in parallel and remembers the last page per run revision so a reopen paints it at once while the read refreshes, `review/review-progressive.ts` renders long card lists in chunks, and its private `state/ocr-review-command-state.ts` keeps each OCR run's draft, command attempt and owed row refresh while Records is closed. The command binding provider hands every new binding to the reviews held for its client, epoch, actor and day, and a retired day request releases their row watches. Workflow mocks supply their own data and editing rules to the same cards.
 
 The child-only `src/workflows/ocr/` and `src/workflows/ocr-page/` folders use the same layout.
 Their indexes generate production child modules and task stores; OCR delegates page readings to
