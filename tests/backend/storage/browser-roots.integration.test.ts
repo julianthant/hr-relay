@@ -311,6 +311,34 @@ for (const state of ["launching", "open", "closed"] as const)
     } finally { await w.close(); }
   });
 
+it("probes a closed root at its own launch and refuses it while another browser still holds it", async () => {
+  const w = await fixture();
+  try {
+    const old = w.roots.beginLaunch(w.input); old.closing(); old.closed();
+    mkdirSync(w.input.profileDirectory, { recursive: true, mode: 0o700 });
+    let launches = 0;
+    const held = { async launch(): Promise<never> { launches++; throw new Error("Opening in existing browser session."); } };
+    await assert.rejects(w.roots.probe(w.input, w.options(held)));
+    assert.equal(launches, 1);
+    const row = w.roots.inventory().roots[0];
+    assert.ok(row !== undefined && (row.native !== undefined || row.launch.state !== "closed"));
+    assert.throws(() => w.roots.beginLaunch(w.input));
+  } finally { await w.close().catch(() => undefined); }
+});
+
+for (const state of ["launching", "open"] as const)
+  it(`refuses to begin a launch on a root whose prior launch is ${state}`, async () => {
+    const w = await fixture();
+    try {
+      const old = w.roots.beginLaunch(w.input);
+      if (state === "open") old.opened();
+      const before = readFileSync(w.path);
+      assert.throws(() => w.roots.beginLaunch(w.input));
+      assert.deepEqual(readFileSync(w.path), before);
+      old.closing(); old.closed();
+    } finally { await w.close(); }
+  });
+
 async function restoredProfileFixture(row: "closed" | "open" | "native") {
   const w = await fixture();
   const launch = w.roots.beginLaunch(w.input);
