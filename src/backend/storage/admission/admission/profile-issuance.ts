@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, OPENABLE_AUTHORITY_SCHEMA_VERSIONS, type OpenableAuthoritySchemaVersion } from "../../../../models/config/authority-schema-versions.js";
-import { SignUpOperationSchema, type ProfileDatabaseBinding } from "../../../../models/profiles/profile.js";
+import { SignUpOperationSchema, type ProfileDatabaseBinding, type ProfileRegistryDocument } from "../../../../models/profiles/profile.js";
 import { ensureChildDirectory, noSymlinkAncestry, outermostOperationProof, readPrivateFile, type DirectoryIdentity } from "../../configuration/credential-safe-file.js";
 import { assertMaintenanceCustodyAvailable } from "../../maintenance/custody-availability.js";
 import { assertCanonicalProfileBinding, assertLiveProfileDatabaseBinding, assertProfileRestoreDatabaseBinding, readProfileDatabaseBinding } from "../../sqlite/profile-local-databases.js";
@@ -116,12 +116,32 @@ function verifyProfileDatabase(machine: RuntimeAdmission, root: string, claim: P
   return undefined;
 }
 
-function assertClaimCustody(claim: ProfileAccess, root: string, ancestry: Map<string, DirectoryIdentity>, publication?: ProfilePublicationRead): void {
+type ClaimCustody = Readonly<{ claim: ProfileAccess; root: string; ancestry: Map<string, DirectoryIdentity>; verified: WeakSet<ProfileRegistryDocument> }>;
+
+function frozenRegistration(document: ProfileRegistryDocument, profileId: string): boolean {
+  const row = document.profiles.find(entry => entry.profileId === profileId);
+  return Object.isFrozen(document) && Object.isFrozen(document.profiles) && row !== undefined && Object.isFrozen(row) && Object.isFrozen(row.registration);
+}
+
+function verifyClaimCustody(machine: RuntimeAdmission, custody: ClaimCustody, options: Readonly<{ publication?: ProfilePublicationRead; stopped: boolean }>): void {
+  const { claim } = custody, { publication, stopped } = options;
+  if (publication !== undefined || stopped || claim.phase !== "runtime") {
+    claim.verify("custody", publication);
+    return;
+  }
+  const before = machine.readProfileRegistry();
+  if (custody.verified.has(before)) return;
+  claim.verify("custody");
+  if (machine.readProfileRegistry() === before && frozenRegistration(before, claim.profileId)) custody.verified.add(before);
+}
+
+function assertClaimCustody(machine: RuntimeAdmission, custody: ClaimCustody, options: Readonly<{ publication?: ProfilePublicationRead; stopped: boolean }>): void {
+  const { claim, root, ancestry } = custody;
   const proof = outermostOperationProof();
   const verified = proof?.slots.get(PROFILE_CUSTODY_PROOF);
   if (verified instanceof WeakSet && verified.has(claim)) return;
   if (!noSymlinkAncestry(root, ancestry)) throw new Error("profile-storage-root-disappeared");
-  claim.verify("custody", publication);
+  verifyClaimCustody(machine, custody, options);
   if (proof === undefined) return;
   if (verified instanceof WeakSet) verified.add(claim);
   else proof.slots.set(PROFILE_CUSTODY_PROOF, new WeakSet([claim]));
@@ -131,6 +151,7 @@ function profileAuthority(machine: RuntimeAdmission, root: string, claim: Profil
   const { maintenance, stoppedPurpose } = options;
   const ancestry = new Map<string, DirectoryIdentity>();
   noSymlinkAncestry(root, ancestry);
+  const claimCustody: ClaimCustody = { claim, root, ancestry, verified: new WeakSet() };
   const { custody, authority } = profileRestoreCustody(machine, claim.profileId);
   const lease = recordOf(machine).authority as InstallationLease;
   assertInstallationLease(lease);
@@ -145,7 +166,7 @@ function profileAuthority(machine: RuntimeAdmission, root: string, claim: Profil
         return;
       }
       if (maintenance !== undefined) verifyStoppedClaim(machine, claim, stoppedPurpose);
-      assertClaimCustody(claim, root, ancestry, publication);
+      assertClaimCustody(machine, claimCustody, { publication, stopped: maintenance !== undefined });
     },
     assertProfileRuntime: publication => {
       if (custody.pending !== undefined || custody.settled) throw new Error("profile-restore-runtime-refused");

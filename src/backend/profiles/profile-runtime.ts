@@ -189,15 +189,13 @@ export function captureSelectedProfileStorage(machineAdmission: RuntimeAdmission
   const profileId = selection.activeProfileId, epoch = selection.sessionGeneration;
   if (profileId === null) throw new Error("profile-session-stale");
   const authorityPath = join(machine.stateRoot, "profiles", profileId, "state.db");
-  const assertCurrent = (): void => {
-    machine.checks.assertStateRoot(authorityPath);
-    const current = machine.readProfileRegistry();
+  const assertSelected = (current: typeof selection): void => {
     if (current.activeProfileId !== profileId || current.sessionGeneration !== epoch
-      || !current.profiles.some(row => row.profileId === profileId && row.lifecycle === "ready" && row.credentialState === "saved")) {
-      throw new Error("profile-session-stale");
-    }
+      || !current.profiles.some(row => row.profileId === profileId && row.lifecycle === "ready" && row.credentialState === "saved")) throw new Error("profile-session-stale");
   };
-  assertCurrent();
+  const assertCurrent = (): void => { machine.checks.assertStateRoot(authorityPath); assertSelected(machine.readProfileRegistry()); };
+  machine.checks.assertStateRoot(authorityPath);
+  assertSelected(selection);
   return Object.freeze({ profileId, epoch, authorityPath, assertCurrent });
 }
 
