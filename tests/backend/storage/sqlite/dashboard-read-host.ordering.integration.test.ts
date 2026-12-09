@@ -6,6 +6,7 @@ import { Worker } from "node:worker_threads";
 import { afterEach, it, vi } from "vitest";
 import { z } from "zod";
 import { commitFixtureHealthObservation } from "../../../support/helpers/backend/dashboard-harness.js";
+import { createLaneActivity } from "../../../../src/backend/storage/sqlite/dashboard-read-lane-close.js";
 import { createDashboardReadHost, ReadLaneRestartedError, type DashboardReadReply } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { workerExecArgv } from "../../../../src/backend/app/host/backend-entry.js";
 import { prepareReadLaneStart, type ReadLaneName } from "../../../../src/backend/storage/sqlite/read-lane-admission.js";
@@ -222,7 +223,7 @@ it("truncates at the boundary between a running Search read and its queued succe
   const gate = new Int32Array(new SharedArrayBuffer(3 * Int32Array.BYTES_PER_ELEMENT));
   async function launch(name: ReadLaneName) {
     const worker = new Worker(LANE_READS_ENTRY, { workerData: {
-      start: prepareReadLaneStart(fixture.profile.admission, fixture.database, name), gate, activity: new Uint8Array(new SharedArrayBuffer(192)), clock: "host",
+      start: prepareReadLaneStart(fixture.profile.admission, fixture.database, name), gate, activity: createLaneActivity(), clock: "host",
     }, execArgv: workerExecArgv(), env: workerBootstrapEnvironment() });
     cleanups.push(async () => { await worker.terminate(); });
     const replies: { kind: string; busy?: number }[] = [];
@@ -273,7 +274,7 @@ it("keeps reads queued and answers a cancel while a checkpoint holds the gate, t
   const SEARCH_READING = 2;
   Atomics.store(gate, 0, 1);
   const worker = new Worker(LANE_READS_ENTRY, { workerData: { start: prepareReadLaneStart(fixture.profile.admission, fixture.database, "search"),
-    gate, activity: new Uint8Array(new SharedArrayBuffer(192)), clock: "host" }, execArgv: workerExecArgv(), env: workerBootstrapEnvironment() });
+    gate, activity: createLaneActivity(), clock: "host" }, execArgv: workerExecArgv(), env: workerBootstrapEnvironment() });
   cleanups.push(async () => { await worker.terminate(); });
   const replies: { kind: string; id?: number; ids?: number[]; body?: string }[] = [];
   worker.on("message", (reply: { kind: string }) => { replies.push(reply); });

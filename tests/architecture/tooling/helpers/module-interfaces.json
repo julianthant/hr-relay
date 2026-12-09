@@ -845,7 +845,14 @@
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/dashboard-read-host.ts"],
       "private": ["src/backend/storage/sqlite/dashboard-read-lane-close.ts"],
-      "privateImporters": ["src/backend/storage/sqlite/dashboard-read-host.ts", "src/backend/storage/sqlite/dashboard-read-lane-worker.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/dashboard-read-host.ts",
+        "src/backend/storage/sqlite/dashboard-read-lane-worker.ts",
+        "tests/backend/storage/sqlite/dashboard-read-host.admission.integration.test.ts",
+        "tests/backend/storage/sqlite/dashboard-read-host.ordering.integration.test.ts",
+        "tests/backend/storage/sqlite/dashboard-read-host.worker-protocol.integration.test.ts",
+        "tests/backend/storage/sqlite/dashboard-read-lane-close.integration.test.ts"
+      ],
       "frozenImports": []
     },
     {

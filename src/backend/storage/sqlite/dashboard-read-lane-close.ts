@@ -3,20 +3,40 @@ import type { Worker } from "node:worker_threads";
 const LANE_CLOSE_GRACE_MS = 2_000;
 const LANE_EXIT_PROOF_MS = 5_000;
 const ACTIVITY_BYTES = 192;
+const GENERATION_BYTES = Int32Array.BYTES_PER_ELEMENT;
+const BOARD_BYTES = GENERATION_BYTES + 2 * ACTIVITY_BYTES;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
 
-export const createLaneActivity = (): Uint8Array => new Uint8Array(new SharedArrayBuffer(ACTIVITY_BYTES));
+export const createLaneActivity = (): Uint8Array => new Uint8Array(new SharedArrayBuffer(BOARD_BYTES));
+
+const activityGeneration = (board: Uint8Array) => new Int32Array(board.buffer, board.byteOffset, 1);
+const slotStart = (generation: number) => GENERATION_BYTES + (generation & 1) * ACTIVITY_BYTES;
 
 export function noteLaneActivity(board: Uint8Array, activity: string): void {
-  board.fill(0);
-  new TextEncoder().encodeInto(activity, board);
+  const generation = activityGeneration(board);
+  const next = Atomics.load(generation, 0) + 1;
+  const start = slotStart(next);
+  const slot = board.subarray(start, start + ACTIVITY_BYTES);
+  slot.fill(0);
+  encoder.encodeInto(activity, slot);
+  Atomics.store(generation, 0, next);
 }
 
-function readLaneActivity(board: Uint8Array): string {
-  const end = board.indexOf(0);
-  return new TextDecoder().decode(board.slice(0, end === -1 ? board.length : end)) || "unrecorded";
+export function readLaneActivity(board: Uint8Array): string {
+  const generation = activityGeneration(board);
+  while (true) {
+    const published = Atomics.load(generation, 0);
+    const start = slotStart(published);
+    const slot = board.slice(start, start + ACTIVITY_BYTES);
+    if (published !== Atomics.load(generation, 0)) continue;
+    const end = slot.indexOf(0);
+    return decoder.decode(end === -1 ? slot : slot.subarray(0, end)) || "unrecorded";
+  }
 }
 
 export function notedLaneLoads(board: Uint8Array, modules: ReadonlyMap<string, () => Promise<unknown>>): Map<string, () => Promise<unknown>> {
+  if (board.byteLength !== BOARD_BYTES || board.byteOffset !== 0 || !(board.buffer instanceof SharedArrayBuffer)) throw new Error("read-lane-activity-invalid");
   return new Map([...modules].map(([module, load]) => [module, async () => {
     const name = `loading ${module.slice(module.lastIndexOf("/") + 1)}`;
     noteLaneActivity(board, name);
