@@ -3,8 +3,8 @@ import { transformSync } from "esbuild";
 import { expect, it } from "vitest";
 import { bindG4LogPush, requireG4LogPanel } from "../../../scripts/bench/read-lanes-log-push.js";
 import { bindG4WorkerExitDiagnostics, g4WorkerLogFailure, withG4WorkerDiagnostics } from "../../../scripts/bench/read-lanes-worker-diagnostics.js";
-import { firstReadLaneIds, summarizeFirstReads } from "../../../scripts/bench/read-lanes-first-read.js";
-import { admitG2Evidence, summarizeG4 } from "../../../scripts/bench/read-lanes.js";
+import { firstReadLaneIds, measureLaneFirstReads, summarizeFirstReads } from "../../../scripts/bench/read-lanes-first-read.js";
+import { admitG2Evidence, summarizeG4, summarizeShape } from "../../../scripts/bench/read-lanes.js";
 import { WorkerLogChannelError } from "../../../src/backend/storage/events/log-mutations.js";
 
 const commit = "a".repeat(40);
@@ -135,8 +135,7 @@ it("lists a firstReadMs range for every module read-lane-entry loads", () => {
   const result = summarizeFirstReads({ firstReads: Object.fromEntries(ids.map(id => [id, [100, 400]])) });
   expect(Object.keys(result.firstReads)).toEqual(ids);
   expect(result.firstReads[ids[0] ?? "missing"]).toEqual([100, 400]);
-  expect(result.verdict).toBe("pass");
-  expect(result.limiters).toEqual([]);
+  expect(result.failures).toEqual([]);
   expect([...firstReadLaneIds()]).toEqual(ids);
 });
 
@@ -149,9 +148,7 @@ it.each([
   if (lane === undefined) throw new Error("read-lanes-loader-empty");
   const result = summarizeFirstReads({ firstReads: Object.fromEntries(ids.map(id => [id, [id === lane ? ms : 1_000]])) });
   expect(result.limits).toEqual({ readyMs: 5_000, addedRssMiB: 350, firstReadMs: 1_000 });
-  expect(result.limiters).toEqual(fails ? ["first-read"] : []);
   expect(result.failures).toEqual(fails ? [lane] : []);
-  expect(result.verdict).toBe(fails ? "fail" : "pass");
 });
 
 it("names only the lanes whose own samples exceed 1,000 ms", () => {
@@ -161,13 +158,44 @@ it("names only the lanes whose own samples exceed 1,000 ms", () => {
   if (slow === undefined || also === undefined) throw new Error("read-lanes-loader-empty");
   const result = summarizeFirstReads({ firstReads: Object.fromEntries(ids.map(id => [id, id === slow ? [2_000] : id === also ? [1_000, 1_001] : [1_000]])) });
   expect(result.failures).toEqual([slow, also]);
-  expect(result.limiters).toEqual(["first-read"]);
 });
 
-it("keeps the 5,000 ms ready-time limit and the 350 MiB added-rss limit", () => {
-  const firstReads = firstReadsAt(loaderIds(), 1_000);
-  expect(summarizeFirstReads({ firstReads, readyMs: [5_000], addedRssBytes: [350 * 1024 * 1024] }).limiters).toEqual([]);
-  expect(summarizeFirstReads({ firstReads, readyMs: [5_001], addedRssBytes: [350 * 1024 * 1024 + 1] }).limiters).toEqual(["ready-time", "added-rss"]);
+const startupRun = {
+  shape: "A" as const, readyMs: 5_000, addedRssBytes: 350 * 1024 * 1024, firstReads: { "./queue.js": 1_000 },
+  rssBeforeBytes: 1, rssReadyBytes: 1, rssAfterReadBytes: 1, historyArchive: true, cursorOffset: 0, timelineHighWater: 0,
+};
+
+it.each([
+  { name: "at every limit", over: {}, limiters: [] },
+  { name: "over ready time and added RSS", over: { readyMs: 5_001, addedRssBytes: 350 * 1024 * 1024 + 1 }, limiters: ["ready-time", "added-rss"] },
+  { name: "over the first-read limit", over: { firstReads: { "./queue.js": 1_001 } }, limiters: ["first-read"] },
+])("gates a shape and its G4 eligibility $name", ({ over, limiters }) => {
+  const shape = summarizeShape("A", [{ ...startupRun, ...over }]);
+  const passes = limiters.length === 0;
+  expect(shape).toMatchObject({ verdict: passes ? "pass" : "fail", limiters });
+  const gate = admitG2Evidence({ ...receipt, shapes: [shape, receipt.shapes[1]] }, commit, "development");
+  expect(summarizeG4("A", [run], gate).passesG2).toBe(passes);
+});
+
+it.each([
+  { shape: "A" as const, modules: 7 },
+  { shape: "B" as const, modules: 3 },
+])("times each shape $shape module on its own host as soon as that host is ready", async ({ shape, modules }) => {
+  const hosts: string[][] = [];
+  await measureLaneFirstReads({
+    shape,
+    history: { authority: { runs: { listPage: () => [{ envelope: { runId: "00000000-0000-4000-8000-000000000000" } }] } } },
+    openHost: () => {
+      const calls: string[] = [];
+      hosts.push(calls);
+      return {
+        ready: Promise.resolve().then(() => { calls.push("ready"); }),
+        read: () => { calls.push("read"); return Promise.resolve(); },
+        close: () => { calls.push("close"); return Promise.resolve(); },
+      };
+    },
+  });
+  expect(hosts).toEqual(Array.from({ length: modules }, () => ["ready", "read", "close"]));
 });
 
 it("refuses a first-read report that omits a loader lane", () => {

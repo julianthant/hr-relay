@@ -1,16 +1,14 @@
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import type { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
 import type { DashboardReadLanes, LaneReadDefinition } from "../../src/backend/storage/sqlite/dashboard-read-host.js";
+import { systemClock } from "../../src/rules/time/clock.js";
 
 export const READY_LIMIT_MS = 5_000;
 export const ADDED_RSS_LIMIT_BYTES = 350 * 1024 * 1024;
 const FIRST_READ_LIMIT_MS = 1_000;
 
-const ENTRY_PATH = fileURLToPath(new URL("../../src/backend/app/composition/dashboard/read-lane-entry.ts", import.meta.url));
 const ENTRY_URL = new URL("../../src/backend/app/composition/dashboard/read-lane-entry.ts", import.meta.url);
-const LIMITS = { readyMs: READY_LIMIT_MS, addedRssMiB: ADDED_RSS_LIMIT_BYTES / 1024 / 1024, firstReadMs: FIRST_READ_LIMIT_MS };
+export const G2_LIMITS = { readyMs: READY_LIMIT_MS, addedRssMiB: ADDED_RSS_LIMIT_BYTES / 1024 / 1024, firstReadMs: FIRST_READ_LIMIT_MS };
 
 const FIRST_READ_CATALOG = [
   { id: "../../../runs/queries/bootstrap.js", group: "navigation", name: "authority-meta" },
@@ -27,16 +25,17 @@ const FIRST_READ_CATALOG = [
 
 type LaneGroup = (typeof FIRST_READ_CATALOG)[number]["group"];
 type LaneName = (typeof FIRST_READ_CATALOG)[number]["name"];
-type ReadLanes = Pick<DashboardReadLanes, "read">;
+type ReadLanes = { read<Args>(definition: LaneReadDefinition<Args, unknown>, args: Args, options?: Parameters<DashboardReadLanes["read"]>[2]): Promise<unknown> };
+type ReadHost = ReadLanes & Pick<DashboardReadLanes, "ready" | "close">;
+type RunHistory = { authority: { runs: { listPage(page: { offset: number; limit: number }): readonly { envelope: { runId: string } }[] } } };
 type Ctx = { runId: string; day: string; signingKey: string; actor: string };
 type Probe = { id: string; group: LaneGroup; read: (lanes: ReadLanes, ctx: Ctx) => Promise<void> };
-
 
 export function firstReadLaneIds(): readonly string[] {
   return FIRST_READ_CATALOG.map(row => row.id);
 }
 
-function loaderLanes(source = readFileSync(ENTRY_PATH, "utf8")): readonly { id: string; group: LaneGroup }[] {
+function loaderLanes(source = readFileSync(ENTRY_URL, "utf8")): readonly { id: string; group: LaneGroup }[] {
   let group: LaneGroup | undefined;
   const lanes: { id: string; group: LaneGroup }[] = [];
   for (const line of source.split("\n")) {
@@ -51,10 +50,11 @@ function loaderLanes(source = readFileSync(ENTRY_PATH, "utf8")): readonly { id: 
   return lanes;
 }
 
-export function g2Limiters(runs: readonly { readyMs: number; addedRssBytes: number }[]): string[] {
+export function g2Limiters(runs: readonly { readyMs: number; addedRssBytes: number; firstReads: Readonly<Record<string, number>> }[]): string[] {
   return [
     ...(runs.some(run => run.readyMs > READY_LIMIT_MS) ? ["ready-time"] : []),
     ...(runs.some(run => run.addedRssBytes > ADDED_RSS_LIMIT_BYTES) ? ["added-rss"] : []),
+    ...(runs.some(run => Object.values(run.firstReads).some(ms => ms > FIRST_READ_LIMIT_MS)) ? ["first-read"] : []),
   ];
 }
 
@@ -72,11 +72,7 @@ export function collectFirstReads(results: Readonly<Record<string, readonly { fi
   return samples;
 }
 
-export function summarizeFirstReads(input: {
-  firstReads: Readonly<Record<string, readonly number[]>>;
-  readyMs?: readonly number[];
-  addedRssBytes?: readonly number[];
-}) {
+export function summarizeFirstReads(input: { firstReads: Readonly<Record<string, readonly number[]>> }) {
   const lanes = loaderLanes();
   const known = new Set(lanes.map(lane => lane.id));
   for (const id of Object.keys(input.firstReads)) {
@@ -91,16 +87,10 @@ export function summarizeFirstReads(input: {
     firstReads[lane.id] = [Math.min(...samples), high];
     if (high > FIRST_READ_LIMIT_MS) failures.push(lane.id);
   }
-  const ready = input.readyMs ?? [];
-  const rss = input.addedRssBytes ?? [];
-  const runs = Array.from({ length: Math.max(ready.length, rss.length) }, (_, index) => ({
-    readyMs: ready[index] ?? 0, addedRssBytes: rss[index] ?? 0,
-  }));
-  const limiters = [...g2Limiters(runs), ...(failures.length > 0 ? ["first-read"] : [])];
-  return { verdict: limiters.length === 0 ? "pass" : "fail" as const, limiters, failures, firstReads, limits: LIMITS };
+  return { failures, firstReads, limits: G2_LIMITS };
 }
 
-export async function measureLaneFirstReads(input: { lanes: ReadLanes; shape: "A" | "B"; history: AuthorityDatabase }): Promise<Record<string, number>> {
+export async function measureLaneFirstReads(input: { openHost: () => ReadHost; shape: "A" | "B"; history: RunHistory }): Promise<Record<string, number>> {
   const group = input.shape === "A" ? "navigation" : "search";
   const probes = (await measuredProbes()).filter(probe => probe.group === group);
   const expected = loaderLanes().filter(lane => lane.group === group).map(lane => lane.id);
@@ -109,12 +99,16 @@ export async function measureLaneFirstReads(input: { lanes: ReadLanes; shape: "A
   if (run === undefined) throw new Error("read-lanes-first-read-run-required");
   const { searchPartitionDay } = await import("../../src/models/dashboard/search-calendar.js");
   const { LOCAL_OPERATOR_ACTOR_ID } = await import("../../src/rules/identity/ids.js");
-  const ctx = { runId: run.envelope.runId, day: searchPartitionDay(new Date()), signingKey: "ab".repeat(32), actor: LOCAL_OPERATOR_ACTOR_ID };
+  const ctx = { runId: run.envelope.runId, day: searchPartitionDay(new Date(systemClock.nowMs())), signingKey: "ab".repeat(32), actor: LOCAL_OPERATOR_ACTOR_ID };
   const reads: Record<string, number> = {};
   for (const probe of probes) {
-    const started = performance.now();
-    await probe.read(input.lanes, ctx);
-    reads[probe.id] = performance.now() - started;
+    const lanes = input.openHost();
+    try {
+      await lanes.ready;
+      const started = performance.now();
+      await probe.read(lanes, ctx);
+      reads[probe.id] = performance.now() - started;
+    } finally { await lanes.close(); }
   }
   return reads;
 }

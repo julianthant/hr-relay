@@ -16,7 +16,7 @@ import { CloneDashboardReadySchema } from "./clone-dashboard.js";
 import { assertBenchRunsParked, withBenchProfileClone } from "./profile-clone.js";
 import { bindSeededStore, runReadBench, SEEDED_OPTIONS, seededProfile } from "./seeded-store.js";
 import { armG4QueueClick, readG4QueueClick } from "./read-lanes-queue-ready.js";
-import { ADDED_RSS_LIMIT_BYTES, collectFirstReads, g2Limiters, measureLaneFirstReads, READY_LIMIT_MS, summarizeFirstReads } from "./read-lanes-first-read.js";
+import { ADDED_RSS_LIMIT_BYTES, collectFirstReads, G2_LIMITS, g2Limiters, measureLaneFirstReads, READY_LIMIT_MS, summarizeFirstReads } from "./read-lanes-first-read.js";
 
 const SETTLE_MS = 500;
 const G4_READ_HOST_URL = new URL("../../src/backend/storage/sqlite/dashboard-read-host.ts", import.meta.url).href;
@@ -60,8 +60,8 @@ async function measure(shape: Shape, workspace: string): Promise<Run> {
           await delay(SETTLE_MS);
           const rssBeforeBytes = process.memoryUsage.rss();
           const started = performance.now();
-          const lanes = createDashboardReadHost({ admission, database, clock: systemClock, lanes: LANES[shape],
-            entry: new URL("../../src/backend/app/composition/dashboard/read-lane-entry.js", import.meta.url) });
+          const openHost = () => createDashboardReadHost({ admission, database, clock: systemClock, lanes: LANES[shape], entry: new URL("../../src/backend/app/composition/dashboard/read-lane-entry.js", import.meta.url) });
+          const lanes = openHost();
           try {
             await lanes.ready;
             const readyMs = performance.now() - started;
@@ -71,13 +71,14 @@ async function measure(shape: Shape, workspace: string): Promise<Run> {
             if (page.through !== timelineHighWater) throw new Error("read-lanes-bench-history-mismatch");
             await delay(SETTLE_MS);
             const rssAfterReadBytes = process.memoryUsage.rss();
-            const firstReads = await measureLaneFirstReads({ lanes, shape, history });
             const boundary = { after: Math.max(0, cursorOffset - 3), through: timelineHighWater, limit: 100 };
             const mixed = await reader.read({ ...boundary, nowMs: systemClock.nowMs() });
             if (!isDeepStrictEqual(page.records, history.authority.timelineEvents.page({ ...boundary, after: 0 }))
               || !isDeepStrictEqual(mixed.records, history.authority.timelineEvents.page(boundary))) {
               throw new Error("read-lanes-bench-timeline-records-mismatch");
             }
+            await lanes.close();
+            const firstReads = await measureLaneFirstReads({ openHost, shape, history });
             return RunSchema.parse({ shape, readyMs, firstReads, rssBeforeBytes, rssReadyBytes, rssAfterReadBytes,
               addedRssBytes: Math.max(rssReadyBytes, rssAfterReadBytes) - rssBeforeBytes, historyArchive: true, cursorOffset, timelineHighWater });
           } finally { await lanes.close(); }
@@ -91,8 +92,7 @@ export function summarizeShape(shape: Shape, runs: readonly Run[]) {
   const range = (select: (run: Run) => number) => [Math.min(...runs.map(select)), Math.max(...runs.map(select))];
   const limiters = g2Limiters(runs);
   return { shape, lanes: LANES[shape], runCount: runs.length, verdict: limiters.length === 0 ? "pass" : "fail", limiters,
-    ranges: { readyMs: range(run => run.readyMs), addedRssMiB: range(run => run.addedRssBytes / 1024 / 1024) },
-    limits: { readyMs: READY_LIMIT_MS, addedRssMiB: ADDED_RSS_LIMIT_BYTES / 1024 / 1024 } };
+    ranges: { readyMs: range(run => run.readyMs), addedRssMiB: range(run => run.addedRssBytes / 1024 / 1024) }, limits: G2_LIMITS };
 }
 
 const G4_SAMPLES = 20;
@@ -558,7 +558,7 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
         }
         const shapes = ShapeSchema.options.map(shape => summarizeShape(shape, results[shape]));
         const firstRead = summarizeFirstReads({ firstReads: collectFirstReads(results) });
-        const limiters = [...new Set([...shapes.flatMap(shape => shape.limiters), ...firstRead.limiters])];
+        const limiters = [...new Set(shapes.flatMap(shape => shape.limiters))];
         const report = { gate: "G2", runtime: "tsx (the dashboard:prod backend loader; no packaged build exists)", node: process.version, profile,
           freshCopy: values.seeded !== true, commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
           host: { cpus: availableParallelism(), loadavg: loadavg() },
