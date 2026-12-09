@@ -53,7 +53,6 @@ function causedByUnresolvedWrites(error: unknown): boolean {
 }
 
 export const buildVersion = () => z.object({ version: z.string() }).parse(JSON.parse(readFileSync(new URL("../../../../package.json", import.meta.url), "utf8"))).version;
-
 function machineWideStartupFailure(error: unknown, seen = new Set<unknown>()): boolean {
   if (seen.has(error)) return false;
   seen.add(error);
@@ -121,6 +120,7 @@ export class RuntimeCustodyUncertainError extends AggregateError {
 bindErrorOrigin(RuntimeCustodyUncertainError, "runtime-custody-uncertain");
 
 interface StartupPersonStoreDependencies {
+  readonly startupBuild: () => string;
   readonly withStoppedMachineStorage: <Result>(workspace: string, lifetime: RuntimeLifetimeLock,
     work: (machine: RuntimeAdmission, owned: RuntimeAdmission[]) => Promise<Result>) => Promise<Result>;
   readonly profileBrowserClosure: ProfileBrowserClosure;
@@ -341,7 +341,7 @@ async function prepareStartupUpgrades(dependencies: StartupPersonStoreDependenci
           throw new StorageMaintenanceCustodyUnavailableError("backup-retirement");
         }
         reconcileStages(machine, profileId);
-        AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId);
+        AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId, dependencies.startupBuild());
       });
     } catch (error) {
       if (hasUnprovedSourceClosure(error) || error instanceof StorageMaintenanceCustodyUnavailableError) throw error;
