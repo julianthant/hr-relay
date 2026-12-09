@@ -19,8 +19,13 @@ function changeLog() {
   };
 }
 
-function projectionOf(world: DashboardWorld): RunQueueProjection {
-  return createRunQueueProjection({ timeline: world.timeline, reader: world.runReader, stateRoot: world.stateRoot, clock: world.clock,
+function readerOf(world: DashboardWorld) {
+  const { runReader } = world;
+  return { read: runReader.read.bind(runReader), list: runReader.list.bind(runReader), withRunTreeSnapshot: runReader.withRunTreeSnapshot.bind(runReader) };
+}
+
+function projectionOf(world: DashboardWorld, reader = readerOf(world)): RunQueueProjection {
+  return createRunQueueProjection({ timeline: world.timeline, reader, stateRoot: world.stateRoot, clock: world.clock,
     appVersion: APP_VERSION, descriptorSetHash: DESCRIPTOR_SET_HASH, ledger: createTransactionHistory(world.database.authority),
     authority: world.authority, descriptors: { resolve: () => undefined }, workerBaseline: "rebuild" });
 }
@@ -40,8 +45,9 @@ async function seededWorld() {
 it("rebuilds the queue projection in pages across turns with the same result as the synchronous rebuild", async () => {
   const { world } = await seededWorld();
   try {
-    const listing = vi.spyOn(world.runReader, "list");
-    const turned = projectionOf(world);
+    const reader = readerOf(world);
+    const listing = vi.spyOn(reader, "list");
+    const turned = projectionOf(world, reader);
     let turns = 0;
     await turned.rebuildFromAuthority(async () => { turns += 1; });
     assert.deepEqual(listing.mock.calls.map(([request]) => request.limit), [100, 100, 100]);
@@ -56,8 +62,9 @@ it("rebuilds the queue projection in pages across turns with the same result as 
 it("restarts a paged rebuild when a run changes between pages and serves what the synchronous rebuild serves", async () => {
   const { world, log } = await seededWorld();
   try {
-    const listing = vi.spyOn(world.runReader, "list");
-    const turned = projectionOf(world);
+    const reader = readerOf(world);
+    const listing = vi.spyOn(reader, "list");
+    const turned = projectionOf(world, reader);
     let changed = false;
     await turned.rebuildFromAuthority(async () => {
       if (changed) return;
@@ -76,8 +83,9 @@ it("restarts a paged rebuild when a run changes between pages and serves what th
 it("falls back to the synchronous rebuild after three paged attempts that each see a run change", async () => {
   const { world, log } = await seededWorld();
   try {
-    const listing = vi.spyOn(world.runReader, "list");
-    const turned = projectionOf(world);
+    const reader = readerOf(world);
+    const listing = vi.spyOn(reader, "list");
+    const turned = projectionOf(world, reader);
     let seed = RUNS;
     await turned.rebuildFromAuthority(async () => {
       seed += 1;
@@ -94,8 +102,9 @@ it("falls back to the synchronous rebuild after three paged attempts that each s
 it("degrades the projection when a paged rebuild read fails", async () => {
   const { world } = await seededWorld();
   try {
-    const turned = projectionOf(world);
-    vi.spyOn(world.runReader, "list").mockImplementationOnce(() => { throw new Error("simulated page read failure"); });
+    const reader = readerOf(world);
+    const turned = projectionOf(world, reader);
+    vi.spyOn(reader, "list").mockImplementationOnce(() => { throw new Error("simulated page read failure"); });
     await turned.rebuildFromAuthority(async () => {});
     assert.deepEqual(turned.health(), { state: "degraded", lastError: "authority rebuild failed: simulated page read failure" });
   } finally { await world.dispose(); }

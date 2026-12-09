@@ -87,7 +87,7 @@ it("closes the timeline on an operator-sized synthetic store without using its c
   const noteWriter = createNoteTimelineWriter({ repository: loggingRepository, clock });
   const debugEvents = createDebugEventWriter({ enqueue: logs.appendDebug, clock, build: "test" });
   const startupCleanups: StartupCleanup[] = [];
-  const start = () => {
+  const start = async () => {
     const projection = fixtureProjection(f);
     const poll = projection.pollBackground.bind(projection);
     let readMs: number | undefined;
@@ -116,12 +116,12 @@ it("closes the timeline on an operator-sized synthetic store without using its c
     await logs.flush();
     using sidecar = new DatabaseSync(join(profile.stateRoot, "timeline.db"), { readOnly: true });
     expect(sidecar.prepare("SELECT count(*) AS count FROM timeline_events WHERE kind='note'").get()?.count).toBe(runCount * notesPerRun);
-    const first = start();
+    const first = await start();
     await first.runtime.settled();
     expect(first.projection.health().state).toBe("live");
     expect(first.readMs()).toBeDefined();
     await first.runtime.stopTimeline();
-    const cold = start(), began = performance.now();
+    const cold = await start(), began = performance.now();
     await cold.runtime.stopTimeline();
     const stopMs = performance.now() - began;
     console.info("Timeline cold-read and stop timings", { runs: runCount, notes: runCount * notesPerRun,
