@@ -77,10 +77,10 @@ it("writes a live heap profile for the main thread and for a worker started afte
   await probe.ready(MiB);
   await vi.waitFor(() => { expect(readdirSync(directory)).toHaveLength(2); }, { timeout: 10_000 });
   const files = readdirSync(directory).sort();
-  expect(files.map(heapProfileFile)).toEqual([
-    { moment: "ready", thread: "main" },
-    { moment: "ready", thread: expect.stringMatching(/^worker-\d+-relay-heap-test$/u) },
-  ]);
+  const [mainFile, workerFile] = files.map(heapProfileFile);
+  expect(mainFile).toEqual({ moment: "ready", thread: "main" });
+  expect(workerFile?.moment).toBe("ready");
+  expect(workerFile?.thread).toMatch(/^worker-\d+-relay-heap-test$/u);
   const sampled = heapSites(JSON.parse(readFileSync(join(directory, files[1] ?? ""), "utf8")), "/checkout");
   expect(sampled.totalBytes).toBeGreaterThan(4 * MiB);
   probe.quit();
