@@ -15,7 +15,14 @@ const AssembledSchema = createFrontendBootstrapWireSchema({ workflow: z.custom<W
   .superRefine(refineFrontendBootstrapWire);
 
 export function yieldToMainThread(): Promise<void> {
-  return new Promise(resolve => { setTimeout(resolve, 0); });
+  return new Promise(resolve => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      resolve();
+    };
+    channel.port2.postMessage(null);
+  });
 }
 
 function parseWorkflow(element: unknown, index: number): WorkflowBootstrapPrimitive {
