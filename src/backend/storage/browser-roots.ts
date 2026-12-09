@@ -13,10 +13,8 @@ import { transitionBrowserRootLaunch, type BrowserRootLaunchEvent } from "../../
 import { deepFreeze } from "../../rules/validation/immutability.js";
 import { BrowserSystemIdSchema, PositiveIntSchema, type BrowserSystemId } from "../../rules/identity/ids.js";
 import type { RuntimeAdmission } from "./admission/admission.js";
-import { assertInstallationLease, inspectFlatOfflineRunMaintenance, requireStoppedControlProfileInventory, type StoppedControlProfileInventory } from "./admission/installation.js";
+import { requireStoppedControlProfileInventory, type StoppedControlProfileInventory } from "./admission/installation.js";
 import { retainedBrowserProfiles, assertCredentialCopyResourcesClosed } from "./maintenance/profile-custody.js";
-import type { ProfileBrowserClosure } from "./maintenance/profile-inventory.js";
-import { proveProfileRootsUnused } from "./maintenance/process-closure.js";
 import { resolveConfigWithProvenance } from "../app/config/resolve.js";
 import { initialSettingsFileRecord } from "../../models/config/settings.js";
 import { requireRuntimeAdmission } from "./admission/admission-identity.js";
@@ -43,7 +41,7 @@ export function onboardingProfileDirectory(profileRoot: string, handle: number):
   return resolve(AbsolutePathSchema.parse(profileRoot), `r${BrowserRootHandleSchema.parse(handle).toString(36)}`);
 }
 
-async function runNativeBrowserProbe(profileRoot: string, profileDirectory: string, probe: BrowserProfileProbeOptions): Promise<void> {
+export async function runNativeBrowserProbe(profileRoot: string, profileDirectory: string, probe: BrowserProfileProbeOptions): Promise<void> {
   probe.signal.throwIfAborted();
   const root = AbsolutePathSchema.parse(profileRoot), directory = AbsolutePathSchema.parse(profileDirectory);
   assertPrivateProfilePath(root, directory);
@@ -547,63 +545,4 @@ export async function probeStoppedControlBrowserRoots(admission: RuntimeAdmissio
     if (hasUnprovedSourceClosure(error)) { admission.retainSourceClosure(error); source.retainSourceClosure(error); source.lifetime.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission, directory: { source } }); }
     throw error;
   }
-}
-
-export function createProfileBrowserClosure(createProbe: BrowserProfileProbeFactory): ProfileBrowserClosure {
-  return {
-    workerDirectory: workerProfileDirectory,
-    async probeClosed(profiles, timing, clock, signal, owner, flatSource) {
-      const options = createProbe({ ...timing, clock, signal });
-      if ("assertLive" in owner && !owner.checks.isFlatBackup()) {
-        const admission = requireRuntimeAdmission(owner);
-        const recovery = admission.restore.hasCapturedAuthorityRestore() ? createAutomaticRestoreBrowserRoots(admission) : undefined;
-        const roots = recovery === undefined ? createBrowserRoots(admission) : undefined;
-        for (const profile of profiles) {
-          const present = fileStatus(profile.profileDirectory, true);
-          if (present === undefined) { if (!profile.cleanupCompleted) throw new BrowserRootUnavailableError(); continue; }
-          if (recovery !== undefined) await recovery.probeClosed(profile.profileDirectory, options);
-          else if (roots !== undefined) await roots.withUnused(profile.profileDirectory, options, async () => undefined);
-          else throw new BrowserRootUnavailableError();
-        }
-        return;
-      }
-      const admission = "assertLive" in owner ? requireRuntimeAdmission(owner) : undefined;
-      const lease = "assertLive" in owner ? undefined : owner;
-      if (lease !== undefined) assertInstallationLease(lease);
-      if (flatSource === undefined) throw new BrowserRootUnavailableError();
-      const { operation: heldOperation } = flatSource;
-      if (admission !== undefined && heldOperation !== admission.machine.maintenanceOperation()) throw new BrowserRootUnavailableError();
-      const held = () => {
-        if (admission !== undefined) { admission.machine.assertOfflineMaintenance(heldOperation); if (!admission.checks.isFlatBackup()) throw new BrowserRootUnavailableError(); }
-        else { if (lease === undefined) throw new BrowserRootUnavailableError(); assertInstallationLease(lease); lease.assertOfflineMaintenance(heldOperation); }
-      };
-      held();
-      const context = owner.readInstallationContext();
-      if (context === undefined) throw new BrowserRootUnavailableError();
-      const root = admission?.stateRoot ?? inspectFlatOfflineRunMaintenance(context.workspace).roots[0]?.path;
-      if (root === undefined) throw new BrowserRootUnavailableError();
-      const capture = () => {
-        held();
-        const census = flatSource.capture();
-        if (profiles.some(profile => !census.profiles.some(row => same(row, profile))) || census.profiles.length !== profiles.length) throw new BrowserRootUnavailableError();
-        return census.identity;
-      };
-      const before = capture();
-      proveProfileRootsUnused([root]);
-      for (const profile of profiles) {
-        assertPrivateProfilePath(root, profile.profileDirectory);
-        if (profile.profileRoot !== join(root, "browsers")) throw new BrowserRootUnavailableError();
-        if (fileStatus(profile.profileDirectory, true) === undefined) { if (!profile.cleanupCompleted) throw new BrowserRootUnavailableError(); continue; }
-        if (profileReservations.has(profile.profileDirectory)) throw new ProfileCustodyUnavailableError();
-        profileReservations.add(profile.profileDirectory);
-        try { await runNativeBrowserProbe(profile.profileRoot, profile.profileDirectory, options); }
-        catch (error) {
-          if (hasUnprovedSourceClosure(error)) { owner.retainSourceClosure(error); owner.lifetime.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission: owner, restore: heldOperation }); }
-          throw error;
-        } finally { profileReservations.delete(profile.profileDirectory); }
-      }
-      held(); proveProfileRootsUnused([root]);
-      if (capture() !== before) throw new BrowserRootUnavailableError();
-    },
-  };
 }
