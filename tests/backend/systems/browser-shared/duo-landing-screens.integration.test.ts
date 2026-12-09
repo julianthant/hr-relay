@@ -10,6 +10,10 @@ const DUO = "https://fixture.duosecurity.com/frame/v4/auth/prompt";
 const APP = "https://application.example.invalid/home";
 const TRUST = `<h1>Is this your device?</h1><button id="trust-browser-button" onclick="location.href='${APP}'">Yes, this is my device</button>`
   + "<button id=\"dont-trust-browser-button\">No, other people use this device</button>";
+const OPTIONS = `<a href="#" onclick="document.getElementById('methods').hidden=false">Other options</a>`
+  + `<div id="methods" hidden><button onclick="location.href='${APP}'">Duo Push</button></div>`;
+const SECURITY_KEY = `<h1>Use your security key</h1>${OPTIONS}`;
+const PUSH_SENT = `<h1>Use your security key</h1><p>Sent a request to your device</p>${OPTIONS}`;
 
 let browser: Browser;
 beforeAll(async () => { browser = await chromium.launch({ channel: "chromium", headless: true }); });
@@ -46,5 +50,24 @@ it.each([
     assert.ok(run.settled instanceof BrowserLoginError);
     assert.equal(run.settled.code, "DUO_TERMINAL_REFUSAL");
     assert.equal(run.settled instanceof DuoTerminalRefusalError, duoWebAuthn);
+  } finally { await run.close(); }
+});
+
+it("chooses Duo Push from the security-key screen under manual Duo and lands", async () => {
+  const run = await landing(SECURITY_KEY, false);
+  try {
+    assert.equal(run.settled, undefined);
+    assert.equal(run.url, APP);
+  } finally { await run.close(); }
+});
+
+it.each([
+  { body: SECURITY_KEY, duoWebAuthn: true, case: "under Fast Duo" },
+  { body: PUSH_SENT, duoWebAuthn: false, case: "when a push is already pending" },
+])("leaves the Duo method alone $case", async ({ body, duoWebAuthn }) => {
+  const run = await landing(body, duoWebAuthn);
+  try {
+    assert.ok(run.settled instanceof Error);
+    assert.equal(run.url, DUO);
   } finally { await run.close(); }
 });

@@ -6,7 +6,7 @@ import type { DuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-l
 import { isAdmittedDuoLanding, isDuoOrigin, probeAbsentControl, waitForDuoTopFrame } from "./authenticated-application.js";
 import type { ObservedFact } from "./authenticated-application.js";
 import { BrowserLoginError, BrowserLandingStallError } from "./login-contract.js";
-import { duoTerminalRefusal, observeDuoTrustPrompt } from "./duo-landing-screens.js";
+import { duoTerminalRefusal, observeDuoScreens } from "./duo-landing-screens.js";
 import type {
   AuthenticationProbe,
   BrowserLoginStep,
@@ -487,7 +487,7 @@ export async function waitForAuthenticatedLanding(
         observeDuoTerminalRefusal(context.page, isWaiting, context.assertCurrent),
         observeStaleRequest(context.page, landingMs, context.assertCurrent),
         observeTrainingReminder(system, context, deadline, isWaiting, operation => { activeClick = operation; }),
-        observeDuoTrustPrompt(system, context, { deadline, isWaiting, ownClick: operation => { activeClick = operation; } }),
+        observeDuoScreens(system, context, { deadline, isWaiting, ownClick: operation => { activeClick = operation; } }),
       ]),
       system,
       "duo-clearance",

@@ -6,6 +6,12 @@ import { isDuoOrigin } from "./authenticated-application.js";
 import { BrowserLoginError, DuoTerminalRefusalError, type SystemLoginContext } from "./login-contract.js";
 
 const DUO_TRUST_TEXT = "Yes, this is my device";
+const DUO_DEVICE_FACTOR = /use touch id|use your security key|verify your identity using this device/iu;
+const DUO_PUSH_PENDING = /pushed a (?:login )?request|check for a duo push|sent a request|enter code/iu;
+const DUO_PUSH_CONTROL = /duo push|send me a push/iu;
+const DUO_OTHER_OPTIONS = /other options|other methods/iu;
+
+type LandingWait = Readonly<{ deadline: number; isWaiting: () => boolean; ownClick: (operation: Promise<void>) => void }>;
 
 export function duoTerminalRefusal(system: BrowserSystemId, context: Pick<SystemLoginContext, "config">,
   duoUrl: string, failure: Readonly<{ options?: ErrorOptions; title?: string }> = {}): BrowserLoginError {
@@ -16,11 +22,11 @@ export function duoTerminalRefusal(system: BrowserSystemId, context: Pick<System
 
 const pending = (): Promise<never> => new Promise<never>(() => undefined);
 
-export async function observeDuoTrustPrompt(
-  system: BrowserSystemId,
-  context: SystemLoginContext,
-  wait: Readonly<{ deadline: number; isWaiting: () => boolean; ownClick: (operation: Promise<void>) => void }>,
-): Promise<never> {
+export async function observeDuoScreens(system: BrowserSystemId, context: SystemLoginContext, wait: LandingWait): Promise<never> {
+  return await Promise.race([observeDuoTrustPrompt(system, context, wait), observeDuoPushChoice(system, context, wait)]);
+}
+
+async function observeDuoTrustPrompt(system: BrowserSystemId, context: SystemLoginContext, wait: LandingWait): Promise<never> {
   const { deadline, isWaiting, ownClick } = wait;
   context.assertCurrent();
   const control = context.page.getByText(DUO_TRUST_TEXT).first();
@@ -43,6 +49,47 @@ export async function observeDuoTrustPrompt(
     }
   })();
   ownClick(click);
+  await click;
+  return await pending();
+}
+
+function namedControl(context: SystemLoginContext, name: RegExp) {
+  return context.page.getByRole("link", { name }).or(context.page.getByRole("button", { name })).first();
+}
+
+async function choosePush(context: SystemLoginContext, push: ReturnType<typeof namedControl>, timeout: () => number): Promise<void> {
+  if (!await push.isVisible()) {
+    await context.page.keyboard.press("Escape");
+    await namedControl(context, DUO_OTHER_OPTIONS).click({ timeout: timeout() });
+    await push.waitFor({ state: "visible", timeout: timeout() });
+  }
+  await push.click({ timeout: timeout() });
+}
+
+async function observeDuoPushChoice(system: BrowserSystemId, context: SystemLoginContext, wait: LandingWait): Promise<never> {
+  if (context.config.features.duoWebAuthn) return await pending();
+  const { page } = context;
+  const push = namedControl(context, DUO_PUSH_CONTROL);
+  const remaining = (): number => Math.max(1, wait.deadline - systemClock.monotonicMs());
+  try {
+    await page.getByText(DUO_DEVICE_FACTOR).first().or(push).first().waitFor({ state: "visible", timeout: remaining() });
+    context.assertCurrent();
+  } catch {
+    context.assertCurrent();
+    return await pending();
+  }
+  if (!wait.isWaiting() || !isDuoOrigin(URL.parse(page.url()))
+    || await page.getByText(DUO_PUSH_PENDING).filter({ visible: true }).count() > 0) return await pending();
+  const click = (async (): Promise<void> => {
+    try {
+      await choosePush(context, push, remaining);
+      context.assertCurrent();
+      recordBrowserAction("clicked", "duo.push");
+    } catch (error) {
+      throw new BrowserLoginError(system, "duo-clearance", "Duo Push could not be chosen", "", { cause: error });
+    }
+  })();
+  wait.ownClick(click);
   await click;
   return await pending();
 }

@@ -315,6 +315,10 @@ canceled-or-timed-out screen throws `DuoTerminalRefusalError`, which starts the
 same screen fails the login with `DUO_TERMINAL_REFUSAL` and no recovery, because no browser
 credential is involved. `duo-landing-screens.ts` owns that choice. It also clicks
 "Yes, this is my device" when Duo asks after an approval whether to trust the browser.
+With `features.duoWebAuthn` off, Duo's prompt opens on the enrolled device factor, such as a
+security key, and sends no push. When that screen shows and no push is pending, the module presses
+Escape and chooses Other options, then Duo Push, once, so the operator can approve on the phone.
+With Fast Duo it leaves the method alone.
 
 The operator sentence is the catalog text for `DUO_TERMINAL_REFUSAL`. A nonadvancing WebAuthn
 count is a cloned-key signal. Check the backend's durable reservation lineage before changing
