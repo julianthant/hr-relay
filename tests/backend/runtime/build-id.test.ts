@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { cpSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "vitest";
 import { productionWorkerLaunch } from "../../../src/backend/app/composition/dashboard/worker-process.js";
-import { BuildIdError, captureBuildId, computeBuildId, currentBuildId, packageOfSpecifier, PARENT_BUILD_ID_ENV, runtimeLockEntries } from "../../../src/backend/runtime/build-id.js";
+import { BUILD_ID_MANIFEST, BuildIdError, bundleBuildManifest, captureBuildId, computeBuildId, currentBuildId, packageOfSpecifier, PARENT_BUILD_ID_ENV, runtimeLockEntries } from "../../../src/backend/runtime/build-id.js";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -96,23 +97,36 @@ describe("app build id", () => {
     assert.throws(() => computeBuildId(root), (error: unknown) => error instanceof BuildIdError && error.code === "relay-build-id-unavailable");
   });
 
-  it("covers the built bundle and the packages it imports, without the source loader, in a bundled run", () => {
+  it("names a bundled run by its generation, its build-time dependency entries and Node, never by source", () => {
     const root = fixtureTree();
-    mkdirSync(join(root, "dist/backend"), { recursive: true });
-    writeFileSync(join(root, "dist/backend/secure-env-bootstrap.js"), 'import { z } from "zod";\nexport const built = 1;\n');
-    const id = computeBuildId(root, "v26.0.0", true);
+    const bundle = (lockRoot: string, text: string) => {
+      const outputs = new Map([["app/secure-env-bootstrap.js", Buffer.from(text)], ["secure-env-bootstrap.js", Buffer.from('await import("./app/secure-env-bootstrap.js");\n')]]);
+      const manifest = bundleBuildManifest(lockRoot, outputs);
+      const name = createHash("sha256").update(text).update(manifest).digest("hex");
+      const generation = join(root, "dist/backend", name);
+      mkdirSync(generation, { recursive: true });
+      writeFileSync(join(generation, BUILD_ID_MANIFEST), manifest);
+      return generation;
+    };
+    const built = bundle(root, 'import { z } from "zod";\nexport const built = 1;\n');
+    const id = computeBuildId(root, "v26.0.0", true, built);
     assert.notEqual(id, computeBuildId(root, "v26.0.0", false), "a bundled run names different bytes than a source run");
     writeFileSync(join(root, "src/backend/systems/x/other.ts"), "export const changed = 1;\n");
-    assert.equal(computeBuildId(root, "v26.0.0", true), id, "a source edit leaves the running bundle's id until it is rebuilt");
-    assert.equal(computeBuildId(withLock(root, { ...LOCK, "node_modules/tsx": { version: "4.1.0", integrity: "sha512-tsx-2" } }), "v26.0.0", true), id,
+    assert.equal(computeBuildId(root, "v26.0.0", true, built), id, "a source edit leaves the running bundle's id until it is rebuilt");
+    assert.equal(bundle(withLock(root, { ...LOCK, "node_modules/tsx": { version: "4.1.0", integrity: "sha512-tsx-2" } }), 'import { z } from "zod";\nexport const built = 1;\n'), built,
       "a bundled run loads no tsx");
-    writeFileSync(join(root, "dist/backend/secure-env-bootstrap.js"), 'import { z } from "zod";\nexport const built = 2;\n');
-    assert.notEqual(computeBuildId(root, "v26.0.0", true), id, "a changed bundle moves the build id");
-    writeFileSync(join(root, "dist/backend/secure-env-bootstrap.js"), 'import { Hono } from "hono";\nexport const built = 1;\n');
-    assert.notEqual(computeBuildId(withLock(root, { ...LOCK, "node_modules/hono": { version: "4.1.0", integrity: "sha512-hono-2" } }), "v26.0.0", true),
-      computeBuildId(withLock(root, LOCK), "v26.0.0", true), "a package the bundle imports moves the build id");
-    rmSync(join(root, "dist"), { recursive: true });
-    assert.throws(() => computeBuildId(root, "v26.0.0", true), (error: unknown) => error instanceof BuildIdError && error.code === "relay-build-id-unavailable");
+    assert.notEqual(computeBuildId(root, "v26.0.0", true, bundle(root, 'import { z } from "zod";\nexport const built = 2;\n')), id, "a changed bundle moves the build id");
+    assert.notEqual(computeBuildId(root, "v26.1.0", true, built), id, "another Node moves the build id");
+    const hono = 'import { Hono } from "hono";\nexport const built = 1;\n';
+    assert.notEqual(computeBuildId(root, "v26.0.0", true, bundle(withLock(root, { ...LOCK, "node_modules/hono": { version: "4.1.0", integrity: "sha512-hono-2" } }), hono)),
+      computeBuildId(root, "v26.0.0", true, bundle(root, hono)), "a package the bundle imports moves the build id");
+    assert.throws(() => bundleBuildManifest(root, new Map([["app/x.js", Buffer.from("await import(name);\n")]])),
+      (error: unknown) => error instanceof BuildIdError && error.code === "relay-build-id-dependency-unresolved");
+    const unavailable = (error: unknown) => error instanceof BuildIdError && error.code === "relay-build-id-unavailable";
+    assert.throws(() => computeBuildId(root, "v26.0.0", true, undefined), unavailable);
+    assert.throws(() => computeBuildId(root, "v26.0.0", true, join(root, "dist/backend")), unavailable);
+    rmSync(join(built, BUILD_ID_MANIFEST));
+    assert.throws(() => computeBuildId(root, "v26.0.0", true, built), unavailable);
   });
 
   it("hands workers the parent's build id outside the environment allowlist", () => {

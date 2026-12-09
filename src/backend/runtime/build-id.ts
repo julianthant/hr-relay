@@ -1,8 +1,7 @@
-/** The app build id: the bytes a process runs (the prebuilt bundle, or worker-runnable source with its tsx loader), the resolved lock entries that code loads, and the Node version. It binds write approval, never contract identity. */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { builtinModules } from "node:module";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { z } from "zod";
 import { PARENT_BUILD_ID_ENV, parentBuildId } from "../../models/config/secrets.js";
 import { BACKEND_BUNDLE, BACKEND_BUNDLE_ROOT } from "../app/host/backend-entry.js";
@@ -13,13 +12,12 @@ export { PARENT_BUILD_ID_ENV };
 const WORKER_SOURCE_ROOTS = ["src/backend", "src/workflow-kit", "src/workflows", "src/models", "src/rules"] as const;
 const WORKER_SOURCE_FILES = ["src/cli.ts"] as const;
 const RUNTIME_LOADER_PACKAGES = ["tsx"] as const;
-const BUILT_ROOT = "dist/backend";
+export const BUILD_ID_MANIFEST = "build-id.json";
+const GENERATION_NAME = /^[a-f0-9]{64}$/u;
 const BUILTINS = new Set(builtinModules);
 const PACKAGE_NAME = /^(?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*$/u;
-// Static import/export statements start a line; dynamic imports and requires may appear anywhere.
 const SPECIFIERS = /^[ \t]*(?:import|export)\b[^;"'`]*?\bfrom[ \t]*["']([^"']+)["']|^[ \t]*import[ \t]*["']([^"']+)["']|(?<![.\w$])import\(\s*["']([^"']+)["']\s*\)|(?<![.\w$])require\(\s*["']([^"']+)["']\s*\)/gmu;
 
-// A dynamic import or require whose argument is not one string literal names no package this scan can see.
 const UNSCANNED_LOADS = /(?<![.\w$])(?:import|require)\((?!\s*["'][^"'\n]+["']\s*\))/gu;
 
 const LockEntrySchema = z.object({
@@ -42,7 +40,6 @@ export class BuildIdError extends Error {
   }
 }
 
-/** The package a bare specifier loads; undefined for relative paths and Node builtins. */
 export function packageOfSpecifier(specifier: string): string | undefined {
   if (specifier.startsWith(".") || specifier.startsWith("/") || specifier.startsWith("node:") || BUILTINS.has(specifier)) return undefined;
   const parts = specifier.split("/");
@@ -51,12 +48,10 @@ export function packageOfSpecifier(specifier: string): string | undefined {
   return name;
 }
 
-/** Dynamic import/require calls whose package the specifier scan cannot see. */
 export function unscannedLoadForms(text: string): readonly string[] {
   return [...text.matchAll(UNSCANNED_LOADS)].map(match => text.slice(match.index, match.index + 40).split("\n")[0] ?? "");
 }
 
-/** Node's nested lookup: the importer's own node_modules first, then each enclosing level up to the root. */
 function resolveLockPath(lock: Lock, from: string, name: string): string | undefined {
   let base = from;
   for (;;) {
@@ -68,7 +63,6 @@ function resolveLockPath(lock: Lock, from: string, name: string): string | undef
   }
 }
 
-/** The lock entries reachable from the root packages over required, optional and peer edges. */
 export function runtimeLockEntries(lock: Lock, roots: readonly string[]): ReadonlyMap<string, z.infer<typeof LockEntrySchema>> {
   const selected = new Map<string, z.infer<typeof LockEntrySchema>>();
   const pending: string[] = [];
@@ -90,48 +84,79 @@ export function runtimeLockEntries(lock: Lock, roots: readonly string[]): Readon
   return selected;
 }
 
-export function computeBuildId(repoRoot: string, nodeVersion: string = process.version, bundled: boolean = BACKEND_BUNDLE): Fingerprint {
+const DependencySchema = z.strictObject({
+  path: z.string(),
+  version: z.string().nullable(),
+  integrity: z.string().nullable(),
+  os: z.array(z.string()).nullable(),
+  cpu: z.array(z.string()).nullable(),
+});
+const BundleBuildManifestSchema = z.strictObject({
+  kind: z.literal("relay-bundle-build"),
+  version: z.literal(1),
+  dependencies: z.array(DependencySchema),
+});
+
+function scanPackages(file: string, text: string, packages: Set<string>): void {
+  const unscanned = unscannedLoadForms(text);
+  if (unscanned.length > 0) throw new BuildIdError("relay-build-id-dependency-unresolved", `${file} loads a module by a computed specifier: ${unscanned.join(", ")}`);
+  for (const match of text.matchAll(SPECIFIERS)) {
+    const name = packageOfSpecifier(match[1] ?? match[2] ?? match[3] ?? match[4] ?? "");
+    if (name !== undefined) packages.add(name);
+  }
+}
+
+function lockDependencies(root: string, packages: ReadonlySet<string>): z.infer<typeof DependencySchema>[] {
+  const lockPath = join(root, "package-lock.json");
+  if (!existsSync(lockPath)) throw new BuildIdError("relay-build-id-unavailable", "package-lock.json is missing");
+  const lock = LockSchema.parse(JSON.parse(readFileSync(lockPath, "utf8")));
+  return [...runtimeLockEntries(lock, [...packages].sort())]
+    .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+    .map(([path, entry]) => ({ path, version: entry.version ?? null, integrity: entry.integrity ?? null, os: entry.os ?? null, cpu: entry.cpu ?? null }));
+}
+
+export function bundleBuildManifest(repoRoot: string, outputs: ReadonlyMap<string, Uint8Array>): string {
+  const packages = new Set<string>();
+  for (const [name, contents] of outputs) if (name.endsWith(".js")) scanPackages(name, Buffer.from(contents).toString("utf8"), packages);
+  return `${JSON.stringify(BundleBuildManifestSchema.parse({ kind: "relay-bundle-build", version: 1, dependencies: lockDependencies(resolve(repoRoot), packages) }))}\n`;
+}
+
+function bundledBuildId(generation: string | undefined, nodeVersion: string): Fingerprint {
+  const name = generation === undefined ? "" : basename(generation);
+  if (generation === undefined || !GENERATION_NAME.test(name)) throw new BuildIdError("relay-build-id-unavailable", "the running bundle is not a published generation");
+  let manifest: z.infer<typeof BundleBuildManifestSchema>;
+  try { manifest = BundleBuildManifestSchema.parse(JSON.parse(readFileSync(join(generation, BUILD_ID_MANIFEST), "utf8"))); }
+  catch (cause) { throw new BuildIdError("relay-build-id-unavailable", `${BUILD_ID_MANIFEST} is unreadable: ${cause instanceof Error ? cause.message : String(cause)}`); }
+  return FingerprintSchema.parse(createHash("sha256").update(JSON.stringify({
+    kind: "relay-build-id", version: 2, node: nodeVersion, generation: name, dependencies: manifest.dependencies,
+  })).digest("hex"));
+}
+
+export function computeBuildId(repoRoot: string, nodeVersion: string = process.version, bundled: boolean = BACKEND_BUNDLE,
+  bundleRoot: string | undefined = BACKEND_BUNDLE_ROOT): Fingerprint {
+  if (bundled) return bundledBuildId(bundleRoot, nodeVersion);
   const root = resolve(repoRoot);
   const files: string[] = [];
   try {
-    if (bundled) filesUnder(BACKEND_BUNDLE_ROOT ?? join(root, BUILT_ROOT), files);
-    else {
-      for (const directory of WORKER_SOURCE_ROOTS) filesUnder(join(root, directory), files);
-      for (const file of WORKER_SOURCE_FILES) {
-        if (!existsSync(join(root, file))) throw new Error(`${file} is missing`);
-        files.push(join(root, file));
-      }
+    for (const directory of WORKER_SOURCE_ROOTS) filesUnder(join(root, directory), files);
+    for (const file of WORKER_SOURCE_FILES) {
+      if (!existsSync(join(root, file))) throw new Error(`${file} is missing`);
+      files.push(join(root, file));
     }
   } catch (cause) {
     throw new BuildIdError("relay-build-id-unavailable", cause instanceof Error ? cause.message : String(cause));
   }
   files.sort();
-  const packages = new Set<string>(bundled ? [] : RUNTIME_LOADER_PACKAGES);
-  for (const file of files) {
-    if (!(bundled ? /\.js$/u : /\.[cm]?tsx?$/u).test(file)) continue;
-    const text = readFileSync(file, "utf8");
-    const unscanned = unscannedLoadForms(text);
-    if (unscanned.length > 0) throw new BuildIdError("relay-build-id-dependency-unresolved", `${file} loads a module by a computed specifier: ${unscanned.join(", ")}`);
-    for (const match of text.matchAll(SPECIFIERS)) {
-      const name = packageOfSpecifier(match[1] ?? match[2] ?? match[3] ?? match[4] ?? "");
-      if (name !== undefined) packages.add(name);
-    }
-  }
-  const lockPath = join(root, "package-lock.json");
-  if (!existsSync(lockPath)) throw new BuildIdError("relay-build-id-unavailable", "package-lock.json is missing");
-  const lock = LockSchema.parse(JSON.parse(readFileSync(lockPath, "utf8")));
-  const dependencies = [...runtimeLockEntries(lock, [...packages].sort())]
-    .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
-    .map(([path, entry]) => ({ path, version: entry.version ?? null, integrity: entry.integrity ?? null, os: entry.os ?? null, cpu: entry.cpu ?? null }));
+  const packages = new Set<string>(RUNTIME_LOADER_PACKAGES);
+  for (const file of files) if (/\.[cm]?tsx?$/u.test(file)) scanPackages(file, readFileSync(file, "utf8"), packages);
   return FingerprintSchema.parse(createHash("sha256").update(JSON.stringify({
-    kind: "relay-build-id", version: 1, node: nodeVersion, sources: digestFiles(root, files), dependencies,
+    kind: "relay-build-id", version: 1, node: nodeVersion, sources: digestFiles(root, files), dependencies: lockDependencies(root, packages),
   })).digest("hex"));
 }
 
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
 let captured: Fingerprint | undefined;
 
-/** Freeze this process's build id before the application graph loads; a worker must match its parent. */
 export function captureBuildId(env?: NodeJS.ProcessEnv): Fingerprint {
   captured ??= computeBuildId(REPO_ROOT);
   const parent = parentBuildId(env);
@@ -141,7 +166,6 @@ export function captureBuildId(env?: NodeJS.ProcessEnv): Fingerprint {
   return captured;
 }
 
-/** The frozen build id; processes without a bootstrap (tests, scripts) capture on first use. */
 export function currentBuildId(): Fingerprint {
   captured ??= computeBuildId(REPO_ROOT);
   return captured;

@@ -22,7 +22,11 @@ The app build id (`src/backend/runtime/build-id.ts`) hashes the worker-runnable 
 `src/workflow-kit`, `src/workflows`, `src/models`, `src/rules` and `src/cli.ts`, the `package-lock.json`
 entries those files load (ordinary, optional and peer dependencies with nested resolution, every recorded
 platform binary included) and the Node version. `src/dashboard` and frontend-only packages are excluded.
-A run from the prebuilt bundle hashes its own `dist/backend/` generation and the packages it imports instead, without tsx.
+A run from the prebuilt bundle reads no source and loads no tsx. Its id hashes the name of its `dist/backend/`
+generation, which is the content hash of every file in it, together with the generation's `build-id.json` and the Node
+version. The build writes `build-id.json` before naming the generation. It holds the `package-lock.json` entries for the
+packages the bundle imports, so a changed module or lock entry gives a new generation and a new id.
+A computed `import()` or `require()` specifier in the bundle stops the build by name.
 `scripts/dev/secure-env-bootstrap.ts` captures it before loading the application graph; a worker refuses
 to start when its id differs from its parent's. A missing source root, an unresolved required dependency
 or an unclassifiable import specifier stops startup by name. The id is stamped on each run envelope and

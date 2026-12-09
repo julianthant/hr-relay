@@ -8,12 +8,13 @@ import { afterAll, it } from "vitest";
 import { createServer } from "node:net";
 import { BACKEND_BUILD_DIR, BACKEND_ENTRIES } from "../../../src/backend/app/host/backend-entry.js";
 import { buildBackend, buildRelay } from "../../../scripts/build/backend.js";
+import { BUILD_ID_MANIFEST, bundleBuildManifest, computeBuildId } from "../../../src/backend/runtime/build-id.js";
 import { publishedGeneration } from "../../../scripts/dev/relay-start.js";
 import { pinnedGenerations, pointedGeneration, startPinned, writePin } from "../../../scripts/build/output-lock.js";
 import { testProcessImport } from "../../support/compiled-process.js";
 import { createInterface } from "node:readline";
 
-// Inside the checkout, so the bundles resolve packages from its node_modules as dist/backend does.
+const REPO = fileURLToPath(new URL("../../..", import.meta.url));
 const cache = fileURLToPath(new URL("../../../node_modules/.cache/relay/", import.meta.url));
 mkdirSync(cache, { recursive: true });
 const outdir = mkdtempSync(join(cache, "backend-build-test-"));
@@ -41,7 +42,12 @@ it("emits runnable entries and their shared chunks without tsx and keeps source 
   assert.equal(publishedGeneration(outdir), generation);
   const entries = Object.keys(BACKEND_ENTRIES).map(name => `${name}.js`).sort();
   assert.deepEqual(readdirSync(outdir).sort(), [id, "current", ".build.lock"].sort());
-  assert.deepEqual(readdirSync(generation).sort(), [...entries, "app"].sort());
+  assert.deepEqual(readdirSync(generation).sort(), [...entries, "app", BUILD_ID_MANIFEST].sort());
+  const scanned = new Map(readdirSync(generation, { recursive: true, encoding: "utf8" }).filter(name => name.endsWith(".js"))
+    .map(name => [name.split(sep).join("/"), readFileSync(join(generation, name))] as const));
+  assert.equal(readFileSync(join(generation, BUILD_ID_MANIFEST), "utf8"), bundleBuildManifest(REPO, scanned),
+    "the build-time manifest matches a scan of the generation's own modules against the lock");
+  assert.equal(computeBuildId(REPO, process.version, true, generation), computeBuildId(REPO, process.version, true, `${generation}${sep}`));
   const applicationFiles = readdirSync(join(generation, "app")).sort();
   assert.deepEqual(applicationFiles.filter(file => entries.includes(file)), entries);
   assert.ok(applicationFiles.length > entries.length, "dynamic modules remain separate from the entry modules");
@@ -50,7 +56,6 @@ it("emits runnable entries and their shared chunks without tsx and keeps source 
   const bundle = readFileSync(join(generation, "app", "secure-env-bootstrap.js"), "utf8");
   assert.doesNotMatch(bundle, /import\.meta\.resolve\(\s*["']\./u, "relative resolves point at source");
   for (const name of Object.keys(BACKEND_ENTRIES)) {
-    // Importing (not starting) an entry proves its module graph loads under plain node with no loader.
     const loaded = spawnSync(process.execPath, ["--input-type=module", "--eval", `await import(${JSON.stringify(pathToFileURL(join(generation, `${name}.js`)).href)});`],
       { cwd: tmpdir(), encoding: "utf8" });
     assert.equal(loaded.status, 0, `${name}: ${loaded.stderr}`);
@@ -78,7 +83,6 @@ it("switches to a new immutable generation without disturbing a reader, an inter
     assert.equal(publishedGeneration(target), reader);
     const before = readdirSync(reader, { recursive: true, encoding: "utf8" }).sort().map(name => `${name} ${String(statSync(join(reader, name), { bigint: true }).ino)}`);
 
-    // A build interrupted at each step before the switch: a partial stage, a whole generation the pointer does not name yet, and a pointer stage.
     const unswitched = "a".repeat(64), stage = `${"b".repeat(64)}.00000000-0000-4000-8000-000000000000.next`;
     mkdirSync(join(target, stage));
     writeFileSync(join(target, stage, "relay.js"), "throw new Error('fixture-partial-stage');\n");
@@ -88,14 +92,14 @@ it("switches to a new immutable generation without disturbing a reader, an inter
     assert.equal(publishedGeneration(target), reader, "a reader still gets the whole earlier generation");
     assert.equal(loads(reader), 0);
 
-    // Files a build did not make, inside and beside the folder.
     for (const name of ["backend.manual.old", "notes.next", `${"c".repeat(64)}.manual.next`, "current.keep.tmp"]) writeFileSync(join(target, name), "keep");
     mkdirSync(join(root, "bundle.manual.old"));
     mkdirSync(join(root, "bundle.manual.next"));
 
-    // A changed source publishes a second generation beside the first.
     const second = await buildBackend(target, undefined, (url, source) => url.endsWith("/scripts/dev/relay.ts") ? `${source}\nexport const fixtureChanged = 1;\n` : source);
     assert.notEqual(second, first);
+    assert.notEqual(computeBuildId(REPO, process.version, true, join(target, second)), computeBuildId(REPO, process.version, true, join(target, first)),
+      "a changed module gets a new generation and a new build id");
     assert.equal(publishedGeneration(target), join(target, second));
     assert.deepEqual(readdirSync(reader, { recursive: true, encoding: "utf8" }).sort().map(name => `${name} ${String(statSync(join(reader, name), { bigint: true }).ino)}`), before,
       "the generation a reader holds is never rewritten");
@@ -105,11 +109,9 @@ it("switches to a new immutable generation without disturbing a reader, an inter
       "only interrupted stages and generations older than the replaced one are removed");
     assert.deepEqual(readdirSync(root).sort(), ["bundle", "bundle.manual.next", "bundle.manual.old"]);
 
-    // A generation whose bytes changed after publication is refused, not repaired in place.
     writeFileSync(join(target, second, "relay.js"), "changed");
     await assert.rejects(buildBackend(target, undefined, (url, source) => url.endsWith("/scripts/dev/relay.ts") ? `${source}\nexport const fixtureChanged = 1;\n` : source), /relay-build-generation-changed/u);
 
-    // Aliases while the bind is held: the output itself, and a private folder that is really the shared tree.
     const real = join(root, "real"), alias = join(root, "alias"), sharedAlias = join(root, "shared-alias");
     mkdirSync(real);
     writeFileSync(join(real, "keep"), "keep");
@@ -117,7 +119,6 @@ it("switches to a new immutable generation without disturbing a reader, an inter
     symlinkSync(BACKEND_BUILD_DIR, sharedAlias, "junction");
     await assert.rejects(relay(alias), /relay-build-output-aliased/u);
     await assert.rejects(buildBackend(alias), /relay-build-output-aliased/u);
-    // The link resolves to the shared tree when that is built, and is refused as a bare alias when it is not.
     await assert.rejects(buildBackend(sharedAlias), /relay-shared-bundle-build-unbound|relay-build-output-aliased/u);
     await assert.rejects(buildBackend(join(sharedAlias, "app")), /relay-shared-bundle-build-unbound|relay-build-output-aliased/u);
     assert.deepEqual(readdirSync(real), ["keep"]);
@@ -130,7 +131,6 @@ it("switches to a new immutable generation without disturbing a reader, an inter
 
 it("builds the shared bundles only while holding the profile bind", { timeout: 120_000 }, async () => {
   const port = await freePort();
-  // A private build may neither be, hold nor sit inside the shared tree, so it cannot write or prune dist/backend/app.
   for (const shared of [BACKEND_BUILD_DIR, join(BACKEND_BUILD_DIR, "app"), dirname(BACKEND_BUILD_DIR), `${BACKEND_BUILD_DIR}${sep}..${sep}backend${sep}app`]) {
     await assert.rejects(buildBackend(shared), /relay-shared-bundle-build-unbound/u, shared);
   }
@@ -222,14 +222,12 @@ it("reads the pointer under the lock and keeps the previous distinct generation 
   const build = (lockPort: number) => buildRelay({ lockPort, outdir: target, write: () => undefined });
   try {
     const b = await build(first);
-    // Generations named apart from b, so b is new bytes to each: a is pinned by this live process, d only by a dead one, c and e by none.
     const [a, c, d, e] = ["a", "c", "d", "e"].map(letter => join(target, letter.repeat(64)));
     renameSync(join(target, b), a);
     for (const copy of [c, d, e]) cpSync(a, copy, { recursive: true });
     writePin(target, basename(a), [process.pid]);
     writePin(target, basename(d), [2 ** 31 - 2]);
     writeFileSync(join(target, "current"), basename(a));
-    // The other profile's build, in its own process, reaches the lock while the pointer moves to c: it must replace c, not its stale view.
     const holder = await lockHolder(target);
     const waiting = buildElsewhere(target, second);
     await waiting.line(WAITING);
@@ -240,10 +238,8 @@ it("reads the pointer under the lock and keeps the previous distinct generation 
     assert.equal(pointedGeneration(target, "previous"), c);
     assert.ok(existsSync(c), "the generation current when the build took the lock is kept as the one it replaced");
     assert.equal(existsSync(d), false, "a generation pinned only by a dead process is pruned");
-    // An identical rebuild keeps the previous distinct generation.
     assert.equal(await build(first), b);
     assert.ok(existsSync(c), "an identical rebuild keeps the previous distinct generation");
-    // A distinct generation replacing b makes b the previous one; c is then neither current, previous nor pinned.
     writeFileSync(join(target, "current"), basename(e));
     assert.equal(await build(second), b);
     assert.equal(pointedGeneration(target, "previous"), e);
@@ -264,13 +260,11 @@ it("keeps the pointer pair whole when a distinct build is interrupted before its
     const a = join(target, await buildBackend(target, undefined, variant("a")));
     const b = await buildBackend(target, undefined, variant("b"));
     assert.equal(pointedGeneration(target, "previous"), a);
-    // C published its folder and staged its pointer pair, then died before the one rename that switches both.
     const c = await buildBackend(mkdtempSync(join(cache, "relay-pointer-pair-c-")), undefined, variant("c"));
     mkdirSync(join(target, c));
     writeFileSync(join(target, `current.${"0".repeat(8)}-0000-4000-8000-${"0".repeat(12)}.tmp`), `${c}\n${b}`);
     assert.equal(pointedGeneration(target, "current"), join(target, b), "an interrupted build leaves the earlier current");
     assert.equal(pointedGeneration(target, "previous"), a, "an interrupted build leaves the earlier previous");
-    // Retrying B reuses it and keeps A as the distinct generation B replaced.
     assert.equal(await buildBackend(target, undefined, variant("b")), b);
     assert.equal(pointedGeneration(target, "current"), join(target, b));
     assert.equal(pointedGeneration(target, "previous"), a);
@@ -305,7 +299,6 @@ it("kills and reaps a started sidecar when its pin cannot be written", { timeout
     await buildRelay({ lockPort: await freePort(), outdir: target, write: () => undefined });
     await assert.rejects(startPinned(target, () => {
       child = spawn(process.execPath, ["-e", "setInterval(() => undefined, 1000);"], { stdio: "ignore", detached: true });
-      // The folder turns read-only after the spawn, so the pin write that follows fails.
       chmodSync(target, 0o555);
       return child;
     }), /EACCES/u);
@@ -337,7 +330,6 @@ it("selects, starts and pins a sidecar's generation under the lock while another
       return sidecar.child;
     }, () => { blocked = true; });
     for (const deadline = Date.now() + 30_000; !blocked;) { assert.ok(Date.now() < deadline, "the start reaches the held lock"); await new Promise(resolve => setTimeout(resolve, 25)); }
-    // The holder stands in for a build that publishes b while the shell waits.
     writeFileSync(join(target, "current"), b);
     assert.equal(spawned, 0, "nothing starts while another process holds the lock");
     await holder.release();
