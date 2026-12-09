@@ -91,7 +91,7 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
 
 ## Testing instructions
 
-- Run tests, typecheck and lint in GitHub Actions only.
+- Run tests, typecheck and lint in GitHub Actions only. While another ticket holds the #2512 timing window, run no bench, build, install or clone on the Mac and queue on #2512 instead. A bench on a seeded store also takes a #2512 turn.
 - Diagnose timeouts and regressions with profiles, timings or call counts from the authorized runner before changing the measured hot path.
 - Fix the cost of timed-out tests. Preserve deadlines, time scales and total budgets across test splits unless the operator grants a named exception.
 - Push the task branch and end the round with `fleet done --pushed <sha>`. Fleet watches task CI on the pushed `task/**` SHA and starts the reviewer on green.
