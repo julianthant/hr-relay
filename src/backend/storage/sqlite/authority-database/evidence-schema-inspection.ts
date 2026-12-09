@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { RunResultRecordSchema } from "../../../../models/run/result.js";
 import type { EvidenceSchemaConversion } from "../../../../models/storage/evidence-schema-admission.js";
@@ -11,7 +12,6 @@ import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js
 import type { RuntimeAdmission } from "../../admission/admission.js";
 import { readIntPragma } from "../authority-connection.js";
 import { inspectNativeAuthority } from "../authority-inspection.js";
-import { createAuthorityFingerprint } from "../authority-readiness-rows.js";
 import { verifiedEvidenceSchemaRecords } from "../authority-upgrades.js";
 import { collectEvidenceSchemaAdmissions } from "../evidence-schema-upgrade.js";
 import { nativeOrdinaryRecordFromRow } from "../native-record-row.js";
@@ -31,14 +31,19 @@ const EVIDENCE_PLAN_INPUTS = [
   "SELECT * FROM database_upgrades ORDER BY rowid",
 ] as const;
 
+function inputValue(value: unknown): unknown {
+  return value instanceof Uint8Array ? { bytes: createHash("sha256").update(value).digest("hex") } : value;
+}
+
 export function evidencePlanInputs(database: ReadDatabase): string {
-  const fingerprint = createAuthorityFingerprint();
-  fingerprint.table(`user_version:${String(readIntPragma(database, "user_version"))}`);
+  const digest = createHash("sha256").update(canonicalJsonStringify(readIntPragma(database, "user_version")));
   for (const query of EVIDENCE_PLAN_INPUTS) {
-    fingerprint.table(query);
-    for (const row of database.prepare(query).iterate()) fingerprint.row(row);
+    digest.update(canonicalJsonStringify(query));
+    for (const row of database.prepare(query).iterate()) {
+      digest.update(canonicalJsonStringify(Object.fromEntries(Object.entries(row).map(([key, value]) => [key, inputValue(value)]))));
+    }
   }
-  return fingerprint.finish();
+  return digest.digest("hex");
 }
 
 export function inspectEvidenceSchemaUpgrade(admission: RuntimeAdmission, descriptors: readonly AnyWorkflowDescriptor[], plans?: ProvedPlans) {

@@ -148,7 +148,8 @@ function publishReceipt(owner: ReceiptOwner, build: (seal: typeof receiptMac) =>
 export function writeStartupReceipt(owner: ReceiptOwner, image: ExactImage, inspection: AuthorityCopyInspection, evidencePlan?: EvidencePlanClaim): void {
   let published = false;
   if (matchingProfile(owner, inspection)) published = publishReceipt(owner, seal => {
-    const receipt = ReceiptSchema.parse({ version: 2, operationVersion: 1, ...imageBinding(owner, image), inspection, evidencePlan });
+    const receipt = ReceiptSchema.parse({ version: 2, operationVersion: 1, ...imageBinding(owner, image), inspection,
+      ...(evidencePlan === undefined ? {} : { evidencePlan }) });
     const mac = seal(owner, receipt);
     return mac === undefined ? undefined : SealedReceiptSchema.parse({ receipt, mac: mac.toString("hex") });
   });
