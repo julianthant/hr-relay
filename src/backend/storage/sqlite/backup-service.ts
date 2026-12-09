@@ -30,7 +30,7 @@ import { z } from "zod";
 import { AuthorityUpgradeRecordSchema, type AuthorityUpgradeRecord } from "../../../models/config/authority.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { type Clock, systemClock } from "../../../rules/time/clock.js";
-import { assertBackupLogFiles, assertSnapshotBytes, inspectOpenDatabase, inspectVerifiedBackupCopyReadOnly, withVerifiedBackupTimeline, type AuthorityBackupSourceReadOnly, type BackupCopyInspection } from "./backup-inspection.js";
+import { assertBackupLogFiles, assertSnapshotBytes, inspectOpenDatabase, inspectVerifiedBackupCopyReadOnly, inspectWhileSealing, withVerifiedBackupTimeline, type AuthorityBackupSourceReadOnly, type BackupCopyInspection } from "./backup-inspection.js";
 import { backupThreadIdle, copyLiveLogsOffThread, inspectAuthorityBackupOffThread, sealBackupLogsOffThread } from "./backup-inspection-worker.js";
 import { validateFile as validateLogFile } from "./profile-local-databases.js";
 import { activeLogWriter } from "../events/log-writer.js";
@@ -61,7 +61,6 @@ export type AuthorityBackupSource = Pick<
   "getMeta" | "getSourceDatabaseIdentity" | "onlineBackupTo"
 >;
 
-// Read-only SQLite WAL connections can create and leave sidecar files.
 function removeReadOnlyInspectionCompanions(backupPath: string): void {
   const walPath = `${backupPath}-wal`;
   if (existsSync(walPath)) {
@@ -634,13 +633,17 @@ export class AuthorityBackupService {
       let inspection: BackupCopyInspection;
       try {
         const schemaVersion = this.#source.getMeta().schemaVersion;
-        inspection = this.#purpose === "in-session"
+        inspection = await inspectWhileSealing(async () => this.#purpose === "in-session"
           ? await inspectAuthorityBackupOffThread(copyAdmission, temporaryBackupPath, schemaVersion, { ...(this.#signal === undefined ? {} : { signal: this.#signal }) })
-          : inspectVerifiedBackupCopyReadOnly(copyAdmission, temporaryBackupPath, schemaVersion);
-        if (this.#purpose === "in-session") copyAdmission.assertLive();
+          : inspectVerifiedBackupCopyReadOnly(copyAdmission, temporaryBackupPath, schemaVersion),
+        withLogs ? () => sealBackupLogsOffThread(temporaryBackupPath, temporaryLogRoot, { stopped, upgrading }, this.#signal).finally(backupThreadIdle) : undefined, copied => {
+          if (this.#purpose === "in-session") copyAdmission.assertLive();
+          assertExpectedBackupSource(expected, copied);
+          if (withLogs !== (expected.kind === "profile" && copied.schemaVersion >= LOG_DATABASE_CUTOVER_VERSION)) throw new Error("authority-backup-source-schema-mismatch");
+        });
       }
       finally { copyAdmission.release(); }
-      assertExpectedBackupSource(expected, inspection);
+      if (withLogs) { this.#signal?.throwIfAborted(); this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory); }
       removeReadOnlyInspectionCompanions(temporaryBackupPath);
       chmodSync(temporaryBackupPath, 0o600);
       fsyncPath(temporaryBackupPath);
@@ -650,14 +653,6 @@ export class AuthorityBackupService {
       const backupFileName = `${stem}${backupSuffix(this.#purpose)}.sqlite`;
       const finalBackupPath = join(this.#directory, backupFileName);
       let logFiles: z.input<typeof AuthorityBackupManifestSchema>["logFiles"];
-      if (withLogs !== (expected.kind === "profile" && inspection.schemaVersion >= LOG_DATABASE_CUTOVER_VERSION)) throw new Error("authority-backup-source-schema-mismatch");
-      if (withLogs) {
-        try { await sealBackupLogsOffThread(temporaryBackupPath, temporaryLogRoot, { stopped, upgrading }, this.#signal); }
-        finally { await backupThreadIdle(); }
-        this.#signal?.throwIfAborted();
-        this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory);
-        removeReadOnlyInspectionCompanions(temporaryBackupPath);
-      }
       renameSync(temporaryBackupPath, finalBackupPath);
       finalPaths.push(finalBackupPath);
       if (withLogs) {
