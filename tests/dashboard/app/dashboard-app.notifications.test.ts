@@ -32,7 +32,7 @@ Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} di
 Reflect.set(globalThis, "requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0));
 Reflect.set(globalThis, "cancelAnimationFrame", clearTimeout);
 let root: Root | undefined;
-Element.prototype.scrollIntoView = () => {}; // jsdom lacks it; the search palette list needs it
+Element.prototype.scrollIntoView = () => {};
 afterEach(async () => { requested.linkRunId = undefined; await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); localStorage.clear(); vi.restoreAllMocks(); window.history.replaceState(null, "", "/"); });
 function rowAction(title: string, label: string): HTMLButtonElement {
   const row = [...document.querySelectorAll<HTMLElement>("li.notice-row")].find(item => item.querySelector(".notice-title")?.textContent === title); assert(row, title);
