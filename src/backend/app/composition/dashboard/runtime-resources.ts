@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { hostConfigFacts } from "../../../../models/config/host-display.js";
 import { assertNoMigratedEnvironmentKeys,hostAwareResolutionEnvironment } from "../../../../models/config/secrets.js";
 import { ASSISTANT_DEFAULT_EFFORT,ASSISTANT_DEFAULT_MODEL,AssistantModelPreferenceViewSchema,type AssistantModelPreferenceView } from '../../../../models/dashboard/assistant.js';
@@ -121,7 +122,7 @@ export interface DashboardRuntimeResources extends Pick<DashboardEnvironment,
   preflightAuthority: DashboardPreflight["authority"];
 }
 
-export function prepareDashboardRuntime(input: DashboardComposeInput, startupCleanups: StartupCleanup[], custody: StartupCustody, environment: ReturnType<typeof prepareDashboardEnvironment>, staticBundle: Awaited<ReturnType<typeof openStaticBundle>> | undefined, wakeForWork: (workflowId: string) => void): DashboardRuntimeResources {
+export async function prepareDashboardRuntime(input: DashboardComposeInput, startupCleanups: StartupCleanup[], custody: StartupCustody, environment: ReturnType<typeof prepareDashboardEnvironment>, staticBundle: Awaited<ReturnType<typeof openStaticBundle>> | undefined, wakeForWork: (workflowId: string) => void): Promise<DashboardRuntimeResources> {
   const { requireProducerClosure, requiredClosure, env, clock, ids, repoRoot, machineAdmission, profile, assertCurrent, selected, stateRoot, artifactRoot, runtimeStoragePair, appVersion, frontend } = environment;
   const hostFacts = hostConfigFacts(env);
   let databaseClosed = true;
@@ -176,9 +177,11 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     await profile.runtime.logout.close();
     databaseClosed = true;
   });
+  await nextTurn();
   const statePath = join(stateRoot, "state.db");
   admission.checks.assertAuthorityDatabase(statePath);
   database.history.dashboardHistory();
+  await nextTurn();
   const logWriter = startLogWriter({ statePath, root: stateRoot, onFault: () => {
     try { appendEmergencyFault({ stateRoot, build: appVersion, now: clock.now(),
       code: "LOG_WRITER_FAILED", area: "log-writer", reason: "database-unavailable" }); }
@@ -215,7 +218,6 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     resolveSettings: settings => { assertCurrent(); const result = context.resolveSettings(settings); assertCurrent(); return result; }, assertCurrent,
     withReadProof: read => admission.machine.withDashboardReadProof(read),
     assertBrowserRoot: path => { assertRetainedProfileBrowserRoot(context.admission, path); } });
-
   const now = clock.now().toISOString();
   const configSnapshotId = ids.uuid();
   database.withAuthorityTransaction((repositories) => {
@@ -242,13 +244,11 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
       activatedAt: now,
     });
   });
-
   const backupDirectory = join(stateRoot, "backups", "authority");
   const backupServiceState: BackupServiceState = BackupServiceStateSchema.parse({
     state: "never-run",
     reason: "verified backups run hourly while the dashboard is open and after clean shutdown; one in-session backup and the last three shutdown backups are retained",
   });
-
   const loggingRepository = withEmergencyTimelineWriter(database.authority.timelineEvents, { stateRoot, clock, build: appVersion });
   const bootImport = (async () => {
     await Promise.all([importAvailableBootDiagnostics(stateRoot, logWriter.appendDebug), logWriter.flush()]);

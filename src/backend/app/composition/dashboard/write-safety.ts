@@ -8,7 +8,7 @@ import { createServerVerifiedArtifactReader } from "../../../storage/artifacts/s
 import { INTAKE_PROJECTIONS } from "../../registries/workflow-registry.js";
 import type { createOperatorProjection } from "./queue.js";
 import { createOperatorRunDetail, detailDescriptors, runDetailLane } from "./run-detail.js";
-import type { prepareDashboardRuntime } from "./runtime-resources.js";
+import type { DashboardRuntimeResources } from "./runtime-resources.js";
 import { createTrustReadDependencies, resolveDashboardRunReceipt } from "./trust.js";
 import { bindRunDetailReadLane, type RunDetailQueryDeps } from "../../../runs/queries/run-detail.js";
 
@@ -16,7 +16,7 @@ import type { RunRecordService } from "../../../runs/lifecycle/run-record-servic
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 
-export function prepareWriteSafety(input: Pick<ReturnType<typeof prepareDashboardRuntime>, "admission" | "lifecycle" | "ids"> & { readableDescriptors: WorkflowDescriptorResolver }) {
+export function prepareWriteSafety(input: Pick<DashboardRuntimeResources, "admission" | "lifecycle" | "ids"> & { readableDescriptors: WorkflowDescriptorResolver }) {
   const { admission, lifecycle, readableDescriptors, ids } = input;
 
   const writeResolution = createWriteResolutionExecutor({
@@ -31,7 +31,7 @@ export function prepareWriteSafety(input: Pick<ReturnType<typeof prepareDashboar
   return { writeResolution, artifacts };
 }
 
-export function composeWriteSafety(input: Pick<ReturnType<typeof prepareDashboardRuntime>, "admission" | "database" | "lifecycle" | "stateRoot"> & { history: AuthorityDatabase; reader: RunRecordService; projection: ReturnType<typeof createOperatorProjection>; workerMembers: () => readonly WorkerMemberView[]; operatorName: () => string; artifacts: ReturnType<typeof createContentAddressedArtifactWriter>; artifactReader: ReturnType<typeof createServerVerifiedArtifactReader>;
+export function composeWriteSafety(input: Pick<DashboardRuntimeResources, "admission" | "database" | "lifecycle" | "stateRoot"> & { history: AuthorityDatabase; reader: RunRecordService; projection: ReturnType<typeof createOperatorProjection>; workerMembers: () => readonly WorkerMemberView[]; operatorName: () => string; artifacts: ReturnType<typeof createContentAddressedArtifactWriter>; artifactReader: ReturnType<typeof createServerVerifiedArtifactReader>;
   readLanes?: DashboardReadLanes; waitForLogBatch?: () => Promise<void>;
   timeline?: RunDetailQueryDeps["timeline"] }) {
   const { admission, database, lifecycle, stateRoot, projection, workerMembers, operatorName, artifacts, artifactReader } = input;
