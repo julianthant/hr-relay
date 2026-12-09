@@ -32,8 +32,6 @@ import { assertCredentialCopyResourcesClosed,configuredBrowserRoots,retainedBrow
 const CredentialLockRecordSchema = z.strictObject({ schemaVersion: z.literal(1), kind: z.enum(["writer", "reaper"]), pid: PositiveIntSchema, processIdentity: ProcessStartIdentitySchema, acquisitionId: z.uuid() });
 
 type CredentialMembershipCustody = Pick<ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>, "slots" | "configSnapshots" | "artifactReferences" | "upgrades">;
-
-
 export interface ProfileBrowserClosure {
   workerDirectory(input: Readonly<{ profileRoot: string; slotOrdinal: number; system: BrowserSystemId }>): string;
   probeClosed(profiles: readonly RetainedBrowserProfile[], timing: Readonly<{ launchTimeoutMs: number; closeProofMs: number }>, clock: Clock,
@@ -438,7 +436,6 @@ export function enumerateFlatBackupRecoveryMembership<Custody extends Credential
     if (path !== root && !path.startsWith(`${root}${sep}`)) throw new Error("flat-backup-recovery-path-refused");
   }, [], browserClosure);
 }
-
 function enumerateCredentialMembership<Custody extends CredentialMembershipCustody>(root: string, flat: boolean, custody: Custody,
   savedBrowserRoot: string, assertPath: (path: string) => void,
   suspects: readonly Readonly<{ path: string; sha256: string; companion: boolean }>[],
@@ -453,9 +450,12 @@ function enumerateCredentialMembership<Custody extends CredentialMembershipCusto
     const visit = (path: string, insideBrowserProfile = false): void => {
       assertPath(path);
       if (staleChromeVersionLink(path, browserRoots)) return;
+      const local = relative(root, path), parts = local.split(sep), top = parts[0];
+      const startupReceipt = !flat && /^(?:\.startup-inspection\.json|\.startup-inspection-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.tmp)$/u.test(local);
       const entry = inventoryFileIdentity(path);
       identities.push(entry);
-      const local = relative(root, path), parts = local.split(sep), top = parts[0];
+      if (startupReceipt && (entry.directory || privatePathRejects(path, fileStatus(path), "file-0600"))) throw new Error("profile-inventory-path-unsafe");
+      if (startupReceipt) return;
       if (!flat && PROFILE_LOG_FILES.includes(local)) {
         if (entry.directory) throw new Error("profile-inventory-log-database-unsafe");
         return;

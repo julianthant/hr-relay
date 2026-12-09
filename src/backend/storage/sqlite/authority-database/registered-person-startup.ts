@@ -135,12 +135,21 @@ function observeStartupImage(database: DatabaseSync, version: number, path: stri
 }
 
 function reuseStartupReceipt(database: DatabaseSync, owner: Parameters<typeof readStartupReceipt>[0], image: Parameters<typeof readStartupReceipt>[1]) {
-  const receipt = readStartupReceipt(owner, image);
-  if (receipt === undefined) return undefined;
+  const result = readStartupReceipt(owner, image);
+  if (result.state !== "accepted") return undefined;
+  const receipt = result.inspection;
   checkInspectionPragmas(database, false);
   const meta = readMetaRow(database);
   if (receipt.installationId !== meta.installation_id || receipt.profileId !== meta.profile_id || receipt.schemaVersion !== meta.schema_version) return undefined;
   return receipt;
+}
+
+function startupReceiptDecision(database: DatabaseSync, { owner, image, cached }: {
+  owner?: Parameters<typeof readStartupReceipt>[0]; image?: Parameters<typeof readStartupReceipt>[1]; cached?: StartupInspectionCheckpoint;
+}) {
+  if (owner === undefined || image === undefined || cached !== undefined) return undefined;
+  const requiresContinuation = stoppedStartupNeedsContinuation(database, owner.machine, owner.profileId);
+  return { image, requiresContinuation, inspection: requiresContinuation ? undefined : reuseStartupReceipt(database, owner, image) };
 }
 
 export function inspectRegisteredPersonAtStartup(machine: RuntimeAdmission, profileId: string, loadCheckpoints: () => StartupCheckpoints,
@@ -157,18 +166,16 @@ export function inspectRegisteredPersonAtStartup(machine: RuntimeAdmission, prof
   const result = withRegisteredPersonSnapshot(machine, path, (database, version) => {
     const image = observeStartupImage(database, version, path);
     const cached = matchesStartupCheckpoint(prior, image?.file, image?.digest) ? prior : undefined;
-    const noContinuation = owner !== undefined && image !== undefined && cached === undefined
-      ? !stoppedStartupNeedsContinuation(database, machine, id) : undefined;
-    const receipt = noContinuation && image !== undefined && owner !== undefined ? reuseStartupReceipt(database, owner, image) : undefined;
-    const proved = receipt === undefined || image === undefined ? cached : { ...image, inspection: receipt };
+    const receipt = startupReceiptDecision(database, { owner, image, cached });
+    const proved = receipt?.inspection === undefined ? cached : { ...receipt.image, inspection: receipt.inspection };
     const { result: inspection, rows } = inspectStartupEvidence(database, version, image?.digest, proved);
     machine.machine.assertOfflineMaintenance(machine.machine.maintenanceOperation());
     if (inspection.installationId !== machine.locator.installationId || inspection.profileId !== id) throw new Error("profile-startup-foreign-binding");
-    const requiresContinuation = noContinuation === undefined ? stoppedStartupNeedsContinuation(database, machine, id) : !noContinuation;
+    const requiresContinuation = receipt?.requiresContinuation ?? stoppedStartupNeedsContinuation(database, machine, id);
     if (image !== undefined) {
       checkpoint = { ...image, inspection: AuthorityCopyInspectionSchema.parse(inspection), readinessRows: rows };
       guarded = readonlyAuthorityImage(database);
-      publishReceipt = noContinuation === true && receipt === undefined;
+      publishReceipt = receipt?.requiresContinuation === false && receipt.inspection === undefined;
     }
     return { ...inspection, requiresContinuation };
   });

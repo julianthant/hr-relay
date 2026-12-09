@@ -25,6 +25,8 @@ const SealedReceiptSchema = z.strictObject({ receipt: ReceiptSchema, mac: Finger
 type Receipt = z.infer<typeof ReceiptSchema>;
 type ReceiptOwner = Readonly<{ machine: RuntimeAdmission; databasePath: string; profileId: string; build: string }>;
 type ExactImage = Readonly<{ file: StartupFile; digest: string }>;
+type ReceiptRead = { state: "accepted"; inspection: AuthorityCopyInspection } | { state: "absent" | "mismatched" }
+  | { state: "unreadable"; error: unknown };
 
 function receiptPath({ machine, databasePath }: ReceiptOwner): string {
   machine.machine.assertOfflineMaintenance(machine.machine.maintenanceOperation());
@@ -51,20 +53,21 @@ function matchingProfile(owner: ReceiptOwner, inspection: AuthorityCopyInspectio
     && inspection.installationId === owner.machine.locator.installationId;
 }
 
-export function readStartupReceipt(owner: ReceiptOwner, image: ExactImage): AuthorityCopyInspection | undefined {
+export function readStartupReceipt(owner: ReceiptOwner, image: ExactImage): ReceiptRead {
   const path = receiptPath(owner);
   try {
     const file = readPrivateFile(path, { label: "lock", maxBytes: 64 * 1024 });
-    if (file === undefined) return undefined;
+    if (file === undefined) return { state: "absent" };
     const { receipt, mac } = SealedReceiptSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes)));
     const binding = imageBinding(owner, image);
     if (receipt.build !== binding.build || receipt.digest !== binding.digest || receipt.sourceFingerprint !== binding.sourceFingerprint
-      || !matchingProfile(owner, receipt.inspection)) return undefined;
+      || !matchingProfile(owner, receipt.inspection)) return { state: "mismatched" };
     const expectedMac = receiptMac(owner, receipt);
-    return expectedMac !== undefined && timingSafeEqual(expectedMac, Buffer.from(mac, "hex")) ? receipt.inspection : undefined;
+    return expectedMac !== undefined && timingSafeEqual(expectedMac, Buffer.from(mac, "hex"))
+      ? { state: "accepted", inspection: receipt.inspection } : { state: "mismatched" };
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) throw error;
-    return undefined;
+    return { state: "unreadable", error };
   }
 }
 

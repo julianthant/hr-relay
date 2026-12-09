@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash, createHmac } from "node:crypto";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, readFileSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
@@ -59,10 +59,9 @@ it.each(["identical", "missing", "unreadable", "unknown-version", "foreign-build
     await f.closeController();
     expect(await startWithFreshLifetime(f.workspace, profileId)).toEqual({ firstInspection: 1, held: false });
     expect(existsSync(receipt)).toBe(true);
-    if (scenario === "missing" || scenario === "unreadable") {
-      unlinkSync(receipt);
-      if (scenario === "unreadable") mkdirSync(receipt, { mode: 0o700 });
-    } else if (scenario === "changed-image") {
+    if (scenario === "missing") unlinkSync(receipt);
+    else if (scenario === "unreadable") writeFileSync(receipt, Buffer.alloc(64 * 1024 + 1), { mode: 0o600 });
+    else if (scenario === "changed-image") {
       const raw = new DatabaseSync(f.path);
       try { raw.exec("CREATE TABLE transient_receipt_fixture(id); DROP TABLE transient_receipt_fixture"); }
       finally { raw.close(); }
