@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, it } from "vitest";
 import { createDashboardReadHost, type DashboardReadLanes } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
-import { LANE_LAZY_ENTRY, LANE_WARM_STALL_SUFFIX, LANE_WARM_STALLED_SUFFIX, laneLazySearchStatus, laneLazyStatus } from "../../../support/fixtures/backend/dashboard-lane-lazy-entry.js";
+import { LANE_EVALUATING_SUFFIX, LANE_EVALUATION_STALL_SUFFIX, LANE_LAZY_ENTRY, LANE_WARM_STALL_SUFFIX, LANE_WARM_STALLED_SUFFIX, laneLazySearchStatus, laneLazyStatus } from "../../../support/fixtures/backend/dashboard-lane-lazy-entry.js";
 import { laneLazyPrebuilt } from "../../../support/fixtures/backend/dashboard-lane-lazy-read.js";
 import { openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
 
@@ -63,5 +63,21 @@ describe("a lane whose read module loads lazily", () => {
     assert.ok(existsSync(fixture.path + LANE_WARM_STALLED_SUFFIX), "the idle lane never started loading its warm-up module");
     await lanes.close(error => { forced.push(error); });
     assert.deepEqual(forced.map(error => error.message), [], "the lane was terminated instead of stopping on its own");
+  });
+
+  it("ends inside the graceful shutdown deadline when shutdown starts while a module importing a top-level await is still evaluating", async () => {
+    const fixture = await openBoundDatabaseFixture("read-lane-evaluation-shutdown");
+    cleanups.push(() => fixture.close());
+    writeFileSync(fixture.path + LANE_EVALUATION_STALL_SUFFIX, "");
+    cleanups.push(() => { for (const suffix of [LANE_EVALUATION_STALL_SUFFIX, LANE_EVALUATING_SUFFIX]) rmSync(fixture.path + suffix, { force: true }); });
+    const lanes = createDashboardReadHost({ admission: fixture.profile.admission, database: fixture.database, clock: systemClock,
+      lanes: ["navigation"], entry: LANE_LAZY_ENTRY });
+    const forced: Error[] = [];
+    cleanups.push(() => lanes.close());
+    await lanes.ready;
+    for (let attempt = 0; attempt < 200 && !existsSync(fixture.path + LANE_EVALUATING_SUFFIX); attempt++) await delay(25);
+    assert.ok(existsSync(fixture.path + LANE_EVALUATING_SUFFIX), "the idle lane never started evaluating its warm-up module");
+    await lanes.close(error => { forced.push(error); });
+    assert.deepEqual(forced.map(error => error.message), [], "the lane missed its graceful shutdown deadline while the module evaluated");
   });
 });
