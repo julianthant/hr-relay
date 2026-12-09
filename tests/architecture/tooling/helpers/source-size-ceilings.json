@@ -165,7 +165,7 @@
     "src/dashboard/surfaces/shell/onboarding-model.ts": 536,
     "src/models/config/authority.ts": 258,
     "src/models/config/schema.ts": 276,
-    "src/models/config/secrets.ts": 266,
+    "src/models/config/secrets.ts": 265,
     "src/models/config/settings.ts": 354,
     "src/models/dashboard/activity.ts": 683,
     "src/models/dashboard/assistant/messages.ts": 359,

@@ -143,7 +143,7 @@ describe("secrets single source", () => {
       content.replace('if (selector === "cli" || selector === "test-target-document-number") return selector;', 'return "cli";'),
       content.replace('from "../../../models/config/secrets.js"', 'from "../../../models/config/forged-secrets.js"'),
       content.replace("const runCli =", "assertNoMigratedEnvironmentKeys = () => undefined; const runCli ="),
-      content.replace('{ assertNoMigratedEnvironmentKeys }', '{ assertNoMigratedEnvironmentKeys as forged }'),
+      content.replace('assertNoMigratedEnvironmentKeys,hostAwareResolutionEnvironment', 'assertNoMigratedEnvironmentKeys as forged,hostAwareResolutionEnvironment'),
       content.replace('await runCli(admission, () => {', 'await runCli(admission); await runCli(admission, () => {'),
       content.replace('bootDiagnostics ? acquireExclusiveRuntimeAdmission(workspace, rootLifetime())', 'bootDiagnostics ? acquireEntrypointAdmission(workspace, requested, rootLifetime())'),
       content.replace('}, lifetime);', '}, undefined);'),

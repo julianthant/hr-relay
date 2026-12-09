@@ -80,7 +80,7 @@ export function establishHostPrimaryDisplay(
   return value;
 }
 
-async function establishHostPrimaryDisplayAsync(
+export async function establishHostPrimaryDisplayAsync(
   probe: () => Promise<HostPrimaryDisplayObservation>,
   env: NodeJS.ProcessEnv,
 ): Promise<string> {
@@ -89,15 +89,6 @@ async function establishHostPrimaryDisplayAsync(
   const value = encodeHostPrimaryDisplay(await probe());
   return readPublishedValue(env) ?? (env[HOST_PRIMARY_DISPLAY_ENV] = value);
 }
-
-export async function hostAwareResolutionEnvironmentAsync(
-  probe: () => Promise<HostPrimaryDisplayObservation>,
-  env: NodeJS.ProcessEnv = process.env,
-): Promise<NodeJS.ProcessEnv> {
-  await establishHostPrimaryDisplayAsync(probe, env);
-  return env;
-}
-
 export function hostPrimaryDisplayEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const published = readPublishedValue(env);
   return published === undefined ? {} : { [HOST_PRIMARY_DISPLAY_ENV]: published };
