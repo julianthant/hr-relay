@@ -38,6 +38,20 @@ if (fault === "queue-day-get-overtaken") {
     queueDayGet.exit(replayWorkerActivity);
   });
 }
+const QUIET_ACTIVE_MS = 5, QUIET_SAMPLES = 5, MAX_QUIET_SAMPLES = 300;
+function announceWhenQuiet(worker: Worker): void {
+  let previous = worker.performance.eventLoopUtilization().active, quietSamples = 0, samples = 0;
+  const timer = setInterval(() => {
+    const active = worker.performance.eventLoopUtilization().active;
+    quietSamples = Math.abs(active - previous) < QUIET_ACTIVE_MS ? quietSamples + 1 : 0;
+    previous = active;
+    samples++;
+    if (quietSamples < QUIET_SAMPLES && samples < MAX_QUIET_SAMPLES) return;
+    clearInterval(timer);
+    process.stdout.write(quietSamples >= QUIET_SAMPLES ? "Notification source read held\n" : "Navigation lane never went quiet\n");
+  }, 100);
+  worker.once("exit", () => { clearInterval(timer); });
+}
 if (fault === "read-lane-stuck") {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the worker receiver.
   const postMessage = Worker.prototype.postMessage;
@@ -48,7 +62,7 @@ if (fault === "read-lane-stuck") {
         if (!navigation.has(this)) {
           navigation.add(this);
           this.once("exit", code => process.stdout.write(`Navigation worker exit ${String(code)}\n`));
-          process.stdout.write("Notification source read held\n");
+          announceWhenQuiet(this);
         }
         return;
       }
