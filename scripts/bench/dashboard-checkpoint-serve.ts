@@ -1,0 +1,119 @@
+import { lstatSync, realpathSync, writeFileSync } from "node:fs";
+import { Session } from "node:inspector";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { z } from "zod";
+import { systemClock } from "../../src/rules/time/clock.js";
+
+const CHECKPOINT_STALL_MS = 50;
+export const CHECKPOINT_PROBE_FILE = "probe.json";
+export const CHECKPOINT_PROFILE_FILE = "backend.cpuprofile";
+const sampleMs = 10;
+const rssEverySamples = 50;
+
+export const CheckpointProbeSchema = z.strictObject({
+  pid: z.int().positive(),
+  readyEpochMs: z.number().positive(),
+  quitMs: z.number().nonnegative(),
+  rssReadyBytes: z.int().positive(),
+  rssPeakBytes: z.int().positive(),
+  rssQuitBytes: z.int().positive(),
+  stalls: z.array(z.strictObject({ atEpochMs: z.number().positive(), ms: z.number().positive() })),
+  profileStartEpochMs: z.number().positive().optional(),
+});
+export type CheckpointProbe = z.infer<typeof CheckpointProbeSchema>;
+
+export function createStallSampler(intervalMs: number, thresholdMs: number) {
+  const stalls: CheckpointProbe["stalls"] = [];
+  let last: number | undefined;
+  return {
+    stalls,
+    sample(monotonicMs: number, epochMs: number) {
+      const late = last === undefined ? 0 : monotonicMs - last - intervalMs;
+      last = monotonicMs;
+      if (late > thresholdMs) stalls.push({ atEpochMs: epochMs, ms: late });
+    },
+  };
+}
+
+export function checkpointProbeMode(directory: string): "timed" | "profiled" {
+  const mode = /^relay-checkpoint-(timed|profiled)-[\w-]{6}$/u.exec(basename(directory))?.[1];
+  if ((mode !== "timed" && mode !== "profiled") || dirname(directory) !== realpathSync(tmpdir())
+    || realpathSync(directory) !== directory || (lstatSync(directory).mode & 0o777) !== 0o700) {
+    throw new Error("checkpoint-probe-path-refused");
+  }
+  return mode;
+}
+
+function startBackendProfile(directory: string) {
+  const session = new Session();
+  session.connect();
+  session.post("Profiler.enable");
+  session.post("Profiler.start");
+  return {
+    startEpochMs: systemClock.nowMs(),
+    write() {
+      session.post("Profiler.stop", (error, result) => {
+        if (error === null) writeFileSync(join(directory, CHECKPOINT_PROFILE_FILE), JSON.stringify(result.profile), { mode: 0o600 });
+      });
+    },
+  };
+}
+
+function isReadyMessage(message: unknown): boolean {
+  return typeof message === "object" && message !== null && "type" in message && message.type === "hrauto-dashboard-ready";
+}
+
+function startCheckpointProbe(directory: string): void {
+  const profile = checkpointProbeMode(directory) === "profiled" ? startBackendProfile(directory) : undefined;
+  const send = process.send?.bind(process);
+  if (send === undefined) throw new Error("checkpoint-probe-channel-required");
+  const sampler = createStallSampler(sampleMs, CHECKPOINT_STALL_MS);
+  let ready: { epochMs: number; rss: number } | undefined;
+  let peak = 0, samples = 0, quit: { at: number; rss: number } | undefined, timer: NodeJS.Timeout | undefined;
+  const markReady = () => {
+    if (ready !== undefined) return;
+    ready = { epochMs: systemClock.nowMs(), rss: process.memoryUsage.rss() };
+    peak = ready.rss;
+    timer = setInterval(() => {
+      sampler.sample(systemClock.monotonicMs(), systemClock.nowMs());
+      if (++samples % rssEverySamples === 0) peak = Math.max(peak, process.memoryUsage.rss());
+    }, sampleMs).unref();
+  };
+  Object.defineProperty(process, "send", { configurable: true, value(...args: unknown[]): unknown {
+    if (isReadyMessage(args[0])) markReady();
+    return Reflect.apply(send, process, args);
+  } });
+  process.prependListener("SIGTERM", () => {
+    if (quit === undefined) {
+      clearInterval(timer);
+      sampler.sample(systemClock.monotonicMs(), systemClock.nowMs());
+      quit = { at: systemClock.monotonicMs(), rss: process.memoryUsage.rss() };
+    }
+    if (process.listenerCount("SIGTERM") === 1) process.exit(1);
+  });
+  process.on("exit", () => {
+    profile?.write();
+    if (ready === undefined || quit === undefined) return;
+    writeFileSync(join(directory, CHECKPOINT_PROBE_FILE), JSON.stringify(CheckpointProbeSchema.parse({
+      pid: process.pid, readyEpochMs: ready.epochMs, quitMs: systemClock.monotonicMs() - quit.at,
+      rssReadyBytes: ready.rss, rssPeakBytes: Math.max(peak, quit.rss), rssQuitBytes: quit.rss, stalls: sampler.stalls,
+      ...(profile === undefined ? {} : { profileStartEpochMs: profile.startEpochMs }),
+    })), { mode: 0o600 });
+  });
+}
+
+const entryPath = process.argv[1];
+if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
+  try {
+    const [, workspace, directory] = z.tuple([z.literal("--serve-clone"), z.string(), z.string()]).parse(process.argv.slice(2));
+    startCheckpointProbe(directory);
+    const { serveCloneDashboard } = await import("./clone-dashboard.js");
+    await serveCloneDashboard(workspace);
+  } catch (error) {
+    const code = error instanceof Error && /^(?:checkpoint|bench)-(?:[a-z]+-)*[a-z]+$/u.test(error.message) ? error.message : "checkpoint-serve-failed";
+    process.stderr.write(`${code}\n`);
+    process.exitCode = 1;
+  }
+}

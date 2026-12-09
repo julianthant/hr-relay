@@ -11,9 +11,10 @@ import { readPrivateFile } from "../../configuration/credential-safe-file.js";
 import { readFixedLayoutIntent } from "../../maintenance/fixed-layout.js";
 import { fsyncPath, replacePrivateFile, writePrivateStage } from "../../private-path.js";
 import { hasUnprovedSourceClosure } from "../../source-closure.js";
+import { upgradeInspections } from "../authority-inspection.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../migrations.js";
 import { AuthorityCopyInspectionSchema, type AuthorityCopyInspection } from "../recovery-contracts.js";
-import type { StartupFile } from "../startup-file-proof.js";
+import { readStartupFile, type StartupFile } from "../startup-file-proof.js";
 
 const ReceiptSchema = z.strictObject({
   version: z.literal(2),
@@ -61,7 +62,7 @@ export function noteStartupEvidencePlan(lifetime: object, databasePath: string, 
   if (proof?.digest === digest) proofs.set(path, { ...proof, descriptors, sealed: false });
 }
 
-function receiptPath({ machine, databasePath }: ReceiptOwner): string {
+function receiptPath({ machine, databasePath }: Pick<ReceiptOwner, "machine" | "databasePath">): string {
   machine.machine.assertOfflineMaintenance(machine.machine.maintenanceOperation());
   const path = join(dirname(databasePath), ".startup-inspection.json");
   machine.checks.assertStateRoot(path);
@@ -116,6 +117,12 @@ export function readStartupReceipt(owner: ReceiptOwner, image: ExactImage): Rece
   }
 }
 
+function removeStartupReceipt(owner: Pick<ReceiptOwner, "machine" | "databasePath">): void {
+  const path = receiptPath(owner);
+  rmSync(path, { force: true });
+  fsyncPath(dirname(path));
+}
+
 function publishReceipt(owner: ReceiptOwner, build: (seal: typeof receiptMac) => z.infer<typeof SealedReceiptSchema> | undefined): boolean {
   const path = receiptPath(owner);
   const stage = join(dirname(path), `.startup-inspection-${randomUUID()}.tmp`);
@@ -160,4 +167,26 @@ export function sealStartupEvidencePlan(owner: ReceiptOwner): void {
     const nextMac = seal(owner, next);
     return nextMac === undefined ? undefined : SealedReceiptSchema.parse({ receipt: next, mac: nextMac.toString("hex") });
   });
+}
+
+function shutdownDatabasePath(machine: RuntimeAdmission, profileId: string): string {
+  machine.checks.assertExclusive();
+  const id = z.uuid().parse(profileId);
+  if (!machine.machine.readStartupProfileIds().includes(id)) throw new Error("profile-startup-registration-required");
+  return join(machine.stateRoot, "profiles", id, "state.db");
+}
+
+export function removeShutdownStartupReceipt(machine: RuntimeAdmission, profileId: string): void {
+  removeStartupReceipt({ machine, databasePath: shutdownDatabasePath(machine, profileId) });
+}
+
+export function issueShutdownStartupReceipt(machine: RuntimeAdmission, profileId: string, build: string): void {
+  const databasePath = shutdownDatabasePath(machine, profileId);
+  const scope = upgradeInspections.getStore();
+  const verified = scope?.active ? scope.images.get(databasePath) : undefined;
+  if (verified?.kind !== "snapshot" || verified.digest === undefined) return;
+  const observed = readStartupFile(databasePath);
+  if (observed.state !== "observed") return;
+  writeStartupReceipt({ machine, databasePath, profileId, build }, { file: observed.file, digest: verified.digest },
+    AuthorityCopyInspectionSchema.parse(verified.inspection));
 }

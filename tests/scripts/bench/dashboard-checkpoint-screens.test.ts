@@ -1,0 +1,68 @@
+import { execFileSync } from "node:child_process";
+import { runInNewContext } from "node:vm";
+import { expect, it } from "vitest";
+import { CHECKPOINT_SCREENS, checkpointSteps, checkpointTraceFile, timeScreenOpen } from "../../../scripts/bench/dashboard-checkpoint-screens.js";
+
+const targets = {
+  logs: { runId: "11111111-1111-4111-8111-111111111111", day: "2026-01-07" },
+  review: { runId: "22222222-2222-4222-8222-222222222222", day: "2026-01-08" },
+};
+
+function serializedOpen(): string {
+  const loaderEnv = { ...process.env };
+  delete loaderEnv.NODE_OPTIONS;
+  return execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "--eval",
+    'import { timeScreenOpen } from "./scripts/bench/dashboard-checkpoint-screens.ts"; process.stdout.write(timeScreenOpen.toString());',
+  ], { encoding: "utf8", timeout: 20_000, env: loaderEnv });
+}
+
+function page(visibleAfterFrames: number) {
+  let now = 0, frames = 0;
+  const pushed: string[] = [];
+  const events: string[] = [];
+  return {
+    pushed, events,
+    performance: { now: () => now },
+    history: { state: null, pushState(_state: unknown, _title: string, url: string) { pushed.push(url); } },
+    PopStateEvent: class {
+      readonly type: string;
+      constructor(type: string) { this.type = type; }
+    },
+    dispatchEvent(event: { type: string }) { events.push(event.type); },
+    document: {
+      querySelector: () => null,
+      querySelectorAll: () => frames >= visibleAfterFrames ? [{ getBoundingClientRect: () => ({ width: 10, height: 10 }) }] : [],
+    },
+    requestAnimationFrame(callback: () => void) {
+      frames++;
+      now += 16;
+      queueMicrotask(callback);
+    },
+  };
+}
+
+it("opens every screen once per pass and ends on the Queue", () => {
+  const steps = checkpointSteps(targets);
+  expect(steps.map(entry => entry.screen).toSorted()).toEqual([...CHECKPOINT_SCREENS].toSorted());
+  expect(steps.at(-1)).toMatchObject({ screen: "Queue", step: { open: { url: "/?day=2026-01-07" } } });
+  expect(steps[2]?.step.open).toEqual({ url: "/?day=2026-01-08&run=22222222-2222-4222-8222-222222222222&section=review" });
+  expect(checkpointTraceFile("Run Detail with Logs")).toBe("trace-run-detail-with-logs.json");
+});
+
+it("times a route change in the page without the TypeScript loader's helpers", async () => {
+  expect(serializedOpen()).toContain(timeScreenOpen.name);
+  const world = page(3);
+  const elapsed: unknown = await runInNewContext(`(${serializedOpen()})(step)`, { ...world, step: { open: { url: "/?day=2026-01-07" }, ready: "#ready", timeout: 1_000 } });
+  expect(world.pushed).toEqual(["/?day=2026-01-07"]);
+  expect(world.events).toEqual(["popstate"]);
+  expect(elapsed).toBe(64);
+});
+
+it("fails loud when the screen never becomes ready or its control is missing", async () => {
+  const open = serializedOpen();
+  const never = page(Number.POSITIVE_INFINITY);
+  await expect(runInNewContext(`(${open})(step)`, { ...never, step: { open: { url: "/" }, ready: "#ready", timeout: 100 } }))
+    .rejects.toThrow("checkpoint-screen-ready-timeout");
+  await expect(runInNewContext(`(${open})(step)`, { ...page(0), step: { open: { click: "#missing" }, ready: "#ready", timeout: 100 } }))
+    .rejects.toThrow("checkpoint-screen-control-missing");
+});

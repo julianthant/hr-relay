@@ -1,19 +1,35 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { it, vi } from "vitest";
+import { afterEach, it, vi } from "vitest";
+import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { withStoppedMachineStorage } from "../../../../src/backend/app/composition/storage-compose.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
+import { currentBuildId } from "../../../../src/backend/runtime/build-id.js";
+import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { retainCleanShutdownBackups } from "../../../../src/backend/storage/maintenance/clean-shutdown-backups.js";
 import { AutomaticShutdownBackupError, createShutdownBackupLaunch } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
+import { isStartupProfileHeld } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
+import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { verifyStoppedBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
-import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { testProcessImport } from "../../../support/compiled-process.js";
+import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
+
+vi.mock("../../../../src/backend/storage/maintenance/clean-shutdown-backups.js", async importOriginal => {
+  const original = await importOriginal<typeof import("../../../../src/backend/storage/maintenance/clean-shutdown-backups.js")>();
+  return { ...original, retainCleanShutdownBackups: vi.fn(original.retainCleanShutdownBackups) };
+});
 
 const shutdownBackupAfterProbe = (probeClosed: typeof profileBrowserClosure.probeClosed) => createShutdownBackupLaunch({
   withStoppedMachineStorage,
   isStartupProfileHeld: () => false,
   profileBrowserClosure: { ...profileBrowserClosure, probeClosed },
+  startupBuild: currentBuildId,
 }).backupRegisteredPeopleAtCleanShutdown;
 
 it("validates the stopped source once and independently verifies the written shutdown backup", async () => {
@@ -85,4 +101,126 @@ it.each(changes)("refuses to publish a shutdown backup after a change to the $cu
     const directory = join(fixture.stateRoot, "backups", "authority");
     assert.ok(!existsSync(directory) || readdirSync(directory).every(name => !name.includes(".shutdown.sqlite")));
   } finally { await fixture.close(); }
+});
+
+const cleanups: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+const restartClock = manualClock(new Date("2026-10-15T20:00:00.000Z"));
+
+async function restartInspections(workspace: string, profileId: string) {
+  const lifetime = await RuntimeLifetimeLock.acquire(0);
+  const inspect = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup;
+  const sql = vi.spyOn(DatabaseSync.prototype, "prepare");
+  let full: number | undefined;
+  const startup = vi.spyOn(AuthorityDatabase.stopped, "inspectRegisteredPersonAtStartup").mockImplementation((...args) => {
+    const first = sql.mock.calls.length;
+    try { return inspect(...args); }
+    finally { full ??= sql.mock.calls.slice(first).filter(([query]) => query === "PRAGMA quick_check(1)").length; }
+  });
+  try {
+    await initializeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null }, restartClock);
+    return { full, held: isStartupProfileHeld(lifetime, profileId) };
+  } finally { startup.mockRestore(); sql.mockRestore(); await lifetime.close(); }
+}
+
+async function quit(workspace: string, probeClosed: typeof profileBrowserClosure.probeClosed = (...args) => profileBrowserClosure.probeClosed(...args)) {
+  const lifetime = await RuntimeLifetimeLock.acquire(0);
+  try { return await shutdownBackupAfterProbe(probeClosed)(workspace, lifetime, restartClock); }
+  finally { await lifetime.close(); }
+}
+
+function write(path: string, statement: string): void {
+  const raw = new DatabaseSync(path);
+  try { raw.exec(statement); } finally { raw.close(); }
+}
+
+async function afterWorkSession(withRun = false) {
+  const f = await createBoundProfileFixture();
+  cleanups.push(() => f.close());
+  if (withRun) {
+    const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "shutdown-receipt" },
+      undefined, undefined, undefined, undefined, boundProfileCredentials(f.admission));
+    try {
+      database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+      database.authority.runs.enqueue(runRecordOf({ seed: 1, workflow: "person-lookup" }));
+    } finally { database.close(); }
+  }
+  const profileId = f.admission.profileBinding.profileId, receipt = join(f.stateRoot, ".startup-inspection.json");
+  await f.closeController();
+  assert.deepEqual(await restartInspections(f.workspace, profileId), { full: 1, held: false });
+  assert.ok(existsSync(receipt));
+  write(f.path, "CREATE TABLE shutdown_receipt_work(id); DROP TABLE shutdown_receipt_work");
+  return { f, profileId, receipt };
+}
+
+it("lets the first start after a day's work reuse the quit-time inspection", async () => {
+  const { f, profileId, receipt } = await afterWorkSession();
+  assert.deepEqual(await quit(f.workspace), new Set([profileId]));
+  assert.ok(existsSync(receipt));
+  assert.deepEqual(await restartInspections(f.workspace, profileId), { full: 0, held: false });
+});
+
+type WorkSession = Awaited<ReturnType<typeof afterWorkSession>>;
+
+function killAfterInspection({ f }: WorkSession): Promise<void> {
+  const child = spawnSync(process.execPath, ["--import", testProcessImport(), "--input-type=module", "-e", `
+    import { withStoppedMachineStorage } from "./src/backend/app/composition/storage-compose.ts";
+    import { profileBrowserClosure } from "./src/backend/runtime/browser/profile-browser-closure.ts";
+    import { currentBuildId } from "./src/backend/runtime/build-id.ts";
+    import { RuntimeLifetimeLock } from "./src/backend/storage/admission/lifetime-lock.ts";
+    import { createShutdownBackupLaunch } from "./src/backend/storage/maintenance/shutdown-backup-launch.ts";
+    const lifetime = await RuntimeLifetimeLock.acquire(0);
+    const { backupRegisteredPeopleAtCleanShutdown } = createShutdownBackupLaunch({ withStoppedMachineStorage, isStartupProfileHeld: () => false,
+      startupBuild: currentBuildId, profileBrowserClosure: { ...profileBrowserClosure, async probeClosed(...args) {
+        await profileBrowserClosure.probeClosed(...args);
+        process.kill(process.pid, "SIGKILL");
+      } } });
+    await backupRegisteredPeopleAtCleanShutdown(process.argv[1], lifetime);
+  `, f.workspace], { encoding: "utf8" });
+  assert.equal(child.signal, "SIGKILL", child.stderr);
+  return Promise.resolve();
+}
+
+const interruptedQuits: { end: string; withRun?: true; held: boolean; interrupt: (session: WorkSession) => Promise<void> }[] = [
+  { end: "a failed source inspection", withRun: true, held: true, async interrupt({ f }) {
+    write(f.path, "UPDATE runs SET envelope_json=json_set(envelope_json,'$.unrecognizedFixtureField',1)");
+    await assert.rejects(quit(f.workspace), AutomaticShutdownBackupError);
+  } },
+  { end: "a crash after the inspection", held: false, async interrupt({ f }) {
+    await assert.rejects(quit(f.workspace, async (...args) => {
+      await profileBrowserClosure.probeClosed(...args);
+      throw new Error("shutdown-crash-fixture");
+    }), AutomaticShutdownBackupError);
+  } },
+  { end: "a retention failure", held: false, async interrupt({ f }) {
+    vi.mocked(retainCleanShutdownBackups).mockRejectedValueOnce(new Error("shutdown-retention-fixture"));
+    await assert.rejects(quit(f.workspace), AutomaticShutdownBackupError);
+  } },
+  { end: "a SIGKILL after the inspection", held: false, interrupt: killAfterInspection },
+];
+
+it.each(interruptedQuits)("leaves no startup receipt after $end and fully inspects the next start", async ({ withRun, held, interrupt }) => {
+  const session = await afterWorkSession(withRun);
+  await interrupt(session);
+  assert.equal(existsSync(session.receipt), false);
+  assert.deepEqual(await restartInspections(session.f.workspace, session.profileId), { full: 1, held });
+});
+
+const outsideChanges: { change: string; apply: (path: string) => void }[] = [
+  { change: "an outside write", apply: path => { write(path, "CREATE TABLE outside_change(id); DROP TABLE outside_change"); } },
+  { change: "a byte-identical replacement", apply(path) {
+    copyFileSync(path, `${path}.replacement`);
+    renameSync(`${path}.replacement`, path);
+  } },
+];
+
+it.each(outsideChanges)("fully inspects the next start after $change following the quit-time receipt", async ({ apply }) => {
+  const { f, profileId, receipt } = await afterWorkSession();
+  assert.deepEqual(await quit(f.workspace), new Set([profileId]));
+  assert.ok(existsSync(receipt));
+  apply(f.path);
+  assert.deepEqual(await restartInspections(f.workspace, profileId), { full: 1, held: false });
 });
