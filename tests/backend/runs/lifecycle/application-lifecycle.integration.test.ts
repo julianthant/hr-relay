@@ -354,3 +354,26 @@ it("applies workflow registration at every poll over cached authority facts", as
   const retired = lifecycle.snapshot();
   assert.deepEqual([retired.targets[0]?.runId, retired.targets[0]?.pauseUnavailable, retired.quitUnavailable], [run.envelope.runId, true, true]);
 });
+
+it("keeps cached facts across storage health writes and reads again when a run changes with one", async () => {
+  const f = await settingsFixture(); cleanups.push(f.close);
+  const run = f.create();
+  const activity = vi.spyOn(f.database.dashboard, "readApplicationActivity");
+  cleanups.push(() => activity.mockRestore());
+  const lifecycle = createApplicationLifecycle({ database: f.database, requestQuit() {}, onFailure: error => { throw error; } });
+  cleanups.push(lifecycle.dispose);
+  const observeHealth = () => {
+    const at = f.clock.now().toISOString();
+    f.database.withAuthorityTransaction(repositories => repositories.notificationHealth.put(
+      { concern: "disk-space", active: false, occurrence: 0, observedAt: at, samples: [], createdAt: at }));
+  };
+  const first = lifecycle.snapshot();
+  for (let pass = 0; pass < 2; pass += 1) {
+    observeHealth();
+    assert.deepEqual(lifecycle.snapshot(), first);
+  }
+  assert.equal(activity.mock.calls.length, 1);
+  assert.equal(f.service.pause({ commandId: "a1000000-0000-4000-8000-000000000041", runId: run.envelope.runId, expectedVersion: run.version }).state, "applied");
+  observeHealth();
+  assert.equal(lifecycle.snapshot().targets[0]?.pause?.state, "paused");
+});
