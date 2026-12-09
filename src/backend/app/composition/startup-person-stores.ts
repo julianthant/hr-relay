@@ -6,6 +6,7 @@ import { createProfileRegistry } from "../../profiles/registry.js";
 import { RunRecordService } from "../../runs/lifecycle/run-record-service.js";
 import { reconcileStoppedStartupCrash,StartupCrashRecoveryRefusedError } from "../../runs/lifecycle/startup-crash-recovery.js";
 import { createRunQueueProjection } from "../../runs/projections/run-queue-projection.js";
+import { currentBuildId } from "../../runtime/build-id.js";
 import { createNativeBrowserProbe } from "../../runtime/browser/native-browser.js";
 import { profileBrowserClosure } from "../../runtime/browser/profile-browser-closure.js";
 import { readBootSettings } from "../../runtime/settings/settings-runtime.js";
@@ -89,6 +90,7 @@ function rebuildStagedProjections(
 
 export const { resumePendingAutomaticRestore, restoreNewestPersonBackup, upgradeRegisteredPersonStores,
   initializeRegisteredPersonStores, prepareApplicationDataWorkspace } = createStartupPersonStores({
+  startupBuild: currentBuildId,
   withStoppedMachineStorage, profileBrowserClosure, appendEmergencyFault, rebuildStagedProjections,
   openStoppedStartupRecovery(machine, admission, clock) {
     const slowOperations = createSlowOperationEvents("boot", clock);

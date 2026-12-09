@@ -991,6 +991,13 @@
     {
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/registered-person-startup-receipt.ts"],
+      "privateImporters": ["src/backend/storage/sqlite/authority-database/registered-person-startup.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
       "private": ["src/backend/storage/sqlite/authority-database/flat-queued-run-settlement.ts"],
       "privateImporters": ["src/backend/storage/sqlite/authority-database/flat-queued-run-cancellation.ts"],
       "frozenImports": []

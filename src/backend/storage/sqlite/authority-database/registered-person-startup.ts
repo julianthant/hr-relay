@@ -13,7 +13,7 @@ import { readFixedLayoutIntent } from "../../maintenance/fixed-layout.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../../source-closure.js";
 import { readIntPragma, readMetaRow } from "../authority-connection.js";
 import { AuthorityFormatUnsupportedError, AuthoritySchemaVersionError, isSqliteDamage, type StartupFailureClassification } from "../authority-errors.js";
-import { assertPublishedAssistantNumbering, expectedNativeSchema, inspectNativeAuthority, nonProjectionFingerprint, normalizedNativeSchema,
+import { assertPublishedAssistantNumbering, checkInspectionPragmas, expectedNativeSchema, inspectNativeAuthority, nonProjectionFingerprint, normalizedNativeSchema,
   observeReadonlyStartupFile, predecessorRunSearchSources, runSearchDefinitions, startupImageDigest, upgradeInspections } from "../authority-inspection.js";
 import { inspectionRunReader } from "../authority-run-evidence.js";
 import { readAuthorityUpgradeJournal } from "../authority-upgrades.js";
@@ -21,6 +21,7 @@ import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, OPENABLE_AU
 import { readonlyAuthorityImage, withReadonlyAuthoritySnapshot } from "../readonly-authority-snapshot.js";
 import { requireDatabaseSourcePath } from "../recovery-admission.js";
 import { createRunSearchIndex } from "../run-search-index.js";
+import { readStartupReceipt, writeStartupReceipt } from "./registered-person-startup-receipt.js";
 import { captureStartupReadiness, matchesStartupCheckpoint, type StartupInspectionCheckpoint } from "./startup-checkpoints.js";
 
 type StartupCheckpoints = Pick<Map<string, StartupInspectionCheckpoint>, "get" | "set">;
@@ -125,31 +126,54 @@ function inspectStartupEvidence(database: DatabaseSync, version: number, digest:
     ? captureStartupReadiness(database, inspect) : { result: inspect(), rows: cached?.readinessRows };
 }
 
-export function inspectRegisteredPersonAtStartup(machine: RuntimeAdmission, profileId: string, loadCheckpoints: () => StartupCheckpoints) {
+function observeStartupImage(database: DatabaseSync, version: number, path: string) {
+  if (version !== CURRENT_AUTHORITY_SCHEMA_VERSION) return undefined;
+  const observation = observeReadonlyStartupFile(database, path);
+  if (observation.state !== "observed") return undefined;
+  const image = startupImageDigest(database);
+  return image.state === "observed" ? { file: observation.file, digest: image.digest } : undefined;
+}
+
+function reuseStartupReceipt(database: DatabaseSync, owner: Parameters<typeof readStartupReceipt>[0], image: Parameters<typeof readStartupReceipt>[1]) {
+  const receipt = readStartupReceipt(owner, image);
+  if (receipt === undefined) return undefined;
+  checkInspectionPragmas(database, false);
+  const meta = readMetaRow(database);
+  if (receipt.installationId !== meta.installation_id || receipt.profileId !== meta.profile_id || receipt.schemaVersion !== meta.schema_version) return undefined;
+  return receipt;
+}
+
+export function inspectRegisteredPersonAtStartup(machine: RuntimeAdmission, profileId: string, loadCheckpoints: () => StartupCheckpoints,
+  startupBuild?: string) {
   const id = z.uuid().parse(profileId);
   const path = registeredPersonPath(machine, id);
   if (!existsSync(path)) throw new Error("profile-startup-database-missing");
   const checkpoints = loadCheckpoints();
   const prior = checkpoints.get(path);
+  const owner = startupBuild === undefined ? undefined : { machine, databasePath: path, profileId: id, build: startupBuild };
   let checkpoint: (StartupInspectionCheckpoint & { inspection: AuthorityCopyInspection }) | undefined;
   let guarded: ReturnType<typeof readonlyAuthorityImage>;
+  let publishReceipt = false;
   const result = withRegisteredPersonSnapshot(machine, path, (database, version) => {
-    const observation = version === CURRENT_AUTHORITY_SCHEMA_VERSION ? observeReadonlyStartupFile(database, path) : undefined;
-    const source = observation?.state === "observed" ? observation.file : undefined;
-    const image = source === undefined ? undefined : startupImageDigest(database);
-    const digest = image?.state === "observed" ? image.digest : undefined;
-    const cached = matchesStartupCheckpoint(prior, source, digest) ? prior : undefined;
-    const { result: inspection, rows } = inspectStartupEvidence(database, version, digest, cached);
+    const image = observeStartupImage(database, version, path);
+    const cached = matchesStartupCheckpoint(prior, image?.file, image?.digest) ? prior : undefined;
+    const noContinuation = owner !== undefined && image !== undefined && cached === undefined
+      ? !stoppedStartupNeedsContinuation(database, machine, id) : undefined;
+    const receipt = noContinuation && image !== undefined && owner !== undefined ? reuseStartupReceipt(database, owner, image) : undefined;
+    const proved = receipt === undefined || image === undefined ? cached : { ...image, inspection: receipt };
+    const { result: inspection, rows } = inspectStartupEvidence(database, version, image?.digest, proved);
     machine.machine.assertOfflineMaintenance(machine.machine.maintenanceOperation());
     if (inspection.installationId !== machine.locator.installationId || inspection.profileId !== id) throw new Error("profile-startup-foreign-binding");
-    const requiresContinuation = stoppedStartupNeedsContinuation(database, machine, id);
-    if (source !== undefined && digest !== undefined) {
-      checkpoint = { file: source, digest, inspection: AuthorityCopyInspectionSchema.parse(inspection), readinessRows: rows };
+    const requiresContinuation = noContinuation === undefined ? stoppedStartupNeedsContinuation(database, machine, id) : !noContinuation;
+    if (image !== undefined) {
+      checkpoint = { ...image, inspection: AuthorityCopyInspectionSchema.parse(inspection), readinessRows: rows };
       guarded = readonlyAuthorityImage(database);
+      publishReceipt = noContinuation === true && receipt === undefined;
     }
     return { ...inspection, requiresContinuation };
   });
   if (checkpoint !== undefined) {
+    if (publishReceipt && owner !== undefined) writeStartupReceipt(owner, checkpoint, checkpoint.inspection);
     checkpoints.set(path, checkpoint);
     const scope = upgradeInspections.getStore();
     if (scope?.active && guarded !== undefined) {

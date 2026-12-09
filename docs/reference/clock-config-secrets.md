@@ -798,6 +798,13 @@ codes in `src/models/storage/storage-status.ts`: `authority-empty`, `authority-n
 `authority-migration-locked`, `authority-foreign-key`, `authority-invariant`, `authority-locked`,
 `authority-corrupt`, and `authority-unavailable`.
 
+Registered-person dashboard startup can reuse a full inspection recorded in a private authenticated
+receipt. It verifies the live stopped operation and the exact pinned SQLite image, then matches the
+receipt's build, installation, person, schema and operation versions. An absent, unreadable or
+mismatched receipt triggers full inspection. Current control evidence still decides whether startup
+must continue an operation, and readiness-row proof comes from the admitted image. Explicit
+upgrades, backup verification and shutdown inspection use their own proofs.
+
 `storage upgrade --plan` requires exclusive installation admission and stopped runtime locks. A plan inspects an existing authority without creating a backup or applying a migration.
 `upgradeStorage` reports `planned`, `initialized`, `upgraded`, or `already-upgraded`, with
 `credentials: "unchanged"`. It initializes absent current authority, verifies existing current authority,
