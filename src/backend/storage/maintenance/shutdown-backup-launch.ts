@@ -82,7 +82,7 @@ async function backupStoppedPerson({ admission, operation, clock, processLockRoo
   AuthorityDatabase.stopped.removeShutdownStartupReceipt(receipt.machine, receipt.profileId);
   const source = createReadonlyAuthoritySnapshot(path);
   try {
-    assertStoppedProfileResourcesClosed(AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission));
+    assertStoppedProfileResourcesClosed(AuthorityDatabase.stopped.readProfileSessionLeases(admission));
     source.assertUnchanged();
     const closure = await prepareStoppedBackupClosure({
       workerDirectory: input => browserClosure.workerDirectory(input),
@@ -98,7 +98,7 @@ async function backupStoppedPerson({ admission, operation, clock, processLockRoo
     if (manifest === undefined) throw new Error("shutdown-backup-result-missing");
     const backupPath = join(admission.stateRoot, "backups", "authority", manifest.backupFileName);
     source.assertUnchanged();
-    assertStoppedProfileResourcesClosed(AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission));
+    assertStoppedProfileResourcesClosed(AuthorityDatabase.stopped.readProfileSessionLeases(admission));
     const { retainCleanShutdownBackups } = await import("./clean-shutdown-backups.js");
     source.assertUnchanged();
     await retainCleanShutdownBackups(admission, clock, { manifestPath: `${backupPath}.manifest.json`, backupPath, manifest });

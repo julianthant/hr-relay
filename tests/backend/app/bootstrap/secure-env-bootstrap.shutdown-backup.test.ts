@@ -145,10 +145,8 @@ it("replays a held READY saved person's pending backup once the profile becomes 
         };
       } },
     };
-    vi.spyOn(AuthorityDatabase.stopped, "readProfileMaintenanceInventory").mockReturnValue({
-      authorityGeneration: 0, settingsAuthority: { state: "never-initialized" }, configSnapshots: [], slots: [],
-      runs: [], writeIntents: [], duoLeases: [], exclusiveSessionLeases: [], pendingArtifacts: [], upgrades: [], artifactReferences: [],
-    });
+    const leases = vi.spyOn(AuthorityDatabase.stopped, "readProfileSessionLeases").mockReturnValue({ duoLeases: [], exclusiveSessionLeases: [] });
+    const fullInventory = vi.spyOn(AuthorityDatabase.stopped, "readProfileMaintenanceInventory");
     const removedReceipts = vi.spyOn(AuthorityDatabase.stopped, "removeShutdownStartupReceipt").mockReturnValue(undefined);
     const issuedReceipts = vi.spyOn(AuthorityDatabase.stopped, "issueShutdownStartupReceipt").mockReturnValue(undefined);
     const { backupRegisteredPeopleAtCleanShutdown } = createShutdownBackupLaunch({
@@ -190,6 +188,8 @@ it("replays a held READY saved person's pending backup once the profile becomes 
     assert.equal(warned.length, 1);
     assert.deepEqual(removedReceipts.mock.calls.map(([, profileId]) => profileId), [B, A, A]);
     assert.deepEqual(issuedReceipts.mock.calls.map(([, profileId]) => profileId), [B, A]);
+    assert.equal(leases.mock.calls.length, 6);
+    assert.equal(fullInventory.mock.calls.length, 0);
   } finally {
     vi.restoreAllMocks();
     await lifetime.close();

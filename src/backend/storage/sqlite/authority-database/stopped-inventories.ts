@@ -5,6 +5,7 @@ import { AUTHORITY_TABLE_REGISTRY, type AuthorityTableName } from "../../../../m
 import { initialSettingsFileRecord } from "../../../../models/config/settings.js";
 import { ConfigSnapshotRecordSchema } from "../../../../models/config/snapshot.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../rules/identity/ids.js";
+import { DuoCeremonyLeaseRecordSchema } from "../../../../rules/sessions/duo-ceremony-lease.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { requireRuntimeAdmission } from "../../admission/admission-identity.js";
@@ -20,6 +21,7 @@ import { nativeOrdinaryRecordFromRow } from "../native-record-row.js";
 import { withAuthorityDatabaseReadOnly } from "../readonly-authority-snapshot.js";
 import { readAppSettings } from "../settings-storage.js";
 import { hasOnlyInitialWorkbookType } from "../workbook-migrations.js";
+import { exclusiveSessionLeaseFromRow } from "../exclusive-session-leases.js";
 
 type TableCount = Readonly<{ table: AuthorityTableName; count: number }>;
 type AppSettings = NonNullable<ReturnType<typeof readAppSettings>>;
@@ -47,7 +49,6 @@ function initialSettingsOnly(settings: AppSettings | undefined): settings is App
     && active.settingsRevision === 1 && active.settingsFingerprint === settings.initialization.settings.settingsFingerprint;
 }
 
-// Whether the only rows are the ones profile initialization wrote, after checking that they agree.
 function initializationOnly(database: DatabaseSync): boolean {
   const settings = readAppSettings(database);
   if (!initialSettingsOnly(settings)) return false;
@@ -60,7 +61,6 @@ function initializationOnly(database: DatabaseSync): boolean {
     .map(row => ConfigSnapshotRecordSchema.parse(nativeOrdinaryRecordFromRow("settings_snapshots", row)));
   const endpoints = new Set([initial.configSnapshotId, active.configSnapshotId]);
   for (const snapshot of snapshots) {
-    // Intermediate startup snapshots have no retained activation authority.
     if (!endpoints.has(snapshot.configSnapshotId)) throw new Error("profile-incomplete-inventory-snapshot-unbound");
     if (snapshotMismatch(snapshot, initial, active)) throw new Error("profile-incomplete-inventory-snapshot-mismatch");
   }
@@ -86,15 +86,14 @@ function incompleteInventory(owner: RuntimeAdmission, database: DatabaseSync) {
   return Object.freeze({ authorityGeneration: inspection.authorityGeneration, counts, artifactReferenceCount, empty });
 }
 
-/** Counts a stopped incomplete profile's rows and whether only its initialization wrote any. */
 export function readIncompleteOnboardingInventory(admission: RuntimeAdmission) {
   const owner = requireRuntimeAdmission(admission), path = join(owner.stateRoot, "state.db");
   owner.stopped.assertStoppedIncompleteProfileInventory();
   return withAuthorityDatabaseReadOnly(owner, path, database => incompleteInventory(owner, database));
 }
 
-/** The live profile's maintenance inventory, bound to its installation and profile. */
-export function readProfileMaintenanceInventory(admission: RuntimeAdmission) {
+function readBoundProfileInventory<Result>(admission: RuntimeAdmission,
+  read: (database: DatabaseSync, inspection: ReturnType<typeof inspectNativeAuthority>, artifactRoot: string) => Result): Result {
   const owner = requireRuntimeAdmission(admission), path = join(owner.stateRoot, "state.db");
   owner.assertLive();
   return withAuthorityDatabaseReadOnly(owner, path, database => {
@@ -103,11 +102,21 @@ export function readProfileMaintenanceInventory(admission: RuntimeAdmission) {
     if (inspection.schemaVersion === 6
       ? inspection.installationId !== undefined || inspection.profileId !== undefined
       : inspection.installationId !== binding?.installationId || inspection.profileId !== binding?.profileId) throw new Error("profile-maintenance-binding-mismatch");
-    return maintenanceInventory(database, inspection, owner.artifactRoot);
+    return read(database, inspection, owner.artifactRoot);
   });
 }
 
-/** The stopped profile's browser custody for a restore, read while the restore holds the profile. */
+export function readProfileMaintenanceInventory(admission: RuntimeAdmission) {
+  return readBoundProfileInventory(admission, maintenanceInventory);
+}
+
+export function readProfileSessionLeases(admission: RuntimeAdmission) {
+  return readBoundProfileInventory(admission, (database, inspection) => Object.freeze({
+    duoLeases: database.prepare("SELECT * FROM auth_leases ORDER BY credential_key").all().map(row => DuoCeremonyLeaseRecordSchema.parse(nativeOrdinaryRecordFromRow("auth_leases", row))),
+    exclusiveSessionLeases: inspection.schemaVersion >= 14 ? database.prepare("SELECT * FROM exclusive_session_leases ORDER BY id").all().map(exclusiveSessionLeaseFromRow) : [],
+  }));
+}
+
 export function readProfileRestoreBrowserInventory(admission: RuntimeAdmission, processLockRoot: string, restore: OfflineMaintenanceOperation) {
   const owner = requireRuntimeAdmission(admission), path = join(owner.stateRoot, "state.db");
   const assertHeld = () => {
@@ -131,7 +140,6 @@ export function readProfileRestoreBrowserInventory(admission: RuntimeAdmission, 
   });
 }
 
-/** A restore candidate copy's browser custody, bound to the stopped owner profile. */
 export function readRestoreCandidateInventory(owner: RuntimeAdmission, copy: RuntimeAdmission, path: string, operation: OfflineMaintenanceOperation) {
   owner.stopped.assertStoppedProfile(operation); copy.checks.assertReadOnlyAuthorityDatabase(path);
   return withAuthorityDatabaseReadOnly(copy, path, database => {
@@ -143,7 +151,6 @@ export function readRestoreCandidateInventory(owner: RuntimeAdmission, copy: Run
   });
 }
 
-/** A stopped upgrade source's browser custody. */
 export function readStoppedBrowserInventory(admission: RuntimeAdmission, processLockRoot: string, clock: Clock) {
   return withOperationProof(() => {
     const owner = requireRuntimeAdmission(admission), path = join(owner.stateRoot, "state.db");

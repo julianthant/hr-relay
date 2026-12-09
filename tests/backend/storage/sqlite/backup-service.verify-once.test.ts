@@ -7,17 +7,20 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
 import { AuthorityBackupService, backupLogPaths } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { inspectVerifiedBackupCopyReadOnly } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
+import { sealBackupLogsOffThread } from "../../../../src/backend/storage/sqlite/backup-inspection-worker.js";
 import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 
 vi.mock("../../../../src/backend/storage/admission/admission-identity.js", () => ({ requireRuntimeAdmission: (input: unknown) => input }));
-vi.mock("../../../../src/backend/storage/sqlite/backup-inspection.js", () => ({ inspectVerifiedBackupCopyReadOnly: vi.fn() }));
+vi.mock("../../../../src/backend/storage/sqlite/backup-inspection.js", async actual => ({
+  ...await actual<typeof import("../../../../src/backend/storage/sqlite/backup-inspection.js")>(), inspectVerifiedBackupCopyReadOnly: vi.fn(),
+}));
 vi.mock("../../../../src/backend/storage/sqlite/backup-inspection-worker.js", async actual => ({
   ...await actual<typeof import("../../../../src/backend/storage/sqlite/backup-inspection-worker.js")>(),
   copyLiveLogsOffThread: (_live: string, root: string) => Promise.resolve().then(() => {
     for (const name of ["timeline.db", "dashboard.db"]) writeFileSync(join(root, name), name, { mode: 0o600 });
   }),
-  sealBackupLogsOffThread: () => Promise.resolve(),
+  sealBackupLogsOffThread: vi.fn(() => Promise.resolve()),
 }));
 
 const reads = vi.hoisted(() => ({ log: [] as { path: string; manifests: number }[], directory: "" }));
@@ -77,5 +80,30 @@ it("publishes no backup when its bytes change after the inspection", async () =>
     return f.inspection;
   });
   await assert.rejects(f.service.request({ trigger: "graceful-drain", requiredGeneration: 7 }), /does not match/u);
+  assert.deepEqual(readdirSync(f.directory), []);
+});
+
+it("starts the quit-time log seal on its own thread before the copy's inspection holds the main thread", async () => {
+  const f = fixture(), order: string[] = [];
+  vi.mocked(sealBackupLogsOffThread).mockImplementationOnce(() => Promise.resolve().then(() => { order.push("seal started"); }));
+  vi.mocked(inspectVerifiedBackupCopyReadOnly).mockImplementation(() => { order.push("inspection"); return f.inspection; });
+  await f.service.request({ trigger: "graceful-drain", requiredGeneration: 7 });
+  assert.deepEqual(order, ["seal started", "inspection"]);
+});
+
+it("publishes no backup when the log seal fails beside a valid inspection", async () => {
+  const f = fixture();
+  vi.mocked(sealBackupLogsOffThread).mockImplementationOnce(() => Promise.reject(new Error("log-seal-refused")));
+  await assert.rejects(f.service.request({ trigger: "graceful-drain", requiredGeneration: 7 }), /log-seal-refused/u);
+  assert.equal(vi.mocked(inspectVerifiedBackupCopyReadOnly).mock.calls.length, 1);
+  assert.deepEqual(readdirSync(f.directory), []);
+});
+
+it("reports a failed copy inspection only after the log seal beside it has finished", async () => {
+  const f = fixture(), order: string[] = [];
+  vi.mocked(sealBackupLogsOffThread).mockImplementationOnce(() => new Promise(done => { setTimeout(done, 20); }).then(() => { order.push("seal finished"); }));
+  vi.mocked(inspectVerifiedBackupCopyReadOnly).mockImplementation(() => { throw new Error("copy-inspection-refused"); });
+  await assert.rejects(f.service.request({ trigger: "graceful-drain", requiredGeneration: 7 }), /copy-inspection-refused/u);
+  assert.deepEqual(order, ["seal finished"]);
   assert.deepEqual(readdirSync(f.directory), []);
 });
