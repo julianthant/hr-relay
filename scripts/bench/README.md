@@ -63,6 +63,12 @@ Use the stopped copy or a snapshot as described above, after `npm run web:build`
 node --import tsx scripts/bench/dashboard-checkpoint.ts development --runs 5 --warm 3
 ```
 
+The command first builds the backend bundle into `dist/backend` and its serve entry into `dist/dashboard-checkpoint`,
+then serves the bundle with plain Node, as `npm run dashboard:prod` does. Stop the installed copy first: the build
+takes the profile launcher bind. `--tsx` runs the backend from source through tsx instead. Each thread then also
+compiles its TypeScript, so tsx figures, including the earlier ones on #2658, #2664, #2665 and #2669, are not
+comparable with bundle figures. The table header names the backend shape.
+
 One command profiles every screen on one private clone. It launches the clone once as first use, then `--runs` timed
 restarts, then one profiled restart. Each launch loads the Queue, then opens Run Detail with Logs, the Assistant,
 OCR review and Settings and returns to the Queue, `--warm` more times after the first pass. Run Detail uses the latest
@@ -81,7 +87,7 @@ hold page data, so keep the directory private and post only the table and the fu
 | Warm read, per screen | Every later open in the same launch | p95 at most 150 ms |
 | Backend stalls, ready to quit | A 10 ms timer on the backend main thread from ready until SIGTERM; a wake-up over 50 ms late is a stall | None over 50 ms |
 | Browser long tasks | The window's `longtask` entries over 50 ms, including the first load | None over 50 ms |
-| Backend RSS | At ready, and the peak added between ready and SIGTERM, sampled every 500 ms | None |
+| Backend RSS | At ready, and the peak added between ready and SIGTERM, sampled every 500 ms | Bundle: p95 at most 700 MiB at ready and at most 600 MiB added |
 | Backend RSS split | At ready and at the highest RSS reading, re-read after each 16 MiB of growth: the main thread's committed V8 heap, the sum of the worker threads' committed heaps, and the rest of RSS outside the V8 heaps | None |
 | Quit time | From SIGTERM to backend exit, including the quit-time backup | None |
 
