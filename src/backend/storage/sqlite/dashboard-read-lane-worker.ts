@@ -7,6 +7,7 @@ import { AuthoritySnapshotChangedError } from "./authority-errors.js";
 import { CheckpointRowSchema, definitions, LaneDataSchema, laneGate, laneReadId, readLaneSlices, ReadLaneReadError, RequestSchema,
   type LaneReadContext, type LaneReadDefinition, type LaneReadMessage, type LaneReply, type LaneWarmContext, type ReadPosition } from "./dashboard-read-protocol.js";
 import { admitReadLane, openReadLane, readLaneLogSources } from "./read-lane-admission.js";
+import { noteLaneActivity, notedLaneLoads, readLaneActivity } from "./dashboard-read-lane-close.js";
 import { prebuildAll, proved, warmModulesFor, warmNext, type LaneWarmer, type LaneWarmModules } from "./dashboard-read-lane-warm.js";
 
 const { GATE_FLAG, GATE_LENGTH, LANE_COUNT, laneIndex, readingAt } = laneGate;
@@ -78,7 +79,9 @@ function serve({ lane, start, native, history, logs, clock, source, cache, resou
   }));
 }
 
-function runCheckpoint(lane: ServingLane["lane"], checkpoint: DatabaseSync | undefined, gate: Int32Array, id: number): LaneReply {
+function runCheckpoint(lane: ServingLane["lane"], checkpoint: DatabaseSync | undefined, { gate, activity }: { gate: Int32Array; activity: Uint8Array }, id: number): LaneReply {
+  const previous = readLaneActivity(activity);
+  noteLaneActivity(activity, "checkpoint");
   const startedAtMs = systemClock.nowMs();
   try {
     if (checkpoint === undefined) throw new Error("read-lane-checkpoint-unowned");
@@ -88,16 +91,18 @@ function runCheckpoint(lane: ServingLane["lane"], checkpoint: DatabaseSync | und
   } catch (error) {
     return { kind: "checkpoint-failed", id, message: error instanceof Error ? error.message : "read-lane-checkpoint-failed" };
   } finally {
+    noteLaneActivity(activity, previous);
     Atomics.store(gate, GATE_FLAG, 0);
     Atomics.notify(gate, GATE_FLAG);
   }
 }
 
 function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<string, () => Promise<unknown>>, warm: LaneWarmModules) {
-  const { start: record, gate, clock } = LaneDataSchema.parse(data);
+  const { start: record, gate, activity, clock } = LaneDataSchema.parse(data);
   const lane = admitReadLane(record);
   const { start } = lane;
   if (gate.length !== GATE_LENGTH || !(gate.buffer instanceof SharedArrayBuffer)) throw new Error("read-lane-gate-invalid");
+  const unloaded = notedLaneLoads(activity, readModules), warmable = warmModulesFor(start.lane, warm, unloaded);
   const self = laneIndex(start.lane);
   const { native, history } = openReadLane(lane, LANE_BUSY_TIMEOUT_MS);
   const resources: Readonly<{ close(): void; inTransaction(): boolean }>[] = [];
@@ -119,17 +124,16 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
   const checkpoints: number[] = [];
   const queueByPriority: Record<LaneReadMessage["priority"], ReadJob[]> = { "initial-snapshot": [], interactive: [], background: [] };
   const queues = Object.values(queueByPriority);
-  let scheduled = false, closed = false, gateWait = false, waitingForReaders = false;
-  let loading = false;
-  const unloaded = new Map(readModules), warmable = warmModulesFor(start.lane, warm, unloaded);
+  let scheduled = false, closed = false, gateWait = false, waitingForReaders = false, loading = false;
   const prebuilds: LaneReadDefinition<unknown, unknown>[] = [];
   const leftInTransaction = () => native.hasOpenTransaction() || history.hasOpenTransaction() || resources.some(resource => resource.inTransaction());
   const close = () => {
-    closed = true;
+    closed = true; noteLaneActivity(activity, "closing");
     for (const resource of resources.splice(0)) resource.close();
     checkpoint?.close();
     native.close();
-    port.close();
+    port.close(); noteLaneActivity(activity, "closed");
+    if (loading) process.exit(0);
   };
   const send = (reply: LaneReply) => { port.postMessage(reply); };
   const tryEnterRead = () => {
@@ -148,9 +152,8 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
   };
   const leaveRead = () => {
     Atomics.store(gate, readingAt(self), 0);
-    Atomics.notify(gate, readingAt(self));
+    Atomics.notify(gate, readingAt(self)); noteLaneActivity(activity, "idle");
   };
-
   const reserveCheckpoint = () => {
     if (waitingForReaders) return false;
     Atomics.store(gate, GATE_FLAG, 1);
@@ -164,10 +167,9 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     }
     return true;
   };
-
   const runRead = (definition: LaneReadDefinition<unknown, unknown>, job: ReadJob, queue: ReadJob[]) => {
     const started = readLaneSlices.hasSubscribers ? systemClock.monotonicMs() : undefined;
-    const twins = job.requests, picked = twins[0];
+    const twins = job.requests, picked = twins[0]; noteLaneActivity(activity, `read ${definition.name}`);
     if (job.chunks === undefined) {
       const pending = picked.priority === "initial-snapshot" ? [queue, queueByPriority.interactive] : [queue];
       for (const candidates of pending) {
@@ -198,7 +200,6 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     if (started !== undefined) readLaneSlices.publish({ read: definition.name, lane: start.lane, elapsedMs: systemClock.monotonicMs() - started,
       outcome: reply === undefined ? "yielded" : reply.kind === "read" ? "completed" : "failed" });
   };
-
   const accept = (input: unknown) => {
     const message = RequestSchema.parse(input);
     if (message.kind === "close") { close(); return; }
@@ -227,13 +228,14 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     const job = queue[0];
     const message = job.requests[0];
     const definition = definitions.get(laneReadId(message.module, message.name));
-    const load = definition === undefined ? unloaded.get(message.module) : undefined;
+    const prerequisite = warm.prerequisites?.get(message.module) ?? message.module;
+    const module = unloaded.has(prerequisite) ? prerequisite : message.module;
+    const load = definition === undefined ? unloaded.get(module) : undefined;
     if (load !== undefined) {
       loading = true;
       void load().then(() => {
-        unloaded.delete(message.module);
-        loading = false;
-        schedule();
+        unloaded.delete(module);
+        loading = false; schedule();
       }, () => process.exit(LANE_FAILURE_EXIT_CODE));
       return;
     }
@@ -256,7 +258,7 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     const id = checkpoints[0];
     if (id !== undefined && reserveCheckpoint()) {
       checkpoints.shift();
-      send(runCheckpoint(lane, checkpoint, gate, id));
+      send(runCheckpoint(lane, checkpoint, { gate, activity }, id));
     } else if (idle()) warmNext(warmer);
     else takeRead();
     schedule();
@@ -276,7 +278,8 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
   });
   const warmContext = (): LaneWarmContext => ({ start, native, history, logs, nowMs: systemClock.nowMs(), retain: resource => { resources.push(resource); } });
   function prebuild(selected: readonly LaneReadDefinition<unknown, unknown>[]) {
-    prebuildAll({ lane, history, warmContext }, selected);
+    noteLaneActivity(activity, `prebuilding ${selected.map(definition => definition.name).join()}`);
+    prebuildAll({ lane, history, warmContext }, selected); noteLaneActivity(activity, "idle");
     if (leftInTransaction()) process.exit(LANE_TRANSACTION_EXIT_CODE);
   }
   const laneDefinitions = [...definitions.values()].filter(definition => definition.lane === start.lane);
