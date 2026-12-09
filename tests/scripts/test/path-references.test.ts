@@ -26,9 +26,9 @@ it("resolves every fixture path reference in the tracked files, including relati
   for (const { file, target } of siblings) expect(importers.get(target)).toContain(file);
 });
 
-const parent = "tests/support/processes/sibling-parent-fixture.ts";
-const child = "tests/support/processes/sibling-child-fixture.ts";
-const urlParent = 'const entry = new URL("./sibling-child-fixture.ts", import.meta.url);';
+const parent = posix.join(folder, "sibling-parent-fixture.ts");
+const child = posix.join(folder, "sibling-child-fixture.ts");
+const urlParent = `const entry = new URL("./${posix.basename(child)}", import.meta.url);`;
 
 it("links a fixture that starts a sibling fixture by URL to the parent fixture", () => {
   const importers = new Map<string, string[]>();
