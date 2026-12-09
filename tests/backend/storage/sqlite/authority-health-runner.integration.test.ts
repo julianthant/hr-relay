@@ -344,7 +344,7 @@ describe("readiness through the owner's startup image proof", () => {
     vi.useFakeTimers({ toFake: ["setTimeout"], shouldAdvanceTime: true });
     try {
       const parked: Worker[] = [];
-      // eslint-disable-next-line @typescript-eslint/unbound-method
+      // eslint-disable-next-line @typescript-eslint/unbound-method -- the spy calls the original unref with the worker as receiver.
       const unref = Worker.prototype.unref;
       vi.spyOn(Worker.prototype, "unref").mockImplementation(function park(this: Worker) { parked.push(this); unref.call(this); });
       const terminate = vi.spyOn(Worker.prototype, "terminate");
