@@ -69,7 +69,7 @@ OCR review and Settings and returns to the Queue, `--warm` more times after the 
 finished run that is not OCR, and OCR review uses the latest finished OCR run. The copy needs one of each.
 
 The command prints a table with p50, p95, range and sample count for each measure and the host's 1-minute and
-5-minute load at start and peak. It writes the table, a JSON report, the backend CPU profile and one browser trace per
+5-minute load at start and peak. It writes the table, a JSON report, the backend and read-lane CPU profiles and one browser trace per
 screen to a private directory, `--output` or a new temporary one. Traces hold page data, so keep the directory private
 and post only the table and the function lists.
 
@@ -77,6 +77,7 @@ and post only the table and the function lists.
 | --- | --- | --- |
 | Launch to backend ready | From the launcher's fork to the backend's ready message | p95 at most 1,000 ms |
 | Launch to first Queue paint | Backend ready plus the window load until the Queue is visible; the harness sign-in and Chromium launch between them are left out | None |
+| First day stream, request to response | From the window's first `/events/v1` request to its response headers | None |
 | First read, per screen | The first open in a launch, until the screen's served content is visible and painted | p95 at most 1,000 ms |
 | Warm read, per screen | Every later open in the same launch | p95 at most 150 ms |
 | Backend stalls, ready to quit | A 10 ms timer on the backend main thread from ready until SIGTERM; a wake-up over 50 ms late is a stall | None over 50 ms |
@@ -88,8 +89,10 @@ Screens open through the dashboard's own history route, so a read is a route cha
 operator navigates. Run Detail ends when the Logs steps from the run-panel stream are painted. The first-use launch
 reports backend ready outside the table. The profiled launch is left out of the table. Its CPU profile lists the top
 inclusive functions in the repository's own code for launch, each first read, the three longest stalls and quit, and
-its traces list the top inclusive functions on the window's main thread for each first read. The CPU profile covers
-the backend main thread, not the read lanes. The command exits 1 when a measure has no sample.
+its traces list the top inclusive functions on the window's main thread for each first read. The profiled launch
+also profiles each read lane from its start and lists its top inclusive functions before the window load, during the first
+day stream and until the Queue is visible. A lane waits for the profiler before it starts, so read lane timings come from
+the timed launches. The command exits 1 when a measure has no sample.
 
 ## Idle dashboard benchmark
 

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ScreenRead } from "./dashboard-checkpoint-screens.js";
+import type { DayStreamTiming, ScreenRead } from "./dashboard-checkpoint-screens.js";
 import type { CheckpointProbe } from "./dashboard-checkpoint-serve.js";
 import { percentiles } from "./logs-window-samples.js";
 
@@ -24,7 +24,7 @@ type SampledProfile = { nodes: Map<number, ProfileNode>; startUs: number; sample
 type InclusiveFunction = { name: string; ms: number };
 export type CheckpointLaunch = {
   kind: "first-use" | "timed" | "profiled"; launchEpochMs: number; backendReadyMs: number; probe: CheckpointProbe;
-  reads: readonly ScreenRead[]; longTasks: readonly { atEpochMs: number; ms: number }[];
+  reads: readonly ScreenRead[]; longTasks: readonly { atEpochMs: number; ms: number }[]; dayStream?: DayStreamTiming;
 };
 type CheckpointMeasure = { name: string; unit: "ms" | "MiB" | "count"; samples: readonly number[]; target?: { p: "p50" | "p95" | "max"; limit: number } };
 
@@ -145,6 +145,8 @@ export function checkpointMeasures(launches: readonly CheckpointLaunch[], screen
   return [
     { name: "Launch to backend ready", unit: "ms", samples: each(launch => launch.backendReadyMs), target: { p: "p95", limit: 1000 } },
     { name: "Launch to first Queue paint", unit: "ms", samples: queuePaint },
+    { name: "First day stream, request to response", unit: "ms",
+      samples: launches.flatMap(({ dayStream }) => dayStream === undefined ? [] : [dayStream.responseEpochMs - dayStream.requestEpochMs]) },
     ...screens.flatMap<CheckpointMeasure>(screen => [
       { name: `${screen} first read`, unit: "ms", samples: reads(screen, "first"), target: { p: "p95", limit: 1000 } },
       { name: `${screen} warm read`, unit: "ms", samples: reads(screen, "warm"), target: { p: "p95", limit: 150 } },
@@ -177,4 +179,22 @@ export function backendAttribution(launch: CheckpointLaunch, profile: SampledPro
   return backendWindows(launch).map(({ title, fromEpochMs, toEpochMs }) => inclusiveList(`${title}: backend main thread, own code`, topInclusive(profile, {
     checkout, own, window: { fromUs: profile.startUs + (fromEpochMs - start) * 1000, toUs: profile.startUs + (toEpochMs - start) * 1000 },
   }))).join("\n\n");
+}
+
+export function laneAttribution(launch: CheckpointLaunch, lane: { name: string; profile: SampledProfile }, input: { backendStartUs: number; checkout: string }): string {
+  const start = launch.probe.profileStartEpochMs, queue = launch.reads.find(entry => entry.screen === "Queue" && entry.read === "first");
+  if (start === undefined) throw new Error("checkpoint-profile-start-missing");
+  if (queue === undefined) throw new Error("checkpoint-queue-read-missing");
+  const { name, profile } = lane, { checkout } = input;
+  const atUs = (epochMs: number) => input.backendStartUs + (epochMs - start) * 1000;
+  const laneStartEpochMs = start + (profile.startUs - input.backendStartUs) / 1000;
+  const stream = launch.dayStream ?? { requestEpochMs: queue.startEpochMs, responseEpochMs: queue.endEpochMs };
+  const sections = [
+    { title: "from its start to the window load", fromUs: profile.startUs, toUs: atUs(queue.startEpochMs) },
+    { title: "first day stream, request to response", fromUs: atUs(stream.requestEpochMs), toUs: atUs(stream.responseEpochMs) },
+    { title: "day stream response to Queue visible", fromUs: atUs(stream.responseEpochMs), toUs: atUs(queue.endEpochMs) },
+  ];
+  return [`Read lane ${name} started ${(laneStartEpochMs - launch.probe.readyEpochMs).toFixed(0)} ms after backend ready and ${(queue.startEpochMs - laneStartEpochMs).toFixed(0)} ms before the window load.`,
+    ...sections.map(({ title, fromUs, toUs }) => inclusiveList(`Read lane ${name}, ${title} (${((toUs - fromUs) / 1000).toFixed(0)} ms)`,
+      topInclusive(profile, { checkout, window: { fromUs, toUs }, limit: 14 })))].join("\n\n");
 }

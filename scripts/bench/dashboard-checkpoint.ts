@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, loadavg, tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -8,17 +8,17 @@ import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { withBenchBrowser } from "./clone-browser.js";
 import {
-  backendAttribution, checkpointMeasures, checkpointTable, inclusiveList, parseCpuProfile, parseTraceProfile, summarizeMeasure, topInclusive,
+  backendAttribution, checkpointMeasures, checkpointTable, inclusiveList, laneAttribution, parseCpuProfile, parseTraceProfile, summarizeMeasure, topInclusive,
   type CheckpointLaunch,
 } from "./dashboard-checkpoint-report.js";
 import { CHECKPOINT_SCREENS, checkpointTraceFile, walkCheckpointScreens, type CheckpointTargets } from "./dashboard-checkpoint-screens.js";
-import { CHECKPOINT_PROBE_FILE, CHECKPOINT_PROFILE_FILE, CheckpointProbeSchema } from "./dashboard-checkpoint-serve.js";
+import { CHECKPOINT_LANE_PROFILE, CHECKPOINT_PROBE_FILE, CHECKPOINT_PROFILE_FILE, CheckpointProbeSchema } from "./dashboard-checkpoint-serve.js";
 import { prepareBenchProfile, withBenchProfileClone } from "./profile-clone.js";
 
 const usage = `npm run web:build
 node --import tsx scripts/bench/dashboard-checkpoint.ts <development|staging> [--runs 5] [--warm 3] [--output <private-directory>]
 Profiles every dashboard screen on one private clone of the stopped copy: one first-use launch, --runs timed
-restarts and one profiled restart. Prints the checkpoint table and writes the report, the backend CPU profile
+restarts and one profiled restart. Prints the checkpoint table and writes the report, the backend and read-lane CPU profiles
 and one browser trace per screen to the output directory.`;
 
 const fixed = (value: number | undefined) => (value ?? 0).toFixed(2);
@@ -60,7 +60,11 @@ async function launchOnce(input: LaunchInput): Promise<CheckpointLaunch> {
       probeSocket: directory, serveEntry: "dashboard-checkpoint-serve.ts" },
     session => walkCheckpointScreens(session, targets, { warmReads, traceDirectory: kind === "profiled" ? output : undefined }));
     const probe = CheckpointProbeSchema.parse(JSON.parse(readFileSync(join(directory, CHECKPOINT_PROBE_FILE), "utf8")));
-    if (kind === "profiled") copyFileSync(join(directory, CHECKPOINT_PROFILE_FILE), join(output, CHECKPOINT_PROFILE_FILE));
+    if (kind === "profiled") {
+      const lanes = readdirSync(directory).filter(file => CHECKPOINT_LANE_PROFILE.test(file));
+      if (lanes.length === 0) throw new Error("checkpoint-lane-profile-missing");
+      for (const file of [CHECKPOINT_PROFILE_FILE, ...lanes]) copyFileSync(join(directory, file), join(output, file));
+    }
     process.stderr.write(`Checkpoint launch finished: ${kind}, backend ready in ${(probe.readyEpochMs - launchEpochMs).toFixed(0)} ms\n`);
     return { kind, launchEpochMs, backendReadyMs: probe.readyEpochMs - launchEpochMs, probe, ...walk };
   } finally { rmSync(directory, { recursive: true, force: true }); }
@@ -68,12 +72,16 @@ async function launchOnce(input: LaunchInput): Promise<CheckpointLaunch> {
 
 function attribution(profiled: CheckpointLaunch, output: string): string {
   const checkout = process.cwd();
-  const backend = backendAttribution(profiled, parseCpuProfile(JSON.parse(readFileSync(join(output, CHECKPOINT_PROFILE_FILE), "utf8"))), checkout);
+  const read = (file: string) => parseCpuProfile(JSON.parse(readFileSync(join(output, file), "utf8")));
+  const backendProfile = read(CHECKPOINT_PROFILE_FILE);
+  const backend = backendAttribution(profiled, backendProfile, checkout);
+  const lanes = readdirSync(output).filter(file => CHECKPOINT_LANE_PROFILE.test(file)).sort().map(file => laneAttribution(profiled,
+    { name: file.replace(/\.cpuprofile$/u, "").replace(/^lane-/u, ""), profile: read(file) }, { backendStartUs: backendProfile.startUs, checkout }));
   const browser = CHECKPOINT_SCREENS.map(screen => {
     const trace = z.object({ traceEvents: z.array(z.unknown()) }).parse(JSON.parse(readFileSync(join(output, checkpointTraceFile(screen)), "utf8")));
     return inclusiveList(`${screen} first read: browser main thread`, topInclusive(parseTraceProfile(trace.traceEvents), { checkout }));
   });
-  return [backend, ...browser].join("\n\n");
+  return [backend, ...lanes, ...browser].join("\n\n");
 }
 
 async function runCheckpoint(profile: "development" | "staging", options: { runs: number; warmReads: number; output: string; signal: AbortSignal }) {

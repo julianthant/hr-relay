@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { checkpointProbeMode, createStallSampler } from "../../../scripts/bench/dashboard-checkpoint-serve.js";
+import { CHECKPOINT_LANE_PROFILE, checkpointProbeMode, createStallSampler, laneProfileFile } from "../../../scripts/bench/dashboard-checkpoint-serve.js";
 
 const created: string[] = [];
 const directory = (prefix: string) => {
@@ -34,4 +34,12 @@ it("refuses a probe directory that is shared or unnamed", () => {
   expect(() => checkpointProbeMode(shared)).toThrow("checkpoint-probe-path-refused");
   expect(() => checkpointProbeMode(directory("relay-other-"))).toThrow("checkpoint-probe-path-refused");
   expect(() => checkpointProbeMode(join(directory("relay-checkpoint-timed-"), "nested"))).toThrow("checkpoint-probe-path-refused");
+});
+
+it("names a profile file for a read lane worker only", () => {
+  const file = laneProfileFile("[worker 2] relay-dashboard-read-navigation", "2");
+  expect(file).toBe("lane-navigation-2.cpuprofile");
+  expect(CHECKPOINT_LANE_PROFILE.test(file ?? "")).toBe(true);
+  expect(laneProfileFile("[worker 3] relay-log-writer", "3")).toBeUndefined();
+  expect(laneProfileFile("[worker 4] relay-dashboard-read-search", "../4")).toBeUndefined();
 });

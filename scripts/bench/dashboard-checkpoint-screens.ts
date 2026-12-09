@@ -9,6 +9,7 @@ export const CHECKPOINT_SCREENS = ["Queue", "Run Detail with Logs", "Assistant",
 type CheckpointScreen = typeof CHECKPOINT_SCREENS[number];
 export type CheckpointTargets = { logs: { runId: string; day: string }; review: { runId: string; day: string } };
 type ScreenOpen = { open: { url: string } | { click: string }; ready: string; absent?: string; timeout: number };
+export type DayStreamTiming = { requestEpochMs: number; responseEpochMs: number };
 export type ScreenRead = { screen: CheckpointScreen; read: "first" | "warm"; ms: number; startEpochMs: number; endEpochMs: number };
 
 const LongTasksSchema = z.array(z.strictObject({ atEpochMs: z.number(), ms: z.number() }));
@@ -79,6 +80,15 @@ async function loadQueue(page: Page, url: string, ready: string): Promise<number
   return systemClock.monotonicMs() - started;
 }
 
+type StreamEvent = "request" | "response";
+export function watchFirstDayStream(subscribe: (event: StreamEvent, listener: (url: string) => void) => void, nowMs: () => number): () => DayStreamTiming | undefined {
+  const seen: Partial<Record<StreamEvent, number>> = {};
+  for (const event of ["request", "response"] as const) {
+    subscribe(event, url => { if (new URL(url).pathname === "/events/v1") seen[event] ??= nowMs(); });
+  }
+  return () => seen.request === undefined || seen.response === undefined ? undefined : { requestEpochMs: seen.request, responseEpochMs: seen.response };
+}
+
 async function closeAssistant(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Close assistant", exact: true }).click();
   await page.locator('[aria-label="Assistant conversation"]').waitFor({ state: "hidden" });
@@ -112,6 +122,10 @@ export async function walkCheckpointScreens(session: BenchBrowserSession, target
   const queue = steps.find(entry => entry.screen === "Queue");
   if (queue === undefined || !("url" in queue.step.open)) throw new Error("checkpoint-queue-step-missing");
   const queueUrl = origin + queue.step.open.url;
+  const dayStream = watchFirstDayStream((event, listener) => {
+    if (event === "request") page.on("request", request => { listener(request.url()); });
+    else page.on("response", response => { listener(response.url()); });
+  }, () => systemClock.nowMs());
   await record("Queue", () => loadQueue(page, queueUrl, queue.step.ready));
   for (let pass = 0; pass <= options.warmReads; pass++) {
     for (const { screen, step } of steps) {
@@ -124,5 +138,5 @@ export async function walkCheckpointScreens(session: BenchBrowserSession, target
   }
   const longTasks = LongTasksSchema.parse(await page.evaluate(key => Reflect.get(window, key) as unknown, longTaskKey));
   if (failures > 0) throw new Error("checkpoint-screen-page-error");
-  return { reads, longTasks };
+  return { reads, longTasks, dayStream: dayStream() };
 }
