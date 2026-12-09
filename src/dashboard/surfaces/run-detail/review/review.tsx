@@ -11,6 +11,7 @@ import { cn } from "../../../lib/utils.js";
 import { useAuthenticatedImage } from "../../shared/authenticated-image.js";
 import { displayExtractedDate } from "../../../lib/date-format.js";
 import { ReviewEscape } from "./review-escape.js";
+import { useProgressiveCount } from "./review-progressive.js";
 import { ocrReviewCards } from "./review-model.js";
 import { reviewFieldBlocks, reviewFieldGroups, reviewFieldPresentation, REVIEW_RELATIONSHIPS, type RecordReviewProps, type ReviewField, type ReviewRecordView, type ReviewSourcePage } from "./review-record-model.js";
 
@@ -118,6 +119,7 @@ function ReviewRecordCard({ runId, subject, record, name, original, pages, readO
 export function RecordReview({ runId, subject, cards, readOnly, discarded, selectedCount: count, disabled, actionsDisabled, focusId: requestedFocus,
   approvalError, onEditField, onCommit, onChange, onApprove, onDiscard, onRestore }: RecordReviewProps) {
   const records = cards.map(card => card.record);
+  const shown = useProgressiveCount(cards.length, requestedFocus === undefined ? 0 : records.findIndex(record => record.id === requestedFocus));
   const blocked = cards.filter(card => card.record.selected && (card.record.blockers?.length ?? 0) > 0);
   const body = useRef<HTMLDivElement>(null);
   const focusId = useRef(records[0]?.id);
@@ -166,7 +168,7 @@ export function RecordReview({ runId, subject, cards, readOnly, discarded, selec
     {fullscreen && <ReviewSourcePreview key={`full:${fullscreen.record.id}`} recordId={`${runId}:${fullscreen.record.id}`} subject={subject} pages={fullscreen.pages} recordPage={fullscreen.record.page} fullscreen onFullscreenChange={() => setFullscreenId(undefined)}
       onPageChange={fullscreen.record.manualEntry && !readOnly && fullscreen.record.kind !== "i9" ? page => onChange?.({ ...fullscreen.record, page }) : undefined} />}
     <div ref={body} aria-label="Record review cards" tabIndex={0} className={cn("min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto p-3", dsFocus, fullscreen && "hidden")}>
-      {records.length === 0 ? <div role="status" className="flex h-full items-center justify-center text-body text-ui-muted">No records extracted</div> : cards.map(card => <ReviewRecordCard key={card.record.id} runId={runId} subject={subject} {...card} readOnly={readOnly} settled={readOnly && !discarded} disabled={disabled} selectionDisabled={actionsDisabled}
+      {records.length === 0 ? <div role="status" className="flex h-full items-center justify-center text-body text-ui-muted">No records extracted</div> : cards.slice(0, shown).map(card => <ReviewRecordCard key={card.record.id} runId={runId} subject={subject} {...card} readOnly={readOnly} settled={readOnly && !discarded} disabled={disabled} selectionDisabled={actionsDisabled}
         onFocus={() => { focusId.current = card.record.id; }} onFullscreen={() => setFullscreenId(card.record.id)} onEditField={(key, value) => onEditField?.(card.record.id, key, value)} onChange={onChange} />)}
     </div>
     {(onApprove || onDiscard) && !discarded && !fullscreen && <footer className="flex shrink-0 flex-wrap items-center gap-3 border-t border-ui-stroke bg-ui-table px-3 py-3">

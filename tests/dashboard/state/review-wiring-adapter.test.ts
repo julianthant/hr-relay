@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, it, vi } from "vitest";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
-import { readRunReview } from "../../../src/dashboard/state/review-wiring-adapter.js";
+import { readRunReview } from "../../../src/dashboard/state/review-read.js";
 import { ROW_REVISION_WAIT_MS } from "../../../src/dashboard/state/row-wait.js";
 import { RunReview } from "../../../src/dashboard/surfaces/run-detail/review/review.js";
 import { QueueSurfaceWireSchema, type QueueSurfaceWire } from "../../../src/models/dashboard/projection.js";
