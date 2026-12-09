@@ -42,7 +42,6 @@ const SHARED_RESOURCE_HARNESSES = new Set([
 ]);
 const SHARED_ROOTS = ["tests/support/fixtures", "tests/support/helpers"];
 const CROSS_TIER_ROOTS = ["tests", "scripts", "src"];
-/** Seams a shared fixture may never touch at import time. */
 const FORBIDDEN_SHARED_IMPORTS: readonly RegExp[] = [
   /src\/backend\/storage\/configuration\/credential-store\.js$/u,
   /secure-env-bootstrap/u,
@@ -121,7 +120,7 @@ const PROCESS_ENTRYPOINTS = [
   { file: "profile-onboarding-abort-worker.ts", consumers: ["tests/backend/profiles/profile-session.onboarding-native-recovery.integration.test.ts"] },
   { file: "worker-stub-cli.ts", consumers: ["tests/support/helpers/backend/dashboard-child-world.ts"] },
   { file: "fixture-pool-worker.ts", consumers: ["tests/support/helpers/backend/dashboard-child-world.ts"] },
-  { file: "dashboard-signal-child.ts", consumers: ["tests/backend/app/composition/dashboard/compose.ctrl-c-mid-run.integration.test.ts"] },
+  { file: "dashboard-signal-child.ts", consumers: ["tests/backend/app/composition/dashboard/compose.ctrl-c-mid-run.integration.test.ts", "tests/scripts/test/affected-tests.test.ts"] },
   { file: "write-fence-owner.ts", consumers: ["tests/support/helpers/backend/worker-lifetime-world.ts"] },
   { file: "run-record-race-worker.ts", consumers: ["tests/support/helpers/backend/run-record-service-world.ts"] },
   { file: "workbook-queue-peer.ts", consumers: ["tests/backend/workbooks/workbook-library-service.master.integration.test.ts"] },
@@ -140,7 +139,6 @@ function insideDeferredBody(node: ts.Node): boolean {
   const functions = parents.filter(ts.isFunctionLike);
   if (functions.length === 0) return false;
   return !functions.some((fn) => {
-    // An inline callback/IIFE passed to an eager top-level call is still eager.
     const outer = ancestors(fn);
     return outer.some((parent) => ts.isCallExpression(parent) || ts.isNewExpression(parent))
       && !outer.some(ts.isFunctionLike);
@@ -600,7 +598,6 @@ describe("test-data ownership", () => {
   });
 });
 
-/** Seam modules are listed as a family ("seams", "documents") rather than one by one. */
 function isCoveredByFamily(readme: string, stem: string): boolean {
   if (stem.endsWith("-seams")) return readme.includes("seams");
   return false;
