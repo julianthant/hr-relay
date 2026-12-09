@@ -143,7 +143,9 @@ export const RunReferenceSourceSchema = z.enum(["commands", "command_audits", "w
 
 const rowKey = (table: AuthorityTableName | CapturedTable, image: string) => `json_array(${currentRowKey(table).map(column => `${image}.${column}`).join(",")})`;
 
-export function runReferenceSelect(table: RunReferenceSource, image: string): string {
+export const ORDERED_RUN_REFERENCES_SQL = `SELECT run_id,table_name,row_key FROM ${RUN_REFERENCES_TABLE} ORDER BY run_id,table_name,row_key`;
+
+function runReferenceSelect(table: RunReferenceSource, image: string): string {
   return RUN_REFERENCE_SOURCES[table].map(column =>
     `SELECT value FROM json_tree(CASE WHEN json_valid(${image}.${column}) THEN ${image}.${column} END) WHERE key='runId' AND type='text'`).join(" UNION ");
 }

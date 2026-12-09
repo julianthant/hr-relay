@@ -41,8 +41,17 @@ type Plan = ReturnType<typeof planCopySeed>;
 type Row = Plan["runs"][number];
 type Event = Row["events"][number];
 
+function isTaskSpan(event: { t: string; kind?: string }, name: "span.started" | "span.ended"): boolean {
+  return event.t === name && event.kind === "task";
+}
+
 function isTaskEvent(event: Event, kind: "span.started" | "span.ended"): boolean {
-  return event.t === kind && event.kind === "task";
+  return isTaskSpan(event, kind);
+}
+
+export function timelineCanPad(events: readonly { t: string; kind?: string }[], entries: number): boolean {
+  if (events.length >= entries) return true;
+  return events.some(event => isTaskSpan(event, "span.started")) && events.some(event => isTaskSpan(event, "span.ended"));
 }
 
 function padTimeline(row: Row, entries: number): Row {
@@ -71,6 +80,7 @@ function historyRows(size: SeededStoreSize, input: Parameters<typeof planCopySee
     if (copy === 0) notifications = plan.notifications;
     for (const row of plan.runs) {
       if ("live" in row || restState !== undefined && artifactReferencesIn(row.run).length > 0) continue;
+      if (!timelineCanPad(row.events, size.timelineEntries)) continue;
       if (row.state === "paused") paused.push(row);
       else if (restState === undefined || row.state === restState) rest.push(row);
     }

@@ -17,6 +17,7 @@ interface ReadFailure {
   readonly fallback: ReadFailureCause;
   readonly error?: unknown;
   readonly outcome?: "DASHBOARD_READ_FAILED" | "INTERNAL_FAILURE";
+  readonly phases?: string | undefined;
 }
 
 async function appendReadFailure(writer: DebugEventEmitter, failure: ReadFailure, correlationId: string): Promise<void> {
@@ -25,7 +26,7 @@ async function appendReadFailure(writer: DebugEventEmitter, failure: ReadFailure
   const emit = async (input: unknown) => { await writer.emit(input); };
   await Promise.all([
     emit({ ...context, code: failure.outcome ?? "DASHBOARD_READ_FAILED", reason: "row-read-refused" }),
-    emit({ ...context, code, reason: "row-read-cause" }),
+    emit({ ...context, code, reason: "row-read-cause", ...(failure.phases === undefined ? {} : { message: failure.phases }) }),
   ]);
 }
 
