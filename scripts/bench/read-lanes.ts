@@ -531,7 +531,7 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   const { positionals, values } = parseArgs({ allowPositionals: true, options: {
     runs: { type: "string" }, shape: { type: "string" }, "cloned-workspace": { type: "string" },
     g4: { type: "boolean" }, "g4-backend": { type: "string" }, days: { type: "string" }, workflow: { type: "string" }, query: { type: "string" }, g2: { type: "string" },
-    "log-push": { type: "string" }, "g4-log-push-backend": { type: "boolean" }, ...SEEDED_OPTIONS,
+    "log-push": { type: "string" }, "g4-log-push-backend": { type: "boolean" }, "g2-output-dir": { type: "string", default: process.cwd() }, ...SEEDED_OPTIONS,
   } });
   const profile = values.seeded === true ? seededProfile(positionals, values) : z.tuple([CopyProfileSchema]).parse(positionals)[0];
   process.env[RUNTIME_PROFILE_ENV] = profile;
@@ -565,7 +565,7 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
           freshCopy: values.seeded !== true, commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
           host: { cpus: availableParallelism(), loadavg: loadavg() },
           shapes: ShapeSchema.options.map(shape => summarizeShape(shape, results[shape])), runs: results };
-        const path = join(process.cwd(), `read-lanes-g2-${new Date(systemClock.nowMs()).toISOString().replaceAll(":", "-")}.json`);
+        const path = join(values["g2-output-dir"], `read-lanes-g2-${new Date(systemClock.nowMs()).toISOString().replaceAll(":", "-")}.json`);
         writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
         process.stdout.write(`${JSON.stringify(report.shapes, null, 2)}\nwrote ${path}\n`);
       } });

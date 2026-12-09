@@ -1,3 +1,4 @@
+import { UNCOMPOSED_AUTHORITY_TABLES } from "../../support/fixtures/storage/authority-table-inventory.js";
 import { unexpectedWorkbookSync } from "../../support/helpers/backend/workbook-sync.js";
 import { randomUUID } from "node:crypto";
 import { encodeEditableWorkbook, type SavedWorkbook, type WorkbookOperation } from "../../../src/models/dashboard/workbooks.js";
@@ -166,15 +167,14 @@ afterAll(() => profiles.close());
   ];
 
   it("accounts for every authority table with an active writer", () => {
-    const uncomposed = ["assistant_chats", "assistant_actions", "workbook_run_versions", "assistant_chains", "assistant_chain_steps"];
     const covered = new Set(cases.map(({ table }) => table));
     assert.deepEqual([...covered].sort(), AUTHORITY_TABLE_REGISTRY
       .filter(({ classification, name }) => classification === "authority"
-        && !["database_states", "database_upgrades", ...uncomposed].includes(name))
+        && !["database_states", "database_upgrades", ...UNCOMPOSED_AUTHORITY_TABLES].includes(name))
       .map(({ name }) => name)
       .sort());
-    assert.deepEqual(AUTHORITY_TABLE_REGISTRY.filter(({ name }) => uncomposed.includes(name)).map(({ name, classification }) => [name, classification]),
-      uncomposed.map(name => [name, "authority"]));
+    assert.deepEqual(AUTHORITY_TABLE_REGISTRY.filter(({ name }) => UNCOMPOSED_AUTHORITY_TABLES.includes(name)).map(({ name, classification }) => [name, classification]),
+      UNCOMPOSED_AUTHORITY_TABLES.map(name => [name, "authority"]));
   });
   it.each(cases)("records authority generation for one outer mutation: $table", async mutation => {
       const profile = await profiles.create(); heldProfiles.push(profile);
