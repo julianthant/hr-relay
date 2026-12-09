@@ -68,7 +68,7 @@ it.each(["identical", "missing", "unreadable", "unknown-version", "foreign-build
     } else if (scenario !== "identical") {
       const disk = z.strictObject({ receipt: z.object({ inspection: z.object({ schemaVersion: z.number() }).passthrough() }).passthrough(), mac: z.string() })
         .parse(JSON.parse(readFileSync(receipt, "utf8")));
-      if (scenario === "unknown-version") disk.receipt.version = 2;
+      if (scenario === "unknown-version") disk.receipt.version = 3;
       else if (scenario === "unknown-operation") disk.receipt.operationVersion = 2;
       else if (scenario === "foreign-schema") disk.receipt.inspection.schemaVersion -= 1;
       else if (scenario === "foreign-build") disk.receipt.build = "f".repeat(64);
