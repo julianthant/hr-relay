@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { it } from "vitest";
 import { createNativeBrowserProbe } from "../../../src/backend/runtime/browser/native-browser.js";
 import { createProfileBrowserClosure } from "../../../src/backend/storage/browser-root-closure.js";
-import { BrowserRootUnavailableError, createBrowserRoots, type BrowserRootLaunchInput } from "../../../src/backend/storage/browser-roots.js";
+import { BrowserRootsSchema } from "../../../src/backend/storage/browser-root-contract.js";
+import { createBrowserRoots, type BrowserRootLaunchInput } from "../../../src/backend/storage/browser-roots.js";
+import { hasUnprovedSourceClosure } from "../../../src/backend/storage/source-closure.js";
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { testAdmittedWorker } from "../../support/fixtures/run-lifecycle-fixtures.js";
@@ -16,70 +18,116 @@ const clock = manualClock(new Date("2026-12-09T12:00:00.000Z"));
 const scheduler = { schedule: () => ({ cancel() {} }) };
 const browser = createBrowserSessionFactoryFixtures(clock, randomUUID(), scheduler);
 const timing = { launchTimeoutMs: 100, closeProofMs: 100 };
+type Launch = Parameters<ReturnType<typeof browser.fakeLauncher>["launcher"]["launch"]>[0];
 
-async function closedRoot() {
+async function closedRoots(count = 1) {
   const bound = await createBoundProfileFixture();
   const database = AuthorityDatabase.open(bound.admission, { path: bound.path, busyTimeoutMs: 250, migrationOwner: "browser-root-closure-tests" },
     clock, undefined, undefined, undefined, boundProfileCredentials(bound.admission));
-  const worker = testAdmittedWorker(database, clock, { path: bound.path, workflow: "person-lookup", poolIndex: 1, browserSystems: ["crm"] });
-  const profileRoot = join(bound.stateRoot, "browsers"), profileDirectory = join(profileRoot, "w1", "crm");
-  const input: BrowserRootLaunchInput = { profileId: bound.admission.profileBinding.profileId, profileRoot, profileDirectory,
-    credentialFingerprint: "c".repeat(64), owner: { kind: "worker", database, workerId: worker.workerId } };
+  const profileRoot = join(bound.stateRoot, "browsers");
   const probeWith = (launcher = browser.fakeLauncher().launcher) => createNativeBrowserProbe({ clock, scheduler, ...timing, signal: new AbortController().signal, launcher });
-  await createBrowserRoots(bound.admission).probe(input, probeWith());
+  const directories: string[] = [];
+  for (let poolIndex = 1; poolIndex <= count; poolIndex++) {
+    const worker = testAdmittedWorker(database, clock, { path: bound.path, workflow: "person-lookup", poolIndex, browserSystems: ["crm"] });
+    const profileDirectory = join(profileRoot, `w${String(poolIndex)}`, "crm");
+    const input: BrowserRootLaunchInput = { profileId: bound.admission.profileBinding.profileId, profileRoot, profileDirectory,
+      credentialFingerprint: "c".repeat(64), owner: { kind: "worker", database, workerId: worker.workerId } };
+    await createBrowserRoots(bound.admission).probe(input, probeWith());
+    directories.push(profileDirectory);
+  }
   database.close();
   const native = browser.fakeLauncher();
-  const closure = createProfileBrowserClosure(({ signal }) => createNativeBrowserProbe({ clock, scheduler, ...timing, signal, launcher: native.launcher }));
-  const probeClosed = () => closure.probeClosed([{ profileRoot, profileDirectory, cleanupCompleted: false }], timing, clock, new AbortController().signal, bound.machine);
-  return { bound, native, probeClosed, probeWith, profileDirectory, registry: join(bound.machine.stateRoot, "machine", "browser-roots.json") };
+  let onLaunch = async (_input: Launch): Promise<void> => undefined;
+  const launcher = { launch: async (input: Launch) => { await onLaunch(input); return native.launcher.launch(input); } };
+  const closure = createProfileBrowserClosure(({ signal }) => createNativeBrowserProbe({ clock, scheduler, ...timing, signal, launcher }));
+  const probeClosed = () => closure.probeClosed(directories.map(profileDirectory => ({ profileRoot, profileDirectory, cleanupCompleted: false })),
+    timing, clock, new AbortController().signal, bound.machine);
+  const registry = join(bound.machine.stateRoot, "machine", "browser-roots.json");
+  return { bound, native, probeClosed, probeWith, directories, registry,
+    rows: () => BrowserRootsSchema.parse(JSON.parse(readFileSync(registry, "utf8"))).roots,
+    beforeLaunch: (hook: (input: Launch) => Promise<void>) => { onLaunch = hook; } };
+}
+type Roots = Awaited<ReturnType<typeof closedRoots>>;
+
+function replaceWithLink(directory: string): () => void {
+  const moved = `${directory}.moved`;
+  renameSync(directory, moved); symlinkSync(moved, directory);
+  return () => { rmSync(directory); renameSync(moved, directory); };
 }
 
-it("reuses a closure proved earlier in the same lifetime and leaves the registry bytes unchanged", async () => {
-  const root = await closedRoot();
+it("probes every root in one batch of three registry writes and reuses the proof later in the same lifetime", async () => {
+  const roots = await closedRoots(2);
   try {
-    await withOfflineMaintenance(root.bound.machine, async () => {
-      await root.probeClosed();
-      assert.equal(root.native.launches().length, 1);
-      const before = readFileSync(root.registry);
-      await root.probeClosed();
-      assert.equal(root.native.launches().length, 1);
-      assert.deepEqual(readFileSync(root.registry), before);
+    await withOfflineMaintenance(roots.bound.machine, async () => {
+      const revision = () => BrowserRootsSchema.parse(JSON.parse(readFileSync(roots.registry, "utf8"))).revision, start = revision();
+      await roots.probeClosed();
+      assert.equal(roots.native.launches().length, 2);
+      assert.equal(revision(), start + 3);
+      assert.ok(roots.rows().every(row => row.native === undefined && row.launch.state === "closed"));
+      const before = readFileSync(roots.registry);
+      await roots.probeClosed();
+      assert.equal(roots.native.launches().length, 2);
+      assert.deepEqual(readFileSync(roots.registry), before);
     });
-  } finally { await root.bound.close(); }
+  } finally { await roots.bound.close(); }
 });
 
 it.each([
-  ["another registry writer moved the revision", async (root: Awaited<ReturnType<typeof closedRoot>>) => {
-    await createBrowserRoots(root.bound.machine).withUnused(root.profileDirectory, root.probeWith(), async () => undefined);
+  ["another registry writer moved the revision", async (roots: Roots) => {
+    await createBrowserRoots(roots.bound.machine).withUnused(roots.directories[0] ?? "", roots.probeWith(), async () => undefined);
   }],
-  ["the browser directory was replaced", async (root: Awaited<ReturnType<typeof closedRoot>>) => {
-    renameSync(root.profileDirectory, `${root.profileDirectory}.prior`);
-    mkdirSync(root.profileDirectory, { mode: 0o700 });
-    rmSync(`${root.profileDirectory}.prior`, { recursive: true });
+  ["the browser directory was replaced", async (roots: Roots) => {
+    const directory = roots.directories[0] ?? "";
+    renameSync(directory, `${directory}.prior`); mkdirSync(directory, { mode: 0o700 }); rmSync(`${directory}.prior`, { recursive: true });
   }],
 ])("probes the browser again when %s", async (_change, change) => {
-  const root = await closedRoot();
+  const roots = await closedRoots();
   try {
-    await withOfflineMaintenance(root.bound.machine, async () => {
-      await root.probeClosed();
-      await change(root);
-      await root.probeClosed();
-      assert.equal(root.native.launches().length, 2);
+    await withOfflineMaintenance(roots.bound.machine, async () => {
+      await roots.probeClosed();
+      await change(roots);
+      await roots.probeClosed();
+      assert.equal(roots.native.launches().length, 2);
     });
-  } finally { await root.bound.close(); }
+  } finally { await roots.bound.close(); }
 });
 
 it("refuses a root replaced by a symbolic link after its closure was proved", async () => {
-  const root = await closedRoot();
+  const roots = await closedRoots();
   try {
-    await withOfflineMaintenance(root.bound.machine, async () => {
-      await root.probeClosed();
-      const moved = `${root.profileDirectory}.moved`;
-      renameSync(root.profileDirectory, moved);
-      symlinkSync(moved, root.profileDirectory);
-      try { await assert.rejects(root.probeClosed(), BrowserRootUnavailableError); }
-      finally { rmSync(root.profileDirectory); renameSync(moved, root.profileDirectory); }
-      assert.equal(root.native.launches().length, 1);
+    await withOfflineMaintenance(roots.bound.machine, async () => {
+      await roots.probeClosed();
+      const restore = replaceWithLink(roots.directories[0] ?? "");
+      try { await assert.rejects(roots.probeClosed()); }
+      finally { restore(); }
+      assert.equal(roots.native.launches().length, 1);
     });
-  } finally { await root.bound.close(); }
+  } finally { await roots.bound.close(); }
+});
+
+it.each([
+  ["a later root is replaced by a symbolic link", 1, (roots: Roots) => replaceWithLink(roots.directories[1] ?? "")],
+  ["another writer changes a later root's row", 1, (roots: Roots) => {
+    const document = JSON.parse(readFileSync(roots.registry, "utf8"));
+    document.roots[1].native.launchId = randomUUID();
+    writeFileSync(`${roots.registry}.swap`, JSON.stringify(document), { mode: 0o600 });
+    renameSync(`${roots.registry}.swap`, roots.registry);
+    return () => {};
+  }],
+  ["the first root's browser probe fails", 0, (): () => void => { throw new Error("fixture browser launch failed"); }],
+] as const)("refuses the whole batch and keeps native custody when %s", async (_change, launches, change) => {
+  const roots = await closedRoots(2);
+  let restore: () => void = () => {};
+  try {
+    await withOfflineMaintenance(roots.bound.machine, async () => {
+      roots.beforeLaunch(async () => { roots.beforeLaunch(async () => undefined); restore = change(roots); });
+      await assert.rejects(roots.probeClosed(), hasUnprovedSourceClosure);
+      assert.equal(roots.native.launches().length, launches);
+      assert.ok(roots.rows().some(row => row.native !== undefined));
+    });
+  } finally {
+    restore();
+    await assert.rejects(roots.bound.close(), hasUnprovedSourceClosure);
+    rmSync(roots.bound.workspace, { recursive: true, force: true });
+  }
 });

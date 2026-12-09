@@ -19,7 +19,7 @@ type RegistryRow = Readonly<{ directory: string; launch: Readonly<{ state: strin
 type RegistryDocument = Readonly<{ revision: number; roots: readonly RegistryRow[] }>;
 type RootRegistry = Readonly<{ inventory(): RegistryDocument }>;
 
-const MUTATIONS_PER_PROBE = 3;
+const MUTATIONS_PER_BATCH = 3;
 const closedRoots = new WeakMap<object, Map<string, ClosedRoot>>();
 
 const digest = (value: unknown) => createHash("sha256").update(canonicalJsonStringify(value)).digest("hex");
@@ -39,11 +39,9 @@ function closureObservation(document: RegistryDocument, machineRoot: string, dir
   return { revision: document.revision, launch: digest(row.launch), source };
 }
 
-function provedClosed(lifetime: object, registry: RootRegistry, machineRoot: string, directory: string): boolean {
-  const proved = closedRoots.get(lifetime)?.get(directory);
-  if (proved === undefined) return false;
-  const observed = closureObservation(registry.inventory(), machineRoot, directory);
-  return observed !== undefined && canonicalJsonStringify(observed) === canonicalJsonStringify(proved);
+function provedClosed(proved: ClosedRoot | undefined, document: RegistryDocument, machineRoot: string, directory: string): boolean {
+  const observed = closureObservation(document, machineRoot, directory);
+  return proved !== undefined && observed !== undefined && canonicalJsonStringify(observed) === canonicalJsonStringify(proved);
 }
 
 function rememberClosed(lifetime: object, document: RegistryDocument, machineRoot: string, directories: readonly string[]): void {
@@ -72,16 +70,11 @@ async function probeAdmittedRoots(admission: RuntimeAdmission, profiles: readonl
     if (!profile.cleanupCompleted) throw new BrowserRootUnavailableError();
     return false;
   }).map(profile => profile.profileDirectory);
-  const probed: string[] = [];
-  const start = registry.inventory().revision;
-  for (const directory of present) {
-    if (provedClosed(lifetime, registry, machineRoot, directory)) continue;
-    probed.push(directory);
-    if (recovery !== undefined) await recovery.probeClosed(directory, options);
-    else await roots?.withUnused(directory, options, async () => undefined);
-  }
+  const start = registry.inventory();
+  const probed = present.filter(directory => !provedClosed(closedRoots.get(lifetime)?.get(directory), start, machineRoot, directory));
+  if (probed.length !== 0) await (recovery === undefined ? roots?.withUnusedRoots(probed, options) : recovery.probeClosedRoots(probed, options));
   const after = registry.inventory();
-  if (after.revision === start + MUTATIONS_PER_PROBE * probed.length) rememberClosed(lifetime, after, machineRoot, present);
+  if (after.revision === start.revision + (probed.length === 0 ? 0 : MUTATIONS_PER_BATCH)) rememberClosed(lifetime, after, machineRoot, present);
   else forgetClosed(lifetime, present);
 }
 

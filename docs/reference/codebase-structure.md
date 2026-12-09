@@ -128,7 +128,7 @@ in the same pull request.
 `storage/maintenance/account-deletion.ts` owns captured local-account erasure and startup continuation.
 `storage/maintenance/custody-availability.ts` owns the Windows maintenance refusal shared by backup/export, restore, retirement, upgrades, layout migration and ready-account deletion. Normal reads and initial profile cleanup remain outside that contract.
 `storage/browser-root-launch.ts` binds launch handles to the browser registry and owns their native closure recovery.
-`storage/browser-root-closure.ts` proves retained browser roots closed for maintenance and reuses a closure the same runtime lifetime proved while the registry revision, the row's launch and the directory identity are unchanged.
+`storage/browser-root-closure.ts` proves retained browser roots closed for maintenance and reuses a closure the same runtime lifetime proved while the registry revision, the row's launch and the directory identity are unchanged. Its maintenance probes go through `storage/browser-root-batch.ts`, which marks every root probing in one registry write, launches one native probe per root with source checks before and after it, and records observation and closure in one write each. `storage/browser-root-rows.ts` holds the registry row helpers both share.
 `runtime/browser/native-browser-focus.ts` activates the exact owned Duo process and captured Relay return target on macOS and Windows.
 
 Paths in this table are relative to `src/backend/`.
