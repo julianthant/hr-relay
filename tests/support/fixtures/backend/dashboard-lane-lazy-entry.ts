@@ -1,3 +1,6 @@
+import { existsSync, writeFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import { workerData } from "node:worker_threads";
 import { z } from "zod";
 import "../../../../src/backend/storage/sqlite/dashboard-background-read-worker.js";
 import { defineLaneRead } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
@@ -14,4 +17,17 @@ export const laneLazySearchStatus = defineLaneRead(import.meta.url, "lane-lazy-s
 
 export const LANE_LAZY_ENTRY = new URL(import.meta.url);
 const LAZY_READ = import.meta.resolve("./dashboard-lane-lazy-read.js");
-runReadLaneWorker(new Map<string, () => Promise<unknown>>([[LAZY_READ, () => import("./dashboard-lane-lazy-read.js")]]), { navigation: [LAZY_READ] });
+export const LANE_WARM_STALL_SUFFIX = ".lane-warm-stall";
+export const LANE_WARM_STALLED_SUFFIX = ".lane-warm-stalled";
+const LANE_WARM_STALL_MS = 30_000;
+
+async function loadLazyRead(): Promise<unknown> {
+  const { start: { path } } = z.object({ start: z.object({ path: z.string().min(1) }) }).parse(workerData);
+  if (existsSync(path + LANE_WARM_STALL_SUFFIX)) {
+    writeFileSync(path + LANE_WARM_STALLED_SUFFIX, "");
+    await delay(LANE_WARM_STALL_MS);
+  }
+  return import("./dashboard-lane-lazy-read.js");
+}
+
+runReadLaneWorker(new Map<string, () => Promise<unknown>>([[LAZY_READ, loadLazyRead]]), { navigation: [LAZY_READ] });
