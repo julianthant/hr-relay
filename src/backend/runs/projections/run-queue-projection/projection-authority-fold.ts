@@ -105,7 +105,7 @@ export class QueueAuthorityFold {
     }
   }
 
-  rebuild(preloaded?: PreloadedRuns): boolean {
+  rebuild(preloaded?: PreloadedRuns): "rebuilt" | "stale" | "degraded" {
     try {
       const rebased = this.#deps.reader.withRunTreeSnapshot([], () => {
         const change = this.#deps.authority.runStateFacts.changes(preloaded?.start);
@@ -114,10 +114,10 @@ export class QueueAuthorityFold {
         this.#ports.rebaseline(preloaded?.runs);
         return true;
       });
-      if (!rebased) return false;
+      if (!rebased) return "stale";
     } catch (error) {
       this.#health = { state: "degraded", lastError: `authority rebuild failed: ${message(error)}` };
-      return true;
+      return "degraded";
     }
     this.#ports.reset();
     this.#generation = Math.max(this.#generation + 1, Math.trunc(this.#deps.clock.nowMs()));
@@ -129,7 +129,7 @@ export class QueueAuthorityFold {
     this.#ports.emit({ kind: "generation", cursor: this.cursor() });
     for (const waiter of this.#waiters) waiter.resolve();
     this.#waiters.clear();
-    return true;
+    return "rebuilt";
   }
 
   async rebuildInTurns(turn: YieldTurn): Promise<void> {
@@ -137,7 +137,7 @@ export class QueueAuthorityFold {
       for (let attempt = 0; attempt < TURN_REBUILD_ATTEMPTS; attempt += 1) {
         const start = this.#deps.authority.runStateFacts.changes().position;
         const runs = await listCanonicalRunsInTurns(this.#deps.reader, turn);
-        if (runs !== undefined && this.rebuild({ start, runs })) return;
+        if (runs !== undefined && this.rebuild({ start, runs }) !== "stale") return;
         await turn();
       }
     } catch (error) {

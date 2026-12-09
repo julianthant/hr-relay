@@ -10,13 +10,17 @@ import { yieldToTimersAndRequests } from "./startup-turn.js";
 const registered = new Map<Fingerprint, ExplorerRouteDeps>();
 
 function catalogOnFirstRead(build: () => Promise<ExplorerCatalog>): ExplorerQueryDeps {
-  let catalog: Promise<ExplorerCatalog> | undefined;
-  return Object.freeze({ read: () => {
-    if (catalog !== undefined) return catalog;
-    const building = build();
-    catalog = building;
-    building.catch(() => { if (catalog === building) catalog = undefined; });
-    return building;
+  let built: ExplorerCatalog | undefined;
+  let building: Promise<ExplorerCatalog> | undefined;
+  return Object.freeze({ read: async () => {
+    if (built !== undefined) return built;
+    const current = building ??= build();
+    try {
+      built = await current;
+      return built;
+    } finally {
+      if (building === current) building = undefined;
+    }
   } });
 }
 
