@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -38,11 +38,12 @@ function openWriter(f: Profile, clock = manualClock(new Date("2026-10-15T20:00:0
     clock, undefined, undefined, undefined, boundProfileCredentials(f.admission));
 }
 
-async function start(f: Profile & { profileId: string }, at: string) {
+async function start(f: Profile & { profileId: string }, at: string, refuseRecovery = false) {
   const lifetime = await RuntimeLifetimeLock.acquire(0);
   const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
   const opens = vi.spyOn(AuthorityDatabase.stopped, "openStoppedStartupRecovery");
   const probes = vi.spyOn(profileBrowserClosure, "probeClosed").mockResolvedValue(undefined);
+  if (refuseRecovery) opens.mockImplementation(() => { throw new Error("fixture refuses the recovery open"); });
   try {
     await initializeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, manualClock(new Date(at)));
     return { evidenceScan: prepare.mock.calls.some(([sql]) => sql === EVIDENCE_SCAN), recoveryOpens: opens.mock.calls.length,
@@ -79,6 +80,31 @@ it("skips recovery for a same-day queued run and still probes and opens recovery
   expect(await start(f, sameDay)).toEqual(REUSED);
   const laterDay = new Date(Date.parse(sameDay) + 2 * 86_400_000).toISOString();
   expect(await start(f, laterDay)).toEqual({ evidenceScan: false, recoveryOpens: 1, probes: 1, held: false });
+});
+
+type Writer = ReturnType<typeof openWriter>;
+const BLOCKERS: Readonly<Record<string, (writer: Writer, workerId: string) => string>> = {
+  "claimed run": (writer, workerId) => {
+    writer.authority.runs.enqueue(runRecordOf({ seed: 1, workflow: "person-lookup" }));
+    return writer.authority.runs.claimNext({ workflow: "person-lookup", workerId, now: AT }).state;
+  },
+  "held auth lease": (writer, workerId) =>
+    writer.authority.duoCeremonyLeases.acquire({ credentialKey: "a".repeat(64), workerId, system: "crm", now: AT, ttlMs: 60_000 }).state,
+  "unreleased exclusive session lease": (writer, workerId) =>
+    writer.authority.exclusiveSessionLeases.acquire({ identityKey: "b".repeat(64), workerId, sessionId: randomUUID(), now: AT }).state,
+};
+
+it.each(Object.keys(BLOCKERS))("runs the full crash recovery when the receipt-proved image holds a %s", async blocker => {
+  const f = await profile();
+  const clock = manualClock(new Date(AT));
+  const writer = openWriter(f, clock);
+  try {
+    const { workerId } = testAdmittedWorker(writer, clock, { path: f.path, workflow: "person-lookup", poolIndex: 1, browserSystems: ["crm"] });
+    expect(BLOCKERS[blocker]?.(writer, workerId)).toMatch(/^(claimed|acquired)$/u);
+  } finally { writer.close(); }
+  await f.closeController();
+  expect(await start(f, AT, true)).toMatchObject({ evidenceScan: true, recoveryOpens: 1 });
+  expect(await start(f, AT)).toMatchObject({ evidenceScan: false, recoveryOpens: 1, probes: 1 });
 });
 
 it("still probes and opens recovery when a browser root is not recorded closed", async () => {

@@ -162,12 +162,18 @@ export function registeredPersonEvidencePlans(admission: RuntimeAdmission) {
   };
 }
 
-const RecoveryRunRowsSchema = z.array(z.strictObject({ state: z.enum(["queued", "claimed", "validating", "running"]),
+const RecoveryRunRowsSchema = z.array(z.strictObject({ state: z.enum(["queued", "claimed", "validating", "running", "parked-gate", "parked-write", "terminal"]),
   claim_generation: z.number().int().nonnegative(), enqueued_at: z.string().min(1) }));
 
+function runNeedsStartupRecovery(run: z.infer<typeof RecoveryRunRowsSchema>[number], today: string): boolean {
+  if (run.state === "queued") return run.claim_generation === 0 && searchPartitionDay(new Date(run.enqueued_at)) < today;
+  return run.state !== "parked-gate" && run.state !== "parked-write";
+}
+
 function startupRecoveryPending(database: DatabaseSync, today: string): boolean {
-  const runs = RecoveryRunRowsSchema.parse(database.prepare("SELECT state,claim_generation,enqueued_at FROM runs WHERE state IN ('queued','claimed','validating','running')").all());
-  return runs.some(run => run.state !== "queued" || run.claim_generation === 0 && searchPartitionDay(new Date(run.enqueued_at)) < today)
+  const runs = RecoveryRunRowsSchema.parse(database.prepare(`SELECT state,claim_generation,enqueued_at FROM runs INDEXED BY runs_nonterminal_idx
+    WHERE state<>'terminal' OR json_extract(lifecycle_json,'$.lifecycle.state') IS NOT 'terminal'`).all());
+  return runs.some(run => runNeedsStartupRecovery(run, today))
     || database.prepare("SELECT 1 FROM auth_leases WHERE state='held' LIMIT 1").get() !== undefined
     || database.prepare("SELECT 1 FROM exclusive_session_leases WHERE released_at IS NULL LIMIT 1").get() !== undefined;
 }
