@@ -6,12 +6,13 @@ import { Worker } from "node:worker_threads";
 import { afterEach, it, vi } from "vitest";
 import { activityLaneRead } from "../../../../src/backend/app/composition/dashboard/activity.js";
 import { workerExecArgv } from "../../../../src/backend/app/host/backend-entry.js";
+import { createLaneActivity } from "../../../../src/backend/storage/sqlite/dashboard-read-lane-close.js";
 import { createDashboardReadHost } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { prepareReadLaneStart } from "../../../../src/backend/storage/sqlite/read-lane-admission.js";
 import { workerBootstrapEnvironment } from "../../../../src/models/config/secrets.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { LANE_IMPORT_BARRIER_SUFFIX, LANE_LAZY_ENTRY } from "../../../support/fixtures/backend/dashboard-lane-lazy-entry.js";
-import { LANE_LOAD_ORDER_ENTRY, LANE_LOAD_ORDER_SUFFIX } from "../../../support/fixtures/backend/dashboard-lane-load-order.js";
+import { LANE_LOAD_ORDER_ENTRY, LANE_LOAD_ORDER_SUFFIX, LANE_STARTUP_READ_SUFFIX } from "../../../support/fixtures/backend/dashboard-lane-load-order.js";
 import { LANE_READS_ENTRY, laneSleep } from "../../../support/fixtures/backend/dashboard-lane-reads.js";
 import { openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
 import { commitFixtureHealthObservation } from "../../../support/helpers/backend/dashboard-harness.js";
@@ -54,16 +55,18 @@ it("yields between the registry and Activity modules when a read is queued at st
   cleanups.push(() => fixture.close());
   const log = fixture.path + LANE_LOAD_ORDER_SUFFIX;
   cleanups.push(() => { rmSync(log, { force: true }); });
+  const startupRead = { kind: "read", id: 1, beginSeq: 1, module: activityLaneRead.module, name: activityLaneRead.name, key: "activity",
+    priority: activityLaneRead.priority, nowMs: systemClock.nowMs(), processRevision: null, processFacts: null,
+    args: { signingKey: "a".repeat(64), request: { kind: "report", from: "2026-01-01", to: "2026-01-02" } } };
+  writeFileSync(fixture.path + LANE_STARTUP_READ_SUFFIX, JSON.stringify(startupRead));
+  cleanups.push(() => { rmSync(fixture.path + LANE_STARTUP_READ_SUFFIX, { force: true }); });
   const worker = new Worker(LANE_LOAD_ORDER_ENTRY, { workerData: {
     start: prepareReadLaneStart(fixture.profile.admission, fixture.database, "navigation"),
-    activity: new Uint8Array(new SharedArrayBuffer(192)), gate: new Int32Array(new SharedArrayBuffer(12)), clock: "host",
+    activity: createLaneActivity(), gate: new Int32Array(new SharedArrayBuffer(12)), clock: "host",
   }, execArgv: workerExecArgv(), env: workerBootstrapEnvironment() });
   cleanups.push(() => worker.terminate());
   const replies: { kind: string }[] = [];
   worker.on("message", (reply: { kind: string }) => { replies.push(reply); });
-  worker.postMessage({ kind: "read", id: 1, beginSeq: 1, module: activityLaneRead.module, name: activityLaneRead.name, key: "activity",
-    priority: activityLaneRead.priority, nowMs: systemClock.nowMs(), processRevision: null, processFacts: null,
-    args: { signingKey: "a".repeat(64), request: { kind: "report", from: "2026-01-01", to: "2026-01-02" } } });
   await vi.waitFor(() => assert.ok(replies.some(reply => reply.kind === "read" || reply.kind === "read-failed")), { timeout: 15_000 });
   const [first, second] = readFileSync(log, "utf8").trim().split("\n").map(line => line.split(" "));
   assert.deepEqual([first?.[0], second?.[0]], ["task-registry", "activity"]);
