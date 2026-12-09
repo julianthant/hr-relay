@@ -1,8 +1,10 @@
-import type { Worker } from "node:worker_threads";
+import { receiveMessageOnPort, type MessagePort, type Worker } from "node:worker_threads";
 
 const LANE_CLOSE_GRACE_MS = 2_000;
+const LANE_LOADING_GRACE_MS = 1_000;
 const LANE_EXIT_PROOF_MS = 5_000;
 const ACTIVITY_BYTES = 192;
+const LOADING_ACTIVITY = "loading ";
 const GENERATION_BYTES = Int32Array.BYTES_PER_ELEMENT;
 const BOARD_BYTES = GENERATION_BYTES + 2 * ACTIVITY_BYTES;
 const encoder = new TextEncoder();
@@ -35,11 +37,17 @@ export function readLaneActivity(board: Uint8Array): string {
   }
 }
 
-export function notedLaneLoads(board: Uint8Array, modules: ReadonlyMap<string, () => Promise<unknown>>): Map<string, () => Promise<unknown>> {
+interface HeldMessages {
+  readonly port: MessagePort;
+  readonly accept: (input: unknown) => void;
+}
+
+export function notedLaneLoads(board: Uint8Array, modules: ReadonlyMap<string, () => Promise<unknown>>, held: HeldMessages): Map<string, () => Promise<unknown>> {
   if (board.byteLength !== BOARD_BYTES || board.byteOffset !== 0 || !(board.buffer instanceof SharedArrayBuffer)) throw new Error("read-lane-activity-invalid");
   return new Map([...modules].map(([module, load]) => [module, async () => {
-    const name = `loading ${module.slice(module.lastIndexOf("/") + 1)}`;
+    const name = LOADING_ACTIVITY + module.slice(module.lastIndexOf("/") + 1);
     noteLaneActivity(board, name);
+    for (let next = receiveMessageOnPort(held.port); next !== undefined; next = receiveMessageOnPort(held.port)) held.accept(next.message);
     await load();
     noteLaneActivity(board, "idle");
   }]));
@@ -67,8 +75,9 @@ export async function closeReadLane(lane: ClosingLane, onForcedExit: ((error: Er
     const asked = readLaneActivity(lane.activity);
     try { worker.postMessage({ kind: "close" }); }
     catch (cause) { forceReason = new Error(`dashboard read lane shutdown delivery failed: ${name}`, { cause }); }
-    if (forceReason === undefined) {
-      if (await exitsWithin(exited, LANE_CLOSE_GRACE_MS)) return;
+    if (forceReason === undefined && await exitsWithin(exited, LANE_LOADING_GRACE_MS)) return;
+    if (forceReason === undefined && !readLaneActivity(lane.activity).startsWith(LOADING_ACTIVITY)) {
+      if (await exitsWithin(exited, LANE_CLOSE_GRACE_MS - LANE_LOADING_GRACE_MS)) return;
       forceReason = new Error(`dashboard read lane exceeded its graceful shutdown deadline: ${name} (asked to close while ${asked}; at the deadline ${readLaneActivity(lane.activity)})`);
     }
   }
