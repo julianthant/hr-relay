@@ -3,12 +3,24 @@ import ts from "typescript";
 
 const fixtureLiteral = /(?:^|\/)support\/processes\/[\w-]+\.[cm]?[jt]s$/u;
 
+function segmentedPath(call: ts.CallExpression): string | undefined {
+  const callee = ts.isIdentifier(call.expression) ? call.expression.text : undefined;
+  const [root, ...parts] = call.arguments;
+  if ((callee !== "join" && callee !== "resolve") || root?.getText() !== "process.cwd()") return undefined;
+  if (parts.length === 0 || !parts.every(part => ts.isStringLiteralLike(part))) return undefined;
+  return parts.map(part => part.text).join("/");
+}
+
 export function pathReferenceLiterals(content: string): string[] {
   if (!content.includes("support/processes/")) return [];
   const source = ts.createSourceFile("reference.ts", content, ts.ScriptTarget.Latest);
   const literals = new Set<string>();
   function visit(node: ts.Node): void {
     if (ts.isStringLiteralLike(node) && fixtureLiteral.test(node.text)) literals.add(node.text);
+    else if (ts.isCallExpression(node)) {
+      const joined = segmentedPath(node);
+      if (joined !== undefined && fixtureLiteral.test(joined)) literals.add(joined);
+    }
     ts.forEachChild(node, visit);
   }
   visit(source);

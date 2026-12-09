@@ -142,6 +142,23 @@ describe("affected integration tests", () => {
     });
   });
 
+  it("selects compose.ctrl-c-mid-run when only the real dashboard signal child changes", () => {
+    const signalChild = { prefixArgs: [join(process.cwd(), "tests", "support", "processes", "dashboard-signal-child.ts")] };
+    const fixturePath = relative(process.cwd(), signalChild.prefixArgs[0] ?? "");
+    const test = "tests/backend/app/composition/dashboard/compose.ctrl-c-mid-run.integration.test.ts";
+    const { root, write, commit } = fixture();
+    write(fixturePath, "export const value = 1;");
+    write(test, readFileSync(join(process.cwd(), test), "utf8"));
+    write("tests/unrelated.integration.test.ts", "export const value = 1;");
+    const base = commit();
+    write(fixturePath, "export const value = 2;");
+    const head = commit();
+
+    expect(createAffectedTestsPlanner(root)(base, head)).toEqual({
+      core: false, shardCount: 1, shards: [[test]], ...nothingOmitted,
+    });
+  });
+
   it("fails the planner with the path of a fixture reference it cannot resolve", () => {
     const { root, write, commit } = fixture();
     write("src/source.ts", "export const value = 1;");
