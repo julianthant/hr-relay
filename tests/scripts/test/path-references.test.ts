@@ -45,3 +45,12 @@ it.each([parent, "tests/support/helpers/launcher.ts"])("fails the planner with t
 it("ignores URL literals that are directories or not relative to import.meta.url", () => {
   expect(pathReferenceLiterals('new URL("../../..", import.meta.url); new URL("./a.ts", base);')).toEqual([]);
 });
+
+it("links a helper that starts a src module by a .js URL to the .ts source and ignores an absent src target", () => {
+  const helperFile = "tests/support/helpers/backend/lane.ts";
+  const source = "src/backend/entry.ts";
+  const importers = new Map<string, string[]>();
+  addPathReferences(importers, new Map([[helperFile, helperFile], [source, source]]), () => ["../../../../src/backend/entry.js"]);
+  expect(importers.get(source)).toContain(helperFile);
+  expect(() => addPathReferences(new Map(), new Map([[helperFile, helperFile]]), () => ["../../../../src/backend/gone.js"])).not.toThrow();
+});

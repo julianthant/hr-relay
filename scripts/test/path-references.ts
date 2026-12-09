@@ -52,7 +52,9 @@ export function addPathReferences(
 ): void {
   for (const file of files.keys()) {
     for (const literal of literalsOf(file)) {
-      const target = resolveLiteral(file, literal);
+      const resolved = resolveLiteral(file, literal);
+      const target = !files.has(resolved) && !resolved.startsWith("tests/") ? resolved.replace(/\.js$/u, ".ts") : resolved;
+      if (!target.startsWith("tests/") && !files.has(target)) continue;
       if (literal.startsWith(".") && !strictFolders.some(folder => file.startsWith(folder) || target.startsWith(fixtureFolder))) continue;
       if (!files.has(target)) throw new Error(`Unresolved fixture path "${literal}" in ${file}`);
       const current = importers.get(target);
