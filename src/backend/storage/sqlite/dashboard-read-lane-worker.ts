@@ -7,6 +7,7 @@ import { AuthoritySnapshotChangedError } from "./authority-errors.js";
 import { CheckpointRowSchema, definitions, LaneDataSchema, laneGate, laneReadId, readLaneSlices, ReadLaneReadError, RequestSchema,
   type LaneReadContext, type LaneReadDefinition, type LaneReadMessage, type LaneReply, type LaneWarmContext, type ReadPosition } from "./dashboard-read-protocol.js";
 import { admitReadLane, openReadLane, readLaneLogSources } from "./read-lane-admission.js";
+import { prebuildAll, proved, warmModulesFor, warmNext, type LaneWarmer, type LaneWarmModules } from "./dashboard-read-lane-warm.js";
 
 const { GATE_FLAG, GATE_LENGTH, LANE_COUNT, laneIndex, readingAt } = laneGate;
 const LANE_BUSY_TIMEOUT_MS = 250;
@@ -22,12 +23,6 @@ interface ReadJob {
 }
 
 type ServingLane = Pick<LaneReadContext, "start" | "native" | "history" | "logs"> & Readonly<{ lane: ReturnType<typeof admitReadLane>; clock: "system" | "host"; source: string; cache: Map<string, CacheEntry>; resources: Parameters<LaneReadContext["retain"]>[0][] }>;
-
-function proved<T>(lane: ServingLane["lane"], definition: LaneReadDefinition<unknown, unknown>, read: () => T): T {
-  if (definition.sourceProof === "per-read") return lane.withProvedSource(read);
-  lane.assertSource();
-  return read();
-}
 
 function serve({ lane, start, native, history, logs, clock, source, cache, resources }: ServingLane, definition: LaneReadDefinition<unknown, unknown>, message: LaneReadMessage, job: ReadJob) {
   const args = definition.args.parse(message.args);
@@ -98,7 +93,7 @@ function runCheckpoint(lane: ServingLane["lane"], checkpoint: DatabaseSync | und
   }
 }
 
-function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<string, () => Promise<unknown>>) {
+function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<string, () => Promise<unknown>>, warm: LaneWarmModules) {
   const { start: record, gate, clock } = LaneDataSchema.parse(data);
   const lane = admitReadLane(record);
   const { start } = lane;
@@ -126,7 +121,8 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
   const queues = Object.values(queueByPriority);
   let scheduled = false, closed = false, gateWait = false, waitingForReaders = false;
   let loading = false;
-  const unloaded = new Map(readModules);
+  const unloaded = new Map(readModules), warmable = warmModulesFor(start.lane, warm, unloaded);
+  const prebuilds: LaneReadDefinition<unknown, unknown>[] = [];
   const leftInTransaction = () => native.hasOpenTransaction() || history.hasOpenTransaction() || resources.some(resource => resource.inTransaction());
   const close = () => {
     closed = true;
@@ -134,6 +130,7 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     checkpoint?.close();
     native.close();
     port.close();
+    if (loading) process.exit(0);
   };
   const send = (reply: LaneReply) => { port.postMessage(reply); };
   const tryEnterRead = () => {
@@ -251,6 +248,9 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     queue.shift();
     runRead(definition, job, queue);
   }
+  const idle = () => !loading && queues.every(queue => queue.length === 0);
+  const warmer: LaneWarmer = { lane: start.lane, prebuilds, warmable, unloaded, enterRead: tryEnterRead, waitForGate, leaveRead, prebuild: selected => { prebuild(selected); },
+    loading: active => { loading = active; if (!active) schedule(); }, fail: () => process.exit(LANE_FAILURE_EXIT_CODE) };
   const step = () => {
     scheduled = false;
     if (closed) return;
@@ -258,12 +258,14 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     if (id !== undefined && reserveCheckpoint()) {
       checkpoints.shift();
       send(runCheckpoint(lane, checkpoint, gate, id));
-    } else takeRead();
+    } else if (idle()) warmNext(warmer);
+    else takeRead();
     schedule();
   };
   function schedule() {
     const checkpointReady = checkpoints.length > 0 && !waitingForReaders;
-    if (scheduled || closed || gateWait || (!checkpointReady && (loading || queues.every(queue => queue.length === 0)))) return;
+    const warming = idle() && (prebuilds.length > 0 || warmable.some(module => unloaded.has(module)));
+    if (scheduled || closed || gateWait || (!checkpointReady && !warming && (loading || queues.every(queue => queue.length === 0)))) return;
     scheduled = true;
     setImmediate(() => {
       try { step(); } catch { process.exit(LANE_FAILURE_EXIT_CODE); }
@@ -273,7 +275,11 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     try { accept(input); } catch { process.exit(LANE_FAILURE_EXIT_CODE); }
     schedule();
   });
-  const warmContext = (): LaneWarmContext => ({ start, native, history, nowMs: systemClock.nowMs(), retain: resource => { resources.push(resource); } });
+  const warmContext = (): LaneWarmContext => ({ start, native, history, logs, nowMs: systemClock.nowMs(), retain: resource => { resources.push(resource); } });
+  function prebuild(selected: readonly LaneReadDefinition<unknown, unknown>[]) {
+    prebuildAll({ lane, history, warmContext }, selected);
+    if (leftInTransaction()) process.exit(LANE_TRANSACTION_EXIT_CODE);
+  }
   const laneDefinitions = [...definitions.values()].filter(definition => definition.lane === start.lane);
   try {
     for (const definition of laneDefinitions) {
@@ -283,16 +289,10 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
   } catch (error) { close(); throw error; }
   if (leftInTransaction()) process.exit(LANE_TRANSACTION_EXIT_CODE);
   send({ kind: "ready" });
-  for (const definition of laneDefinitions) {
-    const prebuild = definition.prebuild;
-    if (prebuild === undefined) continue;
-    try {
-      history.withAuthorityReadSnapshot(() => proved(lane, definition, () => { prebuild(warmContext()); }));
-    } catch { continue; }
-  }
-  if (leftInTransaction()) process.exit(LANE_TRANSACTION_EXIT_CODE);
+  prebuild(laneDefinitions);
+  schedule();
 }
 
-export function runReadLaneWorker(readModules: ReadonlyMap<string, () => Promise<unknown>> = new Map()): void {
-  if (!isMainThread && parentPort !== null) runReadLane(parentPort, workerData, readModules);
+export function runReadLaneWorker(readModules: ReadonlyMap<string, () => Promise<unknown>> = new Map(), warm: LaneWarmModules = {}): void {
+  if (!isMainThread && parentPort !== null) runReadLane(parentPort, workerData, readModules, warm);
 }

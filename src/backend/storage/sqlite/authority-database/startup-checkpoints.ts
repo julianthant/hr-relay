@@ -6,19 +6,25 @@ import { readAuthorityChanges, changeLogHighWater, CHANGE_LOG_RETAINED_ENTRIES, 
 import { singletonChangeKeys, type ChangeEntry } from "../authority-change-log.js";
 import { readIntPragma, AUTHORITY_WAL_SIZE_LIMIT_BYTES } from "../authority-connection.js";
 import { inspectStoredData } from "../authority-errors.js";
-import { assertNativeSchema, checkSqliteIntegrity, checkInspectionPragmas, inspectStoppedTransaction, sameStartupFile,
+import { assertNativeSchema, authorityContentFingerprint, checkSqliteIntegrity, checkInspectionPragmas, inspectStoppedTransaction, sameStartupFile,
   startupImageDigest } from "../authority-inspection.js";
 import { validateNotificationMetadata } from "../notification-publications.js";
 import { AuthorityCopyInspectionSchema, type AuthorityCopyInspection } from "../recovery-contracts.js";
 import { readStartupFile, type StartupFile } from "../startup-file-proof.js";
+import { captureProvedReadinessRows, captureStartupRows, type ReadinessRows } from "../authority-readiness-rows.js";
 
-type StartupInspectionCheckpoint = Readonly<{ file: StartupFile; digest: string; inspection?: AuthorityCopyInspection }>;
+export type StartupInspectionCheckpoint = Readonly<{ file: StartupFile; digest: string; inspection?: AuthorityCopyInspection; readinessRows?: ReadinessRows }>;
 
-type StartupPosition = Pick<ChangeLogReader, "cursor" | "singleton" | "schemaCookie">;
+export type StartupPosition = Pick<ChangeLogReader, "cursor" | "singleton" | "schemaCookie">;
+
+export function startupPositionOf({ cursor, schemaCookie, singleton }: StartupPosition): StartupPosition {
+  return { cursor, schemaCookie, singleton: { ...singleton } };
+}
 type StartupCheckpoint = {
   file: StartupFile;
   digest: string;
   inspection?: AuthorityCopyInspection;
+  readinessRows?: ReadinessRows;
   pending?: StartupPosition;
 };
 
@@ -34,12 +40,12 @@ export function checkpointsFor(admission: RuntimeAdmission) {
   return checkpoints;
 }
 
-function checkStartupChanges(database: DatabaseSync, from: StartupPosition): "proved" | "unproved" {
+function checkStartupChanges(database: DatabaseSync, from: StartupPosition, fewestChanges = 1): "proved" | "unproved" {
   if (from.schemaCookie !== readIntPragma(database, "schema_version")) return "unproved";
   let entries: readonly ChangeEntry[];
   try {
     const count = changeLogHighWater(database) - from.cursor;
-    if (count <= 0 || count > CHANGE_LOG_RETAINED_ENTRIES) return "unproved";
+    if (count < fewestChanges || count > CHANGE_LOG_RETAINED_ENTRIES) return "unproved";
     entries = readAuthorityChanges(database, from.cursor);
     if (entries.length !== count || !entries.every((entry, i) => entry.seq === from.cursor + i + 1)) return "unproved";
   } catch { return "unproved"; }
@@ -48,6 +54,10 @@ function checkStartupChanges(database: DatabaseSync, from: StartupPosition): "pr
   inspectStoredData(() => validateAuthorityChanges(database, entries, singletonChangeKeys(from.singleton, readSingletonImage(database))));
   inspectStoredData(() => validateNotificationMetadata(database));
   return "proved";
+}
+
+export function proveReadLaneChanges(database: DatabaseSync, from: StartupPosition): "proved" | "unproved" {
+  return checkStartupChanges(database, from, 0);
 }
 
 export function matchesStartupCheckpoint<T extends StartupInspectionCheckpoint>(prior: T | undefined, file: StartupFile | undefined,
@@ -62,7 +72,13 @@ export type StartupOwner = {
   position: StartupPosition;
   dataVersion: number;
   inspection?: AuthorityCopyInspection;
+  readinessRows?: ReadinessRows;
 };
+
+export function captureStartupReadiness<T>(db: DatabaseSync, inspect: () => T) {
+  const operations = { baseline: changeLogBaseline, changes: readAuthorityChanges, validate: validateAuthorityChanges };
+  return captureStartupRows(operations, inspect, () => captureProvedReadinessRows(db, observer => authorityContentFingerprint(db, undefined, observer)));
+}
 
 export function validateStartupCheckpoint(db: DatabaseSync, admission: RuntimeAdmission, path: string, dataVersion: number):
   { reader: ChangeLogReader; owner: StartupOwner } | undefined {
@@ -73,15 +89,22 @@ export function validateStartupCheckpoint(db: DatabaseSync, admission: RuntimeAd
   const file = observation.state === "observed" ? observation.file : undefined;
   const image = file === undefined ? undefined : startupImageDigest(db);
   const digest = image?.state === "observed" ? image.digest : undefined;
-  let inspection: AuthorityCopyInspection | undefined;
+  let inspection: AuthorityCopyInspection | undefined, readinessRows: ReadinessRows | undefined;
   if (matchesStartupCheckpoint(prior, file, digest)
     && (prior.pending === undefined || checkStartupChanges(db, prior.pending) === "proved")) {
     checkInspectionPragmas(db, true);
     inspection = prior.inspection;
-  } else inspection = AuthorityCopyInspectionSchema.parse(inspectStoppedTransaction(db, path, CURRENT_AUTHORITY_SCHEMA_VERSION, true));
+    readinessRows = prior.readinessRows ?? (inspection === undefined ? undefined : captureStartupReadiness(db, () => inspection).rows);
+  } else {
+    const read = () => AuthorityCopyInspectionSchema.parse(inspectStoppedTransaction(db, path, CURRENT_AUTHORITY_SCHEMA_VERSION, true));
+    const captured = digest === undefined ? { result: read(), rows: undefined }
+      : captureStartupReadiness(db, read);
+    inspection = captured.result;
+    readinessRows = captured.rows;
+  }
   if (file !== undefined && digest !== undefined) {
     const reader = changeLogBaseline(db);
-    return { reader, owner: { checkpoints, file, digest, inspection, position: { ...reader }, dataVersion } };
+    return { reader, owner: { checkpoints, file, digest, inspection, readinessRows, position: startupPositionOf(reader), dataVersion } };
   }
   return undefined;
 }
@@ -91,7 +114,7 @@ function closingCheckpointCandidate(
 ): StartupCheckpoint | undefined {
   const image = startupImageDigest(db);
   const digest = image.state === "observed" ? image.digest : undefined;
-  if (digest === owner.digest && file.wal === owner.file.wal) return { file, digest, inspection: owner.inspection };
+  if (digest === owner.digest && file.wal === owner.file.wal) return { file, digest, inspection: owner.inspection, readinessRows: owner.readinessRows };
   if (digest !== undefined && owner.file.wal === null && file.wal !== null
     && reader !== undefined && reader.failed === undefined && reader.cursor === changeLogHighWater(db)
     && reader.cursor > owner.position.cursor) return { file, digest, pending: owner.position };

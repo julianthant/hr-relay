@@ -35,7 +35,7 @@ export interface LaneReadContext {
   retain(resource: Readonly<{ close(): void; inTransaction(): boolean }>): void;
 }
 
-export type LaneWarmContext = Pick<LaneReadContext, "start" | "native" | "history" | "nowMs" | "retain">;
+export type LaneWarmContext = Pick<LaneReadContext, "start" | "native" | "history" | "logs" | "nowMs" | "retain">;
 
 type AtomicLaneRead<Args, Result> = {
   readonly priority: "interactive" | "background";
