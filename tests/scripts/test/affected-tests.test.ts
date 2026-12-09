@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createAffectedTestsPlanner, planMergeDelta } from "../../../scripts/test/affected-tests.js";
 
 const roots: string[] = [];
+const processes = "tests/support/processes";
 const nothingOmitted = { pastCap: [], excluded: [] };
 
 afterEach(() => {
@@ -128,12 +129,12 @@ describe("affected integration tests", () => {
   it("selects the test that starts a changed fixture by file path", () => {
     const test = "tests/backend/app/composition/dashboard/compose.ctrl-c-mid-run.integration.test.ts";
     const { root, write, commit } = fixture();
-    write("tests/support/processes/dashboard-signal-child.ts", "export const value = 1;");
-    write("tests/support/processes/unrelated-child.ts", "export const value = 1;");
+    write(`${processes}/dashboard-signal-child.ts`, "export const value = 1;");
+    write(`${processes}/unrelated-child.ts`, "export const value = 1;");
     write(test, 'const child = fileURLToPath(new URL("../../../../support/processes/dashboard-signal-child.ts", import.meta.url));');
     write("tests/other.integration.test.ts", 'const child = join(process.cwd(), "tests/support/processes/unrelated-child.ts");');
     const base = commit();
-    write("tests/support/processes/dashboard-signal-child.ts", "export const value = 2;");
+    write(`${processes}/dashboard-signal-child.ts`, "export const value = 2;");
     const head = commit();
 
     expect(createAffectedTestsPlanner(root)(base, head)).toEqual({
