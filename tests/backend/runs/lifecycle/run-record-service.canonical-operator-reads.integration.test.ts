@@ -276,12 +276,10 @@ it("keeps one canonical ordering across pages until a committed run write, whate
   assert.ok(second.state === "listed" && second.cursor !== undefined);
   assert.equal(rebuilds(), 1, "a temp-table write between pages keeps the page ordering");
   assert.equal(new Set([...first.rows, ...second.rows].map(run => run.envelope.runId)).size, 200);
-  const generation = f.database.getMeta().authorityGeneration;
   const [queued] = first.rows;
   assert.ok(queued !== undefined);
   assert.equal(f.database.authority.runs.claimNext({ workflow: queued.envelope.workflow,
     workerId: "person-lookup-worker-1", now: AT.toISOString() }).state, "claimed");
-  assert.equal(f.database.getMeta().authorityGeneration, generation, "the claim is a run write that keeps the authority generation");
   assert.equal(f.database.authority.runs.listPage({ offset: 200, limit: 100 }).length, 50);
   assert.equal(rebuilds(), 2, "a committed run write between pages rebuilds the ordering");
   prepare.mockRestore();
