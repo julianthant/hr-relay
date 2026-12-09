@@ -384,7 +384,7 @@ it("refuses a concurrent healthy observation change and performs healthy registr
     const active = await finishProfileOnboarding(f.session, f.session.signUp(withFixtureUcpath(f.fields))); assert.ok(active.state === "active");
     const current = f.registry.read();
     const realOpen = fs.openSync;
-    const profilePath = join(f.machine.stateRoot, "machine", "profiles.json");
+    const profilePath = join(f.machine.stateRoot, "machine", "profiles.json"); fs.utimesSync(profilePath, new Date(), new Date());
     const mutexPath = join(f.workspace, ".tracker", "control", ".installation-mutation.lock");
     let reads = 0, changed = false, writes = 0;
     vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
@@ -496,7 +496,7 @@ it("refuses actual pending profile operation publication crossing a healthy obse
   const f = await fixture();
   try {
     const active = await finishProfileOnboarding(f.session, f.session.signUp(withFixtureUcpath(f.fields))); assert.equal(active.state, "active");
-    const profilesPath = join(f.machine.stateRoot, "machine", "profiles.json");
+    const profilesPath = join(f.machine.stateRoot, "machine", "profiles.json"); fs.utimesSync(profilesPath, new Date(), new Date());
     const verifiers = createProfileVerifiers(f.machine.stateRoot);
     const emailKey = verifiers.emailKeyFor("second@fixture-mail.example.org");
     const realOpen = fs.openSync;
@@ -520,7 +520,7 @@ it("refuses profile publication crossing the captured operations listing", async
   const f = await fixture();
   try {
     const active = await finishProfileOnboarding(f.session, f.session.signUp(withFixtureUcpath(f.fields))); assert.equal(active.state, "active");
-    const directory = join(f.machine.stateRoot, "machine", "operations");
+    const directory = join(f.machine.stateRoot, "machine", "operations"); fs.utimesSync(join(f.machine.stateRoot, "machine", "profiles.json"), new Date(), new Date());
     const emailKey = createProfileVerifiers(f.machine.stateRoot).emailKeyFor("second@fixture-mail.example.org");
     const read = fs.readdirSync;
     let changed = false;
@@ -541,7 +541,7 @@ it("refuses profile publication crossing the captured operations listing", async
 
 for (const name of ["installation.json", "locator.json"]) it(`refuses changed ${name} during registry locator verification`, async () => {
   const f = await createBoundProfileFixture();
-  const path = join(f.workspace, ".tracker", "control", name);
+  const path = join(f.workspace, ".tracker", "control", name); fs.utimesSync(join(f.machine.stateRoot, "machine", "profiles.json"), new Date(), new Date());
   const before = fs.readFileSync(path), open = fs.openSync;
   let changed = false;
   try {
@@ -561,7 +561,7 @@ for (const name of ["installation.json", "locator.json"]) it(`refuses changed ${
 
 it("refuses an ancestor symlink swapped during a healthy registry read", async () => {
   const f = await createBoundProfileFixture();
-  const profiles = join(f.machine.stateRoot, "machine", "profiles.json");
+  const profiles = join(f.machine.stateRoot, "machine", "profiles.json"); fs.utimesSync(profiles, new Date(), new Date());
   const tracker = join(f.workspace, ".tracker"), retained = `${tracker}.held`;
   const open = fs.openSync;
   let changed = false;
