@@ -83,7 +83,7 @@ function ReviewSourcePreview({ recordId, subject, pages, recordPage, onPageChang
 
 function ReviewRecordCard({ runId, subject, record, name, original, pages, readOnly, settled, disabled, selectionDisabled, disposition, approvalError, onChange, onEditField, onFocus, onFullscreen }: {
   runId: string; subject: string; record: ReviewRecordView; name: string; original?: ReviewRecordView; pages: readonly ReviewSourcePage[];
-  readOnly: boolean; /** Approved: the include box stays, shown checked and not editable. */ settled?: boolean; disabled?: boolean; selectionDisabled?: boolean; disposition?: Readonly<{ label: string; tone: "success" | "neutral" }>;
+  readOnly: boolean; settled?: boolean; disabled?: boolean; selectionDisabled?: boolean; disposition?: Readonly<{ label: string; tone: "success" | "neutral" }>;
   approvalError?: string; onChange?: (record: ReviewRecordView) => void; onEditField?: (key: string, value: string) => void; onFocus?: () => void; onFullscreen?: () => void;
 }) {
   const update = (key: string, value: string) => onEditField?.(key, value);
