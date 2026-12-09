@@ -11,6 +11,8 @@ export interface BackgroundWorkerFacts {
   leases: Map<string, { system: BrowserSystemId; since: IsoInstant }[]>;
 }
 
+export type WorkerBaseline = "eager" | "on-use" | "rebuild";
+
 interface WorkerTables { readonly json: string; readonly batchVersions: ReadonlyMap<string, number> }
 
 export interface LiveRunFacts { readonly sum: bigint; readonly claimedIds: readonly string[] }
@@ -74,13 +76,16 @@ export class QueueWorkerAuthority {
   #foreground?: { fingerprint: string };
   #publishedBatchVersions: ReadonlyMap<string, number> = new Map();
   readonly #stored: StoredCache = {};
+  readonly #baselineAtRebuild: boolean;
 
-  constructor(deps: QueueProjectionReadDeps, baseline: "eager" | "on-use" = "eager") {
+  constructor(deps: QueueProjectionReadDeps, baseline: WorkerBaseline = "eager") {
     this.#deps = deps;
+    this.#baselineAtRebuild = baseline === "rebuild";
     if (baseline === "eager") this.#fingerprint = this.#capture();
   }
 
   changed(): boolean {
+    if (this.#fingerprint === undefined && this.#baselineAtRebuild) return false;
     const baseline = this.#fingerprint ??= this.#capture();
     const fingerprint = this.#capture();
     if (fingerprint === baseline) return false;
@@ -132,6 +137,7 @@ export class QueueWorkerAuthority {
     const foreground = this.#foreground;
     this.#foreground = undefined;
     if (foreground === undefined) return;
+    if (this.#fingerprint === undefined && this.#baselineAtRebuild) return;
     const baseline = this.#fingerprint ??= this.#capture();
     const fingerprint = this.#capture();
     if (fingerprint === baseline) return;
