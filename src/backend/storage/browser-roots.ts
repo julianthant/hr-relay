@@ -2,21 +2,18 @@ import { fileStatus } from "./file-identity.js";
 import { StoppedBrowserRootsV1Schema, StoppedBrowserRootsV2Schema, parseStoppedBrowserRootUpgradeSource, type StoppedBrowserRootsDocument, type StoppedBrowserRoot, BrowserRootHandleSchema, BrowserRootOwnerSchema, BrowserRootSchema, BrowserRootsSchema, type BrowserRootOwner, type BrowserRoot, type BrowserRootsDocument } from "./browser-root-contract.js";
 import { BrowserProfileStillClosingError } from "../../workflow-kit/session.js";
 import type { ChildProcess } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { AbsolutePathSchema } from "../../models/config/schema.js";
 import type { Clock } from "../../rules/time/clock.js";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
-import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
-import { transitionBrowserRootLaunch, type BrowserRootLaunchEvent } from "../../rules/sessions/browser-root-transition.js";
+import type { BrowserRootLaunchEvent } from "../../rules/sessions/browser-root-transition.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
 import { BrowserSystemIdSchema, PositiveIntSchema, type BrowserSystemId } from "../../rules/identity/ids.js";
 import type { RuntimeAdmission } from "./admission/admission.js";
-import { assertInstallationLease, inspectFlatOfflineRunMaintenance, requireStoppedControlProfileInventory, type StoppedControlProfileInventory } from "./admission/installation.js";
+import { requireStoppedControlProfileInventory, type StoppedControlProfileInventory } from "./admission/installation.js";
 import { retainedBrowserProfiles, assertCredentialCopyResourcesClosed } from "./maintenance/profile-custody.js";
-import type { ProfileBrowserClosure } from "./maintenance/profile-inventory.js";
-import { proveProfileRootsUnused } from "./maintenance/process-closure.js";
 import { resolveConfigWithProvenance } from "../app/config/resolve.js";
 import { initialSettingsFileRecord } from "../../models/config/settings.js";
 import { requireRuntimeAdmission } from "./admission/admission-identity.js";
@@ -26,6 +23,8 @@ import { sameDirectory, fileIdentityObservation, noSymlinkAncestry, readPrivateF
 import { fsyncPath, privatePathRejects, replacePrivateFile, writePrivateStage } from "./private-path.js";
 import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery, hasUnprovedSourceClosure, retainAuthoritySourceClosure, retainUnprovedSourceOwners } from "./source-closure.js";
 import { bindBrowserRootLaunch, BrowserRootUnavailableError } from "./browser-root-launch.js";
+import { advanceLaunch, assertRow, digest, encode, increment, recoverLaunch, replaceRow, same, type BrowserRegistryDraft } from "./browser-root-rows.js";
+import { probeUnusedRoots } from "./browser-root-batch.js";
 
 export { BrowserRootUnavailableError, captureWorkflowHostDirectory } from "./browser-root-launch.js";
 
@@ -43,7 +42,7 @@ export function onboardingProfileDirectory(profileRoot: string, handle: number):
   return resolve(AbsolutePathSchema.parse(profileRoot), `r${BrowserRootHandleSchema.parse(handle).toString(36)}`);
 }
 
-async function runNativeBrowserProbe(profileRoot: string, profileDirectory: string, probe: BrowserProfileProbeOptions): Promise<void> {
+export async function runNativeBrowserProbe(profileRoot: string, profileDirectory: string, probe: BrowserProfileProbeOptions): Promise<void> {
   probe.signal.throwIfAborted();
   const root = AbsolutePathSchema.parse(profileRoot), directory = AbsolutePathSchema.parse(profileDirectory);
   assertPrivateProfilePath(root, directory);
@@ -76,7 +75,6 @@ export type BrowserProfileProbeFactory = (input: Readonly<{
   clock: Clock; closeProofMs: number; launchTimeoutMs: number; signal: AbortSignal;
 }>) => BrowserProfileProbeOptions;
 
-const Generation = BrowserRootsSchema.shape.nextGeneration;
 const RelativePath = BrowserRootSchema.shape.directory;
 const [WorkerOwner, SignupOwner, CommandOwner, WorkflowHostOwner] = BrowserRootOwnerSchema.options;
 const Launch = BrowserRootSchema.shape.launch;
@@ -125,32 +123,6 @@ export interface BrowserRootLaunch {
   closed(): void;
   uncertain(error: unknown): never;
   recover(probe: BrowserProfileProbeOptions, assertCurrent: () => void, proof: () => Promise<void>): Promise<void>;
-}
-type BrowserRegistryDraft = (Omit<BrowserRootsDocument, "roots"> | Omit<z.infer<typeof StoppedBrowserRootsV2Schema>, "roots"> | Omit<z.infer<typeof StoppedBrowserRootsV1Schema>, "roots">)
-  & Readonly<{ roots: readonly StoppedBrowserRoot[] }>;
-const encode = (value: unknown) => Buffer.from(canonicalJsonStringify(value));
-const digest = (value: unknown) => createHash("sha256").update(encode(value)).digest("hex");
-const same = (left: unknown, right: unknown) => canonicalJsonStringify(left) === canonicalJsonStringify(right);
-function advanceLaunch(launch: BrowserRoot["launch"], event: BrowserRootLaunchEvent): BrowserRoot["launch"] {
-  const transition = transitionBrowserRootLaunch(launch.state, event);
-  if ("refused" in transition) throw new BrowserRootUnavailableError({ cause: transition });
-  return { ...launch, state: transition.state };
-}
-function recoverLaunch({ launch, native }: Pick<BrowserRoot, "launch" | "native">): BrowserRoot["launch"] {
-  return advanceLaunch(launch, { type: "recover", launchDigest: digest(launch), observation: native });
-}
-function increment(value: number): number {
-  return Generation.parse(value + 1);
-}
-
-function assertRow(document: StoppedBrowserRootsDocument, expected: StoppedBrowserRoot): StoppedBrowserRoot {
-  const row = document.roots.find(row => row.directory === expected.directory);
-  if (row === undefined || !same(row, expected)) throw new BrowserRootUnavailableError();
-  return row;
-}
-function replaceRow(document: StoppedBrowserRootsDocument, before: StoppedBrowserRoot, after: StoppedBrowserRoot): BrowserRegistryDraft {
-  assertRow(document, before);
-  return { ...document, roots: document.roots.map(row => row.directory === before.directory ? after : row) };
 }
 function createBrowserRootRegistry(input: RuntimeAdmission, recovery = false) {
   const admission = requireRuntimeAdmission(input), binding = admission.browserRegistry.captureBrowserRegistryContext(), lifetime = admission.lifetime;
@@ -440,7 +412,7 @@ function createBrowserRootRegistry(input: RuntimeAdmission, recovery = false) {
     finally { profileReservations.delete(input.profileDirectory); }
   }
   return Object.freeze({
-    inventory() { assertHeld(); return deepFreeze(read()); }, beginLaunch, beginSignupLaunch, signupRoot, withUnused, probe,
+    inventory() { assertHeld(); return deepFreeze(read()); }, beginLaunch, beginSignupLaunch, signupRoot, withUnused, probe, withUnusedRoots: (directories: readonly string[], options: BrowserProfileProbeOptions) => probeUnusedRoots({ admission, lifetime, path, machineRoot: binding.machineRoot, reservations: profileReservations, read, mutate, assertHeld, relativeDirectory, parseRow, probe: (root, directory) => runNativeBrowserProbe(root, directory, options), busy: () => new ProfileCustodyUnavailableError() }, directories),
   });
 }
 export function createBrowserRoots(input: RuntimeAdmission) {
@@ -462,6 +434,12 @@ export function createAutomaticRestoreBrowserRoots(input: RuntimeAdmission) {
       const row = registry.inventory().roots.find(row => join(binding.machineRoot, row.directory) === directory);
       if (binding.profileId === null || row?.profileId !== binding.profileId) throw new BrowserRootUnavailableError();
       await registry.withUnused(directory, options, async () => undefined);
+    },
+    async probeClosedRoots(directories: readonly string[], options: BrowserProfileProbeOptions): Promise<void> {
+      admission.browserRegistry.assertAutomaticRestoreBrowserRegistry();
+      const roots = registry.inventory().roots;
+      if (binding.profileId === null || directories.some(directory => roots.find(row => join(binding.machineRoot, row.directory) === directory)?.profileId !== binding.profileId)) throw new BrowserRootUnavailableError();
+      await registry.withUnusedRoots(directories, options);
     },
   });
 }
@@ -547,63 +525,4 @@ export async function probeStoppedControlBrowserRoots(admission: RuntimeAdmissio
     if (hasUnprovedSourceClosure(error)) { admission.retainSourceClosure(error); source.retainSourceClosure(error); source.lifetime.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission, directory: { source } }); }
     throw error;
   }
-}
-
-export function createProfileBrowserClosure(createProbe: BrowserProfileProbeFactory): ProfileBrowserClosure {
-  return {
-    workerDirectory: workerProfileDirectory,
-    async probeClosed(profiles, timing, clock, signal, owner, flatSource) {
-      const options = createProbe({ ...timing, clock, signal });
-      if ("assertLive" in owner && !owner.checks.isFlatBackup()) {
-        const admission = requireRuntimeAdmission(owner);
-        const recovery = admission.restore.hasCapturedAuthorityRestore() ? createAutomaticRestoreBrowserRoots(admission) : undefined;
-        const roots = recovery === undefined ? createBrowserRoots(admission) : undefined;
-        for (const profile of profiles) {
-          const present = fileStatus(profile.profileDirectory, true);
-          if (present === undefined) { if (!profile.cleanupCompleted) throw new BrowserRootUnavailableError(); continue; }
-          if (recovery !== undefined) await recovery.probeClosed(profile.profileDirectory, options);
-          else if (roots !== undefined) await roots.withUnused(profile.profileDirectory, options, async () => undefined);
-          else throw new BrowserRootUnavailableError();
-        }
-        return;
-      }
-      const admission = "assertLive" in owner ? requireRuntimeAdmission(owner) : undefined;
-      const lease = "assertLive" in owner ? undefined : owner;
-      if (lease !== undefined) assertInstallationLease(lease);
-      if (flatSource === undefined) throw new BrowserRootUnavailableError();
-      const { operation: heldOperation } = flatSource;
-      if (admission !== undefined && heldOperation !== admission.machine.maintenanceOperation()) throw new BrowserRootUnavailableError();
-      const held = () => {
-        if (admission !== undefined) { admission.machine.assertOfflineMaintenance(heldOperation); if (!admission.checks.isFlatBackup()) throw new BrowserRootUnavailableError(); }
-        else { if (lease === undefined) throw new BrowserRootUnavailableError(); assertInstallationLease(lease); lease.assertOfflineMaintenance(heldOperation); }
-      };
-      held();
-      const context = owner.readInstallationContext();
-      if (context === undefined) throw new BrowserRootUnavailableError();
-      const root = admission?.stateRoot ?? inspectFlatOfflineRunMaintenance(context.workspace).roots[0]?.path;
-      if (root === undefined) throw new BrowserRootUnavailableError();
-      const capture = () => {
-        held();
-        const census = flatSource.capture();
-        if (profiles.some(profile => !census.profiles.some(row => same(row, profile))) || census.profiles.length !== profiles.length) throw new BrowserRootUnavailableError();
-        return census.identity;
-      };
-      const before = capture();
-      proveProfileRootsUnused([root]);
-      for (const profile of profiles) {
-        assertPrivateProfilePath(root, profile.profileDirectory);
-        if (profile.profileRoot !== join(root, "browsers")) throw new BrowserRootUnavailableError();
-        if (fileStatus(profile.profileDirectory, true) === undefined) { if (!profile.cleanupCompleted) throw new BrowserRootUnavailableError(); continue; }
-        if (profileReservations.has(profile.profileDirectory)) throw new ProfileCustodyUnavailableError();
-        profileReservations.add(profile.profileDirectory);
-        try { await runNativeBrowserProbe(profile.profileRoot, profile.profileDirectory, options); }
-        catch (error) {
-          if (hasUnprovedSourceClosure(error)) { owner.retainSourceClosure(error); owner.lifetime.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission: owner, restore: heldOperation }); }
-          throw error;
-        } finally { profileReservations.delete(profile.profileDirectory); }
-      }
-      held(); proveProfileRootsUnused([root]);
-      if (capture() !== before) throw new BrowserRootUnavailableError();
-    },
-  };
 }
