@@ -1,26 +1,18 @@
 import assert from "node:assert/strict";
-import { setTimeout as delay } from "node:timers/promises";
-import { afterEach, it } from "vitest";
-import { createComposedDashboardReadHost } from "../../../../src/backend/app/composition/dashboard/runtime-resources.js";
-import { systemClock } from "../../../../src/rules/time/clock.js";
-import { openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
+import { Worker } from "node:worker_threads";
+import { it } from "vitest";
+import { workerExecArgv } from "../../../../src/backend/app/host/backend-entry.js";
+import { workerBootstrapEnvironment } from "../../../../src/models/config/secrets.js";
 
-const cleanups: (() => unknown)[] = [];
-afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
+const probe = (first: string[]) => new Promise<unknown>((resolve, reject) => {
+  const worker = new Worker(new URL("../../../support/fixtures/backend/dashboard-lane-load-probe.js", import.meta.url),
+    { workerData: { first }, execArgv: workerExecArgv(), env: workerBootstrapEnvironment() });
+  worker.once("message", resolve);
+  worker.once("error", reject);
+});
 
-it("probes how long a ready navigation lane takes to close at each point of its warm-up", async () => {
-  const fixture = await openBoundDatabaseFixture("read-lane-close-probe");
-  cleanups.push(() => fixture.close());
-  const rows: string[] = [];
-  for (let waitMs = 0; waitMs <= 4_000; waitMs += 100) {
-    const lanes = createComposedDashboardReadHost({ admission: fixture.profile.admission, database: fixture.database, clock: systemClock });
-    cleanups.push(() => lanes.close());
-    await lanes.ready;
-    await delay(waitMs);
-    const forced: string[] = [];
-    const started = systemClock.monotonicMs();
-    await lanes.close(error => { forced.push(error.message); });
-    rows.push(`${String(waitMs)}=${String(Math.round(systemClock.monotonicMs() - started))}ms ${forced.join()}`);
-  }
-  assert.fail(`PROBE ${rows.join(" | ")}`);
-}, 180_000);
+it("probes total and blocked milliseconds of each navigation warm-up load", async () => {
+  const plain = await probe([]);
+  const split = await probe(["../models/failures/error-catalog.js", "storage/sqlite/authority-database.js", "app/registries/task-registry.js", "app/registries/workflow-registry.js"]);
+  assert.fail(`PROBE plain [${String(plain)}]\nPROBE split [${String(split)}]`);
+}, 120_000);
