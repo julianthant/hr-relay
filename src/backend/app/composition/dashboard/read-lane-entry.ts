@@ -2,6 +2,7 @@ import "../../../storage/sqlite/dashboard-background-read-worker.js";
 import { runReadLaneWorker } from "../../../storage/sqlite/dashboard-read-lane-worker.js";
 
 const navigation = new Map<string, () => Promise<unknown>>([
+  [new URL("../../registries/task-registry.js", import.meta.url).href, () => import("../../registries/task-registry.js")],
   [import.meta.resolve("../../../runs/queries/bootstrap.js"), () => import("../../../runs/queries/bootstrap.js")],
   [import.meta.resolve("./activity.js"), () => import("./activity.js")],
   [import.meta.resolve("./notification-sources.js"), () => import("./notification-sources.js")],
