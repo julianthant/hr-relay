@@ -5,7 +5,6 @@ import { AUTHORITY_TABLE_REGISTRY, type AuthorityTableName } from "../../../../m
 import { initialSettingsFileRecord } from "../../../../models/config/settings.js";
 import { ConfigSnapshotRecordSchema } from "../../../../models/config/snapshot.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../rules/identity/ids.js";
-import { DuoCeremonyLeaseRecordSchema } from "../../../../rules/sessions/duo-ceremony-lease.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { requireRuntimeAdmission } from "../../admission/admission-identity.js";
@@ -15,13 +14,12 @@ import { assertOfflineMaintenanceForProcessRoot } from "../../admission/process-
 import { withOperationProof } from "../../configuration/credential-safe-file.js";
 import { inspectionTableNames, readIntPragma, readMetaRow } from "../authority-connection.js";
 import { inspectNativeAuthority } from "../authority-inspection.js";
-import { browserProfileInventory, maintenanceInventory, readManagedArtifactReferencesFromDatabase, requireStoppedUpgradeSource } from "../authority-stopped-reads.js";
+import { browserProfileInventory, maintenanceInventory, readManagedArtifactReferencesFromDatabase, requireStoppedUpgradeSource, sessionLeaseInventory } from "../authority-stopped-reads.js";
 import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, OPENABLE_AUTHORITY_SCHEMA_VERSIONS } from "../migrations.js";
 import { nativeOrdinaryRecordFromRow } from "../native-record-row.js";
 import { withAuthorityDatabaseReadOnly } from "../readonly-authority-snapshot.js";
 import { readAppSettings } from "../settings-storage.js";
 import { hasOnlyInitialWorkbookType } from "../workbook-migrations.js";
-import { exclusiveSessionLeaseFromRow } from "../exclusive-session-leases.js";
 
 type TableCount = Readonly<{ table: AuthorityTableName; count: number }>;
 type AppSettings = NonNullable<ReturnType<typeof readAppSettings>>;
@@ -111,10 +109,7 @@ export function readProfileMaintenanceInventory(admission: RuntimeAdmission) {
 }
 
 export function readProfileSessionLeases(admission: RuntimeAdmission) {
-  return readBoundProfileInventory(admission, (database, inspection) => Object.freeze({
-    duoLeases: database.prepare("SELECT * FROM auth_leases ORDER BY credential_key").all().map(row => DuoCeremonyLeaseRecordSchema.parse(nativeOrdinaryRecordFromRow("auth_leases", row))),
-    exclusiveSessionLeases: inspection.schemaVersion >= 14 ? database.prepare("SELECT * FROM exclusive_session_leases ORDER BY id").all().map(exclusiveSessionLeaseFromRow) : [],
-  }));
+  return readBoundProfileInventory(admission, (database, inspection) => sessionLeaseInventory(database, inspection.schemaVersion));
 }
 
 export function readProfileRestoreBrowserInventory(admission: RuntimeAdmission, processLockRoot: string, restore: OfflineMaintenanceOperation) {
