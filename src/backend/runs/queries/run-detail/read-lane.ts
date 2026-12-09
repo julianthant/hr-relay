@@ -27,6 +27,7 @@ import { OcrReviewRefusedError } from "../../../processing/ocr/review-authority.
 import { ProtectedSubjectDisplayRefusedError } from "../../start/protected-input.js";
 import { WorkbookLibraryError } from "../../../workbooks/workbook-library-error.js";
 import { RunDetailSectionSchema } from "../../../../models/dashboard/primitives.js";
+import type { Clock } from "../../../../rules/time/clock.js";
 
 export const PANEL_SECTIONS = ["captures", "identity-gate", "parked-write", "failure", "workbook-writes"] as const;
 
@@ -112,19 +113,33 @@ interface RunDetailLaneResources {
   forRun(runId: string): RunDetailQueryDeps;
 }
 
-export function defineRunDetailLaneRead(module: string, projectDetail: typeof buildRunDetail, compose: (context: LaneReadContext, facts: ProcessFacts) => RunDetailLaneResources) {
-  const laneResources = new WeakMap<AuthorityDatabase, RunDetailLaneResources & { noteScanCache: RunNoteScanCache }>();
+type LaneComposeContext = Pick<LaneReadContext, "native" | "history" | "start" | "logs">;
+type ComposedLaneResources = RunDetailLaneResources & { noteScanCache: RunNoteScanCache; facts: ProcessFacts };
+
+function composedResources(laneResources: WeakMap<AuthorityDatabase, ComposedLaneResources>, context: LaneComposeContext,
+  compose: (context: LaneComposeContext, facts: ProcessFacts) => RunDetailLaneResources): ComposedLaneResources {
+  const held = laneResources.get(context.history);
+  if (held !== undefined) return held;
+  const facts: ProcessFacts = { operatorName: "", workers: [] };
+  const resources = { ...compose(context, facts), noteScanCache: createRunNoteScanCache(), facts };
+  laneResources.set(context.history, resources);
+  return resources;
+}
+
+export function defineRunDetailLaneRead(module: string, projectDetail: typeof buildRunDetail, compose: (context: LaneComposeContext, facts: ProcessFacts) => RunDetailLaneResources) {
+  const laneResources = new WeakMap<AuthorityDatabase, ComposedLaneResources>();
   return defineLaneRead(module, "run-detail", {
     lane: "navigation", priority: "interactive", processFacts: true, args: RunReadRequestSchema,
+    prebuild(context) {
+      const timeline = context.logs.timeline();
+      timeline.withReadSnapshot(() => composedResources(laneResources, context, compose));
+    },
     run(context, request) {
       const timeline = context.logs.timeline();
       return timeline.withReadSnapshot(() => laneReply(() => {
         const facts = ProcessFactsSchema.parse(context.processFacts);
-        let resources = laneResources.get(context.history);
-        if (resources === undefined) {
-          resources = { ...compose(context, facts), noteScanCache: createRunNoteScanCache() };
-          laneResources.set(context.history, resources);
-        }
+        const resources = composedResources(laneResources, context, compose);
+        Object.assign(resources.facts, facts);
         const { deps, noteScanCache } = resources;
         if (request.kind === "log-search") {
           const run = requireTrustRun(deps.runReader, request.runId);
@@ -164,6 +179,30 @@ export function hasRunDetailReadLane(deps: RunDetailQueryDeps): boolean {
   return runReadBindings.has(deps);
 }
 
+const RUN_READ_PHASES = ["prepare", "log-batch", "lane", "finish"] as const;
+type RunReadPhase = typeof RUN_READ_PHASES[number];
+interface RunReadPhaseTrace { readonly clock: Pick<Clock, "monotonicMs">; phase: RunReadPhase; since: number; readonly spent: Record<RunReadPhase, number> }
+const phaseTraces = new WeakMap<AbortSignal, RunReadPhaseTrace>();
+
+export function traceRunReadPhases(signal: AbortSignal, clock: Pick<Clock, "monotonicMs">): () => string {
+  const trace: RunReadPhaseTrace = { clock, phase: "prepare", since: clock.monotonicMs(), spent: { prepare: 0, "log-batch": 0, lane: 0, finish: 0 } };
+  phaseTraces.set(signal, trace);
+  return () => {
+    const elapsed = clock.monotonicMs() - trace.since;
+    const spans = RUN_READ_PHASES.map(phase => `${phase}=${String(Math.round(trace.spent[phase] + (phase === trace.phase ? elapsed : 0)))}ms`);
+    return `in ${trace.phase}: ${spans.join(" ")}`;
+  };
+}
+
+function markRunReadPhase(signal: AbortSignal | undefined, phase: RunReadPhase): void {
+  const trace = signal === undefined ? undefined : phaseTraces.get(signal);
+  if (trace === undefined) return;
+  const now = trace.clock.monotonicMs();
+  trace.spent[trace.phase] += now - trace.since;
+  trace.phase = phase;
+  trace.since = now;
+}
+
 const readOptions = (slot: string, signal?: AbortSignal, tab?: string) => ({
   ...(signal === undefined ? {} : { signal }),
   ...(tab === undefined ? {} : { slot: { subscriberId: tab, slot } }),
@@ -181,6 +220,7 @@ export async function requestRunRead(
   const binding = runReadBindings.get(deps);
   if (binding === undefined) return undefined;
   signal?.throwIfAborted();
+  markRunReadPhase(signal, "log-batch");
   await binding.waitForLogBatch?.();
   signal?.throwIfAborted();
   const withWorkers = request.kind === "panel" || request.kind === "panels" || (request.kind === "section" && request.section === "parked-write");
@@ -192,9 +232,11 @@ export async function requestRunRead(
     binding.revision++;
   }
   const parsed = RunReadRequestSchema.parse(request);
+  markRunReadPhase(signal, "lane");
   const response = await binding.lanes.read(binding.definition, parsed, {
     ...readOptions(runReadSlot(parsed), signal, tab), processFacts: { revision: binding.revision, facts },
   });
+  markRunReadPhase(signal, "finish");
   const reply = LaneReplySchema.parse(JSON.parse(response.body));
   switch (reply.state) {
     case "served": return reply.body;

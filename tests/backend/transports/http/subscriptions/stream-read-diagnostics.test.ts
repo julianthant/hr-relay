@@ -38,3 +38,21 @@ it("keeps the logging fault readable with its related correlation ID", () => {
     assert.equal(record.payload.event.code, "LOGGING_UNAVAILABLE");
   } finally { rmSync(stateRoot, { recursive: true, force: true }); }
 });
+
+it("records where a timed-out read spent its time beside its cause", async () => {
+  const writes: unknown[] = [];
+  const settled = Promise.withResolvers<void>();
+  recordReadFailure({
+    writer: { emit(event) {
+      writes.push(event);
+      if (writes.length === 2) settled.resolve();
+      return Promise.resolve();
+    } },
+    onLoggingFault: () => { settled.reject(new Error("logging fault")); },
+  }, { area: "run-panel", fallback: "ROW_READ_DEADLINE_EXCEEDED", phases: "in lane: prepare=12ms log-batch=0ms lane=4988ms finish=0ms" });
+
+  await settled.promise;
+  const cause = writes.find(write => typeof write === "object" && write !== null && Reflect.get(write, "reason") === "row-read-cause");
+  assert.equal(Reflect.get(Object(cause), "code"), "ROW_READ_DEADLINE_EXCEEDED");
+  assert.equal(Reflect.get(Object(cause), "message"), "in lane: prepare=12ms log-batch=0ms lane=4988ms finish=0ms");
+});
