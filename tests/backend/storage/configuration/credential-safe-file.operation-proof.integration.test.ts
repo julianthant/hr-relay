@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { it } from "vitest";
-import { withOperationProof, withPrivateFileLock } from "../../../../src/backend/storage/configuration/credential-safe-file.js";
+import { revalidateOperationProof, withOperationProof, withPrivateFileLock } from "../../../../src/backend/storage/configuration/credential-safe-file.js";
 import { createBoundProfileFixture, withOfflineMaintenance } from "../../../support/helpers/admission-fixture.js";
 
 it("refuses a private lock swapped while held inside one operation proof that spans awaits", async () => {
@@ -41,6 +41,7 @@ it("refuses a stopped profile check after the profile registry changes inside on
           renameSync(join(fixture.machine.stateRoot, "machine", ".profiles.swap"), registry);
           await nextTurn();
           assert.throws(() => repair.assertLive(), /profile-registry-continuity-mismatch/u);
+          assert.throws(() => revalidateOperationProof(), /profile-registry-observation-changed/u);
         });
       } finally {
         writeFileSync(registry, original, { mode: 0o600 });

@@ -7,7 +7,7 @@ import { createNativeBrowserProbe } from "../../../src/backend/runtime/browser/n
 import { createProfileBrowserClosure } from "../../../src/backend/storage/browser-root-closure.js";
 import { BrowserRootsSchema } from "../../../src/backend/storage/browser-root-contract.js";
 import { createBrowserRoots, type BrowserRootLaunchInput } from "../../../src/backend/storage/browser-roots.js";
-import { hasUnprovedSourceClosure } from "../../../src/backend/storage/source-closure.js";
+import { AuthoritySourceClosureUnprovedError, hasUnprovedSourceClosure } from "../../../src/backend/storage/source-closure.js";
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { testAdmittedWorker } from "../../support/fixtures/run-lifecycle-fixtures.js";
@@ -106,8 +106,8 @@ it("refuses a root replaced by a symbolic link after its closure was proved", as
 });
 
 it.each([
-  ["a later root is replaced by a symbolic link", 1, (roots: Roots) => replaceWithLink(roots.directories[1] ?? "")],
-  ["another writer changes a later root's row", 1, (roots: Roots) => {
+  ["a later root is replaced by a symbolic link", 1, "AuthoritySourceClosureUnprovedError", (roots: Roots) => replaceWithLink(roots.directories[1] ?? "")],
+  ["another writer changes a later root's row", 1, "AuthoritySourceClosureUnprovedError", (roots: Roots) => {
     const document = BrowserRootsSchema.parse(JSON.parse(readFileSync(roots.registry, "utf8")));
     const changed = document.roots.map((row, index) => index === 1 && row.native !== undefined ? { ...row, native: { ...row.native, launchId: randomUUID() } } : row);
     assert.notDeepEqual(changed, document.roots);
@@ -115,23 +115,24 @@ it.each([
     renameSync(`${roots.registry}.swap`, roots.registry);
     return () => {};
   }],
-  ["the first root's browser probe fails", 0, (): () => void => { throw new Error("fixture browser launch failed"); }],
-] as const)("refuses the whole batch and keeps native custody when %s", async (_change, launches, change) => {
+  ["the first root's browser probe fails", 0, "NativeBrowserClosureUnprovedError", (): () => void => { throw new Error("fixture browser launch failed"); }],
+] as const)("refuses the whole batch, keeps native custody and holds maintenance and the fixture when %s", async (_change, launches, name, change) => {
   const roots = await closedRoots(2);
-  let restore: () => void = () => {}, checked = false;
-  const retained = (error: unknown) => { if (!hasUnprovedSourceClosure(error)) throw error; };
+  let restore: () => void = () => {}, refusal: unknown;
+  const heldByRefusal = (error: unknown) => refusal !== undefined
+    && (error === refusal || error instanceof AuthoritySourceClosureUnprovedError && error.errors.length === 1 && error.errors[0] === refusal);
   try {
-    await withOfflineMaintenance(roots.bound.machine, async () => {
+    await assert.rejects(withOfflineMaintenance(roots.bound.machine, async () => {
       roots.beforeLaunch(async () => { roots.beforeLaunch(async () => undefined); restore = change(roots); });
-      await assert.rejects(roots.probeClosed(), hasUnprovedSourceClosure);
+      const outcome: unknown = await roots.probeClosed().then(() => undefined, (error: unknown) => error);
+      assert.ok(outcome instanceof Error && outcome.name === name && hasUnprovedSourceClosure(outcome));
       assert.equal(roots.native.launches().length, launches);
-      assert.ok(roots.rows().some(row => row.native !== undefined));
-      checked = true;
-    }).then(undefined, retained);
-    assert.equal(checked, true);
+      assert.ok(roots.rows().every(row => row.native?.phase === "probing"));
+      refusal = outcome;
+    }), heldByRefusal);
   } finally {
     restore();
-    await roots.bound.close().then(undefined, retained);
+    await assert.rejects(roots.bound.close(), (error: unknown) => refusal !== undefined && error === refusal);
     rmSync(roots.bound.workspace, { recursive: true, force: true });
   }
 });
