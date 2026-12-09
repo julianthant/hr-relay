@@ -100,9 +100,10 @@ async function prepareDashboardHistory(connection: DashboardHistoryConnection): 
   const reader = await connection.openObservedReader("dashboard-history", digestProof(connection.startupProof()));
   try { connection.admission().assertProfileRuntime(); }
   catch (error) { reader.database.close(); throw error; }
-  if (connection.state.reader === undefined) return attachDashboardHistory(connection, reader, archive);
+  const attached = connection.state.reader;
+  if (attached === undefined) return attachDashboardHistory(connection, reader, archive);
   reader.database.close();
-  return connection.state.reader;
+  return attached;
 }
 
 function assertLaneArchive(archive: ReadLaneArchive): void {

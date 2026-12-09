@@ -28,7 +28,7 @@ function startupCopy(database: DatabaseSync): object | undefined {
   return database.isTransaction ? readonlyAuthorityImage(database)?.copy : undefined;
 }
 
-function serializedImage(database: DatabaseSync): Uint8Array | undefined {
+function serializedImage(database: DatabaseSync): ReturnType<DatabaseSync["serialize"]> | undefined {
   const pages = PageCountRowSchema.parse(database.prepare("PRAGMA page_count").get()).page_count;
   const size = z.strictObject({ page_size: z.number().int().positive() }).parse(database.prepare("PRAGMA page_size").get()).page_size;
   return pages * size > STARTUP_IMAGE_LIMIT_BYTES ? undefined : database.serialize();
