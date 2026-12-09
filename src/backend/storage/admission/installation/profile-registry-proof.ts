@@ -83,6 +83,7 @@ class RegistryReadProof {
   #dashboardProof: DashboardProof | undefined;
   #dashboardProofEpoch = 0;
   #kept: KeptRegistry | undefined;
+  #custodyUnchanged: (() => boolean) | undefined;
 
   constructor(readonly ports: RegistryProofPorts) {
     this.#dashboardProofKey = profileRegistryProofKey(ports.control, ports.resolvedLocator);
@@ -93,6 +94,7 @@ class RegistryReadProof {
     dropProfileRegistryProof(control, locator);
     this.#dashboardProof = undefined;
     this.#kept = undefined;
+    this.#custodyUnchanged = undefined;
     this.#dashboardProofEpoch += 1;
   };
 
@@ -100,6 +102,7 @@ class RegistryReadProof {
     const { control, resolvedLocator: locator } = this.ports;
     this.#dashboardProof = undefined;
     this.#kept = undefined;
+    this.#custodyUnchanged = undefined;
     dropProfileRegistryProof(control, locator);
   };
 
@@ -139,14 +142,18 @@ class RegistryReadProof {
     const { control, workspace, resolvedLocator: locator, assertHeld, stoppedControlForward } = this.ports;
     assertHeld();
     if (stoppedControlForward() || hasDefaultLayoutSource(workspace)) return undefined;
-    this.#kept = undefined;
-    dropProfileRegistryProof(control, locator);
-    const unchanged = observeDashboardReadCustody(control, locator, path);
-    if (unchanged === undefined) return undefined;
-    return () => {
+    const previous = this.#custodyUnchanged;
+    const sampled = observeDashboardReadCustody(control, locator, path);
+    const unchanged = sampled === undefined ? undefined : (): boolean => {
       assertHeld();
-      return !hasDefaultLayoutSource(workspace) && unchanged();
+      return !hasDefaultLayoutSource(workspace) && sampled();
     };
+    if (previous?.() !== true || unchanged === undefined) {
+      this.#kept = undefined;
+      dropProfileRegistryProof(control, locator);
+    }
+    this.#custodyUnchanged = unchanged;
+    return unchanged;
   };
 
   #keptRegistry(): ProfileRegistryDocument | undefined {
