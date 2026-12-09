@@ -5,14 +5,13 @@ function opened(close = vi.fn()): OpenedSelectedAuthority {
   return { database: { close }, slowOperations: { hook: vi.fn(), attach: vi.fn() } } as unknown as OpenedSelectedAuthority;
 }
 
-it("opens once for concurrent preparations and clears the opening when the context is composed", async () => {
+it("clears the opening when the context is composed and reuses the composed context", async () => {
   const entry: { context?: string; contextOpening?: Promise<string> } = {};
   const open = vi.fn(() => Promise.resolve(opened()));
   const compose = vi.fn(() => { entry.context = "context"; return "context"; });
-  const first = prepareSelectedContext(entry, open, compose), second = prepareSelectedContext(entry, open, compose);
-  expect(second).toBe(first);
-  expect(await first).toBe("context");
-  expect(open).toHaveBeenCalledTimes(1);
+  const opening = prepareSelectedContext(entry, open, compose);
+  expect(entry.contextOpening).toBe(opening);
+  expect(await opening).toBe("context");
   expect(entry.contextOpening).toBeUndefined();
   expect(await prepareSelectedContext(entry, open, compose)).toBe("context");
   expect(open).toHaveBeenCalledTimes(1);

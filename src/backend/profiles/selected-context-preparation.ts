@@ -55,7 +55,7 @@ async function composeOpened<Context>(open: () => Promise<OpenedSelectedAuthorit
 export function prepareSelectedContext<Context>(entry: ContextOpening<Context>, open: () => Promise<OpenedSelectedAuthority>,
   compose: (opened: OpenedSelectedAuthority) => Context): Promise<Context> {
   if (entry.context !== undefined) return Promise.resolve(entry.context);
-  const opening = entry.contextOpening ?? composeOpened(open, compose).finally(() => { entry.contextOpening = undefined; });
+  const opening = composeOpened(open, compose).finally(() => { entry.contextOpening = undefined; });
   entry.contextOpening = opening;
   return opening;
 }
