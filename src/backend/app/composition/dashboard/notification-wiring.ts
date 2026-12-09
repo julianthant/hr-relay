@@ -15,11 +15,11 @@ import type { AuthorityDatabase } from "../../../storage/sqlite/authority-databa
 import { defineLaneRead, type DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
 import { READABLE_WORKFLOW_MODULES } from "../../registries/workflow-registry.js";
 import type { createDashboardApp } from "../../../transports/http/routes/api.js";
-import type { prepareDashboardRuntime } from "./runtime-resources.js";
+import type { DashboardRuntimeResources } from "./runtime-resources.js";
 import type { composeShell } from "./shell.js";
 import { AuthoritySnapshotChangedError } from "../../../storage/sqlite/authority-errors.js";
 
-type NotificationWiringInput = Pick<ReturnType<typeof prepareDashboardRuntime>, "database" | "clock" | "lifecycle"> & { descriptors: typeof notificationDescriptors };
+type NotificationWiringInput = Pick<DashboardRuntimeResources, "database" | "clock" | "lifecycle"> & { descriptors: typeof notificationDescriptors };
 const RUN_EVIDENCE = ["runs", "deleted_runs", "run_checkpoints", "run_receipts", "gate_results", "run_state_facts"] as const;
 const SHARED_ROW_EVIDENCE = ["notification_states", "commands", "command_audits"] as const;
 const LIST_SOURCES = ["notifications", ...SHARED_ROW_EVIDENCE, ...RUN_EVIDENCE] as const;
@@ -96,7 +96,7 @@ function createProjectionDependencies({ database, lifecycle, descriptors }: Noti
   };
 }
 
-export function composeNotificationPublications(input: NotificationWiringInput & Pick<ReturnType<typeof prepareDashboardRuntime>, "notificationInbox">
+export function composeNotificationPublications(input: NotificationWiringInput & Pick<DashboardRuntimeResources, "notificationInbox">
   & { target: ReturnType<typeof composeNotificationRoutes>["target"] }): NonNullable<Parameters<typeof composeShell>[0]["notificationPublications"]> {
   const { database, clock, notificationInbox, target } = input;
   const projectionDependencies = createProjectionDependencies(input);
@@ -199,7 +199,7 @@ const notificationLaneRead = defineLaneRead(import.meta.url, "notifications", {
 type NotificationRoutes = NonNullable<Parameters<typeof createDashboardApp>[0]["notifications"]>;
 type NotificationListSource = NonNullable<Parameters<typeof composeShell>[0]["notificationList"]>;
 
-export function composeNotificationRoutes(input: NotificationWiringInput & Pick<ReturnType<typeof prepareDashboardRuntime>, "assertCurrent" | "notificationObserver"> & {
+export function composeNotificationRoutes(input: NotificationWiringInput & Pick<DashboardRuntimeResources, "assertCurrent" | "notificationObserver"> & {
   notificationTarget: ReturnType<typeof createNotificationTargetQuery>;
   notificationReads?: ReturnType<typeof composeNotificationReads>;
   readLanes?: Pick<DashboardReadLanes, "read">;

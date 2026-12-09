@@ -4,6 +4,7 @@ import type { EvidenceSchemaConversion } from "../../../../models/storage/eviden
 import { RunCheckpointRecordSchema } from "../../../../models/workflow/checkpoint.js";
 import { GateResultRecordSchema } from "../../../../models/workflow/gates.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
+import { sha256Hex } from "../../../../rules/validation/sha256.js";
 import { DelegationManifestSchema } from "../../../../rules/workflow/dependencies.js";
 import { WriteIntentRecordSchema } from "../../../../rules/write-safety/write-safety.js";
 import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
@@ -15,10 +16,19 @@ import { nativeOrdinaryRecordFromRow } from "../native-record-row.js";
 import { withAuthorityDatabaseReadOnly } from "../readonly-authority-snapshot.js";
 import { runRecordFromRow } from "../run-record-row.js";
 
-export function inspectEvidenceSchemaUpgrade(admission: RuntimeAdmission, descriptors: readonly AnyWorkflowDescriptor[]) {
+type ReadDatabase = Parameters<Parameters<typeof withAuthorityDatabaseReadOnly>[2]>[0];
+type ProvedPlans = Readonly<{ proved(database: ReadDatabase, descriptors: string): boolean; note(database: ReadDatabase, descriptors: string): void }>;
+
+export function inspectEvidenceSchemaUpgrade(admission: RuntimeAdmission, descriptors: readonly AnyWorkflowDescriptor[], plans?: ProvedPlans) {
   admission.upgrade.assertStoppedProtectedSettingsUpgrade();
   return withAuthorityDatabaseReadOnly(admission, join(admission.stateRoot, "state.db"), database => {
     const inspection = inspectNativeAuthority(database);
+    const descriptorSet = sha256Hex(canonicalJsonStringify(descriptors.map(descriptor => [descriptor.id, descriptor.contractFingerprint]).toSorted()));
+    if (plans?.proved(database, descriptorSet) === true) {
+      const proved = verifiedEvidenceSchemaRecords(database, admission, { installationId: inspection.installationId, profileId: inspection.profileId });
+      const none: EvidenceSchemaConversion[] = [];
+      return { inspection, records: [...proved.values()], pending: none };
+    }
     const plan = collectEvidenceSchemaAdmissions({ descriptors,
       runs: database.prepare("SELECT * FROM runs ORDER BY id").all().map(runRecordFromRow),
       writes: database.prepare("SELECT * FROM write_intents ORDER BY id").all().map(row => WriteIntentRecordSchema.parse(nativeOrdinaryRecordFromRow("write_intents", row))),
@@ -40,6 +50,7 @@ export function inspectEvidenceSchemaUpgrade(admission: RuntimeAdmission, descri
       pending.push({ id: "profile-name-domain", ...binding, admissions: [...plan.admissions] });
     if (!recorded("retired-input-generation", plan.retirements, conversion => conversion.id === "retired-input-generation" ? conversion.retirements : []))
       pending.push({ id: "retired-input-generation", ...binding, retirements: [...plan.retirements] });
-    return { inspection, admissions: plan.admissions, retirements: plan.retirements, records: [...records.values()], pending };
+    if (pending.length === 0) plans?.note(database, descriptorSet);
+    return { inspection, records: [...records.values()], pending };
   });
 }
