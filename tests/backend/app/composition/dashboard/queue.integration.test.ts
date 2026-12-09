@@ -71,7 +71,8 @@ it("builds today's Queue day in the lane's prebuild so the first read reuses it"
   cleanups.push(() => lane.admission.release());
   const opened = openReadLane(lane, 250);
   cleanups.push(() => opened.native.close());
-  const context = { start: lane.start, native: opened.native, history: opened.history, nowMs: f.clock.nowMs(),
+  const nowMs = Date.parse(f.run.envelope.enqueuedAt);
+  const context = { start: lane.start, native: opened.native, history: opened.history, nowMs,
     logs: readLaneLogSources(lane.start, 250, resource => { cleanups.push(() => resource.close()); }),
     processFacts: { workers: [], startupPending: [] }, retain() {}, snapshotAt() {} };
   const { dashboard } = opened.history;
@@ -83,7 +84,7 @@ it("builds today's Queue day in the lane's prebuild so the first read reuses it"
   opened.history.withAuthorityReadSnapshot(() => { queueDayRead.prebuild?.(context); });
   const prebuilt = counted;
   assert.ok(prebuilt > 0, "the prebuild built the day");
-  const day = searchPartitionDay(new Date(f.clock.nowMs()));
+  const day = searchPartitionDay(new Date(nowMs));
   const result = opened.history.withAuthorityReadSnapshot(() => queueDayRead.run(context, queueDayRead.args.parse({ day })));
   assert.equal(counted, prebuilt, "the first read reused the prebuilt day");
   assert.ok(result.d.queueSurfaces.some(row => row.runId === f.run.envelope.runId));
