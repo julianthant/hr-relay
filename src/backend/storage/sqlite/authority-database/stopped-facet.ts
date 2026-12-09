@@ -3,7 +3,7 @@ import { inspectPreservedRecoveryEvidenceReadOnly, inspectTimelineReadOnly } fro
 import { checkpointsFor } from "./startup-checkpoints.js";
 import { convertEvidenceSchemas } from "./evidence-schema-conversion.js";
 import { inspectEvidenceSchemaUpgrade } from "./evidence-schema-inspection.js";
-import { classifyStartupFailure, inspectRegisteredPersonAtStartup, repairMissingRunSearchProjection } from "./registered-person-startup.js";
+import { classifyStartupFailure, inspectRegisteredPersonAtStartup, issueShutdownStartupReceipt, removeShutdownStartupReceipt, repairMissingRunSearchProjection } from "./registered-person-startup.js";
 import { compactStopped, consumeStartupLogoutConversion, inspectStoppedUpgrade, prepareStartupLogoutConversion, reclaimStoppedDiagnostics, upgradeStopped } from "./stopped-upgrades.js";
 import { readFlatArchiveInventory } from "./flat-archive-inventory.js";
 import { cancelQueuedRunsNative6, readFlatQueuedRunCancellation } from "./flat-queued-run-cancellation.js";
@@ -167,6 +167,8 @@ export function bindStoppedFacet(opened: OpenedStoppedAuthority) {
     classifyStartupFailure: stoppedClassifyStartupFailure,
     repairMissingRunSearchProjection: stoppedRepairMissingRunSearchProjection,
     inspectRegisteredPersonAtStartup: stoppedInspectRegisteredPersonAtStartup,
+    removeShutdownStartupReceipt,
+    issueShutdownStartupReceipt,
     prepareStartupLogoutConversion: (...args: WithoutFirst<typeof prepareBoundStartupLogout>): ReturnType<typeof prepareBoundStartupLogout> => prepareBoundStartupLogout((...call) => stopped.convertStartupUpgradeLogout(...call), ...args),
     consumeStartupLogoutConversion: (...args: WithoutFirst<typeof consumeBoundStartupLogout>): ReturnType<typeof consumeBoundStartupLogout> => consumeBoundStartupLogout((...call) => stopped.convertStartupUpgradeLogout(...call), ...args),
     inspectEvidenceSchemaUpgrade: stoppedInspectEvidenceSchemaUpgrade,

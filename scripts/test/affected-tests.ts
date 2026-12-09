@@ -4,6 +4,7 @@ import { join, posix } from "node:path";
 import ts from "typescript";
 import { z } from "zod";
 import { NATIVE_FILES, SERIAL_FILES, SERIAL_STORAGE_FILES } from "./ci-files.js";
+import { addPathReferences, pathReferenceLiterals } from "./path-references.js";
 import { isDirectExecution } from "./scope-files.js";
 import { treeExclusions } from "./tree-exclusions.js";
 
@@ -167,6 +168,7 @@ export function planMergeDelta(root: string, base: string, head: string): string
 export function createAffectedTestsPlanner(root: string, excludedTests: ReadonlySet<string> = defaultExcluded): (base: string, head: string, limit?: number) => AffectedTestsPlan {
   const durations = readDurations(root);
   const parsedBlobs = new Map<string, readonly string[]>();
+  const parsedReferences = new Map<string, readonly string[]>();
   const git = (args: string[], input?: string) =>
     execFileSync("git", args, { cwd: root, input, maxBuffer: 128 * 1024 * 1024 });
   const commit = (ref: string) =>
@@ -196,7 +198,9 @@ export function createAffectedTestsPlanner(root: string, excludedTests: Readonly
       const header = data.toString("utf8", start, newline).match(/^(\S+) blob (\d+)$/u);
       const end = newline + 1 + Number(header?.[2]);
       if (header?.[1] !== blob || data[end] !== 10) throw new Error(`Invalid Git blob response for ${path}`);
-      parsedBlobs.set(key, runtimeSpecifiers(path, data.toString("utf8", newline + 1, end)));
+      const text = data.toString("utf8", newline + 1, end);
+      parsedBlobs.set(key, runtimeSpecifiers(path, text));
+      parsedReferences.set(key, pathReferenceLiterals(text));
       start = end + 1;
     }
   }
@@ -232,6 +236,7 @@ export function createAffectedTestsPlanner(root: string, excludedTests: Readonly
         else result.set(dependency, [file]);
       }
     }
+    addPathReferences(result, files, file => parsedReferences.get(files.get(file) + posix.extname(file)) ?? []);
     return result;
   }
 

@@ -1,10 +1,25 @@
 import { randomUUID } from "node:crypto";
+import { AuthorityTableNameSchema } from "../../../models/config/authority.js";
 import { ApplicationLifecycleSchema } from "../../../models/dashboard/application-lifecycle.js";
 import { runClaim } from "../../../models/run/record.js";
 import { applicationStateOf } from "../../../rules/runs/run-interrupt.js";
 import { ApplicationAdmissionRefusedError } from "../../storage/sqlite/run-store-contracts.js";
 import { readApplicationLifecycleFacts, type ApplicationLifecycleFacts } from "./application-lifecycle-facts.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
+
+const FACT_TABLES = Object.freeze(AuthorityTableNameSchema.options.filter(table => table !== "notification_states"));
+
+type ChangeKey = ReturnType<AuthorityDatabase["changeKey"]>;
+type CachedFacts = Readonly<{ key: ChangeKey; position: ReturnType<AuthorityDatabase["changes"]["capturedChangeKey"]>; facts: ApplicationLifecycleFacts }>;
+
+const sameKey = (a: ChangeKey, b: ChangeKey) =>
+  a.authorityGeneration === b.authorityGeneration && a.dataVersion === b.dataVersion && a.totalChanges === b.totalChanges;
+
+function onlyHealthWritten(database: AuthorityDatabase, cached: CachedFacts): boolean {
+  const position = database.changes.capturedChangeKey();
+  return cached.position.schemaCookie === position.schemaCookie
+    && position.changeLogSeq > cached.position.changeLogSeq && database.changes.readChangeInterval(cached.position.changeLogSeq, FACT_TABLES).clear;
+}
 
 export interface ApplicationUpdateHost {
   pending(): boolean;
@@ -20,12 +35,18 @@ export function createApplicationLifecycle(input: Readonly<{
 }>) {
   let quitting = false;
   let scheduled: ReturnType<typeof setTimeout> | undefined;
-  let cached: Readonly<{ key: string; facts: ApplicationLifecycleFacts }> | undefined;
+  let cached: CachedFacts | undefined;
   const factsAt = (reuse: boolean) => {
-    const key = JSON.stringify(input.database.changeKey());
-    if (reuse && cached?.key === key) return cached.facts;
+    const key = input.database.changeKey();
+    if (reuse && cached !== undefined) {
+      if (sameKey(cached.key, key)) return cached.facts;
+      if (onlyHealthWritten(input.database, cached)) {
+        cached = { key, position: input.database.changes.capturedChangeKey(), facts: cached.facts };
+        return cached.facts;
+      }
+    }
     const facts = readApplicationLifecycleFacts(input.database);
-    cached = { key, facts };
+    cached = { key, position: input.database.changes.capturedChangeKey(), facts };
     return facts;
   };
   const snapshotOf = (reuse: boolean) => input.database.withAuthorityReadSnapshot(() => {

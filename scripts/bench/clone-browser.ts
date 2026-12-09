@@ -70,10 +70,11 @@ async function openBenchmarkBrowser({ workspace, origin, profileId, signal }: {
 
 export async function withBenchBrowser<T>(input: {
   workspace: string; checkout: string; profileId: string; signal: AbortSignal; retainClone: () => void; probeSocket?: string;
+  serveEntry?: string;
 }, use: (session: BenchBrowserSession) => Promise<T>): Promise<T> {
-  const { workspace, checkout, profileId, signal, retainClone, probeSocket } = input;
+  const { workspace, checkout, profileId, signal, retainClone, probeSocket, serveEntry = "idle-three-tab.ts" } = input;
   signal.throwIfAborted();
-  const child = fork(join(checkout, "scripts", "bench", "idle-three-tab.ts"),
+  const child = fork(join(checkout, "scripts", "bench", serveEntry),
     ["--serve-clone", workspace, ...(probeSocket === undefined ? [] : [probeSocket])], {
       cwd: checkout, execArgv: ["--import", "tsx"],
       env: { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: "development", [DISPOSABLE_PROFILE_WORKSPACE_ENV]: workspace },
