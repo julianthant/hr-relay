@@ -150,7 +150,7 @@ it("replays a held READY saved person's pending backup once the profile becomes 
       runs: [], writeIntents: [], duoLeases: [], exclusiveSessionLeases: [], pendingArtifacts: [], upgrades: [], artifactReferences: [],
     });
     const removedReceipts = vi.spyOn(AuthorityDatabase.stopped, "removeShutdownStartupReceipt").mockReturnValue(undefined);
-    const issuedReceipts = vi.spyOn(AuthorityDatabase.stopped, "issueShutdownStartupReceipt").mockReturnValue(true);
+    const issuedReceipts = vi.spyOn(AuthorityDatabase.stopped, "issueShutdownStartupReceipt").mockReturnValue(undefined);
     const { backupRegisteredPeopleAtCleanShutdown } = createShutdownBackupLaunch({
       withStoppedMachineStorage: (_workspace, _lifetime, work) => {
         // @ts-expect-error The unit test substitutes stopped storage and native backup verification.

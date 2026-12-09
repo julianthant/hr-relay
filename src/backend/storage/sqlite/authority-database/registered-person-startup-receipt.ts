@@ -86,28 +86,26 @@ export function readStartupReceipt(owner: ReceiptOwner, image: ExactImage): Rece
   }
 }
 
-export function removeStartupReceipt(owner: Pick<ReceiptOwner, "machine" | "databasePath">): void {
+function removeStartupReceipt(owner: Pick<ReceiptOwner, "machine" | "databasePath">): void {
   const path = receiptPath(owner);
   rmSync(path, { force: true });
   fsyncPath(dirname(path));
 }
 
-export function writeStartupReceipt(owner: ReceiptOwner, image: ExactImage, inspection: AuthorityCopyInspection): boolean {
+export function writeStartupReceipt(owner: ReceiptOwner, image: ExactImage, inspection: AuthorityCopyInspection): void {
   const path = receiptPath(owner);
-  if (!matchingProfile(owner, inspection)) return false;
+  if (!matchingProfile(owner, inspection)) return;
   const stage = join(dirname(path), `.startup-inspection-${randomUUID()}.tmp`);
   try {
     const receipt = ReceiptSchema.parse({ version: 1, operationVersion: 1, ...imageBinding(owner, image), inspection });
     const mac = receiptMac(owner, receipt);
-    if (mac === undefined) return false;
+    if (mac === undefined) return;
     writePrivateStage(stage, Buffer.from(`${JSON.stringify({ receipt, mac: mac.toString("hex") })}\n`));
     replacePrivateFile(stage, receiptPath(owner));
     fsyncPath(dirname(path));
-    return true;
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) throw error;
     rmSync(stage, { force: true });
-    return false;
   }
 }
 
@@ -122,13 +120,13 @@ export function removeShutdownStartupReceipt(machine: RuntimeAdmission, profileI
   removeStartupReceipt({ machine, databasePath: shutdownDatabasePath(machine, profileId) });
 }
 
-export function issueShutdownStartupReceipt(machine: RuntimeAdmission, profileId: string, build: string): boolean {
+export function issueShutdownStartupReceipt(machine: RuntimeAdmission, profileId: string, build: string): void {
   const databasePath = shutdownDatabasePath(machine, profileId);
   const scope = upgradeInspections.getStore();
   const verified = scope?.active ? scope.images.get(databasePath) : undefined;
-  if (verified?.kind !== "snapshot" || verified.digest === undefined) return false;
+  if (verified?.kind !== "snapshot" || verified.digest === undefined) return;
   const observed = readStartupFile(databasePath);
-  if (observed.state !== "observed") return false;
-  return writeStartupReceipt({ machine, databasePath, profileId, build }, { file: observed.file, digest: verified.digest },
+  if (observed.state !== "observed") return;
+  writeStartupReceipt({ machine, databasePath, profileId, build }, { file: observed.file, digest: verified.digest },
     AuthorityCopyInspectionSchema.parse(verified.inspection));
 }
