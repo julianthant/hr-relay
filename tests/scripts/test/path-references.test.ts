@@ -26,9 +26,9 @@ it("resolves every fixture path reference in the tracked files, including relati
   for (const { file, target } of siblings) expect(importers.get(target)).toContain(file);
 });
 
-const parent = "tests/support/processes/relay-launcher-parent.ts";
-const child = "tests/support/processes/relay-drain-child.ts";
-const urlParent = 'const entry = new URL("./relay-drain-child.ts", import.meta.url);';
+const parent = "tests/support/processes/sibling-parent-fixture.ts";
+const child = "tests/support/processes/sibling-child-fixture.ts";
+const urlParent = 'const entry = new URL("./sibling-child-fixture.ts", import.meta.url);';
 
 it("links a fixture that starts a sibling fixture by URL to the parent fixture", () => {
   const importers = new Map<string, string[]>();
@@ -43,7 +43,7 @@ it.each([parent, "tests/support/helpers/launcher.ts"])("fails the planner with t
 });
 
 it("ignores URL literals that are directories or not relative to import.meta.url", () => {
-  expect(pathReferenceLiterals('new URL("../../..", import.meta.url); new URL("./a.ts", base);')).toEqual([]);
+  expect(pathReferenceLiterals('new URL("../../..", import.meta.url); new URL("./a.mjs", base);')).toEqual([]);
 });
 
 it("links a helper that starts a src module by a .js URL to the .ts source and ignores an absent src target", () => {
