@@ -9,6 +9,7 @@ import { BUILD_ID_MANIFEST, bundleBuildManifest } from "../../src/backend/runtim
 import { prepareWindowsObserverPolicy } from "./windows-observer-policy.js";
 import { Server } from "node:net";
 import { z } from "zod";
+import type { AnyWorkflowDefinition } from "../../src/workflow-kit/workflow-definition.js";
 import { bindLauncherLock, closeServer, holdsLauncherBind, profileLauncherPort } from "../dev/launcher-bind.js";
 import { currentGeneration, GENERATION_NAME, pinnedGenerations, pointedGeneration, withOutputLock, writePin } from "./output-lock.js";
 
@@ -51,6 +52,21 @@ const entryStub = (outdir: string, name: string, packaged: boolean) => [
   `await import("./app/${name}.js");`, "",
 ].join("\n");
 
+export async function registeredWorkflowFingerprints(
+  registrations?: readonly Readonly<{ definition: AnyWorkflowDefinition }>[],
+): Promise<Readonly<Record<string, string>>> {
+  const [{ WORKFLOW_REGISTRATIONS }, { compileWorkflow }] = await Promise.all([
+    import("../../src/workflows/registry.js"), import("../../src/workflow-kit/workflow-definition.js"),
+  ]);
+  const table = new Map<string, string>();
+  for (const { definition } of registrations ?? WORKFLOW_REGISTRATIONS) {
+    const id = String(definition.id);
+    if (table.has(id)) throw new Error(`relay-workflow-fingerprint-duplicate: ${id}`);
+    table.set(id, compileWorkflow(definition).descriptor.contractFingerprint);
+  }
+  return Object.freeze(Object.fromEntries([...table].sort(([left], [right]) => left < right ? -1 : 1)));
+}
+
 export type SourcePatch = (url: string, source: string) => string;
 
 function physical(path: string): string {
@@ -89,6 +105,7 @@ async function publishBundles(outdir: string, { entries = BACKEND_ENTRIES, patch
     keepNames: true, minifySyntax: true, logLevel: "warning", write: false,
     define: {
       RELAY_BACKEND_BUNDLE: "true",
+      RELAY_WORKFLOW_FINGERPRINTS: JSON.stringify(await registeredWorkflowFingerprints()),
       ...(packagedRoot === undefined ? {} : {
         RELAY_PACKAGED_FAST_DUO_DIGESTS: JSON.stringify(packagedFastDuoDigests(join(packagedRoot, "fast-duo"))),
       }),
@@ -100,7 +117,7 @@ async function publishBundles(outdir: string, { entries = BACKEND_ENTRIES, patch
     ...result.outputFiles.map(file => [relative(placeholder, file.path).split(sep).join("/"), file.contents] as const),
     ...Object.keys(entries).map(name => [`${name}.js`, Buffer.from(entryStub(placeholder, name, packagedRoot !== undefined))] as const),
   ]);
-  const outputs = new Map<string, Uint8Array>([...bundled, [BUILD_ID_MANIFEST, Buffer.from(bundleBuildManifest(packagedRoot ?? ROOT, bundled))] as const]
+  const outputs = new Map<string, Uint8Array>([...bundled, [BUILD_ID_MANIFEST, Buffer.from(bundleBuildManifest(ROOT, bundled))] as const]
     .sort(([left], [right]) => left < right ? -1 : 1));
   const hash = createHash("sha256");
   for (const [name, contents] of outputs) hash.update(`${name}\0${createHash("sha256").update(contents).digest("hex")}\n`);

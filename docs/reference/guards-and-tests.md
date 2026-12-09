@@ -18,6 +18,11 @@ hashes, the entry graph, and each task contract's id, effect and schema hashes. 
 derives a checkpoint's `implFingerprint` the same way. No file is generated and no source is read, so
 compilation stays browser-safe, and shared code edits never invalidate Retry, Recover or claims.
 
+The bundled backend does not hash at startup. `scripts/build/backend.ts` compiles every registered workflow while it
+builds and passes the `{ workflowId: fingerprint }` table to the bundle as the `RELAY_WORKFLOW_FINGERPRINTS` define.
+`composeRegisteredWorkflow` passes each entry to `compileWorkflow` as its precomputed identity, and refuses a
+registered workflow the table lacks. Source runs and the browser have no table and compute the fingerprint live.
+
 The app build id (`src/backend/runtime/build-id.ts`) hashes the worker-runnable source under `src/backend`,
 `src/workflow-kit`, `src/workflows`, `src/models`, `src/rules` and `src/cli.ts`, the `package-lock.json`
 entries those files load (ordinary, optional and peer dependencies with nested resolution, every recorded

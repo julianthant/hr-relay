@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, it } from "vitest";
 import { createServer } from "node:net";
 import { BACKEND_BUILD_DIR, BACKEND_ENTRIES } from "../../../src/backend/app/host/backend-entry.js";
-import { buildBackend, buildRelay } from "../../../scripts/build/backend.js";
+import { buildBackend, buildRelay, registeredWorkflowFingerprints } from "../../../scripts/build/backend.js";
 import { BUILD_ID_MANIFEST, bundleBuildManifest, computeBuildId } from "../../../src/backend/runtime/build-id.js";
 import { publishedGeneration } from "../../../scripts/dev/relay-start.js";
 import { pinnedGenerations, pointedGeneration, startPinned, writePin } from "../../../scripts/build/output-lock.js";
@@ -343,6 +343,25 @@ it("selects, starts and pins a sidecar's generation under the lock while another
     sidecar?.child.kill();
     rmSync(target, { recursive: true, force: true });
   }
+});
+
+it("composes the bundled workflow registry from build-time fingerprints without hashing a contract", { timeout: 120_000 }, async () => {
+  const target = mkdtempSync(join(cache, "relay-workflow-fingerprints-"));
+  try {
+    const generation = join(target, await buildBackend(target, { "workflow-registry": "src/backend/app/registries/workflow-registry.ts" },
+      (url, source) => url.endsWith("/src/workflow-kit/fingerprints.ts")
+        ? source.replace("export function workflowContractFingerprint(", 'export function workflowContractFingerprint(..._unused: unknown[]): never { throw new Error("relay-fixture-live-fingerprint"); }\nfunction liveContractFingerprint(')
+        : source));
+    const registry = pathToFileURL(join(generation, "app", "workflow-registry.js")).href;
+    const loaded = spawnSync(process.execPath, ["--input-type=module", "--eval",
+      `const { DESCRIPTORS } = await import(${JSON.stringify(registry)}); process.stdout.write(JSON.stringify(Object.fromEntries(DESCRIPTORS.map(d => [d.id, d.contractFingerprint]))));`],
+    { cwd: tmpdir(), encoding: "utf8" });
+    assert.equal(loaded.status, 0, loaded.stderr);
+    const built = JSON.parse(loaded.stdout) as Record<string, string>;
+    const table = await registeredWorkflowFingerprints();
+    assert.ok(Object.keys(built).length > 0);
+    for (const [id, fingerprint] of Object.entries(built)) assert.equal(fingerprint, table[id], id);
+  } finally { rmSync(target, { recursive: true, force: true }); }
 });
 
 it("loads the runtime registry after relocating the resource root without creating a compile cache", { timeout: 120_000 }, async () => {
