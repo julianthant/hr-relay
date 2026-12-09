@@ -150,8 +150,11 @@ function replicaForRead(context: LaneReadContext): LaneReplica {
 export const queueDayRead = defineLaneRead(import.meta.url, "dashboard-queue-day", {
   lane: "navigation", priority: "interactive", processFacts: true, args: QueueDayArgsSchema, sourceProof: "per-read",
   prebuild(context) {
-    const { projection } = laneReplica(context);
-    context.history.dashboard.withDashboardQueueRead(() => { projection.ingestAuthority(); });
+    const { projection, state } = laneReplica(context);
+    context.history.dashboard.withDashboardQueueRead(() => {
+      projection.ingestAuthority();
+      projection.buildLaneDay(state.at.todayLocal());
+    });
   },
   run(context, { day }) {
     const { projection } = replicaForRead(context);
