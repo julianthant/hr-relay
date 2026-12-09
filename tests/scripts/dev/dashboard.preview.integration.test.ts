@@ -24,6 +24,17 @@ async function availablePorts(count: number): Promise<number[]> {
 
 class PreviewExitedEarlyError extends Error {}
 
+async function anyPortHeld(ports: readonly number[]): Promise<boolean> {
+  for (const port of ports) {
+    try { await (await RuntimeLifetimeLock.acquire(port)).close(); }
+    catch (error) {
+      if (error instanceof Error && error.name === "RuntimeAlreadyRunningError") return true;
+      throw error;
+    }
+  }
+  return false;
+}
+
 async function startPreviewPair(stores: readonly string[], running: ReturnType<typeof startPreview>[]): Promise<{ ports: number[]; states: unknown[] }> {
   for (let attempt = 1; ; attempt++) {
     const ports = await availablePorts(9);
@@ -32,6 +43,7 @@ async function startPreviewPair(stores: readonly string[], running: ReturnType<t
     catch (error) {
       if (!(error instanceof PreviewExitedEarlyError) || attempt === 3) throw error;
       await Promise.all(running.map(preview => preview.stop()));
+      if (!await anyPortHeld(ports)) throw error;
     }
   }
 }

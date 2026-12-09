@@ -38,15 +38,17 @@ if (fault === "queue-day-get-overtaken") {
     queueDayGet.exit(replayWorkerActivity);
   });
 }
+const QUIET_ACTIVE_MS = 5, QUIET_SAMPLES = 5, MAX_QUIET_SAMPLES = 300;
 function announceWhenQuiet(worker: Worker): void {
   let previous = worker.performance.eventLoopUtilization().active, quietSamples = 0, samples = 0;
   const timer = setInterval(() => {
     const active = worker.performance.eventLoopUtilization().active;
-    quietSamples = active === previous ? quietSamples + 1 : 0;
+    quietSamples = Math.abs(active - previous) < QUIET_ACTIVE_MS ? quietSamples + 1 : 0;
     previous = active;
-    if (quietSamples < 5 && ++samples < 300) return;
+    samples++;
+    if (quietSamples < QUIET_SAMPLES && samples < MAX_QUIET_SAMPLES) return;
     clearInterval(timer);
-    process.stdout.write("Notification source read held\n");
+    process.stdout.write(quietSamples >= QUIET_SAMPLES ? "Notification source read held\n" : "Navigation lane never went quiet\n");
   }, 100);
   worker.once("exit", () => { clearInterval(timer); });
 }
