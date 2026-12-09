@@ -24,7 +24,7 @@ type ProfileNode = { parent?: number; callFrame: CallFrame };
 type SampledProfile = { nodes: Map<number, ProfileNode>; startUs: number; samples: number[]; timeDeltas: number[] };
 type InclusiveFunction = { name: string; ms: number };
 export type CheckpointLaunch = {
-  kind: "first-use" | "timed" | "profiled"; launchEpochMs: number; backendReadyMs: number; probe: CheckpointProbe;
+  kind: "first-use" | "timed" | "relaunch" | "profiled"; launchEpochMs: number; backendReadyMs: number; probe: CheckpointProbe; finisherMs: number;
   reads: readonly ScreenRead[]; longTasks: readonly { atEpochMs: number; ms: number }[];
 };
 type CheckpointMeasure = { name: string; unit: "ms" | "MiB" | "count"; samples: readonly number[]; target?: { p: "p50" | "p95" | "max"; limit: number } };
@@ -166,7 +166,8 @@ export function checkpointMeasures(launches: readonly CheckpointLaunch[], screen
       { name: `Backend worker heaps committed ${at}`, unit: "MiB", samples: each(launch => workerHeaps(heap(launch)) / MiB) },
       { name: `Backend RSS outside V8 heaps ${at}`, unit: "MiB", samples: each(launch => outsideHeaps(heap(launch)) / MiB) },
     ]),
-    { name: "Quit time", unit: "ms", samples: each(launch => launch.probe.quitMs) },
+    { name: "Quit time", unit: "ms", samples: each(launch => launch.probe.quitMs), target: { p: "p95", limit: 10_000 } },
+    { name: "Quit to verified backup (detached finisher)", unit: "ms", samples: each(launch => launch.finisherMs) },
   ];
 }
 

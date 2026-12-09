@@ -1,3 +1,4 @@
+import { WorkflowBootstrapPrimitiveSchema } from "../../../src/models/dashboard/bootstrap.js";
 import { createPersonPreferences } from "../../../src/dashboard/state/person-preferences-model.js";
 import { launchWorkflows } from "../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { parseWorkflows } from "../../../src/dashboard/surfaces/shell/shell-model.js";
@@ -39,7 +40,6 @@ import { serveNotificationList, serveReadyNotificationStatus, streamingRunPanel 
 import { createFixtureBff as createFixtureBff_m1 } from "../../support/helpers/dashboard/served-fixtures/fixture-bff.js";
 import { queueParentFixture } from "../../support/helpers/dashboard/queue-parent-fixture.js";
 import { FIXTURE_RUN_DETAILS } from "../../support/fixtures/dashboard/fixture-detail.js";
-
 
 {
 
@@ -139,7 +139,6 @@ await _afterEachFixture0();
 it_m0("spreadsheet import is a Settings destination and leaves the Run launch focus intact", async () => {
 try {
   await mount();
-  // The assistant panel mounts on first open and stays mounted while closed.
   const launcher = document.querySelector<HTMLButtonElement>("[data-assistant-launcher]"); assert_m0.ok(launcher);
   await click(launcher); await click(launcher);
   await click(button("Start run"));
@@ -185,7 +184,7 @@ await _afterEachFixture0();
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
-Element.prototype.scrollIntoView = () => {}; // jsdom lacks it; the search palette list needs it
+Element.prototype.scrollIntoView = () => {};
 let root: Root_m1 | undefined;
 const _afterEachFixture0 = async () => {
   await act_m1(async () => root?.unmount());
@@ -218,7 +217,6 @@ async function mount(search: string, overrides: Partial<DashboardClient_m1> = {}
     subscribeDay(input) { input.onDay(FIXTURE_DAY_WIRE_m1); input.onState({state:"live"}); return { select() {}, close() {} }; },
     ...overrides,
   };
-  // The stream carries the selected run's panel, read through the final client as the server reads it.
   const client: DashboardClient_m1 = { ...days, subscribeDay(input) {
     const day = days.subscribeDay(input), panels = streamingRunPanel(input, client);
     return { select(run) { day.select(run); panels.select(run); }, close() { day.close(); panels.close(); } };
@@ -236,7 +234,7 @@ afterEach_m1(_afterEachFixture0);
 
   it_m1("remembers the selected workflow across navigation and remount, then falls back if it is no longer served", async () => {
     const first = FIXTURE_BOOTSTRAP_m1.workflows[0]; assert_m1.ok(first);
-    const workflows = [first, { ...first, id: "separations", code: "sp", label: "Separations" }];
+    const workflows = [first, WorkflowBootstrapPrimitiveSchema.parse({ ...first, id: "separations", code: "sp", label: "Separations" })];
     const bootstrap = async () => ({ ...FIXTURE_BOOTSTRAP_m1, workflows });
     await mount(`?day=${FIXTURE_DAY_WIRE_m1.day}`, { bootstrap });
     await click(workflowButton("Separations"));
@@ -380,7 +378,7 @@ afterEach_m1(_afterEachFixture0);
   it_m1("joins a deep-linked run to its served workflow even when it is not the first workflow", async () => {
     const first = FIXTURE_BOOTSTRAP_m1.workflows[0]; assert_m1.ok(first);
     await mount(`?day=${FIXTURE_DAY_WIRE_m1.day}&run=${FIXTURE_IDS_m1.runningRun}`, {
-      bootstrap: async () => ({...FIXTURE_BOOTSTRAP_m1,workflows:[{...first,id:"another-workflow",label:"Another workflow"},first]}),
+      bootstrap: async () => ({...FIXTURE_BOOTSTRAP_m1,workflows:[WorkflowBootstrapPrimitiveSchema.parse({...first,id:"another-workflow",label:"Another workflow"}),first]}),
     });
     const selected = document.querySelector(`[data-demo-row-id="${FIXTURE_IDS_m1.runningRun}"]`);
     assert_m1.ok(selected, "selected run must belong to the visible queue");
@@ -423,7 +421,6 @@ afterEach_m1(_afterEachFixture0);
   });
 });
 
-/** dd20a218a6: a choice saves at once, so a retained draft needs a typed field; the job end date waits on the autosave timer. */
 const jobEndDate = () => document.querySelector<HTMLInputElement>('[data-settings-path^="annualDates."][data-settings-path$=".jobEndDate"] input[type="date"]');
 let editedJobEndDate = "";
 async function editHeadlessPreference() {
@@ -462,7 +459,6 @@ try {
   assert_m1.doesNotMatch(document.body.textContent ?? "", /Archive page removed/u);
   assert_m1.equal(document.querySelector('[aria-label="Archive"]') === null, true);
   assert_m1.equal(document.querySelector('a[href="?settings=archive"]') === null, true);
-  // Subscription folded into General (1f9149b4fe); Archive is retired.
   assert_m1.deepEqual([...document.querySelectorAll('nav[aria-label="Settings sections"] a')].map(link => link.getAttribute("href")),
     ["general", "account", "spreadsheets", "explorer", "activity", "keyboard"].map(id => `?settings=${id}`));
   assert_m1.equal(document.querySelector('nav[aria-label="Settings sections"] a[href="?settings=subscription"]') === null, true);
@@ -640,7 +636,7 @@ try {
   await editHeadlessPreference();
   const paths = [...document.querySelectorAll<HTMLAnchorElement>("a")].find(node => node.textContent === "Account"); assert_m1.ok(paths);
   await click(paths);
-  await historyMove("back"); // Settings root retains its editor.
+  await historyMove("back");
   await historyMove("back");
   await click(button("Keep editing"));
   assert_m1.equal(jobEndDate()?.value, editedJobEndDate);

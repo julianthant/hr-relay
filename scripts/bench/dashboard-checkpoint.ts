@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { availableParallelism, loadavg, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,7 +15,9 @@ import {
   type CheckpointLaunch,
 } from "./dashboard-checkpoint-report.js";
 import { CHECKPOINT_SCREENS, checkpointTraceFile, walkCheckpointScreens, type CheckpointTargets } from "./dashboard-checkpoint-screens.js";
-import { CHECKPOINT_PROBE_FILE, CHECKPOINT_PROFILE_FILE, CheckpointProbeSchema } from "./dashboard-checkpoint-serve.js";
+import {
+  awaitCheckpointFinisher, CHECKPOINT_FINISHER_PROFILE_FILE, CHECKPOINT_PROBE_FILE, CHECKPOINT_PROFILE_FILE, CheckpointProbeSchema, writeCheckpointLockPort,
+} from "./dashboard-checkpoint-serve.js";
 import { prepareBenchProfile, withBenchProfileClone } from "./profile-clone.js";
 
 const usage = `npm run web:build
@@ -22,8 +25,10 @@ node --import tsx scripts/bench/dashboard-checkpoint.ts <development|staging> [-
 Builds the backend bundle and serves it with plain node, as dashboard:prod does; --tsx runs the backend from source
 through tsx instead, and its figures are not comparable with bundle figures.
 Profiles every dashboard screen on one private clone of the stopped copy: one first-use launch, --runs timed
-restarts and one profiled restart. Prints the checkpoint table and writes the report, the backend CPU profile,
-the backend heap profiles and one browser trace per screen to the output directory.`;
+restarts, one relaunch started right after the last timed quit and one profiled restart. Each quit hands its backup to
+the detached finisher, as the installed app does, and every launch and finisher share one lifetime lock port.
+Prints the checkpoint table and writes the report, the backend and finisher CPU profiles, the backend heap profiles and
+one browser trace per screen to the output directory.`;
 
 const fixed = (value: number | undefined) => (value ?? 0).toFixed(2);
 const TargetSchema = z.strictObject({ runId: z.uuid(), day: z.iso.date() });
@@ -31,7 +36,7 @@ type BackendShape = "bundle" | "tsx";
 type ServeEntry = Readonly<{ entry: string; execArgv: readonly string[] }>;
 type LaunchInput = {
   kind: CheckpointLaunch["kind"]; serve: ServeEntry; workspace: string; profileId: string; targets: CheckpointTargets;
-  warmReads: number; output: string; signal: AbortSignal; retainClone: () => void;
+  warmReads: number; output: string; signal: AbortSignal; retainClone: () => void; lockPort: number;
 };
 
 async function readTargets(stateRoot: string): Promise<CheckpointTargets> {
@@ -57,22 +62,57 @@ function trackLoad() {
   };
 }
 
-async function launchOnce(input: LaunchInput): Promise<CheckpointLaunch> {
-  const { kind, serve, workspace, profileId, targets, warmReads, output, signal, retainClone } = input;
+type PendingLaunch = { launch: Omit<CheckpointLaunch, "finisherMs">; finish: () => Promise<CheckpointLaunch> };
+
+async function walkLaunch(input: LaunchInput): Promise<PendingLaunch> {
+  const { kind, serve, workspace, profileId, targets, warmReads, output, signal, retainClone, lockPort } = input;
   const directory = mkdtempSync(join(realpathSync(tmpdir()), `relay-checkpoint-${kind === "profiled" ? "profiled" : "timed"}-`));
+  const cleanup = () => { rmSync(directory, { recursive: true, force: true }); };
   try {
+    writeCheckpointLockPort(directory, lockPort);
     const launchEpochMs = systemClock.nowMs();
     const walk = await withBenchBrowser({ workspace, checkout: process.cwd(), profileId, signal, retainClone,
       probeSocket: directory, serveEntry: serve.entry, serveExecArgv: serve.execArgv },
     session => walkCheckpointScreens(session, targets, { warmReads, traceDirectory: kind === "profiled" ? output : undefined }));
     const probe = CheckpointProbeSchema.parse(JSON.parse(readFileSync(join(directory, CHECKPOINT_PROBE_FILE), "utf8")));
-    if (kind === "profiled") {
-      const files = [CHECKPOINT_PROFILE_FILE, ...readdirSync(directory).filter(name => heapProfileFile(name) !== undefined)];
-      for (const name of files) copyFileSync(join(directory, name), join(output, name));
-    }
-    process.stderr.write(`Checkpoint launch finished: ${kind}, backend ready in ${(probe.readyEpochMs - launchEpochMs).toFixed(0)} ms\n`);
-    return { kind, launchEpochMs, backendReadyMs: probe.readyEpochMs - launchEpochMs, probe, ...walk };
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+    const launch = { kind, launchEpochMs, backendReadyMs: probe.readyEpochMs - launchEpochMs, probe, ...walk };
+    process.stderr.write(`Checkpoint launch finished: ${kind}, backend ready in ${launch.backendReadyMs.toFixed(0)} ms\n`);
+    return { launch, finish: () => finishLaunch(launch, { directory, workspace, output, signal, retainClone }).finally(cleanup) };
+  } catch (error) { cleanup(); throw error; }
+}
+
+async function finishLaunch(launch: PendingLaunch["launch"], input: Pick<LaunchInput, "workspace" | "output" | "signal" | "retainClone"> & { directory: string }) {
+  const { directory, workspace, output, signal, retainClone } = input;
+  const { hasPendingShutdownBackup } = await import("../../src/backend/storage/maintenance/shutdown-backup-launch.js");
+  const finisher = await awaitCheckpointFinisher(directory, () => hasPendingShutdownBackup(workspace), signal)
+    .catch((error: unknown) => { retainClone(); throw error; });
+  if (launch.kind === "profiled") {
+    copyFileSync(join(directory, CHECKPOINT_PROFILE_FILE), join(output, CHECKPOINT_PROFILE_FILE));
+    copyFileSync(join(directory, CHECKPOINT_FINISHER_PROFILE_FILE), join(output, CHECKPOINT_FINISHER_PROFILE_FILE));
+    for (const name of readdirSync(directory).filter(file => heapProfileFile(file) !== undefined)) copyFileSync(join(directory, name), join(output, name));
+  }
+  return { ...launch, finisherMs: finisher.endEpochMs - launch.probe.quitEpochMs };
+}
+
+async function freeLockPort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen({ port: 0, host: "127.0.0.1", exclusive: true }, resolve); });
+  const address = server.address();
+  await new Promise<void>(resolve => { server.close(() => { resolve(); }); });
+  if (address === null || typeof address === "string") throw new Error("checkpoint-lock-port-missing");
+  return address.port;
+}
+
+async function launchAll(base: Omit<LaunchInput, "kind">, runs: number): Promise<CheckpointLaunch[]> {
+  const finished: CheckpointLaunch[] = [];
+  for (const kind of ["first-use", ...Array.from({ length: runs }, () => "timed" as const)] as const) {
+    const pending = await walkLaunch({ ...base, kind });
+    if (finished.length < runs) { finished.push(await pending.finish()); continue; }
+    const [previous, relaunch] = await Promise.all([pending.finish(), walkLaunch({ ...base, kind: "relaunch" })]);
+    finished.push(previous, await relaunch.finish());
+  }
+  finished.push(await (await walkLaunch({ ...base, kind: "profiled" })).finish());
+  return finished;
 }
 
 function attribution(profiled: CheckpointLaunch, output: string): string {
@@ -116,18 +156,13 @@ async function runCheckpoint(profile: "development" | "staging", options: { shap
     const launches = await withBenchProfileClone(profile, async (workspace, retainClone) => {
       const { stateRoot, activeProfileId } = await prepareBenchProfile(workspace);
       const targets = await readTargets(stateRoot);
-      const kinds: CheckpointLaunch["kind"][] = ["first-use", ...Array.from({ length: options.runs }, () => "timed" as const), "profiled"];
-      const finished: CheckpointLaunch[] = [];
-      for (const kind of kinds) {
-        finished.push(await launchOnce({ kind, serve, workspace, profileId: activeProfileId, targets, warmReads: options.warmReads,
-          output: options.output, signal: options.signal, retainClone }));
-      }
-      return finished;
+      return launchAll({ serve, workspace, profileId: activeProfileId, targets, warmReads: options.warmReads, output: options.output,
+        signal: options.signal, retainClone, lockPort: await freeLockPort() }, options.runs);
     });
     const measures = checkpointMeasures(launches.filter(launch => launch.kind === "timed"), CHECKPOINT_SCREENS).map(summarizeMeasure);
-    const firstUse = launches.find(launch => launch.kind === "first-use"), profiled = launches.find(launch => launch.kind === "profiled");
-    if (firstUse === undefined || profiled === undefined) throw new Error("checkpoint-launch-missing");
-    return { launches, measures, firstUseReadyMs: firstUse.backendReadyMs, profiled, load: stopLoad() };
+    const [firstUse, relaunch, profiled] = (["first-use", "relaunch", "profiled"] as const).map(kind => launches.find(launch => launch.kind === kind));
+    if (firstUse === undefined || relaunch === undefined || profiled === undefined) throw new Error("checkpoint-launch-missing");
+    return { launches, measures, firstUseReadyMs: firstUse.backendReadyMs, relaunchReadyMs: relaunch.backendReadyMs, profiled, load: stopLoad() };
   } finally { stopLoad(); }
 }
 
@@ -152,6 +187,7 @@ else {
     const table = [`Dashboard checkpoint on ${commit}, ${profile} clone, backend ${shape === "bundle" ? "bundle" : "from source through tsx"}, Node ${process.version}, ${String(runs)} timed launches, ${String(warmReads)} warm passes each.`,
       `Host load on ${String(cpus)} CPUs: 1-minute ${fixed(oneMinute.start)} at start and ${fixed(oneMinute.peak)} at peak; 5-minute ${fixed(fiveMinute.start)} at start and ${fixed(fiveMinute.peak)} at peak.`,
       `First use after the clone reached backend ready in ${result.firstUseReadyMs.toFixed(0)} ms (one sample, outside the table).`,
+      `A relaunch started as soon as the last timed quit returned, with its backup still finishing, reached backend ready in ${result.relaunchReadyMs.toFixed(0)} ms (one sample, outside the table).`,
       "", checkpointTable(result.measures)].join("\n");
     writeFileSync(join(output, "report.json"), `${JSON.stringify({ commit, profile, backend: shape, node: process.version, ...result, profiled: undefined }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
     const summary = `${table}\n\n${attribution(result.profiled, output)}`;

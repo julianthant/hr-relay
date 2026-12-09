@@ -39,12 +39,22 @@ function backupInspection(inspection: ReturnType<typeof inspectNativeAuthority>)
  return Object.freeze({...inspection,invariantViolations:inspection.invariants.violations,exactTableRegistry:true as const});
 }
 
-/** A SHA-bound backup copy can retain its SQLite inspection across publication at a new path. */
+export async function inspectWhileSealing(inspect: () => Promise<BackupCopyInspection>, seal: (() => Promise<void>) | undefined,
+  verify: (inspection: BackupCopyInspection) => void): Promise<BackupCopyInspection> {
+  const sealing = seal?.().then(() => undefined, (error: unknown) => ({ error }));
+  if (sealing !== undefined) await new Promise(setImmediate);
+  const inspected = await inspect().then(value => ({ value }), (error: unknown) => ({ error }));
+  const sealed = await sealing;
+  if ("error" in inspected) throw inspected.error;
+  verify(inspected.value);
+  if (sealed !== undefined) throw sealed.error;
+  return inspected.value;
+}
+
 export function inspectVerifiedBackupCopyReadOnly(admission: RuntimeAdmission, path: string, expectedSchemaVersion: number): BackupCopyInspection {
   return withAuthorityDatabaseReadOnly(admission, path, database => backupInspection(inspectNativeBackupCopy(database, expectedSchemaVersion)));
 }
 
-/** The snapshot holds the manifest's bytes with no writes pending in its WAL. */
 export function assertSnapshotBytes(path: string, manifest: Readonly<{ byteSize: number; sha256: string }>): void {
   const wal = statSync(`${path}-wal`, { throwIfNoEntry: false });
   if (wal !== undefined && wal.size !== 0) throw new Error("authority-backup-snapshot-wal-not-empty");
@@ -75,7 +85,6 @@ export function assertBackupLogFiles(backupPath: string, logs: LogDigests): void
   }
 }
 
-/** Supplies the only log read by import from private bytes bound to the backup manifest. */
 export function withVerifiedBackupTimeline<T>(backupPath: string, logs: LogDigests, read: (timelinePath?: string) => T): T {
   if (logs === undefined) return read();
   const dashboardPath = `${backupPath}.dashboard.db`, timelinePath = `${backupPath}.timeline.db`;
@@ -108,7 +117,6 @@ export function isolatedBackupScratchRoot(admission: RuntimeAdmission, sourcePat
   return root;
 }
 
-/** Migrates a disposable clone of the verifier's read-only image for the duration of the import read. */
 export function withUpgradedBackupCopy<T>(admission: RuntimeAdmission, source: DatabaseSync, version: number,
   binding: ProfileDatabaseBinding, now: string, read: (database: DatabaseSync, adoptedTimelineLog?: string) => T): T {
   const image = readonlyAuthorityImage(source);
@@ -128,7 +136,6 @@ export function withUpgradedBackupCopy<T>(admission: RuntimeAdmission, source: D
     database = new DatabaseSync(path, { enableForeignKeyConstraints: true, enableDoubleQuotedStringLiterals: false,
       allowExtension: false, allowBareNamedParameters: false, allowUnknownNamedParameters: false, defensive: true });
     database.exec("BEGIN EXCLUSIVE");
-    // A predecessor's log rows are adopted into disposable log files before migration 57 drops them from the copy.
     const adopted = version < LOG_DATABASE_CUTOVER_VERSION;
     applyAuthorityMigrationsAfter(database, version, { now, binding, ...(adopted ? { logRoot: directory.path } : {}),
       captureFile: () => { throw new Error("authority-backup-upgrade-artifact-unavailable"); } });
