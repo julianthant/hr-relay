@@ -22,6 +22,20 @@ async function availablePorts(count: number): Promise<number[]> {
   }
 }
 
+class PreviewExitedEarlyError extends Error {}
+
+async function startPreviewPair(stores: readonly string[], running: ReturnType<typeof startPreview>[]): Promise<{ ports: number[]; states: unknown[] }> {
+  for (let attempt = 1; ; attempt++) {
+    const ports = await availablePorts(9);
+    running.splice(0, running.length, ...stores.map((store, index) => startPreview(store, ports.slice(index * 3, index * 3 + 3))));
+    try { return { ports, states: await Promise.all(running.map(preview => preview.ready())) }; }
+    catch (error) {
+      if (!(error instanceof PreviewExitedEarlyError) || attempt === 3) throw error;
+      await Promise.all(running.map(preview => preview.stop()));
+    }
+  }
+}
+
 function startPreview(storeDirectory: string, [backendPort, lockPort, frontendPort]: readonly number[], webArgs?: readonly string[]) {
   assert.ok(backendPort && lockPort && frontendPort);
   const signals = new EventEmitter(), errors: string[] = [];
@@ -31,7 +45,7 @@ function startPreview(storeDirectory: string, [backendPort, lockPort, frontendPo
     stop: () => { signals.emit("SIGTERM"); return done; },
     async ready() {
       return await Promise.race([
-        done.then(code => { throw new Error(`preview exited ${code}: ${errors.join("")}`); }),
+        done.then(code => { throw new PreviewExitedEarlyError(`preview exited ${code}: ${errors.join("")}`); }),
         vi.waitFor(async () => {
           const response = await fetch(`http://127.0.0.1:${frontendPort}${profileState}`);
           assert.equal(response.status, 200);
@@ -65,21 +79,19 @@ it("serves two previews on their own ports and stores without credentials, brows
   const stores = [0, 1].map(() => mkdtempSync(join(realpathSync(tmpdir()), "relay-preview-")));
   const running: ReturnType<typeof startPreview>[] = [];
   try {
-    const ports = await availablePorts(9);
-    for (const [index, store] of stores.entries()) running.push(startPreview(store, ports.slice(index * 3, index * 3 + 3)));
+    const { ports, states } = await startPreviewPair(stores, running);
     const [first, second] = running;
     const [reserved] = stores;
     assert.ok(first && second && reserved);
 
     const signedOut = { state: "signed-out", signUpRequired: true };
-    assert.deepEqual(await Promise.all(running.map(preview => preview.ready())), [signedOut, signedOut]);
+    assert.deepEqual(states, [signedOut, signedOut]);
     assert.deepEqual(await (await fetch(second.backend + profileState)).json(), signedOut);
     const [firstDependency, secondDependency] = await Promise.all(running.map(preview => loadOptimizedModule(preview.origin)));
     assert.notEqual(firstDependency, secondDependency, "each Vite server serves its own optimizer output");
     for (const preview of running) {
       await assert.rejects(RuntimeLifetimeLock.acquire(preview.lockPort), { name: "RuntimeAlreadyRunningError" });
     }
-    // A store serves one preview at a time, whatever ports the second launch brings.
     assert.throws(() => startPreview(reserved, ports.slice(6)), { name: "PreviewRuntimeRefusedError", field: "storeDirectory" });
 
     const start = await post(first.origin, "/api/v1/start-plans");
@@ -117,7 +129,6 @@ it("names a stopped preview's cache while another preview is serving", async () 
     const liveCache = previewViteCacheDirectory(await owner.text());
     const [backendPort, lockPort, frontendPort] = ports.slice(3);
     assert.ok(backendPort && lockPort && frontendPort);
-    // Simulate a killed launcher by leaving both owned folders behind.
     const release = reservePreviewFolders({ storeDirectory: stoppedStore, backendPort, lockPort, frontendPort }, stoppedStore);
     const restart = () => startPreview(stoppedStore, ports.slice(3));
     try {
@@ -139,7 +150,6 @@ it("names a stopped preview's cache while another preview is serving", async () 
   }
 }, 60_000);
 
-// Stands in for Vite: answers on the frontend port and takes five seconds to close after SIGTERM.
 const SLOW_FRONTEND = ["-e", `
   const { frontendPort } = JSON.parse(process.env.RELAY_PREVIEW_RUNTIME);
   require("node:http").createServer((request, response) => response.end("{}")).listen(frontendPort, "127.0.0.1");
@@ -153,7 +163,6 @@ it("keeps a preview's store reserved until its frontend has closed", async () =>
   let stopped: Promise<number> | undefined;
   try {
     await first.ready();
-    // The reservation sits beside the store and is never admitted as a store itself.
     const held = `${store}.preview-running`;
     assert.throws(() => startPreview(held, ports.slice(3)), { name: "PreviewRuntimeRefusedError", field: "storeDirectory" });
     assert.deepEqual([readdirSync(held), existsSync(`${held}.preview-running`)], [[".relay-preview-reservation"], false]);
