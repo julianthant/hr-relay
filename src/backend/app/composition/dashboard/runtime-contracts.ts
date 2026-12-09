@@ -57,48 +57,39 @@ export interface DashboardComposeInput {
   readonly requestApplicationQuit?: () => void;
   readonly updateHost?: ApplicationUpdateHost;
   readonly lifetimeLock: RuntimeLifetimeLock;
-  /** Omit to take the quit-time backup inside this process before stop resolves. */
   readonly shutdownBackup?: ShutdownBackup;
   readonly onboardingDuo?: ProfileOnboardingDuoProvider;
   readonly copySignin?: OnboardingDuoProviderOptions["copySignin"];
   readonly profileSettingsProcesses?: typeof createProfileSettingsProcesses;
   readonly admission?: RuntimeAdmission;
   readonly profile?: Readonly<{ token: string; runtime: Readonly<{
-    storage: Pick<ProfileRuntimeStorage, "assertMachineOwner" | "assertCurrent" | "selectedContext">;
+    storage: Pick<ProfileRuntimeStorage, "assertMachineOwner" | "assertCurrent" | "selectedContext" | "prepareSelectedContext">;
     activity: ProfileRuntimeActivity;
     logout: Pick<ProfileRuntimeLogout, "beginClose" | "drainForLogout" | "awaitClosurePreparation" | "close">;
   }> }>;
   readonly isolation: RuntimeIsolation;
   readonly env?: NodeJS.ProcessEnv;
   readonly clock?: Clock;
-  /** Omit to run the production event-loop stall monitor. `false` leaves it off. A monitor is installed as given and stopped on shutdown. */
   readonly loopDelay?: false | Readonly<{ stop(): void }>;
   readonly ids?: IdFactory;
-  /** Package and frontend source root; storage roots come from installation admission. */
   readonly repoRoot?: string;
-  // `vite-dev` delegates frontend bytes to Vite; `built-bundle` serves the validated local bundle.
   readonly frontend?: DashboardFrontendMode;
   readonly startPlanTtlMs?: number;
-  // Port 0 requests an ephemeral test port.
   readonly backendPortOverride?: number;
   readonly preflightRunnerFactory?: RuntimePreflightRunnerFactory;
-  /** Test-only replacement for injecting an HTTP bind failure after startup admission. */
   readonly httpServerStarter?: (input: Parameters<typeof startDashboardHttpServer>[0]) => Promise<DashboardHttpServer>;
   readonly applicationTransport?: Readonly<{
     listener: DashboardHttpListener;
     accepts: (request: Request) => boolean;
     consumeAdmission(request: Request): void;
   }>;
-  /** Tests may name their own frontend listener. Zero disables the frontend preflight port check. */
   readonly frontendPortOverride?: number;
-  /** Test-only replacement for the dev-frontend ownership probe of profile requests. */
   readonly frontendProbe?: typeof probeOwnedViteServer;
 
   readonly workerProcess?: Readonly<{
     spawn?(request: WorkerSpawnRequest, productionSpawn: WorkerProcessSpawner): ReturnType<WorkerProcessSpawner>;
     launch?: WorkerCliLaunchSpec;
     scheduler?: MonotonicDeadlineScheduler;
-    /** Receives one structured JSON line per supervisor fault; default writes to stderr. */
     faultSink?: (line: string) => void;
   }>;
 }
