@@ -33,40 +33,84 @@ function openRun(start: unknown, runId: string) {
   } finally { lane.admission.release(); }
 }
 
+const FULL_SCAN = "SELECT * FROM runs ORDER BY id";
+const CORRUPT = "UPDATE runs SET envelope_json='{}' WHERE id=?";
+const TOUCH = "UPDATE runs SET id=id WHERE id=?";
+
+function openedWith(start: unknown, runId: string): { opened: boolean | "refused"; scanned: boolean } {
+  const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+  try {
+    let opened: boolean | "refused";
+    try { opened = openRun(start, runId); }
+    catch (error) {
+      expect(String(error)).toMatch(/failed to open authority database/u);
+      opened = "refused";
+    }
+    return { opened, scanned: prepare.mock.calls.some(([sql]) => sql === FULL_SCAN) };
+  } finally { prepare.mockRestore(); }
+}
+
+function change(path: string, sql: string, runId: string): void {
+  using raw = new DatabaseSync(path);
+  expect(raw.prepare(sql).run(runId).changes).toBe(1);
+}
+
+const unprovable = {
+  "a gap in the change log": (path: string) => {
+    using raw = new DatabaseSync(path);
+    expect(raw.prepare("DELETE FROM authority_changes WHERE seq=(SELECT max(seq)-1 FROM authority_changes)").run().changes).toBe(1);
+  },
+  "a pruned change log": (path: string) => {
+    using raw = new DatabaseSync(path);
+    expect(raw.prepare("DELETE FROM authority_changes WHERE seq<(SELECT max(seq) FROM authority_changes)").run().changes).toBeGreaterThan(0);
+  },
+  "a moved schema": (path: string) => {
+    using raw = new DatabaseSync(path);
+    raw.exec("CREATE TABLE lane_proof_probe(id INTEGER); DROP TABLE lane_proof_probe");
+  },
+} as const;
+
 it("opens a lane on the owner's proved image without another stored run scan", async () => {
   await withStoredRun((start, runId) => {
-    const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
-    try {
-      expect(openRun(start, runId)).toBe(true);
-      expect(prepare.mock.calls.map(([sql]) => sql)).not.toContain("SELECT * FROM runs ORDER BY id");
-    } finally { prepare.mockRestore(); }
+    expect(openedWith(start, runId)).toEqual({ opened: true, scanned: false });
   });
 });
 
-it.each(["changed", "missing"] as const)("scans the stored runs when the startup proof is %s", async (state) => {
+it("proves a lane opened after later commits from the change log without another stored run scan", async () => {
+  await withStoredRun((start, runId) => {
+    change(start.path, TOUCH, runId);
+    expect(openedWith(start, runId)).toEqual({ opened: true, scanned: false });
+  });
+});
+
+it("refuses a retained run altered after the owner proved its startup image", async () => {
+  await withStoredRun((start, runId) => {
+    change(start.path, CORRUPT, runId);
+    expect(openedWith(start, runId)).toEqual({ opened: "refused", scanned: false });
+  });
+});
+
+it("scans the stored runs when the startup proof is missing", async () => {
   await withStoredRun((start, runId) => {
     const request = { ...start };
-    if (state === "missing") Reflect.deleteProperty(request, "startupProof");
-    else {
-      using raw = new DatabaseSync(start.path);
-      expect(raw.prepare("UPDATE runs SET id=id WHERE id=?").run(runId).changes).toBe(1);
-    }
-    const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
-    try {
-      expect(openRun(request, runId)).toBe(true);
-      expect(prepare.mock.calls.map(([sql]) => sql)).toContain("SELECT * FROM runs ORDER BY id");
-    } finally { prepare.mockRestore(); }
+    Reflect.deleteProperty(request, "startupProof");
+    expect(openedWith(request, runId)).toEqual({ opened: true, scanned: true });
+    change(start.path, CORRUPT, runId);
+    expect(openedWith(request, runId)).toEqual({ opened: "refused", scanned: true });
   });
 });
 
-it("scans and refuses a retained run altered after the owner proved its startup image", async () => {
+it.each(["a gap in the change log", "a pruned change log", "a moved schema"] as const)("scans the stored runs after %s and refuses an altered run", async (state) => {
   await withStoredRun((start, runId) => {
-    using raw = new DatabaseSync(start.path);
-    expect(raw.prepare("UPDATE runs SET envelope_json='{}' WHERE id=?").run(runId).changes).toBe(1);
-    const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
-    try {
-      expect(() => openRun(start, runId)).toThrow(/failed to open authority database/u);
-      expect(prepare.mock.calls.map(([sql]) => sql)).toContain("SELECT * FROM runs ORDER BY id");
-    } finally { prepare.mockRestore(); }
+    for (let index = 0; index < 3; index++) change(start.path, TOUCH, runId);
+    unprovable[state](start.path);
+    expect(openedWith(start, runId)).toEqual({ opened: true, scanned: true });
+  });
+  await withStoredRun((start, runId) => {
+    change(start.path, TOUCH, runId);
+    change(start.path, CORRUPT, runId);
+    change(start.path, TOUCH, runId);
+    unprovable[state](start.path);
+    expect(openedWith(start, runId)).toEqual({ opened: "refused", scanned: true });
   });
 });
