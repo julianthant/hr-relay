@@ -1,0 +1,180 @@
+import { z } from "zod";
+import type { ScreenRead } from "./dashboard-checkpoint-screens.js";
+import type { CheckpointProbe } from "./dashboard-checkpoint-serve.js";
+import { percentiles } from "./logs-window-samples.js";
+
+const CallFrameSchema = z.object({ functionName: z.string().default(""), url: z.string().default(""), lineNumber: z.number().optional(), columnNumber: z.number().optional() });
+const CpuProfileSchema = z.object({
+  nodes: z.array(z.object({ id: z.int(), callFrame: CallFrameSchema, children: z.array(z.int()).optional() })),
+  startTime: z.number(), samples: z.array(z.int()), timeDeltas: z.array(z.number()),
+});
+const TraceEventSchema = z.object({ name: z.string(), id: z.union([z.string(), z.number()]).optional(), pid: z.number().optional(), args: z.unknown().optional() });
+const TraceStartSchema = z.object({ data: z.object({ startTime: z.number() }) });
+const TraceChunkSchema = z.object({ data: z.object({
+  cpuProfile: z.object({
+    nodes: z.array(z.object({ id: z.int(), parent: z.int().optional(), callFrame: CallFrameSchema })).optional(),
+    samples: z.array(z.int()).optional(),
+  }).optional(),
+  timeDeltas: z.array(z.number()).optional(),
+}) });
+
+type CallFrame = z.infer<typeof CallFrameSchema>;
+type ProfileNode = { parent?: number; callFrame: CallFrame };
+type SampledProfile = { nodes: Map<number, ProfileNode>; startUs: number; samples: number[]; timeDeltas: number[] };
+type InclusiveFunction = { name: string; ms: number };
+export type CheckpointLaunch = {
+  kind: "first-use" | "timed" | "profiled"; launchEpochMs: number; backendReadyMs: number; probe: CheckpointProbe;
+  reads: readonly ScreenRead[]; longTasks: readonly { atEpochMs: number; ms: number }[];
+};
+type CheckpointMeasure = { name: string; unit: "ms" | "MiB" | "count"; samples: readonly number[]; target?: { p: "p50" | "p95" | "max"; limit: number } };
+
+const idleFrames = new Set(["(root)", "(program)", "(idle)"]);
+
+export function parseCpuProfile(value: unknown): SampledProfile {
+  const profile = CpuProfileSchema.parse(value);
+  const nodes = new Map<number, ProfileNode>(profile.nodes.map(node => [node.id, { callFrame: node.callFrame }]));
+  for (const node of profile.nodes) {
+    for (const child of node.children ?? []) {
+      const entry = nodes.get(child);
+      if (entry === undefined) throw new Error("checkpoint-profile-child-missing");
+      entry.parent = node.id;
+    }
+  }
+  return { nodes, startUs: profile.startTime, samples: profile.samples, timeDeltas: profile.timeDeltas };
+}
+
+function sampledMs(profile: SampledProfile): number {
+  let total = 0;
+  profile.samples.forEach((id, index) => {
+    if (!idleFrames.has(profile.nodes.get(id)?.callFrame.functionName ?? "")) total += profile.timeDeltas[index] ?? 0;
+  });
+  return total / 1000;
+}
+
+export function parseTraceProfile(events: readonly unknown[]): SampledProfile {
+  const profiles = new Map<string, SampledProfile>();
+  for (const raw of events) {
+    const event = TraceEventSchema.safeParse(raw);
+    if (!event.success || (event.data.name !== "Profile" && event.data.name !== "ProfileChunk")) continue;
+    const key = `${String(event.data.pid)}:${String(event.data.id)}`;
+    const profile = profiles.get(key) ?? { nodes: new Map<number, ProfileNode>(), startUs: 0, samples: [], timeDeltas: [] };
+    profiles.set(key, profile);
+    if (event.data.name === "Profile") {
+      profile.startUs = TraceStartSchema.parse(event.data.args).data.startTime;
+      continue;
+    }
+    const { cpuProfile, timeDeltas } = TraceChunkSchema.parse(event.data.args).data;
+    for (const node of cpuProfile?.nodes ?? []) profile.nodes.set(node.id, { parent: node.parent, callFrame: node.callFrame });
+    profile.samples.push(...cpuProfile?.samples ?? []);
+    profile.timeDeltas.push(...timeDeltas ?? []);
+  }
+  const busiest = [...profiles.values()].sort((a, b) => sampledMs(b) - sampledMs(a))[0];
+  if (busiest === undefined) throw new Error("checkpoint-trace-profile-missing");
+  return busiest;
+}
+
+export function frameLabel(frame: CallFrame, checkout: string): string | undefined {
+  if (idleFrames.has(frame.functionName)) return undefined;
+  const name = frame.functionName === "" ? "(anonymous)" : frame.functionName;
+  if (frame.url === "") return name;
+  const position = `:${String((frame.lineNumber ?? 0) + 1)}:${String((frame.columnNumber ?? 0) + 1)}`;
+  const modules = frame.url.lastIndexOf("/node_modules/");
+  if (modules >= 0) return `${name} (${frame.url.slice(modules + 1)}${position})`;
+  const local = `file://${checkout}/`;
+  if (frame.url.startsWith(local)) return `${name} (${frame.url.slice(local.length)}${frame.lineNumber === 0 ? "" : position})`;
+  if (frame.url.startsWith("node:")) return `${name} (${frame.url}${position})`;
+  if (frame.url.startsWith("http:")) return `${name} (${new URL(frame.url).pathname.slice(1)}${position})`;
+  return `${name} (${frame.url.slice(frame.url.lastIndexOf("/") + 1)}${position})`;
+}
+
+export function topInclusive(profile: SampledProfile, options: {
+  checkout: string; window?: { fromUs: number; toUs: number }; own?: (url: string) => boolean; limit?: number;
+}): InclusiveFunction[] {
+  const { checkout, window, own = () => true, limit = 8 } = options;
+  const totals = new Map<string, number>();
+  let at = profile.startUs;
+  profile.samples.forEach((id, index) => {
+    const delta = profile.timeDeltas[index] ?? 0;
+    at += delta;
+    if (window !== undefined && (at < window.fromUs || at > window.toUs)) return;
+    const seen = new Set<string>();
+    for (let node = profile.nodes.get(id); node !== undefined; node = node.parent === undefined ? undefined : profile.nodes.get(node.parent)) {
+      const label = own(node.callFrame.url) ? frameLabel(node.callFrame, checkout) : undefined;
+      if (label === undefined || seen.has(label)) continue;
+      seen.add(label);
+      totals.set(label, (totals.get(label) ?? 0) + delta);
+    }
+  });
+  return [...totals].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([name, micros]) => ({ name, ms: Math.round(micros / 100) / 10 }));
+}
+
+export function summarizeMeasure(measure: CheckpointMeasure) {
+  const { name, unit, samples, target } = measure;
+  if (samples.length === 0) return { name, unit, runs: 0, target, over: false };
+  const { p50, p95, range } = percentiles(samples);
+  const observed = target === undefined ? undefined : target.p === "max" ? range[1] : target.p === "p50" ? p50 : p95;
+  return { name, unit, runs: samples.length, p50, p95, min: range[0], max: range[1], target,
+    over: target !== undefined && observed !== undefined && observed > target.limit };
+}
+type MeasureSummary = ReturnType<typeof summarizeMeasure>;
+
+const cell = (value: number | undefined) => value === undefined ? "n/a" : value >= 100 ? value.toFixed(0) : value.toFixed(1);
+
+export function checkpointTable(measures: readonly MeasureSummary[]): string {
+  const rows = measures.map(row => {
+    const target = row.target === undefined ? "" : `${row.target.p} ≤ ${String(row.target.limit)}`;
+    const verdict = row.target === undefined ? "" : row.runs === 0 ? "unmeasured" : row.over ? "over" : "met";
+    return `| ${row.name} | ${row.unit} | ${cell(row.p50)} | ${cell(row.p95)} | ${cell(row.min)}–${cell(row.max)} | ${String(row.runs)} | ${target} | ${verdict} |`;
+  });
+  return ["| Measure | Unit | p50 | p95 | Range | Samples | Target | Verdict |", "| --- | --- | ---: | ---: | ---: | ---: | --- | --- |", ...rows].join("\n");
+}
+
+export function inclusiveList(title: string, functions: readonly InclusiveFunction[]): string {
+  return [`**${title}**`, ...functions.map(entry => `- ${entry.ms.toFixed(1)} ms \`${entry.name}\``)].join("\n");
+}
+
+const MiB = 1024 * 1024;
+const longest = (entries: readonly { ms: number }[]) => Math.max(0, ...entries.map(entry => entry.ms));
+
+export function checkpointMeasures(launches: readonly CheckpointLaunch[], screens: readonly string[]): CheckpointMeasure[] {
+  const each = (select: (launch: CheckpointLaunch) => number) => launches.map(select);
+  const reads = (screen: string, read: ScreenRead["read"]) => launches.flatMap(launch =>
+    launch.reads.filter(entry => entry.screen === screen && entry.read === read).map(entry => entry.ms));
+  const queuePaint = launches.flatMap(launch => launch.reads.filter(entry => entry.screen === "Queue" && entry.read === "first")
+    .map(entry => launch.backendReadyMs + entry.ms));
+  return [
+    { name: "Launch to backend ready", unit: "ms", samples: each(launch => launch.backendReadyMs), target: { p: "p95", limit: 1000 } },
+    { name: "Launch to first Queue paint", unit: "ms", samples: queuePaint },
+    ...screens.flatMap<CheckpointMeasure>(screen => [
+      { name: `${screen} first read`, unit: "ms", samples: reads(screen, "first"), target: { p: "p95", limit: 1000 } },
+      { name: `${screen} warm read`, unit: "ms", samples: reads(screen, "warm"), target: { p: "p95", limit: 150 } },
+    ]),
+    { name: "Backend stalls over 50 ms, ready to quit", unit: "count", samples: each(launch => launch.probe.stalls.length), target: { p: "max", limit: 0 } },
+    { name: "Longest backend stall, ready to quit", unit: "ms", samples: each(launch => longest(launch.probe.stalls)), target: { p: "max", limit: 50 } },
+    { name: "Browser long tasks over 50 ms", unit: "count", samples: each(launch => launch.longTasks.length), target: { p: "max", limit: 0 } },
+    { name: "Longest browser long task", unit: "ms", samples: each(launch => longest(launch.longTasks)), target: { p: "max", limit: 50 } },
+    { name: "Backend RSS at ready", unit: "MiB", samples: each(launch => launch.probe.rssReadyBytes / MiB) },
+    { name: "Backend RSS added, ready to quit (peak)", unit: "MiB", samples: each(launch => (launch.probe.rssPeakBytes - launch.probe.rssReadyBytes) / MiB) },
+    { name: "Quit time", unit: "ms", samples: each(launch => launch.probe.quitMs) },
+  ];
+}
+
+export function backendWindows(launch: CheckpointLaunch): { title: string; fromEpochMs: number; toEpochMs: number }[] {
+  const stalls = [...launch.probe.stalls].sort((a, b) => b.ms - a.ms).slice(0, 3);
+  return [
+    { title: "Launch to backend ready", fromEpochMs: launch.launchEpochMs, toEpochMs: launch.probe.readyEpochMs },
+    ...launch.reads.filter(entry => entry.read === "first").map(entry => (
+      { title: `${entry.screen} first read`, fromEpochMs: entry.startEpochMs, toEpochMs: entry.endEpochMs })),
+    ...stalls.map(stall => ({ title: `Backend stall of ${stall.ms.toFixed(0)} ms`, fromEpochMs: stall.atEpochMs - stall.ms, toEpochMs: stall.atEpochMs })),
+    { title: "Quit", fromEpochMs: Math.max(...launch.reads.map(entry => entry.endEpochMs)), toEpochMs: Number.POSITIVE_INFINITY },
+  ];
+}
+
+export function backendAttribution(launch: CheckpointLaunch, profile: SampledProfile, checkout: string): string {
+  const start = launch.probe.profileStartEpochMs;
+  if (start === undefined) throw new Error("checkpoint-profile-start-missing");
+  const own = (url: string) => url.startsWith(`file://${checkout}/`) && !url.includes("/node_modules/");
+  return backendWindows(launch).map(({ title, fromEpochMs, toEpochMs }) => inclusiveList(`${title}: backend main thread, own code`, topInclusive(profile, {
+    checkout, own, window: { fromUs: profile.startUs + (fromEpochMs - start) * 1000, toUs: profile.startUs + (toEpochMs - start) * 1000 },
+  }))).join("\n\n");
+}
