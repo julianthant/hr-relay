@@ -15,7 +15,11 @@ import { captureProvedReadinessRows, captureStartupRows, type ReadinessRows } fr
 
 export type StartupInspectionCheckpoint = Readonly<{ file: StartupFile; digest: string; inspection?: AuthorityCopyInspection; readinessRows?: ReadinessRows }>;
 
-type StartupPosition = Pick<ChangeLogReader, "cursor" | "singleton" | "schemaCookie">;
+export type StartupPosition = Pick<ChangeLogReader, "cursor" | "singleton" | "schemaCookie">;
+
+export function startupPositionOf({ cursor, schemaCookie, singleton }: StartupPosition): StartupPosition {
+  return { cursor, schemaCookie, singleton: { ...singleton } };
+}
 type StartupCheckpoint = {
   file: StartupFile;
   digest: string;
@@ -36,12 +40,12 @@ export function checkpointsFor(admission: RuntimeAdmission) {
   return checkpoints;
 }
 
-function checkStartupChanges(database: DatabaseSync, from: StartupPosition): "proved" | "unproved" {
+function checkStartupChanges(database: DatabaseSync, from: StartupPosition, fewestChanges = 1): "proved" | "unproved" {
   if (from.schemaCookie !== readIntPragma(database, "schema_version")) return "unproved";
   let entries: readonly ChangeEntry[];
   try {
     const count = changeLogHighWater(database) - from.cursor;
-    if (count <= 0 || count > CHANGE_LOG_RETAINED_ENTRIES) return "unproved";
+    if (count < fewestChanges || count > CHANGE_LOG_RETAINED_ENTRIES) return "unproved";
     entries = readAuthorityChanges(database, from.cursor);
     if (entries.length !== count || !entries.every((entry, i) => entry.seq === from.cursor + i + 1)) return "unproved";
   } catch { return "unproved"; }
@@ -50,6 +54,10 @@ function checkStartupChanges(database: DatabaseSync, from: StartupPosition): "pr
   inspectStoredData(() => validateAuthorityChanges(database, entries, singletonChangeKeys(from.singleton, readSingletonImage(database))));
   inspectStoredData(() => validateNotificationMetadata(database));
   return "proved";
+}
+
+export function proveReadLaneChanges(database: DatabaseSync, from: StartupPosition): "proved" | "unproved" {
+  return checkStartupChanges(database, from, 0);
 }
 
 export function matchesStartupCheckpoint<T extends StartupInspectionCheckpoint>(prior: T | undefined, file: StartupFile | undefined,
@@ -96,7 +104,7 @@ export function validateStartupCheckpoint(db: DatabaseSync, admission: RuntimeAd
   }
   if (file !== undefined && digest !== undefined) {
     const reader = changeLogBaseline(db);
-    return { reader, owner: { checkpoints, file, digest, inspection, readinessRows, position: { ...reader }, dataVersion } };
+    return { reader, owner: { checkpoints, file, digest, inspection, readinessRows, position: startupPositionOf(reader), dataVersion } };
   }
   return undefined;
 }
