@@ -35,14 +35,12 @@ it("refuses a stopped profile check after the profile registry changes inside on
           repair.assertLive();
           await nextTurn();
           repair.assertLive();
-          const document: { profiles: { profileId: string; createdAt: string }[] } = JSON.parse(original.toString("utf8"));
-          const row = document.profiles.find(entry => entry.profileId === profileId);
-          assert.ok(row);
-          row.createdAt = "2026-01-01T00:00:00.000Z";
-          writeFileSync(join(fixture.machine.stateRoot, "machine", ".profiles.swap"), JSON.stringify(document), { mode: 0o600 });
+          const text = original.toString("utf8"), changed = text.replace(/"createdAt":\s*"[^"]+"/u, '"createdAt":"2026-01-01T00:00:00.000Z"');
+          assert.notEqual(changed, text);
+          writeFileSync(join(fixture.machine.stateRoot, "machine", ".profiles.swap"), changed, { mode: 0o600 });
           renameSync(join(fixture.machine.stateRoot, "machine", ".profiles.swap"), registry);
           await nextTurn();
-          assert.throws(() => repair.assertLive(), /profile-storage-claim-changed|profile-registry-observation-changed/u);
+          assert.throws(() => repair.assertLive(), /profile-registry-continuity-mismatch/u);
         });
       } finally {
         writeFileSync(registry, original, { mode: 0o600 });

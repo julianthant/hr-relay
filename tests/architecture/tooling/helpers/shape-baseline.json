@@ -179,7 +179,7 @@
     "src/backend/storage/artifacts/named-file-output-sink.ts": 1,
     "src/backend/storage/artifacts/server-verified-artifact-reader.ts": 7,
     "src/backend/storage/artifacts/xlsx-retention-sink.ts": 1,
-    "src/backend/storage/browser-roots.ts": 6,
+    "src/backend/storage/browser-roots.ts": 5,
     "src/backend/storage/configuration/canonical-credential-store.ts": 14,
     "src/backend/storage/configuration/credential-conversion.ts": 3,
     "src/backend/storage/configuration/credential-safe-file.ts": 2,

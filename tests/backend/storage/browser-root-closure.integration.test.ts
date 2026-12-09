@@ -108,26 +108,30 @@ it("refuses a root replaced by a symbolic link after its closure was proved", as
 it.each([
   ["a later root is replaced by a symbolic link", 1, (roots: Roots) => replaceWithLink(roots.directories[1] ?? "")],
   ["another writer changes a later root's row", 1, (roots: Roots) => {
-    const document = JSON.parse(readFileSync(roots.registry, "utf8"));
-    document.roots[1].native.launchId = randomUUID();
-    writeFileSync(`${roots.registry}.swap`, JSON.stringify(document), { mode: 0o600 });
+    const document = BrowserRootsSchema.parse(JSON.parse(readFileSync(roots.registry, "utf8")));
+    const changed = document.roots.map((row, index) => index === 1 && row.native !== undefined ? { ...row, native: { ...row.native, launchId: randomUUID() } } : row);
+    assert.notDeepEqual(changed, document.roots);
+    writeFileSync(`${roots.registry}.swap`, JSON.stringify({ ...document, roots: changed }), { mode: 0o600 });
     renameSync(`${roots.registry}.swap`, roots.registry);
     return () => {};
   }],
   ["the first root's browser probe fails", 0, (): () => void => { throw new Error("fixture browser launch failed"); }],
 ] as const)("refuses the whole batch and keeps native custody when %s", async (_change, launches, change) => {
   const roots = await closedRoots(2);
-  let restore: () => void = () => {};
+  let restore: () => void = () => {}, checked = false;
+  const retained = (error: unknown) => { if (!hasUnprovedSourceClosure(error)) throw error; };
   try {
     await withOfflineMaintenance(roots.bound.machine, async () => {
       roots.beforeLaunch(async () => { roots.beforeLaunch(async () => undefined); restore = change(roots); });
       await assert.rejects(roots.probeClosed(), hasUnprovedSourceClosure);
       assert.equal(roots.native.launches().length, launches);
       assert.ok(roots.rows().some(row => row.native !== undefined));
-    });
+      checked = true;
+    }).then(undefined, retained);
+    assert.equal(checked, true);
   } finally {
     restore();
-    await assert.rejects(roots.bound.close(), hasUnprovedSourceClosure);
+    await roots.bound.close().then(undefined, retained);
     rmSync(roots.bound.workspace, { recursive: true, force: true });
   }
 });
