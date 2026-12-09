@@ -70,7 +70,7 @@ export class AuthorityDatabase implements Disposable {
       assistantEpoch: () => this.#assistantEpoch(),
       repositoryConnection: () => this.#repositoryConnection,
       peerReadSnapshot: owner => owner.#session.readSnapshotConnection,
-      openHistoryReader: (mode, provedDigest) => this.#openHistoryReader(mode, opened.options.busyTimeoutMs, provedDigest),
+      openHistoryReader: (mode, proof) => this.#openHistoryReader(mode, opened.options.busyTimeoutMs, proof),
     });
     this.#session = session;
     const facets = bindAuthorityFacets(session, {
@@ -142,12 +142,12 @@ export class AuthorityDatabase implements Disposable {
 
   bindAssistantEpoch(epoch: () => number): void { this.#assistantEpoch = epoch; }
 
-  #openHistoryReader(mode: Parameters<HistoryLaneConnection["openReader"]>[0], busyTimeoutMs: number, digest: string | undefined): ReturnType<HistoryLaneConnection["openReader"]> {
+  #openHistoryReader(mode: Parameters<HistoryLaneConnection["openReader"]>[0], busyTimeoutMs: number, laneImage: Parameters<HistoryLaneConnection["openReader"]>[1]): ReturnType<HistoryLaneConnection["openReader"]> {
     const { admission, clock, path } = this.#session;
     const reader = new AuthorityDatabase(admission, mode === "dashboard-history"
       ? { path, busyTimeoutMs, migrationOwner: "isolated-dashboard-history", openMode: "storage-doctor-read-only-no-migrate" }
       : { path, busyTimeoutMs, migrationOwner: "dashboard-read-lane-history", openMode: "dashboard-read-worker-read-only-no-migrate" },
-    { clock, laneImage: digest === undefined ? undefined : { digest } });
+    { clock, laneImage });
     return {
       database: reader, state: reader.#session.historyLanes,
       exec: sql => reader.#session.database.exec(sql),

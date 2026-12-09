@@ -21,7 +21,7 @@ import { requireDatabaseSourcePath } from "../recovery-admission.js";
 import { createRunSearchIndex } from "../run-search-index.js";
 import { readAppSettings } from "../settings-storage.js";
 import { admitExistingSchema, runMigrations } from "./native-schema.js";
-import { validateStartupCheckpoint } from "./startup-checkpoints.js";
+import { proveReadLaneChanges, startupPositionOf, validateStartupCheckpoint, type StartupPosition } from "./startup-checkpoints.js";
 
 export type NativeOpenPurpose =
   | "stopped-startup-recovery"
@@ -34,7 +34,7 @@ export type NativeOpenPurpose =
   | "stopped-span-root-repair"
   | "stopped-logout-settlement"
   | "stopped-logout-inspection";
-export type ReadLaneImage = Readonly<{ digest?: string; capture?: boolean }>;
+export type ReadLaneImage = Readonly<{ digest?: string; position?: StartupPosition; capture?: boolean }>;
 type OpenOptions = z.infer<typeof AuthorityDatabaseOptionsSchema>;
 
 function mutationAdmission(admission: RuntimeAdmission, purpose: NativeOpenPurpose, path: string): () => void {
@@ -134,19 +134,19 @@ function configureReadOnlyConnection(database: DatabaseSync, options: OpenOption
   }
 }
 
-function validateReadOnlyDatabase(database: DatabaseSync, openMode: OpenOptions["openMode"], existingVersion: number | undefined): void {
-  if (existingVersion === undefined) throw new Error("read-only admission requires an existing native authority");
-  if (openMode === "dashboard-read-worker-read-only-no-migrate") assertReadLaneDatabase(database);
-  else inspectOpenDatabase(database, false);
+function readLaneImageProved(database: DatabaseSync, laneImage: ReadLaneImage | undefined): boolean {
+  if (laneImage?.position !== undefined) return proveReadLaneChanges(database, laneImage.position) === "proved";
+  if (laneImage?.digest === undefined) return false;
+  const observed = startupImageDigest(database);
+  return observed.state === "observed" && observed.digest === laneImage.digest;
 }
 
-function captureReadLaneImage(handle: NativeHandle, existingVersion: number | undefined, laneImage?: ReadLaneImage): string | undefined {
+function validateReadOnlyDatabase(handle: NativeHandle, existingVersion: number | undefined, laneImage?: ReadLaneImage): void {
   const { database, options } = handle;
-  const observed = laneImage === undefined ? undefined : startupImageDigest(database);
-  const digest = observed?.state === "observed" ? observed.digest : undefined;
-  if (digest === undefined || digest !== laneImage?.digest) validateReadOnlyDatabase(database, options.openMode, existingVersion);
-  else checkInspectionPragmas(database, false);
-  return laneImage?.capture === true ? digest : undefined;
+  if (existingVersion === undefined) throw new Error("read-only admission requires an existing native authority");
+  if (readLaneImageProved(database, laneImage)) checkInspectionPragmas(database, false);
+  else if (options.openMode === "dashboard-read-worker-read-only-no-migrate") assertReadLaneDatabase(database);
+  else inspectOpenDatabase(database, false);
 }
 
 function inspectWritableOpen(handle: NativeHandle, dataVersion: number) {
@@ -185,15 +185,15 @@ function inspectOpenedDatabase(handle: NativeHandle, { clock, laneImage, holdChe
   if (options.openMode === "read-write") admitOpenedSchema(handle);
   configureConnection(handle, { clock, holdCheckpointCustody });
   database.exec("BEGIN");
-  let readLaneDigest: string | undefined;
   let checkpoint: ReturnType<typeof validateStartupCheckpoint> = undefined;
-  if (options.openMode !== "read-write") readLaneDigest = captureReadLaneImage(handle, admitOpenedSchema(handle), laneImage);
+  if (options.openMode !== "read-write") validateReadOnlyDatabase(handle, admitOpenedSchema(handle), laneImage);
   else checkpoint = inspectWritableOpen(handle, dataVersion);
   readAppSettings(database);
   const canTrackChanges = readIntPragma(database, "user_version") >= CHANGE_LOG_SCHEMA_VERSION;
   const reader = checkpoint?.reader ?? (canTrackChanges ? changeLogBaseline(database) : undefined);
   database.exec("COMMIT");
-  return { fileIdentity, readLaneDigest, reader, startupOwner: checkpoint?.owner };
+  const readLanePosition = laneImage?.capture === true && reader !== undefined ? startupPositionOf(reader) : undefined;
+  return { fileIdentity, readLanePosition, reader, startupOwner: checkpoint?.owner };
 }
 
 function inspectOrClose(handle: NativeHandle, options: FinishOpenOptions, dataVersion: number) {

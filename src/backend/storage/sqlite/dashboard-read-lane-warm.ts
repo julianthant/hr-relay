@@ -26,7 +26,9 @@ export function prebuildAll({ lane, history, warmContext }: LanePrebuild, select
   }
 }
 
-export type LaneWarmModules = Readonly<Partial<Record<ReadLaneName, readonly string[]>>>;
+export type LaneWarmModules = Readonly<Partial<Record<ReadLaneName, readonly string[]>> & {
+  prerequisites?: ReadonlyMap<string, string>;
+}>;
 
 export function warmModulesFor(lane: ReadLaneName, warm: LaneWarmModules, modules: ReadonlyMap<string, unknown>): readonly string[] {
   const selected = warm[lane] ?? [];

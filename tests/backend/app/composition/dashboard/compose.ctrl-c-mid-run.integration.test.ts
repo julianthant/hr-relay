@@ -96,7 +96,7 @@ async function launchDashboard(f: Awaited<ReturnType<typeof createBoundProfileFi
     try { return raw.prepare("SELECT lifecycle_json AS lifecycle FROM runs").all().map(row => String(row.lifecycle)); } finally { raw.close(); }
   };
   const spool = join(f.workspace, ".tracker", "data", "logs", "boot.jsonl");
-  const diagnostics = () => JSON.stringify({ output, spool: existsSync(spool) ? readFileSync(spool, "utf8") : undefined, markers: markers(), exitCode: child.exitCode, lifecycles: history() });
+  const diagnostics = () => JSON.stringify({ forcedLanes: output.match(/dashboard read lane [^"\n]+/gu), output, spool: existsSync(spool) ? readFileSync(spool, "utf8") : undefined, markers: markers(), exitCode: child.exitCode, lifecycles: history() });
   const port = Number(await until(() => /dashboard BFF listening on 127\.0\.0\.1:(\d+)/u.exec(output)?.[1], "the dashboard listener", diagnostics));
   const lockPort = Number(/LIFETIME LOCK (\d+)/u.exec(output)?.[1]);
   for (const owned of [port, lockPort]) assert.ok(Number.isInteger(owned) && owned > 0 && !RESERVED_PORTS.includes(owned), diagnostics());
@@ -425,7 +425,10 @@ it("Ctrl+C cancels a stream awaiting its first projection fold, backs up and rel
 
 it("Ctrl+C cancels a held notification read, terminates the stuck navigation worker and releases both ports", async () => {
   const { f, child, exited, output, diagnostics, port, lockPort } = await startDashboard(false, "read-lane-stuck");
-  await until(() => output().includes("Notification source read held") || undefined, "the pending notification read", diagnostics);
+  await until(() => {
+    assert.doesNotMatch(output(), /Navigation lane never went quiet/u);
+    return output().includes("Notification source read held") || undefined;
+  }, "the pending notification read", diagnostics);
   assert.equal(child.kill("SIGINT"), true);
   let exit: Awaited<typeof exited> | undefined;
   void exited.then(result => { exit = result; });

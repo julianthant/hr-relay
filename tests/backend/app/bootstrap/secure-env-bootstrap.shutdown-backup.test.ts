@@ -23,6 +23,10 @@ vi.mock("../../../../src/backend/storage/maintenance/clean-shutdown-backups.js",
   ...await importOriginal<typeof import("../../../../src/backend/storage/maintenance/clean-shutdown-backups.js")>(),
   retainCleanShutdownBackups: vi.fn(),
 }));
+vi.mock("../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js", async importOriginal => ({
+  ...await importOriginal<typeof import("../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js")>(),
+  createReadonlyAuthoritySnapshot: vi.fn((path: string) => ({ path, assertUnchanged: vi.fn(), dispose: vi.fn() })),
+}));
 
 function waiting(busyAttempts: number, backendListening = false, backupPending = true) {
   const lock = {} as RuntimeLifetimeLock, calls = { acquire: 0, sleeps: [] as number[], waits: 0 };
@@ -134,13 +138,19 @@ it("replays a held READY saved person's pending backup once the profile becomes 
       readProfileRegistry: () => ({ profiles: [A, B].map(profileId => ({ profileId, lifecycle: "ready", credentialState: "saved" })) }),
       profiles: { admitStoppedProfileBackup: (profileId: string) => {
         admitted.push(profileId);
-        return { stateRoot: join(stateRoot, "profiles", profileId) };
+        return {
+          stateRoot: join(stateRoot, "profiles", profileId),
+          upgrade: { assertStoppedAuthorityBackup: vi.fn() },
+          checks: { assertReadOnlyAuthorityDatabase: vi.fn() },
+        };
       } },
     };
     vi.spyOn(AuthorityDatabase.stopped, "readProfileMaintenanceInventory").mockReturnValue({
       authorityGeneration: 0, settingsAuthority: { state: "never-initialized" }, configSnapshots: [], slots: [],
       runs: [], writeIntents: [], duoLeases: [], exclusiveSessionLeases: [], pendingArtifacts: [], upgrades: [], artifactReferences: [],
     });
+    const removedReceipts = vi.spyOn(AuthorityDatabase.stopped, "removeShutdownStartupReceipt").mockReturnValue(undefined);
+    const issuedReceipts = vi.spyOn(AuthorityDatabase.stopped, "issueShutdownStartupReceipt").mockReturnValue(undefined);
     const { backupRegisteredPeopleAtCleanShutdown } = createShutdownBackupLaunch({
       withStoppedMachineStorage: (_workspace, _lifetime, work) => {
         // @ts-expect-error The unit test substitutes stopped storage and native backup verification.
@@ -148,6 +158,7 @@ it("replays a held READY saved person's pending backup once the profile becomes 
       },
       isStartupProfileHeld: (_lifetime, profileId) => held && profileId === A,
       profileBrowserClosure: { workerDirectory: () => assert.fail("unexpected browser lookup"), probeClosed: () => assert.fail("unexpected browser probe") },
+      startupBuild: () => "b".repeat(64),
     });
     const replay = (only?: ReadonlySet<string>) => completePendingShutdownBackup({
       read: () => readPendingShutdownBackup(workspace),
@@ -177,6 +188,8 @@ it("replays a held READY saved person's pending backup once the profile becomes 
     assert.equal(readPendingShutdownBackup(workspace), undefined);
     assert.deepEqual(admitted, [B, A, A]);
     assert.equal(warned.length, 1);
+    assert.deepEqual(removedReceipts.mock.calls.map(([, profileId]) => profileId), [B, A, A]);
+    assert.deepEqual(issuedReceipts.mock.calls.map(([, profileId]) => profileId), [B, A]);
   } finally {
     vi.restoreAllMocks();
     await lifetime.close();

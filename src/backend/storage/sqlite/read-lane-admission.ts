@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { z } from "zod";
 import { TimelinePageRequestSchema, type TimelineEventRecord } from "../../../models/events/timeline.js";
-import { FingerprintSchema, PositiveIntSchema } from "../../../rules/identity/ids.js";
+import { PositiveIntSchema } from "../../../rules/identity/ids.js";
 import { ProfileDatabaseBindingSchema } from "../../../models/profiles/profile.js";
 import { FileIdentitySchema } from "../../../models/storage/file-identity.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
@@ -11,6 +11,7 @@ import { RuntimeAdmission } from "../admission/admission.js";
 import { fileChanged, fileStatus, sameDirectory } from "../file-identity.js";
 import { privatePathRejects } from "../private-path.js";
 import { AuthorityDatabase } from "./authority-database.js";
+import { SingletonImageSchema } from "./authority-change-log.js";
 import { historyArchivePath, readPreviewArchive } from "./isolated-history-store.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { openDashboardLogReader, openTimelineLogReader } from "./profile-local-databases.js";
@@ -27,7 +28,11 @@ export const ReadLaneStartSchema = z.strictObject({
   stateRoot: z.string().min(1),
   binding: ProfileDatabaseBindingSchema,
   identity: FileIdentitySchema,
-  startupProof: z.strictObject({ digest: FingerprintSchema }).optional(),
+  startupProof: z.strictObject({
+    cursor: z.number().int().nonnegative(),
+    schemaCookie: z.number().int(),
+    singleton: z.strictObject(SingletonImageSchema.shape),
+  }).optional(),
   historyArchive: z.strictObject({ path: z.string().min(1), identity: FileIdentitySchema }).optional(),
   cursorOffset: z.number().int().nonnegative(),
   checkpoint: z.boolean(),
@@ -53,20 +58,19 @@ export function prepareReadLaneStart(admission: RuntimeAdmission, database: Auth
   const path = join(owner.stateRoot, "state.db");
   owner.checks.assertReadOnlyAuthorityDatabase(path);
   const identity = readLaneSourceIdentity(path);
-  const digest = database.history.dashboardStartupDigest(owner, identity);
+  const startupProof = database.history.dashboardStartupPosition(owner, identity);
   const history = database.history.dashboardHistory();
   const cursorOffset = history.history.timelineCursorOffset();
   const archivePath = history === database ? undefined : historyArchivePath(owner.stateRoot);
   const archive = archivePath === undefined ? undefined : fileStatus(archivePath);
   return ReadLaneStartSchema.parse({ protocol: READ_LANE_PROTOCOL, lane, path, stateRoot: owner.stateRoot, binding: owner.profileBinding,
-    identity, cursorOffset, checkpoint: lane === "navigation", ...(digest === undefined ? {} : { startupProof: { digest } }),
+    identity, cursorOffset, checkpoint: lane === "navigation", ...(startupProof === undefined ? {} : { startupProof }),
     ...(archivePath === undefined || archive === undefined ? {} : { historyArchive: { path: archivePath,
       identity: { device: String(archive.dev), inode: String(archive.ino) } } }) });
 }
 
 type Retain = (resource: Readonly<{ close(): void }>) => void;
 
-// SQLite may create WAL and shared-memory companions while opening a database read-only.
 function copyStoppedDatabases(stateRoot: string, retain: Retain): string {
   const archive = relative(stateRoot, historyArchivePath(stateRoot));
   const copy = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-state-")));
@@ -156,7 +160,7 @@ export function admitReadLane(input: unknown): Readonly<{ start: ReadLaneStart; 
 export function openReadLane(lane: ReturnType<typeof admitReadLane>, busyTimeoutMs: number): Readonly<{ native: AuthorityDatabase; history: AuthorityDatabase }> {
   const { start, admission, assertSource } = lane;
   const capture = start.historyArchive !== undefined;
-  const image = capture || start.startupProof !== undefined ? { digest: start.startupProof?.digest, capture } : undefined;
+  const image = capture || start.startupProof !== undefined ? { position: start.startupProof, capture } : undefined;
   const native = AuthorityDatabase.stopped.openReadLaneNative(admission, start.path, busyTimeoutMs, image);
   try {
     assertSource();

@@ -52,7 +52,44 @@ before timing, so an empty scan cannot pass as fast. Native failures and receipt
 Use `--seeded` for speed tickets: it is not blocked by a schema change, a busy Development copy or
 the Mac custody queue. Use `staging` or `development` for final acceptance (#2531): only a copy
 carries real history, and a seeded G2 report records `freshCopy: false`, so G4 refuses it as G2
-evidence. `--seeded` is G2 only; G4 and the other benches keep their copy modes.
+evidence. `--seeded` is G2 only; G4 and the other benches keep their copy modes. `--seeded` and an installed
+copy use the same per-lane first-read gate, described with the G2 command below.
+
+## Dashboard checkpoint
+
+Use the stopped copy or a snapshot as described above, after `npm run web:build`.
+
+```sh
+node --import tsx scripts/bench/dashboard-checkpoint.ts development --runs 5 --warm 3
+```
+
+One command profiles every screen on one private clone. It launches the clone once as first use, then `--runs` timed
+restarts, then one profiled restart. Each launch loads the Queue, then opens Run Detail with Logs, the Assistant,
+OCR review and Settings and returns to the Queue, `--warm` more times after the first pass. Run Detail uses the latest
+finished run that is not OCR, and OCR review uses the latest finished OCR run. The copy needs one of each.
+
+The command prints a table with p50, p95, range and sample count for each measure and the host's 1-minute and
+5-minute load at start and peak. It writes the table, a JSON report, the backend CPU profile and one browser trace per
+screen to a private directory, `--output` or a new temporary one. Traces hold page data, so keep the directory private
+and post only the table and the function lists.
+
+| Measure | How it is taken | Target |
+| --- | --- | --- |
+| Launch to backend ready | From the launcher's fork to the backend's ready message | p95 at most 1,000 ms |
+| Launch to first Queue paint | Backend ready plus the window load until the Queue is visible; the harness sign-in and Chromium launch between them are left out | None |
+| First read, per screen | The first open in a launch, until the screen's served content is visible and painted | p95 at most 1,000 ms |
+| Warm read, per screen | Every later open in the same launch | p95 at most 150 ms |
+| Backend stalls, ready to quit | A 10 ms timer on the backend main thread from ready until SIGTERM; a wake-up over 50 ms late is a stall | None over 50 ms |
+| Browser long tasks | The window's `longtask` entries over 50 ms, including the first load | None over 50 ms |
+| Backend RSS | At ready, and the peak added between ready and SIGTERM, sampled every 500 ms | None |
+| Quit time | From SIGTERM to backend exit, including the quit-time backup | None |
+
+Screens open through the dashboard's own history route, so a read is a route change in one window, as when the
+operator navigates. Run Detail ends when the Logs steps from the run-panel stream are painted. The first-use launch
+reports backend ready outside the table. The profiled launch is left out of the table. Its CPU profile lists the top
+inclusive functions in the repository's own code for launch, each first read, the three longest stalls and quit, and
+its traces list the top inclusive functions on the window's main thread for each first read. The CPU profile covers
+the backend main thread, not the read lanes. The command exits 1 when a measure has no sample.
 
 ## Idle dashboard benchmark
 
@@ -122,11 +159,16 @@ node --import tsx scripts/bench/read-lanes.ts development --runs 5
 Each run is a cold process that opens the copy's store the way the dashboard does and starts the real read host:
 shape A starts the navigation lane alone and shape B starts the navigation and search lanes.
 Both shapes use the same private clone.
-Shapes alternate between
-runs. A run records the time from host creation until every lane is ready, the process RSS added by the lanes after
-one timeline page, and that page's time. Each run compares the first page and a page crossing the archive boundary
-with the dashboard history. Each shape passes G2 on its own when every run is ready within 5 s and adds
-at most 350 MiB. The backend runs under tsx, as `npm run dashboard:prod` runs it, because there is no packaged build.
+Shapes alternate between runs. A run records the time from host creation until every lane is ready, and the process RSS added by the lanes after
+one timeline page. Each run compares the first page and a page crossing the archive boundary
+with the dashboard history. The run then closes that host and, for each module `read-lane-entry.ts` loads for the shape
+(navigation modules on shape A and search modules on shape B), starts a fresh host and times that module's read as soon
+as the host reports ready.
+The report lists one `firstReadMs` range per module, for `--seeded` and for an installed copy. The fresh hosts start
+after the RSS sample, so the 350 MiB gate still covers lane startup and the timeline page. A module whose first
+read is over 1,000 ms is named in `firstReadFailures`. Each shape passes G2 on its own when every
+run is ready within 5 s, adds at most 350 MiB and reads each of its modules first within 1,000 ms. The backend runs under tsx, as `npm run dashboard:prod` runs it,
+because there is no packaged build.
 The command writes the JSON report in the invoking directory with mode `600`.
 
 ### One-window log push (G4)

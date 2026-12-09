@@ -28,7 +28,6 @@ const isProfileBinding = (node: JsonValue): boolean => isObject(node) && isObjec
   && "profileId" in node.properties && "sessionEpoch" in node.properties;
 const currentNameShape = canonicalJsonStringify(shape(ProfileDisplayNameSchema));
 
-/** The stopped predecessor differs only in the name domain and admitted profile provenance. */
 export function predecessorEvidenceSchemaHash(schema: z.ZodType, io: "input" | "output" = "output"): string {
   const rewrite = (node: JsonValue): JsonValue => {
     if (canonicalJsonStringify(node) === currentNameShape) return shape(predecessorName);
@@ -75,12 +74,24 @@ function assertPredecessorValue(value: unknown, schema: z.ZodType, io: "input" |
 
 export type EvidenceSchemaPlan = Readonly<{ admissions: readonly EvidenceSchemaAdmission[]; retirements: readonly EvidenceSchemaRetirement[] }>;
 
+type EvidenceSchemaHashes = Readonly<{ currentSchemaHash: string; predecessorHash: string }>;
+type EvidenceSchemaHashCache = Readonly<Record<"input" | "output", Map<z.ZodType, EvidenceSchemaHashes>>>;
+
+function evidenceSchemaHashes(cache: EvidenceSchemaHashCache, schema: z.ZodType, io: "input" | "output"): EvidenceSchemaHashes {
+  const known = cache[io].get(schema);
+  if (known !== undefined) return known;
+  const hashes = { currentSchemaHash: deriveSchemaHash(schema, io), predecessorHash: predecessorEvidenceSchemaHash(schema, io) };
+  cache[io].set(schema, hashes);
+  return hashes;
+}
+
 export function collectEvidenceSchemaAdmissions(input: Readonly<{ runs: readonly RunRecord[]; writes: readonly WriteIntentRecord[];
   checkpoints: readonly RunCheckpointRecord[]; descriptors: readonly AnyWorkflowDescriptor[];
   results?: readonly RunResultRecord[]; gates?: readonly GateResultRecord[]; delegations?: readonly DelegationManifest[] }>): EvidenceSchemaPlan {
   const admissions: EvidenceSchemaAdmission[] = [], retirements: EvidenceSchemaRetirement[] = [];
+  const hashes: EvidenceSchemaHashCache = { input: new Map(), output: new Map() };
   const admit = (owner: EvidenceSchemaOwner, source: unknown, schemaHash: string, value: unknown, schema: z.ZodType, io: "input" | "output" = "output") => {
-    const currentSchemaHash = deriveSchemaHash(schema, io), predecessorHash = predecessorEvidenceSchemaHash(schema, io);
+    const { currentSchemaHash, predecessorHash } = evidenceSchemaHashes(hashes, schema, io);
     if (currentSchemaHash === predecessorHash) return;
     if (value !== undefined) schema.parse(value);
     if (schemaHash === currentSchemaHash) return;
@@ -95,8 +106,8 @@ export function collectEvidenceSchemaAdmissions(input: Readonly<{ runs: readonly
       continue;
     }
     const owner = { kind: "run-input" as const, id: run.envelope.runId }, stored = run.input.parsed.schemaHash;
-    if (stored !== deriveSchemaHash(descriptor.canonicalInput, "output") && stored !== predecessorEvidenceSchemaHash(descriptor.canonicalInput)
-      && RETIRED_INPUT_GENERATIONS[descriptor.id]?.includes(stored) === true) {
+    const { currentSchemaHash, predecessorHash } = evidenceSchemaHashes(hashes, descriptor.canonicalInput, "output");
+    if (stored !== currentSchemaHash && stored !== predecessorHash && RETIRED_INPUT_GENERATIONS[descriptor.id]?.includes(stored) === true) {
       retirements.push(EvidenceSchemaRetirementSchema.parse({ owner, workflowId: descriptor.id, sourceSchemaHash: stored, sourceDigest: evidenceSchemaSourceDigest(owner, run.input) }));
       continue;
     }

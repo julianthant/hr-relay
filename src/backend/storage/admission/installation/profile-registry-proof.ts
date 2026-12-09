@@ -59,11 +59,13 @@ type RegistryProofPorts = Readonly<{
 
 type DashboardProof = Readonly<{ evidence: ReturnType<typeof captureProfileRegistryWitness>;
   security: string; document: ProfileRegistryDocument; operations: readonly ProfileOperation[] }>;
+type KeptRegistry = Readonly<{ capture: Readonly<{ paths: readonly string[]; witness: string }>; document: ProfileRegistryDocument }>;
 
 class RegistryReadProof {
   readonly #dashboardProofKey: string;
   #dashboardProof: DashboardProof | undefined;
   #dashboardProofEpoch = 0;
+  #kept: KeptRegistry | undefined;
 
   constructor(readonly ports: RegistryProofPorts) {
     this.#dashboardProofKey = profileRegistryProofKey(ports.control, ports.resolvedLocator);
@@ -73,12 +75,14 @@ class RegistryReadProof {
     const { control, resolvedLocator: locator } = this.ports;
     dropProfileRegistryProof(control, locator);
     this.#dashboardProof = undefined;
+    this.#kept = undefined;
     this.#dashboardProofEpoch += 1;
   };
 
   invalidateAfter = (): void => {
     const { control, resolvedLocator: locator } = this.ports;
     this.#dashboardProof = undefined;
+    this.#kept = undefined;
     dropProfileRegistryProof(control, locator);
   };
 
@@ -101,7 +105,6 @@ class RegistryReadProof {
     const { control, resolvedLocator: locator, assertHeld } = this.ports;
     return withOperationProof(() => {
       assertHeld();
-      // Pending publication can depend on credential files outside the registry witness.
       if (lstatMaybe(join(control, "profile-publication.json"))) return undefined;
       const document = readRegistry();
       const operations = this.#readOperations();
@@ -126,6 +129,13 @@ class RegistryReadProof {
       return !hasDefaultLayoutSource(workspace) && unchanged();
     };
   };
+
+  #keptRegistry(): ProfileRegistryDocument | undefined {
+    const { control, resolvedLocator: locator } = this.ports, kept = this.#kept;
+    if (kept === undefined || kept.capture.witness !== profileRegistryStatWitness(control, locator, kept.capture.paths)) return undefined;
+    rememberProfileRegistry(control, locator, kept.capture, kept.document);
+    return kept.document;
+  }
 
   readOperations = (): readonly ProfileOperation[] => {
     this.ports.assertHeld();
@@ -176,8 +186,9 @@ class RegistryReadProof {
       return mutate(() => { assertHeld(); assertCurrentLocator(); return readMachineRegistry(true); });
     }
     return withOperationProof(() => {
-      const proven = provenProfileRegistry(control, locator);
+      const proven = provenProfileRegistry(control, locator) ?? this.#keptRegistry();
       if (proven !== undefined) return proven;
+      this.#kept = undefined;
       const capture = captureProfileRegistryWitness(control, locator);
       assertCurrentLocator();
       const document = readMachineRegistry(false);
@@ -185,9 +196,14 @@ class RegistryReadProof {
       outermostOperationProof()?.slots.delete("symlink-free");
       if (capture.witness !== profileRegistryStatWitness(control, locator, capture.paths)
         || lstatMaybe(join(control, "profile-publication.json"))) fail("profile-registry-observation-changed");
-      if (locator.generation !== 0) assertCurrentLocator();
-      rememberProfileRegistry(control, locator, capture, document);
-      return document;
+      if (locator.generation !== 0) {
+        assertCurrentLocator();
+        return document;
+      }
+      const kept = deepFreeze(document);
+      rememberProfileRegistry(control, locator, capture, kept);
+      this.#kept = { capture, document: kept };
+      return kept;
     });
   };
 }

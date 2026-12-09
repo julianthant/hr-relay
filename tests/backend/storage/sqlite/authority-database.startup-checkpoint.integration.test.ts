@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { appendFileSync, copyFileSync, existsSync, readFileSync, renameSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { createHash, createHmac } from "node:crypto";
+import { appendFileSync, copyFileSync, existsSync, readFileSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { composeProfileRuntime, composeSelectedProfileStorage } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
@@ -11,6 +12,7 @@ import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admi
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
+import { isStartupProfileHeld } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthoritySchemaVersionError } from "../../../../src/backend/storage/sqlite/authority-errors.js";
 import { authorityContentFingerprint, inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
@@ -18,6 +20,7 @@ import { withReadonlyAuthoritySnapshot, withReusableReadonlyAuthoritySnapshots }
 import { readStartupFile } from "../../../../src/backend/storage/sqlite/startup-file-proof.js";
 import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/workbook-library-service.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
+import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { testProcessImport } from "../../../support/compiled-process.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
@@ -28,6 +31,63 @@ const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
   vi.restoreAllMocks();
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+async function startWithFreshLifetime(workspace: string, profileId: string) {
+  const lifetime = await RuntimeLifetimeLock.acquire(0);
+  const inspect = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup;
+  const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+  const scans: number[] = [];
+  const startup = vi.spyOn(AuthorityDatabase.stopped, "inspectRegisteredPersonAtStartup").mockImplementation((...args) => {
+    const first = prepare.mock.calls.length;
+    try { return inspect(...args); }
+    finally { scans.push(prepare.mock.calls.slice(first).filter(([sql]) => sql === "PRAGMA quick_check(1)").length); }
+  });
+  try {
+    await initializeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null }, manualClock(new Date("2026-10-15T20:00:00.000Z")));
+    return { firstInspection: scans[0], held: isStartupProfileHeld(lifetime, profileId) };
+  } finally { startup.mockRestore(); prepare.mockRestore(); await lifetime.close(); }
+}
+
+it.each(["identical", "missing", "unreadable", "unknown-version", "foreign-build", "unknown-operation", "foreign-schema", "bad-seal", "changed-image"] as const)(
+  "uses a receipt only for the identical inspected startup image (%s)", async scenario => {
+    const f = await createBoundProfileFixture();
+    cleanups.push(() => f.close());
+    const { profileId } = f.admission.profileBinding;
+    const receipt = join(f.stateRoot, ".startup-inspection.json");
+    const pepperPath = join(f.machine.stateRoot, "machine", "profile-pepper");
+    await f.closeController();
+    expect(await startWithFreshLifetime(f.workspace, profileId)).toEqual({ firstInspection: 1, held: false });
+    expect(existsSync(receipt)).toBe(true);
+    if (scenario === "missing") unlinkSync(receipt);
+    else if (scenario === "unreadable") writeFileSync(receipt, Buffer.alloc(64 * 1024 + 1), { mode: 0o600 });
+    else if (scenario === "changed-image") {
+      const raw = new DatabaseSync(f.path);
+      try { raw.exec("CREATE TABLE transient_receipt_fixture(id); DROP TABLE transient_receipt_fixture"); }
+      finally { raw.close(); }
+    } else if (scenario !== "identical") {
+      const disk = z.strictObject({ receipt: z.object({ inspection: z.object({ schemaVersion: z.number() }).passthrough() }).passthrough(), mac: z.string() })
+        .parse(JSON.parse(readFileSync(receipt, "utf8")));
+      if (scenario === "unknown-version") disk.receipt.version = 3;
+      else if (scenario === "unknown-operation") disk.receipt.operationVersion = 2;
+      else if (scenario === "foreign-schema") disk.receipt.inspection.schemaVersion -= 1;
+      else if (scenario === "foreign-build") disk.receipt.build = "f".repeat(64);
+      const mac = scenario === "bad-seal" ? "f".repeat(64) : createHmac("sha256", readFileSync(pepperPath))
+        .update("relay:registered-person-startup-receipt\0").update(canonicalJsonStringify(disk.receipt)).digest("hex");
+      writeFileSync(receipt, JSON.stringify({ receipt: disk.receipt, mac }), { mode: 0o600 });
+    }
+    expect(await startWithFreshLifetime(f.workspace, profileId)).toEqual({ firstInspection: scenario === "identical" ? 0 : 1, held: false });
+  },
+);
+
+it("holds a corrupt store even with an authentic startup receipt for its previous image", async () => {
+  const f = await store();
+  const { profileId } = f.profile.admission.profileBinding;
+  await f.profile.closeController();
+  expect(await startWithFreshLifetime(f.profile.workspace, profileId)).toEqual({ firstInspection: 1, held: false });
+  expect(existsSync(join(f.profile.stateRoot, ".startup-inspection.json"))).toBe(true);
+  f.edit("UPDATE runs SET envelope_json=json_set(envelope_json,'$.unrecognizedFixtureField',1)");
+  expect(await startWithFreshLifetime(f.profile.workspace, profileId)).toEqual({ firstInspection: 1, held: true });
 });
 
 function scansRuns(work: () => void): boolean {

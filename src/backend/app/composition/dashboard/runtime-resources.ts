@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { yieldToTimersAndRequests } from "./startup-turn.js";
 import { hostConfigFacts } from "../../../../models/config/host-display.js";
 import { assertNoMigratedEnvironmentKeys,hostAwareResolutionEnvironment } from "../../../../models/config/secrets.js";
 import { ASSISTANT_DEFAULT_EFFORT,ASSISTANT_DEFAULT_MODEL,AssistantModelPreferenceViewSchema,type AssistantModelPreferenceView } from '../../../../models/dashboard/assistant.js';
@@ -60,11 +61,9 @@ export function prepareDashboardEnvironment(input: DashboardComposeInput, custod
   const repoRoot = input.repoRoot ?? process.cwd();
   const machineAdmission = requireRuntimeAdmission(input.admission);
   if (machineAdmission.lifetime !== input.lifetimeLock) throw new Error("runtime-lifetime-admission-mismatch");
-  const installation = machineAdmission.readInstallationContext();
-  if (installation === undefined) throw new Error("profile-application-installation-required");
+  const installation = machineAdmission.readInstallationContext(); if (installation === undefined) throw new Error("profile-application-installation-required");
   const replayWorkspace = input.copySignin?.skipQueuedRestore ? assertDisposableReplayWorkspace(installation.workspace) : undefined;
-  const profile = input.profile;
-  if (profile === undefined) throw new Error("PROFILE_AUTHORITY_UNAVAILABLE");
+  const profile = input.profile; if (profile === undefined) throw new Error("PROFILE_AUTHORITY_UNAVAILABLE");
   profile.runtime.storage.assertMachineOwner(machineAdmission);
   profile.runtime.storage.assertCurrent(profile.token);
   const assertCurrent = () => profile.runtime.storage.assertCurrent(profile.token);
@@ -123,7 +122,7 @@ export interface DashboardRuntimeResources extends Pick<DashboardEnvironment,
   preflightAuthority: DashboardPreflight["authority"];
 }
 
-export function prepareDashboardRuntime(input: DashboardComposeInput, startupCleanups: StartupCleanup[], custody: StartupCustody, environment: ReturnType<typeof prepareDashboardEnvironment>, staticBundle: Awaited<ReturnType<typeof openStaticBundle>> | undefined, wakeForWork: (workflowId: string) => void): DashboardRuntimeResources {
+export async function prepareDashboardRuntime(input: DashboardComposeInput, startupCleanups: StartupCleanup[], custody: StartupCustody, environment: ReturnType<typeof prepareDashboardEnvironment>, staticBundle: Awaited<ReturnType<typeof openStaticBundle>> | undefined, wakeForWork: (workflowId: string) => void): Promise<DashboardRuntimeResources> {
   const { requireProducerClosure, requiredClosure, env, clock, ids, repoRoot, machineAdmission, profile, assertCurrent, selected, stateRoot, artifactRoot, runtimeStoragePair, appVersion, frontend, replayWorkspace } = environment;
   const hostFacts = hostConfigFacts(env);
   let databaseClosed = true;
@@ -178,9 +177,11 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     await profile.runtime.logout.close();
     databaseClosed = true;
   });
+  await yieldToTimersAndRequests();
   const statePath = join(stateRoot, "state.db");
   admission.checks.assertAuthorityDatabase(statePath);
   database.history.dashboardHistory();
+  await yieldToTimersAndRequests();
   const logWriter = startLogWriter({ statePath, root: stateRoot, onFault: () => {
     try { appendEmergencyFault({ stateRoot, build: appVersion, now: clock.now(),
       code: "LOG_WRITER_FAILED", area: "log-writer", reason: "database-unavailable" }); }
@@ -217,7 +218,6 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     resolveSettings: settings => { assertCurrent(); const result = context.resolveSettings(settings); assertCurrent(); return result; }, assertCurrent,
     withReadProof: read => admission.machine.withDashboardReadProof(read),
     assertBrowserRoot: path => { assertRetainedProfileBrowserRoot(context.admission, path); } });
-
   const now = clock.now().toISOString();
   const configSnapshotId = ids.uuid();
   database.withAuthorityTransaction((repositories) => {

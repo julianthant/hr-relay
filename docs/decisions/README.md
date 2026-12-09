@@ -7,6 +7,7 @@ live in the [reference docs](../README.md#reference). Dashboard presentation liv
 | Decision | Scope |
 | --- | --- |
 | [One-window dashboard performance](dashboard-one-window-performance.md) | Performance acceptance and stress tests. |
+| [Dashboard startup speed](dashboard-startup-speed.md) | Startup proofs, the exact-image receipt and the ready target. |
 | [Desktop release signing](desktop-release-signing.md) | Packaging and update trust. |
 | [Fresh-account testing](profiles-fresh-account-testing.md) | Profile creation and OS credential storage. |
 | [Onboarding in operator requests](profiles-onboarding-terminology.md) | Profile setup and the HR hire workflow. |
