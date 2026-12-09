@@ -462,7 +462,7 @@ it.each(["held", "released"] as const)("observes healthy profile evidence across
       await new Promise(resolve => setTimeout(resolve, 5));
     }
     const registry = f.machine.readProfileRegistry();
-    const realOpen = fs.openSync, realWrite = fs.writeFileSync;
+    const realOpen = fs.openSync, realWrite = fs.writeFileSync; fs.utimesSync(profilesPath, new Date(), new Date());
     let crossed = false, mutexWrites = 0;
     vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
       if (path === mutex && typeof flags === "number" && (flags & fs.constants.O_EXCL) !== 0) mutexWrites++;
