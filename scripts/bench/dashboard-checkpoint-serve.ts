@@ -92,7 +92,7 @@ function startLaneProfiles(session: Session, directory: string): () => void {
     for (const [sessionId, file] of lanes) stops.set(send(sessionId, "Profiler.stop"), file);
     lanes.clear();
   };
-
+}
 
 export function writeCheckpointLockPort(directory: string, port: number): void {
   checkpointProbeMode(directory);
