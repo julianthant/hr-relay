@@ -15,7 +15,6 @@ import type { RuntimeAdmission } from "../../../../src/backend/storage/admission
 import type { SignUpOperation } from "../../../../src/models/profiles/profile.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 
-// Consumer tests mock this port; registry authority is exercised by the storage integration tests.
 export function mockBrowserRootPort() {
   let generation = 0, nextHandle = 1;
   const allocations = new Map<string, BrowserRootLaunchInput>();
@@ -35,6 +34,9 @@ export function mockBrowserRootPort() {
       return { ...launch(), input: root };
     },
     probe,
+    async withUnusedRoots(directories, options) {
+      for (const directory of directories) await options.probe(dirname(dirname(directory)), directory);
+    },
     async withUnused(directory, options, body, owner) {
       if (owner === undefined) throw new Error("mock-browser-root-owner-required");
       await probe(owner, options);

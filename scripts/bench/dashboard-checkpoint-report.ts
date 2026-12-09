@@ -23,7 +23,7 @@ type ProfileNode = { parent?: number; callFrame: CallFrame };
 type SampledProfile = { nodes: Map<number, ProfileNode>; startUs: number; samples: number[]; timeDeltas: number[] };
 type InclusiveFunction = { name: string; ms: number };
 export type CheckpointLaunch = {
-  kind: "first-use" | "timed" | "profiled"; launchEpochMs: number; backendReadyMs: number; probe: CheckpointProbe;
+  kind: "first-use" | "timed" | "relaunch" | "profiled"; launchEpochMs: number; backendReadyMs: number; probe: CheckpointProbe; finisherMs: number;
   reads: readonly ScreenRead[]; longTasks: readonly { atEpochMs: number; ms: number }[]; dayStream?: DayStreamTiming;
 };
 type CheckpointMeasure = { name: string; unit: "ms" | "MiB" | "count"; samples: readonly number[]; target?: { p: "p50" | "p95" | "max"; limit: number } };
@@ -157,7 +157,8 @@ export function checkpointMeasures(launches: readonly CheckpointLaunch[], screen
     { name: "Longest browser long task", unit: "ms", samples: each(launch => longest(launch.longTasks)), target: { p: "max", limit: 50 } },
     { name: "Backend RSS at ready", unit: "MiB", samples: each(launch => launch.probe.rssReadyBytes / MiB) },
     { name: "Backend RSS added, ready to quit (peak)", unit: "MiB", samples: each(launch => (launch.probe.rssPeakBytes - launch.probe.rssReadyBytes) / MiB) },
-    { name: "Quit time", unit: "ms", samples: each(launch => launch.probe.quitMs) },
+    { name: "Quit time", unit: "ms", samples: each(launch => launch.probe.quitMs), target: { p: "p95", limit: 10_000 } },
+    { name: "Quit to verified backup (detached finisher)", unit: "ms", samples: each(launch => launch.finisherMs) },
   ];
 }
 

@@ -32,7 +32,7 @@ Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} di
 Reflect.set(globalThis, "requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0));
 Reflect.set(globalThis, "cancelAnimationFrame", clearTimeout);
 let root: Root | undefined;
-Element.prototype.scrollIntoView = () => {}; // jsdom lacks it; the search palette list needs it
+Element.prototype.scrollIntoView = () => {};
 afterEach(async () => { requested.linkRunId = undefined; await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); localStorage.clear(); vi.restoreAllMocks(); window.history.replaceState(null, "", "/"); });
 function rowAction(title: string, label: string): HTMLButtonElement {
   const row = [...document.querySelectorAll<HTMLElement>("li.notice-row")].find(item => item.querySelector(".notice-title")?.textContent === title); assert(row, title);
@@ -54,7 +54,7 @@ async function mount(missing = false, mixed = false, view?: Readonly<Record<stri
     : { ...common, kind: "notification", trigger: "failed", severity: "error", title: "Run failed", context: { state: "available", subject: "Canonical history", workflow: mixed ? "Separations" : "Person Lookup" }, sourceEvent: { state: "available", kind: "run-failed" }, link: target.kind === "failure" ? { kind: "failure", runId: target.runId, failureId: target.failureId } : { kind: "run", runId: requested.linkRunId ?? target.runId } });
   const client = { ...transport,
     notificationTarget: async () => requested.linkRunId !== undefined && target.kind === "run" ? { ...target, linkedRunId: RunIdSchema.parse(requested.linkRunId) } : target,
-    bootstrap: async () => { const boot = await transport.bootstrap(); return mixed ? { ...boot, workflows: [...boot.workflows, { ...WorkflowBootstrapPrimitiveSchema.parse(boot.workflows[0]), id: "separations", code: "sep", label: "Separations" }] } : boot; },
+    bootstrap: async () => { const boot = await transport.bootstrap(); return mixed ? { ...boot, workflows: [...boot.workflows, WorkflowBootstrapPrimitiveSchema.parse({ ...boot.workflows[0], id: "separations", code: "sep", label: "Separations" })] } : boot; },
     runDetail: async (id: string) => { const detail = await transport.runDetail(id); return mixed && id === FIXTURE_IDS.failedRun ? RunDetailWireSchema.parse({ ...detail, header: { ...detail.header, workflowId: "separations" } }) : detail; },
     dashboardDay: async (day: string) => { reads.push(day); return { ...FIXTURE_DAY_WIRE, day: LocalDateSchema.parse(day), queueSurfaces: missing ? [] : dayRows }; },
     subscribeDay: (input: Parameters<typeof transport.subscribeDay>[0]) => {
@@ -159,7 +159,6 @@ it("keeps the list open on a run that could not be opened and says so in a toast
   assert(document.querySelector("li.notice-row"), "the list stays open");
 });
 it("opens a delegated run's notice on its host run and closes the list", async () => {
-  // The notice links the failed run by another id than the target: the server resolved the host run.
   requested.target = { kind: "run", runId: RunIdSchema.parse(FIXTURE_IDS.failedRun), day: FIXTURE_DAY_WIRE.day };
   requested.linkRunId = "00000000-0000-4000-8000-00000000c41d";
   await mount();
