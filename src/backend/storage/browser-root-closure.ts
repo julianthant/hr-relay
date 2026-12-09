@@ -106,13 +106,13 @@ async function probeFlatRoots(owner: RuntimeAdmission | InstallationLease, profi
   };
   const before = capture();
   proveProfileRootsUnused([root]);
-  for (const profile of profiles) await probeFlatRoot(owner, root, profile, options, heldOperation);
+  for (const profile of profiles) await probeFlatRoot(owner, root, profile, { options, heldOperation });
   held(); proveProfileRootsUnused([root]);
   if (capture() !== before) throw new BrowserRootUnavailableError();
 }
 
 async function probeFlatRoot(owner: RuntimeAdmission | InstallationLease, root: string, profile: RetainedBrowserProfile,
-  options: BrowserProfileProbeOptions, heldOperation: FlatSource["operation"]): Promise<void> {
+  { options, heldOperation }: Readonly<{ options: BrowserProfileProbeOptions; heldOperation: FlatSource["operation"] }>): Promise<void> {
   assertPrivateProfilePath(root, profile.profileDirectory);
   if (profile.profileRoot !== join(root, "browsers")) throw new BrowserRootUnavailableError();
   if (fileStatus(profile.profileDirectory, true) === undefined) { if (!profile.cleanupCompleted) throw new BrowserRootUnavailableError(); return; }

@@ -46,12 +46,11 @@ export function createSlowOperationEvents(category: "boot" | "http" | "worker", 
   let lastReadReport = -Infinity, omittedReads = 0, worstReadMs = 0;
   type TimingEvent = Omit<DebugEvent, "build" | "pid" | "pinned">;
   let emit: ((input: TimingEvent) => unknown) | undefined;
-  const deliver = (operation: Sample): boolean => {
+  const deliver = (operation: Sample): void => {
     try {
       emit?.({ category, phase: "settled", area: "storage", reason: "slow-operation", code: operation.name,
         durationMs: operation.durationMs, ...(operation.omitted === undefined ? {} : { omitted: operation.omitted }), correlationId: randomUUID() });
-      return true;
-    } catch { return false; }
+    } catch { return; }
   };
   return Object.freeze({
     hook(operation: Readonly<{ name: string; durationMs: number }>) {
