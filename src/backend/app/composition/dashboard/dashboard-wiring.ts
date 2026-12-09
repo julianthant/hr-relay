@@ -91,6 +91,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const staticBundle = frontend === "built-bundle"
     ? await openStaticBundle(join(repoRoot, "dist", "dashboard"), repoRoot)
     : undefined;
+  await yieldToTimersAndRequests();
   let wakeForWork: (workflowId: string) => void = () => undefined;
   const resources = await prepareDashboardRuntime(input, startupCleanups, custody, environment, staticBundle, workflowId => wakeForWork(workflowId));
   const { settingsProcesses, logWriter, stopLogWriter } = resources;
@@ -189,9 +190,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   await artifactReader.ready;
   const { intakeParser, intakeProjections, trustReads, runDetailDeps } = composeWriteSafety({ admission, database, lifecycle, history, reader, stateRoot, projection, workerMembers, artifacts, artifactReader, readLanes, waitForLogBatch: async () => { await logWriter.flush(); }, timeline: openMainThreadTimelineLog(history.authority.timelineEvents, stateRoot, admission.profileBinding, close => startupCleanups.push(requiredClosure(close))),
     operatorName: () => { assertCurrent(); return readAdmittedProfileIdentity(machineAdmission, admission).displayName; } });
-  await yieldToTimersAndRequests();
   const explorerBoundary = composeExplorer({ clock, descriptorSetHash: setHash });
-  await yieldToTimersAndRequests();
   const assistantDescriptors = DESCRIPTORS.filter(descriptor => servesWorkflowRuns(workflowSources[descriptor.id]));
   const factsSha256 = assistantWorkflowFacts(assistantDescriptors).sha256;
   let pinnedFacts: AssistantWorkflowFacts | undefined;

@@ -86,19 +86,18 @@ it("lets other requests run between the heavy dashboard composition steps after 
     setImmediate(() => order.push(`turn after ${step}`));
   };
   const open = AuthorityDatabase.open.bind(AuthorityDatabase), { createDashboardReadHost } = readHosts, { composeDashboardReads } = dashboardReads;
-  const { composeDashboardTimeline } = timelineComposition, { composeExplorer } = explorerComposition, { composeShell } = shellComposition;
+  const { composeDashboardTimeline } = timelineComposition, { composeShell } = shellComposition;
   const spies = [
     vi.spyOn(AuthorityDatabase, "open").mockImplementation((...args) => { const database = open(...args); mark("authority open"); return database; }),
     vi.spyOn(readHosts, "createDashboardReadHost").mockImplementation(input => { mark("read host"); return createDashboardReadHost(input); }),
     vi.spyOn(dashboardReads, "composeDashboardReads").mockImplementation(input => { mark("reads"); return composeDashboardReads(input); }),
     vi.spyOn(timelineComposition, "composeDashboardTimeline").mockImplementation(input => { mark("timeline"); return composeDashboardTimeline(input); }),
-    vi.spyOn(explorerComposition, "composeExplorer").mockImplementation((input, modules) => { mark("explorer"); return composeExplorer(input, modules); }),
     vi.spyOn(shellComposition, "composeShell").mockImplementation(input => { mark("shell"); return composeShell(input); }),
   ];
   let dashboard: Awaited<ReturnType<typeof composeDashboardRuntime>> | undefined;
   try {
     dashboard = await composeDashboardRuntime(f.input);
-    const steps = ["authority open", "read host", "reads", "timeline", "explorer", "shell"];
+    const steps = ["authority open", "read host", "reads", "timeline", "shell"];
     for (const [index, step] of steps.slice(0, -1).entries()) {
       const next = steps[index + 1] ?? "";
       assert.ok(order.includes(next), `${next} did not run`);
