@@ -1,6 +1,5 @@
 {
   "exports": {
-    "scripts/bench/read-lanes.ts": 1,
     "src/backend/app/composition/dashboard/compose.ts": 1,
     "src/backend/app/composition/dashboard/worker-process.ts": 1,
     "src/backend/app/composition/runtime-composition.ts": 2,
