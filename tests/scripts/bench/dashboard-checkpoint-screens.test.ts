@@ -44,7 +44,7 @@ function page(visibleAfterFrames: number) {
 it("opens every screen once per pass and ends on the Queue", () => {
   const steps = checkpointSteps(targets);
   expect(steps.map(entry => entry.screen).toSorted()).toEqual([...CHECKPOINT_SCREENS].toSorted());
-  expect(steps.at(-1)).toMatchObject({ screen: "Queue", step: { open: { url: "/?day=2026-01-07" } } });
+  expect(steps.at(-1)).toMatchObject({ screen: "Queue", step: { open: { url: "/" } } });
   expect(steps[2]?.step.open).toEqual({ url: "/?day=2026-01-08&run=22222222-2222-4222-8222-222222222222&section=review" });
   expect(checkpointTraceFile("Run Detail with Logs")).toBe("trace-run-detail-with-logs.json");
 });

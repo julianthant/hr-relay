@@ -53,7 +53,7 @@ export function checkpointSteps({ logs, review }: CheckpointTargets): readonly {
     { screen: "OCR review", step: { open: { url: query({ day: review.day, run: review.runId, section: "review" }) },
       ready: '[aria-label="OCR records"] [aria-label^="Record "]' } },
     { screen: "Settings", step: { open: { url: query({ day: logs.day, settings: "" }) }, ready: "#dashboard-settings-content [data-settings-path]", absent: "[data-settings-loading]" } },
-    { screen: "Queue", step: { open: { url: query({ day: logs.day }) }, ready: '[aria-label="Queue"] [data-queue-scroll]' } },
+    { screen: "Queue", step: { open: { url: "/" }, ready: '[aria-label="Queue"] [data-queue-scroll]' } },
   ];
 }
 

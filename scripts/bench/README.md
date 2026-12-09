@@ -64,9 +64,10 @@ node --import tsx scripts/bench/dashboard-checkpoint.ts development --runs 5 --w
 ```
 
 One command profiles every screen on one private clone. It launches the clone once as first use, then `--runs` timed
-restarts, then one profiled restart. Each launch loads the Queue, then opens Run Detail with Logs, the Assistant,
-OCR review and Settings and returns to the Queue, `--warm` more times after the first pass. Run Detail uses the latest
-finished run that is not OCR, and OCR review uses the latest finished OCR run. The copy needs one of each.
+restarts, then one profiled restart. Each launch loads the Queue on today, the day the window opens to, then opens
+Run Detail with Logs, the Assistant, OCR review and Settings and returns to the Queue, `--warm` more times after the
+first pass. Run Detail uses the latest finished run that is not OCR, and OCR review uses the latest finished OCR run.
+The copy needs one of each.
 
 The command prints a table with p50, p95, range and sample count for each measure and the host's 1-minute and
 5-minute load at start and peak. It writes the table, a JSON report, the backend and read-lane CPU profiles and one browser trace per
