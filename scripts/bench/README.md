@@ -69,8 +69,8 @@ OCR review and Settings and returns to the Queue, `--warm` more times after the 
 finished run that is not OCR, and OCR review uses the latest finished OCR run. The copy needs one of each.
 
 The command prints a table with p50, p95, range and sample count for each measure and the host's 1-minute and
-5-minute load at start and peak. It writes the table, a JSON report, the backend CPU profile and one browser trace per
-screen to a private directory, `--output` or a new temporary one. Traces hold page data, so keep the directory private
+5-minute load at start and peak. It writes the table, a JSON report, the backend and finisher CPU profiles and one
+browser trace per screen to a private directory, `--output` or a new temporary one. Traces hold page data, so keep the directory private
 and post only the table and the function lists.
 
 | Measure | How it is taken | Target |
@@ -82,7 +82,8 @@ and post only the table and the function lists.
 | Backend stalls, ready to quit | A 10 ms timer on the backend main thread from ready until SIGTERM; a wake-up over 50 ms late is a stall | None over 50 ms |
 | Browser long tasks | The window's `longtask` entries over 50 ms, including the first load | None over 50 ms |
 | Backend RSS | At ready, and the peak added between ready and SIGTERM, sampled every 500 ms | None |
-| Quit time | From SIGTERM to backend exit, including the quit-time backup | None |
+| Quit time | From SIGTERM to backend exit. As in the installed app, the backend hands its quit-time backup to a detached finisher | p95 at most 10,000 ms |
+| Quit to verified backup | From SIGTERM until the detached finisher exits with the backup verified and its pending record removed | None |
 
 Screens open through the dashboard's own history route, so a read is a route change in one window, as when the
 operator navigates. Run Detail ends when the Logs steps from the run-panel stream are painted. The first-use launch
@@ -90,6 +91,10 @@ reports backend ready outside the table. The profiled launch is left out of the 
 inclusive functions in the repository's own code for launch, each first read, the three longest stalls and quit, and
 its traces list the top inclusive functions on the window's main thread for each first read. The CPU profile covers
 the backend main thread, not the read lanes. The command exits 1 when a measure has no sample.
+
+The finisher runs through `dashboard-checkpoint-finish.ts`, the production `storage finish-shutdown-backup` command
+with the clone's own lifetime lock and keychain writes refused. Each launch waits for it before the next launch starts,
+and the clone is kept when it does not finish.
 
 ## Idle dashboard benchmark
 

@@ -12,14 +12,17 @@ import {
   type CheckpointLaunch,
 } from "./dashboard-checkpoint-report.js";
 import { CHECKPOINT_SCREENS, checkpointTraceFile, walkCheckpointScreens, type CheckpointTargets } from "./dashboard-checkpoint-screens.js";
-import { CHECKPOINT_PROBE_FILE, CHECKPOINT_PROFILE_FILE, CheckpointProbeSchema } from "./dashboard-checkpoint-serve.js";
+import {
+  awaitCheckpointFinisher, CHECKPOINT_FINISHER_PROFILE_FILE, CHECKPOINT_PROBE_FILE, CHECKPOINT_PROFILE_FILE, CheckpointProbeSchema,
+} from "./dashboard-checkpoint-serve.js";
 import { prepareBenchProfile, withBenchProfileClone } from "./profile-clone.js";
 
 const usage = `npm run web:build
 node --import tsx scripts/bench/dashboard-checkpoint.ts <development|staging> [--runs 5] [--warm 3] [--output <private-directory>]
 Profiles every dashboard screen on one private clone of the stopped copy: one first-use launch, --runs timed
-restarts and one profiled restart. Prints the checkpoint table and writes the report, the backend CPU profile
-and one browser trace per screen to the output directory.`;
+restarts and one profiled restart. Each quit hands its backup to the detached finisher, as the installed app does.
+Prints the checkpoint table and writes the report, the backend and finisher CPU profiles and one browser trace per
+screen to the output directory.`;
 
 const fixed = (value: number | undefined) => (value ?? 0).toFixed(2);
 const TargetSchema = z.strictObject({ runId: z.uuid(), day: z.iso.date() });
@@ -60,9 +63,15 @@ async function launchOnce(input: LaunchInput): Promise<CheckpointLaunch> {
       probeSocket: directory, serveEntry: "dashboard-checkpoint-serve.ts" },
     session => walkCheckpointScreens(session, targets, { warmReads, traceDirectory: kind === "profiled" ? output : undefined }));
     const probe = CheckpointProbeSchema.parse(JSON.parse(readFileSync(join(directory, CHECKPOINT_PROBE_FILE), "utf8")));
-    if (kind === "profiled") copyFileSync(join(directory, CHECKPOINT_PROFILE_FILE), join(output, CHECKPOINT_PROFILE_FILE));
+    const { hasPendingShutdownBackup } = await import("../../src/backend/storage/maintenance/shutdown-backup-launch.js");
+    const finisher = await awaitCheckpointFinisher(directory, () => hasPendingShutdownBackup(workspace), signal)
+      .catch((error: unknown) => { retainClone(); throw error; });
+    if (kind === "profiled") {
+      copyFileSync(join(directory, CHECKPOINT_PROFILE_FILE), join(output, CHECKPOINT_PROFILE_FILE));
+      copyFileSync(join(directory, CHECKPOINT_FINISHER_PROFILE_FILE), join(output, CHECKPOINT_FINISHER_PROFILE_FILE));
+    }
     process.stderr.write(`Checkpoint launch finished: ${kind}, backend ready in ${(probe.readyEpochMs - launchEpochMs).toFixed(0)} ms\n`);
-    return { kind, launchEpochMs, backendReadyMs: probe.readyEpochMs - launchEpochMs, probe, ...walk };
+    return { kind, launchEpochMs, backendReadyMs: probe.readyEpochMs - launchEpochMs, probe, finisherMs: finisher.endEpochMs - probe.quitEpochMs, ...walk };
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }
 

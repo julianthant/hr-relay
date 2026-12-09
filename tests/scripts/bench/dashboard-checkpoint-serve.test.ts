@@ -1,8 +1,10 @@
-import { chmodSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { checkpointProbeMode, createStallSampler } from "../../../scripts/bench/dashboard-checkpoint-serve.js";
+import {
+  awaitCheckpointFinisher, CHECKPOINT_FINISHER_FILE, checkpointFinisherLaunch, checkpointProbeMode, createStallSampler,
+} from "../../../scripts/bench/dashboard-checkpoint-serve.js";
 
 const created: string[] = [];
 const directory = (prefix: string) => {
@@ -34,4 +36,31 @@ it("refuses a probe directory that is shared or unnamed", () => {
   expect(() => checkpointProbeMode(shared)).toThrow("checkpoint-probe-path-refused");
   expect(() => checkpointProbeMode(directory("relay-other-"))).toThrow("checkpoint-probe-path-refused");
   expect(() => checkpointProbeMode(join(directory("relay-checkpoint-timed-"), "nested"))).toThrow("checkpoint-probe-path-refused");
+});
+
+it("launches the finisher through the checkpoint entry and profiles it only on the profiled launch", () => {
+  const profiled = directory("relay-checkpoint-profiled-"), timed = directory("relay-checkpoint-timed-");
+  const launch = checkpointFinisherLaunch(profiled, { RELAY_RUNTIME_PROFILE: "development" });
+  expect(launch.prefixArgs.slice(0, 5)).toEqual(["--cpu-prof", "--cpu-prof-dir", profiled, "--cpu-prof-name", "finisher.cpuprofile"]);
+  expect(launch.prefixArgs.at(-2)).toMatch(/scripts\/bench\/dashboard-checkpoint-finish\.ts$/u);
+  expect(launch.prefixArgs.at(-1)).toBe(profiled);
+  expect(checkpointFinisherLaunch(timed, {}).prefixArgs.slice(0, 2)).toEqual(["--import", "tsx"]);
+});
+
+const finished = (code: number) => {
+  const path = directory("relay-checkpoint-timed-");
+  writeFileSync(join(path, CHECKPOINT_FINISHER_FILE), JSON.stringify({ pid: 2 ** 22 + 1, endEpochMs: 40_000, code }));
+  return path;
+};
+
+it("returns the finisher's record once it has exited with its backup no longer pending", async () => {
+  await expect(awaitCheckpointFinisher(finished(0), () => false, AbortSignal.timeout(5_000)))
+    .resolves.toEqual({ pid: 2 ** 22 + 1, endEpochMs: 40_000, code: 0 });
+});
+
+it.each([
+  ["a failed exit", 1, false, "checkpoint-finisher-failed"],
+  ["a backup still pending", 0, true, "checkpoint-finisher-backup-pending"],
+] as const)("refuses a finisher with %s", async (_case, code, pending, refusal) => {
+  await expect(awaitCheckpointFinisher(finished(code), () => pending, AbortSignal.timeout(5_000))).rejects.toThrow(refusal);
 });
