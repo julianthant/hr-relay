@@ -1,7 +1,6 @@
 import "../../../storage/sqlite/dashboard-background-read-worker.js";
 import { runReadLaneWorker } from "../../../storage/sqlite/dashboard-read-lane-worker.js";
 
-// Node before 26.14 aborts if a worker is terminated while evaluating an importer of a top-level-await module (nodejs/node#67550).
 const afterTaskRegistry = (load: () => Promise<unknown>) => async () => {
   await import("../../registries/task-registry.js");
   return await load();
