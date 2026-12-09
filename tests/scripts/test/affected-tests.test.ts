@@ -125,6 +125,34 @@ describe("affected integration tests", () => {
     });
   });
 
+  it("selects the test that starts a changed fixture by file path", () => {
+    const test = "tests/backend/app/composition/dashboard/compose.ctrl-c-mid-run.integration.test.ts";
+    const { root, write, commit } = fixture();
+    write("tests/support/processes/dashboard-signal-child.ts", "export const value = 1;");
+    write("tests/support/processes/unrelated-child.ts", "export const value = 1;");
+    write(test, 'const child = fileURLToPath(new URL("../../../../support/processes/dashboard-signal-child.ts", import.meta.url));');
+    write("tests/other.integration.test.ts", 'const child = join(process.cwd(), "tests/support/processes/unrelated-child.ts");');
+    const base = commit();
+    write("tests/support/processes/dashboard-signal-child.ts", "export const value = 2;");
+    const head = commit();
+
+    expect(createAffectedTestsPlanner(root)(base, head)).toEqual({
+      core: false, shardCount: 1, shards: [[test]], ...nothingOmitted,
+    });
+  });
+
+  it("fails the planner with the path of a fixture reference it cannot resolve", () => {
+    const { root, write, commit } = fixture();
+    write("src/source.ts", "export const value = 1;");
+    write("tests/broken.integration.test.ts", 'const child = join(process.cwd(), "tests/support/processes/missing-child.ts");');
+    const base = commit();
+    write("src/source.ts", "export const value = 2;");
+    const head = commit();
+
+    expect(() => createAffectedTestsPlanner(root)(base, head))
+      .toThrow('Unresolved fixture path "tests/support/processes/missing-child.ts" in tests/broken.integration.test.ts');
+  });
+
   it("reports reached native and serial integration tests even when no shard is scheduled", () => {
     const native = "tests/backend/app/composition/storage-compose.integration.test.ts";
     const serial = "tests/backend/storage/browser-roots.native.integration.test.ts";
