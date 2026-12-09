@@ -45,7 +45,7 @@ it("refuses another profile controller before opening dashboard storage or chang
   const f = await fixture(), other = await fixture();
   const context = f.runtime.storage.selectedContext(f.active.token), generation = context.database.getMeta().authorityGeneration;
   const before = context.database.custody.readProfileResourceCustody();
-  const open = vi.spyOn(AuthorityDatabase, "open");
+  const open = vi.spyOn(AuthorityDatabase, "openObserved");
   try {
     await assert.rejects(composeDashboardRuntime({ ...f.input, lifetimeLock: other.lifetime }), /runtime-lifetime-admission-mismatch/u);
     assert.equal(open.mock.calls.length, 0);
@@ -85,10 +85,10 @@ it("lets other requests run between the heavy dashboard composition steps after 
     order.push(step);
     setImmediate(() => order.push(`turn after ${step}`));
   };
-  const open = AuthorityDatabase.open.bind(AuthorityDatabase), { createDashboardReadHost } = readHosts, { composeDashboardReads } = dashboardReads;
+  const openObserved = AuthorityDatabase.openObserved.bind(AuthorityDatabase), { createDashboardReadHost } = readHosts, { composeDashboardReads } = dashboardReads;
   const { composeDashboardTimeline } = timelineComposition, { composeShell } = shellComposition;
   const spies = [
-    vi.spyOn(AuthorityDatabase, "open").mockImplementation((...args) => { const database = open(...args); mark("authority open"); return database; }),
+    vi.spyOn(AuthorityDatabase, "openObserved").mockImplementation(async (...args) => { const database = await openObserved(...args); mark("authority open"); return database; }),
     vi.spyOn(readHosts, "createDashboardReadHost").mockImplementation(input => { mark("read host"); return createDashboardReadHost(input); }),
     vi.spyOn(dashboardReads, "composeDashboardReads").mockImplementation(input => { mark("reads"); return composeDashboardReads(input); }),
     vi.spyOn(timelineComposition, "composeDashboardTimeline").mockImplementation(input => { mark("timeline"); return composeDashboardTimeline(input); }),
@@ -121,7 +121,7 @@ for (const problem of ["absent", "stale", "foreign", "logged-out"] as const) it(
       assert.equal(logout.state, "cancelling");
       await f.runtime.logout.awaitClosurePreparation(f.active.profileId);
     }
-    const open = vi.spyOn(AuthorityDatabase, "open");
+    const open = vi.spyOn(AuthorityDatabase, "openObserved");
     await assert.rejects(composeDashboardRuntime({ ...f.input,
       ...(problem === "absent" ? { profile: undefined } : problem === "foreign" ? { profile: other!.input.profile } : {}) }));
     assert.equal(open.mock.calls.length, 0);

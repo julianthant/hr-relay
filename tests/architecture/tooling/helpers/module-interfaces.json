@@ -1383,7 +1383,7 @@
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/authority-inspection.ts"],
       "private": ["src/backend/storage/sqlite/authority-startup-image-proof.ts"],
-      "privateImporters": ["src/backend/storage/sqlite/authority-inspection.ts"],
+      "privateImporters": ["src/backend/storage/sqlite/authority-inspection.ts", "src/backend/storage/sqlite/authority-database/startup-checkpoints.ts"],
       "frozenImports": []
     },
     {

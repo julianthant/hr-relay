@@ -177,7 +177,7 @@ it("refuses a corrupt authority through the observed history reader open", async
   const { copy } = await importedCopy();
   const owner = openOwner(copy);
   const raw = new DatabaseSync(copy.authorityPath);
-  try { raw.exec("UPDATE runs SET envelope_json=json_set(envelope_json,'$.unrecognizedFixtureField',1)"); }
+  try { raw.exec("CREATE TABLE unexpected_fixture_table(id INTEGER)"); }
   finally { raw.close(); }
   await expect(owner.history.prepareDashboardHistory()).rejects.toThrow(/failed to open authority database/u);
 });

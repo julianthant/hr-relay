@@ -8,7 +8,7 @@ import { RuntimeCustodyUncertainError } from "../storage/maintenance/startup-per
 import { AuthorityDatabase } from "../storage/sqlite/authority-database.js";
 import type { SlowOperationHook } from "../storage/sqlite/authority-repositories.js";
 
-export type SlowOperationEvents = Readonly<{
+type SlowOperationEvents = Readonly<{
   hook: SlowOperationHook;
   attach: (debugEvents: { emit(input: Omit<DebugEvent, "build" | "pid" | "pinned">): unknown }) => void;
 }>;

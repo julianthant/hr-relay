@@ -31,7 +31,8 @@ it("drains an owned claimed worker under its admitted epoch before public logout
   const factory = vi.spyOn(profiles, "composeProfileRuntime").mockImplementation(input => {
     const runtime = actual(input);
     return { ...runtime,
-      storage: { ...runtime.storage, selectedContext(token) { context = runtime.storage.selectedContext(token); return context; } },
+      storage: { ...runtime.storage, selectedContext(token) { context = runtime.storage.selectedContext(token); return context; },
+        async prepareSelectedContext(token) { context = await runtime.storage.prepareSelectedContext(token); return context; } },
       activity: { ...runtime.activity, bindSupervisor(token, supervisor) { runtime.activity.bindSupervisor(token, { snapshot: () => supervisor.snapshot(),
         async stopAll(reason) { entered.resolve(); await release.promise; return supervisor.stopAll(reason); } }); } } };
   });
