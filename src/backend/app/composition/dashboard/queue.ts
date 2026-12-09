@@ -227,5 +227,6 @@ export function createOperatorProjection(input: Omit<ProjectionInput, "authority
       ...(input.samples === undefined ? {} : { samples: input.samples }) }),
     descriptors,
     ...(dayLane === undefined ? {} : { dayLane }),
+    ...(input.workerBaseline === undefined ? {} : { workerBaseline: input.workerBaseline }),
   });
 }

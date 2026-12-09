@@ -69,20 +69,21 @@ function liveFacts(authority: QueueProjectionReadDeps["authority"], claimedIds: 
 
 export class QueueWorkerAuthority {
   readonly #deps: QueueProjectionReadDeps;
-  #fingerprint: string;
+  #fingerprint: string | undefined;
   #background?: BackgroundWorkerFacts;
   #foreground?: { fingerprint: string };
   #publishedBatchVersions: ReadonlyMap<string, number> = new Map();
   readonly #stored: StoredCache = {};
 
-  constructor(deps: QueueProjectionReadDeps) {
+  constructor(deps: QueueProjectionReadDeps, baseline: "eager" | "on-use" = "eager") {
     this.#deps = deps;
-    this.#fingerprint = this.#capture();
+    if (baseline === "eager") this.#fingerprint = this.#capture();
   }
 
   changed(): boolean {
+    const baseline = this.#fingerprint ??= this.#capture();
     const fingerprint = this.#capture();
-    if (fingerprint === this.#fingerprint) return false;
+    if (fingerprint === baseline) return false;
     this.#fingerprint = fingerprint;
     return true;
   }
@@ -131,8 +132,9 @@ export class QueueWorkerAuthority {
     const foreground = this.#foreground;
     this.#foreground = undefined;
     if (foreground === undefined) return;
+    const baseline = this.#fingerprint ??= this.#capture();
     const fingerprint = this.#capture();
-    if (fingerprint === this.#fingerprint) return;
+    if (fingerprint === baseline) return;
     const current = this.#deps.reader.withRunTreeSnapshot([], () => {
       const facts = currentRunFacts();
       return facts === undefined ? undefined : this.#captureStored(facts, false);

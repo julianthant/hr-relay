@@ -23,6 +23,10 @@ vi.mock("../../../../src/backend/storage/maintenance/clean-shutdown-backups.js",
   ...await importOriginal<typeof import("../../../../src/backend/storage/maintenance/clean-shutdown-backups.js")>(),
   retainCleanShutdownBackups: vi.fn(),
 }));
+vi.mock("../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js", async importOriginal => ({
+  ...await importOriginal<typeof import("../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js")>(),
+  createReadonlyAuthoritySnapshot: vi.fn((path: string) => ({ path, assertUnchanged: vi.fn(), dispose: vi.fn() })),
+}));
 
 function waiting(busyAttempts: number, backendListening = false, backupPending = true) {
   const lock = {} as RuntimeLifetimeLock, calls = { acquire: 0, sleeps: [] as number[], waits: 0 };
@@ -134,7 +138,11 @@ it("replays a held READY saved person's pending backup once the profile becomes 
       readProfileRegistry: () => ({ profiles: [A, B].map(profileId => ({ profileId, lifecycle: "ready", credentialState: "saved" })) }),
       profiles: { admitStoppedProfileBackup: (profileId: string) => {
         admitted.push(profileId);
-        return { stateRoot: join(stateRoot, "profiles", profileId) };
+        return {
+          stateRoot: join(stateRoot, "profiles", profileId),
+          upgrade: { assertStoppedAuthorityBackup: vi.fn() },
+          checks: { assertReadOnlyAuthorityDatabase: vi.fn() },
+        };
       } },
     };
     vi.spyOn(AuthorityDatabase.stopped, "readProfileMaintenanceInventory").mockReturnValue({

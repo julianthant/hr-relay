@@ -87,7 +87,7 @@ export const runDetailLane = defineRunDetailLaneRead(import.meta.url, buildRunDe
     timeline: { ...timeline, page: request => timeline.page({ ...request, runId: scope }) },
     appVersion: PackageVersionSchema.parse(JSON.parse(readFileSync(new URL("../../../../../package.json", import.meta.url), "utf8"))).version,
     descriptorSetHash: descriptorSetHash(DESCRIPTORS.map(descriptor => descriptor.contractFingerprint)),
-    ledger: createTransactionHistory(authority), database: history, descriptors: { resolve: resolveWorkflow }, reader,
+    ledger: createTransactionHistory(authority), database: history, descriptors: { resolve: resolveWorkflow }, reader, workerBaseline: "on-use",
   });
   const failureResolution = createFailureResolutionQuery(authority);
   const deps = createOperatorRunDetail({
