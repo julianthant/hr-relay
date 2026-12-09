@@ -18,13 +18,8 @@ export async function upgradeProtectedSettings(admission: RuntimeAdmission, brow
   const authenticated = inspectProtectedSettingsSource(source.value);
   if (authenticated.record.revision !== source.revision) throw new Error("protected-settings-upgrade-revision-mismatch");
   const evidence = await upgradeEvidenceSchemas(admission, descriptors, browserClosure, operation, clock, processLockRoot);
-  if (typeof source.value === "object" && source.value !== null && Reflect.get(source.value, "schemaVersion") === 5) {
-    const document = authenticateDocument(source.value);
-    if (document.record.revision !== source.revision) throw new Error("protected-settings-upgrade-revision-mismatch");
-    return evidence;
-  }
-  const prior = inspectProtectedSettingsSource(source.value);
-  if (prior.record.revision !== source.revision || !Number.isSafeInteger(source.revision + 1)) throw new Error("protected-settings-upgrade-revision-mismatch");
+  if (authenticated.schemaVersion === 5) return evidence;
+  if (!Number.isSafeInteger(source.revision + 1)) throw new Error("protected-settings-upgrade-revision-mismatch");
   const closure = await prepareStoppedBackupClosure(browserClosure, admission, operation, clock, processLockRoot);
   const assertStopped = () => {
     admission.upgrade.assertStoppedProtectedSettingsUpgrade();

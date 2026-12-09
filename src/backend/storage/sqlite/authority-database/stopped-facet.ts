@@ -86,8 +86,8 @@ function stoppedRepairMissingRunSearchProjection(admission: RuntimeAdmission, op
   repairMissingRunSearchProjection(admission, operation, clock);
 }
 
-function stoppedInspectRegisteredPersonAtStartup(machine: RuntimeAdmission, profileId: string) {
-  return inspectRegisteredPersonAtStartup(machine, profileId, () => checkpointsFor(machine));
+function stoppedInspectRegisteredPersonAtStartup(machine: RuntimeAdmission, profileId: string, startupBuild?: string) {
+  return inspectRegisteredPersonAtStartup(machine, profileId, () => checkpointsFor(machine), startupBuild);
 }
 
 async function prepareBoundStartupLogout(convertLogout: ConvertStartupLogout, admission: RuntimeAdmission, operation: LogoutOperation): Promise<StartupLogoutConversion | undefined> {
