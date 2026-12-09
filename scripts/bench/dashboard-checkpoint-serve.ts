@@ -5,6 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { systemClock } from "../../src/rules/time/clock.js";
+import { createHeapProbe, HeapBreakdownSchema } from "./dashboard-checkpoint-heap.js";
 
 const CHECKPOINT_STALL_MS = 50;
 export const CHECKPOINT_PROBE_FILE = "probe.json";
@@ -20,6 +21,8 @@ export const CheckpointProbeSchema = z.strictObject({
   rssPeakBytes: z.int().positive(),
   rssQuitBytes: z.int().positive(),
   stalls: z.array(z.strictObject({ atEpochMs: z.number().positive(), ms: z.number().positive() })),
+  heapReady: HeapBreakdownSchema,
+  heapPeak: HeapBreakdownSchema,
   profileStartEpochMs: z.number().positive().optional(),
 });
 export type CheckpointProbe = z.infer<typeof CheckpointProbeSchema>;
@@ -66,7 +69,9 @@ function isReadyMessage(message: unknown): boolean {
 }
 
 function startCheckpointProbe(directory: string): void {
-  const profile = checkpointProbeMode(directory) === "profiled" ? startBackendProfile(directory) : undefined;
+  const profiled = checkpointProbeMode(directory) === "profiled";
+  const profile = profiled ? startBackendProfile(directory) : undefined;
+  const heap = createHeapProbe({ directory, profiled });
   const send = process.send?.bind(process);
   if (send === undefined) throw new Error("checkpoint-probe-channel-required");
   const sampler = createStallSampler(sampleMs, CHECKPOINT_STALL_MS);
@@ -76,9 +81,13 @@ function startCheckpointProbe(directory: string): void {
     if (ready !== undefined) return;
     ready = { epochMs: systemClock.nowMs(), rss: process.memoryUsage.rss() };
     peak = ready.rss;
+    void heap.ready(ready.rss);
     timer = setInterval(() => {
       sampler.sample(systemClock.monotonicMs(), systemClock.nowMs());
-      if (++samples % rssEverySamples === 0) peak = Math.max(peak, process.memoryUsage.rss());
+      if (++samples % rssEverySamples !== 0) return;
+      const rss = process.memoryUsage.rss();
+      peak = Math.max(peak, rss);
+      void heap.rss(rss);
     }, sampleMs).unref();
   };
   Object.defineProperty(process, "send", { configurable: true, value(...args: unknown[]): unknown {
@@ -90,6 +99,7 @@ function startCheckpointProbe(directory: string): void {
       clearInterval(timer);
       sampler.sample(systemClock.monotonicMs(), systemClock.nowMs());
       quit = { at: systemClock.monotonicMs(), rss: process.memoryUsage.rss() };
+      heap.quit();
     }
     if (process.listenerCount("SIGTERM") === 1) process.exit(1);
   });
@@ -98,7 +108,7 @@ function startCheckpointProbe(directory: string): void {
     if (ready === undefined || quit === undefined) return;
     writeFileSync(join(directory, CHECKPOINT_PROBE_FILE), JSON.stringify(CheckpointProbeSchema.parse({
       pid: process.pid, readyEpochMs: ready.epochMs, quitMs: systemClock.monotonicMs() - quit.at,
-      rssReadyBytes: ready.rss, rssPeakBytes: Math.max(peak, quit.rss), rssQuitBytes: quit.rss, stalls: sampler.stalls,
+      rssReadyBytes: ready.rss, rssPeakBytes: Math.max(peak, quit.rss), rssQuitBytes: quit.rss, stalls: sampler.stalls, ...heap.result(),
       ...(profile === undefined ? {} : { profileStartEpochMs: profile.startEpochMs }),
     })), { mode: 0o600 });
   });

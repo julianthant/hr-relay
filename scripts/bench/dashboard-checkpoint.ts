@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, loadavg, tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -7,8 +7,9 @@ import { z } from "zod";
 import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { withBenchBrowser } from "./clone-browser.js";
+import { heapProfileFile } from "./dashboard-checkpoint-heap.js";
 import {
-  backendAttribution, checkpointMeasures, checkpointTable, inclusiveList, parseCpuProfile, parseTraceProfile, summarizeMeasure, topInclusive,
+  backendAttribution, checkpointMeasures, checkpointTable, heapAttribution, heapBreakdownList, inclusiveList, parseCpuProfile, parseTraceProfile, summarizeMeasure, topInclusive,
   type CheckpointLaunch,
 } from "./dashboard-checkpoint-report.js";
 import { CHECKPOINT_SCREENS, checkpointTraceFile, walkCheckpointScreens, type CheckpointTargets } from "./dashboard-checkpoint-screens.js";
@@ -18,8 +19,8 @@ import { prepareBenchProfile, withBenchProfileClone } from "./profile-clone.js";
 const usage = `npm run web:build
 node --import tsx scripts/bench/dashboard-checkpoint.ts <development|staging> [--runs 5] [--warm 3] [--output <private-directory>]
 Profiles every dashboard screen on one private clone of the stopped copy: one first-use launch, --runs timed
-restarts and one profiled restart. Prints the checkpoint table and writes the report, the backend CPU profile
-and one browser trace per screen to the output directory.`;
+restarts and one profiled restart. Prints the checkpoint table and writes the report, the backend CPU profile,
+the backend heap profiles and one browser trace per screen to the output directory.`;
 
 const fixed = (value: number | undefined) => (value ?? 0).toFixed(2);
 const TargetSchema = z.strictObject({ runId: z.uuid(), day: z.iso.date() });
@@ -60,7 +61,10 @@ async function launchOnce(input: LaunchInput): Promise<CheckpointLaunch> {
       probeSocket: directory, serveEntry: "dashboard-checkpoint-serve.ts" },
     session => walkCheckpointScreens(session, targets, { warmReads, traceDirectory: kind === "profiled" ? output : undefined }));
     const probe = CheckpointProbeSchema.parse(JSON.parse(readFileSync(join(directory, CHECKPOINT_PROBE_FILE), "utf8")));
-    if (kind === "profiled") copyFileSync(join(directory, CHECKPOINT_PROFILE_FILE), join(output, CHECKPOINT_PROFILE_FILE));
+    if (kind === "profiled") {
+      const files = [CHECKPOINT_PROFILE_FILE, ...readdirSync(directory).filter(name => heapProfileFile(name) !== undefined)];
+      for (const name of files) copyFileSync(join(directory, name), join(output, name));
+    }
     process.stderr.write(`Checkpoint launch finished: ${kind}, backend ready in ${(probe.readyEpochMs - launchEpochMs).toFixed(0)} ms\n`);
     return { kind, launchEpochMs, backendReadyMs: probe.readyEpochMs - launchEpochMs, probe, ...walk };
   } finally { rmSync(directory, { recursive: true, force: true }); }
@@ -73,7 +77,21 @@ function attribution(profiled: CheckpointLaunch, output: string): string {
     const trace = z.object({ traceEvents: z.array(z.unknown()) }).parse(JSON.parse(readFileSync(join(output, checkpointTraceFile(screen)), "utf8")));
     return inclusiveList(`${screen} first read: browser main thread`, topInclusive(parseTraceProfile(trace.traceEvents), { checkout }));
   });
-  return [backend, ...browser].join("\n\n");
+  return [backend, ...browser, heapSection(profiled, output)].join("\n\n");
+}
+
+function heapSection(profiled: CheckpointLaunch, output: string): string {
+  const moments = ["ready", "peak", "quit"];
+  const profiles = readdirSync(output).flatMap(name => {
+    const file = heapProfileFile(name);
+    if (file === undefined) return [];
+    const profile: unknown = JSON.parse(readFileSync(join(output, name), "utf8"));
+    return [{ ...file, profile }];
+  }).sort((a, b) => moments.indexOf(a.moment) - moments.indexOf(b.moment) || a.thread.localeCompare(b.thread));
+  if (!profiles.some(entry => entry.moment === "ready" && entry.thread === "main")) throw new Error("checkpoint-heap-profile-missing");
+  return [heapBreakdownList("Backend memory at ready, profiled launch", profiled.probe.heapReady),
+    heapBreakdownList("Backend memory at peak RSS, profiled launch", profiled.probe.heapPeak),
+    heapAttribution(profiles, process.cwd())].join("\n\n");
 }
 
 async function runCheckpoint(profile: "development" | "staging", options: { runs: number; warmReads: number; output: string; signal: AbortSignal }) {
@@ -122,7 +140,7 @@ else {
     const summary = `${table}\n\n${attribution(result.profiled, output)}`;
     writeFileSync(join(output, "checkpoint.md"), `${summary}\n`, { mode: 0o600, flag: "wx" });
     process.stdout.write(`${summary}\n`);
-    process.stderr.write(`Checkpoint report, CPU profile and traces written to ${output}\n`);
+    process.stderr.write(`Checkpoint report, CPU profile, heap profiles and traces written to ${output}\n`);
     if (result.measures.some(measure => measure.runs === 0)) process.exitCode = 1;
   } finally {
     process.off("SIGINT", interrupt);

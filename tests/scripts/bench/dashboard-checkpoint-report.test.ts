@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  backendAttribution, backendWindows, checkpointMeasures, checkpointTable, frameLabel, parseCpuProfile, parseTraceProfile, summarizeMeasure,
+  backendAttribution, backendWindows, checkpointMeasures, checkpointTable, frameLabel, heapAttribution, heapBreakdownList, heapSites, parseCpuProfile, parseTraceProfile, summarizeMeasure,
   topInclusive, type CheckpointLaunch,
 } from "../../../scripts/bench/dashboard-checkpoint-report.js";
 
@@ -75,10 +75,15 @@ it("marks a measure over its target and renders the table", () => {
   ]);
 });
 
+const MiB = 1024 * 1024;
+const heapReady = { rssBytes: 100 * MiB, heapUsedBytes: 30 * MiB, heapTotalBytes: 40 * MiB, externalBytes: 4 * MiB, arrayBuffersBytes: 2 * MiB,
+  workers: [{ name: "relay-dashboard-read-queue", heapUsedBytes: 8 * MiB, heapTotalBytes: 10 * MiB, externalBytes: MiB }] };
+const heapPeak = { ...heapReady, rssBytes: 164 * MiB, heapTotalBytes: 70 * MiB,
+  workers: [...heapReady.workers, { name: "relay-dashboard-read-detail", heapUsedBytes: 12 * MiB, heapTotalBytes: 20 * MiB, externalBytes: 0 }] };
 const launch: CheckpointLaunch = {
   kind: "profiled", launchEpochMs: 10_000, backendReadyMs: 2_000,
   probe: { pid: 1, readyEpochMs: 12_000, quitMs: 700, rssReadyBytes: 100 * 1024 * 1024, rssPeakBytes: 164 * 1024 * 1024, rssQuitBytes: 120 * 1024 * 1024,
-    stalls: [{ atEpochMs: 12_500, ms: 60 }, { atEpochMs: 13_000, ms: 90 }], profileStartEpochMs: 10_001 },
+    stalls: [{ atEpochMs: 12_500, ms: 60 }, { atEpochMs: 13_000, ms: 90 }], heapReady, heapPeak, profileStartEpochMs: 10_001 },
   reads: [
     { screen: "Queue", read: "first", ms: 400, startEpochMs: 12_100, endEpochMs: 12_500 },
     { screen: "Settings", read: "first", ms: 300, startEpochMs: 12_600, endEpochMs: 12_900 },
@@ -98,6 +103,49 @@ it("builds one measure per screen read, stall, memory and quit figure", () => {
   expect(measures.get("Longest browser long task")?.samples).toEqual([120]);
   expect(measures.get("Backend RSS added, ready to quit (peak)")?.samples).toEqual([64]);
   expect(measures.get("Quit time")?.samples).toEqual([700]);
+});
+
+it.each([
+  ["Backend main heap committed at ready", 40], ["Backend worker heaps committed at ready", 10], ["Backend RSS outside V8 heaps at ready", 50],
+  ["Backend main heap committed at peak RSS", 70], ["Backend worker heaps committed at peak RSS", 30], ["Backend RSS outside V8 heaps at peak RSS", 64],
+])("splits backend RSS into %s", (name, mebibytes) => {
+  const measure = checkpointMeasures([launch], ["Queue"]).find(entry => entry.name === name);
+  expect(measure).toMatchObject({ unit: "MiB", samples: [mebibytes] });
+});
+
+const heapProfile = { head: { callFrame: frame("(root)"), selfSize: 0, children: [
+  { callFrame: frame("load", "file:///checkout/src/backend/store.ts"), selfSize: MiB, children: [
+    { callFrame: frame("parse", "file:///checkout/node_modules/zod/index.js"), selfSize: 6 * MiB, children: [
+      { callFrame: frame("load", "file:///checkout/src/backend/store.ts"), selfSize: 2 * MiB, children: [] },
+    ] },
+  ] },
+  { callFrame: frame("compile", "node:internal/vm"), selfSize: 3 * MiB, children: [] },
+] } };
+
+it("credits live heap bytes once to each own function on the allocation stack and to the allocating function", () => {
+  expect(heapSites(heapProfile, checkout)).toEqual({
+    totalBytes: 12 * MiB,
+    inclusive: ["- 9.0 MiB `load (src/backend/store.ts:10:5)`"],
+    self: ["- 6.0 MiB `parse (node_modules/zod/index.js:10:5)`", "- 3.0 MiB `load (src/backend/store.ts:10:5)`", "- 3.0 MiB `compile (node:internal/vm:10:5)`"],
+  });
+  expect(() => heapSites({ head: { callFrame: frame("(root)") } }, checkout)).toThrow();
+});
+
+it("lists the heap of every thread and the remainder outside the V8 heaps", () => {
+  expect(heapBreakdownList("Backend memory at peak RSS", heapPeak).split("\n")).toEqual([
+    "**Backend memory at peak RSS: RSS 164.0 MiB**",
+    "- main thread: heap 30.0 MiB used of 70.0 MiB committed, external 4.0 MiB, of which array buffers 2.0 MiB",
+    "- relay-dashboard-read-queue: heap 8.0 MiB used of 10.0 MiB committed, external 1.0 MiB",
+    "- relay-dashboard-read-detail: heap 12.0 MiB used of 20.0 MiB committed, external 0.0 MiB",
+    "- outside the V8 heaps: 64.0 MiB",
+  ]);
+});
+
+it("titles each heap profile with its moment, thread and sampled size", () => {
+  const text = heapAttribution([{ moment: "ready", thread: "main", profile: heapProfile }], checkout);
+  expect(text.split("\n").slice(0, 3)).toEqual([
+    "**Live heap at ready, main: 12.0 MiB sampled**", "Own code, inclusive:", "- 9.0 MiB `load (src/backend/store.ts:10:5)`",
+  ]);
 });
 
 it("attributes backend profile time to launch, first reads, the longest stalls and quit", () => {
