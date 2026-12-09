@@ -159,7 +159,6 @@ it("keeps the list open on a run that could not be opened and says so in a toast
   assert(document.querySelector("li.notice-row"), "the list stays open");
 });
 it("opens a delegated run's notice on its host run and closes the list", async () => {
-  // The notice links the failed run by another id than the target: the server resolved the host run.
   requested.target = { kind: "run", runId: RunIdSchema.parse(FIXTURE_IDS.failedRun), day: FIXTURE_DAY_WIRE.day };
   requested.linkRunId = "00000000-0000-4000-8000-00000000c41d";
   await mount();
