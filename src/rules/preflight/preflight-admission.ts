@@ -4,7 +4,7 @@ import { canonicalJsonStringify } from "../validation/canonical-json.js";
 import type { Clock } from "../time/clock.js";
 import { ConfigSnapshotIdSchema, FingerprintSchema } from "../identity/ids.js";
 import { PreflightReportWireSchema, RuntimeCapabilitySchema } from "../../models/preflight/preflight-contract.js";
-import { createPreflightAuthority, type PreflightDeadlineScheduler, type PreflightRunner } from "../../models/preflight/preflight.js";
+import { createPreflightAuthority, preflightRunnerTimeout, type PreflightDeadlineScheduler, type PreflightRunner } from "../../models/preflight/preflight.js";
 import { bindErrorOrigin } from "../../models/failures/error-origins.js";
 
 export const PreflightAdmissionScopeSchema = z.strictObject({
@@ -16,10 +16,11 @@ export const PreflightAdmissionScopeSchema = z.strictObject({
 export type PreflightAdmissionScope = z.infer<typeof PreflightAdmissionScopeSchema>;
 export type PreflightReport = z.infer<typeof PreflightReportWireSchema>;
 export class PreflightAdmissionRefusal extends Error {
-  /** Value-free detector summaries of the failing checks, for diagnostics only. */
   readonly observationSummary: string | undefined;
   constructor(readonly reason: "unavailable" | "stale" | "blocked" | "scope-mismatch" | "observation-changed", message: string, options?: ErrorOptions & { observationSummary?: string }) {
-    super(message, options); this.name = "PreflightAdmissionRefusal"; this.observationSummary = options?.observationSummary;
+    const timeout = preflightRunnerTimeout(options?.cause);
+    super(timeout === undefined ? message : `${message} Timed out: ${timeout.check}.`, options);
+    this.name = "PreflightAdmissionRefusal"; this.observationSummary = options?.observationSummary;
   }
 }
 export class PreflightObservationChangedError extends PreflightAdmissionRefusal {
@@ -34,7 +35,6 @@ export class PreflightEvidenceExpiredError extends PreflightAdmissionRefusal {
     super("stale", ERROR_CATALOG.PREFLIGHT_EVIDENCE_EXPIRED.text); this.name = "PreflightEvidenceExpiredError";
   }
 }
-/** No completed evidence for this exact scope yet; the reader prepares it. */
 export class PreflightEvidenceMissingError extends PreflightAdmissionRefusal {
   constructor() {
     super("unavailable", "Preflight evidence is unavailable for this exact scope; re-check readiness."); this.name = "PreflightEvidenceMissingError";
@@ -48,7 +48,6 @@ export interface PreflightAdmission {
 
 const SCOPE_CAPACITY = 256;
 
-/** Detector settlement happens outside transactions. Admission reads only exact, recent evidence. */
 export function createPreflightAdmission(input: Readonly<{
   clock: Clock;
   scheduler: PreflightDeadlineScheduler;

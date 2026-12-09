@@ -130,6 +130,7 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     checkpoint?.close();
     native.close();
     port.close();
+    if (loading) process.exit(0);
   };
   const send = (reply: LaneReply) => { port.postMessage(reply); };
   const tryEnterRead = () => {
