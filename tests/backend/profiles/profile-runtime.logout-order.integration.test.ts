@@ -260,6 +260,7 @@ it("commits shutdown holds and drains commands before proving closure and closin
 it("waits for an in-flight selected authority open so shutdown leaves no authority handle open", async () => {
   const profile = await createBoundProfileFixture({ sharedMachine: true }), effects: string[] = [];
   const runtime = runtimeFor(profile.machine, effects), active = runtime.storage.session.signIn(signIn);
+  assert.equal(active.state, "active");
   const openObserved = AuthorityDatabase.openObserved.bind(AuthorityDatabase), held = Promise.withResolvers<void>();
   vi.spyOn(AuthorityDatabase, "openObserved").mockImplementation(async (...args) => {
     const database = await openObserved(...args), close = database.close.bind(database);

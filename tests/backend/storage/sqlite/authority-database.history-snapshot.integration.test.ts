@@ -190,7 +190,7 @@ it("closes the observed history reader when the owner closes during its open", a
     const preparing = owner.history.prepareDashboardHistory();
     owner.close();
     await expect(preparing).rejects.toThrow();
-    const handles = new Set<DatabaseSync>([...exec.mock.contexts, ...sql.mock.contexts]);
+    const handles = new Set([...exec.mock.contexts, ...sql.mock.contexts].filter(handle => handle instanceof DatabaseSync));
     expect(handles.size).toBeGreaterThan(0);
     expect([...handles].filter(handle => handle.isOpen)).toEqual([]);
   } finally { exec.mockRestore(); sql.mockRestore(); }
