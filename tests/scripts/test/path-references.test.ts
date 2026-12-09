@@ -20,5 +20,8 @@ it("resolves every fixture path reference in the tracked files, including relati
   for (const literal of relative) {
     expect(importers.get(posix.join(posix.dirname(helper), literal))).toContain(helper);
   }
-  expect(importers.get(`${folder}/relay-drain-child.ts`)).toContain(`${folder}/relay-launcher-parent.ts`);
+  const siblings = tracked.filter(file => posix.dirname(file) === folder)
+    .flatMap(file => literalsOf(file).filter(literal => literal.startsWith("./")).map(literal => ({ file, target: posix.join(folder, literal) })));
+  expect(siblings.length).toBeGreaterThan(0);
+  for (const { file, target } of siblings) expect(importers.get(target)).toContain(file);
 });
