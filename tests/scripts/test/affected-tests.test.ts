@@ -129,12 +129,12 @@ describe("affected integration tests", () => {
   it("selects the test that starts a changed fixture by file path", () => {
     const test = "tests/backend/app/composition/dashboard/compose.ctrl-c-mid-run.integration.test.ts";
     const { root, write, commit } = fixture();
-    write(`${processes}/dashboard-signal-child.ts`, "export const value = 1;");
+    write(`${processes}/ctrl-c-child.ts`, "export const value = 1;");
     write(`${processes}/unrelated-child.ts`, "export const value = 1;");
-    write(test, 'const child = fileURLToPath(new URL("../../../../support/processes/dashboard-signal-child.ts", import.meta.url));');
+    write(test, 'const child = fileURLToPath(new URL("../../../../support/processes/ctrl-c-child.ts", import.meta.url));');
     write("tests/other.integration.test.ts", 'const child = join(process.cwd(), "tests/support/processes/unrelated-child.ts");');
     const base = commit();
-    write(`${processes}/dashboard-signal-child.ts`, "export const value = 2;");
+    write(`${processes}/ctrl-c-child.ts`, "export const value = 2;");
     const head = commit();
 
     expect(createAffectedTestsPlanner(root)(base, head)).toEqual({
