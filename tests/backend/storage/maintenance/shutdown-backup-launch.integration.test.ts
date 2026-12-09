@@ -172,7 +172,8 @@ it("lets the first start after a day's work reuse the quit-time inspection and e
 
 it("drops the evidence-plan claim when the quit image changed its inputs and scans on the next start", async () => {
   const { f, profileId, receipt } = await afterWorkSession(true);
-  write(f.path, "UPDATE runs SET updated_at=strftime('%Y-%m-%dT%H:%M:%fZ',updated_at,'+1 second')");
+  const later = "strftime('%Y-%m-%dT%H:%M:%fZ',updated_at,'+1 second')";
+  write(f.path, `UPDATE runs SET updated_at=${later}, lifecycle_json=json_set(lifecycle_json,'$.updatedAt',${later})`);
   assert.deepEqual(await quit(f.workspace), new Set([profileId]));
   assert.ok(existsSync(receipt));
   assert.deepEqual(await restartScans(f.workspace, profileId), { full: 0, held: false, scanned: true });
