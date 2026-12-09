@@ -155,7 +155,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     clock,
     scheduler: workerScheduler,
     maxWorkers: resolved.config.concurrency.defaultWorkers,
-    ids,
+    ids, lifecycle,
     launch: input.workerProcess?.launch ?? productionWorkerLaunch(repoRoot, env, frontend === "vite-dev"),
     spawn: request => input.workerProcess?.spawn?.(request, spawnWorker) ?? spawnWorker(request),
     settleExit: member => { profile.runtime.activity.workerExited(admission, WorkerPoolMemberSchema.parse(member)); },

@@ -649,6 +649,21 @@ claim. That claim pass commits the cancellation alone, and the worker claims aga
 member that faults before it reports ready and has no observed exit fails its start with
 `WORKER_EXIT_UNOBSERVED` when the observation window closes.
 
+#### Worker sign-in hold
+
+When a run fails with a sign-in code (`*_SIGN_IN_FAILED`, `DUO_PROMPT_STALLED`,
+`DUO_TERMINAL_REFUSAL` or `BROWSER_SESSION_ACQUISITION_TIMEOUT`), its worker claims nothing more.
+The loop closes its sessions and exits with `WorkerSignInHoldError`, and the worker reports the code
+before it exits. The supervisor holds that slot against automatic replacement, so the failure sends
+no further Duo push. Other workers of the workflow keep claiming. When no worker of the workflow is
+starting or running, the supervisor cancels the runnable queued runs admitted before the exit.
+Each cancellation uses the canonical queued-to-terminal transition with summary
+`RUN_SIGN_IN_HOLD_CANCELLED: <text> (<sign-in code>)` and adds one operator notification. The
+Queue shows the run as cancelled by `sign-in-hold`. Runs that are paused or hold a parked or
+attempting write stay queued. A run admitted after the exit lifts the hold for that slot, so an
+operator-started run gets one fresh worker.
+[Worker sign-in hold](../decisions/workers-sign-in-hold.md).
+
 A run waiting on a join or held by Pause does not keep a worker warm. The pool retires excess idle workers after 30 seconds
 and keeps one worker warm per workflow for up to five minutes after its last run. Retirement uses
 the ordinary stop and exit settlement path. The settings editor and ordinary command process also
