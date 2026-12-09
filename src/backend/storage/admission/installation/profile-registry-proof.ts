@@ -68,13 +68,8 @@ function authorityWitness(locator: InstallationLocator, document: ProfileRegistr
   if (id === null) return "none";
   const database = join(locator.stateRoot, "profiles", id, "state.db");
   return [database, `${database}-wal`, `${database}-shm`].map(path => {
-    try {
-      const stat = lstatSync(path, { bigint: true });
-      return [stat.dev, stat.ino, stat.size, stat.mtimeNs].join(":");
-    } catch (error) {
-      if (typeof error === "object" && error !== null && Reflect.get(error, "code") === "ENOENT") return "absent";
-      throw error;
-    }
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    return stat === undefined ? "absent" : [stat.dev, stat.ino, stat.size, stat.mtimeMs].join(":");
   }).join("|");
 }
 
