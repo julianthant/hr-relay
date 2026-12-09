@@ -12,6 +12,7 @@ export const CHECKPOINT_PROBE_FILE = "probe.json";
 export const CHECKPOINT_PROFILE_FILE = "backend.cpuprofile";
 export const CHECKPOINT_FINISHER_FILE = "finisher.json";
 export const CHECKPOINT_FINISHER_PROFILE_FILE = "finisher.cpuprofile";
+const CHECKPOINT_LOCK_PORT_FILE = "lock-port";
 const sampleMs = 10;
 const rssEverySamples = 50;
 const FINISHER_WAIT_MS = 660_000;
@@ -52,6 +53,16 @@ export function checkpointProbeMode(directory: string): "timed" | "profiled" {
     throw new Error("checkpoint-probe-path-refused");
   }
   return mode;
+}
+
+export function writeCheckpointLockPort(directory: string, port: number): void {
+  checkpointProbeMode(directory);
+  writeFileSync(join(directory, CHECKPOINT_LOCK_PORT_FILE), String(z.int().min(1).max(65535).parse(port)), { mode: 0o600, flag: "wx" });
+}
+
+export function checkpointLockPort(directory: string): number {
+  checkpointProbeMode(directory);
+  return z.coerce.number().int().min(1).max(65535).parse(readFileSync(join(directory, CHECKPOINT_LOCK_PORT_FILE), "utf8"));
 }
 
 export function checkpointFinisherLaunch(directory: string, environment: NodeJS.ProcessEnv) {
@@ -148,7 +159,8 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
     startCheckpointProbe(directory);
     const [{ serveCloneDashboard }, { detachedShutdownBackup }, { workerBootstrapEnvironment }] = await Promise.all([import("./clone-dashboard.js"),
       import("../../src/backend/app/composition/shutdown-backup.js"), import("../../src/models/config/secrets.js")]);
-    await serveCloneDashboard(workspace, detachedShutdownBackup(checkpointFinisherLaunch(directory, workerBootstrapEnvironment())));
+    await serveCloneDashboard(workspace, { shutdownBackup: detachedShutdownBackup(checkpointFinisherLaunch(directory, workerBootstrapEnvironment())),
+      lockPort: checkpointLockPort(directory) });
   } catch (error) {
     const code = error instanceof Error && /^(?:checkpoint|bench)-(?:[a-z]+-)*[a-z]+$/u.test(error.message) ? error.message : "checkpoint-serve-failed";
     process.stderr.write(`${code}\n`);

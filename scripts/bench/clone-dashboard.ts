@@ -12,7 +12,7 @@ export const CloneDashboardReadySchema = z.object({
   port: z.int().min(1).max(65535),
 });
 
-export async function serveCloneDashboard(workspace: string, shutdownBackup?: ShutdownBackup): Promise<void> {
+export async function serveCloneDashboard(workspace: string, options: { shutdownBackup?: ShutdownBackup; lockPort?: number } = {}): Promise<void> {
   const send = process.send?.bind(process);
   if (send === undefined || dirname(workspace) !== realpathSync(tmpdir())
     || !basename(workspace).startsWith("relay-bench-run-") || realpathSync(workspace) !== workspace) {
@@ -27,8 +27,8 @@ export async function serveCloneDashboard(workspace: string, shutdownBackup?: Sh
   await refuseBenchKeychainWrites();
   try {
     await runSecureEnvironmentBootstrap(["cli", "dashboard", "--prod"], {
-      acquireLifetimeLock: () => RuntimeLifetimeLock.acquire(0),
-      runCli: cloneDashboardCli(send, shutdownBackup),
+      acquireLifetimeLock: () => RuntimeLifetimeLock.acquire(options.lockPort ?? 0),
+      runCli: cloneDashboardCli(send, options.shutdownBackup),
     });
   } finally { if (process.connected) process.disconnect?.(); }
 }

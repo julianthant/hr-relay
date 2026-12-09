@@ -3,13 +3,13 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { systemClock } from "../../src/rules/time/clock.js";
-import { CHECKPOINT_FINISHER_FILE, CheckpointFinisherSchema, checkpointProbeMode } from "./dashboard-checkpoint-serve.js";
+import { CHECKPOINT_FINISHER_FILE, CheckpointFinisherSchema, checkpointLockPort, checkpointProbeMode } from "./dashboard-checkpoint-serve.js";
 
 const entryPath = process.argv[1];
 if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
   const [directory, ...args] = z.tuple([z.string(), z.literal("storage"), z.literal("finish-shutdown-backup"), z.string()], z.uuid())
     .parse(process.argv.slice(2));
-  checkpointProbeMode(directory);
+  const lockPort = checkpointLockPort(directory);
   process.on("exit", code => {
     writeFileSync(join(directory, CHECKPOINT_FINISHER_FILE), JSON.stringify(CheckpointFinisherSchema.parse({
       pid: process.pid, endEpochMs: systemClock.nowMs(), code })), { mode: 0o600 });
@@ -20,5 +20,5 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   ]);
   if (disposableProfileWorkspace === undefined || disposableProfileWorkspace !== args[2]) throw new Error("checkpoint-finisher-clone-required");
   await refuseBenchKeychainWrites();
-  await runSecureEnvironmentBootstrap(["cli", ...args], { acquireLifetimeLock: () => RuntimeLifetimeLock.acquire(0) });
+  await runSecureEnvironmentBootstrap(["cli", ...args], { acquireLifetimeLock: () => RuntimeLifetimeLock.acquire(lockPort) });
 }

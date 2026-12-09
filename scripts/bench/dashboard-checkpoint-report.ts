@@ -23,7 +23,7 @@ type ProfileNode = { parent?: number; callFrame: CallFrame };
 type SampledProfile = { nodes: Map<number, ProfileNode>; startUs: number; samples: number[]; timeDeltas: number[] };
 type InclusiveFunction = { name: string; ms: number };
 export type CheckpointLaunch = {
-  kind: "first-use" | "timed" | "profiled"; launchEpochMs: number; backendReadyMs: number; probe: CheckpointProbe; finisherMs: number;
+  kind: "first-use" | "timed" | "relaunch" | "profiled"; launchEpochMs: number; backendReadyMs: number; probe: CheckpointProbe; finisherMs: number;
   reads: readonly ScreenRead[]; longTasks: readonly { atEpochMs: number; ms: number }[];
 };
 type CheckpointMeasure = { name: string; unit: "ms" | "MiB" | "count"; samples: readonly number[]; target?: { p: "p50" | "p95" | "max"; limit: number } };

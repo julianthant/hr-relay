@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import {
-  awaitCheckpointFinisher, CHECKPOINT_FINISHER_FILE, checkpointFinisherLaunch, checkpointProbeMode, createStallSampler,
+  awaitCheckpointFinisher, CHECKPOINT_FINISHER_FILE, checkpointFinisherLaunch, checkpointLockPort, checkpointProbeMode, createStallSampler,
+  writeCheckpointLockPort,
 } from "../../../scripts/bench/dashboard-checkpoint-serve.js";
 
 const created: string[] = [];
@@ -45,6 +46,15 @@ it("launches the finisher through the checkpoint entry and profiles it only on t
   expect(launch.prefixArgs.at(-2)).toMatch(/scripts\/bench\/dashboard-checkpoint-finish\.ts$/u);
   expect(launch.prefixArgs.at(-1)).toBe(profiled);
   expect(checkpointFinisherLaunch(timed, {}).prefixArgs.slice(0, 2)).toEqual(["--import", "tsx"]);
+});
+
+it("shares one lifetime lock port between a launch and its finisher through the probe directory", () => {
+  const timed = directory("relay-checkpoint-timed-");
+  writeCheckpointLockPort(timed, 41_234);
+  expect(checkpointLockPort(timed)).toBe(41_234);
+  expect(() => { writeCheckpointLockPort(timed, 41_235); }).toThrow(/EEXIST/u);
+  expect(() => { writeCheckpointLockPort(directory("relay-checkpoint-timed-"), 0); }).toThrow();
+  expect(() => checkpointLockPort(directory("relay-other-"))).toThrow("checkpoint-probe-path-refused");
 });
 
 const finished = (code: number) => {
