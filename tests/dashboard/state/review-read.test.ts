@@ -13,7 +13,7 @@ it("starts the run detail and the review read together", async () => {
     runDetail: async () => { started.push("detail"); await Promise.resolve(); return detail(selected); },
     runSection: async () => { started.push("section"); return { section: "review" as const, payload: ocrReviewPageFixture(SOURCE_RUN_ID) }; },
   };
-  const read = readRunReview(client as never, selected, new AbortController().signal);
+  const read = readRunReview(client, selected, new AbortController().signal);
   assert.deepEqual(started, ["detail", "section"]);
   assert.equal((await read).runId, SOURCE_RUN_ID);
 });
