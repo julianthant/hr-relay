@@ -3,6 +3,7 @@ import { transformSync } from "esbuild";
 import { expect, it } from "vitest";
 import { bindG4LogPush, requireG4LogPanel } from "../../../scripts/bench/read-lanes-log-push.js";
 import { bindG4WorkerExitDiagnostics, g4WorkerLogFailure, withG4WorkerDiagnostics } from "../../../scripts/bench/read-lanes-worker-diagnostics.js";
+import { firstReadLaneIds, summarizeFirstReads } from "../../../scripts/bench/read-lanes-first-read.js";
 import { admitG2Evidence, summarizeG4 } from "../../../scripts/bench/read-lanes.js";
 import { WorkerLogChannelError } from "../../../src/backend/storage/events/log-mutations.js";
 
@@ -117,6 +118,63 @@ it("requires the uncached scan to run during the shared workload interval", () =
   const split = { ...run, metrics: { ...run.metrics, scans: [earlyScan, { ...scan, cached: true }] } };
   expect(summarizeG4("A", [split], admitG2Evidence(receipt, commit, "development")))
     .toMatchObject({ verdict: "inconclusive", summaries: [{ scanOverlap: 1, workloadOverlap: 0 }] });
+});
+
+const loaderIds = () => {
+  const source = readFileSync(new URL("../../../src/backend/app/composition/dashboard/read-lane-entry.ts", import.meta.url), "utf8");
+  return source.split("\n").flatMap(line => {
+    const id = /import\.meta\.resolve\("([^"]+)"\)/u.exec(line)?.[1];
+    return id === undefined ? [] : [id];
+  });
+};
+
+const firstReadsAt = (ids: readonly string[], ms: number) => Object.fromEntries(ids.map(id => [id, [ms]]));
+
+it("lists a firstReadMs range for every module read-lane-entry loads", () => {
+  const ids = loaderIds();
+  const result = summarizeFirstReads({ firstReads: Object.fromEntries(ids.map(id => [id, [100, 400]])) });
+  expect(Object.keys(result.firstReads)).toEqual(ids);
+  expect(result.firstReads[ids[0] ?? "missing"]).toEqual([100, 400]);
+  expect(result.verdict).toBe("pass");
+  expect(result.limiters).toEqual([]);
+  expect([...firstReadLaneIds()]).toEqual(ids);
+});
+
+it.each([
+  { ms: 1_000, fails: false },
+  { ms: 1_001, fails: true },
+])("fails a first read above 1,000 ms and names that lane ($ms ms)", ({ ms, fails }) => {
+  const ids = loaderIds();
+  const lane = ids[0];
+  if (lane === undefined) throw new Error("read-lanes-loader-empty");
+  const result = summarizeFirstReads({ firstReads: Object.fromEntries(ids.map(id => [id, [id === lane ? ms : 1_000]])) });
+  expect(result.limits).toEqual({ readyMs: 5_000, addedRssMiB: 350, firstReadMs: 1_000 });
+  expect(result.limiters).toEqual(fails ? ["first-read"] : []);
+  expect(result.failures).toEqual(fails ? [lane] : []);
+  expect(result.verdict).toBe(fails ? "fail" : "pass");
+});
+
+it("names only the lanes whose own samples exceed 1,000 ms", () => {
+  const ids = loaderIds();
+  const slow = ids[0];
+  const also = ids[1];
+  if (slow === undefined || also === undefined) throw new Error("read-lanes-loader-empty");
+  const result = summarizeFirstReads({ firstReads: Object.fromEntries(ids.map(id => [id, id === slow ? [2_000] : id === also ? [1_000, 1_001] : [1_000]])) });
+  expect(result.failures).toEqual([slow, also]);
+  expect(result.limiters).toEqual(["first-read"]);
+});
+
+it("keeps the 5,000 ms ready-time limit and the 350 MiB added-rss limit", () => {
+  const firstReads = firstReadsAt(loaderIds(), 1_000);
+  expect(summarizeFirstReads({ firstReads, readyMs: [5_000], addedRssBytes: [350 * 1024 * 1024] }).limiters).toEqual([]);
+  expect(summarizeFirstReads({ firstReads, readyMs: [5_001], addedRssBytes: [350 * 1024 * 1024 + 1] }).limiters).toEqual(["ready-time", "added-rss"]);
+});
+
+it("refuses a first-read report that omits a loader lane", () => {
+  const ids = loaderIds();
+  const missing = ids[0];
+  if (missing === undefined) throw new Error("read-lanes-loader-empty");
+  expect(() => summarizeFirstReads({ firstReads: firstReadsAt(ids.slice(1), 1) })).toThrow(`read-lanes-first-read-missing: ${missing}`);
 });
 
 it("admits G2 eligibility only for the current commit and a fresh copy of the selected profile", () => {
