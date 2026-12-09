@@ -1596,7 +1596,7 @@
     "src/backend/storage/maintenance/profile-custody.ts": 1,
     "src/backend/storage/maintenance/profile-inventory.ts": 9,
     "src/backend/storage/maintenance/protected-settings-upgrade.ts": 1,
-    "src/backend/storage/maintenance/startup-person-stores.ts": 11,
+    "src/backend/storage/maintenance/startup-person-stores.ts": 10,
     "src/backend/storage/maintenance/upgrade.ts": 8,
     "src/backend/storage/sqlite/assistant-attachments.ts": 1,
     "src/backend/storage/sqlite/authority-change-admission.ts": 1,

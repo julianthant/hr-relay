@@ -27,10 +27,10 @@ afterEach(async () => {
 
 type Profile = Awaited<ReturnType<typeof createBoundProfileFixture>>;
 
-async function profile(): Promise<Profile> {
+async function profile(): Promise<Profile & { profileId: string }> {
   const f = await createBoundProfileFixture();
   cleanups.push(() => f.close());
-  return f;
+  return Object.assign(f, { profileId: f.admission.profileBinding.profileId });
 }
 
 function openWriter(f: Profile, clock = manualClock(new Date("2026-10-15T20:00:00.000Z"))) {
@@ -38,7 +38,7 @@ function openWriter(f: Profile, clock = manualClock(new Date("2026-10-15T20:00:0
     clock, undefined, undefined, undefined, boundProfileCredentials(f.admission));
 }
 
-async function start(f: Profile, at: string) {
+async function start(f: Profile & { profileId: string }, at: string) {
   const lifetime = await RuntimeLifetimeLock.acquire(0);
   const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
   const opens = vi.spyOn(AuthorityDatabase.stopped, "openStoppedStartupRecovery");
@@ -46,7 +46,7 @@ async function start(f: Profile, at: string) {
   try {
     await initializeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, manualClock(new Date(at)));
     return { evidenceScan: prepare.mock.calls.some(([sql]) => sql === EVIDENCE_SCAN), recoveryOpens: opens.mock.calls.length,
-      probes: probes.mock.calls.length, held: isStartupProfileHeld(lifetime, f.admission.profileBinding.profileId) };
+      probes: probes.mock.calls.length, held: isStartupProfileHeld(lifetime, f.profileId) };
   } finally { prepare.mockRestore(); opens.mockRestore(); probes.mockRestore(); await lifetime.close(); }
 }
 
@@ -65,7 +65,7 @@ it("runs every startup proof on first use and reuses them only for the identical
   expect(await start(f, AT)).toEqual(FULL);
 });
 
-it("still probes and opens recovery when the receipt-proved image holds a queued run", async () => {
+it("skips recovery for a same-day queued run and still probes and opens recovery once that run is stale", async () => {
   const f = await profile();
   const run = runRecordOf({ seed: 1, workflow: "person-lookup" });
   const writer = openWriter(f);
@@ -76,7 +76,9 @@ it("still probes and opens recovery when the receipt-proved image holds a queued
   await f.closeController();
   const sameDay = run.envelope.enqueuedAt;
   expect(await start(f, sameDay)).toEqual(FULL);
-  expect(await start(f, sameDay)).toEqual({ evidenceScan: false, recoveryOpens: 1, probes: 1, held: false });
+  expect(await start(f, sameDay)).toEqual(REUSED);
+  const laterDay = new Date(Date.parse(sameDay) + 2 * 86_400_000).toISOString();
+  expect(await start(f, laterDay)).toEqual({ evidenceScan: false, recoveryOpens: 1, probes: 1, held: false });
 });
 
 it("still probes and opens recovery when a browser root is not recorded closed", async () => {
@@ -86,7 +88,7 @@ it("still probes and opens recovery when a browser root is not recorded closed",
   try {
     const worker = testAdmittedWorker(writer, clock, { path: f.path, workflow: "person-lookup", poolIndex: 1, browserSystems: ["crm"] });
     const profileRoot = join(f.stateRoot, "browsers");
-    const launch = createBrowserRoots(f.admission).beginLaunch({ profileId: f.admission.profileBinding.profileId, profileRoot,
+    const launch = createBrowserRoots(f.admission).beginLaunch({ profileId: f.profileId, profileRoot,
       profileDirectory: join(profileRoot, "w1", "crm"), credentialFingerprint: "a".repeat(64),
       owner: { kind: "worker", database: writer, workerId: worker.workerId } });
     launch.closing(); launch.closed();

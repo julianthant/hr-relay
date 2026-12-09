@@ -25,25 +25,25 @@ function browserRootsClosed(admission: RuntimeAdmission): boolean {
     .every(row => row.profileId !== profileId || row.native === undefined && row.launch.state === "closed");
 }
 
-function startupRecoveryIdle(owner: RuntimeAdmission, operation: OfflineMaintenanceOperation): boolean {
+function startupRecoveryIdle(owner: RuntimeAdmission, operation: OfflineMaintenanceOperation, clock: Clock): boolean {
   const admission = owner.stopped.forStoppedMaintenance(operation);
   let retain = false;
-  try { return AuthorityDatabase.stopped.startupRecoveryIdle(admission) && browserRootsClosed(admission); }
+  try { return AuthorityDatabase.stopped.startupRecoveryIdle(admission, clock) && browserRootsClosed(admission); }
   catch (error) {
     retain = hasUnprovedSourceClosure(error);
     throw error;
   } finally { if (!retain && admission !== owner) admission.release(); }
 }
 
-export async function recoverRegisteredPersonCrash(dependencies: CrashRecoveryDependencies, workspace: string, lifetime: RuntimeLifetimeLock,
-  profileId: string, clock: Clock): Promise<void> {
+export async function recoverRegisteredPersonCrash(dependencies: CrashRecoveryDependencies,
+  { workspace, lifetime, profileId, clock }: Readonly<{ workspace: string; lifetime: RuntimeLifetimeLock; profileId: string; clock: Clock }>): Promise<void> {
   const { withStoppedMachineStorage, profileBrowserClosure, openStoppedStartupRecovery, reconcileStoppedStartupCrash, StartupCrashRecoveryRefusedError } = dependencies;
   await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
     const operation = machine.machine.maintenanceOperation();
     const admission = machine.profiles.admitStoppedProfileRepair(profileId, operation); owned.push(admission);
     let database: AuthorityDatabase | undefined, primary: { error: unknown } | undefined;
     try {
-      if (startupRecoveryIdle(admission, operation)) return;
+      if (startupRecoveryIdle(admission, operation, clock)) return;
       await probeRestoreProfileBrowsersClosed(admission, join(workspace, rebuildRuntimeIsolation.processLockRoot), operation, clock, profileBrowserClosure);
       database = openStoppedStartupRecovery(machine, admission, clock);
       reconcileStoppedStartupCrash({ machine, admission, database, clock, lock: lifetime });

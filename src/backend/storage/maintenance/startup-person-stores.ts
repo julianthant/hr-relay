@@ -482,7 +482,7 @@ async function initializePersonStores(dependencies: StartupPersonStoreDependenci
   const registered = await prepareRegisteredPersonStores(dependencies, workspace, lifetime, hostFacts, clock);
   const standings = startupStandingsFor(lifetime);
   for (const profileId of registered) {
-    try { await recoverRegisteredPersonCrash(dependencies, workspace, lifetime, profileId, clock); }
+    try { await recoverRegisteredPersonCrash(dependencies, { workspace, lifetime, profileId, clock }); }
     catch (error) {
       if (machineWideStartupFailure(error)) throw error;
       advanceStartupStanding(standings, profileId, { type: "step-failed", step: "crash-recovery", code: heldStepCode(error), cause: error });

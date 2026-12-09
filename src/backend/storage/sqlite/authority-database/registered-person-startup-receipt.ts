@@ -119,18 +119,20 @@ export function readStartupReceipt(owner: ReceiptOwner, image: ExactImage): Rece
 function publishReceipt(owner: ReceiptOwner, build: (seal: typeof receiptMac) => z.infer<typeof SealedReceiptSchema> | undefined): boolean {
   const path = receiptPath(owner);
   const stage = join(dirname(path), `.startup-inspection-${randomUUID()}.tmp`);
+  let published = false;
   try {
     const sealed = build(receiptMac);
-    if (sealed === undefined) return false;
-    writePrivateStage(stage, Buffer.from(`${JSON.stringify(sealed)}\n`));
-    replacePrivateFile(stage, receiptPath(owner));
-    fsyncPath(dirname(path));
-    return true;
+    if (sealed !== undefined) {
+      writePrivateStage(stage, Buffer.from(`${JSON.stringify(sealed)}\n`));
+      replacePrivateFile(stage, receiptPath(owner));
+      fsyncPath(dirname(path));
+      published = true;
+    }
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) throw error;
     rmSync(stage, { force: true });
-    return false;
   }
+  return published;
 }
 
 export function writeStartupReceipt(owner: ReceiptOwner, image: ExactImage, inspection: AuthorityCopyInspection): void {
@@ -138,7 +140,7 @@ export function writeStartupReceipt(owner: ReceiptOwner, image: ExactImage, insp
   if (matchingProfile(owner, inspection)) published = publishReceipt(owner, seal => {
     const receipt = ReceiptSchema.parse({ version: 2, operationVersion: 1, ...imageBinding(owner, image), inspection });
     const mac = seal(owner, receipt);
-    return mac === undefined ? undefined : { receipt, mac: mac.toString("hex") };
+    return mac === undefined ? undefined : SealedReceiptSchema.parse({ receipt, mac: mac.toString("hex") });
   });
   admitStartupReceipt(owner.machine.lifetime, owner.databasePath, published ? { digest: image.digest, accepted: false } : undefined);
 }
@@ -156,6 +158,6 @@ export function sealStartupEvidencePlan(owner: ReceiptOwner): void {
       || expected === undefined || !timingSafeEqual(expected, Buffer.from(mac, "hex"))) return undefined;
     const next = ReceiptSchema.parse({ ...receipt, evidencePlan: { descriptors } });
     const nextMac = seal(owner, next);
-    return nextMac === undefined ? undefined : { receipt: next, mac: nextMac.toString("hex") };
+    return nextMac === undefined ? undefined : SealedReceiptSchema.parse({ receipt: next, mac: nextMac.toString("hex") });
   });
 }
