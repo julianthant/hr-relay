@@ -96,7 +96,7 @@ async function launchDashboard(f: Awaited<ReturnType<typeof createBoundProfileFi
     try { return raw.prepare("SELECT lifecycle_json AS lifecycle FROM runs").all().map(row => String(row.lifecycle)); } finally { raw.close(); }
   };
   const spool = join(f.workspace, ".tracker", "data", "logs", "boot.jsonl");
-  const diagnostics = () => JSON.stringify({ output, spool: existsSync(spool) ? readFileSync(spool, "utf8") : undefined, markers: markers(), exitCode: child.exitCode, lifecycles: history() });
+  const diagnostics = () => JSON.stringify({ forcedLanes: output.match(/dashboard read lane [^"\n]+/gu), output, spool: existsSync(spool) ? readFileSync(spool, "utf8") : undefined, markers: markers(), exitCode: child.exitCode, lifecycles: history() });
   const port = Number(await until(() => /dashboard BFF listening on 127\.0\.0\.1:(\d+)/u.exec(output)?.[1], "the dashboard listener", diagnostics));
   const lockPort = Number(/LIFETIME LOCK (\d+)/u.exec(output)?.[1]);
   for (const owned of [port, lockPort]) assert.ok(Number.isInteger(owned) && owned > 0 && !RESERVED_PORTS.includes(owned), diagnostics());
