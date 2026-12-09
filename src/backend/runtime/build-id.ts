@@ -94,7 +94,7 @@ const DependencySchema = z.strictObject({
 const BundleBuildManifestSchema = z.strictObject({
   kind: z.literal("relay-bundle-build"),
   version: z.literal(1),
-  dependencies: z.array(DependencySchema),
+  packages: z.array(z.string().regex(PACKAGE_NAME)),
 });
 
 function scanPackages(file: string, text: string, packages: Set<string>): void {
@@ -118,23 +118,24 @@ function lockDependencies(root: string, packages: ReadonlySet<string>): z.infer<
 export function bundleBuildManifest(repoRoot: string, outputs: ReadonlyMap<string, Uint8Array>): string {
   const packages = new Set<string>();
   for (const [name, contents] of outputs) if (name.endsWith(".js")) scanPackages(name, Buffer.from(contents).toString("utf8"), packages);
-  return `${JSON.stringify(BundleBuildManifestSchema.parse({ kind: "relay-bundle-build", version: 1, dependencies: lockDependencies(resolve(repoRoot), packages) }))}\n`;
+  lockDependencies(resolve(repoRoot), packages);
+  return `${JSON.stringify(BundleBuildManifestSchema.parse({ kind: "relay-bundle-build", version: 1, packages: [...packages].sort() }))}\n`;
 }
 
-function bundledBuildId(generation: string | undefined, nodeVersion: string): Fingerprint {
+function bundledBuildId(repoRoot: string, generation: string | undefined, nodeVersion: string): Fingerprint {
   const name = generation === undefined ? "" : basename(generation);
   if (generation === undefined || !GENERATION_NAME.test(name)) throw new BuildIdError("relay-build-id-unavailable", "the running bundle is not a published generation");
   let manifest: z.infer<typeof BundleBuildManifestSchema>;
   try { manifest = BundleBuildManifestSchema.parse(JSON.parse(readFileSync(join(generation, BUILD_ID_MANIFEST), "utf8"))); }
   catch (cause) { throw new BuildIdError("relay-build-id-unavailable", `${BUILD_ID_MANIFEST} is unreadable: ${cause instanceof Error ? cause.message : String(cause)}`); }
   return FingerprintSchema.parse(createHash("sha256").update(JSON.stringify({
-    kind: "relay-build-id", version: 2, node: nodeVersion, generation: name, dependencies: manifest.dependencies,
+    kind: "relay-build-id", version: 2, node: nodeVersion, generation: name, dependencies: lockDependencies(resolve(repoRoot), new Set(manifest.packages)),
   })).digest("hex"));
 }
 
 export function computeBuildId(repoRoot: string, nodeVersion: string = process.version, bundled: boolean = BACKEND_BUNDLE,
   bundleRoot: string | undefined = BACKEND_BUNDLE_ROOT): Fingerprint {
-  if (bundled) return bundledBuildId(bundleRoot, nodeVersion);
+  if (bundled) return bundledBuildId(repoRoot, bundleRoot, nodeVersion);
   const root = resolve(repoRoot);
   const files: string[] = [];
   try {
@@ -171,6 +172,7 @@ export function currentBuildId(): Fingerprint {
   return captured;
 }
 
-export function runtimeBuildIsCurrent(): boolean {
-  return currentBuildId() === computeBuildId(REPO_ROOT);
+export function runtimeBuildIsCurrent(captured: Fingerprint = currentBuildId(), repoRoot: string = REPO_ROOT,
+  bundled: boolean = BACKEND_BUNDLE, bundleRoot: string | undefined = BACKEND_BUNDLE_ROOT): boolean {
+  return captured === computeBuildId(repoRoot, process.version, bundled, bundleRoot);
 }
