@@ -56,16 +56,30 @@ export class AutomaticShutdownBackupError extends Error {
   constructor(cause: unknown) { super(ERROR_CATALOG.STORAGE_AUTOMATIC_BACKUP_FAILED.text, { cause }); this.name = "AutomaticShutdownBackupError"; }
 }
 
-async function backupStoppedPerson({ admission, operation, clock, processLockRoot, browserClosure }: Readonly<{
+type StartupReceiptIssuer = Readonly<{ machine: RuntimeAdmission; profileId: string; build: string }>;
+
+function issueStartupReceipt({ machine, profileId, build }: StartupReceiptIssuer, source: Readonly<{ assertUnchanged: () => void }>): void {
+  source.assertUnchanged();
+  AuthorityDatabase.stopped.issueShutdownStartupReceipt(machine, profileId, build);
+  try { source.assertUnchanged(); }
+  catch (error) {
+    AuthorityDatabase.stopped.removeShutdownStartupReceipt(machine, profileId);
+    throw error;
+  }
+}
+
+async function backupStoppedPerson({ admission, operation, clock, processLockRoot, browserClosure, receipt }: Readonly<{
   admission: RuntimeAdmission;
   operation: OfflineMaintenanceOperation;
   clock: Clock;
   processLockRoot: string;
   browserClosure: ProfileBrowserClosure;
+  receipt: StartupReceiptIssuer;
 }>): Promise<void> {
   const path = join(admission.stateRoot, "state.db");
   admission.upgrade.assertStoppedAuthorityBackup(path, processLockRoot);
   admission.checks.assertReadOnlyAuthorityDatabase(path);
+  AuthorityDatabase.stopped.removeShutdownStartupReceipt(receipt.machine, receipt.profileId);
   const source = createReadonlyAuthoritySnapshot(path);
   try {
     assertStoppedProfileResourcesClosed(AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission));
@@ -88,7 +102,7 @@ async function backupStoppedPerson({ admission, operation, clock, processLockRoo
     const { retainCleanShutdownBackups } = await import("./clean-shutdown-backups.js");
     source.assertUnchanged();
     await retainCleanShutdownBackups(admission, clock, { manifestPath: `${backupPath}.manifest.json`, backupPath, manifest });
-    source.assertUnchanged();
+    issueStartupReceipt(receipt, source);
   } catch (error) {
     try { source.dispose(); }
     catch (cleanup) { throw retainAuthoritySourceClosure([error, cleanup], { snapshot: source }); }
@@ -97,11 +111,12 @@ async function backupStoppedPerson({ admission, operation, clock, processLockRoo
   source.dispose();
 }
 
-export function createShutdownBackupLaunch({ withStoppedMachineStorage, isStartupProfileHeld, profileBrowserClosure }: {
+export function createShutdownBackupLaunch({ withStoppedMachineStorage, isStartupProfileHeld, profileBrowserClosure, startupBuild }: {
   readonly withStoppedMachineStorage: <Result>(workspace: string, lifetime: RuntimeLifetimeLock,
     work: (machine: RuntimeAdmission, owned: RuntimeAdmission[]) => Promise<Result>) => Promise<Result>;
   readonly isStartupProfileHeld: (lifetime: RuntimeLifetimeLock, profileId: string) => boolean;
   readonly profileBrowserClosure: ProfileBrowserClosure;
+  readonly startupBuild: () => string;
 }) {
   function shutdownBackupPeople(machine: RuntimeAdmission, lifetime: RuntimeLifetimeLock) {
     return machine.readProfileRegistry().profiles.filter(profile => profile.lifecycle === "ready" && profile.credentialState === "saved" && !isStartupProfileHeld(lifetime, profile.profileId));
@@ -125,7 +140,8 @@ export function createShutdownBackupLaunch({ withStoppedMachineStorage, isStartu
           const admission = machine.profiles.admitStoppedProfileBackup(row.profileId, operation); owned.push(admission);
           const processLockRoot = join(workspace, rebuildRuntimeIsolation.processLockRoot);
           await AuthorityDatabase.stopped.withUpgradeInspections(() => withReusableReadonlyAuthoritySnapshots(() =>
-            backupStoppedPerson({ admission, operation, clock, processLockRoot, browserClosure: profileBrowserClosure })));
+            backupStoppedPerson({ admission, operation, clock, processLockRoot, browserClosure: profileBrowserClosure,
+              receipt: { machine, profileId: row.profileId, build: startupBuild() } })));
           verified.add(row.profileId);
         }
         return verified;
