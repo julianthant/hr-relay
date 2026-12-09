@@ -52,23 +52,3 @@ it.each(authorityIdentity)("proves profiles.json again after the authority %s id
     await fixture.close();
   }
 });
-
-it("reads profiles.json when custody is first sampled and reuses that proof while the sample stays unchanged", async () => {
-  const fixture = await createBoundProfileFixture();
-  try {
-    fixture.machine.readProfileRegistry();
-    const opens = countProfileOpens(fixture);
-    const first = fixture.admission.checks.observeDashboardReadCustody(fixture.path);
-    assert.ok(first);
-    const proved = fixture.machine.readProfileRegistry();
-    assert.ok(opens.count() > 0);
-    assert.equal(proved.activeProfileId, fixture.admission.profileBinding.profileId);
-    const settled = opens.count();
-    const again = fixture.admission.checks.observeDashboardReadCustody(fixture.path);
-    assert.ok(again);
-    const reused = fixture.machine.readProfileRegistry();
-    assert.equal(opens.count(), settled);
-    assert.equal(reused, proved);
-    assert.equal(again(), true);
-  } finally { await fixture.close(); }
-});

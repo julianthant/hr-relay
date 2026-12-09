@@ -78,7 +78,8 @@ class RegistryReadProof {
   #dashboardProof: DashboardProof | undefined;
   #dashboardProofEpoch = 0;
   #kept: KeptRegistry | undefined;
-  #custodyUnchanged: (() => boolean) | undefined;
+  #custodySample: (() => boolean) | undefined;
+  #custodyConfirmed = false;
 
   constructor(readonly ports: RegistryProofPorts) {
     this.#dashboardProofKey = profileRegistryProofKey(ports.control, ports.resolvedLocator);
@@ -89,7 +90,8 @@ class RegistryReadProof {
     dropProfileRegistryProof(control, locator);
     this.#dashboardProof = undefined;
     this.#kept = undefined;
-    this.#custodyUnchanged = undefined;
+    this.#custodySample = undefined;
+    this.#custodyConfirmed = false;
     this.#dashboardProofEpoch += 1;
   };
 
@@ -97,7 +99,8 @@ class RegistryReadProof {
     const { control, resolvedLocator: locator } = this.ports;
     this.#dashboardProof = undefined;
     this.#kept = undefined;
-    this.#custodyUnchanged = undefined;
+    this.#custodySample = undefined;
+    this.#custodyConfirmed = false;
     dropProfileRegistryProof(control, locator);
   };
 
@@ -137,18 +140,22 @@ class RegistryReadProof {
     const { control, workspace, resolvedLocator: locator, assertHeld, stoppedControlForward } = this.ports;
     assertHeld();
     if (stoppedControlForward() || hasDefaultLayoutSource(workspace)) return undefined;
-    const previous = this.#custodyUnchanged;
+    const previous = this.#custodySample;
     const sampled = observeDashboardReadCustody(control, locator, path);
-    const unchanged = sampled === undefined ? undefined : (): boolean => {
-      assertHeld();
-      return !hasDefaultLayoutSource(workspace) && sampled();
-    };
-    if (previous?.() !== true || unchanged === undefined) {
+    const held = this.#custodyConfirmed && previous?.() === true && sampled !== undefined;
+    if (!held) {
       this.#kept = undefined;
       dropProfileRegistryProof(control, locator);
+      this.#custodyConfirmed = false;
     }
-    this.#custodyUnchanged = unchanged;
-    return unchanged;
+    this.#custodySample = sampled;
+    if (sampled === undefined) return undefined;
+    return () => {
+      assertHeld();
+      const same = !hasDefaultLayoutSource(workspace) && sampled();
+      if (same) this.#custodyConfirmed = true;
+      return same;
+    };
   };
 
   #keptRegistry(): ProfileRegistryDocument | undefined {
@@ -156,6 +163,7 @@ class RegistryReadProof {
     if (kept === undefined || kept.capture.witness !== profileRegistryStatWitness(control, locator, kept.capture.paths)
       || kept.authority !== authorityWitness(locator, kept.document)) return undefined;
     rememberProfileRegistry(control, locator, kept.capture, kept.document);
+    this.#custodyConfirmed = false;
     return kept.document;
   }
 
@@ -225,6 +233,7 @@ class RegistryReadProof {
       const kept = deepFreeze(document);
       rememberProfileRegistry(control, locator, capture, kept);
       this.#kept = { capture, document: kept, authority: authorityWitness(locator, kept) };
+      this.#custodyConfirmed = false;
       return kept;
     });
   };
