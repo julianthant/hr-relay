@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { systemClock } from "../../src/rules/time/clock.js";
-import { CHECKPOINT_FINISHER_FILE, CheckpointFinisherSchema, checkpointLockPort, checkpointProbeMode } from "./dashboard-checkpoint-serve.js";
+import { CHECKPOINT_FINISHER_FILE, CheckpointFinisherSchema, checkpointLockPort } from "./dashboard-checkpoint-serve.js";
 
 const entryPath = process.argv[1];
 if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
