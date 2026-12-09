@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CHANGE_LOG_TABLE } from "../../../../models/config/authority.js";
 import { RunDeleteInputSchema } from "../../../../models/run/deleted-run.js";
 import { type RunRecord } from "../../../../models/run/record.js";
 import { RunIdSchema, RunSessionIdSchema, TraceIdSchema, WorkerIdSchema } from "../../../../rules/identity/ids.js";
@@ -22,8 +23,10 @@ type RunQueryRepository = Pick<Runs, "assertDeletionAllowed" | "countByTerminal"
 
 const RunPageInputSchema = z.strictObject({ workflow: z.string().optional(),
   offset: z.number().int().nonnegative(), limit: z.number().int().min(1).max(1001) });
-const RunPageStateSchema = z.strictObject({ generation: z.number().int(), data_version: z.number().int(), source_changes: z.number().int(),
+const RunPageStateSchema = z.strictObject({ generation: z.number().int(), change_seq: z.number().int().nonnegative(),
   workflow: z.string().nullable() }).optional();
+const RunPageTailSchema = z.strictObject({ count: z.number().int().nonnegative(), newest: z.number().int().nullable(), runs: z.number().int().nullable() });
+const ChangeSeqSchema = z.strictObject({ seq: z.number().int().nonnegative() });
 
 const WriteIntentIdRowSchema = z.strictObject({ id: z.string() });
 
@@ -31,23 +34,38 @@ function records(rows: readonly unknown[]): readonly RunRecord[] {
   return Object.freeze(rows.map((row) => runRecordFromRow(row)));
 }
 
+type RunPageState = NonNullable<z.output<typeof RunPageStateSchema>>;
+
+function canonicalPageFreshness(connection: RunQueryConnection, state: RunPageState | undefined, generation: number, workflow: string | undefined) {
+  if (state?.generation !== generation || state.workflow !== (workflow ?? null)) return { fresh: false as const };
+  const tail = RunPageTailSchema.parse(connection.prepare(`SELECT count(*) AS count,max(seq) AS newest,max(table_name='runs') AS runs
+    FROM ${CHANGE_LOG_TABLE} WHERE seq>?`).get(state.change_seq));
+  if (tail.count === 0 || tail.newest === null) return { fresh: true as const, advanced: undefined };
+  return tail.count === tail.newest - state.change_seq && tail.runs === 0 ? { fresh: true as const, advanced: tail.newest } : { fresh: false as const };
+}
+
+function rebuildCanonicalPage(connection: RunQueryConnection, generation: number, workflow: string | undefined): void {
+  connection.exec("DELETE FROM canonical_run_page; DELETE FROM canonical_run_page_state");
+  connection.prepare(`INSERT INTO canonical_run_page SELECT row_number() OVER (
+    ORDER BY CASE priority WHEN 'interactive' THEN 0 ELSE 1 END,julianday(enqueued_at),id),id FROM runs ${workflow === undefined ? "" : "WHERE workflow=?"}`)
+    .run(...(workflow === undefined ? [] : [workflow]));
+  const seq = ChangeSeqSchema.optional().parse(connection.prepare("SELECT seq FROM sqlite_sequence WHERE name=?").get(CHANGE_LOG_TABLE))?.seq ?? 0;
+  connection.prepare("INSERT INTO canonical_run_page_state VALUES(1,?,?,?)").run(generation, seq, workflow ?? null);
+}
+
 function listPage(connection: RunQueryConnection, input: Readonly<{ workflow?: string; offset: number; limit: number }>): readonly RunRecord[] {
   const { workflow, offset, limit } = RunPageInputSchema.parse(input);
   connection.withReadSnapshot(() => { connection.validateExternalQuerySources(); });
   connection.exec(`CREATE TEMP TABLE IF NOT EXISTS canonical_run_page(position INTEGER PRIMARY KEY,run_id TEXT NOT NULL UNIQUE);
     CREATE TEMP TABLE IF NOT EXISTS canonical_run_page_state(id INTEGER PRIMARY KEY CHECK(id=1),generation INTEGER NOT NULL,
-      data_version INTEGER NOT NULL,source_changes INTEGER NOT NULL,workflow TEXT);`);
+      change_seq INTEGER NOT NULL,workflow TEXT);`);
   connection.runQueries.assertOpen();
   const key = connection.runQueries.rawChangeKey();
-  const state = RunPageStateSchema.parse(connection.prepare("SELECT generation,data_version,source_changes,workflow FROM canonical_run_page_state WHERE id=1").get());
-  if (state?.generation !== key.authorityGeneration || state.data_version !== key.dataVersion || state.source_changes !== key.totalChanges || state.workflow !== (workflow ?? null)) {
-    connection.exec("DELETE FROM canonical_run_page; DELETE FROM canonical_run_page_state");
-    connection.prepare(`INSERT INTO canonical_run_page SELECT row_number() OVER (
-      ORDER BY CASE priority WHEN 'interactive' THEN 0 ELSE 1 END,julianday(enqueued_at),id),id FROM runs ${workflow === undefined ? "" : "WHERE workflow=?"}`)
-      .run(...(workflow === undefined ? [] : [workflow]));
-    connection.prepare(`INSERT INTO canonical_run_page_state VALUES(1,?,?,total_changes()+1,?)`).run(key.authorityGeneration, key.dataVersion, workflow ?? null);
-    connection.runQueries.countTemporaryChanges(connection.runQueries.rawChangeKey().totalChanges - key.totalChanges);
-  }
+  const state = RunPageStateSchema.parse(connection.prepare("SELECT generation,change_seq,workflow FROM canonical_run_page_state WHERE id=1").get());
+  const freshness = canonicalPageFreshness(connection, state, key.authorityGeneration, workflow);
+  if (!freshness.fresh) rebuildCanonicalPage(connection, key.authorityGeneration, workflow);
+  else if (freshness.advanced !== undefined) connection.prepare("UPDATE canonical_run_page_state SET change_seq=? WHERE id=1").run(freshness.advanced);
+  connection.runQueries.countTemporaryChanges(connection.runQueries.rawChangeKey().totalChanges - key.totalChanges);
   return Object.freeze(connection.prepare(`SELECT r.* FROM canonical_run_page p CROSS JOIN runs r ON r.id=p.run_id
     WHERE p.position>? AND p.position<=? ORDER BY p.position`).all(offset,offset+limit).map(runRecordFromRow));
 }
