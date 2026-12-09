@@ -106,6 +106,7 @@ export class DashboardStreamHub {
         return { ...this.#syncRows.readFor(owners, inboxOwners), panelReads };
       },
       unstamped: input => this.#unstamped(input),
+      change: () => rows.change(),
     });
     this.#disposeProjection = deps.projection.onChange((change) => this.#onProjectionChange(change));
     this.#disposeNotes = this.#runPanels.subscribeNotes();
