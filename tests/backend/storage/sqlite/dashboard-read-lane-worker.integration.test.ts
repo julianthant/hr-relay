@@ -77,7 +77,9 @@ describe("a lane whose read module loads lazily", () => {
     await lanes.ready;
     for (let attempt = 0; attempt < 200 && !existsSync(fixture.path + LANE_EVALUATING_SUFFIX); attempt++) await delay(25);
     assert.ok(existsSync(fixture.path + LANE_EVALUATING_SUFFIX), "the idle lane never started evaluating its warm-up module");
+    const closing = performance.now();
     await lanes.close(error => { forced.push(error); });
+    assert.ok(performance.now() - closing < 2_000, "the lane outlived its graceful shutdown deadline while the module evaluated");
     assert.deepEqual(forced.map(error => error.message), [], "the lane missed its graceful shutdown deadline while the module evaluated");
   });
 });

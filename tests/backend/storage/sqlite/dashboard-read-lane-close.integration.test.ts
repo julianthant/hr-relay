@@ -74,7 +74,7 @@ it("yields between the registry and Activity modules when a read is queued at st
   assert.equal(replies.at(-1)?.kind, "read");
 }, 60_000);
 
-it("stops a lane whose module load blocks after a checkpoint interrupted the pending import, without a forced exit", async () => {
+it("names a blocked module load after a checkpoint interrupted the pending import", async () => {
   const fixture = await openBoundDatabaseFixture("read-lane-checkpoint-import");
   cleanups.push(() => fixture.close());
   const barrier = fixture.path + LANE_IMPORT_BARRIER_SUFFIX;
@@ -92,6 +92,8 @@ it("stops a lane whose module load blocks after a checkpoint interrupted the pen
   writeFileSync(join(barrier, "release"), "");
   await vi.waitFor(() => assert.ok(existsSync(join(barrier, "blocked"))), { timeout: 5_000 });
   const forced: string[] = [];
+  const closing = performance.now();
   await lanes.close(error => { forced.push(error.message); });
+  assert.ok(performance.now() - closing < 2_000, "the loading lane outlived its graceful shutdown deadline");
   assert.deepEqual(forced, []);
 }, 60_000);
