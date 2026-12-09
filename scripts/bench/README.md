@@ -52,7 +52,8 @@ before timing, so an empty scan cannot pass as fast. Native failures and receipt
 Use `--seeded` for speed tickets: it is not blocked by a schema change, a busy Development copy or
 the Mac custody queue. Use `staging` or `development` for final acceptance (#2531): only a copy
 carries real history, and a seeded G2 report records `freshCopy: false`, so G4 refuses it as G2
-evidence. `--seeded` is G2 only; G4 and the other benches keep their copy modes.
+evidence. `--seeded` is G2 only; G4 and the other benches keep their copy modes. `--seeded` and an installed
+copy use the same per-lane first-read gate, described with the G2 command below.
 
 ## Idle dashboard benchmark
 
@@ -122,11 +123,16 @@ node --import tsx scripts/bench/read-lanes.ts development --runs 5
 Each run is a cold process that opens the copy's store the way the dashboard does and starts the real read host:
 shape A starts the navigation lane alone and shape B starts the navigation and search lanes.
 Both shapes use the same private clone.
-Shapes alternate between
-runs. A run records the time from host creation until every lane is ready, the process RSS added by the lanes after
-one timeline page, and that page's time. Each run compares the first page and a page crossing the archive boundary
-with the dashboard history. Each shape passes G2 on its own when every run is ready within 5 s and adds
-at most 350 MiB. The backend runs under tsx, as `npm run dashboard:prod` runs it, because there is no packaged build.
+Shapes alternate between runs. A run records the time from host creation until every lane is ready, and the process RSS added by the lanes after
+one timeline page. Each run compares the first page and a page crossing the archive boundary
+with the dashboard history. The run then closes that host and, for each module `read-lane-entry.ts` loads for the shape
+(navigation modules on shape A and search modules on shape B), starts a fresh host and times that module's read as soon
+as the host reports ready.
+The report lists one `firstReadMs` range per module, for `--seeded` and for an installed copy. The fresh hosts start
+after the RSS sample, so the 350 MiB gate still covers lane startup and the timeline page. A module whose first
+read is over 1,000 ms is named in `firstReadFailures`. Each shape passes G2 on its own when every
+run is ready within 5 s, adds at most 350 MiB and reads each of its modules first within 1,000 ms. The backend runs under tsx, as `npm run dashboard:prod` runs it,
+because there is no packaged build.
 The command writes the JSON report in the invoking directory with mode `600`.
 
 ### One-window log push (G4)
