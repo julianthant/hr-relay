@@ -19,8 +19,9 @@ const traceCategories = ["devtools.timeline", "v8.execute", "disabled-by-default
 export function timeScreenOpen({ open, ready, absent, timeout }: ScreenOpen): Promise<number> {
   const started = performance.now();
   if ("url" in open) {
-    history.pushState(history.state, "", open.url);
-    dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
+    const state: unknown = history.state;
+    history.pushState(state, "", open.url);
+    dispatchEvent(new PopStateEvent("popstate", { state }));
   } else {
     const control = document.querySelector<HTMLElement>(open.click);
     if (control === null) return Promise.reject(new Error("checkpoint-screen-control-missing"));
