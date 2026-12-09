@@ -54,8 +54,8 @@ export const STOPPED_AUTHORITY_SQL = {
     tables: { run_failures: 1 },
   },
   [`${STOPPED}registered-person-startup.ts`]: {
-    reason: "Invalidates the missing search projection before rebuilding it under stopped custody.",
-    tables: { database_states: 1 },
+    reason: "Invalidates the missing search projection before rebuilding it under stopped custody and reads pending work for the startup recovery idle read.",
+    tables: { auth_leases: 1, database_states: 1, exclusive_session_leases: 1, runs: 1 },
   },
   [`${STOPPED}flat-archive-inventory.ts`]: { reason: "Verifies the saved settings and fixed paths in a flat archive.", tables: { settings_snapshots: 1 } },
   [`${STOPPED}flat-queued-run-cancellation.ts`]: { reason: "Invalidates the stopped native6 search projection after cancellation.", tables: { database_states: 1 } },

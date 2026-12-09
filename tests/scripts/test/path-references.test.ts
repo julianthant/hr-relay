@@ -25,3 +25,32 @@ it("resolves every fixture path reference in the tracked files, including relati
   expect(siblings.length).toBeGreaterThan(0);
   for (const { file, target } of siblings) expect(importers.get(target)).toContain(file);
 });
+
+const parent = posix.join(folder, "sibling-parent-fixture.ts");
+const child = posix.join(folder, "sibling-child-fixture.ts");
+const urlParent = `const entry = new URL("./${posix.basename(child)}", import.meta.url);`;
+
+it("links a fixture that starts a sibling fixture by URL to the parent fixture", () => {
+  const importers = new Map<string, string[]>();
+  addPathReferences(importers, new Map([[parent, parent], [child, child]]), () => pathReferenceLiterals(urlParent));
+  expect(importers.get(child)).toContain(parent);
+});
+
+it.each([parent, "tests/support/helpers/launcher.ts"])("fails the planner with the path of an unresolvable URL fixture literal in %s", file => {
+  const literals = pathReferenceLiterals('const entry = new URL("../processes/missing-child.mjs", import.meta.url);');
+  expect(literals).toEqual(["../processes/missing-child.mjs"]);
+  expect(() => addPathReferences(new Map(), new Map([[file, file]]), () => literals)).toThrow("../processes/missing-child.mjs");
+});
+
+it("ignores URL literals that are directories or not relative to import.meta.url", () => {
+  expect(pathReferenceLiterals('new URL("../../..", import.meta.url); new URL("./a.mjs", base);')).toEqual([]);
+});
+
+it("links a helper that starts a src module by a .js URL to the .ts source and ignores an absent src target", () => {
+  const helperFile = "tests/support/helpers/backend/lane.ts";
+  const source = "src/backend/entry.ts";
+  const importers = new Map<string, string[]>();
+  addPathReferences(importers, new Map([[helperFile, helperFile], [source, source]]), () => ["../../../../src/backend/entry.js"]);
+  expect(importers.get(source)).toContain(helperFile);
+  expect(() => addPathReferences(new Map(), new Map([[helperFile, helperFile]]), () => ["../../../../src/backend/gone.js"])).not.toThrow();
+});
