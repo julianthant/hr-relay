@@ -118,7 +118,9 @@ export function createWorkerDemand(input: DemandInput) {
   return {
     running: (workflowId: string) => running(input, workflowId),
     setupRefusal: (workflowId: string) => setupRefusal(input, workflowId),
-    releaseSignInHold: (view: WorkerMemberView) => releaseSignInHold(input, view),
+    settleCrash: (view: WorkerMemberView, respawn: (view: WorkerMemberView) => void) => {
+      if (claimFailure(view) === undefined) respawn(view); else releaseSignInHold(input, view);
+    },
     admittedSince: (workflowId: string, at: string) => admittedAfter(runnableRuns(input, workflowId), at),
     ensureRunning: (workflowId: string) => ensureRunning(input, workflowId),
     queuedWorkflows: (workflowIds: readonly string[]) => input.database.withAuthorityReadSnapshot(() => {

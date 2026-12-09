@@ -144,7 +144,7 @@ describe("Emergency Contact worker claim authentication", () => {
     });
     try {
       await assert.rejects(sessions.withDriver(need, "prod", signal, async () => assert.fail("refused login cannot drive")),
-        error => error === refusal && !(error instanceof DuoTerminalRefusalError) && error.code === "DUO_TERMINAL_REFUSAL");
+        error => error === refusal && !(error instanceof DuoTerminalRefusalError) && refusal.code === "DUO_TERMINAL_REFUSAL");
       assert.deepEqual(turns, ["authenticate"]);
       assert.equal(harness.opens(), 1);
     } finally { sessions.releaseRunConfigFingerprint(); await sessions.closeAll("worker-stop"); }

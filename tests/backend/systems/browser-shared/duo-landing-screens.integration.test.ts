@@ -38,9 +38,9 @@ it.each([true, false])("accepts Duo's post-approval device trust screen and land
 });
 
 it.each([
-  [true, "a fresh-profile WebAuthn refusal"],
-  [false, "a terminal manual Duo refusal"],
-] as const)("classifies Duo's canceled or timed out page (Fast Duo %s) as %s", async (duoWebAuthn) => {
+  { duoWebAuthn: true, kind: "a fresh-profile WebAuthn refusal" },
+  { duoWebAuthn: false, kind: "a terminal manual Duo refusal" },
+])("classifies Duo's canceled or timed out page (Fast Duo $duoWebAuthn) as $kind", async ({ duoWebAuthn }) => {
   const run = await landing("<p>Login request was canceled or timed out</p>", duoWebAuthn);
   try {
     assert.ok(run.settled instanceof BrowserLoginError);

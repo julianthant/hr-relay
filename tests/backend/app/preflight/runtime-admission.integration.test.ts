@@ -301,6 +301,7 @@ try {
   const workers = composeWorkerPool({
     admission: h.f.admission, sessionGeneration: 1, profileRoot: h.f.input.config.paths.browserProfileRoot, database: h.database,
     clock: h.clock, scheduler: new ManualScheduler(h.clock, 0), maxWorkers: 4, ids: sequentialIdFactory("e"), preflight: h.preflight,
+    lifecycle: new RunRecordService({ database: h.database, clock: h.clock, ids: sequentialIdFactory("l"), publishQueued: () => undefined }),
     launch: { command: "/fixture/node", prefixArgs: [], cwd: "/fixture", environment: {} },
     spawn: scriptedWorkerSpawner(children), settleExit: () => undefined, onFault: error => { throw error; } });
   const kernel = h.kernelWith({ pool: workers.seam });
@@ -331,6 +332,7 @@ try {
   const workers = composeWorkerPool({
     admission: h.f.admission, sessionGeneration: 1, profileRoot: h.f.input.config.paths.browserProfileRoot, database: h.database,
     clock: h.clock, scheduler: new ManualScheduler(h.clock, 0), maxWorkers: 4, ids: sequentialIdFactory("e"), preflight: h.preflight,
+    lifecycle: new RunRecordService({ database: h.database, clock: h.clock, ids: sequentialIdFactory("l"), publishQueued: () => undefined }),
     launch: { command: "/fixture/node", prefixArgs: [], cwd: "/fixture", environment: {} },
     spawn: scriptedWorkerSpawner(children), settleExit: () => undefined, onFault: error => { throw error; } });
   const kernel = h.kernelWith({ pool: workers.seam });

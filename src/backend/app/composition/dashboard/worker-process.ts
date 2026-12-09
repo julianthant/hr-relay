@@ -108,7 +108,7 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
     const { workflowId } = view.member;
     if (reason === "idle" && view.directive === "run" && queuedWork(workflowId)) waiting.add(workflowId);
     if (["operator", "remove", "setup-refused", "crashed"].includes(reason ?? "")) waiting.delete(workflowId);
-    if (reason === "crashed" && claimFailure(view) === undefined) respawn(view); else if (reason === "crashed") try { demand.releaseSignInHold(view); } catch (error) { input.onFault(workerFault(error), { workerId: view.member.workerId }); }
+    if (reason === "crashed") try { demand.settleCrash(view, respawn); } catch (error) { input.onFault(workerFault(error), { workerId: view.member.workerId }); }
     if (reason !== "reset") serviceWaiting();
   };
   const pool: WorkerPool = createWorkerPool({
