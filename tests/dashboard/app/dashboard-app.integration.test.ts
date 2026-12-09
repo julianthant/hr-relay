@@ -1,3 +1,4 @@
+import { WorkflowBootstrapPrimitiveSchema } from "../../../src/models/dashboard/bootstrap.js";
 import { createPersonPreferences } from "../../../src/dashboard/state/person-preferences-model.js";
 import { launchWorkflows } from "../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { parseWorkflows } from "../../../src/dashboard/surfaces/shell/shell-model.js";
@@ -236,7 +237,7 @@ afterEach_m1(_afterEachFixture0);
 
   it_m1("remembers the selected workflow across navigation and remount, then falls back if it is no longer served", async () => {
     const first = FIXTURE_BOOTSTRAP_m1.workflows[0]; assert_m1.ok(first);
-    const workflows = [first, { ...first, id: "separations", code: "sp", label: "Separations" }];
+    const workflows = [first, WorkflowBootstrapPrimitiveSchema.parse({ ...first, id: "separations", code: "sp", label: "Separations" })];
     const bootstrap = async () => ({ ...FIXTURE_BOOTSTRAP_m1, workflows });
     await mount(`?day=${FIXTURE_DAY_WIRE_m1.day}`, { bootstrap });
     await click(workflowButton("Separations"));
@@ -380,7 +381,7 @@ afterEach_m1(_afterEachFixture0);
   it_m1("joins a deep-linked run to its served workflow even when it is not the first workflow", async () => {
     const first = FIXTURE_BOOTSTRAP_m1.workflows[0]; assert_m1.ok(first);
     await mount(`?day=${FIXTURE_DAY_WIRE_m1.day}&run=${FIXTURE_IDS_m1.runningRun}`, {
-      bootstrap: async () => ({...FIXTURE_BOOTSTRAP_m1,workflows:[{...first,id:"another-workflow",label:"Another workflow"},first]}),
+      bootstrap: async () => ({...FIXTURE_BOOTSTRAP_m1,workflows:[WorkflowBootstrapPrimitiveSchema.parse({...first,id:"another-workflow",label:"Another workflow"}),first]}),
     });
     const selected = document.querySelector(`[data-demo-row-id="${FIXTURE_IDS_m1.runningRun}"]`);
     assert_m1.ok(selected, "selected run must belong to the visible queue");

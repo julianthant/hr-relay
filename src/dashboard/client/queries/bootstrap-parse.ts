@@ -14,7 +14,7 @@ const ShellSchema = createFrontendBootstrapWireSchema({ workflow: z.unknown() })
 const AssembledSchema = createFrontendBootstrapWireSchema({ workflow: z.custom<WorkflowBootstrapPrimitive>() })
   .superRefine(refineFrontendBootstrapWire);
 
-export function yieldToMainThread(): Promise<void> {
+function yieldToMainThread(): Promise<void> {
   return new Promise(resolve => {
     const channel = new MessageChannel();
     channel.port1.onmessage = () => {
