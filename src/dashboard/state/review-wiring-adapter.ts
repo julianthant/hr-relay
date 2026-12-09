@@ -14,22 +14,10 @@ import { deriveSchemaHash } from "../../models/validation/schema-bound-value.js"
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { correctedOcrRecord } from "../surfaces/run-detail/review/review-model.js";
 import { bindReviewOwner, hasReviewDraft, oweRowRefresh, publishReview, reviewMemory, watchReviewRow, type ReviewCapture, type ReviewDraft, type ReviewMemory } from "./ocr-review-command-state.js";
+import { readRunReview, rememberReview, rememberedReview } from "./review-read.js";
 import { checkedCommandResult } from "../client/commands/shared-commands.js";
 
 type ReviewState = Readonly<{ state: "loading" | "loaded" | "failed"; page?: ReviewPage; error?: string }>;
-
-export async function readRunReview(client: Pick<DashboardClient, "runDetail" | "runSection">, selection: LogSelection, signal: AbortSignal, hostedRunIds: readonly string[] = []): Promise<ReviewPage> {
-  const { row } = selection;
-  const detail = await client.runDetail(row.runId, signal);
-  if (detail.runId !== row.runId || detail.header.workflowId !== row.workflowId || detail.header.traceId !== row.traceId
-    || detail.header.attempt !== row.attempt || detail.rowRevision !== row.rowRevision || !detail.availableSections.includes("review")) {
-    throw new Error("RUN_REVIEW_IDENTITY_MISMATCH");
-  }
-  signal.throwIfAborted();
-  const section = await client.runSection(row.runId, "review", undefined, signal, hostedRunIds);
-  if (section.section !== "review" || section.payload.runId !== row.runId && !hostedRunIds.includes(section.payload.runId)) throw new Error("RUN_REVIEW_IDENTITY_MISMATCH");
-  return section.payload;
-}
 
 export function useRunReview(client: DashboardClient, selection: LogSelection, binding: DashboardCommandBinding | undefined) {
   const { row } = selection;
@@ -47,15 +35,18 @@ export function useRunReview(client: DashboardClient, selection: LogSelection, b
     binding?.authority.dayState.request, binding?.authority.dayState.day.state]);
   const current = useRef(request);
   current.current = request;
-  const [settled, setSettled] = useState<{ request: typeof request; value: ReviewState }>({ request, value: { state: "loading" } });
+  const remembered = rememberedReview(client, selection);
+  const [settled, setSettled] = useState<{ request: typeof request; value: ReviewState }>({ request, value: remembered === undefined ? { state: "loading" } : { state: "loading", page: remembered } });
   const sameOwner = settled.request.client === client && settled.request.runId === row.runId
     && settled.request.epoch === request.epoch && settled.request.actor === request.actor && settled.request.day === request.day;
-  const value: ReviewState = settled.request === request ? settled.value : { state: "loading", ...(sameOwner && settled.value.page ? { page: settled.value.page } : {}) };
+  const value: ReviewState = settled.request === request ? settled.value : { state: "loading", ...(sameOwner && settled.value.page ? { page: settled.value.page } : remembered === undefined ? {} : { page: remembered }) };
   useEffect(() => {
     if (request.dayState !== undefined && request.dayState !== "loaded") return;
     const controller = new AbortController();
     void readRunReview(client, request.selection, controller.signal, request.hostedRunIds).then(page => {
-      if (current.current === request && !controller.signal.aborted) setSettled({ request, value: { state: "loaded", page } });
+      if (current.current !== request || controller.signal.aborted) return;
+      rememberReview(client, request.selection, page);
+      setSettled({ request, value: { state: "loaded", page } });
     }, () => {
       if (current.current !== request || controller.signal.aborted) return;
       const error = formatErrorCatalogFailure(createErrorCatalogFailure("OCR_REVIEW_REFUSED", {})).text;
