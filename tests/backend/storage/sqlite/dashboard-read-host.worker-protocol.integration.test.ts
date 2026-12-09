@@ -16,6 +16,7 @@ import type { RuntimeAdmission } from "../../../../src/backend/storage/admission
 import { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { createDashboardBackgroundReader } from "../../../../src/backend/storage/sqlite/dashboard-background-read-worker.js";
+import { createLaneActivity } from "../../../../src/backend/storage/sqlite/dashboard-read-lane-close.js";
 import { createDashboardReadHost, ReadLaneClosedError, ReadLaneReadError } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { prepareReadLaneStart } from "../../../../src/backend/storage/sqlite/read-lane-admission.js";
 import { ConfigSnapshotIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
@@ -158,7 +159,7 @@ it.each(PROBED_ENTRIES)("opens the store handles %s reads through read-only, so 
   copyFileSync(held, fixture.path);
   chmodSync(fixture.path, 0o600);
   try {
-    const worker = new Worker(entry ?? DEFAULT_ENTRY, { workerData: { start, gate: new Int32Array(new SharedArrayBuffer(4)), clock: "host" },
+    const worker = new Worker(entry ?? DEFAULT_ENTRY, { workerData: { start, gate: new Int32Array(new SharedArrayBuffer(4)), activity: createLaneActivity(), clock: "host" },
       execArgv: workerExecArgv(), env: workerBootstrapEnvironment() });
     const failure = await new Promise<unknown>(resolve => worker.once("error", resolve));
     assert.ok(failure instanceof Error);
