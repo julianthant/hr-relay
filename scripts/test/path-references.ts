@@ -12,7 +12,7 @@ function segmentedPath(call: ts.CallExpression): string | undefined {
 }
 
 export function pathReferenceLiterals(content: string): string[] {
-  if (!content.includes("support/processes/")) return [];
+  if (!content.includes("processes")) return [];
   const source = ts.createSourceFile("reference.ts", content, ts.ScriptTarget.Latest, true);
   const literals = new Set<string>();
   function visit(node: ts.Node): void {

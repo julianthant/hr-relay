@@ -42,7 +42,6 @@ const SHARED_RESOURCE_HARNESSES = new Set([
 ]);
 const SHARED_ROOTS = ["tests/support/fixtures", "tests/support/helpers"];
 const CROSS_TIER_ROOTS = ["tests", "scripts", "src"];
-/** Seams a shared fixture may never touch at import time. */
 const FORBIDDEN_SHARED_IMPORTS: readonly RegExp[] = [
   /src\/backend\/storage\/configuration\/credential-store\.js$/u,
   /secure-env-bootstrap/u,
@@ -140,7 +139,6 @@ function insideDeferredBody(node: ts.Node): boolean {
   const functions = parents.filter(ts.isFunctionLike);
   if (functions.length === 0) return false;
   return !functions.some((fn) => {
-    // An inline callback/IIFE passed to an eager top-level call is still eager.
     const outer = ancestors(fn);
     return outer.some((parent) => ts.isCallExpression(parent) || ts.isNewExpression(parent))
       && !outer.some(ts.isFunctionLike);
@@ -600,7 +598,6 @@ describe("test-data ownership", () => {
   });
 });
 
-/** Seam modules are listed as a family ("seams", "documents") rather than one by one. */
 function isCoveredByFamily(readme: string, stem: string): boolean {
   if (stem.endsWith("-seams")) return readme.includes("seams");
   return false;

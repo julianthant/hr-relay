@@ -154,7 +154,7 @@ describe("affected integration tests", () => {
     write(fixturePath, "export const value = 2;");
     const head = commit();
 
-    expect(createAffectedTestsPlanner(root)(base, head)).toEqual({
+    expect(createAffectedTestsPlanner(root, new Set())(base, head)).toEqual({
       core: false, shardCount: 1, shards: [[test]], ...nothingOmitted,
     });
   });
