@@ -13,7 +13,6 @@ import { retainCleanShutdownBackups } from "../../../../src/backend/storage/main
 import { AutomaticShutdownBackupError, createShutdownBackupLaunch } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { isStartupProfileHeld } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
-import { evidencePlanInputs } from "../../../../src/backend/storage/sqlite/authority-database/evidence-schema-inspection.js";
 import { verifyStoppedBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { testProcessImport } from "../../../support/compiled-process.js";
@@ -24,10 +23,6 @@ import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.
 vi.mock("../../../../src/backend/storage/maintenance/clean-shutdown-backups.js", async importOriginal => {
   const original = await importOriginal<typeof import("../../../../src/backend/storage/maintenance/clean-shutdown-backups.js")>();
   return { ...original, retainCleanShutdownBackups: vi.fn(original.retainCleanShutdownBackups) };
-});
-vi.mock("../../../../src/backend/storage/sqlite/authority-database/evidence-schema-inspection.js", async importOriginal => {
-  const original = await importOriginal<typeof import("../../../../src/backend/storage/sqlite/authority-database/evidence-schema-inspection.js")>();
-  return { ...original, evidencePlanInputs: vi.fn(original.evidencePlanInputs) };
 });
 
 const shutdownBackupAfterProbe = (probeClosed: typeof profileBrowserClosure.probeClosed) => createShutdownBackupLaunch({
@@ -176,8 +171,8 @@ it("lets the first start after a day's work reuse the quit-time inspection and e
 });
 
 it("drops the evidence-plan claim when the quit image changed its inputs and scans on the next start", async () => {
-  const { f, profileId, receipt } = await afterWorkSession();
-  vi.mocked(evidencePlanInputs).mockReturnValueOnce("f".repeat(64));
+  const { f, profileId, receipt } = await afterWorkSession(true);
+  write(f.path, "UPDATE runs SET updated_at=strftime('%Y-%m-%dT%H:%M:%fZ',updated_at,'+1 second')");
   assert.deepEqual(await quit(f.workspace), new Set([profileId]));
   assert.ok(existsSync(receipt));
   assert.deepEqual(await restartScans(f.workspace, profileId), { full: 0, held: false, scanned: true });
