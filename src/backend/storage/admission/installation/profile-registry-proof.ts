@@ -1,3 +1,4 @@
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { ProfileOperationSchema, ProfileRegistryDocumentSchema, type ProfileOperation, type ProfileRegistryDocument } from "../../../../models/profiles/profile.js";
 import { deepFreeze } from "../../../../rules/validation/immutability.js";
@@ -59,7 +60,23 @@ type RegistryProofPorts = Readonly<{
 
 type DashboardProof = Readonly<{ evidence: ReturnType<typeof captureProfileRegistryWitness>;
   security: string; document: ProfileRegistryDocument; operations: readonly ProfileOperation[] }>;
-type KeptRegistry = Readonly<{ capture: Readonly<{ paths: readonly string[]; witness: string }>; document: ProfileRegistryDocument }>;
+type KeptRegistry = Readonly<{ capture: Readonly<{ paths: readonly string[]; witness: string }>;
+  document: ProfileRegistryDocument; authority: string }>;
+
+function authorityWitness(locator: InstallationLocator, document: ProfileRegistryDocument): string {
+  const id = document.activeProfileId;
+  if (id === null) return "none";
+  const database = join(locator.stateRoot, "profiles", id, "state.db");
+  return [database, `${database}-wal`, `${database}-shm`].map(path => {
+    try {
+      const stat = lstatSync(path, { bigint: true });
+      return [stat.dev, stat.ino, stat.size, stat.mtimeNs].join(":");
+    } catch (error) {
+      if (typeof error === "object" && error !== null && Reflect.get(error, "code") === "ENOENT") return "absent";
+      throw error;
+    }
+  }).join("|");
+}
 
 class RegistryReadProof {
   readonly #dashboardProofKey: string;
@@ -122,6 +139,8 @@ class RegistryReadProof {
     const { control, workspace, resolvedLocator: locator, assertHeld, stoppedControlForward } = this.ports;
     assertHeld();
     if (stoppedControlForward() || hasDefaultLayoutSource(workspace)) return undefined;
+    this.#kept = undefined;
+    dropProfileRegistryProof(control, locator);
     const unchanged = observeDashboardReadCustody(control, locator, path);
     if (unchanged === undefined) return undefined;
     return () => {
@@ -132,7 +151,8 @@ class RegistryReadProof {
 
   #keptRegistry(): ProfileRegistryDocument | undefined {
     const { control, resolvedLocator: locator } = this.ports, kept = this.#kept;
-    if (kept === undefined || kept.capture.witness !== profileRegistryStatWitness(control, locator, kept.capture.paths)) return undefined;
+    if (kept === undefined || kept.capture.witness !== profileRegistryStatWitness(control, locator, kept.capture.paths)
+      || kept.authority !== authorityWitness(locator, kept.document)) return undefined;
     rememberProfileRegistry(control, locator, kept.capture, kept.document);
     return kept.document;
   }
@@ -202,7 +222,7 @@ class RegistryReadProof {
       }
       const kept = deepFreeze(document);
       rememberProfileRegistry(control, locator, capture, kept);
-      this.#kept = { capture, document: kept };
+      this.#kept = { capture, document: kept, authority: authorityWitness(locator, kept) };
       return kept;
     });
   };
