@@ -75,7 +75,7 @@ Briefs, receipts, and task evidence live in the main checkout's gitignored `.wor
 `src/models/profiles/profile-identity.ts` owns the derived name/initials runtime shape.
 `src/backend/storage/configuration/protected-settings-upgrade.ts` owns stopped source authentication and
 protected-value retirement; `src/backend/storage/maintenance/protected-settings-upgrade.ts` sequences its
-verified backup and canonical replacement before runtime composition.
+verified backup and canonical replacement before runtime composition. The evidence conversion planner derives the current and predecessor hashes once per schema and direction in each plan and checks each retained value.
 
 The [authority table inventory](clock-config-secrets.md#authority-table-inventory) lists the
 current registered tables in the profile database.
@@ -128,6 +128,7 @@ in the same pull request.
 `storage/maintenance/account-deletion.ts` owns captured local-account erasure and startup continuation.
 `storage/maintenance/custody-availability.ts` owns the Windows maintenance refusal shared by backup/export, restore, retirement, upgrades, layout migration and ready-account deletion. Normal reads and initial profile cleanup remain outside that contract.
 `storage/browser-root-launch.ts` binds launch handles to the browser registry and owns their native closure recovery.
+`storage/browser-root-closure.ts` proves retained browser roots closed for maintenance and reuses a closure the same runtime lifetime proved while the registry revision, the row's launch and the directory identity are unchanged.
 `runtime/browser/native-browser-focus.ts` activates the exact owned Duo process and captured Relay return target on macOS and Windows.
 
 Paths in this table are relative to `src/backend/`.
