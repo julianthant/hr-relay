@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
+import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { BrowserRootsSchema } from "../../../../src/backend/storage/browser-root-contract.js";
 import { createBrowserRoots } from "../../../../src/backend/storage/browser-roots.js";
@@ -14,7 +15,7 @@ import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/author
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { testAdmittedWorker, testRunLifecycle } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 
@@ -83,11 +84,24 @@ it("skips recovery for a same-day queued run and still probes and opens recovery
 });
 
 type Writer = ReturnType<typeof openWriter>;
+
+function activeRun(writer: Writer, workerId: string, state: "claimed" | "validating" | "running"): string {
+  writer.authority.runs.enqueue(runRecordOf({ seed: 1, workflow: "person-lookup" }));
+  const claimed = writer.authority.runs.claimNext({ workflow: "person-lookup", workerId, now: AT });
+  if (claimed.state !== "claimed" || claimed.run.lifecycle.state !== "claimed") throw new Error("fixture run was not claimed");
+  const { runId } = claimed.run.envelope, claim = { workerId, claimGeneration: claimed.run.claimGeneration };
+  const held = { workerId, claimedAt: claimed.run.lifecycle.claimedAt, heartbeatAt: claimed.run.lifecycle.heartbeatAt };
+  const lifecycle = testRunLifecycle(writer, manualClock(new Date(AT)));
+  if (state !== "claimed") requireLifecycleApplied(lifecycle.workerTransition({ commandId: randomUUID(), runId, claim, lifecycle: { state: "validating", ...held } }));
+  if (state === "running") requireLifecycleApplied(lifecycle.workerTransition({ commandId: randomUUID(), runId, claim,
+    lifecycle: { state: "running", ...held, currentNodeId: "crm-dates" } }));
+  return writer.authority.runs.get(runId)?.lifecycle.state === state ? "claimed" : "unexpected";
+}
+
 const BLOCKERS: Readonly<Record<string, (writer: Writer, workerId: string) => string>> = {
-  "claimed run": (writer, workerId) => {
-    writer.authority.runs.enqueue(runRecordOf({ seed: 1, workflow: "person-lookup" }));
-    return writer.authority.runs.claimNext({ workflow: "person-lookup", workerId, now: AT }).state;
-  },
+  "claimed run": (writer, workerId) => activeRun(writer, workerId, "claimed"),
+  "validating run": (writer, workerId) => activeRun(writer, workerId, "validating"),
+  "running run": (writer, workerId) => activeRun(writer, workerId, "running"),
   "held auth lease": (writer, workerId) =>
     writer.authority.duoCeremonyLeases.acquire({ credentialKey: "a".repeat(64), workerId, system: "crm", now: AT, ttlMs: 60_000 }).state,
   "unreleased exclusive session lease": (writer, workerId) =>
