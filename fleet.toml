@@ -17,3 +17,6 @@ checkout = "Projects/hr-relay"
 [full_suite]
 command = ["npm", "run", "test:pc", "--"]
 timeout_minutes = 120
+
+[custody.timing-window]
+host = "mac"

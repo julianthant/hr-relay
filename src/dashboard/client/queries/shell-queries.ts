@@ -1,7 +1,7 @@
 import { ApplicationLifecycleSchema, type ApplicationLifecycle } from "../../../models/dashboard/application-lifecycle.js";
 import { CalendarQuerySchema, CalendarWireSchema, type CalendarQuery, type CalendarWire } from "../../../models/dashboard/calendar.js";
 import { protocolError } from "../errors.js";
-import { FrontendBootstrapWireSchema,type FrontendBootstrapWire } from "../../../models/dashboard/bootstrap.js";
+import type { FrontendBootstrapWire } from "../../../models/dashboard/bootstrap.js";
 import { DashboardEnvironmentSchema, type DashboardEnvironment } from "../../../models/dashboard/environment.js";
 import {
 CrossDateSearchPageSchema,
@@ -9,6 +9,7 @@ CrossDateSearchQuerySchema,
 type CrossDateSearchPage,
 type CrossDateSearchQueryInput,
 } from "../../../models/dashboard/search.js";
+import { parseBootstrapInChunks } from "./bootstrap-parse.js";
 import { parseOrThrow } from "./query-parse.js";
 import type { DashboardTransport } from "../transport.js";
 
@@ -37,7 +38,7 @@ export function createShellQueries(transport: DashboardTransport): ShellQueries 
     },
 
     async bootstrap(): Promise<FrontendBootstrapWire> {
-      return parseOrThrow(FrontendBootstrapWireSchema, "GET /api/v1/bootstrap", await transport.requestJson("/api/v1/bootstrap"));
+      return parseBootstrapInChunks("GET /api/v1/bootstrap", await transport.requestJson("/api/v1/bootstrap"));
     },
 
     async environment(): Promise<DashboardEnvironment> {
