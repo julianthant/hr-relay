@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { AuthorityCopyInspectionSchema, type AuthorityCopyInspection } from "../recovery-contracts.js";
 import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
+import { RunStateSchema } from "../../../../models/run/record.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
 import type { OfflineMaintenanceOperation } from "../../admission/lifetime-lock.js";
@@ -162,7 +163,7 @@ export function registeredPersonEvidencePlans(admission: RuntimeAdmission) {
   };
 }
 
-const RecoveryRunRowsSchema = z.array(z.strictObject({ state: z.enum(["queued", "claimed", "validating", "running", "parked-gate", "parked-write", "terminal"]),
+const RecoveryRunRowsSchema = z.array(z.strictObject({ state: RunStateSchema,
   claim_generation: z.number().int().nonnegative(), enqueued_at: z.string().min(1) }));
 
 function runNeedsStartupRecovery(run: z.infer<typeof RecoveryRunRowsSchema>[number], today: string): boolean {

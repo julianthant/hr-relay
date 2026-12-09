@@ -17,6 +17,7 @@ import { canonicalJsonStringify } from "../../../../src/rules/validation/canonic
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { testAdmittedWorker, testRunLifecycle } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { detachBoundFixtureWorkers } from "../../../support/helpers/synthetic-database-admission.js";
 import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 
 const EVIDENCE_SCAN = "SELECT * FROM run_checkpoints ORDER BY run_id,node_id";
@@ -98,14 +99,15 @@ function activeRun(writer: Writer, workerId: string, state: "claimed" | "validat
   return writer.authority.runs.get(runId)?.lifecycle.state === state ? "claimed" : "unexpected";
 }
 
-const BLOCKERS: Readonly<Record<string, (writer: Writer, workerId: string) => string>> = {
+type Blocker = (writer: Writer, workerId: string) => string | false;
+const BLOCKERS: Readonly<Record<string, Blocker>> = {
   "claimed run": (writer, workerId) => activeRun(writer, workerId, "claimed"),
   "validating run": (writer, workerId) => activeRun(writer, workerId, "validating"),
   "running run": (writer, workerId) => activeRun(writer, workerId, "running"),
   "held auth lease": (writer, workerId) =>
     writer.authority.duoCeremonyLeases.acquire({ credentialKey: "a".repeat(64), workerId, system: "crm", now: AT, ttlMs: 60_000 }).state,
-  "unreleased exclusive session lease": (writer, workerId) =>
-    writer.authority.exclusiveSessionLeases.acquire({ identityKey: "b".repeat(64), workerId, sessionId: randomUUID(), now: AT }).state,
+  "unreleased exclusive session lease under a running run": (writer, workerId) => activeRun(writer, workerId, "running") === "claimed"
+    && writer.authority.exclusiveSessionLeases.acquire({ identityKey: "b".repeat(64), workerId, sessionId: randomUUID(), now: AT }).state,
 };
 
 it.each(Object.keys(BLOCKERS))("runs the full crash recovery when the receipt-proved image holds a %s", async blocker => {
@@ -115,7 +117,7 @@ it.each(Object.keys(BLOCKERS))("runs the full crash recovery when the receipt-pr
   try {
     const { workerId } = testAdmittedWorker(writer, clock, { path: f.path, workflow: "person-lookup", poolIndex: 1, browserSystems: ["crm"] });
     expect(BLOCKERS[blocker]?.(writer, workerId)).toMatch(/^(claimed|acquired)$/u);
-  } finally { writer.close(); }
+  } finally { detachBoundFixtureWorkers(writer); writer.close(); }
   await f.closeController();
   expect(await start(f, AT, true)).toMatchObject({ evidenceScan: true, recoveryOpens: 1 });
   expect(await start(f, AT)).toMatchObject({ evidenceScan: false, recoveryOpens: 1, probes: 1 });
