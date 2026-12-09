@@ -46,6 +46,7 @@ interface RunQueueProjectionDeps extends QueueActivityDeps {
   readonly scheduleRebuild?: (rebuild: () => void) => void;
   readonly dayLane?: DashboardDayLane;
   readonly replica?: true;
+  readonly workerBaseline?: "on-use";
 }
 
 export class RunQueueProjection {
@@ -85,7 +86,7 @@ export class RunQueueProjection {
       recordPublishedDay: (day, surfaces) => this.#publications.recordDay(day, surfaces),
     });
     this.#logs = new QueueLogs(deps, runIds => this.#emit({ kind: "runs", runIds, position: this.#fold.position() }));
-    this.#workers = new QueueWorkerAuthority(deps);
+    this.#workers = new QueueWorkerAuthority(deps, deps.workerBaseline);
     this.#publications = new QueuePublications(deps, this.#workers,
       { takeCursor: () => this.#fold.takeCursor(), position: () => this.#fold.position() });
   }
