@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
-import { CHECKPOINT_SCREENS, checkpointSteps, checkpointTraceFile, timeScreenOpen } from "../../../scripts/bench/dashboard-checkpoint-screens.js";
+import { CHECKPOINT_SCREENS, checkpointSteps, checkpointTraceFile, timeScreenOpen, watchFirstDayStream } from "../../../scripts/bench/dashboard-checkpoint-screens.js";
 
 const targets = {
   logs: { runId: "11111111-1111-4111-8111-111111111111", day: "2026-01-07" },
@@ -44,7 +44,7 @@ function page(visibleAfterFrames: number) {
 it("opens every screen once per pass and ends on the Queue", () => {
   const steps = checkpointSteps(targets);
   expect(steps.map(entry => entry.screen).toSorted()).toEqual([...CHECKPOINT_SCREENS].toSorted());
-  expect(steps.at(-1)).toMatchObject({ screen: "Queue", step: { open: { url: "/?day=2026-01-07" } } });
+  expect(steps.at(-1)).toMatchObject({ screen: "Queue", step: { open: { url: "/" } } });
   expect(steps[2]?.step.open).toEqual({ url: "/?day=2026-01-08&run=22222222-2222-4222-8222-222222222222&section=review" });
   expect(checkpointTraceFile("Run Detail with Logs")).toBe("trace-run-detail-with-logs.json");
 });
@@ -65,4 +65,19 @@ it("fails loud when the screen never becomes ready or its control is missing", a
     .rejects.toThrow("checkpoint-screen-ready-timeout");
   await expect(runInNewContext(`(${open})(step)`, { ...page(0), step: { open: { click: "#missing" }, ready: "#ready", timeout: 100 } }))
     .rejects.toThrow("checkpoint-screen-control-missing");
+});
+
+it("times the first day stream from its request to its response", () => {
+  const listeners = new Map<string, (url: string) => void>();
+  let now = 100;
+  const timing = watchFirstDayStream((event, listener) => { listeners.set(event, listener); }, () => now);
+  listeners.get("request")?.("http://127.0.0.1:1/api/v1/bootstrap");
+  expect(timing()).toBeUndefined();
+  listeners.get("request")?.("http://127.0.0.1:1/events/v1?day=2026-01-07");
+  now = 350;
+  listeners.get("response")?.("http://127.0.0.1:1/events/v1?day=2026-01-07");
+  now = 900;
+  listeners.get("request")?.("http://127.0.0.1:1/events/v1?day=2026-01-08");
+  listeners.get("response")?.("http://127.0.0.1:1/events/v1?day=2026-01-08");
+  expect(timing()).toEqual({ requestEpochMs: 100, responseEpochMs: 350 });
 });

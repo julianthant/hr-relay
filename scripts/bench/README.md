@@ -70,19 +70,21 @@ compiles its TypeScript, so tsx figures, including the earlier ones on #2658, #2
 comparable with bundle figures. The table header names the backend shape.
 
 One command profiles every screen on one private clone. It launches the clone once as first use, then `--runs` timed
-restarts, one relaunch, then one profiled restart. Each launch loads the Queue, then opens Run Detail with Logs, the Assistant,
-OCR review and Settings and returns to the Queue, `--warm` more times after the first pass. Run Detail uses the latest
-finished run that is not OCR, and OCR review uses the latest finished OCR run. The copy needs one of each.
+restarts, one relaunch, then one profiled restart. Each launch loads the Queue on today, the day the window opens to, then
+opens Run Detail with Logs, the Assistant, OCR review and Settings and returns to the Queue, `--warm` more times after the
+first pass. Run Detail uses the latest finished run that is not OCR, and OCR review uses the latest finished OCR run.
+The copy needs one of each.
 
 The command prints a table with p50, p95, range and sample count for each measure and the host's 1-minute and
-5-minute load at start and peak. It writes the table, a JSON report, the backend and finisher CPU profiles, the backend
-heap profiles and one browser trace per screen to a private directory, `--output` or a new temporary one. Traces and heap
-profiles hold page data, so keep the directory private and post only the table and the function lists.
+5-minute load at start and peak. It writes the table, a JSON report, the backend, read-lane and finisher CPU profiles, the
+backend heap profiles and one browser trace per screen to a private directory, `--output` or a new temporary one. Traces and
+heap profiles hold page data, so keep the directory private and post only the table and the function lists.
 
 | Measure | How it is taken | Target |
 | --- | --- | --- |
 | Launch to backend ready | From the launcher's fork to the backend's ready message | p95 at most 1,000 ms |
 | Launch to first Queue paint | Backend ready plus the window load until the Queue is visible; the harness sign-in and Chromium launch between them are left out | None |
+| First day stream, request to response | From the window's first `/events/v1` request to its response headers | None |
 | First read, per screen | The first open in a launch, until the screen's served content is visible and painted | p95 at most 1,000 ms |
 | Warm read, per screen | Every later open in the same launch | p95 at most 150 ms |
 | Backend stalls, ready to quit | A 10 ms timer on the backend main thread from ready until SIGTERM; a wake-up over 50 ms late is a stall | None over 50 ms |
@@ -98,8 +100,10 @@ reports backend ready outside the table. The relaunch starts as soon as the last
 backup is still finishing, and reports backend ready outside the table, as the operator's wait when reopening right
 after quitting. The profiled launch is left out of the table. Its CPU profile lists the top
 inclusive functions in the repository's own code for launch, each first read, the three longest stalls and quit, and
-its traces list the top inclusive functions on the window's main thread for each first read. The CPU profile covers
-the backend main thread, not the read lanes. The profiled launch also samples live heap allocations on the main
+its traces list the top inclusive functions on the window's main thread for each first read. The profiled launch
+also profiles each read lane from its start and lists its top inclusive functions before the window load, during the first
+day stream and until the Queue is visible. A lane waits for the profiler before it starts, so read lane timings come from
+the timed launches. The profiled launch also samples live heap allocations on the main
 thread and on every worker thread from its start, and writes one `heap-<ready|peak|quit>-<thread>.heapprofile` per
 thread: at ready, after each 64 MiB of RSS growth (the last one is kept as peak) and, for the main thread, at SIGTERM.
 The report lists each thread's heap at ready and at peak RSS, then each profile's top own-code functions by

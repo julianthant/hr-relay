@@ -12,6 +12,8 @@ import { createHeapProbe, HeapBreakdownSchema } from "./dashboard-checkpoint-hea
 const CHECKPOINT_STALL_MS = 50;
 export const CHECKPOINT_PROBE_FILE = "probe.json";
 export const CHECKPOINT_PROFILE_FILE = "backend.cpuprofile";
+export const CHECKPOINT_LANE_PROFILE = /^lane-([a-z]+)-\d+\.cpuprofile$/u;
+const LaneReplySchema = z.object({ id: z.int(), result: z.object({ profile: z.unknown() }).optional() });
 export const CHECKPOINT_FINISHER_FILE = "finisher.json";
 export const CHECKPOINT_FINISHER_PROFILE_FILE = "finisher.cpuprofile";
 const CHECKPOINT_LOCK_PORT_FILE = "lock-port";
@@ -57,6 +59,43 @@ export function checkpointProbeMode(directory: string): "timed" | "profiled" {
     throw new Error("checkpoint-probe-path-refused");
   }
   return mode;
+}
+
+export function laneProfileFile(title: string, workerId: string): string | undefined {
+  const lane = /relay-dashboard-read-([a-z]+)$/u.exec(title)?.[1];
+  return lane === undefined || !/^\d+$/u.test(workerId) ? undefined : `lane-${lane}-${workerId}.cpuprofile`;
+}
+
+function startLaneProfiles(session: Session, directory: string): () => void {
+  const lanes = new Map<string, string>(), stops = new Map<number, string>();
+  let messageId = 0;
+  const send = (sessionId: string, method: string) => {
+    const id = ++messageId;
+    session.post("NodeWorker.sendMessageToWorker", { sessionId, message: JSON.stringify({ id, method }) });
+    return id;
+  };
+  session.on("NodeWorker.attachedToWorker", ({ params }) => {
+    const file = laneProfileFile(params.workerInfo.title, params.workerInfo.workerId);
+    if (file !== undefined) {
+      lanes.set(params.sessionId, file);
+      send(params.sessionId, "Profiler.enable");
+      send(params.sessionId, "Profiler.start");
+    }
+    send(params.sessionId, "Runtime.runIfWaitingForDebugger");
+  });
+  session.on("NodeWorker.detachedFromWorker", ({ params }) => { lanes.delete(params.sessionId); });
+  session.on("NodeWorker.receivedMessageFromWorker", ({ params }) => {
+    const reply = LaneReplySchema.parse(JSON.parse(params.message));
+    const file = stops.get(reply.id);
+    if (file === undefined) return;
+    if (reply.result === undefined) throw new Error("checkpoint-lane-profile-stop-failed");
+    writeFileSync(join(directory, file), JSON.stringify(reply.result.profile), { mode: 0o600 });
+  });
+  session.post("NodeWorker.enable", { waitForDebuggerOnStart: true });
+  return () => {
+    for (const [sessionId, file] of lanes) stops.set(send(sessionId, "Profiler.stop"), file);
+    lanes.clear();
+  };
 }
 
 export function writeCheckpointLockPort(directory: string, port: number): void {
@@ -105,6 +144,7 @@ function startBackendProfile(directory: string) {
   session.post("Profiler.start");
   return {
     startEpochMs: systemClock.nowMs(),
+    stopLanes: startLaneProfiles(session, directory),
     write() {
       session.post("Profiler.stop", (error, result) => {
         if (error === null) writeFileSync(join(directory, CHECKPOINT_PROFILE_FILE), JSON.stringify(result.profile), { mode: 0o600 });
@@ -145,6 +185,7 @@ function startCheckpointProbe(directory: string): void {
   } });
   process.prependListener("SIGTERM", () => {
     if (quit === undefined) {
+      profile?.stopLanes();
       clearInterval(timer);
       sampler.sample(systemClock.monotonicMs(), systemClock.nowMs());
       quit = { at: systemClock.monotonicMs(), epochMs: systemClock.nowMs(), rss: process.memoryUsage.rss() };
