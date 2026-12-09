@@ -12,7 +12,7 @@ import type { CrashRecoveryConnection } from "./crash-recovery.js";
 import type { bindTerminalResultProof } from "./execution-binding.js";
 import type { HistoryLaneConnection, HistoryLaneState } from "./history-lanes.js";
 import type { NativeClosure, NativeClosureState } from "./native-closure.js";
-import type { NativeOpenPurpose, openNativeHandle, ReadLaneImage } from "./native-open.js";
+import type { NativeOpenPurpose, ObservedOpen, openNativeHandle, ReadLaneImage } from "./native-open.js";
 import type { createNativeRows } from "./native-rows.js";
 import type { LogoutCustody } from "./pending-logout-custody.js";
 import type { ProfileCustodyConnection } from "./profile-custody.js";
@@ -37,6 +37,7 @@ export type AuthorityOpenSettings = Readonly<{
   purpose?: NativeOpenPurpose;
   slowOperation?: SlowOperationHook;
   laneImage?: ReadLaneImage;
+  observed?: ObservedOpen;
 }>;
 
 export type OpenedAuthority = ReturnType<typeof openNativeHandle>;
@@ -59,6 +60,7 @@ export type SessionOwner = Readonly<{
   repositoryConnection(): AuthorityConnection;
   peerReadSnapshot(owner: AuthorityDatabase): ReadSnapshotConnection;
   openHistoryReader: HistoryLaneConnection["openReader"];
+  openObservedHistoryReader: HistoryLaneConnection["openObservedReader"];
 }>;
 
 export type AuthoritySession = SessionOwner & RowPorts & {

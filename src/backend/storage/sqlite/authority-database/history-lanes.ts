@@ -36,7 +36,7 @@ export type ReadLaneArchive = Readonly<{
   cursorOffset: number;
 }>;
 
-type HistoryReader = Readonly<{
+export type HistoryReader = Readonly<{
   database: AuthorityDatabase;
   state: Pick<HistoryLaneState, "cursorOffset" | "owner">;
   exec: DatabaseSync["exec"];
@@ -52,6 +52,7 @@ export type HistoryLaneConnection = Readonly<{
   openMode(): z.infer<typeof AuthorityDatabaseOpenModeSchema>;
   assertOpen(): void;
   openReader(mode: "dashboard-history" | "read-lane-history", proof: LaneProof | undefined): HistoryReader;
+  openObservedReader(mode: "dashboard-history" | "read-lane-history", proof: LaneProof | undefined): Promise<HistoryReader>;
   startupProof(): Readonly<{ digest: string; position: LanePosition }> | undefined;
   exec: DatabaseSync["exec"];
   prepare: DatabaseSync["prepare"];
@@ -64,17 +65,20 @@ function digestProof(proof: ReturnType<HistoryLaneConnection["startupProof"]>): 
   return proof === undefined ? undefined : { digest: proof.digest };
 }
 
-function dashboardHistory(
-  connection: Pick<HistoryLaneConnection, "state" | "admission" | "database" | "openReader" | "startupProof">,
-): AuthorityDatabase {
+type DashboardHistoryConnection = Pick<HistoryLaneConnection, "state" | "admission" | "database" | "openReader" | "openObservedReader" | "startupProof">;
+
+function dashboardHistoryArchive(connection: DashboardHistoryConnection): AuthorityDatabase | string {
   const { state, database } = connection;
   const owner = connection.admission();
   owner.assertProfileRuntime();
   if (state.reader !== undefined) return state.reader;
   if (!(owner.lifetime instanceof RuntimeLifetimeLock) || owner.lifetime.port === runtimeProfiles.production.lockPort) return database;
   const path = historyArchivePath(owner.stateRoot);
-  if (fileStatus(path, true) === undefined) return database;
-  const reader = connection.openReader("dashboard-history", digestProof(connection.startupProof()));
+  return fileStatus(path, true) === undefined ? database : path;
+}
+
+function attachDashboardHistory(connection: DashboardHistoryConnection, reader: HistoryReader, path: string): AuthorityDatabase {
+  const { state, database } = connection;
   try {
     reader.exec("PRAGMA query_only=OFF; PRAGMA trusted_schema=OFF");
     reader.state.cursorOffset = reader.attach(path);
@@ -82,6 +86,23 @@ function dashboardHistory(
     state.reader = reader.database;
     return reader.database;
   } catch (error) { reader.database.close(); throw error; }
+}
+
+function dashboardHistory(connection: DashboardHistoryConnection): AuthorityDatabase {
+  const archive = dashboardHistoryArchive(connection);
+  if (typeof archive !== "string") return archive;
+  return attachDashboardHistory(connection, connection.openReader("dashboard-history", digestProof(connection.startupProof())), archive);
+}
+
+async function prepareDashboardHistory(connection: DashboardHistoryConnection): Promise<AuthorityDatabase> {
+  const archive = dashboardHistoryArchive(connection);
+  if (typeof archive !== "string") return archive;
+  const reader = await connection.openObservedReader("dashboard-history", digestProof(connection.startupProof()));
+  try { connection.admission().assertProfileRuntime(); }
+  catch (error) { reader.database.close(); throw error; }
+  if (connection.state.reader === undefined) return attachDashboardHistory(connection, reader, archive);
+  reader.database.close();
+  return connection.state.reader;
 }
 
 function assertLaneArchive(archive: ReadLaneArchive): void {
@@ -176,7 +197,7 @@ function retainDashboardReadSource(
   return () => { connection.state.readSources.delete(reader); };
 }
 
-export function bindHistoryLaneConnection(session: SessionReader<"admission" | "assertOpen" | "database" | "historyLanes" | "nativeClosureState" | "openHistoryReader" | "openMode" | "openedFileIdentity" | "owner" | "path" | "readSnapshotConnection">): HistoryLaneConnection {
+export function bindHistoryLaneConnection(session: SessionReader<"admission" | "assertOpen" | "database" | "historyLanes" | "nativeClosureState" | "openHistoryReader" | "openObservedHistoryReader" | "openMode" | "openedFileIdentity" | "owner" | "path" | "readSnapshotConnection">): HistoryLaneConnection {
   return {
     get state() { return session().historyLanes; },
     get database() { return session().owner; },
@@ -186,6 +207,7 @@ export function bindHistoryLaneConnection(session: SessionReader<"admission" | "
     openMode: () => session().openMode,
     assertOpen: () => session().assertOpen(),
     openReader: (mode, proof) => session().openHistoryReader(mode, proof),
+    openObservedReader: (mode, proof) => session().openObservedHistoryReader(mode, proof),
     startupProof: () => {
       const owner = session().nativeClosureState.startupOwner;
       return owner === undefined ? undefined : { digest: owner.digest, position: owner.position };
@@ -204,6 +226,7 @@ export function bindHistoryLaneConnection(session: SessionReader<"admission" | "
 export function bindHistory(session: SessionReader<"historyLaneConnection">) {
   return {
     dashboardHistory: (): AuthorityDatabase => dashboardHistory(session().historyLaneConnection),
+    prepareDashboardHistory: (): Promise<AuthorityDatabase> => prepareDashboardHistory(session().historyLaneConnection),
     readLaneHistory: (archive: ReadLaneArchive | undefined): AuthorityDatabase => readLaneHistory(session().historyLaneConnection, archive),
     createReadLaneTimelineQuery: (): ReturnType<typeof createDashboardSnapshotQuery> => createReadLaneTimelineQuery(session().historyLaneConnection),
     holdCheckpointCustody: (): () => void => holdCheckpointCustody(session().historyLaneConnection),
