@@ -25,3 +25,23 @@ it("resolves every fixture path reference in the tracked files, including relati
   expect(siblings.length).toBeGreaterThan(0);
   for (const { file, target } of siblings) expect(importers.get(target)).toContain(file);
 });
+
+const parent = "tests/support/processes/relay-launcher-parent.ts";
+const child = "tests/support/processes/relay-drain-child.ts";
+const urlParent = 'const entry = new URL("./relay-drain-child.ts", import.meta.url);';
+
+it("links a fixture that starts a sibling fixture by URL to the parent fixture", () => {
+  const importers = new Map<string, string[]>();
+  addPathReferences(importers, new Map([[parent, parent], [child, child]]), () => pathReferenceLiterals(urlParent));
+  expect(importers.get(child)).toContain(parent);
+});
+
+it.each([parent, "tests/support/helpers/launcher.ts"])("fails the planner with the path of an unresolvable URL fixture literal in %s", file => {
+  const literals = pathReferenceLiterals('const entry = new URL("../processes/missing-child.mjs", import.meta.url);');
+  expect(literals).toEqual(["../processes/missing-child.mjs"]);
+  expect(() => addPathReferences(new Map(), new Map([[file, file]]), () => literals)).toThrow("../processes/missing-child.mjs");
+});
+
+it("ignores URL literals that are directories or not relative to import.meta.url", () => {
+  expect(pathReferenceLiterals('new URL("../../..", import.meta.url); new URL("./a.ts", base);')).toEqual([]);
+});
