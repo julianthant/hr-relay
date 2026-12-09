@@ -102,7 +102,7 @@ describe("primary display probe", () => {
 
 describe("asynchronous primary display probe", () => {
   const missing = Object.assign(new Error("spawn xrandr ENOENT"), { code: "ENOENT" });
-  it.each([
+  const cases: readonly Readonly<{ platform: NodeJS.Platform; answers: Readonly<Record<string, string | Error>> }>[] = [
     { platform: "darwin", answers: { system_profiler: darwinReport([EXTERNAL, MAIN_LCD]) } },
     { platform: "darwin", answers: { system_profiler: darwinReport([]) } },
     { platform: "darwin", answers: { system_profiler: "not json" } },
@@ -111,7 +111,8 @@ describe("asynchronous primary display probe", () => {
     { platform: "linux", answers: { xrandr: missing } },
     { platform: "linux", answers: { xrandr: new Error("Can't open display") } },
     { platform: "freebsd", answers: {} },
-  ] as const)("matches the synchronous probe on $platform with the same command", async ({ platform, answers }) => {
+  ];
+  it.each(cases)("matches the synchronous probe on $platform with the same command", async ({ platform, answers }) => {
     const syncCalls: string[] = [], asyncCalls: string[] = [];
     const run = runner(answers);
     const settle = <T>(read: () => T): { value: T } | { error: unknown } => { try { return { value: read() }; } catch (error) { return { error }; } };

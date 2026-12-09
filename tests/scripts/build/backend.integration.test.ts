@@ -156,14 +156,12 @@ it("builds the shared bundles only while holding the profile bind", { timeout: 1
   }
 });
 
-/** Whether a fresh child loads the launcher from this generation. */
 function launches(generation: string): boolean {
   return spawnSync(process.execPath, ["--input-type=module", "-e",
     "await import(process.argv[1]); const launcher = await import(process.argv[2]); process.stdout.write(typeof launcher.runRelayCommand);",
     pathToFileURL(join(generation, "relay.js")).href, pathToFileURL(join(generation, "app", "relay.js")).href], { encoding: "utf8" }).stdout === "function";
 }
 
-/** A process whose stdout lines the test can wait on. */
 function watched(child: ChildProcess) {
   const lines: string[] = [];
   let code: number | null | undefined;
@@ -183,12 +181,10 @@ function watched(child: ChildProcess) {
 const holderProcess = fileURLToPath(new URL("../../support/processes/output-lock-holder.ts", import.meta.url));
 const buildProcess = fileURLToPath(new URL("../../support/processes/relay-build.ts", import.meta.url));
 
-/** A shared-bundle build of `target` on this profile port, in its own process. */
 function buildElsewhere(target: string, port: number) {
   return watched(spawn(process.execPath, ["--import", testProcessImport(), buildProcess, target, String(port)], { stdio: ["pipe", "pipe", "inherit"] }));
 }
 
-/** Another process holding the folder's build lock until `release`. */
 async function lockHolder(target: string) {
   const holder = watched(spawn(process.execPath, ["--import", testProcessImport(), holderProcess, target], { stdio: ["pipe", "pipe", "inherit"] }));
   await holder.line(/^locked$/u);
