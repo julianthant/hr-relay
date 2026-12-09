@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  backendAttribution, backendWindows, checkpointMeasures, checkpointTable, frameLabel, parseCpuProfile, parseTraceProfile, summarizeMeasure,
+  backendAttribution, backendWindows, checkpointMeasures, checkpointTable, frameLabel, laneAttribution, parseCpuProfile, parseTraceProfile, summarizeMeasure,
   topInclusive, type CheckpointLaunch,
 } from "../../../scripts/bench/dashboard-checkpoint-report.js";
 
@@ -84,13 +84,14 @@ const launch: CheckpointLaunch = {
     { screen: "Settings", read: "first", ms: 300, startEpochMs: 12_600, endEpochMs: 12_900 },
     { screen: "Queue", read: "warm", ms: 80, startEpochMs: 13_000, endEpochMs: 13_080 },
   ],
-  longTasks: [{ atEpochMs: 12_200, ms: 120 }],
+  longTasks: [{ atEpochMs: 12_200, ms: 120 }], dayStream: { requestEpochMs: 12_150, responseEpochMs: 12_400 },
 };
 
 it("builds one measure per screen read, stall, memory and quit figure", () => {
   const measures = new Map(checkpointMeasures([launch], ["Queue", "Settings"]).map(measure => [measure.name, measure]));
   expect(measures.get("Launch to backend ready")).toMatchObject({ samples: [2_000], target: { p: "p95", limit: 1000 } });
   expect(measures.get("Launch to first Queue paint")?.samples).toEqual([2_400]);
+  expect(measures.get("First day stream, request to response")?.samples).toEqual([250]);
   expect(measures.get("Queue warm read")).toMatchObject({ samples: [80], target: { p: "p95", limit: 150 } });
   expect(measures.get("Settings warm read")?.samples).toEqual([]);
   expect(measures.get("Backend stalls over 50 ms, ready to quit")?.samples).toEqual([2]);
@@ -112,4 +113,16 @@ it("attributes backend profile time to launch, first reads, the longest stalls a
   expect(sections.at(-1)).toBe("**Quit: backend main thread, own code**\n- 3200.0 ms `serve (src/backend/serve.ts:10:5)`");
   expect(() => backendAttribution({ ...launch, probe: { ...launch.probe, profileStartEpochMs: undefined } }, profile, checkout))
     .toThrow("checkpoint-profile-start-missing");
+});
+
+it("attributes a read lane's profile time before the window load, during the first day stream and after it", () => {
+  const profile = parseCpuProfile({ ...cpuProfile, startTime: 2_049_000, samples: [3, 3, 3], timeDeltas: [30_000, 200_000, 170_000] });
+  const serve = "`serve (src/backend/serve.ts:10:5)`";
+  expect(laneAttribution(launch, { name: "navigation-1", profile }, { backendStartUs: 0, checkout }).split("\n\n")).toEqual([
+    "Read lane navigation-1 started 50 ms after backend ready and 50 ms before the window load.",
+    `**Read lane navigation-1, from its start to the window load (50 ms)**\n- 30.0 ms ${serve}`,
+    `**Read lane navigation-1, first day stream, request to response (250 ms)**\n- 200.0 ms ${serve}`,
+    `**Read lane navigation-1, day stream response to Queue visible (100 ms)**\n- 170.0 ms ${serve}`,
+  ]);
+  expect(() => laneAttribution({ ...launch, reads: [] }, { name: "navigation-1", profile }, { backendStartUs: 0, checkout })).toThrow("checkpoint-queue-read-missing");
 });
