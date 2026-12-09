@@ -149,7 +149,7 @@ it("replays a held READY saved person's pending backup once the profile becomes 
       authorityGeneration: 0, settingsAuthority: { state: "never-initialized" }, configSnapshots: [], slots: [],
       runs: [], writeIntents: [], duoLeases: [], exclusiveSessionLeases: [], pendingArtifacts: [], upgrades: [], artifactReferences: [],
     });
-    const removedReceipts = vi.spyOn(AuthorityDatabase.stopped, "removeShutdownStartupReceipt").mockReturnValue(undefined);
+    const takenReceipts = vi.spyOn(AuthorityDatabase.stopped, "takeShutdownEvidencePlan").mockReturnValue(undefined);
     const issuedReceipts = vi.spyOn(AuthorityDatabase.stopped, "issueShutdownStartupReceipt").mockReturnValue(undefined);
     const { backupRegisteredPeopleAtCleanShutdown } = createShutdownBackupLaunch({
       withStoppedMachineStorage: (_workspace, _lifetime, work) => {
@@ -188,7 +188,7 @@ it("replays a held READY saved person's pending backup once the profile becomes 
     assert.equal(readPendingShutdownBackup(workspace), undefined);
     assert.deepEqual(admitted, [B, A, A]);
     assert.equal(warned.length, 1);
-    assert.deepEqual(removedReceipts.mock.calls.map(([, profileId]) => profileId), [B, A, A]);
+    assert.deepEqual(takenReceipts.mock.calls.map(([, profileId]) => profileId), [B, A, A]);
     assert.deepEqual(issuedReceipts.mock.calls.map(([, profileId]) => profileId), [B, A]);
   } finally {
     vi.restoreAllMocks();

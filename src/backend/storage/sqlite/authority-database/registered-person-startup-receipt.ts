@@ -12,9 +12,11 @@ import { readFixedLayoutIntent } from "../../maintenance/fixed-layout.js";
 import { fsyncPath, replacePrivateFile, writePrivateStage } from "../../private-path.js";
 import { hasUnprovedSourceClosure } from "../../source-closure.js";
 import { upgradeInspections } from "../authority-inspection.js";
+import { readonlyAuthorityImage, withReadonlyAuthoritySnapshot } from "../readonly-authority-snapshot.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../migrations.js";
 import { AuthorityCopyInspectionSchema, type AuthorityCopyInspection } from "../recovery-contracts.js";
 import { readStartupFile, type StartupFile } from "../startup-file-proof.js";
+import { evidencePlanInputs } from "./evidence-schema-inspection.js";
 
 const ReceiptSchema = z.strictObject({
   version: z.literal(2),
@@ -23,15 +25,16 @@ const ReceiptSchema = z.strictObject({
   sourceFingerprint: FingerprintSchema,
   digest: FingerprintSchema,
   inspection: AuthorityCopyInspectionSchema,
-  evidencePlan: z.strictObject({ descriptors: FingerprintSchema }).optional(),
+  evidencePlan: z.strictObject({ descriptors: FingerprintSchema, inputs: FingerprintSchema }).optional(),
 });
 const SealedReceiptSchema = z.strictObject({ receipt: ReceiptSchema, mac: FingerprintSchema });
 type Receipt = z.infer<typeof ReceiptSchema>;
 type ReceiptOwner = Readonly<{ machine: RuntimeAdmission; databasePath: string; profileId: string; build: string }>;
 type ExactImage = Readonly<{ file: StartupFile; digest: string }>;
-type ReceiptRead = { state: "accepted"; inspection: AuthorityCopyInspection; evidencePlan?: string } | { state: "absent" | "mismatched" }
+export type EvidencePlanClaim = Readonly<{ descriptors: string; inputs: string }>;
+type ReceiptRead = { state: "accepted"; inspection: AuthorityCopyInspection; evidencePlan?: EvidencePlanClaim } | { state: "absent" | "mismatched" }
   | { state: "unreadable"; error: unknown };
-type EvidencePlanProof = { digest: string; descriptors?: string; sealed: boolean; accepted: boolean };
+type EvidencePlanProof = { digest: string; claim?: EvidencePlanClaim; sealed: boolean; accepted: boolean };
 
 const evidencePlanProofs = new WeakMap<object, Map<string, EvidencePlanProof>>();
 
@@ -41,10 +44,10 @@ function evidencePlanProofsFor(lifetime: object): Map<string, EvidencePlanProof>
   return proofs;
 }
 
-export function admitStartupReceipt(lifetime: object, databasePath: string, receipt?: Readonly<{ digest: string; descriptors?: string; accepted: boolean }>): void {
+export function admitStartupReceipt(lifetime: object, databasePath: string, receipt?: Readonly<{ digest: string; claim?: EvidencePlanClaim; accepted: boolean }>): void {
   const proofs = evidencePlanProofsFor(lifetime), path = resolve(databasePath);
   if (receipt === undefined) proofs.delete(path);
-  else proofs.set(path, { digest: receipt.digest, descriptors: receipt.descriptors, sealed: true, accepted: receipt.accepted });
+  else proofs.set(path, { digest: receipt.digest, claim: receipt.claim, sealed: true, accepted: receipt.accepted });
 }
 
 export function startupReceiptAccepted(lifetime: object, databasePath: string, digest: string): boolean {
@@ -54,12 +57,12 @@ export function startupReceiptAccepted(lifetime: object, databasePath: string, d
 
 export function startupEvidencePlanProved(lifetime: object, databasePath: string, digest: string, descriptors: string): boolean {
   const proof = evidencePlanProofsFor(lifetime).get(resolve(databasePath));
-  return proof?.digest === digest && proof.descriptors === descriptors;
+  return proof?.digest === digest && proof.claim?.descriptors === descriptors;
 }
 
-export function noteStartupEvidencePlan(lifetime: object, databasePath: string, digest: string, descriptors: string): void {
+export function noteStartupEvidencePlan(lifetime: object, databasePath: string, digest: string, claim: EvidencePlanClaim): void {
   const proofs = evidencePlanProofsFor(lifetime), path = resolve(databasePath), proof = proofs.get(path);
-  if (proof?.digest === digest) proofs.set(path, { ...proof, descriptors, sealed: false });
+  if (proof?.digest === digest) proofs.set(path, { ...proof, claim, sealed: false });
 }
 
 function receiptPath({ machine, databasePath }: Pick<ReceiptOwner, "machine" | "databasePath">): string {
@@ -110,7 +113,7 @@ export function readStartupReceipt(owner: ReceiptOwner, image: ExactImage): Rece
       || !matchingProfile(owner, receipt.inspection)) return { state: "mismatched" };
     const expectedMac = receiptMac(owner, receipt);
     return expectedMac !== undefined && timingSafeEqual(expectedMac, Buffer.from(mac, "hex"))
-      ? { state: "accepted", inspection: receipt.inspection, evidencePlan: receipt.evidencePlan?.descriptors } : { state: "mismatched" };
+      ? { state: "accepted", inspection: receipt.inspection, evidencePlan: receipt.evidencePlan } : { state: "mismatched" };
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) throw error;
     return { state: "unreadable", error };
@@ -142,28 +145,33 @@ function publishReceipt(owner: ReceiptOwner, build: (seal: typeof receiptMac) =>
   return published;
 }
 
-export function writeStartupReceipt(owner: ReceiptOwner, image: ExactImage, inspection: AuthorityCopyInspection): void {
+export function writeStartupReceipt(owner: ReceiptOwner, image: ExactImage, inspection: AuthorityCopyInspection, evidencePlan?: EvidencePlanClaim): void {
   let published = false;
   if (matchingProfile(owner, inspection)) published = publishReceipt(owner, seal => {
-    const receipt = ReceiptSchema.parse({ version: 2, operationVersion: 1, ...imageBinding(owner, image), inspection });
+    const receipt = ReceiptSchema.parse({ version: 2, operationVersion: 1, ...imageBinding(owner, image), inspection, evidencePlan });
     const mac = seal(owner, receipt);
     return mac === undefined ? undefined : SealedReceiptSchema.parse({ receipt, mac: mac.toString("hex") });
   });
   admitStartupReceipt(owner.machine.lifetime, owner.databasePath, published ? { digest: image.digest, accepted: false } : undefined);
 }
 
+function readOwnedReceipt(owner: ReceiptOwner): Receipt | undefined {
+  const file = readPrivateFile(receiptPath(owner), { label: "lock", maxBytes: 64 * 1024 });
+  if (file === undefined) return undefined;
+  const { receipt, mac } = SealedReceiptSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes)));
+  const expected = receiptMac(owner, receipt);
+  return receipt.build === owner.build && matchingProfile(owner, receipt.inspection)
+    && expected !== undefined && timingSafeEqual(expected, Buffer.from(mac, "hex")) ? receipt : undefined;
+}
+
 export function sealStartupEvidencePlan(owner: ReceiptOwner): void {
   const proof = evidencePlanProofsFor(owner.machine.lifetime).get(resolve(owner.databasePath));
-  if (proof?.descriptors === undefined || proof.sealed) return;
-  const descriptors = proof.descriptors;
+  if (proof?.claim === undefined || proof.sealed) return;
+  const claim = proof.claim;
   proof.sealed = publishReceipt(owner, seal => {
-    const file = readPrivateFile(receiptPath(owner), { label: "lock", maxBytes: 64 * 1024 });
-    if (file === undefined) return undefined;
-    const { receipt, mac } = SealedReceiptSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes)));
-    const expected = seal(owner, receipt);
-    if (receipt.build !== owner.build || receipt.digest !== proof.digest || !matchingProfile(owner, receipt.inspection)
-      || expected === undefined || !timingSafeEqual(expected, Buffer.from(mac, "hex"))) return undefined;
-    const next = ReceiptSchema.parse({ ...receipt, evidencePlan: { descriptors } });
+    const receipt = readOwnedReceipt(owner);
+    if (receipt?.digest !== proof.digest) return undefined;
+    const next = ReceiptSchema.parse({ ...receipt, evidencePlan: claim });
     const nextMac = seal(owner, next);
     return nextMac === undefined ? undefined : SealedReceiptSchema.parse({ receipt: next, mac: nextMac.toString("hex") });
   });
@@ -180,7 +188,23 @@ export function removeShutdownStartupReceipt(machine: RuntimeAdmission, profileI
   removeStartupReceipt({ machine, databasePath: shutdownDatabasePath(machine, profileId) });
 }
 
-export function issueShutdownStartupReceipt(machine: RuntimeAdmission, profileId: string, build: string): void {
+export function takeShutdownEvidencePlan(machine: RuntimeAdmission, profileId: string, build: string): EvidencePlanClaim | undefined {
+  const owner = { machine, databasePath: shutdownDatabasePath(machine, profileId), profileId, build };
+  let claim: EvidencePlanClaim | undefined;
+  try { claim = readOwnedReceipt(owner)?.evidencePlan; }
+  catch (error) { if (hasUnprovedSourceClosure(error)) throw error; }
+  removeStartupReceipt(owner);
+  return claim;
+}
+
+function quitImageClaim(databasePath: string, marker: string, claim: EvidencePlanClaim | undefined): EvidencePlanClaim | undefined {
+  if (claim === undefined) return undefined;
+  const inputs = withReadonlyAuthoritySnapshot(databasePath, database =>
+    readonlyAuthorityImage(database)?.marker === marker ? evidencePlanInputs(database) : undefined);
+  return inputs === claim.inputs ? claim : undefined;
+}
+
+export function issueShutdownStartupReceipt(machine: RuntimeAdmission, profileId: string, build: string, claim?: EvidencePlanClaim): void {
   const databasePath = shutdownDatabasePath(machine, profileId);
   const scope = upgradeInspections.getStore();
   const verified = scope?.active ? scope.images.get(databasePath) : undefined;
@@ -188,5 +212,5 @@ export function issueShutdownStartupReceipt(machine: RuntimeAdmission, profileId
   const observed = readStartupFile(databasePath);
   if (observed.state !== "observed") return;
   writeStartupReceipt({ machine, databasePath, profileId, build }, { file: observed.file, digest: verified.digest },
-    AuthorityCopyInspectionSchema.parse(verified.inspection));
+    AuthorityCopyInspectionSchema.parse(verified.inspection), quitImageClaim(databasePath, verified.marker, claim));
 }

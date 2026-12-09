@@ -13,6 +13,7 @@ import { retainCleanShutdownBackups } from "../../../../src/backend/storage/main
 import { AutomaticShutdownBackupError, createShutdownBackupLaunch } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { isStartupProfileHeld } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { evidencePlanInputs } from "../../../../src/backend/storage/sqlite/authority-database/evidence-schema-inspection.js";
 import { verifyStoppedBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { testProcessImport } from "../../../support/compiled-process.js";
@@ -23,6 +24,10 @@ import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.
 vi.mock("../../../../src/backend/storage/maintenance/clean-shutdown-backups.js", async importOriginal => {
   const original = await importOriginal<typeof import("../../../../src/backend/storage/maintenance/clean-shutdown-backups.js")>();
   return { ...original, retainCleanShutdownBackups: vi.fn(original.retainCleanShutdownBackups) };
+});
+vi.mock("../../../../src/backend/storage/sqlite/authority-database/evidence-schema-inspection.js", async importOriginal => {
+  const original = await importOriginal<typeof import("../../../../src/backend/storage/sqlite/authority-database/evidence-schema-inspection.js")>();
+  return { ...original, evidencePlanInputs: vi.fn(original.evidencePlanInputs) };
 });
 
 const shutdownBackupAfterProbe = (probeClosed: typeof profileBrowserClosure.probeClosed) => createShutdownBackupLaunch({
@@ -110,7 +115,9 @@ afterEach(async () => {
 
 const restartClock = manualClock(new Date("2026-10-15T20:00:00.000Z"));
 
-async function restartInspections(workspace: string, profileId: string) {
+const evidenceScan = "SELECT * FROM run_checkpoints ORDER BY run_id,node_id";
+
+async function restartScans(workspace: string, profileId: string) {
   const lifetime = await RuntimeLifetimeLock.acquire(0);
   const inspect = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup;
   const sql = vi.spyOn(DatabaseSync.prototype, "prepare");
@@ -122,8 +129,13 @@ async function restartInspections(workspace: string, profileId: string) {
   });
   try {
     await initializeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null }, restartClock);
-    return { full, held: isStartupProfileHeld(lifetime, profileId) };
+    return { full, held: isStartupProfileHeld(lifetime, profileId), scanned: sql.mock.calls.some(([query]) => query === evidenceScan) };
   } finally { startup.mockRestore(); sql.mockRestore(); await lifetime.close(); }
+}
+
+async function restartInspections(workspace: string, profileId: string) {
+  const { full, held } = await restartScans(workspace, profileId);
+  return { full, held };
 }
 
 async function quit(workspace: string, probeClosed: typeof profileBrowserClosure.probeClosed = (...args) => profileBrowserClosure.probeClosed(...args)) {
@@ -156,11 +168,20 @@ async function afterWorkSession(withRun = false) {
   return { f, profileId, receipt };
 }
 
-it("lets the first start after a day's work reuse the quit-time inspection", async () => {
+it("lets the first start after a day's work reuse the quit-time inspection and evidence-plan claim", async () => {
   const { f, profileId, receipt } = await afterWorkSession();
   assert.deepEqual(await quit(f.workspace), new Set([profileId]));
   assert.ok(existsSync(receipt));
-  assert.deepEqual(await restartInspections(f.workspace, profileId), { full: 0, held: false });
+  assert.deepEqual(await restartScans(f.workspace, profileId), { full: 0, held: false, scanned: false });
+});
+
+it("drops the evidence-plan claim when the quit image changed its inputs and scans on the next start", async () => {
+  const { f, profileId, receipt } = await afterWorkSession();
+  vi.mocked(evidencePlanInputs).mockReturnValueOnce("f".repeat(64));
+  assert.deepEqual(await quit(f.workspace), new Set([profileId]));
+  assert.ok(existsSync(receipt));
+  assert.deepEqual(await restartScans(f.workspace, profileId), { full: 0, held: false, scanned: true });
+  assert.deepEqual(await restartScans(f.workspace, profileId), { full: 0, held: false, scanned: false });
 });
 
 type WorkSession = Awaited<ReturnType<typeof afterWorkSession>>;

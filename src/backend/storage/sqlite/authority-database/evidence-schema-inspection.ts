@@ -9,7 +9,9 @@ import { DelegationManifestSchema } from "../../../../rules/workflow/dependencie
 import { WriteIntentRecordSchema } from "../../../../rules/write-safety/write-safety.js";
 import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
+import { readIntPragma } from "../authority-connection.js";
 import { inspectNativeAuthority } from "../authority-inspection.js";
+import { createAuthorityFingerprint } from "../authority-readiness-rows.js";
 import { verifiedEvidenceSchemaRecords } from "../authority-upgrades.js";
 import { collectEvidenceSchemaAdmissions } from "../evidence-schema-upgrade.js";
 import { nativeOrdinaryRecordFromRow } from "../native-record-row.js";
@@ -18,6 +20,26 @@ import { runRecordFromRow } from "../run-record-row.js";
 
 type ReadDatabase = Parameters<Parameters<typeof withAuthorityDatabaseReadOnly>[2]>[0];
 type ProvedPlans = Readonly<{ proved(database: ReadDatabase, descriptors: string): boolean; note(database: ReadDatabase, descriptors: string): void }>;
+
+const EVIDENCE_PLAN_INPUTS = [
+  "SELECT * FROM runs ORDER BY rowid",
+  "SELECT * FROM write_intents ORDER BY rowid",
+  "SELECT * FROM run_results ORDER BY rowid",
+  "SELECT * FROM gate_results ORDER BY rowid",
+  "SELECT * FROM run_delegations ORDER BY rowid",
+  "SELECT * FROM run_checkpoints ORDER BY rowid",
+  "SELECT * FROM database_upgrades ORDER BY rowid",
+] as const;
+
+export function evidencePlanInputs(database: ReadDatabase): string {
+  const fingerprint = createAuthorityFingerprint();
+  fingerprint.table(`user_version:${String(readIntPragma(database, "user_version"))}`);
+  for (const query of EVIDENCE_PLAN_INPUTS) {
+    fingerprint.table(query);
+    for (const row of database.prepare(query).iterate()) fingerprint.row(row);
+  }
+  return fingerprint.finish();
+}
 
 export function inspectEvidenceSchemaUpgrade(admission: RuntimeAdmission, descriptors: readonly AnyWorkflowDescriptor[], plans?: ProvedPlans) {
   admission.upgrade.assertStoppedProtectedSettingsUpgrade();
