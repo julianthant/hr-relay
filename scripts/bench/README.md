@@ -64,13 +64,13 @@ node --import tsx scripts/bench/dashboard-checkpoint.ts development --runs 5 --w
 ```
 
 One command profiles every screen on one private clone. It launches the clone once as first use, then `--runs` timed
-restarts, then one profiled restart. Each launch loads the Queue, then opens Run Detail with Logs, the Assistant,
+restarts, one relaunch, then one profiled restart. Each launch loads the Queue, then opens Run Detail with Logs, the Assistant,
 OCR review and Settings and returns to the Queue, `--warm` more times after the first pass. Run Detail uses the latest
 finished run that is not OCR, and OCR review uses the latest finished OCR run. The copy needs one of each.
 
 The command prints a table with p50, p95, range and sample count for each measure and the host's 1-minute and
-5-minute load at start and peak. It writes the table, a JSON report, the backend CPU profile and one browser trace per
-screen to a private directory, `--output` or a new temporary one. Traces hold page data, so keep the directory private
+5-minute load at start and peak. It writes the table, a JSON report, the backend and finisher CPU profiles and one
+browser trace per screen to a private directory, `--output` or a new temporary one. Traces hold page data, so keep the directory private
 and post only the table and the function lists.
 
 | Measure | How it is taken | Target |
@@ -82,14 +82,22 @@ and post only the table and the function lists.
 | Backend stalls, ready to quit | A 10 ms timer on the backend main thread from ready until SIGTERM; a wake-up over 50 ms late is a stall | None over 50 ms |
 | Browser long tasks | The window's `longtask` entries over 50 ms, including the first load | None over 50 ms |
 | Backend RSS | At ready, and the peak added between ready and SIGTERM, sampled every 500 ms | None |
-| Quit time | From SIGTERM to backend exit, including the quit-time backup | None |
+| Quit time | From SIGTERM to backend exit. As in the installed app, the backend hands its quit-time backup to a detached finisher | p95 at most 10,000 ms |
+| Quit to verified backup | From SIGTERM until the detached finisher exits with the backup verified and its pending record removed | None |
 
 Screens open through the dashboard's own history route, so a read is a route change in one window, as when the
 operator navigates. Run Detail ends when the Logs steps from the run-panel stream are painted. The first-use launch
-reports backend ready outside the table. The profiled launch is left out of the table. Its CPU profile lists the top
+reports backend ready outside the table. The relaunch starts as soon as the last timed quit returns, while that quit's
+backup is still finishing, and reports backend ready outside the table, as the operator's wait when reopening right
+after quitting. The profiled launch is left out of the table. Its CPU profile lists the top
 inclusive functions in the repository's own code for launch, each first read, the three longest stalls and quit, and
 its traces list the top inclusive functions on the window's main thread for each first read. The CPU profile covers
 the backend main thread, not the read lanes. The command exits 1 when a measure has no sample.
+
+The finisher runs through `dashboard-checkpoint-finish.ts`, the production `storage finish-shutdown-backup` command
+with keychain writes refused. Every launch and finisher of one command take the clone's lifetime lock on one shared
+port, so a launch waits for an unfinished backup as the installed app does. Each launch except the relaunch's
+predecessor waits for its finisher before the next launch starts, and the clone is kept when a finisher does not finish.
 
 ## Idle dashboard benchmark
 
