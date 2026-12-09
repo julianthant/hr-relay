@@ -8,6 +8,8 @@ import { DashboardClientProvider } from "../state/client-context.js";
 import { DashboardApp } from "./dashboard-app.js";
 import { EnvironmentLabel } from "./environment-label.js";
 import { activeTakeover, parseRoute, shellViewOf } from "./navigation/url-state.js";
+import { resolveDateSelection } from "./navigation/date-state-model.js";
+import { systemClock } from "../../rules/time/clock.js";
 import "./index.css";
 
 const container = document.getElementById("root");
@@ -22,6 +24,11 @@ const client = createDashboardClient({ baseUrl: window.location.origin,
     if (activeTakeover(route) !== "none") return undefined;
     const parsed = RunIdSchema.safeParse(route.run);
     return parsed.success ? parsed.data : undefined;
+  },
+  prestartDay: () => {
+    const route = parseRoute(window.location.search);
+    const selection = resolveDateSelection(route.day, systemClock.todayLocal());
+    return route.run === undefined && selection.state === "valid" ? selection.day : undefined;
   } });
 
 const clientId = crypto.randomUUID();
@@ -36,10 +43,9 @@ const report = (error: unknown) => {
       window.reportError(new DashboardReportDeliveryError());
     });
 };
+const resizeObserverLoopDeferral = (event: ErrorEvent) => event.error === null && event.message.startsWith("ResizeObserver loop");
 const onError = (event: ErrorEvent) => {
-  if (event.error instanceof DashboardReportDeliveryError) return;
-  // The browser delivers the remaining ResizeObserver notifications next frame; nothing failed.
-  if (event.error === null && event.message.startsWith("ResizeObserver loop")) return;
+  if (event.error instanceof DashboardReportDeliveryError || resizeObserverLoopDeferral(event)) return;
   report(event.error);
 };
 const onRejection = (event: PromiseRejectionEvent) => report(event.reason);
