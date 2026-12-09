@@ -167,7 +167,7 @@ for (const mode of ["transaction", "read snapshot"] as const) {
   it(`reuses unchanged registry evidence before ${mode} commit`, async () => {
     const f = await createBoundProfileFixture();
     const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "precommit-test" });
-    const path = join(f.machine.stateRoot, "machine", "profiles.json"), open = fs.openSync;
+    const path = join(f.machine.stateRoot, "machine", "profiles.json"), open = fs.openSync; fs.utimesSync(path, new Date(), new Date());
     let reads = 0;
     vi.spyOn(fs, "openSync").mockImplementation((target, flags, permissions) => {
       if (target === path) reads++;

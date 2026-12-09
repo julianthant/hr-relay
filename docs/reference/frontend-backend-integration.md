@@ -165,7 +165,7 @@ field membership and discriminated states. The client checks identity as well as
 
 | Read or command | Client owner | Route owner and path |
 | --- | --- | --- |
-| Bootstrap | `queries/shell-queries.ts` | `shell.ts`: `GET /api/v1/bootstrap` |
+| Bootstrap | `queries/shell-queries.ts`, `queries/bootstrap-parse.ts` | `shell.ts`: `GET /api/v1/bootstrap` |
 | Calendar | `queries/shell-queries.ts` | `shell.ts`: `GET /api/v1/calendar` |
 | Cross-date search and exports | `queries/shell-queries.ts`, `commands/export-commands.ts` | `shell.ts`: `GET /api/v1/search`, `POST /api/v1/exports/search`, `POST /api/v1/exports/xlsx` |
 | Day snapshot | `queries/queue-queries.ts` | `queue.ts`: `GET /api/v1/dashboard?day=` |

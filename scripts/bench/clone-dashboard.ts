@@ -4,6 +4,7 @@ import { basename, dirname } from "node:path";
 import { z } from "zod";
 import type { SecureEnvironmentBootstrapDependencies } from "../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import { RuntimeLifetimeLock } from "../../src/backend/storage/admission/lifetime-lock.js";
+import type { ShutdownBackup } from "../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { refuseBenchKeychainWrites } from "./profile-clone.js";
 
 export const CloneDashboardReadySchema = z.object({
@@ -11,7 +12,7 @@ export const CloneDashboardReadySchema = z.object({
   port: z.int().min(1).max(65535),
 });
 
-export async function serveCloneDashboard(workspace: string): Promise<void> {
+export async function serveCloneDashboard(workspace: string, options: { shutdownBackup?: ShutdownBackup; lockPort?: number } = {}): Promise<void> {
   const send = process.send?.bind(process);
   if (send === undefined || dirname(workspace) !== realpathSync(tmpdir())
     || !basename(workspace).startsWith("relay-bench-run-") || realpathSync(workspace) !== workspace) {
@@ -26,13 +27,13 @@ export async function serveCloneDashboard(workspace: string): Promise<void> {
   await refuseBenchKeychainWrites();
   try {
     await runSecureEnvironmentBootstrap(["cli", "dashboard", "--prod"], {
-      acquireLifetimeLock: () => RuntimeLifetimeLock.acquire(0),
-      runCli: cloneDashboardCli(send),
+      acquireLifetimeLock: () => RuntimeLifetimeLock.acquire(options.lockPort ?? 0),
+      runCli: cloneDashboardCli(send, options.shutdownBackup),
     });
   } finally { if (process.connected) process.disconnect?.(); }
 }
 
-function cloneDashboardCli(send: NonNullable<typeof process.send>): NonNullable<SecureEnvironmentBootstrapDependencies["runCli"]> {
+function cloneDashboardCli(send: NonNullable<typeof process.send>, shutdownBackup: ShutdownBackup | undefined): NonNullable<SecureEnvironmentBootstrapDependencies["runCli"]> {
   return async (admission, accept, { lock, parentSignal }) => {
     if (!(lock instanceof RuntimeLifetimeLock) || accept === undefined) throw new Error("bench-dashboard-admission-unproved");
     const [{ rebuildRuntimeIsolation }, { startRebuildRuntime }, { composeDashboardApplication }, { createProfileSettingsProcesses }] = await Promise.all([
@@ -46,7 +47,7 @@ function cloneDashboardCli(send: NonNullable<typeof process.send>): NonNullable<
       async dashboard(isolation, options) {
         const application = await composeDashboardApplication({
           admission, isolation, backendPortOverride: 0, frontend: options.frontend,
-          lifetimeLock: lock, profileSettingsProcesses: createProfileSettingsProcesses,
+          lifetimeLock: lock, profileSettingsProcesses: createProfileSettingsProcesses, ...(shutdownBackup === undefined ? {} : { shutdownBackup }),
           workerProcess: { spawn() {
             const error = new Error("bench-dashboard-workflow-start-refused");
             unexpectedWorker.abort(error);
