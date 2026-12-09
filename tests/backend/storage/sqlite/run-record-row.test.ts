@@ -1,6 +1,6 @@
-import { describe,expect,it } from "vitest";
+import { describe,expect,it,vi } from "vitest";
 import { z } from "zod";
-import { runRecordColumns,runRecordFromRow,transitionRunRecord } from "../../../../src/backend/storage/sqlite/run-record-row.js";
+import { createNativeRecordReadMemo,runRecordColumns,runRecordFromRow,transitionRunRecord,withNativeRecordReadScope } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { LATER, NOW, UUID_1 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -107,4 +107,28 @@ describe("native run rows", () => {
     expect(() => runRecordColumns(RunRecordSchema.parse({ ...QUEUED_RUN, pause: undefined }))).toThrow("canonical-json-invalid");
   });
 
+});
+
+describe("native record read memo", () => {
+  const readTwice = (rows: readonly { id: string; body: string }[]) => {
+    const memo = createNativeRecordReadMemo<{ id: string }>();
+    const read = vi.fn(() => ({ id: "a" }));
+    withNativeRecordReadScope(() => { for (const row of rows) memo(row, read); });
+    return read;
+  };
+
+  it("serves a repeated small row from the memo", () => {
+    const row = { id: "a", body: "x".repeat(1_000_000) };
+    expect(readTwice([row, { ...row }])).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retain a row larger than the two million character cap", () => {
+    const row = { id: "a", body: "x".repeat(2_500_000) };
+    expect(readTwice([row, { ...row }])).toHaveBeenCalledTimes(2);
+  });
+
+  it("evicts the oldest row once retained characters pass the cap", () => {
+    const first = { id: "a", body: "x".repeat(1_200_000) };
+    expect(readTwice([first, { id: "b", body: "x".repeat(1_200_000) }, { ...first }])).toHaveBeenCalledTimes(3);
+  });
 });
