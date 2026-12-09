@@ -65,7 +65,7 @@ function digestProof(proof: ReturnType<HistoryLaneConnection["startupProof"]>): 
   return proof === undefined ? undefined : { digest: proof.digest };
 }
 
-type DashboardHistoryConnection = Pick<HistoryLaneConnection, "state" | "admission" | "database" | "openReader" | "openObservedReader" | "startupProof">;
+type DashboardHistoryConnection = Pick<HistoryLaneConnection, "state" | "admission" | "assertOpen" | "database" | "openReader" | "openObservedReader" | "startupProof">;
 
 function dashboardHistoryArchive(connection: DashboardHistoryConnection): AuthorityDatabase | string {
   const { state, database } = connection;
@@ -98,7 +98,7 @@ async function prepareDashboardHistory(connection: DashboardHistoryConnection): 
   const archive = dashboardHistoryArchive(connection);
   if (typeof archive !== "string") return archive;
   const reader = await connection.openObservedReader("dashboard-history", digestProof(connection.startupProof()));
-  try { connection.admission().assertProfileRuntime(); }
+  try { connection.admission().assertProfileRuntime(); connection.assertOpen(); }
   catch (error) { reader.database.close(); throw error; }
   const attached = connection.state.reader;
   if (attached === undefined) return attachDashboardHistory(connection, reader, archive);

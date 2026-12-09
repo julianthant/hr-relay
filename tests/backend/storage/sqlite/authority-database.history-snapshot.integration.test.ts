@@ -181,3 +181,17 @@ it("refuses a corrupt authority through the observed history reader open", async
   finally { raw.close(); }
   await expect(owner.history.prepareDashboardHistory()).rejects.toThrow(/failed to open authority database/u);
 });
+
+it("closes the observed history reader when the owner closes during its open", async () => {
+  const { copy } = await importedCopy();
+  const owner = openOwner(copy);
+  const exec = vi.spyOn(DatabaseSync.prototype, "exec"), sql = vi.spyOn(DatabaseSync.prototype, "prepare");
+  try {
+    const preparing = owner.history.prepareDashboardHistory();
+    owner.close();
+    await expect(preparing).rejects.toThrow();
+    const handles = new Set<DatabaseSync>([...exec.mock.contexts, ...sql.mock.contexts]);
+    expect(handles.size).toBeGreaterThan(0);
+    expect([...handles].filter(handle => handle.isOpen)).toEqual([]);
+  } finally { exec.mockRestore(); sql.mockRestore(); }
+});

@@ -256,3 +256,28 @@ it("commits shutdown holds and drains commands before proving closure and closin
     finally { await profile.close(); }
   }
 });
+
+it("waits for an in-flight selected authority open so shutdown leaves no authority handle open", async () => {
+  const profile = await createBoundProfileFixture({ sharedMachine: true }), effects: string[] = [];
+  const runtime = runtimeFor(profile.machine, effects), active = runtime.storage.session.signIn(signIn);
+  const openObserved = AuthorityDatabase.openObserved.bind(AuthorityDatabase), held = Promise.withResolvers<void>();
+  vi.spyOn(AuthorityDatabase, "openObserved").mockImplementation(async (...args) => {
+    const database = await openObserved(...args), close = database.close.bind(database);
+    effects.push("authority opened");
+    vi.spyOn(database, "close").mockImplementation(() => { close(); effects.push("authority closed"); });
+    await held.promise;
+    return database;
+  });
+  try {
+    const preparing = runtime.storage.prepareSelectedContext(active.token).then(() => "composed", () => "refused");
+    const closing = runtime.logout.close("shutdown").then(() => { effects.push("shutdown closed"); });
+    await new Promise(resolve => setImmediate(resolve));
+    held.resolve();
+    await closing;
+    assert.equal(await preparing, "refused");
+    assert.deepEqual(effects, ["authority opened", "authority closed", "shutdown closed"]);
+  } finally {
+    held.resolve();
+    await profile.close();
+  }
+});
