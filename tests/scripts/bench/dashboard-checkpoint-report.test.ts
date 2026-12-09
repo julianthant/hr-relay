@@ -76,8 +76,8 @@ it("marks a measure over its target and renders the table", () => {
 });
 
 const launch: CheckpointLaunch = {
-  kind: "profiled", launchEpochMs: 10_000, backendReadyMs: 2_000,
-  probe: { pid: 1, readyEpochMs: 12_000, quitMs: 700, rssReadyBytes: 100 * 1024 * 1024, rssPeakBytes: 164 * 1024 * 1024, rssQuitBytes: 120 * 1024 * 1024,
+  kind: "profiled", launchEpochMs: 10_000, backendReadyMs: 2_000, finisherMs: 31_000,
+  probe: { pid: 1, readyEpochMs: 12_000, quitEpochMs: 13_100, quitMs: 700, rssReadyBytes: 100 * 1024 * 1024, rssPeakBytes: 164 * 1024 * 1024, rssQuitBytes: 120 * 1024 * 1024,
     stalls: [{ atEpochMs: 12_500, ms: 60 }, { atEpochMs: 13_000, ms: 90 }], profileStartEpochMs: 10_001 },
   reads: [
     { screen: "Queue", read: "first", ms: 400, startEpochMs: 12_100, endEpochMs: 12_500 },
@@ -97,7 +97,8 @@ it("builds one measure per screen read, stall, memory and quit figure", () => {
   expect(measures.get("Longest backend stall, ready to quit")?.samples).toEqual([90]);
   expect(measures.get("Longest browser long task")?.samples).toEqual([120]);
   expect(measures.get("Backend RSS added, ready to quit (peak)")?.samples).toEqual([64]);
-  expect(measures.get("Quit time")?.samples).toEqual([700]);
+  expect(measures.get("Quit time")).toMatchObject({ samples: [700], target: { p: "p95", limit: 10_000 } });
+  expect(measures.get("Quit to verified backup (detached finisher)")?.samples).toEqual([31_000]);
 });
 
 it("attributes backend profile time to launch, first reads, the longest stalls and quit", () => {
