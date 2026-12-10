@@ -33,8 +33,9 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function startWithFreshLifetime(workspace: string, profileId: string) {
-  const lifetime = await RuntimeLifetimeLock.acquire(0);
+const startupClock = () => manualClock(new Date("2026-10-15T20:00:00.000Z"));
+
+async function inspectedStartup(workspace: string, lifetime: RuntimeLifetimeLock) {
   const inspect = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup;
   const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
   const scans: number[] = [];
@@ -44,9 +45,15 @@ async function startWithFreshLifetime(workspace: string, profileId: string) {
     finally { scans.push(prepare.mock.calls.slice(first).filter(([sql]) => sql === "PRAGMA quick_check(1)").length); }
   });
   try {
-    await initializeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null }, manualClock(new Date("2026-10-15T20:00:00.000Z")));
-    return { firstInspection: scans[0], held: isStartupProfileHeld(lifetime, profileId) };
-  } finally { startup.mockRestore(); prepare.mockRestore(); await lifetime.close(); }
+    await initializeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null }, startupClock());
+    return scans[0];
+  } finally { startup.mockRestore(); prepare.mockRestore(); }
+}
+
+async function startWithFreshLifetime(workspace: string, profileId: string) {
+  const lifetime = await RuntimeLifetimeLock.acquire(0);
+  try { return { firstInspection: await inspectedStartup(workspace, lifetime), held: isStartupProfileHeld(lifetime, profileId) }; }
+  finally { await lifetime.close(); }
 }
 
 it.each(["identical", "missing", "unreadable", "unknown-version", "foreign-build", "unknown-operation", "foreign-schema", "bad-seal", "changed-image"] as const)(
@@ -79,6 +86,30 @@ it.each(["identical", "missing", "unreadable", "unknown-version", "foreign-build
     expect(await startWithFreshLifetime(f.workspace, profileId)).toEqual({ firstInspection: scenario === "identical" ? 0 : 1, held: false });
   },
 );
+
+it("carries readiness rows from a reused startup receipt so the selected open scans no rows", async () => {
+  const f = await createBoundProfileFixture();
+  cleanups.push(() => f.close());
+  const { profileId } = f.admission.profileBinding;
+  await f.closeController();
+  expect(await startWithFreshLifetime(f.workspace, profileId)).toEqual({ firstInspection: 1, held: false });
+  const lifetime = await RuntimeLifetimeLock.acquire(0);
+  cleanups.push(() => lifetime.close());
+  expect(await inspectedStartup(f.workspace, lifetime)).toBe(0);
+  const clock = startupClock();
+  const machine = acquireEntrypointAdmission(f.workspace, "shared", lifetime);
+  const runtime = composeProfileRuntime({ admission: machine, clock, hostFacts: { primaryDisplay: null } });
+  try {
+    const active = runtime.storage.session.resumeSignedInProfile({ at: clock.now().toISOString() });
+    expect(active).toMatchObject({ state: "active", profileId });
+    if (active.state !== "active") throw new Error("fixture Resume refused");
+    const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+    await runtime.storage.prepareSelectedContext(active.token);
+    const statements = prepare.mock.calls.map(([sql]) => sql);
+    expect(statements).toContain("SELECT seq FROM sqlite_sequence WHERE name=?");
+    expect(statements).not.toContain("SELECT * FROM runs ORDER BY id");
+  } finally { await runtime.logout.close("shutdown"); machine.release(); }
+});
 
 it("holds a corrupt store even with an authentic startup receipt for its previous image", async () => {
   const f = await store();
