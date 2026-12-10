@@ -27,8 +27,19 @@ import { boundProfileCredentials, createBoundProfileFixture } from "../../../sup
 import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { unexpectedWorkbookSync } from "../../../support/helpers/backend/workbook-sync.js";
 
+const readinessCeiling = vi.hoisted(() => ({ exceeded: false }));
+vi.mock("../../../../src/backend/storage/sqlite/authority-readiness-rows.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../../../src/backend/storage/sqlite/authority-readiness-rows.js")>();
+  return { ...actual, captureStartupRows: (...args: Parameters<typeof actual.captureStartupRows>) => {
+    const captured = actual.captureStartupRows(...args);
+    return readinessCeiling.exceeded ? { result: captured.result, rows: undefined } : captured;
+  } };
+});
+
 const cleanups: (() => void | Promise<void>)[] = [];
+const fullRunScan = "SELECT * FROM runs ORDER BY id";
 afterEach(async () => {
+  readinessCeiling.exceeded = false;
   vi.restoreAllMocks();
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
@@ -38,11 +49,15 @@ const startupClock = () => manualClock(new Date("2026-10-15T20:00:00.000Z"));
 async function inspectedStartup(workspace: string, lifetime: RuntimeLifetimeLock) {
   const inspect = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup;
   const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
-  const scans: number[] = [];
+  const scans: { quickChecks: number; runScans: number }[] = [];
   const startup = vi.spyOn(AuthorityDatabase.stopped, "inspectRegisteredPersonAtStartup").mockImplementation((...args) => {
     const first = prepare.mock.calls.length;
     try { return inspect(...args); }
-    finally { scans.push(prepare.mock.calls.slice(first).filter(([sql]) => sql === "PRAGMA quick_check(1)").length); }
+    finally {
+      const sql = prepare.mock.calls.slice(first).map(([statement]) => statement);
+      scans.push({ quickChecks: sql.filter(statement => statement === "PRAGMA quick_check(1)").length,
+        runScans: sql.filter(statement => statement === fullRunScan).length });
+    }
   });
   try {
     await initializeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null }, startupClock());
@@ -52,7 +67,7 @@ async function inspectedStartup(workspace: string, lifetime: RuntimeLifetimeLock
 
 async function startWithFreshLifetime(workspace: string, profileId: string) {
   const lifetime = await RuntimeLifetimeLock.acquire(0);
-  try { return { firstInspection: await inspectedStartup(workspace, lifetime), held: isStartupProfileHeld(lifetime, profileId) }; }
+  try { return { firstInspection: (await inspectedStartup(workspace, lifetime))?.quickChecks, held: isStartupProfileHeld(lifetime, profileId) }; }
   finally { await lifetime.close(); }
 }
 
@@ -87,7 +102,8 @@ it.each(["identical", "missing", "unreadable", "unknown-version", "foreign-build
   },
 );
 
-it("carries readiness rows from a reused startup receipt so the selected open scans no rows", async () => {
+it.each([["a row proof", false], ["a row proof over the ceiling", true]] as const)(
+  "scans rows once at startup and not in the selected open after a reused receipt with %s", async (_proof, exceeded) => {
   const f = await createBoundProfileFixture();
   cleanups.push(() => f.close());
   const { profileId } = f.admission.profileBinding;
@@ -95,7 +111,8 @@ it("carries readiness rows from a reused startup receipt so the selected open sc
   expect(await startWithFreshLifetime(f.workspace, profileId)).toEqual({ firstInspection: 1, held: false });
   const lifetime = await RuntimeLifetimeLock.acquire(0);
   cleanups.push(() => lifetime.close());
-  expect(await inspectedStartup(f.workspace, lifetime)).toBe(0);
+  readinessCeiling.exceeded = exceeded;
+  expect(await inspectedStartup(f.workspace, lifetime)).toEqual({ quickChecks: 0, runScans: 1 });
   const clock = startupClock();
   const machine = acquireEntrypointAdmission(f.workspace, "shared", lifetime);
   const runtime = composeProfileRuntime({ admission: machine, clock, hostFacts: { primaryDisplay: null } });
@@ -107,7 +124,7 @@ it("carries readiness rows from a reused startup receipt so the selected open sc
     await runtime.storage.prepareSelectedContext(active.token);
     const statements = prepare.mock.calls.map(([sql]) => sql);
     expect(statements).toContain("SELECT seq FROM sqlite_sequence WHERE name=?");
-    expect(statements).not.toContain("SELECT * FROM runs ORDER BY id");
+    expect(statements).not.toContain(fullRunScan);
   } finally { await runtime.logout.close("shutdown"); machine.release(); }
 });
 

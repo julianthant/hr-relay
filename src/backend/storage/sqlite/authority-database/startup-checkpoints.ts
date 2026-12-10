@@ -14,7 +14,8 @@ import { observeStartupFile, readStartupFile, type StartupFile } from "../startu
 import { observeStartupImageDigest } from "../authority-startup-image-proof.js";
 import { captureProvedReadinessRows, captureStartupRows, type ReadinessRows } from "../authority-readiness-rows.js";
 
-export type StartupInspectionCheckpoint = Readonly<{ file: StartupFile; digest: string; inspection?: AuthorityCopyInspection; readinessRows?: ReadinessRows }>;
+export type StartupReadiness = Readonly<{ readinessRows?: ReadinessRows; readinessCapped?: true }>;
+export type StartupInspectionCheckpoint = Readonly<{ file: StartupFile; digest: string; inspection?: AuthorityCopyInspection }> & StartupReadiness;
 
 export type OpenObservations = Readonly<{
   file(path: string): ReturnType<typeof readStartupFile>;
@@ -42,6 +43,7 @@ type StartupCheckpoint = {
   digest: string;
   inspection?: AuthorityCopyInspection;
   readinessRows?: ReadinessRows;
+  readinessCapped?: true;
   pending?: StartupPosition;
 };
 
@@ -90,11 +92,23 @@ export type StartupOwner = {
   dataVersion: number;
   inspection?: AuthorityCopyInspection;
   readinessRows?: ReadinessRows;
+  readinessCapped?: true;
 };
 
-export function captureStartupReadiness<T>(db: DatabaseSync, inspect: () => T) {
+export function startupReadinessOf({ readinessRows, readinessCapped }: StartupReadiness): StartupReadiness {
+  if (readinessRows !== undefined) return { readinessRows };
+  return readinessCapped === true ? { readinessCapped } : {};
+}
+
+export function startupReadinessCaptured(checkpoint: StartupReadiness | undefined): boolean {
+  return checkpoint?.readinessRows !== undefined || checkpoint?.readinessCapped === true;
+}
+
+export function captureStartupReadiness<T>(db: DatabaseSync, inspect: () => T): StartupReadiness & { result: T } {
   const operations = { baseline: changeLogBaseline, changes: readAuthorityChanges, validate: validateAuthorityChanges };
-  return captureStartupRows(operations, inspect, () => captureProvedReadinessRows(db, observer => authorityContentFingerprint(db, undefined, observer)));
+  const { result, rows } = captureStartupRows(operations, inspect,
+    () => captureProvedReadinessRows(db, observer => authorityContentFingerprint(db, undefined, observer)));
+  return rows === undefined ? { result, readinessCapped: true } : { result, readinessRows: rows };
 }
 
 export function validateStartupCheckpoint(db: DatabaseSync, admission: RuntimeAdmission, { path, dataVersion }: Readonly<{ path: string; dataVersion: number }>,
@@ -107,22 +121,23 @@ export function validateStartupCheckpoint(db: DatabaseSync, admission: RuntimeAd
   const file = observation.state === "observed" ? observation.file : undefined;
   const image = file === undefined ? undefined : observe.image(db);
   const digest = image?.state === "observed" ? image.digest : undefined;
-  let inspection: AuthorityCopyInspection | undefined, readinessRows: ReadinessRows | undefined;
+  let inspection: AuthorityCopyInspection | undefined, readiness: StartupReadiness = {};
   if (matchesStartupCheckpoint(prior, file, digest)
     && (prior.pending === undefined || checkStartupChanges(db, prior.pending) === "proved")) {
     checkInspectionPragmas(db, true);
-    inspection = prior.inspection;
-    readinessRows = prior.readinessRows ?? (inspection === undefined ? undefined : captureStartupReadiness(db, () => inspection).rows);
+    const proved = prior.inspection;
+    inspection = proved;
+    if (startupReadinessCaptured(prior)) readiness = startupReadinessOf(prior);
+    else if (proved !== undefined) readiness = startupReadinessOf(captureStartupReadiness(db, () => proved));
   } else {
     const read = () => AuthorityCopyInspectionSchema.parse(inspectStoppedTransaction(db, path, CURRENT_AUTHORITY_SCHEMA_VERSION, true));
-    const captured = digest === undefined ? { result: read(), rows: undefined }
-      : captureStartupReadiness(db, read);
+    const captured = digest === undefined ? { result: read() } : captureStartupReadiness(db, read);
     inspection = captured.result;
-    readinessRows = captured.rows;
+    readiness = startupReadinessOf(captured);
   }
   if (file !== undefined && digest !== undefined) {
     const reader = changeLogBaseline(db);
-    return { reader, owner: { checkpoints, file, digest, inspection, readinessRows, position: startupPositionOf(reader), dataVersion } };
+    return { reader, owner: { checkpoints, file, digest, inspection, ...readiness, position: startupPositionOf(reader), dataVersion } };
   }
   return undefined;
 }
@@ -132,7 +147,7 @@ function closingCheckpointCandidate(
 ): StartupCheckpoint | undefined {
   const image = startupImageDigest(db);
   const digest = image.state === "observed" ? image.digest : undefined;
-  if (digest === owner.digest && file.wal === owner.file.wal) return { file, digest, inspection: owner.inspection, readinessRows: owner.readinessRows };
+  if (digest === owner.digest && file.wal === owner.file.wal) return { file, digest, inspection: owner.inspection, ...startupReadinessOf(owner) };
   if (digest !== undefined && owner.file.wal === null && file.wal !== null
     && reader !== undefined && reader.failed === undefined && reader.cursor === changeLogHighWater(db)
     && reader.cursor > owner.position.cursor) return { file, digest, pending: owner.position };
