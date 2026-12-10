@@ -146,10 +146,22 @@ export function dashboardBuildState(input: Readonly<{ distDir: string; repoRoot:
   }
 }
 
+const verifiedThisProcess = new Map<string, DashboardBuildIdentity>();
+
+function verificationKey(input: Readonly<{ distDir: string; repoRoot: string }>): string | undefined {
+  const stamp = lstatSync(dashboardBuildIdentityPath(input.distDir), { bigint: true, throwIfNoEntry: false });
+  if (stamp?.isFile() !== true) return undefined;
+  return JSON.stringify([resolve(input.repoRoot), resolve(input.distDir), String(stamp.dev), String(stamp.ino), String(stamp.size), String(stamp.mtimeNs), String(stamp.ctimeNs)]);
+}
+
 export function assertDashboardBuildCurrent(input: Readonly<{ distDir: string; repoRoot: string }>): DashboardBuildIdentity {
+  const key = verificationKey(input);
+  const verified = key === undefined ? undefined : verifiedThisProcess.get(key);
+  if (verified !== undefined) return verified;
   const result = dashboardBuildState(input);
-  if (result.state === "current") return result.identity;
-  throw new Error(`dashboard bundle refused: ${result.reason}; run \`${DASHBOARD_BUILD_COMMAND}\``);
+  if (result.state !== "current") throw new Error(`dashboard bundle refused: ${result.reason}; run \`${DASHBOARD_BUILD_COMMAND}\``);
+  if (key !== undefined) verifiedThisProcess.set(key, result.identity);
+  return result.identity;
 }
 
 function gitLine(repoRoot: string, args: readonly string[]): string | undefined {

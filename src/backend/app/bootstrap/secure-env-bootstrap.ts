@@ -7,8 +7,8 @@ import { hasUnprovedSourceClosure,retainAuthoritySourceClosure } from '../../sto
 import { connect } from "node:net";
 import { join,resolve } from "node:path";
 import { z } from "zod";
-import { hostConfigFacts } from "../../../models/config/host-display.js";
-import { assertNoMigratedEnvironmentKeys,hostAwareResolutionEnvironment } from "../../../models/config/secrets.js";
+import { hostConfigFacts, type HostConfigFacts } from "../../../models/config/host-display.js";
+import { assertNoMigratedEnvironmentKeys,hostAwareResolutionEnvironmentAsync } from "../../../models/config/secrets.js";
 import { systemClock } from "../../../rules/time/clock.js";
 import { acquireExclusiveRuntimeAdmission,RuntimeAdmission } from "../../storage/admission/admission.js";
 import { acquireDashboardEntrypointAdmission,acquireEntrypointAdmission } from "../../storage/admission/bootstrap-admission.js";
@@ -19,7 +19,7 @@ import { registerDashboardStopSignal } from "../composition/runtime-composition.
 import { FINISH_SHUTDOWN_BACKUP,hasPendingShutdownBackup,readPendingShutdownBackup,removePendingShutdownBackup,writePendingShutdownBackup } from "../../storage/maintenance/shutdown-backup-launch.js";
 import { AutomaticPersonRepairRefusedError, RegisteredPersonUpgradeRefusedError, RuntimeCustodyUncertainError } from "../../storage/maintenance/startup-person-stores.js";
 import { applicationDataWorkspace,rebuildRuntimeIsolation,runtimeProfile } from "../config/runtime-isolation.js";
-import { probePrimaryDisplay } from "../host/primary-display.js";
+import { probePrimaryDisplayAsync } from "../host/primary-display.js";
 import { WORKER_GRACEFUL_STOP_TIMEOUT_MS, WorkerPoolError } from "../../runtime/workers/worker-pool.js";
 import { installProcessCrashHandlers } from "./process-crash.js";
 
@@ -41,11 +41,9 @@ export interface SecureEnvironmentBootstrapDependencies {
   readonly acquireAdmission?: (mode: "shared" | "exclusive", lifetime: RuntimeLifetimeLock | WorkerRuntimeLifetimeLock) => RuntimeAdmission;
   readonly validateDashboardBundle?: (workspace: string) => void;
   readonly copySignin?: RuntimeLifetime["copySignin"];
-  /** The worker branch and an abnormal root shutdown end here; tests replace it. */
   readonly exit?: (code: number) => never;
 }
 
-/** The parent's graceful window: an orphaned worker finishes or parks its run, then exits. */
 export const WORKER_ORPHAN_EXIT_MS = WORKER_GRACEFUL_STOP_TIMEOUT_MS;
 
 function workerExitCustodyUnproved(error: unknown, depth = 0): boolean {
@@ -64,7 +62,6 @@ export function secureEnvironmentEntrypoint(
   );
 }
 
-/** How long a starting dashboard or a quit-time backup finisher waits for the lifetime lock while no dashboard serves. */
 export const SHUTDOWN_BACKUP_WAIT_MS = 600_000;
 
 export interface ShutdownBackupLockWait {
@@ -76,8 +73,6 @@ export interface ShutdownBackupLockWait {
   readonly onWait: () => void;
 }
 
-// A quit hands its backup to a finisher that holds the lifetime lock while no dashboard serves; wait for it instead of refusing.
-// Any other holder, such as a booting dashboard or a storage command, is refused at once.
 export async function acquireLifetimeLockAfterShutdownBackup(port: number, wait: ShutdownBackupLockWait): Promise<RuntimeLifetimeLock> {
   const deadline = wait.nowMs() + SHUTDOWN_BACKUP_WAIT_MS;
   let announced = false;
@@ -91,10 +86,6 @@ export async function acquireLifetimeLockAfterShutdownBackup(port: number, wait:
   }
 }
 
-/**
- * Completes the recorded quit-time backup: the finisher passes `only` and lets errors propagate, a starting dashboard passes `warn` and keeps the record on failure.
- * Only people backed up here leave the record, so a delayed finisher never drops people a later quit recorded.
- */
 export async function completePendingShutdownBackup(deps: Readonly<{ read: () => ReadonlySet<string> | undefined; backup: (people: ReadonlySet<string>) => Promise<ReadonlySet<string>>;
   remove: () => void; write: (people: readonly string[]) => void; only?: ReadonlySet<string>; warn?: (error: unknown) => void }>): Promise<void> {
   try {
@@ -117,12 +108,30 @@ function backendListening(port: number): Promise<boolean> {
   });
 }
 
+type SettledHostFacts = Readonly<{ facts: HostConfigFacts }> | Readonly<{ error: unknown }>;
+
+function hostConfigFactsOnce(eager: boolean): () => Promise<HostConfigFacts> {
+  let pending: Promise<SettledHostFacts> | undefined;
+  const settle = (): Promise<SettledHostFacts> => {
+    pending ??= hostAwareResolutionEnvironmentAsync(() => probePrimaryDisplayAsync())
+      .then(env => ({ facts: hostConfigFacts(env) }), (error: unknown) => ({ error }));
+    return pending;
+  };
+  if (eager) void settle();
+  return async () => {
+    const settled = await settle();
+    if ("error" in settled) throw settled.error instanceof Error ? settled.error : new Error("host-display-probe-failed", { cause: settled.error });
+    return settled.facts;
+  };
+}
+
 export async function runSecureEnvironmentBootstrap(
   args: readonly string[] = process.argv.slice(2),
   dependencies: SecureEnvironmentBootstrapDependencies = {},
 ): Promise<void> {
   const [selector, ...entrypointArgs] = args;
   secureEnvironmentEntrypoint(selector);
+  const hostFacts = hostConfigFactsOnce(selector === "cli" && entrypointArgs[0] === "dashboard");
   if (dependencies.copySignin !== undefined && (runtimeProfile === "production" || dependencies.copySignin.profile !== runtimeProfile
     || selector !== "cli" || entrypointArgs.length !== 1 || entrypointArgs[0] !== "dashboard")) throw new Error("copy-signin-profile-refused");
   if (selector === "cli" && entrypointArgs.length === 2 && entrypointArgs[0] === "dashboard" && entrypointArgs[1] === "--prod") {
@@ -138,10 +147,8 @@ export async function runSecureEnvironmentBootstrap(
       controller.abort(new Error("runtime-parent-disconnected"));
       setTimeout(() => exit(1), WORKER_ORPHAN_EXIT_MS);
     });
-    // The child never closes its listener copy: the OS releases it at exit, after cleanup, so the port proves this process is gone.
-    try { await runAdmittedEnvironmentBootstrap(args, dependencies, { lock, parentSignal: controller.signal }); }
+    try { await runAdmittedEnvironmentBootstrap(args, dependencies, { lock, parentSignal: controller.signal }, hostFacts); }
     catch (error) {
-      // Class names and codes of the whole cause tree only: messages and stack paths can carry person data or the account name.
       process.stderr.write(`${JSON.stringify({ code: "WORKER_EXIT_FAILED", causes: serializeErrorCauses(error).map(({ name, code }) => ({ name, code })) })}\n`);
       return exit(1);
     }
@@ -156,10 +163,9 @@ export async function runSecureEnvironmentBootstrap(
       onWait: () => { if (dashboard) process.stderr.write("[dashboard] finishing the last quit-time backup; starting when it is done.\n"); } })
     : await acquire(rebuildRuntimeIsolation.lockPort);
   let retain = false;
-  // Latch a dashboard stop from admission through release, so a signal drains boot owners instead of killing them.
   const latchStop = (): void => { controller.abort(new Error("dashboard-stop-requested")); };
   if (dashboard) { process.on("SIGINT", latchStop); process.on("SIGTERM", latchStop); registerDashboardStopSignal(controller.signal); }
-  try { await runAdmittedEnvironmentBootstrap(args, dependencies, { lock, parentSignal: controller.signal, copySignin: dependencies.copySignin }); }
+  try { await runAdmittedEnvironmentBootstrap(args, dependencies, { lock, parentSignal: controller.signal, copySignin: dependencies.copySignin }, hostFacts); }
   catch (error) {
     const workerExitFailed = workerExitCustodyUnproved(error);
     retain = workerExitFailed || error instanceof RuntimeCustodyUncertainError || hasUnprovedSourceClosure(error);
@@ -179,7 +185,6 @@ export async function runSecureEnvironmentBootstrap(
   } finally {
     try {
       if (!retain) await lock.close();
-      // Hold the latch one more turn so a queued Ctrl+C cannot interrupt release.
       if (dashboard) await new Promise<void>(resolve => setImmediate(resolve));
     } finally { process.removeListener("SIGINT", latchStop); process.removeListener("SIGTERM", latchStop); }
   }
@@ -187,6 +192,7 @@ export async function runSecureEnvironmentBootstrap(
 
 async function runAdmittedEnvironmentBootstrap(
   args: readonly string[], dependencies: SecureEnvironmentBootstrapDependencies, lifetime: RuntimeLifetime,
+  hostFacts: () => Promise<HostConfigFacts>,
 ): Promise<void> {
   lifetime.parentSignal.throwIfAborted();
   const [selector, ...entrypointArgs] = args;
@@ -217,7 +223,7 @@ async function runAdmittedEnvironmentBootstrap(
     const { sweepLeakedReadonlyAuthorityCopies } = await import("../../storage/sqlite/readonly-authority-snapshot.js");
     sweepLeakedReadonlyAuthorityCopies();
     const { prepareApplicationDataWorkspace } = await import("../composition/startup-person-stores.js");
-    try { await prepareApplicationDataWorkspace(repoRoot, workspace, rootLifetime(), hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay))); }
+    try { await prepareApplicationDataWorkspace(repoRoot, workspace, rootLifetime(), await hostFacts()); }
     catch (error) {
       if (error instanceof RegisteredPersonUpgradeRefusedError || error instanceof AutomaticPersonRepairRefusedError) throw error;
       throw new FixedLayoutRefusedError(error);
@@ -225,7 +231,7 @@ async function runAdmittedEnvironmentBootstrap(
   }
   if (entrypoint === "cli" && entrypointArgs[0] === "dashboard" && dependencies.acquireAdmission === undefined) {
     const { initializeRegisteredPersonStores } = await import("../composition/startup-person-stores.js");
-    await initializeRegisteredPersonStores(workspace, rootLifetime(), hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay)));
+    await initializeRegisteredPersonStores(workspace, rootLifetime(), await hostFacts());
     const { backupRegisteredPeopleAtCleanShutdown } = await import("../composition/shutdown-backup.js");
     await completePendingShutdownBackup({ read: () => readPendingShutdownBackup(workspace), remove: () => { removePendingShutdownBackup(workspace); },
       write: remaining => { writePendingShutdownBackup(workspace, remaining); },
@@ -290,7 +296,6 @@ async function runAdmittedEnvironmentBootstrap(
       ...entrypointArgs,
     );
     const runCli = dependencies.runCli ?? (await import("../../../cli.js")).runCli;
-    // Await shutdown so a rejection reaches the process exit.
     await runCli(admission, () => {
       if (entrypointArgs[0] !== "dashboard" || dashboardOwnsAdmission) throw new Error("dashboard admission ownership unavailable");
       dashboardOwnsAdmission = true;
