@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { CHECKPOINT_FINISHER_FILE, CheckpointFinisherSchema, checkpointLockPort } from "./dashboard-checkpoint-serve.js";
+import { bindSeededWorkspace, isSeededStoreWorkspace } from "./seeded-store-binding.js";
 
 const entryPath = process.argv[1];
 if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
@@ -18,7 +19,8 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
     import("../../src/backend/app/config/runtime-isolation.js"), import("../../src/backend/app/bootstrap/secure-env-bootstrap.js"),
     import("../../src/backend/storage/admission/lifetime-lock.js"), import("./profile-clone.js"),
   ]);
-  if (disposableProfileWorkspace === undefined || disposableProfileWorkspace !== args[2]) throw new Error("checkpoint-finisher-clone-required");
+  if (isSeededStoreWorkspace(args[2])) await bindSeededWorkspace(args[2]);
+  else if (disposableProfileWorkspace === undefined || disposableProfileWorkspace !== args[2]) throw new Error("checkpoint-finisher-clone-required");
   await refuseBenchKeychainWrites();
   await runSecureEnvironmentBootstrap(["cli", ...args], { acquireLifetimeLock: () => RuntimeLifetimeLock.acquire(lockPort) });
 }

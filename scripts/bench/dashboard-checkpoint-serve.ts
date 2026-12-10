@@ -8,6 +8,7 @@ import { z } from "zod";
 import { BACKEND_BUNDLE } from "../../src/backend/app/host/backend-entry.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { createHeapProbe, HeapBreakdownSchema } from "./dashboard-checkpoint-heap.js";
+import { bindSeededWorkspace, isSeededStoreWorkspace } from "./seeded-store-binding.js";
 
 const CHECKPOINT_STALL_MS = 50;
 export const CHECKPOINT_PROBE_FILE = "probe.json";
@@ -209,6 +210,7 @@ if (BACKEND_BUNDLE || (entryPath !== undefined && pathToFileURL(entryPath).href 
   try {
     const [, workspace, directory] = z.tuple([z.literal("--serve-clone"), z.string(), z.string()]).parse(process.argv.slice(2));
     startCheckpointProbe(directory);
+    if (isSeededStoreWorkspace(workspace)) await bindSeededWorkspace(workspace);
     const [{ serveCloneDashboard }, { detachedShutdownBackup }, { workerBootstrapEnvironment }] = await Promise.all([import("./clone-dashboard.js"),
       import("../../src/backend/app/composition/shutdown-backup.js"), import("../../src/models/config/secrets.js")]);
     await serveCloneDashboard(workspace, { shutdownBackup: detachedShutdownBackup(checkpointFinisherLaunch(directory, workerBootstrapEnvironment())),

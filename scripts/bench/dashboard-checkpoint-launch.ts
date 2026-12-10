@@ -1,0 +1,83 @@
+import { copyFileSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { availableParallelism, loadavg, tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { systemClock } from "../../src/rules/time/clock.js";
+import { withBenchBrowser } from "./clone-browser.js";
+import type { HostLoad } from "./dashboard-checkpoint-compare.js";
+import { heapProfileFile } from "./dashboard-checkpoint-heap.js";
+import type { CheckpointLaunch } from "./dashboard-checkpoint-report.js";
+import { walkCheckpointScreens, type CheckpointTargets } from "./dashboard-checkpoint-screens.js";
+import {
+  awaitCheckpointFinisher, CHECKPOINT_FINISHER_PROFILE_FILE, CHECKPOINT_LANE_PROFILE, CHECKPOINT_PROBE_FILE, CHECKPOINT_PROFILE_FILE, CheckpointProbeSchema,
+  writeCheckpointLockPort,
+} from "./dashboard-checkpoint-serve.js";
+import type { SeededSignin } from "./seeded-store-signin.js";
+
+export type ServeEntry = Readonly<{ entry: string; execArgv: readonly string[] }>;
+export type LaunchInput = {
+  kind: CheckpointLaunch["kind"]; serve: ServeEntry; workspace: string; profileId: string; targets: CheckpointTargets;
+  warmReads: number; output: string; signal: AbortSignal; retainClone: () => void; lockPort: number;
+  checkout?: string; signin?: SeededSignin;
+};
+export type PendingLaunch = { launch: Omit<CheckpointLaunch, "finisherMs">; finish: () => Promise<CheckpointLaunch> };
+
+export function trackLoad(): () => HostLoad {
+  const start = loadavg(), peak = [...start];
+  const timer = setInterval(() => { loadavg().forEach((value, index) => { peak[index] = Math.max(peak[index] ?? 0, value); }); }, 5000);
+  return () => {
+    clearInterval(timer);
+    return { cpus: availableParallelism(), oneMinute: { start: start[0], peak: peak[0] }, fiveMinute: { start: start[1], peak: peak[1] } };
+  };
+}
+
+export async function walkLaunch(input: LaunchInput): Promise<PendingLaunch> {
+  const { kind, serve, workspace, profileId, targets, warmReads, output, signal, retainClone, lockPort, checkout = process.cwd(), signin } = input;
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), `relay-checkpoint-${kind === "profiled" ? "profiled" : "timed"}-`));
+  const cleanup = () => { rmSync(directory, { recursive: true, force: true }); };
+  try {
+    writeCheckpointLockPort(directory, lockPort);
+    const launchEpochMs = systemClock.nowMs();
+    const walk = await withBenchBrowser({ workspace, checkout, profileId, signal, retainClone,
+      probeSocket: directory, serveEntry: serve.entry, serveExecArgv: serve.execArgv, ...(signin === undefined ? {} : { seeded: signin }) },
+    session => walkCheckpointScreens(session, targets, { warmReads, traceDirectory: kind === "profiled" ? output : undefined }));
+    const probe = CheckpointProbeSchema.parse(JSON.parse(readFileSync(join(directory, CHECKPOINT_PROBE_FILE), "utf8")));
+    const launch = { kind, launchEpochMs, backendReadyMs: probe.readyEpochMs - launchEpochMs, probe, ...walk };
+    process.stderr.write(`Checkpoint launch finished: ${kind}, backend ready in ${launch.backendReadyMs.toFixed(0)} ms\n`);
+    return { launch, finish: () => finishLaunch(launch, { directory, workspace, output, signal, retainClone }).finally(cleanup) };
+  } catch (error) { cleanup(); throw error; }
+}
+
+async function finishLaunch(launch: PendingLaunch["launch"], input: Pick<LaunchInput, "workspace" | "output" | "signal" | "retainClone"> & { directory: string }) {
+  const { directory, workspace, output, signal, retainClone } = input;
+  const { hasPendingShutdownBackup } = await import("../../src/backend/storage/maintenance/shutdown-backup-launch.js");
+  const finisher = await awaitCheckpointFinisher(directory, () => hasPendingShutdownBackup(workspace), signal)
+    .catch((error: unknown) => { retainClone(); throw error; });
+  if (launch.kind === "profiled") {
+    const lanes = readdirSync(directory).filter(file => CHECKPOINT_LANE_PROFILE.test(file));
+    if (lanes.length === 0) throw new Error("checkpoint-lane-profile-missing");
+    for (const file of [CHECKPOINT_PROFILE_FILE, CHECKPOINT_FINISHER_PROFILE_FILE, ...lanes]) copyFileSync(join(directory, file), join(output, file));
+    for (const name of readdirSync(directory).filter(file => heapProfileFile(file) !== undefined)) copyFileSync(join(directory, name), join(output, name));
+  }
+  return { ...launch, finisherMs: finisher.endEpochMs - launch.probe.quitEpochMs };
+}
+
+export async function freeLockPort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen({ port: 0, host: "127.0.0.1", exclusive: true }, resolve); });
+  const address = server.address();
+  await new Promise<void>(resolve => { server.close(() => { resolve(); }); });
+  if (address === null || typeof address === "string") throw new Error("checkpoint-lock-port-missing");
+  return address.port;
+}
+
+export async function checkpointServe(shape: "bundle" | "tsx"): Promise<ServeEntry> {
+  if (shape === "tsx") return { entry: "dashboard-checkpoint-serve.ts", execArgv: ["--import", "tsx"] };
+  const { buildBackend, buildRelay } = await import("../build/backend.js");
+  const { BACKEND_BUILD_DIR } = await import("../../src/backend/app/host/backend-entry.js");
+  const workers = join(BACKEND_BUILD_DIR, await buildRelay({ pins: [process.pid] }));
+  const outdir = fileURLToPath(new URL("../../dist/dashboard-checkpoint", import.meta.url));
+  const generation = await buildBackend(outdir, { "dashboard-checkpoint-serve": "scripts/bench/dashboard-checkpoint-serve.ts" }, undefined, workers);
+  return { entry: join(outdir, generation, "dashboard-checkpoint-serve.js"), execArgv: [] };
+}

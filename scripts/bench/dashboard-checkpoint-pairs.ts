@@ -1,0 +1,61 @@
+import { execFileSync } from "node:child_process";
+import { z } from "zod";
+import { workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
+import { withBenchmarkCheckout } from "./clone-browser.js";
+import { pairLaunchOrder, type CompareSide, type HostLoad } from "./dashboard-checkpoint-compare.js";
+import { freeLockPort, trackLoad, walkLaunch, type ServeEntry } from "./dashboard-checkpoint-launch.js";
+import type { CheckpointLaunch } from "./dashboard-checkpoint-report.js";
+import { openSeededStore, type CheckpointStore } from "./dashboard-checkpoint-store.js";
+import { withSeededStore, type SeededStoreSize } from "./seeded-store.js";
+
+const SERVE_BUILD = `
+import { checkpointServe } from "./scripts/bench/dashboard-checkpoint-launch.ts";
+process.stdout.write("\\n" + JSON.stringify(await checkpointServe(process.argv[1])) + "\\n");
+`;
+const ServeEntrySchema = z.strictObject({ entry: z.string().min(1), execArgv: z.array(z.string()) });
+
+type Side = Readonly<{ checkout: string; serve: ServeEntry; store: CheckpointStore; lockPort: number }>;
+type PairInput = Readonly<{ base: string; head: string; size: SeededStoreSize; shape: "bundle" | "tsx"; pairs: number; warmReads: number;
+  output: string; signal: AbortSignal }>;
+export type PairResult = Readonly<{ base: readonly CheckpointLaunch[]; head: readonly CheckpointLaunch[]; load: HostLoad }>;
+
+function assertSeededHarness(sha: string): void {
+  try { execFileSync("git", ["cat-file", "-e", `${sha}:scripts/bench/dashboard-checkpoint-store.ts`], { stdio: "ignore" }); }
+  catch { throw new Error("checkpoint-compare-sha-unsupported"); }
+}
+
+function buildServe(checkout: string, shape: "bundle" | "tsx"): ServeEntry {
+  const output = execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", SERVE_BUILD, "--", shape],
+    { cwd: checkout, env: workerBootstrapEnvironment(), encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+  const line = output.trim().split("\n").at(-1);
+  if (line === undefined) throw new Error("checkpoint-compare-serve-missing");
+  return ServeEntrySchema.parse(JSON.parse(line));
+}
+
+async function launchSides(sides: Readonly<Record<CompareSide, Side>>, input: PairInput): Promise<PairResult> {
+  const launched: Record<CompareSide, CheckpointLaunch[]> = { base: [], head: [] };
+  const launch = async (side: CompareSide, kind: "first-use" | "timed") => {
+    const { checkout, serve, store, lockPort } = sides[side];
+    const pending = await walkLaunch({ kind, serve, checkout, ...store, warmReads: input.warmReads, output: input.output, signal: input.signal, lockPort });
+    return await pending.finish();
+  };
+  for (const side of ["base", "head"] as const) await launch(side, "first-use");
+  const stopLoad = trackLoad();
+  try {
+    for (const side of pairLaunchOrder(input.pairs)) launched[side].push(await launch(side, "timed"));
+    return { ...launched, load: stopLoad() };
+  } finally { stopLoad(); }
+}
+
+export async function runCheckpointPairs(input: PairInput): Promise<PairResult> {
+  assertSeededHarness(input.base);
+  assertSeededHarness(input.head);
+  return await withBenchmarkCheckout(input.base, baseCheckout => withBenchmarkCheckout(input.head, async headCheckout => {
+    const serves = { base: buildServe(baseCheckout, input.shape), head: buildServe(headCheckout, input.shape) };
+    return await withSeededStore(input.size, baseStore => withSeededStore(input.size, async headStore => {
+      const side = async (checkout: string, serve: ServeEntry, directory: string): Promise<Side> =>
+        ({ checkout, serve, store: await openSeededStore(directory, input.size), lockPort: await freeLockPort() });
+      return await launchSides({ base: await side(baseCheckout, serves.base, baseStore), head: await side(headCheckout, serves.head, headStore) }, input);
+    }, headCheckout), baseCheckout);
+  }));
+}

@@ -24,6 +24,8 @@ import { isDirectExecution } from "../test/scope-files.js";
 import { planCopySeed } from "../profiles/seed-copy.js";
 import { seedPreview } from "../seeds/scenarios.js";
 import { runReadBenchOnClone } from "./profile-clone.js";
+import { bindSeededWorkspace, SEEDED_STORE_PREFIX } from "./seeded-store-binding.js";
+import { setSeededSignin } from "./seeded-store-signin.js";
 
 const MAX_COPIES = 400;
 const DAY_MS = 86_400_000;
@@ -108,7 +110,7 @@ function seededHistory(size: SeededStoreSize, now: Date, profileId: string): Cop
   } };
 }
 
-function nativeStatePath(directory: string): string {
+export function nativeStatePath(directory: string): string {
   const [path, ...others] = readdirSync(directory, { recursive: true, encoding: "utf8" }).filter(entry => /(^|\/)profiles\/[^/]+\/state\.db$/u.test(entry));
   if (path === undefined || others.length > 0) throw new Error("seeded-store-state-database-not-unique");
   return join(directory, path);
@@ -152,6 +154,7 @@ async function initializeSettingsSnapshot(directory: string): Promise<void> {
         const selected = owner.storage.session.resumeSignedInProfile({ at: systemClock.now().toISOString() });
         assert(selected.state === "active", "seeded-store-sign-in-failed");
         owner.storage.selectedContext(selected.token);
+        setSeededSignin({ directory, machineRoot: admission.stateRoot, profileId: selected.profileId });
       } finally { await owner.logout.close(); }
     } finally { admission.release(); }
   } finally { await lock.close(); }
@@ -168,8 +171,6 @@ export function assertSeededNativeCounts(database: AuthorityDatabase, size: Seed
   const paused = database.authority.runs.listByPauseState("paused").length;
   if (finished + active !== size.runs || paused !== size.pausedRuns) throw new Error("seeded-store-native-counts-mismatch");
 }
-
-const STORE_PREFIX = "relay-bench-seeded-";
 
 export const SEEDED_OPTIONS = {
   seeded: { type: "boolean" }, "seed-runs": { type: "string" }, "seed-paused": { type: "string" },
@@ -194,14 +195,8 @@ export function seededProfile(positionals: readonly string[], values: SeededValu
 export async function bindSeededStore(values: SeededValues): Promise<string | undefined> {
   const directory = values["seeded-workspace"];
   if (directory === undefined) return undefined;
-  const [{ runtimeProfile, useCopySigninFixtureWorkspace, copySigninFixtureWorkspace }, { validatePreviewStoreDirectory }] = await Promise.all([
-    import("../../src/backend/app/config/runtime-isolation.js"), import("../../src/backend/app/config/launch-workspace.js"),
-  ]);
-  if (values.seeded !== true || runtimeProfile !== "development" || !basename(directory).startsWith(STORE_PREFIX)) throw new Error("seeded-store-binding-refused");
-  if (copySigninFixtureWorkspace() === directory) return directory;
-  validatePreviewStoreDirectory(directory);
-  useCopySigninFixtureWorkspace(directory);
-  return directory;
+  if (values.seeded !== true) throw new Error("seeded-store-binding-refused");
+  return await bindSeededWorkspace(directory);
 }
 
 function seededStoreBuilderEnvironment(): NodeJS.ProcessEnv {
@@ -228,11 +223,11 @@ async function spawnOnStore(entry: string, directory: string): Promise<void> {
   }
 }
 
-async function withSeededStore<T>(size: SeededStoreSize, run: (directory: string) => Promise<T>): Promise<T> {
-  const directory = mkdtempSync(join(realpathSync(tmpdir()), STORE_PREFIX));
+export async function withSeededStore<T>(size: SeededStoreSize, run: (directory: string) => Promise<T>, checkout?: string): Promise<T> {
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), SEEDED_STORE_PREFIX));
   try {
-    execFileSync(process.execPath, ["--import", "tsx", import.meta.filename, directory, JSON.stringify(size)],
-      { env: seededStoreBuilderEnvironment(), stdio: ["ignore", "inherit", "inherit"] });
+    execFileSync(process.execPath, ["--import", "tsx", checkout === undefined ? import.meta.filename : join(checkout, "scripts", "bench", "seeded-store.ts"),
+      directory, JSON.stringify(size)], { cwd: checkout, env: seededStoreBuilderEnvironment(), stdio: ["ignore", "inherit", "inherit"] });
     return await run(directory);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }
