@@ -21,7 +21,8 @@ import { requireDatabaseSourcePath } from "../recovery-admission.js";
 import { createRunSearchIndex } from "../run-search-index.js";
 import { admitStartupReceipt, hasStartupLogoutContinuation, noteStartupEvidencePlan, readStartupReceipt, sealStartupEvidencePlan, startupEvidencePlanProved,
   startupReceiptAccepted, writeStartupReceipt } from "./registered-person-startup-receipt.js";
-export { issueShutdownStartupReceipt, removeShutdownStartupReceipt } from "./registered-person-startup-receipt.js";
+export { issueShutdownStartupReceipt, removeShutdownStartupReceipt, takeShutdownEvidencePlan } from "./registered-person-startup-receipt.js";
+import { evidencePlanInputs } from "./evidence-schema-inspection.js";
 import { captureStartupReadiness, matchesStartupCheckpoint, type StartupInspectionCheckpoint } from "./startup-checkpoints.js";
 
 type StartupCheckpoints = Pick<Map<string, StartupInspectionCheckpoint>, "get" | "set">;
@@ -159,7 +160,7 @@ export function registeredPersonEvidencePlans(admission: RuntimeAdmission) {
     },
     note(database: DatabaseSync, descriptors: string): void {
       const digest = inspectedImageDigest(database);
-      if (digest !== undefined) noteStartupEvidencePlan(lifetime, path, digest, descriptors);
+      if (digest !== undefined) noteStartupEvidencePlan(lifetime, path, digest, { descriptors, inputs: evidencePlanInputs(database) });
     },
   };
 }
@@ -196,7 +197,7 @@ export function sealRegisteredPersonEvidencePlan(machine: RuntimeAdmission, prof
 }
 
 function acceptedStartupReceipt(receipt: ReturnType<typeof startupReceiptDecision>, digest: string) {
-  return receipt?.inspection === undefined ? undefined : { digest, descriptors: receipt.evidencePlan, accepted: true as const };
+  return receipt?.inspection === undefined ? undefined : { digest, claim: receipt.evidencePlan, accepted: true as const };
 }
 
 export function inspectRegisteredPersonAtStartup(machine: RuntimeAdmission, profileId: string, loadCheckpoints: () => StartupCheckpoints,

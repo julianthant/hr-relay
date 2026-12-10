@@ -42,8 +42,8 @@ export const STOPPED_AUTHORITY_SQL = {
     tables: { database_upgrades: 1 },
   },
   [`${STOPPED}evidence-schema-inspection.ts`]: {
-    reason: "Inspects the retained run and write evidence for a stopped conversion plan.",
-    tables: { gate_results: 1, run_checkpoints: 1, run_delegations: 1, run_results: 1, runs: 1, write_intents: 1 },
+    reason: "Inspects the retained run and write evidence for a stopped conversion plan and fingerprints the plan's inputs for the startup receipt claim.",
+    tables: { database_upgrades: 1, gate_results: 2, run_checkpoints: 2, run_delegations: 2, run_results: 2, runs: 2, write_intents: 2 },
   },
   [`${STOPPED}fixed-layout-activation.ts`]: {
     reason: "Compares the verified pre-layout settings with the admitted live settings.",
