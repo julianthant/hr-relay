@@ -112,7 +112,7 @@ function openOwner(copy: ImportedCopy["copy"]): AuthorityDatabase {
 }
 
 function openOwnerWithoutDigest(copy: ImportedCopy["copy"]): AuthorityDatabase {
-  // eslint-disable-next-line @typescript-eslint/unbound-method
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- The spy calls the saved prototype method with its own receiver.
   const prepare = DatabaseSync.prototype.prepare;
   const oversized = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function prepareOversized(this: DatabaseSync, ...args: Parameters<DatabaseSync["prepare"]>) {
     return prepare.call(this, args[0] === "PRAGMA page_size" ? "SELECT 1073741824 AS page_size" : args[0]);
@@ -145,4 +145,53 @@ it.each([
   const { history, scans } = openHistoryCountingScans(open(imported));
   expect(scans).toBeGreaterThan(0);
   expect(archivedRuns(history)).toBe(runs);
+});
+
+async function prepareHistoryCountingScans(owner: AuthorityDatabase): Promise<{ history: AuthorityDatabase; scans: number }> {
+  const sql = vi.spyOn(DatabaseSync.prototype, "prepare");
+  try {
+    const history = await owner.history.prepareDashboardHistory();
+    return { history, scans: sql.mock.calls.filter(([statement]) => statement === "PRAGMA quick_check(1)").length };
+  } finally { sql.mockRestore(); }
+}
+
+it("reuses the owner's startup inspection through the observed history reader open and keeps the reader for later reads", async () => {
+  const { copy } = await importedCopy();
+  const owner = openOwner(copy);
+  const { history, scans } = await prepareHistoryCountingScans(owner);
+  expect(scans).toBe(0);
+  expect(owner.history.dashboardHistory()).toBe(history);
+  expect(archivedRuns(history)).toBe(1);
+});
+
+it("scans the authority in full through the observed history reader open when a commit changed the snapshot", async () => {
+  const imported = await importedCopy();
+  const owner = openOwner(imported.copy);
+  imported.commit();
+  const { history, scans } = await prepareHistoryCountingScans(owner);
+  expect(scans).toBeGreaterThan(0);
+  expect(archivedRuns(history)).toBe(2);
+});
+
+it("refuses a corrupt authority through the observed history reader open", async () => {
+  const { copy } = await importedCopy();
+  const owner = openOwner(copy);
+  const raw = new DatabaseSync(copy.authorityPath);
+  try { raw.exec("CREATE TABLE unexpected_fixture_table(id INTEGER)"); }
+  finally { raw.close(); }
+  await expect(owner.history.prepareDashboardHistory()).rejects.toThrow(/failed to open authority database/u);
+});
+
+it("closes the observed history reader when the owner closes during its open", async () => {
+  const { copy } = await importedCopy();
+  const owner = openOwner(copy);
+  const exec = vi.spyOn(DatabaseSync.prototype, "exec"), sql = vi.spyOn(DatabaseSync.prototype, "prepare");
+  try {
+    const preparing = owner.history.prepareDashboardHistory();
+    owner.close();
+    await expect(preparing).rejects.toThrow();
+    const handles = new Set([...exec.mock.contexts, ...sql.mock.contexts].filter(handle => handle instanceof DatabaseSync));
+    expect(handles.size).toBeGreaterThan(0);
+    expect([...handles].filter(handle => handle.isOpen)).toEqual([]);
+  } finally { exec.mockRestore(); sql.mockRestore(); }
 });
