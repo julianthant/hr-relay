@@ -377,9 +377,15 @@ describe("readiness through the owner's startup image proof", () => {
     const report = inspectReadinessSnapshot({ path: f.options.authorityPath, busyTimeoutMs: 100, startupProof });
     assert.equal(report.authority.state, "healthy");
     assert.equal(hooks.rowScans, 0);
+    hooks.offThread = () => {
+      const request = lastRequest();
+      assert.equal(headerFreeDigest(readFileSync(request.path)), startupProof.digest);
+      return Promise.resolve({ kind: "result", evidence: inspectReadinessSnapshot(request) });
+    };
     const observation = await new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup).run(CONTEXT);
     assert.equal(observation.state, "healthy", observation.summary);
     assert.deepEqual(lastRequest().startupProof, startupProof);
+    assert.equal(hooks.rowScans, 0, "the owner image written by the backup child should reproduce the owner's startup digest");
   });
 
   it.each(["cold", "warm"] as const)("reuses verified rows after a committed command changes the startup image on a %s worker", async worker => {
