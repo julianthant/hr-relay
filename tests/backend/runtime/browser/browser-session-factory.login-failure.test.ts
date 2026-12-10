@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { it } from "vitest";
 import { PlaywrightWorkerSessionFactory, type BrowserSessionFactoryOptions } from "../../../../src/backend/runtime/browser/browser-session-factory.js";
 import { FingerprintSchema, WorkerIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
@@ -20,14 +21,14 @@ it("keeps the original login error when the session stops being current during s
         onDebug: (_worker, event) => { phases.push(event.phase); } });
     }
   }
-  await withTempRuntime(async ({ config }) => {
+  await withTempRuntime(async ({ config, root }) => {
     const baseBindings = recordingBindings();
     assert.ok(baseBindings.ucpath);
     const bindings = { ...baseBindings, ucpath: { ...baseBindings.ucpath, login: () => {
       stale = true;
       return Promise.reject(new Error("fixture sign-in failure"));
     } } };
-    const resource = await factoryFor(config, fakeLauncher(), bindings, undefined, undefined, StaleDuringLogin)
+    const resource = await factoryFor({ ...config, paths: { ...config.paths, browserProfileRoot: join(root, "profiles") } }, fakeLauncher(), bindings, undefined, undefined, StaleDuringLogin)
       .open({ workerId, workflowId: WorkflowIdSchema.parse("person-lookup"), system: "ucpath", instance: "prod",
         configFingerprint: FingerprintSchema.parse("a".repeat(64)), acceptDownloads: false, exclusive: false, signal: new AbortController().signal, duoCeremony: gate });
     try {
