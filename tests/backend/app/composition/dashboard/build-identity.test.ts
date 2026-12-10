@@ -54,3 +54,28 @@ it("stamps the checkout's branch and short commit, the forwarded ref on a detach
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it("verifies one dashboard bundle once per process and verifies again when its identity file is rewritten", () => {
+  const root = mkdtempSync(join(tmpdir(), "relay-dashboard-verified-"));
+  try {
+    for (const name of ["src/entry.ts", "config/dashboard-workflow-sources.json", "vite.dashboard.config.ts", "tsconfig.json", "package.json", "package-lock.json"]) {
+      const path = join(root, name);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, "initial input");
+    }
+    const distDir = join(root, "dist", "dashboard");
+    mkdirSync(distDir, { recursive: true });
+    writeFileSync(join(distDir, "index.html"), "<title>Dashboard</title>");
+    const written = writeDashboardBuildIdentity({ repoRoot: root, distDir });
+    assert.deepEqual(assertDashboardBuildCurrent({ repoRoot: root, distDir }), written);
+
+    writeFileSync(join(root, "src/entry.ts"), "changed after the start verified the bundle");
+    assert.deepEqual(assertDashboardBuildCurrent({ repoRoot: root, distDir }), written);
+
+    writeDashboardBuildIdentity({ repoRoot: root, distDir });
+    writeFileSync(join(root, "src/entry.ts"), "changed after the rebuild");
+    assert.throws(() => assertDashboardBuildCurrent({ repoRoot: root, distDir }), /bundle inputs changed after build/u);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
