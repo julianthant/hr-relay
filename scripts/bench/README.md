@@ -49,6 +49,8 @@ reads native runs, so the store also holds that many native runs: the paused one
 at a gate. Native runs use templates that require no artifact files. The bench checks those counts
 before timing, so an empty scan cannot pass as fast. Native failures and receipts are not seeded.
 
+`dashboard-checkpoint.ts` also takes `--seeded`; see [Dashboard checkpoint](#dashboard-checkpoint).
+
 Use `--seeded` for speed tickets: it is not blocked by a schema change, a busy Development copy or
 the Mac custody queue. Use `staging` or `development` for final acceptance (#2531): only a copy
 carries real history, and a seeded G2 report records `freshCopy: false`, so G4 refuses it as G2
@@ -108,6 +110,46 @@ thread: at ready, after each 64 MiB of RSS growth (the last one is kept as peak)
 The report lists each thread's heap at ready and at peak RSS, then each profile's top own-code functions by
 inclusive live bytes and top allocating functions. Chrome DevTools opens the files. The command exits 1 when a
 measure has no sample.
+
+### Seeded checkpoint and comparison
+
+Per-ticket speed timings run the checkpoint on a seeded store. It builds a disposable Development store at the current
+schema, serves it on its own ports, reads no installed profile and removes the store whether the run passes or fails.
+The timing window on the Mac still applies; Development-copy custody does not. The real-data checkpoint on a copy stays
+for final acceptance (#2531).
+
+```sh
+node --import tsx scripts/bench/dashboard-checkpoint.ts --seeded --runs 5 --warm 3
+```
+
+The seeded run prints the same table, with the same measures and targets, and writes the same report, profiles and
+traces. The table header and `report.json` name the data mode (`seeded store, <runs> runs, <paused> paused` or
+`<profile> clone`), so a seeded report cannot stand in for real-data acceptance evidence. Before timing, the command
+checks the store's run and paused counts and the runs that Run Detail and OCR review open, and throws a named error
+when one is missing. `--seed-runs` and `--seed-paused` set the scale. The #2531 seeded modes are 1x, 5x and 20x the
+Development copy's run count, each with 0, 5 and 25 paused runs:
+
+```sh
+for runs in 913 4565 18260; do
+  for paused in 0 5 25; do
+    node --import tsx scripts/bench/dashboard-checkpoint.ts --seeded --seed-runs "$runs" --seed-paused "$paused"
+  done
+done
+```
+
+`--base` and `--head` take two full 40-character SHAs and compare them:
+
+```sh
+node --import tsx scripts/bench/dashboard-checkpoint.ts --seeded --base <base-sha> --head <head-sha> --runs 5
+```
+
+Each SHA is checked out in its own temporary worktree, installed and built, as `idle-three-tab.ts --base` does, and gets
+its own store seeded at the same size by its own code. After one untimed first-use launch per SHA, `--runs` pairs of
+timed launches interleave on one host, alternating which SHA goes first. The command prints one table with base and head
+p50, p95, range and sample count per measure and the host load at start and peak, and reports no measurable difference
+where the two ranges overlap. Both SHAs must contain the seeded checkpoint, or the command throws
+`checkpoint-compare-sha-unsupported`. `--seeded` with `staging`, and `--base` or `--head` without `--seeded`, throw
+named errors.
 
 The finisher runs through `dashboard-checkpoint-finish.ts`, the production `storage finish-shutdown-backup` command
 with keychain writes refused. Every launch and finisher of one command take the clone's lifetime lock on one shared
