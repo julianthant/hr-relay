@@ -258,3 +258,29 @@ it("materializes only the requested bounded canonical page", async () => {
   assert.equal(prepare.mock.calls.filter(([sql]) => sql.includes("INSERT INTO canonical_run_page SELECT")).length, 2);
   prepare.mockRestore();
 });
+
+it("keeps one canonical ordering across pages until a committed run write, whatever temp tables change between them", async () => {
+  const f = await fixture();
+  f.database.withAuthorityTransaction(repositories => {
+    for (let seed = 1; seed <= 250; seed++) repositories.runs.enqueue(runRecordOf({ seed }));
+  });
+  const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+  const rebuilds = () => prepare.mock.calls.filter(([sql]) => sql.includes("INSERT INTO canonical_run_page SELECT")).length;
+  const first = f.service.list({ disposition: "live", limit: 100 });
+  assert.ok(first.state === "listed" && first.cursor !== undefined);
+  assert.equal(rebuilds(), 1);
+  const connection = prepare.mock.contexts[prepare.mock.calls.findIndex(([sql]) => sql.includes("canonical_run_page_state"))];
+  assert.ok(connection instanceof DatabaseSync);
+  connection.exec("CREATE TEMP TABLE IF NOT EXISTS page_probe(value INTEGER); INSERT INTO temp.page_probe VALUES(1)");
+  const second = f.service.list({ disposition: "live", limit: 100, cursor: first.cursor });
+  assert.ok(second.state === "listed" && second.cursor !== undefined);
+  assert.equal(rebuilds(), 1, "a temp-table write between pages keeps the page ordering");
+  assert.equal(new Set([...first.rows, ...second.rows].map(run => run.envelope.runId)).size, 200);
+  const [queued] = first.rows;
+  assert.ok(queued !== undefined);
+  assert.equal(f.database.authority.runs.claimNext({ workflow: queued.envelope.workflow,
+    workerId: "person-lookup-worker-1", now: AT.toISOString() }).state, "claimed");
+  assert.equal(f.database.authority.runs.listPage({ offset: 200, limit: 100 }).length, 50);
+  assert.equal(rebuilds(), 2, "a committed run write between pages rebuilds the ordering");
+  prepare.mockRestore();
+});

@@ -16,13 +16,14 @@ import type { DebugEventEmitter } from "../../../logs/debug-events.js";
 import type { RuntimeAdmission } from "../../../storage/admission/admission.js";
 import { inspectArtifactDeletionFile } from "../../../storage/artifacts/content-addressed-artifact-writer.js";
 import { startStartupObservation } from "./startup-observation.js";
+import { yieldToTimersAndRequests } from "./startup-turn.js";
 
 const TIMELINE_POLL_MS = 250;
 const RETENTION_SWEEP_MS = 24 * 60 * 60 * 1000;
 
 export const GATE_PARK_WATCH_MS = 1_000;
 
-export function composeDashboardTimeline(input: { database: AuthorityDatabase; clock: Clock; loggingRepository: Parameters<typeof createNoteTimelineWriter>[0]["repository"]; projection: ReturnType<typeof createOperatorProjection>; startupCleanups: StartupCleanup[]; admission: RuntimeAdmission; readLanes?: DashboardReadLanes; logs?: Pick<LogWriter, "ready" | "committedRevision" | "onTimelineCommitted">; lifecycle: DiagnosticRetentionSweepDependencies["lifecycle"]; debugEvents: DebugEventEmitter }) {
+export async function composeDashboardTimeline(input: { database: AuthorityDatabase; clock: Clock; loggingRepository: Parameters<typeof createNoteTimelineWriter>[0]["repository"]; projection: ReturnType<typeof createOperatorProjection>; startupCleanups: StartupCleanup[]; admission: RuntimeAdmission; readLanes?: DashboardReadLanes; logs?: Pick<LogWriter, "ready" | "committedRevision" | "onTimelineCommitted">; lifecycle: DiagnosticRetentionSweepDependencies["lifecycle"]; debugEvents: DebugEventEmitter }) {
   const { database, clock, loggingRepository, projection, startupCleanups, admission, readLanes, lifecycle, debugEvents } = input;
   const noteWriter = createNoteTimelineWriter({ repository: loggingRepository, clock });
 
@@ -79,7 +80,7 @@ export function composeDashboardTimeline(input: { database: AuthorityDatabase; c
   let safetyAt = clock.monotonicMs() + 60_000;
 
   const fold = startStartupObservation("timeline-fold");
-  projection.rebuildFromAuthority();
+  await projection.rebuildFromAuthority(yieldToTimersAndRequests);
   const initialHealth = projection.health();
   fold?.(initialHealth.state === "degraded" ? "failed" : "completed");
   if (initialHealth.state === "degraded") {
