@@ -100,6 +100,12 @@ answers remain independent of the producer under test. Tests never rewrite track
 in place. Generator behavior is exercised in scratch directories so parallel
 readers cannot observe temporary corruption or silently repaired inputs.
 
+The dashboard checkpoint (`scripts/bench/dashboard-checkpoint.ts`, described in `scripts/bench/README.md`)
+holds the backend memory budget: on the built backend bundle, backend RSS p95 over five timed launches is at most
+700 MiB at ready and at most 600 MiB added from ready to peak. A later checkpoint checks both. Checkpoint figures
+taken with `--tsx`, including the earlier ones on #2658, #2664, #2665 and #2669, are not comparable with bundle
+figures.
+
 Vitest fixtures and mock scenes use `America/Los_Angeles` explicitly. Mock browser contexts
 use the same zone, so reviewed local dates and times do not depend on the host's time zone.
 

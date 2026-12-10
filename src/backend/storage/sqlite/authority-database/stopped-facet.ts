@@ -7,7 +7,7 @@ import { classifyStartupFailure, inspectRegisteredPersonAtStartup, issueShutdown
 import { compactStopped, consumeStartupLogoutConversion, inspectStoppedUpgrade, prepareStartupLogoutConversion, reclaimStoppedDiagnostics, upgradeStopped } from "./stopped-upgrades.js";
 import { readFlatArchiveInventory } from "./flat-archive-inventory.js";
 import { cancelQueuedRunsNative6, readFlatQueuedRunCancellation } from "./flat-queued-run-cancellation.js";
-import { readIncompleteOnboardingInventory, readProfileMaintenanceInventory, readProfileRestoreBrowserInventory,
+import { readIncompleteOnboardingInventory, readProfileMaintenanceInventory, readProfileRestoreBrowserInventory, readProfileSessionLeases,
   readRestoreCandidateInventory, readStoppedBrowserInventory,
 } from "./stopped-inventories.js";
 import type { TimelineAuthorityVisit } from "../authority-doctor-reads.js";
@@ -43,6 +43,10 @@ function stoppedReadIncompleteOnboardingInventory(admission: RuntimeAdmission) {
 
 function stoppedReadProfileMaintenanceInventory(admission: RuntimeAdmission) {
   return readProfileMaintenanceInventory(admission);
+}
+
+function stoppedReadProfileSessionLeases(admission: RuntimeAdmission) {
+  return readProfileSessionLeases(admission);
 }
 
 function stoppedReadProfileRestoreBrowserInventory(admission: RuntimeAdmission, processLockRoot: string, restore: OfflineMaintenanceOperation) {
@@ -156,6 +160,7 @@ export function bindStoppedFacet(opened: OpenedStoppedAuthority) {
     withUpgradeInspections: stoppedWithUpgradeInspections,
     readIncompleteOnboardingInventory: stoppedReadIncompleteOnboardingInventory,
     readProfileMaintenanceInventory: stoppedReadProfileMaintenanceInventory,
+    readProfileSessionLeases: stoppedReadProfileSessionLeases,
     readProfileRestoreBrowserInventory: stoppedReadProfileRestoreBrowserInventory,
     readRestoreCandidateInventory: stoppedReadRestoreCandidateInventory,
     readStoppedBrowserInventory: stoppedReadStoppedBrowserInventory,
