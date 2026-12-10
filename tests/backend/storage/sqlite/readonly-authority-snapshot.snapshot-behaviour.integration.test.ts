@@ -32,6 +32,16 @@ function inventory(directory: string) {
   return files.map(file => ({ name: file.name, bytes: Buffer.from(file.bytes, "base64") }));
 }
 
+function imageOwnerOf(owner: DatabaseSync, stats: { dev: number | bigint; ino: number | bigint }) {
+  return {
+    writeCommittedImage: (destination: string) => {
+      if (owner.isTransaction) throw new Error("authority-image-inside-transaction");
+      writeFileSync(destination, owner.serialize(), { flag: "wx", mode: 0o600 });
+      return { identity: { device: stats.dev, inode: stats.ino } };
+    },
+  };
+}
+
 it.each([false, true])("inspects committed WAL: %s without creating or changing source companions", async liveWal => {
   const fixture = await createBoundProfileFixture(), { workspace, path, admission } = fixture;
   const credentials = boundProfileCredentials(admission);
@@ -273,8 +283,7 @@ it("captures at least 50 owner images while another process commits paired updat
   };
   try {
     const stats = fileStatus(path);
-    const imageOwner = { serializeCommittedImage: () => owner.isTransaction ? (() => { throw new Error("authority-image-inside-transaction"); })()
-      : { identity: { device: stats.dev, inode: stats.ino }, image: owner.serialize() } };
+    const imageOwner = imageOwnerOf(owner, stats);
     await waitForCommits(1);
     let last = -1;
     const captures = 50;
@@ -312,9 +321,9 @@ it("refuses an owner image inside a transaction and the doctor reports a copy fa
       undefined, undefined, undefined, undefined, credentials);
     try {
       database.withAuthorityTransaction(() => {
-        assert.throws(() => database.backup.serializeCommittedImage(), /authority-image-inside-transaction/u);
+        assert.throws(() => database.backup.writeCommittedImage(join(workspace, "owner-image-in-transaction.db")), /authority-image-inside-transaction/u);
       });
-      vi.spyOn(database.backup, "serializeCommittedImage").mockImplementation(() => { throw new Error("authority-image-inside-transaction"); });
+      vi.spyOn(database.backup, "writeCommittedImage").mockImplementation(() => { throw new Error("authority-image-inside-transaction"); });
       const report = await doctorAuthorityStorage(admission, { stateRootTrustAnchor: workspace, stateRoot: admission.stateRoot,
         authorityPath: path, backupDirectory: join(admission.stateRoot, "backups", "authority"), busyTimeoutMs: 250 }, undefined, credentials, database.backup);
       if (report.authority.state !== "degraded") throw new Error("owner-image-copy-failure-unreported");
@@ -374,9 +383,9 @@ it("still rejects a backup that changes during its read inside an owner scope", 
     owner.exec("PRAGMA journal_mode=WAL; CREATE TABLE a(g INTEGER); INSERT INTO a VALUES(1)");
     copy.exec("CREATE TABLE proof(value); INSERT INTO proof VALUES(1)");
     const stats = fileStatus(path);
-    const imageOwner = { serializeCommittedImage: () => ({ identity: { device: stats.dev, inode: stats.ino }, image: owner.serialize() }) };
+    const imageOwner = imageOwnerOf(owner, stats);
     let changed = false;
-    // eslint-disable-next-line @typescript-eslint/unbound-method
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- the spy calls the original prepare with the database receiver.
     const prepare = DatabaseSync.prototype.prepare;
     vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function changeBackup(this: DatabaseSync, ...args: Parameters<DatabaseSync["prepare"]>) {
       if (!changed && String(args[0]).includes("FROM proof")) {
@@ -407,7 +416,7 @@ it("sees later commits on an active-authority read outside the owner scope", asy
     owner.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=2000; CREATE TABLE a(g INTEGER); CREATE TABLE b(g INTEGER); INSERT INTO a VALUES(0); INSERT INTO b VALUES(0)");
     writer.exec("PRAGMA busy_timeout=2000");
     const stats = fileStatus(path);
-    const imageOwner = { serializeCommittedImage: () => ({ identity: { device: stats.dev, inode: stats.ino }, image: owner.serialize() }) };
+    const imageOwner = imageOwnerOf(owner, stats);
     const read = () => {
       const snapshot = createReadonlyAuthoritySnapshot(path);
       try { return readPair(snapshot.path).a; } finally { snapshot.dispose(); }
@@ -431,7 +440,7 @@ it("keeps nested owner scopes on their own images", async () => {
     owner.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=2000; CREATE TABLE a(g INTEGER); CREATE TABLE b(g INTEGER); INSERT INTO a VALUES(0); INSERT INTO b VALUES(0)");
     writer.exec("PRAGMA busy_timeout=2000");
     const stats = fileStatus(path);
-    const imageOwner = { serializeCommittedImage: () => ({ identity: { device: stats.dev, inode: stats.ino }, image: owner.serialize() }) };
+    const imageOwner = imageOwnerOf(owner, stats);
     const read = () => readPair(createReadonlyAuthoritySnapshot(path).path).a;
     await withActiveAuthorityObservation(path, imageOwner, async () => {
       const outer = read();
@@ -455,7 +464,7 @@ it("removes the owner image directory when the scope exits and a later proof rea
     owner.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=2000; CREATE TABLE a(g INTEGER); CREATE TABLE b(g INTEGER); INSERT INTO a VALUES(0); INSERT INTO b VALUES(0)");
     writer.exec("PRAGMA busy_timeout=2000");
     const stats = fileStatus(path);
-    const imageOwner = { serializeCommittedImage: () => ({ identity: { device: stats.dev, inode: stats.ino }, image: owner.serialize() }) };
+    const imageOwner = imageOwnerOf(owner, stats);
     let imageDirectory: string | undefined;
     let pinned = -1;
     await withOperationProof(async () => {
@@ -517,7 +526,7 @@ it("rejects with both failures when the owner-scope body throws and image dispos
   try {
     owner.exec("PRAGMA journal_mode=WAL; CREATE TABLE a(g INTEGER); INSERT INTO a VALUES(0)");
     const stats = fileStatus(path);
-    const imageOwner = { serializeCommittedImage: () => ({ identity: { device: stats.dev, inode: stats.ino }, image: owner.serialize() }) };
+    const imageOwner = imageOwnerOf(owner, stats);
     let imageDirectory: string | undefined;
     await assert.rejects(withActiveAuthorityObservation(path, imageOwner, async () => {
       imageDirectory = dirname(createReadonlyAuthoritySnapshot(path).path);
@@ -548,7 +557,7 @@ it("a nested scope without an owner sees a later commit while the outer image st
     owner.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=2000; CREATE TABLE a(g INTEGER); CREATE TABLE b(g INTEGER); INSERT INTO a VALUES(0); INSERT INTO b VALUES(0)");
     writer.exec("PRAGMA busy_timeout=2000");
     const stats = fileStatus(path);
-    const imageOwner = { serializeCommittedImage: () => ({ identity: { device: stats.dev, inode: stats.ino }, image: owner.serialize() }) };
+    const imageOwner = imageOwnerOf(owner, stats);
     const read = () => readPair(createReadonlyAuthoritySnapshot(path).path).a;
     await withActiveAuthorityObservation(path, imageOwner, async () => {
       const outer = read();

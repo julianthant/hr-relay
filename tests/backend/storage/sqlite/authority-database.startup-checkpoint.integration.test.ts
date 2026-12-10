@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash, createHmac } from "node:crypto";
-import { appendFileSync, copyFileSync, existsSync, readFileSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
@@ -249,9 +250,12 @@ it.each(["first", "second"] as const)("carries the registered startup inspection
         expect(scansRuns(() => {
           using db = AuthorityDatabase.open(profile, { path: f.profile.path, busyTimeoutMs: 250, migrationOwner: "startup-resume" });
           if (verifyRows) {
-            const image = db.backup.serializeCommittedImage();
-            expect(image?.startupProof).toBeDefined();
-            expect(image?.startupRows).toBeDefined();
+            const directory = mkdtempSync(join(tmpdir(), "owner-image-"));
+            try {
+              const image = db.backup.writeCommittedImage(join(directory, "image.db"));
+              expect(image?.startupProof).toBeDefined();
+              expect(image?.startupRows).toBeDefined();
+            } finally { rmSync(directory, { recursive: true, force: true }); }
           }
         })).toBe(false);
         expect(scansRuns(() => AuthorityDatabase.stopped.inspectExistingReadOnly(profile, f.profile.path))).toBe(true);
