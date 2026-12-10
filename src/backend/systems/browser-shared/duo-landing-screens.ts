@@ -21,11 +21,18 @@ class DuoLandingScreen extends Error {
   }
 }
 
-export function withDuoScreen(screen: readonly string[], cause: unknown): unknown {
-  return screen.length === 0 ? cause : new DuoLandingScreen(screen, { cause });
+type DuoScreenRead = PromiseSettledResult<readonly string[]>;
+
+export function withDuoScreen(read: DuoScreenRead | undefined, cause: unknown): unknown {
+  return read?.status === "fulfilled" && read.value.length > 0 ? new DuoLandingScreen(read.value, { cause }) : cause;
 }
 
-export async function describeDuoScreen(page: Page): Promise<readonly string[]> {
+export async function readDuoScreen(page: Page): Promise<DuoScreenRead> {
+  const [read] = await Promise.allSettled([describeDuoScreen(page)]);
+  return read;
+}
+
+async function describeDuoScreen(page: Page): Promise<readonly string[]> {
   if (!isDuoOrigin(URL.parse(page.url()))) return [];
   const texts = await page.locator(DUO_SCREEN_CONTROLS).filter({ visible: true }).allInnerTexts();
   const lines = texts.map(text => text.replace(/\s+/gu, " ").trim().replace(/\d/gu, "#").slice(0, 80)).filter(text => text !== "");

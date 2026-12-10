@@ -321,7 +321,8 @@ Escape and chooses Other options, then Duo Push, once, so the operator can appro
 With Fast Duo it leaves the method alone.
 When the landing stalls on a Duo page, the stall error carries a `DuoLandingScreen` cause that
 lists up to 12 visible headings and control names with every digit masked. It reaches the failure's
-authority-only debug causes, so a later stall shows which Duo screen was left open.
+authority-only debug causes, so a later stall shows which Duo screen was left open. The screen read
+shares the diagnosis deadline; when it fails, the diagnosis and its cause stay as they were.
 
 The operator sentence is the catalog text for `DUO_TERMINAL_REFUSAL`. A nonadvancing WebAuthn
 count is a cloned-key signal. Check the backend's durable reservation lineage before changing

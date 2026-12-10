@@ -303,7 +303,7 @@ export const REVIEWED_CATCH_DEFAULTS = [
       },
       {
         "kind": "try",
-        "sha256": "6d6bddff3e448cf89dbe29e9af86f3e0671a9f9435cde95d31f4e04f116c2637",
+        "sha256": "97d9f45c2def88f011c2a6ea732bf99f18b2473b4a3512f1145a4b95e44d3d98",
         "occurrences": 1
       }
     ]

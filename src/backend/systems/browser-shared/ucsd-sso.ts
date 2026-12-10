@@ -6,7 +6,7 @@ import type { DuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-l
 import { isAdmittedDuoLanding, isDuoOrigin, probeAbsentControl, waitForDuoTopFrame } from "./authenticated-application.js";
 import type { ObservedFact } from "./authenticated-application.js";
 import { BrowserLoginError, BrowserLandingStallError } from "./login-contract.js";
-import { describeDuoScreen, duoTerminalRefusal, observeDuoScreens, withDuoScreen } from "./duo-landing-screens.js";
+import { duoTerminalRefusal, observeDuoScreens, readDuoScreen, withDuoScreen } from "./duo-landing-screens.js";
 import type {
   AuthenticationProbe,
   BrowserLoginStep,
@@ -525,14 +525,14 @@ export async function waitForAuthenticatedLanding(
     context.assertCurrent();
     const observed = URL.parse(context.page.url());
     let title = "";
-    let screen: readonly string[] = [];
+    let screen: Awaited<ReturnType<typeof readDuoScreen>> | undefined;
     let diagnosis: BrowserLandingStallCode | DuoRefusal = "LANDING_PROBE_UNAVAILABLE";
     const budget = Math.max(1, Math.min(900, (context.acquisitionRemainingMs?.() ?? 1_000) - 100));
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       context.assertCurrent();
       const result = await raceCancellation(() => Promise.race([
-        Promise.all([describeStalledLanding(context), context.page.title(), describeDuoScreen(context.page)]),
+        Promise.all([describeStalledLanding(context), context.page.title(), readDuoScreen(context.page)]),
         new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error("landing diagnosis deadline")), budget); }),
       ]), system, "duo-clearance", context);
       context.assertCurrent();
