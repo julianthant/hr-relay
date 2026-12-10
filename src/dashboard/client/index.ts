@@ -10,11 +10,8 @@ import { parseOrThrow } from "./queries/query-parse.js";
 import { invalidatePreflightReadiness } from "./queries/preflight-state.js";
 import { createDashboardCommands, type DashboardCommands } from "./commands.js";
 import { createDashboardQueries, type DashboardQueries } from "./queries.js";
-import {
-  subscribeDashboardDay,
-  type DashboardDaySubscription,
-  type DashboardDaySubscriptionDeps,
-} from "./subscriptions/subscription.js";
+import { subscribeDashboardDay, type DashboardDaySubscription, type DashboardDaySubscriptionDeps } from "./subscriptions/subscription.js";
+import { withDayStreamPrestart } from "./subscriptions/day-stream-prestart.js";
 import { WIRE_ERROR_BODY, DashboardClientError, DashboardReportDeliveryError, dashboardErrorReported, schemaError } from "./errors.js";
 import { createDashboardTransport, type DashboardTransportFailure, type FetchLike } from "./transport.js";
 import { OcrSourceUploadSchema } from "../../models/ocr/review.js";
@@ -89,12 +86,12 @@ export function createDashboardClient(input: Readonly<{
   fetchImpl?: FetchLike;
   surface?: () => string;
   runId?: () => DashboardErrorReport["runId"];
+  prestartDay?: () => string | undefined;
 }>): DashboardClient {
   const surface = input.surface;
   const origin = new URL(input.baseUrl).origin;
   const browser = typeof window !== "undefined" && window.location?.origin === origin ? window : undefined;
-  const resumeKey = "relay.profile.resume", draftKey = "relay.profile.draft";
-  const endingKey = "relay.profile.ending";
+  const resumeKey = "relay.profile.resume", draftKey = "relay.profile.draft", endingKey = "relay.profile.ending";
   let session = browser?.sessionStorage.getItem(endingKey) ?? null;
   let memoryProof: string | null = null, memoryDraft: string | null = null;
   const resumeProof = () => browser === undefined ? memoryProof : browser.localStorage.getItem(resumeKey);
@@ -120,7 +117,7 @@ export function createDashboardClient(input: Readonly<{
       message: DASHBOARD_REQUEST_REPORT_MESSAGE })
       .catch(() => { window.reportError(new DashboardReportDeliveryError()); });
   };
-  const transport = createDashboardTransport({ ...input, profileHeaders(path) {
+  const transport = withDayStreamPrestart(createDashboardTransport({ ...input, profileHeaders(path) {
     const state = path === "/api/v1/profile/state";
     const credential = /^\/api\/v1\/profile\/onboarding\//u.test(path) ? draft() : session ?? (state ? draft() : null);
     const proof = state || path === "/api/v1/profile/resume" ? resumeProof() : null;
@@ -136,7 +133,7 @@ export function createDashboardClient(input: Readonly<{
       for (const recipient of recipients) if (profileSessionListeners.has(recipient)) recipient.listener();
     };
   },
-    ...(surface === undefined ? {} : { onFailure: reportFailure }) });
+    ...(surface === undefined ? {} : { onFailure: reportFailure }) }), input.prestartDay);
   const withProofLock = async <T>(run: () => T | Promise<T>): Promise<T> =>
     browser === undefined ? run() : await browser.navigator.locks.request(resumeKey, run);
   const activateProfile = async (path: string, init: RequestInit): Promise<PublicProfileState> => {
@@ -171,7 +168,6 @@ export function createDashboardClient(input: Readonly<{
         }
         return state;
       };
-      // The Web Lock holds other tabs until the successor proof is published to origin storage.
       return rotating ? settle() : withProofLock(settle);
     };
     try { return await (rotating ? withProofLock(dispatch) : dispatch()); }
