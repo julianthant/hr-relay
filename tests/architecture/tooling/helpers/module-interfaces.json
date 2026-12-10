@@ -960,6 +960,8 @@
       "private": ["src/backend/storage/sqlite/authority-database/evidence-schema-inspection.ts"],
       "privateImporters": [
         "src/backend/storage/sqlite/authority-database/evidence-schema-conversion.ts",
+        "src/backend/storage/sqlite/authority-database/registered-person-startup-receipt.ts",
+        "src/backend/storage/sqlite/authority-database/registered-person-startup.ts",
         "src/backend/storage/sqlite/authority-database/stopped-facet.ts"
       ],
       "frozenImports": []
