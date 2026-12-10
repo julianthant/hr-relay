@@ -22,7 +22,7 @@ export function observeReadonlyStartupFile(database: DatabaseSync, path: string)
 }
 
 const headerFields = [[24, 28], [40, 44], [92, 96]] as const;
-export function normalizedImageDigest(image: Uint8Array): string {
+function normalizedImageDigest(image: Uint8Array): string {
   const hash = createHash("sha256");
   let start = 0;
   for (const [from, to] of headerFields) {

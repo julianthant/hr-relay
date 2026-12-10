@@ -58,7 +58,6 @@ function bytes(fd, length) {
   requireMatch(fs.readSync(fd, data, 0, length, 0) === length);
   return data;
 }
-// Check the committed WAL frame chain and both copies of SQLite's index header for a dirty close.
 function verifyWal(wal) {
   const index = source("-shm", fd => bytes(fd, 96));
   requireMatch(index.subarray(0, 48).equals(index.subarray(48, 96)) && index[12] === 1);

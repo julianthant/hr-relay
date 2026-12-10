@@ -88,7 +88,10 @@ export function copyAuthorityFilesSync(copy: AuthorityFileCopy): AuthorityFileCo
 
 const backupImageScript = `
 const { DatabaseSync, backup } = require("node:sqlite");
+const { closeSync, openSync } = require("node:fs");
 const [sourcePath, destinationPath] = process.argv.slice(1);
+process.umask(0o077);
+closeSync(openSync(destinationPath, "wx", 0o600));
 const source = new DatabaseSync(sourcePath, { readOnly: true });
 backup(source, destinationPath, { rate: 2147483647 }).then(pages => {
   source.close();
