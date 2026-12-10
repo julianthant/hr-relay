@@ -12,7 +12,7 @@ const DUO_PUSH_PENDING = /pushed a (?:login )?request|check for a duo push|sent 
 const DUO_PUSH_CONTROL = /duo push|send me a push/iu;
 const DUO_OTHER_OPTIONS = /other options|other methods/iu;
 
-const DUO_SCREEN_CONTROLS = "h1, h2, h3, button, a, [role=button], [role=link], [role=heading]";
+const DUO_SCREEN_LINES = 12;
 const DUO_SCREENS: readonly (readonly [string, RegExp])[] = [
   ["device trust", /yes, this is my device|is this your device/iu],
   ["push sent", DUO_PUSH_PENDING],
@@ -42,9 +42,9 @@ async function describeDuoScreen(page: Page): Promise<readonly string[]> {
   if (!isDuoOrigin(URL.parse(page.url()))) return [];
   const body = await page.locator("body").innerText();
   const kind = DUO_SCREENS.find(([, text]) => text.test(body))?.[0] ?? "unrecognized";
-  const texts = await page.locator(DUO_SCREEN_CONTROLS).filter({ visible: true }).allInnerTexts();
-  const lines = texts.map(text => text.replace(/\s+/gu, " ").trim().replace(/\d/gu, "#").slice(0, 80)).filter(text => text !== "");
-  return [`screen: ${kind}`, ...new Set(lines)].slice(0, 12);
+  const lines = body.split("\n").map(text => text.replace(/\s+/gu, " ").trim().replace(/\d/gu, "#").slice(0, 80)).filter(text => text !== "");
+  const frames = page.frames().length - 1;
+  return [`screen: ${kind}`, ...(lines.length === 0 ? ["body: blank"] : [...new Set(lines)].slice(0, DUO_SCREEN_LINES)), ...(frames > 0 ? [`frames: ${String(frames)}`] : [])];
 }
 
 type LandingWait = Readonly<{ deadline: number; isWaiting: () => boolean; ownClick: (operation: Promise<void>) => void }>;

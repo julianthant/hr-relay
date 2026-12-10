@@ -320,8 +320,10 @@ security key, and sends no push. When that screen shows and no push is pending, 
 Escape and chooses Other options, then Duo Push, once, so the operator can approve on the phone.
 With Fast Duo it leaves the method alone.
 When the landing stalls on a Duo page, the stall error carries a `DuoLandingScreen` cause. Its first line names the
-screen (`device trust`, `push sent`, `security-key prompt`, `method list` or `unrecognized`), and the rest
-list up to 11 visible headings and control names with every digit masked. It reaches the failure's
+screen (`device trust`, `push sent`, `security-key prompt`, `method list` or `unrecognized`). The next
+lines are the first 12 distinct visible text lines of the page body with every digit masked, or
+`body: blank` when the body shows no text, followed by `frames: <n>` when the page holds child
+frames. It reaches the failure's
 authority-only debug causes, so a later stall shows which Duo screen was left open. The screen read
 shares the diagnosis deadline; when it fails, the diagnosis and its cause stay as they were.
 

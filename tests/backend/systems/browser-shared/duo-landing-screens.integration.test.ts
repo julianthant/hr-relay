@@ -98,3 +98,21 @@ it.each([
     assert.ok(screen.message.startsWith(`Duo screen: screen: ${kind} |`), screen.message);
   } finally { await run.close(); }
 });
+
+const LETTERS = "ABCDEFGHIJKLMN".split("");
+const MANY_LINES = LETTERS.map(letter => `<p>Line ${letter}</p>`).join("");
+
+it.each([
+  { body: "<div><p>Something went wrong.</p><p>Reference 12345</p></div>", expected: "unrecognized | Something went wrong. | Reference #####" },
+  { body: "<div></div>", expected: "unrecognized | body: blank" },
+  { body: "<iframe srcdoc=\"<p>Framed prompt</p>\"></iframe>", expected: "unrecognized | body: blank | frames: 1" },
+  { body: MANY_LINES, expected: `unrecognized | ${LETTERS.slice(0, 12).map(letter => `Line ${letter}`).join(" | ")}` },
+])("records the stalled Duo page's visible body text: $expected", async ({ body, expected }) => {
+  const run = await landing(body, true);
+  try {
+    assert.ok(run.settled instanceof BrowserLandingStallError);
+    const screen = run.settled.cause;
+    assert.ok(screen instanceof Error && screen.name === "DuoLandingScreen");
+    assert.equal(screen.message, `Duo screen: screen: ${expected}`);
+  } finally { await run.close(); }
+});
