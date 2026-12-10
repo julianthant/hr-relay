@@ -21,6 +21,18 @@ export function observeReadonlyStartupFile(database: DatabaseSync, path: string)
   return result;
 }
 
+const headerFields = [[24, 28], [40, 44], [92, 96]] as const;
+export function normalizedImageDigest(image: Uint8Array): string {
+  const hash = createHash("sha256");
+  let start = 0;
+  for (const [from, to] of headerFields) {
+    hash.update(image.subarray(start, from));
+    hash.update(new Uint8Array(to - from));
+    start = to;
+  }
+  return hash.update(image.subarray(start)).digest("hex");
+}
+
 export function startupImageDigest(database: DatabaseSync): { state: "observed"; digest: string } | { state: "unavailable" } {
   const copy = database.isTransaction ? readonlyAuthorityImage(database)?.copy : undefined;
   const prior = copy === undefined ? undefined : startupCopyDigests.get(copy);
@@ -29,7 +41,7 @@ export function startupImageDigest(database: DatabaseSync): { state: "observed";
     const pages = PageCountRowSchema.parse(database.prepare("PRAGMA page_count").get()).page_count;
     const size = z.strictObject({ page_size: z.number().int().positive() }).parse(database.prepare("PRAGMA page_size").get()).page_size;
     if (pages * size > 256 * 1024 * 1024) return { state: "unavailable" };
-    const digest = createHash("sha256").update(database.serialize()).digest("hex");
+    const digest = normalizedImageDigest(database.serialize());
     if (copy !== undefined) startupCopyDigests.set(copy, digest);
     return { state: "observed", digest };
   } catch { return { state: "unavailable" }; }

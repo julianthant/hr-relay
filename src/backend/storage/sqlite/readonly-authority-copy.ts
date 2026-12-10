@@ -86,6 +86,25 @@ export function copyAuthorityFilesSync(copy: AuthorityFileCopy): AuthorityFileCo
   return spawnSync(process.execPath, copyArguments(copy), { encoding: "utf8", maxBuffer: OUTPUT_LIMIT, env: workerBootstrapEnvironment() });
 }
 
+const backupImageScript = `
+const { DatabaseSync, backup } = require("node:sqlite");
+const [sourcePath, destinationPath] = process.argv.slice(1);
+const source = new DatabaseSync(sourcePath, { readOnly: true });
+backup(source, destinationPath, { rate: 2147483647 }).then(pages => {
+  source.close();
+  process.stdout.write(String(pages));
+}, error => {
+  process.stdout.write(JSON.stringify({ message: error.message }));
+  process.exitCode = 1;
+});
+`;
+
+export function backupAuthorityImageSync(sourcePath: string, destinationPath: string): AuthorityFileCopyResult {
+  const script = process.platform === "win32" ? windowsObserverPolicyPrelude("snapshot") + backupImageScript : backupImageScript;
+  return spawnSync(process.execPath, ["--input-type=commonjs", "-e", script, sourcePath, destinationPath],
+    { encoding: "utf8", maxBuffer: OUTPUT_LIMIT, env: workerBootstrapEnvironment() });
+}
+
 export function copyAuthorityFiles(copy: AuthorityFileCopy, signal?: AbortSignal): Promise<AuthorityFileCopyResult> {
   return new Promise(resolve => {
     const child = spawn(process.execPath, copyArguments(copy), {

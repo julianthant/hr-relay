@@ -39,11 +39,15 @@ function source(suffix, read) {
   } finally { fs.closeSync(fd); }
 }
 const chunk = Buffer.alloc(64 * 1024);
-function digest(fd, size) {
+function digest(fd, size, normalize) {
   const hash = createHash("sha256");
   for (let pos = 0; pos < size;) {
     const count = fs.readSync(fd, chunk, 0, Math.min(chunk.length, size - pos), pos);
     requireMatch(count > 0);
+    if (normalize && pos === 0) {
+      requireMatch(count >= 100);
+      chunk.fill(0, 24, 28); chunk.fill(0, 40, 44); chunk.fill(0, 92, 96);
+    }
     hash.update(chunk.subarray(0, count));
     pos += count;
   }
@@ -88,7 +92,7 @@ function verifyWal(wal) {
 }
 const file = source("", (fd, stat) => ({
   identity: [stat.dev, stat.ino, stat.birthtimeNs].join(":"),
-  main: digest(fd, Number(stat.size)),
+  main: digest(fd, Number(stat.size), true),
 }));
 file.wal = source("-wal", (fd, stat) => {
   const size = Number(stat.size);

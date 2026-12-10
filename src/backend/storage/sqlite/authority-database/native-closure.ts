@@ -7,6 +7,7 @@ import { retainAuthoritySourceClosure } from "../../source-closure.js";
 import type { ChangeLogReader } from "../authority-change-admission.js";
 import { optimizeAuthorityPlanner } from "../authority-connection.js";
 import { authoritySourceDatabaseIdentity } from "../database-identity.js";
+import { backupAuthorityImageSync } from "../readonly-authority-copy.js";
 import type { AuthorityImageOwner } from "../readonly-authority-snapshot.js";
 import { captureClosingCheckpoint, publishClosingCheckpoint, type StartupOwner } from "./startup-checkpoints.js";
 import { readUpgradePhases } from "./stopped-upgrades.js";
@@ -89,7 +90,7 @@ function getSourceDatabaseIdentity(connection: Pick<NativeClosure, "assertOpen" 
   return authoritySourceDatabaseIdentity(connection.admission().upgrade.authorityBackupExpectedSource());
 }
 
-function serializeCommittedImage(connection: Pick<NativeClosure, "assertOpen" | "database" | "fileIdentity" | "state">): ReturnType<AuthorityImageOwner["serializeCommittedImage"]> {
+function writeCommittedImage(connection: Pick<NativeClosure, "assertOpen" | "database" | "fileIdentity" | "path" | "state">, destination: string): ReturnType<AuthorityImageOwner["writeCommittedImage"]> {
   connection.assertOpen();
   const database = connection.database();
   if (database.isTransaction) throw new Error("authority-image-inside-transaction");
@@ -97,8 +98,11 @@ function serializeCommittedImage(connection: Pick<NativeClosure, "assertOpen" | 
   if (identity === undefined) return undefined;
   const proved = connection.state.startupOwner;
   const startupProof = proved?.inspection === undefined ? undefined : { digest: proved.digest, inspection: structuredClone(proved.inspection) };
-  database.exec("PRAGMA shrink_memory");
-  return Object.freeze({ identity, image: database.serialize(), startupProof, startupRows: proved?.readinessRows });
+  const copy = backupAuthorityImageSync(connection.path(), destination);
+  if (copy.error !== undefined || copy.status !== 0 || !/^\d+$/u.test(copy.stdout)) {
+    throw new Error("authority-image-backup-failed", { cause: copy.error ?? { status: copy.status, signal: copy.signal, output: copy.stdout } });
+  }
+  return Object.freeze({ identity, startupProof, startupRows: proved?.readinessRows });
 }
 
 async function onlineBackupTo(connection: Pick<NativeClosure, "assertOpen" | "database">, destinationPath: string): Promise<number> {
@@ -134,7 +138,7 @@ export function bindBackup(session: SessionReader<"database" | "getMeta" | "nati
     getMeta: () => session().getMeta(),
     readUpgradePhases: () => session().withAuthorityReadSnapshot(() => readUpgradePhases(session().database)),
     getSourceDatabaseIdentity: (): string => getSourceDatabaseIdentity(session().nativeClosure),
-    serializeCommittedImage: () => serializeCommittedImage(session().nativeClosure),
+    writeCommittedImage: (destination: string) => writeCommittedImage(session().nativeClosure, destination),
     onlineBackupTo: async (destinationPath: string): Promise<number> => onlineBackupTo(session().nativeClosure, destinationPath),
   } as const;
 }

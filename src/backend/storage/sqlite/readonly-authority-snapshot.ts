@@ -7,7 +7,7 @@ import type { RuntimeAdmission } from "../admission/admission.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { outermostOperationProof, withOperationProof } from "../configuration/credential-safe-file.js";
-import { existsSync, statSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync, type BigIntStats } from "node:fs";
+import { existsSync, statSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync, type BigIntStats } from "node:fs";
 import { copyAuthorityFiles, copyAuthorityFilesSync, type AuthorityFileCopyResult } from "./readonly-authority-copy.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { fileStatus, sameDirectory, type DirectoryIdentity } from "../file-identity.js";
@@ -37,7 +37,7 @@ function inspect(path: string): BigIntStats | undefined {
   }
 }
 
-export interface AuthorityImageOwner { serializeCommittedImage(): { readonly identity: DirectoryIdentity; readonly image: Uint8Array; readonly startupProof?: StartupInspectionProof; readonly startupRows?: ReadinessRows } | undefined }
+export interface AuthorityImageOwner { writeCommittedImage(destination: string): { readonly identity: DirectoryIdentity; readonly startupProof?: StartupInspectionProof; readonly startupRows?: ReadinessRows } | undefined }
 type SnapshotMarkers = Readonly<{ files: string; authority: string; copiedBytes: bigint }>;
 type ReadonlySnapshot = Readonly<{ path: string; assertUnchanged: () => void; dispose: () => void; pointInTime?: true; markers?: SnapshotMarkers; startupProof?: StartupInspectionProof; startupRows?: ReadinessRows }>;
 type ReadonlyAuthorityImage = Readonly<{ path: string; marker: string; copy: SnapshotMarkers }>;
@@ -256,12 +256,11 @@ function prepareSnapshot(sourcePath: string) {
 
 function captureOwnerImage({ snapshot, fileIdentity, holdOwnerImage }: ReturnType<typeof prepareSnapshot>, owner: AuthorityImageOwner) {
   const { path } = snapshot;
-  let image: ReturnType<AuthorityImageOwner["serializeCommittedImage"]>;
+  let image: ReturnType<AuthorityImageOwner["writeCommittedImage"]>;
   try {
     const before = fileIdentity();
-    image = owner.serializeCommittedImage();
+    image = owner.writeCommittedImage(path);
     if (image !== undefined && !(sameDirectory(before, image.identity) && sameDirectory(fileIdentity(), image.identity))) image = undefined;
-    if (image !== undefined) writeFileSync(path, image.image, { flag: "wx", mode: 0o600 });
   } catch (error) { throw new Error("authority-readonly-snapshot-copy-failed", { cause: error }); }
   if (image === undefined) { snapshot.dispose(); return undefined; }
   holdOwnerImage(image.identity);
