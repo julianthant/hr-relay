@@ -194,7 +194,7 @@ function readPair(snapshotPath: string): { a: number; b: number; quick: string }
   } finally { reader.close(); }
 }
 
-it("with an owner open, a doctor pass leaves live authority names and bytes unchanged, and child scripts do not open sqlite", async () => {
+it("with an owner open, a doctor pass leaves live authority names and bytes unchanged, copy children do not open sqlite and the owner image child reads the source read-only", async () => {
   const sources = ["readonly-authority-snapshot.ts", "readonly-authority-copy.ts"];
   const scripts = sources.flatMap(file => [...readFileSync(
     new URL(`../../../../src/backend/storage/sqlite/${file}`, import.meta.url), "utf8",
@@ -206,6 +206,10 @@ it("with an owner open, a doctor pass leaves live authority names and bytes unch
     assert.equal(body.includes("DatabaseSync"), false);
     assert.equal(body.includes("backup("), false);
   }
+  const ownerImage = /ownerImageScript = `([\s\S]*?)`;/u.exec(readFileSync(
+    new URL("../../../../src/backend/storage/sqlite/authority-database/native-closure.ts", import.meta.url), "utf8"))?.[1] ?? "";
+  assert.deepEqual([...ownerImage.matchAll(/new DatabaseSync\(sourcePath[^)]*\)/gu)].map(match => match[0]),
+    ["new DatabaseSync(sourcePath, { readOnly: true })"]);
   const fixture = await createBoundProfileFixture(), { workspace, path, admission } = fixture;
   const credentials = boundProfileCredentials(admission);
   const failures: unknown[] = [];

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import childProcesses from "node:child_process";
 import { randomUUID } from "node:crypto";
-import fs, { openSync, readSync, writeSync, closeSync, statSync, copyFileSync, renameSync } from "node:fs";
+import { openSync, readSync, writeSync, closeSync, statSync, copyFileSync, renameSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -174,10 +174,10 @@ const BINDING_SQL = "SELECT installation_id AS installationId,profile_id AS prof
 
 function duringBindingRead(effect: () => void) {
   const state = { fired: false, imageDirectory: undefined as string | undefined };
-  const actualWrite = fs.writeFileSync;
-  vi.spyOn(fs, "writeFileSync").mockImplementation((file, data, options) => {
-    if (typeof file === "string" && SNAPSHOT_DIRECTORY.test(file) && state.imageDirectory === undefined) state.imageDirectory = dirname(file);
-    actualWrite(file, data, options);
+  vi.spyOn(childProcesses, "spawnSync").mockImplementation((command, args, options) => {
+    if (Array.isArray(args) && typeof args[2] === "string" && args[2].includes("PRAGMA schema_version") && typeof args[4] === "string"
+      && SNAPSHOT_DIRECTORY.test(args[4]) && state.imageDirectory === undefined) state.imageDirectory = dirname(args[4]);
+    return actualSpawn(command, args, options);
   });
   syncBuiltinESMExports();
   // eslint-disable-next-line @typescript-eslint/unbound-method
