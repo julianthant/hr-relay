@@ -50,8 +50,8 @@ it("rebuilds the queue projection in pages across turns with the same result as 
     const turned = projectionOf(world, reader);
     let turns = 0;
     await turned.rebuildFromAuthority(async () => { turns += 1; });
-    assert.deepEqual(listing.mock.calls.map(([request]) => request.limit), [100, 100, 100]);
-    assert.equal(turns, 2);
+    assert.deepEqual(listing.mock.calls.map(([request]) => request.limit), [50, 50, 50, 50, 50]);
+    assert.equal(turns, 4);
     const whole = projectionOf(world);
     whole.rebuildFromAuthority();
     assert.deepEqual(served(turned), served(whole));
@@ -72,7 +72,7 @@ it("restarts a paged rebuild when a run changes between pages and serves what th
       const added = queuedEventOf(world, { seed: RUNS + 1 });
       log.record(added.runId);
     });
-    assert.deepEqual(listing.mock.calls.map(([request]) => request.cursor?.offset ?? 0), [0, 100, 200, 0, 100, 200]);
+    assert.deepEqual(listing.mock.calls.map(([request]) => request.cursor?.offset ?? 0), [0, 50, 100, 150, 200, 0, 50, 100, 150, 200, 250]);
     const whole = projectionOf(world);
     whole.rebuildFromAuthority();
     assert.deepEqual(served(turned), served(whole));
@@ -92,7 +92,7 @@ it("falls back to the synchronous rebuild after three paged attempts that each s
       log.record(queuedEventOf(world, { seed }).runId);
     });
     assert.equal(listing.mock.calls.filter(([request]) => request.limit === 1000).length, 1);
-    assert.equal(listing.mock.calls.filter(([request]) => request.limit === 100 && request.cursor === undefined).length, 3);
+    assert.equal(listing.mock.calls.filter(([request]) => request.limit === 50 && request.cursor === undefined).length, 3);
     const whole = projectionOf(world);
     whole.rebuildFromAuthority();
     assert.deepEqual(served(turned), served(whole));
