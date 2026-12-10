@@ -1,13 +1,15 @@
+import { spawnSync } from "node:child_process";
 import { backup as sqliteBackup, type DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { workerBootstrapEnvironment } from "../../../../models/config/secrets.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
 import { fileStatus, sameDirectory, type DirectoryIdentity } from "../../file-identity.js";
 import { assertMaintenanceCustodyAvailable } from "../../maintenance/custody-availability.js";
 import { retainAuthoritySourceClosure } from "../../source-closure.js";
+import { windowsObserverPolicyPrelude } from "../../windows-observer-policy.js";
 import type { ChangeLogReader } from "../authority-change-admission.js";
 import { optimizeAuthorityPlanner } from "../authority-connection.js";
 import { authoritySourceDatabaseIdentity } from "../database-identity.js";
-import { backupAuthorityImageSync } from "../readonly-authority-copy.js";
 import type { AuthorityImageOwner } from "../readonly-authority-snapshot.js";
 import { captureClosingCheckpoint, publishClosingCheckpoint, type StartupOwner } from "./startup-checkpoints.js";
 import { readUpgradePhases } from "./stopped-upgrades.js";
@@ -90,6 +92,39 @@ function getSourceDatabaseIdentity(connection: Pick<NativeClosure, "assertOpen" 
   return authoritySourceDatabaseIdentity(connection.admission().upgrade.authorityBackupExpectedSource());
 }
 
+const ownerImageScript = `
+const { DatabaseSync, backup } = require("node:sqlite");
+const { closeSync, openSync } = require("node:fs");
+const [sourcePath, destinationPath] = process.argv.slice(1);
+process.umask(0o077);
+closeSync(openSync(destinationPath, "wx", 0o600));
+const source = new DatabaseSync(sourcePath, { readOnly: true });
+source.exec("BEGIN");
+const cookie = source.prepare("PRAGMA schema_version").get().schema_version;
+backup(source, destinationPath, { rate: 2147483647 }).then(pages => {
+  source.exec("COMMIT");
+  source.close();
+  const image = new DatabaseSync(destinationPath, { defensive: false });
+  image.exec("PRAGMA schema_version=" + String(cookie));
+  const written = image.prepare("PRAGMA schema_version").get().schema_version;
+  image.close();
+  if (written !== cookie) throw new Error("owner-image-schema-cookie-mismatch");
+  process.stdout.write(String(pages));
+}).catch(error => {
+  process.stdout.write(JSON.stringify({ message: error.message }));
+  process.exitCode = 1;
+});
+`;
+
+function backupOwnerImage(sourcePath: string, destination: string): void {
+  const script = process.platform === "win32" ? windowsObserverPolicyPrelude("snapshot") + ownerImageScript : ownerImageScript;
+  const copy = spawnSync(process.execPath, ["--input-type=commonjs", "-e", script, sourcePath, destination],
+    { encoding: "utf8", maxBuffer: 64 * 1024, env: workerBootstrapEnvironment() });
+  if (copy.error !== undefined || copy.status !== 0 || !/^\d+$/u.test(copy.stdout)) {
+    throw new Error("authority-image-backup-failed", { cause: copy.error ?? { status: copy.status, signal: copy.signal, output: copy.stdout } });
+  }
+}
+
 function writeCommittedImage(connection: Pick<NativeClosure, "assertOpen" | "database" | "fileIdentity" | "path" | "state">, destination: string): ReturnType<AuthorityImageOwner["writeCommittedImage"]> {
   connection.assertOpen();
   const database = connection.database();
@@ -98,10 +133,7 @@ function writeCommittedImage(connection: Pick<NativeClosure, "assertOpen" | "dat
   if (identity === undefined) return undefined;
   const proved = connection.state.startupOwner;
   const startupProof = proved?.inspection === undefined ? undefined : { digest: proved.digest, inspection: structuredClone(proved.inspection) };
-  const copy = backupAuthorityImageSync(connection.path(), destination);
-  if (copy.error !== undefined || copy.status !== 0 || !/^\d+$/u.test(copy.stdout)) {
-    throw new Error("authority-image-backup-failed", { cause: copy.error ?? { status: copy.status, signal: copy.signal, output: copy.stdout } });
-  }
+  backupOwnerImage(connection.path(), destination);
   return Object.freeze({ identity, startupProof, startupRows: proved?.readinessRows });
 }
 

@@ -1,5 +1,4 @@
 [
-  { "path": "src/backend/storage/sqlite/readonly-authority-copy.ts", "text": "// On POSIX, closing any descriptor for a file releases the process's POSIX locks on that file." },
   { "path": "src/backend/storage/sqlite/startup-file-proof.ts", "text": "// Closing a descriptor for a SQLite source inode can release the caller's locks. Read files in a child." },
   { "path": "tests/dashboard/app/dashboard-app.integration.test.ts", "text": "// @vitest-environment jsdom" },
   { "path": "tests/dashboard/app/dashboard-app.notifications.test.ts", "text": "// @vitest-environment jsdom" },
