@@ -108,7 +108,7 @@ export function repairMissingRunSearchProjection(admission: RuntimeAdmission, op
 
 function inspectStartupEvidence(database: DatabaseSync, version: number, digest: string | undefined, cached: StartupInspectionCheckpoint | undefined) {
   const inspect = () => cached?.inspection === undefined ? inspectNativeAuthority(database, version) : AuthorityCopyInspectionSchema.parse(cached.inspection);
-  return digest !== undefined && cached?.inspection === undefined
+  return digest !== undefined && cached?.readinessRows === undefined
     ? captureStartupReadiness(database, inspect) : { result: inspect(), rows: cached?.readinessRows };
 }
 
