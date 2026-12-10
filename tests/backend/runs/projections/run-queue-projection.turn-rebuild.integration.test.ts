@@ -72,7 +72,7 @@ it("restarts a paged rebuild when a run changes between pages and serves what th
       const added = queuedEventOf(world, { seed: RUNS + 1 });
       log.record(added.runId);
     });
-    assert.deepEqual(listing.mock.calls.map(([request]) => request.cursor?.offset ?? 0), [0, 50, 100, 150, 200, 0, 50, 100, 150, 200, 250]);
+    assert.deepEqual(listing.mock.calls.map(([request]) => request.cursor?.offset ?? 0), [0, 50, 100, 150, 200, 250, 0, 50, 100, 150, 200, 250]);
     const whole = projectionOf(world);
     whole.rebuildFromAuthority();
     assert.deepEqual(served(turned), served(whole));
