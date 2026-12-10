@@ -96,9 +96,8 @@ heap profiles hold page data, so keep the directory private and post only the ta
 
 Screens open through the dashboard's own history route, so a read is a route change in one window, as when the
 operator navigates. Run Detail ends when the Logs steps from the run-panel stream are painted. The first-use launch
-reports backend ready outside the table. The relaunch starts as soon as the last timed quit returns, while that quit's
-backup is still finishing, and reports backend ready outside the table, as the operator's wait when reopening right
-after quitting. The profiled launch is left out of the table. Its CPU profile lists the top
+reports backend ready outside the table. The relaunch starts once the last timed quit's finisher has exited and released the lifetime lock, and reports
+backend ready outside the table. The profiled launch is left out of the table. Its CPU profile lists the top
 inclusive functions in the repository's own code for launch, each first read, the three longest stalls and quit, and
 its traces list the top inclusive functions on the window's main thread for each first read. The profiled launch
 also profiles each read lane from its start and lists its top inclusive functions before the window load, during the first
@@ -112,8 +111,7 @@ measure has no sample.
 
 The finisher runs through `dashboard-checkpoint-finish.ts`, the production `storage finish-shutdown-backup` command
 with keychain writes refused. Every launch and finisher of one command take the clone's lifetime lock on one shared
-port, so a launch waits for an unfinished backup as the installed app does. Each launch except the relaunch's
-predecessor waits for its finisher before the next launch starts, and the clone is kept when a finisher does not finish.
+port, so a launch cannot start while a finisher holds it. Each launch waits for its finisher to exit before the next launch starts, and the clone is kept when a finisher does not finish.
 
 ## Idle dashboard benchmark
 
