@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { HeapBreakdown } from "./dashboard-checkpoint-heap.js";
 import type { DayStreamTiming, ScreenRead } from "./dashboard-checkpoint-screens.js";
 import type { CheckpointProbe } from "./dashboard-checkpoint-serve.js";
 import { percentiles } from "./logs-window-samples.js";
@@ -134,6 +135,11 @@ export function inclusiveList(title: string, functions: readonly InclusiveFuncti
 }
 
 const MiB = 1024 * 1024;
+const outsideHeaps = (heap: HeapBreakdown) => heap.rssBytes - heap.heapTotalBytes - workerHeaps(heap);
+const workerHeaps = (heap: HeapBreakdown) => heap.workers.reduce((sum, worker) => sum + worker.heapTotalBytes, 0);
+const heapMoments: readonly (readonly [string, (launch: CheckpointLaunch) => HeapBreakdown])[] = [
+  ["at ready", launch => launch.probe.heapReady], ["at peak RSS", launch => launch.probe.heapPeak],
+];
 const longest = (entries: readonly { ms: number }[]) => Math.max(0, ...entries.map(entry => entry.ms));
 
 export function checkpointMeasures(launches: readonly CheckpointLaunch[], screens: readonly string[]): CheckpointMeasure[] {
@@ -157,6 +163,11 @@ export function checkpointMeasures(launches: readonly CheckpointLaunch[], screen
     { name: "Longest browser long task", unit: "ms", samples: each(launch => longest(launch.longTasks)), target: { p: "max", limit: 50 } },
     { name: "Backend RSS at ready", unit: "MiB", samples: each(launch => launch.probe.rssReadyBytes / MiB) },
     { name: "Backend RSS added, ready to quit (peak)", unit: "MiB", samples: each(launch => (launch.probe.rssPeakBytes - launch.probe.rssReadyBytes) / MiB) },
+    ...heapMoments.flatMap<CheckpointMeasure>(([at, heap]) => [
+      { name: `Backend main heap committed ${at}`, unit: "MiB", samples: each(launch => heap(launch).heapTotalBytes / MiB) },
+      { name: `Backend worker heaps committed ${at}`, unit: "MiB", samples: each(launch => workerHeaps(heap(launch)) / MiB) },
+      { name: `Backend RSS outside V8 heaps ${at}`, unit: "MiB", samples: each(launch => outsideHeaps(heap(launch)) / MiB) },
+    ]),
     { name: "Quit time", unit: "ms", samples: each(launch => launch.probe.quitMs), target: { p: "p95", limit: 10_000 } },
     { name: "Quit to verified backup (detached finisher)", unit: "ms", samples: each(launch => launch.finisherMs) },
   ];
@@ -173,10 +184,12 @@ export function backendWindows(launch: CheckpointLaunch): { title: string; fromE
   ];
 }
 
+const ownCode = (checkout: string) => (url: string) => url.startsWith(`file://${checkout}/`) && !url.includes("/node_modules/");
+
 export function backendAttribution(launch: CheckpointLaunch, profile: SampledProfile, checkout: string): string {
   const start = launch.probe.profileStartEpochMs;
   if (start === undefined) throw new Error("checkpoint-profile-start-missing");
-  const own = (url: string) => url.startsWith(`file://${checkout}/`) && !url.includes("/node_modules/");
+  const own = ownCode(checkout);
   return backendWindows(launch).map(({ title, fromEpochMs, toEpochMs }) => inclusiveList(`${title}: backend main thread, own code`, topInclusive(profile, {
     checkout, own, window: { fromUs: profile.startUs + (fromEpochMs - start) * 1000, toUs: profile.startUs + (toEpochMs - start) * 1000 },
   }))).join("\n\n");
@@ -198,4 +211,41 @@ export function laneAttribution(launch: CheckpointLaunch, lane: { name: string; 
   return [`Read lane ${name} started ${(laneStartEpochMs - launch.probe.readyEpochMs).toFixed(0)} ms after backend ready and ${(queue.startEpochMs - laneStartEpochMs).toFixed(0)} ms before the window load.`,
     ...sections.map(({ title, fromUs, toUs }) => inclusiveList(`Read lane ${name}, ${title} (${((toUs - fromUs) / 1000).toFixed(0)} ms)`,
       topInclusive(profile, { checkout, window: { fromUs, toUs }, limit: 14 })))].join("\n\n");
+}
+
+type HeapNode = { callFrame: CallFrame; selfSize: number; children: HeapNode[] };
+const HeapNodeSchema: z.ZodType<HeapNode> = z.lazy(() => z.object({ callFrame: CallFrameSchema, selfSize: z.number(), children: z.array(HeapNodeSchema) }));
+const HeapProfileSchema = z.object({ head: HeapNodeSchema });
+const mib = (value: number) => `${(value / MiB).toFixed(1)} MiB`;
+
+export function heapSites(value: unknown, checkout: string, limit = 6) {
+  const own = ownCode(checkout), inclusive = new Map<string, number>(), self = new Map<string, number>();
+  let totalBytes = 0;
+  const visit = (node: HeapNode, stack: readonly string[]): void => {
+    const label = frameLabel(node.callFrame, checkout);
+    const next = label !== undefined && own(node.callFrame.url) && !stack.includes(label) ? [...stack, label] : stack;
+    totalBytes += node.selfSize;
+    self.set(label ?? "(root)", (self.get(label ?? "(root)") ?? 0) + node.selfSize);
+    for (const entry of next) inclusive.set(entry, (inclusive.get(entry) ?? 0) + node.selfSize);
+    for (const child of node.children) visit(child, next);
+  };
+  visit(HeapProfileSchema.parse(value).head, []);
+  const top = (sizes: Map<string, number>) => [...sizes].filter(entry => entry[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, limit)
+    .map(([name, size]) => `- ${mib(size)} \`${name}\``);
+  return { totalBytes, inclusive: top(inclusive), self: top(self) };
+}
+
+export function heapBreakdownList(title: string, heap: HeapBreakdown): string {
+  return [`**${title}: RSS ${mib(heap.rssBytes)}**`,
+    `- main thread: heap ${mib(heap.heapUsedBytes)} used of ${mib(heap.heapTotalBytes)} committed, external ${mib(heap.externalBytes)}, of which array buffers ${mib(heap.arrayBuffersBytes)}`,
+    ...heap.workers.map(worker => `- ${worker.name}: heap ${mib(worker.heapUsedBytes)} used of ${mib(worker.heapTotalBytes)} committed, external ${mib(worker.externalBytes)}`),
+    `- outside the V8 heaps: ${mib(outsideHeaps(heap))}`].join("\n");
+}
+
+export function heapAttribution(profiles: readonly { moment: string; thread: string; profile: unknown }[], checkout: string): string {
+  return profiles.map(({ moment, thread, profile }) => {
+    const sites = heapSites(profile, checkout);
+    return [`**Live heap at ${moment}, ${thread}: ${mib(sites.totalBytes)} sampled**`, "Own code, inclusive:", ...sites.inclusive,
+      "Allocating function, self:", ...sites.self].join("\n");
+  }).join("\n\n");
 }
