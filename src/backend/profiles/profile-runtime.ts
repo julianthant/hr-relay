@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { CredentialStore } from "../../models/config/credential-store.js";
 import type { HostConfigFacts } from "../../models/config/host-display.js";
-import type { DebugEvent } from "../../models/events/timeline.js";
 import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
 import type { ProfileBusyCounts } from "../../models/profiles/public-profile.js";
 import { runClaim } from "../../models/run/record.js";
@@ -15,7 +14,7 @@ import { createChatGptAccountService } from "../accounts/chatgpt-account-service
 import { resolveConfigWithProvenance } from "../app/config/resolve.js";
 import { requireLifecycleApplied, RunRecordService } from "../runs/lifecycle/run-record-service.js";
 import { reconcileExitedWorker } from "../runs/lifecycle/startup-crash-recovery.js";
-import { activeSettingsConfig, activeSettingsRuntimeIdentity, createCredentialSecretSource, readAdmittedProfileIdentity, readBootSettings, type createSettingsRuntimeReader } from "../runtime/settings/settings-runtime.js";
+import { activeSettingsConfig, activeSettingsRuntimeIdentity, createCredentialSecretSource, readAdmittedProfileIdentity, readBootSettings } from "../runtime/settings/settings-runtime.js";
 import { requireStoppedPool, type WorkerPool } from "../runtime/workers/worker-pool.js";
 import { requireRuntimeAdmission } from "../storage/admission/admission-identity.js";
 import type { RuntimeAdmission } from "../storage/admission/admission.js";
@@ -27,25 +26,11 @@ import { RuntimeCustodyUncertainError, startupStandingForProfile } from "../stor
 import { hasUnprovedSourceClosure } from "../storage/source-closure.js";
 import { AuthorityDatabase } from "../storage/sqlite/authority-database.js";
 import { AuthorityWriterBusyError } from "../storage/sqlite/authority-errors.js";
-import type { SlowOperationHook } from "../storage/sqlite/authority-repositories.js";
 import type { ProfileOnboardingDuoProvider } from "./onboarding-duo.js";
 import { ProfileSessionRefusedError } from "./profile-errors.js";
 import { activeCustodyCounts, createProfileRuntimeLogout, custodyHoldsReason, profileResourceCustodyHolds } from "./profile-runtime-logout.js";
 import { createProfileSession } from "./profile-session.js";
-
-type SlowOperationEvents = Readonly<{
-  hook: SlowOperationHook;
-  attach: (debugEvents: { emit(input: Omit<DebugEvent, "build" | "pid" | "pinned">): unknown }) => void;
-}>;
-
-interface ProfileStorageDependencies {
-  readonly assertProfileBrowserRoot: (admission: RuntimeAdmission, path: string) => void;
-  readonly composeProfileSettings: (input: Parameters<typeof createSettingsRuntimeReader>[0] & {
-    readonly database: Pick<AuthorityDatabase, "withAuthorityReadSnapshot" | "authority">;
-  }) => { read(): ReturnType<ReturnType<typeof createSettingsRuntimeReader>["read"]> };
-  readonly createSlowOperationEvents: (category: "http", clock: Clock) => SlowOperationEvents;
-  readonly attachStorageSlowOperations: (events: SlowOperationEvents, database: AuthorityDatabase, clock: Clock, stateRoot: string) => void;
-}
+import { openSelectedAuthority, prepareSelectedContext, selectedAuthorityOptions, type OpenedSelectedAuthority, type ProfileStorageDependencies } from "./selected-context-preparation.js";
 
 interface ProfileRuntimeDependencies extends ProfileStorageDependencies {
   readonly composeProfileClosureInventory: (input: Readonly<{
@@ -209,7 +194,7 @@ export function composeSelectedProfileStorage({ assertProfileBrowserRoot, compos
   hostFacts: HostConfigFacts;
   clock: Clock;
   assertOrdinaryOwner?: () => void;
-  deferSlowOperations?: boolean;
+  deferSlowOperations?: boolean; opened?: OpenedSelectedAuthority;
 }>) {
   const admission = requireRuntimeAdmission(input.admission);
   const machine = requireRuntimeAdmission(input.machineAdmission);
@@ -230,10 +215,9 @@ export function composeSelectedProfileStorage({ assertProfileBrowserRoot, compos
     assertProfileBrowserRoot(admission, resolved.config.paths.browserProfileRoot);
     return resolved;
   };
-  const slowOperations = createSlowOperationEvents("http", input.clock);
-  const database = AuthorityDatabase.open(admission, {
-    path: join(stateRoot, "state.db"), busyTimeoutMs: 5000, migrationOwner: "selected-profile-runtime",
-  }, input.clock, undefined, undefined, undefined, input.credentials, slowOperations.hook);
+  const slowOperations = input.opened?.slowOperations ?? createSlowOperationEvents("http", input.clock);
+  const database = input.opened?.database
+    ?? AuthorityDatabase.open(admission, selectedAuthorityOptions(stateRoot), input.clock, undefined, undefined, undefined, input.credentials, slowOperations.hook);
   if (input.deferSlowOperations !== true) attachStorageSlowOperations(slowOperations, database, input.clock, stateRoot);
   const sessionBackups = createSessionBackups({ admission, database, clock: input.clock, directory: join(stateRoot, "backups", "authority") });
   try {
@@ -289,6 +273,7 @@ export interface ProfileRuntimeStorage {
   assertMachineOwner(admission: RuntimeAdmission): void;
   assertCurrent(token: string): void;
   selectedContext(token: string): Context;
+  prepareSelectedContext(token: string): Promise<Context>;
 }
 
 export interface ProfileRuntimeActivity {
@@ -317,7 +302,7 @@ type LogoutClosure = { epoch: number; source: ReturnType<AuthorityDatabase["logo
   custody: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>;
   operationId?: string; busy?: ProfileBusyCounts | false; stopped?: Awaited<ReturnType<AuthorityDatabase["logout"]["settlePendingLogout"]>> };
 export type Owned = { commandActivities?: Set<ProfileCommandActivity>; logoutDrain?: LogoutDrain; logout?: LogoutClosure; supervision: Supervision; admission: RuntimeAdmission; credentials: CredentialStore; context?: Context; activity?: ReturnType<typeof composeProfileActivity>;
-  inventory?: ReturnType<ProfileRuntimeDependencies["composeProfileClosureInventory"]>; preparation?: Preparation; state: "open" | "closing" | "closed" };
+  inventory?: ReturnType<ProfileRuntimeDependencies["composeProfileClosureInventory"]>; preparation?: Preparation; contextOpening?: Promise<Context>; state: "open" | "closing" | "closed" };
 
 export function composeProfileRuntime(dependencies: ProfileRuntimeDependencies, input: Readonly<{
   admission: RuntimeAdmission; hostFacts: HostConfigFacts; clock: Clock;
@@ -332,20 +317,25 @@ export function composeProfileRuntime(dependencies: ProfileRuntimeDependencies, 
       clock: input.clock, supervisor: entry.supervision.state === "bound" ? entry.supervision.owner : entry.supervision,
       lifecycle: new RunRecordService({ database: context.database, clock: input.clock, ids: { uuid: randomUUID }, publishQueued: () => { throw new Error("profile custody cannot enqueue runs"); } }) });
   };
-  const contextFor = (expected?: RuntimeAdmission): Context => {
+  const selectedEntry = (expected?: RuntimeAdmission) => {
     const selected = captureSelectedProfileStorage(machine), entry = resources.get(selected.profileId)?.ordinary;
     if (entry === undefined || expected !== undefined && expected !== entry.admission) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
-    if (entry.state !== "open" || entry.preparation !== undefined || session.duoReenrolCommitHeld(selected.profileId)) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
-    if (entry.context === undefined) {
-      const created = composeSelectedProfileStorage(dependencies, { machineAdmission: machine, admission: entry.admission, credentials: entry.credentials,
-        hostFacts: input.hostFacts, clock: input.clock, deferSlowOperations: true, assertOrdinaryOwner: () => {
-          if (entry.state !== "open" || session.duoReenrolCommitHeld(selected.profileId)) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
-        } });
-      entry.context = created;
-      (entry.commandActivities ??= new Set()).add({ hasUnquiescedWork: () => created.sessionBackups.hasUnquiescedWork(),
-        requestCancellation: () => { created.sessionBackups.requestCancellation(); }, awaitCancellation: () => created.sessionBackups.awaitCancellation() });
-    }
-    return entry.context;
+    if (entry.state !== "open" || entry.preparation !== undefined || entry.contextOpening !== undefined || session.duoReenrolCommitHeld(selected.profileId)) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+    return { entry, profileId: selected.profileId };
+  };
+  const createContext = (entry: Owned, profileId: string, opened?: OpenedSelectedAuthority): Context => {
+    const created = composeSelectedProfileStorage(dependencies, { machineAdmission: machine, admission: entry.admission, credentials: entry.credentials,
+      hostFacts: input.hostFacts, clock: input.clock, deferSlowOperations: true, opened, assertOrdinaryOwner: () => {
+        if (entry.state !== "open" || session.duoReenrolCommitHeld(profileId)) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+      } });
+    entry.context = created;
+    (entry.commandActivities ??= new Set()).add({ hasUnquiescedWork: () => created.sessionBackups.hasUnquiescedWork(),
+      requestCancellation: () => { created.sessionBackups.requestCancellation(); }, awaitCancellation: () => created.sessionBackups.awaitCancellation() });
+    return created;
+  };
+  const contextFor = (expected?: RuntimeAdmission): Context => {
+    const { entry, profileId } = selectedEntry(expected);
+    return entry.context ?? createContext(entry, profileId);
   };
   const initializeOwners = (profileId: string, expected: RuntimeAdmission): Owned => {
     const context = contextFor(expected), entry = resources.get(profileId)?.ordinary;
@@ -417,6 +407,12 @@ export function composeProfileRuntime(dependencies: ProfileRuntimeDependencies, 
     assertMachineOwner(admission: RuntimeAdmission): void { if (admission !== machine) throw new Error("profile-machine-owner-mismatch"); machine.assertLive(); },
     assertCurrent,
     selectedContext(token: string): Context { assertCurrent(token); return contextFor(); },
+    prepareSelectedContext(token: string): Promise<Context> {
+      assertCurrent(token);
+      const { entry, profileId } = selectedEntry();
+      return prepareSelectedContext(entry, () => openSelectedAuthority({ admission: entry.admission, credentials: entry.credentials, clock: input.clock,
+        createSlowOperationEvents: dependencies.createSlowOperationEvents }), opened => createContext(entry, profileId, opened));
+    },
   });
   const activity = Object.freeze<ProfileRuntimeActivity>({
     registerCommandActivity(token: string, activity: ProfileCommandActivity): void {

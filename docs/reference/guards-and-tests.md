@@ -243,7 +243,7 @@ The result is strict JSON (`pcResultSchema` in `scripts/test/pc.ts`):
 }
 ```
 
-`error` is the first reported error in the file's task tree, including nested suites and tests, with checkout and temp paths replaced by `<root>` and `<tmp>`. `fingerprint` hashes the message without its stack, temp names, identifiers and numbers, so one cause keeps one value across runs and files. The runner requires exactly one result per selected file and clears any old result before validating the request.
+`error` is the first reported error in the file's task tree, including nested suites and tests, with checkout and temp paths replaced by `<root>` and `<tmp>`. `fingerprint` hashes the message without its stack, temp names, identifiers and numbers, so one cause keeps one value across runs and files. The runner requires exactly one result per selected file and clears any old result before validating the request. A Vitest unhandled error that names a file makes that file red with the error. Vitest names the file in a crashed worker's `while running test file` cause or in the error's `VITEST_TEST_PATH`. An unhandled error that names no file, or a file Vitest left unfinished, gives exit 2 with the errors on stderr.
 
 ### CI scheduling
 

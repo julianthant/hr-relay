@@ -9,6 +9,12 @@ first operator action:
 - The exact-image startup receipt replaces a repeated inspection only for the same image, build,
   schema and operation versions. A changed image, a different build or an unreadable receipt runs
   the full inspection.
+- The evidence-schema inspection is skipped only when the receipt carries an evidence-plan claim
+  for the same descriptor set. The claim fingerprints its own inputs: the schema version and the
+  rows of the run, write-intent, result, gate, delegation, checkpoint and upgrade-journal tables.
+  The quit-time receipt carries the claim only when the quit image's inputs match that
+  fingerprint. Any other change to those inputs leaves the claim out, and the next start runs the
+  inspection.
 - Startup crash recovery skips the browser-closure probe and the recovery open only when the
   receipt-proved image holds no claimed run, no unclaimed queued run enqueued on an earlier local
   day and no held lease, and every browser root is recorded closed without native custody. Each

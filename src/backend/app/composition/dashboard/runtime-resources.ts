@@ -132,8 +132,8 @@ export async function prepareDashboardRuntime(input: DashboardComposeInput, star
       throw new RuntimeCustodyUncertainError([new Error("dashboard authority closure is unproved")]);
     }
   });
-  const context = (() => {
-    try { return profile.runtime.storage.selectedContext(profile.token); }
+  const context = await (async () => {
+    try { return await profile.runtime.storage.prepareSelectedContext(profile.token); }
     catch (error) { if (error instanceof RuntimeCustodyUncertainError) databaseClosed = false; throw error; }
   })();
   const { database, admission, account: chatGptAccount } = context;
@@ -180,7 +180,7 @@ export async function prepareDashboardRuntime(input: DashboardComposeInput, star
   await yieldToTimersAndRequests();
   const statePath = join(stateRoot, "state.db");
   admission.checks.assertAuthorityDatabase(statePath);
-  database.history.dashboardHistory();
+  await database.history.prepareDashboardHistory();
   await yieldToTimersAndRequests();
   const logWriter = startLogWriter({ statePath, root: stateRoot, onFault: () => {
     try { appendEmergencyFault({ stateRoot, build: appVersion, now: clock.now(),

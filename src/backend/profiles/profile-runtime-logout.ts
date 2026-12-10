@@ -55,6 +55,20 @@ export function custodyHoldsReason(holds: ProfileBusyCounts): string {
 
 const pendingLogoutServices = Object.freeze({ browserClosure: profileBrowserClosure, recover: reconcileStoppedLogout });
 
+async function settleContextOpenings(resources: ProfileRuntimeLogoutDependencies["resources"]): Promise<void> {
+  for (const { ordinary } of resources.values()) {
+    const opening = ordinary?.contextOpening;
+    if (ordinary === undefined || opening === undefined) continue;
+    if (ordinary.state === "open") ordinary.state = "closing";
+    try { await opening; }
+    catch (error) { if (error instanceof RuntimeCustodyUncertainError) throw error; }
+  }
+}
+
+function assertNoContextOpening(entry: Owned | undefined): void {
+  if (entry?.contextOpening !== undefined) throw new RuntimeCustodyUncertainError([new Error("profile-account-closure-unproved")]);
+}
+
 function createClosurePreparation({ machine, resources, clock, initializeOwners, getSession }: Pick<ProfileRuntimeLogoutDependencies,
   "machine" | "resources" | "clock" | "initializeOwners" | "getSession">) {
   const completedLogouts = new Map<string, Readonly<{ profileId: string; epoch: number }>>();
@@ -215,6 +229,7 @@ function createClosurePreparation({ machine, resources, clock, initializeOwners,
       }
       try { await getSession().closeOnboarding(); }
       catch (error) { throw new RuntimeCustodyUncertainError([error]); }
+      await settleContextOpenings(resources);
       for (const [profileId, entry] of resources) {
         const ordinary = entry.ordinary;
         if (ordinary?.context === undefined || ordinary.state === "closed") continue;
@@ -363,6 +378,7 @@ export function createProfileRuntimeLogout(dependencies: ProfileRuntimeLogoutDep
         return;
       }
       const entry = resource?.ordinary;
+      assertNoContextOpening(entry);
       if (entry === undefined || entry.admission !== admission) {
         if (entry?.context !== undefined && entry.state !== "closed") throw new RuntimeCustodyUncertainError([new Error("profile-resource-owner-mismatch")]);
         return;

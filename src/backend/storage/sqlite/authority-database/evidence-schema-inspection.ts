@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { RunResultRecordSchema } from "../../../../models/run/result.js";
 import type { EvidenceSchemaConversion } from "../../../../models/storage/evidence-schema-admission.js";
@@ -9,6 +10,7 @@ import { DelegationManifestSchema } from "../../../../rules/workflow/dependencie
 import { WriteIntentRecordSchema } from "../../../../rules/write-safety/write-safety.js";
 import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
+import { readIntPragma } from "../authority-connection.js";
 import { inspectNativeAuthority } from "../authority-inspection.js";
 import { verifiedEvidenceSchemaRecords } from "../authority-upgrades.js";
 import { collectEvidenceSchemaAdmissions } from "../evidence-schema-upgrade.js";
@@ -18,6 +20,31 @@ import { runRecordFromRow } from "../run-record-row.js";
 
 type ReadDatabase = Parameters<Parameters<typeof withAuthorityDatabaseReadOnly>[2]>[0];
 type ProvedPlans = Readonly<{ proved(database: ReadDatabase, descriptors: string): boolean; note(database: ReadDatabase, descriptors: string): void }>;
+
+const EVIDENCE_PLAN_INPUTS = [
+  "SELECT * FROM runs ORDER BY rowid",
+  "SELECT * FROM write_intents ORDER BY rowid",
+  "SELECT * FROM run_results ORDER BY rowid",
+  "SELECT * FROM gate_results ORDER BY rowid",
+  "SELECT * FROM run_delegations ORDER BY rowid",
+  "SELECT * FROM run_checkpoints ORDER BY rowid",
+  "SELECT * FROM database_upgrades ORDER BY rowid",
+] as const;
+
+function inputValue(value: unknown): unknown {
+  return value instanceof Uint8Array ? { bytes: createHash("sha256").update(value).digest("hex") } : value;
+}
+
+export function evidencePlanInputs(database: ReadDatabase): string {
+  const digest = createHash("sha256").update(canonicalJsonStringify(readIntPragma(database, "user_version")));
+  for (const query of EVIDENCE_PLAN_INPUTS) {
+    digest.update(canonicalJsonStringify(query));
+    for (const row of database.prepare(query).iterate()) {
+      digest.update(canonicalJsonStringify(Object.fromEntries(Object.entries(row).map(([key, value]) => [key, inputValue(value)]))));
+    }
+  }
+  return digest.digest("hex");
+}
 
 export function inspectEvidenceSchemaUpgrade(admission: RuntimeAdmission, descriptors: readonly AnyWorkflowDescriptor[], plans?: ProvedPlans) {
   admission.upgrade.assertStoppedProtectedSettingsUpgrade();
