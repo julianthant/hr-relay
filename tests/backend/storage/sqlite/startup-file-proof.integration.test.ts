@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, openSync, closeSync, rmSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync, backup } from "node:sqlite";
@@ -48,6 +48,19 @@ it("matches both digests for an online backup copy of unchanged content at a dif
   assert.equal(copy.file, original.file);
   assert.equal(copy.image, original.image);
   assert.notEqual(copy.identity, original.identity);
+});
+
+it("matches both digests for the same content last written by a different SQLite library version", () => {
+  const { directory, path } = sourceDatabase();
+  const olderPath = join(directory, "older.db");
+  copyFileSync(path, olderPath);
+  const version = Buffer.alloc(4);
+  version.writeUInt32BE(3_045_001);
+  const descriptor = openSync(olderPath, "r+");
+  try { writeSync(descriptor, version, 0, 4, 96); } finally { closeSync(descriptor); }
+  const current = digests(path), older = digests(olderPath);
+  assert.equal(older.file, current.file);
+  assert.equal(older.image, current.image);
 });
 
 it.each([

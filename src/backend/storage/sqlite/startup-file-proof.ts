@@ -45,7 +45,7 @@ function digest(fd, size, normalize) {
     requireMatch(count > 0);
     if (normalize && pos === 0) {
       requireMatch(count >= 100);
-      chunk.fill(0, 24, 28); chunk.fill(0, 40, 44); chunk.fill(0, 92, 96);
+      chunk.fill(0, 24, 28); chunk.fill(0, 40, 44); chunk.fill(0, 92, 100);
     }
     hash.update(chunk.subarray(0, count));
     pos += count;

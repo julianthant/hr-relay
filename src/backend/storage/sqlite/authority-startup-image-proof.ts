@@ -23,7 +23,7 @@ export function observeReadonlyStartupFile(database: DatabaseSync, path: string)
 
 type ImageDigest = { state: "observed"; digest: string } | { state: "unavailable" };
 const STARTUP_IMAGE_LIMIT_BYTES = 256 * 1024 * 1024;
-const BACKUP_REWRITTEN_HEADER_FIELDS = [[24, 28], [40, 44], [92, 96]] as const;
+const NORMALIZED_HEADER_FIELDS = [[24, 28], [40, 44], [92, 100]] as const;
 
 function startupCopy(database: DatabaseSync): object | undefined {
   return database.isTransaction ? readonlyAuthorityImage(database)?.copy : undefined;
@@ -34,7 +34,7 @@ function serializedImage(database: DatabaseSync): ReturnType<DatabaseSync["seria
   const size = z.strictObject({ page_size: z.number().int().positive() }).parse(database.prepare("PRAGMA page_size").get()).page_size;
   if (pages * size > STARTUP_IMAGE_LIMIT_BYTES) return undefined;
   const image = database.serialize();
-  for (const [from, to] of BACKUP_REWRITTEN_HEADER_FIELDS) image.fill(0, from, to);
+  for (const [from, to] of NORMALIZED_HEADER_FIELDS) image.fill(0, from, to);
   return image;
 }
 

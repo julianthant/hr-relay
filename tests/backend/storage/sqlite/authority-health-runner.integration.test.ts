@@ -91,7 +91,7 @@ const writeCredentials = createCredentialDoctorWriter(COMMAND_ID, WRITE_ID);
 const CONTEXT = { signal: new AbortController().signal, timeoutMs: 10_000, deadlineMonotonicMs: 10_000, redaction: "presence-only" as const };
 
 function headerFreeDigest(image: Uint8Array) {
-  return hash("sha256", Buffer.from(image).fill(0, 24, 28).fill(0, 40, 44).fill(0, 92, 96));
+  return hash("sha256", Buffer.from(image).fill(0, 24, 28).fill(0, 40, 44).fill(0, 92, 100));
 }
 
 function writeOwnerImage(f: Awaited<ReturnType<typeof fixture>>) {
