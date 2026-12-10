@@ -27,12 +27,17 @@ import { boundProfileCredentials, createBoundProfileFixture } from "../../../sup
 import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { unexpectedWorkbookSync } from "../../../support/helpers/backend/workbook-sync.js";
 
+type ReadinessObserver = { table(name: string): void; row(row: Record<string, unknown>): string };
 const readinessCeiling = vi.hoisted(() => ({ exceeded: false }));
-vi.mock("../../../../src/backend/storage/sqlite/authority-readiness-rows.js", async importOriginal => {
-  const actual = await importOriginal<typeof import("../../../../src/backend/storage/sqlite/authority-readiness-rows.js")>();
-  return { ...actual, captureStartupRows: (...args: Parameters<typeof actual.captureStartupRows>) => {
-    const captured = actual.captureStartupRows(...args);
-    return readinessCeiling.exceeded ? { result: captured.result, rows: undefined } : captured;
+vi.mock("../../../../src/backend/storage/sqlite/authority-inspection.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../../../src/backend/storage/sqlite/authority-inspection.js")>();
+  return { ...actual, authorityContentFingerprint: (database: DatabaseSync, excluded?: string, observer?: ReadinessObserver) => {
+    if (observer === undefined) return actual.authorityContentFingerprint(database, excluded);
+    actual.authorityContentFingerprint(database, undefined, observer);
+    if (!readinessCeiling.exceeded) return undefined;
+    observer.table("runs");
+    for (let id = 0; id <= 250_000; id += 1) observer.row({ id });
+    return undefined;
   } };
 });
 
