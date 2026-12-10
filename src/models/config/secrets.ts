@@ -3,7 +3,7 @@ import { RuntimeProfileSchema } from "./define-runtime-isolation.js";
 import { ProfileIdentitySchema } from "../profiles/profile-identity.js";
 import { MIGRATED_SETTINGS_ENVIRONMENT_KEYS, RETIRED_PROTECTED_SETTINGS_ENVIRONMENT_KEYS, RETIRED_TEST_TARGET_ENVIRONMENT_KEYS } from "./catalog.js";
 import { ProtectedStoreRecordSchema, type ProtectedStoreRecord } from "./protected-settings.js";
-import { establishHostPrimaryDisplay, hostPrimaryDisplayEnvironment, type HostDisplayProbe } from "./host-display.js";
+import { establishHostPrimaryDisplay, establishHostPrimaryDisplayAsync, hostPrimaryDisplayEnvironment, type HostDisplayProbe, type HostPrimaryDisplayObservation } from "./host-display.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
 import { EnvironmentSecretNameSchema, SecretNameSchema, type SecretName } from "./secret-names.js";
 import { DataClassificationSchema } from "../../rules/redaction/redaction-policy.js";
@@ -47,7 +47,6 @@ export const SecretAvailabilitySchema = z.discriminatedUnion("state", [
 ]);
 export type SecretAvailability = z.infer<typeof SecretAvailabilitySchema>;
 
-/** Every accessor invocation calls this source; no protected value is cached or published. */
 export const ProtectedSecretSourceSchema = z.strictObject({
   read: z.function({ input: [], output: z.unknown() }),
 });
@@ -98,7 +97,6 @@ function migratedEnvironmentRefusal(key: string): SecretSourceError {
   );
 }
 
-/** Refuse migrated names by key membership only; no value is ever inspected. */
 export function assertNoMigratedEnvironmentKeys(
   env: NodeJS.ProcessEnv = process.env,
 ): void {
@@ -106,7 +104,6 @@ export function assertNoMigratedEnvironmentKeys(
   if (migrated !== undefined) throw migratedEnvironmentRefusal(migrated);
 }
 
-/** Test-target environment names refuse before secret access; values belong in the ignored private config. */
 const RETIRED_TEST_TARGET_ENVIRONMENT_KEY_SET: ReadonlySet<string> = new Set(RETIRED_TEST_TARGET_ENVIRONMENT_KEYS);
 export function retiredTestTargetEnvironmentRefusal(key: string): string {
   return `retired test-target environment key ${key} is refused; test-target inputs live in config/test-data.local.json, so remove it`;
@@ -129,7 +126,6 @@ function readProtectedStore(
   }
 }
 
-/** Value-free revision for invalidating observations after a protected-settings edit. */
 export function protectedSecretRevision(source: ProtectedSecretSource): number {
   return readProtectedStore("protected-settings", source).revision;
 }
@@ -173,12 +169,16 @@ export function optionalSecret(
   return resolveSecretValue(name, source);
 }
 
-/** The production resolution environment: the ONE sanctioned environment, after the host's primary display has been established in it. */
 export function hostAwareResolutionEnvironment(
   probe: HostDisplayProbe,
   env: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
   establishHostPrimaryDisplay(probe, env);
+  return env;
+}
+
+export async function hostAwareResolutionEnvironmentAsync(probe: () => Promise<HostPrimaryDisplayObservation>, env: NodeJS.ProcessEnv = process.env): Promise<NodeJS.ProcessEnv> {
+  await establishHostPrimaryDisplayAsync(probe, env);
   return env;
 }
 
@@ -208,7 +208,6 @@ export function validateBootSecrets(
   if (unresolved.length > 0) throw new SecretMissingError(`unresolved boot secrets: ${unresolved.join(", ")}`);
 }
 
-/** Closed worker bootstrap: OS lookup/home/temp/locale mechanics plus the display channel; NODE_OPTIONS and arbitrary parent bindings are not process mechanics. */
 export const WORKER_PROCESS_MECHANIC_KEYS = Object.freeze(["PATH", "HOME", "TMPDIR", "TMP", "TEMP", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "LANG", "LC_ALL", "TZ"] as const);
 
 export function windowsSystemRoot(): string | undefined {

@@ -5,19 +5,19 @@ import { pathToFileURL } from "node:url";
 import { build, type Plugin } from "esbuild";
 import { BACKEND_BUILD_DIR, BACKEND_ENTRIES } from "../../src/backend/app/host/backend-entry.js";
 import { packagedFastDuoDigests } from "../../src/backend/runtime/browser/fast-duo-extension.js";
+import { BUILD_ID_MANIFEST, bundleBuildManifest } from "../../src/backend/runtime/build-id.js";
 import { prepareWindowsObserverPolicy } from "./windows-observer-policy.js";
 import { Server } from "node:net";
 import { z } from "zod";
+import type { AnyWorkflowDefinition } from "../../src/workflow-kit/workflow-definition.js";
 import { bindLauncherLock, closeServer, holdsLauncherBind, profileLauncherPort } from "../dev/launcher-bind.js";
 import { currentGeneration, GENERATION_NAME, pinnedGenerations, pointedGeneration, withOutputLock, writePin } from "./output-lock.js";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 const COMPILE_CACHE = join(ROOT, "node_modules", ".cache", "relay", "compile-cache");
 const SOURCE_META = /import\.meta\.(?:(url)\b|(dirname)\b|resolve\(\s*(["'])(\.{1,2}\/[^"']+)\3\s*\))/gu;
-// Only a package resolve stays on the bundle's own import.meta: it finds the same node_modules.
 const UNHANDLED_META = /import\.meta(?!\.resolve\(\s*["'][^."'])/u;
 
-/** Bundled modules keep their source location, so repo-relative reads, worker entries and lane identities match a source run. */
 function sourceLocation(outdir: string, patch: SourcePatch, packagedRoot: string | undefined): Plugin {
   return { name: "relay-source-location", setup(builder) {
     builder.onLoad({ filter: /\.ts$/ }, ({ path }) => {
@@ -40,11 +40,9 @@ function sourceLocation(outdir: string, patch: SourcePatch, packagedRoot: string
   } };
 }
 
-// Packaged entries use the bundled browser and must leave the installed resource tree read-only.
 const entryStub = (outdir: string, name: string, packaged: boolean) => [
   ...(packaged ? [
     'process.env.PLAYWRIGHT_BROWSERS_PATH = "0";',
-    // Playwright can detect the physical Apple Silicon host even in an x64 process under Rosetta.
     'process.env.PLAYWRIGHT_HOST_PLATFORM_OVERRIDE = process.arch === "arm64" ? "mac14-arm64" : "mac14";',
   ] : [
     'import { enableCompileCache } from "node:module";',
@@ -54,16 +52,28 @@ const entryStub = (outdir: string, name: string, packaged: boolean) => [
   `await import("./app/${name}.js");`, "",
 ].join("\n");
 
-/** Rewrites one source module, by file URL, before it is bundled. */
+export async function registeredWorkflowFingerprints(
+  registrations?: readonly Readonly<{ definition: AnyWorkflowDefinition; proofs?: readonly Readonly<{ definition: AnyWorkflowDefinition }>[] }>[],
+): Promise<Readonly<Record<string, string>>> {
+  const [{ WORKFLOW_REGISTRATIONS }, { compileWorkflow }] = await Promise.all([
+    import("../../src/workflows/registry.js"), import("../../src/workflow-kit/workflow-definition.js"),
+  ]);
+  const table = new Map<string, string>();
+  for (const { definition } of (registrations ?? WORKFLOW_REGISTRATIONS).flatMap(registration => [registration, ...registration.proofs ?? []])) {
+    const id = String(definition.id);
+    if (table.has(id)) throw new Error(`relay-workflow-fingerprint-duplicate: ${id}`);
+    table.set(id, compileWorkflow(definition).descriptor.contractFingerprint);
+  }
+  return Object.freeze(Object.fromEntries([...table].sort(([left], [right]) => left < right ? -1 : 1)));
+}
+
 export type SourcePatch = (url: string, source: string) => string;
 
-/** A path with every existing ancestor resolved, so a symlink alias of the shared tree cannot pass as a private folder. */
 function physical(path: string): string {
   const missing: string[] = [];
   for (let current = resolve(path); ; current = dirname(current)) {
     try { return join(realpathSync.native(current), ...missing); }
     catch (error) {
-      // A link that resolves nowhere yet is still an alias; only a missing name falls back to its parent.
       if (!(error instanceof Error && "code" in error && error.code === "ENOENT") || lstatSync(current, { throwIfNoEntry: false }) !== undefined || dirname(current) === current) throw new Error("relay-build-output-aliased", { cause: error });
       missing.unshift(basename(current));
     }
@@ -78,13 +88,6 @@ function folderFiles(folder: string): Map<string, Buffer> {
 const STAGING = /^[a-f0-9]{64}\.[a-f0-9-]{36}\.next$/u;
 const POINTER_STAGE = /^current\.[a-f0-9-]{36}\.tmp$/u;
 
-/**
- * Process and thread entries and their shared chunks live under app/, behind compile-cache stubs. Packages stay in node_modules.
- * A build is an immutable generation folder named by the hash of its bytes: it is written in a fresh staging folder, renamed to its name, and published
- * by replacing the `current` pointer file, which names the current and previous generations and is the single atomic switch. A published generation is never written or renamed again.
- * Returns the generation name. `starts` overrides the folder whose entries the bundle starts; its own generation by default.
- * `pins` are processes the generation is pinned for under the lock; `onBlocked` runs once if another build holds the lock.
- */
 async function publishBundles(outdir: string, { entries = BACKEND_ENTRIES, patch = (_url, source) => source, starts, packagedRoot, pins = [], onBlocked }: {
   readonly entries?: Readonly<Record<string, string>>; readonly patch?: SourcePatch; readonly starts?: string;
   readonly packagedRoot?: string;
@@ -94,7 +97,6 @@ async function publishBundles(outdir: string, { entries = BACKEND_ENTRIES, patch
   const target = join(realpathSync.native(dirname(outdir)), basename(outdir));
   if (lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink() === true) throw new Error("relay-build-output-aliased");
   mkdirSync(target, { recursive: true });
-  // Every generation sits at the same depth, so the name it gets from its bytes does not change them.
   const placeholder = join(target, "generation"), bundles = join(placeholder, "app");
   const result = await build({
     absWorkingDir: ROOT,
@@ -103,6 +105,7 @@ async function publishBundles(outdir: string, { entries = BACKEND_ENTRIES, patch
     keepNames: true, minifySyntax: true, logLevel: "warning", write: false,
     define: {
       RELAY_BACKEND_BUNDLE: "true",
+      RELAY_WORKFLOW_FINGERPRINTS: JSON.stringify(await registeredWorkflowFingerprints()),
       ...(packagedRoot === undefined ? {} : {
         RELAY_PACKAGED_FAST_DUO_DIGESTS: JSON.stringify(packagedFastDuoDigests(join(packagedRoot, "fast-duo"))),
       }),
@@ -110,14 +113,15 @@ async function publishBundles(outdir: string, { entries = BACKEND_ENTRIES, patch
     banner: { js: `import { fileURLToPath as __relayFileURLToPath } from "node:url";\nconst RELAY_BUNDLE_ROOT = ${starts === undefined ? '__relayFileURLToPath(new URL("..", import.meta.url))' : JSON.stringify(starts)};` },
     plugins: [sourceLocation(bundles, patch, packagedRoot)],
   });
-  const outputs = new Map<string, Uint8Array>([
+  const bundled = new Map<string, Uint8Array>([
     ...result.outputFiles.map(file => [relative(placeholder, file.path).split(sep).join("/"), file.contents] as const),
     ...Object.keys(entries).map(name => [`${name}.js`, Buffer.from(entryStub(placeholder, name, packagedRoot !== undefined))] as const),
-  ].sort(([left], [right]) => left < right ? -1 : 1));
+  ]);
+  const outputs = new Map<string, Uint8Array>([...bundled, [BUILD_ID_MANIFEST, Buffer.from(bundleBuildManifest(ROOT, bundled))] as const]
+    .sort(([left], [right]) => left < right ? -1 : 1));
   const hash = createHash("sha256");
   for (const [name, contents] of outputs) hash.update(`${name}\0${createHash("sha256").update(contents).digest("hex")}\n`);
   const id = hash.digest("hex"), generation = join(target, id);
-  // Staging through pruning runs under the folder's one build lock, so builds from any profile publish and prune one at a time.
   await withOutputLock(target, () => {
     if (lstatSync(generation, { throwIfNoEntry: false }) === undefined) {
       const staging = join(target, `${id}.${randomUUID()}.next`);
@@ -127,21 +131,17 @@ async function publishBundles(outdir: string, { entries = BACKEND_ENTRIES, patch
       for (const [name, contents] of outputs) writeFileSync(join(staging, name), contents, { flag: "wx" });
       renameSync(staging, generation);
     } else {
-      // An earlier build of the same bytes published it: reuse it.
       const published = lstatSync(generation).isDirectory() ? folderFiles(generation) : new Map<string, Buffer>();
       if (published.size !== outputs.size || ![...outputs].every(([name, contents]) => published.get(name)?.equals(contents) === true)) throw new Error("relay-build-generation-changed: a published generation no longer holds its bytes");
     }
-    // The previous generation is the last distinct one the current one replaced, so an identical rebuild keeps it.
     const replaced = currentGeneration(target);
     const previous = replaced !== undefined && replaced !== generation ? replaced : pointedGeneration(target, "previous");
     if (replaced !== generation) {
-      // Both names in one file and one rename: an interrupted build leaves the earlier pair whole.
       const stage = join(target, `current.${randomUUID()}.tmp`);
       writeFileSync(stage, previous === undefined ? id : `${id}\n${basename(previous)}`, { flag: "wx" });
       renameSync(stage, join(target, "current"));
     }
     if (pins.length > 0) writePin(target, id, pins);
-    // Only what a build of this folder made: interrupted stages, and generations that are neither current, nor the one just replaced, nor pinned by a live process.
     const pinned = pinnedGenerations(target);
     for (const name of readdirSync(target)) {
       const path = join(target, name);
@@ -153,7 +153,6 @@ async function publishBundles(outdir: string, { entries = BACKEND_ENTRIES, patch
   return id;
 }
 
-/** Bundles into a private folder of the caller's own, whose physical path must neither be nor hold nor sit inside the shared dist/backend; only buildRelay builds that, under the profile bind. */
 export async function buildBackend(outdir: string, entries?: Readonly<Record<string, string>>, patch?: SourcePatch, starts?: string,
   packagedRoot?: string): Promise<string> {
   const inside = (parent: string, child: string) => { const path = relative(parent, child); return path === "" || !path.startsWith("..") && !isAbsolute(path); };
@@ -163,16 +162,13 @@ export async function buildBackend(outdir: string, entries?: Readonly<Record<str
 }
 
 export interface RelayBuildOptions {
-  /** The profile bind this process already holds; without it the build takes the bind for itself. */
   readonly bind?: Server;
   readonly lockPort?: number;
   readonly outdir?: string;
-  /** Processes that will run the published generation; it is pinned for them under the build lock, so no later build prunes it while one lives. */
   readonly pins?: readonly number[];
   readonly write?: (message: string) => void;
 }
 
-/** The only build of the shared bundles and the Windows observer policy: it runs only while this process holds the profile lifetime bind, so no start can rebuild under a running Relay. Returns the published generation's name. */
 export async function buildRelay({ bind, lockPort = profileLauncherPort(), outdir = BACKEND_BUILD_DIR, pins = [],
   write = message => { process.stdout.write(`${message}\n`); } }: RelayBuildOptions = {}): Promise<string> {
   if (bind !== undefined && !holdsLauncherBind(bind, lockPort)) throw new Error("relay-build-bind-unproved");
@@ -190,7 +186,6 @@ const BoundBuildSchema = z.strictObject({ type: z.literal("relay-build-bound"), 
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import.meta.filename)) {
   if (process.argv[2] === "bound") {
-    // relay-start.ts's short-lived build: it receives that start's profile bind over IPC, builds under it, and pins the generation for that start.
     process.once("message", (message: unknown, handle: unknown) => {
       const request = BoundBuildSchema.parse(message);
       if (!(handle instanceof Server)) throw new Error("relay-build-bind-unproved");

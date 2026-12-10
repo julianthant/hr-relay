@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { AuthorityCopyInspectionSchema, type AuthorityCopyInspection } from "../recovery-contracts.js";
+import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
+import { RunStateSchema } from "../../../../models/run/record.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
 import type { OfflineMaintenanceOperation } from "../../admission/lifetime-lock.js";
@@ -14,11 +16,13 @@ import { assertPublishedAssistantNumbering, checkInspectionPragmas, expectedNati
 import { inspectionRunReader } from "../authority-run-evidence.js";
 import { readAuthorityUpgradeJournal } from "../authority-upgrades.js";
 import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, OPENABLE_AUTHORITY_SCHEMA_VERSIONS } from "../migrations.js";
-import { readonlyAuthorityImage, withReadonlyAuthoritySnapshot } from "../readonly-authority-snapshot.js";
+import { readonlyAuthorityImage, withAuthorityDatabaseReadOnly, withReadonlyAuthoritySnapshot } from "../readonly-authority-snapshot.js";
 import { requireDatabaseSourcePath } from "../recovery-admission.js";
 import { createRunSearchIndex } from "../run-search-index.js";
-import { hasStartupLogoutContinuation, readStartupReceipt, writeStartupReceipt } from "./registered-person-startup-receipt.js";
-export { issueShutdownStartupReceipt, removeShutdownStartupReceipt } from "./registered-person-startup-receipt.js";
+import { admitStartupReceipt, hasStartupLogoutContinuation, noteStartupEvidencePlan, readStartupReceipt, sealStartupEvidencePlan, startupEvidencePlanProved,
+  startupReceiptAccepted, writeStartupReceipt } from "./registered-person-startup-receipt.js";
+export { issueShutdownStartupReceipt, removeShutdownStartupReceipt, takeShutdownEvidencePlan } from "./registered-person-startup-receipt.js";
+import { evidencePlanInputs } from "./evidence-schema-inspection.js";
 import { captureStartupReadiness, matchesStartupCheckpoint, type StartupInspectionCheckpoint } from "./startup-checkpoints.js";
 
 type StartupCheckpoints = Pick<Map<string, StartupInspectionCheckpoint>, "get" | "set">;
@@ -105,7 +109,7 @@ export function repairMissingRunSearchProjection(admission: RuntimeAdmission, op
 
 function inspectStartupEvidence(database: DatabaseSync, version: number, digest: string | undefined, cached: StartupInspectionCheckpoint | undefined) {
   const inspect = () => cached?.inspection === undefined ? inspectNativeAuthority(database, version) : AuthorityCopyInspectionSchema.parse(cached.inspection);
-  return digest !== undefined && cached?.readinessRows === undefined
+  return digest !== undefined && cached?.inspection === undefined
     ? captureStartupReadiness(database, inspect) : { result: inspect(), rows: cached?.readinessRows };
 }
 
@@ -124,7 +128,7 @@ function reuseStartupReceipt(database: DatabaseSync, owner: Parameters<typeof re
   checkInspectionPragmas(database, false);
   const meta = readMetaRow(database);
   if (receipt.installationId !== meta.installation_id || receipt.profileId !== meta.profile_id || receipt.schemaVersion !== meta.schema_version) return undefined;
-  return receipt;
+  return { inspection: receipt, evidencePlan: result.evidencePlan };
 }
 
 function stoppedStartupNeedsContinuation(database: DatabaseSync, machine: RuntimeAdmission, id: string): boolean {
@@ -137,7 +141,63 @@ function startupReceiptDecision(database: DatabaseSync, { owner, image, cached }
 }) {
   if (owner === undefined || image === undefined || cached !== undefined) return undefined;
   const requiresContinuation = stoppedStartupNeedsContinuation(database, owner.machine, owner.profileId);
-  return { image, requiresContinuation, inspection: requiresContinuation ? undefined : reuseStartupReceipt(database, owner, image) };
+  const reused = requiresContinuation ? undefined : reuseStartupReceipt(database, owner, image);
+  return { image, requiresContinuation, inspection: reused?.inspection, evidencePlan: reused?.evidencePlan };
+}
+
+function inspectedImageDigest(database: DatabaseSync): string | undefined {
+  const image = readonlyAuthorityImage(database), scope = upgradeInspections.getStore();
+  const verified = image === undefined || scope?.active !== true ? undefined : scope.images.get(image.path);
+  return verified?.kind === "snapshot" && verified.marker === image?.marker ? verified.digest : undefined;
+}
+
+export function registeredPersonEvidencePlans(admission: RuntimeAdmission) {
+  const lifetime = admission.lifetime, path = join(admission.stateRoot, "state.db");
+  return {
+    proved(database: DatabaseSync, descriptors: string): boolean {
+      const digest = inspectedImageDigest(database);
+      return digest !== undefined && startupEvidencePlanProved(lifetime, path, digest, descriptors);
+    },
+    note(database: DatabaseSync, descriptors: string): void {
+      const digest = inspectedImageDigest(database);
+      if (digest !== undefined) noteStartupEvidencePlan(lifetime, path, digest, { descriptors, inputs: evidencePlanInputs(database) });
+    },
+  };
+}
+
+const RecoveryRunRowsSchema = z.array(z.strictObject({ state: RunStateSchema,
+  claim_generation: z.number().int().nonnegative(), enqueued_at: z.string().min(1) }));
+
+function runNeedsStartupRecovery(run: z.infer<typeof RecoveryRunRowsSchema>[number], today: string): boolean {
+  if (run.state === "queued") return run.claim_generation === 0 && searchPartitionDay(new Date(run.enqueued_at)) < today;
+  return run.state !== "parked-gate" && run.state !== "parked-write";
+}
+
+function startupRecoveryPending(database: DatabaseSync, today: string): boolean {
+  const runs = RecoveryRunRowsSchema.parse(database.prepare(`SELECT state,claim_generation,enqueued_at FROM runs INDEXED BY runs_nonterminal_idx
+    WHERE state<>'terminal' OR json_extract(lifecycle_json,'$.lifecycle.state') IS NOT 'terminal'`).all());
+  return runs.some(run => runNeedsStartupRecovery(run, today))
+    || database.prepare("SELECT 1 FROM auth_leases WHERE state='held' LIMIT 1").get() !== undefined
+    || database.prepare("SELECT 1 FROM exclusive_session_leases WHERE released_at IS NULL LIMIT 1").get() !== undefined;
+}
+
+export function startupRecoveryIdle(admission: RuntimeAdmission, clock: Clock): boolean {
+  const path = join(admission.stateRoot, "state.db");
+  return withAuthorityDatabaseReadOnly(admission, path, database => {
+    inspectNativeAuthority(database);
+    const digest = inspectedImageDigest(database);
+    return digest !== undefined && startupReceiptAccepted(admission.lifetime, path, digest)
+      && !startupRecoveryPending(database, searchPartitionDay(clock.now()));
+  });
+}
+
+export function sealRegisteredPersonEvidencePlan(machine: RuntimeAdmission, profileId: string, build: string): void {
+  const id = z.uuid().parse(profileId);
+  sealStartupEvidencePlan({ machine, databasePath: registeredPersonPath(machine, id), profileId: id, build });
+}
+
+function acceptedStartupReceipt(receipt: ReturnType<typeof startupReceiptDecision>, digest: string) {
+  return receipt?.inspection === undefined ? undefined : { digest, claim: receipt.evidencePlan, accepted: true as const };
 }
 
 export function inspectRegisteredPersonAtStartup(machine: RuntimeAdmission, profileId: string, loadCheckpoints: () => StartupCheckpoints,
@@ -151,6 +211,7 @@ export function inspectRegisteredPersonAtStartup(machine: RuntimeAdmission, prof
   let checkpoint: (StartupInspectionCheckpoint & { inspection: AuthorityCopyInspection }) | undefined;
   let guarded: ReturnType<typeof readonlyAuthorityImage>;
   let publishReceipt = false;
+  let accepted: ReturnType<typeof acceptedStartupReceipt>;
   const result = withRegisteredPersonSnapshot(machine, path, (database, version) => {
     const image = observeStartupImage(database, version, path);
     const cached = matchesStartupCheckpoint(prior, image?.file, image?.digest) ? prior : undefined;
@@ -164,9 +225,11 @@ export function inspectRegisteredPersonAtStartup(machine: RuntimeAdmission, prof
       checkpoint = { ...image, inspection: AuthorityCopyInspectionSchema.parse(inspection), readinessRows: rows };
       guarded = readonlyAuthorityImage(database);
       publishReceipt = receipt?.requiresContinuation === false && receipt.inspection === undefined;
+      accepted = acceptedStartupReceipt(receipt, image.digest);
     }
     return { ...inspection, requiresContinuation };
   });
+  if (owner !== undefined) admitStartupReceipt(machine.lifetime, path, accepted);
   if (checkpoint !== undefined) {
     if (publishReceipt && owner !== undefined) writeStartupReceipt(owner, checkpoint, checkpoint.inspection);
     checkpoints.set(path, checkpoint);

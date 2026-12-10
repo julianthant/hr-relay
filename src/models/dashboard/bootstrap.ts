@@ -37,11 +37,8 @@ export const ServerClockWireSchema = z.strictObject({
   zone: ActivityTimeZoneSchema,
 });
 
-/** Serve descriptor codes and raw category/role facts; the frontend owns presentation. */
-/** The Run Modal's start facts for ONE workflow, SERVED from the same descriptor the daemon plans with: strict, and only what the modal reads. */
 const StepKeySchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 
-/** Source readiness is a selection fact, never a global workbook default. */
 export const WorkflowStartReadinessSchema = z.discriminatedUnion("state", [
   z.strictObject({ scope: z.literal("workbook-sources"), state: z.literal("ready") }),
   z.strictObject({ scope: z.literal("workbook-sources"), state: z.literal("selection-needed"),
@@ -66,14 +63,12 @@ export const WorkflowStartWireSchema = z.strictObject({
   spreadsheetIntake: z.boolean(),
   requiredWorkbookFields: z.array(z.string().min(1)).refine(ids => new Set(ids).size === ids.length),
   workbookReference: WorkbookFieldRequirementSchema.optional(),
-  /** The optional second check: the launcher lists every sheet that maps its key field, and a start may pick none. */
   workbookCheck: WorkbookCheckRequirementSchema.optional(),
   steps: z.array(z.strictObject({
     key: StepKeySchema,
     label: z.string().min(1),
     includedByDefault: z.boolean(),
     systems: z.array(BrowserSystemIdSchema).optional(),
-          /* The step's ONE way not to run, as a closed union; `omittable` carries the step folder's declared FORM. */
     control: z.discriminatedUnion("state", [
       z.strictObject({ state: z.literal("selectable"), inputField: z.string().min(1) }),
       z.strictObject({
@@ -85,7 +80,6 @@ export const WorkflowStartWireSchema = z.strictObject({
       z.strictObject({ state: z.literal("required"), reason: z.string().min(1) }),
     ]),
   })).min(1),
-  /** The rows Start run shows: kind, lock reason, members and the step a switch addresses. The backend always serves it. */
   rows: z.array(z.strictObject({
     key: StepKeySchema,
     label: z.string().min(1),
@@ -124,7 +118,6 @@ export const WorkflowBootstrapPrimitiveSchema = z.strictObject({
 });
 export const PreflightVerdictSchema = z.enum(["pass", "warning", "fail"]);
 
-/** ONE doctor check, as the Top Bar's standing indicator reads it. */
 export const PreflightCheckWireSchema = z.strictObject({
   id: PreflightCheckIdSchema,
   label: z.string().min(1),
@@ -135,12 +128,11 @@ export const PreflightCheckWireSchema = z.strictObject({
   checkedAt: IsoInstantSchema,
 });
 
-interface BootstrapParts {
-  readonly workflow: z.ZodType;
+interface BootstrapParts<Workflow extends z.ZodType> {
+  readonly workflow: Workflow;
 }
 
-/** Composes the stable bootstrap shell with closed owner-provided projections as later slices land. */
-export function createFrontendBootstrapWireSchema(parts: BootstrapParts) {
+export function createFrontendBootstrapWireSchema<Workflow extends z.ZodType>(parts: BootstrapParts<Workflow>) {
   return z.strictObject({
     wireVersion: DashboardWireVersionSchema,
     appVersion: AppVersionSchema,
@@ -153,15 +145,15 @@ export function createFrontendBootstrapWireSchema(parts: BootstrapParts) {
     storage: StorageAuthoritySummarySchema,
     workflows: z.array(parts.workflow),
     featureAvailability: z.array(FeatureAvailabilityWireSchema).min(1).optional(),
-    // Optional permits older producers; current composition must supply the strict report.
     preflight: z.array(PreflightCheckWireSchema).optional(),
   });
 }
 
-export const FrontendBootstrapWireSchema = createFrontendBootstrapWireSchema({
-  workflow: WorkflowBootstrapPrimitiveSchema,
-}).superRefine((bootstrap, context) => {
-  const workflows = z.array(WorkflowBootstrapPrimitiveSchema).parse(bootstrap.workflows);
+export function refineFrontendBootstrapWire(
+  bootstrap: { readonly workflows: readonly WorkflowBootstrapPrimitive[]; readonly featureAvailability?: readonly { readonly feature: string }[] | undefined },
+  context: z.RefinementCtx,
+): void {
+  const workflows = bootstrap.workflows;
   const identities = [
     ["workflows", workflows.map(({ id }) => id)],
     ["featureAvailability", (bootstrap.featureAvailability ?? []).map(({ feature }) => feature)],
@@ -171,7 +163,6 @@ export const FrontendBootstrapWireSchema = createFrontendBootstrapWireSchema({
       context.addIssue({ code: "custom", path: [path], message: `${path} identities must be unique` });
     }
   }
-    /* A harness's `of` must name a composition IN THIS DOCUMENT; the composition root already refuses a dangling or non-composition target. */
   const compositions = new Set(
     workflows.filter(({ role }) => role.kind === "composition").map(({ id }) => String(id)),
   );
@@ -185,6 +176,11 @@ export const FrontendBootstrapWireSchema = createFrontendBootstrapWireSchema({
         + "which this document does not carry as a composition",
     });
   }
-});
+}
 
+export const FrontendBootstrapWireSchema = createFrontendBootstrapWireSchema({
+  workflow: WorkflowBootstrapPrimitiveSchema,
+}).superRefine(refineFrontendBootstrapWire);
+
+export type WorkflowBootstrapPrimitive = z.infer<typeof WorkflowBootstrapPrimitiveSchema>;
 export type FrontendBootstrapWire = z.infer<typeof FrontendBootstrapWireSchema>;

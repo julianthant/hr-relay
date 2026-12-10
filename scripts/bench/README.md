@@ -63,33 +63,55 @@ Use the stopped copy or a snapshot as described above, after `npm run web:build`
 node --import tsx scripts/bench/dashboard-checkpoint.ts development --runs 5 --warm 3
 ```
 
+The command first builds the backend bundle into `dist/backend` and its serve entry into `dist/dashboard-checkpoint`,
+then serves the bundle with plain Node, as `npm run dashboard:prod` does. Stop the installed copy first: the build
+takes the profile launcher bind. `--tsx` runs the backend from source through tsx instead. Each thread then also
+compiles its TypeScript, so tsx figures, including the earlier ones on #2658, #2664, #2665 and #2669, are not
+comparable with bundle figures. The table header names the backend shape.
+
 One command profiles every screen on one private clone. It launches the clone once as first use, then `--runs` timed
-restarts, then one profiled restart. Each launch loads the Queue, then opens Run Detail with Logs, the Assistant,
-OCR review and Settings and returns to the Queue, `--warm` more times after the first pass. Run Detail uses the latest
-finished run that is not OCR, and OCR review uses the latest finished OCR run. The copy needs one of each.
+restarts, one relaunch, then one profiled restart. Each launch loads the Queue on today, the day the window opens to, then
+opens Run Detail with Logs, the Assistant, OCR review and Settings and returns to the Queue, `--warm` more times after the
+first pass. Run Detail uses the latest finished run that is not OCR, and OCR review uses the latest finished OCR run.
+The copy needs one of each.
 
 The command prints a table with p50, p95, range and sample count for each measure and the host's 1-minute and
-5-minute load at start and peak. It writes the table, a JSON report, the backend CPU profile and one browser trace per
-screen to a private directory, `--output` or a new temporary one. Traces hold page data, so keep the directory private
-and post only the table and the function lists.
+5-minute load at start and peak. It writes the table, a JSON report, the backend, read-lane and finisher CPU profiles, the
+backend heap profiles and one browser trace per screen to a private directory, `--output` or a new temporary one. Traces and
+heap profiles hold page data, so keep the directory private and post only the table and the function lists.
 
 | Measure | How it is taken | Target |
 | --- | --- | --- |
 | Launch to backend ready | From the launcher's fork to the backend's ready message | p95 at most 1,000 ms |
 | Launch to first Queue paint | Backend ready plus the window load until the Queue is visible; the harness sign-in and Chromium launch between them are left out | None |
+| First day stream, request to response | From the window's first `/events/v1` request to its response headers | None |
 | First read, per screen | The first open in a launch, until the screen's served content is visible and painted | p95 at most 1,000 ms |
 | Warm read, per screen | Every later open in the same launch | p95 at most 150 ms |
 | Backend stalls, ready to quit | A 10 ms timer on the backend main thread from ready until SIGTERM; a wake-up over 50 ms late is a stall | None over 50 ms |
 | Browser long tasks | The window's `longtask` entries over 50 ms, including the first load | None over 50 ms |
-| Backend RSS | At ready, and the peak added between ready and SIGTERM, sampled every 500 ms | None |
-| Quit time | From SIGTERM to backend exit, including the quit-time backup | None |
+| Backend RSS | At ready, and the peak added between ready and SIGTERM, sampled every 500 ms | Bundle: p95 at most 700 MiB at ready and at most 600 MiB added |
+| Backend RSS split | At ready and at the highest RSS reading, re-read after each 16 MiB of growth: the main thread's committed V8 heap, the sum of the worker threads' committed heaps, and the rest of RSS outside the V8 heaps | None |
+| Quit time | From SIGTERM to backend exit. As in the installed app, the backend hands its quit-time backup to a detached finisher | p95 at most 10,000 ms |
+| Quit to verified backup | From SIGTERM until the detached finisher exits with the backup verified and its pending record removed | None |
 
 Screens open through the dashboard's own history route, so a read is a route change in one window, as when the
 operator navigates. Run Detail ends when the Logs steps from the run-panel stream are painted. The first-use launch
-reports backend ready outside the table. The profiled launch is left out of the table. Its CPU profile lists the top
+reports backend ready outside the table. The relaunch starts once the last timed quit's finisher has exited and released the lifetime lock, and reports
+backend ready outside the table. The profiled launch is left out of the table. Its CPU profile lists the top
 inclusive functions in the repository's own code for launch, each first read, the three longest stalls and quit, and
-its traces list the top inclusive functions on the window's main thread for each first read. The CPU profile covers
-the backend main thread, not the read lanes. The command exits 1 when a measure has no sample.
+its traces list the top inclusive functions on the window's main thread for each first read. The profiled launch
+also profiles each read lane from its start and lists its top inclusive functions before the window load, during the first
+day stream and until the Queue is visible. A lane waits for the profiler before it starts, so read lane timings come from
+the timed launches. The profiled launch also samples live heap allocations on the main
+thread and on every worker thread from its start, and writes one `heap-<ready|peak|quit>-<thread>.heapprofile` per
+thread: at ready, after each 64 MiB of RSS growth (the last one is kept as peak) and, for the main thread, at SIGTERM.
+The report lists each thread's heap at ready and at peak RSS, then each profile's top own-code functions by
+inclusive live bytes and top allocating functions. Chrome DevTools opens the files. The command exits 1 when a
+measure has no sample.
+
+The finisher runs through `dashboard-checkpoint-finish.ts`, the production `storage finish-shutdown-backup` command
+with keychain writes refused. Every launch and finisher of one command take the clone's lifetime lock on one shared
+port, so a launch cannot start while a finisher holds it. Each launch waits for its finisher to exit before the next launch starts, and the clone is kept when a finisher does not finish.
 
 ## Idle dashboard benchmark
 

@@ -2,7 +2,7 @@ import type { ChildProcess } from "node:child_process";
 import { execFileSync, fork } from "node:child_process";
 import { mkdtempSync, realpathSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { BrowserContext, Page } from "playwright";
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
@@ -70,13 +70,13 @@ async function openBenchmarkBrowser({ workspace, origin, profileId, signal }: {
 
 export async function withBenchBrowser<T>(input: {
   workspace: string; checkout: string; profileId: string; signal: AbortSignal; retainClone: () => void; probeSocket?: string;
-  serveEntry?: string;
+  serveEntry?: string; serveExecArgv?: readonly string[];
 }, use: (session: BenchBrowserSession) => Promise<T>): Promise<T> {
-  const { workspace, checkout, profileId, signal, retainClone, probeSocket, serveEntry = "idle-three-tab.ts" } = input;
+  const { workspace, checkout, profileId, signal, retainClone, probeSocket, serveEntry = "idle-three-tab.ts", serveExecArgv = ["--import", "tsx"] } = input;
   signal.throwIfAborted();
-  const child = fork(join(checkout, "scripts", "bench", serveEntry),
+  const child = fork(isAbsolute(serveEntry) ? serveEntry : join(checkout, "scripts", "bench", serveEntry),
     ["--serve-clone", workspace, ...(probeSocket === undefined ? [] : [probeSocket])], {
-      cwd: checkout, execArgv: ["--import", "tsx"],
+      cwd: checkout, execArgv: [...serveExecArgv],
       env: { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: "development", [DISPOSABLE_PROFILE_WORKSPACE_ENV]: workspace },
       stdio: ["ignore", "ignore", "inherit", "ipc"],
     });

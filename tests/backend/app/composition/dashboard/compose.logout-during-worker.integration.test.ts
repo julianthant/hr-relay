@@ -31,7 +31,8 @@ it("drains an owned claimed worker under its admitted epoch before public logout
   const factory = vi.spyOn(profiles, "composeProfileRuntime").mockImplementation(input => {
     const runtime = actual(input);
     return { ...runtime,
-      storage: { ...runtime.storage, selectedContext(token) { context = runtime.storage.selectedContext(token); return context; } },
+      storage: { ...runtime.storage, selectedContext(token) { context = runtime.storage.selectedContext(token); return context; },
+        async prepareSelectedContext(token) { context = await runtime.storage.prepareSelectedContext(token); return context; } },
       activity: { ...runtime.activity, bindSupervisor(token, supervisor) { runtime.activity.bindSupervisor(token, { snapshot: () => supervisor.snapshot(),
         async stopAll(reason) { entered.resolve(); await release.promise; return supervisor.stopAll(reason); } }); } } };
   });
@@ -43,7 +44,6 @@ it("drains an owned claimed worker under its admitted epoch before public logout
     app = await composeDashboardApplication({ lifetimeLock: f.lifetime, admission: f.machine, repoRoot: f.workspace, isolation: rebuildRuntimeIsolation,
       backendPortOverride: 0, frontendPortOverride: 0, clock, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners,
       workerProcess: { scheduler, spawn(request) {
-        // Only the drained member holds its stop; the member the fresh login boots exits on stop.
         child = new ScriptedWorkerChild(7001, request, { ready: true, exitOnStop: child !== undefined, reply: () => ({ state: "done", result: null }) });
         spawned.resolve(); return child; } } });
     const origin = `http://127.0.0.1:${app.port}`;

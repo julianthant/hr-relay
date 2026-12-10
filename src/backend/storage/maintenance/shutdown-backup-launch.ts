@@ -58,9 +58,11 @@ export class AutomaticShutdownBackupError extends Error {
 
 type StartupReceiptIssuer = Readonly<{ machine: RuntimeAdmission; profileId: string; build: string }>;
 
-function issueStartupReceipt({ machine, profileId, build }: StartupReceiptIssuer, source: Readonly<{ assertUnchanged: () => void }>): void {
+type EvidencePlanClaim = ReturnType<typeof AuthorityDatabase.stopped.takeShutdownEvidencePlan>;
+
+function issueStartupReceipt({ machine, profileId, build }: StartupReceiptIssuer, source: Readonly<{ assertUnchanged: () => void }>, claim: EvidencePlanClaim): void {
   source.assertUnchanged();
-  AuthorityDatabase.stopped.issueShutdownStartupReceipt(machine, profileId, build);
+  AuthorityDatabase.stopped.issueShutdownStartupReceipt(machine, profileId, build, claim);
   try { source.assertUnchanged(); }
   catch (error) {
     AuthorityDatabase.stopped.removeShutdownStartupReceipt(machine, profileId);
@@ -79,10 +81,10 @@ async function backupStoppedPerson({ admission, operation, clock, processLockRoo
   const path = join(admission.stateRoot, "state.db");
   admission.upgrade.assertStoppedAuthorityBackup(path, processLockRoot);
   admission.checks.assertReadOnlyAuthorityDatabase(path);
-  AuthorityDatabase.stopped.removeShutdownStartupReceipt(receipt.machine, receipt.profileId);
+  const claim = AuthorityDatabase.stopped.takeShutdownEvidencePlan(receipt.machine, receipt.profileId, receipt.build);
   const source = createReadonlyAuthoritySnapshot(path);
   try {
-    assertStoppedProfileResourcesClosed(AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission));
+    assertStoppedProfileResourcesClosed(AuthorityDatabase.stopped.readProfileSessionLeases(admission));
     source.assertUnchanged();
     const closure = await prepareStoppedBackupClosure({
       workerDirectory: input => browserClosure.workerDirectory(input),
@@ -98,11 +100,11 @@ async function backupStoppedPerson({ admission, operation, clock, processLockRoo
     if (manifest === undefined) throw new Error("shutdown-backup-result-missing");
     const backupPath = join(admission.stateRoot, "backups", "authority", manifest.backupFileName);
     source.assertUnchanged();
-    assertStoppedProfileResourcesClosed(AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission));
+    assertStoppedProfileResourcesClosed(AuthorityDatabase.stopped.readProfileSessionLeases(admission));
     const { retainCleanShutdownBackups } = await import("./clean-shutdown-backups.js");
     source.assertUnchanged();
     await retainCleanShutdownBackups(admission, clock, { manifestPath: `${backupPath}.manifest.json`, backupPath, manifest });
-    issueStartupReceipt(receipt, source);
+    issueStartupReceipt(receipt, source, claim);
   } catch (error) {
     try { source.dispose(); }
     catch (cleanup) { throw retainAuthoritySourceClosure([error, cleanup], { snapshot: source }); }
