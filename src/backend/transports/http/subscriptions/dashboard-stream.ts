@@ -101,11 +101,9 @@ export class DashboardStreamHub {
     this.#runPanels = new StreamRunPanels(deps.runPanels, this.#projection, rows);
     this.#syncRows = new StreamSyncRows(rows);
     this.#snapshots = new StreamSnapshots(this.#projection, {
-      readRows: (owners, inboxOwners) => {
-        const panelReads = this.#runPanels.readsFor(owners);
-        return { ...this.#syncRows.readFor(owners, inboxOwners), panelReads };
-      },
+      readRows: (owners, inboxOwners) => ({ panelReads: this.#runPanels.readsFor(owners), ...this.#syncRows.readFor(owners, inboxOwners) }),
       unstamped: input => this.#unstamped(input),
+      change: () => rows.change(),
     });
     this.#disposeProjection = deps.projection.onChange((change) => this.#onProjectionChange(change));
     this.#disposeNotes = this.#runPanels.subscribeNotes();

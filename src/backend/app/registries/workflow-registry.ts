@@ -2,7 +2,7 @@ import { FingerprintSchema, type Fingerprint } from "../../../rules/identity/ids
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 
 import { readFileSync } from "node:fs";
-import { compileWorkflow, composeWorkflowModule, type AnyWorkflowDefinition, type WorkflowModule } from "../../../workflow-kit/workflow-definition.js";
+import { compileWorkflow, composeWorkflowModule, type AnyWorkflowDefinition, type PrecomputedWorkflowIdentity, type WorkflowModule } from "../../../workflow-kit/workflow-definition.js";
 import { workflowProjections } from "../../../workflow-kit/workflow.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { PendingImplBindingsSchema } from "../../../workflow-kit/validation/impl-bindings.js";
@@ -19,12 +19,20 @@ import {
 import { taskStoreRegistry } from "./task-registry.js";
 import { ASSISTANT_ONLY_WORKFLOWS, CHILD_ONLY_WORKFLOWS, createWorkflowDescriptorRegistry, PUBLIC_WORKFLOWS, WORKFLOW_REGISTRATIONS } from "../../../workflows/registry.js";
 
-/** Binds one registered definition to the exact stores its contracts name. */
-export function composeRegisteredWorkflow(definition: AnyWorkflowDefinition): WorkflowModule {
-  return composeWorkflowModule(compileWorkflow(definition), taskStoreRegistry.stores);
+declare const RELAY_WORKFLOW_FINGERPRINTS: Readonly<Record<string, string>> | undefined;
+const BUILT_FINGERPRINTS = typeof RELAY_WORKFLOW_FINGERPRINTS === "undefined" ? undefined : RELAY_WORKFLOW_FINGERPRINTS;
+
+function builtIdentity(definition: AnyWorkflowDefinition): PrecomputedWorkflowIdentity | undefined {
+  if (BUILT_FINGERPRINTS === undefined) return undefined;
+  const id = String(definition.id);
+  if (!Object.hasOwn(BUILT_FINGERPRINTS, id)) throw new Error(`relay-workflow-fingerprint-unbuilt: ${id}`);
+  return { contractFingerprint: FingerprintSchema.parse(BUILT_FINGERPRINTS[id]) };
 }
 
-/** Standalone runtime modules for both operator and Assistant starts. */
+export function composeRegisteredWorkflow(definition: AnyWorkflowDefinition): WorkflowModule {
+  return composeWorkflowModule(compileWorkflow(definition, builtIdentity(definition)), taskStoreRegistry.stores);
+}
+
 export const WORKFLOW_MODULES: readonly WorkflowModule[] = Object.freeze([...PUBLIC_WORKFLOWS, ...ASSISTANT_ONLY_WORKFLOWS]
   .map(({ definition }) => composeRegisteredWorkflow(definition)));
 export const CHILD_ONLY_WORKFLOW_MODULES: readonly WorkflowModule[] = Object.freeze(CHILD_ONLY_WORKFLOWS.map(({ definition }) => composeRegisteredWorkflow(definition)));
@@ -63,7 +71,6 @@ export function createWorkflowRegistry<PublicModule extends WorkflowModule>(
 }
 
 const registry = createWorkflowRegistry(WORKFLOW_MODULES, CHILD_ONLY_WORKFLOW_MODULES);
-/** Resolve a standalone workflow, or refuse with its registered alternatives. */
 export const workflowModuleOf = registry.moduleOf;
 
 export function workflowQueueCapabilities(workflowId: string): Readonly<{
@@ -93,13 +100,11 @@ export function readPendingImplBindings(repoRoot: string): PendingImplBindings {
   return bindings;
 }
 
-/** Task ids every registered store actually implements today. */
 export function boundTaskIds(): readonly string[] {
   return Object.freeze(taskStoreRegistry.stores.flatMap((store) =>
     Object.values(store.tasks).map((task) => task.contract.id)));
 }
 
-/** Every definition-backed workflow, derived only from the one module tuple. */
 export const WORKFLOW_DEFINITIONS = workflowDefinitionRegistry(WORKFLOW_MODULES);
 
 
@@ -155,6 +160,5 @@ export function descriptorSetHash(fingerprints: readonly string[]): Fingerprint 
   );
 }
 
-/** Bootstrap metadata for standalone workflows and each child workflow that offers review. */
 export const DASHBOARD_CATALOG_MODULES = Object.freeze(READABLE_WORKFLOW_MODULES.filter(module => WORKFLOW_MODULES.some(publicModule => publicModule === module)
   || module.descriptor.capabilities?.review === true));

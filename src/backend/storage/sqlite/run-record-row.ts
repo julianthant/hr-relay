@@ -56,7 +56,7 @@ export function runRecordColumns(input: PredecessorRunRecord, schema: z.ZodType<
 
 let nativeRecordReadScope = false;
 const MAX_MEMO_ROWS = 1024;
-const MAX_MEMO_CHARACTERS = 8 * 1024 * 1024;
+const MAX_MEMO_CHARACTERS = 2 * 1024 * 1024;
 
 export function withNativeRecordReadScope<Result>(read: () => Result): Result {
   return withNativeRecordReadMemo(true, read);

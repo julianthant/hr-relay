@@ -45,6 +45,7 @@ const RequestSchema = z.strictObject({ protocol: z.literal(PROTOCOL), inspection
 
 type IdleInspector = Readonly<{ worker: Worker; proofToken?: string }>;
 let idleWorker: IdleInspector | undefined;
+export const IDLE_DOCTOR_WORKER_MS = 5_000;
 
 function startWorker(): Worker {
   const worker = new Worker(backendEntry(new URL("./storage-doctor-worker.js", import.meta.url)), {
@@ -66,11 +67,22 @@ export async function inspectDoctorOffThread(input: ReadinessSnapshotRequest, si
     if (reply.kind === "result") reusable = { worker, proofToken: reply.evidence.proofToken ?? idle?.proofToken };
     return reply;
   } finally {
-    if (reusable !== undefined && idleWorker === undefined) { worker.unref(); idleWorker = reusable; }
+    if (reusable !== undefined && idleWorker === undefined) parkIdleWorker(reusable);
     else await worker.terminate().catch((error: unknown) => {
       throw retainAuthoritySourceClosure([error], { nativeResource: worker });
     });
   }
+}
+
+function parkIdleWorker(idle: IdleInspector): void {
+  idle.worker.unref();
+  idleWorker = idle;
+  setTimeout(() => { if (idleWorker === idle) expireIdleWorker(idle.worker); }, IDLE_DOCTOR_WORKER_MS).unref();
+}
+
+function expireIdleWorker(worker: Worker): void {
+  idleWorker = undefined;
+  void worker.terminate().catch((error: unknown) => { retainAuthoritySourceClosure([error], { nativeResource: worker }); });
 }
 
 function requestInspection(worker: Worker, request: z.infer<typeof RequestSchema>, signal: AbortSignal | undefined): Promise<unknown> {
