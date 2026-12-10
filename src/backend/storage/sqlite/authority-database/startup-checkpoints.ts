@@ -10,10 +10,27 @@ import { assertNativeSchema, authorityContentFingerprint, checkSqliteIntegrity, 
   startupImageDigest } from "../authority-inspection.js";
 import { validateNotificationMetadata } from "../notification-publications.js";
 import { AuthorityCopyInspectionSchema, type AuthorityCopyInspection } from "../recovery-contracts.js";
-import { readStartupFile, type StartupFile } from "../startup-file-proof.js";
+import { observeStartupFile, readStartupFile, type StartupFile } from "../startup-file-proof.js";
+import { observeStartupImageDigest } from "../authority-startup-image-proof.js";
 import { captureProvedReadinessRows, captureStartupRows, type ReadinessRows } from "../authority-readiness-rows.js";
 
 export type StartupInspectionCheckpoint = Readonly<{ file: StartupFile; digest: string; inspection?: AuthorityCopyInspection; readinessRows?: ReadinessRows }>;
+
+export type OpenObservations = Readonly<{
+  file(path: string): ReturnType<typeof readStartupFile>;
+  image(database: DatabaseSync): ReturnType<typeof startupImageDigest>;
+}>;
+
+export const liveOpenObservations: OpenObservations = Object.freeze({ file: (path: string) => readStartupFile(path), image: (database: DatabaseSync) => startupImageDigest(database) });
+
+export async function observeOpenImages(database: DatabaseSync, path: string, needs: Readonly<{ file: boolean; laneDigest: boolean }>): Promise<OpenObservations> {
+  const file = needs.file ? await observeStartupFile(path) : undefined;
+  const image = file?.state === "observed" || needs.laneDigest ? await observeStartupImageDigest(database) : undefined;
+  return {
+    file: observed => { if (observed !== path || file === undefined) throw new Error("authority-open-observation-missing"); return file; },
+    image: observed => { if (observed !== database || image === undefined) throw new Error("authority-open-observation-missing"); return image; },
+  };
+}
 
 export type StartupPosition = Pick<ChangeLogReader, "cursor" | "singleton" | "schemaCookie">;
 
@@ -80,14 +97,15 @@ export function captureStartupReadiness<T>(db: DatabaseSync, inspect: () => T) {
   return captureStartupRows(operations, inspect, () => captureProvedReadinessRows(db, observer => authorityContentFingerprint(db, undefined, observer)));
 }
 
-export function validateStartupCheckpoint(db: DatabaseSync, admission: RuntimeAdmission, path: string, dataVersion: number):
+export function validateStartupCheckpoint(db: DatabaseSync, admission: RuntimeAdmission, { path, dataVersion }: Readonly<{ path: string; dataVersion: number }>,
+  observe: OpenObservations):
   { reader: ChangeLogReader; owner: StartupOwner } | undefined {
   const checkpoints = checkpointsFor(admission);
   const prior = checkpoints.get(path);
   checkpoints.delete(path);
-  const observation = readStartupFile(path);
+  const observation = observe.file(path);
   const file = observation.state === "observed" ? observation.file : undefined;
-  const image = file === undefined ? undefined : startupImageDigest(db);
+  const image = file === undefined ? undefined : observe.image(db);
   const digest = image?.state === "observed" ? image.digest : undefined;
   let inspection: AuthorityCopyInspection | undefined, readinessRows: ReadinessRows | undefined;
   if (matchesStartupCheckpoint(prior, file, digest)
