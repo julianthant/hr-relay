@@ -84,13 +84,7 @@ export function runtimeLockEntries(lock: Lock, roots: readonly string[]): Readon
   return selected;
 }
 
-const DependencySchema = z.strictObject({
-  path: z.string(),
-  version: z.string().nullable(),
-  integrity: z.string().nullable(),
-  os: z.array(z.string()).nullable(),
-  cpu: z.array(z.string()).nullable(),
-});
+type Dependency = Readonly<{ path: string; version: string | null; integrity: string | null; os: readonly string[] | null; cpu: readonly string[] | null }>;
 const BundleBuildManifestSchema = z.strictObject({
   kind: z.literal("relay-bundle-build"),
   version: z.literal(1),
@@ -106,7 +100,7 @@ function scanPackages(file: string, text: string, packages: Set<string>): void {
   }
 }
 
-function lockDependencies(root: string, packages: ReadonlySet<string>): z.infer<typeof DependencySchema>[] {
+function lockDependencies(root: string, packages: ReadonlySet<string>): Dependency[] {
   const lockPath = join(root, "package-lock.json");
   if (!existsSync(lockPath)) throw new BuildIdError("relay-build-id-unavailable", "package-lock.json is missing");
   const lock = LockSchema.parse(JSON.parse(readFileSync(lockPath, "utf8")));
