@@ -1,9 +1,8 @@
 import { WorkflowStepReviewSchema, type WorkflowStepReview } from "../models/workflow/review-spec.js";
 import { deepFreeze } from "../rules/validation/immutability.js";
-import type { StableRecordId } from "../rules/identity/ids.js";
+import type { Fingerprint, StableRecordId } from "../rules/identity/ids.js";
 import type { DryRunBinding, DryRunScope } from "../models/workflow/dry-run.js";
 import type { ProtectedInputBinding } from "../models/write-safety/protected-input.js";
-/** The ONE workflow-authoring seam. A `WorkflowDefinition` is ordered `[group, entries[]]` tuples whose order is presentation only; execution edges come from typed references the compiler resolves. */
 import { z } from "zod";
 import type { IntakeProjection } from "../models/intake/projection.js";
 import type { RetryPolicy } from "../models/sessions/session.js";
@@ -51,7 +50,6 @@ import { defineReferenceCheck, manualReferenceReview, newReferenceFields, REFERE
 import { PersonLookupInput } from "../models/workflows/person-lookup/input.js";
 import { PersonLookupResultSchema } from "../models/workflows/person-lookup/result.js";
 
-/** The closed entry algebra. */
 export type WorkflowEntryKind = "task" | "parallel" | "delegate" | "gate" | "transaction" | "branch";
 const GROUP_OWNER = Symbol("workflow-group-owner");
 
@@ -64,14 +62,12 @@ export interface WorkflowTimelineGroup {
   readonly label: string;
   readonly manual?: StepManualDeclaration;
   readonly selection?: Readonly<{ inputField: string; selectedWhen: boolean }>;
-  /** Why a reading step stays locked although its values could be typed; form-action and approval are derived from its nodes. */
   readonly locked?: StepLockReason;
   readonly [GROUP_OWNER]?: WorkflowTimelineGroup;
 }
 
 export type WorkflowGroupOptions = Readonly<Partial<Pick<WorkflowTimelineGroup, "manual" | "locked" | "description" | "system" | "operatorFields" | "review">>>;
 
-/** One timeline-tuple entry: a typed reusable value over an existing contract (or gate/transaction/parallel/delegate declaration), in exactly one tuple. */
 export interface WorkflowEntry<
   Id extends string = string,
   Output = unknown,
@@ -80,11 +76,9 @@ export interface WorkflowEntry<
   readonly entryKind: "workflow-entry";
   readonly kind: WorkflowEntryKind;
   readonly id: Id;
-  /** Exact step object that owns a reusable identity, when one exists. */
   readonly step?: WorkflowTimelineGroup;
   readonly references: readonly AnyWorkflowEntry[];
   readonly contracts: readonly (AnyReadTaskContract | AnyPrepareTaskContract | AnyCommitTaskContract)[];
-  /** Type-only witnesses used by reference-scope inference. */
   readonly _output?: Output;
   readonly _conditional?: Conditional;
 }
@@ -107,15 +101,12 @@ export interface WorkflowEntryScope<
   readonly dryRun?: DryRunScope;
   readonly protectedInputBindings?: readonly ProtectedInputBinding[];
   readonly outputs: EntryOutputs<References>;
-  /** The scope's dependencies the operator typed by hand in this run; absent when none was typed. */
   readonly asserted?: readonly string[];
 }
 
-/* ── entry identities — what an author (or a shared step identity value) writes ── */
 
 type HasWhen<Identity> = "when" extends keyof Identity ? true : false;
 
-/** A step-owned identity carries the exact step object; an inline identity carries none. */
 interface StepOwned {
   readonly step?: WorkflowTimelineGroup;
 }
@@ -167,8 +158,6 @@ export interface TransactionEntryIdentity<
   readonly retryBeforeFence?: RetryPolicy;
 }
 
-/** A parallel entry declares its join and failure policy; `join:"all"` +
- *  `failure:"fail-fast"` retries one leaf while siblings replay, and `all-settled` is refused by name. */
 export interface ParallelEntryIdentity<Id extends string = string> extends StepOwned {
   readonly id: Id;
   readonly label?: string;
@@ -189,7 +178,6 @@ export type ParallelEntryOutput<Branches extends readonly ParallelBranchDeclarat
   branches: Readonly<{ [Branch in Branches[number] as Branch["id"]]: readonly string[] }>;
 }>;
 
-/** A delegate entry names the existing typed child-run edge and its whole policy. */
 export interface DelegateEntryIdentity<
   Id extends string = string,
   Target extends AnyWorkflowRef = AnyWorkflowRef,
@@ -215,7 +203,6 @@ export type DelegateEntryOutput<
 
 type GateConditional<Identity> = HasWhen<Identity>;
 
-/* ── runtime entry shapes (compiler-private) ─────────────────────────────── */
 
 interface TaskEntry<Id extends string, Output, Conditional extends boolean>
   extends WorkflowEntry<Id, Output, Conditional> {
@@ -297,14 +284,11 @@ export interface WorkflowResultDeclaration<
   readonly schema: ResultSchema;
   readonly references: readonly AnyWorkflowEntry[];
   readonly derive: (scope: unknown) => z.input<ResultSchema>;
-  /** Type witness binding the derive scope to this definition's input. */
   readonly _input?: InputSchema;
 }
 
-/* ── the author ──────────────────────────────────────────────────────────── */
 
 export interface WorkflowAuthor<InputSchema extends z.ZodType> {
-  /** Add a composition's own group facts (manual entry, lock reason, operator text and fields) to a step, beside its own entries. */
   group(
     this: void,
     step: WorkflowTimelineGroup,
@@ -613,7 +597,6 @@ function workflowAuthor<InputSchema extends z.ZodType>(delegationDisplay: ChildV
   return Object.freeze(author) as unknown as WorkflowAuthor<InputSchema>;
 }
 
-/* ── validation ──────────────────────────────────────────────────────────── */
 
 function entryName(entry: AnyWorkflowEntry): string {
   return `workflow entry "${entry.id}"`;
@@ -623,7 +606,6 @@ function isParallel(entry: AnyWorkflowEntry): entry is ParallelEntry<string, unk
   return entry.kind === "parallel";
 }
 
-/** Every entry the tuples own, with a parallel's leaves beside their parent. */
 function flattenEntries(steps: readonly WorkflowTimelineTuple[]): readonly AnyWorkflowEntry[] {
   return steps.flatMap(([, members]) => members.flatMap((entry) =>
     isParallel(entry) ? [entry, ...entry.branches.flatMap((branch) => branch.leaves)] : [entry]));
@@ -715,7 +697,6 @@ function validateSteps(
   for (const entry of entries) visit(entry, []);
 }
 
-// Manual entry rebuilds only tasks; a node outside the step never reads one the typed values skip.
 function validateOmissions(id: string, steps: readonly WorkflowTimelineTuple[]): void {
   const memberGroup = new Map<AnyWorkflowEntry, WorkflowTimelineGroup>();
   for (const [group, members] of steps) {
@@ -752,7 +733,6 @@ function validateOmissions(id: string, steps: readonly WorkflowTimelineTuple[]):
     }
     const skipped = new Set(manual.skips ?? []);
     for (const [reader, readerGroup] of memberGroup) {
-      // A reader in another omittable step is switched off with this one by the Start cascade.
       if (readerGroup === group || readerGroup.manual !== undefined) continue;
       for (const reference of reader.references) {
         if (memberGroup.get(reference) !== group || !skipped.has(reference.id) || Object.hasOwn(manual.produces, reference.id)) continue;
@@ -915,7 +895,6 @@ function referenceStages<Input extends z.ZodType>(
       const sheets = prior.find(stage => stage.output.captured !== null)?.output.captured ?? null;
       const initial = referenceFieldsAt(definition.input ?? {}, input);
       const current = suffix === "start" ? initial : fieldsFor(suffix, outputs[suffix]);
-      // The capture compared all values known at that point, including those from stages before the key resolved.
       const fields = sheets !== null ? newReferenceFields(current, [
         ...initial, ...prior.flatMap(stage => fieldsFor(stage.source, outputs[stage.source])),
       ]) : [
@@ -951,7 +930,6 @@ function referenceStages<Input extends z.ZodType>(
   } }), referenceEntries] as const;
 }
 
-/** The authored presentation half of a definition: every descriptor field an author writes, minus the compiler-derived products (`flow`, `timeline`, `contractFingerprint`). */
 export type WorkflowDefinitionPresentation<
   InputSchema extends z.ZodType,
   ResultSchema extends z.ZodType,
@@ -974,13 +952,9 @@ export interface WorkflowDefinitionSpec<
   Completion extends CompletionProgram | undefined = undefined,
 > extends WorkflowDefinitionPresentation<InputSchema, ResultSchema, Completion> {
   readonly input: InputSchema;
-  /** What this workflow IS to the composition root. */
   readonly role: WorkflowModuleRole;
-  /** Ref data-intake-and-edit-data — the spreadsheet-capable declaration, when one exists. */
   readonly intake?: IntakeProjection;
   readonly referenceCheck?: ReturnType<typeof defineReferenceCheck>;
-    /** The graph, authored through the typed author so each entry's input/output binds to THIS
-     *  input schema; returns the ordered timeline tuples and the terminal result declaration. */
   readonly steps: (author: WorkflowAuthor<InputSchema>) => Readonly<{
     steps: readonly WorkflowTimelineTuple[];
     result: WorkflowResultDeclaration<InputSchema, ResultSchema>;
@@ -1008,7 +982,6 @@ export type AnyWorkflowDefinition = WorkflowDefinition<z.ZodType, z.ZodType, Com
 
 export type StepProofSpec<Input extends z.ZodType, Result extends z.ZodType> = Omit<WorkflowDefinitionSpec<Input, Result>, "id" | "role">;
 
-/** A workflow-owned call retains the driver's exact contract, store and provenance policy. */
 export function reuseTask<const Identity extends TaskEntryIdentity, Input>(
   step: WorkflowTimelineGroup,
   identity: Identity,
@@ -1076,7 +1049,6 @@ export function defineStepProof<
   return Object.freeze({ definition, order: step.proof.order });
 }
 
-/** Define one immutable workflow. The `steps` callback only binds each entry's input/output types to this workflow's input schema; the returned tuples stay the grouping/order authority. */
 export function defineWorkflow<
   InputSchema extends z.ZodType,
   ResultSchema extends z.ZodType,
@@ -1093,7 +1065,6 @@ export function defineWorkflow<
   const authored = authorSteps(author);
   const reference = spec.referenceCheck === undefined || authored.steps.some(([group]) => group.key === REFERENCE_CHECK_STEP.key)
     ? undefined : referenceStages(spec.referenceCheck, authored.steps, author);
-  // Ready entries run in tuple order, so a field is compared as soon as its producer runs.
   const steps = reference === undefined ? authored.steps : [reference, ...authored.steps];
   const rows = spec.referenceCheck !== undefined && spec.rows !== undefined
     && !spec.rows.some(row => row.members.some(member => member.workflow === undefined && member.step === REFERENCE_CHECK_STEP.key))
@@ -1134,9 +1105,7 @@ export function defineWorkflow<
   });
 }
 
-/* ── compilation ─────────────────────────────────────────────────────────── */
 
-/** Every runtime node an entry compiles to, in the order the timeline names them. */
 function entryNodeIds(entry: AnyWorkflowEntry): readonly string[] {
   return isParallel(entry)
     ? [entry.id, ...entry.branches.flatMap((branch) => branch.leaves.map((leaf) => leaf.id))]
@@ -1322,8 +1291,6 @@ export type CompiledWorkflowDescriptor<
   readonly string[]
 >;
 
-/** The generated executable representation of one definition: the descriptor every projection
- *  consumes, plus the contract set and store namespaces the composition root resolves. */
 export interface CompiledWorkflow<
   InputSchema extends z.ZodType = z.ZodType,
   ResultSchema extends z.ZodType = z.ZodType,
@@ -1333,7 +1300,6 @@ export interface CompiledWorkflow<
   readonly definition: WorkflowDefinition<InputSchema, ResultSchema, Completion>;
   readonly descriptor: CompiledWorkflowDescriptor<InputSchema, ResultSchema, Completion>;
   readonly contracts: readonly (AnyReadTaskContract | AnyPrepareTaskContract | AnyCommitTaskContract)[];
-  /** Task-store namespaces the definition's contracts belong to, first-use order. */
   readonly storeNamespaces: readonly string[];
 }
 
@@ -1358,13 +1324,19 @@ function defaultEntryLabel(entry: RuntimeEntry): string | undefined {
   }
 }
 
-/** Compile a definition through the descriptor factory and runtime; memoized per definition object, so the composition root, the descriptor tuple and every test read the same object. */
+export type PrecomputedWorkflowIdentity = Readonly<{ contractFingerprint: Fingerprint }>;
+
+function precomputedOr(precomputed: PrecomputedWorkflowIdentity | undefined, compute: () => Fingerprint): Fingerprint {
+  return precomputed === undefined ? compute() : precomputed.contractFingerprint;
+}
+
 export function compileWorkflow<
   InputSchema extends z.ZodType,
   ResultSchema extends z.ZodType,
   Completion extends CompletionProgram | undefined,
 >(
   definition: WorkflowDefinition<InputSchema, ResultSchema, Completion>,
+  precomputed?: PrecomputedWorkflowIdentity,
 ): CompiledWorkflow<InputSchema, ResultSchema, Completion> {
   const existing = COMPILED.get(definition);
   if (existing !== undefined) return existing as CompiledWorkflow<InputSchema, ResultSchema, Completion>;
@@ -1385,7 +1357,6 @@ export function compileWorkflow<
     const gate = referenceReviewId(writeReview.source);
     const gateIndex = order.findIndex(entry => entry.kind === "gate" && entry.id === gate);
     if (authority < 0 || gateIndex <= authority) throw new Error(`invalid reference write review at ${writeReview.source}`);
-    // The verified identity task consumes the earlier reviews before its own reference review can authorize proceeding.
     const earlier = order.slice(0, authority).findLast(entry => entry.kind === "gate" && referenceComparisonForGate(entry.id) !== undefined);
     if (earlier !== undefined && referenceCheck?.manual !== "review-on-own-start") referenceDependencies.set(writeReview.source, earlier.id);
     for (const reader of writeReview.before) {
@@ -1428,7 +1399,7 @@ export function compileWorkflow<
   const contracts = Object.freeze(flattenEntries(steps).flatMap(({ contracts: owned }) => owned));
   const descriptor = defineWorkflowDescriptor({
     ...presentation,
-    contractFingerprint: workflowContractFingerprint({
+    contractFingerprint: precomputedOr(precomputed, () => workflowContractFingerprint({
       id: String(definition.id),
       version: definition.version,
       input: definition.input,
@@ -1440,7 +1411,7 @@ export function compileWorkflow<
       workbookReference: definition.workbookReference,
       workbookCheck: definition.workbookCheck,
       referenceFields: referenceCheck,
-    }),
+    })),
     flow: compileFlow(definition, dependencies),
     ...(usesDefaultTimeline ? {} : { timeline }),
   });
@@ -1457,7 +1428,6 @@ export function compileWorkflow<
   return compiled;
 }
 
-/** The server composition value the registry derives from one compiled workflow. */
 export interface WorkflowModule<
   Descriptor extends AnyWorkflowDescriptor = AnyWorkflowDescriptor,
 > {
@@ -1468,7 +1438,6 @@ export interface WorkflowModule<
   readonly definition: AnyWorkflowDefinition;
 }
 
-// Select only contract-owned stores; unused inventory drops and mismatches refuse.
 export function composeWorkflowModule<
   InputSchema extends z.ZodType,
   ResultSchema extends z.ZodType,
@@ -1511,13 +1480,11 @@ export function composeWorkflowModule<
   });
 }
 
-/* ── shared step identities ─────────────── */
 
 type WithWhen<Identity> = Identity extends { readonly when: NodeConditionSpec }
   ? { readonly when: NodeConditionSpec }
   : Record<never, never>;
 
-/** The entry identities a STEP FOLDER shares — id, contract, label, replay, write policy — bound to the frozen step object. Plain values: passed straight to the author, never re-typed. */
 export function defineStepEntries<const Key extends string>(step: Readonly<{ key: Key; label: string }>) {
   const owner: WorkflowTimelineGroup = step;
   return Object.freeze({
@@ -1589,17 +1556,14 @@ export function defineStepEntries<const Key extends string>(step: Readonly<{ key
   });
 }
 
-/** Registry/conformance seam: recover the exact definition that compiled a descriptor. */
 export function workflowDefinitionOf(descriptor: object): AnyWorkflowDefinition | undefined {
   return DESCRIPTOR_DEFINITIONS.get(descriptor);
 }
 
-/** Registry-wide conformance seam: the entry kinds a definition uses, closed and explicit. */
 export function workflowEntryKinds(definition: AnyWorkflowDefinition): readonly WorkflowEntryKind[] {
   return Object.freeze([...new Set(flattenEntries(definition.steps).map(({ kind }) => kind))]);
 }
 
-/** Browser-safe presentation order from the same validated tuples the compiler executes. */
 export function workflowExplorerDeclaration(definition: AnyWorkflowDefinition) {
   const compiled = COMPILED.get(definition);
   if (compiled === undefined) throw new Error(`workflow ${definition.id} has no compiled definition`);

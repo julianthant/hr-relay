@@ -1,22 +1,24 @@
 
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import { z } from "zod";
 import type { HostPrimaryDisplayObservation } from "../../../models/config/host-display.js";
 
 export type HostCommandRunner = (file: string, args: readonly string[]) => string;
+type AsyncHostCommandRunner = (file: string, args: readonly string[]) => Promise<string>;
 
-/** ENOENT from the probe binary itself: the tool is absent, so no display can be read through it. */
 function isCommandMissing(error: unknown): boolean {
   return error instanceof Error && Reflect.get(error, "code") === "ENOENT";
 }
 
+const HOST_COMMAND_OPTIONS = { encoding: "utf8", timeout: 20_000, windowsHide: true } as const;
+
 const runHostCommand: HostCommandRunner = (file, args) =>
-  execFileSync(file, [...args], {
-    encoding: "utf8",
-    timeout: 20_000,
-    stdio: ["ignore", "pipe", "pipe"],
-    windowsHide: true,
-  });
+  execFileSync(file, [...args], { ...HOST_COMMAND_OPTIONS, stdio: ["ignore", "pipe", "pipe"] });
+
+const execFileAsync = promisify(execFile);
+const runHostCommandAsync: AsyncHostCommandRunner = async (file, args) =>
+  (await execFileAsync(file, [...args], HOST_COMMAND_OPTIONS)).stdout;
 
 const DIMENSIONS = /^(\d{2,5})\s*x\s*(\d{2,5})(?:\s|$)/u;
 
@@ -26,7 +28,6 @@ function dimensions(text: string, tool: string): Readonly<{ screenWidth: number;
   return { screenWidth: Number(match[1]), screenHeight: Number(match[2]) };
 }
 
-// macOS reports logical resolution; physical mode would double Retina dimensions.
 const SystemProfilerDisplaySchema = z.looseObject({
   _spdisplays_resolution: z.string().optional(),
   spdisplays_main: z.string().optional(),
@@ -37,8 +38,7 @@ const SystemProfilerSchema = z.looseObject({
   })),
 });
 
-function probeDarwin(run: HostCommandRunner): HostPrimaryDisplayObservation {
-  const raw = run("system_profiler", ["SPDisplaysDataType", "-json"]);
+function readDarwin(raw: string): HostPrimaryDisplayObservation {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw) as unknown;
@@ -61,27 +61,7 @@ function probeDarwin(run: HostCommandRunner): HostPrimaryDisplayObservation {
   return { state: "detected", ...dimensions(chosen._spdisplays_resolution, "system_profiler"), source: "system_profiler" };
 }
 
-// Windows — the primary screen's bounds in logical pixels.
-function probeWindows(run: HostCommandRunner): HostPrimaryDisplayObservation {
-  const raw = run("powershell.exe", [
-    "-NoProfile",
-    "-NonInteractive",
-    "-Command",
-    "Add-Type -AssemblyName System.Windows.Forms; $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; Write-Output (\"{0}x{1}\" -f $b.Width, $b.Height)",
-  ]);
-  return { state: "detected", ...dimensions(raw, "powershell"), source: "powershell" };
-}
-
-// Linux/X11 — the `primary` output's current mode. No xrandr, or an xrandr that
-// cannot open a display, is a host without one.
-function probeLinux(run: HostCommandRunner): HostPrimaryDisplayObservation {
-  let raw: string;
-  try {
-    raw = run("xrandr", ["--current"]);
-  } catch (error) {
-    if (isCommandMissing(error)) return { state: "unavailable", reason: "probe-missing" };
-    return { state: "unavailable", reason: "no-display" };
-  }
+function readLinux(raw: string): HostPrimaryDisplayObservation {
   const primary = raw.split("\n").find((line) => / connected primary /u.test(line));
   if (primary === undefined) return { state: "unavailable", reason: "no-display" };
   const geometry = /\s(\d{2,5})x(\d{2,5})\+\d+\+\d+/u.exec(primary);
@@ -89,14 +69,56 @@ function probeLinux(run: HostCommandRunner): HostPrimaryDisplayObservation {
   return { state: "detected", screenWidth: Number(geometry[1]), screenHeight: Number(geometry[2]), source: "xrandr" };
 }
 
+type DisplayCommand = Readonly<{
+  file: string;
+  args: readonly string[];
+  read(raw: string): HostPrimaryDisplayObservation;
+  failed(error: unknown): HostPrimaryDisplayObservation;
+}>;
+
+const rethrow = (error: unknown): never => { throw error; };
+
+const DISPLAY_COMMANDS: Readonly<Partial<Record<NodeJS.Platform, DisplayCommand>>> = Object.freeze({
+  darwin: Object.freeze({ file: "system_profiler", args: Object.freeze(["SPDisplaysDataType", "-json"]), read: readDarwin, failed: rethrow }),
+  win32: Object.freeze({
+    file: "powershell.exe",
+    args: Object.freeze([
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "Add-Type -AssemblyName System.Windows.Forms; $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; Write-Output (\"{0}x{1}\" -f $b.Width, $b.Height)",
+    ]),
+    read: (raw: string): HostPrimaryDisplayObservation => ({ state: "detected", ...dimensions(raw, "powershell"), source: "powershell" }),
+    failed: rethrow,
+  }),
+  linux: Object.freeze({
+    file: "xrandr",
+    args: Object.freeze(["--current"]),
+    read: readLinux,
+    failed: (error: unknown): HostPrimaryDisplayObservation => ({ state: "unavailable", reason: isCommandMissing(error) ? "probe-missing" : "no-display" }),
+  }),
+});
+
+const UNSUPPORTED: HostPrimaryDisplayObservation = Object.freeze({ state: "unavailable", reason: "unsupported-platform" });
+
 export function probePrimaryDisplay(
   platform: NodeJS.Platform = process.platform,
   run: HostCommandRunner = runHostCommand,
 ): HostPrimaryDisplayObservation {
-  switch (platform) {
-    case "darwin": return probeDarwin(run);
-    case "win32": return probeWindows(run);
-    case "linux": return probeLinux(run);
-    default: return { state: "unavailable", reason: "unsupported-platform" };
-  }
+  const command = DISPLAY_COMMANDS[platform];
+  if (command === undefined) return UNSUPPORTED;
+  let raw: string;
+  try { raw = run(command.file, command.args); } catch (error) { return command.failed(error); }
+  return command.read(raw);
+}
+
+export async function probePrimaryDisplayAsync(
+  platform: NodeJS.Platform = process.platform,
+  run: AsyncHostCommandRunner = runHostCommandAsync,
+): Promise<HostPrimaryDisplayObservation> {
+  const command = DISPLAY_COMMANDS[platform];
+  if (command === undefined) return UNSUPPORTED;
+  let raw: string;
+  try { raw = await run(command.file, command.args); } catch (error) { return command.failed(error); }
+  return command.read(raw);
 }
