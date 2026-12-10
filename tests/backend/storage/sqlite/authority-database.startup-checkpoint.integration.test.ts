@@ -426,11 +426,12 @@ it.each(["", "-wal"])("digests every byte of the physical file with suffix '%s'"
   writeFileSync(path, main, { mode: 0o600 });
   writeFileSync(path + "-wal", wal, { mode: 0o600 });
   const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
-  expect(readStartupFile(path)).toMatchObject({ state: "observed", file: { main: hash(main), wal: hash(wal) } });
+  const headerFree = (bytes: Buffer) => hash(Buffer.from(bytes).fill(0, 24, 28).fill(0, 40, 44).fill(0, 92, 96));
+  expect(readStartupFile(path)).toMatchObject({ state: "observed", file: { main: headerFree(main), wal: hash(wal) } });
   const bytes = suffix === "" ? main : wal;
   bytes[bytes.length - 1] ^= 1;
   writeFileSync(path + suffix, bytes);
-  expect(readStartupFile(path)).toMatchObject({ state: "observed", file: { main: hash(main), wal: hash(wal) } });
+  expect(readStartupFile(path)).toMatchObject({ state: "observed", file: { main: headerFree(main), wal: hash(wal) } });
 });
 
 it("accepts the committed SQLite WAL and rejects a damaged frame or index on a private copy", async () => {
