@@ -27,7 +27,7 @@ production dispatch; its absence remains explicit in the lifecycle query.
 `subscriptions/subscription.ts`. `transport.ts` owns JSON/binary requests and event streams;
 `errors.ts` owns `DashboardClientError`. `subscriptions/day-stream-prestart.ts` opens the day stream for the
 window's predicted day alongside the first bootstrap read and hands it to the first matching day subscription,
-so the Queue does not wait for bootstrap; an unclaimed stream closes when another stream opens or after 20 s.
+so the Queue does not wait for bootstrap; an unclaimed stream closes when another stream opens or bootstrap fails.
 Feature code uses this facade rather than a second fetch,
 stream, API, or schema layer. Responses are parsed through canonical `src/models/dashboard/**`
 schemas. `src/rules/commands/commands.ts` owns command envelopes and results.

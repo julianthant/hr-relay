@@ -1,30 +1,26 @@
 import type { DashboardTransport, SseMessage, StreamHandle } from "../transport.js";
 
 const BOOTSTRAP_PATH = "/api/v1/bootstrap";
-export const UNCLAIMED_PRESTART_MS = 20_000;
 
 export const dayStreamPath = (day: string): string => `/events/v1?topics=dashboard-day:${day}`;
 
 interface Prestart {
   readonly path: string;
+  readonly handle: StreamHandle;
   readonly claim: (onMessage: (message: SseMessage) => void) => StreamHandle;
-  readonly discard: () => void;
 }
 
-function openPrestart(transport: DashboardTransport, path: string, unclaimed: () => void): Prestart {
+function openPrestart(transport: DashboardTransport, path: string): Prestart {
   const held: SseMessage[] = [];
   let sink: ((message: SseMessage) => void) | undefined;
   const handle = transport.openStream(path, { onMessage: message => { if (sink === undefined) held.push(message); else sink(message); } });
-  handle.done.catch(() => undefined);
-  const timer = setTimeout(unclaimed, UNCLAIMED_PRESTART_MS);
   return {
     path,
+    handle,
     claim: onMessage => {
-      clearTimeout(timer);
       queueMicrotask(() => { for (const message of held.splice(0)) onMessage(message); sink = onMessage; });
       return handle;
     },
-    discard: () => { clearTimeout(timer); held.length = 0; handle.close(); },
   };
 }
 
@@ -32,19 +28,26 @@ export function withDayStreamPrestart(transport: DashboardTransport, predictDay:
   if (predictDay === undefined) return transport;
   let started = false;
   let pending: Prestart | undefined;
-  const drop = (): void => { pending?.discard(); pending = undefined; };
-  const start = (): void => {
+  const drop = (prestart: Prestart | undefined): void => {
+    if (prestart === undefined || pending !== prestart) return;
+    pending = undefined;
+    prestart.handle.close();
+  };
+  const start = (bootstrap: Promise<unknown>): void => {
     started = true;
     const day = predictDay();
     if (day === undefined) return;
-    const prestart = openPrestart(transport, dayStreamPath(day), () => { if (pending === prestart) drop(); });
+    const prestart = openPrestart(transport, dayStreamPath(day));
     pending = prestart;
+    prestart.handle.done.catch(() => { drop(prestart); });
+    bootstrap.catch(() => { drop(prestart); });
   };
   return Object.freeze({
     ...transport,
     requestJson: (path, init, options) => {
-      if (!started && path === BOOTSTRAP_PATH) start();
-      return transport.requestJson(path, init, options);
+      const read = transport.requestJson(path, init, options);
+      if (!started && path === BOOTSTRAP_PATH) start(read);
+      return read;
     },
     openStream: (path, options) => {
       const prestart = pending;
@@ -52,7 +55,7 @@ export function withDayStreamPrestart(transport: DashboardTransport, predictDay:
         pending = undefined;
         return prestart.claim(options.onMessage);
       }
-      drop();
+      drop(prestart);
       return transport.openStream(path, options);
     },
   } satisfies DashboardTransport);

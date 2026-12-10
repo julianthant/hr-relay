@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createClientDayFixtures } from "../../../support/helpers/dashboard/client-day-fixtures.js";
-import { UNCLAIMED_PRESTART_MS, dayStreamPath, withDayStreamPrestart } from "../../../../src/dashboard/client/subscriptions/day-stream-prestart.js";
+import { dayStreamPath, withDayStreamPrestart } from "../../../../src/dashboard/client/subscriptions/day-stream-prestart.js";
 import { subscribeDashboardDay } from "../../../../src/dashboard/client/subscriptions/subscription.js";
 import type { DashboardTransport, SseMessage, StreamHandle } from "../../../../src/dashboard/client/transport.js";
 import type { DashboardDayWire } from "../../../../src/models/dashboard/projection.js";
@@ -16,20 +16,22 @@ interface OpenedStream {
   readonly lastEventId: string | undefined;
   closed: boolean;
   push(envelope: Record<string, unknown>): void;
+  fail(reason: unknown): void;
 }
 
-function fakeTransport() {
+function fakeTransport(bootstrap: () => Promise<unknown> = () => Promise.resolve({})) {
   const opened: OpenedStream[] = [];
   const requested: string[] = [];
   const transport: DashboardTransport = {
-    requestJson: path => { requested.push(path); return Promise.resolve({}); },
+    requestJson: path => { requested.push(path); return bootstrap(); },
     requestJsonResponse: () => Promise.reject(new Error("unused")),
     requestBinary: () => Promise.reject(new Error("unused")),
     resolveUrl: path => path,
     openStream: (path, options): StreamHandle => {
       const settled = Promise.withResolvers<void>();
       const stream: OpenedStream = { path, lastEventId: options.lastEventId, closed: false,
-        push: envelope => { options.onMessage({ data: JSON.stringify(envelope) } satisfies SseMessage); } };
+        push: envelope => { options.onMessage({ data: JSON.stringify(envelope) } satisfies SseMessage); },
+        fail: reason => { settled.reject(reason); } };
       opened.push(stream);
       return { done: settled.promise, close: () => { stream.closed = true; settled.resolve(); } };
     },
@@ -48,8 +50,6 @@ function subscribe(transport: DashboardTransport, day = DAY) {
 }
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
-
-afterEach(() => { vi.useRealTimers(); });
 
 describe("day stream prestart", () => {
   it("opens the predicted day's stream with the bootstrap read, before the window asks for it", () => {
@@ -102,14 +102,29 @@ describe("day stream prestart", () => {
     expect(opened.map(stream => [stream.lastEventId, stream.closed])).toEqual([[undefined, true], ["pc:4", false]]);
   });
 
-  it("closes a stream nobody claims by the startup deadline", () => {
-    vi.useFakeTimers();
-    const { transport, opened } = fakeTransport();
-    void withDayStreamPrestart(transport, () => DAY).requestJson("/api/v1/bootstrap");
-    vi.advanceTimersByTime(UNCLAIMED_PRESTART_MS - 1);
-    expect(opened[0]?.closed).toBe(false);
-    vi.advanceTimersByTime(1);
+  it("closes the prestarted stream when the bootstrap read fails", async () => {
+    const { transport, opened } = fakeTransport(() => Promise.reject(new Error("bootstrap refused")));
+    await expect(withDayStreamPrestart(transport, () => DAY).requestJson("/api/v1/bootstrap")).rejects.toThrow("bootstrap refused");
     expect(opened[0]?.closed).toBe(true);
+  });
+
+  it("opens a fresh stream for the window when the unclaimed one failed", async () => {
+    const { transport, opened } = fakeTransport();
+    const prestarting = withDayStreamPrestart(transport, () => DAY);
+    void prestarting.requestJson("/api/v1/bootstrap");
+    opened[0]?.fail(new Error("stream refused"));
+    await flush();
+    subscribe(prestarting);
+    expect(opened.map(stream => stream.path)).toEqual([dayStreamPath(DAY), dayStreamPath(DAY)]);
+  });
+
+  it("hands a claimed stream's failure to the subscription", async () => {
+    const { transport, opened } = fakeTransport();
+    const prestarting = withDayStreamPrestart(transport, () => DAY);
+    void prestarting.requestJson("/api/v1/bootstrap");
+    const handle = prestarting.openStream(dayStreamPath(DAY), { onMessage: () => undefined });
+    opened[0]?.fail(new Error("stream refused"));
+    await expect(handle.done).rejects.toThrow("stream refused");
   });
 
   it.each([
