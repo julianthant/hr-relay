@@ -209,7 +209,7 @@ it("with an owner open, a doctor pass leaves live authority names and bytes unch
   const ownerImage = /ownerImageScript = `([\s\S]*?)`;/u.exec(readFileSync(
     new URL("../../../../src/backend/storage/sqlite/authority-database/native-closure.ts", import.meta.url), "utf8"))?.[1] ?? "";
   assert.deepEqual([...ownerImage.matchAll(/new DatabaseSync\(sourcePath[^)]*\)/gu)].map(match => match[0]),
-    ["new DatabaseSync(sourcePath, { readOnly: true })"]);
+    ["new DatabaseSync(sourcePath, { readOnly: true, timeout: 5000 })"]);
   const fixture = await createBoundProfileFixture(), { workspace, path, admission } = fixture;
   const credentials = boundProfileCredentials(admission);
   const failures: unknown[] = [];

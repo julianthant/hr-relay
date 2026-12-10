@@ -102,7 +102,7 @@ function pinSourceCookie(source) {
   source.exec("BEGIN");
   return source.prepare("PRAGMA schema_version").get().schema_version;
 }
-const source = new DatabaseSync(sourcePath, { readOnly: true });
+const source = new DatabaseSync(sourcePath, { readOnly: true, timeout: 5000 });
 const cookie = pinSourceCookie(source);
 backup(source, destinationPath, { rate: 2147483647 }).then(pages => {
   source.exec("COMMIT");
@@ -119,10 +119,12 @@ backup(source, destinationPath, { rate: 2147483647 }).then(pages => {
 });
 `;
 
+const OWNER_IMAGE_TIMEOUT_MS = 30_000;
+
 function backupOwnerImage(sourcePath: string, destination: string): void {
   const script = process.platform === "win32" ? windowsObserverPolicyPrelude("snapshot") + ownerImageScript : ownerImageScript;
   const copy = spawnSync(process.execPath, ["--input-type=commonjs", "-e", script, sourcePath, destination],
-    { encoding: "utf8", maxBuffer: 64 * 1024, env: workerBootstrapEnvironment() });
+    { encoding: "utf8", maxBuffer: 64 * 1024, env: workerBootstrapEnvironment(), timeout: OWNER_IMAGE_TIMEOUT_MS, killSignal: "SIGKILL" });
   if (copy.error !== undefined || copy.status !== 0 || !/^\d+$/u.test(copy.stdout)) {
     throw new Error("authority-image-backup-failed", { cause: copy.error ?? { status: copy.status, signal: copy.signal, output: copy.stdout } });
   }
