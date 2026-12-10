@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { chromium, type Browser } from "playwright";
 import { afterAll, beforeAll, it } from "vitest";
-import { BrowserLoginError, DuoTerminalRefusalError } from "../../../../src/backend/systems/browser-shared/login-contract.js";
+import { BrowserLandingStallError, BrowserLoginError, DuoTerminalRefusalError } from "../../../../src/backend/systems/browser-shared/login-contract.js";
 import { waitForAuthenticatedLanding } from "../../../../src/backend/systems/browser-shared/ucsd-sso.js";
 import { createSystemSessionTestWorld } from "../../../support/helpers/backend/system-session-world.js";
 
@@ -69,5 +69,17 @@ it.each([
   try {
     assert.ok(run.settled instanceof Error);
     assert.equal(run.url, DUO);
+  } finally { await run.close(); }
+});
+
+it("records Duo's visible screen with digits masked when the Duo prompt stalls", async () => {
+  const run = await landing(`<h1>Use your security key</h1><button>Duo Push to iOS (XXX-XXX-1234)</button>`, true);
+  try {
+    assert.ok(run.settled instanceof BrowserLandingStallError);
+    assert.equal(run.settled.code, "DUO_PROMPT_STALLED");
+    const screen = run.settled.cause;
+    assert.ok(screen instanceof Error && screen.name === "DuoLandingScreen");
+    assert.equal(screen.message, "Duo screen: Use your security key | Duo Push to iOS (XXX-XXX-####)");
+    assert.equal(/\d/u.test(screen.message), false);
   } finally { await run.close(); }
 });

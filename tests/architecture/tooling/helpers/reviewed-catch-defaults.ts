@@ -294,7 +294,7 @@ export const REVIEWED_CATCH_DEFAULTS = [
   },
   {
     "path": "src/backend/systems/browser-shared/ucsd-sso.ts",
-    "reason": "The navigation rejection observer preserves the original promise raced by the training-reminder wait; the landing wait owns timeout and diagnosis. An empty diagnostic title accompanies LANDING_PROBE_UNAVAILABLE and a thrown BrowserLandingStallError with the original landing cause, never authenticated success. A Duo terminal refusal found by that diagnosis is still thrown, as the Fast Duo or manual Duo refusal. Probe uncertainty stays explicit; initiated clicks, including the Duo device trust click and the manual-Duo push choice, drain before settlement, and compound click, disposal and landing failures retain their causes. Pinned credential submission attempts every handle disposal and rethrows the primary error or aggregates all cleanup failures.",
+    "reason": "The navigation rejection observer preserves the original promise raced by the training-reminder wait; the landing wait owns timeout and diagnosis. An empty diagnostic title and Duo screen accompany LANDING_PROBE_UNAVAILABLE; a Duo screen read only adds a masked DuoLandingScreen cause and a thrown BrowserLandingStallError with the original landing cause, never authenticated success. A Duo terminal refusal found by that diagnosis is still thrown, as the Fast Duo or manual Duo refusal. Probe uncertainty stays explicit; initiated clicks, including the Duo device trust click and the manual-Duo push choice, drain before settlement, and compound click, disposal and landing failures retain their causes. Pinned credential submission attempts every handle disposal and rethrows the primary error or aggregates all cleanup failures.",
     "statements": [
       {
         "kind": "promise",
@@ -303,7 +303,7 @@ export const REVIEWED_CATCH_DEFAULTS = [
       },
       {
         "kind": "try",
-        "sha256": "158ed476b7b223e20e4d3dff7f9fe51ac715b7408fc1087ed2d551d2d2a5d618",
+        "sha256": "6d6bddff3e448cf89dbe29e9af86f3e0671a9f9435cde95d31f4e04f116c2637",
         "occurrences": 1
       }
     ]

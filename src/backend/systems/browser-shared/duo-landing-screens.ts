@@ -1,3 +1,4 @@
+import type { Page } from "playwright";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import type { BrowserSystemId } from "../../../rules/identity/ids.js";
 import { systemClock } from "../../../rules/time/clock.js";
@@ -10,6 +11,26 @@ const DUO_DEVICE_FACTOR = /use touch id|use your security key|verify your identi
 const DUO_PUSH_PENDING = /pushed a (?:login )?request|check for a duo push|sent a request|enter code/iu;
 const DUO_PUSH_CONTROL = /duo push|send me a push/iu;
 const DUO_OTHER_OPTIONS = /other options|other methods/iu;
+
+const DUO_SCREEN_CONTROLS = "h1, h2, h3, button, a, [role=button], [role=link], [role=heading]";
+
+class DuoLandingScreen extends Error {
+  constructor(readonly lines: readonly string[], options: ErrorOptions) {
+    super(`Duo screen: ${lines.join(" | ")}`, options);
+    this.name = "DuoLandingScreen";
+  }
+}
+
+export function withDuoScreen(screen: readonly string[], cause: unknown): unknown {
+  return screen.length === 0 ? cause : new DuoLandingScreen(screen, { cause });
+}
+
+export async function describeDuoScreen(page: Page): Promise<readonly string[]> {
+  if (!isDuoOrigin(URL.parse(page.url()))) return [];
+  const texts = await page.locator(DUO_SCREEN_CONTROLS).filter({ visible: true }).allInnerTexts();
+  const lines = texts.map(text => text.replace(/\s+/gu, " ").trim().replace(/\d/gu, "#").slice(0, 80)).filter(text => text !== "");
+  return [...new Set(lines)].slice(0, 12);
+}
 
 type LandingWait = Readonly<{ deadline: number; isWaiting: () => boolean; ownClick: (operation: Promise<void>) => void }>;
 

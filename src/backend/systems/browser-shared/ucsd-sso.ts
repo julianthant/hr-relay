@@ -6,7 +6,7 @@ import type { DuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-l
 import { isAdmittedDuoLanding, isDuoOrigin, probeAbsentControl, waitForDuoTopFrame } from "./authenticated-application.js";
 import type { ObservedFact } from "./authenticated-application.js";
 import { BrowserLoginError, BrowserLandingStallError } from "./login-contract.js";
-import { duoTerminalRefusal, observeDuoScreens } from "./duo-landing-screens.js";
+import { describeDuoScreen, duoTerminalRefusal, observeDuoScreens, withDuoScreen } from "./duo-landing-screens.js";
 import type {
   AuthenticationProbe,
   BrowserLoginStep,
@@ -525,17 +525,18 @@ export async function waitForAuthenticatedLanding(
     context.assertCurrent();
     const observed = URL.parse(context.page.url());
     let title = "";
+    let screen: readonly string[] = [];
     let diagnosis: BrowserLandingStallCode | DuoRefusal = "LANDING_PROBE_UNAVAILABLE";
     const budget = Math.max(1, Math.min(900, (context.acquisitionRemainingMs?.() ?? 1_000) - 100));
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       context.assertCurrent();
       const result = await raceCancellation(() => Promise.race([
-        Promise.all([describeStalledLanding(context), context.page.title()]),
+        Promise.all([describeStalledLanding(context), context.page.title(), describeDuoScreen(context.page)]),
         new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error("landing diagnosis deadline")), budget); }),
       ]), system, "duo-clearance", context);
       context.assertCurrent();
-      [diagnosis, title] = result;
+      [diagnosis, title, screen] = result;
     } catch (probeError) {
       context.assertCurrent();
       if (context.signal.aborted) throw probeError;
@@ -545,11 +546,8 @@ export async function waitForAuthenticatedLanding(
     if (typeof diagnosis === "object") {
       throw duoTerminalRefusal(system, context, diagnosis.duoUrl, { options: { cause: error }, title });
     }
-    throw new BrowserLandingStallError(system, diagnosis, {
-      host: observed?.hostname ?? "",
-      path: observed?.pathname ?? "",
-      title: title,
-    }, { cause: error });
+    throw new BrowserLandingStallError(system, diagnosis, { host: observed?.hostname ?? "", path: observed?.pathname ?? "", title },
+      { cause: withDuoScreen(screen, error) });
   }
 }
 
