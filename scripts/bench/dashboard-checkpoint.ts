@@ -10,6 +10,7 @@ import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { withBenchBrowser } from "./clone-browser.js";
 import { heapProfileFile } from "./dashboard-checkpoint-heap.js";
+import { checkpointLaunchKinds, launchInOrder } from "./dashboard-checkpoint-order.js";
 import {
   backendAttribution, checkpointMeasures, checkpointTable, heapAttribution, heapBreakdownList, inclusiveList, laneAttribution, parseCpuProfile, parseTraceProfile, summarizeMeasure, topInclusive,
   type CheckpointLaunch,
@@ -26,8 +27,8 @@ node --import tsx scripts/bench/dashboard-checkpoint.ts <development|staging> [-
 Builds the backend bundle and serves it with plain node, as dashboard:prod does; --tsx runs the backend from source
 through tsx instead, and its figures are not comparable with bundle figures.
 Profiles every dashboard screen on one private clone of the stopped copy: one first-use launch, --runs timed
-restarts, one relaunch started right after the last timed quit and one profiled restart. Each quit hands its backup to
-the detached finisher, as the installed app does, and every launch and finisher share one lifetime lock port.
+restarts, one relaunch and one profiled restart. Each quit hands its backup to
+the detached finisher, as the installed app does, every launch starts after the previous finisher has exited, and every launch and finisher share one lifetime lock port.
 Prints the checkpoint table and writes the report, the backend, read-lane and finisher CPU profiles, the backend heap
 profiles and one browser trace per screen to the output directory.`;
 
@@ -105,16 +106,8 @@ async function freeLockPort(): Promise<number> {
   return address.port;
 }
 
-async function launchAll(base: Omit<LaunchInput, "kind">, runs: number): Promise<CheckpointLaunch[]> {
-  const finished: CheckpointLaunch[] = [];
-  for (const kind of ["first-use", ...Array.from({ length: runs }, () => "timed" as const)] as const) {
-    const pending = await walkLaunch({ ...base, kind });
-    if (finished.length < runs) { finished.push(await pending.finish()); continue; }
-    const [previous, relaunch] = await Promise.all([pending.finish(), walkLaunch({ ...base, kind: "relaunch" })]);
-    finished.push(previous, await relaunch.finish());
-  }
-  finished.push(await (await walkLaunch({ ...base, kind: "profiled" })).finish());
-  return finished;
+function launchAll(base: Omit<LaunchInput, "kind">, runs: number): Promise<CheckpointLaunch[]> {
+  return launchInOrder(checkpointLaunchKinds(runs), kind => walkLaunch({ ...base, kind }));
 }
 
 function attribution(profiled: CheckpointLaunch, output: string): string {
@@ -193,7 +186,7 @@ else {
     const table = [`Dashboard checkpoint on ${commit}, ${profile} clone, backend ${shape === "bundle" ? "bundle" : "from source through tsx"}, Node ${process.version}, ${String(runs)} timed launches, ${String(warmReads)} warm passes each.`,
       `Host load on ${String(cpus)} CPUs: 1-minute ${fixed(oneMinute.start)} at start and ${fixed(oneMinute.peak)} at peak; 5-minute ${fixed(fiveMinute.start)} at start and ${fixed(fiveMinute.peak)} at peak.`,
       `First use after the clone reached backend ready in ${result.firstUseReadyMs.toFixed(0)} ms (one sample, outside the table).`,
-      `A relaunch started as soon as the last timed quit returned, with its backup still finishing, reached backend ready in ${result.relaunchReadyMs.toFixed(0)} ms (one sample, outside the table).`,
+      `A relaunch started once the last timed quit's finisher had exited and released the lifetime lock reached backend ready in ${result.relaunchReadyMs.toFixed(0)} ms (one sample, outside the table).`,
       "", checkpointTable(result.measures)].join("\n");
     writeFileSync(join(output, "report.json"), `${JSON.stringify({ commit, profile, backend: shape, node: process.version, ...result, profiled: undefined }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
     const summary = `${table}\n\n${attribution(result.profiled, output)}`;
