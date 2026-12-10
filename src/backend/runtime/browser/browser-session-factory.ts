@@ -418,7 +418,7 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
       page.on("framedetached", frameChanged);
       let closeProof: BrowserSessionCloseProof | undefined;
       let browserClosed: Awaited<ReturnType<typeof closeBrowser>> | undefined;
-      const emit = (phase: DebugEvent["phase"], code?: string): void => { assertCurrent(); this.#options.onDebug?.(workerId, { phase, correlationId: sessionId, ...(code === undefined ? {} : { code }) }); };
+      const emit = (phase: DebugEvent["phase"], code?: string): void => { if (phase !== "failed") assertCurrent(); this.#options.onDebug?.(workerId, { phase, correlationId: sessionId, ...(code === undefined ? {} : { code }) }); };
       const label = `worker ${workerId} ${system} session`;
       const resource: WorkerBrowserResource = {
         sessionId,

@@ -1,4 +1,5 @@
 [
+  { "path": "src/backend/runtime/browser/browser-session-factory.ts", "text": "// Object methods: tsx wraps a named inner function in a __name helper the page realm lacks." },
   { "path": "tests/dashboard/state/review-wiring-adapter.test.ts", "text": "// @vitest-environment jsdom" },
   { "path": "tests/dashboard/surfaces/run-detail/review/review-progressive.test.ts", "text": "// @vitest-environment jsdom" }
 ]
