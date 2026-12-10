@@ -79,7 +79,22 @@ it("records Duo's visible screen with digits masked when the Duo prompt stalls",
     assert.equal(run.settled.code, "DUO_PROMPT_STALLED");
     const screen = run.settled.cause;
     assert.ok(screen instanceof Error && screen.name === "DuoLandingScreen");
-    assert.equal(screen.message, "Duo screen: Use your security key | Duo Push to iOS (XXX-XXX-####)");
+    assert.equal(screen.message, "Duo screen: screen: security-key prompt | Use your security key | Duo Push to iOS (XXX-XXX-####)");
     assert.equal(/\d/u.test(screen.message), false);
+  } finally { await run.close(); }
+});
+
+it.each([
+  { body: "<h1>Check for a Duo Push</h1><p>Pushed a login request to your device.</p>", kind: "push sent" },
+  { body: "<h1>Other options</h1><button>Duo Push</button><button>Security key</button>", kind: "method list" },
+  { body: "<h1>Is this your device?</h1><button>No, other people use this device</button>", kind: "device trust" },
+  { body: "<h1>Loading</h1>", kind: "unrecognized" },
+])("names the stalled Duo screen as $kind", async ({ body, kind }) => {
+  const run = await landing(body, true);
+  try {
+    assert.ok(run.settled instanceof BrowserLandingStallError);
+    const screen = run.settled.cause;
+    assert.ok(screen instanceof Error && screen.name === "DuoLandingScreen");
+    assert.ok(screen.message.startsWith(`Duo screen: screen: ${kind} |`), screen.message);
   } finally { await run.close(); }
 });

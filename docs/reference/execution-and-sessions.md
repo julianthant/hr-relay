@@ -319,8 +319,9 @@ With `features.duoWebAuthn` off, Duo's prompt opens on the enrolled device facto
 security key, and sends no push. When that screen shows and no push is pending, the module presses
 Escape and chooses Other options, then Duo Push, once, so the operator can approve on the phone.
 With Fast Duo it leaves the method alone.
-When the landing stalls on a Duo page, the stall error carries a `DuoLandingScreen` cause that
-lists up to 12 visible headings and control names with every digit masked. It reaches the failure's
+When the landing stalls on a Duo page, the stall error carries a `DuoLandingScreen` cause. Its first line names the
+screen (`device trust`, `push sent`, `security-key prompt`, `method list` or `unrecognized`), and the rest
+list up to 11 visible headings and control names with every digit masked. It reaches the failure's
 authority-only debug causes, so a later stall shows which Duo screen was left open. The screen read
 shares the diagnosis deadline; when it fails, the diagnosis and its cause stay as they were.
 
