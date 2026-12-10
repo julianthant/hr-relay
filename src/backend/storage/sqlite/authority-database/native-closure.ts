@@ -98,9 +98,12 @@ const { closeSync, openSync } = require("node:fs");
 const [sourcePath, destinationPath] = process.argv.slice(1);
 process.umask(0o077);
 closeSync(openSync(destinationPath, "wx", 0o600));
+function pinSourceCookie(source) {
+  source.exec("BEGIN");
+  return source.prepare("PRAGMA schema_version").get().schema_version;
+}
 const source = new DatabaseSync(sourcePath, { readOnly: true });
-source.exec("BEGIN");
-const cookie = source.prepare("PRAGMA schema_version").get().schema_version;
+const cookie = pinSourceCookie(source);
 backup(source, destinationPath, { rate: 2147483647 }).then(pages => {
   source.exec("COMMIT");
   source.close();

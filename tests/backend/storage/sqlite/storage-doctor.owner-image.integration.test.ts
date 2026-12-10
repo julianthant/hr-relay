@@ -51,7 +51,7 @@ function journalWrite(f: Fixture): void {
 function checkpointDuringSnapshotRead(f: Fixture, raceAt?: number) {
   const seen = new WeakSet<DatabaseSync>();
   const state = { snapshots: 0, raced: false };
-  // eslint-disable-next-line @typescript-eslint/unbound-method
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- the spy calls the original prepare with the database receiver.
   const prepare = DatabaseSync.prototype.prepare;
   vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function prepareDuringRace(this: DatabaseSync, ...args: Parameters<DatabaseSync["prepare"]>) {
     if (!seen.has(this) && SNAPSHOT_DIRECTORY.test(this.location() ?? "")) {
@@ -95,7 +95,7 @@ async function backupChangedDuringRead(f: Fixture, owner: Fixture["database"]["b
   const backupPath = join(f.options.backupDirectory, manifest.backupFileName);
   const readers = new Set<string>();
   let changed = false;
-  // eslint-disable-next-line @typescript-eslint/unbound-method
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- the spy calls the original prepare with the database receiver.
   const prepare = DatabaseSync.prototype.prepare;
   const reading = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function prepareDuringBackupChange(this: DatabaseSync, ...args: Parameters<DatabaseSync["prepare"]>) {
     const location = this.location() ?? "";
@@ -180,7 +180,7 @@ function duringBindingRead(effect: () => void) {
     return actualSpawn(command, args, options);
   });
   syncBuiltinESMExports();
-  // eslint-disable-next-line @typescript-eslint/unbound-method
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- the spy calls the original prepare with the database receiver.
   const prepare = DatabaseSync.prototype.prepare;
   vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function prepareDuringBinding(this: DatabaseSync, ...args: Parameters<DatabaseSync["prepare"]>) {
     if (!state.fired && args[0] === BINDING_SQL && state.imageDirectory !== undefined && dirname(this.location() ?? "") === state.imageDirectory) {
