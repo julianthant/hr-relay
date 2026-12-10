@@ -61,7 +61,7 @@ it("persists diagnostic retention failures without private exception text", asyn
     throw new Error("synthetic failure reading /private-fixture/retained-attachment");
   });
   try {
-    startFixtureTimeline(f, projection, startupCleanups);
+    await startFixtureTimeline(f, projection, startupCleanups);
     const records = debug().filter(({ payload }) =>
       payload.kind === "debug" && payload.event.area === "diagnostic-retention");
     expect(records).toHaveLength(1);
@@ -87,7 +87,7 @@ it("closes the timeline on an operator-sized synthetic store without using its c
   const noteWriter = createNoteTimelineWriter({ repository: loggingRepository, clock });
   const debugEvents = createDebugEventWriter({ enqueue: logs.appendDebug, clock, build: "test" });
   const startupCleanups: StartupCleanup[] = [];
-  const start = () => {
+  const start = async () => {
     const projection = fixtureProjection(f);
     const poll = projection.pollBackground.bind(projection);
     let readMs: number | undefined;
@@ -97,7 +97,7 @@ it("closes the timeline on an operator-sized synthetic store without using its c
       readMs ??= performance.now() - started;
       return page;
     }, now, changed));
-    const runtime = startFixtureTimeline(f, projection, startupCleanups, { logs, debugEvents });
+    const runtime = await startFixtureTimeline(f, projection, startupCleanups, { logs, debugEvents });
     return { runtime, projection, readMs: () => readMs };
   };
   try {
@@ -116,12 +116,12 @@ it("closes the timeline on an operator-sized synthetic store without using its c
     await logs.flush();
     using sidecar = new DatabaseSync(join(profile.stateRoot, "timeline.db"), { readOnly: true });
     expect(sidecar.prepare("SELECT count(*) AS count FROM timeline_events WHERE kind='note'").get()?.count).toBe(runCount * notesPerRun);
-    const first = start();
+    const first = await start();
     await first.runtime.settled();
     expect(first.projection.health().state).toBe("live");
     expect(first.readMs()).toBeDefined();
     await first.runtime.stopTimeline();
-    const cold = start(), began = performance.now();
+    const cold = await start(), began = performance.now();
     await cold.runtime.stopTimeline();
     const stopMs = performance.now() - began;
     console.info("Timeline cold-read and stop timings", { runs: runCount, notes: runCount * notesPerRun,
@@ -165,7 +165,7 @@ it("publishes a committed worker note while the timeline read is in flight", asy
       run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Queued run",
     }));
     await child.flush();
-    const runtime = startFixtureTimeline(f, projection, startupCleanups, { logs });
+    const runtime = await startFixtureTimeline(f, projection, startupCleanups, { logs });
     await entered.promise;
     const published: string[] = [];
     const unsubscribe = projection.onChange(change => {
@@ -213,7 +213,7 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
     const run = f.create(823), { runId, traceId, attempt, workflow } = run.envelope;
     const writer = createTimelineEmitter({ repository: loggingRepository, clock });
     writer.emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Queued run" }));
-    const runtime = startFixtureTimeline(f, projection, startupCleanups, { logs: fileLogs.logs });
+    const runtime = await startFixtureTimeline(f, projection, startupCleanups, { logs: fileLogs.logs });
     await runtime.settled();
     projection.refreshRun(runId);
     const claim = database.authority.runs.claimNext({ workflow, workerId: f.workerId, now: clock.now().toISOString() });
@@ -359,7 +359,7 @@ it("folds a peer timeline commit on the next tick while the first worker page is
         { key: "selection.status", state: "allowed", classification: "safe-diagnostic", transform: "allow", value: "resolved" },
       ] }],
     });
-    const runtime = startFixtureTimeline(f, projection, startupCleanups);
+    const runtime = await startFixtureTimeline(f, projection, startupCleanups);
     const touched: string[][] = [];
     const unsubscribe = projection.onChange(change => { if (change.kind === "runs") touched.push([...change.runIds]); });
     const eventId = randomUUID(), started = performance.now();
@@ -399,7 +399,7 @@ it("recovers after a background worker exits and stops cleanly after the replace
   });
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   try {
-    const runtime = startFixtureTimeline(f, projection, startupCleanups);
+    const runtime = await startFixtureTimeline(f, projection, startupCleanups);
     await runtime.settled();
     const generation = projection.generation();
     const crash = async () => {
@@ -557,7 +557,7 @@ it("polls only changed projection inputs, including peer commits, lease expiry a
   try {
     const debug = () => debugEvents.emit({ category: "boot", phase: "settled", correlationId: randomUUID(), area: "timeline", reason: "fixture" });
     debug();
-    const runtime = startFixtureTimeline(f, projection, startupCleanups, { logs: fileLogs.logs });
+    const runtime = await startFixtureTimeline(f, projection, startupCleanups, { logs: fileLogs.logs });
     const startupCursor = projection.cursor();
     await runtime.settled();
     expect(projection.cursor()).toBe(startupCursor);
@@ -758,7 +758,7 @@ it("degrades on a refused peer snapshot and rebuilds after the peer repairs it",
   const fileLogs = bindFixtureLogFiles(database, f.profile);
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   try {
-    const runtime = startFixtureTimeline(f, projection, startupCleanups, { logs: fileLogs.logs });
+    const runtime = await startFixtureTimeline(f, projection, startupCleanups, { logs: fileLogs.logs });
     const startupCursor = projection.cursor();
     const run = f.create(821);
     await runtime.settled();
