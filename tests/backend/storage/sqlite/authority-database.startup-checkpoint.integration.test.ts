@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash, createHmac } from "node:crypto";
-import { appendFileSync, copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -155,6 +155,47 @@ it("fully inspects a byte-identical replacement file", async () => {
   expect(scansRuns(f.reopen)).toBe(false);
   copyFileSync(f.profile.path, f.profile.path + ".copy");
   renameSync(f.profile.path + ".copy", f.profile.path);
+  expect(scansRuns(f.reopen)).toBe(true);
+});
+
+function replaceWithIdenticalBytes(f: Awaited<ReturnType<typeof store>>) {
+  f.edit("PRAGMA wal_checkpoint(TRUNCATE)");
+  copyFileSync(f.profile.path, f.profile.path + ".copy");
+  renameSync(f.profile.path + ".copy", f.profile.path);
+}
+
+it.each([
+  ["a schema cookie change", (f: Awaited<ReturnType<typeof store>>) => f.edit("CREATE TABLE transient_scope(id); DROP TABLE transient_scope")],
+  ["a byte-identical replacement", replaceWithIdenticalBytes],
+])("publishes no closing checkpoint after %s while the owner is open", async (_reason, change) => {
+  const f = await store();
+  f.reopen();
+  expect(scansRuns(f.reopen)).toBe(false);
+  const writer = f.open();
+  try { change(f); } finally { writer.close(); }
+  expect(scansRuns(f.reopen)).toBe(true);
+});
+
+it("publishes no closing checkpoint when the file is replaced between capture and publication", async () => {
+  const f = await store();
+  f.reopen();
+  expect(scansRuns(f.reopen)).toBe(false);
+  const writer = f.open();
+  const source = realpathSync(f.profile.path);
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- the spy calls the original close with the database receiver.
+  const close = DatabaseSync.prototype.close;
+  let replaced = false;
+  const closing = vi.spyOn(DatabaseSync.prototype, "close").mockImplementation(function closeAfterReplacement(this: DatabaseSync) {
+    const location = this.isOpen ? this.location() : null;
+    if (!replaced && location !== null && realpathSync(location) === source) {
+      replaced = true;
+      replaceWithIdenticalBytes(f);
+    }
+    close.call(this);
+  });
+  writer.close();
+  closing.mockRestore();
+  expect(replaced).toBe(true);
   expect(scansRuns(f.reopen)).toBe(true);
 });
 
