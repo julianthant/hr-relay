@@ -6,7 +6,7 @@ import { createRunQueueProjection } from "../../../../src/backend/runs/projectio
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { APP_VERSION, DESCRIPTOR_SET_HASH, declareProjectionWorker, makeWorld, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
 
-function projectionOf(world: DashboardWorld, workerBaseline?: "on-use" | "rebuild") {
+function projectionOf(world: DashboardWorld, workerBaseline?: "on-use" | "rebuild", changeKey?: () => number) {
   return createRunQueueProjection({
     assistantUsage: (from, to, generatedAt) => queryAssistantUsage(world.database, { from, to, generatedAt }),
     timeline: world.timeline,
@@ -16,7 +16,7 @@ function projectionOf(world: DashboardWorld, workerBaseline?: "on-use" | "rebuil
     appVersion: APP_VERSION,
     descriptorSetHash: DESCRIPTOR_SET_HASH,
     ledger: createTransactionHistory(world.database.authority),
-    authority: world.authority,
+    authority: changeKey === undefined ? world.authority : { ...world.authority, changeKey },
     descriptors: { resolve: () => undefined },
     ...(workerBaseline === undefined ? {} : { workerBaseline }),
   });
@@ -84,6 +84,23 @@ it("decides nothing for a rebuild worker baseline until the authority rebuild se
     assert.equal(publications.mock.calls.length, afterRebuild + 1);
     eager.reconcileWorkerAuthority();
     assert.equal(publications.mock.calls.length, afterRebuild + 2);
+  } finally { await world.dispose(); }
+});
+
+it("reuses the rebuild's live-run facts at the first worker decision without background facts until the run revision moves", async () => {
+  const world = await makeWorld();
+  try {
+    let revision = 1;
+    const rebuilt = projectionOf(world, "rebuild", () => revision);
+    await rebuilt.rebuildFromAuthority(async () => {});
+    const listing = vi.spyOn(world.runReader, "list");
+
+    rebuilt.reconcileWorkerAuthority();
+    assert.equal(listing.mock.calls.length, 0);
+
+    revision = 2;
+    rebuilt.reconcileWorkerAuthority();
+    assert.equal(listing.mock.calls.length, 1);
   } finally { await world.dispose(); }
 });
 

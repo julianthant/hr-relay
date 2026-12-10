@@ -51,6 +51,11 @@ function cachedRunFacts(deps: QueueProjectionReadDeps, cache: StoredCache): Live
   return facts;
 }
 
+function storeRunFacts(deps: QueueProjectionReadDeps, cache: StoredCache, facts: LiveRunFacts): void {
+  const key = deps.authority.changeKey?.();
+  if (key !== undefined) cache.runs = { key, facts };
+}
+
 function cachedWorkerTables(authority: QueueProjectionReadDeps["authority"], cache: StoredCache): WorkerTables {
   const key = authority.workerTablesKey?.();
   if (key !== undefined && cache.tables?.key === key) return cache.tables;
@@ -107,6 +112,7 @@ export class QueueWorkerAuthority {
   }
 
   rebaseline(runs?: LiveRunFacts): void {
+    if (runs !== undefined) storeRunFacts(this.#deps, this.#stored, runs);
     this.#fingerprint = this.#capture(runs);
   }
 
