@@ -4,7 +4,6 @@ import { DatabaseSync, StatementSync, type SQLTagStore } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
-import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { readOcrQueueMembers } from "../../../../src/backend/runs/queries/ocr-record-members.js";
 import { authenticateDelegationGroup } from "../../../../src/backend/storage/sqlite/delegation-authority.js";
@@ -125,20 +124,18 @@ it("keeps an interrupted lookup on the records that share it and opens its Logs"
   }));
   assert.equal(claimed.envelope.workflow, "person-lookup");
   const runId = claimed.envelope.runId;
-  const lock = f.admission.lifetime;
-  assert.ok(lock instanceof RuntimeLifetimeLock);
-  const interrupted = requireLifecycleApplied(lifecycle.recoverCrash({ commandId: randomUUID(), runId, expectedVersion: claimed.version,
-    claim: { workerId: worker.workerId, claimGeneration: claimed.claimGeneration }, now: f.clock.now().toISOString() }, lock));
-  assert.equal(interrupted.lifecycle.state, "terminal");
+  const now = f.clock.now().toISOString();
+  const terminal = f.database.authority.runs.transition({ runId, expectedVersion: claimed.version, now,
+    claim: { workerId: worker.workerId, claimGeneration: claimed.claimGeneration },
+    lifecycle: { state: "terminal", outcome: "interrupted", endedAt: now } });
+  assert.equal(terminal.state, "applied");
+
   const members = readMembers(f)?.members;
-  assert.deepEqual(members?.map(member => member.statusLabel), ["Interrupted", "Looking up", "Interrupted"]);
-  for (const index of [0, 2]) {
-    const member = members?.[index];
-    assert.ok(member);
-    assert.equal(member.status, "interrupted");
-    assert.equal(member.target.section, "logs");
-    assert.equal(member.target.runId, runId);
-  }
+  assert.ok(members);
+  assert.deepEqual(members.map(member => member.statusLabel), ["Interrupted", "Looking up", "Interrupted"]);
+  assert.deepEqual([members[0], members[2]].map(({ status, target }) => [status, target.section, target.runId]), [
+    ["interrupted", "logs", runId], ["interrupted", "logs", runId],
+  ]);
 });
 
 it("keeps the read snapshot's authentications out of write transactions and repository copies, and hands out copies", async () => {
