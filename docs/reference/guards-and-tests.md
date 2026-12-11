@@ -428,6 +428,10 @@ case; a negative control establishes that the actual guard rejects the defect. A
 must resolve a nonempty production file set. A literal name, comment, or unused function is not
 executable enforcement.
 
+The [dashboard deadline guard](../../tests/architecture/dashboard/dashboard-deadline.test.ts)
+restricts `Promise.race` to the [client deadline module](../../src/dashboard/client/read-deadline.ts).
+Read deadlines abort the underlying request.
+
 `touched-file-comments` scans the committed TypeScript files a task changes under `src/`,
 `scripts/`, `tests/`, and `electron/` against the development merge base. It reports each
 comment by path and line. Files changed only on import lines are exempt. The scanner allows

@@ -1,24 +1,18 @@
+import { readWithDeadline } from "../../client/read-deadline.js";
 import { DashboardClientError } from "../../client/errors.js";
 import { unslottedReads, type DashboardClient } from "../../client/index.js";
 
 export const READBACK_WAITS_MS: readonly number[] = [0, 250, 750, 1500];
-const READBACK_READ_DEADLINE_MS = 3000;
+export const READBACK_READ_DEADLINE_MS = 3000;
 export const RETRIED_READ_DEADLINE_MS = 10_000;
-
-export async function withDeadline<T>(work: Promise<T>, ms = READBACK_READ_DEADLINE_MS, expire?: () => void): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => { reject(new Error("READBACK_DEADLINE")); expire?.(); }, ms); })]);
-  } finally { clearTimeout(timer); }
-}
 
 const pause = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
-export async function readBack<T>(read: () => Promise<T>, settled: (value: T) => boolean = () => true, waits = READBACK_WAITS_MS): Promise<T | undefined> {
+export async function readBack<T>(read: (signal: AbortSignal) => Promise<T>, settled: (value: T) => boolean = () => true, waits = READBACK_WAITS_MS): Promise<T | undefined> {
   let last: T | undefined;
   for (const wait of waits) {
     await pause(wait);
-    try { last = await withDeadline(read()); } catch { continue; }
+    try { last = await readWithDeadline(read, "READBACK_DEADLINE", READBACK_READ_DEADLINE_MS); } catch { continue; }
     if (settled(last)) return last;
   }
   return last;
@@ -31,8 +25,7 @@ async function retriedRead<T>(read: (signal: AbortSignal) => Promise<T>, waits: 
   let failure: unknown;
   for (const wait of waits) {
     if (wait > 0) await pause(wait);
-    const controller = new AbortController();
-    try { return await withDeadline(read(controller.signal), RETRIED_READ_DEADLINE_MS, () => controller.abort()); } catch (error) {
+    try { return await readWithDeadline(read, "READBACK_DEADLINE", RETRIED_READ_DEADLINE_MS); } catch (error) {
       if (!transientRead(error)) throw error;
       failure = error;
     }
