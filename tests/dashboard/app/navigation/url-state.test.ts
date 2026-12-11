@@ -157,8 +157,6 @@ describe_m2("the Top Bar switcher's pressed segment", () => {
     ])[]) {
       assert_m2.equal(shellViewOf_m2(takeover), segment, `shellViewOf(${takeover}) pressed the wrong segment`);
       if (segment !== "none") {
-        // The other half: a segment the switcher draws no button for would
-        // press nothing on screen while reading as pressed here.
         assert_m2.ok(
           SHELL_VIEWS_m2.includes(segment),
           `${takeover} names ${segment}, which the switcher draws no button for`,
@@ -173,7 +171,6 @@ describe_m2("the Top Bar switcher's pressed segment", () => {
 {
 
 
-/* ── route state ─────────────────────────────────────────────────────────── */
 
 describe_m3("the explorer and catalog route keys", () => {
   it_m3("round-trips both keys through the query string", () => {
@@ -312,8 +309,6 @@ describe_m7("the settings route", () => {
     const route = parseRoute_m7("?settings=");
     assert_m7.equal(route.settings, "");
     assert_m7.equal(activeTakeover_m7(route), "settings");
-    // The round trip is the half that makes Back work: `?settings=` has to come
-    // back out of `routeToSearch`, not be dropped as falsy.
     assert_m7.equal(routeToSearch_m7(route), "?settings=");
   });
 
@@ -342,7 +337,6 @@ describe_m7("the settings route", () => {
       catalog: "",
     };
     assert_m7.equal(activeTakeover_m7(layered), "settings");
-    // and the ranking below it is unchanged
     const { settings: _dropped, ...withoutSettings } = layered;
     assert_m7.equal(activeTakeover_m7(withoutSettings), "intake");
   });
@@ -387,8 +381,6 @@ describe_m7("the settings nav renders real navigation, not buttons (unit F4b fin
   }));
 
   it_m7("renders no plain <button> for a nav entry any more", () => {
-    // The defect this replaces: a `button` has no href, so middle-click,
-    // Cmd/Ctrl-click and "open in new tab" all silently did nothing.
     assert_m7.ok(!/<button[^>]*aria-current/u.test(markup), markup);
   });
 });

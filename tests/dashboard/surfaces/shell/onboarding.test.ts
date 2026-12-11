@@ -11,7 +11,6 @@ import { Onboarding } from "../../../../src/dashboard/surfaces/shell/onboarding.
 import { createServedOnboardingPort, signInProblems, usePublicProfileSession, validateOnboarding, type ServedOnboardingPort, type OnboardingStep } from "../../../../src/dashboard/surfaces/shell/onboarding-model.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
-/** Types the details, presses Continue, then types the UCPath login: sign-up spans two steps. */
 async function typeSignup(host: HTMLElement, fields: string[][]) {
   for (const [name, value] of fields) {
     if (name === "ucpathUsername") await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
