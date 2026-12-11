@@ -43,13 +43,15 @@ async function sampleAt(database: AuthorityDatabase, key: ChangeKey, sample: Log
   const writerVersion = await sample();
   return sameKey(key, database.changeKey()) ? writerVersion : undefined;
 }
-function heartbeatTimes(rows: readonly RunRecord[] | undefined): readonly number[] {
+const HEARTBEAT_WALK_ATTEMPTS = 3;
+type RunRows = readonly RunRecord[] | undefined;
+function heartbeatTimes(rows: RunRows): readonly number[] {
   if (rows === undefined) throw new ProjectionDegradedError("canonical run list refused: cursor-stale");
   return rows.flatMap(run => "heartbeatAt" in run.lifecycle ? [Date.parse(run.lifecycle.heartbeatAt)] : []);
 }
-function readRunHeartbeats(database: AuthorityDatabase, reader: Pick<RunRecordService, "list">, signal?: AbortSignal) {
+function walkRuns(database: AuthorityDatabase, reader: Pick<RunRecordService, "list">, signal?: AbortSignal): RunRows | Promise<RunRows> {
   const start = database.changeKey();
-  const rows = listCanonicalRunsInTurns({
+  return listCanonicalRunsInTurns({
     list(request) {
       signal?.throwIfAborted();
       const page = reader.list(request);
@@ -57,7 +59,18 @@ function readRunHeartbeats(database: AuthorityDatabase, reader: Pick<RunRecordSe
       return { state: "refused", refusal: { reason: "cursor-stale" } };
     },
   }, yieldTurn, 5);
-  return rows instanceof Promise ? rows.then(heartbeatTimes) : heartbeatTimes(rows);
+}
+async function rewalkRuns(database: AuthorityDatabase, reader: Pick<RunRecordService, "list">, signal: AbortSignal | undefined, first: RunRows | Promise<RunRows>): Promise<readonly number[]> {
+  let rows = await first;
+  for (let attempt = 1; rows === undefined && attempt < HEARTBEAT_WALK_ATTEMPTS; attempt += 1) {
+    await yieldTurn();
+    rows = await walkRuns(database, reader, signal);
+  }
+  return heartbeatTimes(rows);
+}
+function readRunHeartbeats(database: AuthorityDatabase, reader: Pick<RunRecordService, "list">, signal?: AbortSignal): readonly number[] | Promise<readonly number[]> {
+  const rows = walkRuns(database, reader, signal);
+  return rows === undefined || rows instanceof Promise ? rewalkRuns(database, reader, signal, rows) : heartbeatTimes(rows);
 }
 function ownWrite(database: AuthorityDatabase, write: () => void): Inspection | undefined {
   const before = database.changeKey();
