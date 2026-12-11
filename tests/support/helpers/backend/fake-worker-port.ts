@@ -5,16 +5,12 @@ import type { WorkerControlRequest, WorkerParentMessage, WorkerReplyOutcome } fr
 import type { WorkerSpawnRequest } from "../../../../src/backend/app/composition/dashboard/worker-process.js";
 
 export interface ScriptedWorkerBehavior {
-  /** Sends `worker-ready` on the next turn after spawn. */
   readonly ready: boolean;
-  /** Exits with code 0 on `worker-stop`. */
   readonly exitOnStop: boolean;
-  /** Answers `worker-request` messages; false leaves them pending. */
   readonly answers?: boolean;
   readonly reply: (request: WorkerControlRequest) => WorkerReplyOutcome;
 }
 
-/** A child process that speaks the worker IPC protocol in-process; tests drive exits and crashes by hand. */
 export class ScriptedWorkerChild implements WorkerProcessPort {
   readonly sent: WorkerParentMessage[] = [];
   readonly kills: (string | undefined)[] = [];
@@ -61,7 +57,6 @@ export class ScriptedWorkerChild implements WorkerProcessPort {
 
   emit(message: unknown): void { this.#message?.(message); }
 
-  /** The OS exit event; a crash is any exit the parent did not ask for. */
   exit(code: number | null, signal: string | null): void {
     if (this.#exited) return;
     this.#exited = true;
@@ -86,7 +81,6 @@ export function scriptedWorkerSpawner(children: ScriptedWorkerChild[], behavior:
   };
 }
 
-/** A pool member view for a slot whose process the fixture treats as running in this process. */
 export function runningWorkerView(slot: WorkerSlotRecord, input: Partial<WorkerMemberView> = {}): WorkerMemberView {
   return { member: workerPoolMember(slot), lifetimeId: "aaaaaaaa-0001-4000-8000-000100000000", version: 0, state: "running", directive: slot.paused ? "pause" : "run",
     pid: process.pid, startedAt: slot.createdAt, activity: { state: "idle" }, browsers: [], exit: undefined, held: undefined, ...input };

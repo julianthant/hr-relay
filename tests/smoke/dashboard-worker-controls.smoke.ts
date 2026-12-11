@@ -50,7 +50,6 @@ test("worker add and remove settle after delayed or refused replies and clear on
       return new Response(body, { status: response.status, headers: response.headers });
     };
   });
-  // A new stream connection advances the server cursor, so overlay the worker change on a fresh day.
   const publishWorkers = async () => {
     const snapshot = workerDay(await readSeededDay());
     const envelope = DashboardStreamEnvelopeSchema.parse({
