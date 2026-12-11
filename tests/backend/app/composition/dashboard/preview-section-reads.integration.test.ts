@@ -176,8 +176,8 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
     assert.ok(explorer.workflows.some(workflow => workflow.id === "person-lookup"));
     const day = searchPartitionDay(new Date());
     const queue = DashboardDayWireSchema.parse(await read(`/api/v1/dashboard?day=${day}`));
-    const source = queue.queueSurfaces.find(row => row.status === "done" && row.workflowId === "person-lookup");
-    assert.ok(source);
+    const source = queue.queueSurfaces.find(row => row.status === "done" && row.workflowId === "person-lookup" && row.session.state === "absent");
+    assert.ok(source, "everyday preview must have a completed standalone Person Lookup run");
     const rerun = RerunValuesResponseSchema.parse(await read(`/api/v1/runs/${source.runId}/rerun-values?expectedVersion=${String(source.rowRevision)}`));
     assert.equal(rerun.state, "available");
     if (rerun.state === "available") {
