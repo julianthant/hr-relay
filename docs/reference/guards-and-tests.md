@@ -295,6 +295,24 @@ serial exclusions by list name, with `SERIAL_STORAGE_FILES` taking precedence on
 explicit `.skip` and `.todo` declarations as case deltas for the caller to handle. Invalid refs
 and syntax errors fail planning. The command emits the plan without running any tests.
 
+On `task/**` pushes, the fast plan's `red-on-base` job takes the merge base with
+`origin/development`, overlays only the listed test files from the pushed tree and runs the
+listed declarations with Vitest on Ubuntu. A parameterized declaration must fail for every
+collected row. A passing, skipped or missing result fails the job unless an exception covers it.
+The job summary records results and exclusions. An empty plan succeeds.
+
+Record one Git trailer for each exception. Match the file and case title exactly as the planner
+prints them and give a nonempty reason. Use `all` for a ticket that changes no behavior.
+
+```text
+Red-On-Base-Exception: {"file":"tests/path.test.ts","case":"case title","reason":"Explains why the case can already pass"}
+Red-On-Base-Exception: {"all":true,"reason":"Moves tests with no behavior change"}
+```
+
+CI reads trailers from every non-merge commit in `<merge-base>..HEAD`. An exception remains in
+effect after Fleet merges development into the task branch. Malformed trailers or exceptions
+that match no planned case fail the job and name the commit.
+
 All three event entries use per-PR/manual-branch workflow concurrency with cancellation enabled;
 Development metadata runs in a separate group from fast checks, so edits do not cancel fast checks. New pushes supersede older runs for the
 same key. Development has no shared admission lane. Staging admits one complete reusable call

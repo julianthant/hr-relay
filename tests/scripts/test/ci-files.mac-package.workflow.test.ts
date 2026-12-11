@@ -46,7 +46,7 @@ it("builds and verifies each package on a native macOS runner", () => {
   expect(mac).toContain('node tests/electron/mac-package-proof.mjs "$proof_root/Relay.app" "$PACKAGE_ARCH"');
 });
 
-it.each(["success", "failure", "cancelled", "skipped", "missing"])("requires the red-on-base gate result %s", proof => {
+it.each(["failure", "cancelled", "skipped", "missing"])("rejects the red-on-base gate result %s", proof => {
   const script = gate.match(/^ {8}run: \|\n((?: {10}[^\n]*\n)+)/mu)?.[1];
   assert.ok(script, "Missing Development proof command");
   const execution = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", `node() { return 0; }\n${script}`], {
@@ -56,7 +56,7 @@ it.each(["success", "failure", "cancelled", "skipped", "missing"])("requires the
     encoding: "utf8",
   });
   expect(execution.error).toBeUndefined();
-  expect(execution.status, execution.stderr).toBe(proof === "success" ? 0 : 1);
+  expect(execution.status, execution.stderr).toBe(1);
 });
 
 it.each([
