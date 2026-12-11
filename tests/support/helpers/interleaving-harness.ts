@@ -7,7 +7,7 @@ type HoldDependency = <Args extends unknown[], Result>(
 type Scenario<Result> = {
   open(): Promise<Result>;
   close(): void | Promise<void>;
-  stillHeld(result: PromiseSettledResult<Result>): readonly string[];
+  stillHeld(opening: Promise<Result>): readonly string[] | Promise<readonly string[]>;
   dispose(): void | Promise<void>;
 };
 
@@ -53,10 +53,10 @@ async function closeAtStep<Result>(create: CreateScenario<Result>, index: number
     const settledClose = Promise.allSettled([closing]);
     await setImmediate();
     steps.release();
-    const [[closed], [opened]] = await Promise.all([settledClose, settledOpen]);
+    const [[closed]] = await Promise.all([settledClose, settledOpen]);
     if (steps.calls[index - 1] !== name) throw new Error(`${label}: reached ${steps.calls[index - 1]} instead`);
     if (closed.status === "rejected") throw new Error(`${label}: close rejected`, { cause: closed.reason });
-    const held = scenario.stillHeld(opened);
+    const held = await scenario.stillHeld(opening);
     if (held.length > 0) throw new Error(`${label}: still held: ${held.join(", ")}`);
   } finally {
     steps.release();

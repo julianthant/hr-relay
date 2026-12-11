@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomUUID, webcrypto } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
 import { composeActivity } from "../../../../src/backend/app/composition/dashboard/activity.js";
@@ -9,7 +9,6 @@ import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-rec
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { importIsolatedProfileData } from "../../../../src/backend/storage/maintenance/isolated-library-import.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
-import * as historyLanes from "../../../../src/backend/storage/sqlite/authority-database/history-lanes.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { createDashboardStreamHub } from "../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
@@ -205,34 +204,28 @@ it("refuses a corrupt authority through the observed history reader open", async
 it("closes the observed history reader when the owner closes during its open", async () => {
   const { copy } = await importedCopy();
   await runCloseInterleavings(hold => {
-    const bind = historyLanes.bindHistoryLaneConnection;
-    const binding = vi.spyOn(historyLanes, "bindHistoryLaneConnection").mockImplementation(session => {
-      const connection = bind(session);
-      const openReader = connection.openObservedReader.bind(connection);
-      vi.spyOn(connection, "openObservedReader").mockImplementation(hold("openObservedReader", openReader));
-      return connection;
-    });
-    const owner = (() => { try { return openOwner(copy); } finally { binding.mockRestore(); } })();
+    const owner = openOwner(copy);
+    const digest = webcrypto.subtle.digest.bind(webcrypto.subtle);
+    const probe = vi.spyOn(webcrypto.subtle, "digest").mockImplementation(hold("history image digest", digest));
     const exec = vi.spyOn(DatabaseSync.prototype, "exec"), sql = vi.spyOn(DatabaseSync.prototype, "prepare");
-    const handles = () => new Set([...exec.mock.contexts, ...sql.mock.contexts].filter(handle => handle instanceof DatabaseSync));
+    const observedHandles = () => new Set([...exec.mock.contexts, ...sql.mock.contexts].filter(handle => handle instanceof DatabaseSync));
     return {
       open: () => owner.history.prepareDashboardHistory(),
       close: () => owner.close(),
-      stillHeld(result) {
-        const observed = handles();
-        const open = [...observed].filter(handle => handle.isOpen);
+      async stillHeld(preparing) {
+        const handles = observedHandles();
+        const open = [...handles].filter(handle => handle.isOpen);
         if (open.length > 0) return open.map(() => "history SQLite handle");
-        expect(result.status).toBe("rejected");
-        expect(result).toMatchObject({ status: "rejected", reason: expect.any(Error) });
-        expect(observed.size).toBeGreaterThan(0);
-        expect(open).toEqual([]);
+        await expect(preparing).rejects.toThrow();
+        expect(handles.size).toBeGreaterThan(0);
+        expect([...handles].filter(handle => handle.isOpen)).toEqual([]);
         return [];
       },
       dispose() {
         try {
           owner.close();
-          for (const handle of handles()) if (handle.isOpen) handle.close();
-        } finally { exec.mockRestore(); sql.mockRestore(); }
+          for (const handle of observedHandles()) if (handle.isOpen) handle.close();
+        } finally { probe.mockRestore(); exec.mockRestore(); sql.mockRestore(); }
       },
     };
   });

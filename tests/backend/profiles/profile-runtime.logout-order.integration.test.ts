@@ -280,9 +280,10 @@ it("waits for an in-flight selected authority open so shutdown leaves no authori
         heldAtShutdown = opened !== undefined && !effects.includes("authority closed");
         effects.push("shutdown closed");
       },
-      stillHeld(result) {
+      async stillHeld(opening) {
         if (heldAtShutdown || !effects.includes("authority closed")) return ["selected authority handle"];
-        assert.equal(result.status, "rejected");
+        const preparing = opening.then(() => "composed", () => "refused");
+        assert.equal(await preparing, "refused");
         assert.deepEqual(effects, ["authority opened", "authority closed", "shutdown closed"]);
         return [];
       },
