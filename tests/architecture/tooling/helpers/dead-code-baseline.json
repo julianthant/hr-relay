@@ -95,7 +95,7 @@
     "src/dashboard/surfaces/explorer/explorer-spec.ts": 2,
     "src/dashboard/surfaces/intake/intake-model.ts": 1,
     "src/dashboard/surfaces/notifications/notification-rail-model.ts": 1,
-    "src/dashboard/surfaces/queue/queue-model.ts": 4,
+    "src/dashboard/surfaces/queue/queue-model.ts": 3,
     "src/dashboard/surfaces/run-detail/log-panel-model.ts": 1,
     "src/dashboard/surfaces/run-detail/logs/log-decision-model.ts": 1,
     "src/dashboard/surfaces/run-detail/logs/log-feed-model.ts": 1,

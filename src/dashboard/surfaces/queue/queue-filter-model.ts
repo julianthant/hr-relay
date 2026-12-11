@@ -26,7 +26,7 @@ export function toggleQueueFilter(active: readonly StatusBucket[], value: Status
   return next.length ? next : ['all'];
 }
 
-const RARE_STATUSES: readonly StatusBucket[] = ['cancelling', 'blocked', 'interrupted', 'partial'];
+const RARE_STATUSES: readonly StatusBucket[] = ['cancelling', 'blocked', 'partial'];
 
 export function shownStatuses(statuses: readonly StatusBucket[], active: readonly StatusBucket[], count: (status: StatusBucket) => number): readonly StatusBucket[] {
   return statuses.filter(status => !RARE_STATUSES.includes(status) || active.includes(status) || count(status) > 0);

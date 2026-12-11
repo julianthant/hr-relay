@@ -62,7 +62,7 @@ it('keeps Queue, run detail and attempt history usable with a retained undeclare
   assert.ok(detail?.textContent?.includes(displayName));
   assert.ok(host.querySelector(`[data-demo-row-id="${current.runId}"]`), 'opening a retained run keeps the current Queue available');
 
-  assert.equal(retainedRow?.querySelector('button[aria-label^="Attempts for"]'), null, 'a row with one attempt offers no attempts menu');
+  assert.ok(!retainedRow?.querySelector('button[aria-label^="Attempts for"]'), 'a row with one attempt offers no attempts menu');
   const earlierOpen = host.querySelector(`[data-demo-row-id="${earlier.runId}"]`)?.querySelector<HTMLButtonElement>('[data-queue-open]');
   assert(earlierOpen);
   await act(async () => earlierOpen.click());

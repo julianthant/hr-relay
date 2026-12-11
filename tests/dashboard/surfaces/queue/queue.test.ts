@@ -154,7 +154,7 @@ describe_m1("approved mixed queue presentation", () => {
     assert_m1.ok(host.textContent?.includes("Done"));
     assert_m1.equal(host.querySelector('[aria-label^="What is this row"]') === null, true);
     assert_m1.equal(body.querySelector('[aria-label^="Attempts for"]') === null, true);
-    assert_m1.equal(host.querySelector('[aria-label^="Attempts for"]')?.textContent, "#1");
+    assert_m1.equal(host.querySelector('span[title="Attempt 1"]')?.textContent, "#1");
     const identity = [...host.querySelectorAll('span[title]')].find(element => element.getAttribute('title') === row.traceId);
     assert_m1.ok(identity);
     assert_m1.match(identity.textContent ?? "", /^[A-Z0-9]+\d{8}$/u);

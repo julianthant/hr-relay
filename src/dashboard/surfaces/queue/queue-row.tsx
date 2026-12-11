@@ -34,7 +34,6 @@ function QueueProgress({ steps }: { steps: RowView["steps"] }) {
       {steps.map((step) => (
         <span key={step.id} title={step.title} className={cn("h-1.5 min-w-0 flex-1 rounded-full", step.tone,
           step.moving && "relative overflow-hidden bg-ui-info/25")}>
-          {}
           {step.moving && <span aria-hidden data-queue-step-running
             className="absolute inset-y-0 left-0 w-1/2 animate-pulse bg-ui-info motion-reduce:animate-none" />}
         </span>
@@ -89,7 +88,6 @@ function RowFooterLine({
           selectedRunId={String(surface.runId)}
           onSelect={onSelect}
         />
-        {}
         <span className="min-w-0 truncate text-[color:var(--ds-fg-secondary)] max-[1099px]:hidden" title={surface.traceId}>
           {runDisplayId(surface.runId, surface.traceId)}
         </span>
@@ -209,7 +207,6 @@ export function QueueRow({
                   <span data-queue-title-head className="min-w-0 truncate">{titleParts.head}</span>
                   {titleParts.tail !== "" && <span data-queue-title-tail className="shrink-0 whitespace-pre">{titleParts.tail}</span>}
                 </RenameableTitle>
-                {}
                 {(surface.workflowUnavailable === true || surface.workflowId !== state.panelWorkflowId) && (
                   <span className={chips.workflow}>
                     {surface.workflowUnavailable === true ? UNAVAILABLE_WORKFLOW_LABEL : workflowLabel}
@@ -232,7 +229,6 @@ export function QueueRow({
               </div>
             </div>
 
-            {}
             {isOperation
               && surface.surfaceKind === "operation"
               && !membersVisible
@@ -295,7 +291,6 @@ export function QueueRow({
 
             {batch === undefined && <StartedByLine surface={surface} />}
 
-            {}
             {batch === undefined && (parent !== undefined || view.linkedRuns.length > 0 || surface.facts.state === "present") && (
               <div
                 className={cn(
