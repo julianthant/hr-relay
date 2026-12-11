@@ -129,7 +129,7 @@ describe("Settings > Account Security group", () => {
       await confirmRemoval();
       await act(async () => { await vi.advanceTimersByTimeAsync(3400); });
       assert.equal(aborts, 1);
-      assert.equal(button("Remove Relay Work Key"), null);
+      assert.equal(button("Remove Relay Work Key") === null, true);
       assert.ok(button("Set up"));
       assert.doesNotMatch(text(), /Duo key change could not be confirmed/u);
     } finally { vi.useRealTimers(); }

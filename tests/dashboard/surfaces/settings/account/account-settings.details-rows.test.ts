@@ -173,7 +173,7 @@ describe("Settings > Account details rows", () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(3400); });
       assert.equal(aborts, 1);
       assert.match(text(), /NameSam Rivera/u);
-      assert.equal(dialog(), null);
+      assert.equal(dialog() === null, true);
     } finally { vi.useRealTimers(); }
   });
 

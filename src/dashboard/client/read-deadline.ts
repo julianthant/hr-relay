@@ -23,7 +23,12 @@ export function readWithDeadline<Value>(read: (signal: AbortSignal) => Promise<V
       signal?.removeEventListener("abort", cancel);
       settle();
     };
-    const fail = (reason: unknown): void => finish(() => reject(reason instanceof Error || code === "READBACK_DEADLINE" ? reason : new DashboardClientError({ kind: "network", code, message: ERROR_CATALOG[code].text, cause: reason })));
+    const fail = (reason: unknown): void => {
+      const error = reason instanceof Error ? reason : code === "READBACK_DEADLINE"
+        ? new Error("Dashboard read failed", { cause: reason })
+        : new DashboardClientError({ kind: "network", code, message: ERROR_CATALOG[code].text, cause: reason });
+      finish(() => reject(error));
+    };
     const cancel = (): void => {
       controller.abort(signal?.reason);
       fail(signal?.reason ?? new DOMException("Read cancelled", "AbortError"));
