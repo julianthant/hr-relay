@@ -62,6 +62,24 @@ it("refuses to write the owner image over an existing destination", async () => 
   assert.ok(readFileSync(destination).equals(before));
 });
 
+it("uses an independent file copy when the owner cannot provide a Windows image", async () => {
+  const { path, database } = await openOwner("owner-image-windows-copy");
+  const owner = {
+    writeCommittedImage(destination: string) {
+      const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+      try { return database.backup.writeCommittedImage(destination); } finally { platform.mockRestore(); }
+    },
+  };
+  await withActiveAuthorityObservation(path, owner, async () => {
+    const snapshot = createReadonlyAuthoritySnapshot(path);
+    try {
+      assert.equal(snapshot.pointInTime, undefined);
+      assert.equal(snapshot.startupProof, undefined);
+      assert.deepEqual(readImage(snapshot.path), readImage(path));
+    } finally { snapshot.dispose(); }
+  });
+});
+
 it("kills a stalled owner image child at its bound and removes the snapshot directory", async () => {
   const { path, database } = await openOwner("owner-image-stalled");
   let destination: string | undefined;
@@ -89,7 +107,7 @@ it("declines the owner image when the path no longer names the owner's file", as
   assert.equal(existsSync(destination), false);
 });
 
-it("refuses in the child with a named error when the source it opens is not the owner's file", async () => {
+it("refuses before opening SQLite when the child receives the wrong source identity", async () => {
   const { database, destination } = await openOwner("owner-image-child-mismatch");
   vi.spyOn(childProcesses, "spawnSync").mockImplementation((command, args, options) => {
     if (!Array.isArray(args) || typeof args[2] !== "string" || !args[2].includes("PRAGMA schema_version")) return actualSpawn(command, args, options);
@@ -100,6 +118,53 @@ it("refuses in the child with a named error when the source it opens is not the 
   assert.throws(() => database.backup.writeCommittedImage(destination),
     (error: unknown) => error instanceof Error && JSON.stringify(error.cause).includes("owner-image-source-mismatch"));
   assert.equal(existsSync(destination), false);
+});
+
+const swapSourceDuringOpen = `
+{
+  const sqlite = require("node:sqlite");
+  const { renameSync, statSync } = require("node:fs");
+  const [live, , , inode] = process.argv.slice(1);
+  const replacement = live + ".replacement", moved = live + ".owner";
+  sqlite.DatabaseSync = class extends sqlite.DatabaseSync {
+    constructor(path, options) {
+      if (path !== live) { super(path, options); return; }
+      renameSync(live, moved);
+      renameSync(replacement, live);
+      try { super(path, options); }
+      finally {
+        renameSync(live, replacement);
+        renameSync(moved, live);
+      }
+      if (String(statSync(live, { bigint: true }).ino) !== inode) throw new Error("owner-path-not-restored");
+      process.stderr.write("opened-replacement-and-restored-path\\n");
+    }
+  };
+}
+`;
+
+it.skipIf(process.platform === "win32")("refuses a different SQLite source handle after the path returns to the owner's inode", async () => {
+  const { path, database } = await openOwner("owner-image-swapped-at-open");
+  copyFileSync(path, `${path}.replacement`);
+  let destination: string | undefined, openedReplacement = false;
+  vi.spyOn(childProcesses, "spawnSync").mockImplementation((command, args, options) => {
+    if (!Array.isArray(args) || typeof args[2] !== "string" || typeof args[4] !== "string" || !args[2].includes("PRAGMA schema_version")) {
+      return actualSpawn(command, args, options);
+    }
+    destination = args[4];
+    const childArgs: string[] = args.map(String);
+    childArgs[2] = swapSourceDuringOpen + args[2];
+    const child = actualSpawn(command, childArgs, options);
+    openedReplacement = String(child.stderr).includes("opened-replacement-and-restored-path");
+    return child;
+  });
+  syncBuiltinESMExports();
+  await assert.rejects(withActiveAuthorityObservation(path, database.backup, async () => { createReadonlyAuthoritySnapshot(path); }),
+    (error: unknown) => error instanceof Error && error.message === "authority-readonly-owner-image-failed"
+      && error.cause instanceof Error && JSON.stringify(error.cause.cause).includes("owner-image-source-mismatch"));
+  assert.equal(openedReplacement, true);
+  assert.ok(destination);
+  assert.equal(existsSync(dirname(destination)), false);
 });
 
 const peerWriter = `
