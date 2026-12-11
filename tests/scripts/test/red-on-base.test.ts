@@ -244,6 +244,23 @@ describe("red-on-base workflow proof", () => {
     expect(result.summary).toContain("test-only move");
   });
 
+  it.each([
+    { hook: "beforeEach", callback: "expect(1).toBe(1)", status: 1 },
+    { hook: "afterEach", callback: "expect(1).toBe(1)", status: 1 },
+    { hook: "afterEach", callback: "expect(1).toBe(2)", status: 0 },
+  ])("grades a failing $hook with callback $callback as exit $status", ({ hook, callback, status }) => {
+    const repo = workflowFixture();
+    repo.write(newFile, [
+      'import { expect, it, beforeEach, afterEach } from "vitest";',
+      `${hook}(() => { throw new Error("hook failed"); });`,
+      `it("hooked", () => { ${callback}; });`,
+    ].join("\n"));
+    repo.commit();
+    const result = runProof(repo.root);
+    expect(result.status, result.stderr).toBe(status);
+    expect(result.summary).toContain(status === 0 ? "hooked\": failed" : "hooked\": pending");
+  });
+
   it("succeeds with an empty plan", () => {
     const repo = workflowFixture();
     const result = runProof(repo.root);
