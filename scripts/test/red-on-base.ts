@@ -142,14 +142,17 @@ function proofPlan(git: Git, before: string, after: string) {
   const excluded: RedOnBasePlan["excluded"] = [];
   const uncollected: RedOnBasePlan["uncollected"] = [];
   for (const { file, previous } of changedPaths(git, before, after)) {
+    const reason = exclusions.find(([, files]) => files.includes(file))?.[0];
+    if (reason === undefined && !collectedByProject(file)) {
+      uncollected.push({ file, reason: "not collected by any Vitest project" });
+      continue;
+    }
     const prior = previous === undefined ? [] : readCases(previous, git("show", `${before}:${previous}`)).cases;
     const current = readCases(file, git("show", `${after}:${file}`));
     const cases = changedCases(prior, current.cases);
     if (cases.length === 0) continue;
-    const reason = exclusions.find(([, files]) => files.includes(file))?.[0];
-    if (reason !== undefined) excluded.push({ file, reason });
-    else if (collectedByProject(file)) run.push({ ...current, cases });
-    else uncollected.push({ file, reason: "not collected by any Vitest project" });
+    if (reason === undefined) run.push({ ...current, cases });
+    else excluded.push({ file, reason });
   }
   return { run, excluded, uncollected };
 }
