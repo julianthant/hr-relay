@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { afterEach, it } from "vitest";
+import { afterEach, it, vi } from "vitest";
 import { createDashboardStreamHub, type DashboardStreamHub } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import type { NotificationObservationStatus } from "../../../../../src/backend/runs/notifications/observation.js";
 import type { DashboardStreamEnvelope, StreamRow } from "../../../../../src/models/dashboard/subscription.js";
-import { DAY, makeWorld, type DashboardWorld } from "../../../../support/helpers/backend/dashboard-harness.js";
+import { DAY, makeWorld, queuedEventOf, type DashboardWorld } from "../../../../support/helpers/backend/dashboard-harness.js";
 
 const worlds: DashboardWorld[] = [], hubs: DashboardStreamHub[] = [];
 afterEach(async () => { for (const hub of hubs.splice(0)) hub.close(); for (const world of worlds.splice(0)) await world.dispose(); });
@@ -170,4 +170,44 @@ it("frames the handoff snapshot while the status read is pending and hands the r
   assert.equal(change.after, snapshot.cursor);
   assert.deepEqual(statusOf(change), { state: "available", value: READY });
   connection.close();
+});
+
+it("resets a full outbox when a replacement snapshot defers its status read", async () => {
+  const world = await makeWorld(); worlds.push(world);
+  const status = Promise.withResolvers<NotificationObservationStatus>();
+  const frame = Promise.withResolvers<void>();
+  let readStatus: () => NotificationObservationStatus | Promise<NotificationObservationStatus> = () => READY;
+  let changed: () => void = () => assert.fail("missing status listener");
+  const hub = createDashboardStreamHub({ projection: world.projection, maxPending: 2,
+    backfillGaps: { detected: () => assert.fail("unexpected backfill gap") },
+    notificationStatus: { read: () => readStatus(), onChange: listener => { changed = listener; return () => undefined; } } });
+  hubs.push(hub);
+  const connection = await hub.connect({ day: DAY });
+  assert.deepEqual(connection.initial.map(envelope => envelope.type), ["hello", "snapshot", "health"]);
+  const requestDay = world.projection.requestDashboardDay.bind(world.projection);
+  const request = vi.spyOn(world.projection, "requestDashboardDay").mockImplementationOnce(async (...args) => {
+    await frame.promise;
+    return requestDay(...args);
+  });
+  try {
+    changed();
+    assert.equal(connection.pending, 1, "one change waits for the non-reading subscriber");
+    readStatus = () => status.promise;
+    queuedEventOf(world, { seed: 1 });
+    assert.equal(request.mock.calls.length, 1);
+    assert.equal(connection.pending, 2, "the pending replacement takes the last slot");
+
+    frame.resolve();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(connection.pending, 1, "the deferred row overflows the queue before the subscriber reads again");
+    assert.deepEqual(await connection.next(), { type: "reset-required", reason: "cursor-expired", cursor: world.projection.cursor() });
+    status.resolve(READY);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(connection.pending, 0, "the released status read cannot send an update after reset");
+  } finally {
+    frame.resolve();
+    status.resolve(READY);
+    request.mockRestore();
+    connection.close();
+  }
 });
