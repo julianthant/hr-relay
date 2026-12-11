@@ -148,3 +148,28 @@ it("keeps retrying for a connection still owed a good status while another reads
   assert.equal(fire().length, 0);
   first.close();
 });
+
+it("frames the handoff snapshot while the status read is pending and hands the row in the change after it", async () => {
+  const world = await makeWorld(); worlds.push(world);
+  const reads: PromiseWithResolvers<NotificationObservationStatus>[] = [];
+  const hub = createDashboardStreamHub({
+    projection: world.projection,
+    backfillGaps: { detected: () => { throw new Error("no gap is expected"); } },
+    notificationStatus: {
+      read: () => { const read = Promise.withResolvers<NotificationObservationStatus>(); reads.push(read); return read.promise; },
+      onChange: () => () => undefined,
+    },
+  }); hubs.push(hub);
+  const connection = await hub.connect({ day: DAY });
+  const snapshot = connection.initial.find(envelope => envelope.type === "snapshot");
+  assert(snapshot?.type === "snapshot", "the snapshot does not wait for the status read");
+  assert.equal(statusOf(snapshot), undefined);
+  assert.equal(reads.length, 1);
+  reads[0]?.resolve(READY);
+  let change = await connection.next();
+  while (change !== undefined && statusOf(change) === undefined) change = await connection.next();
+  assert(change?.type === "change");
+  assert.equal(change.after, snapshot.cursor);
+  assert.deepEqual(statusOf(change), { state: "available", value: READY });
+  connection.close();
+});

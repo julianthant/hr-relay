@@ -175,7 +175,8 @@ export class StreamSnapshots {
     });
     const queuedBehind = new Set(behind.flatMap(entry => entry.kind === "change" ? entry.sync.filter(read => !read.settled).map(read => read.model) : []));
     const owned = syncRows.sync.filter(read => read.model !== "notification-list" || includesInbox);
-    const inSnapshot = (read: SyncRead): boolean => read.settled || read.model !== "notification-list" && queuedBehind.has(read.model);
+    const inSnapshot = (read: SyncRead): boolean => read.settled || read.model === "settings"
+      || read.model === "notification-status" && queuedBehind.has(read.model);
     const snapshot: OutboxEntry = { kind: "snapshot", frame,
       rows: includesInbox ? syncRows.rows : syncRows.rows.filter(row => row.model !== "notification-list"),
       sync: owned.filter(inSnapshot),

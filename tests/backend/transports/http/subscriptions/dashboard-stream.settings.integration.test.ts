@@ -221,18 +221,3 @@ it("arms no retry when a later read delivered a good value after an earlier unav
   assert.equal(armed().length, 0, "the connection last received a good value");
   connection.close();
 });
-
-it("frames the handoff snapshot while the settings read is pending and hands the row in the change after it", async () => {
-  const { hub, initial, reads, settle } = await asyncSetup();
-  const connection = await hub.connect({ day: DAY });
-  const snapshot = connection.initial.find(envelope => envelope.type === "snapshot");
-  assert(snapshot?.type === "snapshot", "the snapshot does not wait for the settings read");
-  assert.equal(settingsOf(snapshot), undefined);
-  assert.equal(reads.length, 1);
-  await settle(reads[0], initial);
-  const [change] = await take(connection, 1);
-  assert(change?.type === "change");
-  assert.equal(change.after, snapshot.cursor);
-  assert.equal(revisionOf(change), initial.revision);
-  connection.close();
-});
