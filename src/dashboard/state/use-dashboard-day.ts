@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { NotificationArrival } from "../../models/dashboard/subscription.js";
 import type { DashboardDayWire } from "../../models/dashboard/projection.js";
+import type { MonthCountsState } from "../client/subscriptions/month-counts.js";
 import { createRowStore, type RowStore, type SubscriptionState } from "../client/index.js";
 import { protocolError } from "../client/errors.js";
 import { createKeptResults, dropKeptResults, failed, loaded, loadingWith, type AsyncResource } from "./async-resource.js";
@@ -13,6 +14,7 @@ export interface DashboardDayState {
   readonly request: object;
   readonly stream?: object;
   readonly day: AsyncResource<DashboardDayWire>;
+  readonly monthCounts?: MonthCountsState;
   readonly connection: SubscriptionState;
   readonly rows: RowStore;
   readonly subscribePublications: (listener: (arrival: NotificationArrival) => void) => () => void;
@@ -88,7 +90,7 @@ export function useDashboardDay(day: string | undefined, authorityEpoch?: object
         if (!active || activeRequest.current !== request) return;
         request.publishPublication(arrival);
       } } }),
-      onDay: (next, cursor = next.snapshotCursor) => {
+      onDay: (next, cursor = next.snapshotCursor, monthCounts = "ready") => {
         if (!active) return;
         if (next.day !== day) {
           const error = protocolError("day-request-identity-mismatch");
@@ -98,9 +100,9 @@ export function useDashboardDay(day: string | undefined, authorityEpoch?: object
           if (owns()) {
             const previous = keptDayFrame(client, authorityEpoch, actorId, day);
             keptDays.keep(client, [authorityEpoch, actorId], day, { value: next, at: cursor });
-            noteRunData(client, next, previous);
+            noteRunData(client, next, previous, monthCounts);
           }
-          value = { ...value, day: loaded(next) };
+          value = { ...value, day: loaded(next), monthCounts };
           if (owns()) queueRows.deliver(next);
         }
         publish();

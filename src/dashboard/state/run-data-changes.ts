@@ -1,5 +1,6 @@
 import type { DashboardDayWire } from "../../models/dashboard/projection.js";
 import type { ActivityPopulationSelection } from "../../models/dashboard/activity.js";
+import type { MonthCountsState } from "../client/subscriptions/month-counts.js";
 import { createKeptResults } from "./async-resource.js";
 
 export interface RunDataRevision {
@@ -8,7 +9,6 @@ export interface RunDataRevision {
   version: number;
 }
 
-/** A report's revision lives in the same entry as its payload. */
 export const keptActivityRanges = createKeptResults<{
   readonly revision: RunDataRevision;
   readonly selection: ActivityPopulationSelection;
@@ -49,16 +49,15 @@ function queueRunsChanged(before: QueueRows, next: QueueRows): boolean {
   return false;
 }
 
-/** Records which days' runs moved, from the day frames the dashboard already streams.
- * shortcut: only the streamed day and month signals; assistant counts are not seen, and a report's 15-minute token expiry bounds the rest. */
-export function noteRunData(client: object, frame: DashboardDayWire, previous?: DashboardDayWire): void {
+export function noteRunData(client: object, frame: DashboardDayWire, previous: DashboardDayWire | undefined, monthCounts: MonthCountsState): void {
   const state = stateFor(client);
   const touched = new Set<string>();
-  // A kept Activity report can outlive its Queue frame, so a missing frame cannot establish freshness.
   if (previous === undefined || queueRunsChanged(previous.queueSurfaces, frame.queueSurfaces)) touched.add(frame.day);
-  const counts = new Map<string, number>(frame.monthCounts.map(row => [row.day, row.count]));
-  if (state.counts !== undefined) for (const day of new Set([...state.counts.keys(), ...counts.keys()])) if (state.counts.get(day) !== counts.get(day)) touched.add(day);
-  state.counts = counts;
+  if (monthCounts === "ready") {
+    const counts = new Map<string, number>(frame.monthCounts.map(row => [row.day, row.count]));
+    if (state.counts !== undefined) for (const day of new Set([...state.counts.keys(), ...counts.keys()])) if (state.counts.get(day) !== counts.get(day)) touched.add(day);
+    state.counts = counts;
+  }
   if (touched.size === 0) return;
   const version = ++state.seq;
   keptActivityRanges.forEach(client, ({ value }) => { reviseRange(value.revision, touched, version); });

@@ -1,8 +1,9 @@
+import { DEFER_MONTH_COUNTS_QUERY } from "./month-counts.js";
 import type { DashboardTransport, SseMessage, StreamHandle } from "../transport.js";
 
 const BOOTSTRAP_PATH = "/api/v1/bootstrap";
 
-export const dayStreamPath = (day: string): string => `/events/v1?topics=dashboard-day:${day}`;
+export const dayStreamPath = (day: string): string => `/events/v1?topics=dashboard-day:${day}${DEFER_MONTH_COUNTS_QUERY}`;
 
 interface Prestart {
   readonly path: string;
