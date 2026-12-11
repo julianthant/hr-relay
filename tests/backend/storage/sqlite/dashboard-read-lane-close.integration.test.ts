@@ -4,12 +4,12 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
 import { afterEach, it, vi } from "vitest";
+import { z } from "zod";
 import { activityLaneRead } from "../../../../src/backend/app/composition/dashboard/activity.js";
 import { workerExecArgv } from "../../../../src/backend/app/host/backend-entry.js";
 import { closeReadLane, createLaneActivity, readLaneActivity } from "../../../../src/backend/storage/sqlite/dashboard-read-lane-close.js";
 import { createDashboardReadHost } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
-import { laneGate, ReplySchema, type LaneReply } from "../../../../src/backend/storage/sqlite/dashboard-read-protocol.js";
-import { prepareReadLaneStart } from "../../../../src/backend/storage/sqlite/read-lane-admission.js";
+import { prepareReadLaneStart, ReadLaneNameSchema } from "../../../../src/backend/storage/sqlite/read-lane-admission.js";
 import { workerBootstrapEnvironment } from "../../../../src/models/config/secrets.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { LANE_IMPORT_BARRIER_SUFFIX, LANE_LAZY_ENTRY } from "../../../support/fixtures/backend/dashboard-lane-lazy-entry.js";
@@ -105,12 +105,13 @@ it("keeps the module load visible when close overlaps the load or its checkpoint
     const fixture = await openBoundDatabaseFixture("read-lane-checkpoint-close");
     const barrier = fixture.path + LANE_IMPORT_BARRIER_SUFFIX;
     const activity = createLaneActivity();
-    const { GATE_FLAG, GATE_LENGTH, laneIndex, readingAt } = laneGate;
-    const gate = new Int32Array(new SharedArrayBuffer(GATE_LENGTH * Int32Array.BYTES_PER_ELEMENT));
-    const reader = readingAt(laneIndex("search"));
+    const checkpointGate = 0;
+    const lanes = ReadLaneNameSchema.options;
+    const gate = new Int32Array(new SharedArrayBuffer((1 + lanes.length) * Int32Array.BYTES_PER_ELEMENT));
+    const reader = 1 + lanes.indexOf("search");
     const exited = Promise.withResolvers<void>();
     let ready = false;
-    let checkpoint: LaneReply | undefined;
+    let checkpoint: string | undefined;
     let worker: Worker | undefined;
     let closing = false;
     const held: string[] = [];
@@ -118,7 +119,7 @@ it("keeps the module load visible when close overlaps the load or its checkpoint
       assert.ok(existsSync(join(barrier, "pending")));
     }, { timeout: 5_000 }));
     const pendingCheckpoint = hold("checkpoint waiting for reader", () => vi.waitFor(() => {
-      assert.equal(Atomics.load(gate, GATE_FLAG), 1);
+      assert.equal(Atomics.load(gate, checkpointGate), 1);
     }, { timeout: 5_000 }));
     const checkpointReply = hold("checkpoint finished during module load", () => vi.waitFor(() => {
       assert.ok(checkpoint);
@@ -136,9 +137,9 @@ it("keeps the module load visible when close overlaps the load or its checkpoint
         }, execArgv: workerExecArgv(), env: workerBootstrapEnvironment() });
         worker.once("exit", () => exited.resolve());
         worker.on("message", (input: unknown) => {
-          const reply = ReplySchema.parse(input);
-          if (reply.kind === "ready") ready = true;
-          if (reply.kind === "checkpoint" || reply.kind === "checkpoint-failed") checkpoint = reply;
+          const { kind } = z.object({ kind: z.string() }).parse(input);
+          if (kind === "ready") ready = true;
+          if (kind === "checkpoint" || kind === "checkpoint-failed") checkpoint = kind;
         });
         await vi.waitFor(() => assert.ok(ready), { timeout: 15_000 });
         await pendingImport();
@@ -149,7 +150,7 @@ it("keeps the module load visible when close overlaps the load or its checkpoint
         if (closing) return;
         Atomics.store(gate, reader, 0);
         Atomics.notify(gate, reader);
-        assert.equal((await checkpointReply()).kind, "checkpoint");
+        assert.equal(await checkpointReply(), "checkpoint");
         if (closing) return;
         writeFileSync(join(barrier, "release"), "");
         await blockedImport();
@@ -158,7 +159,9 @@ it("keeps the module load visible when close overlaps the load or its checkpoint
         closing = true;
         assert.ok(worker);
         const reported = readLaneActivity(activity);
-        if (reported !== "loading dashboard-lane-lazy-read.js") held.push(`pending module load reported as ${reported}`);
+        if (!/^loading dashboard-lane-lazy-read\.(?:ts|js)$/u.test(reported)) {
+          held.push(`pending module load reported as ${reported}`);
+        }
         await closeReadLane({ name: "navigation", worker, ready: true, exited: exited.promise, activity }, error => {
           held.push(error.message);
         });
