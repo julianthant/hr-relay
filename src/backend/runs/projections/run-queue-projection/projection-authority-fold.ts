@@ -1,3 +1,4 @@
+import type { RunRecord } from "../../../../models/run/record.js";
 import { ProjectionCursorSchema } from "../../../../rules/identity/ids.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import type {
@@ -7,12 +8,15 @@ import type {
   RunQueueProjectionChange,
   RunQueueProjectionHealth,
 } from "./projection-types.js";
+import { listCanonicalRunsInTurns, type YieldTurn } from "../../queries/canonical-runs.js";
 
+interface PreloadedRuns { readonly start: number; readonly runs: readonly RunRecord[] }
 interface FoldMark { readonly position: number; readonly before: number; after: number }
 const FOLD_MARK_LIMIT = 1024;
+const TURN_REBUILD_ATTEMPTS = 3;
 
 interface QueueAuthorityFoldDeps {
-  readonly reader: Pick<QueueProjectionReadDeps["reader"], "withRunTreeSnapshot">;
+  readonly reader: Pick<QueueProjectionReadDeps["reader"], "withRunTreeSnapshot" | "list">;
   readonly authority: Pick<QueueProjectionReadDeps["authority"], "runStateFacts">;
   readonly clock: Clock;
   readonly scheduleRebuild?: (rebuild: () => void) => void;
@@ -21,7 +25,7 @@ interface QueueAuthorityFoldDeps {
 
 interface QueueAuthorityFoldPorts {
   changed(runIds: readonly string[], evidenceRunIds: readonly string[]): void;
-  rebaseline(): void;
+  rebaseline(runs?: readonly RunRecord[]): void;
   reset(): void;
   clearForeground(): void;
   restamp(previous: ProjectionCursor, next: ProjectionCursor): void;
@@ -101,15 +105,19 @@ export class QueueAuthorityFold {
     }
   }
 
-  rebuild(): void {
+  rebuild(preloaded?: PreloadedRuns): "rebuilt" | "stale" | "degraded" {
     try {
-      this.#deps.reader.withRunTreeSnapshot([], () => {
-        this.#position = this.#deps.authority.runStateFacts.changes().position;
-        this.#ports.rebaseline();
+      const rebased = this.#deps.reader.withRunTreeSnapshot([], () => {
+        const change = this.#deps.authority.runStateFacts.changes(preloaded?.start);
+        if (preloaded !== undefined && (change.runIds === null || change.runIds.length > 0)) return false;
+        this.#position = change.position;
+        this.#ports.rebaseline(preloaded?.runs);
+        return true;
       });
+      if (!rebased) return "stale";
     } catch (error) {
       this.#health = { state: "degraded", lastError: `authority rebuild failed: ${message(error)}` };
-      return;
+      return "degraded";
     }
     this.#ports.reset();
     this.#generation = Math.max(this.#generation + 1, Math.trunc(this.#deps.clock.nowMs()));
@@ -121,6 +129,22 @@ export class QueueAuthorityFold {
     this.#ports.emit({ kind: "generation", cursor: this.cursor() });
     for (const waiter of this.#waiters) waiter.resolve();
     this.#waiters.clear();
+    return "rebuilt";
+  }
+
+  async rebuildInTurns(turn: YieldTurn): Promise<void> {
+    try {
+      for (let attempt = 0; attempt < TURN_REBUILD_ATTEMPTS; attempt += 1) {
+        const start = this.#deps.authority.runStateFacts.changes().position;
+        const runs = await listCanonicalRunsInTurns(this.#deps.reader, turn);
+        if (runs !== undefined && this.rebuild({ start, runs }) !== "stale") return;
+        await turn();
+      }
+    } catch (error) {
+      this.#health = { state: "degraded", lastError: `authority rebuild failed: ${message(error)}` };
+      return;
+    }
+    this.rebuild();
   }
 
   degrade(lastError: string): void {

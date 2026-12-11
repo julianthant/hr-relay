@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, webcrypto } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { PageCountRowSchema } from "./authority-connection.js";
@@ -21,16 +21,42 @@ export function observeReadonlyStartupFile(database: DatabaseSync, path: string)
   return result;
 }
 
-export function startupImageDigest(database: DatabaseSync): { state: "observed"; digest: string } | { state: "unavailable" } {
-  const copy = database.isTransaction ? readonlyAuthorityImage(database)?.copy : undefined;
+type ImageDigest = { state: "observed"; digest: string } | { state: "unavailable" };
+const STARTUP_IMAGE_LIMIT_BYTES = 256 * 1024 * 1024;
+
+function startupCopy(database: DatabaseSync): object | undefined {
+  return database.isTransaction ? readonlyAuthorityImage(database)?.copy : undefined;
+}
+
+function serializedImage(database: DatabaseSync): ReturnType<DatabaseSync["serialize"]> | undefined {
+  const pages = PageCountRowSchema.parse(database.prepare("PRAGMA page_count").get()).page_count;
+  const size = z.strictObject({ page_size: z.number().int().positive() }).parse(database.prepare("PRAGMA page_size").get()).page_size;
+  return pages * size > STARTUP_IMAGE_LIMIT_BYTES ? undefined : database.serialize();
+}
+
+function observedDigest(copy: object | undefined, digest: string): ImageDigest {
+  if (copy !== undefined) startupCopyDigests.set(copy, digest);
+  return { state: "observed", digest };
+}
+
+export function startupImageDigest(database: DatabaseSync): ImageDigest {
+  const copy = startupCopy(database);
   const prior = copy === undefined ? undefined : startupCopyDigests.get(copy);
   if (prior !== undefined) return { state: "observed", digest: prior };
   try {
-    const pages = PageCountRowSchema.parse(database.prepare("PRAGMA page_count").get()).page_count;
-    const size = z.strictObject({ page_size: z.number().int().positive() }).parse(database.prepare("PRAGMA page_size").get()).page_size;
-    if (pages * size > 256 * 1024 * 1024) return { state: "unavailable" };
-    const digest = createHash("sha256").update(database.serialize()).digest("hex");
-    if (copy !== undefined) startupCopyDigests.set(copy, digest);
-    return { state: "observed", digest };
+    const image = serializedImage(database);
+    if (image === undefined) return { state: "unavailable" };
+    return observedDigest(copy, createHash("sha256").update(image).digest("hex"));
+  } catch { return { state: "unavailable" }; }
+}
+
+export async function observeStartupImageDigest(database: DatabaseSync): Promise<ImageDigest> {
+  const copy = startupCopy(database);
+  const prior = copy === undefined ? undefined : startupCopyDigests.get(copy);
+  if (prior !== undefined) return { state: "observed", digest: prior };
+  try {
+    const image = serializedImage(database);
+    if (image === undefined) return { state: "unavailable" };
+    return observedDigest(copy, Buffer.from(await webcrypto.subtle.digest("SHA-256", image)).toString("hex"));
   } catch { return { state: "unavailable" }; }
 }

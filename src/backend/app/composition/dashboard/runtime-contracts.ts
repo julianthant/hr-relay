@@ -63,7 +63,7 @@ export interface DashboardComposeInput {
   readonly profileSettingsProcesses?: typeof createProfileSettingsProcesses;
   readonly admission?: RuntimeAdmission;
   readonly profile?: Readonly<{ token: string; runtime: Readonly<{
-    storage: Pick<ProfileRuntimeStorage, "assertMachineOwner" | "assertCurrent" | "selectedContext">;
+    storage: Pick<ProfileRuntimeStorage, "assertMachineOwner" | "assertCurrent" | "selectedContext" | "prepareSelectedContext">;
     activity: ProfileRuntimeActivity;
     logout: Pick<ProfileRuntimeLogout, "beginClose" | "drainForLogout" | "awaitClosurePreparation" | "close">;
   }> }>;

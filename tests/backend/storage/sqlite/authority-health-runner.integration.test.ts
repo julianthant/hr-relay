@@ -6,6 +6,7 @@ import { hash } from "node:crypto";
 import { appendFileSync, chmodSync, existsSync, linkSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
+import { Worker } from "node:worker_threads";
 import { afterEach,describe,it,vi } from "vitest";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { AuthorityHealthPreflightRunner } from "../../../../src/backend/storage/sqlite/authority-health-runner.js";
@@ -17,7 +18,7 @@ import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.
 import { unexpectedWorkbookSync } from "../../../support/helpers/backend/workbook-sync.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { ProtectedSettingsNameSchema } from "../../../../src/models/config/protected-settings.js";
-import { inspectDoctorOffThread } from "../../../../src/backend/storage/sqlite/storage-doctor-worker.js";
+import { IDLE_DOCTOR_WORKER_MS, inspectDoctorOffThread } from "../../../../src/backend/storage/sqlite/storage-doctor-worker.js";
 import { AuthoritySourceClosureUnprovedError, hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
 import { PreflightObservationChangedError } from "../../../../src/rules/preflight/preflight-admission.js";
 import type { ReadinessSnapshotRequest } from "../../../../src/backend/storage/sqlite/storage-doctor-worker.js";
@@ -336,6 +337,25 @@ describe("readiness through the owner's startup image proof", () => {
         assert.equal(reads.length, 1, "audits must be validated once within each pinned inspection");
       }
     } finally { parse.mockRestore(); }
+  });
+
+  it("terminates the parked readiness worker once it has sat idle", async () => {
+    const f = await fixture();
+    vi.useFakeTimers({ toFake: ["setTimeout"], shouldAdvanceTime: true });
+    try {
+      const parked: Worker[] = [];
+      // eslint-disable-next-line @typescript-eslint/unbound-method -- the spy calls the original unref with the worker as receiver.
+      const unref = Worker.prototype.unref;
+      vi.spyOn(Worker.prototype, "unref").mockImplementation(function park(this: Worker) { parked.push(this); unref.call(this); });
+      const terminate = vi.spyOn(Worker.prototype, "terminate");
+      const observation = await new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup).run(CONTEXT);
+      assert.equal(observation.state, "healthy", observation.summary);
+      const worker = parked.at(-1);
+      assert.ok(worker, "the readiness worker was not parked");
+      assert.equal(terminate.mock.contexts.includes(worker), false);
+      await vi.advanceTimersByTimeAsync(IDLE_DOCTOR_WORKER_MS);
+      assert.equal(terminate.mock.contexts.includes(worker), true);
+    } finally { vi.useRealTimers(); vi.restoreAllMocks(); }
   });
 
   it("skips the row-schema scan for an image with the owner's matching digest", async () => {

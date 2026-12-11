@@ -25,6 +25,7 @@ interface SnapshotRows extends Pick<RowsOf, "rows" | "sync"> {
 interface StreamSnapshotDeps {
   readonly readRows: (owners: readonly Subscriber[], inboxOwners: readonly Subscriber[]) => SnapshotRows;
   readonly unstamped: (input: Omit<UnstampedChange, "type" | "topic">) => UnstampedChange;
+  readonly change: () => UnstampedChange;
 }
 
 export class StreamSnapshots {
@@ -155,6 +156,8 @@ export class StreamSnapshots {
     const owners = [...request.subscribers];
     request.subscribers.clear();
     const syncRows = this.#deps.readRows(owners, [...inboxOwners]);
+    const inboxLater = syncRows.sync.filter(read => read.model === "notification-list" && !read.settled);
+    const inboxChange = inboxLater.length === 0 ? undefined : this.#deps.change();
     for (const subscriber of owners) {
       const entries = subscriber.entries;
       if (entries === undefined) continue;
@@ -167,9 +170,11 @@ export class StreamSnapshots {
       const includesInbox = inboxOwners.has(subscriber);
       const snapshot: OutboxEntry = { kind: "snapshot", frame,
         rows: includesInbox ? syncRows.rows : syncRows.rows.filter(row => row.model !== "notification-list"),
-        sync: includesInbox ? syncRows.sync : syncRows.sync.filter(read => read.model !== "notification-list"),
+        sync: syncRows.sync.filter(read => read.model !== "notification-list" || includesInbox && !inboxLater.includes(read)),
         reads: syncRows.panelReads(subscriber) };
-      subscriber.replace([...entries.slice(0, place), snapshot, ...behind]);
+      const later: OutboxEntry[] = includesInbox && inboxChange !== undefined
+        ? [{ kind: "change", change: inboxChange, rows: [], sync: inboxLater, reads: [] }] : [];
+      subscriber.replace([...entries.slice(0, place), snapshot, ...behind, ...later]);
       subscriber.framed?.resolve();
       subscriber.deliver();
     }

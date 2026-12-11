@@ -110,7 +110,9 @@ afterEach(async () => {
 
 const restartClock = manualClock(new Date("2026-10-15T20:00:00.000Z"));
 
-async function restartInspections(workspace: string, profileId: string) {
+const evidenceScan = "SELECT * FROM run_checkpoints ORDER BY run_id,node_id";
+
+async function restartScans(workspace: string, profileId: string) {
   const lifetime = await RuntimeLifetimeLock.acquire(0);
   const inspect = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup;
   const sql = vi.spyOn(DatabaseSync.prototype, "prepare");
@@ -122,8 +124,13 @@ async function restartInspections(workspace: string, profileId: string) {
   });
   try {
     await initializeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null }, restartClock);
-    return { full, held: isStartupProfileHeld(lifetime, profileId) };
+    return { full, held: isStartupProfileHeld(lifetime, profileId), scanned: sql.mock.calls.some(([query]) => query === evidenceScan) };
   } finally { startup.mockRestore(); sql.mockRestore(); await lifetime.close(); }
+}
+
+async function restartInspections(workspace: string, profileId: string) {
+  const { full, held } = await restartScans(workspace, profileId);
+  return { full, held };
 }
 
 async function quit(workspace: string, probeClosed: typeof profileBrowserClosure.probeClosed = (...args) => profileBrowserClosure.probeClosed(...args)) {
@@ -156,11 +163,21 @@ async function afterWorkSession(withRun = false) {
   return { f, profileId, receipt };
 }
 
-it("lets the first start after a day's work reuse the quit-time inspection", async () => {
+it("lets the first start after a day's work reuse the quit-time inspection and evidence-plan claim", async () => {
   const { f, profileId, receipt } = await afterWorkSession();
   assert.deepEqual(await quit(f.workspace), new Set([profileId]));
   assert.ok(existsSync(receipt));
-  assert.deepEqual(await restartInspections(f.workspace, profileId), { full: 0, held: false });
+  assert.deepEqual(await restartScans(f.workspace, profileId), { full: 0, held: false, scanned: false });
+});
+
+it("drops the evidence-plan claim when the quit image changed its inputs and scans on the next start", async () => {
+  const { f, profileId, receipt } = await afterWorkSession(true);
+  const later = "strftime('%Y-%m-%dT%H:%M:%fZ',updated_at,'+1 second')";
+  write(f.path, `UPDATE runs SET updated_at=${later}, lifecycle_json=json_set(lifecycle_json,'$.updatedAt',${later})`);
+  assert.deepEqual(await quit(f.workspace), new Set([profileId]));
+  assert.ok(existsSync(receipt));
+  assert.deepEqual(await restartScans(f.workspace, profileId), { full: 0, held: false, scanned: true });
+  assert.deepEqual(await restartScans(f.workspace, profileId), { full: 0, held: false, scanned: false });
 });
 
 type WorkSession = Awaited<ReturnType<typeof afterWorkSession>>;

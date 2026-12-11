@@ -2,15 +2,18 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { pcResultSchema, runPc, type PcHost } from "../../../scripts/test/pc.js";
 
 const green = "tests/models/a.test.ts";
 const red = "tests/backend/b.integration.test.ts";
 const roots: string[] = [];
-afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+afterEach(() => {
+  vi.restoreAllMocks();
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
 
-function fixture(reportFiles?: (selected: readonly string[]) => readonly string[]) {
+function fixture(reportFiles?: (selected: readonly string[]) => readonly string[], runErrors: readonly string[] = []) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "relay-pc-run-")));
   roots.push(base);
   const root = join(base, "checkout");
@@ -35,11 +38,29 @@ function fixture(reportFiles?: (selected: readonly string[]) => readonly string[
       writeFileSync(report, JSON.stringify({ testResults: (reportFiles?.(ran) ?? ran).map(file => ({
         name: file, status: file === red ? "failed" : "passed",
         error: file === red ? `Error: boom in ${root}\n    at ${root}/x.ts:1:1` : null,
-      })) }));
+      })), runErrors }));
       return ran.includes(red) ? 1 : 0;
     },
   };
   return { host, commands, resultFile, sha: git("rev-parse", "HEAD"), read: () => pcResultSchema.parse(JSON.parse(readFileSync(resultFile, "utf8"))) };
+}
+
+function realVitest(root: string, sources: Readonly<Record<string, string>>): PcHost["run"] {
+  symlinkSync(resolve("node_modules"), join(root, "node_modules"), "junction");
+  writeFileSync(join(root, "vitest.config.mjs"), `export default {
+    cacheDir: ".vite-cache",
+    test: { projects: [{ test: { name: "unit", globals: true } }] },
+  };`);
+  for (const [file, source] of Object.entries(sources)) {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), source);
+  }
+  return async (program, args, env) => {
+    if (program !== process.execPath) return 0;
+    const child = spawnSync(program, args, { cwd: root, env, encoding: "utf8" });
+    if (child.status === null) throw child.error ?? new Error(`Vitest stopped by ${child.signal}`);
+    return child.status;
+  };
 }
 
 describe("full-suite run command", () => {
@@ -105,25 +126,12 @@ describe("full-suite run command", () => {
 
   it("reports the original error from a real nested Vitest hook failure", async () => {
     const f = fixture();
-    symlinkSync(resolve("node_modules"), join(f.host.root, "node_modules"), "junction");
-    writeFileSync(join(f.host.root, "vitest.config.mjs"), `export default {
-      cacheDir: ".vite-cache",
-      test: { projects: [{ test: { name: "unit", globals: true } }] },
-    };`);
-    const source = join(f.host.root, green);
-    mkdirSync(dirname(source), { recursive: true });
-    writeFileSync(source, `describe("outer suite", () => {
+    const run = realVitest(f.host.root, { [green]: `describe("outer suite", () => {
       describe("nested suite", () => {
         beforeAll(() => { throw new Error("nested hook could not open its store"); });
         it("never reaches the test body", () => {});
       });
-    });`);
-    const run: PcHost["run"] = async (program, args, env) => {
-      if (program !== process.execPath) return 0;
-      const child = spawnSync(program, args, { cwd: f.host.root, env, encoding: "utf8" });
-      if (child.status === null) throw child.error ?? new Error(`Vitest stopped by ${child.signal}`);
-      return child.status;
-    };
+    });` });
     await expect(runPc(["--sha", f.sha], { ...f.host, run })).resolves.toBe(1);
     const files = f.read().files;
     expect(files).toHaveLength(1);
@@ -131,6 +139,31 @@ describe("full-suite run command", () => {
     expect(result).toMatchObject({ path: green, status: "fail" });
     expect(result?.error).toContain("Error: nested hook could not open its store");
     expect(result?.fingerprint).toMatch(/^[a-f0-9]{64}$/u);
+  });
+
+  it("writes the report when a test worker crashes and marks the crashed file red", async () => {
+    const f = fixture();
+    const run = realVitest(f.host.root, {
+      [green]: `it("passes beside the crash", () => {});`,
+      [red]: `it("kills its own worker", () => { process.kill(process.pid, "SIGKILL"); });`,
+    });
+    await expect(runPc(["--sha", f.sha], { ...f.host, run })).resolves.toBe(1);
+    const result = f.read();
+    expect(result.counts).toEqual({ files: 2, passed: 1, failed: 1 });
+    expect(result.files).toMatchObject([
+      { path: red, status: "fail" },
+      { path: green, status: "pass", error: null, fingerprint: null },
+    ]);
+    expect(result.files[0]?.error).toContain(`Worker exited unexpectedly with signal SIGKILL`);
+    expect(result.files[0]?.error).toContain(`while running test file <root>/${red}`);
+  });
+
+  it("names the unhandled errors Vitest could not tie to a file instead of writing a result", async () => {
+    const f = fixture(undefined, ["Error: setup failed outside any test file"]);
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    await expect(runPc(["--sha", f.sha], f.host)).resolves.toBe(2);
+    expect(stderr.mock.calls.join("")).toContain("Error: setup failed outside any test file");
+    expect(existsSync(f.resultFile)).toBe(false);
   });
 
   it("refuses a HEAD that differs from --sha before running anything", async () => {

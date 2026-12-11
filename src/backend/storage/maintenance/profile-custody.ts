@@ -61,7 +61,7 @@ function assertBrowserRoot(root: string, path: string): void {
   }
 }
 
-export function assertStoppedProfileResourcesClosed(facts: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>) {
+export function assertStoppedProfileResourcesClosed(facts: Pick<ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>, "duoLeases" | "exclusiveSessionLeases">) {
   if (facts.exclusiveSessionLeases.some(lease => lease.releasedAt === null)
     || facts.duoLeases.some(lease => lease.state === "held")) throw new Error("credential-maintenance-custody-unproved");
 }
