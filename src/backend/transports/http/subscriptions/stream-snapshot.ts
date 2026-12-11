@@ -10,6 +10,7 @@ import {
   type RowsOf,
   type SnapshotRequest,
   type StreamOutbox as Subscriber,
+  type SyncRead,
   type UnstampedChange,
 } from "./stream-outbox.js";
 
@@ -156,28 +157,35 @@ export class StreamSnapshots {
     const owners = [...request.subscribers];
     request.subscribers.clear();
     const syncRows = this.#deps.readRows(owners, [...inboxOwners]);
-    const inboxLater = syncRows.sync.filter(read => read.model === "notification-list" && !read.settled);
-    const inboxChange = inboxLater.length === 0 ? undefined : this.#deps.change();
-    for (const subscriber of owners) {
-      const entries = subscriber.entries;
-      if (entries === undefined) continue;
-      const place = entries.findIndex(entry => entry.kind === "pending-snapshot" && entry.request === request);
-      const behind = entries.slice(place + 1).filter(entry => {
-        if (entry.kind !== "change" || (cursorNumber(entry.change.cursor) ?? 0) > baseline) return true;
-        subscriber.release([entry]);
-        return false;
-      });
-      const includesInbox = inboxOwners.has(subscriber);
-      const snapshot: OutboxEntry = { kind: "snapshot", frame,
-        rows: includesInbox ? syncRows.rows : syncRows.rows.filter(row => row.model !== "notification-list"),
-        sync: syncRows.sync.filter(read => read.model !== "notification-list" || includesInbox && !inboxLater.includes(read)),
-        reads: syncRows.panelReads(subscriber) };
-      const later: OutboxEntry[] = includesInbox && inboxChange !== undefined
-        ? [{ kind: "change", change: inboxChange, rows: [], sync: inboxLater, reads: [] }] : [];
-      subscriber.replace([...entries.slice(0, place), snapshot, ...behind, ...later]);
-      subscriber.framed?.resolve();
-      subscriber.deliver();
-    }
+    let laterChange: UnstampedChange | undefined;
+    const later = (): UnstampedChange => laterChange ??= this.#deps.change();
+    for (const subscriber of owners) this.#handOutFrame(request, subscriber, { frame, baseline, syncRows, later, includesInbox: inboxOwners.has(subscriber) });
+  }
+
+  #handOutFrame(request: SnapshotRequest, subscriber: Subscriber, framed: Readonly<{ frame: FramedDay; baseline: number; syncRows: SnapshotRows;
+    later: () => UnstampedChange; includesInbox: boolean }>): void {
+    const entries = subscriber.entries;
+    if (entries === undefined) return;
+    const { frame, baseline, syncRows, later, includesInbox } = framed;
+    const place = entries.findIndex(entry => entry.kind === "pending-snapshot" && entry.request === request);
+    const behind = entries.slice(place + 1).filter(entry => {
+      if (entry.kind !== "change" || (cursorNumber(entry.change.cursor) ?? 0) > baseline) return true;
+      subscriber.release([entry]);
+      return false;
+    });
+    const queuedBehind = new Set(behind.flatMap(entry => entry.kind === "change" ? entry.sync.filter(read => !read.settled).map(read => read.model) : []));
+    const owned = syncRows.sync.filter(read => read.model !== "notification-list" || includesInbox);
+    const inSnapshot = (read: SyncRead): boolean => read.settled || read.model === "settings" && request.origin === "change"
+      || read.model === "notification-status" && queuedBehind.has(read.model);
+    const snapshot: OutboxEntry = { kind: "snapshot", frame,
+      rows: includesInbox ? syncRows.rows : syncRows.rows.filter(row => row.model !== "notification-list"),
+      sync: owned.filter(inSnapshot),
+      reads: syncRows.panelReads(subscriber) };
+    const pending = owned.filter(read => !inSnapshot(read));
+    subscriber.replace([...entries.slice(0, place), snapshot, ...behind]);
+    subscriber.framed?.resolve();
+    if (pending.length === 0) subscriber.deliver();
+    else subscriber.push({ kind: "change", change: later(), rows: [], sync: pending, reads: [] });
   }
 
   #baseline(read: DashboardDayRead, origin: SnapshotRequest["origin"]): number | undefined {
