@@ -4,11 +4,12 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
 import { afterEach, it, vi } from "vitest";
+import { z } from "zod";
 import { activityLaneRead } from "../../../../src/backend/app/composition/dashboard/activity.js";
 import { workerExecArgv } from "../../../../src/backend/app/host/backend-entry.js";
-import { createLaneActivity } from "../../../../src/backend/storage/sqlite/dashboard-read-lane-close.js";
+import { closeReadLane, createLaneActivity, readLaneActivity } from "../../../../src/backend/storage/sqlite/dashboard-read-lane-close.js";
 import { createDashboardReadHost } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
-import { prepareReadLaneStart } from "../../../../src/backend/storage/sqlite/read-lane-admission.js";
+import { prepareReadLaneStart, ReadLaneNameSchema } from "../../../../src/backend/storage/sqlite/read-lane-admission.js";
 import { workerBootstrapEnvironment } from "../../../../src/models/config/secrets.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { LANE_IMPORT_BARRIER_SUFFIX, LANE_LAZY_ENTRY } from "../../../support/fixtures/backend/dashboard-lane-lazy-entry.js";
@@ -16,6 +17,7 @@ import { LANE_LOAD_ORDER_ENTRY, LANE_LOAD_ORDER_SUFFIX, LANE_STARTUP_READ_SUFFIX
 import { LANE_READS_ENTRY, laneSleep } from "../../../support/fixtures/backend/dashboard-lane-reads.js";
 import { openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
 import { commitFixtureHealthObservation } from "../../../support/helpers/backend/dashboard-harness.js";
+import { runCloseInterleavings } from "../../../support/helpers/interleaving-harness.js";
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
@@ -96,4 +98,80 @@ it("names a blocked module load after a checkpoint interrupted the pending impor
   await lanes.close(error => { forced.push(error.message); });
   assert.ok(performance.now() - closing < 2_000, "the loading lane outlived its graceful shutdown deadline");
   assert.deepEqual(forced, []);
+}, 60_000);
+
+it("keeps the module load visible when close overlaps the load or its checkpoint", async () => {
+  await runCloseInterleavings(async hold => {
+    const fixture = await openBoundDatabaseFixture("read-lane-checkpoint-close");
+    const barrier = fixture.path + LANE_IMPORT_BARRIER_SUFFIX;
+    const activity = createLaneActivity();
+    const checkpointGate = 0;
+    const lanes = ReadLaneNameSchema.options;
+    const gate = new Int32Array(new SharedArrayBuffer((1 + lanes.length) * Int32Array.BYTES_PER_ELEMENT));
+    const reader = 1 + lanes.indexOf("search");
+    const exited = Promise.withResolvers<void>();
+    let ready = false;
+    let checkpoint: string | undefined;
+    let worker: Worker | undefined;
+    let closing = false;
+    const held: string[] = [];
+    const pendingImport = hold("module load", () => vi.waitFor(() => {
+      assert.ok(existsSync(join(barrier, "pending")));
+    }, { timeout: 5_000 }));
+    const pendingCheckpoint = hold("checkpoint waiting for reader", () => vi.waitFor(() => {
+      assert.equal(Atomics.load(gate, checkpointGate), 1);
+    }, { timeout: 5_000 }));
+    const checkpointReply = hold("checkpoint finished during module load", () => vi.waitFor(() => {
+      assert.ok(checkpoint);
+      return checkpoint;
+    }, { timeout: 5_000 }));
+    const blockedImport = hold("module evaluation blocked", () => vi.waitFor(() => {
+      assert.ok(existsSync(join(barrier, "blocked")));
+    }, { timeout: 5_000 }));
+    return {
+      async open() {
+        mkdirSync(barrier);
+        worker = new Worker(LANE_LAZY_ENTRY, { workerData: {
+          start: prepareReadLaneStart(fixture.profile.admission, fixture.database, "navigation"),
+          activity, gate, clock: "host",
+        }, execArgv: workerExecArgv(), env: workerBootstrapEnvironment() });
+        worker.once("exit", () => exited.resolve());
+        worker.on("message", (input: unknown) => {
+          const { kind } = z.object({ kind: z.string() }).parse(input);
+          if (kind === "ready") ready = true;
+          if (kind === "checkpoint" || kind === "checkpoint-failed") checkpoint = kind;
+        });
+        await vi.waitFor(() => assert.ok(ready), { timeout: 15_000 });
+        await pendingImport();
+        if (closing) return;
+        Atomics.store(gate, reader, 1);
+        worker.postMessage({ kind: "checkpoint", id: 1 });
+        await pendingCheckpoint();
+        if (closing) return;
+        Atomics.store(gate, reader, 0);
+        Atomics.notify(gate, reader);
+        assert.equal(await checkpointReply(), "checkpoint");
+        if (closing) return;
+        writeFileSync(join(barrier, "release"), "");
+        await blockedImport();
+      },
+      async close() {
+        closing = true;
+        assert.ok(worker);
+        const reported = readLaneActivity(activity);
+        if (!/^loading dashboard-lane-lazy-read\.(?:ts|js)$/u.test(reported)) {
+          held.push(`pending module load reported as ${reported}`);
+        }
+        await closeReadLane({ name: "navigation", worker, ready: true, exited: exited.promise, activity }, error => {
+          held.push(error.message);
+        });
+      },
+      stillHeld: () => held,
+      async dispose() {
+        await worker?.terminate();
+        rmSync(barrier, { recursive: true, force: true });
+        await fixture.close();
+      },
+    };
+  });
 }, 60_000);
