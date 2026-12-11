@@ -36,19 +36,19 @@ function findFile(directory: string, name: string): string {
   return join(directory, found);
 }
 
-it("builds a store at the current schema with the requested sizes", async () => {
+it.each([SIZE, { ...SIZE, runs: 18_260, pausedRuns: 25, timelineEntries: 14 }])("builds a store at the current schema with $runs runs", async (size) => {
   const directory = mkdtempSync(join(tmp(), STORE_PREFIX));
   try {
-    await run(process.execPath, ["--import", "tsx", entry("seeded-store.ts"), directory, JSON.stringify(SIZE)],
+    await run(process.execPath, ["--import", "tsx", entry("seeded-store.ts"), directory, JSON.stringify(size)],
       { env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, timeout: 120_000 });
     const archive = findFile(directory, "imported-history.sqlite");
     const state = findFile(directory, "state.db");
-    expect(count(archive, "SELECT count(*) AS count FROM runs")).toBe(SIZE.runs);
-    expect(count(archive, "SELECT count(*) AS count FROM runs WHERE pause_state='paused'")).toBe(SIZE.pausedRuns);
-    expect(count(archive, "SELECT count(*) AS count FROM notifications")).toBe(SIZE.notifications);
-    expect(count(archive, `SELECT count(*) AS count FROM (SELECT run_id FROM timeline_events GROUP BY run_id HAVING count(*) < ${String(SIZE.timelineEntries)})`)).toBe(0);
-    expect(count(state, "SELECT count(*) AS count FROM runs")).toBe(SIZE.runs);
-    expect(count(state, "SELECT count(*) AS count FROM runs WHERE pause_state='paused'")).toBe(SIZE.pausedRuns);
+    expect(count(archive, "SELECT count(*) AS count FROM runs")).toBe(size.runs);
+    expect(count(archive, "SELECT count(*) AS count FROM runs WHERE pause_state='paused'")).toBe(size.pausedRuns);
+    expect(count(archive, "SELECT count(*) AS count FROM notifications")).toBe(size.notifications);
+    expect(count(archive, `SELECT count(*) AS count FROM (SELECT run_id FROM timeline_events GROUP BY run_id HAVING count(*) < ${String(size.timelineEntries)})`)).toBe(0);
+    expect(count(state, "SELECT count(*) AS count FROM runs")).toBe(size.runs);
+    expect(count(state, "SELECT count(*) AS count FROM runs WHERE pause_state='paused'")).toBe(size.pausedRuns);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }, 180_000);
 
@@ -67,7 +67,7 @@ it("writes the seeded G2 report outside the checkout and removes the store", asy
   const before = { stores: seededStores(), reports: reports() };
   const directory = mkdtempSync(join(tmp(), "relay-bench-report-"));
   try {
-    const { stdout } = await bench("read-lanes.ts", ["--runs", "1", "--g2-output-dir", directory, ...SIZE_ARGS]);
+    const { stdout } = await bench("read-lanes.ts", ["--runs", "1", "--g2-output-dir", directory]);
     expect(stdout).toContain('"verdict"');
     const [report, ...others] = readdirSync(directory);
     expect(report).toMatch(/^read-lanes-g2-.*\.json$/u);
