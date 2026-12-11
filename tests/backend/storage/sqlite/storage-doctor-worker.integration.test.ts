@@ -13,7 +13,7 @@ it("inspects storage readiness in a worker with a 24 MiB young generation", asyn
     assert.equal(report.evidence.authority.state, "healthy");
     const [worker] = ref.mock.contexts;
     assert.ok(worker instanceof Worker);
-    assert.equal(worker.resourceLimits.maxYoungGenerationSizeMb, 24);
+    assert.equal(worker.resourceLimits?.maxYoungGenerationSizeMb, 24);
   } finally {
     const workers = ref.mock.contexts.filter((worker): worker is Worker => worker instanceof Worker);
     ref.mockRestore();

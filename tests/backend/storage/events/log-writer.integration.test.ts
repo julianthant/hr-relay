@@ -207,7 +207,7 @@ it("accepts BFF debug events while state is locked and drains exact rows in emis
   try {
     await writer.ready;
     assert.deepEqual(await firstReply.promise, { kind: "reconciling" });
-    assert.deepEqual(workers.map(worker => worker.resourceLimits.maxYoungGenerationSizeMb), [24]);
+    assert.deepEqual(workers.map(worker => worker.resourceLimits?.maxYoungGenerationSizeMb), [24]);
     using unbound = AuthorityDatabase.open(profile.admission, { path, busyTimeoutMs: 250, migrationOwner: "unbound-log-test" },
       clock, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
     assert.throws(() => unbound.authority.timelineEvents.append(events[0]), /log-publisher-unavailable/u);
