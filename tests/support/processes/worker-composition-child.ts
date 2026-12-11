@@ -66,11 +66,15 @@ try {
   assert.equal(descriptors.status, 0);
   assert.equal(descriptors.stderr, "");
   assert.equal(descriptors.stdout.split("\n").some(line => [selected.authorityPath, selected.authorityPath + "-wal", selected.authorityPath + "-shm"].some(path => line === "n" + path)), false);
+  const refusal = report.preflightRefusal;
   process.send?.({ state: "report", detail: JSON.stringify({ pid: process.pid, profileId: selected.profileId,
     databaseIdentity, device: identity.dev, inode: identity.ino,
     configFingerprint: active.configFingerprint, settingsRevision, workerId: report.workerId,
     outcomes: report.outcomes.map(value => value.state), closure: report.closure, stopped: report.stopped,
-    loadedParsers: [...loadedParsers].sort() }) });
+    loadedParsers: [...loadedParsers].sort(),
+    preflightFailure: refusal === undefined ? undefined : {
+      phase: refusal.runId === undefined ? "boot" : "claim", code: refusal.code, reason: refusal.reason,
+    } }) });
 } catch (error) {
   const failureHash = createHash("sha256").update(error instanceof Error ? `${error.name}:${error.message}` : typeof error).digest("hex");
   process.send?.({ state: "failed", detail: JSON.stringify({ code: "worker-composition-child-failed", failureHash }) });
