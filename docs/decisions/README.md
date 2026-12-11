@@ -13,6 +13,6 @@ live in the [reference docs](../README.md#reference). Dashboard presentation liv
 | [Onboarding in operator requests](profiles-onboarding-terminology.md) | Profile setup and the HR hire workflow. |
 | [Workflow spreadsheet output](spreadsheets-workflow-output.md) | Library publication and exports. |
 | [Operation-scoped storage proofs](storage-operation-scoped-proofs.md) | Storage locks, proof reuse and publication. |
-| [Restore only when unusable](storage-restore-only-when-unusable.md) | Startup repair, localized run damage and restore proof. |
+| [Restore only when unusable](storage-restore-only-when-unusable.md) | Startup repair, profile holds and restore proof. |
 | [Windows local launcher](windows-local-launcher.md) | Distribution on managed Windows devices. |
 | [Worker sign-in hold](workers-sign-in-hold.md) | Worker replacement and queued members after a sign-in failure. |
