@@ -33,7 +33,7 @@ This map names the current source, test, and documentation owners. Relay runs lo
 | `scripts/verify/` | Repository privacy and test-target verification, and disposable profile clones: `prelogin-rehearsal.ts` copies and rebinds one, and `disposable-clone-settings.ts` rebases its settings paths so it can be signed in. |
 | `src/` | Application source enters through `cli.ts` and `dashboard/app/main.tsx`. |
 | `src/backend/` | Backend services and runtime composition enter through `app/composition/runtime-composition.ts`. |
-| `src/dashboard/` | The browser entry renders the operator app from `app/main.tsx`. |
+| `src/dashboard/` | The browser entry `app/main.tsx` evaluates the module graph one stage per task, then `app/boot.tsx` renders the operator app. |
 | `tests/` | Tests, fixtures, helpers, and process entrypoints. |
 | `tests/support/processes/` | The credential source retention worker validates the fake keychain and IPC before loading its private case modules. Logout cases delegate to fixture seeding, fault injection, and restart readback. The nested logout process reuses the guarded worker entry. |
 
