@@ -17,20 +17,19 @@ const CountSchema = z.strictObject({ count: z.number() });
 const archiveProbe = `data:text/javascript,${encodeURIComponent(`
   import { DatabaseSync } from "node:sqlite";
   const prepare = DatabaseSync.prototype.prepare;
-  let probes = 0;
-  function mark(phase) {
-    process.stderr.write(JSON.stringify({ phase, elapsedMs: Math.round(performance.now()), probes }) + "\\n");
-  }
+  const statements = [
+    "SELECT 1 FROM timeline_events WHERE id=?",
+    "SELECT 1 FROM timeline_events WHERE id=? LIMIT 1",
+    "INSERT INTO timeline_events (",
+    "INSERT INTO run_state_facts(cursor,run_id,payload_json,kind,worker_id) VALUES(?,?,?,?,?)",
+  ];
+  const counts = statements.map(() => 0);
   DatabaseSync.prototype.prepare = function (sql) {
-    if (sql === "SELECT * FROM runs WHERE local_day>=?" && probes === 0) mark("archive-plan");
-    if (sql === "SELECT 1 FROM timeline_events WHERE id=?") {
-      probes++;
-      if (probes === 1 || probes % 20_000 === 0) mark("archive-event");
-    }
-    if (sql === "SELECT id FROM settings_snapshots ORDER BY id LIMIT 1") mark("native-insert");
+    const index = statements.findIndex(statement => sql === statement || statement.endsWith("(") && sql.startsWith(statement));
+    if (index >= 0) counts[index]++;
     return prepare.call(this, sql);
   };
-  process.on("exit", () => mark("child-exit"));
+  process.on("exit", () => process.stdout.write(JSON.stringify(counts)));
 `)}`;
 
 const tmp = () => realpathSync(tmpdir());
@@ -61,9 +60,9 @@ it.each([
 ])("builds a store at the current schema with $runs runs", async (size) => {
   const directory = mkdtempSync(join(tmp(), STORE_PREFIX));
   try {
-    const { stderr } = await run(process.execPath, ["--import", "tsx", "--import", archiveProbe, entry("seeded-store.ts"), directory, JSON.stringify(size)],
+    const { stdout } = await run(process.execPath, ["--import", "tsx", "--import", archiveProbe, entry("seeded-store.ts"), directory, JSON.stringify(size)],
       { env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, timeout: 120_000 });
-    process.stderr.write(stderr);
+    expect(JSON.parse(stdout)).toEqual([1, 1, 1, 1]);
     const archive = findFile(directory, "imported-history.sqlite");
     const state = findFile(directory, "state.db");
     expect(count(archive, "SELECT count(*) AS count FROM runs")).toBe(size.runs);
