@@ -94,6 +94,13 @@ credential, provider, database, and browser effects occur only through admitted 
 `tests/architecture/tooling/test-runtime-root-isolation.test.ts` rejects test filesystem mutations
 rooted in real runtime paths and requires browser factories to use isolated profile roots.
 
+Use `tests/support/helpers/interleaving-harness.ts` when close can overlap an async open. Wrap the
+open's injected async dependencies and give each replay fresh state. The harness discovers the
+dependency calls on a successful open, holds each call's result in a separate replay, and starts
+close before letting the open finish. After both settle it checks for retained resources and names
+the failing dependency and call position. If the contract requires a resource to be gone at the
+instant close resolves, capture that state in the close callback.
+
 Retain each test that uniquely protects a failure mode. Consolidation requires the same failure
 mode, seam, and oracle, with a mapped surviving test that still fails for the defect. Expected
 answers remain independent of the producer under test. Tests never rewrite tracked generated files
