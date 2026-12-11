@@ -231,6 +231,7 @@ function rowExecution(input: QueueRowInput, { pauseControl, interrupt, operation
 
 function cancelledBy(run: RunRecord): NonNullable<QueueSurfaceWire["cancelledBy"]> {
   const summary = run.lifecycle.state === "terminal" ? run.lifecycle.errorSummary : undefined;
+  if (summary?.startsWith("RUN_SIGN_IN_HOLD_CANCELLED:") === true) return "sign-in-hold";
   return summary?.startsWith("RUN_LOGOUT_CANCELLED:") === true ? "logout" : summary?.startsWith("RUN_STALE_QUEUE_CANCELLED:") === true ? "stale-queue" : "operator";
 }
 
