@@ -299,6 +299,8 @@ On `task/**` pushes, the fast plan's `red-on-base` job takes the merge base with
 `origin/development`, overlays only the listed test files from the pushed tree and runs the
 listed declarations with Vitest on Ubuntu. A parameterized declaration must fail for every
 collected row. A passing, skipped or missing result fails the job unless an exception covers it.
+A failed case counts only when its callback ran and failed: a failing `beforeEach`, or a teardown
+error after a passing callback, is not proof.
 The job summary records results and exclusions. An empty plan succeeds.
 
 Record one Git trailer for each exception. Match the file and case title exactly as the planner
