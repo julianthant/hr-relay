@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import childProcesses, { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import os, { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { afterEach, it, vi } from "vitest";
+import { backup, DatabaseSync } from "node:sqlite";
+import { afterEach, describe, it, vi } from "vitest";
 import { PREFLIGHT_CHECKS } from "../../../../src/models/runtime/runtime-dependencies.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { createReadonlyAuthoritySnapshot, withActiveAuthorityObservation } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
@@ -62,14 +62,24 @@ it("refuses to write the owner image over an existing destination", async () => 
   assert.ok(readFileSync(destination).equals(before));
 });
 
-it("uses an independent file copy when the owner cannot provide a Windows image", async () => {
-  const { path, database } = await openOwner("owner-image-windows-copy");
+function onHost(host: NodeJS.Platform, cpu: NodeJS.Architecture) {
+  const restore = [vi.spyOn(os, "platform").mockReturnValue(host), vi.spyOn(os, "arch").mockReturnValue(cpu)];
+  syncBuiltinESMExports();
+  return () => { for (const spy of restore) spy.mockRestore(); syncBuiltinESMExports(); };
+}
+
+function isOwnerImageChild(args: unknown): args is string[] {
+  return Array.isArray(args) && typeof args[2] === "string" && args[2].includes("PRAGMA schema_version");
+}
+
+it.each([["freebsd", "x64"], ["win32", "ia32"]] as const)("uses an independent file copy on %s %s, which has no owner handle proof", async (host, cpu) => {
+  const { path, database } = await openOwner(`owner-image-unproved-${host}-${cpu}`);
+  const spawned = vi.spyOn(childProcesses, "spawnSync");
   const owner = {
     writeCommittedImage(destination: string) {
-      const platform = vi.spyOn(os, "platform").mockReturnValue("win32");
-      syncBuiltinESMExports();
+      const restore = onHost(host, cpu);
       try { return database.backup.writeCommittedImage(destination); }
-      finally { platform.mockRestore(); syncBuiltinESMExports(); }
+      finally { restore(); }
     },
   };
   await withActiveAuthorityObservation(path, owner, async () => {
@@ -79,6 +89,44 @@ it("uses an independent file copy when the owner cannot provide a Windows image"
       assert.equal(snapshot.startupProof, undefined);
       assert.deepEqual(readImage(snapshot.path), readImage(path));
     } finally { snapshot.dispose(); }
+  });
+  assert.equal(spawned.mock.calls.some(([, args]) => isOwnerImageChild(args)), false);
+});
+
+it.each([
+  ["darwin", "arm64", "/dev/fd", "NtQueryInformationProcess"],
+  ["linux", "x64", "/proc/self/fd", "NtQueryInformationProcess"],
+  ["win32", "x64", "NtQueryInformationProcess", "/proc/self/fd"],
+  ["win32", "arm64", "NtQueryInformationProcess", "/proc/self/fd"],
+] as const)("binds the owner image child on %s %s to its native handle listing", async (host, cpu, listing, absent) => {
+  const { database, destination } = await openOwner(`owner-image-listing-${host}-${cpu}`);
+  let child: string[] | undefined;
+  vi.spyOn(childProcesses, "spawnSync").mockImplementation((command, args, options) => {
+    if (!isOwnerImageChild(args)) return actualSpawn(command, args, options);
+    child = args;
+    return actualSpawn(command, ["-e", "process.stdout.write('1')"], options);
+  });
+  const restore = onHost(host, cpu);
+  try { assert.ok(database.backup.writeCommittedImage(destination)); }
+  finally { restore(); }
+  assert.ok(child);
+  assert.ok(child[2]?.includes(listing));
+  assert.equal(child[2]?.includes(absent), false);
+  assert.equal(child.length, host === "win32" ? 9 : 8);
+  if (host === "win32") assert.equal(child[8], createRequire(import.meta.url).resolve("koffi"));
+});
+
+it.runIf(process.platform === "win32")("takes the Windows owner point-in-time image with the admitted WAL and index", async () => {
+  const { path, database } = await openOwner("owner-image-windows-point-in-time");
+  database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+  database.authority.runs.enqueue(runRecordOf({ seed: 1, workflow: "person-lookup" }));
+  for (const suffix of ["-wal", "-shm"]) assert.ok(statSync(path + suffix).isFile());
+  await withActiveAuthorityObservation(path, database.backup, async () => {
+    const snapshot = createReadonlyAuthoritySnapshot(path);
+    assert.equal(snapshot.pointInTime, true);
+    assert.deepEqual(readImage(snapshot.path), readImage(path));
+    using image = new DatabaseSync(snapshot.path, { readOnly: true });
+    assert.equal(image.prepare("SELECT count(*) AS count FROM runs").get()?.count, 1);
   });
 });
 
@@ -99,7 +147,7 @@ it("kills a stalled owner image child at its bound and removes the snapshot dire
   assert.equal(existsSync(dirname(destination)), false);
 });
 
-it("declines the owner image when the path no longer names the owner's file", async () => {
+it.skipIf(process.platform === "win32")("declines the owner image when the path no longer names the owner's file", async () => {
   const { path, database, destination } = await openOwner("owner-image-replaced");
   const moved = `${path}.owner`;
   renameSync(path, moved);
@@ -157,6 +205,7 @@ async function assertOwnerImageRefused({ path, database }: Awaited<ReturnType<ty
     childArgs[2] = script + args[2];
     const child = actualSpawn(command, childArgs, options);
     openedReplacement = String(child.stderr).includes(marker);
+    assert.equal(existsSync(destination), false);
     return child;
   });
   syncBuiltinESMExports();
@@ -200,6 +249,37 @@ const swapCompanionsDuringFirstRead = `
   };
 }
 `;
+
+const openReplacementAtOwnerPath = `
+{
+  const sqlite = require("node:sqlite");
+  const live = process.argv[1];
+  sqlite.DatabaseSync = class extends sqlite.DatabaseSync {
+    constructor(path, options) {
+      super(path === live ? live + ".replacement" : path, options);
+      if (path === live) process.stderr.write("opened-replacement-at-owner-path\\n");
+    }
+  };
+}
+`;
+
+async function writeChangedReplacement(path: string) {
+  using source = new DatabaseSync(path, { readOnly: true });
+  await backup(source, `${path}.replacement`);
+  using replacement = new DatabaseSync(`${path}.replacement`);
+  replacement.exec("CREATE TABLE replacement_page(value TEXT)");
+}
+
+describe.runIf(process.platform === "win32")("Windows owner handle proof", () => {
+  it.each([
+    ["a byte-identical copy of the owner's main file", (path: string) => { copyFileSync(path, `${path}.replacement`); }],
+    ["a copy with changed content", writeChangedReplacement],
+  ] as const)("refuses a SQLite handle on %s before any copy", async (_case, prepare) => {
+    const owner = await openOwner("owner-image-windows-replaced");
+    await prepare(owner.path);
+    await assertOwnerImageRefused(owner, openReplacementAtOwnerPath, "opened-replacement-at-owner-path", "owner-image-source-mismatch");
+  });
+});
 
 it.skipIf(process.platform === "win32")("refuses a different WAL and index opened at the pinned read while the main inode stays fixed", async () => {
   const owner = await openOwner("owner-image-swapped-companions");

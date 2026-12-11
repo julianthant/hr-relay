@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { lstatSync, type BigIntStats } from "node:fs";
-import { platform } from "node:os";
+import { arch, platform } from "node:os";
 import { backup as sqliteBackup, type DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { workerBootstrapEnvironment } from "../../../../models/config/secrets.js";
@@ -16,6 +16,7 @@ import { captureClosingCheckpoint, publishClosingCheckpoint, type StartupOwner }
 import { readUpgradePhases } from "./stopped-upgrades.js";
 import { isWorkerExecutionLost } from "../authority-repositories/write-intent-rows.js";
 import type { SessionReader } from "./session.js";
+import { windowsOwnerHandleListing } from "./windows-owner-handles.js";
 
 export type NativeClosureState = { closed: boolean; optimizeOnClose: boolean; startupOwner?: StartupOwner };
 export type NativeClosure = Readonly<{
@@ -93,13 +94,7 @@ function getSourceDatabaseIdentity(connection: Pick<NativeClosure, "assertOpen" 
   return authoritySourceDatabaseIdentity(connection.admission().upgrade.authorityBackupExpectedSource());
 }
 
-const ownerImageScript = `
-const { DatabaseSync, backup } = require("node:sqlite");
-const { closeSync, fstatSync, openSync, readdirSync, statSync } = require("node:fs");
-const [sourcePath, destinationPath, device, inode, expectedCompanions] = process.argv.slice(1);
-function requireOwnerFile(status) {
-  if (status === undefined || String(status.dev) !== device || String(status.ino) !== inode) throw new Error("owner-image-source-mismatch");
-}
+const posixFileDescriptors = `
 function regularFileDescriptors() {
   const descriptors = new Map();
   const directory = process.platform === "darwin" ? "/dev/fd" : "/proc/self/fd";
@@ -114,6 +109,15 @@ function regularFileDescriptors() {
     }
   }
   return descriptors;
+}
+`;
+
+const ownerImageScript = `
+const { DatabaseSync, backup } = require("node:sqlite");
+const { closeSync, fstatSync, openSync, readdirSync, statSync } = require("node:fs");
+const [sourcePath, destinationPath, device, inode, expectedCompanions] = process.argv.slice(1);
+function requireOwnerFile(status) {
+  if (status === undefined || String(status.dev) !== device || String(status.ino) !== inode) throw new Error("owner-image-source-mismatch");
 }
 function pinSourceCookie(source) {
   source.exec("BEGIN");
@@ -156,11 +160,22 @@ copyOwnerImage().then(pages => { process.stdout.write(String(pages)); }, error =
 `;
 
 const OWNER_IMAGE_TIMEOUT_MS = 5_000;
+type OwnerImageChild = Readonly<{ script: string; args: readonly string[] }>;
 
-function backupOwnerImage(sourcePath: string, destination: string, owner: DirectoryIdentity, companions: readonly BigIntStats[]): void {
+function ownerImageChild(): OwnerImageChild | undefined {
+  const host = platform();
+  if (host === "darwin" || host === "linux") return { script: posixFileDescriptors, args: [] };
+  if (host === "win32" && (arch() === "x64" || arch() === "arm64")) return windowsOwnerHandleListing();
+  return undefined;
+}
+
+type OwnerImageRequest = Readonly<{ child: OwnerImageChild; sourcePath: string; destination: string; owner: DirectoryIdentity; companions: readonly BigIntStats[] }>;
+
+function backupOwnerImage({ child, sourcePath, destination, owner, companions }: OwnerImageRequest): void {
   const expectedCompanions = companions.map(({ dev, ino }) => `${dev}:${ino}`).sort();
   if (new Set(expectedCompanions).size !== expectedCompanions.length) throw new Error("owner-image-companion-mismatch");
-  const args = ["--input-type=commonjs", "-e", ownerImageScript, sourcePath, destination, String(owner.device), String(owner.inode), JSON.stringify(expectedCompanions)];
+  const args = ["--input-type=commonjs", "-e", child.script + ownerImageScript,
+    sourcePath, destination, String(owner.device), String(owner.inode), JSON.stringify(expectedCompanions), ...child.args];
   const copy = spawnSync(process.execPath, args,
     { encoding: "utf8", maxBuffer: 64 * 1024, env: workerBootstrapEnvironment(), timeout: OWNER_IMAGE_TIMEOUT_MS, killSignal: "SIGKILL" });
   if (copy.error !== undefined || copy.status !== 0 || !/^\d+$/u.test(copy.stdout)) {
@@ -173,8 +188,8 @@ function writeCommittedImage(connection: Pick<NativeClosure, "assertOpen" | "dat
   connection.assertOpen();
   const database = connection.database();
   if (database.isTransaction) throw new Error("authority-image-inside-transaction");
-  const host = platform();
-  if (host !== "darwin" && host !== "linux") return undefined;
+  const child = ownerImageChild();
+  if (child === undefined) return undefined;
   const identity = connection.fileIdentity();
   if (identity === undefined) return undefined;
   const proved = connection.state.startupOwner;
@@ -183,7 +198,7 @@ function writeCommittedImage(connection: Pick<NativeClosure, "assertOpen" | "dat
   if (current === undefined || !sameDirectory(identity, { device: current.dev, inode: current.ino })) return undefined;
   const admittedCompanions = companions ?? ["-wal", "-shm"].map(suffix => lstatSync(sourcePath + suffix, { bigint: true, throwIfNoEntry: false }))
     .filter(status => status !== undefined);
-  backupOwnerImage(sourcePath, destination, identity, admittedCompanions);
+  backupOwnerImage({ child, sourcePath, destination, owner: identity, companions: admittedCompanions });
   return Object.freeze({ identity, startupProof, startupRows: proved?.readinessRows });
 }
 
