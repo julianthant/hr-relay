@@ -2,23 +2,28 @@ import assert from "node:assert/strict";
 import { it } from "vitest";
 import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { SETTINGS_RECORD_CONVERSIONS, SETTINGS_RECORD_CONVERSION_VERSION, convertSettingsRecordRow } from "../../../../src/backend/storage/sqlite/settings-record-conversion.js";
-import { NEUTRAL_PERSON_PREFERENCES } from "../../../../src/models/config/person-preferences.js";
+import { NEUTRAL_PERSON_PREFERENCES, resolvePersonPreferences } from "../../../../src/models/config/person-preferences.js";
 import { SETTINGS_SCHEMA_HASH } from "../../../../src/models/config/settings.js";
 import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapshot.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 
-it("loads a predecessor snapshot with Command-J for Open assistant and keeps its other shortcut choices", () => {
+it.each([
+  { search: "Ctrl+f", assistant: ["Meta+j"] },
+  { search: "Meta+j", assistant: [] },
+])("loads predecessor settings with $search assigned to Search", ({ search, assistant }) => {
   const preferences = { ...NEUTRAL_PERSON_PREFERENCES, shortcuts: { numberMode: "workflows", bindings: {
-    search: ["Ctrl+f"], start: [], next: ["j"], previous: ["k"], attention: ["n"],
+    search: [search], start: [], next: ["j"], previous: ["k"], attention: ["n"],
   } } };
   const payload = canonicalJsonStringify({ ...CONFIG_SNAPSHOT, preferences, preferencesFingerprint: sha256Hex(canonicalJsonStringify(preferences)) });
   const row = convertSettingsRecordRow("settings_snapshots", { payload_json: payload });
   assert.ok(typeof row.payload_json === "string");
   const upgraded = ConfigSnapshotRecordSchema.parse(JSON.parse(row.payload_json));
-  assert.deepEqual(upgraded.preferences.shortcuts, { ...preferences.shortcuts, bindings: { ...preferences.shortcuts.bindings, assistant: ["Meta+j"] } });
+  assert.deepEqual(upgraded.preferences.shortcuts, { ...preferences.shortcuts, bindings: { ...preferences.shortcuts.bindings, assistant } });
   assert.equal(upgraded.fingerprint, CONFIG_SNAPSHOT.fingerprint);
+  assert.deepEqual(convertSettingsRecordRow("settings_snapshots", row), row);
+  assert.deepEqual(resolvePersonPreferences({ shortcuts: { bindings: { search: [search] } } }).shortcuts.bindings.assistant, assistant);
 });
 
 it("retires a saved panel mode from a predecessor snapshot and authenticates the remaining preferences", () => {
