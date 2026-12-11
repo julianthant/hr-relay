@@ -22,6 +22,7 @@ type Populate = Parameters<typeof withSeedDatabase>[2];
 type Content = Readonly<{
   populate?(database: Parameters<Populate>[0], seed: Readonly<{ now: Date; profileId: string }>): void;
   history?: typeof everydayHistory;
+  afterHistory?(database: Parameters<Populate>[0], seed: Readonly<{ now: Date; profileId: string }>): void;
 }>;
 
 function seedScenario(content: Content) {
@@ -30,8 +31,8 @@ function seedScenario(content: Content) {
 
 export const seedScenarios = Object.freeze({
   empty: seedScenario({}),
-  everyday: seedScenario({ history: everydayHistory, populate: (database, seed) => seedDemoContent(database.authority, seed) }),
-  "needs-you": seedScenario({ history: needsYouHistory, populate: seedStorageNotice }),
+  everyday: seedScenario({ history: everydayHistory, populate: (database, seed) => seedDemoContent(database.authority, seed), afterHistory: seedLiveNotifications }),
+  "needs-you": seedScenario({ history: needsYouHistory, populate: seedStorageNotice, afterHistory: (database, seed) => seedLiveNotifications(database, seed, ["run-failed", "write-parked"]) }),
 } satisfies Record<SeedScenario, unknown>);
 
 function needsYouHistory(now: Date, profileId: string): ReturnType<typeof everydayHistory> {
@@ -40,14 +41,32 @@ function needsYouHistory(now: Date, profileId: string): ReturnType<typeof everyd
     const plan = everyday.build(existing);
     const runs = plan.runs.filter(row => row.failure !== undefined || row.write !== undefined);
     const sessions = new Set(runs.map(row => row.run.sessionId));
-    const parked = runs.find(row => row.write !== undefined);
-    if (parked === undefined) throw new Error("preview-needs-you-parked-write-missing");
-    const notifications = plan.notifications.flatMap(row => {
-      if (row.trigger === "write-parked") return [{ ...row, links: [{ kind: "run" as const, runId: parked.run.envelope.runId }] }];
-      return row.trigger === "failed" || row.trigger === "repeating" ? [row] : [];
-    });
-    return { runs, notifications, batches: plan.batches.filter(batch => sessions.has(batch.sessionId)), sessions: [] };
+    if (runs.every(row => row.write === undefined)) throw new Error("preview-needs-you-parked-write-missing");
+    return { runs, notifications: [], batches: plan.batches.filter(batch => sessions.has(batch.sessionId)), sessions: [], readOnlyWorkflows: plan.readOnlyWorkflows };
   } };
+}
+
+function seedLiveNotifications(database: Parameters<Populate>[0], { now, profileId }: Readonly<{ now: Date; profileId: string }>,
+  kinds: readonly string[] = ["gate-opened", "run-failed", "write-parked", "verified-done"]): void {
+  const { runs } = everydayHistory(now, profileId).build([]);
+  const runReader = { read: (runId: string) => {
+    const found = runs.find(row => row.run.envelope.runId === runId);
+    return found === undefined ? { state: "absent" as const, runId } : { state: "present" as const, disposition: "live" as const, run: found.run };
+  } };
+  const inbox = createNotificationInbox({ authority: database, actorId: LOCAL_OPERATOR_ACTOR_ID, runReader,
+    ids: systemIdFactory, clock: capturedInstantClock(now.toISOString()) });
+  const record = (event: { kind: string } & Record<string, unknown>) => { if (kinds.includes(event.kind)) inbox.record(event); };
+  const today = runs.filter(row => "live" in row);
+  const ref = (row: (typeof runs)[number]) => ({ runId: row.run.envelope.runId, workflowId: row.run.envelope.workflow });
+  const waiting = today.find(row => row.run.lifecycle.state === "parked-gate");
+  if (waiting?.run.lifecycle.state === "parked-gate") record({ kind: "gate-opened", ...ref(waiting), gateId: waiting.run.lifecycle.gateId });
+  const failed = today.find(row => row.failure !== undefined);
+  if (failed?.failure !== undefined) record({ kind: "run-failed", ...ref(failed), failureId: failed.failure.failureId,
+    failureFingerprint: failed.failure.fingerprint, code: failed.failure.code });
+  const parked = runs.find(row => row.write !== undefined);
+  if (parked?.write !== undefined) record({ kind: "write-parked", ...ref(parked), writeIntentId: parked.write.intent.writeIntentId });
+  const done = today.find(row => row.run.lifecycle.state === "terminal" && row.run.lifecycle.outcome === "done");
+  if (done !== undefined) record({ kind: "verified-done", ...ref(done) });
 }
 
 function seedStorageNotice(database: Parameters<Populate>[0], { now }: { now: Date }): void {
@@ -86,6 +105,7 @@ async function seedPersonStore(machine: RuntimeAdmission, directory: string, now
     if (content.history !== undefined) {
       const history = content.history(now, profileId);
       await withOperationProof(() => seedPreviewHistory(admission, directory, history));
+      if (content.afterHistory !== undefined) withOperationProof(() => withSeedDatabase(admission, seed, database => content.afterHistory?.(database, seed)));
     }
   } finally { admission.release(); }
 }

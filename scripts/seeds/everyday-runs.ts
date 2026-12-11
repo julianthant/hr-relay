@@ -1,10 +1,9 @@
 import { taskSpanPath } from "../../src/backend/logs/span-emitter.js";
 import { SpanEventWireSchema, type SpanEventWire } from "../../src/models/events/types.js";
-import type { RunRecord } from "../../src/models/run/record.js";
+import { RunRecordSchema, type RunRecord } from "../../src/models/run/record.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../src/workflow-kit/workflow.js";
 import type { planCopySeed } from "../profiles/seed-copy.js";
 
-/** One made-up person per run state, so a queue never repeats a name. The history archive admits a seeded run only under a "Synthetic " title, so every name starts with it. */
 export const demoPeople = [
   ["Synthetic Sam", "00000001", "sam.synthetic@example.test"],
   ["Synthetic Casey", "00000002", "casey.synthetic@example.test"],
@@ -18,7 +17,6 @@ export const demoPeople = [
   ["Synthetic Max", "00000010", "max.synthetic@example.test"],
 ] as const;
 
-// The saved Assistant chat names the waiting run's person, so `waiting` keeps Casey.
 const personByState = ["succeeded", "waiting", "cancelled", "queued", "running", "cancelling", "needs-duo", "paused", "failed", "needs-review"];
 
 function demoPerson(state: string) {
@@ -27,10 +25,8 @@ function demoPerson(state: string) {
   return { name, eid, email, first, last };
 }
 
-/** The made-up person a run in this state belongs to. */
 export const demoPersonName = (state: string): string => demoPerson(state).name;
 
-/** What a step reads for a person, by the label the run log shows. A label not listed here stays out of the log. */
 function demoValues({ name, eid, email, first, last }: ReturnType<typeof demoPerson>): ReadonlyMap<string, string> {
   const day = "09/01/2026";
   return new Map([
@@ -46,7 +42,6 @@ function demoValues({ name, eid, email, first, last }: ReturnType<typeof demoPer
 
 type TaskEnd = Extract<SpanEventWire, { t: "span.ended"; kind: "task" }>;
 
-/** The values one finished step read: one point per label, from the fields the workflow declares for that step. */
 function observedBy(run: RunRecord, workflow: AnyWorkflowDescriptor, ended: TaskEnd, values: ReadonlyMap<string, string>): SpanEventWire[] {
   const node = descriptorRuntimeNodes(workflow).find(candidate =>
     candidate.kind === "task" && taskSpanPath(run.envelope.traceId, candidate.id, 1, 1) === ended.spanPath);
@@ -65,7 +60,6 @@ function observedBy(run: RunRecord, workflow: AnyWorkflowDescriptor, ended: Task
     nodeId: node.id, taskId: node.uses.id, observedAt: ts, points: [...points.values()] })];
 }
 
-/** The copy seed's plan with a person's name on each run and the values each finished step read. */
 export function demoPlan(plan: ReturnType<typeof planCopySeed>): ReturnType<typeof planCopySeed> {
   const runs = plan.runs.map(row => {
     const person = demoPerson(row.state);
@@ -79,4 +73,18 @@ export function demoPlan(plan: ReturnType<typeof planCopySeed>): ReturnType<type
     return { ...row, run: { ...row.run, displayName: title }, events };
   });
   return { ...plan, runs };
+}
+
+type SeedRun = ReturnType<typeof planCopySeed>["runs"][number];
+
+function previewRun(row: SeedRun): SeedRun {
+  const writeFree = row.write === undefined && !descriptorRuntimeNodes(row.workflow).some(node => node.kind === "transaction");
+  const run = RunRecordSchema.parse({ ...row.run, envelope: { ...row.run.envelope, browserMode: "headless", ...(writeFree ? { dryRun: false } : {}) } });
+  return { ...row, run };
+}
+
+export function previewSeedPlan(plan: ReturnType<typeof planCopySeed>) {
+  const runs = plan.runs.map(previewRun);
+  const readOnlyWorkflows = [...new Set(runs.flatMap(row => descriptorRuntimeNodes(row.workflow).some(node => node.kind === "transaction") ? [] : [row.workflow.id]))];
+  return { ...plan, runs, notifications: [], readOnlyWorkflows };
 }

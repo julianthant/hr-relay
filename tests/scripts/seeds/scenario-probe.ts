@@ -33,7 +33,12 @@ async function readProfile(origin: string, proof: string) {
   const messages = selectedId === null ? [] : (await client.assistantConversation(selectedId)).messages;
   const notices = await client.notificationSnapshot();
   const environment = await client.environment();
-  return { rows: day.queueSurfaces, workbooks, messages, notices, environment };
+  const found = await client.searchRuns({ q: "Morgan", scope: "subject", facets: { workflow: "person-lookup" }, limit: 20 });
+  const search = found.results.map(result => ({
+    runId: result.runId, workflowId: result.workflowId, dryRun: result.dryRun,
+    subject: result.metadata.subject.state === "available" ? result.metadata.subject.value : "",
+  }));
+  return { rows: day.queueSurfaces, workbooks, messages, notices, environment, search };
 }
 
 async function readDashboard(directory: string) {
@@ -69,6 +74,6 @@ if (isDirectExecution(import.meta.url)) {
     rows: rows.map(({ runId, workflowId, status, displayName }) => ({ runId, workflowId, status, displayName })),
     workbooks: workbooks.map(book => book.name),
     messageKinds: messages.map(row => row.kind),
-    notices, marker, environment,
+    notices, marker, environment, search,
   })}\n`);
 }
