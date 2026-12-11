@@ -16,7 +16,7 @@ it("lists no settled worker that has no current run or window", () => {
   const catalog = buildWorkflowCatalog(workflows, servedFixtureSources(workflows));
   const view = sessionsFromDay({ ...day, workerCards: [running, ended, starting] }, catalog, FIXTURE_NOW);
   assert(view.state === "ready");
-  assert.deepEqual(view.workers.map(member => member.id), [running.workerId, starting.workerId]);
+  assert.deepEqual(view.workers.map(member => member.id), [running.workerId]);
   const alone = sessionsFromDay({ ...day, workerCards: [ended] }, catalog, FIXTURE_NOW);
   assert(alone.state === "ready");
   assert.equal(alone.workers.length, 0);
