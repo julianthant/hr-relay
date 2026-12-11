@@ -1,13 +1,14 @@
+import { bindSeededWorkspace, isSeededStoreWorkspace } from "./seeded-store-binding.js";
 import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
+import { BACKEND_BUNDLE } from "../../src/backend/app/host/backend-entry.js";
 import { systemClock } from "../../src/rules/time/clock.js";
-import { CHECKPOINT_FINISHER_FILE, CheckpointFinisherSchema, checkpointLockPort } from "./dashboard-checkpoint-serve.js";
-import { bindSeededWorkspace, isSeededStoreWorkspace } from "./seeded-store-binding.js";
+import { CHECKPOINT_FINISHER_ENTRY, CHECKPOINT_FINISHER_FILE, CheckpointFinisherSchema, checkpointLockPort } from "./dashboard-checkpoint-serve.js";
 
 const entryPath = process.argv[1];
-if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
+if (entryPath !== undefined && (BACKEND_BUNDLE ? basename(entryPath) === `${CHECKPOINT_FINISHER_ENTRY}.js` : pathToFileURL(entryPath).href === import.meta.url)) {
   const [directory, ...args] = z.tuple([z.string(), z.literal("storage"), z.literal("finish-shutdown-backup"), z.string()], z.uuid())
     .parse(process.argv.slice(2));
   const lockPort = checkpointLockPort(directory);
@@ -15,6 +16,8 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
     writeFileSync(join(directory, CHECKPOINT_FINISHER_FILE), JSON.stringify(CheckpointFinisherSchema.parse({
       pid: process.pid, endEpochMs: systemClock.nowMs(), code })), { mode: 0o600 });
   });
+  const { captureBuildId } = await import("../../src/backend/runtime/build-id.js");
+  captureBuildId();
   const [{ disposableProfileWorkspace }, { runSecureEnvironmentBootstrap }, { RuntimeLifetimeLock }, { refuseBenchKeychainWrites }] = await Promise.all([
     import("../../src/backend/app/config/runtime-isolation.js"), import("../../src/backend/app/bootstrap/secure-env-bootstrap.js"),
     import("../../src/backend/storage/admission/lifetime-lock.js"), import("./profile-clone.js"),

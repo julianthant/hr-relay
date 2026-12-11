@@ -12,7 +12,7 @@ import { heapProfileFile } from "./dashboard-checkpoint-heap.js";
 import type { CheckpointLaunch } from "./dashboard-checkpoint-report.js";
 import { walkCheckpointScreens, type CheckpointTargets } from "./dashboard-checkpoint-screens.js";
 import {
-  awaitCheckpointFinisher, CHECKPOINT_FINISHER_PROFILE_FILE, CHECKPOINT_LANE_PROFILE, CHECKPOINT_PROBE_FILE, CHECKPOINT_PROFILE_FILE, CheckpointProbeSchema,
+  awaitCheckpointFinisher, CHECKPOINT_FINISHER_ENTRY, CHECKPOINT_FINISHER_PROFILE_FILE, CHECKPOINT_LANE_PROFILE, CHECKPOINT_PROBE_FILE, CHECKPOINT_PROFILE_FILE, CHECKPOINT_SERVE_ENTRY, CheckpointProbeSchema,
   writeCheckpointLockPort,
 } from "./dashboard-checkpoint-serve.js";
 import type { SeededSignin } from "./seeded-store-signin.js";
@@ -81,11 +81,14 @@ async function serveBuildLockPort(custody: ServeCustody): Promise<number> {
 }
 
 export async function checkpointServe(shape: "bundle" | "tsx", custody: ServeCustody, pin = process.pid): Promise<ServeEntry> {
-  if (shape === "tsx") return { entry: "dashboard-checkpoint-serve.ts", execArgv: ["--import", "tsx"] };
+  if (shape === "tsx") return { entry: `${CHECKPOINT_SERVE_ENTRY}.ts`, execArgv: ["--import", "tsx"] };
   const { buildBackend, buildRelay } = await import("../build/backend.js");
   const { BACKEND_BUILD_DIR } = await import("../../src/backend/app/host/backend-entry.js");
   const workers = join(BACKEND_BUILD_DIR, await buildRelay({ pins: [z.int().positive().parse(pin)], lockPort: await serveBuildLockPort(custody) }));
   const outdir = fileURLToPath(new URL("../../dist/dashboard-checkpoint", import.meta.url));
-  const generation = await buildBackend(outdir, { "dashboard-checkpoint-serve": "scripts/bench/dashboard-checkpoint-serve.ts" }, undefined, workers);
-  return { entry: join(outdir, generation, "dashboard-checkpoint-serve.js"), execArgv: [] };
+  const generation = await buildBackend(outdir, {
+    [CHECKPOINT_SERVE_ENTRY]: `scripts/bench/${CHECKPOINT_SERVE_ENTRY}.ts`,
+    [CHECKPOINT_FINISHER_ENTRY]: `scripts/bench/${CHECKPOINT_FINISHER_ENTRY}.ts`,
+  }, undefined, workers);
+  return { entry: join(outdir, generation, `${CHECKPOINT_SERVE_ENTRY}.js`), execArgv: [] };
 }

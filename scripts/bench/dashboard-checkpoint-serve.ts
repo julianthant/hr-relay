@@ -3,7 +3,7 @@ import { Session } from "node:inspector";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { BACKEND_BUNDLE } from "../../src/backend/app/host/backend-entry.js";
 import { systemClock } from "../../src/rules/time/clock.js";
@@ -17,6 +17,8 @@ export const CHECKPOINT_LANE_PROFILE = /^lane-([a-z]+)-\d+\.cpuprofile$/u;
 const LaneReplySchema = z.object({ id: z.int(), result: z.object({ profile: z.unknown() }).optional() });
 export const CHECKPOINT_FINISHER_FILE = "finisher.json";
 export const CHECKPOINT_FINISHER_PROFILE_FILE = "finisher.cpuprofile";
+export const CHECKPOINT_SERVE_ENTRY = "dashboard-checkpoint-serve";
+export const CHECKPOINT_FINISHER_ENTRY = "dashboard-checkpoint-finish";
 const CHECKPOINT_LOCK_PORT_FILE = "lock-port";
 const sampleMs = 10;
 const rssEverySamples = 50;
@@ -109,11 +111,12 @@ export function checkpointLockPort(directory: string): number {
   return z.coerce.number().int().min(1).max(65535).parse(readFileSync(join(directory, CHECKPOINT_LOCK_PORT_FILE), "utf8"));
 }
 
-export function checkpointFinisherLaunch(directory: string, environment: NodeJS.ProcessEnv) {
+export function checkpointFinisherLaunch(directory: string, environment: NodeJS.ProcessEnv, serve: { path: string; bundled: boolean }) {
   const profile = checkpointProbeMode(directory) === "profiled"
     ? ["--cpu-prof", "--cpu-prof-dir", directory, "--cpu-prof-name", CHECKPOINT_FINISHER_PROFILE_FILE] : [];
+  const entry = join(dirname(serve.path), `${CHECKPOINT_FINISHER_ENTRY}.${serve.bundled ? "js" : "ts"}`);
   return Object.freeze({ command: process.execPath, environment, cwd: process.cwd(),
-    prefixArgs: Object.freeze([...profile, "--import", "tsx", fileURLToPath(new URL("./dashboard-checkpoint-finish.ts", import.meta.url)), directory]) });
+    prefixArgs: Object.freeze([...profile, ...(serve.bundled ? [] : ["--import", "tsx"]), entry, directory]) });
 }
 
 function running(pid: number): boolean {
@@ -206,14 +209,16 @@ function startCheckpointProbe(directory: string): void {
 }
 
 const entryPath = process.argv[1];
-if (BACKEND_BUNDLE || (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url)) {
+if (entryPath !== undefined && (BACKEND_BUNDLE ? basename(entryPath) === `${CHECKPOINT_SERVE_ENTRY}.js` : pathToFileURL(entryPath).href === import.meta.url)) {
   try {
     const [, workspace, directory] = z.tuple([z.literal("--serve-clone"), z.string(), z.string()]).parse(process.argv.slice(2));
-    startCheckpointProbe(directory);
     if (isSeededStoreWorkspace(workspace)) await bindSeededWorkspace(workspace);
-    const [{ serveCloneDashboard }, { detachedShutdownBackup }, { workerBootstrapEnvironment }] = await Promise.all([import("./clone-dashboard.js"),
-      import("../../src/backend/app/composition/shutdown-backup.js"), import("../../src/models/config/secrets.js")]);
-    await serveCloneDashboard(workspace, { shutdownBackup: detachedShutdownBackup(checkpointFinisherLaunch(directory, workerBootstrapEnvironment())),
+    startCheckpointProbe(directory);
+    const [{ serveCloneDashboard }, { detachedShutdownBackup }, { workerBootstrapEnvironment }, { currentBuildId, PARENT_BUILD_ID_ENV }] = await Promise.all([import("./clone-dashboard.js"),
+      import("../../src/backend/app/composition/shutdown-backup.js"), import("../../src/models/config/secrets.js"), import("../../src/backend/runtime/build-id.js")]);
+    const environment = { ...workerBootstrapEnvironment(), [PARENT_BUILD_ID_ENV]: currentBuildId() };
+    const finisher = checkpointFinisherLaunch(directory, environment, { path: entryPath, bundled: BACKEND_BUNDLE });
+    await serveCloneDashboard(workspace, { shutdownBackup: detachedShutdownBackup(finisher),
       lockPort: checkpointLockPort(directory) });
   } catch (error) {
     const code = error instanceof Error && /^(?:checkpoint|bench)-(?:[a-z]+-)*[a-z]+$/u.test(error.message) ? error.message : "checkpoint-serve-failed";

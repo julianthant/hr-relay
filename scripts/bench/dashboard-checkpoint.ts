@@ -2,7 +2,7 @@ import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
+import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { CHECKPOINT_OPTIONS, checkpointCounts, checkpointMode } from "./dashboard-checkpoint-options.js";
 
 const usage = `npm run web:build
@@ -26,6 +26,7 @@ else {
   const shape = values.tsx === true ? "tsx" : "bundle";
   const output = values.output ?? mkdtempSync(join(realpathSync(tmpdir()), "relay-checkpoint-report-"));
   process.env[RUNTIME_PROFILE_ENV] = mode.kind === "copy" ? mode.profile : "development";
+  if (mode.kind !== "copy") delete process.env[DISPOSABLE_PROFILE_WORKSPACE_ENV];
   const stop = new AbortController();
   const interrupt = () => { stop.abort(new Error("checkpoint-interrupted")); };
   process.on("SIGINT", interrupt);
