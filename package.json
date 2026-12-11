@@ -32,7 +32,7 @@
     "schema:record": "tsx scripts/native-schema-freeze.ts",
     "names:check": "node scripts/ci/names-check.ts",
     "privacy:check": "tsx scripts/verify/privacy.ts",
-    "docs:check": "markdownlint-cli2",
+    "docs:check": "markdownlint-cli2 && node scripts/ci/docs-existence.ts",
     "verify:prelogin": "tsx scripts/verify/prelogin-rehearsal.ts",
     "lint": "oxlint --type-aware --max-warnings 0 src scripts tests electron vitest.config.ts vite.dashboard.config.ts",
     "test": "vitest run --project unit --project integration --project architecture --project perf",
