@@ -13,5 +13,6 @@
   { "path": "tests/dashboard/surfaces/queue/queue-toolbar.bulk-feedback.test.ts", "text": "// @vitest-environment jsdom" },
   { "path": "tests/dashboard/surfaces/shell/workflow-navigation.shell-polish.integration.test.ts", "text": "// @vitest-environment jsdom" },
   { "path": "tests/dashboard/app/dashboard-app.shell-notices.test.ts", "text": "// @vitest-environment jsdom" },
-  { "path": "tests/dashboard/state/stream-notice.test.ts", "text": "// @vitest-environment jsdom" }
+  { "path": "tests/dashboard/state/stream-notice.test.ts", "text": "// @vitest-environment jsdom" },
+  { "path": "tests/dashboard/surfaces/shell/search/search-palette.test.ts", "text": "// @vitest-environment jsdom" }
 ]
