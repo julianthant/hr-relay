@@ -2018,7 +2018,7 @@
     "tests/models/events/types.test.ts": 1
   },
   "shape/timer-calls": {
-    "src/dashboard/app/commands/command-readback.ts": 2,
+    "src/dashboard/app/commands/command-readback.ts": 1,
     "src/dashboard/app/loaded-app.tsx": 1,
     "src/dashboard/app/startup/first-screen.ts": 2,
     "src/dashboard/client/queries/queue-queries.ts": 1,
