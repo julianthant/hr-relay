@@ -15,7 +15,8 @@ import type { LogDecisionHandler } from "./log-feed.js";
 import { isCancelOption } from "./log-decision-model.js";
 import type { ActionDescriptorWire } from "../../../../models/dashboard/actions.js";
 import { rerunAction, type LogSelection } from "./log-selection-model.js";
-import { pauseTimeline } from "./log-timeline-model.js";
+import { pauseTimeline, runStatusTimeline } from "./log-timeline-model.js";
+import { withoutRepeatedFacts } from "./log-feed-model.js";
 import { claimedLogView, type ClaimedLogView } from "./duo-wait-model.js";
 import { useDashboardClient, useDashboardCommandBinding } from "../../../state/client-context.js";
 import { projectRunLogs, useRunWiring, type RunWiringConfirm } from "../../../state/run-wiring-adapter.js";
@@ -60,9 +61,8 @@ function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, review
   const projection = useMemo<ReturnType<typeof projectRunLogs>>(() => {
     if (resource.snapshot === undefined) return { steps: [], timeline: [] };
     const logs = projectRunLogs(resource.snapshot, client);
-    const { pauseControl, liveMessage, interrupt } = selection.row;
-    const resumeWait = pauseControl?.state === "paused" && pauseControl.command === undefined && liveMessage.state === "present" ? liveMessage.value : undefined;
-    return { ...logs, timeline: pauseTimeline(logs.timeline, pauseControl?.state, interrupt, resumeWait) };
+    const { pauseControl, interrupt, status } = selection.row;
+    return { ...logs, steps: withoutRepeatedFacts(logs.steps), timeline: runStatusTimeline(pauseTimeline(logs.timeline, pauseControl?.state, interrupt), status, resource.snapshot.detail.decision?.type) };
   }, [resource.snapshot, client, selection.row]);
   const startup = selection.row.notStarting;
   const setupProblem = startup !== undefined && WorkerSetupRefusalCodeSchema.safeParse(startup.code).success ? startup.summary : undefined;
@@ -127,7 +127,6 @@ function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, review
       {retry !== undefined && onAction !== undefined && <IconButton size="md" label={retry.label} icon={<RotateCcw aria-hidden className="size-4" />} disabled={!retryEnabled} onClick={retryRun} />}{feedback}</>, [parentRun,onOpenLinked,resource.snapshot,resource.onChildRetry,resource.onBatchMemberRetry,batchRetry,retry,onAction,retryEnabled,retryRun,feedback]);
   return <><LogPanel initialStepId={resource.snapshot !== undefined && !failureMissing ? initialStepId : undefined} title={resource.snapshot?.detail.header.title ?? queueRowTitle(selection.row)} steps={shown.steps} timeline={shown.timeline} onDecision={resource.onDecision === undefined ? undefined : decide} onCancelRun={cancelRun}
     status={status} subtitle={<StartedByLine surface={selection.row} wrap className="mt-0.5" />} navigation={setupProblem !== undefined ? <div className="px-3 py-2"><Banner tone="warning" title={setupProblem} /></div> : undefined}
-    onReview={reviewAvailable ? onReview : undefined}
     toolbar={toolbar} linkedRuns={linkedRuns} onOpenLinkedRun={onOpenLinked} headerActions={headerActions} rerun={rerun} records={records}
     content={content} searchNotes={searchNotes}
     afterStep={afterStep} timeNote={timeNote} trailingContent={emptyPreview} />

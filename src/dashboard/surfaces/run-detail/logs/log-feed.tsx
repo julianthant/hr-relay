@@ -27,7 +27,6 @@ function Entry({ entry, onDecision, onCancelRun, timeInStep = false }: { entry: 
     {entry.result && <ResultLine value={entry.result} />}
   </PageCard>;
   if (entry.kind === "click") return <ClickLine label={entry.label} />;
-  // A step row carries its own time, so rows of one stage line up; the stage heading keeps its own.
   return <div className="grid min-w-0 grid-cols-[var(--spacing-log-time)_minmax(0,1fr)] gap-x-3"><time className="pt-2 text-caption tabular-nums text-ui-muted">{entry.time}</time><div className="min-w-0" data-log-note-message={entry.indexedMessage && entry.captureFailure === undefined ? entry.id : undefined}><LogNote entry={entry} />{entry.captureFailure && <RequiredCaptureStatus state={entry.captureFailure} />}</div></div>;
 }
 const STEP_STATE_ICON = { done: CircleCheck, active: LoaderCircle, failed: CircleX } as const;
@@ -37,19 +36,15 @@ function LogNote({ entry }: { entry: Extract<LogEntry, { kind: "note" }> }) {
     icon={Icon === undefined ? undefined : <Icon aria-hidden className="size-3.5 self-start translate-y-0.5" />} />;
 }
 
-/** Shorter logs mount every step; longer ones mount only the steps near the viewport. */
 const LOG_WINDOW_FROM = 200;
-/** Frames a jump waits for a windowed step to mount before it reports the target missing. */
 const JUMP_FRAMES = 10;
 
 export type LogDecisionHandler = (id: string, option: Parameters<DecisionAnswerHandler>[0], answer: Parameters<DecisionAnswerHandler>[1]) => void;
 export type SearchLogNotes = (query: string, signal: AbortSignal) => Promise<RunLogSearchResponse>;
 
-/** What the run header needs to search, copy and download the log it sits above. */
 export type LogTools = Readonly<{
   query: string;
   setQuery: (query: string) => void;
-  /** 1-based position of the current match, 0 when there is none. */
   position: number;
   total: number;
   searchFailed?: boolean;
@@ -60,14 +55,11 @@ export type LogTools = Readonly<{
   download: (name: string) => void;
 }>;
 
-/** The matches on screen and the steps that hold one. */
 type Found = Readonly<{ ranges: readonly Range[]; stepIds: ReadonlySet<string> }>;
 const NOTHING_FOUND: Found = { ranges: [], stepIds: new Set() };
 
-/** Below this distance from the newest action the log counts as at the end. */
 const AT_END_SLACK = 48;
 
-/** Shared presentation for the operator stream and the isolated design preview. */
 export function LogFeed({ onCancelRun, steps, label = "Run logs", embedded = false, beforeContent, afterStep, timeNote, trailingContent, navigation, onDecision, initialStepId, loading = false, searchNotes }: {
   steps: readonly LogStep[];
   onDecision?: LogDecisionHandler;
@@ -79,7 +71,6 @@ export function LogFeed({ onCancelRun, steps, label = "Run logs", embedded = fal
   initialStepId?: string;
   beforeContent?: ReactNode;
   afterStep?: (id: string) => ReactNode;
-  /** Lines under a step's time in the left column (a wait). */
   timeNote?: (id: string) => ReactNode;
   trailingContent?: ReactNode;
   navigation?: (jump: (stepId: string, entryId?: string) => void, tools: LogTools) => ReactNode;
@@ -120,7 +111,6 @@ export function LogFeed({ onCancelRun, steps, label = "Run logs", embedded = fal
     const land = (frames: number) => { jumpFrame.current = requestAnimationFrame(() => {
       const heading = headings.current.get(stepId);
       const target = heading && targetEntryId ? entryTargets.current.get(JSON.stringify([stepId, targetEntryId])) : heading;
-      // A windowed step mounts only once it is scrolled near; bring it in and look again next frame.
       if (list.current && !target && frames > 0) { list.current.scrollToIndex({ index, align: "start" }); land(frames - 1); return; }
       if (!heading) throw new Error("log-timeline-heading-missing");
       if (!target) throw new Error("log-navigation-target-missing");
@@ -151,8 +141,6 @@ export function LogFeed({ onCancelRun, steps, label = "Run logs", embedded = fal
     return () => controller.abort();
   }, [needle, searchNotes, steps]);
   const served = servedSearch?.query === needle ? servedSearch : undefined;
-  // A search mounts every step, so what is counted, painted and scrolled to is the same drawn text.
-  // shortcut: typing slows on very long logs, and closing the search remounts the window; keep a match index if that bites.
   const windowed = !embedded && visual.length > LOG_WINDOW_FROM && !needle;
   const position = found.ranges.length === 0 ? 0 : Math.min(active, found.ranges.length - 1) + 1;
   const reveal = (range: Range | undefined) => {
@@ -181,14 +169,13 @@ export function LogFeed({ onCancelRun, steps, label = "Run logs", embedded = fal
       return visible;
     };
     const ranges = search();
-    // A new search moves to its first match; a log that grows while it is searched leaves the view where it is.
     if (revealed.current !== needle) { revealed.current = needle; reveal(ranges[0]); }
     if (!root || !needle) return;
     let frame: number | undefined;
     const observer = new MutationObserver(() => { if (frame !== undefined) cancelAnimationFrame(frame); frame = requestAnimationFrame(search); });
     observer.observe(root, { childList: true, subtree: true, characterData: true });
     return () => { observer.disconnect(); if (frame !== undefined) cancelAnimationFrame(frame); };
-  }, [needle, viewport, served]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [needle, viewport, served]); // eslint-disable-line react-hooks/exhaustive-deps -- a new search moves to its first match; a log that grows while searched keeps the view
   useEffect(() => {
     if (typeof CSS === "undefined" || !("highlights" in CSS) || !found.ranges.length) return;
     const current = found.ranges[position - 1];
@@ -197,7 +184,7 @@ export function LogFeed({ onCancelRun, steps, label = "Run logs", embedded = fal
     return () => { CSS.highlights.delete("log-match"); CSS.highlights.delete("log-match-current"); };
   }, [found, position]);
   const dimming = needle !== "" && found.ranges.length > 0;
-  const stepNode = (step: LogStep, index: number) => <StepFrame key={step.id} leading={<>{step.time}{timeNote?.(step.id)}</>} title={step.title} system={step.system} titleId={`${id}-${step.id}`} headerHidden={step.header === false}
+  const stepNode = (step: LogStep, index: number) => <StepFrame key={step.id} leading={step.header === false && step.entries[0]?.kind === "note" ? undefined : <>{step.time}{timeNote?.(step.id)}</>} title={step.title} system={step.system} titleId={`${id}-${step.id}`} headerHidden={step.header === false}
     titleRef={node => { if (node) headings.current.set(step.id, node); else headings.current.delete(step.id); }}
     className={cn(index < visual.length - 1 && "border-b", windowed && index > 0 && "first:pt-5", dimming && !found.stepIds.has(step.id) && "opacity-45")}
     after={afterStep?.(step.id)}>
@@ -235,20 +222,18 @@ export function LogFeed({ onCancelRun, steps, label = "Run logs", embedded = fal
   return <ServedDraftsContext.Provider value={drafts}><div className={cn("ui-theme-scope flex min-h-0 min-w-0 flex-1 flex-col bg-ui-panel font-ui text-body text-ui-primary", embedded && "relative flex-none")}>
     {navigation?.(jump, tools)}
     <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", embedded && "flex-none")}>
-    {/* Ahead of the scroller in tab order: tabbing through the rows scrolls to the end, which removes the pill. */}
-    {!embedded && !atEnd && visual.length > 0 && <Button size="sm" icon={<ArrowDownToLine aria-hidden className="size-4" />} className="absolute z-10 bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-ui-panel shadow-lg" onClick={goLatest}>Jump to latest</Button>}
     <div className={cn("@container min-w-0 flex-1 px-4 pb-6 pt-5", !embedded && "overflow-y-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ui-info")} onScroll={embedded ? undefined : measureEnd} ref={attachScroller} role={embedded ? undefined : "region"} aria-label={embedded ? undefined : label} tabIndex={embedded ? undefined : 0} aria-busy={loading || undefined}>
       {beforeContent}
       {windowed
         ? viewport !== null && <Virtuoso ref={list} customScrollParent={viewport} totalListHeightChanged={measureEnd} data={visual} computeItemKey={(_, step) => step.id} increaseViewportBy={600}
           {...(initialIndex < 0 ? {} : { initialTopMostItemIndex: initialIndex })}
-          // flow-root keeps each step's own spacing inside the measured item
           itemContent={(index, step) => <div className="flow-root">{stepNode(step, index)}</div>} />
         : visual.map(stepNode)}
       {!visual.length && (loading && !steps.length ? <LogSkeleton /> : <EmptyState className="min-h-64" title="No actions yet" />)}
       {trailingContent}
       <div ref={end} />
     </div>
+    {!embedded && !atEnd && visual.length > 0 && <div className="flex flex-none justify-end border-t border-ui-stroke px-4 py-1.5"><Button size="sm" variant="ghost" icon={<ArrowDownToLine aria-hidden className="size-4" />} onClick={goLatest}>Jump to latest</Button></div>}
     </div>
   </div></ServedDraftsContext.Provider>;
 }
