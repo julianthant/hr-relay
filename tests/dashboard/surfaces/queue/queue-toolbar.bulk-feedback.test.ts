@@ -16,7 +16,6 @@ it("the review dialog speaks in the past about rows that were already gone when 
   const host = document.createElement("div"), root = createRoot(host);
   document.body.append(host);
   try {
-    // Parsed through the schema: a dialog tested against a shape the wire cannot produce is tested against nothing.
     const response = BulkRunCommandResponseSchema.parse({ state: "vector", bulkCommandId: BULK_COMMAND_ID, type: "cancel", requestedCount: 1,
       results: [{ runId: runId(1), commandId: "1f3b6d5a-2e5a-4b8f-9a4e-1c2d3e4f5a6b", outcome: "applied", replayed: false, detail: "cancelled" }] });
     const bulkOutcome: BulkBatchOutcome = { commandId: BULK_COMMAND_ID, plan: { verb: "cancel", label: "Cancel", eligible: [{ runId: runId(1), title: "Jordan Reyes", expectedVersion: 3 }], skipped: [], unavailable: [runId(7), runId(8)] },
@@ -39,5 +38,23 @@ it("a stored result's unattempted rows say not attempted, never not offered", as
     await act(async () => root.render(createElement(BulkCommandFeedback, { bulkOutcome, reviewing: true, onReviewed: () => undefined, onSelectRun: () => undefined })));
     const text = (document.body.textContent ?? "").replace(/\s+/gu, " ");
     assert.ok(text.includes("Casey Lin") && text.includes("Not attempted") && !text.includes("Not offered"), text);
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
+it("shows a run with no known subject by its ID, and a refused batch by the served sentence", async () => {
+  const host = document.createElement("div"), root = createRoot(host);
+  document.body.append(host);
+  const show = async (response: unknown) => {
+    const bulkOutcome: BulkBatchOutcome = { commandId: BULK_COMMAND_ID, plan: { verb: "cancel", label: "Cancel", eligible: [], skipped: [], unavailable: [] },
+      subjects: new Map(), response: BulkRunCommandResponseSchema.parse(response) };
+    await act(async () => root.render(createElement(BulkCommandFeedback, { bulkOutcome, reviewing: true, onReviewed: () => undefined, onSelectRun: () => undefined })));
+    return document.querySelector("[data-queue-bulk-result]")?.textContent ?? "";
+  };
+  try {
+    const listed = await show({ state: "vector", bulkCommandId: BULK_COMMAND_ID, type: "cancel", requestedCount: 1,
+      results: [{ runId: runId(3), commandId: "1f3b6d5a-2e5a-4b8f-9a4e-1c2d3e4f5a6b", outcome: "applied", replayed: false, detail: "cancelled" }] });
+    assert.ok(listed.includes(runId(3)), listed);
+    const refused = await show({ state: "refused", code: "policy-refused", message: "Relay is pausing work to quit." });
+    assert.equal(refused, "Relay is pausing work to quit.");
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
