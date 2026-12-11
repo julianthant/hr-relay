@@ -13,7 +13,7 @@ const entry = join(import.meta.dirname, "../../../scripts/bench/dashboard-checkp
 const leftovers = (root: string) => readdirSync(root).filter(name => /^relay-(?:bench-seeded|checkpoint-(?:timed|profiled))-/u.test(name));
 
 async function withOwnedTemp(use: (root: string) => Promise<void>): Promise<void> {
-  const root = mkdtempSync(join(realpathSync(tmpdir()), "relay-checkpoint-it-"));
+  const root = mkdtempSync(join(realpathSync(tmpdir()), "rcit-"));
   try {
     await use(root);
     expect(leftovers(root)).toEqual([]);

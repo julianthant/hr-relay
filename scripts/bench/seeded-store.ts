@@ -30,7 +30,6 @@ import { setSeededSignin } from "./seeded-store-signin.js";
 const DAY_MS = 86_400_000;
 const HISTORY_DAYS = 89;
 
-
 type Plan = ReturnType<typeof planCopySeed>;
 type Row = Plan["runs"][number];
 type Event = Row["events"][number];
@@ -64,6 +63,12 @@ function padTimeline(row: Row, entries: number): Row {
   return { ...row, events: [...row.events.slice(0, at), ...extra, ...row.events.slice(at)] };
 }
 
+function seedableRow(row: Row, timelineEntries: number, restState: Row["state"] | undefined): boolean {
+  if ("live" in row || !timelineCanPad(row.events, timelineEntries)) return false;
+  if (restState === undefined) return true;
+  return (row.state === "paused" || row.state === restState) && artifactReferencesIn(row.run).length === 0;
+}
+
 export function seededRunRows(size: SeededStoreSize, input: Parameters<typeof planCopySeed>[0], restState?: Row["state"], plan: typeof planCopySeed = planCopySeed) {
   const paused: Row[] = [], rest: Row[] = [];
   const wanted = (pool: Row[], count: number) => pool.length >= count;
@@ -73,11 +78,7 @@ export function seededRunRows(size: SeededStoreSize, input: Parameters<typeof pl
     const copied = plan({ ...input, profileId: `${input.profileId}/bench-${String(copy)}` });
     if (copy === 0) notifications = copied.notifications;
     const before = { paused: paused.length, rest: rest.length };
-    for (const row of copied.runs) {
-      if ("live" in row || row.state !== "paused" && restState !== undefined && row.state !== restState) continue;
-      if (restState !== undefined && artifactReferencesIn(row.run).length > 0 || !timelineCanPad(row.events, size.timelineEntries)) continue;
-      (row.state === "paused" ? paused : rest).push(row);
-    }
+    for (const row of copied.runs.filter(candidate => seedableRow(candidate, size.timelineEntries, restState))) (row.state === "paused" ? paused : rest).push(row);
     const pausedStalled = !wanted(paused, size.pausedRuns) && paused.length === before.paused;
     if (pausedStalled || !wanted(rest, restWanted) && rest.length === before.rest) throw new Error("seeded-store-size-unreachable");
   }

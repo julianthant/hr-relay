@@ -74,9 +74,9 @@ export async function freeLockPort(): Promise<number> {
   return address.port;
 }
 
-export type ServeCustody = "private" | "development" | "staging";
+type ServeCustody = "private" | "development" | "staging";
 
-export async function serveBuildLockPort(custody: ServeCustody): Promise<number> {
+async function serveBuildLockPort(custody: ServeCustody): Promise<number> {
   return custody === "private" ? await freeLockPort() : runtimeProfiles[custody].launcherLockPort;
 }
 
