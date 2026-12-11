@@ -12,6 +12,7 @@ import { mountPreviewReads } from "../composition/dashboard/preview-reads.js";
 import { openPreviewStore } from "../composition/dashboard/preview-store.js";
 import type { StartupCleanup } from "../composition/dashboard/runtime-contracts.js";
 import { PREVIEW_FOLDER_MARKERS, previewRuntimeFromEnvironment } from "../config/launch-workspace.js";
+import { useCopySigninFixtureWorkspace } from "../config/runtime-isolation.js";
 
 async function closePreview(cleanups: StartupCleanup[]): Promise<void> {
   const failures: unknown[] = [];
@@ -26,6 +27,7 @@ async function servePreviewDashboard({ backendPort, lockPort, storeDirectory }: 
   const lock = await acquireRuntimeLifetimeLock(lockPort);
   const cleanups: StartupCleanup[] = [() => lock.close()];
   try {
+    useCopySigninFixtureWorkspace(storeDirectory);
     const store = openPreviewStore(storeDirectory, lock, cleanups);
     const app: DashboardApp = new Hono();
     app.get("/api/v1/profile/state", c => {

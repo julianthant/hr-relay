@@ -16,8 +16,12 @@ function planted(rootSuffix: string, modules: Readonly<Record<string, string>> =
 }
 
 describe("preview root isolation", () => {
-  it("constructs no credential store, browser or worker when the preview backend starts", () => {
-    assert.deepEqual(previewStartupViolations(repositorySource), []);
+  it("constructs credential stores only from the preview section reads, and no browser or worker", () => {
+    assert.deepEqual(previewStartupViolations(repositorySource), [
+      "src/backend/app/composition/dashboard/preview-section-reads.ts: createChatGptCredentialRepository",
+      "src/backend/app/composition/dashboard/preview-section-reads.ts: createCredentialStore",
+      "src/backend/app/composition/dashboard/preview-section-reads.ts: createDuoCredentialStore",
+    ]);
   });
 
   it("rejects a constructor in the root and one reached through a startup dynamic import", () => {

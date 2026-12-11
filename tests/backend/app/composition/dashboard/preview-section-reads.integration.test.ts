@@ -1,0 +1,165 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { it } from "vitest";
+import { runDevDashboard } from "../../../../../scripts/dev/dashboard.js";
+import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
+import { ApplicationLifecycleSchema } from "../../../../../src/models/dashboard/application-lifecycle.js";
+import { AssistantHistoryWireSchema, AssistantModelPreferenceViewSchema } from "../../../../../src/models/dashboard/assistant.js";
+import { ChatGptAccountStatusSchema } from "../../../../../src/models/dashboard/chatgpt-account.js";
+import { DashboardEnvironmentSchema } from "../../../../../src/models/dashboard/environment.js";
+import { WorkflowExplorerWireSchema } from "../../../../../src/models/dashboard/explorer.js";
+import { DashboardDayWireSchema } from "../../../../../src/models/dashboard/projection.js";
+import { RerunValuesResponseSchema } from "../../../../../src/models/dashboard/rerun-values.js";
+import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
+import { EditableSettingsWireSchema } from "../../../../../src/models/dashboard/settings-editor.js";
+import { WorkbookLibraryCatalogSchema } from "../../../../../src/models/dashboard/workbook-library.js";
+import { DASHBOARD_UNHANDLED_ERROR } from "../../../../../src/models/events/debug-report.js";
+import { ProfileDuoKeysReadSchema, PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
+import { RUNTIME_PROFILE_ENV } from "../../../../../src/models/config/secrets.js";
+
+function storeFiles(root: string): Record<string, string> {
+  return Object.fromEntries(readdirSync(root, { recursive: true }).map(String).sort().map(name => {
+    const path = join(root, name);
+    return [name, lstatSync(path).isFile() ? createHash("sha256").update(readFileSync(path)).digest("hex") : "directory"];
+  }));
+}
+
+async function previewPorts() {
+  const locks: RuntimeLifetimeLock[] = [];
+  try {
+    for (let index = 0; index < 3; index += 1) locks.push(await RuntimeLifetimeLock.acquire(0));
+    const [backend, lifetime, frontend] = locks;
+    assert.ok(backend && lifetime && frontend);
+    return { backendPort: backend.port, lockPort: lifetime.port, frontendPort: frontend.port };
+  } finally { await Promise.all(locks.map(lock => lock.close())); }
+}
+
+function seedStore(scenario: string, directory: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["--conditions=development", "--import", "tsx", "scripts/seeds/scenarios.ts", scenario, directory], {
+      env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, stdio: ["ignore", "inherit", "inherit"] });
+    child.once("error", reject);
+    child.once("close", code => { if (code === 0) resolve(); else reject(new Error(`preview seed ${scenario} exited ${String(code)}`)); });
+  });
+}
+
+async function startPreview(directory: string) {
+  const signals = new EventEmitter();
+  const ports = await previewPorts();
+  const stopped = runDevDashboard({ preview: { storeDirectory: directory, ...ports }, signals, webArgs: ["-e", "setInterval(() => {}, 60_000)"] });
+  const stop = () => { signals.emit("SIGTERM"); return stopped; };
+  const base = `http://127.0.0.1:${String(ports.backendPort)}`;
+  const read = async (path: string) => {
+    const response = await fetch(base + path);
+    assert.equal(response.status, 200, path);
+    return await response.json() as unknown;
+  };
+  const deadline = Date.now() + 30_000;
+  let last: unknown;
+  while (Date.now() < deadline) {
+    try { await read("/api/v1/profile/state"); last = undefined; break; }
+    catch (error) { last = error; await new Promise(resolve => setTimeout(resolve, 200)); }
+  }
+  if (last !== undefined) { await stop(); throw last; }
+  return { base, read, stop };
+}
+
+it("serves everyday settings, library, explorer, assistant, notices and rerun without writing", async () => {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-reads-")));
+  let stop: (() => Promise<number>) | undefined;
+  try {
+    await seedStore("everyday", directory);
+    const before = storeFiles(directory);
+    const preview = await startPreview(directory);
+    stop = preview.stop;
+    const { base, read } = preview;
+    assert.deepEqual(DashboardEnvironmentSchema.parse(await read("/api/v1/environment")), { kind: "preview", scenario: "everyday" });
+    const lifecycle = ApplicationLifecycleSchema.parse(await read("/api/v1/application-lifecycle"));
+    assert.equal(lifecycle.state, "ready");
+    const reported = await fetch(`${base}/api/v1/debug/errors`, { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ reportId: "00000000-0000-4000-8000-000000000001", clientId: "preview", release: "preview",
+        route: "/settings", surface: "settings", code: DASHBOARD_UNHANDLED_ERROR, message: "preview" }) });
+    assert.equal(reported.status, 202);
+    assert.deepEqual(await reported.json(), { state: "not-recorded", reason: "preview" });
+    const settings = EditableSettingsWireSchema.parse(await read("/api/v1/settings/editable"));
+    assert.equal(settings.protectedSettings.state, "available");
+    if (settings.protectedSettings.state === "available") {
+      assert.equal(settings.protectedSettings.entries.ucpathUserId, undefined);
+      assert.equal(settings.protectedSettings.entries.ucpathPassword, undefined);
+    }
+    const duo = ProfileDuoKeysReadSchema.parse(await read("/api/v1/profile/account/duo-keys"));
+    assert.deepEqual(duo.snapshot.keys, []);
+    const account = ChatGptAccountStatusSchema.parse(await read("/api/v1/settings/chatgpt-account"));
+    assert.equal(account.account.state, "signed-out");
+    const preference = AssistantModelPreferenceViewSchema.parse(await read("/api/v1/assistant/model-preference"));
+    assert.equal(preference.preference.slug, "gpt-6.1-sol");
+    const history = AssistantHistoryWireSchema.parse(await read("/api/v1/assistant/history"));
+    assert.ok(history.chats.length > 0);
+    const catalog = WorkbookLibraryCatalogSchema.parse(await read("/api/v1/workbooks/catalog"));
+    assert.ok(catalog.some(entry => entry.name === "Sample Work Study Roster.xlsx"));
+    const refused = await fetch(`${base}/api/v1/workbooks/import`, { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ source: "sharepoint", url: "https://ucsd.sharepoint.com/sites/hr/roster.xlsx", name: "Refused sync" }) });
+    assert.ok(refused.status >= 400);
+    const explorer = WorkflowExplorerWireSchema.parse(await read("/api/v1/explorer"));
+    assert.ok(explorer.workflows.some(workflow => workflow.id === "person-lookup"));
+    const day = searchPartitionDay(new Date());
+    const queue = DashboardDayWireSchema.parse(await read(`/api/v1/dashboard?day=${day}`));
+    const source = queue.queueSurfaces.find(row => row.status === "done" && row.workflowId === "person-lookup");
+    assert.ok(source);
+    const rerun = RerunValuesResponseSchema.parse(await read(`/api/v1/runs/${source.runId}/rerun-values?expectedVersion=${String(source.rowRevision)}`));
+    assert.equal(rerun.state, "available");
+    if (rerun.state === "available") assert.ok(rerun.snapshot.steps.length > 0);
+    const eventsController = new AbortController();
+    const eventsTimer = setTimeout(() => { eventsController.abort(); }, 8_000);
+    const events = await fetch(`${base}/events/v1?topics=${encodeURIComponent(`dashboard-day:${day}`)}`, { signal: eventsController.signal });
+    assert.equal(events.status, 200);
+    const reader = events.body?.getReader();
+    assert.ok(reader);
+    const decoder = new TextDecoder();
+    let stream = "";
+    try {
+      while (!stream.includes("notification-status")) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        stream += decoder.decode(chunk.value);
+      }
+    } catch (error) {
+      if (!eventsController.signal.aborted) throw error;
+    } finally { clearTimeout(eventsTimer); await reader.cancel().catch(() => undefined); }
+    assert.match(stream, /"model":"notification-status"/u);
+    assert.match(stream, /"state":"ready"/u);
+    assert.equal((await fetch(`${base}/api/v1/commands`, { method: "POST" })).status, 404);
+    assert.deepEqual(storeFiles(directory), before);
+    assert.equal(await stop(), 0);
+    stop = undefined;
+    assert.deepEqual(storeFiles(directory), before);
+  } finally {
+    await stop?.();
+    rmSync(directory, { recursive: true, force: true });
+  }
+}, 120_000);
+
+it("accepts the signed-out preview scenario without signing up a person", async () => {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-signed-out-")));
+  let stop: (() => Promise<number>) | undefined;
+  try {
+    await seedStore("signed-out", directory);
+    const before = storeFiles(directory);
+    const preview = await startPreview(directory);
+    stop = preview.stop;
+    const profile = PublicProfileStateSchema.parse(await preview.read("/api/v1/profile/state"));
+    assert.deepEqual(profile, { state: "signed-out", signUpRequired: true });
+    assert.deepEqual(DashboardEnvironmentSchema.parse(await preview.read("/api/v1/environment")), { kind: "preview", scenario: "signed-out" });
+    assert.deepEqual(storeFiles(directory), before);
+    assert.equal(await stop(), 0);
+    stop = undefined;
+  } finally {
+    await stop?.();
+    rmSync(directory, { recursive: true, force: true });
+  }
+}, 60_000);

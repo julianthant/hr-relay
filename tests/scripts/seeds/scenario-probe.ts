@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { seedScenarios } from "../../../scripts/seeds/scenarios.js";
@@ -37,6 +37,9 @@ async function readProfile(origin: string, proof: string) {
 }
 
 async function readDashboard(directory: string) {
+  if (lstatSync(join(directory, ".tracker"), { throwIfNoEntry: false }) === undefined) {
+    return { rows: [], workbooks: [], messages: [], notices: [], environment: { kind: "installed" as const, profile: "development" as const } };
+  }
   const clock = manualClock(now);
   const lifetime = await acquireRuntimeLifetimeLock(0);
   try {

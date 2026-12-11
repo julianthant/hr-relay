@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PREVIEW_FOLDER_MARKERS, validatePreviewStoreDirectory } from "../../src/backend/app/config/launch-workspace.js";
 import { runtimeProfile, useCopySigninFixtureWorkspace } from "../../src/backend/app/config/runtime-isolation.js";
 import { createNotificationInbox } from "../../src/backend/runs/notifications/inbox.js";
+import { createDuoCredentialStore } from "../../src/backend/storage/configuration/duo-credential-store.js";
 import type { RuntimeAdmission } from "../../src/backend/storage/admission/admission.js";
 import { acquireEntrypointAdmission } from "../../src/backend/storage/admission/bootstrap-admission.js";
 import { acquireRuntimeLifetimeLock } from "../../src/backend/storage/admission/lifetime-lock.js";
@@ -14,14 +16,17 @@ import { LOCAL_OPERATOR_ACTOR_ID } from "../../src/rules/identity/ids.js";
 import { capturedInstantClock, systemClock } from "../../src/rules/time/clock.js";
 import { sha256Hex } from "../../src/rules/validation/sha256.js";
 import type { SeedScenario } from "../../src/models/dashboard/environment.js";
+import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
 import { isDirectExecution } from "../test/scope-files.js";
 import { everydayHistory, seedDemoContent } from "./everyday.js";
 import { signUpSeedProfile, withSeedDatabase } from "./seed-profile.js";
 
 type Populate = Parameters<typeof withSeedDatabase>[2];
 type Content = Readonly<{
+  signedOut?: true;
   populate?(database: Parameters<Populate>[0], seed: Readonly<{ now: Date; profileId: string }>): void;
   history?: typeof everydayHistory;
+  afterHistory?(database: Parameters<Populate>[0], seed: Readonly<{ now: Date; profileId: string }>): void;
 }>;
 
 function seedScenario(content: Content) {
@@ -30,8 +35,9 @@ function seedScenario(content: Content) {
 
 export const seedScenarios = Object.freeze({
   empty: seedScenario({}),
-  everyday: seedScenario({ history: everydayHistory, populate: (database, seed) => seedDemoContent(database.authority, seed) }),
-  "needs-you": seedScenario({ history: needsYouHistory, populate: seedStorageNotice }),
+  everyday: seedScenario({ history: everydayHistory, populate: (database, seed) => seedDemoContent(database.authority, seed), afterHistory: seedLiveNotifications }),
+  "needs-you": seedScenario({ history: needsYouHistory, populate: seedStorageNotice, afterHistory: (database, seed) => seedLiveNotifications(database, seed, ["run-failed", "write-parked"]) }),
+  "signed-out": seedScenario({ signedOut: true }),
 } satisfies Record<SeedScenario, unknown>);
 
 function needsYouHistory(now: Date, profileId: string): ReturnType<typeof everydayHistory> {
@@ -48,6 +54,42 @@ function needsYouHistory(now: Date, profileId: string): ReturnType<typeof everyd
     });
     return { runs, notifications, batches: plan.batches.filter(batch => sessions.has(batch.sessionId)), sessions: [] };
   } };
+}
+
+function seedLiveNotifications(database: Parameters<Populate>[0], { now, profileId }: Readonly<{ now: Date; profileId: string }>,
+  kinds: readonly string[] = ["gate-opened", "run-failed", "write-parked", "verified-done"]): void {
+  const { runs } = everydayHistory(now, profileId).build([]);
+  const runReader = { read: (runId: string) => {
+    const found = runs.find(row => row.run.envelope.runId === runId);
+    return found === undefined ? { state: "absent" as const, runId } : { state: "present" as const, disposition: "live" as const, run: found.run };
+  } };
+  const inbox = createNotificationInbox({ authority: database, actorId: LOCAL_OPERATOR_ACTOR_ID, runReader,
+    ids: systemIdFactory, clock: capturedInstantClock(now.toISOString()) });
+  const record = (event: Readonly<{ kind: string }>) => { if (kinds.includes(event.kind)) inbox.record(event); };
+  const day = searchPartitionDay(now);
+  const today = runs.filter(row => searchPartitionDay(new Date(row.run.envelope.enqueuedAt)) === day);
+  const ref = (row: (typeof runs)[number]) => ({ runId: row.run.envelope.runId, workflowId: row.run.envelope.workflow });
+  const waiting = today.find(row => row.run.lifecycle.state === "parked-gate");
+  if (waiting !== undefined && waiting.run.lifecycle.state === "parked-gate") record({ kind: "gate-opened", ...ref(waiting), gateId: waiting.run.lifecycle.gateId });
+  const failed = today.find(row => row.failure !== undefined);
+  if (failed?.failure !== undefined) record({ kind: "run-failed", ...ref(failed), failureId: failed.failure.failureId,
+    failureFingerprint: failed.failure.fingerprint, code: failed.failure.code });
+  const parked = runs.find(row => row.write !== undefined);
+  if (parked?.write !== undefined) record({ kind: "write-parked", ...ref(parked), writeIntentId: parked.write.intent.writeIntentId });
+  const done = today.find(row => row.run.lifecycle.state === "terminal" && row.run.lifecycle.outcome === "done");
+  if (done !== undefined) record({ kind: "verified-done", ...ref(done) });
+}
+
+function clearSeedCeremonyKeys(admission: RuntimeAdmission): void {
+  const duo = createDuoCredentialStore(admission);
+  for (;;) {
+    const snapshot = duo.readSettings();
+    const key = snapshot.keys[0];
+    if (key === undefined) return;
+    if (duo.changeKey({ kind: "remove", commandId: randomUUID(), keyId: key.id, expectedRevision: snapshot.revision }) !== "changed") {
+      throw new Error("preview-seed-duo-key-clear-failed");
+    }
+  }
 }
 
 function seedStorageNotice(database: Parameters<Populate>[0], { now }: { now: Date }): void {
@@ -69,7 +111,7 @@ export async function seedPreview({ scenario, directory, now }: Readonly<{ scena
   try {
     const machine = acquireEntrypointAdmission(directory, "exclusive", lifetime);
     try {
-      await seedPersonStore(machine, directory, now, content);
+      if (content.signedOut !== true) await seedPersonStore(machine, directory, now, content);
     } finally { machine.release(); }
   } catch (error) {
     retain = hasUnprovedSourceClosure(error);
@@ -86,7 +128,9 @@ async function seedPersonStore(machine: RuntimeAdmission, directory: string, now
     if (content.history !== undefined) {
       const history = content.history(now, profileId);
       await withOperationProof(() => seedPreviewHistory(admission, directory, history));
+      if (content.afterHistory !== undefined) withOperationProof(() => withSeedDatabase(admission, seed, database => { content.afterHistory?.(database, seed); }));
     }
+    withOperationProof(() => { clearSeedCeremonyKeys(admission); });
   } finally { admission.release(); }
 }
 

@@ -80,7 +80,7 @@ it("lists available values for an unknown ref or scenario and removes temporary 
     expect(unknownRef.stderr).toMatch(/PreviewRefNotFoundError.*absent-preview-ref.*HEAD/su);
     const unknownScenario = await preview(repository, temporary, "--scenario", "absent-scenario").closed;
     expect(unknownScenario.code).toBe(1);
-    expect(unknownScenario.stderr).toMatch(/preview-seed-arguments.*empty, everyday, needs-you/u);
+    expect(unknownScenario.stderr).toMatch(/preview-seed-arguments.*empty, everyday, needs-you, signed-out/u);
     expect(previewPaths(temporary)).toEqual([]);
   } finally { rmSync(temporary, { recursive: true, force: true }); }
 }, 30_000);
