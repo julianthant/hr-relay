@@ -171,7 +171,7 @@ function runProof(root: string) {
 
 describe("red-on-base workflow proof", () => {
   it("runs the red-on-base proof only on fast task pushes on Ubuntu", () => {
-    const proof = job(checks, "red-on-base");
+    const proof = job(workflowSources.checks, "red-on-base");
     const condition = proof.match(/^ {4}if: (.+)$/mu)?.[1];
     assert.ok(condition);
     expect(proof).toContain("runs-on: ubuntu-latest");
