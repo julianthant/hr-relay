@@ -3,6 +3,7 @@ import { describe,it } from 'vitest';
 import {
   QUEUE_STATUS_FILTER_GROUPS, queueStatusFilterLabel, shownStatuses, statusFilterValue, toggleQueueFilter,
 } from '../../../../src/dashboard/surfaces/queue/queue-filter-model.js';
+import { BAND_LABEL } from '../../../../src/dashboard/surfaces/queue/queue-model.js';
 import { statusPillOrder } from '../../../../src/dashboard/surfaces/shell/shell-model.js';
 
 describe('Relay presentation models', () => {
@@ -11,12 +12,13 @@ describe('Relay presentation models', () => {
     assert.deepEqual(menuStatuses.toSorted(), ['all', 'needsYou', ...statusPillOrder([], 'cancelling')].toSorted());
   });
 
-  it('offers Interrupted immediately after Failed with its own label and filter', () => {
-    const finished = QUEUE_STATUS_FILTER_GROUPS.find(group => group.label === 'Finished');
-    assert.ok(finished);
-    const failedIndex = finished.statuses.indexOf('failed');
-    assert.notEqual(failedIndex, -1);
-    assert.equal(finished.statuses[failedIndex + 1], 'interrupted');
+  it('groups the Status filter by the queue bands in the queue words', () => {
+    assert.deepEqual(QUEUE_STATUS_FILTER_GROUPS.map(group => group.label), [undefined, BAND_LABEL.attention, BAND_LABEL.active, BAND_LABEL.queued, BAND_LABEL.finished]);
+    const needsYou = QUEUE_STATUS_FILTER_GROUPS.find(group => group.label === BAND_LABEL.attention);
+    assert.ok(needsYou);
+    assert.deepEqual(needsYou.statuses, ['needsYou', 'awaiting-approval', 'blocked', 'failed', 'interrupted']);
+    assert.equal(queueStatusFilterLabel('needsYou'), 'All needing you');
+    assert.equal(queueStatusFilterLabel('awaiting-approval'), 'Waiting on you');
     assert.equal(queueStatusFilterLabel('interrupted'), 'Interrupted');
     assert.equal(queueStatusFilterLabel('blocked'), 'Write parked');
     assert.deepEqual(shownStatuses(['blocked', 'interrupted'], ['all'], () => 0), ['interrupted']);

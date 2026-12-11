@@ -38,7 +38,7 @@ export function dayWith(count = 1): DashboardDayWire {
   if (base.workerAuthority.state !== "present") throw new Error("fixture authority");
   return DashboardDayWireSchema.parse({ ...base, workerPools: count === 0 ? [] : [{ workflowId: "person-lookup", desiredWorkers: count, version: 1, plannedBy: "local-operator", plannedAt: now }],
     workerAuthority: { state: "present", members: base.workerAuthority.members.slice(0, count).map(slot => ({ ...slot, paused: false })) },
-    workerCards: base.workerCards.slice(0, count).map(card => ({ ...card, state: "idle", directive: "run", browsers: [], currentRun: { state: "absent", reason: "no current run" },
+    workerCards: base.workerCards.slice(0, count).map(card => ({ ...card, state: "idle", directive: "run", browsers: [{ sessionId: uuidOf(9300), system: "ucpath", openedAt: now }], currentRun: { state: "absent", reason: "no current run" },
       controls: basis(LIFETIME) })) });
 }
 export function applied(command: CommandRequest) {
@@ -66,16 +66,16 @@ export function effectOf(day: DashboardDayWire, command: CommandRequest): Dashbo
     : command.type === "stop-worker" || command.type === "retry-worker" ? { ...card, controls: basis(NEXT_LIFETIME) } : card) });
 }
 export function harness(initial = dayWith()) {
-  let day = initial; const sent: CommandRequest[] = []; const gets: string[] = []; let audit: unknown = { state: "unavailable" }; let auditFor: ((commandId: string) => unknown) | undefined;
-  let read: (snapshot: DashboardDayWire) => DashboardDayWire | Promise<DashboardDayWire> = snapshot => snapshot;
+  let day = initial; const sent: CommandRequest[] = []; const gets: string[] = []; let audit: unknown = { state: "unavailable" }; let auditFor: ((commandId: string, signal?: AbortSignal | null) => unknown) | undefined;
+  let read: (snapshot: DashboardDayWire, signal?: AbortSignal | null) => DashboardDayWire | Promise<DashboardDayWire> = snapshot => snapshot;
   let effect: (command: CommandRequest) => unknown = command => { day = effectOf(day, command); return applied(command); };
   const client = createDashboardClient({ baseUrl: "http://sessions.test", fetchImpl: async (url, init) => {
     if (init?.method === "POST") { assert.equal(typeof init.body, "string");
       if (typeof init.body !== "string") throw new Error("JSON body missing");
       const command = CommandRequestSchema.parse(JSON.parse(init.body)); sent.push(command);
       const reply = await effect(command); return reply instanceof Response ? reply : Response.json(reply); }
-    if (String(url).includes("/api/v1/worker-commands/")) return Response.json(auditFor ? await auditFor(String(url).split("/").pop() ?? "") : audit);
-    gets.push(String(url)); return Response.json(await read(day));
+    if (String(url).includes("/api/v1/worker-commands/")) return Response.json(auditFor ? await auditFor(String(url).split("/").pop() ?? "", init?.signal) : audit);
+    gets.push(String(url)); return Response.json(await read(day, init?.signal));
   } });
   let scope: CommandExecutionScope = { actorId: "local-operator", client, authority: {}, dayRequest: {} };
   const executor = new CommandExecutor(() => scope);
@@ -83,5 +83,5 @@ export function harness(initial = dayWith()) {
     dayState: { rows: createRowStore(), queueRowRevision: () => undefined, subscribeQueueRows: () => () => undefined, subscribePublications: () => { throw new Error("fixture publications are not served"); }, request: scope.dayRequest, day: { state: "loaded", value: day }, connection: { state: "connecting" }, refresh() {} } });
   const port = createSessionPreviewPort(() => ({ binding: binding(), catalog }));
   return { port, client, executor, sent, gets, binding, day: () => day, setDay: (next: DashboardDayWire) => { day = next; }, setRead: (next: typeof read) => { read = next; },
-    effect: (next: typeof effect) => { effect = next; }, audit: (next: unknown) => { audit = next; auditFor = undefined; }, auditBy: (next: (commandId: string) => unknown) => { auditFor = next; }, scope: () => scope, setScope: (next: CommandExecutionScope) => { scope = next; } };
+    effect: (next: typeof effect) => { effect = next; }, audit: (next: unknown) => { audit = next; auditFor = undefined; }, auditBy: (next: (commandId: string, signal?: AbortSignal | null) => unknown) => { auditFor = next; }, scope: () => scope, setScope: (next: CommandExecutionScope) => { scope = next; } };
 }

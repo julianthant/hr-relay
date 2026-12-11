@@ -1,5 +1,3 @@
-/** The queue's pure half: the band vocabulary and its sort, the row title folds
- * the member ordering, and the visible/attention run-id lists the keyboard */
 import { Pause } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { isQueueMember, isQueueTopLevel } from "../../../models/dashboard/queue-parent.js";
@@ -21,12 +19,9 @@ import { formatDuration } from "../../lib/date-format.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import { useServedView } from "../../state/served-clock.js";
 
-/** ONE ROW'S ⓘ CONTENT, as a fold rather than as JSX.
- * WHAT THE ⓘ IS FOR, in the operator's own words */
 export interface RowInfoFact {
   readonly label: string;
   readonly state: "absent" | "present";
-  /** the server's reason for the absence, or the fact's own full value */
   readonly text: string;
 }
 
@@ -36,8 +31,6 @@ export function rowInfoFacts(surface: QueueSurfaceWire): readonly RowInfoFact[] 
     facts.push({ label, state: "absent", text });
   };
   if (surface.subtitle.state === "absent") absent("Subtitle", surface.subtitle.reason);
-  /** PRESENT — and the ⓘ is now its ONLY home. The subtitle left the row's footer entirely (`surfaces/queue.tsx`).
- * That */
   if (surface.subtitle.state === "present" && surface.subtitle.value !== queueRowTitle(surface)) {
     facts.push({ label: "Subtitle", state: "present", text: surface.subtitle.value });
   }
@@ -52,7 +45,6 @@ export function rowInfoFacts(surface: QueueSurfaceWire): readonly RowInfoFact[] 
   return facts;
 }
 
-/** Attention groups by status; the other orders sort the entire queue, or each group while Attention first is on. */
 export type QueueSortKey = "attention" | "newest" | "oldest" | "longest";
 export type QueueOrder = Exclude<QueueSortKey, "attention">;
 
@@ -66,15 +58,12 @@ export const QUEUE_SORTS: readonly { key: QueueSortKey; label: string; note: str
 export type QueueSurfaceWire = z.infer<typeof QueueSurfaceWireSchema>;
 
 
-/** A queued run that already reports what it is doing has begun starting: the row and panel say Starting, not Queued. */
 export function isStarting(surface: Pick<QueueSurfaceWire, "status" | "liveMessage" | "surfaceKind" | "pauseControl">): boolean {
-  // A paused run is queued with a sentence too, but it is held, not starting.
   return surface.surfaceKind !== "operation" && surface.pauseControl?.state !== "paused" && dsStatusOf(surface.status) === "queued" && surface.liveMessage.state === "present";
 }
 
 export const STARTING_LABEL = "Starting";
 
-/** A run held only by the operator's Duo approval; the served `operatorWait` is the sole source, never the live message. */
 export const NEEDS_DUO_LABEL = "Needs Duo";
 export function isNeedsDuo(surface: Pick<QueueSurfaceWire, "operatorWait">): boolean {
   return surface.operatorWait.state === "present";
@@ -94,18 +83,15 @@ export interface QueueItemGroup {
 
 export function queueItemKey(surface: QueueSurfaceWire): string {
   const sessionId = surface.session.state === "present" ? surface.session.sessionId : undefined;
-  // Every retired workflow shares the neutral ID, so a retained row groups only within its own session, or alone.
   if (surface.workflowUnavailable === true) return JSON.stringify([surface.workflowId, surface.itemId, sessionId ?? surface.runId]);
   return JSON.stringify([surface.workflowId, surface.itemId, surface.session.state === "present" && surface.session.itemScope === "session" ? sessionId : undefined]);
 }
 
-/** The served layout identifies presentation batches. */
 export function lookupBatchId(surface: QueueSurfaceWire): string | undefined {
   return surface.workflowUnavailable !== true && surface.session.state === "present" && surface.session.presentation?.layout === "batch"
     ? surface.session.sessionId : undefined;
 }
 
-/** Keep served attempts under their served logical item identity. */
 export function groupQueueAttempts(surfaces: readonly QueueSurfaceWire[]): readonly QueueItemGroup[] {
   const groups = new Map<string, QueueSurfaceWire[]>();
   for (const surface of surfaces) {
@@ -132,7 +118,6 @@ export function groupQueueAttempts(surfaces: readonly QueueSurfaceWire[]): reado
   });
 }
 
-/** Match a status at item scope, then retain every served attempt for that item. */
 export function filterQueueSurfaces(
   surfaces: readonly QueueSurfaceWire[],
   filter: QueueStatusFilter | readonly QueueStatusFilter[],
@@ -153,8 +138,6 @@ export function filterQueueSurfaces(
     if (batchId !== undefined && batches.has(batchId)) includedItems.add(queueItemKey(surface));
   }
 
-  // An included operation retains its served child set. A child that matches
-  // on its own remains visible and keeps all of its attempts too.
   let changed = true;
   while (changed) {
     changed = false;
@@ -180,7 +163,6 @@ export function filterQueueSurfaces(
   return surfaces.filter((surface) => includedItems.has(queueItemKey(surface)));
 }
 
-/** Triage is browser-local; it must not be mistaken for an authority projection. */
 export function toggleCheckedByYou(previous: ReadonlySet<string>, runId: string): ReadonlySet<string> {
   const next = new Set(previous);
   if (next.has(runId)) next.delete(runId);
@@ -188,8 +170,6 @@ export function toggleCheckedByYou(previous: ReadonlySet<string>, runId: string)
   return next;
 }
 
-/** Only members present in this view count toward its local tally. A saved id
- * from another operation cannot inflate a group it does not belong to. */
 export function checkedByYouCount(members: readonly QueueSurfaceWire[], checkedIds: ReadonlySet<string>): number {
   return members.filter((member) => checkedIds.has(String(member.runId))).length;
 }
@@ -198,10 +178,8 @@ export function checkedQueueItemCount(items: readonly QueueItemGroup[], checkedI
   return items.filter((item) => item.attempts.some((attempt) => checkedIds.has(String(attempt.runId)))).length;
 }
 
-/** Delegated children are waited on, never counted as this row’s members. */
 export type LinkedRunWire = QueueSurfaceWire["linkedRuns"][number];
 
-/* ── bands ───────────────────────────────────────────────────────────────── */
 
 export type QueueBandKey = "attention" | "active" | "queued" | "finished";
 
@@ -209,13 +187,11 @@ export const BAND_LABEL: Record<QueueBandKey, string> = {
   attention: "Needs you",
   active: "Active",
   queued: "Queued",
-  /** narrowed to `Finished` off today's partition — see `isToday` below */
   finished: "Finished today",
 };
 
-/** Bands count drawn rows; only the served status projection reports day totals. */
 export function bandOf(status: ProposedStatus): QueueBandKey {
-  if (status === "waiting" || status === "parked" || status === "failed") return "attention";
+  if (status === "waiting" || status === "parked" || status === "failed" || status === "interrupted") return "attention";
   if (status === "running" || status === "cancelling") return "active";
   if (status === "queued") return "queued";
   return "finished";
@@ -223,10 +199,10 @@ export function bandOf(status: ProposedStatus): QueueBandKey {
 
 export const BAND_ORDER: QueueBandKey[] = ["attention", "active", "queued", "finished"];
 
-/** Ranks the statuses of one batch's members, to name the batch's status. */
 const SORT_STATUS_RANK: Record<ProposedStatus, number> = {
   waiting: 0,
   failed: 1,
+  interrupted: 1,
   parked: 2,
   running: 3,
   cancelling: 3,
@@ -236,7 +212,6 @@ const SORT_STATUS_RANK: Record<ProposedStatus, number> = {
   cancelled: 7,
 };
 
-/** Unknown terminal duration sorts by elapsed-to-now; rendering still preserves its unknown end reason. */
 type QueueSortRow = Pick<QueueSurfaceWire, "status" | "startedAt" | "endedAt">;
 
 function elapsedMs(surface: QueueSortRow, nowIso: string): number {
@@ -245,26 +220,22 @@ function elapsedMs(surface: QueueSortRow, nowIso: string): number {
   return Math.max(0, ended - started);
 }
 
-/** Keep operator displayName separate from system title so renamed subjects remain identifiable. */
 export function queueRowTitle(surface: QueueSurfaceWire): string {
   return surface.displayName.state === "present" ? surface.displayName.value : surface.title;
 }
 
-/** What an in-place rename sends. Empty clears a custom name; an unchanged visible name is not a command. */
 export function queueRenameDraft(surface: QueueSurfaceWire, draft: string): string | undefined {
   const trimmed = draft.trim();
   if (trimmed.length === 0) return surface.displayName.state === "present" ? "" : undefined;
   return trimmed === queueRowTitle(surface) ? undefined : trimmed;
 }
 
-/** Renamed rows disclose their original subject; unchanged titles need no explanatory tooltip. */
 export function queueRowTitleTooltip(surface: QueueSurfaceWire): string | undefined {
   return surface.displayName.state === "present"
     ? `Named by you — subject is ${surface.title}`
     : undefined;
 }
 
-/** Share gate-age measurement with its accessible name; missing gate instants never become zero. */
 export function queueGateAge(surface: QueueSurfaceWire, nowIso: string): string | undefined {
   return surface.gateOpenedAt.state === "present"
     ? formatDuration(elapsedSecondsBetween(surface.gateOpenedAt.value, nowIso))
@@ -282,7 +253,6 @@ export function queueRowAccessibleName(surface: QueueSurfaceWire, nowIso: string
   )).toLowerCase()}`;
 }
 
-/** The row's accessible name, re-read on each served clock tick for the gate age. */
 export function useQueueRowName(surface: QueueSurfaceWire, nowIso: string): string {
   return useServedView(nowIso, now => queueRowAccessibleName(surface, now));
 }
@@ -300,28 +270,22 @@ export function sortQueueBand<Row extends QueueSortRow>(
   });
 }
 
-/** The view and keyboard navigation share the same row order. */
 export function queueDisplayGroups<Row extends QueueSortRow>(rows: readonly Row[], sort: QueueSortKey, nowIso: string, order: QueueOrder = "newest"): readonly { key: QueueBandKey | null; label: string; rows: readonly Row[] }[] {
   if (sort !== "attention") return [{ key: null, label: "", rows: sortQueueBand(rows, sort, nowIso) }];
   return BAND_ORDER.map(key => ({ key, label: BAND_LABEL[key], rows: sortQueueBand(rows.filter(row => bandOf(dsStatusOf(row.status)) === key), order, nowIso) }));
 }
 
-/* ── the attention transition ────────────────────────────────────────────── */
 
-/** how long the settle lasts — one `move`, then still */
 const ATTENTION_ANNOUNCE_MS = 900;
 
-/** Animate only entry into attention states, never mount, timers or ordinary status churn. */
 export function useAttentionAnnounce(status: ProposedStatus): boolean {
-  const attention = status === "waiting" || status === "failed";
+  const attention = status === "waiting" || status === "failed" || status === "interrupted";
   const previous = useRef<ProposedStatus | null>(null);
   const [announcing, setAnnouncing] = useState(false);
 
   useEffect(() => {
     const was = previous.current;
     previous.current = status;
-    // First sight of a row is not a transition. Mounting into an attention
-    // status is how EVERY row on a busy panel would announce itself on paint.
     if (was === null || was === status) return;
     if (!attention) {
       setAnnouncing(false);
@@ -335,18 +299,15 @@ export function useAttentionAnnounce(status: ProposedStatus): boolean {
   return announcing;
 }
 
-/* ── the member well ─────────────────────────────────────────────────────── */
 
-/* the two well shapes live in `layout-metrics.ts` — see the note there */
 
-/** A dedicated roster view accompanies every member set that can expand. */
 export function canViewAllMembers(memberCount: number): boolean {
   return memberCount > MEMBER_WELL_LINES;
 }
 
-/** Attention-sort members while preserving served order within each tier. */
 const MEMBER_TIER: Record<ProposedStatus, number> = {
   failed: 0,
+  interrupted: 0,
   waiting: 1,
   doneWarnings: 2,
   parked: 2,
@@ -382,7 +343,6 @@ export function queueMemberKey(selection: QueueMemberSelection): string {
 export type QueueMemberLine = Readonly<{ kind: "run"; key: string; item: QueueItemGroup }>
   | Readonly<{ kind: "record"; key: string; member: QueueRecordMember }>;
 
-/** One flat, people-only list: operation children contribute their own members, never a row of their own. */
 export function queueMemberLines(surface: OperationSurfaceWire | QueueBatch, members: readonly QueueSurfaceWire[], membersOf?: ReadonlyMap<string, readonly QueueSurfaceWire[]>): readonly QueueMemberLine[] {
   if ("kind" in surface) return surface.items.map(item => ({ kind: "run" as const, key: item.key, item }))
     .sort((a, b) => MEMBER_TIER[dsStatusOf(a.item.representative.status)] - MEMBER_TIER[dsStatusOf(b.item.representative.status)]);
@@ -394,7 +354,6 @@ export function queueMemberLines(surface: OperationSurfaceWire | QueueBatch, mem
   return [...new Map([...runs, ...nested, ...records].map(line => [line.key, line])).values()].sort((a, b) => MEMBER_TIER[dsStatusOf(status(a))] - MEMBER_TIER[dsStatusOf(status(b))]);
 }
 
-/** Assistive name of a member row: "<name>, <workflow>, <status>". */
 export function queueMemberAccessibleName(name: string, workflow: string, status: string): string {
   return `${name}, ${workflow}, ${status.toLowerCase()}`;
 }
@@ -433,9 +392,7 @@ export function queueMemberRollup(surface: OperationSurfaceWire | QueueBatch, me
 export type QueueKeyboardEntry = Readonly<{ key: string; status: QueueSurfaceWire["status"] } & (
   { kind: "run"; runId: string } | { kind: "record"; member: QueueRecordMember })>;
 
-/* ── the panel ───────────────────────────────────────────────────────────── */
 
-/** Inline and hidden children remain within their parent even when that parent is unloaded. */
 export function partition(surfaces: readonly QueueSurfaceWire[]): {
   top: QueueSurfaceWire[];
   membersOf: Map<string, QueueSurfaceWire[]>;
@@ -474,7 +431,6 @@ export function queueScopeWorkflow(selected: QueueSurfaceWire, surfaces: readonl
   return current.workflowId;
 }
 
-/** Keyboard traversal follows drawn rows, including expanded members. */
 export function queueKeyboardEntries(
   surfaces: readonly QueueSurfaceWire[], sort: QueueSortKey = "attention", nowIso: string = new Date(0).toISOString(), order: QueueOrder = "newest",
 ): readonly QueueKeyboardEntry[] {
@@ -506,7 +462,6 @@ export function visibleQueueKeys(surfaces: readonly QueueSurfaceWire[], sort: Qu
   return queueKeyboardEntries(surfaces, sort, nowIso, order).map(entry => entry.key);
 }
 
-/** Attention shortcuts use the same visible order and bands as the queue. */
 export function attentionQueueKeys(surfaces: readonly QueueSurfaceWire[], sort: QueueSortKey = "attention", nowIso: string = new Date(0).toISOString(), order: QueueOrder = "newest"): readonly string[] {
   return queueKeyboardEntries(surfaces, sort, nowIso, order).filter(entry => bandOf(dsStatusOf(entry.status)) === "attention").map(entry => entry.key);
 }
@@ -527,7 +482,6 @@ export interface QueueBatch extends QueueSortRow {
   readonly band: QueueBandKey;
 }
 
-/** A day-scoped presentation, never a synthetic run or a complete-session claim. */
 export function queueBatches(rows: readonly QueueSurfaceWire[]): readonly QueueBatch[] {
   const groups = new Map<string, QueueSurfaceWire[]>();
   for (const row of rows) {
@@ -573,7 +527,6 @@ export function queueBatches(rows: readonly QueueSurfaceWire[]): readonly QueueB
   });
 }
 
-/** Consume the served batch layout without choosing workflow eligibility. */
 export function queueItemLayout(top: readonly QueueSurfaceWire[]) {
   const itemGroups = groupQueueAttempts(top);
   const itemByRunId = new Map(itemGroups.flatMap(group =>
@@ -590,7 +543,6 @@ export function queueItemLayout(top: readonly QueueSurfaceWire[]) {
   return { displayTop, itemGroups, itemByRunId };
 }
 
-/** How a surface reaches its served actions. The default is honest emptiness. */
 export type QueueActionsOf = (surface: QueueSurfaceWire) => readonly ActionDescriptorWire[];
 
 export const NO_ACTIONS: QueueActionsOf = () => [];
