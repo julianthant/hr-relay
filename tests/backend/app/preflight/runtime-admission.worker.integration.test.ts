@@ -71,12 +71,15 @@ it("returns a changed observation before browser preparation or claim once every
   } finally { await dispose(); }
 });
 
-it("returns a timeout refusal before browser preparation or claim, and does not throw", async () => {
+it("names only the timed-out check before browser preparation or claim", async () => {
   let armed = false, observations = 0, preparations = 0;
   try {
     const h = await harness(runners => runners.map(runner => runner.check !== "authority.health" ? runner : {
       ...runner, async run(context) {
-        if (armed) { observations++; throw new PreflightRunnerTimeoutError(runner.check, 1_000); }
+        if (armed) {
+          observations++;
+          throw new Error("Private detector context", { cause: new PreflightRunnerTimeoutError(runner.check, context.timeoutMs) });
+        }
         return runner.run(context);
       },
     }));
@@ -89,7 +92,7 @@ it("returns a timeout refusal before browser preparation or claim, and does not 
     armed = true;
     const result = await claimWithPreflight({ candidateCurrent: () => true, preflight: h.preflight, signal: signal(),
       claim: admit => h.lifecycle.claimNext(request, admit), prepareRun: async () => { preparations++; } });
-    assert.deepEqual(result, { state: "preflight-refused", code: "PREFLIGHT_TIMEOUT", runId: original.envelope.runId });
+    assert.deepEqual(result, { state: "preflight-refused", code: "PREFLIGHT_TIMEOUT", summary: "authority.health", runId: original.envelope.runId });
     assert.equal(observations, 1); assert.equal(preparations, 0);
     assert.deepEqual(h.database.authority.runs.get(original.envelope.runId), original);
     assert.equal(h.database.authority.lifecycleJournal.getCommand(request.commandId), undefined);
