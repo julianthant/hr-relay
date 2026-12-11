@@ -96,6 +96,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/receipt-run-fixtures.ts` | Person Lookup exit and identity gate receipt histories |
 | `fixtures/receipt-run-person-lookup.ts` | Person Lookup claims and retained receipt checkpoints |
 | `fixtures/receipt-run-provenance.ts` | shared receipt fixture fingerprints and field observations |
+| `fixtures/red-on-base-cases.ts` | Synthetic test source for added, changed, unchanged and unparseable declarations in Git history. |
 | `fixtures/reference-check-graph.ts` | shared expected reference comparison and review nodes in pinned workflow graphs |
 | `fixtures/rerun-values-fixtures.ts` | rerun values fixtures |
 | `fixtures/run-launch-fixtures.ts` | run launch fixtures |
