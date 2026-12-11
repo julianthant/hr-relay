@@ -223,7 +223,7 @@ async function inspectLiveReadiness(admission: RuntimeAdmission, options: z.infe
   const protectedSettings = inspectCredentialPresence(admission, stateRoot, context.credentials), authorityUpgrades = inspectAuthorityUpgradeStatus(admission, authorityPath, busyTimeoutMs, context.clock);
   requireRuntimeAdmission(admission);
   if (source.state === "available") { admission.checks.assertReadOnlyAuthorityDatabase(authorityPath); source.image.assertUnchanged(); }
-  else if (source.cause.summary !== "authority-readonly-owner-image-failed") assertSameUnavailableImage(source.cause, readImage());
+  else assertSameUnavailableImage(source.cause, readImage);
   preservedImages?.value.forEach(image => image.assertUnchanged());
   if (spanFailure === undefined) assertSamePreservedDirectory(options, preservedImages?.revision);
   if (report !== undefined) assertDoctorIdentity(report.initial, report.final, report.spanIdentity);
@@ -238,9 +238,9 @@ function acceptReadinessProof(report: StorageReadinessReport, token: string | un
     && report.protectedSettings.state === "available" && report.authorityUpgrades.state === "available") prove(token);
 }
 
-function assertSameUnavailableImage(initial: z.infer<typeof StorageHealthCauseSchema>, final: ReturnType<typeof probeReadinessImage>) {
-  if (final.state === "available" || final.cause.code !== initial.code || final.cause.summary !== initial.summary)
-    throw new StorageDoctorObservationChangedError({ cause: new Error("authority database availability changed during inspection") });
+function assertSameUnavailableImage(initial: z.infer<typeof StorageHealthCauseSchema>, read: () => ReturnType<typeof probeReadinessImage>) {
+  const final = initial.summary === "authority-readonly-owner-image-failed" ? undefined : read();
+  if (final !== undefined && (final.state === "available" || final.cause.code !== initial.code || final.cause.summary !== initial.summary)) throw new StorageDoctorObservationChangedError({ cause: new Error("authority database availability changed during inspection") });
 }
 
 function assertSamePreservedDirectory(options: z.infer<typeof StorageDoctorOptionsSchema>, revision: string | undefined) {

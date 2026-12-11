@@ -93,7 +93,8 @@ it("refuses in the child with a named error when the source it opens is not the 
   const { database, destination } = await openOwner("owner-image-child-mismatch");
   vi.spyOn(childProcesses, "spawnSync").mockImplementation((command, args, options) => {
     if (!Array.isArray(args) || typeof args[2] !== "string" || !args[2].includes("PRAGMA schema_version")) return actualSpawn(command, args, options);
-    return actualSpawn(command, [...args.slice(0, 6), "0"], options);
+    const kept: string[] = args.slice(0, 6).map(String);
+    return actualSpawn(command, [...kept, "0"], options);
   });
   syncBuiltinESMExports();
   assert.throws(() => database.backup.writeCommittedImage(destination),
