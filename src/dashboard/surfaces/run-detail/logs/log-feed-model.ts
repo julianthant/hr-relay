@@ -6,9 +6,7 @@ export type LogField = Readonly<{
   kind: "read" | "fill" | "compute";
   label: string;
   value: string;
-  /** Where a typed value came from, written beside it. */
   mark?: string;
-  /** The read failed before a value was observed. */
   unread?: true;
 }>;
 
@@ -43,11 +41,9 @@ export type LogEntry = Readonly<{
   id: string;
   time: string;
   message: string;
-  /** This message is the original note text that the server may index. */
   indexedMessage?: true;
   captureFailure?: "pre-submit-failed" | "post-submit-unknown" | "post-submit-proved";
   tone?: "info" | "danger" | "positive";
-  /** A recorded step's state, drawn as its icon. */
   state?: "done" | "active" | "failed";
   announce?: boolean;
 }> | Readonly<{
@@ -86,7 +82,6 @@ export function logEntryText(entry: LogEntry): string {
   }
 }
 
-/** Text no one can see: screen-reader copies, hidden or collapsed content, and form control values. */
 const UNSEARCHED = ".sr-only, [hidden], textarea, select, details:not([open]) > :not(summary)";
 
 function lowercaseSourceSpans(source: string): { start: number; end: number }[] {
@@ -101,19 +96,19 @@ function lowercaseSourceSpans(source: string): { start: number; end: number }[] 
   return spans;
 }
 
-/** Every occurrence of `query` in the text drawn inside `container`, in document order. A match never spans two text nodes. */
+const SHOW_TEXT = 4;
+
 export function matchRanges(container: Element, query: string): Range[] {
   const needle = query.trim().toLowerCase();
   const ranges: Range[] = [];
   if (!needle) return ranges;
-  const walker = container.ownerDocument.createTreeWalker(container, 4 /* NodeFilter.SHOW_TEXT */);
+  const walker = container.ownerDocument.createTreeWalker(container, SHOW_TEXT);
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
     if (node.parentElement?.closest(UNSEARCHED)) continue;
     const source = node.textContent ?? "";
     const text = source.toLowerCase();
     let at = text.indexOf(needle);
     if (at < 0) continue;
-    // Lowercase the whole string for contextual casing and map expanded characters back to the original.
     const spans = text.length === source.length ? undefined : lowercaseSourceSpans(source);
     for (; at >= 0; at = text.indexOf(needle, at + needle.length)) {
       const end = at + needle.length;
@@ -131,4 +126,30 @@ export function logPlainText(steps: readonly LogStep[]): string {
     if (entry.kind !== "fields") return logEntryText(entry);
     return [entry.title, ...entry.fields.map(field => `${field.time} ${field.label}: ${field.value}${field.mark === undefined ? "" : ` · ${field.mark}`}`), entry.result ? `Result: ${entry.result}` : undefined].filter(Boolean).join("\n");
   }).join("\n")}`).join("\n\n");
+}
+
+export function withoutRepeatedFacts(steps: readonly LogStep[]): readonly LogStep[] {
+  const shown = new Set<string>();
+  return steps.map(step => {
+    let lastNote: string | undefined;
+    const entries = step.entries.flatMap<LogEntry>(entry => {
+      if (entry.kind === "note") {
+        const key = `${entry.message}\u0000${entry.state ?? ""}`;
+        if (key === lastNote) return [];
+        lastNote = key;
+        return [entry];
+      }
+      lastNote = undefined;
+      if (entry.kind !== "fields") return [entry];
+      const fields = entry.fields.filter(field => {
+        if (field.kind !== "read" || field.unread === true) return true;
+        const key = `${field.label}\u0000${field.value}`;
+        if (shown.has(key)) return false;
+        shown.add(key);
+        return true;
+      });
+      return fields.length > 0 || (entry.screenshots?.length ?? 0) > 0 ? [{ ...entry, fields }] : [];
+    });
+    return { ...step, entries };
+  });
 }
