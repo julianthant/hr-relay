@@ -196,7 +196,7 @@
     "src/backend/storage/maintenance/flat-start-clean.ts": 1,
     "src/backend/storage/maintenance/isolated-library-import.ts": 1,
     "src/backend/storage/maintenance/process-closure.ts": 1,
-    "src/backend/storage/maintenance/profile-inventory.ts": 3,
+    "src/backend/storage/maintenance/profile-inventory.ts": 2,
     "src/backend/storage/maintenance/session-backups.ts": 1,
     "src/backend/storage/maintenance/startup-person-stores.ts": 3,
     "src/backend/storage/maintenance/upgrade.ts": 4,
