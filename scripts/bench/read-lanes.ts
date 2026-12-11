@@ -14,7 +14,8 @@ import { G4LogRunSchema, readG4LogPush, type G4LogPushRequest } from "./read-lan
 import { G4ProbeSchema, serveG4 } from "./read-lanes-g4-backend.js";
 import { CloneDashboardReadySchema } from "./clone-dashboard.js";
 import { assertBenchRunsParked, withBenchProfileClone } from "./profile-clone.js";
-import { bindSeededStore, runReadBench, SEEDED_OPTIONS, seededProfile } from "./seeded-store.js";
+import { bindSeededStore, runReadBench } from "./seeded-store.js";
+import { SEEDED_OPTIONS, seededProfile } from "./seeded-store-options.js";
 import { armG4QueueClick, readG4QueueClick } from "./read-lanes-queue-ready.js";
 import { ADDED_RSS_LIMIT_BYTES, collectFirstReads, G2_LIMITS, g2Limiters, measureLaneFirstReads, READY_LIMIT_MS, summarizeFirstReads } from "./read-lanes-first-read.js";
 

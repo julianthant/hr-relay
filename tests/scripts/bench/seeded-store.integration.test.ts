@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -49,6 +49,7 @@ it("builds a store at the current schema with the requested sizes", async () => 
     expect(count(archive, `SELECT count(*) AS count FROM (SELECT run_id FROM timeline_events GROUP BY run_id HAVING count(*) < ${String(SIZE.timelineEntries)})`)).toBe(0);
     expect(count(state, "SELECT count(*) AS count FROM runs")).toBe(SIZE.runs);
     expect(count(state, "SELECT count(*) AS count FROM runs WHERE pause_state='paused'")).toBe(SIZE.pausedRuns);
+    expect(existsSync(join(directory, ".relay-bench-signin"))).toBe(false);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }, 180_000);
 
