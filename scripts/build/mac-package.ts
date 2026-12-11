@@ -72,7 +72,7 @@ function installRuntimeDependencies(runtime: string, arch: MacArch): void {
   }
 }
 
-async function packageMac(arch: MacArch): Promise<void> {
+async function packageMac(arch: MacArch, store: boolean): Promise<void> {
   const stage = mkdtempSync(join(output, `stage-${arch}-`));
   const cleanStage = () => rm(stage, { recursive: true, force: true, maxRetries: 5 });
   try {
@@ -100,7 +100,7 @@ async function packageMac(arch: MacArch): Promise<void> {
       targets: Platform.MAC.createTarget(["dmg", "zip"], targets[arch].builder),
       publish: "never",
       config: { ...structuredClone(builderConfig), electronVersion: project.devDependencies.electron, directories: { output },
-        ...(process.env.RELAY_MAC_PACKAGE_STORE === "1" ? { compression: "store" as const } : {}),
+        ...(store ? { compression: "store" as const } : {}),
         beforeBuild: () => false,
         afterPack: ({ appOutDir }) => {
           const resources = join(appOutDir, "Relay.app", "Contents", "Resources");
@@ -118,10 +118,10 @@ async function packageMac(arch: MacArch): Promise<void> {
 }
 
 if (process.platform !== "darwin") throw new Error("Relay macOS packages must be built on macOS");
-const requested = process.argv.slice(2);
-const arch = requested[0];
-if (requested.length > 1 || (arch !== undefined && arch !== "arm64" && arch !== "x64")) {
-  throw new Error("Usage: npm run app:package:mac -- [arm64|x64]");
+const [arch, option, ...extra] = process.argv.slice(2);
+const store = arch === "x64" && option === "--store";
+if (extra.length > 0 || (option !== undefined && !store) || (arch !== undefined && arch !== "arm64" && arch !== "x64")) {
+  throw new Error("Usage: npm run app:package:mac -- [arm64|x64] or npm run app:package:mac -- x64 --store");
 }
 const architectures: readonly MacArch[] = arch === undefined ? ["arm64", "x64"] : [arch];
 mkdirSync(output, { recursive: true });
@@ -135,7 +135,7 @@ const signerHooks = registerHooks({
   },
 });
 try {
-  for (const target of architectures) await packageMac(target);
+  for (const target of architectures) await packageMac(target, store);
 } finally {
   signerHooks.deregister();
 }
