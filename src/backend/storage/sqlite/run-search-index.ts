@@ -126,7 +126,7 @@ function runSearchColumns(run: PredecessorRunRecord, metadata: z.infer<typeof Se
 export function copySeedSearchColumns(run: PredecessorRunRecord, admission: RunAdmissionFact, failureCode: string | null) {
   const sources = ActorSourcesSchema.parse([{ kind: "admission", runId: run.envelope.runId, actorId: admission.actorId }]);
   const [actor] = sourceActors(sources, run);
-  const metadata = SearchMetadataSchema.parse({ subject: { state: "unavailable", reason: "declaration-unavailable" },
+  const metadata = SearchMetadataSchema.parse({ subject: run.displayName === undefined ? { state: "unavailable", reason: "declaration-unavailable" } : { state: "available", value: run.displayName },
     actor: { state: "available", value: actor }, version: run.envelope.descriptorVersion, failureCode,
     evidence: { receipt: false, failure: failureCode !== null, diagnostic: false } });
   return { ...runSearchColumns(run, metadata, 0, null, sources, run.createdAt, run.updatedAt), ocr_subject_terms: null };
@@ -215,7 +215,6 @@ function ocrSubjectTermsFor(database: SearchQueries, runId: string, subject: z.i
   const terms = new Map<string, number>();
   for (const value of subjects) {
     for (let start = 0; start < value.length; start += 1) {
-      // Lowercasing can expand a query character to two code units.
       const limit = Math.min(value.length, start + 2 * CROSS_DATE_SEARCH_QUERY_LIMIT);
       for (let end = start + 1; end <= limit; end += 1) {
         const term = value.slice(start, end);
@@ -391,11 +390,6 @@ export function createRunSearchIndex(database: DatabaseSync, predecessorQueuedSo
       throw new Error("run-search-source-ocr-subject-invalid");
     }
   };
-  /**
-   * `validateCoverage` limited to the given runs: the same rules, applied to their runs and index rows only. While a build is in
-   * progress, `changedRows` names the index rows that changed: a build row added above the old prefix end moves `afterRun`, so
-   * every run between the highest unchanged build row and the new end must have a build row too.
-   */
   const validateCoverageOf = (runIds: ReadonlySet<string>, changedRows: ReadonlySet<string> = new Set()) => {
     const current = publicationState();
     if (current.state === "invalid") return;
@@ -549,7 +543,6 @@ export function createRunSearchIndex(database: DatabaseSync, predecessorQueuedSo
       const clauses: string[] = [], parameters: (string | number)[] = [];
       const add = (sql: string, ...values: (string | number)[]) => { clauses.push(sql); parameters.push(...values); };
       const { facets, q, scope } = request;
-      // A workflow this build lacks keeps its stored workflow ID and subject out of matching, ranking, facets and coverage.
       const registered = request.registeredWorkflows === undefined ? "1" : `s.workflow IN (${request.registeredWorkflows.map(id => `'${id}'`).join(",") || "NULL"})`;
       const fields = { run: "s.id", trace: "s.trace", workflow: `CASE WHEN ${registered} THEN s.workflow END`, subject: `CASE WHEN ${registered} THEN s.subject END`, actor: "lower(s.actor)" };
       const stores = includeHistory ? ["main", "history"] : ["main"];
@@ -577,7 +570,6 @@ export function createRunSearchIndex(database: DatabaseSync, predecessorQueuedSo
           facet === undefined ? undefined : ftsSubjectMatch("subject", facet, ocrSubjectDigest(facet))]
           .filter(part => part !== undefined).join(" AND ");
         if (match !== "") {
-          // CROSS JOIN keeps the FTS matches outermost even for a small local store.
           searchRows = stores.map(store => `SELECT ${searchColumns} FROM ${store}.run_search_fts f
             CROSS JOIN ${store}.run_search r ON r.run_id=f.run_id WHERE f.run_search_fts MATCH ?`).join(" UNION ALL ");
           searchParameters.push(...stores.map(() => match));

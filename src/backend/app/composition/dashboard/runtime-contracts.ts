@@ -59,7 +59,7 @@ export interface DashboardComposeInput {
   readonly lifetimeLock: RuntimeLifetimeLock;
   readonly shutdownBackup?: ShutdownBackup;
   readonly onboardingDuo?: ProfileOnboardingDuoProvider;
-  readonly copySignin?: OnboardingDuoProviderOptions["copySignin"];
+  readonly copySignin?: NonNullable<OnboardingDuoProviderOptions["copySignin"]> & { readonly skipQueuedRestore?: true };
   readonly profileSettingsProcesses?: typeof createProfileSettingsProcesses;
   readonly admission?: RuntimeAdmission;
   readonly profile?: Readonly<{ token: string; runtime: Readonly<{

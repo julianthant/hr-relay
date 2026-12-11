@@ -7,6 +7,7 @@ export const RUN_ERRORS = Object.freeze({
   RUN_INTERRUPTED_BY_CRASH: catalogEntry("A crash ended this run as failed. Review it before starting another.", EmptyParametersSchema),
   RUN_READ_BACK_FAILED: catalogEntry("The run ended after the read-back failed. The write remains unresolved.", EmptyParametersSchema),
   RUN_CRASH_WRITE_UNRESOLVED: catalogEntry("A crash interrupted this run mid-write. The write stays held.", EmptyParametersSchema),
+  RUN_SIGN_IN_HOLD_CANCELLED: catalogEntry("A member's sign-in failed and no worker was left, so this run never started.", EmptyParametersSchema),
   RUN_STALE_QUEUE_CANCELLED: catalogEntry("This run was queued on an earlier day and never started.", EmptyParametersSchema),
   RUN_LOGOUT_CANCELLED: catalogEntry("This run was cancelled when the profile logged out.", EmptyParametersSchema),
   RUN_LOG_DISPLAY_VALUE_UNMAPPED: catalogEntry(

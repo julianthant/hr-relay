@@ -2,7 +2,7 @@ import type { RunRecordService } from "../lifecycle/run-record-service.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { ProjectionDegradedError } from "../commands/refusals.js";
 
-const CANONICAL_RUN_TURN_PAGE = 50;
+const CANONICAL_RUN_TURN_PAGE = 25;
 
 export type YieldTurn = () => Promise<void>;
 

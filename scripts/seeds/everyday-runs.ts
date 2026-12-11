@@ -1,10 +1,13 @@
 import { taskSpanPath } from "../../src/backend/logs/span-emitter.js";
 import { SpanEventWireSchema, type SpanEventWire } from "../../src/models/events/types.js";
-import type { RunRecord } from "../../src/models/run/record.js";
+import { RunRecordSchema, type RunRecord } from "../../src/models/run/record.js";
+import { CompareReferenceFields, referenceComparisonForGate } from "../../src/models/processing/workbooks/reference-fields.js";
+import { deriveSchemaHash } from "../../src/models/validation/schema-bound-value.js";
+import { RunCheckpointRecordSchema } from "../../src/models/workflow/checkpoint.js";
+import { taskImplFingerprint } from "../../src/workflow-kit/fingerprints.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../src/workflow-kit/workflow.js";
 import type { planCopySeed } from "../profiles/seed-copy.js";
 
-/** One made-up person per run state, so a queue never repeats a name. The history archive admits a seeded run only under a "Synthetic " title, so every name starts with it. */
 export const demoPeople = [
   ["Synthetic Sam", "00000001", "sam.synthetic@example.test"],
   ["Synthetic Casey", "00000002", "casey.synthetic@example.test"],
@@ -16,10 +19,10 @@ export const demoPeople = [
   ["Synthetic Terry", "00000008", "terry.synthetic@example.test"],
   ["Synthetic Ivy", "00000009", "ivy.synthetic@example.test"],
   ["Synthetic Max", "00000010", "max.synthetic@example.test"],
+  ["Synthetic Quinn", "00000011", "quinn.synthetic@example.test"],
 ] as const;
 
-// The saved Assistant chat names the waiting run's person, so `waiting` keeps Casey.
-const personByState = ["succeeded", "waiting", "cancelled", "queued", "running", "cancelling", "needs-duo", "paused", "failed", "needs-review"];
+const personByState = ["succeeded", "waiting", "cancelled", "queued", "running", "cancelling", "needs-duo", "paused", "failed", "needs-review", "interrupted"];
 
 function demoPerson(state: string) {
   const [name, eid, email] = demoPeople[Math.max(0, personByState.indexOf(state))];
@@ -27,10 +30,8 @@ function demoPerson(state: string) {
   return { name, eid, email, first, last };
 }
 
-/** The made-up person a run in this state belongs to. */
 export const demoPersonName = (state: string): string => demoPerson(state).name;
 
-/** What a step reads for a person, by the label the run log shows. A label not listed here stays out of the log. */
 function demoValues({ name, eid, email, first, last }: ReturnType<typeof demoPerson>): ReadonlyMap<string, string> {
   const day = "09/01/2026";
   return new Map([
@@ -46,7 +47,6 @@ function demoValues({ name, eid, email, first, last }: ReturnType<typeof demoPer
 
 type TaskEnd = Extract<SpanEventWire, { t: "span.ended"; kind: "task" }>;
 
-/** The values one finished step read: one point per label, from the fields the workflow declares for that step. */
 function observedBy(run: RunRecord, workflow: AnyWorkflowDescriptor, ended: TaskEnd, values: ReadonlyMap<string, string>): SpanEventWire[] {
   const node = descriptorRuntimeNodes(workflow).find(candidate =>
     candidate.kind === "task" && taskSpanPath(run.envelope.traceId, candidate.id, 1, 1) === ended.spanPath);
@@ -65,10 +65,9 @@ function observedBy(run: RunRecord, workflow: AnyWorkflowDescriptor, ended: Task
     nodeId: node.id, taskId: node.uses.id, observedAt: ts, points: [...points.values()] })];
 }
 
-/** The copy seed's plan with a person's name on each run and the values each finished step read. */
 export function demoPlan(plan: ReturnType<typeof planCopySeed>): ReturnType<typeof planCopySeed> {
   const runs = plan.runs.map(row => {
-    const person = demoPerson(row.state);
+    const person = demoPerson(row.run.lifecycle.state === "terminal" && row.run.lifecycle.outcome === "interrupted" ? "interrupted" : row.state);
     const values = demoValues(person);
     const title = person.name;
     const events = row.events.flatMap((event): SpanEventWire[] => {
@@ -79,4 +78,37 @@ export function demoPlan(plan: ReturnType<typeof planCopySeed>): ReturnType<type
     return { ...row, run: { ...row.run, displayName: title }, events };
   });
   return { ...plan, runs };
+}
+
+type SeedRun = ReturnType<typeof planCopySeed>["runs"][number];
+
+function caseyReferenceCheckpoint(run: RunRecord) {
+  if (run.lifecycle.state !== "parked-gate") throw new Error("preview-casey-reference-gate-missing");
+  const nodeId = referenceComparisonForGate(run.lifecycle.gateId);
+  if (nodeId === undefined) throw new Error("preview-casey-reference-comparison-missing");
+  const { runId, itemId, workflow, attempt, descriptorVersion, contractFingerprint } = run.envelope;
+  const value = CompareReferenceFields.output.parse({ captured: null, matches: [], review: true, mismatches: [{
+    source: "Sample reference roster", sheet: "Spring 2026", row: 14,
+    field: "fullName", expected: "Synthetic Case", actual: demoPersonName("waiting"),
+  }] });
+  return RunCheckpointRecordSchema.parse({ runId, itemId, workflowId: workflow, nodeId, attempt,
+    claimGeneration: run.claimGeneration, descriptorVersion, contractFingerprint, provenance: [],
+    implFingerprint: taskImplFingerprint(CompareReferenceFields), writtenAt: run.lifecycle.parkedAt,
+    output: { schemaHash: deriveSchemaHash(CompareReferenceFields.output, "output"), value },
+  });
+}
+
+function previewRun(row: SeedRun) {
+  const writeFree = row.write === undefined && !descriptorRuntimeNodes(row.workflow).some(node => node.kind === "transaction");
+  const run = RunRecordSchema.parse({ ...row.run, envelope: { ...row.run.envelope, browserMode: "headless", ...(writeFree ? { dryRun: false } : {}) } });
+  if ("live" in row && row.workflow.id === "person-lookup" && row.state === "waiting") {
+    return { ...row, run, checkpoints: [caseyReferenceCheckpoint(run)] };
+  }
+  return { ...row, run };
+}
+
+export function previewSeedPlan(plan: ReturnType<typeof planCopySeed>) {
+  const runs = plan.runs.map(previewRun);
+  const readOnlyWorkflows = [...new Set(runs.flatMap(row => descriptorRuntimeNodes(row.workflow).some(node => node.kind === "transaction") ? [] : [row.workflow.id]))];
+  return { ...plan, runs, notifications: [], readOnlyWorkflows };
 }

@@ -108,7 +108,7 @@ it("stops polling when idle, polls while a change is pending and re-reads when t
   } finally { await act(async () => root.unmount()); vi.useRealTimers(); }
 });
 
-it("keeps polling while a run is paused so Resume all follows retry availability without a reload", async () => {
+it("keeps polling while a run is paused so row Resume follows retry availability without a reload", async () => {
   vi.useFakeTimers();
   let reads = 0, resumeUnavailable = false;
   const transport = createDashboardClient({ baseUrl: "http://fixture.test" });

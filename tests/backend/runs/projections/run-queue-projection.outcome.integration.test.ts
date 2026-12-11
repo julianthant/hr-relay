@@ -132,7 +132,7 @@ describe("declared Queue business outcomes", () => {
     const cancelled = { state: "terminal", outcome: "cancelled", endedAt: instantOffsetOf(0, 1) };
     w.authority.put(runRecordOf({ seed: 80, lifecycle: cancelled, claimGeneration: 1, version: run.version }));
     assert.equal(row()?.cancelledBy, "operator");
-    for (const [code, source] of [["RUN_LOGOUT_CANCELLED", "logout"], ["RUN_STALE_QUEUE_CANCELLED", "stale-queue"]] as const) {
+    for (const [code, source] of [["RUN_LOGOUT_CANCELLED", "logout"], ["RUN_STALE_QUEUE_CANCELLED", "stale-queue"], ["RUN_SIGN_IN_HOLD_CANCELLED", "sign-in-hold"]] as const) {
       w.authority.put(runRecordOf({ seed: 80, lifecycle: { ...cancelled, errorSummary: `${code}: ${ERROR_CATALOG[code].text}` }, claimGeneration: 1, version: run.version }));
       assert.equal(row()?.cancelledBy, source);
     }

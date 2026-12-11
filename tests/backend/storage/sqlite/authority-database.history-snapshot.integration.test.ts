@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomUUID, webcrypto } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
 import { composeActivity } from "../../../../src/backend/app/composition/dashboard/activity.js";
@@ -15,7 +15,8 @@ import { searchPartitionDay } from "../../../../src/models/dashboard/search-cale
 import { ConfigSnapshotIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { DESCRIPTOR_SET_HASH, runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
+import { DESCRIPTOR_SET_HASH, runRecordOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
+import { runCloseInterleavings } from "../../../support/helpers/interleaving-harness.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { createBackupFixtures } from "../../../support/helpers/storage/backup-fixtures.js";
 
@@ -60,6 +61,24 @@ it("checks new settings snapshot identities without scanning unchanged history t
   sql.mockRestore();
   insertSnapshot(archivedSnapshotId);
   expect(read).toThrow("isolated-history-local-id-collision: settings_snapshots");
+});
+
+it("looks up only the ordered page IDs in each run table when history is attached", async () => {
+  const { history, archivedId, commit } = await importedCopy();
+  commit();
+  const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+  const page = (offset: number) => history.withAuthorityReadSnapshot(() => history.authority.runs.listPage({ offset, limit: 1 }));
+  expect([page(0)[0]?.envelope.runId, page(1)[0]?.envelope.runId]).toEqual([archivedId, uuidOf(885)]);
+
+  const index = prepare.mock.calls.findIndex(([sql]) => sql.includes("SELECT r.*") && sql.includes("canonical_run_page"));
+  const connection = prepare.mock.contexts[index];
+  const statement = prepare.mock.calls[index]?.[0];
+  if (!(connection instanceof DatabaseSync) || statement === undefined) throw new Error("canonical page statement was not captured");
+  const plan = connection.prepare(`EXPLAIN QUERY PLAN ${statement}`).all(0, 1).map(row => row.detail);
+  expect(plan).toEqual(expect.arrayContaining([
+    expect.stringMatching(/^SEARCH main\.runs .*\(id=\?\)/u),
+    expect.stringMatching(/^SEARCH history\.runs .*\(id=\?\)/u),
+  ]));
 });
 
 it("opens the queue stream while a worker commits during its day read", async () => {
@@ -184,14 +203,30 @@ it("refuses a corrupt authority through the observed history reader open", async
 
 it("closes the observed history reader when the owner closes during its open", async () => {
   const { copy } = await importedCopy();
-  const owner = openOwner(copy);
-  const exec = vi.spyOn(DatabaseSync.prototype, "exec"), sql = vi.spyOn(DatabaseSync.prototype, "prepare");
-  try {
-    const preparing = owner.history.prepareDashboardHistory();
-    owner.close();
-    await expect(preparing).rejects.toThrow();
-    const handles = new Set([...exec.mock.contexts, ...sql.mock.contexts].filter(handle => handle instanceof DatabaseSync));
-    expect(handles.size).toBeGreaterThan(0);
-    expect([...handles].filter(handle => handle.isOpen)).toEqual([]);
-  } finally { exec.mockRestore(); sql.mockRestore(); }
+  await runCloseInterleavings(hold => {
+    const owner = openOwner(copy);
+    const digest = webcrypto.subtle.digest.bind(webcrypto.subtle);
+    const probe = vi.spyOn(webcrypto.subtle, "digest").mockImplementation(hold("history image digest", digest));
+    const exec = vi.spyOn(DatabaseSync.prototype, "exec"), sql = vi.spyOn(DatabaseSync.prototype, "prepare");
+    const observedHandles = () => new Set([...exec.mock.contexts, ...sql.mock.contexts].filter(handle => handle instanceof DatabaseSync));
+    return {
+      open: () => owner.history.prepareDashboardHistory(),
+      close: () => owner.close(),
+      async stillHeld(preparing) {
+        const handles = observedHandles();
+        const open = [...handles].filter(handle => handle.isOpen);
+        if (open.length > 0) return open.map(() => "history SQLite handle");
+        await expect(preparing).rejects.toThrow();
+        expect(handles.size).toBeGreaterThan(0);
+        expect([...handles].filter(handle => handle.isOpen)).toEqual([]);
+        return [];
+      },
+      dispose() {
+        try {
+          owner.close();
+          for (const handle of observedHandles()) if (handle.isOpen) handle.close();
+        } finally { probe.mockRestore(); exec.mockRestore(); sql.mockRestore(); }
+      },
+    };
+  });
 });

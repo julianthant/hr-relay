@@ -1,12 +1,12 @@
 import { useState } from "react";
-import { Check, Circle, Clock, LoaderCircle, Minus, X } from "lucide-react";
+import { Check, Circle, Clock, LoaderCircle, Minus, Unplug, X } from "lucide-react";
 import { Tooltip } from "../../../ds/ui.js";
 import { cn } from "../../../lib/utils.js";
 import { LOG_TIMELINE_STYLES, type LogTimelineStage, type LogTimelineState } from "./log-timeline-model.js";
 import "./log-presentation.css";
 
-const GLYPHS: Readonly<Record<LogTimelineState, typeof Check>> = { completed: Check, active: LoaderCircle, waiting: Clock, failed: X, pending: Circle, skipped: Minus, cancelled: Minus };
-const GLYPH_COLOR: Readonly<Record<LogTimelineState, string>> = { completed: "text-ui-positive", active: "text-ui-info", waiting: "text-ui-warning", failed: "text-ui-danger", pending: "text-ui-muted", skipped: "text-ui-muted", cancelled: "text-ui-muted" };
+const GLYPHS: Readonly<Record<LogTimelineState, typeof Check>> = { completed: Check, active: LoaderCircle, waiting: Clock, parked: Clock, interrupted: Unplug, cancelling: LoaderCircle, failed: X, pending: Circle, skipped: Minus, cancelled: Minus };
+const GLYPH_COLOR: Readonly<Record<LogTimelineState, string>> = { completed: "text-ui-positive", active: "text-ui-info", waiting: "text-ui-warning", parked: "text-ui-warning", interrupted: "text-ui-warning", cancelling: "text-ui-muted", failed: "text-ui-danger", pending: "text-ui-muted", skipped: "text-ui-muted", cancelled: "text-ui-muted" };
 
 function StepCard({ stage, label }: { stage: LogTimelineStage; label: string }) {
   const when = stage.state === "pending" ? undefined : stage.durationLabel ?? stage.time;
@@ -23,7 +23,6 @@ function StepCard({ stage, label }: { stage: LogTimelineStage; label: string }) 
   </div>;
 }
 
-/** One equal-width bar per planned step: state dot and label above, bar, then duration or state beneath. */
 export function LogTimeline({ stages, onJump }: { stages: readonly LogTimelineStage[]; onJump: (stepId: string) => void }) {
   const [panel, setPanel] = useState<HTMLElement | null>(null);
   if (stages.length === 0) return null;

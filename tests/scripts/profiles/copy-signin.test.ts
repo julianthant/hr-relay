@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Browser } from "playwright";
-import { assertCopySigninFixture, assertCopySigninTarget, bindCopySigninBrowser, copySigninLaunchOptions, driveCopySignin, useCopySigninFixture, readCopySigninCredentials, formatCopyDuoScreens } from "../../../scripts/profiles/copy-signin.js";
+import { assertCopySigninFixture, assertCopySigninTarget, bindCopySigninBrowser, copySigninLaunchOptions, driveCopySignin, useCopySigninFixture, readCopySigninCredentials, formatCopyDuoScreens, parseCopySigninLaunch } from "../../../scripts/profiles/copy-signin.js";
 import { runDevDashboard } from "../../../scripts/dev/dashboard.js";
 import { copySigninFixtureBrowser } from "../../../src/backend/runtime/browser/onboarding-duo-provider.js";
 import { osCredentialSecretStore, selectedCredentialSecretStore } from "../../../src/backend/storage/configuration/credential-key-custody.js";
@@ -67,6 +67,12 @@ it("refuses production ports or roots, including the production launcher profile
     .toThrow("copy-signin-profile-refused");
 });
 
+it.each([
+  "development", "staging", "development --fixture-workspace fixture", "--owned-backend development",
+])("refuses replay mode outside a disposable Development clone (%s)", args => {
+  expect(() => parseCopySigninLaunch([...args.split(" "), "--skip-queued-restore"])).toThrow("copy-signin-disposable-replay-required");
+});
+
 it("refuses a fixture under any live profile root even when the temporary root resolves there", () => {
   const production = join(directory, "Library", "Application Support", "Relay");
   const temporary = join(production, "tmp"), inside = join(temporary, "fixture", "Relay-development"), outside = join(directory, "fixture", "Relay-development");
@@ -80,7 +86,6 @@ it("refuses a fixture under any live profile root even when the temporary root r
 it("refuses a fixture reached through a case alias of a live profile root that holds the temporary root", () => {
   const live = join(directory, "Live"), alias = join(directory, "live"), fixture = join(alias, "tmp", "fixture", "Relay-development");
   mkdirSync(join(live, "tmp", "fixture", "Relay-development"), { recursive: true });
-  // Case-sensitive volumes have no alias; the check must refuse either way.
   expect(() => assertCopySigninFixture("development", fixture, join(alias, "tmp"), [live])).toThrow("copy-signin-target-refused");
 });
 
