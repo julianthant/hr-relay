@@ -89,7 +89,7 @@ export interface BrowserSessionFactoryOptions {
   readonly launcher?: PersistentContextLauncher;
   readonly host?: WorkflowBrowserClient;
   readonly onAuthenticationEvidence?: (evidence: AuthenticatedApplicationEvidence) => void;
-
+  readonly duoLoadDiagnosticWorkflows?: readonly string[];
   readonly onNavigation?: (url: string) => void;
   readonly onDebug?: (workerId: WorkerId, event: Pick<DebugEvent, "phase" | "correlationId"> & Partial<Pick<DebugEvent, "code" | "durationMs" | "pinned" | "message" | "stack" | "reason" | "area">>) => void;
 }
@@ -412,7 +412,7 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
         }
       };
       const frameChanged = (): void => { if (observeEvent().state === "current") pageVersion += 1; };
-      const diagnostics = attachBrowserDiagnostics(page, this.#options.clock, observeEvent, { system, workflowId: input.workflowId });
+      const diagnostics = attachBrowserDiagnostics(page, this.#options.clock, observeEvent, { system, duoLoadEnabled: this.#options.duoLoadDiagnosticWorkflows?.includes(input.workflowId) });
       page.on("framenavigated", navigated);
       page.on("frameattached", frameChanged);
       page.on("framedetached", frameChanged);

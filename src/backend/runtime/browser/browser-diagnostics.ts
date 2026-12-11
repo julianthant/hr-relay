@@ -1,5 +1,5 @@
 import type { Page, ConsoleMessage, Request, Response } from "playwright";
-import type { BrowserSystemId, WorkflowId } from "../../../rules/identity/ids.js";
+import type { BrowserSystemId } from "../../../rules/identity/ids.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import type { BrowserScreenshotEvidence } from "../../../workflow-kit/session.js";
 import { isDuoOrigin } from "../../systems/browser-shared/authenticated-application.js";
@@ -19,8 +19,8 @@ function recordDuoFailure(observation: DuoLoadObservation | undefined, page: Pag
   if (frame === page.mainFrame() && isDuoOrigin(URL.parse(frame.url()))) observation.failure = { resource, status };
 }
 
-function describeDuoLoad(observation: DuoLoadObservation): string {
-  if (!observation.available) return "Duo load: observer unavailable";
+function describeDuoLoad(observation: DuoLoadObservation, page: Page): string {
+  if (!observation.available || page.isClosed()) return "Duo load: observer unavailable";
   const failure = observation.failure;
   let resource = "no observed resource failure";
   if (failure !== undefined) resource = `${failure.resource} ${failure.status === undefined ? "transport failure" : `HTTP ${failure.status}`}`;
@@ -40,8 +40,7 @@ async function authenticateWithDuoDiagnostics(scope: DuoLoadScope, binding: Logi
     return await binding.login(context);
   } catch (error) {
     if (error instanceof BrowserLandingStallError && error.code === "DUO_PROMPT_STALLED") {
-      if (context.page.isClosed()) observation.available = false;
-      const diagnostic = new Error(describeDuoLoad(observation), { cause: error.cause });
+      const diagnostic = new Error(describeDuoLoad(observation, context.page), { cause: error.cause });
       diagnostic.name = "DuoLoadDiagnostic";
       diagnostic.stack = diagnostic.message;
       error.cause = diagnostic;
@@ -55,12 +54,12 @@ async function authenticateWithDuoDiagnostics(scope: DuoLoadScope, binding: Logi
 
 export function attachBrowserDiagnostics(
   page: Page, clock: Clock, observeEvent: () => Readonly<{ state: "current" | "revoked" }>,
-  session: Readonly<{ system: BrowserSystemId; workflowId: WorkflowId }>,
+  session: Readonly<{ system: BrowserSystemId; duoLoadEnabled: boolean | undefined }>,
 ) {
   let active = false;
   let omitted = 0;
   const duo: DuoLoadScope = {
-    enabled: session.system === "ucpath" && session.workflowId === "emergency-contact-member",
+    enabled: session.system === "ucpath" && session.duoLoadEnabled === true,
     attached: true, active: 0, observation: undefined,
   };
   const consoleRows: { kind: string; at: string }[] = [];
