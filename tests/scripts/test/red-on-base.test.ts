@@ -146,6 +146,10 @@ function workflowFixture() {
   const repo = fixture();
   repo.write(".gitignore", "node_modules\n");
   repo.write("value.ts", "export const value = 1;\n");
+  repo.write("vitest.config.ts", [
+    'import { defineConfig } from "vitest/config";',
+    'export default defineConfig({ test: { projects: [{ extends: false, test: { name: "unit", include: ["tests/**/*.test.ts"] } }] } });',
+  ].join("\n"));
   repo.write(changedFile, 'import { it } from "vitest"; it("unchanged", () => { process.exit(42); });');
   const base = repo.commit();
   repo.git("update-ref", "refs/remotes/origin/development", base);
@@ -282,6 +286,18 @@ describe("red-on-base workflow proof", () => {
     const result = runProof(repo.root);
     expect(result.status, result.stderr).toBe(1);
     expect(result.summary).toContain('"parked": skipped');
+  });
+
+  it.each([
+    { pass: true, status: 1, outcome: "passed" },
+    { pass: false, status: 0, outcome: "failed" },
+  ])("grades a TSX case outside the project include (passing=$pass)", ({ pass, status, outcome }) => {
+    const repo = workflowFixture();
+    repo.write(newFile, `import { expect, it } from "vitest"; it("tsx case", () => expect(1).toBe(${pass ? 1 : 2}));`);
+    repo.commit();
+    const result = runProof(repo.root);
+    expect(result.status, result.stderr).toBe(status);
+    expect(result.summary).toContain(`"tsx case": ${outcome}`);
   });
 
   it("succeeds with an empty plan", () => {
