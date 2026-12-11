@@ -15,9 +15,10 @@ import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/author
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/sqlite/offline-restore.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
+import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT, HASH_A, NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { testRunLifecycle } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 
@@ -69,8 +70,8 @@ it("keeps a damaged run on the live database and still reads a healthy run added
       await backup(fixture, writer);
       writer.authority.runs.enqueue(damaged);
       writer.authority.runs.enqueue(healthy);
-      const terminal = testRunLifecycle(writer, clock).transition({ commandId: randomUUID(), runId: damaged.envelope.runId,
-        expectedVersion: damaged.version, lifecycle: { state: "terminal", outcome: "discarded", endedAt: NOW } });
+      const terminal = testRunService(writer, clock).transition({ commandId: randomUUID(), runId: damaged.envelope.runId,
+        expectedVersion: damaged.version, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: NOW } });
       expect(terminal.state).toBe("applied");
       const run = damaged.envelope;
       const checkpoint = writer.authority.runCheckpoints.insert({ workflowId: run.workflow, itemId: run.itemId, nodeId: "crm-dates",
@@ -92,7 +93,7 @@ it("keeps a damaged run on the live database and still reads a healthy run added
         using database = AuthorityDatabase.open(profile, { ...OPEN, path: fixture.path }, clock);
         const reader = createRunReadLaneReader(database);
         const projection = createOperatorProjection({ stateRoot: fixture.stateRoot, clock, database, reader,
-          appVersion: "0.0.0", descriptorSetHash: HASH_A, ledger: createTransactionHistory(database.authority), descriptors: detailDescriptors });
+          appVersion: "0.0.0", descriptorSetHash: FingerprintSchema.parse(HASH_A), ledger: createTransactionHistory(database.authority), descriptors: detailDescriptors });
         const deps = createOperatorRunDetail({ database, projection, stateRoot: fixture.stateRoot, runReader: reader,
           canonical: { database, reader, descriptors: detailDescriptors } });
         await expect(readRunDetail(deps, damaged.envelope.runId)).rejects.toMatchObject({ code: "RUN_UNREADABLE" });

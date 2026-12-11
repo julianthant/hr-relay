@@ -11,7 +11,7 @@ export const SQLITE_BOUNDARY_PATHS = Object.freeze([
   "authority-database/native-closure.ts", "authority-database/native-open.ts", "authority-database/native-rows.ts", "authority-database/native-schema.ts",
   "authority-database/startup-checkpoints.ts", "authority-database/native-repository-binding.ts", "authority-database/repository-binding.ts", "authority-database/profile-custody.ts", "authority-database/queue-day-reads.ts", "authority-database/registered-person-startup.ts",
   "authority-database/read-only-inspections.ts", "authority-database/read-snapshots.ts", "authority-database/run-deletion-files.ts", "authority-database/stopped-profile-open.ts", "authority-database/stopped-upgrades.ts", "authority-database/stored-terminal-dependencies.ts", "authority-database/terminal-evidence-checks.ts", "authority-database/terminal-result-rows.ts", "authority-database/transaction-scope.ts", "authority-database/stopped-inventories.ts", "authority-doctor-reads.ts", "authority-inspection.ts", "authority-startup-image-proof.ts", "authority-repositories/native-operations.ts",
-  "authority-run-evidence.ts", "authority-stopped-reads.ts", "authority-stored-rows.ts", "authority-upgrades.ts", "backup-inspection.ts",
+  "authority-run-damage.ts", "authority-run-evidence.ts", "authority-stopped-reads.ts", "authority-stored-rows.ts", "authority-upgrades.ts", "backup-inspection.ts",
   "command-record-row.ts", "dashboard-read-lane-worker.ts", "exclusive-session-leases.ts", "failure-note-removal-migration.ts",
   "failure-resolution.ts", "generated-artifacts.ts", "history-archive-admission.ts", "imported-artifacts.ts", "isolated-history-identities.ts",
   "isolated-history-store.ts", "log-database-maintenance.ts", "log-database-reconcile.ts", "native-run-deletion.ts",
@@ -84,6 +84,10 @@ export const EXTRA_SQL = {
   },
   ...STOPPED_AUTHORITY_SQL,
   [`${SQLITE}authority-doctor-reads.ts`]: { reason: "Reads current and preserved authority evidence for read-only storage diagnosis.", tables: { deleted_runs: 1, run_evidence: 3, runs: 1, write_attempts: 2 }, dynamic: "8cf373ecda349fd23e6c4ced9e18ca7a195b07f0316cf9c2f1a0bb884fb07294" },
+  [`${SQLITE}authority-run-damage.ts`]: {
+    reason: "Proves SQLite damage is confined to checkpoints of an independent terminal run with no write evidence, then reads only undamaged checkpoint rows.",
+    tables: { run_checkpoints: 4, runs: 2, write_attempts: 1, write_intents: 1 },
+  },
   [`${SQLITE}authority-inspection.ts`]: {
     reason: "Attests native storage shape, indexed projections, and row fingerprints during inspection.",
     tables: {

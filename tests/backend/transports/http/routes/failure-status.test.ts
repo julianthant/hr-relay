@@ -128,7 +128,6 @@ describe("failureStatus", () => {
     const degraded = failureStatus(new ProjectionDegradedError("the fold refuses to serve counts"));
     assert.equal(degraded.status, 500);
     assert.equal(degraded.body.code, "PROJECTION_DEGRADED");
-    // A guarded rebuild can clear it.
     assert.equal(degraded.body.retryable, true);
   });
 
@@ -160,7 +159,6 @@ describe("failureStatus", () => {
       status: 500,
       body: { state: "error", code: "DIAGNOSTIC_BUNDLE_BYTES_MISSING", message, retryable: false },
     });
-    // Identical prose cannot promote a generic corruption to physical absence.
     assert.equal(failureStatus(new DiagnosticBundleCorruptError(message)).body.code, "DIAGNOSTIC_BUNDLE_CORRUPT");
   });
 

@@ -378,5 +378,38 @@ export const REVIEWED_CATCH_DEFAULTS = [
         "occurrences": 1
       }
     ]
+  },
+  {
+    "path": "src/backend/storage/sqlite/authority-database/native-open.ts",
+    "reason": "A failed startup checkpoint admits the writable open only when assertLocalizedRuntimeAuthority proves SQLite damage is confined to one independent terminal run's checkpoints and every other check passes; it rethrows every other failure. The undefined result means no startup receipt was issued, the same result as an open without a checkpoint.",
+    "statements": [
+      {
+        "kind": "try",
+        "sha256": "4065d37a983eea41304ec915e9ebe7d3eea36c1dfce01c829cff4bc637b8021d",
+        "occurrences": 1
+      }
+    ]
+  },
+  {
+    "path": "src/backend/storage/sqlite/authority-database/evidence-schema-inspection.ts",
+    "reason": "A failed whole-store inspection yields an undefined inspection only after assertLocalizedRuntimeAuthority proves localized run damage; it rethrows every other failure. Callers treat undefined as incomplete authority: conversion refuses, and no proved plan is noted.",
+    "statements": [
+      {
+        "kind": "try",
+        "sha256": "9bd464723bc4942299fa2e2875574106193ca364f34e2fa814be0b6bd6921367",
+        "occurrences": 1
+      }
+    ]
+  },
+  {
+    "path": "src/backend/storage/sqlite/authority-database/registered-person-startup.ts",
+    "reason": "Startup recovery reports not idle only after assertLocalizedRuntimeAuthority proves localized run damage; it rethrows every other failure. Not idle runs the full stopped recovery instead of the receipt fast path, so the default grants no authority.",
+    "statements": [
+      {
+        "kind": "try",
+        "sha256": "d2ae6a88bd9d142c5462ad182edb4147c0495db4194bc345591e7162379da52b",
+        "occurrences": 1
+      }
+    ]
   }
 ] as const satisfies readonly ReviewedCatchDefault[];
