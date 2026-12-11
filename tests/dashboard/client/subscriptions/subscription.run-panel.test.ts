@@ -44,7 +44,7 @@ describe("subscription run panel rows", () => {
   it("opens the stream with the selected run and applies rows from a snapshot before the day", () => {
     const h = harness(RUN_A);
     assert.equal(h.opened.length, 1);
-    assert.equal(h.opened[0]?.path, `/events/v1?topics=dashboard-day:${DAY},run:${RUN_A}`);
+    assert.equal(h.opened[0]?.path, `/events/v1?topics=dashboard-day:${DAY},run:${RUN_A}&deferMonthCounts=true`);
     h.opened[0]?.push(hello("pc:5"));
     h.opened[0]?.push(snapshot("pc:5", [refusal(RUN_A, "first")]));
     assert.deepEqual(h.order, ["day:panel"]);
@@ -89,8 +89,8 @@ describe("subscription run panel rows", () => {
   });
 
   it("opens with the day alone when no run is selected, and ignores an id that is not a run id", () => {
-    assert.equal(harness().opened[0]?.path, `/events/v1?topics=dashboard-day:${DAY}`);
-    assert.equal(harness("not-a-run").opened[0]?.path, `/events/v1?topics=dashboard-day:${DAY}`);
+    assert.equal(harness().opened[0]?.path, `/events/v1?topics=dashboard-day:${DAY}&deferMonthCounts=true`);
+    assert.equal(harness("not-a-run").opened[0]?.path, `/events/v1?topics=dashboard-day:${DAY}&deferMonthCounts=true`);
   });
 
   it("replaces the held panel with each change, drops a replayed one, and keeps the day cursor for a rows-only change", () => {
@@ -113,7 +113,7 @@ describe("subscription run panel rows", () => {
     h.opened[0]?.push(snapshot("pc:5", [refusal(RUN_A, "first")]));
     h.subscription.select(RUN_B);
     assert.equal(h.opened.length, 2);
-    assert.equal(h.opened[1]?.path, `/events/v1?topics=dashboard-day:${DAY},run:${RUN_B}`);
+    assert.equal(h.opened[1]?.path, `/events/v1?topics=dashboard-day:${DAY},run:${RUN_B}&deferMonthCounts=true`);
     assert.equal(h.opened[1]?.lastEventId, "pc:5");
     assert.equal(h.rows.runPanel(RUN_A), undefined);
     h.opened[1]?.push(hello("pc:6"));
@@ -128,7 +128,7 @@ describe("subscription run panel rows", () => {
     h.opened[0]?.push(hello("pc:5"));
     h.opened[0]?.push(snapshot("pc:5", []));
     h.subscription.select(undefined);
-    assert.equal(h.opened[1]?.path, `/events/v1?topics=dashboard-day:${DAY}`);
+    assert.equal(h.opened[1]?.path, `/events/v1?topics=dashboard-day:${DAY}&deferMonthCounts=true`);
     h.opened[1]?.push(hello("pc:5"));
     h.opened[1]?.push(change("pc:6", "pc:5", [refusal(RUN_A, "late")]));
     assert.equal(h.rows.runPanel(RUN_A), undefined, "a row for a run that is not open is never held");
@@ -217,7 +217,6 @@ describe("an invalid run panel in a day envelope", () => {
     assert.equal(refused?.state, "refused");
     assert.equal(refused?.state === "refused" ? refused.error.code : "", "LOGS_IDENTITY_REFUSED");
 
-    // The queue keeps taking days on the same connection, and the next valid panel replaces the refusal.
     stream?.push(snapshot("pc:6", []));
     assert.equal(h.order.length, 2, "a later day is still applied");
     stream?.push(change("pc:7", "pc:6", [StreamRowSchema.parse({ model: "run-panel", key, value: panel })]));
