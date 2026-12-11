@@ -261,7 +261,7 @@ function captureOwnerImage({ snapshot, fileIdentity, holdOwnerImage }: ReturnTyp
     const before = fileIdentity();
     image = owner.writeCommittedImage(path);
     if (image !== undefined && !(sameDirectory(before, image.identity) && sameDirectory(fileIdentity(), image.identity))) image = undefined;
-  } catch (error) { throw new Error("authority-readonly-snapshot-copy-failed", { cause: error }); }
+  } catch (error) { throw new Error("authority-readonly-owner-image-failed", { cause: error }); }
   if (image === undefined) { snapshot.dispose(); return undefined; }
   holdOwnerImage(image.identity);
   return Object.freeze({ ...snapshot, startupProof: image.startupProof, startupRows: image.startupRows });

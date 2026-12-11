@@ -223,7 +223,7 @@ async function inspectLiveReadiness(admission: RuntimeAdmission, options: z.infe
   const protectedSettings = inspectCredentialPresence(admission, stateRoot, context.credentials), authorityUpgrades = inspectAuthorityUpgradeStatus(admission, authorityPath, busyTimeoutMs, context.clock);
   requireRuntimeAdmission(admission);
   if (source.state === "available") { admission.checks.assertReadOnlyAuthorityDatabase(authorityPath); source.image.assertUnchanged(); }
-  else assertSameUnavailableImage(source.cause, readImage());
+  else if (source.cause.summary !== "authority-readonly-owner-image-failed") assertSameUnavailableImage(source.cause, readImage());
   preservedImages?.value.forEach(image => image.assertUnchanged());
   if (spanFailure === undefined) assertSamePreservedDirectory(options, preservedImages?.revision);
   if (report !== undefined) assertDoctorIdentity(report.initial, report.final, report.spanIdentity);

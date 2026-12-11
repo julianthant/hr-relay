@@ -94,17 +94,24 @@ function getSourceDatabaseIdentity(connection: Pick<NativeClosure, "assertOpen" 
 
 const ownerImageScript = `
 const { DatabaseSync, backup } = require("node:sqlite");
-const { closeSync, openSync } = require("node:fs");
-const [sourcePath, destinationPath] = process.argv.slice(1);
-process.umask(0o077);
-closeSync(openSync(destinationPath, "wx", 0o600));
+const { closeSync, openSync, statSync } = require("node:fs");
+const [sourcePath, destinationPath, device, inode] = process.argv.slice(1);
+function requireOwnerFile() {
+  const status = statSync(sourcePath, { bigint: true });
+  if (String(status.dev) !== device || String(status.ino) !== inode) throw new Error("owner-image-source-mismatch");
+}
 function pinSourceCookie(source) {
   source.exec("BEGIN");
   return source.prepare("PRAGMA schema_version").get().schema_version;
 }
-const source = new DatabaseSync(sourcePath, { readOnly: true, timeout: 5000 });
-const cookie = pinSourceCookie(source);
-backup(source, destinationPath, { rate: 2147483647 }).then(pages => {
+async function copyOwnerImage() {
+  requireOwnerFile();
+  process.umask(0o077);
+  closeSync(openSync(destinationPath, "wx", 0o600));
+  const source = new DatabaseSync(sourcePath, { readOnly: true, timeout: 2000 });
+  const cookie = pinSourceCookie(source);
+  requireOwnerFile();
+  const pages = await backup(source, destinationPath, { rate: 2147483647 });
   source.exec("COMMIT");
   source.close();
   const image = new DatabaseSync(destinationPath, { defensive: false });
@@ -112,18 +119,19 @@ backup(source, destinationPath, { rate: 2147483647 }).then(pages => {
   const written = image.prepare("PRAGMA schema_version").get().schema_version;
   image.close();
   if (written !== cookie) throw new Error("owner-image-schema-cookie-mismatch");
-  process.stdout.write(String(pages));
-}).catch(error => {
+  return pages;
+}
+copyOwnerImage().then(pages => { process.stdout.write(String(pages)); }, error => {
   process.stdout.write(JSON.stringify({ message: error.message }));
   process.exitCode = 1;
 });
 `;
 
-const OWNER_IMAGE_TIMEOUT_MS = 30_000;
+const OWNER_IMAGE_TIMEOUT_MS = 5_000;
 
-function backupOwnerImage(sourcePath: string, destination: string): void {
+function backupOwnerImage(sourcePath: string, destination: string, owner: DirectoryIdentity): void {
   const script = process.platform === "win32" ? windowsObserverPolicyPrelude("snapshot") + ownerImageScript : ownerImageScript;
-  const copy = spawnSync(process.execPath, ["--input-type=commonjs", "-e", script, sourcePath, destination],
+  const copy = spawnSync(process.execPath, ["--input-type=commonjs", "-e", script, sourcePath, destination, String(owner.device), String(owner.inode)],
     { encoding: "utf8", maxBuffer: 64 * 1024, env: workerBootstrapEnvironment(), timeout: OWNER_IMAGE_TIMEOUT_MS, killSignal: "SIGKILL" });
   if (copy.error !== undefined || copy.status !== 0 || !/^\d+$/u.test(copy.stdout)) {
     throw new Error("authority-image-backup-failed", { cause: copy.error ?? { status: copy.status, signal: copy.signal, output: copy.stdout } });
@@ -138,7 +146,9 @@ function writeCommittedImage(connection: Pick<NativeClosure, "assertOpen" | "dat
   if (identity === undefined) return undefined;
   const proved = connection.state.startupOwner;
   const startupProof = proved?.inspection === undefined ? undefined : { digest: proved.digest, inspection: structuredClone(proved.inspection) };
-  backupOwnerImage(connection.path(), destination);
+  const current = fileStatus(connection.path(), true);
+  if (current === undefined || !sameDirectory(identity, { device: current.dev, inode: current.ino })) return undefined;
+  backupOwnerImage(connection.path(), destination, identity);
   return Object.freeze({ identity, startupProof, startupRows: proved?.readinessRows });
 }
 
