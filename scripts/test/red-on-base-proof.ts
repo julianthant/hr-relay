@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { TestCase, TestModule, TestRunResult, TestSpecification } from "vitest/node";
 import { z } from "zod";
 
@@ -108,7 +110,11 @@ function requireNoUnhandledErrors(result: TestRunResult): void {
 }
 
 async function runCases(baseRoot: string, run: ProofFile[], states: Map<ProofCase, BaseStatus[]>): Promise<void> {
-  const { createVitest } = await import("vitest/node");
+  const requireBase = createRequire(join(baseRoot, "package.json"));
+  const api: unknown = await import(pathToFileURL(requireBase.resolve("vitest/node")).href);
+  const { createVitest } = z.object({
+    createVitest: z.custom<typeof import("vitest/node")["createVitest"]>(value => typeof value === "function"),
+  }).parse(api);
   const runner = await createVitest({ root: baseRoot, run: true, watch: false, includeTaskLocation: true,
     maxWorkers: 3, reporters: ["dot"], update: false });
   try {
