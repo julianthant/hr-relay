@@ -62,6 +62,7 @@ function isTestCallee(expression: ts.Expression): boolean {
 function caseSyntax(node: ts.Node, source: ts.SourceFile): CaseSyntax {
   if (ts.isStringLiteralLike(node)) return [node.kind, node.text];
   const children = node.getChildren(source).filter(child => !ts.isJSDoc(child));
+  if (node.kind === ts.SyntaxKind.SyntaxList && children.at(-1)?.kind === ts.SyntaxKind.CommaToken) children.pop();
   return [node.kind, children.length > 0
     ? children.map(child => caseSyntax(child, source))
     : node.getText(source)];
