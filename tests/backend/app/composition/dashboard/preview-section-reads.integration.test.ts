@@ -22,6 +22,10 @@ import { DASHBOARD_UNHANDLED_ERROR } from "../../../../../src/models/events/debu
 import { ProfileDuoKeysReadSchema, PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { RUNTIME_PROFILE_ENV } from "../../../../../src/models/config/secrets.js";
 
+function thrown(value: unknown): Error {
+  return value instanceof Error ? value : new Error("preview did not become ready", { cause: value });
+}
+
 function storeFiles(root: string): Record<string, string> {
   return Object.fromEntries(readdirSync(root, { recursive: true }).map(String).sort().map(name => {
     const path = join(root, name);
@@ -65,8 +69,33 @@ async function startPreview(directory: string) {
     try { await read("/api/v1/profile/state"); last = undefined; break; }
     catch (error) { last = error; await new Promise(resolve => setTimeout(resolve, 200)); }
   }
-  if (last !== undefined) { await stop(); throw last; }
+  if (last !== undefined) { await stop(); throw thrown(last); }
   return { base, read, stop };
+}
+
+async function readEventStream(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<string> {
+  const decoder = new TextDecoder();
+  let stream = "";
+  while (!stream.includes("notification-status")) {
+    const chunk = await reader.read();
+    if (chunk.done) return stream;
+    stream += decoder.decode(chunk.value);
+  }
+  return stream;
+}
+
+async function notificationStatus(base: string, day: string): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => { controller.abort(); }, 8_000);
+  const events = await fetch(`${base}/events/v1?topics=${encodeURIComponent(`dashboard-day:${day}`)}`, { signal: controller.signal });
+  assert.equal(events.status, 200);
+  const reader = events.body?.getReader();
+  assert.ok(reader);
+  let stream = "";
+  try { stream = await readEventStream(reader); }
+  catch (error) { if (!controller.signal.aborted) throw thrown(error); }
+  finally { clearTimeout(timer); await reader.cancel().catch(() => undefined); }
+  return stream;
 }
 
 it("serves everyday settings, library, explorer, assistant, notices and rerun without writing", async () => {
@@ -107,7 +136,7 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
     const catalog = WorkbookLibraryCatalogSchema.parse(await read("/api/v1/workbooks/catalog"));
     assert.ok(catalog.some(entry => entry.name === "Sample Work Study Roster.xlsx"));
     const refused = await fetch(`${base}/api/v1/workbooks/import`, { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ source: "sharepoint", url: "https://ucsd.sharepoint.com/sites/hr/roster.xlsx", name: "Refused sync" }) });
+      body: JSON.stringify({ source: "sharepoint", url: "https://relay-audit-fixture-one-1.sharepoint.com/sites/hr/roster.xlsx", name: "Refused sync" }) });
     assert.ok(refused.status >= 400);
     const explorer = WorkflowExplorerWireSchema.parse(await read("/api/v1/explorer"));
     assert.ok(explorer.workflows.some(workflow => workflow.id === "person-lookup"));
@@ -121,23 +150,7 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
       assert.ok(rerun.snapshot.steps.length > 0);
       assert.equal(rerun.snapshot.source.browserMode, "headless");
     }
-    const eventsController = new AbortController();
-    const eventsTimer = setTimeout(() => { eventsController.abort(); }, 8_000);
-    const events = await fetch(`${base}/events/v1?topics=${encodeURIComponent(`dashboard-day:${day}`)}`, { signal: eventsController.signal });
-    assert.equal(events.status, 200);
-    const reader = events.body?.getReader();
-    assert.ok(reader);
-    const decoder = new TextDecoder();
-    let stream = "";
-    try {
-      while (!stream.includes("notification-status")) {
-        const chunk = await reader.read();
-        if (chunk.done) break;
-        stream += decoder.decode(chunk.value);
-      }
-    } catch (error) {
-      if (!eventsController.signal.aborted) throw error;
-    } finally { clearTimeout(eventsTimer); await reader.cancel().catch(() => undefined); }
+    const stream = await notificationStatus(base, day);
     assert.match(stream, /"model":"notification-status"/u);
     assert.match(stream, /"state":"ready"/u);
     assert.equal((await fetch(`${base}/api/v1/commands`, { method: "POST" })).status, 404);

@@ -36,16 +36,17 @@ async function readProfile(origin: string, proof: string) {
   return { rows: day.queueSurfaces, workbooks, messages, notices, environment };
 }
 
+const emptyReadback = { rows: [], workbooks: [], messages: [], notices: [], environment: { kind: "installed" as const, profile: "development" as const } };
+
 async function readDashboard(directory: string) {
-  if (lstatSync(join(directory, ".tracker"), { throwIfNoEntry: false }) === undefined) {
-    return { rows: [], workbooks: [], messages: [], notices: [], environment: { kind: "installed" as const, profile: "development" as const } };
-  }
+  if (lstatSync(join(directory, ".tracker"), { throwIfNoEntry: false }) === undefined) return emptyReadback;
   const clock = manualClock(now);
   const lifetime = await acquireRuntimeLifetimeLock(0);
   try {
     const machine = acquireEntrypointAdmission(directory, "exclusive", lifetime);
     try {
       const { activeProfileId: profileId, installationId, sessionGeneration: epoch, profiles } = machine.readProfileRegistry();
+      if (profiles.length === 0 && profileId === null) return emptyReadback;
       if (profiles.length !== 1 || profileId === null) throw new Error("scenario did not complete sign-up");
       const app = await composeDashboardApplication({ admission: machine, lifetimeLock: lifetime, isolation: rebuildRuntimeIsolation,
         backendPortOverride: 0, frontendPortOverride: 0, env: {}, clock, loopDelay: false,

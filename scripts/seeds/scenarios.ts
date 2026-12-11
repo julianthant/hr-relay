@@ -12,9 +12,11 @@ import { statDirectory, withOperationProof } from "../../src/backend/storage/con
 import { seedPreviewHistory } from "../../src/backend/storage/maintenance/isolated-history-import.js";
 import { hasUnprovedSourceClosure } from "../../src/backend/storage/source-closure.js";
 import { systemIdFactory } from "../../src/rules/identity/identifiers.js";
-import { LOCAL_OPERATOR_ACTOR_ID } from "../../src/rules/identity/ids.js";
+import { LOCAL_OPERATOR_ACTOR_ID, RunIdSchema } from "../../src/rules/identity/ids.js";
+import type { NotificationTriggerEvent } from "../../src/rules/notifications/notification-triggers.js";
 import { capturedInstantClock, systemClock } from "../../src/rules/time/clock.js";
 import { sha256Hex } from "../../src/rules/validation/sha256.js";
+import type { RunExistence } from "../../src/models/config/authority.js";
 import type { SeedScenario } from "../../src/models/dashboard/environment.js";
 import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
 import { isDirectExecution } from "../test/scope-files.js";
@@ -59,13 +61,13 @@ function needsYouHistory(now: Date, profileId: string): ReturnType<typeof everyd
 function seedLiveNotifications(database: Parameters<Populate>[0], { now, profileId }: Readonly<{ now: Date; profileId: string }>,
   kinds: readonly string[] = ["gate-opened", "run-failed", "write-parked", "verified-done"]): void {
   const { runs } = everydayHistory(now, profileId).build([]);
-  const runReader = { read: (runId: string) => {
+  const runReader: { read(runId: string): RunExistence } = { read(runId) {
     const found = runs.find(row => row.run.envelope.runId === runId);
-    return found === undefined ? { state: "absent" as const, runId } : { state: "present" as const, disposition: "live" as const, run: found.run };
+    return found === undefined ? { state: "absent", runId: RunIdSchema.parse(runId) } : { state: "present", disposition: "live", run: found.run };
   } };
   const inbox = createNotificationInbox({ authority: database, actorId: LOCAL_OPERATOR_ACTOR_ID, runReader,
     ids: systemIdFactory, clock: capturedInstantClock(now.toISOString()) });
-  const record = (event: Readonly<{ kind: string }>) => { if (kinds.includes(event.kind)) inbox.record(event); };
+  const record = (event: NotificationTriggerEvent) => { if (kinds.includes(event.kind)) inbox.record(event); };
   const day = searchPartitionDay(now);
   const today = runs.filter(row => searchPartitionDay(new Date(row.run.envelope.enqueuedAt)) === day);
   const ref = (row: (typeof runs)[number]) => ({ runId: row.run.envelope.runId, workflowId: row.run.envelope.workflow });

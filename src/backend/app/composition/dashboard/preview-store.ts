@@ -1,4 +1,4 @@
-import { lstatSync } from "node:fs";
+import { lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { profileAccount, PublicProfileStateSchema } from "../../../../models/profiles/public-profile.js";
 import { RuntimeAdmission } from "../../../storage/admission/admission.js";
@@ -8,6 +8,14 @@ import { openPreviewReadLane } from "../../../storage/sqlite/read-lane-admission
 import type { StartupCleanup } from "./runtime-contracts.js";
 
 export type PreviewStore = Extract<ReturnType<typeof openPreviewStore>, { database: unknown }>;
+
+function releaseEmptyPreviewSidecar(stateRoot: string): void {
+  const wal = join(stateRoot, "state.db-wal");
+  const status = lstatSync(wal, { throwIfNoEntry: false });
+  if (status === undefined || !status.isFile() || status.size !== 0) return;
+  rmSync(wal);
+  rmSync(join(stateRoot, "state.db-shm"), { force: true });
+}
 
 export function openPreviewStore(workspace: string, lock: RuntimeLifetimeLock, cleanups: StartupCleanup[]) {
   if (lstatSync(join(workspace, ".tracker"), { throwIfNoEntry: false }) === undefined) {
@@ -28,6 +36,7 @@ export function openPreviewStore(workspace: string, lock: RuntimeLifetimeLock, c
   cleanups.push(() => admission.release());
   const retain = (resource: Readonly<{ close(): void }>) => { cleanups.push(() => resource.close()); };
   const { lane, native: database, history, logs, presentationTimeline, activityTiming } = openPreviewReadLane(admission, retain);
+  releaseEmptyPreviewSidecar(admission.stateRoot);
   const account = profileAccount(row, () => "unknown");
   const profile = PublicProfileStateSchema.parse({
     state: "active", profileId: row.profileId, duoState: row.duoState, epoch: registry.sessionGeneration, account,

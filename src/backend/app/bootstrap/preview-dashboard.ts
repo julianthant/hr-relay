@@ -23,6 +23,10 @@ async function closePreview(cleanups: StartupCleanup[]): Promise<void> {
   if (failures.length > 0) throw new AggregateError(failures, "dashboard-preview-closure-unproved");
 }
 
+export function previewClosureCode(closed: Promise<void>): Promise<number> {
+  return closed.then(() => 0, () => 1);
+}
+
 async function servePreviewDashboard({ backendPort, lockPort, storeDirectory }: PreviewRuntime): Promise<() => Promise<void>> {
   const lock = await acquireRuntimeLifetimeLock(lockPort);
   const cleanups: StartupCleanup[] = [() => lock.close()];
@@ -59,8 +63,7 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   if (preview === undefined) throw new PreviewRuntimeRefusedError("launch", "requires launch values");
   const stop = await servePreviewDashboard(preview);
   const onSignal = (): void => {
-    // The launcher's channel keeps a stopped preview alive, so exit once closure is proved; a failed closure exits non-zero.
-    void stop().then(() => process.exit(0));
+    void previewClosureCode(stop()).then(code => { process.exit(code); });
   };
   process.once("SIGINT", onSignal);
   process.once("SIGTERM", onSignal);

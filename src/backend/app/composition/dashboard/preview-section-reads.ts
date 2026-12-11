@@ -2,6 +2,7 @@ import { ApplicationLifecycleSchema } from "../../../../models/dashboard/applica
 import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, AssistantHistoryWireSchema, AssistantM1RespondEnvelopeSchema, AssistantModelPreferenceViewSchema } from "../../../../models/dashboard/assistant.js";
 import { ChatGptAccountStatusSchema } from "../../../../models/dashboard/chatgpt-account.js";
 import { hostConfigFacts } from "../../../../models/config/host-display.js";
+import { workerBootstrapEnvironment } from "../../../../models/config/secrets.js";
 import { settingsRuntimeIdentity } from "../../../../models/config/settings.js";
 import { ProfileDuoKeysReadSchema } from "../../../../models/profiles/public-profile.js";
 import type { Clock } from "../../../../rules/time/clock.js";
@@ -87,7 +88,8 @@ function previewRerunValues(store: PreviewStore, queries: ReturnType<typeof comp
 
 function settingsEditor(store: PreviewStore, clock: Clock) {
   const { database, admission } = store;
-  const hostFacts = hostConfigFacts(process.env);
+  const environment = workerBootstrapEnvironment();
+  const hostFacts = hostConfigFacts(environment);
   const pair = { stateRoot: admission.stateRoot, artifactRoot: admission.artifactRoot };
   const resolve = (settings: Parameters<typeof resolveConfigWithProvenance>[0]) => resolveConfigWithProvenance(settings, hostFacts, clock, pair);
   const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
@@ -97,7 +99,7 @@ function settingsEditor(store: PreviewStore, clock: Clock) {
       const fingerprint = resolve(record.settings).fingerprint;
       return { record, runtimeStatus: settingsRuntimeStatusOf(record, settingsRuntimeIdentity(record, fingerprint), fingerprint) };
     }) },
-    protectedSettings: createProtectedSettingsRuntimeReader(credentials), environment: process.env, clock, resolve,
+    protectedSettings: createProtectedSettingsRuntimeReader(credentials), environment, clock, resolve,
   };
 }
 
@@ -117,8 +119,9 @@ export function mountPreviewSectionReads(app: DashboardApp, store: PreviewStore,
     const queries = composeDataQueries(input.runDetail);
     return { ...queries, rerunValues: (request: unknown) => previewRerunValues(store, queries, request) };
   });
-  const library = createWorkbookLibraryService({ repository: readOnlyWorkbooks(database.authority.workbooks), clock: input.clock,
-    sync: { withDownload: () => Promise.reject(new WorkbookLibraryError("WORKBOOK_STORAGE_FAILED")) } });
+  const opened = createWorkbookLibraryService({ repository: readOnlyWorkbooks(database.authority.workbooks), clock: input.clock,
+    sync: { withDownload: () => Promise.reject(new WorkbookLibraryError("WORKBOOK_SYNC_LINK_REQUIRED")) } });
+  const library = { ...opened, importSharePoint: () => Promise.reject(new WorkbookLibraryError("WORKBOOK_SYNC_LINK_REQUIRED")) };
   registerWorkbookRoutes(app, { workbooks: { library, workflows: DESCRIPTORS } });
   registerSettingsRoutes(app, { settingsEditor: settingsEditor(store, input.clock) });
 }
