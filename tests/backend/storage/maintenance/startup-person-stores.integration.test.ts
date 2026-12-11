@@ -105,10 +105,13 @@ it.each(["missing", "unopenable"] as const)("holds a %s person database when cur
     if (kind === "missing") rmSync(fixture.path);
     else writeFileSync(fixture.path, Buffer.alloc(8_192, 0x5a));
     await bootAndCountRestores(fixture);
-    expect(startupStandingForProfile(fixture.lifetime, profileId)).toMatchObject({
+    const standing = startupStandingForProfile(fixture.lifetime, profileId);
+    expect(standing).toMatchObject({
       standing: "held", step: "repair", code: "STORAGE_AUTOMATIC_REPAIR_REFUSED",
     });
-    if (kind === "missing") expect(() => statSync(fixture.path)).toThrow(expect.objectContaining({ code: "ENOENT" }));
-    else expect(readFileSync(fixture.path)).toEqual(Buffer.alloc(8_192, 0x5a));
+    if (kind === "missing") {
+      expect(standing).toMatchObject({ cause: { cause: { cause: { message: "profile-database-binding-required" } } } });
+      expect(() => statSync(fixture.path)).toThrow(expect.objectContaining({ code: "ENOENT" }));
+    } else expect(readFileSync(fixture.path)).toEqual(Buffer.alloc(8_192, 0x5a));
   } finally { await fixture.close(); }
 });
