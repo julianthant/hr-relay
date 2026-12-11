@@ -220,7 +220,7 @@
     "src/rules/commands/commands.ts": 274,
     "src/rules/identity/ids.ts": 237,
     "src/rules/kronos/separation-timecard.ts": 355,
-    "src/rules/notifications/notification-triggers.ts": 309,
+    "src/rules/notifications/notification-triggers.ts": 298,
     "src/rules/preflight/preflight-semantics.ts": 353,
     "src/rules/redaction/redaction.ts": 252,
     "src/rules/separations/employment-selection.ts": 274,

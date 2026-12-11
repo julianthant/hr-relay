@@ -3,7 +3,6 @@ import { join } from "node:path";
 import type { z } from "zod";
 import type { Clock } from "../../../../rules/time/clock.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
-import { inspectAuthorityOffThread } from "../../../storage/sqlite/authority-inspection-off-thread.js";
 import { hasInspectionIntegrityFailureCode } from "../../../storage/sqlite/backup-inspection-worker.js";
 import { backupLogPaths, parseBackupManifestFile, verifyBackupManifestOffThread } from "../../../storage/sqlite/backup-service.js";
 import type { NotificationHealthSchema } from "../../../storage/sqlite/notification-publications.js";
@@ -13,44 +12,28 @@ import { StorageHealthConcernSchema } from "../../../../rules/notifications/noti
 import { listCanonicalRuns } from "../../../runs/queries/canonical-runs.js";
 import type { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import type { RuntimeAdmission } from "../../../storage/admission/admission.js";
-import { isAuthoritySourceChanged } from "../../../storage/sqlite/readonly-authority-snapshot.js";
 import type { LogWriter } from "../../../storage/events/log-writer.js";
 
-type InspectionVerdict = "sound" | "failed" | "overtaken";
-
-async function inspectStore(admission: RuntimeAdmission, path: string, signal: AbortSignal | undefined): Promise<InspectionVerdict> {
-  try { await inspectAuthorityOffThread(admission, path, { signal }); return "sound"; }
-  catch (error) {
-    if (signal?.aborted === true) throw error;
-    if (isAuthoritySourceChanged(error)) return "overtaken";
-    if (hasInspectionIntegrityFailureCode(error)) return "failed";
-    throw error;
-  }
-}
-
-export interface NotificationHealthReading { freeBytes: number; walBytes: number; integrityFailed: boolean; failedBackups: readonly string[]; leaseExpired: boolean }
+export interface NotificationHealthReading { freeBytes: number; walBytes: number; failedBackups: readonly string[]; leaseExpired: boolean }
 type ChangeKey = ReturnType<AuthorityDatabase["changeKey"]>;
 type LogWriterSample = LogWriter["sampleStateVersion"];
-type Inspection = { key: ChangeKey; writerVersion?: string; integrityFailed: boolean; heartbeats: readonly number[] };
-const inspected = new WeakMap<AuthorityDatabase, Inspection>();
-const inFlight = new WeakMap<AuthorityDatabase, { key: ChangeKey }>();
+type HeartbeatSample = { key: ChangeKey; writerVersion?: string; heartbeats: readonly number[] };
+const heartbeatSamples = new WeakMap<AuthorityDatabase, HeartbeatSample>();
 const sameOwner = (a: ChangeKey, b: ChangeKey) => a.authorityGeneration === b.authorityGeneration && a.totalChanges === b.totalChanges;
 const sameKey = (a: ChangeKey, b: ChangeKey) => sameOwner(a, b) && a.dataVersion === b.dataVersion;
 async function sampleAt(database: AuthorityDatabase, key: ChangeKey, sample: LogWriterSample): Promise<string | undefined> {
   const writerVersion = await sample();
   return sameKey(key, database.changeKey()) ? writerVersion : undefined;
 }
-function ownWrite(database: AuthorityDatabase, write: () => void): Inspection | undefined {
+function ownWrite(database: AuthorityDatabase, write: () => void): HeartbeatSample | undefined {
   const before = database.changeKey();
   write();
-  const entry = inspected.get(database);
+  const entry = heartbeatSamples.get(database);
   const after = database.changeKey();
   if (after.dataVersion !== before.dataVersion) return;
-  const flight = inFlight.get(database);
-  if (flight !== undefined && sameKey(flight.key, before)) flight.key = after;
   if (entry !== undefined && sameKey(entry.key, before)) {
     const advanced = { ...entry, key: after, writerVersion: undefined };
-    inspected.set(database, advanced);
+    heartbeatSamples.set(database, advanced);
     return advanced;
   }
 }
@@ -64,30 +47,25 @@ function fileIdentity(path: string, followLinks = true): string {
 const backupFileSetIdentity = (path: string, followLinks: boolean) =>
   ["", "-wal", "-shm", "-journal"].map(suffix => fileIdentity(path + suffix, followLinks)).join("|");
 const backupLogIdentity = (backupPath: string) => backupLogPaths(backupPath).map(path => backupFileSetIdentity(path, false)).join("|");
+async function readHeartbeats(database: AuthorityDatabase, reader: Pick<RunRecordService, "list">, sampleLogWriterState?: LogWriterSample) {
+  const opening = database.changeKey();
+  const prior = heartbeatSamples.get(database);
+  if (prior !== undefined && sameKey(prior.key, opening)) return prior.heartbeats;
+  const writerVersion = sampleLogWriterState === undefined ? undefined : await sampleAt(database, opening, sampleLogWriterState);
+  if (prior !== undefined && writerVersion !== undefined && prior.writerVersion === writerVersion && sameOwner(prior.key, opening)) {
+    heartbeatSamples.set(database, { ...prior, key: opening });
+    return prior.heartbeats;
+  }
+  const heartbeats = listCanonicalRuns(reader, "live").flatMap(run => "heartbeatAt" in run.lifecycle ? [Date.parse(run.lifecycle.heartbeatAt)] : []);
+  heartbeatSamples.set(database, { key: opening, writerVersion, heartbeats });
+  return heartbeats;
+}
+
 export async function readNotificationHealth(input: { admission: RuntimeAdmission; database: AuthorityDatabase; reader: Pick<RunRecordService, "list">; stateRoot: string; clock: Clock; signal?: AbortSignal; sampleLogWriterState?: LogWriterSample }): Promise<NotificationHealthReading> {
   const { database, stateRoot, clock, sampleLogWriterState } = input;
   const filesystem = statfsSync(stateRoot, { bigint: true });
   const wal = join(stateRoot, "state.db-wal");
-  const opening = database.changeKey();
-  const prior = inspected.get(database);
-  let integrityFailed: boolean, heartbeats: readonly number[];
-  if (prior !== undefined && sameKey(prior.key, opening)) ({ integrityFailed, heartbeats } = prior);
-  else {
-    const writerVersion = sampleLogWriterState === undefined ? undefined : await sampleAt(database, opening, sampleLogWriterState);
-    if (prior !== undefined && writerVersion !== undefined && prior.writerVersion === writerVersion && sameOwner(prior.key, opening)) {
-      ({ integrityFailed, heartbeats } = prior);
-      inspected.set(database, { ...prior, key: opening });
-    } else {
-      heartbeats = listCanonicalRuns(input.reader, "live").flatMap(run => "heartbeatAt" in run.lifecycle ? [Date.parse(run.lifecycle.heartbeatAt)] : []);
-      const flight = { key: opening };
-      inFlight.set(database, flight);
-      let verdict: InspectionVerdict;
-      try { verdict = await inspectStore(input.admission, join(stateRoot, "state.db"), input.signal); }
-      finally { if (inFlight.get(database) === flight) inFlight.delete(database); }
-      integrityFailed = verdict === "overtaken" ? prior?.integrityFailed ?? database.authority.notificationHealth.get("integrity-check")?.active === true : verdict === "failed";
-      if (verdict !== "overtaken") inspected.set(database, { key: flight.key, writerVersion: flight.key === opening ? writerVersion : undefined, integrityFailed, heartbeats });
-    }
-  }
+  const heartbeats = await readHeartbeats(database, input.reader, sampleLogWriterState);
   const leaseExpired = heartbeats.some(heartbeatAt => clock.nowMs() - heartbeatAt > 60_000);
   const failedBackups: string[] = [];
   const backupRoot = join(stateRoot, "backups", "authority");
@@ -121,7 +99,7 @@ export async function readNotificationHealth(input: { admission: RuntimeAdmissio
       && backupFileSetIdentity(judged.backupPath, true) === judged.backup && backupLogIdentity(judged.backupPath) === judged.logs) current.set(manifestPath, { ...judged, failed: true });
   }
   verifiedBackups.set(input.database, current);
-  return { freeBytes: Number(filesystem.bavail * filesystem.bsize), walBytes: existsSync(wal) ? statSync(wal).size : 0, integrityFailed, failedBackups, leaseExpired };
+  return { freeBytes: Number(filesystem.bavail * filesystem.bsize), walBytes: existsSync(wal) ? statSync(wal).size : 0, failedBackups, leaseExpired };
 }
 
 export function createNotificationHealthObserver(input: { database: AuthorityDatabase; clock: Clock; inbox: NotificationInbox; read(): Promise<NotificationHealthReading>; signal?: AbortSignal; sampleLogWriterState?: LogWriterSample }) {
@@ -135,6 +113,7 @@ export function createNotificationHealthObserver(input: { database: AuthorityDat
     let reading: NotificationHealthReading;
     try { reading = await input.read(); }
     catch (error) { if (stopped()) return; throw error; }
+    if (stopped()) return;
     const at = clock.now().toISOString();
     const samples = [...(priorWal?.samples ?? []), { at, bytes: reading.walBytes }].slice(-3);
     const growing = samples.length === 3 && samples.every(sample => sample.bytes >= 256 * 1024 * 1024)
@@ -143,12 +122,12 @@ export function createNotificationHealthObserver(input: { database: AuthorityDat
     for (const concern of StorageHealthConcernSchema.options) {
       if (concern === "outbox-stalled") continue;
       const previous = database.authority.notificationHealth.get(concern);
-      const active = concern === "disk-space" ? reading.freeBytes < 1024 ** 3 : concern === "wal-growth" ? growing : concern === "integrity-check" ? reading.integrityFailed : concern === "backup" ? reading.failedBackups.length > 0 : reading.leaseExpired;
+      const active = concern === "disk-space" ? reading.freeBytes < 1024 ** 3 : concern === "wal-growth" ? growing : concern === "backup" ? reading.failedBackups.length > 0 : reading.leaseExpired;
       const occurrence = (previous?.occurrence ?? 0) + (active && previous?.active !== true ? 1 : 0);
       const sources = concern === "backup" ? reading.failedBackups.filter(file => !publishedBackups.has(file))
         : active && previous?.active !== true ? [String(occurrence)] : [];
       for (const source of sources) {
-        await input.inbox.publish({ kind: "storage-degraded", concern, state: concern === "backup" || concern === "integrity-check" ? "failed" : "degraded",
+        await input.inbox.publish({ kind: "storage-degraded", concern, state: concern === "backup" ? "failed" : "degraded",
           diagnosticFingerprint: sha256Hex(`notification-health:${concern}`) },
         { identity: sha256Hex(`notification-health:${concern}:${source}`), occurredAt: at });
       }

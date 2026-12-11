@@ -72,7 +72,7 @@ function seedLiveNotifications(database: Parameters<Populate>[0], { now, profile
 function seedStorageNotice(database: Parameters<Populate>[0], { now }: { now: Date }): void {
   const inbox = createNotificationInbox({ authority: database, actorId: LOCAL_OPERATOR_ACTOR_ID,
     ids: systemIdFactory, clock: capturedInstantClock(now.toISOString()) });
-  inbox.record({ kind: "storage-degraded", concern: "integrity-check", state: "failed",
+  inbox.record({ kind: "storage-degraded", concern: "disk-space", state: "degraded",
     diagnosticFingerprint: sha256Hex("preview-storage-repair-example") });
 }
 
