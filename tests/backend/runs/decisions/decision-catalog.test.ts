@@ -53,6 +53,7 @@ describe("decision catalog", () => {
     assert.equal(DECISION_CATALOG["sign-in"].projected, false);
     assert.equal(DECISION_CATALOG.refused.projected, false);
     assert.deepEqual(DECISION_CATALOG.cancelling.options, []);
+    assert.equal(DECISION_CATALOG.stalled.title, "Run interrupted");
     assert.throws(() => projectDecision("sign-in", []), /catalog-only/u);
     assert.deepEqual(projectDecision("cancelling", []).options, []);
   });

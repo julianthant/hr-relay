@@ -4,7 +4,6 @@ import type { z } from "zod";
 
 type ActionCommand = z.infer<typeof ActionCommandKeySchema>;
 
-/** How an option is sent, as declared; the projection binds it to the instance's served key. */
 export type DeclaredSend =
   | Readonly<{ via: "action" | "row-action"; command: ActionCommand }>
   | Readonly<{ via: "row-action"; navigation: "rerun" }>
@@ -17,19 +16,14 @@ export type DeclaredOption = Readonly<{ id: string; label: string; hint?: string
 export type DecisionDeclaration = Readonly<{
   title: string;
   options: readonly DeclaredOption[];
-  /** The dropdown's label when the decision offers more than one choice. */
   choiceLabel?: string;
-  /** The first of these the instance serves is preselected. */
   recommended: readonly string[];
-  /** Options come from the gate's declared arms, not this catalog. */
   gateArms?: true;
-  /** Declared for the vocabulary; no run surface projects it. */
   projected?: false;
 }>;
 
 const cancelRun: DeclaredOption = { id: "cancel-run", label: "Cancel run", send: { via: "row-action", command: "cancel" } };
 const annotate = { via: "command", family: "failure-resolution", type: "annotate-failure" } as const;
-/** A parked write is answered by Relay re-reading it or by the operator confirming it is absent; no answer settles it on its own. */
 const checkAgain: DeclaredOption = { id: "check-again", label: "Check again", hint: "Files nothing.", send: { via: "action", command: "check-parked-write" } };
 const parkedWrite: readonly DeclaredOption[] = [
   checkAgain,
@@ -40,9 +34,7 @@ export const MARK_READ_BACK_FAILED: DeclaredOption = { id: "mark-as-failed", lab
   send: { via: "action", command: "fail-read-back" } };
 export const withdrawnFileAgainLabel = (system: string): string => `Withdrawn in ${system}, file again`;
 
-/** How a parked write of each registered write task is asked about: the record, its system, what Relay clicked, where to check and what Not saved does next. */
 export type ParkedWriteRecord = Readonly<{ record: string; system: string; act: "Submit" | "Save" | "Import"; check: string; again: string;
-  /** The display-safe identifier in the write's natural key (an EID or document number, never a date) and where the operator checks it. */
   id?: Readonly<{ segment: number; prefix?: string; where: (id: string) => string }> }>;
 export const PARKED_WRITE_RECORDS: Readonly<Record<string, ParkedWriteRecord>> = Object.freeze({
   "ucpath/create-termination": { record: "termination", system: "UCPath", act: "Submit", check: "Smart HR Transactions", again: "file it again",
@@ -105,7 +97,7 @@ export const DECISION_CATALOG: Readonly<Record<RunDecisionType, DecisionDeclarat
     { id: "resume", label: "Resume", send: { via: "row-action", command: "resume" } },
     cancelRun,
   ] },
-  stalled: { title: "Run not responding", recommended: ["rerun"], options: [
+  stalled: { title: "Run interrupted", recommended: ["rerun"], options: [
     { id: "rerun", label: "Rerun", send: { via: "row-action", navigation: "rerun" } },
     cancelRun,
   ] },
@@ -113,7 +105,6 @@ export const DECISION_CATALOG: Readonly<Record<RunDecisionType, DecisionDeclarat
   cancelling: { title: "Cancelling", recommended: [], options: [] },
 });
 
-/** The identity review's served text: why Relay asks, each comparison's label, and how each candidate was found. */
 export const IDENTITY_REVIEW_TEXT = Object.freeze({
   reason: {
     "several-people": "Several UCPath people match this name.",
@@ -144,7 +135,6 @@ export const IDENTITY_REVIEW_TEXT = Object.freeze({
     noMatch: "No match",
     unnamed: "No name in UCPath",
   },
-  /** A typed Employee ID: confirming starts the lookup that replaces this run; it approves nobody. */
   lookup: {
     title: "Look up this Employee ID",
     body: "You confirm the person before anything is filed.",
@@ -157,13 +147,11 @@ export const IDENTITY_REVIEW_TEXT = Object.freeze({
   unavailable: "Relay cannot show this identity review. Reload, or cancel the run.",
 });
 
-/** The reference review's served text: a picked spreadsheet did not hold the person, or names them differently. */
 export const REFERENCE_CHECK_REVIEW_TEXT = Object.freeze({
   title: "Review reference spreadsheet differences",
   stale: "This review changed. Reload it before answering.",
 });
 
-/** The declared identifier of a parked write, read from its natural key; a declared key that lacks it is corrupt. */
 export function parkedWriteRecordId(taskId: string, idempotencyKey: string): string | undefined {
   const declared = PARKED_WRITE_RECORDS[taskId]?.id;
   if (declared === undefined) return undefined;

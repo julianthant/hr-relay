@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { act, createElement } from "react";
@@ -78,7 +78,7 @@ it.each(Object.entries(SESSION_CHIP_STATE))("draws a %s run without Stop unless 
   assert.equal(view.host.querySelector("button") === null, true);
 });
 
-it.each([{ state: "done", label: "Done" }, { state: "failed", label: "Failed" }, { state: "cancelled", label: "Stopped" }] as const)("names a terminal run $label", async ({ state, label }) => {
+it.each([{ state: "done", label: "Done" }, { state: "failed", label: "Failed" }, { state: "cancelled", label: "Stopped" }, { state: "interrupted", label: "Interrupted" }] as const)("names a terminal run $label", async ({ state, label }) => {
   const view = await draw([SESSION], { state, meta: state });
   assert.equal(view.host.querySelector(".reply-session small")?.textContent, label);
   assert.ok(view.host.querySelector(".reply-spinner, button") === null);

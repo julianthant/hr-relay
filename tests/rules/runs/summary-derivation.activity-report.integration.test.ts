@@ -410,9 +410,9 @@ describe("the Activity report", () => {
     ]);
 
     assert.deepEqual(report.statuses, [
-      { status: "blocked", runs: 1, sample: [uuidOf(7)] },
       { status: "done", runs: 1, sample: [] },
       { status: "failed", runs: 3, sample: [] },
+      { status: "interrupted", runs: 1, sample: [] },
       { status: "queued", runs: 2, sample: [uuidOf(3), uuidOf(9)] },
       { status: "running", runs: 1, sample: [uuidOf(8)] },
     ]);

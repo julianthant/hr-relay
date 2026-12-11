@@ -367,7 +367,7 @@ async function expectTimelines(client: ReturnType<typeof createDashboardClient>,
     }
     if (state === "cancelled") expect(cards[0]?.title, name).toBe("Run cancelled");
     if (parkedWrite) expect(steps[cards[0]?.index ?? -1]?.entries.flatMap(entry => entry.kind === "decision" ? [entry.decision.title] : []).join(), name).toMatch(/termination/iu);
-    else if (state === "needs-review") expect(cards[0]?.title, name).toBe("Run not responding");
+    else if (state === "needs-review") expect(cards[0]?.title, name).toBe("Run interrupted");
     for (const card of cards) expect(card.index, name).toBeGreaterThanOrEqual(noted.at(-1)?.index ?? -1);
   }
   expect(generated.filter(run => run.lifecycle.state === "parked-write").map(run => run.envelope.workflow)).toEqual(["separations"]);

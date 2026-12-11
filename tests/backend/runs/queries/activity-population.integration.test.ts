@@ -328,13 +328,19 @@ describe("selected Analytics population", () => {
     const day = { day: "2026-10-01", runs: 7, outcomes: attention };
     expect(report.outcomeSplit).toEqual(attention);
     expect(report.days).toEqual([expect.objectContaining(day)]);
-    expect(report.workflows).toEqual([expect.objectContaining({ workflowId: "person-lookup", outcomes: attention, days: [expect.objectContaining(day)] })]);
+    expect(report.workflows).toEqual([expect.objectContaining({ workflowId: "person-lookup", outcomes: attention, open: 4, days: [expect.objectContaining(day)] })]);
+    expect(report.statuses).toEqual(expect.arrayContaining([
+      expect.objectContaining({ status: "interrupted", runs: 1 }),
+      expect.objectContaining({ status: "blocked", runs: 1 }),
+    ]));
     const blockedOnChild = deriveRunStatus({ lifecycle: { state: "queued" }, delegationWait: { nodeId: "searching", state: "blocked" } });
     expect(blockedOnChild).toBe("blocked");
     const counted = createActivityAnalytics();
     counted.observe({ workflowId: "person-lookup", day: "2026-10-01", status: blockedOnChild, lifecycleState: "queued", durationMs: null });
     counted.observe({ workflowId: "person-lookup", day: "2026-10-01", status: "partial", lifecycleState: "terminal", durationMs: null });
     expect(counted.outcomeSplit()).toEqual({ done: 0, failed: 0, attention: 1 });
+    counted.observe({ workflowId: "person-lookup", day: "2026-10-01", status: "interrupted", lifecycleState: "terminal", durationMs: null });
+    expect(counted.outcomeSplit()).toEqual({ done: 0, failed: 0, attention: 2 });
     expect(counted.workflow("person-lookup").outcomes).toEqual({ done: 0, failed: 0, attention: 1 });
     expect(counted.workflow("person-lookup").days).toEqual([expect.objectContaining({ day: "2026-10-01", runs: 2, outcomes: { done: 0, failed: 0, attention: 1 } })]);
     expect(counted.days()).toEqual([expect.objectContaining({ day: "2026-10-01", runs: 2, outcomes: { done: 0, failed: 0, attention: 1 } })]);

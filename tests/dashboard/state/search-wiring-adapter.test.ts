@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -50,7 +50,7 @@ it("shows the queue's display label for a raw run state", async () => {
   const states = ["parked-gate", "parked-write", "done", "failed", "queued", "interrupted"] as const;
   const labelled = CrossDateSearchPageSchema.parse({ ...zeroMatchSearchPage(), totalMatches: states.length, results: states.map((state, n) => ({ ...result(n), state })) });
   const snapshot = await readSearchSnapshot({ searchRuns: async () => labelled }, { q: "x" }, new AbortController().signal);
-  assert.deepEqual(searchResults(snapshot).map(row => row.state), ["Review", "Write parked", "Done", "Failed", "Queued", "Write parked"]);
+  assert.deepEqual(searchResults(snapshot).map(row => row.state), ["Review", "Write parked", "Done", "Failed", "Queued", "Interrupted"]);
 });
 const entry = (libraryId: string, name: string, version: number, updatedAt: string) => WorkbookLibraryEntrySchema.parse({
   libraryId, version, name, updatedAt, rowCount: 1,
