@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest";
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
 import { createOperatorRunDetail, detailDescriptors } from "../../../../src/backend/app/composition/dashboard/run-detail.js";
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
+import { withStoppedMachineStorage } from "../../../../src/backend/app/composition/storage-compose.js";
 import { randomUUID } from "node:crypto";
 import { createRunReadLaneReader } from "../../../../src/backend/runs/queries/item-attempt-history.js";
 import { readRunDetail } from "../../../../src/backend/runs/queries/run-detail.js";
@@ -12,8 +13,7 @@ import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/p
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { isStartupProfileHeld } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
-import { assertReadLaneDatabase, inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
-import { proveLocalizedRunDamage } from "../../../../src/backend/storage/sqlite/authority-run-damage.js";
+import { LocalizedRunDamageUnprovedError } from "../../../../src/backend/storage/sqlite/authority-run-damage.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/sqlite/offline-restore.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
@@ -50,12 +50,9 @@ function corruptCheckpointOverflow(path: string) {
   );
 }
 
-function expectLocalizedDamageProof(path: string) {
-  using database = new DatabaseSync(path, { readOnly: true });
-  let cause: unknown;
-  try { inspectNativeAuthority(database); } catch (error) { cause = error; }
-  expect(cause).toBeInstanceOf(Error);
-  expect(() => { proveLocalizedRunDamage(database, cause, () => { assertReadLaneDatabase(database); }); }).not.toThrow();
+function classifyStartup(fixture: Awaited<ReturnType<typeof createBoundProfileFixture>>) {
+  const { profileId } = fixture.admission.profileBinding;
+  return withStoppedMachineStorage(fixture.workspace, fixture.lifetime, async machine => AuthorityDatabase.stopped.classifyStartupFailure(machine, profileId));
 }
 
 async function bootWithoutRestore(fixture: Awaited<ReturnType<typeof createBoundProfileFixture>>) {
@@ -67,32 +64,39 @@ async function bootWithoutRestore(fixture: Awaited<ReturnType<typeof createBound
   } finally { closed.mockRestore(); restore.mockRestore(); }
 }
 
+async function seedDamagedCheckpoint(fixture: Awaited<ReturnType<typeof createBoundProfileFixture>>, terminal: boolean) {
+  const damaged = runRecordOf({ seed: 891, enqueuedAt: NOW, claimGeneration: 1 });
+  const healthy = runRecordOf({ seed: 892, enqueuedAt: NOW });
+  {
+    using writer = AuthorityDatabase.open(fixture.admission, { ...OPEN, path: fixture.path }, clock, undefined, undefined, undefined,
+      boundProfileCredentials(fixture.admission));
+    writer.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+    await backup(fixture, writer);
+    writer.authority.runs.enqueue(damaged);
+    writer.authority.runs.enqueue(healthy);
+    if (terminal) {
+      const ended = testRunService(writer, clock).transition({ commandId: randomUUID(), runId: damaged.envelope.runId,
+        expectedVersion: damaged.version, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: NOW } });
+      expect(ended.state).toBe("applied");
+    }
+    const run = damaged.envelope;
+    const checkpoint = writer.authority.runCheckpoints.insert({ workflowId: run.workflow, itemId: run.itemId, nodeId: "crm-dates",
+      attempt: run.attempt, claimGeneration: damaged.claimGeneration, runId: run.runId, output: { schemaHash: HASH_A, value: "Z".repeat(300_000) },
+      descriptorVersion: run.descriptorVersion, contractFingerprint: run.contractFingerprint, implFingerprint: HASH_A, provenance: [], writtenAt: NOW });
+    expect(checkpoint.state).toBe("inserted");
+  }
+  fixture.admission.release();
+  fixture.machine.release();
+  corruptCheckpointOverflow(fixture.path);
+  return { damaged, healthy };
+}
+
 it("keeps a damaged run on the live database and still reads a healthy run added after backup", async () => {
   const fixture = await createBoundProfileFixture();
   const { profileId } = fixture.admission.profileBinding;
-  const damaged = runRecordOf({ seed: 891, enqueuedAt: NOW, claimGeneration: 1 });
-  const healthy = runRecordOf({ seed: 892, enqueuedAt: NOW });
   try {
-    {
-      using writer = AuthorityDatabase.open(fixture.admission, { ...OPEN, path: fixture.path }, clock, undefined, undefined, undefined,
-        boundProfileCredentials(fixture.admission));
-      writer.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
-      await backup(fixture, writer);
-      writer.authority.runs.enqueue(damaged);
-      writer.authority.runs.enqueue(healthy);
-      const terminal = testRunService(writer, clock).transition({ commandId: randomUUID(), runId: damaged.envelope.runId,
-        expectedVersion: damaged.version, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: NOW } });
-      expect(terminal.state).toBe("applied");
-      const run = damaged.envelope;
-      const checkpoint = writer.authority.runCheckpoints.insert({ workflowId: run.workflow, itemId: run.itemId, nodeId: "crm-dates",
-        attempt: run.attempt, claimGeneration: damaged.claimGeneration, runId: run.runId, output: { schemaHash: HASH_A, value: "Z".repeat(300_000) },
-        descriptorVersion: run.descriptorVersion, contractFingerprint: run.contractFingerprint, implFingerprint: HASH_A, provenance: [], writtenAt: NOW });
-      expect(checkpoint.state).toBe("inserted");
-    }
-    fixture.admission.release();
-    fixture.machine.release();
-    corruptCheckpointOverflow(fixture.path);
-    expectLocalizedDamageProof(fixture.path);
+    const { damaged, healthy } = await seedDamagedCheckpoint(fixture, true);
+    expect(await classifyStartup(fixture)).toEqual({ kind: "localized-run-damage" });
     const inode = statSync(fixture.path).ino;
     expect(await bootWithoutRestore(fixture)).toBe(0);
     expect(isStartupProfileHeld(fixture.lifetime, profileId)).toBe(false);
@@ -111,6 +115,19 @@ it("keeps a damaged run on the live database and still reads a healthy run added
         await expect(readRunDetail(deps, healthy.envelope.runId)).resolves.toMatchObject({ runId: healthy.envelope.runId });
       } finally { profile.release(); }
     } finally { machine.release(); }
+  } finally { await fixture.close(); }
+});
+
+it("holds a person whose damaged checkpoint belongs to a run that is not independently terminal", async () => {
+  const fixture = await createBoundProfileFixture();
+  const { profileId } = fixture.admission.profileBinding;
+  try {
+    await seedDamagedCheckpoint(fixture, false);
+    await expect(classifyStartup(fixture)).rejects.toBeInstanceOf(LocalizedRunDamageUnprovedError);
+    const inode = statSync(fixture.path).ino;
+    expect(await bootWithoutRestore(fixture)).toBe(0);
+    expect(isStartupProfileHeld(fixture.lifetime, profileId)).toBe(true);
+    expect(statSync(fixture.path).ino).toBe(inode);
   } finally { await fixture.close(); }
 });
 
