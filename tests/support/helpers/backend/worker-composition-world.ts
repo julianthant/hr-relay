@@ -3,7 +3,7 @@ import { testProcessImport } from "../../compiled-process.js";
 import { vi } from "vitest";
 import * as workerLoops from "../../../../src/backend/runtime/workers/worker-loop.js";
 import type { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
-
+import { WorkerPreflightRefusalSchema } from "../../../../src/models/preflight/preflight-contract.js";
 import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { once } from "node:events";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -244,7 +244,7 @@ export function createWorkerCompositionTestWorld() {
     const report = z.strictObject({ pid: z.number().int().positive(), profileId: z.uuid(), databaseIdentity: z.string(),
       device: z.number(), inode: z.number(), configFingerprint: z.string(), settingsRevision: z.number().int().positive(),
       workerId: z.string(), outcomes: z.array(z.string()), closure: z.literal("proved"), stopped: z.string(),
-      loadedParsers: z.array(z.string()) });
+      loadedParsers: z.array(z.string()), preflightFailure: WorkerPreflightRefusalSchema.pick({ code: true, reason: true }).extend({ phase: z.enum(["boot", "claim"]) }).optional() });
     let failure: unknown;
     let reports: z.infer<typeof report>[] = [];
     const logWriter = startLogWriter({ statePath: fixture.path, root: fixture.stateRoot, onFault: error => { failure ??= error; } });
@@ -286,7 +286,7 @@ export function createWorkerCompositionTestWorld() {
         const result = await reply; assert.equal(result.state, "report", result.detail);
         const value = report.parse(JSON.parse(result.detail));
         const codes = [...diagnosticCodes[index] ?? []].join(", ");
-        assert.equal(value.stopped, "idle", `Worker ${index + 1} stopped as ${value.stopped} with diagnostics ${codes}`);
+        assert.equal(value.stopped, "idle", `Worker ${index + 1} stopped as ${value.stopped} with diagnostics ${codes}: ${JSON.stringify(value.preflightFailure)}`);
         assert.equal(value.pid, children[index]?.pid); assert.equal(value.profileId, fixture.admission.profileBinding.profileId);
         assert.equal(value.databaseIdentity, AuthorityDatabase.stopped.sourceDatabaseIdentity(fixture.admission.upgrade.authorityBackupExpectedSource()));
         assert.equal(value.device, expected.dev); assert.equal(value.inode, expected.ino);

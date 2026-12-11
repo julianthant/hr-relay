@@ -31,7 +31,7 @@ import { inspectAuthorityBackupReadOnly } from "./backup-inspection.js";
 import { parseBackupManifestFile, verifiedBackupLogs, verifyBackupBytesAtPath, verifyBackupLogFile, verifyBackupManifestAtPath, type VerifiedBackup } from "./backup-service.js";
 import { withReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
 import { captureRestoreWriteFenceProof } from "./restore-write-fences.js";
-import { isCurrentAuthoritySchemaVersion, OPENABLE_AUTHORITY_SCHEMA_VERSIONS } from "./migrations.js";
+import { isCurrentAuthoritySchemaVersion, LOG_DATABASE_CUTOVER_VERSION, OPENABLE_AUTHORITY_SCHEMA_VERSIONS } from "./migrations.js";
 
 import { OfflineRestoreReportSchema,OfflineRestoreRequestSchema,type OfflineRestoreReport } from "./recovery-contracts.js";
 import { assertRestoreRuntimePaths,validateSamePersonRestoreCandidate } from "./same-person-restore-candidate.js";
@@ -47,7 +47,7 @@ function assertRestoreLogFile(path: string): boolean {
 
 async function stageRestoreLogs(verified: VerifiedBackup, root: string, operationId: string) {
   const scratch = join(root, "scratch"), stage = join(scratch, `.restore-${operationId}.logs`);
-  const current = isCurrentAuthoritySchemaVersion(verified.manifest.schemaVersion);
+  const withLogs = verified.manifest.schemaVersion >= LOG_DATABASE_CUTOVER_VERSION;
   const dispose = () => {
     if (fileStatus(stage, true) === undefined) return;
     statDirectory(stage, "restore log staging", 0o700);
@@ -62,7 +62,7 @@ async function stageRestoreLogs(verified: VerifiedBackup, root: string, operatio
     statDirectory(scratch, "restore scratch", 0o700);
     dispose();
     for (const name of PROFILE_LOG_FILES) assertRestoreLogFile(join(root, name));
-    if (current) {
+    if (withLogs) {
       mkdirSync(stage, { mode: 0o700 });
       const paired = verifiedBackupLogs(verified);
       if (paired.length !== LOG_DATABASE_NAMES.length) throw new Error("backup-log-files-required");
@@ -87,8 +87,8 @@ async function stageRestoreLogs(verified: VerifiedBackup, root: string, operatio
   return {
     install() {
       const present = PROFILE_LOG_FILES.filter(name => assertRestoreLogFile(join(root, name)));
-      for (const name of present) if (!current || !name.endsWith(".db")) rmSync(join(root, name));
-      if (current) for (const name of LOG_DATABASE_NAMES) renameSync(join(stage, `${name}.db`), join(root, `${name}.db`));
+      for (const name of present) if (!withLogs || !name.endsWith(".db")) rmSync(join(root, name));
+      if (withLogs) for (const name of LOG_DATABASE_NAMES) renameSync(join(stage, `${name}.db`), join(root, `${name}.db`));
       fsyncPath(root);
       dispose();
       fsyncPath(scratch);

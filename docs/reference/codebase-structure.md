@@ -99,6 +99,8 @@ Trust models use `action-write-proof.ts` for durable action proofs and
 `assistant-history-import.ts` validates the older tab history before import. Under SQLite,
 `authority-artifact-row.ts` validates stored artifact rows, and `storage-doctor-span-health.ts`
 summarizes span and authority reconciliation.
+The dashboard runtime compatibility check and the full-suite runner share the Node floor comparison
+in `src/rules/preflight/node-floor.ts`.
 
 ```text
 src/
