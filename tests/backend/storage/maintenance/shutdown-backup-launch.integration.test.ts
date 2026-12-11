@@ -32,7 +32,7 @@ const shutdownBackupAfterProbe = (probeClosed: typeof profileBrowserClosure.prob
   startupBuild: currentBuildId,
 }).backupRegisteredPeopleAtCleanShutdown;
 
-it("validates the stopped source once and independently verifies the written shutdown backup", async () => {
+it.each(["matching", "different", "unavailable"] as const)("verifies a shutdown backup with a %s copy digest", async digest => {
   const fixture = await createBoundProfileFixture();
   const clock = manualClock(new Date("2026-11-02T12:00:00.000Z"));
   const profileId = fixture.admission.profileBinding.profileId;
@@ -40,16 +40,28 @@ it("validates the stopped source once and independently verifies the written shu
   fixture.admission.release();
   fixture.machine.release();
   const sql = vi.spyOn(DatabaseSync.prototype, "prepare");
-  const fullInspections = () => sql.mock.calls.filter(([query]) => query === "PRAGMA quick_check(1)").length;
-  let sourceInspections: number | undefined;
-  const backup = shutdownBackupAfterProbe((...args) => {
-    sourceInspections = fullInspections();
-    return profileBrowserClosure.probeClosed(...args);
+  const images = vi.spyOn(DatabaseSync.prototype, "serialize");
+  const checks = () => sql.mock.calls.filter(([query]) => query === "PRAGMA quick_check(1)").length;
+  const scans = () => sql.mock.calls.filter(([query]) => query === "SELECT * FROM command_audits ORDER BY id").length;
+  let source: number[] | undefined, faultObserved = false;
+  const backup = shutdownBackupAfterProbe(async (...args) => {
+    source = [checks(), scans()];
+    await profileBrowserClosure.probeClosed(...args);
+    if (digest !== "matching") images.mockImplementationOnce(() => {
+      faultObserved = true;
+      if (digest === "unavailable") throw new Error("fixture-image-unavailable");
+      return Buffer.alloc(128);
+    });
   });
   try {
     assert.deepEqual(await backup(fixture.workspace, fixture.lifetime, clock), new Set([profileId]));
-    const inspections = fullInspections();
-    const name = readdirSync(directory).find(value => value.endsWith(".shutdown.sqlite.manifest.json"));
+    assert.deepEqual(source, [1, 1], "fully inspect the stopped source before probing its browsers");
+    assert.equal(faultObserved, digest !== "matching");
+    const copyScans = digest === "matching" ? 1 : 2;
+    assert.deepEqual([checks(), scans()], [2, copyScans], "check both databases and only reuse the domain scan on a digest match");
+    const names = readdirSync(directory).filter(value => value.endsWith(".shutdown.sqlite.manifest.json"));
+    assert.equal(names.length, 1);
+    const [name] = names;
     assert.ok(name);
     await withStoppedMachineStorage(fixture.workspace, fixture.lifetime, (machine, owned) => {
       const owner = machine.profiles.admitStoppedProfileRepair(profileId, machine.machine.maintenanceOperation());
@@ -58,8 +70,9 @@ it("validates the stopped source once and independently verifies the written shu
       assert.equal(manifest.profileId, profileId);
       return Promise.resolve();
     });
-    assert.deepEqual([sourceInspections, inspections], [1, 2], "check the source once before probing browsers and the written copy once");
+    assert.deepEqual([checks(), scans()], [3, copyScans + 1], "the restore verifier independently runs both checks");
   } finally {
+    images.mockRestore();
     sql.mockRestore();
     await fixture.close();
   }

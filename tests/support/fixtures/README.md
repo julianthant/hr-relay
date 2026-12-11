@@ -69,6 +69,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/dashboard/run-detail/timeline.ts` | timeline |
 | `fixtures/dashboard-stream-seams.ts` | dashboard stream seams |
 | `fixtures/descriptor-fixtures.ts` | descriptor fixtures |
+| `fixtures/docs-existence.ts` | Synthetic npm scripts, docs indexes, and codebase-map paths for the docs existence check. |
 | `fixtures/diagnostic-image-fixtures.ts` | diagnostic image fixtures |
 | `fixtures/explorer-seams.ts` | explorer seams |
 | `fixtures/image-geometry.ts` | image geometry |
