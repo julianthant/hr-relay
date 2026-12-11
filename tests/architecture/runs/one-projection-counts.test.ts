@@ -7,6 +7,7 @@ import { REPO_ROOT, walkFiles } from "../support/helpers/guard-files.js";
 
 const COUNT_FIELDS = new Set(["monthCounts", "workflowCounts", "statusCounts"]);
 const CALENDAR_SUMMARY = "src/backend/storage/sqlite/run-summaries.ts";
+const MONTH_COUNTS_MERGE = "src/dashboard/client/subscriptions/month-counts.ts";
 const DAY_READS = "src/backend/runs/projections/run-queue-projection/projection-day-reads.ts";
 const DAY_BUILDER = "src/backend/runs/projections/run-queue-projection/projection-day-builder.ts";
 
@@ -84,6 +85,7 @@ describe("one-projection-counts", () => {
       const constructions = countFieldConstructions(file);
       if (constructions.length === 0) continue;
       if (relativePath === CALENDAR_SUMMARY && constructions.length === 1 && constructions[0].name === "monthCounts") continue;
+      if (relativePath === MONTH_COUNTS_MERGE && constructions.length === 1 && constructions[0].name === "monthCounts") continue;
       if (relativePath === DAY_READS && constructions.every(entry => entry.laneForwarding)) continue;
       if (relativePath !== DAY_BUILDER) {
         offenders.push(`${relativePath}: builds ${[...new Set(constructions.map(entry => entry.name))].join(", ")}`);
@@ -96,6 +98,8 @@ describe("one-projection-counts", () => {
     );
     assert.deepEqual(countFieldConstructions(`${REPO_ROOT}/${CALENDAR_SUMMARY}`).map(entry => entry.name), ["monthCounts"],
       "the admitted Calendar summary owns exactly one month count projection; queue/status counts remain forbidden");
+    assert.deepEqual(countFieldConstructions(`${REPO_ROOT}/${MONTH_COUNTS_MERGE}`).map(entry => entry.name), ["monthCounts"],
+      "the client merge of deferred month counts owns exactly one monthCounts construction");
     assert.deepEqual(countFieldConstructions(`${REPO_ROOT}/${DAY_READS}`),
       [...COUNT_FIELDS].map(name => ({ name, laneForwarding: true })), "laneDayBody only forwards the builder's three count fields");
     // The one legal constructor must actually exist — an empty scan proves
