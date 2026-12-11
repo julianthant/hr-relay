@@ -241,6 +241,11 @@ replaces a foreground read, and a foreground read never replaces a readback read
 failure, a read past its deadline and a state that still does not match leave the command
 uncertain.
 
+Sessions, Account, Settings and person preferences give each command readback attempt three seconds.
+The attempt passes its cancellation signal to the client request. When it expires, the request is
+aborted and readback continues on its existing wait schedule. An expired read contributes no new
+value. Sessions applies the same deadline to direct day and worker command result reads.
+
 The review projection supplies edit availability and the current approval-gate target. The shared
 Records renderer receives canonical form fields, raw local drafts, native inclusion state and source
 artifact identities; an image URL refresh does not reset its zoom. Corrections re-admit changed

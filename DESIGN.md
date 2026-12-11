@@ -197,6 +197,7 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
   with a top border only. Its header is 42px. It sizes to its cards up to its height: 320px at
   first, resized by dragging the top border or with the arrow keys on it, 120px at least and
   leaving 160px above it (`surfaces/sessions/sessions.css`, `surfaces/sessions/sessions-view.tsx`).
+- A Sessions card lives exactly as long as its worker's browser window: it appears with an open browser session and goes when the window closes, for any reason. The strip has no ended or failed cards and no Show ended control, the header counts only open windows, and a worker with no window has no card; Remove worker stays with Add workers and the pool size (operator, 2026-12-11).
 - The assistant panel floats over Logs and moves nothing: 480px wide, 12px from the right edge,
   70% of the window height between 360px and 560px, 20px above the bottom
   (`surfaces/shell/hub-shell.css`). Its launcher tooltip is "Assistant" with the shortcut ⌘J

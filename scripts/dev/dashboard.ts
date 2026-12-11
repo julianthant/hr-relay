@@ -63,7 +63,7 @@ function previewChildEnvironment(options: DashboardLauncherOptions): NodeJS.Proc
   if ((options.mode !== undefined && options.mode !== "dashboard") || options.profile !== undefined || options.copySignin !== undefined) {
     throw new PreviewRuntimeRefusedError("launch", "requires the combined dashboard without an installed profile");
   }
-  return { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: undefined, [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined,
+  return { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: "development", [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined,
     [PREVIEW_RUNTIME_ENV]: JSON.stringify(preview),
     ...(process.platform === "win32" ? { LOCALAPPDATA: windowsLocalApplicationData() } : {}) };
 }
