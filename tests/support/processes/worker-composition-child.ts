@@ -34,7 +34,6 @@ const lifetimeLock = await receiveRuntimeLifetimeLock(z.coerce.number().int().po
 const machine = acquireSharedRuntimeAdmission(root, lifetimeLock);
 let child: ReturnType<typeof machine.profiles.admitProfile> | undefined, database: AuthorityDatabase | undefined;
 let entered = false, proved = false;
-let lastStartedCheck: string | undefined;
 try {
   const selected = captureSelectedProfileStorage(machine);
   child = machine.profiles.admitProfile(selected.profileId);
@@ -54,13 +53,7 @@ try {
   const report = await composeWorkerRuntime({ lifetimeLock, stopSignal: controller.signal, admission: machine, repoRoot: root, isolation: rebuildRuntimeIsolation, env: {}, clock,
     args: ["person-lookup", "--pool-index", String(poolIndex), "--drain", "--worker-id", slot.workerId, "--ordinal", String(slot.ordinal),
       "--launch-command-id", randomUUID(), "--profile-id", selected.profileId, "--session-generation", String(machine.readProfileRegistry().sessionGeneration)], ids: { uuid: randomUUID },
-    preflightRunnerFactory: input => healthyRuntimePreflightRunners(input).map(runner => ({
-      ...runner,
-      run(context) {
-        lastStartedCheck = runner.check;
-        return runner.run(context);
-      },
-    })), sessionFactory: happySessionHarness().factory,
+    preflightRunnerFactory: healthyRuntimePreflightRunners, sessionFactory: happySessionHarness().factory,
     duoCeremony: duoCeremonyGatesOver(database, clock, new ManualScheduler(clock)),
     heartbeatIntervalMs: 600_000,
     write: () => undefined });
@@ -80,8 +73,7 @@ try {
     outcomes: report.outcomes.map(value => value.state), closure: report.closure, stopped: report.stopped,
     loadedParsers: [...loadedParsers].sort(),
     preflightFailure: refusal === undefined ? undefined : {
-      phase: refusal.runId === undefined ? "boot" : "claim", code: refusal.code,
-      lastStartedCheck, hasObservationSummary: refusal.summary !== undefined,
+      phase: refusal.runId === undefined ? "boot" : "claim", code: refusal.code, reason: refusal.reason,
     } }) });
 } catch (error) {
   const failureHash = createHash("sha256").update(error instanceof Error ? `${error.name}:${error.message}` : typeof error).digest("hex");
