@@ -42,21 +42,19 @@ const answeredLine = (decision: LogDecision & { answered: NonNullable<LogDecisio
   };
 };
 
-// The served context line names what is asked; without one, the write outcome is the caution, or the footer note on a failure.
 const decisionContext = (decision: LogDecision, served?: RunDecisionWire) => served?.context ?? ([decision.message, decision.caution ?? (decision.state === "failed" ? decision.footer : undefined)].filter(Boolean).join(" ") || undefined);
 
-/** The card content shared by the open and the answered decision; an answered identity strip reads Approved or Rejected. */
 function DecisionBody({ decision, fieldLabel }: { decision: LogDecision; fieldLabel?: string }) {
+  const strip = decision.served?.strip ?? decision.field;
   return <>
     {decision.attemptedAction && <p className="log-attempted">While trying to <strong>{decision.attemptedAction}</strong></p>}
     {decision.lastCompleted && <p className="log-last-completed"><Check aria-hidden className="size-3" />Last completed · {decision.lastCompleted}</p>}
-    {decision.field && <div className="log-failed-field"><span>{fieldLabel ?? decision.field.label}</span><strong>{decision.field.value}</strong><span>{decision.field.outcome}</span></div>}
+    {strip && <div className="log-failed-field"><span>{fieldLabel ?? strip.label}</span><strong>{strip.value}</strong><span>{strip.outcome}</span></div>}
     {decision.comparison && <Compare rows={decision.comparison} />}
     {decision.unavailableCapture && <div className="log-capture-unavailable"><ImageOff aria-hidden className="size-4" />{decision.unavailableCapture}</div>}
   </>;
 }
 
-/** One served decision as a DecisionCard: its options, hints, recommended option and inputs all come from the wire. */
 function ServedDecision({ decision, served, onAnswer, onCancel }: { decision: LogDecision; served: RunDecisionWire; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
   const choices = choiceOptions(served);
   const drafts = useContext(ServedDraftsContext);
@@ -94,7 +92,6 @@ export function LogDecisionBlock({ decision, onAnswer, onCancel }: { decision: L
       </DecisionCard>
     </div>;
   }
-  // A new served revision resets the operator's selection.
   if (decision.served) return <ServedDecision key={JSON.stringify(decision.served)} decision={decision} served={decision.served} onAnswer={onAnswer} onCancel={onCancel} />;
   const context = [decision.message, decision.caution, decision.footer].filter(Boolean).join(" ") || undefined;
   return <div className="flex min-w-0 flex-col gap-3" data-decision-state={decision.state}>

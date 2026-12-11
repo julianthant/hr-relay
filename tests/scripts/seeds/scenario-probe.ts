@@ -33,7 +33,16 @@ async function readProfile(origin: string, proof: string) {
   const messages = selectedId === null ? [] : (await client.assistantConversation(selectedId)).messages;
   const notices = await client.notificationSnapshot();
   const environment = await client.environment();
-  return { rows: day.queueSurfaces, workbooks, messages, notices, environment };
+  const found = await client.searchRuns({ q: "Morgan", scope: "subject", facets: { workflow: "person-lookup" }, limit: 20 });
+  const search = found.results.map(result => ({
+    runId: result.runId, workflowId: result.workflowId, dryRun: result.dryRun,
+    subject: result.metadata.subject.state === "available" ? result.metadata.subject.value : "",
+  }));
+  const rows = day.queueSurfaces;
+  const casey = rows.find(row => row.workflowId === "person-lookup" && row.status === "awaiting-approval"
+    && row.displayName.state === "present" && row.displayName.value === "Synthetic Casey");
+  const referenceGate = casey === undefined ? null : (await client.runDetail(casey.runId)).gate;
+  return { rows, workbooks, messages, notices, environment, search, referenceGate };
 }
 
 async function readDashboard(directory: string) {
@@ -64,11 +73,11 @@ if (isDirectExecution(import.meta.url)) {
   if (seed === undefined || directory === undefined) throw new Error("scenario probe requires a scenario and directory");
   await seed(name, directory, now);
   const marker = readFileSync(join(directory, PREVIEW_FOLDER_MARKERS.store), "utf8");
-  const { rows, workbooks, messages, notices, environment } = await readDashboard(directory);
+  const { rows, workbooks, messages, notices, environment, search, referenceGate } = await readDashboard(directory);
   process.stdout.write(`scenario-result ${JSON.stringify({
     rows: rows.map(({ runId, workflowId, status, displayName }) => ({ runId, workflowId, status, displayName })),
     workbooks: workbooks.map(book => book.name),
     messageKinds: messages.map(row => row.kind),
-    notices, marker, environment,
+    notices, marker, environment, search, referenceGate,
   })}\n`);
 }

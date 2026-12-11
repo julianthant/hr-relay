@@ -1,14 +1,10 @@
-
 import { buildExplorerReviewSpec } from "./explorer-review-spec.js";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
-  workflowDryRunSupport,
-  workflowProjections,
-  workflowTerminalResultExecution,
+  descriptorRuntimeNodes, runtimeNodeLabel, workflowDryRunSupport, workflowProjections, workflowTerminalResultExecution,
 } from "../../../workflow-kit/workflow.js";
-import { descriptorRuntimeNodes, runtimeNodeLabel } from "../../../workflow-kit/workflow.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { workflowDefinitionOf, workflowExplorerDeclaration, type AnyWorkflowDefinition } from "../../../workflow-kit/workflow-definition.js";
 import type { RegisteredTaskStore } from "../../../workflow-kit/task-registry.js";
@@ -48,9 +44,7 @@ import { currentBuildId } from "../../runtime/build-id.js";
 import type { YieldTurn } from "./canonical-runs.js";
 import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
 import type { WorkflowModuleRole } from "../../../workflow-kit/validation/module-role.js";
-import {
-  workflowSourcePath,
-} from "../../../workflow-kit/validation/source-layout.js";
+import { workflowSourcePath } from "../../../workflow-kit/validation/source-layout.js";
 import type { IntakeProjection } from "../../../models/intake/projection.js";
 import type { PendingImplBindings } from "../../../workflow-kit/validation/impl-bindings.js";
 import { DetailDisplayKindSchema } from "../../../models/workflow/presentation-vocabulary.js";
@@ -58,7 +52,6 @@ import { DetailDisplayKindSchema } from "../../../models/workflow/presentation-v
 export interface ExplorerModuleView {
   readonly descriptor: AnyWorkflowDescriptor;
   readonly stores: readonly RegisteredTaskStore[];
-
   readonly role: WorkflowModuleRole;
   readonly intake?: IntakeProjection;
 
@@ -70,7 +63,6 @@ type ScenarioSources = readonly Readonly<{ path: string; text: string }>[];
 export interface ExplorerQueryInput {
   readonly clock: Clock;
   readonly descriptorSetHash: Fingerprint;
-
   readonly listScenarioSources: () => ScenarioSources;
   readonly modules: readonly ExplorerModuleView[];
   readonly pendingImplBindings: PendingImplBindings;
@@ -86,6 +78,7 @@ export interface ExplorerQueryDeps {
   read(): Promise<ExplorerCatalog>;
 }
 
+const NODES_PER_TURN = 4;
 const SCENARIO_DIRECTORY = "tests/scenario";
 
 export const EXPLORER_SOURCE_ROOT = resolve(import.meta.dirname, "..", "..", "..", "..");
@@ -538,12 +531,12 @@ function proseWire(
     : { state: "authored", text };
 }
 
-function workflowWire(
+function* workflowWire(
   module: ExplorerModuleView,
   deps: ExplorerQueryInput,
   ui: ReadonlyMap<string, readonly ExplorerUiLinkWire[]>,
   scenarioSources: ScenarioSources,
-): ExplorerWorkflowWire {
+): Generator<ExplorerWorkflowWire | undefined> {
   const descriptor = module.descriptor;
   const workflowId = String(descriptor.id);
   const projections = workflowProjections(descriptor);
@@ -594,41 +587,45 @@ function workflowWire(
     ...descriptor.nodePurposes.map((entry) => [String(entry.nodeId), entry.purpose] as const),
   ]);
 
-  const nodeWires = nodes.map((node): ExplorerNodeWire => ({
-      id: node.id,
-      label: nodeLabel(node),
-      purpose: proseWire(
-        purposeByNode.get(String(node.id)),
-        `${workflowId} node ${String(node.id)}`,
-        `${descriptorPath}'s \`nodePurposes\` or its timeline group's \`description\``,
-      ),
-      dependsOn: [...node.dependsOn],
-      shape: nodeShape(node),
-      tasks: nodeTasks(node, context),
-      details: descriptor.details
-        .flatMap((detail) => "nodeId" in detail.source && detail.source.nodeId === String(node.id) ? [{
-          key: detail.key,
-          label: detail.label,
-          fieldPath: ContractFieldPathSchema.parse(detail.source.fieldPath),
-          display: DetailDisplayKindSchema.parse(detail.display),
-        }] : []),
-      editableFields: editDataFields
-        .filter((field) => field.nodeId === String(node.id))
-        .map((field) => ({
-          fieldPath: ContractFieldPathSchema.parse(field.fieldPath),
-          label: field.label,
-        })),
-      coveragePoints: coverageByNode.get(String(node.id)) ?? [],
-    }));
+  const nodeWire = (node: RuntimeFlowNode): ExplorerNodeWire => ({
+    id: node.id,
+    label: nodeLabel(node),
+    purpose: proseWire(
+      purposeByNode.get(String(node.id)),
+      `${workflowId} node ${String(node.id)}`,
+      `${descriptorPath}'s \`nodePurposes\` or its timeline group's \`description\``,
+    ),
+    dependsOn: [...node.dependsOn],
+    shape: nodeShape(node),
+    tasks: nodeTasks(node, context),
+    details: descriptor.details
+      .flatMap((detail) => "nodeId" in detail.source && detail.source.nodeId === String(node.id) ? [{
+        key: detail.key,
+        label: detail.label,
+        fieldPath: ContractFieldPathSchema.parse(detail.source.fieldPath),
+        display: DetailDisplayKindSchema.parse(detail.display),
+      }] : []),
+    editableFields: editDataFields
+      .filter((field) => field.nodeId === String(node.id))
+      .map((field) => ({
+        fieldPath: ContractFieldPathSchema.parse(field.fieldPath),
+        label: field.label,
+      })),
+    coveragePoints: coverageByNode.get(String(node.id)) ?? [],
+  });
+  const nodeWires: ExplorerNodeWire[] = [];
+  for (let index = 0; index < nodes.length; index += NODES_PER_TURN) {
+    nodeWires.push(...nodes.slice(index, index + NODES_PER_TURN).map(nodeWire));
+    yield;
+  }
 
-  return ExplorerWorkflowWireSchema.parse({
+  yield ExplorerWorkflowWireSchema.parse({
     id: descriptor.id,
     label: descriptor.label,
     summary: proseWire(descriptor.summary, `${workflowId}`, `${descriptorPath}'s \`summary\``),
     code: descriptor.code,
     icon: descriptor.icon,
     category: descriptor.category,
-
     role: module.role,
     version: descriptor.version,
     contractFingerprint: descriptor.contractFingerprint,
@@ -666,7 +663,6 @@ function workflowWire(
         : {
           state: "declared",
           placeholder: descriptor.surfaces.inputRun.placeholder,
-
           supportsDryRun: workflowDryRunSupport(descriptor).state === "supported",
         },
       intake: module.intake === undefined
@@ -690,17 +686,17 @@ function workflowWire(
     scenarios: scenarioWires(descriptor, projections.scenarios.map(String), scenarioSources),
     sources: {
       descriptor: sourceLink(descriptorPath, "no workflow definition exists at this path"),
-
       module: resolved(modulePath),
     },
   });
 }
 
-function* workflowWires(deps: ExplorerQueryInput): Generator<ExplorerWorkflowWire> {
+function* workflowWires(deps: ExplorerQueryInput): Generator<ExplorerWorkflowWire | undefined> {
   const ui = uiLinkIndex(deps.uiTaskLinks);
   const scenarioSources = deps.listScenarioSources();
+  yield;
   for (const module of deps.modules) {
-    try { yield workflowWire(module, deps, ui, scenarioSources); }
+    try { yield* workflowWire(module, deps, ui, scenarioSources); }
     catch (cause) {
       const detail = cause instanceof Error ? cause.message : String(cause);
       throw new Error(`workflow ${module.descriptor.id} Explorer registration failed: ${detail}`, { cause });
@@ -719,13 +715,13 @@ function explorerWire(deps: ExplorerQueryInput, workflows: readonly ExplorerWork
 }
 
 export function buildWorkflowExplorer(deps: ExplorerQueryInput): WorkflowExplorerWire {
-  return explorerWire(deps, [...workflowWires(deps)]);
+  return explorerWire(deps, [...workflowWires(deps)].filter(workflow => workflow !== undefined));
 }
 
 export async function registerExplorerCatalog(deps: ExplorerQueryInput, turn: YieldTurn): Promise<ExplorerCatalog> {
   const workflows: ExplorerWorkflowWire[] = [];
   for (const workflow of workflowWires(deps)) {
-    workflows.push(workflow);
+    if (workflow !== undefined) workflows.push(workflow);
     await turn();
   }
   const wire = explorerWire(deps, workflows);

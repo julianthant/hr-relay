@@ -1350,7 +1350,7 @@
     {
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/isolated-history-store.ts"],
-      "private": ["src/backend/storage/sqlite/history-archive-admission.ts", "src/backend/storage/sqlite/isolated-history-identities.ts"],
+      "private": ["src/backend/storage/sqlite/copy-history-seed-checkpoints.ts", "src/backend/storage/sqlite/history-archive-admission.ts", "src/backend/storage/sqlite/isolated-history-identities.ts"],
       "privateImporters": ["src/backend/storage/sqlite/isolated-history-store.ts"],
       "frozenImports": []
     },

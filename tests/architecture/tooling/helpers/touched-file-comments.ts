@@ -72,6 +72,10 @@ function isToolDirective(text: string): boolean {
     || /^(?:(?:c8|v8)\s+ignore\s+(?:next(?:\s+\d+)?|start|stop)|istanbul\s+ignore\s+(?:next|if|else|file))\b/u.test(body);
 }
 
+function isEnvironmentDirective({ start, text }: Comment): boolean {
+  return start === 0 && /^\/\/ @vitest-environment [a-z][a-z0-9-]*$/u.test(text);
+}
+
 function withoutImportLines(source: ts.SourceFile, comments: readonly Comment[]): string {
   const { text } = source;
   let retained = "";
@@ -100,8 +104,11 @@ function changesOnlyImports(file: ChangedFile, source: ts.SourceFile, comments: 
 export function auditTouchedFile(file: ChangedFile, kept: readonly KeptComment[] = []): string[] {
   const source = parseSource(file.path, file.after);
   const comments = scanComments(source);
-  const violations = comments.filter(({ text }) =>
-    !isToolDirective(text) && !kept.some(entry => entry.path === file.path && entry.text === text));
+  const violations = comments.filter(comment => {
+    const { text } = comment;
+    return !isToolDirective(text) && !isEnvironmentDirective(comment)
+      && !kept.some(entry => entry.path === file.path && entry.text === text);
+  });
   if (violations.length === 0 || changesOnlyImports(file, source, comments)) return [];
   return violations.map(({ start, text }) => {
     const { line } = source.getLineAndCharacterOfPosition(start);
