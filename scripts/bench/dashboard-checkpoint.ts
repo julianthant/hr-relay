@@ -15,7 +15,7 @@ import {
   backendAttribution, checkpointMeasures, checkpointTable, heapAttribution, heapBreakdownList, inclusiveList, laneAttribution, parseCpuProfile, parseTraceProfile, summarizeMeasure, topInclusive,
   type CheckpointLaunch,
 } from "./dashboard-checkpoint-report.js";
-import { CHECKPOINT_SCREENS, checkpointTraceFile } from "./dashboard-checkpoint-screens.js";
+import { CHECKPOINT_SCREENS, checkpointTraceFile, NOT_SEEDED_NOTE, SEEDED_SKIPPED_SCREENS } from "./dashboard-checkpoint-screens.js";
 import { CHECKPOINT_LANE_PROFILE, CHECKPOINT_PROFILE_FILE } from "./dashboard-checkpoint-serve.js";
 import { withCheckpointStore } from "./dashboard-checkpoint-store.js";
 
@@ -39,14 +39,17 @@ function launchAll(base: Omit<LaunchInput, "kind">, runs: number): Promise<Check
   return launchInOrder(checkpointLaunchKinds(runs), kind => walkLaunch({ ...base, kind }));
 }
 
-function attribution(profiled: CheckpointLaunch, output: string): string {
+const unseeded = (mode: CheckpointMode) => mode.kind === "copy" ? undefined : { screens: SEEDED_SKIPPED_SCREENS, note: NOT_SEEDED_NOTE };
+const failedMeasure = (measure: ReturnType<typeof summarizeMeasure>) => measure.runs === 0 && measure.note === undefined;
+
+function attribution(profiled: CheckpointLaunch, output: string, skipped: readonly string[]): string {
   const checkout = process.cwd();
   const read = (file: string) => parseCpuProfile(JSON.parse(readFileSync(join(output, file), "utf8")));
   const backendProfile = read(CHECKPOINT_PROFILE_FILE);
   const backend = backendAttribution(profiled, backendProfile, checkout);
   const lanes = readdirSync(output).filter(file => CHECKPOINT_LANE_PROFILE.test(file)).sort().map(file => laneAttribution(profiled,
     { name: file.replace(/\.cpuprofile$/u, "").replace(/^lane-/u, ""), profile: read(file) }, { backendStartUs: backendProfile.startUs, checkout }));
-  const browser = CHECKPOINT_SCREENS.map(screen => {
+  const browser = CHECKPOINT_SCREENS.filter(screen => !skipped.includes(screen)).map(screen => {
     const trace = z.object({ traceEvents: z.array(z.unknown()) }).parse(JSON.parse(readFileSync(join(output, checkpointTraceFile(screen)), "utf8")));
     return inclusiveList(`${screen} first read: browser main thread`, topInclusive(parseTraceProfile(trace.traceEvents), { checkout }));
   });
@@ -75,7 +78,7 @@ async function runCheckpoint(mode: Exclude<CheckpointMode, { kind: "compare" }>,
   try {
     const launches = await withCheckpointStore(mode, async store => launchAll({ serve, ...store, warmReads: options.warmReads, output: options.output,
       signal: options.signal, lockPort: await freeLockPort() }, options.runs));
-    const measures = checkpointMeasures(launches.filter(launch => launch.kind === "timed"), CHECKPOINT_SCREENS).map(summarizeMeasure);
+    const measures = checkpointMeasures(launches.filter(launch => launch.kind === "timed"), CHECKPOINT_SCREENS, unseeded(mode)).map(summarizeMeasure);
     const [firstUse, relaunch, profiled] = (["first-use", "relaunch", "profiled"] as const).map(kind => launches.find(launch => launch.kind === kind));
     if (firstUse === undefined || relaunch === undefined || profiled === undefined) throw new Error("checkpoint-launch-missing");
     return { launches, measures, firstUseReadyMs: firstUse.backendReadyMs, relaunchReadyMs: relaunch.backendReadyMs, profiled, load: stopLoad() };
@@ -96,17 +99,17 @@ async function reportCheckpoint(mode: Exclude<CheckpointMode, { kind: "compare" 
     "", checkpointTable(result.measures)].join("\n");
   writePrivate(join(output, "report.json"), `${JSON.stringify({ commit, dataMode, ...(mode.kind === "copy" ? { profile: mode.profile } : { seeded: mode.size }),
     backend: shape, node: process.version, ...result, profiled: undefined }, null, 2)}\n`);
-  const summary = `${table}\n\n${attribution(result.profiled, output)}`;
+  const summary = `${table}\n\n${attribution(result.profiled, output, unseeded(mode)?.screens ?? [])}`;
   writePrivate(join(output, "checkpoint.md"), `${summary}\n`);
   process.stdout.write(`${summary}\n`);
   process.stderr.write(`Checkpoint report, CPU profile, heap profiles and traces written to ${output}\n`);
-  if (result.measures.some(measure => measure.runs === 0)) process.exitCode = 1;
+  if (result.measures.some(failedMeasure)) process.exitCode = 1;
 }
 
 async function reportComparison(mode: Extract<CheckpointMode, { kind: "compare" }>, options: RunOptions): Promise<void> {
   const { shape, runs, warmReads, output } = options;
   const result = await runCheckpointPairs({ ...mode, shape, pairs: runs, warmReads, output, signal: options.signal });
-  const summarize = (launches: readonly CheckpointLaunch[]) => checkpointMeasures(launches, CHECKPOINT_SCREENS).map(summarizeMeasure);
+  const summarize = (launches: readonly CheckpointLaunch[]) => checkpointMeasures(launches, CHECKPOINT_SCREENS, unseeded(mode)).map(summarizeMeasure);
   const base = summarize(result.base), head = summarize(result.head), dataMode = checkpointDataMode(mode);
   const table = [`Dashboard checkpoint comparison, base ${mode.base} and head ${mode.head}, ${dataMode} for each, backend ${backendLabel(shape)}, Node ${process.version}, ${String(runs)} interleaved pairs of timed launches, ${String(warmReads)} warm passes each.`,
     hostLoadLine(result.load), "", comparisonTable(base, head)].join("\n");
@@ -115,7 +118,7 @@ async function reportComparison(mode: Extract<CheckpointMode, { kind: "compare" 
   writePrivate(join(output, "checkpoint.md"), `${table}\n`);
   process.stdout.write(`${table}\n`);
   process.stderr.write(`Checkpoint comparison report written to ${output}\n`);
-  if ([...base, ...head].some(measure => measure.runs === 0)) process.exitCode = 1;
+  if ([...base, ...head].some(failedMeasure)) process.exitCode = 1;
 }
 
 const { positionals, values } = parseArgs({ allowPositionals: true, options: CHECKPOINT_OPTIONS });

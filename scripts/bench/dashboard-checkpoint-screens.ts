@@ -7,7 +7,9 @@ import type { BenchBrowserSession } from "./clone-browser.js";
 
 export const CHECKPOINT_SCREENS = ["Queue", "Run Detail with Logs", "Assistant", "OCR review", "Settings"] as const;
 type CheckpointScreen = typeof CHECKPOINT_SCREENS[number];
-export type CheckpointTargets = { logs: { runId: string; day: string }; review: { runId: string; day: string } };
+export const SEEDED_SKIPPED_SCREENS: readonly CheckpointScreen[] = ["OCR review"];
+export const NOT_SEEDED_NOTE = "not seeded (#2712)";
+export type CheckpointTargets = { logs: { runId: string; day: string }; review?: { runId: string; day: string } };
 type ScreenOpen = { open: { url: string } | { click: string }; ready: string; absent?: string; timeout: number };
 export type DayStreamTiming = { requestEpochMs: number; responseEpochMs: number };
 export type ScreenRead = { screen: CheckpointScreen; read: "first" | "warm"; ms: number; startEpochMs: number; endEpochMs: number };
@@ -50,8 +52,8 @@ export function checkpointSteps({ logs, review }: CheckpointTargets): readonly {
       ready: '[aria-label="Selected run logs"] [aria-label="Run logs"] [aria-label]' } },
     { screen: "Assistant", step: { open: { click: "[data-assistant-launcher]" },
       ready: '[aria-label="Assistant conversation"]', absent: '[aria-label="Loading chat"]' } },
-    { screen: "OCR review", step: { open: { url: query({ day: review.day, run: review.runId, section: "review" }) },
-      ready: '[aria-label="OCR records"] [aria-label^="Record "]' } },
+    ...review === undefined ? [] : [{ screen: "OCR review" as const, step: { open: { url: query({ day: review.day, run: review.runId, section: "review" }) },
+      ready: '[aria-label="OCR records"] [aria-label^="Record "]' } }],
     { screen: "Settings", step: { open: { url: query({ day: logs.day, settings: "" }) }, ready: "#dashboard-settings-content [data-settings-path]", absent: "[data-settings-loading]" } },
     { screen: "Queue", step: { open: { url: "/" }, ready: '[aria-label="Queue"] [data-queue-scroll]' } },
   ];

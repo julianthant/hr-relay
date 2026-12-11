@@ -28,7 +28,13 @@ it("opens the latest finished root run and the latest finished OCR run across th
     { id: uuid("4"), day: "2026-12-09", at: "2026-12-09T11:00:00.000Z", workflow: "onboarding" },
     { id: uuid("5"), day: "2026-12-01", at: "2026-12-01T08:00:00.000Z", workflow: "ocr" },
   ]);
-  expect(checkpointTargets([local, archive])).toEqual({ logs: { runId: uuid("4"), day: "2026-12-09" }, review: { runId: uuid("5"), day: "2026-12-01" } });
+  expect(checkpointTargets([local, archive], "copy")).toEqual({ logs: { runId: uuid("4"), day: "2026-12-09" }, review: { runId: uuid("5"), day: "2026-12-01" } });
+});
+
+it("opens no OCR review run on a seeded store, which seeds none until #2712", () => {
+  const seeded = store([{ id: uuid("4"), day: "2026-12-09", at: "2026-12-09T11:00:00.000Z", workflow: "onboarding" }]);
+  expect(checkpointTargets([seeded], "seeded")).toEqual({ logs: { runId: uuid("4"), day: "2026-12-09" } });
+  expect(() => checkpointTargets([store([])], "seeded")).toThrow("checkpoint-logs-run-missing");
 });
 
 it.each([
@@ -37,7 +43,7 @@ it.each([
   [[{ id: uuid("4"), day: "2026-12-09", at: "2026-12-09T11:00:00.000Z", workflow: "onboarding" },
     { id: uuid("5"), day: "2026-12-01", at: "2026-12-01T08:00:00.000Z", workflow: "ocr", state: "running", outcome: null }], "checkpoint-review-run-missing"],
 ])("refuses a store without a screen's run before timing (%#)", (rows, reason) => {
-  expect(() => checkpointTargets([store(rows)])).toThrow(reason);
+  expect(() => checkpointTargets([store(rows)], "copy")).toThrow(reason);
 });
 
 const seededRows = (paused: number, runs = 3) => Array.from({ length: runs }, (_, index): Row => ({

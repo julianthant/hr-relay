@@ -107,6 +107,13 @@ it("builds one measure per screen read, stall, memory and quit figure", () => {
   expect(measures.get("Quit to verified backup (detached finisher)")?.samples).toEqual([31_000]);
 });
 
+it("marks a skipped screen's reads with its note in place of a verdict", () => {
+  const measures = checkpointMeasures([launch], ["Queue", "OCR review"], { screens: ["OCR review"], note: "not seeded (#2712)" }).map(summarizeMeasure);
+  const table = checkpointTable(measures);
+  expect(table).toContain("| OCR review warm read | ms | n/a | n/a | n/a–n/a | 0 | p95 ≤ 150 | not seeded (#2712) |");
+  expect(table).toContain("| Queue warm read | ms | 80.0 | 80.0 | 80.0–80.0 | 1 | p95 ≤ 150 | met |");
+});
+
 it.each([
   ["Backend main heap committed at ready", 40], ["Backend worker heaps committed at ready", 10], ["Backend RSS outside V8 heaps at ready", 50],
   ["Backend main heap committed at peak RSS", 70], ["Backend worker heaps committed at peak RSS", 30], ["Backend RSS outside V8 heaps at peak RSS", 64],

@@ -18,9 +18,11 @@ function latest(databases: readonly Reader[], filter: string): Target | undefine
   }).sort((a, b) => b.enqueuedAt.localeCompare(a.enqueuedAt) || b.runId.localeCompare(a.runId))[0];
 }
 
-export function checkpointTargets(databases: readonly Reader[]): CheckpointTargets {
-  const logs = latest(databases, "parent_id IS NULL AND workflow IS NOT 'ocr'"), review = latest(databases, "workflow IS 'ocr'");
+export function checkpointTargets(databases: readonly Reader[], data: "copy" | "seeded"): CheckpointTargets {
+  const logs = latest(databases, "parent_id IS NULL AND workflow IS NOT 'ocr'");
   if (logs === undefined) throw new Error("checkpoint-logs-run-missing");
+  if (data === "seeded") return { logs: { runId: logs.runId, day: logs.day } };
+  const review = latest(databases, "workflow IS 'ocr'");
   if (review === undefined) throw new Error("checkpoint-review-run-missing");
   return { logs: { runId: logs.runId, day: logs.day }, review: { runId: review.runId, day: review.day } };
 }
@@ -37,11 +39,11 @@ export async function readCheckpointTargets(stateRoot: string, seeded?: SeededSt
   const { openReadOnlyDatabase } = await import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js");
   const state = openReadOnlyDatabase(join(stateRoot, "state.db"), 250);
   try {
-    if (seeded === undefined) return checkpointTargets([state]);
+    if (seeded === undefined) return checkpointTargets([state], "copy");
     const archive = openReadOnlyDatabase(join(stateRoot, "files", "imported-history.sqlite"), 250);
     try {
       assertSeededCounts({ state, archive }, seeded);
-      return checkpointTargets([state, archive]);
+      return checkpointTargets([state, archive], "seeded");
     } finally { archive.close(); }
   } finally { state.close(); }
 }

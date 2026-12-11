@@ -125,8 +125,9 @@ node --import tsx scripts/bench/dashboard-checkpoint.ts --seeded --runs 5 --warm
 The seeded run prints the same table, with the same measures and targets, and writes the same report, profiles and
 traces. The table header and `report.json` name the data mode (`seeded store, <runs> runs, <paused> paused` or
 `<profile> clone`), so a seeded report cannot stand in for real-data acceptance evidence. Before timing, the command
-checks the store's run and paused counts and the runs that Run Detail and OCR review open, and throws a named error
-when one is missing. `--seed-runs` and `--seed-paused` set the scale. The #2531 seeded modes are 1x, 5x and 20x the
+checks the store's run and paused counts and the run that Run Detail opens, and throws a named error when one is
+missing. The seeded store holds no OCR review run until #2712, so the seeded checkpoint skips the OCR review screen and
+reports its rows as `not seeded (#2712)`; a copy run still throws `checkpoint-review-run-missing` without one. `--seed-runs` and `--seed-paused` set the scale. The #2531 seeded modes are 1x, 5x and 20x the
 Development copy's run count, each with 0, 5 and 25 paused runs:
 
 ```sh

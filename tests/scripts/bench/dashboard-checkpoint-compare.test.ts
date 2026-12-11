@@ -24,6 +24,11 @@ it("reports a head range wholly above the base range as higher", () => {
   expect(comparisonTable([measure("Quit time", [100, 110])], [measure("Quit time", [200, 210])])).toContain("| head higher |");
 });
 
+it("reports a skipped screen's note instead of a difference", () => {
+  const skipped = summarizeMeasure({ name: "OCR review first read", unit: "ms", samples: [], target: { p: "p95", limit: 1000 }, note: "not seeded (#2712)" });
+  expect(comparisonTable([skipped], [skipped])).toContain("| 0 | not seeded (#2712) |");
+});
+
 it("refuses tables whose measures differ", () => {
   expect(() => comparisonTable([measure("Quit time", [1])], [measure("Queue first read", [1])])).toThrow("checkpoint-compare-measure-missing");
   expect(() => comparisonTable([measure("Quit time", [1])], [measure("Quit time", [1]), measure("Queue first read", [1])])).toThrow("checkpoint-compare-measure-missing");
