@@ -63,8 +63,8 @@ export function QueueHeader({ title, ask, startId, onStartRun, day, today, onDay
           <DropdownMenuSub>
             <DropdownMenuSubTrigger><ListFilter aria-hidden />Status<span className="queue-options-value">{statusFilterValue(active, queueStatusFilterLabel)}</span></DropdownMenuSubTrigger>
             <DropdownMenuSubContent aria-label="Filter by status" className="queue-options-sub w-[280px]">
-              {QUEUE_STATUS_FILTER_GROUPS.map((group, index) => <DropdownMenuGroup key={group.label}>
-                {index > 0 && <DropdownMenuSeparator />}<DropdownMenuLabel>{group.label}</DropdownMenuLabel>
+              {QUEUE_STATUS_FILTER_GROUPS.map((group, index) => <DropdownMenuGroup key={group.label ?? 'all'}>
+                {index > 0 && <DropdownMenuSeparator />}{group.label !== undefined && <DropdownMenuLabel>{group.label}</DropdownMenuLabel>}
                 {shownStatuses(group.statuses, active, count).map(status => <DropdownMenuCheckboxItem key={status} closeOnClick={false} checked={active.includes(status)} onCheckedChange={() => onFilter(toggleQueueFilter(active, status))}>
                   <span className="flex-1">{queueStatusFilterLabel(status)}</span><span className="queue-options-count">{count(status)}</span>
                 </DropdownMenuCheckboxItem>)}

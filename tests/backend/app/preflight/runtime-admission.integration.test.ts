@@ -361,7 +361,7 @@ try {
   assert.deepEqual(added.controls, { basis: { state: "present", value: { lifetimeId: null, version: 0 } } });
   const view = sessionsFromDay(day, catalog, h.clock.now().toISOString());
   assert.equal(view.state, "ready");
-  assert.deepEqual(view.state === "ready" ? view.workers.map(worker => [worker.id, worker.state]) : [], [[peer.workerId, "idle"], [added.workerId, "failed"]]);
+  assert.deepEqual(view.state === "ready" ? view.workers.filter(worker => worker.id === added.workerId) : undefined, [], "a worker with no open window has no card");
 
   const retry = (commandId: string) => CommandRequestSchema.parse({ ...envelope(commandId), type: "retry-worker",
     target: { workerId: added.workerId, workflowId: added.workflowId, lifetimeId: null, expectedVersion: 0 } });

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { RuntimeProfileSchema } from "../config/define-runtime-isolation.js";
 
-const SeedScenarioSchema = z.enum(["empty", "everyday", "needs-you"]);
+const SeedScenarioSchema = z.enum(["empty", "everyday", "needs-you", "signed-out"]);
 export type SeedScenario = z.infer<typeof SeedScenarioSchema>;
 
 export const DashboardEnvironmentSchema = z.discriminatedUnion("kind", [

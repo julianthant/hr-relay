@@ -8,6 +8,7 @@ import type { BrowserContext, Page } from "playwright";
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import type { OwnedBrowserProcess } from "../../src/backend/runtime/browser/native-browser.js";
 import { CloneDashboardReadySchema } from "./clone-dashboard.js";
+import type { SeededSignin } from "./seeded-store-signin.js";
 
 export interface BenchBrowserSession {
   readonly context: BrowserContext;
@@ -33,8 +34,8 @@ export async function withBenchmarkCheckout<T>(sha: string, use: (checkout: stri
   } finally { rmdirSync(directory); }
 }
 
-async function openBenchmarkBrowser({ workspace, origin, profileId, signal }: {
-  workspace: string; origin: string; profileId: string; signal: AbortSignal;
+async function openBenchmarkBrowser({ workspace, origin, profileId, signal, seeded }: {
+  workspace: string; origin: string; profileId: string; signal: AbortSignal; seeded: SeededSignin | undefined;
 }, acceptBrowser: (browser: OwnedBrowserProcess) => void): Promise<BenchBrowserSession> {
   const [{ createDashboardClient }, { operatorCredentials, resumeKey }, { DEFAULT_BROWSER_LAUNCHER }] = await Promise.all([
     import("../../src/dashboard/client/index.js"), import("../profiles/copy-signin.js"),
@@ -48,8 +49,7 @@ async function openBenchmarkBrowser({ workspace, origin, profileId, signal }: {
   } });
   const before = await client.readProfileSession();
   if (before.state !== "signed-out" || before.signUpRequired === true || before.logoutIncomplete === true) throw new Error("bench-browser-session-refused");
-  const { RELAY_EMAIL, RELAY_PASSWORD } = operatorCredentials();
-  const signedIn = await client.signInProfile({ email: RELAY_EMAIL, password: RELAY_PASSWORD });
+  const signedIn = await client.signInProfile(seeded ?? benchOperatorSignin(operatorCredentials()));
   if (signedIn.state !== "active" || signedIn.profileId !== profileId || signedIn.duoState !== "ready" || proof === undefined) {
     throw new Error("bench-browser-sign-in-refused");
   }
@@ -68,16 +68,29 @@ async function openBenchmarkBrowser({ workspace, origin, profileId, signal }: {
   return { context, page: context.pages()[0] ?? await context.newPage(), origin, signal };
 }
 
+function benchOperatorSignin({ RELAY_EMAIL, RELAY_PASSWORD }: { RELAY_EMAIL: string; RELAY_PASSWORD: string }): SeededSignin {
+  return { email: RELAY_EMAIL, password: RELAY_PASSWORD };
+}
+
+export function benchServeEnvironment(workspace: string, seeded: boolean): NodeJS.ProcessEnv {
+  const environment: NodeJS.ProcessEnv = { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: "development" };
+  if (seeded) {
+    delete environment[DISPOSABLE_PROFILE_WORKSPACE_ENV];
+    delete environment.LOCALAPPDATA;
+  } else environment[DISPOSABLE_PROFILE_WORKSPACE_ENV] = workspace;
+  return environment;
+}
+
 export async function withBenchBrowser<T>(input: {
   workspace: string; checkout: string; profileId: string; signal: AbortSignal; retainClone: () => void; probeSocket?: string;
-  serveEntry?: string; serveExecArgv?: readonly string[];
+  serveEntry?: string; serveExecArgv?: readonly string[]; seeded?: SeededSignin;
 }, use: (session: BenchBrowserSession) => Promise<T>): Promise<T> {
-  const { workspace, checkout, profileId, signal, retainClone, probeSocket, serveEntry = "idle-three-tab.ts", serveExecArgv = ["--import", "tsx"] } = input;
+  const { workspace, checkout, profileId, signal, retainClone, probeSocket, serveEntry = "idle-three-tab.ts", serveExecArgv = ["--import", "tsx"], seeded } = input;
   signal.throwIfAborted();
   const child = fork(isAbsolute(serveEntry) ? serveEntry : join(checkout, "scripts", "bench", serveEntry),
     ["--serve-clone", workspace, ...(probeSocket === undefined ? [] : [probeSocket])], {
       cwd: checkout, execArgv: [...serveExecArgv],
-      env: { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: "development", [DISPOSABLE_PROFILE_WORKSPACE_ENV]: workspace },
+      env: benchServeEnvironment(workspace, seeded !== undefined),
       stdio: ["ignore", "ignore", "inherit", "ipc"],
     });
   const stopped = new AbortController();
@@ -99,7 +112,7 @@ export async function withBenchBrowser<T>(input: {
   try {
     const port = await ready.promise;
     const origin = `http://127.0.0.1:${String(port)}`;
-    return await use(await openBenchmarkBrowser({ workspace, origin, profileId, signal: active }, owned => { browser = owned; }));
+    return await use(await openBenchmarkBrowser({ workspace, origin, profileId, signal: active, seeded }, owned => { browser = owned; }));
   } finally {
     startup.removeEventListener("abort", expire);
     await closeBenchBrowser({ child, closed, browser, retainClone });
