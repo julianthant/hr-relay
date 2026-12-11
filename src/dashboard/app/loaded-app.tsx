@@ -973,7 +973,7 @@ export function LoadedApp({
           storage={boot.storage}
         />
         {quitting && <Notice sticky tone="info" title="Relay quits after runs pause" />}
-        <ConnectionNotices streamDown={streamDown} dayFailed={dayResource.state === "failed"} lifecycleFailed={lifecycle.resource.state === "failed"} />
+        <ConnectionNotices frozenIso={boot.serverClock.now} streamDown={streamDown} dayFailed={dayResource.state === "failed"} lifecycleFailed={lifecycle.resource.state === "failed"} />
         {dayResource.state === "loaded" && stoppedWorkerToasts(dayResource.value, workflowLabelOf)
           .map(warning => <Notice key={warning.title} sticky tone={warning.tone} title={warning.title} />)}
 

@@ -1,8 +1,8 @@
 import { Notice } from "../ds/ui.js";
 import { useStreamNotice } from "../state/stream-notice.js";
 
-export function ConnectionNotices({ streamDown, dayFailed, lifecycleFailed }: { streamDown: boolean; dayFailed: boolean; lifecycleFailed: boolean }) {
-  const stream = useStreamNotice(streamDown);
+export function ConnectionNotices({ streamDown, dayFailed, lifecycleFailed, frozenIso }: { streamDown: boolean; dayFailed: boolean; lifecycleFailed: boolean; frozenIso: string }) {
+  const stream = useStreamNotice(streamDown, frozenIso);
   return (
     <>
       {!dayFailed && stream === "down" ? <Notice sticky tone="warning" title="Can't reach Relay" description="Reconnecting…" /> : null}
