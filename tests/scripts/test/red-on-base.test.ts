@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -68,6 +68,16 @@ describe("red-on-base plan", () => {
     const result = runCommand(root, base, head);
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual(expected);
+  });
+
+  it("collects a dot-prefixed path in the architecture project", () => {
+    const { root, write, commit } = fixture();
+    const base = commit();
+    const file = "tests/architecture/.cases/regression.test.ts";
+    write(file, redOnBaseCases.newCase);
+    const head = commit();
+
+    expect(planRedOnBase(root, base, head)).toEqual({ run: [{ file, cases: ["new file"] }], excluded: [], uncollected: [] });
   });
 
   it("lists a changed test file outside every project include as uncollected", () => {
@@ -322,6 +332,30 @@ describe("red-on-base workflow proof", () => {
     const result = runProof(repo.root);
     expect(result.status, result.stderr).toBe(1);
     expect(result.summary).toContain(`"${uncollectedFile}": not collected by any Vitest project`);
+  });
+
+  it("grades a case in a dot-prefixed directory", () => {
+    const repo = workflowFixture();
+    repo.write("tests/.hidden/dot.test.ts", 'import { expect, it } from "vitest"; it("dot case", () => expect(1).toBe(2));');
+    repo.commit();
+    const result = runProof(repo.root);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.summary).toContain('"dot case": failed');
+  });
+
+  it("never loads an unchanged file that shares the planned path as a prefix", () => {
+    const repo = workflowFixture();
+    const marker = join(repo.root, ".sibling-loaded");
+    repo.write(`${newFile}.extra.test.ts`, [
+      'import { writeFileSync } from "node:fs";',
+      `writeFileSync(${JSON.stringify(marker)}, "loaded");`,
+    ].join("\n"));
+    repo.git("update-ref", "refs/remotes/origin/development", repo.commit());
+    repo.write(newFile, 'import { expect, it } from "vitest"; it("planned", () => expect(1).toBe(2));');
+    repo.commit();
+    const result = runProof(repo.root);
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(marker)).toBe(false);
   });
 
   it("succeeds with an empty plan", () => {
