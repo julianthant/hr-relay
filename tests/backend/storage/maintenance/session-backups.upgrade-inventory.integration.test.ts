@@ -12,7 +12,7 @@ import { appendFileSync, readFileSync, readdirSync, writeFileSync } from "node:f
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
-async function retainedSessionBackup() {
+async function sessionBackupFixture() {
   const bound = await createBoundProfileFixture();
   const clock = manualClock(new Date("2026-11-16T09:00:00.000Z"));
   const database = AuthorityDatabase.open(bound.admission, { path: bound.path, busyTimeoutMs: 250, migrationOwner: "upgrade-inventory" },
@@ -24,12 +24,11 @@ async function retainedSessionBackup() {
   cleanups.push(async () => { await closeWriter(); database.close(); await bound.close(); });
   const directory = join(bound.stateRoot, "backups", "authority");
   const sessionBackups = createSessionBackups({ admission: bound.admission, database, clock, directory });
-  try { expect(await sessionBackups.check()).toBe("taken"); } finally { sessionBackups.requestCancellation(); await sessionBackups.awaitCancellation(); await closeWriter(); }
-  const names = readdirSync(directory).sort();
-  const backup = names.find(name => name.endsWith(".session.sqlite"));
-  expect(backup).toBeDefined();
-  expect(names).toEqual([backup, `${backup}.manifest.json`, ...backupLogPaths(String(backup))].sort());
-  database.close();
+  const finishBackup = async () => {
+    sessionBackups.requestCancellation();
+    await sessionBackups.awaitCancellation();
+    await closeWriter();
+  };
   const admit = async () => {
     const operation = bound.machine.machine.acquireOfflineMaintenance();
     operation.consume();
@@ -38,13 +37,34 @@ async function retainedSessionBackup() {
       owner.release();
     } finally { operation.release(); }
   };
+  return { bound, admit, database, directory, finishBackup, sessionBackups };
+}
+
+async function retainedSessionBackup() {
+  const { bound, admit, database, directory, finishBackup, sessionBackups } = await sessionBackupFixture();
+  try {
+    expect(await sessionBackups.check()).toBe("taken");
+  } finally { await finishBackup(); }
+  const names = readdirSync(directory).sort();
+  const backup = names.find(name => name.endsWith(".session.sqlite"));
+  expect(backup).toBeDefined();
+  expect(names).toEqual([backup, `${backup}.manifest.json`, ...backupLogPaths(String(backup))].sort());
+  database.close();
   const path = join(directory, String(backup));
   return { bound, admit, path, manifestPath: `${path}.manifest.json` };
 }
 
 describe("stopped upgrade admission with an in-session backup", () => {
   it("inventories a retained session backup", async () => {
-    const { admit } = await retainedSessionBackup();
+    const { admit, database, directory, finishBackup, sessionBackups } = await sessionBackupFixture();
+    try {
+      expect(await sessionBackups.check()).toBe("taken");
+    } finally { await finishBackup(); }
+    const names = readdirSync(directory).sort();
+    const backup = names.find(name => name.endsWith(".session.sqlite"));
+    expect(backup).toBeDefined();
+    expect(names).toEqual([backup, `${backup}.manifest.json`, ...backupLogPaths(String(backup))].sort());
+    database.close();
     await admit();
   });
 
