@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { TestCase, TestModule, TestRunResult, TestSpecification } from "vitest/node";
 import { z } from "zod";
 
@@ -19,6 +19,8 @@ type ProofPlan = {
   excluded: { file: string; reason: string }[];
 };
 type BaseStatus = ReturnType<TestCase["result"]>["state"];
+const phaseRecord = z.object({ ran: z.array(z.string()), failed: z.array(z.string()), concurrent: z.boolean() });
+const runnerFile = ".red-on-base-runner.ts";
 
 const reason = z.string().trim().min(1);
 const exceptionSchema = z.union([
@@ -90,11 +92,22 @@ function selectedSpecs(modules: TestModule[], files: Map<string, ProofFile>) {
   return { specs, byId };
 }
 
+function observedState(test: TestCase): BaseStatus {
+  const state = test.result().state;
+  if (state !== "failed") return state;
+  const parsed = phaseRecord.safeParse(test.meta().redOnBase);
+  if (!parsed.success) return "pending";
+  const phases = parsed.data;
+  if (phases.concurrent || !phases.ran.includes("callback") || phases.failed.includes("setup")) return "pending";
+  if (!phases.failed.includes("callback") && phases.failed.includes("teardown")) return "pending";
+  return state;
+}
+
 function recordResults(result: TestRunResult, byId: Map<string, ProofCase>, states: Map<ProofCase, BaseStatus[]>): void {
   const observed = new Map<string, BaseStatus>();
   for (const module of result.testModules) {
     for (const test of module.children.allTests()) {
-      observed.set(test.id, module.errors().length > 0 ? "pending" : test.result().state);
+      observed.set(test.id, module.errors().length > 0 ? "pending" : observedState(test));
     }
   }
   for (const [id, declaration] of byId) {
@@ -127,7 +140,7 @@ async function loadBaseVitest(baseRoot: string) {
 async function runCases(baseRoot: string, run: ProofFile[], states: Map<ProofCase, BaseStatus[]>): Promise<void> {
   const { createVitest } = await loadBaseVitest(baseRoot);
   const runner = await createVitest({ root: baseRoot, run: true, watch: false, includeTaskLocation: true,
-    maxWorkers: 3, reporters: [], update: false });
+    maxWorkers: 3, reporters: [], update: false, runner: join(baseRoot, runnerFile) });
   try {
     const files = new Map(run.map(file => [join(baseRoot, file.file), file]));
     const collected = await runner.collect([...files.keys()], { staticParse: false });
@@ -173,6 +186,7 @@ async function runOnBase(plan: ProofPlan, states: Map<ProofCase, BaseStatus[]>):
     plan.git("worktree", "add", "--detach", baseRoot, plan.before);
     added = true;
     prepareBase(plan, baseRoot);
+    copyFileSync(fileURLToPath(new URL("red-on-base-runner.ts", import.meta.url)), join(baseRoot, runnerFile));
     process.chdir(baseRoot);
     await runCases(baseRoot, plan.run, states);
   } finally {
