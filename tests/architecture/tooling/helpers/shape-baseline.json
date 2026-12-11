@@ -558,7 +558,6 @@
     "tests/dashboard/app/dashboard-app.assistant-reply-links.test.ts": 1,
     "tests/dashboard/app/dashboard-app.run-panel.test.ts": 2,
     "tests/dashboard/state/inbox-wiring-adapter.test.ts": 1,
-    "tests/dashboard/surfaces/run-detail/log-panel.test.ts": 1,
     "tests/dashboard/surfaces/run-detail/logs/log-sample.test.ts": 1,
     "tests/dashboard/surfaces/sessions/session-panel.feedback.test.ts": 1,
     "tests/dashboard/surfaces/shell/onboarding-model.reenrol.test.ts": 1,
