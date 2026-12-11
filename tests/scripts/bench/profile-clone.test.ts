@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -87,6 +87,23 @@ it("reclaims only dead run owners and reports missing or malformed owner records
   });
   expect(existsSync(`${dead}.owner.json`)).toBe(false);
   for (const path of [missing, malformed]) expect(stderr).toHaveBeenCalledWith(expect.stringContaining(path));
+});
+
+it("keeps a run that its owner retains just before dying during a sweep", async () => {
+  using scratch = temporaryBenchRoot();
+  const deadPid = exitedPid();
+  const workspace = join(scratch.path, "relay-bench-run-retained-during-sweep");
+  mkdirSync(workspace);
+  writeFileSync(`${workspace}.owner.json`, JSON.stringify({ pid: deadPid }));
+  const kill = process.kill.bind(process);
+  vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+    if (pid === deadPid) renameSync(`${workspace}.owner.json`, `${workspace}.retained.json`);
+    return kill(pid, signal);
+  });
+  await withBenchProfileClone("development", async () => {
+    expect(existsSync(workspace)).toBe(true);
+    expect(existsSync(`${workspace}.retained.json`)).toBe(true);
+  });
 });
 
 it.each(["requested", "unproved source closure"] as const)("keeps a durable clone and prints the release command for %s", async reason => {
