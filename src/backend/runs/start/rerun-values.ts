@@ -39,12 +39,10 @@ export interface RerunValuesDependencies {
     outcome?: "done" | "failed" | "cancelled" | "discarded" | "skipped" | "interrupted" | "superseded";
   }>[];
 }
-
 class SourceRefused extends Error {
   constructor(readonly code: RerunValuesRefusalCode) { super(`RERUN_VALUES_${code}`); }
 }
 function refuse(code: RerunValuesRefusalCode): never { throw new SourceRefused(code); }
-
 function atPath(value: JsonValue, path: string): JsonValue | undefined {
   let current = value;
   for (const key of path.split(".")) {
@@ -56,7 +54,6 @@ function atPath(value: JsonValue, path: string): JsonValue | undefined {
   }
   return current;
 }
-
 function validateCheckpoint(checkpoint: RunCheckpointRecord, node: RuntimeFlowNode, schemaReader?: EvidenceSchemaReader): void {
   const schema = node.kind === "task" ? node.uses.output : node.kind === "transaction" ? TransactionOutcomeSchema : undefined;
   if (schema === undefined || (schemaReader?.({ kind: "task-output", id: checkpointRecordKey(checkpoint) }, checkpoint, checkpoint.output.schemaHash, deriveSchemaHash(schema, "output")) ?? checkpoint.output.schemaHash) !== deriveSchemaHash(schema, "output")
@@ -66,7 +63,6 @@ function validateCheckpoint(checkpoint: RunCheckpointRecord, node: RuntimeFlowNo
     catch { refuse("source-invalid"); }
   }
 }
-
 function containsProtected(value: JsonValue, privateValues: readonly string[]): boolean {
   if (typeof value === "string") return privateValues.some((secret) => value.includes(secret));
   if (value === null || typeof value !== "object") return false;
@@ -75,23 +71,28 @@ function containsProtected(value: JsonValue, privateValues: readonly string[]): 
 
 type NodeFact = RerunValuesSnapshot["steps"][number]["nodes"][number];
 type StepFact = RerunValuesSnapshot["steps"][number];
+type Execution = ReturnType<NonNullable<RerunValuesDependencies["executions"]>>[number];
 const ADVANCE = { unfinished: 0, failed: 1, completed: 2 } as const;
+
+function uncheckpointedFact(node: RuntimeFlowNode, run: RunRecord, observed: Execution | undefined): NodeFact {
+  return node.kind === "task" && run.lifecycle.state === "terminal" && run.lifecycle.outcome === "interrupted"
+    && observed?.outcome === "done" && observed.attempt === run.envelope.attempt
+    ? { nodeId: node.id, state: "completed", reason: "completed-execution" }
+    : { nodeId: node.id, state: "unfinished", reason: "not-recorded" };
+}
 function advance(fact: NodeFact): number {
   if (fact.reason === "step-omitted" || fact.reason === "operator-asserted") return 1.5;
   return fact.reason === "condition-skipped" ? 0.5 : ADVANCE[fact.state];
 }
-
 function omissionFact(descriptor: AnyWorkflowDescriptor, run: RunRecord, node: RuntimeFlowNode, checkpoint: RunCheckpointRecord | undefined): NodeFact | undefined {
   if (checkpoint?.assertion !== undefined) return { nodeId: node.id, state: "unfinished", reason: "operator-asserted" };
   const omitted = run.envelope.stepOmissions?.some(({ workflow, step }) => workflow === undefined
     && descriptor.stepOmissions.find((spec) => spec.step === step)?.skips?.includes(String(node.id)) === true);
   return omitted === true ? { nodeId: node.id, state: "unfinished", reason: "step-omitted" } : undefined;
 }
-
 function childWorkflows(descriptor: AnyWorkflowDescriptor): readonly string[] {
   return [...new Set(descriptor.startRows.flatMap(({ members }) => members.flatMap(({ workflow }) => workflow === undefined ? [] : [workflow])))];
 }
-
 function delegationSettled(repositories: AuthorityDatabase["authority"], runId: string, node: RuntimeFlowNode): boolean {
   if (node.kind !== "child-run") return false;
   try {
@@ -104,7 +105,6 @@ function delegationSettled(repositories: AuthorityDatabase["authority"], runId: 
     return delegationJoin(repositories.dependencies.evidence(runId, String(node.id)), node.target.result) === "satisfied";
   } catch { refuse("source-invalid"); }
 }
-
 function delegationJoin(...args: Parameters<typeof resolveDelegationEvidenceOutput>): "satisfied" | "unsatisfied" {
   try {
     resolveDelegationEvidenceOutput(...args);
@@ -301,7 +301,7 @@ export function readRerunValues(deps: RerunValuesDependencies, input: unknown): 
         } else if (checkpoint !== undefined) fact = { nodeId: node.id, state: "completed", reason: "checkpoint" };
         else if (gates.some(({ gateId }) => String(gateId) === String(node.id))) fact = { nodeId: node.id, state: "completed", reason: "gate-result" };
         else if (!older && delegationSettled(repositories, request.runId, node)) fact = { nodeId: node.id, state: "completed", reason: "delegation-settled" };
-        else fact = { nodeId: node.id, state: "unfinished", reason: "not-recorded" };
+        else fact = uncheckpointedFact(node, run, observed);
         facts.set(node.id, fact);
       }
       const transactions: RerunValuesSnapshot["transactions"] = [];
