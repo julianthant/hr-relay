@@ -69,7 +69,8 @@ it.each([
   const script = gate.match(/^ {8}run: \|\n((?: {10}[^\n]*\n)+)/mu)?.[1];
   assert.ok(script, "Missing Development proof command");
   const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", `node() { return 0; }\n${script}`], {
-    env: { ...process.env, CHECKS_RESULT: "success", PACKAGE_PATHS_RESULT: paths, PACKAGE_CHANGED: changed, MAC_PACKAGE_RESULT: mac,
+    env: { ...process.env, CHECKS_RESULT: "success", RESULTS: '{"red-on-base":{"result":"success"}}',
+      PACKAGE_PATHS_RESULT: paths, PACKAGE_CHANGED: changed, MAC_PACKAGE_RESULT: mac,
       MAC_UPDATE_PAIR_RESULT: pair },
     encoding: "utf8",
   });

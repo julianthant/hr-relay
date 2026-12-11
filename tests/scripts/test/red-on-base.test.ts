@@ -1,10 +1,11 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { planRedOnBase } from "../../../scripts/test/red-on-base.js";
+import { job, workflowSources } from "../../support/helpers/scripts/workflow-steps.js";
 import { redOnBaseCases } from "../../support/fixtures/red-on-base-cases.js";
 
 const roots: string[] = [];
@@ -20,16 +21,19 @@ function fixture() {
   const root = mkdtempSync(join(tmpdir(), "red-on-base-"));
   roots.push(root);
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
-  git("init", "--quiet");
+  git("init", "--quiet", "--initial-branch=development");
+  git("config", "user.name", "Fixture");
+  git("config", "user.email", "fixture@example.test");
+  git("config", "commit.gpgsign", "false");
   function write(file: string, source: string): void {
     const path = join(root, file);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, source);
   }
-  function commit(): string {
+  function commit(trailer?: string): string {
     git("add", ".");
-    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c",
-      "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "fixture");
+    git("commit", "--quiet", "--allow-empty", "-m", "fixture",
+      ...(trailer === undefined ? [] : ["--trailer", `Red-On-Base-Exception: ${trailer}`]));
     return git("rev-parse", "HEAD");
   }
   return { root, git, write, commit };
@@ -133,5 +137,87 @@ describe("red-on-base plan", () => {
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain("RedOnBaseParseError");
     expect(result.stderr).toContain(newFile);
+  });
+});
+
+
+function workflowFixture() {
+  const repo = fixture();
+  repo.write("value.ts", "export const value = 1;\n");
+  repo.write(changedFile, 'import { it } from "vitest"; it("unchanged", () => { throw Error("must stay unrun"); });');
+  const base = repo.commit();
+  repo.git("update-ref", "refs/remotes/origin/development", base);
+  repo.git("checkout", "-b", "task/fixture");
+  symlinkSync(fileURLToPath(new URL("../../../node_modules", import.meta.url)), join(repo.root, "node_modules"));
+  return { ...repo, base };
+}
+
+function runProof(root: string) {
+  const workflow = job(workflowSources.checks, "red-on-base");
+  const step = workflow.match(/^ {8}run: (node --import tsx scripts\/test\/red-on-base\.ts --prove)$/mu)?.[1];
+  if (!step) throw new Error("Missing red-on-base proof step");
+  const summary = join(root, ".summary");
+  const result = spawnSync("bash", ["-eo", "pipefail", "-c", step.replace(
+    "node --import tsx scripts/test/red-on-base.ts", '"$PROOF_NODE" --import "$PROOF_TSX" "$PROOF_COMMAND"',
+  )], {
+    cwd: root, encoding: "utf8",
+    env: { ...process.env, PROOF_NODE: process.execPath, PROOF_TSX: import.meta.resolve("tsx"), PROOF_COMMAND: command,
+      GITHUB_STEP_SUMMARY: summary, RUNNER_TEMP: root },
+  });
+  return { status: result.status, stderr: result.stderr, summary: readFileSync(summary, "utf8") };
+}
+
+describe("red-on-base workflow proof", () => {
+  it.each([true, false])("grades the overlaid test against the base (passing=%s)", (pass) => {
+    const repo = workflowFixture();
+    repo.write("value.ts", "export const value = 2;\n");
+    repo.write(changedFile, [
+      'import { expect, it } from "vitest";',
+      'import { value } from "../value.js";',
+      `it("unchanged", () => { throw Error("must stay unrun"); }); it("regression", () => expect(value).toBe(${pass ? 1 : 2}));`,
+    ].join("\n"));
+    repo.commit();
+    const result = runProof(repo.root);
+    expect(result.status, result.stderr).toBe(pass ? 1 : 0);
+    expect(result.summary).toContain(changedFile);
+    expect(result.summary).toContain("regression");
+    expect(result.summary).toContain(pass ? "passed" : "failed");
+    expect(result.summary).not.toContain("unchanged");
+  });
+
+  it("finds a case exception in a branch commit when HEAD is a development merge", () => {
+    const repo = workflowFixture();
+    repo.write(newFile, 'import { expect, it } from "vitest"; it("already green", () => expect(1).toBe(1));');
+    repo.commit(JSON.stringify({ file: newFile, case: "already green", reason: "test-only move" }));
+    repo.git("checkout", "development");
+    const development = repo.commit();
+    repo.git("update-ref", "refs/remotes/origin/development", development);
+    repo.git("checkout", "task/fixture");
+    repo.git("merge", "--no-edit", development);
+    expect(repo.git("rev-parse", "HEAD^2")).toBe(development);
+    const result = runProof(repo.root);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.summary).toContain(newFile);
+    expect(result.summary).toContain("already green");
+    expect(result.summary).toContain("test-only move");
+  });
+
+  it("succeeds with an empty plan", () => {
+    const repo = workflowFixture();
+    const result = runProof(repo.root);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.summary).toContain("No runnable cases");
+  });
+
+  it.each([
+    { trailer: '{"all":true,"reason":123}', error: "Malformed" },
+    { trailer: '{"file":"tests/typo.test.ts","case":"typo","reason":"move"}', error: "matches no listed case" },
+  ])("rejects an invalid or stale trailer with $error", ({ trailer, error }) => {
+    const repo = workflowFixture();
+    const sha = repo.commit(trailer);
+    const result = runProof(repo.root);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(error);
+    expect(result.stderr).toContain(sha);
   });
 });

@@ -27,6 +27,20 @@ describe("development task push", () => {
     expect(job(checks, "changes")).not.toContain("names:check");
   });
 
+  it("runs the red-on-base proof only on fast task pushes on Ubuntu", () => {
+    const proof = job(checks, "red-on-base");
+    const condition = proof.match(/^ {4}if: (.+)$/mu)?.[1];
+    assert.ok(condition);
+    expect(proof).toContain("runs-on: ubuntu-latest");
+    const taskPush = { ref_name: taskBranch, event_name: "push" };
+    expect(expression(condition, {}, taskPush, "fast")).toBe(true);
+    for (const kind of ["full", "feasibility", "portable", "release"]) {
+      expect(expression(condition, {}, taskPush, kind)).toBe(false);
+    }
+    expect(expression(condition, {}, { ...taskPush, event_name: "pull_request" }, "fast")).toBe(false);
+    expect(expression(condition, {}, { ...taskPush, ref_name: "development" }, "fast")).toBe(false);
+  });
+
   it("scopes cancellation to newer pushes to the same task branch", () => {
     const header = development.split("\njobs:\n")[0];
     expect(header).toContain("group: ci-${{ github.workflow }}-${{ github.ref }}");
@@ -86,7 +100,7 @@ describe("development task push", () => {
     const skipped = { result: "skipped" };
     for (const plan of [planFor("fast"), planFor("fast", { draft: true }),
       selectUsingAdapter("fast", "push", { head: taskBranch }, { ...filters, smoke: "true" })]) {
-      const positive = { ...portableResults, lint: plan.lint ? portableResults.lint : skipped,
+      const positive = { ...portableResults, "red-on-base": { result: "success" }, lint: plan.lint ? portableResults.lint : skipped,
         integration: skipped, architecture: skipped, macos: skipped, "unit-proofs": skipped,
         unit: skipped, perf: skipped, smoke: plan.smoke ? portableResults.smoke : skipped };
       const run = (result: string, outcomes: Record<string, { result: string }>) => summary(workflow, resultJob, plan, {
@@ -97,6 +111,14 @@ describe("development task push", () => {
       for (const result of ["failure", "cancelled"]) {
         expect(run(result, positive)).toBe("failure");
         expect(run("success", { ...positive, ubuntu: { result } })).toBe("failure");
+      }
+      if (resultJob === "development") {
+        for (const result of ["failure", "cancelled", "skipped"]) {
+          expect(run("success", { ...positive, "red-on-base": { result } })).toBe("failure");
+        }
+        const missingProof: Record<string, { result: string }> = { ...positive };
+        delete missingProof["red-on-base"];
+        expect(run("success", missingProof)).toBe("failure");
       }
       if (plan.smoke) {
         expect(run("success", { ...positive, smoke: { result: "failure" } })).toBe("failure");
@@ -247,7 +269,7 @@ describe("separate event and admitted proof workflows", () => {
     expect(checks.split("\njobs:\n")[0]).toContain("value: ${{ toJSON(jobs) }}");
     expect(jobNames(staging)).toEqual(["names", "checks", "full-proof", "staging"]);
     expect(jobNames(production)).toEqual(["checks", "codeql", "dependencies", "full-proof", "production"]);
-    expect(jobNames(checks)).toEqual(["changes", "lint", "static", "privacy", "ubuntu", "macos", "coverage", "unit-proofs", "integration", "architecture", "perf", "smoke", "unit"]);
+    expect(jobNames(checks)).toEqual(["changes", "lint", "static", "privacy", "red-on-base", "ubuntu", "macos", "coverage", "unit-proofs", "integration", "architecture", "perf", "smoke", "unit"]);
     expect(job(checks, "lint")).toContain("run: npm run lint");
     expect(job(checks, "lint")).toContain("working-directory: fast-duo");
     expect(job(checks, "lint")).toContain("if: ${{ fromJSON(needs.changes.outputs.plan).lint }}");
