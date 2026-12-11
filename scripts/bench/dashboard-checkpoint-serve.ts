@@ -8,6 +8,7 @@ import { z } from "zod";
 import { BACKEND_BUNDLE } from "../../src/backend/app/host/backend-entry.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { createHeapProbe, HeapBreakdownSchema } from "./dashboard-checkpoint-heap.js";
+import { bindSeededWorkspace, isSeededStoreWorkspace } from "./seeded-store-binding.js";
 
 const CHECKPOINT_STALL_MS = 50;
 export const CHECKPOINT_PROBE_FILE = "probe.json";
@@ -15,6 +16,7 @@ export const CHECKPOINT_PROFILE_FILE = "backend.cpuprofile";
 export const CHECKPOINT_LANE_PROFILE = /^lane-([a-z]+)-\d+\.cpuprofile$/u;
 const LaneReplySchema = z.object({ id: z.int(), result: z.object({ profile: z.unknown() }).optional() });
 export const CHECKPOINT_FINISHER_FILE = "finisher.json";
+export const CHECKPOINT_FINISHER_PID_FILE = "finisher.pid";
 export const CHECKPOINT_FINISHER_PROFILE_FILE = "finisher.cpuprofile";
 export const CHECKPOINT_SERVE_ENTRY = "dashboard-checkpoint-serve";
 export const CHECKPOINT_FINISHER_ENTRY = "dashboard-checkpoint-finish";
@@ -212,6 +214,7 @@ if (entryPath !== undefined && (BACKEND_BUNDLE ? basename(entryPath) === `${CHEC
   try {
     const [, workspace, directory] = z.tuple([z.literal("--serve-clone"), z.string(), z.string()]).parse(process.argv.slice(2));
     startCheckpointProbe(directory);
+    if (isSeededStoreWorkspace(workspace)) await bindSeededWorkspace(workspace);
     const [{ serveCloneDashboard }, { detachedShutdownBackup }, { workerBootstrapEnvironment }, { currentBuildId, PARENT_BUILD_ID_ENV }] = await Promise.all([import("./clone-dashboard.js"),
       import("../../src/backend/app/composition/shutdown-backup.js"), import("../../src/models/config/secrets.js"), import("../../src/backend/runtime/build-id.js")]);
     const environment = { ...workerBootstrapEnvironment(), [PARENT_BUILD_ID_ENV]: currentBuildId() };
