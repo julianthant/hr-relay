@@ -40,7 +40,6 @@ it.each(["matching", "different", "unavailable"] as const)("verifies a shutdown 
   fixture.admission.release();
   fixture.machine.release();
   const sql = vi.spyOn(DatabaseSync.prototype, "prepare");
-  const serialize = DatabaseSync.prototype.serialize;
   const images = vi.spyOn(DatabaseSync.prototype, "serialize");
   const checks = () => sql.mock.calls.filter(([query]) => query === "PRAGMA quick_check(1)").length;
   const scans = () => sql.mock.calls.filter(([query]) => query === "SELECT * FROM command_audits ORDER BY id").length;
@@ -48,12 +47,10 @@ it.each(["matching", "different", "unavailable"] as const)("verifies a shutdown 
   const backup = shutdownBackupAfterProbe(async (...args) => {
     source = [checks(), scans()];
     await profileBrowserClosure.probeClosed(...args);
-    if (digest !== "matching") images.mockImplementationOnce(function (this: DatabaseSync) {
+    if (digest !== "matching") images.mockImplementationOnce(() => {
       faultObserved = true;
       if (digest === "unavailable") throw new Error("fixture-image-unavailable");
-      const image = serialize.call(this);
-      image[100] = (image[100] ?? 0) ^ 1;
-      return image;
+      return Buffer.alloc(128);
     });
   });
   try {
