@@ -299,8 +299,12 @@ On `task/**` pushes, the fast plan's `red-on-base` job takes the merge base with
 `origin/development`, overlays only the listed test files from the pushed tree and runs the
 listed declarations with Vitest on Ubuntu. A parameterized declaration must fail for every
 collected row. A passing, skipped or missing result fails the job unless an exception covers it.
-A failed case counts only when its callback ran and failed: a failing `beforeEach`, or a teardown
-error after a passing callback, is not proof.
+A case is red when Vitest records it as failed and no `beforeEach` or `afterEach` hook state is
+`fail` or unfinished. A failed hook is not proof, even when the callback also fails, and the summary
+names the hook (`hook-failed (afterEach)`). A listed file that cannot import or collect on the base
+counts every listed case in it as red with `collect-failed` and the first error line. No trailer is
+needed for that case. A pending or skipped case (`.skip`, `.todo`, a filtered title) fails the job
+with its reason.
 The job summary records results and exclusions. An empty plan succeeds.
 
 Record one Git trailer for each exception. Match the file and case title exactly as the planner

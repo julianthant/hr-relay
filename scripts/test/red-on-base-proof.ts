@@ -1,12 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { TestCase, TestModule, TestRunResult, TestSpecification } from "vitest/node";
 import { z } from "zod";
-import { configFile, configSource, phaseKey, runnerFile, runnerSource } from "./red-on-base-runner-source.js";
 
 export type ProofCase = { title: string; start: number; end: number };
 export type ProofFile = { file: string; lines: readonly number[]; cases: ProofCase[] };
@@ -19,7 +18,9 @@ type ProofPlan = {
   run: ProofFile[];
   excluded: { file: string; reason: string }[];
 };
-type BaseStatus = ReturnType<TestCase["result"]>["state"];
+type BaseOutcome = string;
+const hookStates = z.object({ result: z.object({ hooks: z.record(z.string(), z.string()).optional() }).optional() });
+const gradedHooks = ["beforeEach", "afterEach"] as const;
 
 const reason = z.string().trim().min(1);
 const exceptionSchema = z.union([
@@ -91,24 +92,23 @@ function selectedSpecs(modules: TestModule[], files: Map<string, ProofFile>) {
   return { specs, byId };
 }
 
-function observedState(test: TestCase): BaseStatus {
-  const { state, errors } = test.result();
-  if (state !== "failed") {
-    if (state !== "passed") process.stderr.write(`${JSON.stringify({ case: test.fullName, state })}\n`);
-    return state;
-  }
-  if (errors?.some(error => Reflect.get(error, phaseKey) === "callback")) return state;
-  const phases = (errors ?? []).map(error => String(Reflect.get(error, phaseKey)));
-  process.stderr.write(`${JSON.stringify({ case: test.fullName, reason: "no callback failure", phases,
-    errors: errors?.map(error => error.message) })}\n`);
-  return "pending";
+function observedState(test: TestCase): BaseOutcome {
+  const { state } = test.result();
+  if (state !== "failed") return state;
+  const hooks = hookStates.parse(Reflect.get(test, "task")).result?.hooks ?? {};
+  const broken = gradedHooks.filter(hook => hooks[hook] !== undefined && hooks[hook] !== "pass");
+  return broken.length > 0 ? `hook-failed (${broken.join(", ")})` : state;
 }
 
-function recordResults(result: TestRunResult, byId: Map<string, ProofCase>, states: Map<ProofCase, BaseStatus[]>): void {
-  const observed = new Map<string, BaseStatus>();
+function firstLine(message: string): string {
+  return message.split("\n")[0].trim();
+}
+
+function recordResults(result: TestRunResult, byId: Map<string, ProofCase>, states: Map<ProofCase, BaseOutcome[]>): void {
+  const observed = new Map<string, BaseOutcome>();
   for (const module of result.testModules) {
     for (const test of module.children.allTests()) {
-      observed.set(test.id, module.errors().length > 0 ? "pending" : observedState(test));
+      observed.set(test.id, module.errors().length > 0 ? `module-error: ${firstLine(module.errors()[0].message)}` : observedState(test));
     }
   }
   for (const [id, declaration] of byId) {
@@ -139,17 +139,20 @@ async function loadBaseVitest(baseRoot: string) {
   }
 }
 
-async function runCases(baseRoot: string, run: ProofFile[], states: Map<ProofCase, BaseStatus[]>): Promise<void> {
+async function runCases(baseRoot: string, run: ProofFile[], states: Map<ProofCase, BaseOutcome[]>): Promise<void> {
   const { createVitest } = await loadBaseVitest(baseRoot);
   const runner = await createVitest({ root: baseRoot, run: true, watch: false, includeTaskLocation: true,
-    maxWorkers: 3, reporters: [], update: false, config: join(baseRoot, configFile) });
+    maxWorkers: 3, reporters: [], update: false });
   try {
     const files = new Map(run.map(file => [join(baseRoot, file.file), file]));
     const collected = await runner.collect([...files.keys()], { staticParse: false });
-    const { specs, byId } = selectedSpecs(collected.testModules, files);
+    const { specs, byId } = selectedSpecs(collected.testModules.filter(module => module.errors().length === 0), files);
     requireNoUnhandledErrors(collected);
     for (const module of collected.testModules) {
-      for (const error of module.errors()) process.stderr.write(`${relative(baseRoot, module.moduleId)}: ${error.message}\n`);
+      const file = files.get(module.moduleId);
+      if (!file || module.errors().length === 0) continue;
+      const outcome = `collect-failed: ${firstLine(module.errors()[0].message)}`;
+      for (const test of file.cases) states.set(test, [...(states.get(test) ?? []), outcome]);
     }
     if (specs.length > 0) recordResults(await runner.runTestSpecifications(specs), byId, states);
   } finally {
@@ -157,7 +160,11 @@ async function runCases(baseRoot: string, run: ProofFile[], states: Map<ProofCas
   }
 }
 
-function report(plan: ProofPlan, exceptions: Map<ProofCase, string>, results: Map<ProofCase, BaseStatus[]>): number {
+function isRed(outcome: BaseOutcome): boolean {
+  return outcome === "failed" || outcome.startsWith("collect-failed");
+}
+
+function report(plan: ProofPlan, exceptions: Map<ProofCase, string>, results: Map<ProofCase, BaseOutcome[]>): number {
   let failures = 0;
   const lines = [`## Red-on-base proof\n\nBase: ${plan.before}\n\n~~~text`];
   for (const { file, cases } of plan.run) {
@@ -167,7 +174,7 @@ function report(plan: ProofPlan, exceptions: Map<ProofCase, string>, results: Ma
       const label = `${JSON.stringify(file)} · ${JSON.stringify(test.title)}`;
       const outcome = statuses.join(", ") || "not run";
       lines.push(`${label}: ${outcome}${exception ? `; exception: ${JSON.stringify(exception)}` : ""}`);
-      if (!exception && (statuses.length === 0 || statuses.some(status => status !== "failed"))) {
+      if (!exception && (statuses.length === 0 || statuses.some(status => !isRed(status)))) {
         failures++;
         process.stderr.write(`Red-on-base requires a failing base result for ${label}, got ${outcome}.\n`);
       }
@@ -180,7 +187,7 @@ function report(plan: ProofPlan, exceptions: Map<ProofCase, string>, results: Ma
   return failures > 0 ? 1 : 0;
 }
 
-async function runOnBase(plan: ProofPlan, states: Map<ProofCase, BaseStatus[]>): Promise<void> {
+async function runOnBase(plan: ProofPlan, states: Map<ProofCase, BaseOutcome[]>): Promise<void> {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "red-on-base-")));
   const baseRoot = join(directory, "tree");
   let added = false;
@@ -188,8 +195,6 @@ async function runOnBase(plan: ProofPlan, states: Map<ProofCase, BaseStatus[]>):
     plan.git("worktree", "add", "--detach", baseRoot, plan.before);
     added = true;
     prepareBase(plan, baseRoot);
-    writeFileSync(join(baseRoot, runnerFile), runnerSource);
-    writeFileSync(join(baseRoot, configFile), configSource(join(baseRoot, runnerFile)));
     process.chdir(baseRoot);
     await runCases(baseRoot, plan.run, states);
   } finally {
@@ -200,7 +205,7 @@ async function runOnBase(plan: ProofPlan, states: Map<ProofCase, BaseStatus[]>):
 }
 
 export async function proveRedOnBase(plan: ProofPlan): Promise<number> {
-  const states = new Map<ProofCase, BaseStatus[]>();
+  const states = new Map<ProofCase, BaseOutcome[]>();
   let exceptions = new Map<ProofCase, string>();
   let exitCode: number;
   try {
