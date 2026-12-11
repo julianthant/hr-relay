@@ -9,6 +9,7 @@ import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-rec
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { importIsolatedProfileData } from "../../../../src/backend/storage/maintenance/isolated-library-import.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import * as historyLanes from "../../../../src/backend/storage/sqlite/authority-database/history-lanes.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { createDashboardStreamHub } from "../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
@@ -16,6 +17,7 @@ import { ConfigSnapshotIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { DESCRIPTOR_SET_HASH, runRecordOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
+import { runCloseInterleavings } from "../../../support/helpers/interleaving-harness.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { createBackupFixtures } from "../../../support/helpers/storage/backup-fixtures.js";
 
@@ -202,14 +204,36 @@ it("refuses a corrupt authority through the observed history reader open", async
 
 it("closes the observed history reader when the owner closes during its open", async () => {
   const { copy } = await importedCopy();
-  const owner = openOwner(copy);
-  const exec = vi.spyOn(DatabaseSync.prototype, "exec"), sql = vi.spyOn(DatabaseSync.prototype, "prepare");
-  try {
-    const preparing = owner.history.prepareDashboardHistory();
-    owner.close();
-    await expect(preparing).rejects.toThrow();
-    const handles = new Set([...exec.mock.contexts, ...sql.mock.contexts].filter(handle => handle instanceof DatabaseSync));
-    expect(handles.size).toBeGreaterThan(0);
-    expect([...handles].filter(handle => handle.isOpen)).toEqual([]);
-  } finally { exec.mockRestore(); sql.mockRestore(); }
+  await runCloseInterleavings(hold => {
+    const bind = historyLanes.bindHistoryLaneConnection;
+    const binding = vi.spyOn(historyLanes, "bindHistoryLaneConnection").mockImplementation(session => {
+      const connection = bind(session);
+      const openReader = connection.openObservedReader.bind(connection);
+      vi.spyOn(connection, "openObservedReader").mockImplementation(hold("openObservedReader", openReader));
+      return connection;
+    });
+    const owner = (() => { try { return openOwner(copy); } finally { binding.mockRestore(); } })();
+    const exec = vi.spyOn(DatabaseSync.prototype, "exec"), sql = vi.spyOn(DatabaseSync.prototype, "prepare");
+    const handles = () => new Set([...exec.mock.contexts, ...sql.mock.contexts].filter(handle => handle instanceof DatabaseSync));
+    return {
+      open: () => owner.history.prepareDashboardHistory(),
+      close: () => owner.close(),
+      stillHeld(result) {
+        const observed = handles();
+        const open = [...observed].filter(handle => handle.isOpen);
+        if (open.length > 0) return open.map(() => "history SQLite handle");
+        expect(result.status).toBe("rejected");
+        expect(result).toMatchObject({ status: "rejected", reason: expect.any(Error) });
+        expect(observed.size).toBeGreaterThan(0);
+        expect(open).toEqual([]);
+        return [];
+      },
+      dispose() {
+        try {
+          owner.close();
+          for (const handle of handles()) if (handle.isOpen) handle.close();
+        } finally { exec.mockRestore(); sql.mockRestore(); }
+      },
+    };
+  });
 });

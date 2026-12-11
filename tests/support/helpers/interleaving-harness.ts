@@ -11,7 +11,7 @@ type Scenario<Result> = {
   dispose(): void | Promise<void>;
 };
 
-type CreateScenario<Result> = (hold: HoldDependency) => Scenario<Result>;
+type CreateScenario<Result> = (hold: HoldDependency) => Scenario<Result> | Promise<Scenario<Result>>;
 
 function recordSteps(target?: number) {
   const calls: string[] = [];
@@ -32,7 +32,7 @@ function recordSteps(target?: number) {
 
 async function discoverSteps<Result>(create: CreateScenario<Result>): Promise<string[]> {
   const steps = recordSteps();
-  const scenario = create(steps.hold);
+  const scenario = await create(steps.hold);
   try {
     await scenario.open();
     if (steps.calls.length === 0) throw new Error("open reached no async dependencies");
@@ -42,7 +42,7 @@ async function discoverSteps<Result>(create: CreateScenario<Result>): Promise<st
 
 async function closeAtStep<Result>(create: CreateScenario<Result>, index: number, name: string): Promise<void> {
   const steps = recordSteps(index);
-  const scenario = create(steps.hold);
+  const scenario = await create(steps.hold);
   const label = `step ${index} (${name})`;
   try {
     const opening = Promise.resolve().then(() => scenario.open());

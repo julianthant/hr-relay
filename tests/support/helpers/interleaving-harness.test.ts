@@ -4,7 +4,7 @@ import { runCloseInterleavings } from "./interleaving-harness.js";
 it("reports the first dependency where close misses a resource held by an in-flight open", async () => {
   await expect(runCloseInterleavings(hold => {
     let held = false, opened = false;
-    const acquire = hold("acquire handle", async () => { held = true; });
+    const acquire = hold("acquire handle", () => { held = true; return Promise.resolve(); });
     return {
       async open() { await acquire(); opened = true; },
       close() { if (opened) held = false; },
@@ -19,7 +19,7 @@ it("closes at every call, including repeated calls to a dependency, when close w
   await runCloseInterleavings(hold => {
     const handles = new Set<number>();
     let opening: Promise<void> | undefined;
-    const acquire = hold("acquire handle", async (id: number) => { handles.add(id); });
+    const acquire = hold("acquire handle", (id: number) => { handles.add(id); return Promise.resolve(); });
     return {
       open() {
         opening = (async () => {
@@ -43,7 +43,7 @@ it("closes at every call, including repeated calls to a dependency, when close w
 
 it("fails if an open exercises none of the wrapped dependencies", async () => {
   await expect(runCloseInterleavings(() => ({
-    open: async () => {},
+    open: () => Promise.resolve(),
     close() {},
     stillHeld: () => [],
     dispose() {},
