@@ -143,7 +143,7 @@ export function createShutdownBackupLaunch({ withStoppedMachineStorage, isStartu
           const processLockRoot = join(workspace, rebuildRuntimeIsolation.processLockRoot);
           await AuthorityDatabase.stopped.withUpgradeInspections(() => withReusableReadonlyAuthoritySnapshots(() =>
             backupStoppedPerson({ admission, operation, clock, processLockRoot, browserClosure: profileBrowserClosure,
-              receipt: { machine, profileId: row.profileId, build: startupBuild() } })));
+              receipt: { machine, profileId: row.profileId, build: startupBuild() } })), join(admission.stateRoot, "state.db"));
           verified.add(row.profileId);
         }
         return verified;
