@@ -1,8 +1,8 @@
+// @vitest-environment jsdom
 import { DashboardClientError } from "../../../../src/dashboard/client/errors.js";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { operatorFailureSentence } from "../../../../src/models/failures/error-catalog.js";
 import { OnboardingSetup } from "../../../../src/dashboard/surfaces/shell/onboarding-setup.js";
-// @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";

@@ -1,5 +1,5 @@
-import { vi } from "vitest";
 // @vitest-environment jsdom
+import { vi } from "vitest";
 import assert_m0 from 'node:assert/strict';
 import { afterEach as afterEach_m0,beforeEach as beforeEach_m0,describe as describe_m0,it as it_m0 } from 'vitest';
 import { parseRoute as parseRoute_m0,routeToSearch as routeToSearch_m0 } from '../../../../src/dashboard/app/navigation/url-state.js';
@@ -11,7 +11,7 @@ import { routeForCrossDateSearchResult as routeForCrossDateSearchResult_m1,route
 
 import assert_m2 from "node:assert/strict";
 import { describe as describe_m2,it as it_m2 } from "vitest";
-import { activeTakeover as activeTakeover_m2,parseRoute as parseRoute_m2,routeToSearch as routeToSearch_m2,shellViewOf as shellViewOf_m2,type ActiveTakeover as ActiveTakeover_m2 } from "../../../../src/dashboard/app/navigation/url-state.js";
+import { activeTakeover as activeTakeover_m2,shellViewOf as shellViewOf_m2,type ActiveTakeover as ActiveTakeover_m2 } from "../../../../src/dashboard/app/navigation/url-state.js";
 import { SHELL_VIEWS as SHELL_VIEWS_m2,type ShellViewSelection as ShellViewSelection_m2 } from "../../../../src/dashboard/surfaces/shell/top-bar-model.js";
 
 import assert_m3 from "node:assert/strict";
@@ -21,7 +21,6 @@ activeTakeover as activeTakeover_m3,
 parseRoute as parseRoute_m3,
 routeToSearch as routeToSearch_m3
 } from "../../../../src/dashboard/app/navigation/url-state.js";
-// @vitest-environment jsdom
 import { default as assert_m4,default as assert_m5,default as assert_m6 } from "node:assert/strict";
 import { act as act_m4 } from "react";
 import { type Root as Root_m4 } from "react-dom/client";
@@ -44,7 +43,6 @@ import type { DashboardClient as DashboardClient_m7 } from "../../../../src/dash
 import { DashboardClientProvider as DashboardClientProvider_m7 } from "../../../../src/dashboard/state/client-context.js";
 import { SETTINGS_KEYBOARD_SECTION_ID as SETTINGS_KEYBOARD_SECTION_ID_m7 } from "../../../../src/dashboard/surfaces/settings/settings-model.js";
 import { SettingsPage as SettingsPage_m7 } from "../../../../src/dashboard/surfaces/settings/settings.js";
-// @vitest-environment jsdom
 import assert_m8 from "node:assert/strict";
 import { act as act_m8,createElement as createElement_m8,useRef as useRef_m8,useState as useState_m8 } from "react";
 import { createRoot as createRoot_m8,type Root as Root_m8 } from "react-dom/client";

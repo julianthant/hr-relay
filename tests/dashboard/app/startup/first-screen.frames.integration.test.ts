@@ -30,7 +30,7 @@ async function delayedStart(at: string) {
 }
 
 for (const [page, at, loaded] of [["the queue", "/", "Person Lookup queue"], ["a Settings URL", "/?settings=general", "Prevent sleep while running"],
-  ["an Analytics URL", `/?activity=${DAY}..${DAY}`, "1 open now"]] as const) {
+  ["an Analytics URL", `/?activity=${DAY}..${DAY}`, "Run results and typical run time over a period."]] as const) {
   it(`goes from the loader straight to the complete dashboard on ${page} when every read takes 2.5 s`, async () => {
     const app = await delayedStart(at);
     try {

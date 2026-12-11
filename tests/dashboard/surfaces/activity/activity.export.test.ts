@@ -20,7 +20,7 @@ it.each([
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   const empty = createActivityReportFixtures().EMPTY;
   const skeleton = buildActivityVolumeBoundarySkeleton(empty, "UTC");
-  const report = { ...empty, volume: { state: "complete" as const, ...skeleton, coveredRuns: 0, buckets: skeleton.buckets.map(bucket => ({ ...bucket, runs: 0 })) } };
+  const report = { ...empty, inFlightRuns: 1, volume: { state: "complete" as const, ...skeleton, coveredRuns: 0, buckets: skeleton.buckets.map(bucket => ({ ...bucket, runs: 0 })) } };
   const identity = { from: report.from, to: report.to, generatedAt: report.generatedAt,
     expiresAt: "2026-08-07T12:15:00.000Z", sourceIdentity: "a".repeat(64), authorityGeneration: 1, reportDigest: "b".repeat(64) };
   const selected = ActivityPopulationSelectionSchema.parse({ report: { ...report, snapshot: { ...identity, token: "as1.fixture.signature" } }, population: [], successfulTiming: [],

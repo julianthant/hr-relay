@@ -1,7 +1,7 @@
 import { RunDetailSectionSchema } from "../../../models/dashboard/primitives.js";
 import { PROFILE_ONBOARDING_ROUTE_KEY } from "../../../models/profiles/public-profile.js";
 import { parseViewRoute, ViewRouteCoordinatesSchema, type ViewRoute } from "./view-route-model.js";
-import { parseArchiveFolderRoute, type ArchiveBrowseState } from "./archive-route-model.js";
+import { parseArchiveFolderRoute, parseArchiveBrowse, type ArchiveBrowseState } from "./archive-route-model.js";
 
 export type ArchiveView = "runs" | "versions";
 import type { ShellViewSelection } from "../../surfaces/shell/top-bar-model.js";

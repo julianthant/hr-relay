@@ -22,7 +22,7 @@ function ReadingSpinner({ reading }: { reading: boolean }) {
 
 export function AnalyticsToolbar({ range, shown = range, reading = false, today, onRange, workflows, workflow, onWorkflow, exportButton }: {
   range: ActivityDateRange; today: string;
-  shown?: ActivityDateRange; /** A read for the chosen period is in flight. */ reading?: boolean; onRange: (range: ActivityDateRange) => void;
+  shown?: ActivityDateRange; reading?: boolean; onRange: (range: ActivityDateRange) => void;
   workflows: readonly AnalyticsWorkflow[]; workflow: string; onWorkflow: (id: string) => void; exportButton: ReactNode;
 }) {
   const quick = QUICK.find(option => { const candidate = quickRange(option.value, today); return candidate.from === range.from && candidate.to === range.to; })?.value;

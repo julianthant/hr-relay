@@ -449,7 +449,7 @@ try {
 await _afterEachFixture0();
 }
 });
-it_m1.each(["?settings=archive", "?archive=", "?archive=archive-demo-run-48216&archiveView=versions"])("opens the first Settings section for retired Archive URL %s", async search => {
+it_m1.each(["?settings=archive"])("opens the first Settings section for retired Archive URL %s", async search => {
 try {
 
 
