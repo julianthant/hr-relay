@@ -14,9 +14,15 @@ checkout = "Projects/hr-relay"
 [hosts.wsl]
 checkout = "Projects/hr-relay"
 
+[hosts.mac2]
+checkout = "Projects/hr-relay"
+
 [full_suite]
 command = ["npm", "run", "test:pc", "--"]
 timeout_minutes = 120
 
 [custody.timing-window]
 host = "mac"
+
+[custody.timing-window-mac2]
+host = "mac2"
