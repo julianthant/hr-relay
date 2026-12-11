@@ -9,7 +9,8 @@ Run the profile command from a Relay checkout other than the copy you are updati
 
 1. Run the command for the desired profile. It fetches the branch, checks out its exact commit in
    a detached worktree, installs dependencies, records the branch in that worktree, and prints the
-   profile, ref, SHA, ports, and `npm run dashboard`. The branch must contain the branch-reading launcher.
+   profile, ref, SHA, ports, and the start command. The branch must contain the branch-reading launcher.
+   Run `npm run dashboard` in the refreshed staging or development copy.
 2. [Sign in to the copy](#sign-in), then quit the dashboard without signing out.
 3. Run the same profile command with `--source-person <production profile UUID>` to import the
    workbook library and run history into the selected isolated person. Use that same argument on subsequent
