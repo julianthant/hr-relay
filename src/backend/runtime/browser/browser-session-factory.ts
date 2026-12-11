@@ -89,7 +89,7 @@ export interface BrowserSessionFactoryOptions {
   readonly launcher?: PersistentContextLauncher;
   readonly host?: WorkflowBrowserClient;
   readonly onAuthenticationEvidence?: (evidence: AuthenticatedApplicationEvidence) => void;
-
+  readonly duoLoadDiagnosticWorkflows?: readonly string[];
   readonly onNavigation?: (url: string) => void;
   readonly onDebug?: (workerId: WorkerId, event: Pick<DebugEvent, "phase" | "correlationId"> & Partial<Pick<DebugEvent, "code" | "durationMs" | "pinned" | "message" | "stack" | "reason" | "area">>) => void;
 }
@@ -412,13 +412,13 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
         }
       };
       const frameChanged = (): void => { if (observeEvent().state === "current") pageVersion += 1; };
-      const diagnostics = attachBrowserDiagnostics(page, this.#options.clock, observeEvent);
+      const diagnostics = attachBrowserDiagnostics(page, this.#options.clock, observeEvent, { system, duoLoadEnabled: this.#options.duoLoadDiagnosticWorkflows?.includes(input.workflowId) });
       page.on("framenavigated", navigated);
       page.on("frameattached", frameChanged);
       page.on("framedetached", frameChanged);
       let closeProof: BrowserSessionCloseProof | undefined;
       let browserClosed: Awaited<ReturnType<typeof closeBrowser>> | undefined;
-      const emit = (phase: DebugEvent["phase"], code?: string): void => { assertCurrent(); this.#options.onDebug?.(workerId, { phase, correlationId: sessionId, ...(code === undefined ? {} : { code }) }); };
+      const emit = (phase: DebugEvent["phase"], code?: string): void => { if (phase !== "failed") assertCurrent(); this.#options.onDebug?.(workerId, { phase, correlationId: sessionId, ...(code === undefined ? {} : { code }) }); };
       const label = `worker ${workerId} ${system} session`;
       const resource: WorkerBrowserResource = {
         sessionId,
@@ -598,7 +598,7 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
             emit("started");
             try {
               this.#owned.get(profileDirectory)?.duo?.assertCurrent();
-              const result = await binding.login(loginContext);
+              const result = await diagnostics.authenticate(binding, loginContext);
               assertCurrent();
               this.#owned.get(profileDirectory)?.duo?.assertCurrent();
               emit("settled");

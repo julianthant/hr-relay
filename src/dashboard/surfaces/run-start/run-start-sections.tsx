@@ -20,6 +20,7 @@ export function RunStartSections({ view, actions }: {
     setCustomizeSteps: (next: boolean) => void;
     fixCheck: (item: RunCheckRow) => void;
     recheck: () => void;
+    retrySource: (() => void) | null;
     replay: () => void;
   };
 }) {
@@ -27,7 +28,7 @@ export function RunStartSections({ view, actions }: {
     priority, browserMode, supportsDryRun, dryRunDescription, dryRun, launchFields, checks, typedDeclaration,
     sourceError, recoveryError, readback, error, onLastStage, warning, plan, expiredPlan, omissionMismatch,
     sentOmittedSteps, planOmittedSteps, showInput, showSteps, showChecks } = view;
-  const { update, setCustomizeSteps, fixCheck, recheck, replay } = actions;
+  const { update, setCustomizeSteps, fixCheck, recheck, replay, retrySource } = actions;
   const { workflow, workflowId, pdfSurface, pdfInput, draft, typedValues, busy, sending, recovery, spreadsheets } = input;
   const { snapshot, selectedStepKeys } = stepsView;
   const { referenceSelections } = draft;
@@ -44,7 +45,6 @@ export function RunStartSections({ view, actions }: {
       stepSelection: { workflowId, keys: defaultStepKeys } }));
   };
 
-  /** What a workflow's last stage still shows before Start: its chosen references and typed dates. */
   const lastStageFacts = [
     ...(draft.interruptedRerun || typedDeclaration === undefined ? [] : typedDateControls(typedDeclaration, typedInputMode(typedDeclaration, typedValues)?.value ?? "").flatMap(control => {
       const date = typeof typedValues[control.field] === "string" ? usDateText(String(typedValues[control.field]).trim()) : undefined;
@@ -61,9 +61,8 @@ export function RunStartSections({ view, actions }: {
   return (
     <DialogBody key={currentStage} className="launch-content @container">
       {isRerun && snapshot === null && sourceError === null && <p role="status">Loading source…</p>}
-      {sourceError !== null && <FailureNotice sentence={sourceError} />}
+      {sourceError !== null && <FailureNotice sentence={sourceError} {...(retrySource === null ? {} : { action: { label: "Retry", onClick: retrySource } })} />}
       {recoveryError !== null && <FailureNotice sentence={recoveryError} />}
-      {/* While the Start is in flight its outcome is not unknown yet; only a settled, unresolved command needs readback. */}
       {recovery !== null && !readback && !busy && (
         <Banner tone="warning" title="A previous submission needs readback">
           <MetaLine items={[workflows.find(candidate => candidate.workflowId === recovery.target.workflowId)?.label ?? "An earlier start"]} />
@@ -92,7 +91,6 @@ export function RunStartSections({ view, actions }: {
           </section>
         )}
 
-        {/* The source's own receipts show before Start, whether or not their step runs again; the repeat warning replaces them once Start asks for consent. */}
         {onLastStage && isRerun && warning === null && filedBySource.length > 0 && (
           <section aria-label="Already submitted by this run" className="launch-section">
             <RunList title="Already submitted" description="The earlier run filed these." label="Already submitted by this run">{filedBySource.map((entry) => (

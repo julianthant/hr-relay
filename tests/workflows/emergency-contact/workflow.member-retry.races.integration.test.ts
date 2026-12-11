@@ -248,7 +248,7 @@ it.each([
   const debugEvents = createDebugEventWriter({ repository: f.database.authority.timelineEvents, clock: f.clock, build: "test" });
   let report: Awaited<ReturnType<typeof runWorkerLoop>>;
   try {
-    report = await runWorkerLoop({ ...f.harness.deps, debugEvents, ...(diagnostics === undefined ? {} : { diagnostics }), workflowId: f.root.descriptor.id, workerId: owner.workerId, lifecycle,
+    report = await runWorkerLoop({ ...f.harness.deps, authority: f.database, debugEvents, ...(diagnostics === undefined ? {} : { diagnostics }), workflowId: f.root.descriptor.id, workerId: owner.workerId, lifecycle,
     sessionFactory: f.harness.sessions.factory, sessionAcquireMs: 20_000,
     browserScreenshotCapture: { capture: async context => { assert.equal(context.screenshot.state, "available"); } },
     duoCeremony: duoCeremonyGatesOver(f.database, f.clock, f.harness.scheduler),

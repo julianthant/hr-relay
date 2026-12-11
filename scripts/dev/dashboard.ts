@@ -1,4 +1,3 @@
-/** `npm run dashboard` owns the BFF and Vite dev server, including their shutdown. */
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
@@ -42,12 +41,19 @@ export interface DashboardLauncherOptions {
   readonly mode?: "dashboard" | "backend" | "web";
   readonly profile?: RuntimeProfile;
   readonly preview?: PreviewRuntime;
-  /** Explicit seam override for tests; a launch starts Vite. */
   readonly webArgs?: readonly string[];
   readonly frontendOwnerFile?: string;
   readonly signals?: EventEmitter;
   readonly writeError?: (message: string) => void;
-  readonly copySignin?: Readonly<{ backendEntry: string; fixtureWorkspace?: string; ready(launchNonce: string): void; phone(): void; screens?(screens: readonly CopyDuoScreen[]): void }>;
+  readonly copySignin?: Readonly<{ backendEntry: string; fixtureWorkspace?: string; skipQueuedRestore?: true;
+    ready(launchNonce: string): void; phone(): void; screens?(screens: readonly CopyDuoScreen[]): void }>;
+}
+
+function backendCommand(profile: RuntimeProfile, copySignin: DashboardLauncherOptions["copySignin"]): readonly string[] {
+  if (copySignin === undefined) return [fileURLToPath(backendEntry(new URL("./secure-env-bootstrap.js", import.meta.url))), "cli", "dashboard"];
+  return [copySignin.backendEntry, "--owned-backend", profile,
+    ...(copySignin.fixtureWorkspace === undefined ? [] : [copySignin.fixtureWorkspace]),
+    ...(copySignin.skipQueuedRestore ? ["--skip-queued-restore"] : [])];
 }
 
 function previewChildEnvironment(options: DashboardLauncherOptions): NodeJS.ProcessEnv | undefined {
@@ -61,7 +67,6 @@ function previewChildEnvironment(options: DashboardLauncherOptions): NodeJS.Proc
     ...(process.platform === "win32" ? { LOCALAPPDATA: windowsLocalApplicationData() } : {}) };
 }
 
-// A port left out stays missing, so the refusal names its field.
 function launchPort(value: string | undefined): number | undefined {
   return value === undefined ? undefined : Number(value);
 }
@@ -90,7 +95,6 @@ export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise
     ...process.env, [RUNTIME_PROFILE_ENV]: profile, [PREVIEW_RUNTIME_ENV]: undefined, [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1",
     ...(copySignin === undefined ? {} : { DEBUG: undefined, PWDEBUG: undefined, NODE_DEBUG: undefined }),
   }), [DASHBOARD_LAUNCH_NONCE_ENV]: launchNonce };
-  // One store serves one preview at a time, from launch until both of its processes have closed.
   const releasePreview = options.preview === undefined ? () => undefined : reservePreviewFolders(options.preview, launchNonce);
   const signals = options.signals ?? process;
   const managed: Managed[] = [];
@@ -177,9 +181,7 @@ export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise
     return done;
   }
   const backend = launch("bff", [...workerExecArgv(["--conditions=development"]), ...(options.preview !== undefined
-    ? [fileURLToPath(new URL("../../src/backend/app/bootstrap/preview-dashboard.ts", import.meta.url))] : [
-    copySignin?.backendEntry ?? fileURLToPath(backendEntry(new URL("./secure-env-bootstrap.js", import.meta.url))),
-    ...(copySignin === undefined ? ["cli", "dashboard"] : ["--owned-backend", profile, ...(copySignin.fixtureWorkspace === undefined ? [] : [copySignin.fixtureWorkspace])])])], true);
+    ? [fileURLToPath(new URL("../../src/backend/app/bootstrap/preview-dashboard.ts", import.meta.url))] : backendCommand(profile, copySignin))], true);
   progress = setInterval(() => {
     if (stopping || ready) return;
     writeError("[dashboard] still starting (preparing saved data)...\n");
@@ -230,7 +232,6 @@ export function launchOptionsFromArguments(args: readonly string[]): DashboardLa
       frontendPort: launchPort(values["frontend-port"]), storeDirectory: values["store-directory"],
     }) };
   }
-  // An installed profile never takes a launch-supplied store or port; dropping one would start it on its own.
   const stray = PREVIEW_SWITCHES.find(name => values[name] !== undefined);
   if (stray !== undefined) throw new PreviewRuntimeRefusedError("launch", `--${stray} requires --profile preview`);
   return { mode, profile: RuntimeProfileSchema.optional().parse(values.profile) };

@@ -352,6 +352,8 @@ export const TASK_ERRORS = Object.freeze({
     "The data sent was not in the expected form.",
     z.strictObject({ source: BoundarySourceSchema }),
   ),
+  RERUN_SOURCE_READ_FAILED: catalogEntry("Couldn't read the earlier run. Try again.", EmptyParametersSchema),
+  DASHBOARD_REPLY_UNREADABLE: catalogEntry("The dashboard could not read the server's reply.", EmptyParametersSchema),
   RERUN_SOURCE_INPUT_PROTECTED: catalogEntry(
     "The original input can't be reused; use Start run.",
     EmptyParametersSchema,
@@ -410,10 +412,7 @@ export const TASK_ERRORS = Object.freeze({
   READ_SUPERSEDED: catalogEntry("A newer request from this tab replaced this one.", EmptyParametersSchema),
   READ_LANE_RESTARTED: catalogEntry("The dashboard reader restarted. Try again.", EmptyParametersSchema),
   DASHBOARD_SNAPSHOT_OVERTAKEN: catalogEntry("The dashboard is catching up. Trying again.", EmptyParametersSchema),
-  DASHBOARD_READ_FAILED: catalogEntry(
-    "This could not load. Try again.",
-    EmptyParametersSchema,
-  ),
+  DASHBOARD_READ_FAILED: catalogEntry("This could not load. Try again.", EmptyParametersSchema),
   LOGS_IDENTITY_REFUSED: catalogEntry(
     "Logs could not be ordered because some entries are missing or inconsistent.",
     EmptyParametersSchema,

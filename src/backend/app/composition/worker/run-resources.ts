@@ -39,8 +39,13 @@ import { searchPartitionDay } from "../../../../models/dashboard/search-calendar
 import { WorkbookLibraryError } from "../../../workbooks/workbook-library-error.js";
 import { createOcrApprovedSnapshotAdapter } from "../../../processing/providers/ocr-approved-snapshot-adapter.js";
 import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
+import { WORKFLOW_REGISTRATIONS } from "../../../../workflows/registry.js";
 
 export type WorkerOcrAdapter = NonNullable<NonNullable<WorkerRunResources["providers"]>["adapters"]["ocr.extract"]>;
+
+const duoLoadDiagnosticWorkflows = Object.freeze(WORKFLOW_REGISTRATIONS
+  .filter(registration => "duoLoadDiagnostics" in registration && registration.duoLoadDiagnostics === true)
+  .map(({ definition }) => definition.id));
 
 export function createRunResourcesFactory(input:Readonly<{
  preflight?:RuntimePreflight;
@@ -73,7 +78,7 @@ export function createRunResourcesFactory(input:Readonly<{
    ? {openGate:request=>composeCeremony().openGate(request)} satisfies DuoCeremonyGateFactory : composeCeremony());
   return Object.freeze({
    sessionFactory:input.sessionFactory??input.createSessionFactory?.(profiles)??new PlaywrightWorkerSessionFactory({config,protectedSecrets:input.protectedSecrets,isolation:input.isolation,clock:input.clock,scheduler:input.scheduler,newSessionId:()=>input.ids.uuid(),
-    ...profiles,...(input.browserHost===undefined?{}:{host:input.browserHost}),...(input.onDebug===undefined?{}:{onDebug:(workerId,event)=>input.onDebug?.("session",workerId,event)})}),
+    ...profiles,duoLoadDiagnosticWorkflows,...(input.browserHost===undefined?{}:{host:input.browserHost}),...(input.onDebug===undefined?{}:{onDebug:(workerId,event)=>input.onDebug?.("session",workerId,event)})}),
    duoCeremony,
    taskDeadlineMs:config.timeouts.taskMs,sessionAcquireMs:config.timeouts.sessionAcquireMs,
    defaultBrowserMode:config.browser.headless?"headless":"headed",
@@ -123,7 +128,6 @@ export function createRunResourcesFactory(input:Readonly<{
 export type BrowserProfileAuthority = Pick<BrowserSessionFactoryOptions, "slotOrdinal" | "admitProfile" | "duo" | "assertCurrent" | "browserRoots" | "browserOwner">;
 export function createBrowserProfileAuthority(input: Readonly<{duo?:DuoSigningSource;authority:AuthorityRepositories;admission:RuntimeAdmission;database:AuthorityDatabase;assertProfileOwner:(workerId:WorkerId)=>void}>): BrowserProfileAuthority {
  const browserRoots=createBrowserRoots(input.admission),profileId=input.admission.profileBinding.profileId;
- // The registry row says whether the directory was last signed in with this identity; the revision counts resets in this process.
  const revisions=new Map<string,number>();
  return {
     browserRoots,browserOwner:{database:input.database,profileId},

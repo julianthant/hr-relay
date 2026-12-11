@@ -96,6 +96,7 @@ const header = (status: QueueStatus, n: number): Story => panel(`Header of a ${s
 const HEADER = {
   queued: header("queued", 0), running: header("running", 1), cancelling: header("cancelling", 2), blocked: header("blocked", 3),
   "awaiting-approval": header("awaiting-approval", 4), done: header("done", 5), failed: header("failed", 6), cancelled: header("cancelled", 7), partial: header("partial", 8),
+  interrupted: header("interrupted", 9),
 } satisfies Record<QueueStatus, Story>;
 
 const headerRun = (title: string, play: (page: Page) => Promise<void>, ready: string): Story => ({

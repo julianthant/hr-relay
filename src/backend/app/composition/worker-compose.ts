@@ -10,10 +10,11 @@ import { RuntimeLifetimeLock, WorkerRuntimeLifetimeLock } from "../../storage/ad
 import { runtimeProfile } from "../config/runtime-isolation.js";
 import { createDurableChildRunExecutor } from "../../runtime/execution/durable-child-executor.js";
 import { runQueuedSpanEvent } from "../../runs/commands/run-queued-span.js";
-import { WorkerSessionClosureUnprovedError, withBoundRunConfigFingerprint } from "../../runtime/workers/worker-sessions.js";
+import { WorkerSessionClosureUnprovedError, withBoundRunConfigFingerprint, type WorkerBrowserSessionFactory, type WorkerSessionManager } from "../../runtime/workers/worker-sessions.js";
 import { createIpcRouter, type IpcRouter } from "../../runtime/workers/worker-ipc-router.js";
 import { createWorkerChildChannel, type WorkerChildChannel } from "../../runtime/workers/worker-child-channel.js";
 import { WorkerPoolError } from "../../runtime/workers/worker-pool.js";
+import { WorkerSignInHoldError } from "../../runtime/workers/worker-sign-in-hold.js";
 import { WORKER_LOG_PREFIX, WORKER_MESSAGE_PREFIX, WorkerLogEnableSchema, type WorkerActivity, type WorkerChildMessage } from "../../runtime/workers/worker-messages.js";
 import { sanitizeDebugText } from "../../../rules/redaction/redaction.js";
 import { readFileSync as readBuildFile } from "node:fs";
@@ -47,7 +48,6 @@ import { createWorkerExecution, workerDescriptors, type WorkerExecutionRegistry 
 import { acquireWorkerProfileSlot, type WorkerAuthorityOpener } from "./worker/profile-slot-acquisition.js";
 import { runWorkerLoop, WorkerLoopReportSchema, type WorkerLoopReport } from "../../runtime/workers/worker-loop.js";
 import type { DuoCeremonyGateFactory } from "../../runtime/gates/duo-ceremony-gate.js";
-import type { WorkerBrowserSessionFactory, WorkerSessionManager } from "../../runtime/workers/worker-sessions.js";
 import { createWriteSequencer } from "../../runtime/writes/write-sequencer.js";
 import { createGateSourceRuntime, type GateSourcePort } from "../../runtime/gates/gate-source-runtime.js";
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
@@ -635,7 +635,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   }
   if (runtimeError !== undefined) {
     if (setupRefusal !== undefined && launch !== undefined) await sendWorkerExitMessage({ kind: "worker-setup-refused", code: setupRefusal.code });
-    else if ((runtimeError instanceof WorkerLogChannelError || runtimeError instanceof OcrPublicationRefusedError || runtimeError instanceof WorkerPoolError && runtimeError.code === "RUN_READ_UNAVAILABLE") && process.connected)
+    else if ((runtimeError instanceof WorkerLogChannelError || runtimeError instanceof OcrPublicationRefusedError || runtimeError instanceof WorkerPoolError && (runtimeError.code === "RUN_READ_UNAVAILABLE" || runtimeError instanceof WorkerSignInHoldError)) && process.connected)
       await sendWorkerExitMessage({ kind: "worker-failed", code: runtimeError.code }, runtimeError);
     if (runtimeError instanceof Error) throw runtimeError;
     throw new Error(`worker ${workerId} failed with a non-Error value`, { cause: runtimeError });

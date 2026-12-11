@@ -94,6 +94,13 @@ credential, provider, database, and browser effects occur only through admitted 
 `tests/architecture/tooling/test-runtime-root-isolation.test.ts` rejects test filesystem mutations
 rooted in real runtime paths and requires browser factories to use isolated profile roots.
 
+Use `tests/support/helpers/interleaving-harness.ts` when close can overlap an async open. Wrap the
+open's injected async dependencies and give each replay fresh state. The harness discovers the
+dependency calls on a successful open, holds each call's result in a separate replay, and starts
+close before letting the open finish. After both settle it checks for retained resources and names
+the failing dependency and call position. If the contract requires a resource to be gone at the
+instant close resolves, capture that state in the close callback.
+
 Retain each test that uniquely protects a failure mode. Consolidation requires the same failure
 mode, seam, and oracle, with a mapped surviving test that still fails for the defect. Expected
 answers remain independent of the producer under test. Tests never rewrite tracked generated files
@@ -223,7 +230,7 @@ npm run test:pc -- --sha <full-sha>
 npm run test:pc -- --sha <full-sha> --files tests/<path>.test.ts tests/<path>.integration.test.ts
 ```
 
-`--sha` may come before or after `--files`. `FLEET_RESULT_FILE` names the result path. The command runs `npm ci`, installs Chromium, builds the dashboard and runs Vitest with three workers. It takes `RELAY_TEST_RAM_MB` and `RELAY_TEST_TIME_SCALE` from `checks.yml` and keeps test temp in `/dev/shm`. The host needs Node satisfying `package.json`, Git, one initial `npm ci` and Chromium's libraries (`npx playwright install --with-deps chromium`).
+`--sha` may come before or after `--files`. `FLEET_RESULT_FILE` names the result path. Before preparation, `test:pc` refuses a Node version below the `engines.node` floor in `package.json`, prints both versions and exits with code 2. The command runs `npm ci`, installs Chromium, builds the dashboard and runs Vitest with three workers. It takes `RELAY_TEST_RAM_MB` and `RELAY_TEST_TIME_SCALE` from `checks.yml` and keeps test temp in `/dev/shm`. The host also needs Git, one initial `npm ci` and Chromium's libraries (`npx playwright install --with-deps chromium`).
 
 The suite is every unit, integration and architecture file outside `NATIVE_FILES`, `SERIAL_FILES` and `SERIAL_STORAGE_FILES`. `LINUX_NATIVE_FILES` stay in, as on the Ubuntu shards. `--files` runs only the named suite files. For automatic confirmation, Fleet sets `FLEET_RERUN_FILES` to the path of a nonempty JSON array of suite paths and passes only `--sha`. Both selectors reject paths outside the suite, and the command accepts only one selector per invocation.
 
@@ -418,9 +425,22 @@ executable enforcement.
 `touched-file-comments` scans the committed TypeScript files a task changes under `src/`,
 `scripts/`, `tests/`, and `electron/` against the development merge base. It reports each
 comment by path and line. Files changed only on import lines are exempt. The scanner allows
-shebangs, coverage directives, and lint and type suppressions with a reason. A kept comment
+shebangs, coverage directives, lint and type suppressions with a reason, and a first-line
+`// @vitest-environment <name>` directive. A kept comment
 must match the approved path and exact text in
 [`kept-comments.json`](../../tests/architecture/tooling/helpers/kept-comments.json).
+
+`loosened-assertions` compares changed TypeScript test files against the development ratchet base.
+It matches literal test titles within their suites and reports the original file, line and test title
+when a kept case loses a direct `expect` assertion, uses a weaker matcher, or gains `.skip` or `.todo`.
+Deleting a case or moving it to a different file is outside this comparison. The check is heuristic.
+Review still checks changes to assertion helpers, computed titles and expected values.
+
+Record an operator-approved exception in
+[`loosened-assertion-rulings.json`](../../tests/architecture/tooling/helpers/loosened-assertion-rulings.json)
+using the reported `path`, `title`, the trimmed original source `line` and the issue-comment URL as
+`ruling`. Each entry applies to one violation in the current comparison. Remove an entry once its
+violation leaves the comparison, because unused entries fail the check.
 
 `one-home-enums` scans literal Zod enum sets across source modules, including options declared
 as module-level constant arrays. Share the owning schema

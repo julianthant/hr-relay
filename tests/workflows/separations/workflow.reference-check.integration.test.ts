@@ -35,13 +35,11 @@ const proof = stepProofModuleOf("separations-reference-check");
 assert.ok(proof);
 const { descriptor } = proof;
 const INPUT = { emplId: "10000001", employeeName: "Lee, Jordan" };
-/** A name the approved subject never carries, so finding it anywhere in the run proves a row value leaked. */
 const ROW_ONLY_NAME = "Zebedee Quillfeather";
 const START_GATE = "reference-field-review-start";
 const APPROVAL_GATE = "reference-field-review-approval";
 const nodes = descriptorRuntimeNodes(separationsDescriptor);
 const node = (id: string) => { const found = nodes.find(candidate => String(candidate.id) === id); assert.ok(found, id); return found; };
-/** Every node `id` waits for, directly or through another node. */
 function upstreamOf(id: string): ReadonlySet<string> {
   const seen = new Set<string>();
   const visit = (next: string) => { for (const dependency of node(next).dependsOn.map(String)) if (!seen.has(dependency)) { seen.add(dependency); visit(dependency); } };
@@ -104,7 +102,12 @@ describe("Separations reference spreadsheet check", () => {
     const decision = f.card(started);
     assert.equal(decision.type, "review-before-write");
     assert.deepEqual(decision.options.map(option => [option.id, option.label, option.send.via]), [["continue", "Continue anyway", "gate-arm"], ["cancel-run", "Cancel run", "row-action"]]);
-    assert.equal(decision.context, `People, row 2 · Legal name: spreadsheet “${ROW_ONLY_NAME}”, workflow “Lee, Jordan”`);
+    const { title, context, strip } = decision;
+    assert.deepEqual(
+      { title, context, strip },
+      { title: "Legal name differs from the spreadsheet", context: "Separations roster › People, row 2",
+        strip: { label: "Legal name", value: "Lee, Jordan", outcome: `Spreadsheet: ${ROW_ONLY_NAME}` } },
+    );
     assert.equal(JSON.stringify(f.events(started)).includes(ROW_ONLY_NAME), false);
     assert.equal(f.cancel(started).state, "applied");
     const cancelled = f.current(started);
@@ -144,7 +147,6 @@ describe("Separations composition with a reference spreadsheet", () => {
         const filing = createDeterministicUcpathSmartHrWorldDriver(ucpath, () => clock.now());
         const personScreens: readonly unknown[] = [UCPATH_PERSON_ORG_SEARCH_SCREEN, UCPATH_PERSON_ORG_DETAIL_SCREEN];
         const personStates: readonly unknown[] = [UCPATH_PERSON_ORG_SEARCH_READY, UCPATH_PERSON_ORG_DETAIL_READY];
-        // The person-org fake owns the search screens; the Smart HR world owns the transaction pages.
         return { ...person, scanTerminationTransactions: filing.scanTerminationTransactions, stageTermination: filing.stageTermination,
           stagePendingTerminationSweep: filing.stagePendingTerminationSweep,
           commit: filing.commit,
@@ -270,7 +272,6 @@ describe("Separations composition with a reference spreadsheet", () => {
 
   it("sends no UCPath write when its form actions were done by hand, and records the typed receipt", async () => {
     const c = await composition();
-    // The termination someone filed by hand, as UCPath now shows it.
     c.ucpath.rows.push({ transactionId: COMPOSITION_RECEIPT, emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Approved", startDate: "06/22/2026", displayedName: COMPOSITION_UCPATH_NAME });
     c.ucpath.employmentRecords.push({ transactionId: COMPOSITION_RECEIPT, emplRecord: "0" });
     const run = await c.execute(c.begin([], false, [...OMIT_KRONOS, { step: "pending-termination", facts: {} },
