@@ -28,7 +28,7 @@ import { RuntimeLifetimeLock } from "../../../storage/admission/lifetime-lock.js
 import { assertPrivateProfilePath, createBrowserRoots } from "../../../storage/browser-roots.js";
 import { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { attachWorkerOcrMode } from "../worker/ocr-access.js";
-import { claimFailure, createWorkerDemand, openWorkerSlots } from "./worker-process-capacity.js";
+import { claimFailure, createWorkerDemand, openWorkerSlots, type SignInHoldCancellationInput } from "./worker-process-capacity.js";
 export const WORKER_REQUEST_DEADLINE_MS = 120_000;
 
 export interface WorkerCliLaunchSpec {
@@ -60,7 +60,7 @@ export interface WorkerPoolCompositionInput {
   readonly sessionGeneration: number;
   readonly profileRoot: string;
   readonly database: AuthorityDatabase;
-  readonly clock: Clock;
+  readonly clock: Clock; readonly lifecycle: SignInHoldCancellationInput["lifecycle"];
   readonly scheduler: MonotonicDeadlineScheduler;
   readonly maxWorkers: number;
   readonly ids: IdFactory;
@@ -108,7 +108,7 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
     const { workflowId } = view.member;
     if (reason === "idle" && view.directive === "run" && queuedWork(workflowId)) waiting.add(workflowId);
     if (["operator", "remove", "setup-refused", "crashed"].includes(reason ?? "")) waiting.delete(workflowId);
-    if (reason === "crashed" && claimFailure(view) === undefined) respawn(view);
+    if (reason === "crashed") try { demand.settleCrash(view, respawn); } catch (error) { input.onFault(workerFault(error), { workerId: view.member.workerId }); }
     if (reason !== "reset") serviceWaiting();
   };
   const pool: WorkerPool = createWorkerPool({
@@ -137,7 +137,7 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
   const ensure = async (member: WorkerPoolMember): Promise<void> => {
     const view = viewOf(member.workerId);
     if (view !== undefined && view.state !== "exited") return;
-    const failure = claimFailure(view); if (failure !== undefined) throw new WorkerPoolError(failure);
+    const failure = claimFailure(view, at => demand.admittedSince(member.workflowId, at)); if (failure !== undefined) throw new WorkerPoolError(failure);
     assertStartsOpen();
     respawned.delete(member.workerId);
     await pool.start(member);
@@ -228,7 +228,7 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
         { type: "check-parked-write", command: JsonValueSchema.parse(command) }, WORKER_REQUEST_DEADLINE_MS));
     },
   };
-  const demand = createWorkerDemand({ database: input.database, maxWorkers: input.maxWorkers, pool, waiting, preflight, ensure: member => seam.ensure(member) });
+  const demand = createWorkerDemand({ database: input.database, lifecycle: input.lifecycle, clock: input.clock, maxWorkers: input.maxWorkers, pool, waiting, preflight, ensure: member => seam.ensure(member) });
   const own = (work: Promise<void>): void => {
     owned.add(work);
     void work.then(() => { owned.delete(work); }, (error: unknown) => { owned.delete(work); ownedFailures.push(error); });

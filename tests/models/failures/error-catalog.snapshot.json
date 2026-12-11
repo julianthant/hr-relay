@@ -378,6 +378,7 @@
   {"code":"RUN_READ_BACK_FAILED","text":"The run ended after the read-back failed. The write remains unresolved.","parameterKeys":[]},
   {"code":"RUN_READ_UNAVAILABLE","text":"This run could not load. Reload the page.","parameterKeys":[]},
   {"code":"RUN_RESUME_AWAITS_RETRIED_MEMBERS","text":"Retried members are still running. Resume when they finish.","parameterKeys":[]},
+  {"code":"RUN_SIGN_IN_HOLD_CANCELLED","text":"A member's sign-in failed and no worker was left, so this run never started.","parameterKeys":[]},
   {"code":"RUN_STALE_QUEUE_CANCELLED","text":"This run was queued on an earlier day and never started.","parameterKeys":[]},
   {"code":"RUN_START_PLAN_EXPIRED","text":"This plan expired. Review a fresh plan before starting.","parameterKeys":[]},
   {"code":"RUN_START_READINESS_BLOCKED","text":"Readiness checks failed. Review Settings before starting.","parameterKeys":[]},
