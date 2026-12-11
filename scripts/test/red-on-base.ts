@@ -1,15 +1,18 @@
 import { execFileSync } from "node:child_process";
+import { matchesGlob } from "node:path";
 import ts from "typescript";
 import { proveRedOnBase } from "./red-on-base-proof.js";
 import type { ProofCase, ProofFile } from "./red-on-base-proof.js";
 import { NATIVE_FILES, SERIAL_FILES, SERIAL_STORAGE_FILES } from "./ci-files.js";
 import { isDirectExecution } from "./scope-files.js";
+import { REBUILD_TEST_PROJECTS } from "../../vitest.config.js";
 
 const exclusions = [
   ["SERIAL_STORAGE_FILES", SERIAL_STORAGE_FILES],
   ["NATIVE_FILES", NATIVE_FILES],
   ["SERIAL_FILES", SERIAL_FILES],
 ] as const;
+const testFile = /\.test\.[cm]?[jt]sx?$/u;
 const caseModifiers = new Set(["concurrent", "fails", "only", "sequential", "skip", "todo"]);
 const caseFactories = new Set(["each", "extend", "for", "runIf", "skipIf"]);
 
@@ -17,6 +20,7 @@ type ExclusionReason = (typeof exclusions)[number][0];
 type RedOnBasePlan = {
   run: { file: string; cases: string[] }[];
   excluded: { file: string; reason: ExclusionReason }[];
+  uncollected: { file: string; reason: string }[];
 };
 type TestCase = ProofCase & { syntax: string };
 type CaseSyntax = [ts.SyntaxKind, string | CaseSyntax[]];
@@ -113,15 +117,20 @@ function changedCases(before: TestCase[], after: TestCase[]): TestCase[] {
 
 function changedPaths(git: Git, base: string, head: string): { file: string; previous: string | undefined }[] {
   const fields = git("diff", "--no-ext-diff", "--no-textconv", "--find-renames", "--diff-filter=AMR",
-    "--name-status", "-z", base, head, "--", ":(glob)tests/**/*.test.ts", ":(glob)tests/**/*.test.tsx").split("\0");
+    "--name-status", "-z", base, head, "--", ":(glob)tests/**/*.test.*").split("\0");
   const files: { file: string; previous: string | undefined }[] = [];
   for (let index = 0; index < fields.length - 1;) {
     const status = fields[index++];
     const from = fields[index++];
     const file = status.startsWith("R") ? fields[index++] : from;
-    files.push({ file, previous: status === "A" ? undefined : from });
+    if (testFile.test(file)) files.push({ file, previous: status === "A" ? undefined : from });
   }
   return files.sort((left, right) => left.file.localeCompare(right.file, "en"));
+}
+
+function collectedByProject(file: string): boolean {
+  return REBUILD_TEST_PROJECTS.some(({ include, exclude }) =>
+    include.some(glob => matchesGlob(file, glob)) && !exclude.some(glob => matchesGlob(file, glob)));
 }
 
 function gitAt(root: string): Git {
@@ -131,22 +140,24 @@ function gitAt(root: string): Git {
 function proofPlan(git: Git, before: string, after: string) {
   const run: ProofFile[] = [];
   const excluded: RedOnBasePlan["excluded"] = [];
+  const uncollected: RedOnBasePlan["uncollected"] = [];
   for (const { file, previous } of changedPaths(git, before, after)) {
     const prior = previous === undefined ? [] : readCases(previous, git("show", `${before}:${previous}`)).cases;
     const current = readCases(file, git("show", `${after}:${file}`));
     const cases = changedCases(prior, current.cases);
     if (cases.length === 0) continue;
     const reason = exclusions.find(([, files]) => files.includes(file))?.[0];
-    if (reason === undefined) run.push({ ...current, cases });
-    else excluded.push({ file, reason });
+    if (reason !== undefined) excluded.push({ file, reason });
+    else if (collectedByProject(file)) run.push({ ...current, cases });
+    else uncollected.push({ file, reason: "not collected by any Vitest project" });
   }
-  return { run, excluded };
+  return { run, excluded, uncollected };
 }
 
 export function planRedOnBase(root: string, base: string, head: string): RedOnBasePlan {
   const git = gitAt(root);
-  const { run, excluded } = proofPlan(git, resolveCommit(git, base), resolveCommit(git, head));
-  return { run: run.map(({ file, cases }) => ({ file, cases: cases.map(test => test.title) })), excluded };
+  const { run, excluded, uncollected } = proofPlan(git, resolveCommit(git, base), resolveCommit(git, head));
+  return { run: run.map(({ file, cases }) => ({ file, cases: cases.map(test => test.title) })), excluded, uncollected };
 }
 
 if (isDirectExecution(import.meta.url)) {

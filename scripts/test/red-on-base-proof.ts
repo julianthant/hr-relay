@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { TestCase, TestModule, TestRunResult, TestSpecification } from "vitest/node";
 import { z } from "zod";
@@ -17,6 +17,7 @@ type ProofPlan = {
   after: string;
   run: ProofFile[];
   excluded: { file: string; reason: string }[];
+  uncollected: { file: string; reason: string }[];
 };
 type BaseOutcome = string;
 const hookStates = z.object({ result: z.object({ hooks: z.record(z.string(), z.string()).optional() }).optional() });
@@ -145,14 +146,7 @@ async function runCases(baseRoot: string, run: ProofFile[], states: Map<ProofCas
     maxWorkers: 3, reporters: [], update: false });
   try {
     const files = new Map(run.map(file => [join(baseRoot, file.file), file]));
-    const projectFor = (file: string) => {
-      const named = (name: string) => runner.projects.find(project => project.name === name);
-      const project = runner.projects.find(project => project.matchesTestGlob(file))
-        ?? (/\.integration\.test\.tsx?$/u.test(file) ? named("integration") : undefined) ?? named("unit") ?? runner.projects[0];
-      if (!project) throw new Error(`The base Vitest config has no project for ${relative(baseRoot, file)}`);
-      return project;
-    };
-    const collected = await runner.collectTests([...files.keys()].map(file => projectFor(file).createSpecification(file)));
+    const collected = await runner.collect([...files.keys()], { staticParse: false });
     const { specs, byId } = selectedSpecs(collected.testModules.filter(module => module.errors().length === 0), files);
     requireNoUnhandledErrors(collected);
     for (const module of collected.testModules) {
@@ -188,6 +182,11 @@ function report(plan: ProofPlan, exceptions: Map<ProofCase, string>, results: Ma
     }
   }
   if (plan.run.length === 0) lines.push("No runnable cases");
+  for (const { file, reason: uncollected } of plan.uncollected) {
+    failures++;
+    lines.push(`${JSON.stringify(file)}: ${uncollected}`);
+    process.stderr.write(`Red-on-base cannot grade ${JSON.stringify(file)}: ${uncollected}.\n`);
+  }
   for (const { file, reason: exclusion } of plan.excluded) lines.push(`${JSON.stringify(file)}: excluded (${exclusion})`);
   lines.push("~~~", "");
   appendFileSync(plan.summaryPath, lines.join("\n"));
