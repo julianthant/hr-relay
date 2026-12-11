@@ -23,9 +23,9 @@ export function assertBenchRunsParked(database: Pick<DatabaseSync, "prepare">): 
 }
 
 const tmpRoot = () => realpathSync(tmpdir());
-const isSnapshot = (workspace: string) => dirname(workspace) === tmpRoot() && basename(workspace).startsWith("relay-bench-snapshot-");
 const RunCopyPrefix = "relay-bench-run-";
 const SnapshotCopyPrefix = "relay-bench-snapshot-";
+const isSnapshot = (workspace: string) => dirname(workspace) === tmpRoot() && basename(workspace).startsWith(SnapshotCopyPrefix);
 const BenchOwnerSchema = z.strictObject({ pid: z.int().min(1).max(2_147_483_647) });
 
 const ownerPath = (workspace: string) => `${workspace}.owner.json`;
@@ -92,6 +92,25 @@ function reapDeadBenchRuns(root: string): void {
   }
 }
 
+function releaseBenchCopy(workspace: string): void {
+  const name = basename(workspace);
+  const snapshot = name.startsWith(SnapshotCopyPrefix);
+  if (workspace !== join(tmpRoot(), name) || (!snapshot && !name.startsWith(RunCopyPrefix)) || !isOwnedDirectory(workspace)) {
+    throw new Error(`bench-copy-release-path-refused: ${workspace}`);
+  }
+  if (snapshot) {
+    removeBenchCopy(workspace, ownerPath(workspace));
+    return;
+  }
+  const retained = retainedOwnerPath(workspace);
+  if (lstatSync(retained, { throwIfNoEntry: false }) === undefined) {
+    if (!benchOwnerIsDead(readBenchOwner(ownerPath(workspace)))) throw new Error(`bench-copy-owner-live: ${workspace}`);
+    throw new Error(`bench-copy-release-run-not-retained: ${workspace}`);
+  }
+  if (!benchOwnerIsDead(readBenchOwner(retained))) throw new Error(`bench-copy-owner-live: ${workspace}`);
+  removeBenchCopy(workspace, retained);
+}
+
 async function copyBenchProfile(profile: BenchSource, target: string): Promise<void> {
   const [{ applicationDataWorkspace, disposableProfileWorkspace }, { copyDisposableProfile, rebindControlWorkspace }] = await Promise.all([
     import("../../src/backend/app/config/runtime-isolation.js"), import("../verify/prelogin-rehearsal.js"),
@@ -155,7 +174,7 @@ export async function runReadBenchOnClone(
 ): Promise<void> {
   const { applicationDataWorkspace, disposableProfileWorkspace } = await import("../../src/backend/app/config/runtime-isolation.js");
   if (disposableProfileWorkspace !== undefined && !isSnapshot(disposableProfileWorkspace)) {
-    if (!basename(disposableProfileWorkspace).startsWith("relay-bench-run-") || applicationDataWorkspace(undefined, profile) !== disposableProfileWorkspace) throw new Error("bench-clone-binding-unproved");
+    if (!basename(disposableProfileWorkspace).startsWith(RunCopyPrefix) || applicationDataWorkspace(undefined, profile) !== disposableProfileWorkspace) throw new Error("bench-clone-binding-unproved");
     await prepareBenchProfile(disposableProfileWorkspace);
     const passed = await run(disposableProfileWorkspace);
     const code = passed === false ? 1 : 0;
@@ -233,10 +252,16 @@ async function inspectBenchProfile(machine: RuntimeAdmission, workspace: string,
 
 const entry = process.argv[1];
 if (entry !== undefined && pathToFileURL(entry).href === import.meta.url) {
-  const [profile] = z.tuple([z.enum(["development", "staging"]), z.literal("--snapshot")]).parse(process.argv.slice(2));
-  process.env[RUNTIME_PROFILE_ENV] = profile;
-  const snapshot = mkdtempSync(join(tmpRoot(), "relay-bench-snapshot-"));
-  try { await copyBenchProfile(profile, snapshot); }
-  catch (error) { rmSync(snapshot, { recursive: true, force: true }); throw error; }
-  process.stdout.write(`${snapshot}\n`);
+  const args = process.argv.slice(2);
+  if (args[0] === "--release") {
+    const [, workspace] = z.tuple([z.literal("--release"), z.string().min(1)]).parse(args);
+    releaseBenchCopy(workspace);
+  } else {
+    const [profile] = z.tuple([z.enum(["development", "staging"]), z.literal("--snapshot")]).parse(args);
+    process.env[RUNTIME_PROFILE_ENV] = profile;
+    const snapshot = makeBenchCopy(SnapshotCopyPrefix);
+    try { await copyBenchProfile(profile, snapshot); }
+    catch (error) { removeBenchCopy(snapshot, ownerPath(snapshot)); throw error; }
+    process.stdout.write(`${snapshot}\n`);
+  }
 }
