@@ -33,9 +33,7 @@ afterEach(async () => {
 });
 const signal = () => new AbortController().signal;
 const { descriptor } = compileWorkflow(onboardingWorkflow);
-/** An existing employee UCPath confirms by Person Org; the CRM hire is "Fixture Hire". */
 const PERSON = { emplId: EidSchema.parse("10800000"), name: "Hire, Fixture" };
-/** A name no fixture carries, so finding it anywhere in the run proves a row value leaked. */
 const ROW_ONLY_NAME = "Zebedee Quillfeather";
 
 async function fixture(options: { dryRun?: boolean; mode?: "new-hire" | "rehire"; newHireReceiptEid?: typeof PERSON.emplId } = {}) {
@@ -51,7 +49,6 @@ async function fixture(options: { dryRun?: boolean; mode?: "new-hire" | "rehire"
   const missing = () => h.checkSheet("Badge list", "Issued", ["email"], [["other@example.test"]]);
   const renamed = () => h.checkSheet("Fall roster", "Hires", ["fullName", "email"], [[ROW_ONLY_NAME, h.key]]);
   const start = (picks: readonly ReturnType<typeof holding>[]) => h.start(picks.length === 0 ? h.request : h.withChecks(picks));
-  /** Runs to the hire review, answers it as the operator does, then runs on to the next stop. */
   const reviewThenRun = async (root: RunRecord) => {
     let review = await h.rawExecution.execute(root, signal());
     if (mode === "new-hire" && root.input.workbookReferences?.some(bound => parseRunWorkbookReference(bound).request.typeId === REFERENCE_CHECK_ID)) {
@@ -165,7 +162,12 @@ describe("Onboarding reference spreadsheet check", () => {
     assert.equal(f.commits(), 0);
     const decision = f.card(root);
     assert.deepEqual(decision.options.map(option => [option.id, option.label, option.send.via]), [["continue", "Continue anyway", "gate-arm"], ["cancel-run", "Cancel run", "row-action"]]);
-    assert.equal(decision.context, `Hires, row 2 · Legal name: spreadsheet “${ROW_ONLY_NAME}”, workflow “Fixture Hire”`);
+    const { title, context, strip } = decision;
+    assert.deepEqual(
+      { title, context, strip },
+      { title: "Legal name differs from the spreadsheet", context: "Fall roster › Hires, row 2",
+        strip: { label: "Legal name", value: "Fixture Hire", outcome: `Spreadsheet: ${ROW_ONLY_NAME}` } },
+    );
     assert.equal(JSON.stringify(f.events(root)).includes(ROW_ONLY_NAME), false);
 
     assert.equal(f.cancel(root).state, "applied");
@@ -194,7 +196,12 @@ describe("Onboarding reference spreadsheet check", () => {
     assert.equal(parked.lifecycle.gateId, "reference-field-review-ucpath-source");
     assert.ok(f.checkLines(root).includes("Hires, row 2: Date of Birth matches"));
     assert.equal(f.commits(), 0);
-    assert.equal(f.card(root).context, `Hires, row 2 · Employee ID: spreadsheet “10000009”, workflow “${PERSON.emplId}”`);
+    const { title, context, strip } = f.card(root);
+    assert.deepEqual(
+      { title, context, strip },
+      { title: "Employee ID differs from the spreadsheet", context: "Reference roster › Hires, row 2",
+        strip: { label: "Employee ID", value: PERSON.emplId, outcome: "Spreadsheet: 10000009" } },
+    );
     assert.equal(f.continueReference(root).state, "applied");
     const done = await f.reviewThenRun(f.current(root));
     assert.ok(done.lifecycle.state === "terminal" && done.lifecycle.outcome === "done");
@@ -209,7 +216,12 @@ describe("Onboarding reference spreadsheet check", () => {
       lifecycle: parked.lifecycle, failures: f.database.authority.failures.listByRun(root.envelope.runId), checks: f.checkLines(root),
     }));
     assert.equal(parked.lifecycle.gateId, "reference-field-review-hire-receipt");
-    assert.equal(f.card(root).context, `Hires, row 2 · Employee ID: spreadsheet “10000009”, workflow “${PERSON.emplId}”`);
+    const { title, context, strip } = f.card(root);
+    assert.deepEqual(
+      { title, context, strip },
+      { title: "Employee ID differs from the spreadsheet", context: "Reference roster › Hires, row 2",
+        strip: { label: "Employee ID", value: PERSON.emplId, outcome: "Spreadsheet: 10000009" } },
+    );
     assert.deepEqual(f.repository.runOperations(root.envelope.runId), []);
     assert.equal(f.hire.events.filter(event => event === "commit:hire").length, 1);
     f.clock.advanceWall(60_000);
