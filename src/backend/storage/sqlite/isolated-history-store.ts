@@ -189,7 +189,7 @@ function removePreviousSeed(archive: DatabaseSync): void {
       if (!NotificationRecordSchema.parse(JSON.parse(row.payload_json)).title.startsWith("Synthetic ")) throw new Error("copy-seed-notification-membership-mismatch");
     }
   }
-  for (const table of ["write_attempts", "write_intents", "run_search", "run_evidence", "timeline_events", "run_state_facts", "run_failures", "runs"] as const) {
+  for (const table of ["write_attempts", "write_intents", "run_search", "run_evidence", "timeline_events", "run_state_facts", "run_failures", "run_checkpoints", "runs"] as const) {
     archive.exec(`DELETE FROM ${table} WHERE ${table === "runs" ? "id" : "run_id"} IN (SELECT id FROM copy_seed_members WHERE kind='run')`);
   }
   const foreignMember = archive.prepare("SELECT 1 FROM runs WHERE batch_id=? LIMIT 1");
@@ -200,7 +200,6 @@ function removePreviousSeed(archive: DatabaseSync): void {
     DELETE FROM run_batches WHERE id IN (SELECT id FROM copy_seed_batches); DELETE FROM copy_seed_batches`);
   archive.exec("CREATE TABLE IF NOT EXISTS copy_seed_sessions(worker_id TEXT PRIMARY KEY, payload_json TEXT NOT NULL) STRICT; DELETE FROM copy_seed_sessions");
 }
-
 export function writeCopyHistorySeed(local: DatabaseSync, path: string, binding: ProfileDatabaseBinding, cloned: boolean, seed: CopyHistorySeed) {
   if (!cloned) materializeHistoryArchive(local, path, binding, {});
   const archive = new DatabaseSync(path);
@@ -274,7 +273,8 @@ export function writeCopyHistorySeed(local: DatabaseSync, path: string, binding:
           payload: { kind: "write-parked", runId, workflow, attempt: run.envelope.attempt, traceId: run.envelope.traceId,
             nodeId: row.write.nodeId, writeIntentId: intent.writeIntentId, generation: intent.generation } });
       }
-      for (const input of row.checkpoints ?? []) insert("run_checkpoints", copySeedCheckpointRow(input, runId, workflow)); if (admission === undefined) throw new Error("copy-seed-admission-missing");
+      if (admission === undefined) throw new Error("copy-seed-admission-missing");
+      for (const input of row.checkpoints ?? []) insert("run_checkpoints", copySeedCheckpointRow(input, run.envelope));
       insert("run_search", copySeedSearchColumns(run, admission, failure?.code ?? null));
       membership.run("run", runId);
       byWorkflow[workflow] = (byWorkflow[workflow] ?? 0) + 1;

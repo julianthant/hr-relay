@@ -53,6 +53,7 @@ it.each(Object.keys(seedScenarios))("seeds the %s scenario and reads it through 
   const { rows, workbooks, messageKinds, notices, search, marker, environment } = await seedAndRead(name);
   expect(marker).toBe(name);
   expect(environment).toEqual({ kind: "installed", profile: "development" });
+  expect(NotificationWireSchema.array().parse(notices)).not.toContainEqual(expect.objectContaining({ trigger: "verified-done" }));
   if (name === "empty") {
     expect({ rows, workbooks, messageKinds, notices }).toEqual({ rows: [], workbooks: [], messageKinds: [], notices: [] });
   } else if (name === "everyday") {

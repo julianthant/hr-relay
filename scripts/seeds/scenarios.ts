@@ -48,7 +48,7 @@ function needsYouHistory(now: Date, profileId: string): ReturnType<typeof everyd
 }
 
 function seedLiveNotifications(database: Parameters<Populate>[0], { now, profileId }: Readonly<{ now: Date; profileId: string }>,
-  kinds: readonly string[] = ["gate-opened", "run-failed", "write-parked", "verified-done"]): void {
+  kinds: readonly string[] = ["gate-opened", "run-failed", "write-parked"]): void {
   const { runs } = everydayHistory(now, profileId).build([]);
   const runReader = { read(runId: string): RunExistence {
     const id = RunIdSchema.parse(runId);
@@ -67,8 +67,6 @@ function seedLiveNotifications(database: Parameters<Populate>[0], { now, profile
     failureFingerprint: failed.failure.fingerprint, code: failed.failure.code });
   const parked = runs.find(row => row.write !== undefined);
   if (parked?.write !== undefined) record({ kind: "write-parked", ...ref(parked), writeIntentId: parked.write.intent.writeIntentId });
-  const done = today.find(row => row.run.lifecycle.state === "terminal" && row.run.lifecycle.outcome === "done");
-  if (done !== undefined) record({ kind: "verified-done", ...ref(done) });
 }
 
 function seedStorageNotice(database: Parameters<Populate>[0], { now }: { now: Date }): void {
