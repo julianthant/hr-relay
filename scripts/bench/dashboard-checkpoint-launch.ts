@@ -69,7 +69,7 @@ export async function walkLaunch(input: LaunchInput): Promise<PendingLaunch> {
       if (started && !retained) await waitForFinisher();
     } catch (closureError) {
       const message = error instanceof Error ? error.message : String(error);
-      throw new AggregateError([error, closureError], `checkpoint-launch-closure-unproved: ${message}`, { cause: error });
+      throw new AggregateError([error, closureError], `checkpoint-launch-closure-unproved: ${message}`, { cause: closureError });
     } finally { cleanup(); }
     throw error;
   }

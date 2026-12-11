@@ -73,9 +73,12 @@ function benchOperatorSignin({ RELAY_EMAIL, RELAY_PASSWORD }: { RELAY_EMAIL: str
 }
 
 export function benchServeEnvironment(workspace: string, seeded: boolean): NodeJS.ProcessEnv {
-  const environment = { ...process.env };
-  if (seeded) delete environment[DISPOSABLE_PROFILE_WORKSPACE_ENV];
-  return { ...workerBootstrapEnvironment(environment), [RUNTIME_PROFILE_ENV]: "development", ...(seeded ? {} : { [DISPOSABLE_PROFILE_WORKSPACE_ENV]: workspace }) };
+  const environment: NodeJS.ProcessEnv = { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: "development" };
+  if (seeded) {
+    delete environment[DISPOSABLE_PROFILE_WORKSPACE_ENV];
+    delete environment.LOCALAPPDATA;
+  } else environment[DISPOSABLE_PROFILE_WORKSPACE_ENV] = workspace;
+  return environment;
 }
 
 export async function withBenchBrowser<T>(input: {

@@ -36,8 +36,9 @@ it.each(["bundle", "from source through tsx"] as const)("quits and relaunches th
   try {
     const sourceFlag = shape === "bundle" ? [] : ["--tsx"];
     const { stdout } = await checkpoint(root, [...sourceFlag, "--runs", "1", "--seed-runs", "200", "--seed-paused", "2", "--output", output], snapshot);
-    expect(stdout).toMatch(/^Dashboard checkpoint on [0-9a-f]{40}, seeded store, 200 runs, 2 paused,/u);
-    expect(stdout.split("\n")[0]).toContain(`backend ${shape},`);
+    const header = stdout.split("\n").find(line => line.startsWith("Dashboard checkpoint on "));
+    expect(header).toMatch(/^Dashboard checkpoint on [0-9a-f]{40}, seeded store, 200 runs, 2 paused,/u);
+    expect(header).toContain(`backend ${shape},`);
     expect(stdout).toContain("| Launch to backend ready | ms |");
     expect(stdout).toContain("Run Detail with Logs reads end at the first log row;");
     expect(stdout).toContain("| OCR review first read | ms | n/a | n/a | n/a–n/a | 0 | p95 ≤ 1000 | not seeded (#2712) |");
