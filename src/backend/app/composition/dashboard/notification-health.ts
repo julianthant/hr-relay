@@ -1,12 +1,11 @@
-import { existsSync, lstatSync, readdirSync, statSync, statfsSync } from "node:fs";
+import { existsSync, readdirSync, statSync, statfsSync } from "node:fs";
 import { join } from "node:path";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import type { z } from "zod";
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
-import { hasInspectionIntegrityFailureCode } from "../../../storage/sqlite/backup-inspection-worker.js";
-import { backupLogPaths, parseBackupManifestFile, verifyBackupManifestOffThread } from "../../../storage/sqlite/backup-service.js";
+import { readStoppedBackupMembership } from "../../../storage/sqlite/backup-manifests.js";
 import type { NotificationHealthSchema } from "../../../storage/sqlite/notification-publications.js";
 import { sha256Hex } from "../../../../rules/validation/sha256.js";
 import type { NotificationInbox } from "../../../runs/notifications/inbox.js";
@@ -72,16 +71,6 @@ function ownWrite(database: AuthorityDatabase, write: () => void): HeartbeatSamp
     return advanced;
   }
 }
-type VerifiedBackup = Readonly<{ manifest: string; backupPath: string; backup: string; logs: string; failed: boolean }>;
-const verifiedBackups = new WeakMap<AuthorityDatabase, ReadonlyMap<string, VerifiedBackup>>();
-function fileIdentity(path: string, followLinks = true): string {
-  const fileStat = followLinks ? statSync : lstatSync;
-  const stats = fileStat(path, { bigint: true, throwIfNoEntry: false });
-  return stats === undefined ? "missing" : `${String(stats.dev)}:${String(stats.ino)}:${String(stats.size)}:${String(stats.mtimeNs)}:${String(stats.ctimeNs)}`;
-}
-const backupFileSetIdentity = (path: string, followLinks: boolean) =>
-  ["", "-wal", "-shm", "-journal"].map(suffix => fileIdentity(path + suffix, followLinks)).join("|");
-const backupLogIdentity = (backupPath: string) => backupLogPaths(backupPath).map(path => backupFileSetIdentity(path, false)).join("|");
 async function readHeartbeats(database: AuthorityDatabase, reader: Pick<RunRecordService, "list">, options: { sampleLogWriterState?: LogWriterSample; signal?: AbortSignal }) {
   const { sampleLogWriterState, signal } = options;
   const opening = database.changeKey();
@@ -98,44 +87,28 @@ async function readHeartbeats(database: AuthorityDatabase, reader: Pick<RunRecor
   return walked.heartbeats;
 }
 
+async function readFailedBackups(admission: RuntimeAdmission, root: string, signal?: AbortSignal): Promise<string[]> {
+  const files = existsSync(root) ? readdirSync(root).filter(name => name.endsWith(".manifest.json")) : [];
+  if (files.length === 0) return [];
+  return admission.machine.withDashboardReadProof(() => files.filter(file => {
+    signal?.throwIfAborted();
+    try {
+      readStoppedBackupMembership(admission, join(root, file));
+      return false;
+    } catch (error) {
+      if (signal?.aborted === true) throw error;
+      return true;
+    }
+  }));
+}
+
 export async function readNotificationHealth(input: { admission: RuntimeAdmission; database: AuthorityDatabase; reader: Pick<RunRecordService, "list">; stateRoot: string; clock: Clock; signal?: AbortSignal; sampleLogWriterState?: LogWriterSample }): Promise<NotificationHealthReading> {
   const { database, stateRoot, clock, sampleLogWriterState } = input;
   const filesystem = statfsSync(stateRoot, { bigint: true });
   const wal = join(stateRoot, "state.db-wal");
   const heartbeats = await readHeartbeats(database, input.reader, { sampleLogWriterState, signal: input.signal });
   const leaseExpired = heartbeats.some(heartbeatAt => clock.nowMs() - heartbeatAt > 60_000);
-  const failedBackups: string[] = [];
-  const backupRoot = join(stateRoot, "backups", "authority");
-  const remembered = verifiedBackups.get(input.database), current = new Map<string, VerifiedBackup>();
-  const files = existsSync(backupRoot) ? readdirSync(backupRoot) : [];
-  for (const file of files.filter(name => name.endsWith(".manifest.json"))) {
-    const manifestPath = join(backupRoot, file), manifest = fileIdentity(manifestPath), prior = remembered?.get(manifestPath);
-    if (prior !== undefined && prior.manifest === manifest
-      && prior.backup === backupFileSetIdentity(prior.backupPath, true) && prior.logs === backupLogIdentity(prior.backupPath)) {
-      current.set(manifestPath, prior);
-      if (prior.failed) failedBackups.push(file);
-      continue;
-    }
-    let judged: Omit<VerifiedBackup, "failed"> | undefined, failedInspection = false, backupFailed = false;
-    try {
-      const backupPath = join(backupRoot, parseBackupManifestFile(manifestPath).backupFileName);
-      const file = fileIdentity(backupPath), backup = backupFileSetIdentity(backupPath, true), logs = backupLogIdentity(backupPath);
-      judged = { manifest, backupPath, backup, logs };
-      const verified = await verifyBackupManifestOffThread(input.admission, manifestPath, { signal: input.signal });
-      if (verified.backupPath !== backupPath || fileIdentity(backupPath) !== file || backupLogIdentity(backupPath) !== logs) {
-        throw new Error("backup-changed-during-inspection");
-      }
-      if (fileIdentity(manifestPath) === manifest && backupFileSetIdentity(backupPath, true) === backup) current.set(manifestPath, { ...judged, failed: false });
-    } catch (error) {
-      if (input.signal?.aborted === true) throw error;
-      backupFailed = true;
-      failedInspection = hasInspectionIntegrityFailureCode(error);
-    }
-    if (backupFailed) failedBackups.push(file);
-    if (judged !== undefined && failedInspection && fileIdentity(manifestPath) === manifest
-      && backupFileSetIdentity(judged.backupPath, true) === judged.backup && backupLogIdentity(judged.backupPath) === judged.logs) current.set(manifestPath, { ...judged, failed: true });
-  }
-  verifiedBackups.set(input.database, current);
+  const failedBackups = await readFailedBackups(input.admission, join(stateRoot, "backups", "authority"), input.signal);
   return { freeBytes: Number(filesystem.bavail * filesystem.bsize), walBytes: existsSync(wal) ? statSync(wal).size : 0, failedBackups, leaseExpired };
 }
 
