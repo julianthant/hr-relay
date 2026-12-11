@@ -191,7 +191,8 @@ keeps its page-count Reading line while OCR reads pages. Once OCR offers its rev
 OCR's record lines, which open that review. After OCR
 releases its approved result, the parent exposes its record lines in source order within the existing
 status tiers. The native approved snapshot and member binding determine Saving, Saved, Not approved and failure states; dry-run members
-show Previewing or Previewed, and read-only completions remain Verified. Line clicks and the name button select the exact
+show Previewing or Previewed, and read-only completions remain Verified. Interrupted lookups and filings show Interrupted
+and link to the stopped run’s Logs. Line clicks and the name button select the exact
 record; keyboard traversal follows the rendered order. Person Lookup members use their served outcome
 words. A line has no Retry control: the failed child's own Logs header uses its served action and
 revision, preserving pending and uncertain command recovery. The canonical OCR Review opens at
@@ -661,7 +662,8 @@ Invalid ranges, loading, empty periods and read/refusal failures remain distinct
 
 The page provides period/range selection, status/workflow filtering, outcome/duration/volume/transaction/
 coverage/performance sections, and snapshot-bound browse. The server filters and sorts before
-20-row paging; the view consumes its authoritative rows and counts once. Pending filter reads retain
+20-row paging; the view consumes its authoritative rows and counts once. Interrupted runs count toward Needs attention
+and appear in its drilldown. Pending filter reads retain
 controls and settled rows, mark stale authority, and refuse row navigation/export until settlement.
 Successful root runs supply workflow averages; all terminal runs supply duration tiles. Measured
 zero, empty known zero and unavailable measurements remain distinct. Unknown readback evidence stays

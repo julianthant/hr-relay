@@ -89,7 +89,7 @@ const MemberFilingSchema = z.strictObject({
 });
 const MemberPresentationFields = {
   title: z.string().min(1), status: QueueStatusSchema,
-  statusLabel: z.enum(["Done", "Running", "Reading", "Looking up", "Verified", "Needs lookup", "Needs review", "Ready", "Saved", "Saving", "Previewing", "Previewed", "Not approved", "Failed", "Blocked", "Cancelled", "Skipped", "Done outside Relay"]),
+  statusLabel: z.enum(["Done", "Running", "Reading", "Looking up", "Verified", "Needs lookup", "Needs review", "Ready", "Saved", "Saving", "Previewing", "Previewed", "Not approved", "Failed", "Blocked", "Interrupted", "Cancelled", "Skipped", "Done outside Relay"]),
   childRunIds: z.array(RunIdSchema), target: QueueMemberTargetSchema,
 };
 export const QueueRecordMemberSchema = z.strictObject({

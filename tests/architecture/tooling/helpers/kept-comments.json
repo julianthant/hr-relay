@@ -2,7 +2,5 @@
   { "path": "tests/dashboard/app/dashboard-app.integration.test.ts", "text": "// @vitest-environment jsdom" },
   { "path": "tests/dashboard/app/dashboard-app.notifications.test.ts", "text": "// @vitest-environment jsdom" },
   { "path": "tests/dashboard/state/review-wiring-adapter.test.ts", "text": "// @vitest-environment jsdom" },
-  { "path": "tests/dashboard/state/search-wiring-adapter.test.ts", "text": "// @vitest-environment jsdom" },
-  { "path": "tests/dashboard/surfaces/assistant/assistant-reply-parts.test.ts", "text": "// @vitest-environment jsdom" },
   { "path": "tests/dashboard/surfaces/run-detail/review/review-progressive.test.ts", "text": "// @vitest-environment jsdom" }
 ]

@@ -36,5 +36,7 @@ it("names every demo run after a made-up person and records the values its finis
   expect(interrupted.length).toBeGreaterThan(0);
   expect(parked.map(row => row.run.envelope.workflow)).toContain("separations");
   expect(new Set(interrupted.map(row => row.run.displayName))).toEqual(new Set(["Synthetic Quinn"]));
+  const interruptedLookup = interrupted.find(row => row.workflow.id === "person-lookup");
+  expect(interruptedLookup?.run.input).toMatchObject({ raw: { name: "Synthetic Quinn" }, parsed: { value: { name: "Synthetic Quinn" } } });
   expect(parked.every(row => row.run.displayName === "Synthetic Max")).toBe(true);
 });

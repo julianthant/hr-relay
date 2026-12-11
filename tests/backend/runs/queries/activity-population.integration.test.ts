@@ -1,5 +1,6 @@
 import { runSettlementColumns } from "../../../../src/backend/storage/sqlite/run-settlement-row.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { projectActivityPopulation } from "../../../../src/dashboard/state/activity-wiring-adapter.js";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parse } from "csv-parse/sync";
@@ -436,6 +437,19 @@ describe("selected Analytics population", () => {
     for (const served of [csv, JSON.stringify(report), JSON.stringify(population)]) expect(served).not.toMatch(/retired-workflow/u);
   });
 
+  it("returns the interrupted run counted by Needs attention for the same selection", async () => {
+    const f = await fixture();
+    const run = f.add(61, { lifecycle: { state: "terminal", outcome: "interrupted", endedAt: at } });
+    f.publish();
+    const selected = f.service.read(range);
+    const summary = projectActivityPopulation(selected);
+    expect(selected.report.outcomeSplit.attention).toBe(1);
+    expect(summary.outstanding).toBe(1);
+    expect(summary.workflows).toEqual([expect.objectContaining({ id: "person-lookup", outstanding: 1 })]);
+    const browse = f.service.readSelected(range, selected.snapshot.token, { metric: "outstanding", workflow: "person-lookup", page: 0 }).browse;
+    expect(browse).toMatchObject({ total: 1, totalMatches: 1, rows: [{ runId: run.envelope.runId, status: "interrupted" }] });
+  });
+
   it("pages the full range and browses exact metrics, search, sorting and selected run membership", async () => {
     const f = await fixture();
     for (let seed = 1; seed <= 506; seed++) f.add(seed);
@@ -448,9 +462,9 @@ describe("selected Analytics population", () => {
     expect(selected.population).toHaveLength(510);
     expect(selected.report.statuses.find(row => row.status === "queued")?.sample.length).toBeLessThan(506);
     const outstanding = f.service.readSelected(range, selected.snapshot.token, { metric: "outstanding", page: 25 }).browse;
-    expect(outstanding).toMatchObject({ total: 506, totalMatches: 506, start: 500 });
-    expect(outstanding?.rows).toHaveLength(6);
-    expect(outstanding?.rows.at(-1)?.status).toBe("queued");
+    expect(outstanding).toMatchObject({ total: 507, totalMatches: 507, start: 500 });
+    expect(outstanding?.rows).toHaveLength(7);
+    expect(outstanding?.rows).toContainEqual(expect.objectContaining({ runId: uuidOf(510), status: "interrupted" }));
     const request = { metric: "completed", page: 0, query: "  ZEBRA  ", sort: { column: "name", direction: "ascending" }, run: uuidOf(508) };
     const browse = f.service.readSelected(range, selected.snapshot.token, request).browse;
     expect(browse?.rows.map(row => row.title)).toEqual(["Zebra 1", "Zebra 2", "Zebra 10"]);
