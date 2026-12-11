@@ -321,6 +321,8 @@ confirms a new capture of their current content. Ordinary Onboarding Rerun keeps
 identity. Its
 [trusted input projection](workflow-model.md#56-recovery-and-rerun) removes server-owned roster data.
 
+A Rerun whose source read fails outside the error contract says "Couldn't read the earlier run. Try again." with Retry, which reads the source again. A failure that carries the contract keeps its own sentence and shows Retry only when the server marks it retryable. A reply outside the contract reads "The dashboard could not read the server's reply." everywhere else.
+
 Parsed identifier entries trim and collapse whitespace, follow the declared separators, and deduplicate identities. The two-column preview retains the total count; each remove button updates the textbox and planned population. Normalization on blur preserves typing, while protected Match tuples retain their raw editor values and masked preview.
 
 Options show Priority as Interactive or Bulk, Browser mode as Headed or Headless, Dry run where

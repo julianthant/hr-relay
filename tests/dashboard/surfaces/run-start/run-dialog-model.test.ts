@@ -110,7 +110,7 @@ describe("open, close, source and draft", () => {
     const loading = at({ stage: "Input", source: { kind: "rerun", request: RERUN, load: { state: "loading", request: 4 } } });
     assert.deepEqual(moved(loading, { type: "source-loaded", request: 4, snapshot: SNAPSHOT }).next.source, rerunReady());
     assert.equal(refusal(loading, { type: "source-loaded", request: 3, snapshot: SNAPSHOT }), "superseded");
-    assert.equal(refusal(loading, { type: "source-failed", request: 3, message: "x" }), "superseded");
+    assert.equal(refusal(loading, { type: "source-failed", request: 3, message: "x", retryable: true }), "superseded");
   });
 
   it("a snapshot for another run or version, and source-failed, fail the source", () => {
@@ -119,8 +119,8 @@ describe("open, close, source and draft", () => {
     const failed = moved(loading, { type: "source-loaded", request: 4, snapshot: other }).next.source;
     assert.ok(failed.kind === "rerun" && failed.load.state === "failed");
     assert.equal(failed.load.message, formatErrorCatalogFailure(createErrorCatalogFailure("BOUNDARY_VALIDATION_FAILED", { source: "http-response" })).text);
-    assert.deepEqual(moved(loading, { type: "source-failed", request: 4, message: "Rerun unavailable: gone" }).next.source,
-      { kind: "rerun", request: RERUN, load: { state: "failed", message: "Rerun unavailable: gone" } });
+    assert.deepEqual(moved(loading, { type: "source-failed", request: 4, message: "Rerun unavailable: gone", retryable: true }).next.source,
+      { kind: "rerun", request: RERUN, load: { state: "failed", message: "Rerun unavailable: gone", retryable: true } });
   });
 
   it("pick-workflow returns to Input and clears the plan, problem and answer but keeps prepared; refused while a submit exists", () => {
@@ -373,7 +373,7 @@ describe("a one-click rerun", () => {
       const result = moved(opened, { type: "source-loaded", request: 5, snapshot }).next;
       assert.deepEqual([result.stage, result.unattended], ["Steps", undefined]);
     }
-    const unread = moved(opened, { type: "source-failed", request: 5, message: "down" }).next;
+    const unread = moved(opened, { type: "source-failed", request: 5, message: "down", retryable: true }).next;
     assert.deepEqual([unread.stage, unread.unattended], ["Steps", undefined]);
   });
 
