@@ -140,11 +140,11 @@ export const REVIEWED_CATCH_DEFAULTS = [
   },
   {
     "path": "src/backend/app/composition/dashboard/notification-health.ts",
-    "reason": "A failed backup verification flags that manifest for an explicit failed health notification. An aborted pass rethrows before recording a failure.",
+    "reason": "A failed backup membership check flags that manifest for an explicit failed health notification. An aborted pass rethrows before recording a failure.",
     "statements": [
       {
         "kind": "try",
-        "sha256": "f4b0f0707ff4a0d73fd18c83bca64cef9b6b684cc4d5cb71cf4bf1667c8c6e2e",
+        "sha256": "161b5509c9da7bf6b0ddff59ce4603f9f95fcfa4e889e0e255b93241154cbc24",
         "occurrences": 1
       }
     ]
