@@ -1,6 +1,8 @@
 import { existsSync, lstatSync, readdirSync, statSync, statfsSync } from "node:fs";
 import { join } from "node:path";
+import { setImmediate as yieldTurn } from "node:timers/promises";
 import type { z } from "zod";
+import type { RunRecord } from "../../../../models/run/record.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { inspectAuthorityOffThread } from "../../../storage/sqlite/authority-inspection-off-thread.js";
@@ -10,7 +12,8 @@ import type { NotificationHealthSchema } from "../../../storage/sqlite/notificat
 import { sha256Hex } from "../../../../rules/validation/sha256.js";
 import type { NotificationInbox } from "../../../runs/notifications/inbox.js";
 import { StorageHealthConcernSchema } from "../../../../rules/notifications/notification-triggers.js";
-import { listCanonicalRuns } from "../../../runs/queries/canonical-runs.js";
+import { ProjectionDegradedError } from "../../../runs/commands/refusals.js";
+import { listCanonicalRunsInTurns } from "../../../runs/queries/canonical-runs.js";
 import type { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import type { RuntimeAdmission } from "../../../storage/admission/admission.js";
 import { isAuthoritySourceChanged } from "../../../storage/sqlite/readonly-authority-snapshot.js";
@@ -39,6 +42,38 @@ const sameKey = (a: ChangeKey, b: ChangeKey) => sameOwner(a, b) && a.dataVersion
 async function sampleAt(database: AuthorityDatabase, key: ChangeKey, sample: LogWriterSample): Promise<string | undefined> {
   const writerVersion = await sample();
   return sameKey(key, database.changeKey()) ? writerVersion : undefined;
+}
+const HEARTBEAT_WALK_ATTEMPTS = 3;
+type RunRows = readonly RunRecord[] | undefined;
+type HeartbeatWalk = { key: ChangeKey; heartbeats: readonly number[] };
+type WalkAttempt = { key: ChangeKey; rows: RunRows };
+function heartbeatWalk({ key, rows }: WalkAttempt): HeartbeatWalk {
+  if (rows === undefined) throw new ProjectionDegradedError("canonical run list refused: cursor-stale");
+  return { key, heartbeats: rows.flatMap(run => "heartbeatAt" in run.lifecycle ? [Date.parse(run.lifecycle.heartbeatAt)] : []) };
+}
+function walkRuns(database: AuthorityDatabase, reader: Pick<RunRecordService, "list">, signal?: AbortSignal): WalkAttempt | Promise<WalkAttempt> {
+  const key = database.changeKey();
+  const rows = listCanonicalRunsInTurns({
+    list(request) {
+      signal?.throwIfAborted();
+      const page = reader.list(request);
+      if (page.state === "refused" || sameKey(key, database.changeKey())) return page;
+      return { state: "refused", refusal: { reason: "cursor-stale" } };
+    },
+  }, yieldTurn, 5);
+  return rows instanceof Promise ? rows.then(listed => ({ key, rows: listed })) : { key, rows };
+}
+async function rewalkRuns(database: AuthorityDatabase, reader: Pick<RunRecordService, "list">, signal: AbortSignal | undefined, first: WalkAttempt | Promise<WalkAttempt>): Promise<HeartbeatWalk> {
+  let attempt = await first;
+  for (let count = 1; attempt.rows === undefined && count < HEARTBEAT_WALK_ATTEMPTS; count += 1) {
+    await yieldTurn();
+    attempt = await walkRuns(database, reader, signal);
+  }
+  return heartbeatWalk(attempt);
+}
+function readRunHeartbeats(database: AuthorityDatabase, reader: Pick<RunRecordService, "list">, signal?: AbortSignal): HeartbeatWalk | Promise<HeartbeatWalk> {
+  const attempt = walkRuns(database, reader, signal);
+  return attempt instanceof Promise || attempt.rows === undefined ? rewalkRuns(database, reader, signal, attempt) : heartbeatWalk(attempt);
 }
 function ownWrite(database: AuthorityDatabase, write: () => void): Inspection | undefined {
   const before = database.changeKey();
@@ -78,14 +113,16 @@ export async function readNotificationHealth(input: { admission: RuntimeAdmissio
       ({ integrityFailed, heartbeats } = prior);
       inspected.set(database, { ...prior, key: opening });
     } else {
-      heartbeats = listCanonicalRuns(input.reader, "live").flatMap(run => "heartbeatAt" in run.lifecycle ? [Date.parse(run.lifecycle.heartbeatAt)] : []);
-      const flight = { key: opening };
+      const reading = readRunHeartbeats(database, input.reader, input.signal);
+      const walked = reading instanceof Promise ? await reading : reading;
+      heartbeats = walked.heartbeats;
+      const flight = { key: walked.key };
       inFlight.set(database, flight);
       let verdict: InspectionVerdict;
       try { verdict = await inspectStore(input.admission, join(stateRoot, "state.db"), input.signal); }
       finally { if (inFlight.get(database) === flight) inFlight.delete(database); }
       integrityFailed = verdict === "overtaken" ? prior?.integrityFailed ?? database.authority.notificationHealth.get("integrity-check")?.active === true : verdict === "failed";
-      if (verdict !== "overtaken") inspected.set(database, { key: flight.key, writerVersion: flight.key === opening ? writerVersion : undefined, integrityFailed, heartbeats });
+      if (verdict !== "overtaken") inspected.set(database, { key: flight.key, writerVersion: flight.key === walked.key && sameKey(walked.key, opening) ? writerVersion : undefined, integrityFailed, heartbeats });
     }
   }
   const leaseExpired = heartbeats.some(heartbeatAt => clock.nowMs() - heartbeatAt > 60_000);
