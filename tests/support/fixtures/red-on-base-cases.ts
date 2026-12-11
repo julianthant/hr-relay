@@ -10,9 +10,12 @@ describe("suite", () => {
   after: `
 describe("suite", () => {
   // This case's assertion stays the same.
-  it("unchanged", () => {
-    expect(1).toBe(1);
-  });
+  it(
+    "unchanged",
+    () => {
+      expect(1,).toBe(1);
+    },
+  );
   test("changed", () => expect(read()).toBe(2));
   it.each([[2], [5]])("variant %i", value => expect(read()).toBe(value));
   it("added", () => expect(read()).toBe(6));
