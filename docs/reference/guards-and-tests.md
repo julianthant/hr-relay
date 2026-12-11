@@ -113,6 +113,9 @@ holds the backend memory budget: on the built backend bundle, backend RSS p95 ov
 taken with `--tsx`, including the earlier ones on #2658, #2664, #2665 and #2669, are not comparable with bundle
 figures.
 
+Dashboard read, storage doctor and timeline log writer workers use a 24 MiB V8 young-generation
+limit. Process RSS also includes the old generation and native allocations.
+
 Vitest fixtures and mock scenes use `America/Los_Angeles` explicitly. Mock browser contexts
 use the same zone, so reviewed local dates and times do not depend on the host's time zone.
 
