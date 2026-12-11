@@ -377,7 +377,8 @@ Built in `surfaces/queue/queue.tsx` and `surfaces/queue/queue-model.ts`.
 
 A queue row marks a dry run with a "dry run" chip (the rehearsal chip, caps) before the status label; the Logs header and the identity bar keep the FlaskConical icon and "Dry run" in meta text.
 
-Queue rows draw no subtitle; a group's count chip ("12/12") carries its size.
+Queue rows draw no subtitle. A group's count chip carries its size ("12/12"). A batch with a
+cancelled member uses "1 of 2 done" so the count distinguishes completed people from the full batch.
 Queue group headings (Needs you, Active, Finished today) are a label, a count pill and a hairline rule; under Finished today a separate dashed "Today:" box holds the outcome breakdown. A run card draws its title on the left and truncating, and the labels (test, dry run, warning count, status, member count) on the same line at the right; a long title gives way before the labels wrap. A run with one member keeps the member table like any group or batch. The selected card keeps the card fill and takes the loud border only. The search palette's filters (All, Actions, Runs, Workflows, Spreadsheets) are one row at the bottom, after the results, under a top border. Every page title, Settings and Analytics alike, is the 20px `pageTitle` step with no per-page size. A day with no runs shows one title, "No runs on this day", and the Start run button.
 The queue column is `--ds-w-queue-column` (360px, the smallest width where a running card's footer fits; 336px below 1100px window width, where the footer also drops the run id). A running card's footer has Pause beside Cancel; a batch footer has only the selected person's actions. Queue footers stay on one line. They show time, `#attempt`, trace text, and duration. Context about
 how a run was created belongs in its information disclosure. Clicking anywhere on a member line selects
