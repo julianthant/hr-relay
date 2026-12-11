@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import { bindG4LogPush, requireG4LogPanel } from "../../../scripts/bench/read-lanes-log-push.js";
 import { bindG4WorkerExitDiagnostics, g4WorkerLogFailure, withG4WorkerDiagnostics } from "../../../scripts/bench/read-lanes-worker-diagnostics.js";
 import { firstReadLaneIds, measureLaneFirstReads, summarizeFirstReads } from "../../../scripts/bench/read-lanes-first-read.js";
+import { g4QueueDayRows, requireG4QueueRows } from "../../../scripts/bench/read-lanes-queue-rows.js";
 import { admitG2Evidence, summarizeG4, summarizeShape } from "../../../scripts/bench/read-lanes.js";
 import { WorkerLogChannelError } from "../../../src/backend/storage/events/log-mutations.js";
 
@@ -210,4 +211,22 @@ it("admits G2 eligibility only for the current commit and a fresh copy of the se
   expect(() => admitG2Evidence(receipt, "b".repeat(40), "development")).toThrow("read-lanes-g4-g2-commit-mismatch");
   expect(() => admitG2Evidence(receipt, commit, "staging")).toThrow("read-lanes-g4-g2-profile-mismatch");
   expect(() => admitG2Evidence({ ...receipt, freshCopy: false }, commit, "development")).toThrow(/freshCopy/u);
+});
+
+const parentId = "00000000-0000-4000-8000-000000000001";
+const queueRow = (workflowId: string, visibility?: "inline" | "linked" | "hidden-unless-failed") =>
+  ({ workflowId, parent: visibility === undefined ? null : { runId: parentId, visibility } });
+
+it("counts only the rows the selected workflow's Queue draws at its top level", () => {
+  const rows = [queueRow("emergency-contact"), queueRow("person-lookup", "inline"), queueRow("person-lookup", "inline"), queueRow("person-lookup", "linked")];
+  expect(g4QueueDayRows("2026-12-05", rows, "person-lookup")).toEqual({ day: "2026-12-05", rows: 4, selected: 3, topLevel: 1 });
+  expect(g4QueueDayRows("2026-12-05", rows, "emergency-contact")).toEqual({ day: "2026-12-05", rows: 4, selected: 1, topLevel: 1 });
+});
+
+it("refuses a G4 day whose selected workflow has no top-level Queue row before any timing", () => {
+  const nested = g4QueueDayRows("2026-12-05", [queueRow("emergency-contact"), queueRow("person-lookup", "inline")], "person-lookup");
+  const drawn = g4QueueDayRows("2026-12-06", [queueRow("person-lookup")], "person-lookup");
+  expect(() => requireG4QueueRows([nested, drawn], "person-lookup"))
+    .toThrow("read-lanes-g4-workflow-has-no-queue-rows workflow=person-lookup day=2026-12-05 rows=2 selected=1");
+  expect(() => requireG4QueueRows([drawn, { ...drawn, day: "2026-12-07" }], "person-lookup")).not.toThrow();
 });
