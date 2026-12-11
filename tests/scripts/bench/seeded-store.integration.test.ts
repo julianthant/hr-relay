@@ -36,7 +36,11 @@ function findFile(directory: string, name: string): string {
   return join(directory, found);
 }
 
-it.each([SIZE, { ...SIZE, runs: 18_260, pausedRuns: 25, timelineEntries: 14 }])("builds a store at the current schema with $runs runs", async (size) => {
+it.each([
+  SIZE,
+  { ...SIZE, runs: 4_565, pausedRuns: 25, timelineEntries: 14 },
+  { ...SIZE, runs: 18_260, pausedRuns: 25, timelineEntries: 14 },
+])("builds a store at the current schema with $runs runs", async (size) => {
   const directory = mkdtempSync(join(tmp(), STORE_PREFIX));
   try {
     await run(process.execPath, ["--import", "tsx", entry("seeded-store.ts"), directory, JSON.stringify(size)],
