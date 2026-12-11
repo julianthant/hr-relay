@@ -2,7 +2,7 @@ import type { ComponentType, SVGProps } from "react";
 import { cn } from "../../../lib/utils.js";
 import { DS_STATUS, dsStatusAccessibleName, dsStatusText, type DsStatus } from "../../../ds/ui.js";
 import {
-  displayStatusOf,
+  queueDisplayOf,
 } from "../../../../models/dashboard/status-vocabulary.js";
 import type { z } from "zod";
 import type { QueueStatusSchema, StepInterruptWire } from "../../../../models/dashboard/projection.js";
@@ -16,7 +16,7 @@ export type OutcomeWire = z.infer<typeof OutcomeWireSchema>;
 
 export type TerminalOutcomeResult = Extract<OutcomeWire, { state: "terminal" }>["result"];
 
-export type ProposedStatus = ReturnType<typeof displayStatusOf>;
+export type ProposedStatus = ReturnType<typeof queueDisplayOf>;
 
 export interface ProposedStatusSpec {
   label: string;
@@ -45,7 +45,7 @@ export const PROPOSED_STATUS: Record<ProposedStatus, ProposedStatusSpec> = Objec
 ) as Record<ProposedStatus, ProposedStatusSpec>;
 
 export function dsStatusOf(status: QueueStatus): DsStatus {
-  return displayStatusOf(status);
+  return queueDisplayOf(status);
 }
 
 export function statusText(status: ProposedStatus, age?: string): string {
