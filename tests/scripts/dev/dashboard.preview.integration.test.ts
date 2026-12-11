@@ -74,16 +74,23 @@ function post(origin: string, path: string) {
   }, body: "{}" });
 }
 
+async function findOptimizedModule(origin: string): Promise<URL> {
+  const modules = new Set(["/app/main.tsx"]);
+  for (const path of modules) {
+    const response = await fetch(new URL(path, origin));
+    assert.equal(response.status, 200, path);
+    const source = await response.text();
+    for (const [, specifier] of source.matchAll(/\b(?:from\s*|import\s*\(?\s*)["'](\/(?!\/)[^"'\s]+)["']/gu)) {
+      const url = new URL(specifier, origin);
+      if (url.pathname.includes("/deps/")) return url;
+      modules.add(specifier);
+    }
+  }
+  assert.fail("the dashboard entry graph reaches no optimized dependency");
+}
+
 async function loadOptimizedModule(origin: string): Promise<string> {
-  const entry = await fetch(`${origin}/app/main.tsx`);
-  assert.equal(entry.status, 200);
-  const bootPath = /"(\/app\/boot\.tsx)"/u.exec(await entry.text())?.[1];
-  assert.ok(bootPath, "the dashboard entry imports the boot module");
-  const boot = await fetch(new URL(bootPath, origin));
-  assert.equal(boot.status, 200);
-  const dependency = /"(\/[^"\s]*\/deps\/[^"\s]+)"/u.exec(await boot.text())?.[1];
-  assert.ok(dependency, "the dashboard boot module imports an optimized dependency");
-  const url = new URL(dependency, origin);
+  const url = await findOptimizedModule(origin);
   const response = await fetch(url);
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type") ?? "", /javascript/u);
