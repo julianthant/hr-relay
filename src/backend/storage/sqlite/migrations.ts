@@ -1,4 +1,4 @@
-import { ASSISTANT_FULL_ACCESS_CONVERSION_MARKER, PANEL_MODE_RETIREMENT_CONVERSION_MARKER, PERSON_PREFERENCES_CONVERSION_MARKER, RUNS_NOTIFICATIONS_CONVERSION_MARKER, SEND_SHORTCUT_CONVERSION_MARKER, SETTINGS_RECORD_CONVERSION_VERSION } from "./settings-record-conversion.js";
+import { ASSISTANT_FULL_ACCESS_CONVERSION_MARKER, ASSISTANT_SHORTCUT_CONVERSION_MARKER, PANEL_MODE_RETIREMENT_CONVERSION_MARKER, PERSON_PREFERENCES_CONVERSION_MARKER, RUNS_NOTIFICATIONS_CONVERSION_MARKER, SEND_SHORTCUT_CONVERSION_MARKER } from "./settings-record-conversion.js";
 import { createHash } from "node:crypto";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { EXCLUSIVE_SESSION_LEASE_MIGRATION } from "./exclusive-session-leases.js";
@@ -21,6 +21,7 @@ import { ASSISTANT_RUN_WATCH_SEED_ID, ASSISTANT_RUN_WATCHES_SCHEMA_VERSION, ASSI
 import { RUN_STATE_FACTS_SCHEMA_VERSION } from "./run-state-facts.js";
 import { ASSISTANT_CHAIN_TABLES, ASSISTANT_PHASE_ONE_TABLES, AUTHORITY_DERIVED_TABLES, AUTHORITY_TABLE_REGISTRY, AuthorityTableNameSchema, type AuthorityTableName, type TableName, type TableSpec, RETIRED_WORKBOOK_TABLES } from "../../../models/config/authority.js";
 import {
+  ASSISTANT_SHORTCUT_SCHEMA_VERSION,
   CURRENT_AUTHORITY_SCHEMA_VERSION,
   INTEGRITY_CHECK_NOTICE_SCHEMA_VERSION,
   OPENABLE_AUTHORITY_SCHEMA_VERSIONS as openableAuthoritySchemaVersions,
@@ -284,6 +285,18 @@ export const LIST_INDEX_MIGRATION = deepFreeze({ version: LIST_INDEX_SCHEMA_VERS
   "ALTER TABLE delegation_dependencies ADD COLUMN parent_run_id TEXT GENERATED ALWAYS AS (json_extract(payload_json,'$.parentRunId')) VIRTUAL",
   ...Object.entries(LIST_INDEXES).map(([name, index]) => `CREATE INDEX ${name} ON ${index.on}`),
 ] });
+
+function settingsConversionStatements(marker: string): string[] {
+  return [
+    "DROP TRIGGER settings_snapshots_immutable",
+    "DROP TRIGGER command_audits_immutable",
+    marker,
+    `CREATE TRIGGER settings_snapshots_immutable BEFORE UPDATE ON settings_snapshots
+      BEGIN SELECT RAISE(ABORT,'retained-evidence-immutable'); END`,
+    `CREATE TRIGGER command_audits_immutable BEFORE UPDATE ON command_audits
+      BEGIN SELECT RAISE(ABORT,'retained-evidence-immutable'); END`,
+  ];
+}
 
 export const SQLITE_MIGRATIONS = deepFreeze([
   { version: 1, statements: [`CREATE TABLE database_states (
@@ -1272,15 +1285,7 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
     ...ASSISTANT_PHASE_ONE_TABLES.flatMap(changeLogTriggers),
   ] },
   { version: ASSISTANT_HISTORY_PAYLOAD_SCHEMA_VERSION, statements: ASSISTANT_HISTORY_PAYLOAD_CONVERSION_STATEMENTS },
-  { version: SETTINGS_RECORD_CONVERSION_VERSION, statements: [
-    "DROP TRIGGER settings_snapshots_immutable",
-    "DROP TRIGGER command_audits_immutable",
-    ASSISTANT_FULL_ACCESS_CONVERSION_MARKER,
-    `CREATE TRIGGER settings_snapshots_immutable BEFORE UPDATE ON settings_snapshots
-      BEGIN SELECT RAISE(ABORT,'retained-evidence-immutable'); END`,
-    `CREATE TRIGGER command_audits_immutable BEFORE UPDATE ON command_audits
-      BEGIN SELECT RAISE(ABORT,'retained-evidence-immutable'); END`,
-  ] },
+  { version: 45, statements: settingsConversionStatements(ASSISTANT_FULL_ACCESS_CONVERSION_MARKER) },
   RUN_SEARCH_FTS_MIGRATION,
   { version: ASSISTANT_APPLIED_EDITS_SCHEMA_VERSION, statements: [
     ...ASSISTANT_APPLIED_EDITS_STATEMENTS, ...changeLogTriggers(ASSISTANT_APPLIED_EDITS_TABLE),
@@ -1321,6 +1326,7 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
     "DELETE FROM notification_states WHERE id='integrity-check' OR json_extract(payload_json,'$.concern')='integrity-check'",
     "DELETE FROM notifications WHERE EXISTS (SELECT 1 FROM json_each(publications_json) item WHERE json_extract(item.value,'$.event.concern')='integrity-check')",
   ] },
+  { version: ASSISTANT_SHORTCUT_SCHEMA_VERSION, statements: settingsConversionStatements(ASSISTANT_SHORTCUT_CONVERSION_MARKER) },
 ]);
 
 export function deriveAuthorityUpgradePlanDigest(fromSchemaVersion: number, sourceContentFingerprint: string,

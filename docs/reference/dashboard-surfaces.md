@@ -592,6 +592,9 @@ retained write evidence stay protected.
 
 The existing keyboard controls edit the current person’s ordinary settings through the typed client
 and settings command executor. The strict shared model rejects reserved keys and duplicate chords.
+Search defaults to `/` and Start run to `r`. Open assistant defaults to Command-J when that chord is
+free. Edit or remove it in Keyboard settings. The Assistant launcher shows the assigned key in its
+tooltip.
 Theme, animations, workflow panel mode, selected workflow and shortcuts share one renderer owner
 per person/session epoch. Switching people clears that owner and its settings read cache; superseded
 reads and command settlements cannot publish into the next person. Signed-out presentation uses
