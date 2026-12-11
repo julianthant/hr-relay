@@ -56,8 +56,8 @@ it.each(Object.keys(seedScenarios))("seeds the %s scenario and reads it through 
   expect(environment).toEqual({ kind: "installed", profile: "development" });
   expect(NotificationWireSchema.array().parse(notices)).not.toContainEqual(expect.objectContaining({ trigger: "verified-done" }));
   if (name === "empty" || name === "signed-out") {
-    expect({ rows, workbooks, messageKinds, notices, search, referenceGate })
-      .toEqual({ rows: [], workbooks: [], messageKinds: [], notices: [], search: [], referenceGate: null });
+    expect({ rows, workbooks, messageKinds, notices }).toEqual({ rows: [], workbooks: [], messageKinds: [], notices: [] });
+    expect({ search, referenceGate }).toEqual({ search: [], referenceGate: null });
   } else if (name === "everyday") {
     for (const workflowId of servedWorkflows) {
       const workflowRows = rows.filter(row => row.workflowId === workflowId);
