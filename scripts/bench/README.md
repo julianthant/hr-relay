@@ -127,7 +127,10 @@ traces. The table header and `report.json` name the data mode (`seeded store, <r
 `<profile> clone`), so a seeded report cannot stand in for real-data acceptance evidence. Before timing, the command
 checks the store's run and paused counts and the run that Run Detail opens, and throws a named error when one is
 missing. The seeded store holds no OCR review run until #2712, so the seeded checkpoint skips the OCR review screen and
-reports its rows as `not seeded (#2712)`; a copy run still throws `checkpoint-review-run-missing` without one. `--seed-runs` and `--seed-paused` set the scale. The #2531 seeded modes are 1x, 5x and 20x the
+reports its rows as `not seeded (#2712)`; a copy run still throws `checkpoint-review-run-missing` without one.
+Seeded runs carry no page-read cards or screenshots, so on a seeded store the Run Detail with Logs read ends at the
+first log row; on a copy it ends at the first labelled log entry. The table header and `report.json`
+(`runDetailReady`) name the endpoint, and figures with different endpoints are not comparable. `--seed-runs` and `--seed-paused` set the scale. The #2531 seeded modes are 1x, 5x and 20x the
 Development copy's run count, each with 0, 5 and 25 paused runs:
 
 ```sh

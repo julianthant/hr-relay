@@ -15,7 +15,7 @@ import {
   backendAttribution, checkpointMeasures, checkpointTable, heapAttribution, heapBreakdownList, inclusiveList, laneAttribution, parseCpuProfile, parseTraceProfile, summarizeMeasure, topInclusive,
   type CheckpointLaunch,
 } from "./dashboard-checkpoint-report.js";
-import { CHECKPOINT_SCREENS, checkpointTraceFile, NOT_SEEDED_NOTE, SEEDED_SKIPPED_SCREENS } from "./dashboard-checkpoint-screens.js";
+import { CHECKPOINT_SCREENS, checkpointTraceFile, NOT_SEEDED_NOTE, RUN_DETAIL_READY, SEEDED_SKIPPED_SCREENS } from "./dashboard-checkpoint-screens.js";
 import { CHECKPOINT_LANE_PROFILE, CHECKPOINT_PROFILE_FILE } from "./dashboard-checkpoint-serve.js";
 import { withCheckpointStore } from "./dashboard-checkpoint-store.js";
 
@@ -40,6 +40,8 @@ function launchAll(base: Omit<LaunchInput, "kind">, runs: number): Promise<Check
 }
 
 const unseeded = (mode: CheckpointMode) => mode.kind === "copy" ? undefined : { screens: SEEDED_SKIPPED_SCREENS, note: NOT_SEEDED_NOTE };
+const runDetailReady = (mode: CheckpointMode) => RUN_DETAIL_READY[mode.kind === "copy" ? "copy" : "seeded"].endpoint;
+const runDetailLine = (mode: CheckpointMode) => `Run Detail with Logs reads end at the ${runDetailReady(mode)}; figures with a different endpoint are not comparable.`;
 const failedMeasure = (measure: ReturnType<typeof summarizeMeasure>) => measure.runs === 0 && measure.note === undefined;
 
 function attribution(profiled: CheckpointLaunch, output: string, skipped: readonly string[]): string {
@@ -93,11 +95,11 @@ async function reportCheckpoint(mode: Exclude<CheckpointMode, { kind: "compare" 
   const result = await runCheckpoint(mode, options);
   const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(), dataMode = checkpointDataMode(mode);
   const table = [`Dashboard checkpoint on ${commit}, ${dataMode}, backend ${backendLabel(shape)}, Node ${process.version}, ${String(runs)} timed launches, ${String(warmReads)} warm passes each.`,
-    hostLoadLine(result.load),
+    hostLoadLine(result.load), runDetailLine(mode),
     `First use after the ${mode.kind === "copy" ? "clone" : "seeding"} reached backend ready in ${result.firstUseReadyMs.toFixed(0)} ms (one sample, outside the table).`,
     `A relaunch started once the last timed quit's finisher had exited and released the lifetime lock reached backend ready in ${result.relaunchReadyMs.toFixed(0)} ms (one sample, outside the table).`,
     "", checkpointTable(result.measures)].join("\n");
-  writePrivate(join(output, "report.json"), `${JSON.stringify({ commit, dataMode, ...(mode.kind === "copy" ? { profile: mode.profile } : { seeded: mode.size }),
+  writePrivate(join(output, "report.json"), `${JSON.stringify({ commit, dataMode, runDetailReady: runDetailReady(mode), ...(mode.kind === "copy" ? { profile: mode.profile } : { seeded: mode.size }),
     backend: shape, node: process.version, ...result, profiled: undefined }, null, 2)}\n`);
   const summary = `${table}\n\n${attribution(result.profiled, output, unseeded(mode)?.screens ?? [])}`;
   writePrivate(join(output, "checkpoint.md"), `${summary}\n`);
@@ -112,8 +114,8 @@ async function reportComparison(mode: Extract<CheckpointMode, { kind: "compare" 
   const summarize = (launches: readonly CheckpointLaunch[]) => checkpointMeasures(launches, CHECKPOINT_SCREENS, unseeded(mode)).map(summarizeMeasure);
   const base = summarize(result.base), head = summarize(result.head), dataMode = checkpointDataMode(mode);
   const table = [`Dashboard checkpoint comparison, base ${mode.base} and head ${mode.head}, ${dataMode} for each, backend ${backendLabel(shape)}, Node ${process.version}, ${String(runs)} interleaved pairs of timed launches, ${String(warmReads)} warm passes each.`,
-    hostLoadLine(result.load), "", comparisonTable(base, head)].join("\n");
-  writePrivate(join(output, "report.json"), `${JSON.stringify({ dataMode, seeded: mode.size, base: { commit: mode.base, measures: base, launches: result.base },
+    hostLoadLine(result.load), runDetailLine(mode), "", comparisonTable(base, head)].join("\n");
+  writePrivate(join(output, "report.json"), `${JSON.stringify({ dataMode, runDetailReady: runDetailReady(mode), seeded: mode.size, base: { commit: mode.base, measures: base, launches: result.base },
     head: { commit: mode.head, measures: head, launches: result.head }, backend: shape, node: process.version, load: result.load }, null, 2)}\n`);
   writePrivate(join(output, "checkpoint.md"), `${table}\n`);
   process.stdout.write(`${table}\n`);

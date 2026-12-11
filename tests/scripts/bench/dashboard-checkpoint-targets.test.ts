@@ -28,12 +28,12 @@ it("opens the latest finished root run and the latest finished OCR run across th
     { id: uuid("4"), day: "2026-12-09", at: "2026-12-09T11:00:00.000Z", workflow: "onboarding" },
     { id: uuid("5"), day: "2026-12-01", at: "2026-12-01T08:00:00.000Z", workflow: "ocr" },
   ]);
-  expect(checkpointTargets([local, archive], "copy")).toEqual({ logs: { runId: uuid("4"), day: "2026-12-09" }, review: { runId: uuid("5"), day: "2026-12-01" } });
+  expect(checkpointTargets([local, archive], "copy")).toEqual({ data: "copy", logs: { runId: uuid("4"), day: "2026-12-09" }, review: { runId: uuid("5"), day: "2026-12-01" } });
 });
 
 it("opens no OCR review run on a seeded store, which seeds none until #2712", () => {
   const seeded = store([{ id: uuid("4"), day: "2026-12-09", at: "2026-12-09T11:00:00.000Z", workflow: "onboarding" }]);
-  expect(checkpointTargets([seeded], "seeded")).toEqual({ logs: { runId: uuid("4"), day: "2026-12-09" } });
+  expect(checkpointTargets([seeded], "seeded")).toEqual({ data: "seeded", logs: { runId: uuid("4"), day: "2026-12-09" } });
   expect(() => checkpointTargets([store([])], "seeded")).toThrow("checkpoint-logs-run-missing");
 });
 

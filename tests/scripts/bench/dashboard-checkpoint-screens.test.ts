@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
-import { CHECKPOINT_SCREENS, checkpointSteps, checkpointTraceFile, SEEDED_SKIPPED_SCREENS, timeScreenOpen, watchFirstDayStream } from "../../../scripts/bench/dashboard-checkpoint-screens.js";
+import { CHECKPOINT_SCREENS, checkpointSteps, checkpointTraceFile, RUN_DETAIL_READY, SEEDED_SKIPPED_SCREENS, timeScreenOpen, watchFirstDayStream } from "../../../scripts/bench/dashboard-checkpoint-screens.js";
 
 const targets = {
+  data: "copy" as const,
   logs: { runId: "11111111-1111-4111-8111-111111111111", day: "2026-01-07" },
   review: { runId: "22222222-2222-4222-8222-222222222222", day: "2026-01-08" },
 };
@@ -49,8 +50,17 @@ it("opens every screen once per pass and ends on the Queue", () => {
   expect(checkpointTraceFile("Run Detail with Logs")).toBe("trace-run-detail-with-logs.json");
 });
 
+it.each([
+  ["copy", '[aria-label="Selected run logs"] [aria-label="Run logs"] [aria-label]', "first labelled log entry"],
+  ["seeded", '[aria-label="Selected run logs"] [aria-label="Run logs"] time', "first log row"],
+] as const)("ends the %s Run Detail read at its own endpoint", (data, selector, endpoint) => {
+  const logs = checkpointSteps({ ...targets, data }).find(entry => entry.screen === "Run Detail with Logs");
+  expect(logs?.step.ready).toBe(selector);
+  expect(RUN_DETAIL_READY[data].endpoint).toBe(endpoint);
+});
+
 it("skips the OCR review screen when no review run is seeded", () => {
-  expect(checkpointSteps({ logs: targets.logs }).map(entry => entry.screen)).not.toContain("OCR review");
+  expect(checkpointSteps({ data: "seeded", logs: targets.logs }).map(entry => entry.screen)).not.toContain("OCR review");
   expect(SEEDED_SKIPPED_SCREENS).toEqual(["OCR review"]);
 });
 

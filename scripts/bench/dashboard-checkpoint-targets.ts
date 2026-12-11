@@ -21,10 +21,10 @@ function latest(databases: readonly Reader[], filter: string): Target | undefine
 export function checkpointTargets(databases: readonly Reader[], data: "copy" | "seeded"): CheckpointTargets {
   const logs = latest(databases, "parent_id IS NULL AND workflow IS NOT 'ocr'");
   if (logs === undefined) throw new Error("checkpoint-logs-run-missing");
-  if (data === "seeded") return { logs: { runId: logs.runId, day: logs.day } };
+  if (data === "seeded") return { data, logs: { runId: logs.runId, day: logs.day } };
   const review = latest(databases, "workflow IS 'ocr'");
   if (review === undefined) throw new Error("checkpoint-review-run-missing");
-  return { logs: { runId: logs.runId, day: logs.day }, review: { runId: review.runId, day: review.day } };
+  return { data, logs: { runId: logs.runId, day: logs.day }, review: { runId: review.runId, day: review.day } };
 }
 
 export function assertSeededCounts(databases: Readonly<{ state: Reader; archive: Reader }>, size: SeededStoreSize): void {
