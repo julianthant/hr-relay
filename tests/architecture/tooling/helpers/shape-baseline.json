@@ -1824,7 +1824,7 @@
   },
   "react/jsx-max-depth": {
     "src/dashboard/app/dashboard-app.tsx": 3,
-    "src/dashboard/app/loaded-app.tsx": 25,
+    "src/dashboard/app/loaded-app.tsx": 24,
     "src/dashboard/ds/primitives/primitives-choice.tsx": 2,
     "src/dashboard/ds/primitives/primitives-date.tsx": 4,
     "src/dashboard/kit/sections/containers.tsx": 7,

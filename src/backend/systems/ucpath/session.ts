@@ -33,35 +33,36 @@ import {
 import type { DuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
 
 const SYSTEM = "ucpath" as const;
-// Detect campus discovery by its link; its post-SSO path need not match the entry route.
+
 const CAMPUS_DISCOVERY_MARKER = "ucpathdiscovery/disco";
 
 const CAMPUS_LINK_NAME = "University of California, San Diego";
 
 const LOGIN_CONTROL_NAME = /log in to ucpath/i;
 
+const UCPATH_PORTAL_HOST = "ucpath.universityofcalifornia.edu";
+const UCPATH_PORTAL_SIGN_IN = `https://${UCPATH_PORTAL_HOST}/`;
+
 const CAMPUS_RESELECT_ATTEMPTS = 3;
-// PeopleSoft psc and psp routes are application and portal servlets; require application evidence.
+
 const PEOPLESOFT_APP_HOST = "ucphrprdpub.universityofcalifornia.edu";
 const PEOPLESOFT_APP_PATHS = ["/psc/ucphrprd/EMPLOYEE/HRMS/", "/psp/ucphrprd/EMPLOYEE/HRMS/"] as const;
-// PS_TOKEN proves the session; PS_TOKENEXPIRE may exist before authentication and cannot substitute.
+
 const PEOPLESOFT_SESSION_COOKIE = "PS_TOKEN";
 const PEOPLESOFT_COOKIE_DOMAIN = "universityofcalifornia.edu";
-// PeopleSoft signon shares the application route shape; distinguish it by its form.
+
 const PEOPLESOFT_SIGNON_SELECTOR = 'input#userid, input#pwd, input[name="userid"], input[name="pwd"]';
 
-// A UC-host landing is only a wait predicate; the public portal also satisfies it.
 export function isUcpathPostSsoLanding(rawUrl: string): boolean {
   const url = URL.parse(rawUrl);
   if (url === null) return false;
   const path = url.pathname.toLowerCase();
   return url.protocol === "https:"
-    && (url.host === PEOPLESOFT_APP_HOST || url.host === "ucpath.universityofcalifornia.edu")
+    && (url.host === PEOPLESOFT_APP_HOST || url.host === UCPATH_PORTAL_HOST)
     && !path.includes(CAMPUS_DISCOVERY_MARKER) && !path.includes("/login") && !path.includes("shibboleth")
     && ![...url.searchParams].some(([key, value]) => key.toLowerCase() === "cmd"
       && (value.toLowerCase() === "login" || value.toLowerCase() === "expire"));
 }
-
 
 export function isAuthenticatedUcpathAppUrl(rawUrl: string): boolean {
   const url = URL.parse(rawUrl);
@@ -70,7 +71,6 @@ export function isAuthenticatedUcpathAppUrl(rawUrl: string): boolean {
     && PEOPLESOFT_APP_PATHS.some(path => url.pathname.startsWith(path));
 }
 
-/** The two-fact proof: PeopleSoft's own session token, and no sign-in form. */
 export const verifyUcpathAuthenticatedApplication: AuthenticatedApplicationVerifier = async (
   context,
 ): Promise<AuthenticationProbe> => verifyUcsdAuthenticatedApplication(SYSTEM, context.page, {
@@ -113,13 +113,13 @@ async function selectUcSanDiego(context: SystemLoginContext): Promise<void> {
     await raceCancellation(
       () => campusLink(context.page)
         .first()
-        .click({ timeout: context.config.timeouts.navigationMs }),
+        .press("Enter", { timeout: context.config.timeouts.navigationMs }),
       SYSTEM,
       "campus-discovery",
       context,
     );
     context.assertCurrent();
-    recordBrowserAction("clicked", "ucpath.campus-discovery");
+    recordBrowserAction("pressed", "ucpath.campus-discovery");
   } catch (error) {
     context.assertCurrent();
     if (error instanceof BrowserLoginError) throw error;
@@ -132,35 +132,50 @@ async function selectUcSanDiego(context: SystemLoginContext): Promise<void> {
   }
 }
 
-async function clickPortalLoginControl(context: SystemLoginContext): Promise<void> {
-  context.assertCurrent();
+async function activatePortalLoginControl(context: SystemLoginContext): Promise<"opened" | "clicked"> {
   const { page, config } = context;
+  const timeout = config.timeouts.navigationMs;
+  const control = page.getByRole("button", { name: LOGIN_CONTROL_NAME })
+    .or(page.getByRole("link", { name: LOGIN_CONTROL_NAME })).first();
+  const loginEntry = new URL(resolveSystemLoginUrl(config, SYSTEM, context.instance, context.label)).href;
+  if (URL.parse(page.url())?.href === loginEntry) {
+    const href = await control.getAttribute("href", { timeout });
+    abortIfCancelled(SYSTEM, "navigate-login-entry", context);
+    if (URL.parse(page.url())?.href !== loginEntry) {
+      throwUcpathLoginFailure("navigate-login-entry", "the portal moved before login could begin", page.url());
+    }
+    if (href !== null && URL.parse(href)?.href === UCPATH_PORTAL_SIGN_IN) {
+      await page.goto(UCPATH_PORTAL_SIGN_IN, { waitUntil: "commit", timeout });
+      return "opened";
+    }
+  }
+  await control.click({ timeout });
+  return "clicked";
+}
+
+async function beginPortalLogin(context: SystemLoginContext): Promise<void> {
+  context.assertCurrent();
   try {
-    context.assertCurrent();
-    await raceCancellation(
-      () => page.getByRole("button", { name: LOGIN_CONTROL_NAME })
-        .or(page.getByRole("link", { name: LOGIN_CONTROL_NAME }))
-        .first()
-        .click({ timeout: config.timeouts.navigationMs }),
+    const action = await raceCancellation(
+      () => activatePortalLoginControl(context),
       SYSTEM,
       "navigate-login-entry",
       context,
     );
     context.assertCurrent();
-    recordBrowserAction("clicked", "ucpath.portal.login");
+    recordBrowserAction(action, "ucpath.portal.login");
   } catch (error) {
     context.assertCurrent();
     if (error instanceof BrowserLoginError) throw error;
     throwUcpathLoginFailure(
       "navigate-login-entry",
-      "the portal's log-in control could not be clicked",
-      page.url(),
+      "the portal's log-in control could not be activated",
+      context.page.url(),
       error,
     );
   }
 }
 
-// A click resolves before the SSO hop chain; wait for the observed destination.
 async function awaitLoginGate(
   context: SystemLoginContext,
 ): Promise<"campus-discovery" | "sso-form" | "application" | "duo"> {
@@ -207,14 +222,13 @@ async function awaitLoginGate(
   if (ucpathMaintenanceFailureCode(page.url()) !== undefined) {
     throwUcpathLoginFailure("navigate-login-entry", "UCPath redirected to its maintenance page", page.url());
   }
-  // Duo-first: an existing SSO session skipped the form; the ceremony goes straight to Duo clearance.
+
   if (isAdmittedDuoLanding(page)) return "duo";
   const count = await campus.count();
   context.assertCurrent();
   return count > 0 ? "campus-discovery" : "sso-form";
 }
 
-// UCPath BuildPage may interrupt entry goto and redirect back to that entry; settle only the same-realm interruption.
 function isEntryRedirectInterruption(error: unknown, observed: string, entry: string): boolean {
   if (!(error instanceof Error)
     || !error.message.includes(" is interrupted by another navigation to ")) return false;
@@ -225,7 +239,6 @@ function isEntryRedirectInterruption(error: unknown, observed: string, entry: st
     && current.pathname === `/psp/${realm}/EMPLOYEE/HRMS/s/WEBLIB_IS_PB.ISCRIPT1.FieldFormula.IScript_BuildPage`;
 }
 
-// SSO returns to the public portal; enter the application and verify content before accepting login.
 async function enterAuthenticatedApplication(context: SystemLoginContext): Promise<void> {
   context.assertCurrent();
   const { page, config } = context;
@@ -238,8 +251,7 @@ async function enterAuthenticatedApplication(context: SystemLoginContext): Promi
         .catch(async (error: unknown): Promise<void> => {
           context.assertCurrent();
           if (!isEntryRedirectInterruption(error, page.url(), entry)) throw error;
-          // Observe the existing navigation; never issue a second goto or
-          // replay SSO. The wrapper still requires PS_TOKEN and absent forms.
+
           context.assertCurrent();
           await page.waitForURL((url) => url.href === entry, {
             waitUntil: "domcontentloaded", timeout: config.timeouts.navigationMs,
@@ -294,15 +306,12 @@ async function navigateUcpathLoginEntry(context: SystemLoginContext): Promise<vo
 async function completeUcpathCeremony(context: SystemLoginContext, token: DuoCeremonyLeaseToken): Promise<void> {
   context.assertCurrent();
   const { page, config } = context;
-  // The portal's login control is the first navigation that can reach the
-  // Duo ceremony, so it runs under the lease (ref execution-and-sessions ).
-  context.assertCurrent();
-  // Duo-first: entry navigation already landed on the admitted Duo prompt, where the portal has no control to click.
-  if (!isAdmittedDuoLanding(page)) await clickPortalLoginControl(context);
+
   context.assertCurrent();
 
-  // Campus discovery only appears when the IdP has no live session; when it
-  // does, selecting UC San Diego is what produces the SSO form.
+  if (!isAdmittedDuoLanding(page)) await beginPortalLogin(context);
+  context.assertCurrent();
+
   context.assertCurrent();
   const gate = await awaitLoginGate(context);
   context.assertCurrent();
@@ -328,7 +337,6 @@ async function completeUcpathCeremony(context: SystemLoginContext, token: DuoCer
     context.assertCurrent();
   }
 
-  // Duo can return to campus discovery; detect its link and reselect under the bounded retry.
   for (let attempt = 0; attempt < CAMPUS_RESELECT_ATTEMPTS; attempt += 1) {
     context.assertCurrent();
     if (await campusLink(page).count() === 0) break;

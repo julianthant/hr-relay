@@ -10,7 +10,7 @@ import { ONBOARDING_INPUT_EXAMPLE } from "../../src/models/workflows/onboarding/
 import { deriveStableUuid } from "../../src/rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../src/rules/validation/sha256.js";
-import { demoPeople, demoPersonName, demoPlan } from "./everyday-runs.js";
+import { demoPeople, demoPersonName, demoPlan, previewSeedPlan } from "./everyday-runs.js";
 import { planCopySeed } from "../profiles/seed-copy.js";
 
 export function demoRunInput(workflowId: string, state: string): unknown {
@@ -131,7 +131,7 @@ export function seedDemoContent(authority: Authority, seed: Seed): void {
 export function everydayHistory(now: Date, profileId: string): CopyHistorySeed {
   return {
     fromDay: searchPartitionDay(new Date(now.getTime() - 89 * 86_400_000)),
-    build: existing => demoPlan(planCopySeed({ now, existing, modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities,
-      profileId, buildId: COPY_HISTORY_SEED_BUILD, inputFor: demoRunInput })),
+    build: existing => previewSeedPlan(demoPlan(planCopySeed({ now, existing, modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities,
+      profileId, buildId: COPY_HISTORY_SEED_BUILD, inputFor: demoRunInput }))),
   };
 }

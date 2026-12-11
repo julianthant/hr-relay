@@ -143,7 +143,6 @@ export type QueueRecordMembers = z.infer<typeof QueueRecordMembersSchema>;
 export type QueueRecordMember = QueueRecordMembers["members"][number];
 export type QueueMemberTarget = z.infer<typeof QueueMemberTargetSchema>;
 
-
 const QueueSessionWireSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("present"), sessionId: RunSessionIdSchema,
     itemScope: z.enum(["workflow", "session"]),
@@ -247,7 +246,7 @@ const QueueBaseFields = {
     z.strictObject({ state: z.literal("present"), kind: z.literal("duo"), system: BrowserSystemIdSchema, since: IsoInstantSchema }),
     z.strictObject({ state: z.literal("absent") }),
   ]),
-  cancelledBy: z.enum(["operator", "logout", "stale-queue"]).optional(),
+  cancelledBy: z.enum(["operator", "logout", "stale-queue", "sign-in-hold"]).optional(),
   outcome: QueueBusinessOutcomeSchema.optional(),
   liveMessage: z.discriminatedUnion("state", [
     z.strictObject({ state: z.literal("present"), value: z.string().min(1) }),

@@ -13,6 +13,7 @@ import { useInboxWiring, type InboxWiring } from "../state/inbox-wiring-adapter.
 import { useLibrarySheets, useSearchWiring } from "../state/search-wiring-adapter.js";
 import { useQueueWiring } from "../state/queue-wiring-adapter.js";
 import { useApplicationLifecycle } from "../state/application-lifecycle-model.js";
+import { ConnectionNotices } from "./connection-notices.js";
 import type { RunWiringConfirm } from "../state/run-wiring-adapter.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure, resolveErrorCatalogFailure } from "../../models/failures/error-catalog.js";
 import { dsLayer } from "../ds/theme/tokens.js";
@@ -31,7 +32,7 @@ import { resolveDateSelection, routeForStartedRun } from "./navigation/date-stat
 import { launchWorkflows, useRunLaunch } from "../surfaces/run-start/run-launch-model.js";
 import { PanelRight } from "lucide-react";
 import {Suspense,useCallback,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode } from "react";
-import { BulkRunCommandRequestSchema, WorkflowBatchCommandRequestSchema, type BulkRunCommandResponse } from "../../rules/commands/commands.js";
+import { WorkflowBatchCommandRequestSchema, type BulkRunCommandResponse } from "../../rules/commands/commands.js";
 import { parseCommand, safeParseCommand } from "../../rules/commands/parse-command.js";
 import type { ActionDescriptorWire } from "../../models/dashboard/actions.js";
 import {
@@ -69,7 +70,6 @@ type QueueSortKey,
 } from "../surfaces/queue/queue-model.js";
 import {
 BulkCommandFeedback,
-PausedRunsStrip,
 QuitDialog,
 } from "../surfaces/queue/queue-toolbar.js";
 import { bulkResultNotice } from "../surfaces/queue/queue-toolbar-model.js";
@@ -575,16 +575,6 @@ export function LoadedApp({
     return confirmed;
   }, [commandScope, commandFeedback, executor, client, day, dayWire, workflowLabelOf, activeWorkflowId, clock, toast, setRoute]);
 
-  const pausedRuns = application?.targets.filter(target => target.pause?.state === "paused" && target.pauseUnavailable !== true && target.resumeUnavailable !== true) ?? [];
-  const resumeAll = () => {
-    if (application === undefined || application.state !== "ready" || applicationBusy || quitting) return;
-    const envelope = { commandId: crypto.randomUUID(), requestedAt: clock.now(), requestedBy: boot.actor.id, source: "dashboard" };
-    const targets = pausedRuns.map(({ runId, expectedVersion }) => ({ runId, expectedVersion }));
-    const plan: BulkVerbPlan = { verb: "resume", label: "Resume", eligible: targets.map(target => ({ ...target,
-      title: dayWire?.queueSurfaces.find(row => row.runId === target.runId)?.title ?? target.runId })), skipped: [], unavailable: [] };
-    void executeShell(BulkRunCommandRequestSchema.parse({ ...envelope, bulkCommandId: envelope.commandId, family: "run", type: "resume", targets, mode: "best-effort" }), "Resume all runs", plan).then(() => lifecycle.refresh());
-  };
-
   const quitApplication = () => {
     if (application === undefined || application.state !== "ready" || application.quitUnavailable === true || applicationBusy || quitting) return;
     const envelope = { commandId: crypto.randomUUID(), requestedAt: clock.now(), requestedBy: boot.actor.id, source: "dashboard" };
@@ -967,14 +957,12 @@ export function LoadedApp({
         className="flex min-h-0 min-w-0 flex-1 flex-col"
       >
         <DashboardPageBoundary resetKey={JSON.stringify(route)} onRecover={() => setRoute({ start: false }, "replace")}>
-        {}
         <StorageNotice
           key={JSON.stringify([activeTakeover(route), route.settings, route.run, route.intake, route.explore])}
           storage={boot.storage}
         />
         {quitting && <Notice sticky tone="info" title="Relay quits after runs pause" />}
-        {dayResource.state !== "failed" && (streamDown || lifecycle.resource.state === "failed")
-          ? <Notice sticky tone="warning" title="Can't reach Relay" description="Reconnecting…" /> : null}
+        <ConnectionNotices frozenIso={boot.serverClock.now} streamDown={streamDown} dayFailed={dayResource.state === "failed"} lifecycleFailed={lifecycle.resource.state === "failed"} />
         {dayResource.state === "loaded" && stoppedWorkerToasts(dayResource.value, workflowLabelOf)
           .map(warning => <Notice key={warning.title} sticky tone={warning.tone} title={warning.title} />)}
 
@@ -989,7 +977,6 @@ export function LoadedApp({
             closeTakeoverTo={closeTakeoverTo}
             onSettingsExitGuardChange={onSettingsExitGuardChange} onSettingsSaved={notice => toast({ tone: "success", ...notice })} onSettingsSaveProblem={problem => toast(problem)} theme={theme} onToggleTheme={onToggleTheme}>
           <>
-          {}
           {shownRecovery.map(entry => <Notice key={entry.inFlightKey} tone="warning" sticky title={recoveryTitle(entry)} description={recoveryDetail(entry)} />)}
           <BulkCommandFeedback bulkOutcome={openedBulk ?? bulkOutcome} reviewing={bulkReview} onReviewed={() => { setBulkReview(false); if (openedBulk === null) setBulkOutcome(null); setOpenedBulk(null); }} onSelectRun={runId => {
             if (openedBulk === null) { selectRun(runId); return; }
@@ -1011,7 +998,6 @@ export function LoadedApp({
               <QueueHeader title={workflowLabelOf(activeWorkflowId)} ask={<AssistantLauncher />} startId={RUN_START_DOOR_ID} onStartRun={openStart}
                 day={day} today={today} onDay={next => setRoute({ ...route, day: next, run: undefined })} dayMark={keptDay !== undefined ? <KeptDayMark /> : undefined}
                 sort={sort} order={order} onSort={onSort} active={filter} counts={scopedStatusCounts} onFilter={onFilter} />
-              <PausedRunsStrip count={pausedRuns.length} onResumeAll={application?.state === "ready" && !applicationBusy && !quitting ? resumeAll : undefined} />
               {shownDay === undefined || !queueWorkflowAvailable ? (
                 dateError === undefined && dayResource.state !== "failed" && shownDay === undefined && !streamDown ? <QueueSkeleton /> : <Panel className="min-h-0"><PanelBody className="grid place-items-center p-[var(--ds-space-page)]">
                   {dateError === undefined && dayResource.state === "failed" ? <FailureNotice sentence="Couldn't load the queue."
@@ -1049,7 +1035,7 @@ export function LoadedApp({
               <Panel className="min-h-0"><PanelBody className="grid place-items-center p-[var(--ds-space-page)]"><EmptyState
                 icon={<PanelRight aria-hidden className={dsIcon.lg} />}
                 title={route.run === undefined || dayResource.state === "failed" ? "No run open" : "Run unavailable"}
-                description={route.run === undefined ? "Select a run from the queue to open its logs." : dateError ?? (dayResource.state === "failed" ? "Select a run once the queue loads." : `Run ${route.run} is not in the loaded queue for ${day}. Select a run from this day.`)}
+                description={route.run === undefined ? (dayWire !== undefined && queueRows.length === 0 ? undefined : "Select a run from the queue to open its logs.") : dateError ?? (dayResource.state === "failed" ? "Select a run once the queue loads." : `Run ${route.run} is not in the loaded queue for ${day}. Select a run from this day.`)}
               /></PanelBody></Panel>
             )}
             </PanelBoundary>

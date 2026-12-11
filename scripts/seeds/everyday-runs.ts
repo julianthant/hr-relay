@@ -1,6 +1,6 @@
 import { taskSpanPath } from "../../src/backend/logs/span-emitter.js";
 import { SpanEventWireSchema, type SpanEventWire } from "../../src/models/events/types.js";
-import type { RunRecord } from "../../src/models/run/record.js";
+import { RunRecordSchema, type RunRecord } from "../../src/models/run/record.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../src/workflow-kit/workflow.js";
 import type { planCopySeed } from "../profiles/seed-copy.js";
 
@@ -74,4 +74,18 @@ export function demoPlan(plan: ReturnType<typeof planCopySeed>): ReturnType<type
     return { ...row, run: { ...row.run, displayName: title }, events };
   });
   return { ...plan, runs };
+}
+
+type SeedRun = ReturnType<typeof planCopySeed>["runs"][number];
+
+function previewRun(row: SeedRun): SeedRun {
+  const writeFree = row.write === undefined && !descriptorRuntimeNodes(row.workflow).some(node => node.kind === "transaction");
+  const run = RunRecordSchema.parse({ ...row.run, envelope: { ...row.run.envelope, browserMode: "headless", ...(writeFree ? { dryRun: false } : {}) } });
+  return { ...row, run };
+}
+
+export function previewSeedPlan(plan: ReturnType<typeof planCopySeed>) {
+  const runs = plan.runs.map(previewRun);
+  const readOnlyWorkflows = [...new Set(runs.flatMap(row => descriptorRuntimeNodes(row.workflow).some(node => node.kind === "transaction") ? [] : [row.workflow.id]))];
+  return { ...plan, runs, notifications: [], readOnlyWorkflows };
 }
