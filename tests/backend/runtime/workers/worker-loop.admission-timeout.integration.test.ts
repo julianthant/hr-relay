@@ -53,7 +53,7 @@ it("records the timed-out check in the waiting Emergency Contact member's Logs d
   const logs = captureLogs(database);
   const refusals: string[] = [];
   const idleRepollMs = 1_000;
-  const looping = runWorkerLoop({ ...harness.deps, descriptor: root.descriptor, stores: f.stores,
+  const looping = runWorkerLoop({ ...harness.deps, authority: database, descriptor: root.descriptor, stores: f.stores,
     workflowId: root.descriptor.id, workerId: WorkerIdSchema.parse(workerId), lifecycle: workerRunLifecyclePort(canonical.lifecycle),
     sessionFactory: harness.sessions.factory, duoCeremony: duoCeremonyGatesOver(database, clock),
     sessionAcquireMs: 20_000, heartbeatIntervalMs: 500, idleRepollMs, stopSignal: stop.signal, exitWhenIdle: false,
@@ -61,16 +61,17 @@ it("records the timed-out check in the waiting Emergency Contact member's Logs d
     onStanding: standing => { if (standing !== undefined) refusals.push(standing.code); },
     claimNext: request => claimWithPreflight({ preflight, signal: stop.signal, prepareRun: unexpected,
       candidateCurrent: run => database.authority.runs.get(run.envelope.runId)?.version === run.version,
-      claim: admit => canonical.lifecycle.claimNext({ ...request, runtimeConfig: selectRunRuntime(database.authority) }, admit),
+      claim: admit => canonical.lifecycle.claimNext({ commandId: request.commandId, workflow: request.workflow,
+        workerId: request.workerId, runtimeConfig: selectRunRuntime(database.authority) }, admit),
     }),
   });
   try {
-    await setImmediate();
+    await Promise.race([setImmediate(), looping]);
     assert.deepEqual(refusals, ["PREFLIGHT_TIMEOUT"]);
     const retry = scheduler.pending().find(timer => timer.deadlineMonotonicMs === clock.monotonicMs() + idleRepollMs);
     assert.ok(retry);
     retry.fire();
-    await setImmediate();
+    await Promise.race([setImmediate(), looping]);
     assert.deepEqual(refusals, ["PREFLIGHT_TIMEOUT", "PREFLIGHT_TIMEOUT"]);
     assert.equal(timeouts, 2);
     assert.deepEqual(database.authority.runs.get(runId), member);
