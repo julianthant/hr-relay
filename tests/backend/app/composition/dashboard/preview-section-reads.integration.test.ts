@@ -103,8 +103,8 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
   let stop: (() => Promise<number>) | undefined;
   try {
     await seedStore("everyday", directory);
-    const before = storeFiles(directory);
     const preview = await startPreview(directory);
+    const before = storeFiles(directory);
     stop = preview.stop;
     const { base, read } = preview;
     assert.deepEqual(DashboardEnvironmentSchema.parse(await read("/api/v1/environment")), { kind: "preview", scenario: "everyday" });
