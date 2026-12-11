@@ -4,11 +4,12 @@ import type { Root } from "react-dom/client";
 import { afterAll, afterEach, it } from "vitest";
 import { builtinEnvironments } from "vitest/runtime";
 import { WorkbookLibraryEntrySchema } from "../../../src/models/dashboard/workbook-library.js";
-import { SEARCH_PAUSE_MS, paletteSheets, readMoreSearch, readSearchSnapshot, searchResults, withQueueSubjects, useLibrarySheets, useSearchWiring, searchMessage, workspaceSearchQuery } from "../../../src/dashboard/state/search-wiring-adapter.js";
+import { SEARCH_PAUSE_MS, paletteSheets, readMoreSearch, readSearchSnapshot, searchResults, withQueueRows, useLibrarySheets, useSearchWiring, searchMessage, workspaceSearchQuery } from "../../../src/dashboard/state/search-wiring-adapter.js";
 import { CrossDateSearchPageSchema, type CrossDateSearchQueryInput } from "../../../src/models/dashboard/search.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { useWorkbookSession } from "../../../src/dashboard/state/spreadsheet-wiring-adapter.js";
 import { zeroMatchSearchPage } from "../../support/helpers/dashboard/search-page-fixtures.js";
+import type { QueueSurfaceWire } from "../../../src/dashboard/surfaces/queue/queue-model.js";
 import { WorkflowIdSchema } from "../../../src/rules/identity/ids.js";
 import type { NavbarData } from "../../../src/dashboard/surfaces/shell/search/navbar-view-model.js";
 
@@ -177,10 +178,20 @@ it("drops a settlement when bootstrap workflow metadata changes under the same s
   assert.equal(data?.results.length, 0);
 });
 
-it("fills unknown subjects from queue titles and lists library sheets", () => {
-  const row = (id: string, subject: string) => ({ id, subject, workflow: "W", day: "2026-08-03", state: "Done" });
-  const out = withQueueSubjects([row("a", searchMessage("SEARCH_SUBJECT_UNAVAILABLE")), row("b", searchMessage("SEARCH_SUBJECT_UNAVAILABLE")), row("c", "Kept")], new Map([["a", "EID 1"], ["c", "Other"]]));
-  assert.deepEqual(out.map(result => result.subject), ["EID 1", searchMessage("SEARCH_SUBJECT_UNAVAILABLE"), "Kept"]);
+const queued = (status: string, extra: object = {}) => ({ title: "EID 1", status, operatorWait: { state: "absent", reason: "none" }, liveMessage: { state: "absent", reason: "none" }, surfaceKind: "run", ...extra }) as unknown as QueueSurfaceWire;
+it("uses the queue badge word for a queued run and fills unknown subjects from queue titles", () => {
+  const row = (id: string, subject: string) => ({ id, subject, workflow: "W", day: "2026-08-03", state: "Running" });
+  const missing = searchMessage("SEARCH_SUBJECT_UNAVAILABLE");
+  const out = withQueueRows([row("a", missing), row("b", missing), row("c", "Kept"), row("d", "Kept"), row("e", "Kept"), row("f", "Kept")], new Map([
+    ["a", queued("running", { operatorWait: { state: "present", value: {} } })], ["c", queued("done")],
+    ["d", queued("running", { pauseControl: { state: "paused" } })], ["e", queued("running", { pauseControl: { state: "pause-pending" } })],
+    ["f", queued("queued", { liveMessage: { state: "present", value: "Starting" } })]]));
+  assert.deepEqual(out.map(result => result.subject), ["EID 1", missing, "Kept", "Kept", "Kept", "Kept"]);
+  assert.deepEqual(out.map(result => result.state), ["Needs Duo", "Running", "Done", "Paused", "Pausing", "Starting"]);
+});
+it("marks a run of a workflow without a dashboard page and lists library sheets", async () => {
+  const snapshot = await readSearchSnapshot({ searchRuns: async () => CrossDateSearchPageSchema.parse({ ...zeroMatchSearchPage(), totalMatches: 2, results: [result(1), { ...result(2), workflowId: "check-in-ucpath" }] }) }, { q: "x" }, new AbortController().signal);
+  assert.deepEqual(searchResults(snapshot, new Set(["person-lookup"])).map(row => row.unopenable), [undefined, true]);
   assert.deepEqual(paletteSheets([entry("x", "Old", 1, "2026-11-01T12:00:00Z"), entry("y", "New", 3, "2026-11-08T12:00:00Z")]).map(item => [item.name, item.detail]), [["New", "v3 · Updated Nov 8"], ["Old", "v1 · Updated Nov 1"]]);
 });
 it("shows the same content revision and timestamp as Spreadsheets", () => {

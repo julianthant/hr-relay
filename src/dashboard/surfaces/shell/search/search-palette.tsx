@@ -64,7 +64,7 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, runs, runsMa
             {sections.length === 0 && !loading && <p role="status" className="search-palette-empty">No matches</p>}
             {sections.map(section => <Command.Group key={section.id} aria-label={section.label}>
               <div aria-hidden className="search-palette-label">{section.label}</div>
-              {section.rows.map(row => <Command.Item key={paletteRowValue(row)} value={paletteRowValue(row)} className="search-palette-row" onSelect={() => choose(row)}>
+              {section.rows.map(row => <Command.Item key={paletteRowValue(row)} value={paletteRowValue(row)} disabled={row.kind === "run" && row.result.unopenable === true} className="search-palette-row" onSelect={() => choose(row)}>
                 <RowIcon row={row} /><span className="search-palette-row-label">{row.label}</span>
                 {row.kind === "action" && row.id === "start" && startKey && <Kbd>{startKey}</Kbd>}
                 {(row.kind === "run" || row.kind === "sheet") && <span className="search-palette-row-tag">{row.tag}</span>}

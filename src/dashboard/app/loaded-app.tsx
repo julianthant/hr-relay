@@ -792,9 +792,9 @@ export function LoadedApp({
   const harness = workflowComposition.harness;
   const LogPreview = harness?.LogPreview;
   const harnessSearch = (harness?.useSearch ?? noHarnessSearch)({ today, day, unavailable: dateError, rows: queueRows, workflowLabel: workflowLabelOf });
-  const searchTitles = useMemo(() => new Map(queueRows.map(row => [String(row.runId), row.title])), [queueRows]);
+  const searchQueue = useMemo(() => new Map(queueRows.map(row => [String(row.runId), row])), [queueRows]);
   const servedSearchData = useSearchWiring({ client, enabled: harnessSearch === undefined && route.view?.search === true,
-    query: route.view?.searchQuery ?? "", today, epoch: authorityEpoch, workflows, titles: searchTitles });
+    query: route.view?.searchQuery ?? "", today, epoch: authorityEpoch, workflows, queue: searchQueue });
   const librarySheets = useLibrarySheets(client, harnessSearch === undefined && route.view?.search === true, authorityEpoch);
   const searchData = useMemo(() => harnessSearch !== undefined ? { ...harnessSearch, sheets: harness?.paletteSheets } : { ...servedSearchData, sheets: librarySheets.sheets, sheetsUnavailable: librarySheets.unavailable }, [harnessSearch, harness, servedSearchData, librarySheets]);
   const harnessInbox = (harness?.useInbox ?? noHarnessInbox)({
