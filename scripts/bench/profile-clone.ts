@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -24,6 +24,73 @@ export function assertBenchRunsParked(database: Pick<DatabaseSync, "prepare">): 
 
 const tmpRoot = () => realpathSync(tmpdir());
 const isSnapshot = (workspace: string) => dirname(workspace) === tmpRoot() && basename(workspace).startsWith("relay-bench-snapshot-");
+const RunCopyPrefix = "relay-bench-run-";
+const SnapshotCopyPrefix = "relay-bench-snapshot-";
+const BenchOwnerSchema = z.strictObject({ pid: z.int().min(1).max(2_147_483_647) });
+
+const ownerPath = (workspace: string) => `${workspace}.owner.json`;
+const retainedOwnerPath = (workspace: string) => `${workspace}.retained.json`;
+
+function makeBenchCopy(prefix: string): string {
+  const root = tmpRoot();
+  reapDeadBenchRuns(root);
+  const workspace = mkdtempSync(join(root, prefix));
+  try {
+    writeFileSync(ownerPath(workspace), JSON.stringify({ pid: process.pid }), { flag: "wx", mode: 0o600 });
+    return workspace;
+  } catch (error) {
+    rmSync(workspace, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+function removeBenchCopy(workspace: string, record: string): void {
+  rmSync(workspace, { recursive: true, force: true });
+  rmSync(record, { force: true });
+}
+
+function isOwnedDirectory(workspace: string): boolean {
+  const stat = lstatSync(workspace, { throwIfNoEntry: false });
+  return stat?.isDirectory() === true && (process.getuid === undefined || stat.uid === process.getuid());
+}
+
+function readBenchOwner(record: string): number {
+  const fd = openSync(record, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 32 || (process.getuid !== undefined && stat.uid !== process.getuid())) {
+      throw new Error("bench-copy-owner-record-refused");
+    }
+    return BenchOwnerSchema.parse(JSON.parse(readFileSync(fd, "utf8"))).pid;
+  } finally { closeSync(fd); }
+}
+
+function benchOwnerIsDead(pid: number): boolean {
+  try { process.kill(pid, 0); return false; }
+  catch (error) {
+    if (error instanceof Error && "code" in error) {
+      if (error.code === "ESRCH") return true;
+      if (error.code === "EPERM") return false;
+    }
+    throw error;
+  }
+}
+
+function reapDeadBenchRuns(root: string): void {
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !entry.name.startsWith(RunCopyPrefix)) continue;
+    const workspace = join(root, entry.name);
+    if (!isOwnedDirectory(workspace) || lstatSync(retainedOwnerPath(workspace), { throwIfNoEntry: false }) !== undefined) continue;
+    const record = ownerPath(workspace);
+    let dead: boolean;
+    try { dead = benchOwnerIsDead(readBenchOwner(record)); }
+    catch {
+      if (isOwnedDirectory(workspace)) process.stderr.write(`Benchmark clone owner unproved at ${workspace}\n`);
+      continue;
+    }
+    if (dead) removeBenchCopy(workspace, record);
+  }
+}
 
 async function copyBenchProfile(profile: BenchSource, target: string): Promise<void> {
   const [{ applicationDataWorkspace, disposableProfileWorkspace }, { copyDisposableProfile, rebindControlWorkspace }] = await Promise.all([
@@ -42,18 +109,25 @@ async function copyBenchProfile(profile: BenchSource, target: string): Promise<v
 }
 
 export async function withBenchProfileClone<T>(profile: BenchSource, run: (workspace: string, retainClone: () => void) => Promise<T>): Promise<T> {
-  const workspace = mkdtempSync(join(tmpRoot(), "relay-bench-run-"));
+  const workspace = makeBenchCopy(RunCopyPrefix);
   let retain = false;
+  const retainClone = () => {
+    if (retain) return;
+    retain = true;
+    renameSync(ownerPath(workspace), retainedOwnerPath(workspace));
+  };
   try {
     await copyBenchProfile(profile, workspace);
     await refuseBenchKeychainWrites();
-    return await run(workspace, () => { retain = true; });
+    return await run(workspace, retainClone);
   } catch (error) {
-    retain ||= hasUnprovedSourceClosure(error);
+    if (hasUnprovedSourceClosure(error)) retainClone();
     throw error;
   } finally {
-    if (retain) process.stderr.write(`Benchmark clone retained for closure verification at ${workspace}\n`);
-    else rmSync(workspace, { recursive: true, force: true });
+    if (retain) {
+      const quotedPath = workspace.replaceAll("'", "'\\''");
+      process.stderr.write(`Benchmark clone retained for closure verification. Release after verification with: node --import tsx scripts/bench/profile-clone.ts --release '${quotedPath}'\n`);
+    } else removeBenchCopy(workspace, ownerPath(workspace));
   }
 }
 
