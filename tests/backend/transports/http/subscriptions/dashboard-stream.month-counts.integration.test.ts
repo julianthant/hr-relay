@@ -23,6 +23,7 @@ async function openDayStream(refuseCounts = false) {
   queuedEventOf(world, { seed: 2, enqueuedAt: "2026-08-04T17:00:00.000Z" });
   const summaries = composeQueueSummaries(world.database);
   const monthReads: [string, string][] = [];
+  let queueReads = 0;
   const unexpected = () => assert.fail("unexpected Activity read or queued publication");
   const reader = new RunRecordService({ database: world.database, clock: world.clock, ids: { uuid: unexpected }, publishQueued: unexpected });
   const projection = createOperatorProjection({
@@ -30,11 +31,19 @@ async function openDayStream(refuseCounts = false) {
     descriptorSetHash: DESCRIPTOR_SET_HASH, ledger: createTransactionHistory(world.database.authority),
     descriptors: { resolve: () => undefined }, workerMembers: () => [],
     reader: { read: reader.read.bind(reader), list: reader.list.bind(reader), withRunTreeSnapshot: reader.withRunTreeSnapshot.bind(reader),
-      summaries: { ...summaries, activity: unexpected, dayCounts(from, to) {
-        monthReads.push([from, to]);
-        if (refuseCounts) throw new Error("synthetic month-count proof refusal");
-        return summaries.dayCounts(from, to);
-      } },
+      summaries: {
+        ...summaries,
+        activity: unexpected,
+        dayCounts(from, to) {
+          monthReads.push([from, to]);
+          if (refuseCounts) throw new Error("synthetic month-count proof refusal");
+          return summaries.dayCounts(from, to);
+        },
+        queue(query) {
+          queueReads += 1;
+          return summaries.queue(query);
+        },
+      },
     },
   });
   projection.rebuildFromAuthority();
@@ -42,7 +51,7 @@ async function openDayStream(refuseCounts = false) {
   cleanups.push(() => hub.close());
   const app: DashboardApp = new Hono();
   registerShellEventRoute(app, { hub });
-  return { selected, monthReads, open: (options?: RequestInit) => readSseDay(app, DAY, options) };
+  return { selected, monthReads, queueReads: () => queueReads, open: (options?: RequestInit) => readSseDay(app, DAY, options) };
 }
 
 async function readSseDay(app: DashboardApp, day: string, options?: RequestInit) {
@@ -63,7 +72,7 @@ async function readSseDay(app: DashboardApp, day: string, options?: RequestInit)
 }
 
 it("frames the day without a month-count read, then sends the proved month counts on the same stream", async () => {
-  const { open, monthReads, selected } = await openDayStream();
+  const { open, monthReads, queueReads, selected } = await openDayStream();
   const { next } = await open();
   assert.equal((await next()).type, "hello");
   const snapshot = await next();
@@ -72,6 +81,8 @@ it("frames the day without a month-count read, then sends the proved month count
   assert.deepEqual(snapshot.payload.queueSurfaces.map(row => row.runId), [selected.runId]);
   assert.deepEqual(snapshot.payload.monthCounts, []);
   assert.deepEqual(monthReads, []);
+  const selectedDayReads = queueReads();
+  assert.ok(selectedDayReads > 0);
 
   const nextFrame = await next();
   const counts = nextFrame.type === "health" ? await next() : nextFrame;
@@ -82,6 +93,7 @@ it("frames the day without a month-count read, then sends the proved month count
     { day: DAY, count: 1 }, { day: "2026-08-04", count: 1 },
   ] } });
   assert.deepEqual(monthReads, [["2026-08-01", "2026-08-31"]]);
+  assert.equal(queueReads(), selectedDayReads, "a proved unchanged day reuses its selected rows");
 });
 
 it("reports a refused proof after serving the day snapshot", async () => {
@@ -95,9 +107,7 @@ it("reports a refused proof after serving the day snapshot", async () => {
   const refusal = nextFrame.type === "health" ? await next() : nextFrame;
   assert.ok(refusal.type === "change");
   assert.equal(refusal.after, snapshot.cursor);
-  assert.deepEqual(refusal, { ...refusal, monthCounts: { state: "unavailable", error: {
-    state: "error", code: "DASHBOARD_READ_FAILED", message: "This could not load. Try again.", retryable: true,
-  } } });
+  assert.deepEqual(refusal, { ...refusal, monthCounts: { state: "unavailable", code: "DASHBOARD_READ_FAILED" } });
   assert.deepEqual(monthReads, [["2026-08-01", "2026-08-31"]]);
 });
 

@@ -60,7 +60,13 @@ function stampDashboardDay(dayJson: string, stamp: Readonly<{ day: string; descr
   return `${head}"projectionGeneration":${JSON.stringify(stamp.generation)},"snapshotCursor":${JSON.stringify(stamp.cursor)},${dayJson.slice(head.length)}`;
 }
 
-export type DashboardDayReadOptions = Readonly<{ slot?: Readonly<{ subscriberId: string; slot: string }>; signal?: AbortSignal; initialSnapshot?: true }>;
+export type DashboardDayReadOptions = Readonly<{
+  slot?: Readonly<{ subscriberId: string; slot: string }>;
+  signal?: AbortSignal;
+  initialSnapshot?: true;
+  omitMonthCounts?: true;
+  monthCountsFollowup?: true;
+}>;
 export interface DashboardDayLane {
   read(day: string, request: DashboardDayReadOptions): Promise<Readonly<{ body: string; processRevision: number | null }>>;
   processRevision(): number;
@@ -81,7 +87,7 @@ const DAY_LANE_ATTEMPTS = 3;
 interface QueueDayReadProjection {
   health(): RunQueueProjectionHealth;
   baseline(): { generation: number; cursor: number; position: number };
-  buildDay(day: string): DashboardDayWire;
+  buildDay(day: string, omitMonthCounts?: true): DashboardDayWire;
   buildCount(): number;
   foldCursor(position: number): FoldCursor;
   whenFolded(position: number, signal?: AbortSignal): Promise<void>;
@@ -94,8 +100,8 @@ export class QueueDayReads {
     private readonly projection: QueueDayReadProjection,
   ) {}
 
-  buildLaneDay(day: string): { d: UnstampedDayWire; f: LaneDayFacts } {
-    return this.#localDay(day).body;
+  buildLaneDay(day: string, omitMonthCounts?: true): { d: UnstampedDayWire; f: LaneDayFacts } {
+    return this.#localDay(day, omitMonthCounts).body;
   }
 
   requestDashboardDay(day: string, request: DashboardDayReadOptions): DashboardDayRead | Promise<DashboardDayRead> {
@@ -107,7 +113,7 @@ export class QueueDayReads {
     const lane = this.deps.dayLane;
     const currentGeneration = () => generation === this.projection.baseline().generation;
     if (lane === undefined) {
-      const { wire, body } = this.#localDay(day);
+      const { wire, body } = this.#localDay(day, request.omitMonthCounts);
       const { dayJson, facts } = decodeLaneDay(JSON.stringify(body));
       return { dayJson, facts, generation, dispatchCursor, foldedHere: true, wire, current: currentGeneration };
     }
@@ -128,7 +134,7 @@ export class QueueDayReads {
       cursor: ProjectionCursorSchema.parse(`pc:${String(cursor)}`) });
   }
 
-  async servedDashboardDay(day: string, request: Omit<DashboardDayReadOptions, "initialSnapshot">): Promise<string> {
+  async servedDashboardDay(day: string, request: Pick<DashboardDayReadOptions, "signal" | "slot">): Promise<string> {
     const parsedDay = LocalDateSchema.parse(day);
     for (let attempt = 1; ; attempt++) {
       const read = await this.requestDashboardDay(parsedDay, request);
@@ -142,9 +148,9 @@ export class QueueDayReads {
     }
   }
 
-  #localDay(day: string): { wire: DashboardDayWire; body: { d: UnstampedDayWire; f: LaneDayFacts } } {
+  #localDay(day: string, omitMonthCounts?: true): { wire: DashboardDayWire; body: { d: UnstampedDayWire; f: LaneDayFacts } } {
     const builds = this.projection.buildCount();
-    const wire = this.projection.buildDay(day);
+    const wire = this.projection.buildDay(day, omitMonthCounts);
     const built = this.projection.buildCount() > builds;
     const body = laneDayBody(wire, { position: this.projection.baseline().position, built,
       surfaces: wire.queueSurfaces.map(({ runId, status, startedAt }) => ({ runId, status, startedAt })) });

@@ -1,9 +1,5 @@
 import { z } from "zod";
-import {
-  DashboardStreamEnvelopeSchema,
-  type DashboardStreamEnvelope,
-  type NotificationPublicationWire,
-} from "../../../../models/dashboard/subscription.js";
+import { DashboardStreamEnvelopeSchema, type DashboardStreamEnvelope, type NotificationPublicationWire } from "../../../../models/dashboard/subscription.js";
 import { ProjectionGenerationSchema } from "../../../../models/dashboard/primitives.js";
 import type { RunQueueProjectionChange } from "../../../runs/projections/run-queue-projection.js";
 import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID, ProjectionCursorSchema, type RunId } from "../../../../rules/identity/ids.js";
@@ -27,7 +23,8 @@ import {
 import { StreamSnapshots, type SnapshotProjection } from "./stream-snapshot.js";
 import { StreamRunPanels, type DashboardStreamRunPanels, type StreamRowContext } from "./stream-run-panel.js";
 import { StreamSyncRows, type StreamSyncRowSources } from "./stream-sync-rows.js";
-export { framedEnvelopeText } from "./stream-outbox.js";
+import { readWithMonthCounts } from "./stream-month-counts.js";
+export { framedEnvelopeText } from "./stream-snapshot-envelope.js";
 export type { DashboardStreamRunPanels } from "./stream-run-panel.js";
 
 export interface DashboardStreamConnection {
@@ -66,6 +63,8 @@ type ResumeDecision =
   | { readonly state: "gap"; readonly reason: "cursor-expired" | "snapshot-boundary" }
   | { readonly state: "fresh" };
 
+type DaySubscription = Readonly<{ day: string; run?: RunId; lastEventId?: string; lastProjectionGeneration?: number; deferMonthCounts?: true }>;
+
 function publicationFor(publication: UnstampedPublication, day: string): PublicationEnvelope {
   const envelope = DashboardStreamEnvelopeSchema.parse({ ...publication, day });
   if (envelope.type !== "notification-publication") throw new Error("dashboard stream publication parsed as another envelope");
@@ -80,6 +79,7 @@ export class DashboardStreamHub {
   readonly #backfillGaps: Pick<BackfillGapNotifier, "detected">;
   readonly #runPanels: StreamRunPanels;
   readonly #syncRows: StreamSyncRows;
+  readonly #diagnostics: DashboardStreamHubDeps["readDiagnostics"];
   readonly #subscribers = new Set<Subscriber>();
   #disposeProjection: () => void;
   readonly #disposeNotes?: () => void;
@@ -91,6 +91,7 @@ export class DashboardStreamHub {
     this.#replay = new StreamReplay(z.number().int().positive().parse(deps.retention ?? 256));
     this.#maxPending = z.number().int().positive().parse(deps.maxPending ?? 64);
     this.#backfillGaps = deps.backfillGaps;
+    this.#diagnostics = deps.readDiagnostics;
     const rows: StreamRowContext = {
       subscribers: this.#subscribers,
       schedule: deps.schedule,
@@ -240,12 +241,7 @@ export class DashboardStreamHub {
     return { state: "resumable", presentedCursor: ProjectionCursorSchema.parse(input.lastEventId), replay };
   }
 
-  async connect(input: Readonly<{
-    day: string;
-    run?: RunId;
-    lastEventId?: string;
-    lastProjectionGeneration?: number;
-  }>, signal?: AbortSignal): Promise<DashboardStreamConnection> {
+  async connect(input: DaySubscription, signal?: AbortSignal): Promise<DashboardStreamConnection> {
     signal?.throwIfAborted();
     if (this.#sourcesDisposed) throw new Error("dashboard stream hub is closed");
     const day = z.iso.date().parse(input.day);
@@ -262,10 +258,10 @@ export class DashboardStreamHub {
         projectionGeneration: this.#projection.generation(),
       });
     }
-    return this.#admit(day, input.run, decision.state === "resumable" ? decision : undefined, signal);
+    return this.#admit({ ...input, day }, decision.state === "resumable" ? decision : undefined, signal);
   }
 
-  async #admit(day: string, run: RunId | undefined, resume: Extract<ResumeDecision, { state: "resumable" }> | undefined,
+  async #admit({ day, run, deferMonthCounts }: DaySubscription, resume: Extract<ResumeDecision, { state: "resumable" }> | undefined,
     signal?: AbortSignal): Promise<DashboardStreamConnection> {
     signal?.throwIfAborted();
     if (this.#sourcesDisposed) throw new Error("dashboard stream hub is closed");
@@ -284,7 +280,7 @@ export class DashboardStreamHub {
       const abort = () => framed.reject(signal?.reason);
       signal?.addEventListener("abort", abort, { once: true });
       try {
-        this.#snapshots.handoff(subscriber);
+        this.#snapshots.handoff(subscriber, deferMonthCounts);
         this.#subscribers.add(subscriber);
         subscriber.push(this.#health("live"));
         await framed.promise;
@@ -306,7 +302,10 @@ export class DashboardStreamHub {
     subscriber.drainInitial(initial);
 
     if (!subscriber.isClosed) this.#subscribers.add(subscriber);
-    const read = (): Promise<DashboardStreamEnvelope | undefined> => subscriber.read();
+    const read = deferMonthCounts === true
+      ? readWithMonthCounts(subscriber, resume !== undefined || initial.some(envelope => envelope.type === "snapshot" && envelope.monthCountsPending === true),
+        { projection: this.#projection, change: input => this.#unstamped(input), diagnostics: this.#diagnostics })
+      : () => subscriber.read();
     return Object.freeze({
       initial: Object.freeze(initial),
       next: read,

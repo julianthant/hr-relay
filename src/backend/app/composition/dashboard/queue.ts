@@ -133,6 +133,7 @@ function laneReplica(context: LaneWarmContext): LaneReplica {
 
 const QueueDayArgsSchema = z.strictObject({
   day: LocalDateSchema,
+  omitMonthCounts: z.literal(true).optional(),
 });
 
 const QUIET_FACTS_KEY = "quiet";
@@ -158,16 +159,16 @@ export const queueDayRead = defineLaneRead(import.meta.url, "dashboard-queue-day
     const { projection, state } = laneReplica(context);
     context.history.dashboard.withDashboardQueueRead(() => {
       projection.ingestAuthority();
-      projection.buildLaneDay(state.at.todayLocal());
+      projection.buildLaneDay(state.at.todayLocal(), true);
     });
   },
-  run(context, { day }) {
+  run(context, { day, omitMonthCounts }) {
     const { projection } = replicaForRead(context);
     return context.history.dashboard.withDashboardQueueRead(() => {
       projection.ingestAuthority();
       const health = projection.health();
       if (health.state === "degraded") throw new Error(`queue-day-fold-degraded: ${health.lastError ?? "unknown"}`);
-      return projection.buildLaneDay(day);
+      return projection.buildLaneDay(day, omitMonthCounts);
     });
   },
 });
@@ -205,8 +206,10 @@ function createDayLane(lanes: DashboardReadLanes, ...inputs: Parameters<typeof q
   const facts = queueProcessFacts(...inputs);
   return {
     processRevision: () => facts().revision,
-    async read(day, request) {
-      const reply = await lanes.read(queueDayRead, { day: LocalDateSchema.parse(day) }, { ...request, initialSnapshot: true, processFacts: facts() });
+    async read(day, { omitMonthCounts, monthCountsFollowup, ...request }) {
+      const args = { day: LocalDateSchema.parse(day), omitMonthCounts };
+      const reply = await lanes.read(queueDayRead, args, { ...request,
+        initialSnapshot: monthCountsFollowup === true ? undefined : true, processFacts: facts() });
       return { body: reply.body, processRevision: reply.position.processRevision };
     },
   };
