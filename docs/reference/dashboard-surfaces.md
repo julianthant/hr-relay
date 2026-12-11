@@ -276,6 +276,10 @@ Machine-verified identity is not an approval ceremony. Operator approval binds t
 record/source set, corrected values, and revision. A completed command requires a matching result;
 an optimistic click or navigation cannot certify it.
 
+A reference spreadsheet review names the differing field or the number of mismatches. The card
+shows the first mismatch's source, worksheet and row, then the run and spreadsheet values in the
+value strip. Continue anyway answers the review. Cancel run uses the served queue action.
+
 A served parked decision asks `Did the <record> save in <system>?` with the record, system and
 next step declared per write task in the decision catalog. Check again appears only when the held
 `check-parked-write` read is served. Saved sends `recheck-write`: Relay reads the record and settles
