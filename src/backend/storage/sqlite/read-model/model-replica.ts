@@ -19,10 +19,7 @@ function sourcePosition(database: AuthorityDatabase) {
 
 type SourcePosition = ReturnType<typeof sourcePosition>;
 class ModelSourceMovedError extends Error {}
-
-function sourceMoved(error: unknown): boolean {
-  return error instanceof ModelSourceMovedError || error instanceof AuthoritySnapshotChangedError;
-}
+const HISTORY_MOVED = Symbol("dashboard-model-history-source-moved");
 
 function pageAfter(database: AuthorityDatabase, cursor: SourcePosition) {
   const current = sourcePosition(database);
@@ -40,11 +37,8 @@ function runKey(key: ViewKey): string | undefined {
   return key.startsWith("run-detail:") || key.startsWith("run-panel:") ? key.slice(key.indexOf(":") + 1) : undefined;
 }
 
-function currentHistoryView<Value>(replica: Replica, read: () => Value) {
-  return replica.history.withAuthorityReadSnapshot(() => {
-    if (sourcePosition(replica.database).seq !== replica.cursor?.seq) throw new ModelSourceMovedError("dashboard-model-history-source-moved");
-    return read();
-  });
+function currentHistoryView<Value>(replica: Replica, read: () => Value): Value | typeof HISTORY_MOVED {
+  return replica.history.withAuthorityReadSnapshot(() => sourcePosition(replica.database).seq === replica.cursor?.seq ? read() : HISTORY_MOVED);
 }
 
 function modelView(replica: Replica, entities: ModelEntities, key: ViewKey) {
@@ -56,6 +50,7 @@ function modelView(replica: Replica, entities: ModelEntities, key: ViewKey) {
     const runs = replica.database === replica.history
       ? [...entities.runs.values()].slice(offset, offset + STARTUP_PAGE_SIZE).map(row => row.run)
       : currentHistoryView(replica, () => replica.history.authority.runs.listPage({ offset, limit: STARTUP_PAGE_SIZE }));
+    if (runs === HISTORY_MOVED) return HISTORY_MOVED;
     return { runs, next: runs.length < STARTUP_PAGE_SIZE ? null : offset + STARTUP_PAGE_SIZE };
   }
   const id = runKey(key);
@@ -126,11 +121,8 @@ function renderView(replica: Replica, model: ModelEntities, key: ViewKey): ViewB
   const id = runKey(key);
   const run = id === undefined ? undefined : model.runs.get(id)?.run;
   const pinned = replica.opened.has(key) || (run !== undefined && runClaim(run) !== undefined);
-  try { return { key, pinned, body: JSON.stringify(modelView(replica, model, key)) }; }
-  catch (error) {
-    if (sourceMoved(error)) return undefined;
-    throw error;
-  }
+  const view = modelView(replica, model, key);
+  return view === HISTORY_MOVED ? undefined : { key, pinned, body: JSON.stringify(view) };
 }
 
 function publishViews(replica: Replica, model: ModelEntities, seq: number): void {

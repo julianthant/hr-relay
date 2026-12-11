@@ -132,7 +132,8 @@ function databaseOf(database: Database, replace: { before?: () => void; dashboar
     if (before !== undefined && property === "withAuthorityReadSnapshot") return <Result>(read: () => Result): Result => { before(); return target.withAuthorityReadSnapshot(read); };
     if (replace.dashboard !== undefined && property === "dashboard") return replace.dashboard;
     const value: unknown = Reflect.get(target, property, target);
-    return typeof value === "function" ? value.bind(target) : value;
+    if (typeof value !== "function") return value;
+    return (...args: unknown[]): unknown => { const result: unknown = Reflect.apply(value, target, args); return result; };
   } });
 }
 
@@ -179,7 +180,8 @@ it("keeps a claimed run's body pinned in the lane and on main without an open", 
   const measured = lane(f.database);
   measured.settle();
   const held = measured.host.readModel.body(key);
-  const { host, replica, settle } = lane(f.database, { limit: Buffer.byteLength(held?.body ?? "") + 100 });
+  const pinnedBytes = [key, `run-panel:${run.envelope.runId}` as const].reduce((total, view) => total + Buffer.byteLength(measured.host.readModel.body(view)?.body ?? ""), 0);
+  const { host, replica, settle } = lane(f.database, { limit: pinnedBytes + 100 });
   settle();
   expect(host.readModel.body(key)?.body).toBe(held?.body);
   expect(JSON.parse(held?.body ?? "null")).toMatchObject({ run: { envelope: { runId: run.envelope.runId } } });
@@ -235,7 +237,10 @@ it("publishes a history view after an ordinary commit moves the source without a
 
 it("refreshes a keyless lease change from the lease table alone", async () => {
   const f = await fixture("read-model-lease-refresh");
-  const refusing = databaseOf(f.database, { dashboard: { readApplicationActivity: () => { throw new Error("fixture-broad-activity-read"); } } });
+  const refusing = databaseOf(f.database, { dashboard: { readApplicationActivity: (scope?: string) => {
+    if (scope !== "duo-leases") throw new Error("fixture-broad-activity-read");
+    return f.database.dashboard.readApplicationActivity(scope);
+  } } });
   const { frames, host, settle } = lane(refusing);
   const lifecycle = host.readModel.open("lifecycle", AbortSignal.timeout(5_000));
   settle();
