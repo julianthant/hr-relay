@@ -1,5 +1,5 @@
 export const runnerFile = "red-on-base-runner.mjs";
-export const phaseKey = "redOnBase";
+export const phaseKey = "redOnBasePhase";
 
 export const runnerSource = `
 import { TestRunner } from "vitest";
@@ -11,32 +11,27 @@ const phases = {
   "test.cleanup": "teardown",
 };
 
+function tag(error, phase) {
+  if (error !== null && typeof error === "object") {
+    Object.defineProperty(error, "${phaseKey}", { value: phase, enumerable: true, configurable: true, writable: true });
+  }
+  throw error;
+}
+
 export default class RedOnBaseRunner extends TestRunner {
   constructor(config) {
     super(config);
     const traced = this.trace;
     this.trace = (name, attributes, callback) => {
       const phase = phases[name];
-      const test = this.workerState.current;
-      if (!phase || test?.type !== "test") return traced(name, attributes, callback);
-      const record = test.meta.${phaseKey} ??= { ran: [], failed: [], concurrent: Boolean(test.concurrent) };
-      record.ran.push(phase);
-      const fail = error => {
-        record.failed.push(phase);
-        throw error;
-      };
+      if (!phase) return traced(name, attributes, callback);
       try {
         const result = traced(name, attributes, callback);
-        return result instanceof Promise ? result.catch(fail) : result;
+        return result instanceof Promise ? result.catch(error => tag(error, phase)) : result;
       } catch (error) {
-        return fail(error);
+        return tag(error, phase);
       }
     };
-  }
-
-  onBeforeTryTask(test, options) {
-    delete test.meta.${phaseKey};
-    return super.onBeforeTryTask(test, options);
   }
 }
 `;

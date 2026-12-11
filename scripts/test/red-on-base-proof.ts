@@ -20,7 +20,6 @@ type ProofPlan = {
   excluded: { file: string; reason: string }[];
 };
 type BaseStatus = ReturnType<TestCase["result"]>["state"];
-const phaseRecord = z.object({ ran: z.array(z.string()), failed: z.array(z.string()), concurrent: z.boolean() });
 
 const reason = z.string().trim().min(1);
 const exceptionSchema = z.union([
@@ -92,26 +91,16 @@ function selectedSpecs(modules: TestModule[], files: Map<string, ProofFile>) {
   return { specs, byId };
 }
 
-function unprovenReason(test: TestCase): string | undefined {
-  const parsed = phaseRecord.safeParse(Reflect.get(test.meta(), phaseKey));
-  if (!parsed.success) return "no phase record";
-  const phases = parsed.data;
-  if (phases.concurrent) return "concurrent case";
-  if (!phases.ran.includes("callback")) return "callback did not run";
-  if (phases.failed.includes("setup")) return "setup failed";
-  if (!phases.failed.includes("callback") && phases.failed.includes("teardown")) return "teardown failed after a passing callback";
-  return undefined;
-}
-
 function observedState(test: TestCase): BaseStatus {
-  const { state } = test.result();
+  const { state, errors } = test.result();
   if (state !== "failed") {
-    if (state !== "passed") process.stderr.write(`${JSON.stringify({ case: test.fullName, state, result: test.result() })}\n`);
+    if (state !== "passed") process.stderr.write(`${JSON.stringify({ case: test.fullName, state })}\n`);
     return state;
   }
-  const reason = unprovenReason(test);
-  if (!reason) return state;
-  process.stderr.write(`${JSON.stringify({ case: test.fullName, reason, meta: test.meta(), errors: test.result().errors?.map(error => error.message) })}\n`);
+  if (errors?.some(error => Reflect.get(error, phaseKey) === "callback")) return state;
+  const phases = (errors ?? []).map(error => String(Reflect.get(error, phaseKey)));
+  process.stderr.write(`${JSON.stringify({ case: test.fullName, reason: "no callback failure", phases,
+    errors: errors?.map(error => error.message) })}\n`);
   return "pending";
 }
 
@@ -119,14 +108,12 @@ function recordResults(result: TestRunResult, byId: Map<string, ProofCase>, stat
   const observed = new Map<string, BaseStatus>();
   for (const module of result.testModules) {
     for (const test of module.children.allTests()) {
-      if (module.errors().length > 0) {
-        process.stderr.write(`${JSON.stringify({ module: module.moduleId, errors: module.errors().map(error => error.message) })}\n`);
-      }
       observed.set(test.id, module.errors().length > 0 ? "pending" : observedState(test));
     }
   }
   for (const [id, declaration] of byId) {
     const statuses = states.get(declaration) ?? [];
+    if (!observed.has(id)) process.stderr.write(`Missing base result for ${id} (${declaration.title})\n`);
     statuses.push(observed.get(id) ?? "pending");
     states.set(declaration, statuses);
   }
