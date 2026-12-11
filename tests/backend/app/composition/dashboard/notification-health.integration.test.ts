@@ -368,6 +368,7 @@ describe("canonical notification producers", () => {
   });
   it("restarts a heartbeat walk overtaken by an authority write and reuses the post-write reading", async () => {
     const f = await fixture();
+    const inspect = vi.spyOn(backupInspectionWorker, "inspectBackupFileOffThread");
     try {
       seedQueuedRuns(f, 6);
       const list = vi.spyOn(f.reader, "list");
@@ -379,9 +380,11 @@ describe("canonical notification producers", () => {
       const [, reading] = await Promise.all([write, readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock })]);
       expect(reading.leaseExpired).toBe(true);
       expect(list.mock.calls.map(([request]) => [request.limit, request.cursor?.offset])).toEqual([[5, undefined], [5, 5], [5, undefined], [5, 5]]);
+      expect(inspect).toHaveBeenCalledTimes(0);
       expect((await readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock })).leaseExpired).toBe(true);
       expect(list).toHaveBeenCalledTimes(4);
-    } finally { releaseSeededWriteOwners(f.db, f.clock.now().toISOString()); await f.close(); }
+      expect(inspect).toHaveBeenCalledTimes(0);
+    } finally { inspect.mockRestore(); releaseSeededWriteOwners(f.db, f.clock.now().toISOString()); await f.close(); }
   });
   it("refuses a heartbeat walk only after every bounded restart is overtaken", async () => {
     const f = await fixture();
