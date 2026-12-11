@@ -37,11 +37,28 @@ async function mountKeyboard(saved: string[]) {
 }
 const byLabel = (host: HTMLElement, label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
 
+it('shows, edits and removes the Open assistant shortcut', async () => {
+  const { port, host, done } = await mountKeyboard([]);
+  try {
+    expect(byLabel(host, 'Edit Search shortcut 1')).toBeTruthy();
+    expect(byLabel(host, 'Edit Start run shortcut 1')).toBeTruthy();
+    expect(host.textContent).toContain('⌘J');
+    await act(async () => byLabel(host, 'Edit Open assistant shortcut 1').click());
+    const keys = document.querySelector<HTMLInputElement>('input[name="shortcutKeys"]')!;
+    await act(async () => { keys.dispatchEvent(new KeyboardEvent('keydown', { key: 'o', metaKey: true, bubbles: true, cancelable: true })); });
+    await act(async () => [...document.querySelectorAll('button')].find(button => button.textContent === 'Save')!.click());
+    expect(port.snapshot().value.shortcuts.bindings).toMatchObject({ assistant: ['Meta+o'] });
+    await act(async () => byLabel(host, 'Remove Open assistant shortcut 1').click());
+    expect(port.snapshot().value.shortcuts.bindings).toMatchObject({ assistant: [] });
+    expect(host.textContent).toContain('Unassigned');
+  } finally { done(); }
+});
+
 it('Reset all to defaults restores every shortcut and says so', async () => {
   const saved: string[] = [];
   const { port, host, done } = await mountKeyboard(saved);
   try {
-    await act(async () => byLabel(host, 'Remove Search runs shortcut 1').click());
+    await act(async () => byLabel(host, 'Remove Search shortcut 1').click());
     expect(port.snapshot().value.shortcuts.bindings.search).toEqual([]);
     await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Reset all to defaults')!.click());
     expect(port.snapshot().value.shortcuts.bindings.search).toEqual(['/']);
@@ -52,7 +69,7 @@ it('Reset all to defaults restores every shortcut and says so', async () => {
 it('shows a duplicate shortcut as one plain sentence', async () => {
   const { host, done } = await mountKeyboard([]);
   try {
-    await act(async () => byLabel(host, 'Edit Search runs shortcut 1').click());
+    await act(async () => byLabel(host, 'Edit Search shortcut 1').click());
     const keys = document.querySelector<HTMLInputElement>('input[name="shortcutKeys"]')!;
     await act(async () => { keys.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true, cancelable: true })); });
     await act(async () => [...document.querySelectorAll('button')].find(button => button.textContent === 'Save')!.click());

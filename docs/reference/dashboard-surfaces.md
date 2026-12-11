@@ -175,7 +175,10 @@ lookup child Retry remain separate.
 Lookup status filters admit a batch when one of its attempts matches and retain its canonical
 selected-day cohort. The well labels its population as people on this day: the wire does not claim
 complete cross-day session membership. Group status and end time derive from current member facts;
-a missing terminal end stays duration unknown. Selection and well expansion use stable session keys.
+a missing terminal end stays duration unknown. A finished batch with done and cancelled members
+shows Done and counts only completed members in its count chip, such as "1 of 2 done". A member
+with warnings still makes the finished batch count under "with warnings". Selection and well expansion
+use stable session keys.
 The focus toolbar adds no selection toggle. The batch footer keeps stable session identity and timing.
 Its single footer also uses `FooterActions` for the explicitly selected person's exact attempt and
 served revision. An accessible person/attempt name and tooltip identify the action scope. With no
@@ -589,6 +592,9 @@ retained write evidence stay protected.
 
 The existing keyboard controls edit the current person’s ordinary settings through the typed client
 and settings command executor. The strict shared model rejects reserved keys and duplicate chords.
+Search defaults to `/` and Start run to `r`. Open assistant defaults to Command-J when that chord is
+free. Edit or remove it in Keyboard settings. The Assistant launcher shows the assigned key in its
+tooltip.
 Theme, animations, workflow panel mode, selected workflow and shortcuts share one renderer owner
 per person/session epoch. Switching people clears that owner and its settings read cache; superseded
 reads and command settlements cannot publish into the next person. Signed-out presentation uses
