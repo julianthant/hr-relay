@@ -11,17 +11,17 @@ import { explorerQueryDeps } from "../../../support/fixtures/explorer-seams.js";
 const HASH = FingerprintSchema.parse("f".repeat(64));
 const deps = () => explorerQueryDeps(manualClock(new Date("2026-08-09T12:00:00.000Z")), HASH);
 
-it("builds the served catalog one workflow per turn with the same document as the whole build", async () => {
+it("yields during the first workflow and preserves the complete ordered catalog", async () => {
   const input = deps();
   const build = vi.spyOn(reviewSpec, "buildExplorerReviewSpec");
-  let turns = 0;
+  const completedByTurn: number[] = [];
   const catalog = await registerExplorerCatalog(input, async () => {
-    turns += 1;
-    assert.equal(build.mock.calls.length, turns);
+    completedByTurn.push(build.mock.calls.length);
   }).finally(() => { build.mockRestore(); });
   const document = buildWorkflowExplorer(input);
   const whole = JSON.stringify(document);
-  assert.equal(turns, input.modules.length);
+  assert.ok(completedByTurn.filter(count => count === 0).length >= 2);
+  assert.deepEqual([...new Set(completedByTurn)], Array.from({ length: input.modules.length + 1 }, (_, count) => count));
   assert.equal(catalog.body, whole);
   assert.equal(catalog.etag, `"${document.buildId}-${createHash("sha256").update(whole).digest("base64url")}"`);
 });
