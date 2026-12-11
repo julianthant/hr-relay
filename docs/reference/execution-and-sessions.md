@@ -251,11 +251,12 @@ open. A protected-settings change during preparation refuses as stale. These ses
 the whole-authority storage doctor while the active run is writing checkpoints or timeline events.
 Full workflow preflight remains required at start and worker claim; explicit storage doctor retains
 its fail-loud mixed-authority-snapshot check.
-Claim admission returns typed `PREFLIGHT_BLOCKED` and `PREFLIGHT_OBSERVATION_CHANGED` refusals
-without claiming the queued run. Standing workers stay alive and retry with exponential backoff from the configured idle cadence,
-capped at one minute; readiness still gates browser preparation and every claim. Drain workers exit with
-`stopped: preflight-refused` and retain the exact refusal in their report, including a blocked or
-changed-observation boot check. Standing workers defer boot readiness to the selected claim.
+Claim admission refuses with `PREFLIGHT_BLOCKED`, `PREFLIGHT_OBSERVATION_CHANGED`, or
+`PREFLIGHT_TIMEOUT` before claiming the queued run. A timeout uses the registered check name as its
+summary. Standing workers defer boot readiness to the selected claim and retry refusals with
+exponential backoff from the configured idle cadence, capped at one minute. Readiness gates browser
+preparation and every claim. Drain workers exit with `stopped: preflight-refused` and retain the exact
+refusal in their report, including refusals during boot preflight.
 Other detector failures and unproved resource closure retain their failure behavior.
 The doctor preserves every consistency comparison. SQLite read locks and forward-generation
 changes between initial, corpus, run and final snapshots throw `StorageDoctorObservationChangedError`;
