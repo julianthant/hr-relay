@@ -327,6 +327,14 @@ frames. It reaches the failure's
 authority-only debug causes, so a later stall shows which Duo screen was left open. The screen read
 shares the diagnosis deadline; when it fails, the diagnosis and its cause stay as they were.
 
+For UCPath sign-in by an Emergency Contact member, `browser-diagnostics.ts` observes the page from
+before navigation through the end of authentication. On `DUO_PROMPT_STALLED`, the authority-only
+failure causes include the first failed script, fetch or XHR initiated by the top-level Duo frame.
+The summary records its HTTP status or transport failure and whether the page reported a script
+error while on Duo. It reports an unavailable observer separately from a completed observation
+with no resource failure. The summary contains only those categories and leaves the landing
+failure and screen capture in the original error chain.
+
 The operator sentence is the catalog text for `DUO_TERMINAL_REFUSAL`. A nonadvancing WebAuthn
 count is a cloned-key signal. Check the backend's durable reservation lineage before changing
 `timeouts.duoApprovalSeconds` or `timeouts.sessionAcquireMs`.

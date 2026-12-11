@@ -412,7 +412,7 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
         }
       };
       const frameChanged = (): void => { if (observeEvent().state === "current") pageVersion += 1; };
-      const diagnostics = attachBrowserDiagnostics(page, this.#options.clock, observeEvent);
+      const diagnostics = attachBrowserDiagnostics(page, this.#options.clock, observeEvent, { system, workflowId: input.workflowId });
       page.on("framenavigated", navigated);
       page.on("frameattached", frameChanged);
       page.on("framedetached", frameChanged);
@@ -598,7 +598,7 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
             emit("started");
             try {
               this.#owned.get(profileDirectory)?.duo?.assertCurrent();
-              const result = await binding.login(loginContext);
+              const result = await diagnostics.authenticate(binding, loginContext);
               assertCurrent();
               this.#owned.get(profileDirectory)?.duo?.assertCurrent();
               emit("settled");
