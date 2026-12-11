@@ -221,7 +221,7 @@ export function QueueRow({
                     <AlertTriangle aria-hidden className={dsIcon.sm} />{chips.warning.count}
                   </span>}
                   <StatusBadge status={status} presentation="queue" />
-                  <span data-queue-member-count className={view.batchCount.className} title="People finished without failing on this day">
+                  <span data-queue-member-count className={view.batchCount.className} title="People who completed on this day">
                     {view.batchCount.text}
                   </span>
                 </> : <HeaderChips outcome={outcome} surface={surface} view={view} nowIso={state.nowIso}

@@ -15,6 +15,7 @@ import { CodeLoading, preloadable } from '../../lib/preloadable.js';
 import { PanelBoundary } from '../shared/panel-boundary.js';
 import { useAssistantHistory, type AssistantHistory } from '../assistant/assistant-history-model.js';
 import type { AssistantDataTarget, AssistantModelPreferenceView } from '../../../models/dashboard/assistant.js';
+import { shortcutActionForEvent, useShortcutPreferences } from '../settings/navigation/keyboard-preferences-model.js';
 
 const EMPTY_CHAT = { id: 'empty-chat', title: 'New chat', minutes: 0, group: 'Today' } as const;
 const HISTORY_TABS = [{ value: "chats", label: "Chats" }, { value: "activity", label: "Activity" }] as const;
@@ -29,30 +30,37 @@ export function HubShell(props: HubShellProps) {
   const canRead = opened && revealed;
   const [everOpened, setEverOpened] = useState(canRead);
   if (canRead && !everOpened) setEverOpened(true);
-  // History loads with the dashboard because its notices show on the closed panel; only the model catalog waits for the first open.
   const history = useAssistantHistory(client, true, props.authority);
   return <HubShellBody key={history.store?.profileId ?? (history.pending ? 'loading' : 'session')} {...props} history={history.store}
     preferenceChanged={history.preferenceChanged} assistantOpened={everOpened} modelPreference={history.preference} historyPending={history.pending || history.blocked || history.store === undefined} historyLoading={history.pending} historyNotice={history.notice} />;
 }
-// The panel's code loads with the dashboard, under the startup loader; a failed load reaches PanelBoundary.
 const assistantPanel = preloadable(() => import("./assistant-panel.js").then(module => module.AssistantPanel));
 const AssistantPanel = assistantPanel.Component;
+
+function keepsNativeKey(event: KeyboardEvent): boolean {
+  const target = event.target;
+  return target instanceof HTMLElement
+    && !event.metaKey && !event.ctrlKey && !event.altKey
+    && target.closest('input, textarea, select, button, [contenteditable]:not([contenteditable="false"])') !== null;
+}
+
 function HubShellBody({ onOpenSettings, onOpenTarget, settingsOpen, onLogout, logoutOpen, onLogoutOpenChange, chatsPort, authority, commands, subjectRef, history, historyPending, historyLoading, historyNotice, modelPreference, preferenceChanged, assistantOpened }: HubShellProps & { assistantOpened: boolean; history?: AssistantHistory; historyPending: boolean; historyLoading: boolean; historyNotice: string; modelPreference?: AssistantModelPreferenceView['preference']; preferenceChanged?: (view: AssistantModelPreferenceView) => void }) {
   const client = useDashboardClient();
   const panelPosition = useHubPanelPosition(4);
-  const revealed = useContext(FirstScreenRevealedContext);
   const opened = useAssistantOpen();
   useLogsTop(opened && !settingsOpen);
+  const revealed = useContext(FirstScreenRevealedContext);
+  const preferences = useShortcutPreferences();
   useEffect(() => {
     const toggle = (event: KeyboardEvent) => {
-      if (!revealed || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "j" || event.altKey || event.shiftKey || settingsOpen) return;
+      if (!revealed || settingsOpen || event.defaultPrevented || event.isComposing || event.repeat || keepsNativeKey(event)) return;
+      if (shortcutActionForEvent(event, preferences) !== "assistant") return;
       event.preventDefault(); panelPosition.reset(); assistantOpen.toggle();
     };
     document.addEventListener("keydown", toggle);
     return () => document.removeEventListener("keydown", toggle);
-  }, [settingsOpen, panelPosition, revealed]);
+  }, [settingsOpen, panelPosition, revealed, preferences]);
   const [list, setList] = useState(false);
-  // Opening History hides the pressed button; the heading takes the focus, so the next Tab reaches the list header.
   const listHeading = useRef<HTMLDivElement>(null);
   const leavingToTrigger = useRef(false);
   useLayoutEffect(() => {
@@ -90,7 +98,6 @@ function HubShellBody({ onOpenSettings, onOpenTarget, settingsOpen, onLogout, lo
     if (element.contains(document.activeElement) || document.activeElement === document.body) {
       focusComposer.current = conversationId;
       if (target.kind === "page" || target.kind === "workbook") {
-        // The takeover takes focus on mount, including after its lazy page resolves.
         const watch = new window.AbortController();
         takeoverFocus.current = watch;
         document.addEventListener("pointerdown", () => watch.abort(), { capture: true, signal: watch.signal });
@@ -118,7 +125,6 @@ function HubShellBody({ onOpenSettings, onOpenTarget, settingsOpen, onLogout, lo
     return () => publishAssistantModelChoice(undefined);
   }, [modelPreference, catalog]);
   const served = historyPending ? { ...servedController, canCompose: false } : servedController;
-  // With no stored chat the panel still opens, on an empty chat ready to compose.
   const current = model.chats.find(chat => chat.id === model.currentId) ?? (model.chats.length === 0 ? EMPTY_CHAT : undefined);
   const currentSession = current ? assistant.session(current.id, current.title) : undefined;
   const edit = (kind: "rename" | "delete", id: string) => {

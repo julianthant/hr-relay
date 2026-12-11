@@ -90,7 +90,7 @@ Every group except `paths` has contract defaults. `ConfigPathsSchema` requires n
 The browser-safe schema imports no Node filesystem implementation. Runtime defaults belong to
 `runtime-paths.ts`, rather than a browser stub or polyfill.
 
-`SETTINGS_CATALOG` is a parsed, recursively frozen 79-row registry. Each row names its `key`,
+`SETTINGS_CATALOG` is a parsed, recursively frozen 80-row registry. Each row names its `key`,
 `schema`, `defaultKind`, `editability`, `sensitivity`, `restartScope`, `sourceClass`, and consumers.
 The active source classes are `ordinary-settings`, `protected-store`, `derived-host`, and
 `runtime-isolation`. The catalog validates source and sensitivity pairings, unique keys, and the
@@ -721,12 +721,12 @@ Each spreadsheet stores one current content revision, an immutable creation reco
 
 Fresh workbook storage contains one General type seed. Incomplete-profile inventory reports that row and treats only its exact initial payload as pristine, alongside either bare authority or authenticated Settings initialization. Extra or edited types and workbook masters, creations, operations or named versions remain activity that blocks withdrawal.
 
-The supported READY bound-profile upgrade sources are schemas 8 through 61, as listed in `UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS`. The existing stopped READY issuer, exact source/credential binding, backup and source-closure checks govern that upgrade. Preference writes require the operator-only command, request-local trusted profile/epoch/account/catalog preparation, exact expected revision and command/audit authentication. Same-command replay returns its authenticated historical result and never rewinds a newer preference. With the trusted producer absent the command is unavailable.
+The supported READY bound-profile upgrade sources are schemas 8 through 62, as listed in `UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS`. The existing stopped READY issuer, exact source/credential binding, backup and source-closure checks govern that upgrade. Preference writes require the operator-only command, request-local trusted profile/epoch/account/catalog preparation, exact expected revision and command/audit authentication. Same-command replay returns its authenticated historical result and never rewinds a newer preference. With the trusted producer absent the command is unavailable.
 
 Each schema bump moves the previous current version into `UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS`
 and adds its forward migration. The version-list and migration tests check that these stay aligned.
 
-`src/models/config/authority-schema-versions.ts` defines `CURRENT_AUTHORITY_SCHEMA_VERSION = 62` and
+`src/models/config/authority-schema-versions.ts` defines `CURRENT_AUTHORITY_SCHEMA_VERSION = 63` and
 `AUTHORITY_APPLICATION_ID = 1217249861`. `AuthorityDatabase` accepts only that current native layout.
 An existing database must match its application ID, `user_version`, metadata, and registered shape.
 `AuthoritySchemaVersionError` reports unsupported versions. Existing databases do not migrate during
@@ -761,9 +761,13 @@ validate the published predecessor records before cleanup. The dashboard health 
 active database integrity scan. Startup still repairs SQLite damage from the newest verified
 backup without a dashboard notice.
 
+Schema 63 adds the Open assistant keyboard binding to retained settings snapshots and moves
+settings initialization records to the new settings schema. The conversion preserves saved overrides
+and leaves Open assistant unassigned where another action already uses Command-J.
+
 Schema 58 admits the original write intent and confirmation publication IDs on a checkpoint that reuses a committed write. The stopped upgrade preserves existing checkpoint and receipt bytes.
 Before an upgrade from a supported split-log schema, stopped backup sealing verifies the copied log pair against the predecessor authority. Ordinary backup sealing checks the current schema.
-Stopped inspection recognizes schemas 1 through 61 and the current layout. Ordinary readers use the current layout. Stopped inspection projects the absent pre-v15 pause column as null only
+Stopped inspection recognizes schemas 1 through 62 and the current layout. Ordinary readers use the current layout. Stopped inspection projects the absent pre-v15 pause column as null only
 after validating the predecessor's registered schema, including run/search/timeline/result owners.
 The native layout includes the pause scalar and its JSON-equality triggers, plus immutable OCR source uploads, review revisions and approved snapshots. The forward v18 migration adds library catalogue state, immutable named snapshots and action receipts under the same verified-backup upgrade boundary. The v19 guard checks every captured workbook reference in runs and retained start plans, including terminal runs and consumed plans, against the current derived output-schema hash. A mismatch refuses with `workbook_reference_schema_upgrade_unproved` before migration effects and preserves retained references, proofs and the source schema; it never rehashes or rebinds evidence. The v27 migration moves the assistant effort preference to light|medium|high|xhigh|max: a stored `low` becomes `light` in the preference, its commands (request digest recomputed) and their audits, with the audit and preference triggers dropped and recreated around the conversion. The v29 migration drops the empty `assistant_grants` table; a store that still holds a grant, an assistant action, or a command or audit carrying `assistantPermission` refuses the upgrade with `assistant-grant-history-unsupported` and keeps its version. The v30 migration marks every library state and recorded library action result unpinned with no manual tags, with the action-journal update trigger dropped and recreated around the conversion; stopped inspection of an earlier store reads its states as unpinned and untagged. The v31 migration adds the `authority_changes` log, the `run_references` link from JSON run ids to their source rows, their capture triggers and the indexes the scoped store check reads through; it backfills the links and rewrites no existing row. The v35 migration adds the assistant send shortcut (`preferences.sendShortcut`, `enter` by default) to every stored settings snapshot and moves settings rows, settings-initialization commands and their audits to the current settings schema, with the snapshot and audit triggers dropped and recreated around the conversion; stopped inspection of an earlier store reads its settings rows through the same conversion. The v36 migration adds a nullable `sync_json` column to `workbook_library_state` holding the last finished SharePoint sync of each entry (its link, finish time, result and failure catalog code); every existing row starts with no recorded sync, and stopped inspection of an earlier store validates no sync record.
 
@@ -840,6 +844,10 @@ purpose from that same exclusive machine and registered runtime claim. Issuance 
 source binding, anchored key/erasure-head evidence, fixed control and physical ancestry, and the
 shared all-stopped process/resource/copy inventory. The READY-only issuer defers its two exact
 storage readers and revalidates custody after each await; the setup issuer remains synchronous.
+The inventory proves retained backups by manifest membership: each manifest parses and binds this
+profile and source, and its backup and log files are private, single-link and of the recorded size.
+It does not re-read retained backup content. The new pre-migration backup and its readback are fully
+verified, and automatic repair verifies each candidate's content and restores the newest one that verifies.
 This purpose admits original-source inspection, its own verified authority backups, and the finite
 upgrade from that exact source to the current schema only. It cannot initialize a profile, read credentials, open ordinary runtime storage,
 grant generic writes/exclusive authority, delegate nested copies, or admit an in-memory database.

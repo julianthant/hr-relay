@@ -129,6 +129,12 @@ function resumeWithheld({ pauseControl }: QueueSurfaceWire): boolean {
 
 export type RowView = ReturnType<typeof rowPresentation>;
 
+function batchCountPresentation(batch: QueueBatch) {
+  const { total, terminal, failed, cancelled = 0 } = queueMemberRollup(batch, []);
+  const done = terminal - failed - cancelled;
+  return { className: BATCH_COUNT_CHIP, text: cancelled > 0 ? `${done} of ${total} done` : `${done}/${total}` };
+}
+
 export function rowPresentation(surface: QueueSurfaceWire, {
   actions = surface.actions,
   batch,
@@ -145,11 +151,6 @@ export function rowPresentation(surface: QueueSurfaceWire, {
   const needsDuo = isNeedsDuo(surface);
   const progress = status === "running" && batch === undefined && surface.surfaceKind !== "operation";
   const moving = surface.pauseControl?.state !== "paused" && !needsDuo;
-  let batchCount;
-  if (batch !== undefined) {
-    const { terminal, failed } = queueMemberRollup(batch, []);
-    batchCount = { className: BATCH_COUNT_CHIP, text: `${terminal - failed}/${batch.members.length}` };
-  }
   return {
     badge: {
       status,
@@ -161,7 +162,7 @@ export function rowPresentation(surface: QueueSurfaceWire, {
       meaning: needsDuo ? NEEDS_DUO_MEANING : undefined,
     },
     chips: headerChips(surface, status, batch),
-    batchCount,
+    batchCount: batch === undefined ? undefined : batchCountPresentation(batch),
     steps: progress ? surface.pipeline.map(step => ({
       id: step.id,
       title: stepTitle(step),

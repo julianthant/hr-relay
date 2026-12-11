@@ -6,7 +6,11 @@ import * as launchDraft from "./run-launch-draft-model.js";
 import { StepOmissionFactsForm } from "./run-start-kit.js";
 import { forcedStepOmissions, type StepOmissionFactDraft } from "./run-start-model.js";
 import type { RunStartWorkflow } from "./run-start.js";
-import { childStepViews, includedRowCount, lastIncludedSwitch, retainedRowSteps, rowIncluded, sourceBadge, type OpenStepRow, type ManualRows, type StepRow, type StepsFailure } from "./run-steps-model.js";
+import { childStepViews, includedRowCount, lastIncludedSwitch, retainedRowSteps, rowIncluded, sourceBadge, type OpenStepRow, type ManualRows, type SourceBadge, type StepRow, type StepsFailure } from "./run-steps-model.js";
+
+const SOURCE_LABELS: Readonly<Record<SourceBadge, string>> = {
+  completed: "Completed", skipped: "Skipped", failed: "Failed", cancelled: "Cancelled", interrupted: "Interrupted", "not-started": "Not started",
+};
 
 export function RunStartSteps({
   workflow, snapshot, rows, selectedStepKeys, manualRows, forcedByStep, handOffByStep, openRows, isRerun, multiSubject,
@@ -32,7 +36,7 @@ export function RunStartSteps({
   const stepLabels = (keys: readonly string[]): string => keys.map(key => rows.find(row => row.stepKey === key)?.label ?? stepLabel(key)).join(", ");
   const children = childStepViews(rows);
   const forcedByChild = forcedStepOmissions(children, children.map(({ key }) => key).filter(key => !manualRows.includes(key)));
-  /** Use the shared cascade; locked omissions cannot be changed by another checkbox path. */
+
   const toggleRow = (row: StepRow, next: boolean) => {
     if (workflow !== undefined) update(current => launchDraft.toggleRow(current, workflow, snapshot, row, next));
   };
@@ -40,7 +44,7 @@ export function RunStartSteps({
 
   const changeFact = (row: StepRow, form: StepOmissionForm, field: string, next: StepOmissionFactDraft) =>
     update(current => launchDraft.changeFact(current, snapshot, row, form, field, next));
-  /** The fields of a row still holding a value copied unedited from the earlier run. */
+
   const copiedFields = (row: StepRow): ReadonlySet<string> => new Set(Object.keys(copiedOmissions).flatMap(index => {
     const candidate = snapshot?.values[Number(index)];
     return candidate?.targetStepKey !== undefined && candidate.targetStepKey === row.stepKey ? [candidate.targetFieldPath] : [];
@@ -79,7 +83,7 @@ export function RunStartSteps({
                         {...(check === undefined ? { locked: true } : { check })}
                         below={open === undefined ? undefined : <StepOmissionFactsForm step={row.label} form={open.form} draft={open.draft} errors={failure}
                           copied={copiedFields(row)} onChange={(field, next) => changeFact(row, open.form, field, next)} disabled={sending} />}>
-                        {badge !== undefined && <Badge tone={badge === "completed" ? "success" : badge === "failed" ? "danger" : "neutral"} className="launch-step-status" data-status={badge}>{badge === "completed" ? "Completed" : badge === "skipped" ? "Skipped" : badge === "failed" ? "Failed" : badge === "cancelled" ? "Cancelled" : "Not started"}</Badge>}
+                        {badge !== undefined && <Badge tone={badge === "completed" ? "success" : badge === "failed" ? "danger" : "neutral"} className="launch-step-status" data-status={badge}>{SOURCE_LABELS[badge]}</Badge>}
                         {retained === undefined && row.kind === "locked-manual" && <>
                           <Switch label={<>Enter manually<span className="sr-only"> for {row.label}</span></>} checked={manualRows.includes(row.key)} disabled={sending || multiSubject && !manualRows.includes(row.key)} onCheckedChange={next => toggleManual(row, next)} className="!min-h-0 !w-auto !py-0" /></>}
                       </RunListRow>;
