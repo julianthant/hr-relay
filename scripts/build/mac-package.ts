@@ -26,7 +26,6 @@ function command(file: string, args: readonly string[], env?: NodeJS.ProcessEnv)
 }
 
 function copyTrackedRuntime(runtime: string): void {
-  // The dashboard verifies the same source inputs at startup. Keep private local config out.
   const files = execFileSync("git", ["ls-files", "-z", "--", "src", "fast-duo/src", "fast-duo/*-manifest.json",
     "fast-duo/LICENSE", "fast-duo/THIRD_PARTY_NOTICES.md", "config/dashboard-workflow-sources.json", "config/test-data.json",
     "tests/support/fixtures/documents/synthetic-sample.pdf", "package.json", "package-lock.json", "tsconfig.json",
@@ -101,9 +100,9 @@ async function packageMac(arch: MacArch): Promise<void> {
       targets: Platform.MAC.createTarget(["dmg", "zip"], targets[arch].builder),
       publish: "never",
       config: { ...structuredClone(builderConfig), electronVersion: project.devDependencies.electron, directories: { output },
+        ...(process.env.RELAY_MAC_PACKAGE_STORE === "1" ? { compression: "store" as const } : {}),
         beforeBuild: () => false,
         afterPack: ({ appOutDir }) => {
-          // Builder's file rules omit node_modules from extraResources, including the browser cache.
           const resources = join(appOutDir, "Relay.app", "Contents", "Resources");
           command("ditto", [runtime, join(resources, "relay")]);
           command("ditto", [node, join(resources, "node")]);
@@ -127,7 +126,6 @@ if (requested.length > 1 || (arch !== undefined && arch !== "arm64" && arch !== 
 const architectures: readonly MacArch[] = arch === undefined ? ["arm64", "x64"] : [arch];
 mkdirSync(output, { recursive: true });
 command("npm", ["run", "web:build"]);
-// shortcut: the pinned signer opens files concurrently, remove this when its scanner bounds file opens.
 const signerHooks = registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier === "fs" && context.parentURL?.endsWith("/node_modules/isbinaryfile/lib/index.js")) {
