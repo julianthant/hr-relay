@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, copyFileSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { appendFileSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import type { TestCase, TestModule, TestRunResult, TestSpecification } from "vitest/node";
 import { z } from "zod";
+import { phaseKey, runnerFile, runnerSource } from "./red-on-base-runner-source.js";
 
 export type ProofCase = { title: string; start: number; end: number };
 export type ProofFile = { file: string; lines: readonly number[]; cases: ProofCase[] };
@@ -20,7 +21,6 @@ type ProofPlan = {
 };
 type BaseStatus = ReturnType<TestCase["result"]>["state"];
 const phaseRecord = z.object({ ran: z.array(z.string()), failed: z.array(z.string()), concurrent: z.boolean() });
-const runnerFile = ".red-on-base-runner.ts";
 
 const reason = z.string().trim().min(1);
 const exceptionSchema = z.union([
@@ -95,7 +95,7 @@ function selectedSpecs(modules: TestModule[], files: Map<string, ProofFile>) {
 function observedState(test: TestCase): BaseStatus {
   const state = test.result().state;
   if (state !== "failed") return state;
-  const parsed = phaseRecord.safeParse(test.meta().redOnBase);
+  const parsed = phaseRecord.safeParse(Reflect.get(test.meta(), phaseKey));
   if (!parsed.success) return "pending";
   const phases = parsed.data;
   if (phases.concurrent || !phases.ran.includes("callback") || phases.failed.includes("setup")) return "pending";
@@ -186,7 +186,7 @@ async function runOnBase(plan: ProofPlan, states: Map<ProofCase, BaseStatus[]>):
     plan.git("worktree", "add", "--detach", baseRoot, plan.before);
     added = true;
     prepareBase(plan, baseRoot);
-    copyFileSync(fileURLToPath(new URL("red-on-base-runner.ts", import.meta.url)), join(baseRoot, runnerFile));
+    writeFileSync(join(baseRoot, runnerFile), runnerSource);
     process.chdir(baseRoot);
     await runCases(baseRoot, plan.run, states);
   } finally {

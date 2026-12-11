@@ -20,7 +20,6 @@
     "scripts/profiles/{copy-signin,disposable-upgrade,headless-copy-signin}.ts",
     "scripts/proof/accounts-upgrade-receipt.ts",
     "scripts/release/production-smoke.ts",
-    "scripts/test/red-on-base-runner.ts",
     "tests/perf/storage-read-benchmark.ts"
   ],
   "project": [
