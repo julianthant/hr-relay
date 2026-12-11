@@ -28,14 +28,16 @@ function checkpoint(root: string, args: readonly string[], snapshot?: string) {
   });
 }
 
-it("quits and relaunches the seeded bundle alongside an exported copy snapshot", () => withOwnedTemp(async root => {
+it.each(["bundle", "from source through tsx"] as const)("quits and relaunches the seeded backend %s alongside an exported copy snapshot", shape => withOwnedTemp(async root => {
   const snapshot = join(root, "relay-bench-snapshot-checkpoint");
   mkdirSync(snapshot, { mode: 0o700 });
   writeFileSync(join(snapshot, DISPOSABLE_PROFILE_CLONE_MARKER), "", { mode: 0o600 });
   const output = mkdtempSync(join(realpathSync(tmpdir()), "relay-checkpoint-test-"));
   try {
-    const { stdout } = await checkpoint(root, ["--runs", "1", "--seed-runs", "200", "--seed-paused", "2", "--output", output], snapshot);
-    expect(stdout).toMatch(/^Dashboard checkpoint on [0-9a-f]{40}, seeded store, 200 runs, 2 paused, backend bundle,/u);
+    const sourceFlag = shape === "bundle" ? [] : ["--tsx"];
+    const { stdout } = await checkpoint(root, [...sourceFlag, "--runs", "1", "--seed-runs", "200", "--seed-paused", "2", "--output", output], snapshot);
+    expect(stdout).toMatch(/^Dashboard checkpoint on [0-9a-f]{40}, seeded store, 200 runs, 2 paused,/u);
+    expect(stdout.split("\n")[0]).toContain(`backend ${shape},`);
     expect(stdout).toContain("| Launch to backend ready | ms |");
     expect(stdout).toContain("Run Detail with Logs reads end at the first log row;");
     expect(stdout).toContain("| OCR review first read | ms | n/a | n/a | n/a–n/a | 0 | p95 ≤ 1000 | not seeded (#2712) |");
