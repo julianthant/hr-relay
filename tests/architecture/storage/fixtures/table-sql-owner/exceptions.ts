@@ -84,14 +84,8 @@ export const EXTRA_SQL = {
   },
   ...STOPPED_AUTHORITY_SQL,
   [`${SQLITE}authority-doctor-reads.ts`]: { reason: "Reads current and preserved authority evidence for read-only storage diagnosis.", tables: { deleted_runs: 1, run_evidence: 3, runs: 1, write_attempts: 2 }, dynamic: "8cf373ecda349fd23e6c4ced9e18ca7a195b07f0316cf9c2f1a0bb884fb07294" },
-  [`${SQLITE}authority-assistant-chain-rows.ts`]: {
-    reason: "Checks an assistant chain's owner conversation and step order, and a step's owner chain, during stored-row validation.",
-    tables: { assistant_chain_steps: 1, assistant_chains: 1, assistant_conversations: 1 },
-  },
-  [`${SQLITE}authority-run-damage.ts`]: {
-    reason: "Proves SQLite damage is confined to checkpoints of an independent terminal run with no write evidence, then reads only undamaged checkpoint rows.",
-    tables: { run_checkpoints: 4, runs: 2, write_attempts: 1, write_intents: 1 },
-  },
+  [`${SQLITE}authority-assistant-chain-rows.ts`]: { reason: "Checks an assistant chain's owner conversation and step order, and a step's owner chain, during stored-row validation.", tables: { assistant_chain_steps: 1, assistant_chains: 1, assistant_conversations: 1 } },
+  [`${SQLITE}authority-run-damage.ts`]: { reason: "Proves SQLite damage is confined to checkpoints of an independent terminal run with no write evidence, then reads only undamaged checkpoint rows.", tables: { run_checkpoints: 4, runs: 2, write_attempts: 1, write_intents: 1 } },
   [`${SQLITE}authority-inspection.ts`]: {
     reason: "Attests native storage shape, indexed projections, and row fingerprints during inspection.",
     tables: {
@@ -150,10 +144,8 @@ export const EXTRA_SQL = {
   [`${SQLITE}authority-stored-rows.ts`]: {
     reason: "Validates stored row schemas and relational closure during native authority admission.",
     tables: {
-      assistant_chats: 1, assistant_conversations: 1,
-      assistant_messages: 1, assistant_run_watches: 1, commands: 9, database_states: 2, deleted_runs: 1,
-      diagnostic_files: 2, diagnostic_snapshots: 2, dryrun_results: 1, run_failures: 4, run_references: 2,
-      run_results: 5, runs: 11, write_attempts: 1, write_intents: 1,
+      assistant_chats: 1, assistant_conversations: 1, assistant_messages: 1, assistant_run_watches: 1, commands: 9, database_states: 2, deleted_runs: 1,
+      diagnostic_files: 2, diagnostic_snapshots: 2, dryrun_results: 1, run_failures: 4, run_references: 2, run_results: 5, runs: 11, write_attempts: 1, write_intents: 1,
     },
     dynamic: "3d177485d2de72db55c4dfb7a3932dd5a02c6b8ead6f8a582e721ec4d571e095",
   },

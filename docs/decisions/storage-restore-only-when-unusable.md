@@ -7,7 +7,9 @@ A restore rolls back every change made after the backup, including newer healthy
 run does not justify that loss. Startup keeps the database when SQLite damage is confined to the
 checkpoint rows of one terminal run with no write evidence and no related run, and every other
 table passes its own integrity check. Run Detail refuses that run with `RUN_UNREADABLE`, and every
-other run keeps working.
+other run keeps working. A global integrity failure never authorizes a restore by itself: damage
+that shared authority reads do not reach and that is not proved confined to such a run holds the
+person.
 
 Restore keeps its current proof: it reads the live source's write intents, attempts, parked runs,
 retained evidence and tombstones, and refuses a candidate that would lose them. A missing database,

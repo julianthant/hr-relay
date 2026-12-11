@@ -849,11 +849,14 @@ crash recovery fails interrupted work with rerun from that step and preserves mi
 A changed source fails with `source-changed: re-plan upgrade`. Startup completes automatic repair and upgrade through their stopped storage owners before ordinary admission.
 
 Startup repair restores a person's database from the newest verified backup only when the database
-is unusable: the file is not a database, or SQLite reports damage (`SQLITE_CORRUPT` or a failed
-`PRAGMA integrity_check`) outside one run's own data. Damage confined to the checkpoint rows of a
+is unusable: the file is not a database, or SQLite reports damage (`SQLITE_CORRUPT`) while reading
+shared authority (the schema, profile metadata or current settings). Damage confined to the checkpoint rows of a
 terminal run that shares no item, parent or child with another run and has no write intent or
 attempt is localized: every other table must pass its own `integrity_check`, the live database is
 kept, and Run Detail refuses that run with `RUN_UNREADABLE` (HTTP 409) while every other run loads.
+Any other damage that shared authority reads do not reach holds the person: damage in a run that is
+not independent, a failed re-verification, a pending startup continuation, or a failed
+`PRAGMA integrity_check` not proved localized.
 Restore still needs the live source's write evidence. A missing database, or one too damaged to
 supply that evidence, holds the person instead of restoring. An exactly missing `run_search` projection is recreated from the current DDL and
 rebuilt in one stopped transaction that must leave every other row and the authority generation
