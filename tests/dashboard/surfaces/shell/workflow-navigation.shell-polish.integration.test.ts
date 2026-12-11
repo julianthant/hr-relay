@@ -53,6 +53,14 @@ it("renders the expanded rail under category headings: one plain text row per wo
   assert.equal(host.querySelector('button[aria-current="page"] .truncate')?.textContent, "OCR");
 });
 
+it("names every rail start button Start run: <workflow>, matching its tooltip", async () => {
+  const groups = workflowNavigationGroups(entries);
+  const host = await mount(createElement(TooltipProvider, null, createElement(WorkflowNavigation, { groups, active: "ocr", onSelect: () => undefined, onStart: () => undefined, canStart: () => true, label: "Workflows" })));
+  const buttons = [...host.querySelectorAll<HTMLButtonElement>("button.workflow-rail-start")];
+  assert.deepEqual(buttons.map(button => button.getAttribute("aria-label")).sort(), entries.map(entry => `Start run: ${entry.label}`).sort());
+  for (const button of buttons) assert.equal(button.title, button.getAttribute("aria-label"));
+});
+
 it("offers the details step from the deep-link page that asks for the details", async () => {
   let step = "";
   const host = await mount(createElement(Onboarding, { step: "ready", port: createServedOnboardingPort(createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async () => { throw new Error("not called"); } }), () => {}), onStep: next => { step = next; }, onDashboard() {} }));
