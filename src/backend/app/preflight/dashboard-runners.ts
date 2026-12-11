@@ -2,6 +2,7 @@ import { createServer } from "node:net";
 import { accessSync, constants, readFileSync, statfsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { z } from "zod";
+import { nodeMeetsFloor } from "../../../rules/preflight/node-floor.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { DashboardLaunchNonceSchema } from "../../../models/dashboard/dashboard-frontend-owner.js";
 import { ConfigSchema, type Config } from "../../../models/config/schema.js";
@@ -32,23 +33,10 @@ const PackageLockSchema = z.object({
   packages: z.object({ "": RuntimePackageSchema }).loose(),
 }).loose();
 
-const NodeFloorSchema = z.string().regex(/^>=\d+\.\d+\.\d+$/u);
 const RuntimeCompatibilityCheck = PreflightCheckIdSchema.parse("runtime.compatibility");
 const ConfigValidCheck = PreflightCheckIdSchema.parse("config.valid");
 const FilesystemHealthCheck = PreflightCheckIdSchema.parse("filesystem.health");
 const PortsAvailableCheck = PreflightCheckIdSchema.parse("ports.available");
-
-function nodeMeetsFloor(version: string, engine: string): boolean {
-  const required = NodeFloorSchema.parse(engine).slice(2).split(".").map(Number);
-  const actual = z.string().regex(/^\d+\.\d+\.\d+/u).parse(version).split(".").map(Number);
-  for (let index = 0; index < 3; index += 1) {
-    const actualPart = actual[index];
-    const requiredPart = required[index];
-    if (actualPart === undefined || requiredPart === undefined) throw new Error("Node version tuple is incomplete");
-    if (actualPart !== requiredPart) return actualPart > requiredPart;
-  }
-  return true;
-}
 
 function unhealthy(check: PreflightRunner["check"], summary: string, impact: string) {
   return PreflightObservationSchema.parse({ check, state: "unhealthy", summary, impact });
@@ -93,7 +81,6 @@ export interface DashboardPreflightRunnerInput {
   readonly frontendOwnerNonce?: string;
   readonly clock: Clock;
   readonly frontendProbe?: typeof probeOwnedViteServer;
-  /** The filesystem boundary remains injectable for controlled disk-exhaustion proof. */
   readonly filesystemProbe?: { availableBlocks(this: void, path: string): number };
 }
 
@@ -102,7 +89,6 @@ export interface DashboardPreflightRunners {
   markBackendOwned(port: number): void;
 }
 
-/** Dashboard-scoped detector implementations; registry selection remains in `requiredPreflightChecks`. */
 export function createDashboardPreflightRunners(input: DashboardPreflightRunnerInput): DashboardPreflightRunners {
   const repoRoot = z.string().min(1).parse(input.repoRoot);
   const stateRoot = z.string().min(1).parse(input.stateRoot);
@@ -239,7 +225,6 @@ export interface DashboardPreflightInput extends Omit<DashboardPreflightRunnerIn
   readonly authorityOwner?: AuthorityImageOwner;
 }
 
-/** The one dashboard preflight construction, shared by sign-in and the pre-login rehearsal. */
 export function createDashboardPreflight(input: DashboardPreflightInput) {
   const runners = createDashboardPreflightRunners({ ...input,
     authorityHealth: new AuthorityHealthPreflightRunner(input.admission, {
