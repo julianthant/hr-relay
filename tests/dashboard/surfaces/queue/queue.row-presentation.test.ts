@@ -124,7 +124,7 @@ it('renders the projected header chips on the row', () => {
   const view = rowPresentation(headerSurface);
   assert.equal(chip('Person Lookup')?.className, view.chips.workflow);
   assert.equal(chip('Dry run')?.getAttribute('title'), view.chips.rehearsal?.title);
-  assert.equal(chip('Dry run')?.querySelector('svg'), null);
+  assert.ok(chip('Dry run')?.querySelector('svg') === null);
   assert.equal(chip('test')?.className, view.chips.test?.className);
   assert.equal(host.querySelector('[title="Check the record"]')?.className, view.chips.warning?.className);
 });

@@ -324,7 +324,7 @@
     "tests/dashboard/app/commands/command-dispatch.test.ts": 566,
     "tests/dashboard/app/commands/command-executor.test.ts": 528,
     "tests/dashboard/app/commands/command-result.test.ts": 534,
-    "tests/dashboard/app/dashboard-app.integration.test.ts": 652,
+    "tests/dashboard/app/dashboard-app.integration.test.ts": 650,
     "tests/dashboard/app/navigation/url-state.test.ts": 555,
     "tests/dashboard/client/index.client-transport.test.ts": 681,
     "tests/dashboard/client/subscriptions/subscription.phase.test.ts": 697,
