@@ -81,13 +81,13 @@ export function mountPreviewReads(app: DashboardApp, store: PreviewStore, cleanu
   app.use("*", (c, next) => { c.set("requestActorId", identity.identify(c.req.raw)); return next(); });
   registerQueueReadRoutes(app, { queue: { day: (day, request) => projection.servedDashboardDay(day, { signal: request.signal }) } });
   registerRunDetailRoutes(app, { runDetail });
+  mountPreviewSectionReads(app, store, { clock, setHash, runDetail });
   registerTrustRoutes(app, { runDetail });
   registerNotificationRoutes(app, { notifications });
   registerShellReadRoutes(app, routes);
   registerShellEventRoute(app, { hub });
   registerPreflightReadRoutes(app, { preflight });
   registerActivityRoutes(app, { activityPopulation, activity: reports });
-  mountPreviewSectionReads(app, store, { clock, setHash, runDetail, cleanups });
 }
 
 function retainedPreviewTrust(authority: PreviewStore["database"]["authority"]) {

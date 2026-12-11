@@ -6,7 +6,6 @@ import { settingsRuntimeIdentity } from "../../../../models/config/settings.js";
 import { ProfileDuoKeysReadSchema } from "../../../../models/profiles/public-profile.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import type { Fingerprint } from "../../../../rules/identity/ids.js";
-import { createApplicationLifecycle } from "../../../runs/lifecycle/application-lifecycle.js";
 import type { RunDetailQueryDeps } from "../../../runs/queries/run-detail-types.js";
 import { createProtectedSettingsRuntimeReader, readSettings, settingsRuntimeStatusOf } from "../../../runtime/settings/settings-runtime.js";
 import { resolveConfigWithProvenance } from "../../config/resolve.js";
@@ -25,8 +24,8 @@ import { DESCRIPTORS } from "../../registries/workflow-registry.js";
 import { composeDataQueries } from "./data.js";
 import { composeExplorer } from "./explorer.js";
 import type { PreviewStore } from "./preview-store.js";
-import type { StartupCleanup } from "./runtime-contracts.js";
 
+const PREVIEW_LIFECYCLE = ApplicationLifecycleSchema.parse({ runtimeGeneration: 1, state: "ready", pause: "running", targets: [], update: "installer-unavailable" });
 const SIGNED_OUT_CHATGPT = ChatGptAccountStatusSchema.parse({ account: { state: "signed-out" },
   connection: { state: "unchecked", checkedAt: null, failureCode: null }, usage: { state: "unavailable", reason: "signed-out" } });
 const WORKBOOK_READS = new Set(["lastUsed", "read", "list", "listWithType", "creation", "types", "metadata", "journal",
@@ -66,7 +65,24 @@ function previewAssistant(store: PreviewStore, clock: Clock) {
         ...database.authority.assistantHistory.list(now), needsYou: database.authority.assistantProposals.needsYou(now),
       }));
     },
+    async conversation(id: string) {
+      const now = clock.now().toISOString();
+      return database.withAuthorityReadSnapshot(() => {
+        const view = database.authority.assistantHistory.conversation(id, now);
+        if (view === undefined) return undefined;
+        const turnQueue = database.authority.assistantHistory.queueView(id, now);
+        return { ...view, sessions: [], ...(turnQueue === undefined ? {} : { turnQueue }) };
+      });
+    },
   };
+}
+
+function previewRerunValues(store: PreviewStore, queries: ReturnType<typeof composeDataQueries>, request: unknown) {
+  const response = queries.rerunValues(request);
+  if (response.state !== "available" || response.snapshot.source.browserMode !== undefined) return response;
+  const headless = store.database.withAuthorityReadSnapshot(() => readSettings(store.database.authority).settings.browser?.headless !== false);
+  const source = { ...response.snapshot.source, browserMode: headless ? "headless" as const : "headed" as const };
+  return { ...response, snapshot: { ...response.snapshot, source } };
 }
 
 function settingsEditor(store: PreviewStore, clock: Clock) {
@@ -86,22 +102,21 @@ function settingsEditor(store: PreviewStore, clock: Clock) {
 }
 
 export function mountPreviewSectionReads(app: DashboardApp, store: PreviewStore, input: Readonly<{
-  clock: Clock; setHash: Fingerprint; runDetail: RunDetailQueryDeps; cleanups: StartupCleanup[];
+  clock: Clock; setHash: Fingerprint; runDetail: RunDetailQueryDeps;
 }>): void {
   const { database, admission, profile } = store;
   if (profile.state !== "active") throw new Error("preview-section-reads-profile-inactive");
-  const lifecycle = createApplicationLifecycle({ database,
-    requestQuit() { throw new Error("preview-quit-refused"); },
-    onFailure(error) { throw error instanceof Error ? error : new Error("preview-lifecycle-failed"); } });
-  input.cleanups.push(() => { lifecycle.dispose(); });
-  app.get("/api/v1/application-lifecycle", c => c.json(ApplicationLifecycleSchema.parse(lifecycle.snapshot())));
+  app.get("/api/v1/application-lifecycle", c => c.json(PREVIEW_LIFECYCLE));
   app.post("/api/v1/debug/errors", c => c.json({ state: "not-recorded", reason: "preview" }, 202));
   app.get("/api/v1/settings/chatgpt-account", c => c.json(chatGptStatus(store)));
   app.get("/api/v1/profile/account/duo-keys", c => c.json(ProfileDuoKeysReadSchema.parse({
     profileId: profile.profileId, epoch: profile.epoch, snapshot: createDuoCredentialStore(admission, input.clock).readSettings() })));
   registerAssistantRoutes(app, previewAssistant(store, input.clock));
   registerExplorerRoutes(app, composeExplorer({ clock: input.clock, descriptorSetHash: input.setHash }));
-  registerDataRoutes(app, () => composeDataQueries(input.runDetail));
+  registerDataRoutes(app, () => {
+    const queries = composeDataQueries(input.runDetail);
+    return { ...queries, rerunValues: (request: unknown) => previewRerunValues(store, queries, request) };
+  });
   const library = createWorkbookLibraryService({ repository: readOnlyWorkbooks(database.authority.workbooks), clock: input.clock,
     sync: { withDownload: () => Promise.reject(new WorkbookLibraryError("WORKBOOK_STORAGE_FAILED")) } });
   registerWorkbookRoutes(app, { workbooks: { library, workflows: DESCRIPTORS } });

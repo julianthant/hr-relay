@@ -9,7 +9,7 @@ import { it } from "vitest";
 import { runDevDashboard } from "../../../../../scripts/dev/dashboard.js";
 import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
 import { ApplicationLifecycleSchema } from "../../../../../src/models/dashboard/application-lifecycle.js";
-import { AssistantHistoryWireSchema, AssistantModelPreferenceViewSchema } from "../../../../../src/models/dashboard/assistant.js";
+import { AssistantHistoryWireSchema, AssistantM1ConversationWireSchema, AssistantModelPreferenceViewSchema } from "../../../../../src/models/dashboard/assistant.js";
 import { ChatGptAccountStatusSchema } from "../../../../../src/models/dashboard/chatgpt-account.js";
 import { DashboardEnvironmentSchema } from "../../../../../src/models/dashboard/environment.js";
 import { WorkflowExplorerWireSchema } from "../../../../../src/models/dashboard/explorer.js";
@@ -99,7 +99,11 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
     const preference = AssistantModelPreferenceViewSchema.parse(await read("/api/v1/assistant/model-preference"));
     assert.equal(preference.preference.slug, "gpt-6.1-sol");
     const history = AssistantHistoryWireSchema.parse(await read("/api/v1/assistant/history"));
-    assert.ok(history.chats.length > 0);
+    const chat = history.chats[0];
+    assert.ok(chat);
+    const conversation = AssistantM1ConversationWireSchema.parse(await read(`/api/v1/assistant/conversations/${chat.id}`));
+    assert.equal(conversation.title, chat.title);
+    assert.ok(conversation.messages.length > 0);
     const catalog = WorkbookLibraryCatalogSchema.parse(await read("/api/v1/workbooks/catalog"));
     assert.ok(catalog.some(entry => entry.name === "Sample Work Study Roster.xlsx"));
     const refused = await fetch(`${base}/api/v1/workbooks/import`, { method: "POST", headers: { "content-type": "application/json" },
@@ -113,7 +117,10 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
     assert.ok(source);
     const rerun = RerunValuesResponseSchema.parse(await read(`/api/v1/runs/${source.runId}/rerun-values?expectedVersion=${String(source.rowRevision)}`));
     assert.equal(rerun.state, "available");
-    if (rerun.state === "available") assert.ok(rerun.snapshot.steps.length > 0);
+    if (rerun.state === "available") {
+      assert.ok(rerun.snapshot.steps.length > 0);
+      assert.equal(rerun.snapshot.source.browserMode, "headless");
+    }
     const eventsController = new AbortController();
     const eventsTimer = setTimeout(() => { eventsController.abort(); }, 8_000);
     const events = await fetch(`${base}/events/v1?topics=${encodeURIComponent(`dashboard-day:${day}`)}`, { signal: eventsController.signal });
