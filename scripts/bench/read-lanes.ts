@@ -16,7 +16,8 @@ import { CloneDashboardReadySchema } from "./clone-dashboard.js";
 import { assertBenchRunsParked, withBenchProfileClone } from "./profile-clone.js";
 import { bindSeededStore, runReadBench, SEEDED_OPTIONS, seededProfile } from "./seeded-store.js";
 import { armG4QueueClick, readG4QueueClick } from "./read-lanes-queue-ready.js";
-import { readG4QueueRows, requireG4QueueRows } from "./read-lanes-queue-rows.js";
+import { readG4DaysOnCopy } from "./read-lanes-queue-admission.js";
+import { fetchG4Days, g4DayEvidence, runWithG4QueueAdmission } from "./read-lanes-queue-rows.js";
 import { ADDED_RSS_LIMIT_BYTES, collectFirstReads, G2_LIMITS, g2Limiters, measureLaneFirstReads, READY_LIMIT_MS, summarizeFirstReads } from "./read-lanes-first-read.js";
 
 const SETTLE_MS = 500;
@@ -259,7 +260,6 @@ async function measureG4(shape: Shape, profile: CopyProfile, workspace: string,
     if (active.profileId !== input.profileId) throw new Error("read-lanes-g4-sign-in-profile-mismatch");
     if (active.duoState !== "ready") throw new Error("read-lanes-g4-sign-in-duo-unavailable");
     if (proof === undefined || session === undefined) throw new Error("read-lanes-g4-sign-in-headers-missing");
-    requireG4QueueRows(await readG4QueueRows({ origin, session, days: input.days, workflow: input.workflow, timeoutMs: G4_TIMEOUT_MS }), input.workflow);
     const browser = await chromium.launch({ headless: true });
     return await withG4Cleanup(async () => {
       const context = await browser.newContext({ locale: "en-US", serviceWorkers: "block", viewport: { width: 1280, height: 800 } });
@@ -281,7 +281,7 @@ async function measureG4(shape: Shape, profile: CopyProfile, workspace: string,
       const sound = "preferences.notifications.sound";
       try { await queue.locator(readyQueueRow).first().waitFor(); }
       catch (cause) {
-        const evidence = await readG4QueueRows({ origin, session, days: input.days, workflow: input.workflow, timeoutMs: G4_TIMEOUT_MS });
+        const evidence = g4DayEvidence(await fetchG4Days({ origin, session, days: input.days, timeoutMs: G4_TIMEOUT_MS }), input.workflow);
         const loadFailed = await queue.getByText("Couldn't load the queue.", { exact: true }).isVisible();
         throw new Error(`read-lanes-g4-initial-queue-unavailable ${JSON.stringify({ loadFailed, evidence })}`, { cause });
       }
@@ -495,22 +495,24 @@ async function runG4(profile: CopyProfile, args: { days: string | undefined; wor
   const writeReport = (outcome: object) => {
     writeFileSync(path, `${JSON.stringify({ ...report, ...outcome }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
   };
-  try {
-    for (let index = 0; index < repetitions; index++) {
-      for (const shape of selected) {
-        process.stderr.write(`G4 ${shape} ${String(index + 1)}/${String(repetitions)}\n`);
-        const result = await withBenchProfileClone(profile, async (clone, retainClone) => {
-          const profileId = await admitG4Copy(clone);
-          return await measureG4(shape, profile, clone, { days, workflow, query, profileId, workerArgs, retainClone,
-            ...(logRun === undefined ? {} : { logRun }) });
-        });
-        results[shape].push(result);
+  await runWithG4QueueAdmission({ days, workflow, readDays: list => readG4DaysOnCopy({ profile, days: list, admit: admitG4Copy }) }, async () => {
+    try {
+      for (let index = 0; index < repetitions; index++) {
+        for (const shape of selected) {
+          process.stderr.write(`G4 ${shape} ${String(index + 1)}/${String(repetitions)}\n`);
+          const result = await withBenchProfileClone(profile, async (clone, retainClone) => {
+            const profileId = await admitG4Copy(clone);
+            return await measureG4(shape, profile, clone, { days, workflow, query, profileId, workerArgs, retainClone,
+              ...(logRun === undefined ? {} : { logRun }) });
+          });
+          results[shape].push(result);
+        }
       }
+    } catch (cause) {
+      writeReport({ decision: "inconclusive" });
+      throw new Error(`read-lanes-g4-incomplete (wrote ${path})`, { cause });
     }
-  } catch (cause) {
-    writeReport({ decision: "inconclusive" });
-    throw new Error(`read-lanes-g4-incomplete (wrote ${path})`, { cause });
-  }
+  });
   const shapes = selected.map(shape => summarizeG4(shape, results[shape], startGate));
   const eligible = shapes.find(shape => shape.passesG2 && shape.verdict !== "fail");
   const decision = eligible === undefined ? "stop-for-design" : eligible.verdict === "pass" ? eligible.shape : "inconclusive";
