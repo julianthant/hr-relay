@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomUUID, webcrypto } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
 import { composeActivity } from "../../../../src/backend/app/composition/dashboard/activity.js";
@@ -16,6 +16,7 @@ import { ConfigSnapshotIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { DESCRIPTOR_SET_HASH, runRecordOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
+import { runCloseInterleavings } from "../../../support/helpers/interleaving-harness.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { createBackupFixtures } from "../../../support/helpers/storage/backup-fixtures.js";
 
@@ -202,14 +203,30 @@ it("refuses a corrupt authority through the observed history reader open", async
 
 it("closes the observed history reader when the owner closes during its open", async () => {
   const { copy } = await importedCopy();
-  const owner = openOwner(copy);
-  const exec = vi.spyOn(DatabaseSync.prototype, "exec"), sql = vi.spyOn(DatabaseSync.prototype, "prepare");
-  try {
-    const preparing = owner.history.prepareDashboardHistory();
-    owner.close();
-    await expect(preparing).rejects.toThrow();
-    const handles = new Set([...exec.mock.contexts, ...sql.mock.contexts].filter(handle => handle instanceof DatabaseSync));
-    expect(handles.size).toBeGreaterThan(0);
-    expect([...handles].filter(handle => handle.isOpen)).toEqual([]);
-  } finally { exec.mockRestore(); sql.mockRestore(); }
+  await runCloseInterleavings(hold => {
+    const owner = openOwner(copy);
+    const digest = webcrypto.subtle.digest.bind(webcrypto.subtle);
+    const probe = vi.spyOn(webcrypto.subtle, "digest").mockImplementation(hold("history image digest", digest));
+    const exec = vi.spyOn(DatabaseSync.prototype, "exec"), sql = vi.spyOn(DatabaseSync.prototype, "prepare");
+    const observedHandles = () => new Set([...exec.mock.contexts, ...sql.mock.contexts].filter(handle => handle instanceof DatabaseSync));
+    return {
+      open: () => owner.history.prepareDashboardHistory(),
+      close: () => owner.close(),
+      async stillHeld(preparing) {
+        const handles = observedHandles();
+        const open = [...handles].filter(handle => handle.isOpen);
+        if (open.length > 0) return open.map(() => "history SQLite handle");
+        await expect(preparing).rejects.toThrow();
+        expect(handles.size).toBeGreaterThan(0);
+        expect([...handles].filter(handle => handle.isOpen)).toEqual([]);
+        return [];
+      },
+      dispose() {
+        try {
+          owner.close();
+          for (const handle of observedHandles()) if (handle.isOpen) handle.close();
+        } finally { probe.mockRestore(); exec.mockRestore(); sql.mockRestore(); }
+      },
+    };
+  });
 });
