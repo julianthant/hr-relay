@@ -4,20 +4,18 @@ import { PRE_ASSISTANT_FULL_ACCESS_SETTINGS_SCHEMA_HASH, PRE_PANEL_MODE_RETIREME
   PRE_RUNS_NOTIFICATIONS_SETTINGS_SCHEMA_HASH, PRE_SEND_SHORTCUT_SETTINGS_SCHEMA_HASH,
   RETIRED_PANEL_MODE, RetiredPanelModeSchema, SettingsSchemaWithPanelMode } from "../../../models/config/settings-record-conversion.js";
 import { ConfigSnapshotRecordSchema } from "../../../models/config/snapshot.js";
-import { derivePersonPreferencesFingerprint } from "../../../models/config/person-preferences.js";
+import { PersonPreferencesSchema, derivePersonPreferencesFingerprint, unclaimedShortcut } from "../../../models/config/person-preferences.js";
+import { ASSISTANT_SHORTCUT_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 
-/** The newest schema whose migration converts settings records; a stopped store below it is read through the converter. */
-export const SETTINGS_RECORD_CONVERSION_VERSION = 45;
+export const SETTINGS_RECORD_CONVERSION_VERSION = ASSISTANT_SHORTCUT_SCHEMA_VERSION;
 
 type SettingsRecordConversion = Readonly<{
-  /** The settings schema hash a stored row carries before this conversion, and after it. */
   from: string; to: string;
   adds: Readonly<Record<string, unknown>>;
   removes?: readonly string[];
-  /** The migration statement after which the forward conversion runs. */
   marker: string;
 }>;
 
@@ -42,19 +40,18 @@ const PANEL_MODE_RETIREMENT_CONVERSION = conversion(4, "panel-mode-retirement", 
   PRE_ASSISTANT_FULL_ACCESS_SETTINGS_SCHEMA_HASH, {}, [RETIRED_PANEL_MODE]);
 const ASSISTANT_FULL_ACCESS_CONVERSION = conversion(5, "assistant-full-access", PRE_ASSISTANT_FULL_ACCESS_SETTINGS_SCHEMA_HASH,
   "e101baaff44410844db1a6afa5857aa7a8f8c30052c035e08a03a4dde45bd7e2", { assistantFullAccess: false });
-/**
- * Every conversion of the stored settings record, oldest first; each entry starts at the hash the one before it ends on.
- * An entry is frozen: its hashes and defaults are literals, so the SQL of its migration never changes. A change to the
- * settings schema appends one entry, whose `to` is the new SETTINGS_SCHEMA_HASH, and one migration that runs its marker.
- */
+const ASSISTANT_SHORTCUT_CONVERSION = conversion(6, "assistant-shortcut", ASSISTANT_FULL_ACCESS_CONVERSION.to,
+  "ba66f4a52879e1c957f5e0a9fef3381791447f12580f9e721064ee7b448b2008", { "shortcuts.bindings.assistant": "Meta+j" });
 export const SETTINGS_RECORD_CONVERSIONS: readonly SettingsRecordConversion[] = deepFreeze([
   PERSON_PREFERENCES_CONVERSION, RUNS_NOTIFICATIONS_CONVERSION, SEND_SHORTCUT_CONVERSION, PANEL_MODE_RETIREMENT_CONVERSION, ASSISTANT_FULL_ACCESS_CONVERSION,
+  ASSISTANT_SHORTCUT_CONVERSION,
 ]);
 export const PERSON_PREFERENCES_CONVERSION_MARKER = PERSON_PREFERENCES_CONVERSION.marker;
 export const RUNS_NOTIFICATIONS_CONVERSION_MARKER = RUNS_NOTIFICATIONS_CONVERSION.marker;
 export const SEND_SHORTCUT_CONVERSION_MARKER = SEND_SHORTCUT_CONVERSION.marker;
 export const PANEL_MODE_RETIREMENT_CONVERSION_MARKER = PANEL_MODE_RETIREMENT_CONVERSION.marker;
 export const ASSISTANT_FULL_ACCESS_CONVERSION_MARKER = ASSISTANT_FULL_ACCESS_CONVERSION.marker;
+export const ASSISTANT_SHORTCUT_CONVERSION_MARKER = ASSISTANT_SHORTCUT_CONVERSION.marker;
 
 export function isSettingsRecordConversionMarker(statement: string): boolean {
   return SETTINGS_RECORD_CONVERSIONS.some(entry => entry.marker === statement);
@@ -63,13 +60,11 @@ export function isSettingsRecordConversionMarker(statement: string): boolean {
 const ObjectSchema = z.record(z.string(), z.unknown());
 function json(text: unknown) { return ObjectSchema.parse(JSON.parse(z.string().parse(text))); }
 
-/** The conversions between the hash a row carries and the newest one; none for a row that is current or unknown. */
 function conversionsFrom(hash: unknown): readonly SettingsRecordConversion[] {
   const start = SETTINGS_RECORD_CONVERSIONS.findIndex(entry => entry.from === hash);
   return start === -1 ? [] : SETTINGS_RECORD_CONVERSIONS.slice(start);
 }
 
-/** A hash no entry starts from must be this build's; the settings record schema refuses any other. */
 function baseline(input: unknown) {
   const value = ObjectSchema.parse(input);
   const pending = conversionsFrom(value.settingsSchemaHash);
@@ -86,10 +81,20 @@ function audit(input: unknown) {
   return { ...value, request: initialization(value.request).value };
 }
 
+const StoredShortcutsSchema = z.strictObject({
+  numberMode: z.enum(["runs", "workflows"]),
+  bindings: z.record(z.string(), z.array(z.string())),
+});
+
 function convertPreferences(stored: Record<string, unknown>, entries: readonly SettingsRecordConversion[]) {
   const preferences = { ...stored };
   for (const entry of entries) {
-    Object.assign(preferences, entry.adds);
+    const { "shortcuts.bindings.assistant": assistant, ...adds } = entry.adds;
+    Object.assign(preferences, adds);
+    if (typeof assistant === "string") {
+      const shortcuts = StoredShortcutsSchema.parse(preferences.shortcuts);
+      preferences.shortcuts = { ...shortcuts, bindings: { assistant: unclaimedShortcut(shortcuts.bindings, assistant), ...shortcuts.bindings } };
+    }
     for (const key of entry.removes ?? []) delete preferences[key];
   }
   return preferences;
@@ -101,12 +106,11 @@ function snapshotRow(row: Record<string, unknown>) {
   if (stored === undefined ? Object.hasOwn(value, "preferencesFingerprint") : value.preferencesFingerprint !== sha256Hex(canonicalJsonStringify(stored))) {
     throw new Error("settings-record-predecessor-shape-invalid");
   }
-  // A stored snapshot has no preferences, or exactly the members of the first conversions up to the one its build had.
+  if (PersonPreferencesSchema.safeParse(stored).success) return row;
   const members = (preferences: Record<string, unknown>) => canonicalJsonStringify(Object.keys(preferences).sort());
   const held = stored === undefined ? 0 : SETTINGS_RECORD_CONVERSIONS.findIndex((_entry, index) =>
     members(convertPreferences({}, SETTINGS_RECORD_CONVERSIONS.slice(0, index + 1))) === members(stored)) + 1;
   if (stored !== undefined && held === 0) throw new Error("settings-record-predecessor-shape-invalid");
-  if (held === SETTINGS_RECORD_CONVERSIONS.length) return row;
   if (stored !== undefined && Object.hasOwn(stored, RETIRED_PANEL_MODE) && !RetiredPanelModeSchema.safeParse(stored[RETIRED_PANEL_MODE]).success) {
     throw new Error("settings-record-predecessor-shape-invalid");
   }
@@ -142,7 +146,6 @@ function settingsRow(row: Record<string, unknown>, retirement: SavedPanelModeRet
   const converted = initialization(value.initialization);
   if (converted.pending.length === 0) return row;
   const saved = value.saved === null ? {} : ObjectSchema.parse(ObjectSchema.parse(ObjectSchema.parse(value.saved).settings).preferences ?? {});
-  // A store cannot have saved a preference its schema did not have yet.
   if (converted.pending.some(entry => Object.keys(entry.adds).some(key => Object.hasOwn(saved, key)))) throw new Error("settings-record-predecessor-shape-invalid");
   const active = value.active === null ? null : ObjectSchema.parse(value.active);
   if (retirement !== undefined && active?.settingsRevision === retirement.revision) {
@@ -180,11 +183,6 @@ function retireSavedResult(input: unknown, retirement: SavedPanelModeRetirement)
   return canonicalJsonStringify({ ...outcome, result: { ...result, settingsFingerprint: retirement.after } });
 }
 
-/**
- * Brings one stored row to this build's settings schema. A current row comes back unchanged, so the conversion may run
- * again over a store it has partly or wholly converted. Used by stopped inspection of an older store and by the
- * forward migrations; no reader of a current store calls it.
- */
 export function convertSettingsRecordRow(table: string, input: unknown, retirement?: SavedPanelModeRetirement): Record<string, unknown> {
   const row = ObjectSchema.parse(input);
   if (table === "settings_snapshots") return snapshotRow(row);
@@ -200,7 +198,6 @@ export function convertSettingsRecordRow(table: string, input: unknown, retireme
   return row;
 }
 
-/** Captures the binding before any row changes so the saved row and both settlement copies advance together. */
 export function createSettingsRecordConversion(payloadJson: unknown) {
   const retirement = payloadJson === undefined ? undefined : savedPanelModeRetirement(json(payloadJson));
   return (table: string, input: unknown) => convertSettingsRecordRow(table, input, retirement);

@@ -58,7 +58,7 @@ it('Reset all to defaults restores every shortcut and says so', async () => {
   const saved: string[] = [];
   const { port, host, done } = await mountKeyboard(saved);
   try {
-    await act(async () => byLabel(host, 'Remove Search runs shortcut 1').click());
+    await act(async () => byLabel(host, 'Remove Search shortcut 1').click());
     expect(port.snapshot().value.shortcuts.bindings.search).toEqual([]);
     await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Reset all to defaults')!.click());
     expect(port.snapshot().value.shortcuts.bindings.search).toEqual(['/']);
@@ -69,7 +69,7 @@ it('Reset all to defaults restores every shortcut and says so', async () => {
 it('shows a duplicate shortcut as one plain sentence', async () => {
   const { host, done } = await mountKeyboard([]);
   try {
-    await act(async () => byLabel(host, 'Edit Search runs shortcut 1').click());
+    await act(async () => byLabel(host, 'Edit Search shortcut 1').click());
     const keys = document.querySelector<HTMLInputElement>('input[name="shortcutKeys"]')!;
     await act(async () => { keys.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true, cancelable: true })); });
     await act(async () => [...document.querySelectorAll('button')].find(button => button.textContent === 'Save')!.click());

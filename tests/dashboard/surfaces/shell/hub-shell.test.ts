@@ -19,7 +19,6 @@ import { createPersonPreferences } from "../../../../src/dashboard/state/person-
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
-/** The Ask control lives in the Sessions bar, outside HubShell. */
 const withAsk = (shell: ReturnType<typeof createElement>) => createElement(TooltipProvider, null, createElement(ToastProvider, null, shell, createElement(AssistantLauncher)));
 
 it("keeps the served assistant closed until requested and preserves its close and reopen controls", async () => {
@@ -35,7 +34,6 @@ it("keeps the served assistant closed until requested and preserves its close an
     assert.equal(panel.hidden, true); assert.equal(panel.hasAttribute("inert"), true);
     assert.equal(launcher.getAttribute("aria-expanded"), "false");
     await act(async () => launcher.click());
-    // History loads with the shell, so its body can be replaced while the first open settles.
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
     panel = host.querySelector<HTMLElement>("#hub-shell-assistant"); assert.ok(panel);
     assert.equal(panel.hidden, false); assert.equal(launcher.getAttribute("aria-expanded"), "true");
@@ -71,6 +69,7 @@ it("displays the total from unread priority notifications and open assistant pro
 it("opens the assistant with the saved shortcut and stops opening it after removal", async () => {
   const { app } = createFixtureBff();
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
+  assistantOpen.set(false);
   const preferences = createPersonPreferences("preview");
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
