@@ -146,6 +146,10 @@ function workflowFixture() {
   const repo = fixture();
   repo.write(".gitignore", "node_modules\n");
   repo.write("value.ts", "export const value = 1;\n");
+  repo.write("vitest.config.ts", [
+    'import { defineConfig } from "vitest/config";',
+    'export default defineConfig({ test: { projects: [{ extends: false, test: { name: "unit", include: ["tests/**/*.test.{ts,tsx}"] } }] } });',
+  ].join("\n"));
   repo.write(changedFile, 'import { it } from "vitest"; it("unchanged", () => { process.exit(42); });');
   const base = repo.commit();
   repo.git("update-ref", "refs/remotes/origin/development", base);
