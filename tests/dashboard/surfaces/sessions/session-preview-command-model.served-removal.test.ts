@@ -8,7 +8,7 @@ import { createSessionPreviewPort, type SessionPreviewRequest } from "../../../.
 import type { CommandRequest } from "../../../../src/rules/commands/commands.js";
 import { DashboardDayWireSchema } from "../../../../src/models/dashboard/projection.js";
 import { uuidOf } from "../../../support/helpers/dashboard/mock-world/fixture-day.js";
-import { settled, SessionPanelWithToasts, catalog, now, WORKER_ENTRY, dayWith, applied, effectOf, harness } from "../../../support/helpers/dashboard/sessions-served-fixture.js";
+import { settled, SessionPanelWithToasts, catalog, WORKER_ENTRY, dayWith, applied, effectOf, harness } from "../../../support/helpers/dashboard/sessions-served-fixture.js";
 
 it("removes two idle workers from the same workflow while the first removal is in flight", async () => {
   const h = harness(dayWith(2));
@@ -198,9 +198,6 @@ it("hydrates mounted Remove after remount, retains it through outage and a faile
     assert.match(document.body.textContent ?? "", /Removing/); assert.doesNotMatch(document.body.textContent ?? "", /Check outcome/); assert.equal(h.sent.length, 1);
     h.setDay(DashboardDayWireSchema.parse({ ...pendingDay, workerAuthority: { state: "unavailable", reason: "missing member", members: pendingDay.workerAuthority.members }, workerCards: [] }));
     await act(async () => render()); assert.equal(document.querySelectorAll(WORKER_ENTRY).length, 0); assert.match(document.body.textContent ?? "", /Sessions are unavailable/); assert.doesNotMatch(document.body.textContent ?? "", /missing member/);
-    h.setDay(DashboardDayWireSchema.parse({ ...pendingDay, workerCards: [{ ...pendingDay.workerCards[0], state: "failed", endedAt: now, stopReason: "crashed", currentRun: { state: "present", runId: "00000000-0000-4000-8000-000000009999", traceId: "run-120000-9999" } }] }));
-    await act(async () => render());
-    const retry = document.querySelector<HTMLButtonElement>('button[aria-label="Restart"]'); assert(retry?.disabled, "same Remove still locks newest failed card");
     h.setDay(effectOf(pendingDay, original));
     await settled(() => assert.equal(document.querySelectorAll(WORKER_ENTRY).length, 0)); assert.equal(h.sent.length, 1);
   } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }

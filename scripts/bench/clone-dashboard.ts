@@ -6,6 +6,7 @@ import type { SecureEnvironmentBootstrapDependencies } from "../../src/backend/a
 import { RuntimeLifetimeLock } from "../../src/backend/storage/admission/lifetime-lock.js";
 import type { ShutdownBackup } from "../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { refuseBenchKeychainWrites } from "./profile-clone.js";
+import { SEEDED_STORE_PREFIX } from "./seeded-store-binding.js";
 
 export const CloneDashboardReadySchema = z.object({
   type: z.literal("hrauto-dashboard-ready"),
@@ -14,16 +15,18 @@ export const CloneDashboardReadySchema = z.object({
 
 export async function serveCloneDashboard(workspace: string, options: { shutdownBackup?: ShutdownBackup; lockPort?: number } = {}): Promise<void> {
   const send = process.send?.bind(process);
+  const seeded = basename(workspace).startsWith(SEEDED_STORE_PREFIX);
   if (send === undefined || dirname(workspace) !== realpathSync(tmpdir())
-    || !basename(workspace).startsWith("relay-bench-run-") || realpathSync(workspace) !== workspace) {
+    || !(seeded || basename(workspace).startsWith("relay-bench-run-")) || realpathSync(workspace) !== workspace) {
     throw new Error("bench-dashboard-clone-required");
   }
   const { captureBuildId } = await import("../../src/backend/runtime/build-id.js");
   captureBuildId();
-  const [{ disposableProfileWorkspace }, { runSecureEnvironmentBootstrap }] = await Promise.all([
+  const [{ disposableProfileWorkspace, copySigninFixtureWorkspace }, { runSecureEnvironmentBootstrap }] = await Promise.all([
     import("../../src/backend/app/config/runtime-isolation.js"), import("../../src/backend/app/bootstrap/secure-env-bootstrap.js"),
   ]);
-  if (disposableProfileWorkspace !== workspace) throw new Error("bench-dashboard-clone-binding-unproved");
+  const bound = seeded ? disposableProfileWorkspace === undefined && copySigninFixtureWorkspace() === workspace : disposableProfileWorkspace === workspace;
+  if (!bound) throw new Error("bench-dashboard-clone-binding-unproved");
   await refuseBenchKeychainWrites();
   try {
     await runSecureEnvironmentBootstrap(["cli", "dashboard", "--prod"], {

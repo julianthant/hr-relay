@@ -220,16 +220,27 @@ describe("live readiness with an attached owner", () => {
 
   it("ends a failed or aborted worker and serves the next pass from a fresh one", async () => {
     const f = await fixture();
-    const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup);
+    let ownerImageCause: string;
+    const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, {
+      writeCommittedImage(...args) {
+        try { return f.database.backup.writeCommittedImage(...args); } catch (error) {
+          const cause: unknown = error instanceof Error ? error.cause ?? error : undefined;
+          const detail = typeof cause === "object" && cause !== null && "output" in cause ? cause.output
+            : cause instanceof Error ? ("code" in cause ? cause.code : cause.message) : undefined;
+          ownerImageCause = /owner-image-(?:(?:source|companion|schema-cookie)-mismatch|source-handle-unproved)|authority-image-inside-transaction|database is locked|database is busy|disk I\/O error|unable to open database file|ETIMEDOUT|EAGAIN|ENOMEM|EACCES|EMFILE|ENFILE|ENOSPC|SIGKILL/u.exec(typeof detail === "string" ? detail : "")?.[0] ?? "unclassified";
+          throw error;
+        }
+      },
+    });
     await assert.rejects(inspectDoctorOffThread({ path: f.options.authorityPath, busyTimeoutMs: 100, preserved: Array.from({ length: 129 }, (_, index) => String(index)) }),
       /storage-doctor-worker-failed/u);
     assert.equal((await runner.run(CONTEXT)).state, "healthy");
     const aborted = new AbortController();
     hooks.offThread = run => { const pending = run(); aborted.abort(new Error("operator cancelled")); return pending; };
     await assert.rejects(runner.run({ ...CONTEXT, signal: aborted.signal }), /operator cancelled|aborted/u);
-    hooks.offThread = undefined;
+    hooks.offThread = undefined; ownerImageCause = "none";
     const after = await runner.run(CONTEXT);
-    assert.equal(after.state, "healthy", after.summary);
+    assert.equal(after.state, "healthy", `${after.summary}; owner-image child cause: ${ownerImageCause}`);
   });
 
   it("hands the worker only private copies that stay on disk until the worker replies", async () => {

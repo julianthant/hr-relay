@@ -22,6 +22,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/predecessor-profile-credentials.ts` | Captures disposable profile credential custody and installs predecessor fixture bytes after closure; credential authentication runs only in the explicit installer callback. |
 | `helpers/backend/predecessor-separations-rerun.ts` | Owns a disposable persisted Separations parent and completed Kuali transaction for certified Rerun and stopped-upgrade proofs; caller owns cleanup. |
 | `helpers/exclusive-session-leases.ts` | deferred isolated SQLite authority for exclusive browser-session lease tests |
+| `helpers/interleaving-harness.ts` | Replays an async open with close at each wrapped dependency and reports any retained resources. |
 | `helpers/browser/fake-onbase-page.ts` | synthetic OnBase import/retrieval page with exact filters and saved-PDF evidence |
 | `fixtures/backend/dashboard-lane-reads.ts` | lane-read fixtures (sleeping, cached, process-fact, history, write and stuck-transaction reads) and the lane entry that serves them beside Relay's reads |
 | `fixtures/child-execution-workflows.ts` | canonical child workflow definitions for lifecycle and crash tests |
@@ -68,6 +69,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/dashboard/run-detail/timeline.ts` | timeline |
 | `fixtures/dashboard-stream-seams.ts` | dashboard stream seams |
 | `fixtures/descriptor-fixtures.ts` | descriptor fixtures |
+| `fixtures/docs-existence.ts` | Synthetic npm scripts, docs indexes, and codebase-map paths for the docs existence check. |
 | `fixtures/diagnostic-image-fixtures.ts` | diagnostic image fixtures |
 | `fixtures/explorer-seams.ts` | explorer seams |
 | `fixtures/image-geometry.ts` | image geometry |
@@ -94,6 +96,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/receipt-run-fixtures.ts` | Person Lookup exit and identity gate receipt histories |
 | `fixtures/receipt-run-person-lookup.ts` | Person Lookup claims and retained receipt checkpoints |
 | `fixtures/receipt-run-provenance.ts` | shared receipt fixture fingerprints and field observations |
+| `fixtures/red-on-base-cases.ts` | Synthetic test source for added, changed, unchanged and unparseable declarations in Git history. |
 | `fixtures/reference-check-graph.ts` | shared expected reference comparison and review nodes in pinned workflow graphs |
 | `fixtures/rerun-values-fixtures.ts` | rerun values fixtures |
 | `fixtures/run-launch-fixtures.ts` | run launch fixtures |

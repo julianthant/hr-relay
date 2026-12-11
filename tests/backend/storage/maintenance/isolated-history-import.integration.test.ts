@@ -253,18 +253,19 @@ it("serves archived notices as read alongside actionable copy notices", async ()
   const archivedId = NOTIFICATION.notificationId, localId = randomUUID();
   copy.database.authority.notifications.create({ ...NOTIFICATION, notificationId: localId });
   copy.closeDatabase();
-  const archivePath = join(copy.stateRoot, "files", "imported-history.sqlite");
-  const archive = readFileSync(archivePath);
-  const { client } = await openCopyDashboard(copy, clock);
-  const day = searchPartitionDay(clock.now());
+  const archivePath = join(copy.stateRoot, "files", "imported-history.sqlite"), archive = readFileSync(archivePath);
+  const { client } = await openCopyDashboard(copy, clock), day = searchPartitionDay(clock.now());
   const archived = { notificationId: archivedId, readState: "read", state: "read", readOnlyHistory: true };
-  const streamRows = createRowStore();
-  const live = Promise.withResolvers<void>();
+  const streamRows = createRowStore(), ready = Promise.withResolvers<void>();
+  let live = false;
+  const checkReady = () => { if (live && streamRows.notificationList(LOCAL_OPERATOR_ACTOR_ID) !== undefined) ready.resolve(); };
+  const unsubscribe = streamRows.subscribe(checkReady);
   const stream = client.subscribeDay({ day, rows: streamRows, onDay: () => undefined, onState: state => {
-    if (state.state === "live") live.resolve();
-    if (state.state === "stopped") live.reject(state.error ?? new Error("inbox stream stopped"));
+    live = state.state === "live";
+    checkReady();
+    if (state.state === "stopped") ready.reject(state.error ?? new Error("inbox stream stopped"));
   } });
-  try { await live.promise; } finally { stream.close(); }
+  try { await ready.promise; } finally { unsubscribe(); stream.close(); }
   const streamed = streamRows.notificationList(LOCAL_OPERATOR_ACTOR_ID)?.rows;
   assert.ok(streamed);
   for (const rows of [await client.notificationSnapshot(), streamed]) {
@@ -281,7 +282,6 @@ it("serves archived notices as read alongside actionable copy notices", async ()
   const receipt = { actorId: LOCAL_OPERATOR_ACTOR_ID, changes: [{ notificationId: localId, revision: 2 }] };
   expect(applied).toMatchObject({ state: "applied", affectedTargets: [{ family: "notification", notificationId: localId }], notificationReceipt: receipt });
   expect(await verifyShellCommandEffect(client, day, readAll, applied)).toMatchObject({ state: "matched" });
-
   const unread = NotificationCommandRequestSchema.parse({ ...command, commandId: randomUUID(), type: "notification-unread",
     target: { actorId: LOCAL_OPERATOR_ACTOR_ID, notificationId: localId, expectedVersion: 2 } });
   const toggled = await client.executeCommand(unread);

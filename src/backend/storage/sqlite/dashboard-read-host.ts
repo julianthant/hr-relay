@@ -317,7 +317,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
     let worker: Worker;
     try {
       worker = new Worker(entry, { name: `relay-dashboard-read-${lane.name}`, workerData: { start, gate, activity: lane.activity, clock: clock === systemClock ? "system" : "host" },
-        execArgv: workerExecArgv(), env: workerBootstrapEnvironment() });
+        execArgv: workerExecArgv(), env: workerBootstrapEnvironment(), resourceLimits: { maxYoungGenerationSizeMb: 24 } });
     } catch (error) { releaseSource(); throw error; }
     lane.worker = worker;
     lane.ready = false;

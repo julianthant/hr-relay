@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { expect, it } from "vitest";
+import { z } from "zod";
+import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
+import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../../src/backend/storage/configuration/duo-signing.js";
+
+const run = promisify(execFile);
+const entry = join(import.meta.dirname, "../../../scripts/bench/dashboard-checkpoint.ts");
+const leftovers = (root: string) => readdirSync(root).filter(name => /^relay-(?:bench-seeded|checkpoint-(?:timed|profiled))-/u.test(name));
+
+async function withOwnedTemp(use: (root: string) => Promise<void>): Promise<void> {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), "rcit-"));
+  try {
+    await use(root);
+    expect(leftovers(root)).toEqual([]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}
+
+function checkpoint(root: string, args: readonly string[], snapshot?: string) {
+  return run(process.execPath, ["--import", "tsx", entry, "--seeded", "--warm", "1", ...args], {
+    env: { ...process.env, TMPDIR: root, [RUNTIME_PROFILE_ENV]: "development", [DISPOSABLE_PROFILE_WORKSPACE_ENV]: snapshot },
+    timeout: 470_000, maxBuffer: 64 * 1024 * 1024,
+  });
+}
+
+it.each(["bundle", "from source through tsx"] as const)("quits and relaunches the seeded backend %s alongside an exported copy snapshot", shape => withOwnedTemp(async root => {
+  const snapshot = join(root, "relay-bench-snapshot-checkpoint");
+  mkdirSync(snapshot, { mode: 0o700 });
+  writeFileSync(join(snapshot, DISPOSABLE_PROFILE_CLONE_MARKER), "", { mode: 0o600 });
+  const output = mkdtempSync(join(realpathSync(tmpdir()), "relay-checkpoint-test-"));
+  try {
+    const sourceFlag = shape === "bundle" ? [] : ["--tsx"];
+    const { stdout } = await checkpoint(root, [...sourceFlag, "--runs", "1", "--seed-runs", "200", "--seed-paused", "2", "--output", output], snapshot);
+    const header = stdout.split("\n").find(line => line.startsWith("Dashboard checkpoint on "));
+    expect(header).toMatch(/^Dashboard checkpoint on [0-9a-f]{40}, seeded store, 200 runs, 2 paused,/u);
+    expect(header).toContain(`backend ${shape},`);
+    expect(stdout).toContain("| Launch to backend ready | ms |");
+    expect(stdout).toContain("Run Detail with Logs reads end at the first log row;");
+    expect(stdout).toContain("| OCR review first read | ms | n/a | n/a | n/a–n/a | 0 | p95 ≤ 1000 | not seeded (#2712) |");
+    expect(readdirSync(output)).not.toContain("trace-ocr-review.json");
+    const report = z.object({ dataMode: z.string(), runDetailReady: z.string(), seeded: z.object({ runs: z.number(), pausedRuns: z.number() }),
+      launches: z.array(z.object({ kind: z.string(), finisherMs: z.number().nonnegative() })) })
+      .parse(JSON.parse(readFileSync(join(output, "report.json"), "utf8")));
+    expect(report).toMatchObject({ dataMode: "seeded store, 200 runs, 2 paused", runDetailReady: "first log row", seeded: { runs: 200, pausedRuns: 2 } });
+    expect(readdirSync(output)).toEqual(expect.arrayContaining(["checkpoint.md", "backend.cpuprofile", "finisher.cpuprofile"]));
+    expect(report.launches.map(launch => launch.kind)).toEqual(["first-use", "timed", "relaunch", "profiled"]);
+    expect(readdirSync(snapshot)).toEqual([DISPOSABLE_PROFILE_CLONE_MARKER]);
+  } finally { rmSync(output, { recursive: true, force: true }); }
+}), 480_000);
+
+it("stops before timing when the seeded store lacks a screen's run, and removes the store", () => withOwnedTemp(async root => {
+  await assert.rejects(checkpoint(root, ["--tsx", "--runs", "1", "--seed-runs", "4", "--seed-paused", "4"]), { stderr: /checkpoint-logs-run-missing/u });
+}), 480_000);

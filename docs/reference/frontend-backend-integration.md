@@ -241,6 +241,11 @@ replaces a foreground read, and a foreground read never replaces a readback read
 failure, a read past its deadline and a state that still does not match leave the command
 uncertain.
 
+Sessions, Account, Settings and person preferences give each command readback attempt three seconds.
+The attempt passes its cancellation signal to the client request. When it expires, the request is
+aborted and readback continues on its existing wait schedule. An expired read contributes no new
+value. Sessions applies the same deadline to direct day and worker command result reads.
+
 The review projection supplies edit availability and the current approval-gate target. The shared
 Records renderer receives canonical form fields, raw local drafts, native inclusion state and source
 artifact identities; an image URL refresh does not reset its zoom. Corrections re-admit changed
@@ -412,7 +417,10 @@ An overtaken snapshot 503 still reaches the reconnect handler. Overtaken snapsho
 Other stream transport reports name the `dashboard-day` and optional `run` topic kinds, with the HTTP status when one arrived.
 
 Every `snapshot` and `change` also carries `rows`: whole read-model values for the connection's
-topics, never patched. A `run:<runId>` topic adds that run's `run-panel` row: the run detail, the
+topics, never patched. A Settings or notification list read still pending when the first day
+snapshot is framed follows it in a rows-only `change`. A refused Settings read still delivers
+an unavailable row and retries while the connection is owed the value.
+A `run:<runId>` topic adds that run's `run-panel` row: the run detail, the
 whole log as one page, and the available captures, identity-gate, parked-write, failure and
 workbook-writes sections, read by the same queries the run routes serve, or `refused` with the wire
 error the route would have answered. The row rides every envelope that carries the run's queue row,

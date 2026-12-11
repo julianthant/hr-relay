@@ -183,6 +183,25 @@ describe("Settings > Account Relay login rows", () => {
     assert.doesNotMatch(document.body.textContent ?? "", /not changed|could not confirm/iu);
   });
 
+  it("cancels the stalled username read and recovers the lost sign-in change", async () => {
+    let reads = 0, aborts = 0;
+    await mount(login({ changeUsername: async () => { throw new Error("reply lost"); }, readUsername: async (signal?: AbortSignal) => {
+      if (++reads > 1) return "new.name@ucsd.edu";
+      signal?.addEventListener("abort", () => { aborts++; }, { once: true });
+      return new Promise(() => undefined);
+    } }));
+    await click("Edit username");
+    await type("currentPassword", "pw");
+    await type("newUsername", "new.name@ucsd.edu");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await click("Save");
+      await act(async () => { await vi.advanceTimersByTimeAsync(3400); });
+      assert.equal(aborts, 1);
+      assert.match(rowText(), /new\.name@ucsd\.edu/u);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("reads a lost username reply back and keeps the old username with one failure toast when it did not land", async () => {
     await mount(login({ changeUsername: async () => { throw new Error("request dropped"); }, readUsername: async () => "jordan.lee@ucsd.edu" }));
     await click("Edit username");
