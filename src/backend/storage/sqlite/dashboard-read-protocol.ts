@@ -105,12 +105,13 @@ export const laneGate = Object.freeze({
   readingAt: (lane: number) => 1 + lane,
 });
 
+export const CloseRequestSchema = z.strictObject({ kind: z.literal("close") });
 export const RequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("read"), id: z.number().int().positive(), beginSeq: z.number().int().nonnegative(), module: z.string().min(1), name: z.string().min(1), key: z.string().min(1), args: z.unknown(),
     priority: z.enum(["initial-snapshot", "interactive", "background"]), nowMs: z.number().int(), processRevision: z.number().int().nonnegative().nullable(), processFacts: z.unknown() }),
   z.strictObject({ kind: z.literal("cancel"), id: z.number().int().positive() }),
   z.strictObject({ kind: z.literal("checkpoint"), id: z.number().int().positive() }),
-  z.strictObject({ kind: z.literal("close") }),
+  CloseRequestSchema,
 ]);
 export type LaneRequest = z.infer<typeof RequestSchema>;
 export type LaneReadMessage = Extract<LaneRequest, { kind: "read" }>;

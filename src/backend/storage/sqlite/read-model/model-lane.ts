@@ -1,9 +1,25 @@
 import type { MessagePort } from "node:worker_threads";
-import { LaneDataSchema, laneGate, type LaneReply } from "../dashboard-read-protocol.js";
+import { z } from "zod";
+import { CloseRequestSchema, LaneDataSchema, laneGate, type LaneReply } from "../dashboard-read-protocol.js";
 import { noteLaneActivity } from "../dashboard-read-lane-close.js";
 import { admitReadLane, openReadLane } from "../read-lane-admission.js";
-import { ModelRequestSchema } from "./model-protocol.js";
+import { ModelRequestSchema, type ModelFrame } from "./model-protocol.js";
 import { createModelReplica } from "./model-replica.js";
+
+const ModelLaneMessageSchema = z.union([CloseRequestSchema, ModelRequestSchema]);
+
+export function parseModelLaneMessage(message: unknown): z.infer<typeof ModelLaneMessageSchema> {
+  return ModelLaneMessageSchema.parse(message);
+}
+
+export function provedModelStep(input: { readonly withProvedSource: <Result>(read: () => Result) => Result; readonly step: () => boolean;
+  readonly outbox: ModelFrame[]; readonly send: (frame: ModelFrame) => void }): boolean {
+  try {
+    const more = input.withProvedSource(input.step);
+    for (const frame of input.outbox) input.send(frame);
+    return more;
+  } finally { input.outbox.length = 0; }
+}
 
 export function runModelLane(port: MessagePort, input: unknown): void {
   const { start, gate, activity } = LaneDataSchema.parse(input);
@@ -11,7 +27,9 @@ export function runModelLane(port: MessagePort, input: unknown): void {
   const lane = admitReadLane(start);
   const { native, history } = openReadLane(lane, 250);
   const send = (reply: LaneReply) => port.postMessage(reply);
-  const model = createModelReplica({ database: native, history, emit: frame => send({ kind: "model", frame }) });
+  const outbox: ModelFrame[] = [];
+  const model = createModelReplica({ database: native, history, emit: frame => { outbox.push(frame); } });
+  const sendFrame = (frame: ModelFrame) => send({ kind: "model", frame });
   const reading = laneGate.readingAt(laneGate.laneIndex("model"));
   let work: NodeJS.Immediate | undefined, closed = false, waiting = false;
   const leave = () => { Atomics.store(gate, reading, 0); Atomics.notify(gate, reading); };
@@ -28,12 +46,13 @@ export function runModelLane(port: MessagePort, input: unknown): void {
       return;
     }
     noteLaneActivity(activity, "read model");
-    try { if (lane.withProvedSource(model.step)) schedule(); }
+    try { if (provedModelStep({ withProvedSource: lane.withProvedSource, step: model.step, outbox, send: sendFrame })) schedule(); }
     finally { leave(); noteLaneActivity(activity, "idle"); }
   }
   function schedule() { if (!closed && !waiting) work ??= setImmediate(step); }
   port.on("message", (message: unknown) => {
-    if (typeof message === "object" && message !== null && "kind" in message && message.kind === "close") {
+    const request = parseModelLaneMessage(message);
+    if (request.kind === "close") {
       closed = true;
       clearImmediate(work);
       native.close();
@@ -41,7 +60,7 @@ export function runModelLane(port: MessagePort, input: unknown): void {
       noteLaneActivity(activity, "closed");
       return;
     }
-    model.request(ModelRequestSchema.parse(message));
+    model.request(request);
     schedule();
   });
   send({ kind: "ready" });

@@ -35,13 +35,15 @@ and authentication leases invalidate their dependent views at table granularity.
 The lane publishes JSON strings and their change sequence to the BFF. Both caches account for UTF-8
 bytes, evict least-recently-used bodies at 64 MiB, and retain pinned active and open run bodies.
 An open resolves only after the lane acknowledges the request that pinned its view. Authentication
-leases refresh from the lease table alone. After a commit, a caller can wait for the model to reach the committed sequence. The existing Queue
+leases refresh from the lease table alone. A changed run rereads only the evidence families its change
+entries name. The lane sends a frame only after that step's closing source proof succeeds. After a commit, a caller can wait for the model to reach the committed sequence. The existing Queue
 projection takes its startup baseline from the model lane. Dashboard routes continue to use their
 existing read implementations until each surface moves to the model.
 
 A change-log gap, schema-cookie change, authority reset, or invalid entry starts a new generation and
 clears every published body. A rebuild ends at its first published frame. The lane restarts a scan
-when its source moves, and it retries a moved history view on the next page without a new generation.
+when its source moves. It drops a moved history view on both sides and retries it on the next page
+without a new generation.
 A rebuild that fails, or keeps moving for two minutes, reports degraded. A model read can wait for
 the new generation within the caller's deadline. A failed rebuild or expired deadline reports
 `DASHBOARD_READ_MODEL_UNAVAILABLE`.

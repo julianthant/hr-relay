@@ -125,21 +125,30 @@ function renderView(replica: Replica, model: ModelEntities, key: ViewKey): ViewB
   return view === HISTORY_MOVED ? undefined : { key, pinned, body: JSON.stringify(view) };
 }
 
+function forget(replica: Replica, key: ViewKey, removed: Set<ViewKey>): void {
+  replica.observed.delete(key);
+  replica.bodies.remove(key);
+  removed.add(key);
+}
+
 function publishViews(replica: Replica, model: ModelEntities, seq: number): void {
   const { dirty, bodies, observed, opened } = replica;
-  const views: ViewBody[] = [], removed = new Set<ViewKey>(), retry = new Set<ViewKey>();
+  const removed = new Set<ViewKey>(), retry = new Set<ViewKey>(), rendered: ViewBody[] = [];
   for (const key of dirty) {
-    if (key.startsWith("startup:") && !opened.has(key)) {
-      observed.delete(key); bodies.remove(key); removed.add(key); continue;
-    }
-    const item = renderView(replica, model, key);
-    if (item === undefined) { retry.add(key); continue; }
-    removed.delete(key);
-    for (const evicted of bodies.set(key, item, item.pinned)) {
+    const released = key.startsWith("startup:") && !opened.has(key);
+    const item = released ? undefined : renderView(replica, model, key);
+    if (item !== undefined) { rendered.push(item); continue; }
+    if (!released) retry.add(key);
+    forget(replica, key, removed);
+  }
+  const views: ViewBody[] = [];
+  for (const item of [...rendered.filter(({ pinned }) => !pinned), ...rendered.filter(({ pinned }) => pinned)]) {
+    removed.delete(item.key);
+    for (const evicted of bodies.set(item.key, item, item.pinned)) {
       observed.delete(evicted);
       removed.add(evicted);
     }
-    if (!removed.has(key)) { observed.add(key); views.push(item); }
+    if (!removed.has(item.key)) { observed.add(item.key); views.push(item); }
   }
   dirty.clear();
   for (const key of retry) dirty.add(key);
