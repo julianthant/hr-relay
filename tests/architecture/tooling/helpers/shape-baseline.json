@@ -632,7 +632,7 @@
     "scripts/bench/footprint-bench.ts": 10,
     "scripts/bench/notification-scan.ts": 2,
     "scripts/bench/queue-day.ts": 8,
-    "scripts/bench/read-lanes.ts": 12,
+    "scripts/bench/read-lanes.ts": 11,
     "scripts/bench/run-detail-lane.ts": 10,
     "scripts/bench/search-lane.ts": 8,
     "scripts/bench/settings-editor.ts": 4,
