@@ -175,17 +175,17 @@ export class StreamSnapshots {
     });
     const queuedBehind = new Set(behind.flatMap(entry => entry.kind === "change" ? entry.sync.filter(read => !read.settled).map(read => read.model) : []));
     const owned = syncRows.sync.filter(read => read.model !== "notification-list" || includesInbox);
-    const inSnapshot = (read: SyncRead): boolean => read.settled || read.model === "settings"
+    const inSnapshot = (read: SyncRead): boolean => read.settled || read.model === "settings" && request.origin === "change"
       || read.model === "notification-status" && queuedBehind.has(read.model);
     const snapshot: OutboxEntry = { kind: "snapshot", frame,
       rows: includesInbox ? syncRows.rows : syncRows.rows.filter(row => row.model !== "notification-list"),
       sync: owned.filter(inSnapshot),
       reads: syncRows.panelReads(subscriber) };
     const pending = owned.filter(read => !inSnapshot(read));
-    const deferred: OutboxEntry[] = pending.length > 0 ? [{ kind: "change", change: later(), rows: [], sync: pending, reads: [] }] : [];
-    subscriber.replace([...entries.slice(0, place), snapshot, ...behind, ...deferred]);
+    subscriber.replace([...entries.slice(0, place), snapshot, ...behind]);
     subscriber.framed?.resolve();
-    subscriber.deliver();
+    if (pending.length === 0) subscriber.deliver();
+    else subscriber.push({ kind: "change", change: later(), rows: [], sync: pending, reads: [] });
   }
 
   #baseline(read: DashboardDayRead, origin: SnapshotRequest["origin"]): number | undefined {
