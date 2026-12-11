@@ -104,10 +104,28 @@ describe("red-on-base plan", () => {
     expect(result.stderr).toContain(`missing-${invalid}`);
   });
 
-  it.each(["malformed", "dynamic"] as const)("names the file with a %s case from the command", kind => {
+  it("preserves dynamic titles in the command plan", () => {
     const { root, write, commit } = fixture();
     const base = commit();
-    write(newFile, redOnBaseCases[kind]);
+    write(changedFile, redOnBaseCases.dynamic);
+    write(newFile, redOnBaseCases.newCase);
+    const head = commit();
+    const result = runCommand(root, base, head);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      run: [
+        { file: changedFile, cases: ["String(input)", "rejects ${problem} output"] },
+        { file: newFile, cases: ["new file"] },
+      ],
+      excluded: [],
+    });
+  });
+
+  it("names the file with a syntax error from the command", () => {
+    const { root, write, commit } = fixture();
+    const base = commit();
+    write(newFile, redOnBaseCases.malformed);
     const head = commit();
     const result = runCommand(root, base, head);
 

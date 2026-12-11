@@ -20,5 +20,5 @@ describe("suite", () => {
 `,
   newCase: 'it("new file", () => expect(read()).toBe(7));',
   malformed: 'it("unclosed", () => {',
-  dynamic: 'it(String(input), () => expect(read()).toBe(7));',
+  dynamic: 'it(String(input), () => expect(read()).toBe(7));\nit(`rejects ${problem} output`, () => expect(read()).toBe(8));',
 };
