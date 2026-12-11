@@ -26,7 +26,6 @@ export type RunSummaryQuery = z.infer<typeof RunSummaryQuerySchema>;
 
 export function createRunSummaries(database: DatabaseSync, waitState: (run: RunRecord) => DelegationWaitState | null,
   parentage: (envelopes: readonly RunRecord["envelope"][]) => ReadonlyMap<string, QueueParent | null>) {
-  // SQL varies only by filter and index shape. Query values are bound parameters.
   const cache = new Map<string, StatementSync>();
   const statements = {
     prepare(sql: string): StatementSync {
@@ -115,7 +114,6 @@ export function createRunSummaries(database: DatabaseSync, waitState: (run: RunR
   };
   return {
     workflows() {
-      // Seek the workflow index once per stored workflow.
       return statements.prepare(`WITH RECURSIVE workflows(workflow) AS (SELECT min(workflow) FROM runs
         UNION ALL SELECT (SELECT min(workflow) FROM runs WHERE workflow>workflows.workflow) FROM workflows WHERE workflow IS NOT NULL)
         SELECT workflow FROM workflows WHERE workflow IS NOT NULL`).all().map(row => z.object({ workflow: z.string() }).parse(row).workflow);
@@ -137,7 +135,8 @@ export function createRunSummaries(database: DatabaseSync, waitState: (run: RunR
       if (query.state !== undefined) add("state=?", query.state);
       if (query.status === "done" || query.status === "failed") add("state='terminal' AND outcome=?", query.status);
       else if (query.status === "cancelled") add("state='terminal' AND outcome IN ('cancelled','discarded','superseded')");
-      else if (query.status === "blocked") add("(state IN ('queued','parked-write') OR (state='terminal' AND outcome='interrupted'))");
+      else if (query.status === "blocked") add("state IN ('queued','parked-write')");
+      else if (query.status === "interrupted") add("state='terminal' AND outcome='interrupted'");
       else if (query.status === "queued") add("state='queued'");
       else if (query.status === "awaiting-approval") add("state='parked-gate'");
       else if (query.status === "partial") add("0");
@@ -194,7 +193,6 @@ export function createRunSummaries(database: DatabaseSync, waitState: (run: RunR
       for (const boundary of Object.values(roots)) if (boundary !== null) days.add(boundary);
       const dateBindings: string[] = [];
       let childDays = "";
-      // A child can only change month counts or extend a boundary already established by a root.
       if (roots.first !== null && roots.last !== null) {
         const relevant = ["local_day BETWEEN ? AND ?", "local_day<?", "local_day>?"];
         dateBindings.push(monthStart, monthEnd, roots.first, roots.last);

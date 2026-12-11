@@ -31,6 +31,14 @@ it("names every demo run after a made-up person and records the values its finis
   expect(read).toContainEqual(expect.objectContaining({ direction: "read", field: "results.emplId",
     values: [expect.objectContaining({ state: "allowed", value: "00000001" })] }));
   expect(demo.runs.find(row => row.state === "queued")?.events.some(event => event.t === "data.observed")).toBe(false);
+  const interrupted = demo.runs.filter(row => row.run.lifecycle.state === "terminal" && row.run.lifecycle.outcome === "interrupted");
+  const parked = demo.runs.filter(row => row.run.lifecycle.state === "parked-write");
+  expect(interrupted.length).toBeGreaterThan(0);
+  expect(parked.map(row => row.run.envelope.workflow)).toContain("separations");
+  expect(new Set(interrupted.map(row => row.run.displayName))).toEqual(new Set(["Synthetic Quinn"]));
+  const interruptedLookup = interrupted.find(row => row.workflow.id === "person-lookup");
+  expect(interruptedLookup?.run.input).toMatchObject({ raw: { name: "Synthetic Quinn" }, parsed: { value: { name: "Synthetic Quinn" } } });
+  expect(parked.every(row => row.run.displayName === "Synthetic Max")).toBe(true);
   expect(demoPersonName("waiting")).toBe("Synthetic Casey");
 });
 

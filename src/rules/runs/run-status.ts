@@ -13,7 +13,7 @@ const RUN_OUTCOME_STATUS = {
   cancelled: "cancelled",
   discarded: "cancelled",
   superseded: "cancelled",
-  interrupted: "blocked",
+  interrupted: "interrupted",
 } as const satisfies Record<string, RunQueueStatus>;
 
 
@@ -38,17 +38,14 @@ export function panelKindOf(shape: RunQueuedWire["shape"], reviewAvailable: bool
   return "run";
 }
 
-/** The outcome vocabulary a folded task span can carry. */
 export type TaskSpanOutcome =
   | "done" | "failed" | "cancelled" | "discarded" | "skipped" | "interrupted" | "superseded";
 
-/** What ONE execution of a node did, in the words both surfaces print. */
 export type TaskExecutionState = "active" | "done" | "failed" | "skipped" | "cancelled" | "blocked";
 
 type PipelineCategoryState = "pending" | TaskExecutionState;
 type TimelineCategoryState = PipelineCategoryState | "replayed";
 
-/** Fold category members loudest-first; a mixed unfinished category is pending on a terminal run. */
 export function foldCategoryState(states: readonly PipelineCategoryState[], runTerminal: boolean): PipelineCategoryState;
 export function foldCategoryState(states: readonly TimelineCategoryState[], runTerminal: boolean): TimelineCategoryState;
 export function foldCategoryState(states: readonly TimelineCategoryState[], runTerminal: boolean): TimelineCategoryState {

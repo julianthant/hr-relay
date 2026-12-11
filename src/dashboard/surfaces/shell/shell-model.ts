@@ -28,7 +28,6 @@ export type QueueSurfaceWire = z.infer<typeof QueueSurfaceWireSchema>;
 export type WorkflowBootstrapPrimitive = z.infer<typeof WorkflowBootstrapPrimitiveSchema>;
 
 
-// Parse owner-provided projection arrays into this consumer’s closed shape.
 export function parseWorkflows(workflows: readonly unknown[]): WorkflowBootstrapPrimitive[] {
   return z.array(WorkflowBootstrapPrimitiveSchema).parse(workflows);
 }
@@ -58,7 +57,6 @@ export function useSelectedWorkflow(workflows: readonly { readonly id: string }[
   return { selectedWorkflowId, setSelectedWorkflowId, canSelectWorkflowId };
 }
 
-// Empty projection buckets have no entry; absence means zero.
 function servedCount<Entry>(entries: readonly Entry[], match: (entry: Entry) => boolean): number {
   const entry = entries.find(match);
   return entry === undefined ? 0 : (entry as { count: number }).count;
@@ -75,7 +73,6 @@ export function statusCount(counts: readonly StatusCountWire[], status: QueueSta
 }
 
 
-/** the served per-status dimension of ONE workflow's day, or nothing served yet */
 export function workflowStatusCounts(
   counts: readonly WorkflowCountWire[],
   workflowId: string,
@@ -93,25 +90,21 @@ export function workflowStatusCounts(
 }
 
 
-/** ACTIVE — queued, running and cancelling, the union of "accepted, not finished". */
 export function activeCount(counts: readonly StatusCountWire[]): number {
   return statusCount(counts, "queued") + statusCount(counts, "running") + statusCount(counts, "cancelling");
 }
 
 
-/** Name every active state contributing to the served count, preserving the established zero-state copy. */
 export function activeStatusWords(counts: readonly StatusCountWire[]): string {
   return statusCount(counts, "cancelling") > 0 ? "queued, running or cancelling" : "queued or running";
 }
 
 
-/** ALL — every row a served per-status array accounts for. */
 export function totalCount(counts: readonly StatusCountWire[]): number {
   return counts.reduce((total, entry) => total + entry.count, 0);
 }
 
 
-/** ── the toolbar control shape ───────────────────────────────────────────── */
 
 export const toolbarControl = (): string =>
   cn(
@@ -128,8 +121,6 @@ export const toolbarControl = (): string =>
 export type WorkflowRailGroup = WorkflowCategoryGroup<WorkflowBootstrapPrimitive>;
 
 
-/** The rail's groups, in the frontend's display order.
- * Membership is each workflow's OWN `categoryId` */
 export function buildWorkflowRailGroups(
   workflows: readonly WorkflowBootstrapPrimitive[],
 ): WorkflowRailGroup[] {
@@ -144,14 +135,10 @@ export function buildWorkflowRailGroups(
 }
 
 
-/** ── Status Bar ──────────────────────────────────────────────────────────── */
 
-/** `all`, the composite `needsYou`, and the served status buckets. Every status is reachable */
 export type StatusBucket = "all" | "needsYou" | QueueStatus;
 
 
-/** The status pills' visual order, in the wire's vocabulary
- * queued · running · cancelling · waiting · parked · verified Done · Done-with-warnings · */
 const STATUS_PILL_ORDER: QueueStatus[] = [
   "queued",
   "running",
@@ -161,19 +148,17 @@ const STATUS_PILL_ORDER: QueueStatus[] = [
   "done",
   "partial",
   "failed",
+  "interrupted",
   "cancelled",
 ];
 
 
-/** Retain the established empty-state bar; expose Cancelling whenever served or selected. */
 export function statusPillOrder(counts: readonly StatusCountWire[], active: StatusBucket): QueueStatus[] {
   return STATUS_PILL_ORDER.filter((status) =>
     status !== "cancelling" || active === status || statusCount(counts, status) > 0);
 }
 
 
-/** The `Needs you` composite, over the SERVED counts.
- * This adds the numbers the projection served; it does not count rows. The risk */
 export function needsYouCount(counts: readonly StatusCountWire[]): number {
   return NEEDS_YOU_STATUSES.reduce((total, status) => total + statusCount(counts, status), 0);
 }
