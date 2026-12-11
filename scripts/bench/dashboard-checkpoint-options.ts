@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { SEEDED_OPTIONS, seededProfile, seededSizeFromOptions, type SeededStoreSize } from "./seeded-store.js";
+import { SEEDED_OPTIONS, seededProfile, seededSizeFromOptions, type SeededStoreSize } from "./seeded-store-options.js";
 
 export const CHECKPOINT_OPTIONS = {
   runs: { type: "string", default: "5" }, warm: { type: "string", default: "3" }, output: { type: "string" }, tsx: { type: "boolean" },
@@ -15,12 +15,14 @@ export type CheckpointMode =
   | Readonly<{ kind: "seeded"; size: SeededStoreSize }>
   | Readonly<{ kind: "compare"; size: SeededStoreSize; base: string; head: string }>;
 
+const SEED_ONLY_OPTIONS = ["seed-runs", "seed-paused", "seed-timeline", "seed-notifications", "seeded-workspace"] as const;
 const ShaSchema = z.string().regex(/^[0-9a-f]{40}$/u, "checkpoint-compare-sha-invalid");
 
 export function checkpointMode(positionals: readonly string[], values: CheckpointValues): CheckpointMode {
   const comparing = values.base !== undefined || values.head !== undefined;
   if (values.seeded !== true) {
     if (comparing) throw new Error("checkpoint-compare-seeded-required");
+    if (SEED_ONLY_OPTIONS.some(option => values[option] !== undefined)) throw new Error("checkpoint-seed-option-requires-seeded");
     const [profile] = z.tuple([z.enum(["development", "staging"])]).parse(positionals);
     return { kind: "copy", profile };
   }

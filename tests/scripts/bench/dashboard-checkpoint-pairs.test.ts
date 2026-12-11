@@ -17,5 +17,5 @@ it("hands the comparison's own pid to the serve build child, which outlives the 
   expect(buildServe("/checkout", "bundle")).toEqual({ entry: "/checkout/dist/dashboard-checkpoint/serve.js", execArgv: [] });
   const [call] = calls.exec;
   expect(call?.args.slice(call.args.indexOf("--") + 1)).toEqual(["bundle", String(process.pid)]);
-  expect(call?.script).toContain("checkpointServe(process.argv[1], Number(process.argv[2]))");
+  expect(call?.script).toContain("checkpointServe(process.argv[1], \"private\", Number(process.argv[2]))");
 });

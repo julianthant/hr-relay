@@ -144,8 +144,13 @@ const heapMoments: readonly (readonly [string, (launch: CheckpointLaunch) => Hea
 ];
 const longest = (entries: readonly { ms: number }[]) => Math.max(0, ...entries.map(entry => entry.ms));
 
-export function checkpointMeasures(launches: readonly CheckpointLaunch[], screens: readonly string[], skipped?: { screens: readonly string[]; note: string }): CheckpointMeasure[] {
+export const SEEDED_BUNDLE_RSS_TARGETS = Object.freeze({ readyMiB: 700, addedMiB: 600 });
+type MeasureOptions = Readonly<{ skipped?: { screens: readonly string[]; note: string }; rssTargets?: typeof SEEDED_BUNDLE_RSS_TARGETS }>;
+
+export function checkpointMeasures(launches: readonly CheckpointLaunch[], screens: readonly string[], options: MeasureOptions = {}): CheckpointMeasure[] {
+  const { skipped, rssTargets } = options;
   const noted = (screen: string) => skipped?.screens.includes(screen) === true ? { note: skipped.note } : {};
+  const rssTarget = (limit: number | undefined) => limit === undefined ? {} : { target: { p: "p95" as const, limit } };
   const each = (select: (launch: CheckpointLaunch) => number) => launches.map(select);
   const reads = (screen: string, read: ScreenRead["read"]) => launches.flatMap(launch =>
     launch.reads.filter(entry => entry.screen === screen && entry.read === read).map(entry => entry.ms));
@@ -164,8 +169,9 @@ export function checkpointMeasures(launches: readonly CheckpointLaunch[], screen
     { name: "Longest backend stall, ready to quit", unit: "ms", samples: each(launch => longest(launch.probe.stalls)), target: { p: "max", limit: 50 } },
     { name: "Browser long tasks over 50 ms", unit: "count", samples: each(launch => launch.longTasks.length), target: { p: "max", limit: 0 } },
     { name: "Longest browser long task", unit: "ms", samples: each(launch => longest(launch.longTasks)), target: { p: "max", limit: 50 } },
-    { name: "Backend RSS at ready", unit: "MiB", samples: each(launch => launch.probe.rssReadyBytes / MiB) },
-    { name: "Backend RSS added, ready to quit (peak)", unit: "MiB", samples: each(launch => (launch.probe.rssPeakBytes - launch.probe.rssReadyBytes) / MiB) },
+    { name: "Backend RSS at ready", unit: "MiB", samples: each(launch => launch.probe.rssReadyBytes / MiB), ...rssTarget(rssTargets?.readyMiB) },
+    { name: "Backend RSS added, ready to quit (peak)", unit: "MiB", samples: each(launch => (launch.probe.rssPeakBytes - launch.probe.rssReadyBytes) / MiB),
+      ...rssTarget(rssTargets?.addedMiB) },
     ...heapMoments.flatMap<CheckpointMeasure>(([at, heap]) => [
       { name: `Backend main heap committed ${at}`, unit: "MiB", samples: each(launch => heap(launch).heapTotalBytes / MiB) },
       { name: `Backend worker heaps committed ${at}`, unit: "MiB", samples: each(launch => workerHeaps(heap(launch)) / MiB) },

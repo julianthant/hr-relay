@@ -26,6 +26,11 @@ it.each([
   [[], { seeded: true, base: BASE.slice(0, 12), head: HEAD }, "checkpoint-compare-sha-invalid"],
   [[], { seeded: true, base: BASE, head: BASE }, "checkpoint-compare-same-sha"],
   [[], { seeded: true, "seed-runs": "5", "seed-paused": "6" }, "seeded-store-paused-exceeds-runs"],
+  [["staging"], { "seed-runs": "913" }, "checkpoint-seed-option-requires-seeded"],
+  [["development"], { "seed-paused": "5" }, "checkpoint-seed-option-requires-seeded"],
+  [["development"], { "seed-timeline": "14" }, "checkpoint-seed-option-requires-seeded"],
+  [["development"], { "seed-notifications": "100" }, "checkpoint-seed-option-requires-seeded"],
+  [["development"], { "seeded-workspace": "/tmp/relay-bench-seeded-abcdef" }, "checkpoint-seed-option-requires-seeded"],
 ])("refuses %j %j with %s", (positionals, values, reason) => {
   expect(() => checkpointMode(positionals, values)).toThrow(reason);
 });

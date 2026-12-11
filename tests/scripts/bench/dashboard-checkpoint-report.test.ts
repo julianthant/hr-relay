@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import {
   backendAttribution, backendWindows, checkpointMeasures, checkpointTable, frameLabel, heapAttribution, heapBreakdownList, heapSites, laneAttribution, parseCpuProfile, parseTraceProfile, summarizeMeasure,
-  topInclusive, type CheckpointLaunch,
+  SEEDED_BUNDLE_RSS_TARGETS, topInclusive, type CheckpointLaunch,
 } from "../../../scripts/bench/dashboard-checkpoint-report.js";
 
 const checkout = "/checkout";
@@ -108,10 +108,34 @@ it("builds one measure per screen read, stall, memory and quit figure", () => {
 });
 
 it("marks a skipped screen's reads with its note in place of a verdict", () => {
-  const measures = checkpointMeasures([launch], ["Queue", "OCR review"], { screens: ["OCR review"], note: "not seeded (#2712)" }).map(summarizeMeasure);
+  const measures = checkpointMeasures([launch], ["Queue", "OCR review"], { skipped: { screens: ["OCR review"], note: "not seeded (#2712)" } }).map(summarizeMeasure);
   const table = checkpointTable(measures);
   expect(table).toContain("| OCR review warm read | ms | n/a | n/a | n/a–n/a | 0 | p95 ≤ 150 | not seeded (#2712) |");
   expect(table).toContain("| Queue warm read | ms | 80.0 | 80.0 | 80.0–80.0 | 1 | p95 ≤ 150 | met |");
+});
+
+const rssRows = (launches: readonly CheckpointLaunch[], rssTargets?: typeof SEEDED_BUNDLE_RSS_TARGETS) =>
+  checkpointTable(checkpointMeasures(launches, ["Queue"], rssTargets === undefined ? {} : { rssTargets }).map(summarizeMeasure))
+    .split("\n").filter(row => row.startsWith("| Backend RSS at ready |") || row.startsWith("| Backend RSS added, ready to quit (peak) |"));
+const withRss = (readyMiB: number, peakMiB: number): CheckpointLaunch =>
+  ({ ...launch, probe: { ...launch.probe, rssReadyBytes: readyMiB * MiB, rssPeakBytes: peakMiB * MiB } });
+
+it("holds the seeded bundle RSS rows to 700 MiB at ready and 600 MiB added at p95", () => {
+  expect(rssRows([launch], SEEDED_BUNDLE_RSS_TARGETS)).toEqual([
+    "| Backend RSS at ready | MiB | 100 | 100 | 100–100 | 1 | p95 ≤ 700 | met |",
+    "| Backend RSS added, ready to quit (peak) | MiB | 64.0 | 64.0 | 64.0–64.0 | 1 | p95 ≤ 600 | met |",
+  ]);
+  expect(rssRows([withRss(701, 1_302)], SEEDED_BUNDLE_RSS_TARGETS)).toEqual([
+    "| Backend RSS at ready | MiB | 701 | 701 | 701–701 | 1 | p95 ≤ 700 | over |",
+    "| Backend RSS added, ready to quit (peak) | MiB | 601 | 601 | 601–601 | 1 | p95 ≤ 600 | over |",
+  ]);
+});
+
+it("keeps the copy report's RSS rows without targets", () => {
+  expect(rssRows([withRss(701, 1_302)])).toEqual([
+    "| Backend RSS at ready | MiB | 701 | 701 | 701–701 | 1 |  |  |",
+    "| Backend RSS added, ready to quit (peak) | MiB | 601 | 601 | 601–601 | 1 |  |  |",
+  ]);
 });
 
 it.each([

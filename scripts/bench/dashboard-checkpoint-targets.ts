@@ -2,7 +2,7 @@ import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import type { CheckpointTargets } from "./dashboard-checkpoint-screens.js";
-import type { SeededStoreSize } from "./seeded-store.js";
+import type { SeededStoreSize } from "./seeded-store-options.js";
 
 const TargetSchema = z.strictObject({ runId: z.uuid(), day: z.iso.date(), enqueuedAt: z.string() });
 const CountSchema = z.strictObject({ runs: z.int(), paused: z.int() });

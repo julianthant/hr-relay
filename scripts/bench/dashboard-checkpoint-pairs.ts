@@ -6,11 +6,12 @@ import { pairLaunchOrder, type CompareSide, type HostLoad } from "./dashboard-ch
 import { freeLockPort, trackLoad, walkLaunch, type ServeEntry } from "./dashboard-checkpoint-launch.js";
 import type { CheckpointLaunch } from "./dashboard-checkpoint-report.js";
 import { openSeededStore, type CheckpointStore } from "./dashboard-checkpoint-store.js";
-import { withSeededStore, type SeededStoreSize } from "./seeded-store.js";
+import { withSeededStore } from "./seeded-store.js";
+import type { SeededStoreSize } from "./seeded-store-options.js";
 
 const SERVE_BUILD = `
 import { checkpointServe } from "./scripts/bench/dashboard-checkpoint-launch.ts";
-process.stdout.write("\\n" + JSON.stringify(await checkpointServe(process.argv[1], Number(process.argv[2]))) + "\\n");
+process.stdout.write("\\n" + JSON.stringify(await checkpointServe(process.argv[1], "private", Number(process.argv[2]))) + "\\n");
 `;
 const ServeEntrySchema = z.strictObject({ entry: z.string().min(1), execArgv: z.array(z.string()) });
 
@@ -20,7 +21,7 @@ type PairInput = Readonly<{ base: string; head: string; size: SeededStoreSize; s
 export type PairResult = Readonly<{ base: readonly CheckpointLaunch[]; head: readonly CheckpointLaunch[]; load: HostLoad }>;
 
 function assertSeededHarness(sha: string): void {
-  try { execFileSync("git", ["cat-file", "-e", `${sha}:scripts/bench/dashboard-checkpoint-store.ts`], { stdio: "ignore" }); }
+  try { execFileSync("git", ["cat-file", "-e", `${sha}:scripts/bench/seeded-store-options.ts`], { stdio: "ignore" }); }
   catch { throw new Error("checkpoint-compare-sha-unsupported"); }
 }
 
@@ -55,7 +56,7 @@ function runOnCheckouts(input: PairInput, checkouts: Readonly<Record<CompareSide
   const serves = { base: buildServe(checkouts.base, input.shape), head: buildServe(checkouts.head, input.shape) };
   return withSeededStore(input.size, baseStore => withSeededStore(input.size, async headStore => await launchSides({
     base: await openSide(input, checkouts.base, baseStore, serves.base), head: await openSide(input, checkouts.head, headStore, serves.head),
-  }, input), checkouts.head), checkouts.base);
+  }, input), { checkout: checkouts.head, signin: true }), { checkout: checkouts.base, signin: true });
 }
 
 export async function runCheckpointPairs(input: PairInput): Promise<PairResult> {
