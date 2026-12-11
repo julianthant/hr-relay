@@ -2,7 +2,7 @@ import { StartupCrashRecoveryRefusedError } from "../../../../../src/backend/run
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
 
 import assert from "node:assert/strict";
-import { AuthoritySnapshotChangedError, RunUnreadableError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
+import { AuthoritySnapshotChangedError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
 import { CredentialMaintenanceHold } from "../../../../../src/backend/storage/configuration/canonical-credential-store.js";
 import { describe,it } from "vitest";
 import { z } from "zod";
@@ -128,6 +128,7 @@ describe("failureStatus", () => {
     const degraded = failureStatus(new ProjectionDegradedError("the fold refuses to serve counts"));
     assert.equal(degraded.status, 500);
     assert.equal(degraded.body.code, "PROJECTION_DEGRADED");
+    // A guarded rebuild can clear it.
     assert.equal(degraded.body.retryable, true);
   });
 
@@ -159,6 +160,7 @@ describe("failureStatus", () => {
       status: 500,
       body: { state: "error", code: "DIAGNOSTIC_BUNDLE_BYTES_MISSING", message, retryable: false },
     });
+    // Identical prose cannot promote a generic corruption to physical absence.
     assert.equal(failureStatus(new DiagnosticBundleCorruptError(message)).body.code, "DIAGNOSTIC_BUNDLE_CORRUPT");
   });
 
@@ -270,10 +272,4 @@ it("returns the defined crash cleanup refusal without disclosing its private pro
   assert.deepEqual(failureStatus(new StartupCrashRecoveryRefusedError(new Error("private OS custody details"))), {
     status: 409, body: { state: "error", code: "STARTUP_CRASH_RECOVERY_REFUSED", message: ERROR_CATALOG.STARTUP_CRASH_RECOVERY_REFUSED.text, retryable: false },
   });
-});
-
-it("refuses an unreadable run by its typed error and not by matching its message", () => {
-  const body = { state: "error", code: "RUN_UNREADABLE", message: ERROR_CATALOG.RUN_UNREADABLE.text, retryable: false };
-  assert.deepEqual(failureStatus(new RunUnreadableError()), { status: 409, body });
-  assert.notEqual(failureStatus(new Error(ERROR_CATALOG.RUN_UNREADABLE.text)).status, 409);
 });

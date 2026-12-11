@@ -29,15 +29,6 @@ export class AuthorityWriterBusyError extends Error {
   }
 }
 
-export class RunUnreadableError extends Error {
-  readonly code = "RUN_UNREADABLE";
-
-  constructor() {
-    super(ERROR_CATALOG.RUN_UNREADABLE.text);
-    this.name = "RunUnreadableError";
-  }
-}
-
 export class AuthoritySnapshotChangedError extends Error {
   readonly code = "STORAGE_SNAPSHOT_CHANGED";
   constructor() {
@@ -55,8 +46,7 @@ export function authorityIntegrityError(message: string): Error {
 }
 
 export type StartupFailureClassification = Readonly<{ kind: "damaged" }> | Readonly<{ kind: "missing-run-search-projection" }>
-  | Readonly<{ kind: "version-skew"; error: AuthorityFormatUnsupportedError }>
-  | Readonly<{ kind: "intact" | "missing" | "localized-run-damage" }>;
+  | Readonly<{ kind: "version-skew"; error: AuthorityFormatUnsupportedError }> | Readonly<{ kind: "intact" | "missing" }>;
 
 export function isSqliteDamage(error: unknown): boolean {
   for (const value of [error, error instanceof Error ? error.cause : undefined]) {
@@ -135,6 +125,7 @@ function storedDataFailedValidation(error: unknown): boolean {
     if (failure instanceof AggregateError) return false;
     if ("errcode" in failure) return isSqliteDamage(failure);
     if ("code" in failure && typeof failure.code === "string") {
+      // Some validators wrap a failed SQL read as a record error. Check its cause before using the wrapper.
       if (/^(?:ERR_|E[A-Z0-9]+$)/u.test(failure.code)) return false;
       if (failure.code === "WORKBOOK_STORAGE_CORRUPT") confirmed = true;
     }

@@ -10,7 +10,7 @@ import type { RuntimeAdmission } from "../../admission/admission.js";
 import type { OfflineMaintenanceOperation } from "../../admission/lifetime-lock.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../../source-closure.js";
 import { readIntPragma, readMetaRow } from "../authority-connection.js";
-import { AuthorityFormatUnsupportedError, AuthoritySchemaVersionError, isSqliteDamage } from "../authority-errors.js";
+import { AuthorityFormatUnsupportedError, AuthoritySchemaVersionError, isSqliteDamage, type StartupFailureClassification } from "../authority-errors.js";
 import { assertPublishedAssistantNumbering, checkInspectionPragmas, expectedNativeSchema, inspectNativeAuthority, nonProjectionFingerprint, normalizedNativeSchema,
   observeReadonlyStartupFile, predecessorRunSearchSources, runSearchDefinitions, startupImageDigest, upgradeInspections } from "../authority-inspection.js";
 import { inspectionRunReader } from "../authority-run-evidence.js";
@@ -23,8 +23,7 @@ import { admitStartupReceipt, hasStartupLogoutContinuation, noteStartupEvidenceP
   startupReceiptAccepted, writeStartupReceipt } from "./registered-person-startup-receipt.js";
 export { issueShutdownStartupReceipt, removeShutdownStartupReceipt, takeShutdownEvidencePlan } from "./registered-person-startup-receipt.js";
 import { evidencePlanInputs } from "./evidence-schema-inspection.js";
-import { captureStartupReadiness, inspectAdmittingCheckpointDamage, matchesStartupCheckpoint, readOpenedStartupFailure, type StartupFailureEvidence,
-  type StartupInspectionCheckpoint } from "./startup-checkpoints.js";
+import { captureStartupReadiness, matchesStartupCheckpoint, type StartupInspectionCheckpoint } from "./startup-checkpoints.js";
 
 type StartupCheckpoints = Pick<Map<string, StartupInspectionCheckpoint>, "get" | "set">;
 
@@ -55,16 +54,42 @@ function withRegisteredPersonSnapshot<T>(machine: RuntimeAdmission, path: string
   }
 }
 
-export function readStartupFailureEvidence(machine: RuntimeAdmission, profileId: string): StartupFailureEvidence {
+export function classifyStartupFailure(machine: RuntimeAdmission, profileId: string): StartupFailureClassification {
   const path = registeredPersonPath(machine, profileId);
-  if (lstatSync(path, { throwIfNoEntry: false }) === undefined) return { kind: "missing" };
+  if (lstatSync(path, { throwIfNoEntry: false }) === undefined) return classifyMissingStartupDatabase(path);
+  let coreReadable = false;
   try {
-    return withRegisteredPersonSnapshot(machine, path, (database, version) => readOpenedStartupFailure({ database, version,
-      installationId: machine.locator.installationId, profileId, requiresContinuation: () => stoppedStartupNeedsContinuation(database, machine, profileId) }));
+    return withRegisteredPersonSnapshot(machine, path, (database, version) => {
+      const meta = readMetaRow(database);
+      if (meta.installation_id !== machine.locator.installationId || meta.profile_id !== profileId) throw new Error("profile-startup-foreign-binding");
+      const schema = normalizedNativeSchema(database);
+      coreReadable = true;
+      return classifyStartupInspection(database, version, schema);
+    });
   } catch (error) {
-    if (!isSqliteDamage(error)) throw error;
-    return { kind: "shared-damage" };
+    if (!coreReadable && !(error instanceof AggregateError) && isSqliteDamage(error)) return { kind: "damaged" };
+    throw error;
   }
+}
+
+function classifyMissingStartupDatabase(path: string): StartupFailureClassification {
+  requireDatabaseSourcePath(path);
+  if (["-wal", "-shm", "-journal"].some(suffix => lstatSync(path + suffix, { throwIfNoEntry: false }) !== undefined)) {
+    throw new Error("profile-startup-missing-database-with-companions");
+  }
+  return { kind: "missing" };
+}
+
+function classifyStartupInspection(database: DatabaseSync, version: number, schema: string): StartupFailureClassification {
+  const missingRunSearch = schema === expectedNativeSchema(version, true);
+  const integrity = database.prepare("PRAGMA integrity_check(1)").get();
+  if (integrity?.integrity_check !== "ok") throw new Error("profile-startup-database-corrupt");
+  try { inspectNativeAuthority(database, version, false, missingRunSearch); }
+  catch (error) {
+    if (hasUnprovedSourceClosure(error) || isSqliteDamage(error)) throw error;
+    return { kind: "version-skew", error: new AuthorityFormatUnsupportedError("STORAGE_PROFILE_FORMAT_UNSUPPORTED", { cause: error }) };
+  }
+  return missingRunSearch ? { kind: "missing-run-search-projection" } : { kind: "intact" };
 }
 
 export function repairMissingRunSearchProjection(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation, clock: Clock): void {
@@ -174,8 +199,7 @@ function startupRecoveryPending(database: DatabaseSync, today: string): boolean 
 export function startupRecoveryIdle(admission: RuntimeAdmission, clock: Clock): boolean {
   const path = join(admission.stateRoot, "state.db");
   return withAuthorityDatabaseReadOnly(admission, path, database => {
-    const inspected = inspectAdmittingCheckpointDamage(database, () => inspectNativeAuthority(database));
-    if (inspected.state === "localized-run-damage") return false;
+    inspectNativeAuthority(database);
     const digest = inspectedImageDigest(database);
     return digest !== undefined && startupReceiptAccepted(admission.lifetime, path, digest)
       && !startupRecoveryPending(database, searchPartitionDay(clock.now()));

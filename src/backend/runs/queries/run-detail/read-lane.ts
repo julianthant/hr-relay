@@ -15,14 +15,16 @@ import { serveRunProjection, type ServedRunProjection } from "../../projections/
 import { RunDetailWireSchema, RunCaptureAvailabilityWireSchema, RunDetailSectionResponseSchema, RunLogSearchQuerySchema,
   RunLogSearchResponseSchema, NotePageSchema, type RunDetailWire, type RunDetailSectionResponse } from "../../../../models/dashboard/run-detail.js";
 import { RUN_PANEL_BATCH_LIMIT } from "../../../../models/dashboard/run-panel-batch.js";
-import { SectionUnavailableError } from "../../commands/refusals.js";
-import { isLaneRefusal, throwLaneRefusal } from "./lane-refusals.js";
+import { ProjectionDegradedError, LogIdentityRefusedError, LogDisplayRefusedError, DiagnosticBundleCorruptError,
+  DiagnosticBundleBytesMissingError, TargetNotFoundError, SectionUnavailableError } from "../../commands/refusals.js";
 import type { RunDetailQueryDeps } from "../run-detail-types.js";
 import type { buildRunDetail } from "../run-detail.js";
 import { requireTrustRun } from "../../trust/run-reader.js";
 import { buildRunLogsWhole, createRunNoteScanCache, searchRunStepNotes, type RunNoteScanCache } from "../run-logs.js";
 import { buildRunSection } from "../run-sections.js";
 import { ItemAttemptHistoryRequestSchema, type ItemAttemptHistoryRequest, type ItemAttemptHistoryResponse } from "../../../../models/dashboard/item-attempt-history.js";
+import { OcrReviewRefusedError } from "../../../processing/ocr/review-authority.js";
+import { ProtectedSubjectDisplayRefusedError } from "../../start/protected-input.js";
 import { WorkbookLibraryError } from "../../../workbooks/workbook-library-error.js";
 import { RunDetailSectionSchema } from "../../../../models/dashboard/primitives.js";
 import type { Clock } from "../../../../rules/time/clock.js";
@@ -58,6 +60,9 @@ const RunReadRequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("log-search"), runId: RunIdSchema, query: RunLogSearchQuerySchema }),
   z.strictObject({ kind: z.literal("attempt-history"), runId: RunIdSchema, request: ItemAttemptHistoryRequestSchema }),
 ]);
+const messageRefusals = [TargetNotFoundError, SectionUnavailableError, LogIdentityRefusedError,
+  ProjectionDegradedError, DiagnosticBundleBytesMissingError, DiagnosticBundleCorruptError] as const;
+const catalogRefusals = [LogDisplayRefusedError, OcrReviewRefusedError, ProtectedSubjectDisplayRefusedError] as const;
 const WorkbookErrorCodeSchema = z.enum(ErrorCatalogCodeSchema.options.filter(
   (code): code is Extract<ErrorCatalogCode, `WORKBOOK_${string}`> => code.startsWith("WORKBOOK_"),
 ));
@@ -87,11 +92,19 @@ function laneReply(build: () => ServedLaneProjection): LaneReply {
     if (error instanceof WorkbookLibraryError) return { state: "workbook-refused", code: error.code };
     if (error instanceof z.ZodError) return { state: "invalid", issues: error.issues.map(({ path, message }) =>
       ({ path: path.map(key => typeof key === "symbol" ? String(key) : key), message })) };
-    if (isLaneRefusal(error)) {
+    if (error instanceof Error && [...messageRefusals, ...catalogRefusals].some(Refusal => error instanceof Refusal)) {
       return { state: "refused", name: error.name, message: error.message };
     }
     throw error;
   }
+}
+
+function throwLaneRefusal(name: string, message: string): never {
+  const CatalogRefusal = catalogRefusals.find(candidate => candidate.name === name);
+  if (CatalogRefusal !== undefined) throw new CatalogRefusal();
+  const Refusal = messageRefusals.find(candidate => candidate.name === name);
+  if (Refusal === undefined) throw new Error(`run-read-lane-unknown-refusal: ${name}`);
+  throw new Refusal(message);
 }
 
 interface RunDetailLaneResources {

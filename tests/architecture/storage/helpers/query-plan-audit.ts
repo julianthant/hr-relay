@@ -43,7 +43,6 @@ export const WHOLE_TABLE_READS: Readonly<Record<string, string>> = Object.freeze
   "SELECT * FROM write_intents ORDER BY id": "the maintenance inventory, the evidence upgrade and the application quit's activity proof "
     + "read every write intent",
   "SELECT * FROM run_checkpoints ORDER BY run_id,node_id": "the evidence upgrade converts every checkpoint",
-  "SELECT rowid,run_id,workflow,item_id FROM run_checkpoints": "after SQLite reports damage, the localized-damage proof reads every checkpoint's owner to find each unreadable row",
   "SELECT id, workflow, trace_id, version FROM runs ORDER BY id": "the doctor's preserved-evidence inspection reads every run",
   "SELECT count(*) AS n FROM runs": "the run-history status counts every run; the count reads one covering index and decodes no row",
   "SELECT * FROM runs": "run deletion proves no retained run references the deleted cascade",

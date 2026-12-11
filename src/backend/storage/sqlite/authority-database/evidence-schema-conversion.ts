@@ -28,7 +28,7 @@ type ConversionInput = Readonly<{
   verifyBackup: (admission: RuntimeAdmission, path: string) => VerifiedBackup;
 }>;
 
-function assertConversionBackup({ admission, backup, verifyBackup, expectedFingerprint }: ConversionInput, inspection: NonNullable<ReturnType<typeof inspectEvidenceSchemaUpgrade>["inspection"]>): void {
+function assertConversionBackup({ admission, backup, verifyBackup, expectedFingerprint }: ConversionInput, inspection: ReturnType<typeof inspectEvidenceSchemaUpgrade>["inspection"]): void {
   const verified = verifyBackup(admission, backup.manifestPath), binding = admission.profileBinding;
   if (canonicalJsonStringify(verified) !== canonicalJsonStringify(backup) || verified.manifest.installationId !== binding.installationId
     || verified.manifest.profileId !== binding.profileId || verified.manifest.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION
@@ -42,8 +42,9 @@ export function convertEvidenceSchemas(input: ConversionInput): void {
   const path = join(admission.stateRoot, "state.db");
   requireStoppedUpgradeSource(admission, path, processLockRoot, clock);
   const plan = input.inspect(admission, descriptors);
+  // One record per backed source: the journal keys a settled upgrade by its source fingerprint.
   const conversion = plan.pending[0];
-  if (conversion === undefined || plan.inspection === undefined || plan.inspection.authorityContentFingerprint !== expectedFingerprint)
+  if (conversion === undefined || plan.inspection.authorityContentFingerprint !== expectedFingerprint)
     throw new Error("evidence-schema-conversion-source-changed");
   assertConversionBackup(input, plan.inspection);
   const statement = AuthorityEvidenceSchemaUpgradeRecordSchema.omit({ evidenceSchemaMac: true }).parse({ recordKey: randomUUID(), upgradeId: expectedFingerprint, phase: "settled",

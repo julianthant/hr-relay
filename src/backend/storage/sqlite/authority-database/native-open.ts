@@ -21,7 +21,7 @@ import { requireDatabaseSourcePath } from "../recovery-admission.js";
 import { createRunSearchIndex } from "../run-search-index.js";
 import { readAppSettings } from "../settings-storage.js";
 import { admitExistingSchema, runMigrations } from "./native-schema.js";
-import { inspectAdmittingCheckpointDamage, liveOpenObservations, observeOpenImages, proveReadLaneChanges, startupPositionOf, validateStartupCheckpoint, type OpenObservations,
+import { liveOpenObservations, observeOpenImages, proveReadLaneChanges, startupPositionOf, validateStartupCheckpoint, type OpenObservations,
   type StartupPosition } from "./startup-checkpoints.js";
 
 export type NativeOpenPurpose =
@@ -146,15 +146,9 @@ function validateReadOnlyDatabase(handle: NativeHandle, existingVersion: number 
   observe: OpenObservations): void {
   const { database, options } = handle;
   if (existingVersion === undefined) throw new Error("read-only admission requires an existing native authority");
-  if (options.openMode !== "dashboard-read-worker-read-only-no-migrate") {
-    if (readLaneImageProved(database, laneImage, observe)) checkInspectionPragmas(database, false);
-    else inspectOpenDatabase(database, false);
-    return;
-  }
-  inspectAdmittingCheckpointDamage(database, () => {
-    if (readLaneImageProved(database, laneImage, observe)) checkInspectionPragmas(database, false);
-    else assertReadLaneDatabase(database);
-  });
+  if (readLaneImageProved(database, laneImage, observe)) checkInspectionPragmas(database, false);
+  else if (options.openMode === "dashboard-read-worker-read-only-no-migrate") assertReadLaneDatabase(database);
+  else inspectOpenDatabase(database, false);
 }
 
 function checksStartupCheckpoint({ existed, purpose }: NativeHandle): boolean {
@@ -165,10 +159,7 @@ function inspectWritableOpen(handle: NativeHandle, dataVersion: number, observe:
   const { database, admission, options } = handle;
   const violations = auditMigrationTableCoverage();
   if (violations.length > 0) throw new Error(violations.join("; "));
-  if (checksStartupCheckpoint(handle)) {
-    const inspected = inspectAdmittingCheckpointDamage(database, () => validateStartupCheckpoint(database, admission, { path: options.path, dataVersion }, observe), true);
-    return inspected.state === "inspected" ? inspected.value : undefined;
-  }
+  if (checksStartupCheckpoint(handle)) return validateStartupCheckpoint(database, admission, { path: options.path, dataVersion }, observe);
   inspectOpenDatabase(database, true);
   return undefined;
 }

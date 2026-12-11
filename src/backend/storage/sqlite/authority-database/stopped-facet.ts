@@ -3,8 +3,7 @@ import { inspectPreservedRecoveryEvidenceReadOnly, inspectTimelineReadOnly } fro
 import { checkpointsFor } from "./startup-checkpoints.js";
 import { convertEvidenceSchemas } from "./evidence-schema-conversion.js";
 import { inspectEvidenceSchemaUpgrade } from "./evidence-schema-inspection.js";
-import { inspectRegisteredPersonAtStartup, issueShutdownStartupReceipt, removeShutdownStartupReceipt, registeredPersonEvidencePlans, takeShutdownEvidencePlan, repairMissingRunSearchProjection, sealRegisteredPersonEvidencePlan, startupRecoveryIdle } from "./registered-person-startup.js";
-import { classifyStartupFailure } from "./startup-failure-classification.js";
+import { classifyStartupFailure, inspectRegisteredPersonAtStartup, issueShutdownStartupReceipt, removeShutdownStartupReceipt, registeredPersonEvidencePlans, takeShutdownEvidencePlan, repairMissingRunSearchProjection, sealRegisteredPersonEvidencePlan, startupRecoveryIdle } from "./registered-person-startup.js";
 import { compactStopped, consumeStartupLogoutConversion, inspectStoppedUpgrade, prepareStartupLogoutConversion, reclaimStoppedDiagnostics, upgradeStopped } from "./stopped-upgrades.js";
 import { readFlatArchiveInventory } from "./flat-archive-inventory.js";
 import { cancelQueuedRunsNative6, readFlatQueuedRunCancellation } from "./flat-queued-run-cancellation.js";
