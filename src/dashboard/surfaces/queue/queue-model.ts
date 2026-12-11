@@ -382,11 +382,12 @@ export function queueMemberPresentation(line: QueueMemberLine, selectedRunId?: s
     native: { surface, item } };
 }
 
-export function queueMemberRollup(surface: OperationSurfaceWire | QueueBatch, members: readonly QueueSurfaceWire[], membersOf?: ReadonlyMap<string, readonly QueueSurfaceWire[]>) {
+export function queueMemberRollup(surface: OperationSurfaceWire | QueueBatch, members: readonly QueueSurfaceWire[], membersOf?: ReadonlyMap<string, readonly QueueSurfaceWire[]>): OperationSurfaceWire["memberRollup"] & { cancelled?: number } {
   if (!("kind" in surface) && surface.recordMembers === undefined) return surface.memberRollup;
   const statuses = queueMemberLines(surface, members, membersOf).map(line => line.kind === "run" ? line.item.representative.status : line.member.status);
   return { total: statuses.length, terminal: statuses.filter(status => ["done", "failed", "cancelled", "partial"].includes(status)).length,
-    failed: statuses.filter(status => status === "failed").length };
+    failed: statuses.filter(status => status === "failed").length,
+    cancelled: statuses.filter(status => status === "cancelled").length };
 }
 
 export type QueueKeyboardEntry = Readonly<{ key: string; status: QueueSurfaceWire["status"] } & (
@@ -513,9 +514,8 @@ export function queueBatches(rows: readonly QueueSurfaceWire[]): readonly QueueB
     const band = BAND_ORDER.find(key => members.some(row => bandOf(dsStatusOf(row.status)) === key));
     if (band === undefined) throw new Error("batch has no queue band");
     const statuses = members.filter(row => bandOf(dsStatusOf(row.status)) === band).map(row => row.status);
-    let status = [...statuses].sort((a, b) => SORT_STATUS_RANK[dsStatusOf(a)] - SORT_STATUS_RANK[dsStatusOf(b)])[0];
+    const status = [...statuses].sort((a, b) => SORT_STATUS_RANK[dsStatusOf(a)] - SORT_STATUS_RANK[dsStatusOf(b)])[0];
     if (status === undefined) throw new Error("batch has no status");
-    if (band === "finished" && statuses.includes("done") && statuses.includes("cancelled") && status === "done") status = "partial";
     const absentEnd = { state: "absent" as const, reason: band === "finished"
       ? "A person's recorded end time is unavailable." : "People on this day are still in progress." };
     const endedAt = band === "finished" && members.every(row => row.endedAt.state === "present")
