@@ -642,7 +642,6 @@
     "scripts/verify/privacy.ts": 4,
     "src/backend/accounts/chatgpt-account-service.ts": 2,
     "src/backend/app/bootstrap/process-crash.ts": 1,
-    "src/backend/app/composition/dashboard/notification-health.ts": 1,
     "src/backend/app/composition/dashboard/timeline.ts": 1,
     "src/backend/app/composition/explain-compose.ts": 2,
     "src/backend/app/composition/profile-credential-inventory.ts": 10,
@@ -926,7 +925,6 @@
     "src/backend/app/composition/dashboard/assistant.ts": 2,
     "src/backend/app/composition/dashboard/canary-start.ts": 2,
     "src/backend/app/composition/dashboard/dashboard-wiring.ts": 1,
-    "src/backend/app/composition/dashboard/notification-health.ts": 1,
     "src/backend/app/composition/dashboard/notification-sources.ts": 1,
     "src/backend/app/composition/dashboard/notification-wiring.ts": 1,
     "src/backend/app/composition/dashboard/profile-session-routes.ts": 1,
@@ -1195,7 +1193,6 @@
     "src/backend/transports/http/routes/chatgpt-account.ts": 1,
     "src/backend/transports/http/routes/failure-status.ts": 1,
     "src/backend/transports/http/routes/trust.ts": 1,
-    "src/backend/transports/http/routes/workbooks.ts": 1,
     "src/backend/transports/http/subscriptions/stream-outbox.ts": 1,
     "src/backend/transports/http/subscriptions/stream-run-panel.ts": 1,
     "src/backend/transports/http/subscriptions/stream-snapshot.ts": 1,
@@ -2021,7 +2018,7 @@
     "tests/models/events/types.test.ts": 1
   },
   "shape/timer-calls": {
-    "src/dashboard/app/commands/command-readback.ts": 2,
+    "src/dashboard/app/commands/command-readback.ts": 1,
     "src/dashboard/app/loaded-app.tsx": 1,
     "src/dashboard/app/startup/first-screen.ts": 2,
     "src/dashboard/client/queries/queue-queries.ts": 1,

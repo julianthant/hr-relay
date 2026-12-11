@@ -248,7 +248,7 @@ function checkNativeAuthority(database: DatabaseSync, expectedSchemaVersion: num
     full(fingerprint);
   });
   const unchangedDependencies = verifyReferenceProjection(database, schemaVersion);
-  inspectStoredData(() => validateNotificationMetadata(database));
+  inspectStoredData(() => validateNotificationMetadata(database, schemaVersion));
   const violations = unchangedDependencies ? [] : invariantViolations(database);
   if (violations.length > 0) throw authorityIntegrityError(`authority database invariant validation failed: ${violations.join("; ")}`);
   if (!missingRunSearch) inspectStoredData(() => {

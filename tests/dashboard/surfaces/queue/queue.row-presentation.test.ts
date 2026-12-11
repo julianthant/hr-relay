@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { it } from 'vitest';
 import { rowPresentation } from '../../../../src/dashboard/surfaces/queue/queue-row-model.js';
+import { bandOf } from '../../../../src/dashboard/surfaces/queue/queue-model.js';
 import { QueueRow } from '../../../../src/dashboard/surfaces/queue/queue-row.js';
 import { isTerminalQueueStatus, QueueSurfaceWireSchema, type QueueSurfaceWire } from '../../../../src/models/dashboard/projection.js';
 import type { ActionDescriptorWire } from '../../../../src/models/dashboard/actions.js';
@@ -49,6 +50,8 @@ const ROWS: readonly { name: string; row: Record<string, unknown>; label: string
     chip: 'bg-[var(--ds-queue-danger-bg)] border-[color:var(--ds-queue-danger-border)] text-ui-danger' },
   { name: 'parked', row: { status: 'blocked' }, label: 'Write parked', subline: 'text-[color:var(--ds-status-parked-fg)]',
     chip: statusPill('parked', 'text-[color:var(--ds-status-parked-fg)]') },
+  { name: 'interrupted', row: { status: 'interrupted' }, label: 'Interrupted', subline: 'text-[color:var(--ds-status-parked-fg)]',
+    chip: statusPill('parked', 'text-[color:var(--ds-status-parked-fg)]') },
   { name: 'running', row: { status: 'running' }, label: 'Running', subline: RUNNING_FG, chip: statusPill('running', 'text-ui-info') },
   { name: 'cancelling', row: { status: 'cancelling' }, label: 'Cancelling', subline: RUNNING_FG, chip: statusPill('running', RUNNING_FG) },
   { name: 'queued and paused', row: { status: 'queued', pauseControl: paused }, label: 'Paused', subline: MUTED,
@@ -63,7 +66,7 @@ const ROWS: readonly { name: string; row: Record<string, unknown>; label: string
     chip: statusPill('cancelled', 'text-[color:var(--ds-status-cancelled-fg)]') },
 ];
 
-const BADGES = ['waiting', 'failed', 'parked', 'running', 'cancelling', 'queued', 'queued', 'verifiedDone', 'doneWarnings', 'cancelled'];
+const BADGES = ['waiting', 'failed', 'parked', 'interrupted', 'running', 'cancelling', 'queued', 'queued', 'verifiedDone', 'doneWarnings', 'cancelled'];
 
 it('projects the lifecycle chip status and served subline', () => {
   assert.deepEqual(ROWS.map(({ row }) => rowPresentation(surfaceWith(row)).badge.status), BADGES);
@@ -183,4 +186,18 @@ it('keeps the distinguishing end of long titles visible and the full title on ho
   assert.ok(tails[0]?.endsWith('-a.pdf'));
   drawn.forEach((host, index) => assert.equal(host.querySelector('[data-demo-row-title]')?.getAttribute('title'), titles[index]));
   assert.ok(!draw(surfaceWith({ status: 'queued', displayName: absent, title: 'Short title' })).querySelector('[data-queue-title-tail]'));
+});
+
+it('shows an interrupted run as Interrupted in the Needs you band, apart from a parked write', () => {
+  assert.equal(bandOf(rowPresentation(surfaceWith({ status: 'interrupted' })).badge.status), 'attention');
+  assert.equal(bandOf(rowPresentation(surfaceWith({ status: 'blocked' })).badge.status), 'attention');
+  assert.notEqual(badge(draw(surfaceWith({ status: 'interrupted' })))?.textContent, badge(draw(surfaceWith({ status: 'blocked' })))?.textContent);
+  assert.equal(rowPresentation(surfaceWith({ status: 'interrupted' })).parkedNote, undefined);
+});
+
+it('badges a selected attempt with the status of the band the row sits in', () => {
+  const attempt = surfaceWith({ status: 'failed' });
+  const view = rowPresentation(attempt, { bandStatus: 'queued' });
+  assert.equal(view.badge.status, 'queued');
+  assert.equal(bandOf(view.badge.status), 'queued');
 });
