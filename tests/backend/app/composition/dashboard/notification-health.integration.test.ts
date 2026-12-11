@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
@@ -12,7 +12,7 @@ import { createNotificationHealthObserver, readNotificationHealth, type Notifica
 import * as backupInspection from "../../../../../src/backend/storage/sqlite/backup-inspection.js";
 import { nativeOrdinaryRecordFromRow } from "../../../../../src/backend/storage/sqlite/native-record-row.js";
 import * as backupInspectionWorker from "../../../../../src/backend/storage/sqlite/backup-inspection-worker.js";
-import { parseBackupManifestFile } from "../../../../../src/backend/storage/sqlite/backup-service.js";
+import * as backupService from "../../../../../src/backend/storage/sqlite/backup-service.js";
 import { AuthorityBackupService, syntheticStateRoot } from "../../../../support/helpers/synthetic-storage-admission.js";
 import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { createNotificationCompositionTestWorld } from "../../../../support/helpers/backend/notification-composition-world.js";
@@ -170,7 +170,7 @@ describe("canonical notification producers", () => {
       writeFileSync(timelineBackup, timelineBytes, { mode: 0o600 });
       expect((await read()).failedBackups).toHaveLength(0);
       const manifestFile = join(directory, files.find(name => name.endsWith(".manifest.json"))!), manifestText = readFileSync(manifestFile, "utf8");
-      const seeded = parseBackupManifestFile(manifestFile);
+      const seeded = backupService.parseBackupManifestFile(manifestFile);
       writeFileSync(manifestFile, JSON.stringify({ ...seeded, pageCount: seeded.pageCount + 1, verification: { ...seeded.verification, pageCount: seeded.verification.pageCount + 1 } }));
       expect((await read()).failedBackups).toHaveLength(1);
       writeFileSync(manifestFile, manifestText);
@@ -179,6 +179,48 @@ describe("canonical notification producers", () => {
       expect((await read()).failedBackups).toHaveLength(1);
     } finally { rmSync(damagedRoot, { recursive: true, force: true }); await f.close(); }
   });
+
+  it("checks sealed backup membership without launching content verification on either health pass", async () => {
+    const f = await fixture();
+    try {
+      const { directory } = await withOneBackup(f);
+      const files = readdirSync(directory);
+      const verify = vi.spyOn(backupService, "verifyBackupManifestOffThread");
+      const inspect = vi.spyOn(backupInspectionWorker, "inspectAuthorityBackupOffThread");
+      try {
+        const read = () => readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock });
+        expect((await read()).failedBackups).toEqual([]);
+        expect(verify).toHaveBeenCalledTimes(0);
+        expect(inspect).toHaveBeenCalledTimes(0);
+        f.clock.advanceWall(60_000);
+        expect((await read()).failedBackups).toEqual([]);
+        expect(verify).toHaveBeenCalledTimes(0);
+        expect(inspect).toHaveBeenCalledTimes(0);
+        expect(readdirSync(directory)).toEqual(files);
+      } finally { verify.mockRestore(); inspect.mockRestore(); }
+    } finally { await f.close(); }
+  });
+
+  it.each([
+    { failure: "missing database", alter: ({ backupPath }) => rmSync(backupPath) },
+    { failure: "missing timeline database", alter: ({ backupPath }) => rmSync(`${backupPath}.timeline.db`) },
+    { failure: "database size mismatch", alter: ({ backupPath }) => appendFileSync(backupPath, "extra") },
+    { failure: "extra hard link", alter: ({ backupPath }) => linkSync(backupPath, `${backupPath}.link`) },
+    { failure: "unexpected timeline WAL", alter: ({ backupPath }) => writeFileSync(`${backupPath}.timeline.db-wal`, "unexpected") },
+    { failure: "malformed manifest", alter: ({ manifestPath }) => writeFileSync(manifestPath, "not a manifest") },
+    { failure: "different source identity", alter: ({ manifestPath, manifest }) =>
+      writeFileSync(manifestPath, JSON.stringify({ ...manifest, sourceDatabaseIdentity: "0".repeat(64) })) },
+  ] satisfies { failure: string; alter: (backup: Awaited<ReturnType<typeof withOneBackup>>) => void }[])(
+    "reports failed retained backup membership for $failure", async ({ alter }) => {
+      const f = await fixture();
+      try {
+        const backup = await withOneBackup(f);
+        const read = () => readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock });
+        expect((await read()).failedBackups).toEqual([]);
+        alter(backup);
+        expect((await read()).failedBackups).toEqual([backup.manifestName]);
+      } finally { await f.close(); }
+    });
 
   it("records one notice occurrence for each failing backup across health passes", async () => {
     const f = await fixture();
@@ -442,7 +484,12 @@ function holdBackupInspections() {
 }
 async function withOneBackup(f: Awaited<ReturnType<typeof fixture>>) {
   const directory = join(f.root, "backups", "authority"); mkdirSync(directory, { recursive: true });
-  await new AuthorityBackupService(f.db.backup, { directory }, f.clock).request({ trigger: "schema-migration", requiredGeneration: f.db.getMeta().authorityGeneration });
+  const { manifests } = await new AuthorityBackupService(f.db.backup, { directory }, f.clock)
+    .request({ trigger: "schema-migration", requiredGeneration: f.db.getMeta().authorityGeneration });
+  const [manifest] = manifests;
+  if (manifests.length !== 1 || manifest === undefined) throw new Error("expected one sealed backup");
+  const manifestName = `${manifest.backupFileName}.manifest.json`;
+  return { directory, manifest, manifestName, manifestPath: join(directory, manifestName), backupPath: join(directory, manifest.backupFileName) };
 }
 const settledYet = (promise: Promise<unknown>) => { let settled = false; void promise.then(() => { settled = true; }, () => { settled = true; }); return () => settled; };
 
