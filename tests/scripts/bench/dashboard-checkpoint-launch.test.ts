@@ -76,12 +76,29 @@ const launchInput = {
   signin: { email: "seed@example.test", password: "test-only" }, warmReads: 1, output: "/tmp", lockPort: 41234,
 } satisfies Omit<LaunchInput, "signal" | "retainClone">;
 
+it("removes the probe and reports the walk error promptly when no finisher started", async () => {
+  let directory: string | undefined;
+  const walkError = new Error("screen-walk-failed");
+  const retainClone = vi.fn();
+  failedWalk.mockImplementationOnce(({ probeSocket }) => {
+    directory = probeSocket;
+    return Promise.reject(walkError);
+  });
+  try {
+    await expect(walkLaunch({ ...launchInput, signal: AbortSignal.timeout(5_000), retainClone })).rejects.toBe(walkError);
+    expect(directory).toBeDefined();
+    expect(existsSync(directory ?? "")).toBe(false);
+    expect(retainClone).not.toHaveBeenCalled();
+  } finally { if (directory !== undefined) rmSync(directory, { recursive: true, force: true }); }
+});
+
 it("waits for an outstanding finisher before removing a failed launch's probe", async () => {
   const child = spawn(process.execPath, ["-e", "process.stdin.resume()"], { stdio: ["pipe", "ignore", "ignore"] });
   const closed = once(child, "close");
   const probe = Promise.withResolvers<string>();
   const retainClone = vi.fn();
   failedWalk.mockImplementationOnce(({ probeSocket }) => {
+    writeFileSync(join(probeSocket, "finisher.pid"), String(child.pid));
     writeFileSync(join(probeSocket, CHECKPOINT_FINISHER_FILE), JSON.stringify({ pid: child.pid, endEpochMs: 1, code: 0 }));
     probe.resolve(probeSocket);
     return Promise.reject(new Error("screen-walk-failed"));
