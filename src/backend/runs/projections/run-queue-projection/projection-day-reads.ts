@@ -150,7 +150,7 @@ export class QueueDayReads {
 
   #localDay(day: string, omitMonthCounts?: true): { wire: DashboardDayWire; body: { d: UnstampedDayWire; f: LaneDayFacts } } {
     const builds = this.projection.buildCount();
-    const wire = this.projection.buildDay(day, omitMonthCounts);
+    const wire = omitMonthCounts === true ? this.projection.buildDay(day, omitMonthCounts) : this.projection.buildDay(day);
     const built = this.projection.buildCount() > builds;
     const body = laneDayBody(wire, { position: this.projection.baseline().position, built,
       surfaces: wire.queueSurfaces.map(({ runId, status, startedAt }) => ({ runId, status, startedAt })) });

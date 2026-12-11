@@ -79,7 +79,7 @@ export class RunQueueProjection {
     this.#dayReads = new QueueDayReads(deps, {
       health: () => this.#fold.health(),
       baseline: () => this.#fold.baseline(),
-      buildDay: (day, omitMonthCounts) => this.buildDashboardDayWire(day, omitMonthCounts),
+      buildDay: (...args) => this.buildDashboardDayWire(...args),
       buildCount: () => this.#dayCache.buildCount(),
       foldCursor: position => this.#fold.foldCursor(position),
       whenFolded: (position, signal) => this.#fold.whenFolded(position, signal),

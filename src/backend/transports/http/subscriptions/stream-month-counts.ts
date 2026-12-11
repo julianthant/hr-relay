@@ -14,8 +14,8 @@ async function publishCounts(subscriber: StreamOutbox, { projection, change, dia
   const generation = projection.generation();
   const signal = subscriber.monthCountRead.signal;
   const current = () => subscriber.isOpen && !signal.aborted && generation === projection.generation();
-  const publish = (monthCounts: NonNullable<UnstampedChange["monthCounts"]>) => subscriber.push({
-    kind: "change", change: change({ cursor: projection.takeCursor(), position: projection.position(), monthCounts }),
+  const publish = (monthCountResult: NonNullable<UnstampedChange["monthCountResult"]>) => subscriber.push({
+    kind: "change", change: change({ cursor: projection.takeCursor(), position: projection.position(), monthCountResult }),
     rows: [], sync: [], reads: [],
   });
   try {
@@ -39,7 +39,15 @@ async function publishCounts(subscriber: StreamOutbox, { projection, change, dia
   }
 }
 
-export function readWithMonthCounts(subscriber: StreamOutbox, ready: boolean, source: MonthCountSource): () => Promise<DashboardStreamEnvelope | undefined> {
+interface StreamHandoff {
+  readonly initial: readonly DashboardStreamEnvelope[];
+  readonly resumed: boolean;
+  readonly deferMonthCounts?: true;
+}
+
+export function dayStreamReader(subscriber: StreamOutbox, handoff: StreamHandoff, source: MonthCountSource): () => Promise<DashboardStreamEnvelope | undefined> {
+  if (handoff.deferMonthCounts !== true) return () => subscriber.read();
+  let ready = handoff.resumed || handoff.initial.some(envelope => envelope.type === "snapshot" && envelope.monthCountsPending === true);
   let owed = true;
   return async () => {
     if (ready && owed) {

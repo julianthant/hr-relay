@@ -207,7 +207,7 @@ function createDayLane(lanes: DashboardReadLanes, ...inputs: Parameters<typeof q
   return {
     processRevision: () => facts().revision,
     async read(day, { omitMonthCounts, monthCountsFollowup, ...request }) {
-      const args = { day: LocalDateSchema.parse(day), omitMonthCounts };
+      const args = { day: LocalDateSchema.parse(day), ...(omitMonthCounts === true ? { omitMonthCounts } : {}) };
       const reply = await lanes.read(queueDayRead, args, { ...request,
         initialSnapshot: monthCountsFollowup === true ? undefined : true, processFacts: facts() });
       return { body: reply.body, processRevision: reply.position.processRevision };

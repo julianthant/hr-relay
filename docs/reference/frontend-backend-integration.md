@@ -414,7 +414,7 @@ Other stream transport reports name the `dashboard-day` and optional `run` topic
 A day subscription can request `deferMonthCounts=true`. Its first snapshot sets
 `monthCountsPending: true` and carries an empty `payload.monthCounts` while the counts are pending.
 Reading past that snapshot starts the full month-count proof. The stream sends the result in a
-later `change.monthCounts` with `state: "available"` and the count array as `value`. A proof refusal
+later `change.monthCountResult` with `state: "available"` and the count array as `value`. A proof refusal
 reports `state: "unavailable"` with code `DASHBOARD_READ_FAILED`. A resumed subscription requests
 the counts again. Later full snapshots carry proved counts in their payload. The ordinary day
 subscription supplies month counts in its first snapshot.

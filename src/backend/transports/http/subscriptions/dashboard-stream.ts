@@ -23,7 +23,7 @@ import {
 import { StreamSnapshots, type SnapshotProjection } from "./stream-snapshot.js";
 import { StreamRunPanels, type DashboardStreamRunPanels, type StreamRowContext } from "./stream-run-panel.js";
 import { StreamSyncRows, type StreamSyncRowSources } from "./stream-sync-rows.js";
-import { readWithMonthCounts } from "./stream-month-counts.js";
+import { dayStreamReader } from "./stream-month-counts.js";
 export { framedEnvelopeText } from "./stream-snapshot-envelope.js";
 export type { DashboardStreamRunPanels } from "./stream-run-panel.js";
 
@@ -302,10 +302,8 @@ export class DashboardStreamHub {
     subscriber.drainInitial(initial);
 
     if (!subscriber.isClosed) this.#subscribers.add(subscriber);
-    const read = deferMonthCounts === true
-      ? readWithMonthCounts(subscriber, resume !== undefined || initial.some(envelope => envelope.type === "snapshot" && envelope.monthCountsPending === true),
-        { projection: this.#projection, change: input => this.#unstamped(input), diagnostics: this.#diagnostics })
-      : () => subscriber.read();
+    const read = dayStreamReader(subscriber, { initial, resumed: resume !== undefined, deferMonthCounts },
+      { projection: this.#projection, change: input => this.#unstamped(input), diagnostics: this.#diagnostics });
     return Object.freeze({
       initial: Object.freeze(initial),
       next: read,

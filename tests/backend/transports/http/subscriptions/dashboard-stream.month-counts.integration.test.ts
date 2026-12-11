@@ -89,7 +89,7 @@ it("frames the day without a month-count read, then sends the proved month count
   assert.ok(counts.type === "change");
   assert.equal(counts.after, snapshot.cursor);
   assert.equal(counts.day, undefined);
-  assert.deepEqual(counts, { ...counts, monthCounts: { state: "available", value: [
+  assert.deepEqual(counts, { ...counts, monthCountResult: { state: "available", value: [
     { day: DAY, count: 1 }, { day: "2026-08-04", count: 1 },
   ] } });
   assert.deepEqual(monthReads, [["2026-08-01", "2026-08-31"]]);
@@ -107,7 +107,7 @@ it("reports a refused proof after serving the day snapshot", async () => {
   const refusal = nextFrame.type === "health" ? await next() : nextFrame;
   assert.ok(refusal.type === "change");
   assert.equal(refusal.after, snapshot.cursor);
-  assert.deepEqual(refusal, { ...refusal, monthCounts: { state: "unavailable", code: "DASHBOARD_READ_FAILED" } });
+  assert.deepEqual(refusal, { ...refusal, monthCountResult: { state: "unavailable", code: "DASHBOARD_READ_FAILED" } });
   assert.deepEqual(monthReads, [["2026-08-01", "2026-08-31"]]);
 });
 
@@ -132,7 +132,7 @@ it("delivers counts on a resumed connection that closed after its pending snapsh
   const counts = await resumed();
   assert.ok(counts.type === "change");
   assert.equal(counts.after, handoff.cursor);
-  assert.deepEqual(counts, { ...counts, monthCounts: { state: "available", value: [
+  assert.deepEqual(counts, { ...counts, monthCountResult: { state: "available", value: [
     { day: DAY, count: 1 }, { day: "2026-08-04", count: 1 },
   ] } });
   assert.deepEqual(monthReads, [["2026-08-01", "2026-08-31"]]);
@@ -154,5 +154,5 @@ it("uses the same proved counts as the full day on the composed navigation lane"
   const nextFrame = await next();
   const counts = nextFrame.type === "health" ? await next() : nextFrame;
   assert.ok(counts.type === "change");
-  assert.deepEqual(counts, { ...counts, monthCounts: { state: "available", value: [{ day, count: 1 }] } });
+  assert.deepEqual(counts, { ...counts, monthCountResult: { state: "available", value: [{ day, count: 1 }] } });
 });
