@@ -113,8 +113,9 @@ it("refuses before opening SQLite when the child receives the wrong source ident
   const { database, destination } = await openOwner("owner-image-child-mismatch");
   vi.spyOn(childProcesses, "spawnSync").mockImplementation((command, args, options) => {
     if (!Array.isArray(args) || typeof args[2] !== "string" || !args[2].includes("PRAGMA schema_version")) return actualSpawn(command, args, options);
-    const kept: string[] = args.slice(0, 6).map(String);
-    return actualSpawn(command, [...kept, "0"], options);
+    const childArgs: string[] = args.map(String);
+    childArgs[6] = "0";
+    return actualSpawn(command, childArgs, options);
   });
   syncBuiltinESMExports();
   assert.throws(() => database.backup.writeCommittedImage(destination),
@@ -145,9 +146,7 @@ const swapSourceDuringOpen = `
 }
 `;
 
-it.skipIf(process.platform === "win32")("refuses a different SQLite source handle after the path returns to the owner's inode", async () => {
-  const { path, database } = await openOwner("owner-image-swapped-at-open");
-  copyFileSync(path, `${path}.replacement`);
+async function assertOwnerImageRefused({ path, database }: Awaited<ReturnType<typeof openOwner>>, script: string, marker: string, reason: string) {
   let destination: string | undefined, openedReplacement = false;
   vi.spyOn(childProcesses, "spawnSync").mockImplementation((command, args, options) => {
     if (!Array.isArray(args) || typeof args[2] !== "string" || typeof args[4] !== "string" || !args[2].includes("PRAGMA schema_version")) {
@@ -155,18 +154,69 @@ it.skipIf(process.platform === "win32")("refuses a different SQLite source handl
     }
     destination = args[4];
     const childArgs: string[] = args.map(String);
-    childArgs[2] = swapSourceDuringOpen + args[2];
+    childArgs[2] = script + args[2];
     const child = actualSpawn(command, childArgs, options);
-    openedReplacement = String(child.stderr).includes("opened-replacement-and-restored-path");
+    openedReplacement = String(child.stderr).includes(marker);
     return child;
   });
   syncBuiltinESMExports();
   await assert.rejects(withActiveAuthorityObservation(path, database.backup, async () => { createReadonlyAuthoritySnapshot(path); }),
     (error: unknown) => error instanceof Error && error.message === "authority-readonly-owner-image-failed"
-      && error.cause instanceof Error && JSON.stringify(error.cause.cause).includes("owner-image-source-mismatch"));
+      && error.cause instanceof Error && JSON.stringify(error.cause.cause).includes(reason));
   assert.equal(openedReplacement, true);
   assert.ok(destination);
   assert.equal(existsSync(dirname(destination)), false);
+}
+
+it.skipIf(process.platform === "win32")("refuses a different SQLite source handle after the path returns to the owner's inode", async () => {
+  const owner = await openOwner("owner-image-swapped-at-open");
+  copyFileSync(owner.path, `${owner.path}.replacement`);
+  await assertOwnerImageRefused(owner, swapSourceDuringOpen, "opened-replacement-and-restored-path", "owner-image-source-mismatch");
+});
+
+const swapCompanionsDuringFirstRead = `
+{
+  const { DatabaseSync } = require("node:sqlite");
+  const { realpathSync, renameSync } = require("node:fs");
+  const live = realpathSync(process.argv[1]);
+  const prepare = DatabaseSync.prototype.prepare;
+  DatabaseSync.prototype.prepare = function (sql) {
+    if (sql !== "PRAGMA schema_version" || this.location() !== live) return prepare.call(this, sql);
+    const suffixes = ["-wal", "-shm"];
+    for (const suffix of suffixes) {
+      renameSync(live + suffix, live + ".owner" + suffix);
+      renameSync(live + ".replacement" + suffix, live + suffix);
+    }
+    let row;
+    try { row = prepare.call(this, sql).get(); }
+    finally {
+      for (const suffix of suffixes) {
+        renameSync(live + suffix, live + ".replacement" + suffix);
+        renameSync(live + ".owner" + suffix, live + suffix);
+      }
+    }
+    process.stderr.write("pinned-replacement-cookie:" + String(row.schema_version) + "\\n");
+    return { get: () => row };
+  };
+}
+`;
+
+it.skipIf(process.platform === "win32")("refuses a different WAL and index opened at the pinned read while the main inode stays fixed", async () => {
+  const owner = await openOwner("owner-image-swapped-companions");
+  const replacementPath = `${owner.path}.replacement`;
+  await owner.database.backup.onlineBackupTo(replacementPath);
+  const replacement = new DatabaseSync(replacementPath);
+  try {
+    replacement.exec("PRAGMA journal_mode=WAL; CREATE TABLE replacement_page(value TEXT)");
+    const cookie = readImage(replacementPath).cookie;
+    assert.equal(typeof cookie, "number");
+    assert.notEqual(cookie, readImage(owner.path).cookie);
+    const mainBefore = statSync(owner.path, { bigint: true });
+    await assertOwnerImageRefused(owner, swapCompanionsDuringFirstRead, `pinned-replacement-cookie:${String(cookie)}\n`, "owner-image-companion-mismatch");
+    const mainAfter = statSync(owner.path, { bigint: true });
+    assert.equal(mainAfter.dev, mainBefore.dev);
+    assert.equal(mainAfter.ino, mainBefore.ino);
+  } finally { replacement.close(); }
 });
 
 const peerWriter = `

@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { lstatSync, type BigIntStats } from "node:fs";
 import { platform } from "node:os";
 import { backup as sqliteBackup, type DatabaseSync } from "node:sqlite";
 import { z } from "zod";
@@ -95,9 +96,9 @@ function getSourceDatabaseIdentity(connection: Pick<NativeClosure, "assertOpen" 
 const ownerImageScript = `
 const { DatabaseSync, backup } = require("node:sqlite");
 const { closeSync, fstatSync, openSync, readdirSync, statSync } = require("node:fs");
-const [sourcePath, destinationPath, device, inode] = process.argv.slice(1);
+const [sourcePath, destinationPath, device, inode, expectedCompanions] = process.argv.slice(1);
 function requireOwnerFile(status) {
-  if (String(status.dev) !== device || String(status.ino) !== inode) throw new Error("owner-image-source-mismatch");
+  if (status === undefined || String(status.dev) !== device || String(status.ino) !== inode) throw new Error("owner-image-source-mismatch");
 }
 function regularFileDescriptors() {
   const descriptors = new Map();
@@ -118,6 +119,13 @@ function pinSourceCookie(source) {
   source.exec("BEGIN");
   return source.prepare("PRAGMA schema_version").get().schema_version;
 }
+function requirePinnedFiles(before, main) {
+  const descriptors = regularFileDescriptors();
+  requireOwnerFile(descriptors.get(main));
+  const companions = [...descriptors].filter(([fd]) => fd !== main && !before.has(fd))
+    .map(([, status]) => [status.dev, status.ino].join(":")).sort();
+  if (JSON.stringify(companions) !== expectedCompanions) throw new Error("owner-image-companion-mismatch");
+}
 async function copyOwnerImage() {
   requireOwnerFile(statSync(sourcePath, { bigint: true }));
   process.umask(0o077);
@@ -125,8 +133,10 @@ async function copyOwnerImage() {
   const source = new DatabaseSync(sourcePath, { readOnly: true, timeout: 2000 });
   const opened = [...regularFileDescriptors()].filter(([descriptor]) => !before.has(descriptor));
   if (opened.length !== 1) throw new Error("owner-image-source-handle-unproved");
-  requireOwnerFile(opened[0][1]);
+  const [main, status] = opened[0];
+  requireOwnerFile(status);
   const cookie = pinSourceCookie(source);
+  requirePinnedFiles(before, main);
   requireOwnerFile(statSync(sourcePath, { bigint: true }));
   closeSync(openSync(destinationPath, "wx", 0o600));
   const pages = await backup(source, destinationPath, { rate: 2147483647 });
@@ -147,15 +157,19 @@ copyOwnerImage().then(pages => { process.stdout.write(String(pages)); }, error =
 
 const OWNER_IMAGE_TIMEOUT_MS = 5_000;
 
-function backupOwnerImage(sourcePath: string, destination: string, owner: DirectoryIdentity): void {
-  const copy = spawnSync(process.execPath, ["--input-type=commonjs", "-e", ownerImageScript, sourcePath, destination, String(owner.device), String(owner.inode)],
+function backupOwnerImage(sourcePath: string, destination: string, owner: DirectoryIdentity, companions: readonly BigIntStats[]): void {
+  const expectedCompanions = companions.map(({ dev, ino }) => `${dev}:${ino}`).sort();
+  if (new Set(expectedCompanions).size !== expectedCompanions.length) throw new Error("owner-image-companion-mismatch");
+  const args = ["--input-type=commonjs", "-e", ownerImageScript, sourcePath, destination, String(owner.device), String(owner.inode), JSON.stringify(expectedCompanions)];
+  const copy = spawnSync(process.execPath, args,
     { encoding: "utf8", maxBuffer: 64 * 1024, env: workerBootstrapEnvironment(), timeout: OWNER_IMAGE_TIMEOUT_MS, killSignal: "SIGKILL" });
   if (copy.error !== undefined || copy.status !== 0 || !/^\d+$/u.test(copy.stdout)) {
     throw new Error("authority-image-backup-failed", { cause: copy.error ?? { status: copy.status, signal: copy.signal, output: copy.stdout } });
   }
 }
 
-function writeCommittedImage(connection: Pick<NativeClosure, "assertOpen" | "database" | "fileIdentity" | "path" | "state">, destination: string): ReturnType<AuthorityImageOwner["writeCommittedImage"]> {
+function writeCommittedImage(connection: Pick<NativeClosure, "assertOpen" | "database" | "fileIdentity" | "path" | "state">,
+  destination: string, companions?: readonly BigIntStats[]): ReturnType<AuthorityImageOwner["writeCommittedImage"]> {
   connection.assertOpen();
   const database = connection.database();
   if (database.isTransaction) throw new Error("authority-image-inside-transaction");
@@ -165,9 +179,11 @@ function writeCommittedImage(connection: Pick<NativeClosure, "assertOpen" | "dat
   if (identity === undefined) return undefined;
   const proved = connection.state.startupOwner;
   const startupProof = proved?.inspection === undefined ? undefined : { digest: proved.digest, inspection: structuredClone(proved.inspection) };
-  const current = fileStatus(connection.path(), true);
+  const sourcePath = connection.path(), current = fileStatus(sourcePath, true);
   if (current === undefined || !sameDirectory(identity, { device: current.dev, inode: current.ino })) return undefined;
-  backupOwnerImage(connection.path(), destination, identity);
+  const admittedCompanions = companions ?? ["-wal", "-shm"].map(suffix => lstatSync(sourcePath + suffix, { bigint: true, throwIfNoEntry: false }))
+    .filter(status => status !== undefined);
+  backupOwnerImage(sourcePath, destination, identity, admittedCompanions);
   return Object.freeze({ identity, startupProof, startupRows: proved?.readinessRows });
 }
 
@@ -204,7 +220,7 @@ export function bindBackup(session: SessionReader<"database" | "getMeta" | "nati
     getMeta: () => session().getMeta(),
     readUpgradePhases: () => session().withAuthorityReadSnapshot(() => readUpgradePhases(session().database)),
     getSourceDatabaseIdentity: (): string => getSourceDatabaseIdentity(session().nativeClosure),
-    writeCommittedImage: (destination: string) => writeCommittedImage(session().nativeClosure, destination),
+    writeCommittedImage: (destination: string, companions?: readonly BigIntStats[]) => writeCommittedImage(session().nativeClosure, destination, companions),
     onlineBackupTo: async (destinationPath: string): Promise<number> => onlineBackupTo(session().nativeClosure, destinationPath),
   } as const;
 }
