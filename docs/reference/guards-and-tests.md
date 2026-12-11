@@ -420,6 +420,18 @@ shebangs, coverage directives, lint and type suppressions with a reason, and a f
 must match the approved path and exact text in
 [`kept-comments.json`](../../tests/architecture/tooling/helpers/kept-comments.json).
 
+`loosened-assertions` compares changed TypeScript test files against the development ratchet base.
+It matches literal test titles within their suites and reports the original file, line and test title
+when a kept case loses a direct `expect` assertion, uses a weaker matcher, or gains `.skip` or `.todo`.
+Deleting a case or moving it to a different file is outside this comparison. The check is heuristic.
+Review still checks changes to assertion helpers, computed titles and expected values.
+
+Record an operator-approved exception in
+[`loosened-assertion-rulings.json`](../../tests/architecture/tooling/helpers/loosened-assertion-rulings.json)
+using the reported `path`, `title`, the trimmed original source `line` and the issue-comment URL as
+`ruling`. Each entry applies to one violation in the current comparison. Remove an entry once its
+violation leaves the comparison, because unused entries fail the check.
+
 `one-home-enums` scans literal Zod enum sets across source modules, including options declared
 as module-level constant arrays. Share the owning schema
 across process and wire boundaries and derive narrower readers from that schema. Each exception
