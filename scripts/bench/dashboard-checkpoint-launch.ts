@@ -3,6 +3,7 @@ import { createServer } from "node:net";
 import { availableParallelism, loadavg, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { z } from "zod";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { withBenchBrowser } from "./clone-browser.js";
 import type { HostLoad } from "./dashboard-checkpoint-compare.js";
@@ -72,11 +73,11 @@ export async function freeLockPort(): Promise<number> {
   return address.port;
 }
 
-export async function checkpointServe(shape: "bundle" | "tsx"): Promise<ServeEntry> {
+export async function checkpointServe(shape: "bundle" | "tsx", pin = process.pid): Promise<ServeEntry> {
   if (shape === "tsx") return { entry: "dashboard-checkpoint-serve.ts", execArgv: ["--import", "tsx"] };
   const { buildBackend, buildRelay } = await import("../build/backend.js");
   const { BACKEND_BUILD_DIR } = await import("../../src/backend/app/host/backend-entry.js");
-  const workers = join(BACKEND_BUILD_DIR, await buildRelay({ pins: [process.pid] }));
+  const workers = join(BACKEND_BUILD_DIR, await buildRelay({ pins: [z.int().positive().parse(pin)] }));
   const outdir = fileURLToPath(new URL("../../dist/dashboard-checkpoint", import.meta.url));
   const generation = await buildBackend(outdir, { "dashboard-checkpoint-serve": "scripts/bench/dashboard-checkpoint-serve.ts" }, undefined, workers);
   return { entry: join(outdir, generation, "dashboard-checkpoint-serve.js"), execArgv: [] };

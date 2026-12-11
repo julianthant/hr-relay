@@ -10,7 +10,7 @@ import { withSeededStore, type SeededStoreSize } from "./seeded-store.js";
 
 const SERVE_BUILD = `
 import { checkpointServe } from "./scripts/bench/dashboard-checkpoint-launch.ts";
-process.stdout.write("\\n" + JSON.stringify(await checkpointServe(process.argv[1])) + "\\n");
+process.stdout.write("\\n" + JSON.stringify(await checkpointServe(process.argv[1], Number(process.argv[2]))) + "\\n");
 `;
 const ServeEntrySchema = z.strictObject({ entry: z.string().min(1), execArgv: z.array(z.string()) });
 
@@ -24,8 +24,8 @@ function assertSeededHarness(sha: string): void {
   catch { throw new Error("checkpoint-compare-sha-unsupported"); }
 }
 
-function buildServe(checkout: string, shape: "bundle" | "tsx"): ServeEntry {
-  const output = execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", SERVE_BUILD, "--", shape],
+export function buildServe(checkout: string, shape: "bundle" | "tsx"): ServeEntry {
+  const output = execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", SERVE_BUILD, "--", shape, String(process.pid)],
     { cwd: checkout, env: workerBootstrapEnvironment(), encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
   const line = output.trim().split("\n").at(-1);
   if (line === undefined) throw new Error("checkpoint-compare-serve-missing");
