@@ -172,7 +172,8 @@ it.each([
   const connection = await hub.connect({ day: DAY });
   const snapshot = connection.initial.find(envelope => envelope.type === "snapshot") ?? await connection.next();
   assert.ok(snapshot?.type === "snapshot");
-  const row = settingsOf(snapshot) ?? settingsOf(await connection.next());
+  const initialRow = settingsOf(snapshot) ?? connection.initial.map(settingsOf).find(value => value !== undefined);
+  const row = initialRow ?? settingsOf(await connection.next());
   assert.ok(row?.state === "unavailable");
   assert.equal(row.error.code, "DASHBOARD_READ_FAILED");
   const [outcome] = diagnostics;
