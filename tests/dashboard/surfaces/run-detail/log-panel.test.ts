@@ -40,7 +40,7 @@ describe_m0('compact run headers', () => {
 beforeEach_m0(_beforeEachFixture0);
 afterEach_m0(_afterEachFixture1);
 
-  it_m0('clears a log search and focuses the decision without executing it', async () => {
+  it_m0('clears a log search and keeps every decision action out of the header', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot_m0(host); const decision = vi.fn();
     const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
@@ -66,11 +66,7 @@ afterEach_m0(_afterEachFixture1);
       await press(search, 'Escape');
       assert_m0(host.querySelector('input[aria-label="Search logs"]') === null, 'Escape closes the search');
       assert_m0.equal(document.activeElement?.getAttribute('aria-label'), 'Search logs', 'focus returns to the search icon');
-      const review = [...host.querySelectorAll('button')].find(button => button.textContent === 'Review'); assert_m0(review);
-      await act_m0(async () => { review.click(); await new Promise(resolve => setTimeout(resolve, 40)); });
-      assert_m0.equal(document.activeElement?.tagName, 'FORM');
-      assert_m0.equal(document.activeElement?.getAttribute('aria-label'), 'Review identity');
-      assert_m0.equal(document.activeElement?.closest('.sr-only') === null, true);
+      assert_m0.equal([...host.querySelectorAll('header button')].some(button => ['Review', 'Resolve', 'View failure'].includes(button.textContent ?? '')), false);
       assert_m0.equal(scroll.mock.calls.length, 0); assert_m0.equal(decision.mock.calls.length, 0);
       assert_m0.equal(host.querySelector('[aria-label="Run context"]') === null, true);
       assert_m0.equal(host.querySelector('h2')?.textContent, 'Jordan');
@@ -164,17 +160,13 @@ afterEach_m0(_afterEachFixture1);
     } finally { await act_m0(async () => root.unmount()); host.remove(); }
   });
 
-  it_m0('opens a served review from the header when no log step holds the decision', async () => {
+  it_m0.each([['a review decision', steps], ['a failed step', [{ ...steps[0], entries: [{ id: 'error', kind: 'note' as const, time: '09:10:00', message: 'Browser unavailable', tone: 'danger' as const }] }]]] as const)('renders no header action button for %s', async (_name, shown) => {
     const host = document.createElement('div'); document.body.append(host);
-    const root = createRoot_m0(host); const review = vi.fn();
-    const plain: readonly LogStep_m0[] = [{ id: 'read', title: 'Read pages', time: '09:10:00', entries: [{ id: 'read-note', kind: 'note', time: '09:10:00', message: 'Pages read.' }] }];
+    const root = createRoot_m0(host);
     try {
-      await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, { title: 'OCR', steps: plain, timeline: [], onReview: review }))));
-      const button = [...host.querySelectorAll('button')].find(candidate => candidate.textContent === 'Review'); assert_m0(button);
-      await act_m0(async () => button.click());
-      assert_m0.equal(review.mock.calls.length, 1);
-      await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, { title: 'OCR', steps: plain, timeline: [] }))));
-      assert_m0.equal([...host.querySelectorAll('button')].filter(candidate => candidate.textContent === 'Review').length, 0);
+      await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, { title: 'OCR', steps: shown, timeline: [{ id: 'failed', stepId: 'review', label: 'Failed', state: 'failed', substeps: [] }] }))));
+      const labels = [...host.querySelectorAll('header button')].map(button => button.textContent);
+      for (const label of ['Review', 'Resolve', 'View failure']) assert_m0.equal(labels.includes(label), false, label);
     } finally { await act_m0(async () => root.unmount()); host.remove(); }
   });
 

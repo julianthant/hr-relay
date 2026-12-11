@@ -66,7 +66,7 @@ function readRuns(path: string): RunRecord[] {
 
 function readCheckpoints(path: string) {
   using archive = new DatabaseSync(path, { readOnly: true });
-  return archive.prepare("SELECT payload_json FROM run_checkpoints").all().map(row =>
+  return archive.prepare("SELECT payload_json FROM run_checkpoints ORDER BY id").all().map(row =>
     RunCheckpointRecordSchema.parse(JSON.parse(z.string().parse(row.payload_json))));
 }
 
@@ -146,17 +146,27 @@ it("replaces and removes seed checkpoints while preserving imported checkpoints"
 
   const history = everydayHistory(NOW, binding.profileId);
   writeCopyHistorySeed(local, path, binding, true, checkpointSeed(history, "owned"));
-  const seeded = readCheckpoints(path).find(checkpoint => checkpoint.runId !== imported.runId);
+  const checkpoints = readCheckpoints(path);
+  const seeded = checkpoints.find(checkpoint => checkpoint.runId !== imported.runId && checkpoint.nodeId === "search-person");
+  if (seeded === undefined) throw new Error("test seed checkpoint missing");
+  const runs = readRuns(path);
+  const retained = checkpoints.filter(checkpoint => checkpoint !== seeded);
+  const review = retained.find(checkpoint => checkpoint.runId !== imported.runId);
+  expect(retained).toHaveLength(2);
+  expect(retained).toContainEqual(imported);
+  expect(runs.find(run => run.envelope.runId === review?.runId)).toMatchObject({
+    displayName: "Synthetic Casey", envelope: { workflow: "person-lookup" }, lifecycle: { state: "parked-gate" },
+  });
   expect(seeded).toMatchObject({ workflowId: "person-lookup", output: { value: { reviewed: true } } });
-  expect(readRuns(path).some(run => run.envelope.runId === seeded?.runId)).toBe(true);
+  expect(runs.some(run => run.envelope.runId === seeded.runId)).toBe(true);
 
   writeCopyHistorySeed(local, path, binding, true, checkpointSeed(history, "replacement"));
   const refreshed = readCheckpoints(path);
-  expect(refreshed).toHaveLength(2);
-  expect(refreshed).toContainEqual(imported);
-  expect(refreshed.find(checkpoint => checkpoint.runId === seeded?.runId)?.output.value).toEqual({ reviewed: false });
+  expect(refreshed).toHaveLength(3);
+  expect(refreshed.filter(checkpoint => checkpoint.runId !== seeded.runId || checkpoint.nodeId !== seeded.nodeId)).toEqual(retained);
+  expect(refreshed.find(checkpoint => checkpoint.runId === seeded.runId && checkpoint.nodeId === seeded.nodeId)?.output.value).toEqual({ reviewed: false });
 
   writeCopyHistorySeed(local, path, binding, true, history);
-  expect(readRuns(path).some(run => run.envelope.runId === seeded?.runId)).toBe(true);
-  expect(readCheckpoints(path)).toEqual([imported]);
+  expect(readRuns(path).some(run => run.envelope.runId === seeded.runId)).toBe(true);
+  expect(readCheckpoints(path)).toEqual(retained);
 }, 120_000);
