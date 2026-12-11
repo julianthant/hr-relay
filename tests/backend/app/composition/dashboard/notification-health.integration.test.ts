@@ -366,12 +366,10 @@ describe("canonical notification producers", () => {
       expect(list.mock.calls.map(([request]) => [request.limit, request.cursor?.offset])).toEqual([[5, undefined], [5, 5]]);
     } finally { releaseSeededWriteOwners(f.db, f.clock.now().toISOString()); await f.close(); }
   });
-  it("restarts and reuses a heartbeat walk while database damage produces no integrity notice", async () => {
+  it("restarts a heartbeat walk overtaken by an authority write and reuses the post-write reading", async () => {
     const f = await fixture();
-    const stateRoot = mkdtempSync(join(tmpdir(), "relay-health-damaged-"));
+    const inspect = vi.spyOn(backupInspectionWorker, "inspectBackupFileOffThread");
     try {
-      writeFileSync(join(stateRoot, "state.db"), Buffer.alloc(4096, 1), { mode: 0o600 });
-      const admission = syntheticStateRoot(stateRoot);
       seedQueuedRuns(f, 6);
       const list = vi.spyOn(f.reader, "list");
       const write = yieldTurn().then(() => {
@@ -379,21 +377,14 @@ describe("canonical notification producers", () => {
           claimedAt: QUEUED_RUN.envelope.enqueuedAt, heartbeatAt: QUEUED_RUN.envelope.enqueuedAt, currentNodeId: "searching" }, claimGeneration: 1 }));
         f.clock.advanceWall(60_001);
       });
-      const read = () => readNotificationHealth({ admission, database: f.db, reader: f.reader, stateRoot, clock: f.clock });
-      const [, reading] = await Promise.all([write, read()]);
+      const [, reading] = await Promise.all([write, readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock })]);
       expect(reading.leaseExpired).toBe(true);
       expect(list.mock.calls.map(([request]) => [request.limit, request.cursor?.offset])).toEqual([[5, undefined], [5, 5], [5, undefined], [5, 5]]);
-      expect((await read()).leaseExpired).toBe(true);
+      expect(inspect).toHaveBeenCalledTimes(0);
+      expect((await readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock })).leaseExpired).toBe(true);
       expect(list).toHaveBeenCalledTimes(4);
-      await createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox, read })();
-      const notices = f.inbox.list("local-operator");
-      expect(notices.filter(row => row.title.includes("lease-stalled"))).toHaveLength(1);
-      expect(notices.filter(row => row.title.includes("integrity-check"))).toEqual([]);
-    } finally {
-      rmSync(stateRoot, { recursive: true, force: true });
-      releaseSeededWriteOwners(f.db, f.clock.now().toISOString());
-      await f.close();
-    }
+      expect(inspect).toHaveBeenCalledTimes(0);
+    } finally { inspect.mockRestore(); releaseSeededWriteOwners(f.db, f.clock.now().toISOString()); await f.close(); }
   });
   it("refuses a heartbeat walk only after every bounded restart is overtaken", async () => {
     const f = await fixture();

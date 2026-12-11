@@ -2,7 +2,7 @@ import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js"
 import { dsClip, dsRadius, dsText } from "../../ds/theme/tokens.js";
 import { formatDuration } from "../../lib/date-format.js";
 import { cn } from "../../lib/utils.js";
-import { dsStatusOf, type ProposedStatus } from "../shared/status/status-model.js";
+import { dsStatusOf, type ProposedStatus, type QueueStatus } from "../shared/status/status-model.js";
 import { testInstanceHazardTitle, testInstanceSystems } from "../shared/status/test-instance-hazard.js";
 import {
   isNeedsDuo, isStarting, NEEDS_DUO_LABEL, NEEDS_DUO_MEANING, queueMemberRollup, STARTING_LABEL,
@@ -64,6 +64,7 @@ const PANEL_EXPLANATION: Record<QueueSurfaceWire["panelKind"], string> = {
 const SUBLINE_TONE: Record<ProposedStatus, string> = {
   waiting: "text-ui-info",
   failed: "text-ui-danger",
+  interrupted: "text-[color:var(--ds-status-parked-fg)]",
   parked: "text-[color:var(--ds-status-parked-fg)]",
   running: "text-[color:var(--ds-status-running-fg)]",
   cancelling: "text-[color:var(--ds-status-running-fg)]",
@@ -131,13 +132,15 @@ export type RowView = ReturnType<typeof rowPresentation>;
 export function rowPresentation(surface: QueueSurfaceWire, {
   actions = surface.actions,
   batch,
+  bandStatus,
   membersVisible = false,
 }: {
   actions?: readonly Pick<ActionDescriptorWire, "key">[];
   batch?: QueueBatch;
+  bandStatus?: QueueStatus;
   membersVisible?: boolean;
 } = {}) {
-  const status = dsStatusOf(batch?.status ?? surface.status);
+  const status = dsStatusOf(batch?.status ?? bandStatus ?? surface.status);
   const starting = batch === undefined && isStarting(surface);
   const needsDuo = isNeedsDuo(surface);
   const progress = status === "running" && batch === undefined && surface.surfaceKind !== "operation";
@@ -153,7 +156,7 @@ export function rowPresentation(surface: QueueSurfaceWire, {
       pauseControl: surface.pauseControl,
       interrupt: surface.interrupt,
       cancelledBy: surface.cancelledBy,
-      hideIcon: status !== "running" && status !== "waiting" && status !== "failed",
+      hideIcon: status !== "running" && status !== "waiting" && status !== "failed" && status !== "interrupted",
       label: needsDuo ? NEEDS_DUO_LABEL : starting ? STARTING_LABEL : undefined,
       meaning: needsDuo ? NEEDS_DUO_MEANING : undefined,
     },

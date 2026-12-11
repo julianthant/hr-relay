@@ -24,14 +24,12 @@ export function HeaderChips({
   outcome?: QueueBusinessOutcome;
   surface: QueueSurfaceWire;
   view: Pick<RowView, "badge" | "chips">;
-  /** the bootstrap-calibrated instant every elapsed on this panel measures against */
   nowIso: string;
 }) {
   const { chips, badge } = view;
   return (
     <>
-      {/* A run against a TEST instance can never be mistaken for a real filing,
-          and a rehearsal says so before you read its receipt. */}
+      {}
       {chips.test !== undefined && (
         <span
           title={chips.test.title}
@@ -41,7 +39,7 @@ export function HeaderChips({
         </span>
       )}
       {chips.rehearsal !== undefined && <DryRunMark title={chips.rehearsal.title} />}
-      {/* Missing warning counts imply at least one only for warning-complete rows; other statuses invent no count. */}
+      {}
       {chips.warning !== undefined && (
         <span
           title={chips.warning.title}
@@ -60,7 +58,6 @@ export function HeaderChips({
       />
       {surface.surfaceKind === "operation" && (() => {
         const counts = rollup ?? surface.memberRollup;
-        // A failed person is settled but not finished well: the counter counts only the others.
         const finished = counts.terminal - counts.failed;
         const words = `${finished} of ${counts.total} finished; ${counts.failed} failed`;
         return (
@@ -79,9 +76,7 @@ export function HeaderChips({
   );
 }
 
-/* ── cross-panel routes ──────────────────────────────────────────────────── */
 
-/** Redirects keep one recognizable shape and complete labels across wrapping rows. */
 const linkChip = cn(
   "inline-flex cursor-pointer items-center border",
   dsClip.token,
@@ -143,12 +138,10 @@ export function ParentBackChip({
   );
 }
 
-/** Use served child label, status and route; current-day lookup loses cross-day links. */
 export function LinkedRunChip({ view, onOpen }: { view: ReturnType<typeof linkedRunPresentation>; onOpen: () => void }) {
   return <PanelRedirectChip label={view.link.label} status={view.status} title={view.title} onOpen={onOpen} />;
 }
 
-/** Receipt facts are one served derivation; never infer absent actions or statuses from their text. */
 export function FactChip({ fact, grow }: { fact: { label: string; value: string }; grow: boolean }) {
   return (
     <span
@@ -178,12 +171,13 @@ export function QueueAttemptSelector({ title, surface, item, selectedRunId, onSe
     if (number === undefined) throw new Error(`queue run has no day number: ${runId}`);
     return number;
   };
+  if (attempts.length < 2) return <span title={`Attempt ${dayNumber(surface.runId)}`} className="inline-flex h-6 shrink-0 items-center px-1.5 text-caption text-ui-muted">#{dayNumber(surface.runId)}</span>;
   return <DropdownMenu open={open} onOpenChange={setOpen}>
     <DropdownMenuTrigger asChild><BareButton type="button" aria-label={`Attempts for ${title}`} title={`Attempt ${dayNumber(surface.runId)}`} onClick={event => event.stopPropagation()}
       className={cn("inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-caption text-ui-muted hover:bg-ui-hover hover:text-ui-primary", dsFocus)}>
       #{dayNumber(surface.runId)}<ChevronDown aria-hidden className="size-3" />
     </BareButton></DropdownMenuTrigger>
-    <DropdownMenuContent side="top" aria-label={`Attempts for ${title}`} className="w-56 max-w-[calc(100vw-16px)]" onClick={event => event.stopPropagation()}>
+    <DropdownMenuContent side="bottom" align="start" aria-label={`Attempts for ${title}`} className="w-56 max-w-[calc(100vw-16px)]" onClick={event => event.stopPropagation()}>
       <DropdownMenuRadioGroup value={selectedRunId ?? String(surface.runId)} onValueChange={id => { onSelect(id); setOpen(false); }}>
         {[...attempts].reverse().map(attempt => <DropdownMenuRadioItem key={attempt.runId} value={String(attempt.runId)}>
           <span className="text-caption tabular-nums text-ui-muted">#{dayNumber(attempt.runId)}</span>
@@ -195,9 +189,7 @@ export function QueueAttemptSelector({ title, surface, item, selectedRunId, onSe
   </DropdownMenu>;
 }
 
-/** The badge carries the gate age, so it ticks here and the chips beside it do not. */
 function QueueStatusBadge({ surface, nowIso, ...props }: ComponentPropsWithoutRef<typeof StatusBadge> & { surface: QueueSurfaceWire; nowIso: string }) {
-  /** Share served gate age with accessible naming; updatedAt must not make old gates appear young. */
   const age = useServedView(nowIso, now => queueGateAge(surface, now));
   return <StatusBadge {...props} {...(age === undefined ? {} : { age })} />;
 }
