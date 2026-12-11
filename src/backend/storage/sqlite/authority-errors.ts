@@ -125,7 +125,6 @@ function storedDataFailedValidation(error: unknown): boolean {
     if (failure instanceof AggregateError) return false;
     if ("errcode" in failure) return isSqliteDamage(failure);
     if ("code" in failure && typeof failure.code === "string") {
-      // Some validators wrap a failed SQL read as a record error. Check its cause before using the wrapper.
       if (/^(?:ERR_|E[A-Z0-9]+$)/u.test(failure.code)) return false;
       if (failure.code === "WORKBOOK_STORAGE_CORRUPT") confirmed = true;
     }
