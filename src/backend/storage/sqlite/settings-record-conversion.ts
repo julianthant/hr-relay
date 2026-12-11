@@ -4,7 +4,7 @@ import { PRE_ASSISTANT_FULL_ACCESS_SETTINGS_SCHEMA_HASH, PRE_PANEL_MODE_RETIREME
   PRE_RUNS_NOTIFICATIONS_SETTINGS_SCHEMA_HASH, PRE_SEND_SHORTCUT_SETTINGS_SCHEMA_HASH,
   RETIRED_PANEL_MODE, RetiredPanelModeSchema, SettingsSchemaWithPanelMode } from "../../../models/config/settings-record-conversion.js";
 import { ConfigSnapshotRecordSchema } from "../../../models/config/snapshot.js";
-import { PersonPreferencesSchema, derivePersonPreferencesFingerprint, unclaimedShortcut } from "../../../models/config/person-preferences.js";
+import { PersonPreferencesSchema, ShortcutPreferencesSchema, derivePersonPreferencesFingerprint, unclaimedShortcut } from "../../../models/config/person-preferences.js";
 import { ASSISTANT_SHORTCUT_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
@@ -82,7 +82,7 @@ function audit(input: unknown) {
 }
 
 const StoredShortcutsSchema = z.strictObject({
-  numberMode: z.enum(["runs", "workflows"]),
+  numberMode: ShortcutPreferencesSchema.shape.numberMode,
   bindings: z.record(z.string(), z.array(z.string())),
 });
 

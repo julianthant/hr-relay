@@ -44,26 +44,22 @@ function keepsNativeKey(event: KeyboardEvent): boolean {
     && target.closest('input, textarea, select, button, [contenteditable]:not([contenteditable="false"])') !== null;
 }
 
-function useAssistantShortcut(settingsOpen: boolean, resetPanel: () => void): void {
+function HubShellBody({ onOpenSettings, onOpenTarget, settingsOpen, onLogout, logoutOpen, onLogoutOpenChange, chatsPort, authority, commands, subjectRef, history, historyPending, historyLoading, historyNotice, modelPreference, preferenceChanged, assistantOpened }: HubShellProps & { assistantOpened: boolean; history?: AssistantHistory; historyPending: boolean; historyLoading: boolean; historyNotice: string; modelPreference?: AssistantModelPreferenceView['preference']; preferenceChanged?: (view: AssistantModelPreferenceView) => void }) {
+  const client = useDashboardClient();
+  const panelPosition = useHubPanelPosition(4);
+  const opened = useAssistantOpen();
+  useLogsTop(opened && !settingsOpen);
   const revealed = useContext(FirstScreenRevealedContext);
   const preferences = useShortcutPreferences();
   useEffect(() => {
     const toggle = (event: KeyboardEvent) => {
       if (!revealed || settingsOpen || event.defaultPrevented || event.isComposing || event.repeat || keepsNativeKey(event)) return;
       if (shortcutActionForEvent(event, preferences) !== "assistant") return;
-      event.preventDefault(); resetPanel(); assistantOpen.toggle();
+      event.preventDefault(); panelPosition.reset(); assistantOpen.toggle();
     };
     document.addEventListener("keydown", toggle);
     return () => document.removeEventListener("keydown", toggle);
-  }, [settingsOpen, resetPanel, revealed, preferences]);
-}
-
-function HubShellBody({ onOpenSettings, onOpenTarget, settingsOpen, onLogout, logoutOpen, onLogoutOpenChange, chatsPort, authority, commands, subjectRef, history, historyPending, historyLoading, historyNotice, modelPreference, preferenceChanged, assistantOpened }: HubShellProps & { assistantOpened: boolean; history?: AssistantHistory; historyPending: boolean; historyLoading: boolean; historyNotice: string; modelPreference?: AssistantModelPreferenceView['preference']; preferenceChanged?: (view: AssistantModelPreferenceView) => void }) {
-  const client = useDashboardClient();
-  const panelPosition = useHubPanelPosition(4);
-  const opened = useAssistantOpen();
-  useLogsTop(opened && !settingsOpen);
-  useAssistantShortcut(settingsOpen, panelPosition.reset);
+  }, [settingsOpen, panelPosition, revealed, preferences]);
   const [list, setList] = useState(false);
   const listHeading = useRef<HTMLDivElement>(null);
   const leavingToTrigger = useRef(false);
