@@ -8,10 +8,8 @@ import { QUEUED_RUN, sequentialIdFactory } from "../../../../support/fixtures/ph
 import { createTrustNotifications } from "../../../../../src/backend/app/composition/dashboard/notifications.js";
 import { describe, expect, it, vi } from "vitest";
 import { createNotificationHealthObserver, readNotificationHealth, type NotificationHealthReading } from "../../../../../src/backend/app/composition/dashboard/notification-health.js";
-import * as authorityInspection from "../../../../../src/backend/storage/sqlite/authority-inspection-off-thread.js";
 import * as backupInspection from "../../../../../src/backend/storage/sqlite/backup-inspection.js";
 import { nativeOrdinaryRecordFromRow } from "../../../../../src/backend/storage/sqlite/native-record-row.js";
-import { withReadonlyAuthoritySnapshot } from "../../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import * as backupInspectionWorker from "../../../../../src/backend/storage/sqlite/backup-inspection-worker.js";
 import { parseBackupManifestFile } from "../../../../../src/backend/storage/sqlite/backup-service.js";
 import { AuthorityBackupService, syntheticStateRoot } from "../../../../support/helpers/synthetic-storage-admission.js";
@@ -31,35 +29,24 @@ function storedHealthConcerns(path: string): string[] {
 }
 
 describe("canonical notification producers", () => {
-  it("reports a scratch failure without raising an integrity alert and retries the unchanged store", async () => {
+  it("publishes retained health concerns without inspecting the active authority", async () => {
     const f = await fixture();
-    const inspect = vi.spyOn(authorityInspection, "inspectAuthorityOffThread")
-      .mockRejectedValueOnce(new Error("backup-inspection-scratch-failed"));
+    const inspect = vi.spyOn(backupInspectionWorker, "inspectBackupFileOffThread")
+      .mockRejectedValue(new Error("backup-inspection-scratch-failed"));
     try {
+      const directory = join(f.root, "backups", "authority");
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(join(directory, "corrupt.manifest.json"), "not a manifest");
       const { observer, inbox } = createTrustNotifications({ admission: syntheticStateRoot(f.root), database: f.db, clock: f.clock, ids: sequentialIdFactory("b"), reader: f.reader, stateRoot: f.root });
       await observer.observe();
-      expect(inbox.list("local-operator").filter(row => row.title.includes("integrity-check"))).toEqual([]);
-      expect(storedHealthConcerns(f.path)).not.toContain("integrity-check");
-      expect(observer.status()).toEqual({ state: "failed", code: "NOTIFICATION_OBSERVATION_FAILED", pending: 1 });
-
-      await observer.observe();
-      expect(inspect).toHaveBeenCalledTimes(2);
+      expect(inspect).not.toHaveBeenCalled();
       expect(observer.status()).toEqual({ state: "ready", pending: 0 });
-      expect(storedHealthConcerns(f.path)).not.toContain("integrity-check");
-      expect(f.db.authority.notificationHealth.get("disk-space")?.active).toBe(false);
-    } finally { inspect.mockRestore(); await f.close(); }
-  });
-
-  it("reports an unavailable inspection source without raising an integrity alert", async () => {
-    const f = await fixture();
-    const root = mkdtempSync(join(tmpdir(), "relay-health-verdict-"));
-    try {
-      const { observer, inbox } = createTrustNotifications({ admission: syntheticStateRoot(root), database: f.db, clock: f.clock, ids: sequentialIdFactory("b"), reader: f.reader, stateRoot: root });
-      await observer.observe();
+      expect(f.db.authority.notificationHealth.get("backup")?.active).toBe(true);
+      expect(f.db.authority.notificationHealth.get("wal-growth")?.samples).toHaveLength(1);
+      expect(storedHealthConcerns(f.path)).toEqual(["backup", "disk-space", "lease-stalled", "wal-growth"]);
+      expect(inbox.list("local-operator").filter(row => row.title.includes("backup"))).toHaveLength(1);
       expect(inbox.list("local-operator").filter(row => row.title.includes("integrity-check"))).toEqual([]);
-      expect(storedHealthConcerns(f.path)).not.toContain("integrity-check");
-      expect(observer.status()).toEqual({ state: "failed", code: "NOTIFICATION_OBSERVATION_FAILED", pending: 1 });
-    } finally { rmSync(root, { recursive: true, force: true }); await f.close(); }
+    } finally { inspect.mockRestore(); await f.close(); }
   });
 
   it.each([
@@ -147,7 +134,7 @@ describe("canonical notification producers", () => {
     const f = await fixture();
     try {
       const read = () => readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock });
-      expect((await read()).failedBackups).toHaveLength(0); expect((await read()).integrityFailed).toBe(false);
+      expect((await read()).failedBackups).toHaveLength(0);
       const directory = join(f.root, "backups", "authority"); mkdirSync(directory, { recursive: true });
       const backup = new AuthorityBackupService(f.db.backup, { directory }, f.clock);
       await backup.request({ trigger: "schema-migration", requiredGeneration: f.db.getMeta().authorityGeneration });
@@ -217,48 +204,48 @@ describe("canonical notification producers", () => {
     } finally { await f.close(); }
   });
 
-  it("inspects the store once while its change key is unchanged and again after a write", async () => {
+  it("samples heartbeats once for the same change key and again after a write", async () => {
     const f = await fixture();
-    const inspect = vi.spyOn(authorityInspection, "inspectAuthorityOffThread");
+    const lists = vi.spyOn(f.reader, "list");
     try {
       const read = () => readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock });
       await read();
       await read();
-      expect(inspect).toHaveBeenCalledTimes(1);
+      expect(lists).toHaveBeenCalledTimes(1);
       f.db.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false, occurrence: 0, observedAt: f.clock.now().toISOString(), createdAt: f.clock.now().toISOString(), samples: [] }));
       await read();
-      expect(inspect).toHaveBeenCalledTimes(2);
-    } finally { inspect.mockRestore(); await f.close(); }
+      expect(lists).toHaveBeenCalledTimes(2);
+    } finally { lists.mockRestore(); await f.close(); }
   });
 
-  it("inspects once across idle observations and again after an external commit or a store write", async () => {
+  it("samples heartbeats once across idle observations and again after an external commit or a store write", async () => {
     const f = await fixture();
-    const inspect = vi.spyOn(authorityInspection, "inspectAuthorityOffThread");
+    const lists = vi.spyOn(f.reader, "list");
     const other = new DatabaseSync(f.path);
     try {
       const observe = createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox, read: () => readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock }) });
       await observe();
       f.clock.advanceWall(60_000);
       await observe();
-      expect(inspect).toHaveBeenCalledTimes(1);
+      expect(lists).toHaveBeenCalledTimes(1);
       other.exec("CREATE TABLE external_probe(x); DROP TABLE external_probe");
       f.clock.advanceWall(60_000);
       await observe();
-      expect(inspect).toHaveBeenCalledTimes(2);
+      expect(lists).toHaveBeenCalledTimes(2);
       f.db.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false, occurrence: 0, observedAt: f.clock.now().toISOString(), createdAt: f.clock.now().toISOString(), samples: [] }));
       f.clock.advanceWall(60_000);
       await observe();
-      expect(inspect).toHaveBeenCalledTimes(3);
-    } finally { inspect.mockRestore(); other.close(); await f.close(); }
+      expect(lists).toHaveBeenCalledTimes(3);
+    } finally { lists.mockRestore(); other.close(); await f.close(); }
   });
-  it("inspects again after a peer connection commits right after the observer's own health write", async () => {
+  it("samples heartbeats again after a peer connection commits right after the observer's own health write", async () => {
     const f = await fixture();
-    const inspect = vi.spyOn(authorityInspection, "inspectAuthorityOffThread");
+    const lists = vi.spyOn(f.reader, "list");
     const other = new DatabaseSync(f.path);
     try {
       const observe = createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox, read: () => readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock }) });
       await observe();
-      expect(inspect).toHaveBeenCalledTimes(1);
+      expect(lists).toHaveBeenCalledTimes(1);
       const transaction = f.db.withAuthorityTransaction.bind(f.db);
       let peerCommitted = false;
       const spy = vi.spyOn(f.db, "withAuthorityTransaction").mockImplementation((work: Parameters<typeof transaction>[0]) => {
@@ -269,32 +256,34 @@ describe("canonical notification producers", () => {
       f.clock.advanceWall(60_000);
       await observe();
       expect(peerCommitted).toBe(true);
-      expect(inspect).toHaveBeenCalledTimes(1);
+      expect(lists).toHaveBeenCalledTimes(1);
       spy.mockRestore();
       f.clock.advanceWall(60_000);
       await observe();
-      expect(inspect).toHaveBeenCalledTimes(2);
-    } finally { inspect.mockRestore(); other.close(); await f.close(); }
+      expect(lists).toHaveBeenCalledTimes(2);
+    } finally { lists.mockRestore(); other.close(); await f.close(); }
   });
-  it("inspects again after an owner write lands while backup verification is suspended", async () => {
+  it("samples heartbeats again after an owner write lands while backup verification is suspended", async () => {
     const f = await fixture();
-    const inspect = vi.spyOn(authorityInspection, "inspectAuthorityOffThread");
+    const lists = vi.spyOn(f.reader, "list");
+    const inspections = holdBackupInspections();
     try {
-      const directory = join(f.root, "backups", "authority"); mkdirSync(directory, { recursive: true });
-      writeFileSync(join(directory, "corrupt.manifest.json"), "not a manifest");
+      await withOneBackup(f);
       const read = () => readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock });
       const pending = read();
+      await vi.waitFor(() => expect(inspections.held).toHaveLength(1));
       f.db.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false, occurrence: 0, observedAt: f.clock.now().toISOString(), createdAt: f.clock.now().toISOString(), samples: [] }));
+      inspections.held[0].settle("inspect");
       await pending;
       await read();
-      expect(inspect).toHaveBeenCalledTimes(2);
+      expect(lists).toHaveBeenCalledTimes(2);
       await read();
-      expect(inspect).toHaveBeenCalledTimes(2);
-    } finally { inspect.mockRestore(); await f.close(); }
+      expect(lists).toHaveBeenCalledTimes(2);
+    } finally { inspections.restore(); lists.mockRestore(); await f.close(); }
   });
-  it("inspects again after an owner write lands while inbox publication is suspended", async () => {
+  it("samples heartbeats again after an owner write lands while inbox publication is suspended", async () => {
     const f = await fixture();
-    const inspect = vi.spyOn(authorityInspection, "inspectAuthorityOffThread");
+    const lists = vi.spyOn(f.reader, "list");
     const publish = f.inbox.publish.bind(f.inbox);
     let release: () => void = () => undefined;
     const gate = new Promise<void>(resolve => { release = resolve; });
@@ -312,14 +301,30 @@ describe("canonical notification producers", () => {
       const pending = observe();
       release();
       await pending;
-      expect(inspect).toHaveBeenCalledTimes(1);
+      expect(lists).toHaveBeenCalledTimes(1);
       f.clock.advanceWall(60_000);
       await observe();
-      expect(inspect).toHaveBeenCalledTimes(2);
+      expect(lists).toHaveBeenCalledTimes(2);
       f.clock.advanceWall(60_000);
       await observe();
-      expect(inspect).toHaveBeenCalledTimes(2);
-    } finally { inspect.mockRestore(); await f.close(); }
+      expect(lists).toHaveBeenCalledTimes(2);
+    } finally { lists.mockRestore(); await f.close(); }
+  });
+  it("does not write health after stopping during heartbeat sampling", async () => {
+    const f = await fixture();
+    const controller = new AbortController();
+    const writer = Promise.withResolvers<string>();
+    try {
+      const sampleLogWriterState = () => writer.promise;
+      const read = () => readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, clock: f.clock, reader: f.reader,
+        stateRoot: f.root, signal: controller.signal, sampleLogWriterState });
+      const pass = createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox, signal: controller.signal, read })();
+      controller.abort();
+      writer.resolve("unchanged");
+      await pass;
+      expect(f.db.authority.notificationHealth.get("wal-growth")).toBeUndefined();
+      expect(f.inbox.list("local-operator")).toEqual([]);
+    } finally { await f.close(); }
   });
   it("observes a claimed run's heartbeat expiry strictly after sixty seconds", async () => {
     const f = await fixture();
@@ -334,7 +339,7 @@ describe("canonical notification producers", () => {
   it("persists health thresholds and clear/re-enter without treating absent backups or retired outbox as failures", async () => {
     const f = await fixture();
     try {
-      const reading: NotificationHealthReading = { freeBytes: 2 * 1024 ** 3, walBytes: 256 * 1024 ** 2, integrityFailed: false, failedBackups: [], leaseExpired: false };
+      const reading: NotificationHealthReading = { freeBytes: 2 * 1024 ** 3, walBytes: 256 * 1024 ** 2, failedBackups: [], leaseExpired: false };
       const observe = () => createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox, read: async () => reading })();
       const transaction = vi.spyOn(f.db, "withAuthorityTransaction");
       try {
@@ -344,7 +349,7 @@ describe("canonical notification producers", () => {
       expect(f.inbox.list("local-operator")).toEqual([]);
       f.clock.advanceWall(60_000); reading.walBytes += 1; await observe(); expect(f.inbox.list("local-operator")).toEqual([]);
       f.clock.advanceWall(60_000); reading.walBytes += 1; await observe(); expect(f.inbox.list("local-operator")).toHaveLength(1);
-      f.clock.advanceWall(60_000); reading.freeBytes = 1024 ** 3 - 1; reading.integrityFailed = true; reading.failedBackups = ["failed.manifest.json"]; reading.leaseExpired = true; await observe();
+      f.clock.advanceWall(60_000); reading.freeBytes = 1024 ** 3 - 1; reading.failedBackups = ["failed.manifest.json"]; reading.leaseExpired = true; await observe();
       expect(f.inbox.list("local-operator")).toHaveLength(4);
       expect(f.inbox.list("local-operator").some(row => row.title.includes("integrity-check"))).toBe(false);
       f.clock.advanceWall(60_000); reading.freeBytes = 1024 ** 3; await observe();
@@ -356,8 +361,6 @@ describe("canonical notification producers", () => {
 });
 
 function holdBackupInspections() {
-  const store = vi.spyOn(authorityInspection, "inspectAuthorityOffThread").mockImplementation(async (_admission, path) =>
-    withReadonlyAuthoritySnapshot(path, database => backupInspection.inspectOpenDatabase(database)));
   const held: Array<{ settle(outcome: "inspect" | Error): void; signal: AbortSignal | undefined; path: string }> = [];
   const spy = vi.spyOn(backupInspectionWorker, "inspectAuthorityBackupOffThread").mockImplementation((admission, path, expectedSchemaVersion, options) =>
     new Promise((resolve, reject) => {
@@ -367,7 +370,7 @@ function holdBackupInspections() {
         else resolve(backupInspection.inspectAuthorityBackupReadOnly(admission, path, expectedSchemaVersion));
       } });
     }));
-  return { held, restore: () => { spy.mockRestore(); store.mockRestore(); } };
+  return { held, restore: () => spy.mockRestore() };
 }
 async function withOneBackup(f: Awaited<ReturnType<typeof fixture>>) {
   const directory = join(f.root, "backups", "authority"); mkdirSync(directory, { recursive: true });

@@ -4,7 +4,7 @@ import { runSettlementContext } from "./run-settlement-row.js";
 import { nativeAuditInspection } from "./command-record-row.js";
 import { confirmationPublicationFromRow } from "../../../models/events/confirmed-operation.js";
 import { WriteIntentRecordSchema } from "../../../rules/write-safety/write-safety.js";
-import { validateNotificationPublicationArray } from "./notification-publications.js";
+import { notificationHealthSchemaForVersion, validateNotificationPublicationArray } from "./notification-publications.js";
 import { z } from "zod";
 import { RunCheckpointRecordSchema, checkpointRecordKey, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import { NotificationRecordSchema, type NotificationRecord } from "../../../models/notifications/notifications.js";
@@ -162,10 +162,11 @@ function decodeNativeCheckpoint(row: NativeRow): RunCheckpointRecord {
 }
 
 function decodeNativeOrdinaryRecord(table: Exclude<NativeOrdinaryTable, "run_checkpoints">, row: NativeRow, schemaVersion: number): unknown {
+  const schema = table === "notification_states" ? notificationHealthSchemaForVersion(schemaVersion) : AUTHORITY_RECORD_SCHEMA_REGISTRY[table];
   const record: unknown = table === "run_results"
     ? decodePrivateRecord(AUTHORITY_RECORD_SCHEMA_REGISTRY[table], row.payload_json, "run-result-payload-invalid")
     : table === "command_audits" ? nativeAuditInspection.readPayload(z.string().parse(row.payload_json))
-      : AUTHORITY_RECORD_SCHEMA_REGISTRY[table].parse(JSON.parse(z.string().parse(row.payload_json)));
+      : schema.parse(JSON.parse(z.string().parse(row.payload_json)));
   assertMappedColumns(table, row, record);
   const object = ValueObjectSchema.parse(record);
   const extras: Record<string,string | number | null> = {};
@@ -197,7 +198,7 @@ function decodeNativeOrdinaryRecord(table: Exclude<NativeOrdinaryTable, "run_che
     extras.publication_json = row.publication_json ?? null;
   } else if (table === "notifications") {
     extras.publications_json = z.string().parse(row.publications_json);
-    validateNotificationPublicationArray(record,JSON.parse(extras.publications_json));
+    validateNotificationPublicationArray(record, JSON.parse(extras.publications_json), schemaVersion);
     extras.run_id = NotificationRecordSchema.parse(record).links.find(link => "runId" in link)?.runId ?? null;
   }
   assertExtraColumns(table, row, extras);

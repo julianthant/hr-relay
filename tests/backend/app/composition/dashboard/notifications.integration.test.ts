@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createTrustNotifications, startNotificationPolling } from "../../../../../src/backend/app/composition/dashboard/notifications.js";
 import { sequentialIdFactory } from "../../../../support/fixtures/phase1f-run-fixtures.js";
 import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
-import * as inspection from "../../../../../src/backend/storage/sqlite/authority-inspection-off-thread.js";
+import * as notificationHealth from "../../../../../src/backend/app/composition/dashboard/notification-health.js";
 import * as sources from "../../../../../src/backend/app/composition/dashboard/notification-sources.js";
 import { syntheticStateRoot } from "../../../../support/helpers/synthetic-storage-admission.js";
 import { createDashboardReadHost, type DashboardReadLanes } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
@@ -60,7 +60,7 @@ it.each([
 it("publishes changed sources within one second while health is in flight and skips idle and unrelated ticks", async () => {
   const f = await fixture();
   const inspected = Promise.withResolvers<void>();
-  const health = vi.spyOn(inspection, "inspectAuthorityOffThread").mockImplementation(async () => { await inspected.promise; throw new Error("fixture inspection stopped"); });
+  const health = vi.spyOn(notificationHealth, "readNotificationHealth").mockImplementation(async () => { await inspected.promise; throw new Error("fixture inspection stopped"); });
   const read = vi.spyOn(sources, "readNotificationSources");
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   const { observer } = createTrustNotifications({ admission: syntheticStateRoot(f.root), database: f.db, clock: f.clock,

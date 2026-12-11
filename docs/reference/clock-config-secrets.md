@@ -751,8 +751,10 @@ An early layout containing `workbook_run_versions` at schema 59 or 60 fails nati
 with `authority-native-schema-shape-mismatch`.
 
 Schema 62 deletes stored notification-health rows whose concern is `integrity-check` and
-notifications whose publication event carries that concern. A failed integrity check during a
-session publishes no notice. Startup repair of SQLite damage is unchanged.
+notifications whose publication event carries that concern. Stopped upgrade and backup inspection
+validate the published predecessor records before cleanup. The dashboard health pass skips the
+active database integrity scan. Startup still repairs SQLite damage from the newest verified
+backup without a dashboard notice.
 
 Schema 58 admits the original write intent and confirmation publication IDs on a checkpoint that reuses a committed write. The stopped upgrade preserves existing checkpoint and receipt bytes.
 Before an upgrade from a supported split-log schema, stopped backup sealing verifies the copied log pair against the predecessor authority. Ordinary backup sealing checks the current schema.
