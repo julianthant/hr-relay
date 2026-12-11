@@ -1,19 +1,32 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { it } from "vitest";
-import { runCloseInterleavings } from "../interleaving-harness.js";
+import { runCloseInterleavings, type HoldDependency } from "../interleaving-harness.js";
 import { startServedAssistant, withServedAssistant, type ServedAssistantFixture } from "./served-assistant.js";
 
-it("finishes the served assistant fixture during each setup, readiness and release await", async () => {
+const phases = {
+  setup: ["create profile", "create account transport", "sign in", "account callback", "authorization completion", "compose dashboard"],
+  readiness: ["storage health readiness"],
+  release: ["close dashboard runtime", "close account transport", "close profile"],
+};
+
+it.each(Object.entries(phases))("finishes the served assistant fixture at every %s await", async (_phase, steps) => {
   const originalFetch = globalThis.fetch;
-  await runCloseInterleavings(hold => {
+  await runCloseInterleavings(wrap => {
+    const observed: string[] = [];
+    const hold: HoldDependency = (name, dependency) => {
+      if (!steps.includes(name)) return dependency;
+      observed.push(name);
+      return wrap(name, dependency);
+    };
     let fixture: ServedAssistantFixture | undefined;
     let finish: (() => Promise<void>) | undefined;
-    let heldAtFinish: string[] = [];
+    const heldAtFinish: string[] = [];
     return {
-      open() {
+      async open() {
         finish = startServedAssistant({ hold, body: async opened => { fixture = opened; } });
-        return finish();
+        await finish();
+        assert.deepEqual(observed, steps);
       },
       async close() {
         assert.ok(finish);

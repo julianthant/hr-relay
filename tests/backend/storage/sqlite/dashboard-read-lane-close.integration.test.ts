@@ -8,7 +8,7 @@ import { activityLaneRead } from "../../../../src/backend/app/composition/dashbo
 import { workerExecArgv } from "../../../../src/backend/app/host/backend-entry.js";
 import { closeReadLane, createLaneActivity, readLaneActivity } from "../../../../src/backend/storage/sqlite/dashboard-read-lane-close.js";
 import { createDashboardReadHost } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
-import { laneGate, ReplySchema } from "../../../../src/backend/storage/sqlite/dashboard-read-protocol.js";
+import { laneGate, ReplySchema, type LaneReply } from "../../../../src/backend/storage/sqlite/dashboard-read-protocol.js";
 import { prepareReadLaneStart } from "../../../../src/backend/storage/sqlite/read-lane-admission.js";
 import { workerBootstrapEnvironment } from "../../../../src/models/config/secrets.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
@@ -17,7 +17,6 @@ import { LANE_LOAD_ORDER_ENTRY, LANE_LOAD_ORDER_SUFFIX, LANE_STARTUP_READ_SUFFIX
 import { LANE_READS_ENTRY, laneSleep } from "../../../support/fixtures/backend/dashboard-lane-reads.js";
 import { openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
 import { commitFixtureHealthObservation } from "../../../support/helpers/backend/dashboard-harness.js";
-
 import { runCloseInterleavings } from "../../../support/helpers/interleaving-harness.js";
 
 const cleanups: (() => unknown)[] = [];
@@ -109,9 +108,9 @@ it("keeps the module load visible when close overlaps the load or its checkpoint
     const { GATE_FLAG, GATE_LENGTH, laneIndex, readingAt } = laneGate;
     const gate = new Int32Array(new SharedArrayBuffer(GATE_LENGTH * Int32Array.BYTES_PER_ELEMENT));
     const reader = readingAt(laneIndex("search"));
-    const ready = Promise.withResolvers<void>();
     const exited = Promise.withResolvers<void>();
-    const checkpoint = Promise.withResolvers<unknown>();
+    let ready = false;
+    let checkpoint: LaneReply | undefined;
     let worker: Worker | undefined;
     let closing = false;
     const held: string[] = [];
@@ -121,7 +120,13 @@ it("keeps the module load visible when close overlaps the load or its checkpoint
     const pendingCheckpoint = hold("checkpoint waiting for reader", () => vi.waitFor(() => {
       assert.equal(Atomics.load(gate, GATE_FLAG), 1);
     }, { timeout: 5_000 }));
-    const checkpointReply = hold("checkpoint finished during module load", () => checkpoint.promise);
+    const checkpointReply = hold("checkpoint finished during module load", () => vi.waitFor(() => {
+      assert.ok(checkpoint);
+      return checkpoint;
+    }, { timeout: 5_000 }));
+    const blockedImport = hold("module evaluation blocked", () => vi.waitFor(() => {
+      assert.ok(existsSync(join(barrier, "blocked")));
+    }, { timeout: 5_000 }));
     return {
       async open() {
         mkdirSync(barrier);
@@ -132,10 +137,10 @@ it("keeps the module load visible when close overlaps the load or its checkpoint
         worker.once("exit", () => exited.resolve());
         worker.on("message", (input: unknown) => {
           const reply = ReplySchema.parse(input);
-          if (reply.kind === "ready") ready.resolve();
-          if (reply.kind === "checkpoint" || reply.kind === "checkpoint-failed") checkpoint.resolve(reply);
+          if (reply.kind === "ready") ready = true;
+          if (reply.kind === "checkpoint" || reply.kind === "checkpoint-failed") checkpoint = reply;
         });
-        await ready.promise;
+        await vi.waitFor(() => assert.ok(ready), { timeout: 15_000 });
         await pendingImport();
         if (closing) return;
         Atomics.store(gate, reader, 1);
@@ -144,10 +149,10 @@ it("keeps the module load visible when close overlaps the load or its checkpoint
         if (closing) return;
         Atomics.store(gate, reader, 0);
         Atomics.notify(gate, reader);
-        assert.equal(ReplySchema.parse(await checkpointReply()).kind, "checkpoint");
+        assert.equal((await checkpointReply()).kind, "checkpoint");
         if (closing) return;
         writeFileSync(join(barrier, "release"), "");
-        await vi.waitFor(() => assert.ok(existsSync(join(barrier, "blocked"))), { timeout: 5_000 });
+        await blockedImport();
       },
       async close() {
         closing = true;
