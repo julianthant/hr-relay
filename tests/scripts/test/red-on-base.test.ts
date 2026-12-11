@@ -12,7 +12,8 @@ import { redOnBaseCases } from "../../support/fixtures/red-on-base-cases.js";
 const roots: string[] = [];
 const command = fileURLToPath(new URL("../../../scripts/test/red-on-base.ts", import.meta.url));
 const changedFile = "tests/cases.test.ts";
-const newFile = "tests/new.test.tsx";
+const newFile = "tests/new.test.ts";
+const uncollectedFile = "tests/new.test.tsx";
 
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -61,11 +62,23 @@ describe("red-on-base plan", () => {
         { file: newFile, cases: ["new file"] },
       ],
       excluded: [],
+      uncollected: [],
     };
     expect(planRedOnBase(root, base, head)).toEqual(expected);
     const result = runCommand(root, base, head);
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual(expected);
+  });
+
+  it("lists a changed test file outside every project include as uncollected", () => {
+    const { root, write, commit } = fixture();
+    const base = commit();
+    write(uncollectedFile, redOnBaseCases.newCase);
+    const head = commit();
+
+    expect(planRedOnBase(root, base, head)).toEqual({
+      run: [], excluded: [], uncollected: [{ file: uncollectedFile, reason: "not collected by any Vitest project" }],
+    });
   });
 
   it("reports the CI exclusion reason for each changed excluded file", () => {
@@ -79,7 +92,7 @@ describe("red-on-base plan", () => {
     for (const { file } of excluded) write(file, redOnBaseCases.newCase);
     const head = commit();
 
-    expect(planRedOnBase(root, base, head)).toEqual({ run: [], excluded });
+    expect(planRedOnBase(root, base, head)).toEqual({ run: [], excluded, uncollected: [] });
   });
 
   it("omits deleted tests, unchanged renames, non-test changes and files with no case delta", () => {
@@ -95,7 +108,7 @@ describe("red-on-base plan", () => {
     write(changedFile, `const helper = 1;\n${redOnBaseCases.before}`);
     const head = commit();
 
-    expect(planRedOnBase(root, base, head)).toEqual({ run: [], excluded: [] });
+    expect(planRedOnBase(root, base, head)).toEqual({ run: [], excluded: [], uncollected: [] });
   });
 
   it.each(["base", "head"])("reports the missing %s ref from the command", invalid => {
@@ -124,6 +137,7 @@ describe("red-on-base plan", () => {
         { file: newFile, cases: ["new file"] },
       ],
       excluded: [],
+      uncollected: [],
     });
   });
 
@@ -288,16 +302,14 @@ describe("red-on-base workflow proof", () => {
     expect(result.summary).toContain('"parked": skipped');
   });
 
-  it.each([
-    { pass: true, status: 1, outcome: "passed" },
-    { pass: false, status: 0, outcome: "failed" },
-  ])("grades a TSX case outside the project include (passing=$pass)", ({ pass, status, outcome }) => {
+  it("fails a changed test file that no Vitest project collects and names the reason", () => {
     const repo = workflowFixture();
-    repo.write(newFile, `import { expect, it } from "vitest"; it("tsx case", () => expect(1).toBe(${pass ? 1 : 2}));`);
+    repo.write(uncollectedFile, 'import { expect, it } from "vitest"; it("tsx case", () => expect(1).toBe(2));');
     repo.commit();
     const result = runProof(repo.root);
-    expect(result.status, result.stderr).toBe(status);
-    expect(result.summary).toContain(`"tsx case": ${outcome}`);
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.summary).toContain(`"${uncollectedFile}": not collected by any Vitest project`);
+    expect(result.summary).not.toContain("collect-failed");
   });
 
   it("succeeds with an empty plan", () => {
