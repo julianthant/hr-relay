@@ -28,6 +28,7 @@ import type { PreviewStore } from "./preview-store.js";
 import { createOperatorRunDetail, detailDescriptors } from "./run-detail.js";
 import { PackageVersionSchema, type StartupCleanup } from "./runtime-contracts.js";
 import { composeShellReads } from "./shell-reads.js";
+import { mountPreviewSectionReads } from "./preview-section-reads.js";
 
 const observerUnavailable = (): never => { throw new Error("preview-notification-observer-unavailable"); };
 
@@ -71,6 +72,7 @@ export function mountPreviewReads(app: DashboardApp, store: PreviewStore, cleanu
     preflightReport: preflight.dashboard,
   });
   const hub = createDashboardStreamHub({ projection, clock, notificationList: notifications.streamList,
+    notificationStatus: { read: () => ({ state: "ready", pending: 0 }), onChange: () => () => undefined },
     runPanels: { read: (runId, signal) => readRunPanel(runDetail, runId, signal), describeRefusal: () => { throw new Error("preview-run-panel-refusal-undescribed"); } },
     backfillGaps: { detected: async input => ({ published: false, gap: BackfillGapObservationSchema.parse(input) }) },
   });
@@ -79,6 +81,7 @@ export function mountPreviewReads(app: DashboardApp, store: PreviewStore, cleanu
   app.use("*", (c, next) => { c.set("requestActorId", identity.identify(c.req.raw)); return next(); });
   registerQueueReadRoutes(app, { queue: { day: (day, request) => projection.servedDashboardDay(day, { signal: request.signal }) } });
   registerRunDetailRoutes(app, { runDetail });
+  mountPreviewSectionReads(app, store, { clock, setHash, runDetail });
   registerTrustRoutes(app, { runDetail });
   registerNotificationRoutes(app, { notifications });
   registerShellReadRoutes(app, routes);

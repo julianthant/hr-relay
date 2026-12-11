@@ -1,9 +1,11 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { CURRENT_AUTHORITY_SCHEMA_VERSION, INTEGRITY_CHECK_NOTICE_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
+import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { ActorIdSchema, FingerprintSchema, IsoInstantSchema, NotificationIdSchema, NonNegativeIntSchema } from "../../../rules/identity/ids.js";
 import { NotificationRecordSchema } from "../../../models/notifications/notifications.js";
-import { deriveNotificationDedupeFingerprint, projectNotificationTrigger, NotificationTriggerEventSchema, StorageHealthConcernSchema } from "../../../rules/notifications/notification-triggers.js";
+import { projectNotificationTrigger, NotificationTriggerEventSchema, StorageHealthConcernSchema, StorageHealthStateSchema } from "../../../rules/notifications/notification-triggers.js";
 
 export const NotificationPublicationSchema = z.strictObject({
   sourceId: FingerprintSchema,
@@ -22,24 +24,59 @@ export const NotificationHealthSchema = z.strictObject({
   samples: z.array(z.strictObject({ at: IsoInstantSchema, bytes: NonNegativeIntSchema })).max(3),
   createdAt: IsoInstantSchema,
 });
+const HealthRowSchema = z.strictObject({ id: z.string(), payload_json: z.string(), updated_at: IsoInstantSchema });
 const OwnerRowSchema = z.strictObject({ id: NotificationIdSchema, actor_id: ActorIdSchema, payload_json: z.string(), publications_json: z.string() });
 const PublicationsSchema = z.array(NotificationPublicationSchema);
-function ownerPublications(input: unknown) {
+const RetiredIntegrityEventSchema = z.strictObject({
+  kind: z.literal("storage-degraded"),
+  concern: z.literal("integrity-check"),
+  state: StorageHealthStateSchema,
+  diagnosticFingerprint: FingerprintSchema,
+});
+const PredecessorPublicationsSchema = z.array(NotificationPublicationSchema.extend({
+  event: NotificationTriggerEventSchema.or(RetiredIntegrityEventSchema),
+}));
+const PredecessorHealthSchema = NotificationHealthSchema.extend({ concern: StorageHealthConcernSchema.or(z.literal("integrity-check")) });
+
+export function notificationHealthSchemaForVersion(schemaVersion: number) {
+  return schemaVersion < INTEGRITY_CHECK_NOTICE_SCHEMA_VERSION ? PredecessorHealthSchema : NotificationHealthSchema;
+}
+
+type Publication = z.infer<typeof PredecessorPublicationsSchema>[number];
+
+function publicationsForVersion(schemaVersion: number): z.ZodType<Publication[]> {
+  return schemaVersion < INTEGRITY_CHECK_NOTICE_SCHEMA_VERSION ? PredecessorPublicationsSchema : PublicationsSchema;
+}
+
+function ownerPublications<Record extends Publication>(input: unknown, schema: z.ZodType<Record[]>) {
   const row = OwnerRowSchema.parse(input);
   const owner = NotificationRecordSchema.parse(JSON.parse(row.payload_json));
-  const records = PublicationsSchema.parse(JSON.parse(row.publications_json));
   if (owner.notificationId !== row.id || owner.actorId !== row.actor_id) throw new Error("notification-publication-owner-mismatch");
-  validateNotificationPublicationArray(owner,records);
-  return { row, owner, records };
+  const records = schema.parse(JSON.parse(row.publications_json));
+  assertPublicationIdentities(owner, records);
+  return { row, records };
 }
-export function validateNotificationPublicationArray(ownerInput:unknown,publicationsInput:unknown) {
-  const owner=NotificationRecordSchema.parse(ownerInput);
-  const records=PublicationsSchema.parse(publicationsInput);
+
+export function validateNotificationPublicationArray(ownerInput: unknown, publicationsInput: unknown, schemaVersion: number = CURRENT_AUTHORITY_SCHEMA_VERSION): void {
+  const owner = NotificationRecordSchema.parse(ownerInput);
+  assertPublicationIdentities(owner, publicationsForVersion(schemaVersion).parse(publicationsInput));
+}
+
+function publicationIdentity(event: Publication["event"]) {
+  if (event.kind === "storage-degraded" && event.concern === "integrity-check") {
+    const { kind, concern, diagnosticFingerprint } = event;
+    const identity = canonicalJsonStringify({ kind, concern, diagnosticFingerprint });
+    return { trigger: "storage", channel: "ping", dedupeFingerprint: sha256Hex(`hrauto:notification-dedupe:v1\0${identity}`) };
+  }
+  return projectNotificationTrigger(event);
+}
+
+function assertPublicationIdentities(owner: z.infer<typeof NotificationRecordSchema>, records: readonly Publication[]): void {
   const seen = new Set<string>();
   for (const record of records) {
-    const projection = projectNotificationTrigger(record.event);
+    const projection = publicationIdentity(record.event);
     if (seen.has(record.sourceId) || record.actorId !== owner.actorId || record.notificationId !== owner.notificationId
-      || deriveNotificationDedupeFingerprint(record.event) !== owner.dedupeFingerprint
+      || projection.dedupeFingerprint !== owner.dedupeFingerprint
       || projection.trigger !== owner.trigger || projection.channel !== owner.channel
       || Date.parse(record.createdAt) < Date.parse(owner.createdAt)
       || Date.parse(record.occurredAt) > Date.parse(record.createdAt)
@@ -48,28 +85,26 @@ export function validateNotificationPublicationArray(ownerInput:unknown,publicat
     }
     seen.add(record.sourceId);
   }
-  return records;
 }
+
+function notificationOwners(database: DatabaseSync) {
+  return database.prepare("SELECT id,actor_id,payload_json,publications_json FROM notifications ORDER BY created_at,id");
+}
+
 export function createNotificationMetadataRepositories(deps: {
   database: DatabaseSync;
   mutate<T>(table: "notifications" | "notification_states", work: () => { result: T; changes: number }): T;
 }) {
   const { database } = deps;
-  const list = () => database.prepare("SELECT id,actor_id,payload_json,publications_json FROM notifications ORDER BY created_at,id").all()
-    .flatMap(raw => ownerPublications(raw).records);
-  const health = (raw: unknown) => {
-    const row = z.strictObject({ id: StorageHealthConcernSchema, payload_json: z.string(), updated_at: IsoInstantSchema }).parse(raw);
-    const record = NotificationHealthSchema.parse(JSON.parse(row.payload_json));
-    if (record.concern !== row.id || record.observedAt !== row.updated_at) throw new Error("notification-health-identity-mismatch");
-    return record;
-  };
+  const list = () => notificationOwners(database).all()
+    .flatMap(raw => ownerPublications(raw, PublicationsSchema).records);
   return {
     notificationPublications: Object.freeze({
       get(id: string) { const sourceId = FingerprintSchema.parse(id); return list().find(record => record.sourceId === sourceId); },
       list,
       latest(id: string) {
         const row = database.prepare("SELECT id,actor_id,payload_json,publications_json FROM notifications WHERE id=?").get(NotificationIdSchema.parse(id));
-        return row === undefined ? undefined : ownerPublications(row).records.filter(record => !record.adopted).at(-1);
+        return row === undefined ? undefined : ownerPublications(row, PublicationsSchema).records.filter(record => !record.adopted).at(-1);
       },
       create(input: unknown) { return deps.mutate("notifications", () => {
         const record = NotificationPublicationSchema.parse(input);
@@ -80,16 +115,16 @@ export function createNotificationMetadataRepositories(deps: {
         }
         const raw = database.prepare("SELECT id,actor_id,payload_json,publications_json FROM notifications WHERE id=?").get(record.notificationId);
         if (raw === undefined) throw new Error("notification-publication-owner-missing");
-        const { row, records } = ownerPublications(raw);
+        const { row, records } = ownerPublications(raw, PublicationsSchema);
         const next = canonicalJsonStringify([...records, record]);
-        ownerPublications({ ...row, publications_json: next });
+        ownerPublications({ ...row, publications_json: next }, PublicationsSchema);
         const changes = Number(database.prepare("UPDATE notifications SET publications_json=? WHERE id=? AND publications_json=?").run(next, row.id, row.publications_json).changes);
         if (changes !== 1) throw new Error("notification-publication-version-conflict");
         return { result: record, changes };
       }); },
     }),
     notificationHealth: Object.freeze({
-      get(concern: string) { const row = database.prepare("SELECT * FROM notification_states WHERE id=?").get(StorageHealthConcernSchema.parse(concern)); return row === undefined ? undefined : health(row); },
+      get(concern: string) { const row = database.prepare("SELECT * FROM notification_states WHERE id=?").get(StorageHealthConcernSchema.parse(concern)); return row === undefined ? undefined : healthFromRow(row, NotificationHealthSchema); },
       put(input: unknown) { return deps.mutate("notification_states", () => {
         const record = NotificationHealthSchema.parse(input);
         database.prepare("INSERT INTO notification_states(id,payload_json,updated_at) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET payload_json=excluded.payload_json,updated_at=excluded.updated_at")
@@ -100,14 +135,23 @@ export function createNotificationMetadataRepositories(deps: {
   };
 }
 
-export function validateNotificationMetadata(database: DatabaseSync): void {
+function healthFromRow<Record extends { concern: string; observedAt: string }>(input: unknown, schema: z.ZodType<Record>): Record {
+  const row = HealthRowSchema.parse(input);
+  const record = schema.parse(JSON.parse(row.payload_json));
+  if (record.concern !== row.id || record.observedAt !== row.updated_at) throw new Error("notification-health-identity-mismatch");
+  return record;
+}
+
+export function validateNotificationMetadata(database: DatabaseSync, schemaVersion: number = CURRENT_AUTHORITY_SCHEMA_VERSION): void {
   const seen = new Set<string>();
-  const repositories = createNotificationMetadataRepositories({ database, mutate: () => { throw new Error("read-only notification admission"); } });
-  for (const record of repositories.notificationPublications.list()) {
-    if (seen.has(record.sourceId)) throw new Error("notification-publication-source-conflict");
-    seen.add(record.sourceId);
+  const publications = publicationsForVersion(schemaVersion);
+  for (const raw of notificationOwners(database).iterate()) {
+    for (const record of ownerPublications(raw, publications).records) {
+      if (seen.has(record.sourceId)) throw new Error("notification-publication-source-conflict");
+      seen.add(record.sourceId);
+    }
   }
-  for (const raw of database.prepare("SELECT id FROM notification_states").all()) {
-    repositories.notificationHealth.get(z.strictObject({ id: z.string() }).parse(raw).id);
+  for (const raw of database.prepare("SELECT * FROM notification_states").iterate()) {
+    healthFromRow(raw, notificationHealthSchemaForVersion(schemaVersion));
   }
 }
