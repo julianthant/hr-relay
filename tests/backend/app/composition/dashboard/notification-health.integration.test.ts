@@ -11,7 +11,6 @@ import { describe, expect, it, vi } from "vitest";
 import { createNotificationHealthObserver, readNotificationHealth, type NotificationHealthReading } from "../../../../../src/backend/app/composition/dashboard/notification-health.js";
 import { nativeOrdinaryRecordFromRow } from "../../../../../src/backend/storage/sqlite/native-record-row.js";
 import * as backupInspectionWorker from "../../../../../src/backend/storage/sqlite/backup-inspection-worker.js";
-import * as backupService from "../../../../../src/backend/storage/sqlite/backup-service.js";
 import { AuthorityBackupService, syntheticStateRoot } from "../../../../support/helpers/synthetic-storage-admission.js";
 import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { createNotificationCompositionTestWorld } from "../../../../support/helpers/backend/notification-composition-world.js";
@@ -148,24 +147,22 @@ describe("canonical notification producers", () => {
     } finally { rmSync(damagedRoot, { recursive: true, force: true }); await f.close(); }
   });
 
-  it("checks sealed backup membership without launching content verification on either health pass", async () => {
+  it("checks sealed backup membership with zero inspection workers even when the recorded checksum changes", async () => {
     const f = await fixture();
     try {
-      const { directory } = await withOneBackup(f);
+      const { directory, manifest, manifestPath } = await withOneBackup(f);
       const files = readdirSync(directory);
-      const verify = vi.spyOn(backupService, "verifyBackupManifestOffThread");
       const inspect = vi.spyOn(backupInspectionWorker, "inspectAuthorityBackupOffThread");
       try {
         const read = () => readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock });
         expect((await read()).failedBackups).toEqual([]);
-        expect(verify).toHaveBeenCalledTimes(0);
         expect(inspect).toHaveBeenCalledTimes(0);
+        writeFileSync(manifestPath, JSON.stringify({ ...manifest, sha256: "0".repeat(64) }));
         f.clock.advanceWall(60_000);
         expect((await read()).failedBackups).toEqual([]);
-        expect(verify).toHaveBeenCalledTimes(0);
         expect(inspect).toHaveBeenCalledTimes(0);
         expect(readdirSync(directory)).toEqual(files);
-      } finally { verify.mockRestore(); inspect.mockRestore(); }
+      } finally { inspect.mockRestore(); }
     } finally { await f.close(); }
   });
 
