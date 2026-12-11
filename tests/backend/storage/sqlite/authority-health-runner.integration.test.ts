@@ -220,7 +220,7 @@ describe("live readiness with an attached owner", () => {
 
   it("ends a failed or aborted worker and serves the next pass from a fresh one", async () => {
     const f = await fixture();
-    let ownerImageCause = "none";
+    let ownerImageCause: string;
     const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, {
       writeCommittedImage(...args) {
         try { return f.database.backup.writeCommittedImage(...args); } catch (error) {
