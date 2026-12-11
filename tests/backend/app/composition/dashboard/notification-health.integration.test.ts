@@ -342,13 +342,36 @@ describe("canonical notification producers", () => {
       expect(list.mock.calls.map(([request]) => [request.limit, request.cursor?.offset])).toEqual([[5, undefined], [5, 5]]);
     } finally { releaseSeededWriteOwners(f.db, f.clock.now().toISOString()); await f.close(); }
   });
-  it("refuses a heartbeat walk overtaken by an authority write and reads afresh on retry", async () => {
+  it("restarts a heartbeat walk overtaken by an authority write and reads the post-write store", async () => {
     const f = await fixture();
     try {
       seedQueuedRuns(f, 6);
+      const list = vi.spyOn(f.reader, "list");
+      const write = yieldTurn().then(() => {
+        seedRun(f, RunRecordSchema.parse({ ...QUEUED_RUN, lifecycle: { state: "running", workerId: "person-lookup-worker-1",
+          claimedAt: QUEUED_RUN.envelope.enqueuedAt, heartbeatAt: QUEUED_RUN.envelope.enqueuedAt, currentNodeId: "searching" }, claimGeneration: 1 }));
+        f.clock.advanceWall(60_001);
+      });
+      const [, reading] = await Promise.all([write, readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock })]);
+      expect(reading.leaseExpired).toBe(true);
+      expect(list.mock.calls.map(([request]) => [request.limit, request.cursor?.offset])).toEqual([[5, undefined], [5, 5], [5, undefined], [5, 5]]);
+    } finally { releaseSeededWriteOwners(f.db, f.clock.now().toISOString()); await f.close(); }
+  });
+  it("refuses a heartbeat walk only after every bounded restart is overtaken", async () => {
+    const f = await fixture();
+    try {
+      seedQueuedRuns(f, 6);
+      let seed = 7;
+      const list = f.reader.list.bind(f.reader);
+      const spy = vi.spyOn(f.reader, "list").mockImplementation(request => {
+        const page = list(request);
+        if (request.cursor === undefined) seedRun(f, runRecordOf({ seed: seed++ }));
+        return page;
+      });
       const read = () => readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock });
-      const write = yieldTurn().then(() => seedRun(f, runRecordOf({ seed: 7 })));
-      await Promise.all([write, expect(read()).rejects.toThrow("canonical run list refused: cursor-stale")]);
+      await expect(read()).rejects.toThrow("canonical run list refused: cursor-stale");
+      expect(spy.mock.calls.filter(([request]) => request.cursor === undefined)).toHaveLength(3);
+      spy.mockRestore();
       expect((await read()).leaseExpired).toBe(false);
     } finally { await f.close(); }
   });
