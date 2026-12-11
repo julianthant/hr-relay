@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { chromium, type Browser } from "playwright";
 import { afterAll, beforeAll, it } from "vitest";
 import { BrowserLandingStallError, BrowserLoginError, DuoTerminalRefusalError } from "../../../../src/backend/systems/browser-shared/login-contract.js";
 import { waitForAuthenticatedLanding } from "../../../../src/backend/systems/browser-shared/ucsd-sso.js";
+import { WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
+import { manualClock } from "../../../../src/rules/time/clock.js";
+import { DUO_LOAD_CASES, DUO_LOAD_SCRIPT, DUO_LOAD_SENTINEL } from "../../../support/fixtures/backend/duo-prompt-load.js";
 import { createSystemSessionTestWorld } from "../../../support/helpers/backend/system-session-world.js";
+import { createBrowserSessionFactoryFixtures, ucpathSessionFactoryInput } from "../../../support/helpers/browser/session-factory-fixtures.js";
+import { fixtureDuoCeremonyGate } from "../../../support/helpers/duo-ceremony-fixtures.js";
 
 const { contextFor, CONFIG } = createSystemSessionTestWorld();
 const DUO = "https://fixture.duosecurity.com/frame/v4/auth/prompt";
@@ -14,6 +21,9 @@ const OPTIONS = `<a href="#" onclick="document.getElementById('methods').hidden=
   + `<div id="methods" hidden><button onclick="location.href='${APP}'">Duo Push</button></div>`;
 const SECURITY_KEY = `<h1>Use your security key</h1>${OPTIONS}`;
 const PUSH_SENT = `<h1>Use your security key</h1><p>Sent a request to your device</p>${OPTIONS}`;
+const clock = manualClock(new Date("2026-10-17T09:00:00Z"));
+const worker = createBrowserSessionFactoryFixtures(clock, "00000000-0000-4000-8000-000000000001",
+  { schedule: () => ({ cancel: () => undefined }) });
 
 let browser: Browser;
 beforeAll(async () => { browser = await chromium.launch({ channel: "chromium", headless: true }); });
@@ -115,4 +125,52 @@ it.each([
     assert.ok(screen instanceof Error && screen.name === "DuoLandingScreen");
     assert.equal(screen.message, `Duo screen: screen: ${expected}`);
   } finally { await run.close(); }
+});
+
+it.each(DUO_LOAD_CASES)("keeps only safe Duo load evidence from a $kind before the landing wait", async ({ body, status, expected }) => {
+  const browserContext = await browser.newContext();
+  const input = { ...ucpathSessionFactoryInput(clock), workflowId: WorkflowIdSchema.parse("emergency-contact-member") };
+  const gate = await fixtureDuoCeremonyGate("ucpath", input.workerId, clock);
+  let ceremonies = 0;
+  try {
+    await browserContext.route("**/*", route => {
+      if (route.request().url() === DUO_LOAD_SCRIPT) {
+        return status === 0 ? route.abort("connectionfailed") : route.fulfill({ status, body: DUO_LOAD_SENTINEL });
+      }
+      return route.request().url() === DUO ? route.fulfill({ contentType: "text/html", body }) : route.abort();
+    });
+    await worker.withTempRuntime(async ({ config, root }) => {
+      const harness = { ...worker.fakeLauncher(), launcher: {
+        launch: async (launch: { profileDirectory: string }) => {
+          mkdirSync(launch.profileDirectory, { recursive: true, mode: 0o700 });
+          return browserContext;
+        },
+      } };
+      const binding = worker.recordingBindings().ucpath;
+      assert.ok(binding);
+      const resource = await worker.factoryFor({ ...config, paths: { ...config.paths, browserProfileRoot: join(root, "profiles") } },
+        harness, { ucpath: { ...binding, login: async context => {
+          await context.duoCeremony.withCeremony(async token => {
+            ceremonies += 1;
+            await context.page.goto(DUO, { waitUntil: "load" });
+            await waitForAuthenticatedLanding("ucpath", context, token, url => url === APP, 3_000);
+          });
+          return "logged-in";
+        } } }).open({ ...input, duoCeremony: gate });
+      try {
+        await assert.rejects(resource.authentication.authenticate("ucpath", {}), (error: unknown) => {
+          assert.ok(error instanceof BrowserLandingStallError);
+          assert.equal(error.code, "DUO_PROMPT_STALLED");
+          assert.ok(error.cause instanceof Error);
+          assert.equal(error.cause.message, expected);
+          assert.equal(error.cause.stack?.includes(DUO_LOAD_SENTINEL), false);
+          assert.ok(error.cause.cause instanceof Error);
+          assert.equal(error.cause.cause.message, "Duo screen: screen: unrecognized | Secured by Duo");
+          assert.ok(error.cause.cause.cause instanceof Error);
+          return true;
+        });
+        assert.equal(ceremonies, 1);
+      } finally { await resource.close({ reason: "worker-stop" }); }
+    });
+  } finally { gate.dispose(); await browserContext.close(); }
 });
