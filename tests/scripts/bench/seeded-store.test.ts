@@ -1,8 +1,14 @@
-import { expect, it } from "vitest";
+import { existsSync, rmSync } from "node:fs";
+import { expect, it, vi } from "vitest";
 import { planCopySeed } from "../../../scripts/profiles/seed-copy.js";
-import { CHECKPOINT_SIGNIN_FLAG, seededRunRows, seededStoreBuilderArgs, timelineCanPad } from "../../../scripts/bench/seeded-store.js";
+import { CHECKPOINT_SIGNIN_FLAG, seededRunRows, seededStoreBuilderArgs, timelineCanPad, withSeededStore } from "../../../scripts/bench/seeded-store.js";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../../src/backend/app/registries/workflow-registry.js";
 import { COPY_HISTORY_SEED_BUILD } from "../../../src/backend/storage/sqlite/isolated-history-store.js";
+
+vi.mock("node:child_process", async importOriginal => ({
+  ...await importOriginal<typeof import("node:child_process")>(),
+  execFileSync: vi.fn(),
+}));
 
 it.each([
   [[{ t: "span.started", kind: "task" }], 14, false],
@@ -53,4 +59,17 @@ it("asks the builder for the checkpoint sign-in only when the checkpoint request
   expect(shared).not.toContain(CHECKPOINT_SIGNIN_FLAG);
   expect(seededStoreBuilderArgs("/tmp/relay-bench-seeded-abc", size, { signin: true }).at(-1)).toBe(CHECKPOINT_SIGNIN_FLAG);
   expect(seededStoreBuilderArgs("/tmp/relay-bench-seeded-abc", size, { checkout: "/checkout" })[2]).toBe("/checkout/scripts/bench/seeded-store.ts");
+});
+
+it.each([false, true])("preserves a failing seed only when closure is unproved (%s)", async retain => {
+  let directory: string | undefined;
+  try {
+    await expect(withSeededStore({ runs: 12, pausedRuns: 2, timelineEntries: 8, notifications: 5 }, (workspace, retainStore) => {
+      directory = workspace;
+      if (retain) retainStore();
+      return Promise.reject(new Error("launch-failed"));
+    })).rejects.toThrow("launch-failed");
+    expect(directory).toBeDefined();
+    expect(existsSync(directory ?? "")).toBe(retain);
+  } finally { if (directory !== undefined) rmSync(directory, { recursive: true, force: true }); }
 });
