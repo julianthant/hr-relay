@@ -2,15 +2,26 @@ import type { Clock } from "../../../../rules/time/clock.js";
 import type { Fingerprint } from "../../../../rules/identity/ids.js";
 import { READABLE_WORKFLOW_MODULES, readPendingImplBindings } from "../../registries/workflow-registry.js";
 import { buildUiTaskLinks } from "../../../systems/ui-task-links.js";
-import { EXPLORER_SOURCE_ROOT, readScenarioSources, registerExplorerCatalog, type ExplorerModuleView, type ExplorerQueryDeps } from "../../../runs/queries/explorer.js";
+import { EXPLORER_SOURCE_ROOT, readScenarioSources, registerExplorerCatalog, type ExplorerCatalog, type ExplorerModuleView,
+  type ExplorerQueryDeps } from "../../../runs/queries/explorer.js";
 import type { ExplorerRouteDeps } from "../../../transports/http/routes/explorer-types.js";
+import { yieldToTimersAndRequests } from "./startup-turn.js";
 
 const registered = new Map<Fingerprint, ExplorerRouteDeps>();
 
-function catalogOnFirstRead(build: () => ExplorerQueryDeps): ExplorerQueryDeps {
-  let catalog: ExplorerQueryDeps | undefined;
-  const read = () => catalog ??= build();
-  return Object.freeze({ get body() { return read().body; }, get etag() { return read().etag; } });
+function catalogOnFirstRead(build: () => Promise<ExplorerCatalog>): ExplorerQueryDeps {
+  let built: ExplorerCatalog | undefined;
+  let building: Promise<ExplorerCatalog> | undefined;
+  return Object.freeze({ read: async () => {
+    if (built !== undefined) return built;
+    const current = building ??= build();
+    try {
+      built = await current;
+      return built;
+    } finally {
+      if (building === current) building = undefined;
+    }
+  } });
 }
 
 export function composeExplorer(input: { clock: Clock; descriptorSetHash: Fingerprint },
@@ -20,7 +31,7 @@ export function composeExplorer(input: { clock: Clock; descriptorSetHash: Finger
   if (retained !== undefined) return retained;
   const deps = Object.freeze({ explorer: catalogOnFirstRead(() => registerExplorerCatalog({ ...input, modules,
     pendingImplBindings: readPendingImplBindings(EXPLORER_SOURCE_ROOT), uiTaskLinks: buildUiTaskLinks(),
-    listScenarioSources: () => readScenarioSources(EXPLORER_SOURCE_ROOT) })) });
+    listScenarioSources: () => readScenarioSources(EXPLORER_SOURCE_ROOT) }, yieldToTimersAndRequests)) });
   if (processCatalog) registered.set(input.descriptorSetHash, deps);
   return deps;
 }

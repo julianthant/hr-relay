@@ -908,6 +908,9 @@ the bytes again before publication. Changed content, identity, permissions or an
 
 Startup owns automatic same-person repair before ordinary admission, providers or HTTP. It selects the newest verified supported backup that preserves current write fences, attempts, evidence, deletion tombstones and generated-file publication records. It refuses when current critical evidence or immutable identity cannot be inspected, or when a backup would weaken it; it never unions databases. Current runtime roots must match the admitted person.
 
+For backups from schema 57 onward, restore and interrupted replay install the verified timeline
+and dashboard databases. The next stopped upgrade uses that pair to take its own verified backup.
+
 The private `authority-restore-evidence.ts` validates the external control `journal.json` restore
 record (schema 3). The journal binds source, stage, quarantine and manifest bytes, the current
 canonical credential head, retained files and browser membership. `authority-restore-lease.ts`
@@ -1006,8 +1009,12 @@ Delegation join spans use the matching step facts written under that claim. Othe
 after the refresh stay flagged. The next run end must match the next retained settlement,
 including its worker and failure, and a run end without a claim needs the applied cancellation
 audit. Start readiness reads refresh evidence only when a native event follows a terminal
-span. On the live path, the worker reads the writer's private image and eligible preserved copies
-without copying them again. It authenticates the file and directory identity and keeps the
+span. On macOS and Linux the writer's image comes from a SQLite online backup that verifies the
+device and inode of the main database, WAL and shared-memory descriptors used by the pinned read.
+The custody check allows peer writes and checkpoints to change WAL size and timestamps.
+Windows uses the independent, descriptor-verified file copy. On the live path the worker
+reads the resulting private image and eligible preserved
+copies without copying them again. It authenticates the file and directory identity and keeps the
 independent copy path for a preserved database with a nonempty WAL. The main process checks
 live source custody and releases the images after the worker settles. The worker matches the current image against a verified byte digest
 from the writer or the last accepted readiness inspection. For changed images it compares content

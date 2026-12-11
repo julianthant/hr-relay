@@ -379,7 +379,7 @@ it("drains two subscribed tabs before revocation and refuses subscription reconn
   const profileFactory = vi.spyOn(profileStorage, "composeProfileRuntime").mockImplementation(input => {
     const profile = composeProfile(input);
     return { ...profile, storage: { ...profile.storage,
-      selectedContext(token) { context = profile.storage.selectedContext(token); return context; },
+      selectedContext(token) { context = profile.storage.selectedContext(token); return context; }, async prepareSelectedContext(token) { context = await profile.storage.prepareSelectedContext(token); return context; },
       session: { ...profile.storage.session, logOut(token, request) {
         assert.ok(context);
         const { stateRoot, profileBinding } = context.admission;
@@ -646,7 +646,7 @@ for (const fault of ["prior-custody", "transport-cancellation"] as const) it(`dr
   vi.spyOn(profileStorage, "composeProfileRuntime").mockImplementation(input => {
     profile = actualProfile(input);
     return { ...profile,
-      storage: { ...profile.storage, selectedContext(value) { token = value; context = profile.storage.selectedContext(value); return context; } },
+      storage: { ...profile.storage, selectedContext(value) { token = value; context = profile.storage.selectedContext(value); return context; }, async prepareSelectedContext(value) { token = value; context = await profile.storage.prepareSelectedContext(value); return context; } },
       logout: { ...profile.logout,
         async awaitClosurePreparation(id) { await profile.logout.awaitClosurePreparation(id); preparations++; },
         async close() { finalCloses++; await profile.logout.close(); },
@@ -718,7 +718,7 @@ it("revokes retained selected producers before a genuine in-flight public transp
   let context: ReturnType<ReturnType<typeof actualProfile>["storage"]["selectedContext"]> | undefined, token: string | undefined;
   vi.spyOn(profileStorage, "composeProfileRuntime").mockImplementation(input => {
     const actual = actualProfile(input); profile = actual;
-    return { ...actual, storage: { ...actual.storage, selectedContext(value) { token = value; context = actual.storage.selectedContext(value); return context; } } };
+    return { ...actual, storage: { ...actual.storage, selectedContext(value) { token = value; context = actual.storage.selectedContext(value); return context; }, async prepareSelectedContext(value) { token = value; context = await actual.storage.prepareSelectedContext(value); return context; } } };
   });
   vi.spyOn(httpServer, "startDashboardHttpServer").mockImplementation(async input => {
     input.app.get("/held-public-revocation", async c => {

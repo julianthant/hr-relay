@@ -1,4 +1,3 @@
-/** Run panel fixtures for the state gallery: decisions the log fixtures do not hold, capture images and OCR review cards. Browser-safe. */
 import { projectDecision, type ServedOption } from "../../../../src/backend/runs/decisions/project-decision.js";
 import { RunDecisionWireSchema, type CandidateTableWire, type RunDecisionType } from "../../../../src/models/dashboard/run-decision.js";
 import type { LogDecision } from "../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
@@ -23,14 +22,12 @@ const PEOPLE: CandidateTableWire = {
 const decision = (title: string, state: LogDecision["state"], served: LogDecision["served"], message?: string): LogDecision =>
   ({ title, state, ...(message === undefined ? {} : { message }), footer: "Alex Morgan · DEMO-1042", ...(served === undefined ? {} : { served }) });
 
-/** The decision example a log fixture already holds, by id. */
 export function exampleDecision(id: string): LogDecision {
   const entry = logDecisionExamples.find(example => example.id === id)?.entry;
   if (entry?.kind !== "decision") throw new Error(`log decision example ${id} is missing`);
   return entry.decision;
 }
 
-/** One decision per served decision type; the existing examples stand for the types they already show. */
 export const RUN_DECISIONS: Readonly<Record<RunDecisionType, LogDecision>> = {
   "identity-mismatch": exampleDecision("review-identity"),
   "pick-person": exampleDecision("review-candidates"),
@@ -54,27 +51,24 @@ export const RUN_DECISIONS: Readonly<Record<RunDecisionType, LogDecision>> = {
     { id: "reopen-browser", label: "Reopen browser", send: { via: "command", family: "worker-browser", type: "reopen-browser" } },
   ] }), "UCPath signed this browser out."),
   paused: decision("Run paused", "held", projectDecision("paused", [rowAction("resume", "resume"), rowAction("cancel-run", "cancel")])),
-  stalled: decision("Run not responding", "held", projectDecision("stalled", [rowAction("rerun", "rerun"), rowAction("cancel-run", "cancel")]),
+  stalled: decision("Run interrupted", "held", projectDecision("stalled", [rowAction("rerun", "rerun"), rowAction("cancel-run", "cancel")]),
     "No step has finished in 10 minutes."),
   refused: decision("Request refused", "failed", RunDecisionWireSchema.parse({ type: "refused", title: "Request refused", options: [] }),
     "The run changed before Relay could send this. Reload and try again."),
   cancelling: decision("Cancelling", "recorded", projectDecision("cancelling", []), "Relay stops after the current step."),
 };
 
-/** A run decision entry as the last step of a run that reached it. */
 export function decisionSteps(entryId: string, value: LogDecision): readonly LogStep[] {
   const entry: LogEntry = { id: entryId, kind: "decision", time: "09:32:39", decision: value };
   return [...separationLogs.slice(0, 6), { id: "run-decision", time: "09:32:39", title: "Run decision", header: false, entries: [entry] }];
 }
 
-/** The steps and timeline a log fixture scenario already pairs with its decision. */
 export function exampleScenario(id: string) {
   const scenario = decisionScenarios.find(candidate => candidate.id === id);
   if (scenario === undefined) throw new Error(`log decision scenario ${id} is missing`);
   return scenario;
 }
 
-/** A capture image the gallery can decode: an SVG at the stated size. */
 export function captureImage(width: number, height: number, label: string): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${String(width)}" height="${String(height)}"><rect width="100%" height="100%" fill="#eef1f6"/><rect x="24" y="24" width="${String(width - 48)}" height="56" fill="#cdd5e3"/><text x="40" y="60" font-family="sans-serif" font-size="20" fill="#273244">${label}</text></svg>`;
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
@@ -117,5 +111,4 @@ const inlineEntry = (entry: LogEntry): LogEntry => {
   return { ...entry, screenshots: entry.screenshots.map(inlined) };
 };
 
-/** Log fixtures point at images the dashboard serves; the gallery serves none, so each capture becomes an image of its own size. */
 export const withInlineCaptures = (steps: readonly LogStep[]): readonly LogStep[] => steps.map(step => ({ ...step, entries: step.entries.map(inlineEntry) }));

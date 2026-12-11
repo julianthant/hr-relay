@@ -231,8 +231,8 @@ export class QueuePublications {
     this.#rows.clear();
   }
 
-  rebaseline(): LiveRunFacts {
-    this.#index = new PublicationRunIndex(listCanonicalRuns(this.#deps.reader, "live"));
+  rebaseline(runs?: readonly RunRecord[]): LiveRunFacts {
+    this.#index = new PublicationRunIndex(runs ?? listCanonicalRuns(this.#deps.reader, "live"));
     return this.#index.facts();
   }
 

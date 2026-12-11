@@ -18,9 +18,7 @@ reject any attempt to launch a workflow worker.
 
 For a series, take one snapshot during the Development copy custody window. This lets you
 release the stopped source before taking measurements. Use the same snapshot for each command
-and keep the directory private. Remove it after the commands have closed. The launcher removes
-its working clone after clean closure, even when a timing limit is missed. It keeps and names
-any clone whose shutdown could not be verified.
+and keep the directory private.
 
 ```sh
 export RELAY_DISPOSABLE_PROFILE_WORKSPACE="$(node --import tsx scripts/bench/profile-clone.ts development --snapshot)"
@@ -28,6 +26,19 @@ export RELAY_DISPOSABLE_PROFILE_WORKSPACE="$(node --import tsx scripts/bench/pro
 
 Start with an unset `RELAY_DISPOSABLE_PROFILE_WORKSPACE` when taking a snapshot. Omit the export
 when measuring directly from a stopped copy under your custody.
+
+The benchmark session releases its snapshot after every command in the series has closed.
+
+```sh
+node --import tsx scripts/bench/profile-clone.ts --release "$RELAY_DISPOSABLE_PROFILE_WORKSPACE"
+unset RELAY_DISPOSABLE_PROFILE_WORKSPACE
+```
+
+The launcher removes its working clone after closure, even when a timing limit is missed.
+Starting a run or taking a snapshot also reclaims working clones whose owners have died.
+The launcher reports paths with missing or unreadable ownership records for inspection. If
+shutdown cannot be verified, it keeps the clone and prints its release command. Verify closure
+before running that command.
 
 ## Seeded store
 

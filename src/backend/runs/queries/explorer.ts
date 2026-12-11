@@ -1,14 +1,10 @@
-
 import { buildExplorerReviewSpec } from "./explorer-review-spec.js";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
-  workflowDryRunSupport,
-  workflowProjections,
-  workflowTerminalResultExecution,
+  descriptorRuntimeNodes, runtimeNodeLabel, workflowDryRunSupport, workflowProjections, workflowTerminalResultExecution,
 } from "../../../workflow-kit/workflow.js";
-import { descriptorRuntimeNodes, runtimeNodeLabel } from "../../../workflow-kit/workflow.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { workflowDefinitionOf, workflowExplorerDeclaration, type AnyWorkflowDefinition } from "../../../workflow-kit/workflow-definition.js";
 import type { RegisteredTaskStore } from "../../../workflow-kit/task-registry.js";
@@ -45,20 +41,17 @@ import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.
 import type { UiTaskLink } from "../../systems/ui-task-links.js";
 import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
 import { currentBuildId } from "../../runtime/build-id.js";
+import type { YieldTurn } from "./canonical-runs.js";
 import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
 import type { WorkflowModuleRole } from "../../../workflow-kit/validation/module-role.js";
-import {
-  workflowSourcePath,
-} from "../../../workflow-kit/validation/source-layout.js";
+import { workflowSourcePath } from "../../../workflow-kit/validation/source-layout.js";
 import type { IntakeProjection } from "../../../models/intake/projection.js";
 import type { PendingImplBindings } from "../../../workflow-kit/validation/impl-bindings.js";
 import { DetailDisplayKindSchema } from "../../../models/workflow/presentation-vocabulary.js";
 
-/** One registered workflow module, as this query needs to see it. */
 export interface ExplorerModuleView {
   readonly descriptor: AnyWorkflowDescriptor;
   readonly stores: readonly RegisteredTaskStore[];
-
   readonly role: WorkflowModuleRole;
   readonly intake?: IntakeProjection;
 
@@ -70,28 +63,25 @@ type ScenarioSources = readonly Readonly<{ path: string; text: string }>[];
 export interface ExplorerQueryInput {
   readonly clock: Clock;
   readonly descriptorSetHash: Fingerprint;
-
-  // Missing executable scenario files report unresolved names; packaging without tests must not discard the Explorer.
   readonly listScenarioSources: () => ScenarioSources;
-  /** The composition root's own tuple — never a re-listed copy of it. */
   readonly modules: readonly ExplorerModuleView[];
   readonly pendingImplBindings: PendingImplBindings;
-  /** Semantic UI identifiers attributed to tasks by the registered drivers. */
   readonly uiTaskLinks: readonly UiTaskLink[];
 }
 
-export interface ExplorerQueryDeps {
+export interface ExplorerCatalog {
   readonly body: string;
   readonly etag: string;
 }
 
+export interface ExplorerQueryDeps {
+  read(): Promise<ExplorerCatalog>;
+}
+
+const NODES_PER_TURN = 4;
 const SCENARIO_DIRECTORY = "tests/scenario";
 
-
-
-// Source evidence belongs to the executing module tree, not repoRoot, which may name a temporary runtime root.
 export const EXPLORER_SOURCE_ROOT = resolve(import.meta.dirname, "..", "..", "..", "..");
-
 
 export function readScenarioSources(sourceRoot: string): ScenarioSources {
   const root = join(sourceRoot, SCENARIO_DIRECTORY);
@@ -155,7 +145,6 @@ function implSourceLink(taskId: string, binding: ExplorerTaskBindingWire): Sourc
   return sourceLink(`${owner.implementation}/${file}.ts`, "no implementation exists in the task's owner directory");
 }
 
-/** Freshness, with `Infinity` turned into the word that survives JSON. */
 function freshnessWire(policy: unknown): ExplorerFreshnessWire | undefined {
   if (policy === undefined) return undefined;
   const value = policy as {
@@ -234,7 +223,6 @@ function writeSafetyWire(contract: AnyTaskContract): ExplorerWriteSafetyWire | u
   };
 }
 
-
 function fieldFreshness(
   freshness: ExplorerFreshnessWire | undefined,
   path: string,
@@ -248,7 +236,6 @@ function fieldFreshness(
   };
 }
 
-
 function fieldProvenance(
   provenance: ExplorerProvenanceWire | undefined,
   path: string,
@@ -260,13 +247,11 @@ function fieldProvenance(
   return matching?.source ?? provenance.default;
 }
 
-/** Why an INPUT leaf is not an observation — one sentence per arm, no default. */
 const INPUT_BINDING_REASON: Record<"read" | "prepare" | "commit", string> = {
   read: "the graph binds this value from the run's input and its upstream outputs — it is the query, not an observation",
   prepare: "the graph binds this value and the prepare arm stages it onto the page — it is not an observation",
   commit: "the graph binds this value and the commit arm writes it — it is not an observation",
 };
-
 
 function contractFieldWires(
   contract: AnyTaskContract,
@@ -325,7 +310,6 @@ function contractFieldWires(
   }));
 }
 
-
 function uiLinkIndex(entries: readonly UiTaskLink[]): ReadonlyMap<string, readonly ExplorerUiLinkWire[]> {
   const index = new Map<string, ExplorerUiLinkWire[]>();
   for (const entry of entries) {
@@ -350,7 +334,6 @@ function uiLinkIndex(entries: readonly UiTaskLink[]): ReadonlyMap<string, readon
 interface BindingIndex {
   readonly byTaskId: ReadonlyMap<string, ExplorerTaskBindingWire>;
 }
-
 
 function bindingIndex(
   module: ExplorerModuleView,
@@ -389,7 +372,6 @@ function taskWire(
   const taskId = String(contract.id);
   const binding = context.bindings.byTaskId.get(taskId);
   if (binding === undefined) {
-    // An unbound implementation means registry validation did not run; refuse instead of inventing a chip.
     throw new Error(
       `workflow explorer cannot place ${taskId}: no module store implements it and `
       + "src/backend/app/registries/pending-impl-bindings.json does not track it",
@@ -426,8 +408,6 @@ function taskWire(
   } as ExplorerTaskWire;
 }
 
-/** The control shape of one node, one arm per graph node kind. */
-/** The served control-shape of one runtime node. */
 export function nodeShape(node: RuntimeFlowNode): ExplorerNodeShapeWire {
   switch (node.kind) {
     case "task":
@@ -480,7 +460,6 @@ export function nodeShape(node: RuntimeFlowNode): ExplorerNodeShapeWire {
   }
 }
 
-/** The node's display label — `src/workflow-kit/workflow.ts` owns the precedence rule. */
 const nodeLabel = runtimeNodeLabel;
 
 function nodeTasks(
@@ -496,7 +475,6 @@ function nodeTasks(
   }
   return [];
 }
-
 
 function edgesOf(nodes: readonly RuntimeFlowNode[]): readonly ExplorerEdgeWire[] {
   const edges: ExplorerEdgeWire[] = [];
@@ -522,7 +500,6 @@ function edgesOf(nodes: readonly RuntimeFlowNode[]): readonly ExplorerEdgeWire[]
   return edges;
 }
 
-/** The executable file that names a scenario id, or the miss stated by name. */
 function scenarioWires(
   descriptor: AnyWorkflowDescriptor,
   scenarioIds: readonly string[],
@@ -544,7 +521,6 @@ function scenarioWires(
   });
 }
 
-
 function proseWire(
   text: string | undefined,
   subject: string,
@@ -555,12 +531,12 @@ function proseWire(
     : { state: "authored", text };
 }
 
-function workflowWire(
+function* workflowWire(
   module: ExplorerModuleView,
   deps: ExplorerQueryInput,
   ui: ReadonlyMap<string, readonly ExplorerUiLinkWire[]>,
   scenarioSources: ScenarioSources,
-): ExplorerWorkflowWire {
+): Generator<ExplorerWorkflowWire | undefined> {
   const descriptor = module.descriptor;
   const workflowId = String(descriptor.id);
   const projections = workflowProjections(descriptor);
@@ -601,56 +577,55 @@ function workflowWire(
     coverageByNode.set(String(point.nodeId), list);
   }
 
-
-
   const editable = descriptor.capabilities?.editData;
   const editDataFields = typeof editable === "object" ? editable.fields : [];
   const descriptorPath = workflowSourcePath(workflowId, module.role);
   const modulePath = descriptorPath;
 
-  // A node without its own purpose is described by its timeline group.
   const purposeByNode = new Map([
     ...descriptor.timeline.flatMap((group) => group.description === undefined ? [] : group.nodes.map((member) => [String(member.id), group.description] as const)),
     ...descriptor.nodePurposes.map((entry) => [String(entry.nodeId), entry.purpose] as const),
   ]);
 
+  const nodeWire = (node: RuntimeFlowNode): ExplorerNodeWire => ({
+    id: node.id,
+    label: nodeLabel(node),
+    purpose: proseWire(
+      purposeByNode.get(String(node.id)),
+      `${workflowId} node ${String(node.id)}`,
+      `${descriptorPath}'s \`nodePurposes\` or its timeline group's \`description\``,
+    ),
+    dependsOn: [...node.dependsOn],
+    shape: nodeShape(node),
+    tasks: nodeTasks(node, context),
+    details: descriptor.details
+      .flatMap((detail) => "nodeId" in detail.source && detail.source.nodeId === String(node.id) ? [{
+        key: detail.key,
+        label: detail.label,
+        fieldPath: ContractFieldPathSchema.parse(detail.source.fieldPath),
+        display: DetailDisplayKindSchema.parse(detail.display),
+      }] : []),
+    editableFields: editDataFields
+      .filter((field) => field.nodeId === String(node.id))
+      .map((field) => ({
+        fieldPath: ContractFieldPathSchema.parse(field.fieldPath),
+        label: field.label,
+      })),
+    coveragePoints: coverageByNode.get(String(node.id)) ?? [],
+  });
+  const nodeWires: ExplorerNodeWire[] = [];
+  for (let index = 0; index < nodes.length; index += NODES_PER_TURN) {
+    nodeWires.push(...nodes.slice(index, index + NODES_PER_TURN).map(nodeWire));
+    yield;
+  }
 
-
-  const nodeWires = nodes.map((node): ExplorerNodeWire => ({
-      id: node.id,
-      label: nodeLabel(node),
-      purpose: proseWire(
-        purposeByNode.get(String(node.id)),
-        `${workflowId} node ${String(node.id)}`,
-        `${descriptorPath}'s \`nodePurposes\` or its timeline group's \`description\``,
-      ),
-      dependsOn: [...node.dependsOn],
-      shape: nodeShape(node),
-      tasks: nodeTasks(node, context),
-      details: descriptor.details
-        .flatMap((detail) => "nodeId" in detail.source && detail.source.nodeId === String(node.id) ? [{
-          key: detail.key,
-          label: detail.label,
-          fieldPath: ContractFieldPathSchema.parse(detail.source.fieldPath),
-          display: DetailDisplayKindSchema.parse(detail.display),
-        }] : []),
-      editableFields: editDataFields
-        .filter((field) => field.nodeId === String(node.id))
-        .map((field) => ({
-          fieldPath: ContractFieldPathSchema.parse(field.fieldPath),
-          label: field.label,
-        })),
-      coveragePoints: coverageByNode.get(String(node.id)) ?? [],
-    }));
-
-  return ExplorerWorkflowWireSchema.parse({
+  yield ExplorerWorkflowWireSchema.parse({
     id: descriptor.id,
     label: descriptor.label,
     summary: proseWire(descriptor.summary, `${workflowId}`, `${descriptorPath}'s \`summary\``),
     code: descriptor.code,
     icon: descriptor.icon,
     category: descriptor.category,
-
     role: module.role,
     version: descriptor.version,
     contractFingerprint: descriptor.contractFingerprint,
@@ -688,7 +663,6 @@ function workflowWire(
         : {
           state: "declared",
           placeholder: descriptor.surfaces.inputRun.placeholder,
-
           supportsDryRun: workflowDryRunSupport(descriptor).state === "supported",
         },
       intake: module.intake === undefined
@@ -712,22 +686,25 @@ function workflowWire(
     scenarios: scenarioWires(descriptor, projections.scenarios.map(String), scenarioSources),
     sources: {
       descriptor: sourceLink(descriptorPath, "no workflow definition exists at this path"),
-
       module: resolved(modulePath),
     },
   });
 }
 
-export function buildWorkflowExplorer(deps: ExplorerQueryInput): WorkflowExplorerWire {
+function* workflowWires(deps: ExplorerQueryInput): Generator<ExplorerWorkflowWire | undefined> {
   const ui = uiLinkIndex(deps.uiTaskLinks);
   const scenarioSources = deps.listScenarioSources();
-  const workflows = deps.modules.map(module => {
-    try { return workflowWire(module, deps, ui, scenarioSources); }
+  yield;
+  for (const module of deps.modules) {
+    try { yield* workflowWire(module, deps, ui, scenarioSources); }
     catch (cause) {
       const detail = cause instanceof Error ? cause.message : String(cause);
       throw new Error(`workflow ${module.descriptor.id} Explorer registration failed: ${detail}`, { cause });
     }
-  });
+  }
+}
+
+function explorerWire(deps: ExplorerQueryInput, workflows: readonly ExplorerWorkflowWire[]): WorkflowExplorerWire {
   return WorkflowExplorerWireSchema.parse({
     wireVersion: 1,
     generatedAt: deps.clock.now().toISOString(),
@@ -737,8 +714,17 @@ export function buildWorkflowExplorer(deps: ExplorerQueryInput): WorkflowExplore
   });
 }
 
-export function registerExplorerCatalog(deps: ExplorerQueryInput): ExplorerQueryDeps {
-  const wire = buildWorkflowExplorer(deps);
+export function buildWorkflowExplorer(deps: ExplorerQueryInput): WorkflowExplorerWire {
+  return explorerWire(deps, [...workflowWires(deps)].filter(workflow => workflow !== undefined));
+}
+
+export async function registerExplorerCatalog(deps: ExplorerQueryInput, turn: YieldTurn): Promise<ExplorerCatalog> {
+  const workflows: ExplorerWorkflowWire[] = [];
+  for (const workflow of workflowWires(deps)) {
+    if (workflow !== undefined) workflows.push(workflow);
+    await turn();
+  }
+  const wire = explorerWire(deps, workflows);
   const body = JSON.stringify(wire);
   const digest = createHash("sha256").update(body).digest("base64url");
   return Object.freeze({ body, etag: `"${wire.buildId}-${digest}"` });

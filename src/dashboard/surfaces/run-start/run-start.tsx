@@ -23,39 +23,25 @@ import { RunStartSections } from "./run-start-sections.js";
 import { runStartSpreadsheetReadiness } from "./run-start-spreadsheets-model.js";
 import { rowOpenFold, stepEntries, type OpenStepRow, type StartStep, type StepRow } from "./run-steps-model.js";
 
-/** What the app composes from the descriptor and bootstrap projections. The
- * dialog reads exactly this and imports no workflow module. */
 export interface RunStartWorkflow {
   readonly uploadRun?: UploadRunSurface;
   readonly workflowId: string;
   readonly label: string;
-  /** the served category this workflow is filed under — the picker's grouping */
   readonly categoryId: string;
-  // Use the served role; never infer it from an ID prefix.
   readonly role: WorkflowModuleRole;
-  /** The definition's own icon name; the dashboard names no workflow to choose one. */
   readonly icon: IconName;
   readonly code?: string;
-  /** the descriptor's own sentence about what this workflow does */
   readonly summary?: string;
-  /** The descriptor's DECLARED active-run policy . It is a fact, not a
- * control: `planStart` reads `descriptor.enqueue` and `StartPlanIngress` */
   readonly enqueue: EnqueuePolicy;
-  /** The served descriptor version, shown in Options and Confirm. */
   readonly version: number;
   readonly steps: readonly StartStep[];
-  /** The served rows of the Steps stage; a workflow that serves none shows one row per step. */
   readonly rows?: NonNullable<WorkflowStartWire["rows"]>;
-  /** the descriptor's declared typed-input surface */
   readonly inputRun:
     | { readonly state: "present"; readonly surface: InputRunSurface }
     | { readonly state: "absent"; readonly reason: string };
-  /** Retained served intake capability. Spreadsheet registration lives in
- * Settings and is not a Run input method. */
   readonly spreadsheetIntake: boolean;
   readonly requiredWorkbookFields: readonly string[];
   readonly workbookReference?: Readonly<{ id: string; keyFieldId: string; mode: "keys" | "all"; writableFields: readonly string[] }>;
-  /** The optional second check: any library spreadsheet that maps the key field fits, and a start may pick none. */
   readonly workbookCheck?: Readonly<{ id: string; keyFieldId: string }>;
 }
 
@@ -78,26 +64,18 @@ export function RunStartDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Settings is open from a Fix button: the dialog stays mounted with everything typed, but is not drawn. */
   hidden?: boolean;
-  /** Opens the Settings section that fixes a failed check, over this dialog. */
   onFixCheck?: (section: string, target?: string) => void;
-  /** Shared registration and explicit launch capabilities from the app boundary. */
   catalog: readonly WorkflowCatalogEntry[];
-  /** the Workflow Panel the operator is standing in — the dialog's default */
   panelWorkflowId: string;
-  /** echoed from bootstrap; the server matches it against the request identity */
   actorId: string;
   onApplied?: (workflowId: string, count?: number, runId?: string) => void;
-  /** Hand intake the picker’s workflow, never the panel’s incidental scope. */
   onOpenIntake: (workflowId: string, intakeSessionId: string) => void;
   onCloseAutoFocus?: (event: Event) => void;
   rerunSource?: RerunLaunchSource;
   rerunInputText?: string;
-  /** Rerun was pressed on a successful run: it queues without the dialog unless something needs the operator. */
   rerunInOneClick?: boolean;
 }) {
-  /** `submit` as last drawn: the one way on from this stage, for the footer button, the Enter key and a clean plan's own start. Null when refused. */
   const submitRef = useRef<(() => void) | null>(null);
   const { workflows, pickerQuery, setPickerQuery, client, pdfInput, launchService, isRerun, workflowId, currentStage, draft, update,
     spreadsheets, customizeSteps, setCustomizeSteps, captureBrowserScreenshots, workflow, inputRun, pdfSurface, typedDeclaration,
@@ -114,7 +92,6 @@ export function RunStartDialog({
   const ocrChoicePending = !isRerun && customizeSteps && currentStage === "Start" && rows.some(offersOcrReadings);
   const requiresOcr = !typedOcr && !ocrChoicePending && pdfSurface !== undefined && pdfRunRequiresOcr(pdfSurface, pdfInput.draft, pdfInput.picks, selectedStepKeys);
   const checks = useRunChecks(client, workflow?.workflowId, open && !hidden, currentStage === "Start" || (!isRerun && currentStage === "Steps"), open, requiresOcr);
-  /** The check whose Fix opened Settings; once the checks are re-read after the return, its row takes focus again. */
   const fixedCheck = useRef<{ check: string; reread: boolean } | null>(null);
   const fixCheck = (item: RunCheckRow) => {
     if (item.fix === undefined || onFixCheck === undefined) return;
@@ -141,7 +118,6 @@ export function RunStartDialog({
     [openRowDrafts, preview.submissions]);
   const stepOmissions = useMemo(() => stepEntries(openRows), [openRows]);
 
-  /** Priority starts off when more than one person is entered, until the operator picks it. */
   const priority = launchDraft.effectivePriority(priorityChoice, preview.entries.length);
   const buildPlanRequest = runStartPlanRequest(draft, spreadsheets, savedRows, { workflowId, snapshot, acknowledgment,
     pdfSurface, preview, selectedStepKeys, customizeSteps, openRows, stepOmissions, dryRun, captureBrowserScreenshots, priority });
@@ -167,7 +143,6 @@ export function RunStartDialog({
     sentOmittedSteps, planOmittedSteps, blockedReason, stepsBlockedReason, optionsBlockedReason,
   });
   const { onLastStage, planRefusal, primary } = dialogView;
-  /** The one thing that stops the operator, in the slot pinned under the stage tabs: a refused plan, unavailable checks or a failed PDF. */
   const notice: { sentence: string; action?: { label: string; onClick: () => void; icon?: ReactNode } } | null = planRefusal !== null
     ? { sentence: planRefusal.sentence, ...(planRefusal.goesToQueue ? { action: { label: "Go to queue", icon: <ListChecks aria-hidden className={dsIcon.md} />, onClick: () => closeAndReset(false) } } : {}) }
     : rerunInputGone ? { sentence: RERUN_INPUT_GONE }
@@ -176,7 +151,6 @@ export function RunStartDialog({
     : currentStage === "Input" && pdfSurface !== undefined && pdfInput.error !== null
     ? { sentence: pdfInput.error, ...(pdfInput.retryable && !sending ? { action: { label: "Retry", onClick: pdfInput.retry } } : {}) }
     : null;
-  // A blocked Start on Steps stays pressable: pressing it shows the facts still missing.
   useKeepFocusInDialog(drawn);
   const primaryInput: RunDialogPrimaryInput = { gates, authority: authority(), planRequest: buildPlanRequest, prepare: target => launchService.prepareFinal(target) };
   const submit = !primary.enabled ? null : () => {
@@ -184,7 +158,6 @@ export function RunStartDialog({
     catch (caught) { setRequestProblem(caught instanceof Error ? caught.message : String(caught)); }
   };
   submitRef.current = submit;
-  // A one-click rerun presses Start once, when its source, checks and spreadsheets are read; anything that stops it draws the dialog.
   const oneClickReady = open && !hidden && view.unattended === "waiting" && snapshot !== null && snapshot.source.workflow === workflowId
     && checks.state.state !== "checking" && !spreadsheetsReading;
   useEffect(() => {
@@ -192,7 +165,6 @@ export function RunStartDialog({
     submitRef.current?.();
     send({ type: "attend" });
   }, [oneClickReady, send]);
-  // Enter continues from a text field; it starts a run only when no control has focus. Every other control keeps Enter for itself, and Shift+Enter keeps its newline.
   const launchesRef = useRef(false);
   launchesRef.current = onLastStage;
   useEffect(() => {
@@ -240,7 +212,7 @@ export function RunStartDialog({
             {notice === null && draftKept && <p role="status" className="m-0 shrink-0 border-b border-ui-stroke px-5 py-2 text-caption text-ui-muted">Draft kept. Your earlier entries are still here.</p>}
             <RunStartSections
               view={dialogView}
-              actions={{ update, setCustomizeSteps, fixCheck, recheck: checks.recheck, replay: () => send({ type: "replay", authority: authority() }) }}
+              actions={{ update, setCustomizeSteps, fixCheck, recheck: checks.recheck, retrySource: view.source.kind === "rerun" && view.source.load.state === "failed" && view.source.load.retryable && !sending ? () => send({ type: "retry-source" }) : null, replay: () => send({ type: "replay", authority: authority() }) }}
             />
           </div>
 
@@ -251,7 +223,6 @@ export function RunStartDialog({
   );
 }
 
-/** Mount the launcher at the shell root so views without queue toolbars can still start runs. */
 export function RunStartSurfaces({
   open,
   onOpenChange,

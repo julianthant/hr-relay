@@ -2,7 +2,10 @@ import type { RunRecordService } from "../lifecycle/run-record-service.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { ProjectionDegradedError } from "../commands/refusals.js";
 
-/** A surface consumes one generation-bound list, never a page from a newer authority. */
+const CANONICAL_RUN_TURN_PAGE = 25;
+
+export type YieldTurn = () => Promise<void>;
+
 export function listCanonicalRuns(
   reader: Pick<RunRecordService, "list">,
   disposition: "live",
@@ -18,7 +21,22 @@ export function listCanonicalRuns(
   return rows;
 }
 
-/** Resolve parent membership once per surface snapshot, rather than enumerating per row. */
+export async function listCanonicalRunsInTurns(
+  reader: Pick<RunRecordService, "list">,
+  turn: YieldTurn,
+): Promise<readonly RunRecord[] | undefined> {
+  const rows: RunRecord[] = [];
+  let cursor: Parameters<RunRecordService["list"]>[0]["cursor"];
+  do {
+    if (cursor !== undefined) await turn();
+    const page = reader.list({ disposition: "live", limit: CANONICAL_RUN_TURN_PAGE, ...(cursor === undefined ? {} : { cursor }) });
+    if (page.state === "refused") return undefined;
+    rows.push(...page.rows);
+    cursor = page.cursor;
+  } while (cursor !== undefined);
+  return rows;
+}
+
 export function canonicalRunChildren(rows: readonly RunRecord[]): ReadonlyMap<string, readonly RunRecord[]> {
   const children = new Map<string, RunRecord[]>();
   for (const row of rows) {

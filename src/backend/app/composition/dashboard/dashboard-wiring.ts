@@ -122,7 +122,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     context.assertCurrent();
     return { commandId: request.commandId };
   };
-  const { noteWriter, stopTimeline, diagnosticRetentionTimer } = composeDashboardTimeline({ database, clock, loggingRepository, projection,
+  const { noteWriter, stopTimeline, diagnosticRetentionTimer } = await composeDashboardTimeline({ database, clock, loggingRepository, projection,
     startupCleanups, admission, readLanes, logs: logWriter, lifecycle, debugEvents });
   await yieldToTimersAndRequests();
   const reportSupervisorFault = (error: Error, origin?: Readonly<{ workerId: string; pid?: number }>): void => {
@@ -160,7 +160,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     clock,
     scheduler: workerScheduler,
     maxWorkers: resolved.config.concurrency.defaultWorkers,
-    ids,
+    ids, lifecycle,
     launch: input.workerProcess?.launch ?? productionWorkerLaunch(repoRoot, env, frontend === "vite-dev"),
     spawn: request => input.workerProcess?.spawn?.(request, spawnWorker) ?? spawnWorker(request),
     settleExit: member => { profile.runtime.activity.workerExited(admission, WorkerPoolMemberSchema.parse(member)); },
@@ -541,7 +541,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     if (failures.length > 0) throw new RuntimeCustodyUncertainError(failures);
   }));
   dashboardPreflightRunners.markBackendOwned(server.port);
-  startWorkerCapacity.restore(workers.queuedWorkflows(DESCRIPTORS.map(descriptor => descriptor.id)), configSnapshotId, clock.now());
+  if (!input.copySignin?.skipQueuedRestore) startWorkerCapacity.restore(workers.queuedWorkflows(DESCRIPTORS.map(descriptor => descriptor.id)), configSnapshotId, clock.now());
   const gateParkTimer = startNotificationPolling(database, clock, notificationObserver, notifications.pollList);
   startupCleanups.push(() => clearInterval(gateParkTimer));
   const historyTimer = startAssistantHistoryCleanup(() => { database.authority.assistantHistory.reclaimExpired(clock.now().toISOString()); }, error => {

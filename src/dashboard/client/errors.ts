@@ -1,5 +1,3 @@
-/** The client's one error vocabulary. Every failure a component can see is a
- * `DashboardClientError` with a closed kind — network reachability, an HTTP */
 import { z } from "zod";
 import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
 import { bindErrorOrigin } from "../../models/failures/error-origins.js";
@@ -35,7 +33,6 @@ export class DashboardClientError extends Error {
   readonly status?: number;
   readonly code?: string;
   readonly retryable: boolean;
-  /** The counted work behind a profile wait, when the reply carried it. */
   readonly busyCounts?: ProfileBusyCounts;
 
   constructor(input: Readonly<{
@@ -59,7 +56,6 @@ export class DashboardClientError extends Error {
 bindErrorOrigin(DashboardClientError, error => error.kind === "http" ? { key: "client-http", code: error.code }
   : error.kind === "network" ? "client-network" : "client-schema");
 
-/** Maps a non-2xx response body to the typed error, keeping the server's words. */
 export function httpError(status: number, body: unknown): DashboardClientError {
   const parsed = WIRE_ERROR_BODY.safeParse(body);
   if (parsed.success) {
@@ -74,7 +70,7 @@ export function httpError(status: number, body: unknown): DashboardClientError {
   return new DashboardClientError({
     kind: "http",
     status,
-    message: `request failed with status ${String(status)} and a body outside the wire-error contract`,
+    message: ERROR_CATALOG.DASHBOARD_REPLY_UNREADABLE.text,
   });
 }
 

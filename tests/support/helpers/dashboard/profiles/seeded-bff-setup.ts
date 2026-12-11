@@ -251,7 +251,7 @@ seedDateNavigation: typeof DateNavigationServerTypes.seedDateNavigation;
     });
     const watcherCleanups: StartupCleanup[] = [];
     if (input.scriptedRuns === true) {
-      composeDashboardTimeline({ database, clock, projection, startupCleanups: watcherCleanups, admission: profile.admission, logs,
+      await composeDashboardTimeline({ database, clock, projection, startupCleanups: watcherCleanups, admission: profile.admission, logs,
         lifecycle: services.lifecycle, loggingRepository: database.authority.timelineEvents,
         debugEvents: createDebugEventWriter({ repository: database.authority.timelineEvents, clock, build: "test" }) });
     } else projection.rebuildFromAuthority();

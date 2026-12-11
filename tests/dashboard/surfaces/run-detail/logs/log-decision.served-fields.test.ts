@@ -41,3 +41,15 @@ it("prefills a served text input with the rejected value", async () => {
     assert.equal([...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Enter EID")?.disabled, true, "the rejected value does not match the pattern");
   } finally { await done(); }
 });
+
+it("draws the served reference comparison before Continue anyway", async () => {
+  const { host, done } = await render(RunDecisionWireSchema.parse({
+    type: "review-before-write", title: "Start date differs from the spreadsheet", context: "Sample roster › Spring 2026, row 14",
+    strip: { label: "Start date", value: "09/01/2026", outcome: "Spreadsheet: 08/25/2026" },
+    options: [{ id: "continue", label: "Continue anyway", send: { via: "gate-arm", gateNodeId: "reference-field-review-start", expectedVersion: 3, arm: "continue" } }],
+  }));
+  try {
+    assert.equal(host.querySelector("h4")?.textContent, "Start date differs from the spreadsheet");
+    assert.match(host.textContent ?? "", /Sample roster › Spring 2026, row 14Start date09\/01\/2026Spreadsheet: 08\/25\/2026Continue anyway/u);
+  } finally { await done(); }
+});

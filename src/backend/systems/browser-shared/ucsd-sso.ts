@@ -1,13 +1,12 @@
 import { NEW_KRONOS_SSO_PATH, nativeSsoGuardKeys, requireSsoPath, withPinnedSsoPost, type NativeSsoGuardKeys, type UcsdSsoPath } from "./ucsd-sso-guard.js";
-import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-// Select SSO submit by name: the enrollment navigation also looks like a Login button.
 import type { Frame, JSHandle, Locator, Page } from "playwright";
 import { recordBrowserAction } from "./action-notes.js";
 import { assertDuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
 import type { DuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
 import { isAdmittedDuoLanding, isDuoOrigin, probeAbsentControl, waitForDuoTopFrame } from "./authenticated-application.js";
 import type { ObservedFact } from "./authenticated-application.js";
-import { BrowserLoginError, BrowserLandingStallError, DuoTerminalRefusalError } from "./login-contract.js";
+import { BrowserLoginError, BrowserLandingStallError } from "./login-contract.js";
+import { duoTerminalRefusal, observeDuoScreens, readDuoScreen, withDuoScreen } from "./duo-landing-screens.js";
 import type {
   AuthenticationProbe,
   BrowserLoginStep,
@@ -23,7 +22,6 @@ const SSO_SUBMIT_SELECTOR = 'button[name="_eventId_proceed"]';
 const TRAINING_REMINDER_SELECTOR = 'input[type="submit"][value*="Continue Log In"], button:has-text("Continue Log In")';
 
 const STALE_REQUEST_TEXT = "Web Login Service - Stale Request";
-// Match Duo's outcome sentence, not its factor-specific heading; use first for the union locator.
 const DUO_TERMINAL_REFUSAL_PATTERN = /login request .*(?:canceled|cancelled) or timed out/i;
 
 
@@ -37,7 +35,6 @@ export function abortIfCancelled(
   throw new BrowserLoginError(system, step, "the session was cancelled", context.page.url());
 }
 
-// Playwright waits take no AbortSignal; race cancellation so the session can release promptly.
 export async function raceCancellation<Result>(
   operation: () => Promise<Result>,
   system: BrowserSystemId,
@@ -70,7 +67,6 @@ export async function raceCancellation<Result>(
   }
 }
 
-// TritON labels vary by login realm; stable id/name anchors identify the same username field.
 const SSO_USERNAME_SELECTOR = '#ssousername, input[name="urn:mace:ucsd.edu:sso:username"]';
 const SSO_PASSWORD_SELECTOR = '#ssopassword, input[name="urn:mace:ucsd.edu:sso:password"]';
 
@@ -279,7 +275,6 @@ async function probeSsoFormAbsent(page: Page, assertCurrent: () => void): Promis
   });
 }
 
-// Shibboleth paints through client-side interstitials; load-state alone does not prove form readiness.
 export async function waitForSsoForm(
   system: BrowserSystemId,
   context: SystemLoginContext,
@@ -288,7 +283,6 @@ export async function waitForSsoForm(
   context.assertCurrent();
   assertDuoCeremonyLeaseToken(token, { system });
   context.assertCurrent();
-  // An existing SSO session can redirect straight to Duo, where no credential form will appear.
   const timeout = context.config.timeouts.navigationMs;
   const landing = await raceCancellation(
     () => Promise.race([
@@ -326,7 +320,6 @@ export async function submitSsoForm(
   };
   assertCurrent();
   const { page } = context;
-  // Duo already holds the top frame: the SSO session skipped the form, so no credential is typed.
   if (isAdmittedDuoLanding(page)) return;
   try {
     const path = requireSsoPath(new URL(page.url()).pathname);
@@ -366,7 +359,6 @@ async function findDuoRefusal(page: Page, assertCurrent: () => void): Promise<Du
   return undefined;
 }
 
-// Frames may appear or navigate while the application landing is pending.
 async function observeDuoTerminalRefusal(page: Page, isWaiting: () => boolean, assertCurrent: () => void): Promise<DuoRefusal> {
   while (isWaiting()) {
     try {
@@ -495,6 +487,7 @@ export async function waitForAuthenticatedLanding(
         observeDuoTerminalRefusal(context.page, isWaiting, context.assertCurrent),
         observeStaleRequest(context.page, landingMs, context.assertCurrent),
         observeTrainingReminder(system, context, deadline, isWaiting, operation => { activeClick = operation; }),
+        observeDuoScreens(system, context, { deadline, isWaiting, ownClick: operation => { activeClick = operation; } }),
       ]),
       system,
       "duo-clearance",
@@ -525,24 +518,25 @@ export async function waitForAuthenticatedLanding(
     }
     if (outcome === "stale-request") throw new Error("Shibboleth stale request observed");
     if (typeof outcome === "object") {
-      throw new DuoTerminalRefusalError(system, ERROR_CATALOG.DUO_TERMINAL_REFUSAL.text, outcome.duoUrl);
+      throw duoTerminalRefusal(system, context, outcome.duoUrl);
     }
   } catch (error) {
     if (error instanceof BrowserLoginError) throw error;
     context.assertCurrent();
     const observed = URL.parse(context.page.url());
     let title = "";
+    let screen: Awaited<ReturnType<typeof readDuoScreen>> | undefined;
     let diagnosis: BrowserLandingStallCode | DuoRefusal = "LANDING_PROBE_UNAVAILABLE";
     const budget = Math.max(1, Math.min(900, (context.acquisitionRemainingMs?.() ?? 1_000) - 100));
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       context.assertCurrent();
       const result = await raceCancellation(() => Promise.race([
-        Promise.all([describeStalledLanding(context), context.page.title()]),
+        Promise.all([describeStalledLanding(context), context.page.title(), readDuoScreen(context.page)]),
         new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error("landing diagnosis deadline")), budget); }),
       ]), system, "duo-clearance", context);
       context.assertCurrent();
-      [diagnosis, title] = result;
+      [diagnosis, title, screen] = result;
     } catch (probeError) {
       context.assertCurrent();
       if (context.signal.aborted) throw probeError;
@@ -550,13 +544,10 @@ export async function waitForAuthenticatedLanding(
       clearTimeout(timer);
     }
     if (typeof diagnosis === "object") {
-      throw new DuoTerminalRefusalError(system, ERROR_CATALOG.DUO_TERMINAL_REFUSAL.text, diagnosis.duoUrl, { cause: error }, title);
+      throw duoTerminalRefusal(system, context, diagnosis.duoUrl, { options: { cause: error }, title });
     }
-    throw new BrowserLandingStallError(system, diagnosis, {
-      host: observed?.hostname ?? "",
-      path: observed?.pathname ?? "",
-      title: title,
-    }, { cause: error });
+    throw new BrowserLandingStallError(system, diagnosis, { host: observed?.hostname ?? "", path: observed?.pathname ?? "", title },
+      { cause: withDuoScreen(screen, error) });
   }
 }
 

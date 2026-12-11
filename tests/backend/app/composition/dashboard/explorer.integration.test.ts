@@ -14,7 +14,7 @@ import { personLookupWorkflow } from "../../../../../src/workflows/person-lookup
 const hash = descriptorSetHash(READABLE_WORKFLOW_MODULES.map(module => module.descriptor.contractFingerprint));
 const clockAtStart = () => manualClock(new Date("2026-08-09T12:00:00.000Z"));
 
-it("refuses a read page without a row example when the Explorer catalog is first read", () => {
+it("refuses a read page without a row example when the Explorer catalog is first read", async () => {
   const definition = { ...personLookupWorkflow, steps: personLookupWorkflow.steps.map(([group, entries]) => [
     group.review === undefined ? group : { ...group, review: { ...group.review,
       pages: group.review.pages.map(page => ({ ...page, mode: "Read only" as const, fields: page.fields.map(field =>
@@ -26,8 +26,9 @@ it("refuses a read page without a row example when the Explorer catalog is first
   const invalid = composeWorkflowModule(compileWorkflow(definition), original.stores);
   const modules = READABLE_WORKFLOW_MODULES.map(module => module === original ? invalid : module);
   const explorer = composeExplorer({ clock: clockAtStart(), descriptorSetHash: hash }, modules);
-  assert.throws(() => explorer.explorer.body,
-    /workflow person-lookup Explorer registration failed: .*review field search-name on read page \S+ has no example value/u);
+  const refusal = /workflow person-lookup Explorer registration failed: .*review field search-name on read page \S+ has no example value/u;
+  await assert.rejects(explorer.explorer.read(), refusal);
+  await assert.rejects(explorer.explorer.read(), refusal);
 });
 
 it("builds the Explorer catalog on its first read and serves that one document across registrations and sends no body for its ETag", async () => {

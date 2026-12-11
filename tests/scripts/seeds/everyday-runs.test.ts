@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { demoPeople, demoPlan } from "../../../scripts/seeds/everyday-runs.js";
+import { demoPeople, demoPersonName, demoPlan, previewSeedPlan } from "../../../scripts/seeds/everyday-runs.js";
 import { demoRunInput } from "../../../scripts/seeds/everyday.js";
 import { planCopySeed } from "../../../scripts/profiles/seed-copy.js";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../../src/backend/app/registries/workflow-registry.js";
@@ -31,4 +31,28 @@ it("names every demo run after a made-up person and records the values its finis
   expect(read).toContainEqual(expect.objectContaining({ direction: "read", field: "results.emplId",
     values: [expect.objectContaining({ state: "allowed", value: "00000001" })] }));
   expect(demo.runs.find(row => row.state === "queued")?.events.some(event => event.t === "data.observed")).toBe(false);
+  const interrupted = demo.runs.filter(row => row.run.lifecycle.state === "terminal" && row.run.lifecycle.outcome === "interrupted");
+  const parked = demo.runs.filter(row => row.run.lifecycle.state === "parked-write");
+  expect(interrupted.length).toBeGreaterThan(0);
+  expect(parked.map(row => row.run.envelope.workflow)).toContain("separations");
+  expect(new Set(interrupted.map(row => row.run.displayName))).toEqual(new Set(["Synthetic Quinn"]));
+  const interruptedLookup = interrupted.find(row => row.workflow.id === "person-lookup");
+  expect(interruptedLookup?.run.input).toMatchObject({ raw: { name: "Synthetic Quinn" }, parsed: { value: { name: "Synthetic Quinn" } } });
+  expect(parked.every(row => row.run.displayName === "Synthetic Max")).toBe(true);
+  expect(demoPersonName("waiting")).toBe("Synthetic Casey");
+});
+
+it("records write-free preview runs as real headless runs and leaves notifications for the inbox", () => {
+  const preview = previewSeedPlan(demoPlan(planCopySeed({ ...seed, inputFor: demoRunInput })));
+  const lookup = preview.runs.filter(row => row.workflow.id === "person-lookup");
+  expect(lookup.length).toBeGreaterThan(0);
+  expect(lookup.every(row => row.run.envelope.dryRun === false && row.run.envelope.browserMode === "headless")).toBe(true);
+  expect(lookup.find(row => row.state === "needs-duo")?.run.displayName).toBe("Synthetic Morgan");
+  expect(preview.readOnlyWorkflows).toContain("person-lookup");
+  expect(preview.readOnlyWorkflows).not.toContain("separations");
+  expect(preview.notifications).toEqual([]);
+  const separations = preview.runs.filter(row => row.workflow.id === "separations");
+  expect(separations.some(row => row.write !== undefined && row.run.envelope.dryRun === false)).toBe(true);
+  expect(separations.filter(row => row.write === undefined).every(row => row.run.envelope.dryRun === true)).toBe(true);
+  expect(preview.runs.every(row => row.run.envelope.browserMode === "headless" && row.run.displayName?.startsWith("Synthetic ") === true)).toBe(true);
 });

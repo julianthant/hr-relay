@@ -57,6 +57,15 @@ describe("touched-file comments", () => {
       .toEqual([`${sourcePath}:1: ${comment}`]);
   });
 
+  it("accepts a Vitest environment directive on the first line only", () => {
+    const directive = "// @vitest-environment jsdom";
+    expect(auditTouchedFile({ path: sourcePath, after: `${directive}\n${statement}\n` })).toEqual([]);
+    expect(auditTouchedFile({ path: sourcePath, after: `${statement}\n${directive}\n` }))
+      .toEqual([`${sourcePath}:2: ${directive}`]);
+    expect(auditTouchedFile({ path: sourcePath, after: `${directive} for the DOM\n${statement}\n` }))
+      .toEqual([`${sourcePath}:1: ${directive} for the DOM`]);
+  });
+
   it("treats JSX text as source and reports comments in JSX expressions", () => {
     const path = "src/example.tsx";
     const after = "export const page = <main>// literal{/* actual */}</main>;";

@@ -1,4 +1,4 @@
-import { canonicalRunChildren } from "../queries/canonical-runs.js";
+import { canonicalRunChildren, type YieldTurn } from "../queries/canonical-runs.js";
 import { runStatePresentation } from "./run-state-presentation.js";
 import type { DashboardDayWire, QueueSurfaceWire } from "../../../models/dashboard/projection.js";
 import type { ActivityReportWire } from "../../../models/dashboard/activity.js";
@@ -31,7 +31,7 @@ import type {
   RunQueueProjectionChange,
   RunQueueProjectionHealth,
 } from "./run-queue-projection/projection-types.js";
-import { QueueWorkerAuthority } from "./run-queue-projection/projection-worker-authority.js";
+import { QueueWorkerAuthority, type WorkerBaseline } from "./run-queue-projection/projection-worker-authority.js";
 
 export { decodeLaneDay, queueRowBasis } from "./run-queue-projection/projection-day-reads.js";
 export type { DashboardDayLane, DashboardDayRead, QueuePatchBasis } from "./run-queue-projection/projection-day-reads.js";
@@ -46,7 +46,7 @@ interface RunQueueProjectionDeps extends QueueActivityDeps {
   readonly scheduleRebuild?: (rebuild: () => void) => void;
   readonly dayLane?: DashboardDayLane;
   readonly replica?: true;
-  readonly workerBaseline?: "on-use";
+  readonly workerBaseline?: Exclude<WorkerBaseline, "eager">;
 }
 
 export class RunQueueProjection {
@@ -66,7 +66,7 @@ export class RunQueueProjection {
         this.#dayCache.invalidate(runIds);
         for (const change of this.#publications.foldChanges(runIds, evidenceRunIds)) this.#emit(change);
       },
-      rebaseline: () => this.#workers.rebaseline(deps.replica === true ? undefined : this.#publications.rebaseline()),
+      rebaseline: runs => this.#workers.rebaseline(deps.replica === true ? undefined : this.#publications.rebaseline(runs)),
       reset: () => {
         this.#dayCache.clear();
         this.#publications.clear();
@@ -184,8 +184,12 @@ export class RunQueueProjection {
     this.#logs.rebuild();
   }
 
-  rebuildFromAuthority(): void {
+  rebuildFromAuthority(turn: YieldTurn): Promise<void>;
+  rebuildFromAuthority(): void;
+  rebuildFromAuthority(turn?: YieldTurn): Promise<void> | undefined {
+    if (turn !== undefined) return this.#fold.rebuildInTurns(turn);
     this.#fold.rebuild();
+    return undefined;
   }
 
   refreshRun(runId: string): void {

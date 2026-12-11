@@ -168,6 +168,8 @@ export interface AuthorityRunQueryOperations {
   assertOpen(): void;
   rawChangeKey(): Readonly<{ authorityGeneration: number; dataVersion: number; totalChanges: number }>;
   countTemporaryChanges(changes: number): void;
+  changeLogHighWater(): number;
+  runRowsUnchanged(cursor: number, through: number): boolean;
   afterDeleteStep(runId: string, step: Parameters<NonNullable<Parameters<typeof executeNativeRunDeletion>[2]>>[0]): void;
   purgeRunLogs(runId: RunId): void;
 }

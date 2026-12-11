@@ -144,7 +144,7 @@ it("still probes and opens recovery when a browser root is not recorded closed",
   expect(await start(f, AT)).toMatchObject({ evidenceScan: false, recoveryOpens: 1, probes: 1 });
 });
 
-const SealedSchema = z.strictObject({ receipt: z.object({ evidencePlan: z.strictObject({ descriptors: z.string() }).optional() }).passthrough(), mac: z.string() });
+const SealedSchema = z.strictObject({ receipt: z.object({ evidencePlan: z.strictObject({ descriptors: z.string(), inputs: z.string() }).optional() }).passthrough(), mac: z.string() });
 
 it.each(["foreign-descriptors", "bad-seal", "claim-removed"] as const)("runs the full evidence-schema inspection when the plan claim is not the sealed one (%s)", async scenario => {
   const f = await profile();
@@ -154,7 +154,7 @@ it.each(["foreign-descriptors", "bad-seal", "claim-removed"] as const)("runs the
   const disk = SealedSchema.parse(JSON.parse(readFileSync(receipt, "utf8")));
   expect(disk.receipt.evidencePlan).toBeDefined();
   if (scenario === "claim-removed") delete disk.receipt.evidencePlan;
-  else disk.receipt.evidencePlan = { descriptors: "f".repeat(64) };
+  else if (disk.receipt.evidencePlan !== undefined) disk.receipt.evidencePlan.descriptors = "f".repeat(64);
   const mac = scenario === "bad-seal" ? disk.mac : createHmac("sha256", readFileSync(pepper))
     .update("relay:registered-person-startup-receipt\0").update(canonicalJsonStringify(disk.receipt)).digest("hex");
   writeFileSync(receipt, JSON.stringify({ receipt: disk.receipt, mac }), { mode: 0o600 });

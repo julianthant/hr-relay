@@ -60,7 +60,7 @@ it("binds the G4 log probe to the compiled dashboard's note producer and committ
 
 it("binds both G4 log probe seams in compact output without semicolons", () => {
   const loaded = [
-    "const{noteWriter,stopTimeline,diagnosticRetentionTimer}=composeDashboardTimeline({database,clock})",
+    "const{noteWriter,stopTimeline,diagnosticRetentionTimer}=await composeDashboardTimeline({database,clock})",
     "try{listener(notes)}catch(error){projection.backgroundReadFailed(error)}",
   ].join("\n");
   const instrumented = bindG4LogPush(loaded, "globalThis.probe");

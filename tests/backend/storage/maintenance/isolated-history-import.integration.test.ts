@@ -541,7 +541,7 @@ it("keeps imported timeline folds through background polling and recovery", asyn
   const startupCleanups: (() => void | Promise<void>)[] = [];
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   try {
-    const runtime = composeDashboardTimeline({ database, clock, projection, startupCleanups, admission: copy.admission,
+    const runtime = await composeDashboardTimeline({ database, clock, projection, startupCleanups, admission: copy.admission,
       lifecycle: reader, loggingRepository, debugEvents: createDebugEventWriter({ repository: loggingRepository, clock, build: "test" }) });
     const runId = archived.envelope.runId, generation = projection.generation();
     const fold = projection.runFold(runId), logs = projection.runLogSnapshot(runId);

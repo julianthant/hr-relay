@@ -10,11 +10,11 @@ import { ONBOARDING_INPUT_EXAMPLE } from "../../src/models/workflows/onboarding/
 import { deriveStableUuid } from "../../src/rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../src/rules/validation/sha256.js";
-import { demoPeople, demoPersonName, demoPlan } from "./everyday-runs.js";
+import { demoPeople, demoPersonName, demoPlan, previewSeedPlan } from "./everyday-runs.js";
 import { planCopySeed } from "../profiles/seed-copy.js";
 
 export function demoRunInput(workflowId: string, state: string): unknown {
-  if (workflowId === "person-lookup") return { name: demoPersonName(state) };
+  if (workflowId === "person-lookup") return { name: demoPersonName(state === "needs-review" ? "interrupted" : state) };
   if (workflowId !== "onboarding") return undefined;
   const email = demoPeople[1][2];
   const { row } = ONBOARDING_INPUT_EXAMPLE.roster;
@@ -27,7 +27,6 @@ type Authority = AuthorityDatabase["authority"];
 type Seed = Readonly<{ now: Date; profileId: string }>;
 const demoId = (...parts: string[]) => deriveStableUuid("relay-docs-demo", parts.join("/"));
 
-// Name, last column, its values by row, the operator's tags, pinned, and hours since the last save.
 const books = [
   ["Sample Work Study Roster.xlsx", "Award status", ["Verified", "Pending review", "Verified", "Not awarded"], ["Work Study", "Fall 2026"], true, 2],
   ["Sample Onboarding Tracker.xlsx", "Next step", ["Review complete", "Review hiring plan", "Verify I-9", "Send offer"], ["Onboarding"], true, 26],
@@ -40,7 +39,6 @@ const books = [
 const [rosterBook, , lookupBook] = books;
 const bookState = (states: readonly string[], index: number) => states[index % states.length];
 
-/** The lookup results workbook reads as the output of the seeded Person Lookup run that succeeded. */
 function lookupOrigin({ now, profileId }: Seed) {
   const run = planCopySeed({ now, existing: [], modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities, profileId,
     buildId: COPY_HISTORY_SEED_BUILD }).runs.find(row => row.workflow.id === "person-lookup" && row.state === "succeeded");
@@ -50,13 +48,11 @@ function lookupOrigin({ now, profileId }: Seed) {
     workflowLabel: run.workflow.label, rowCount: demoPeople.length, rowSubject: "person" });
 }
 
-/** Leaves the library holding exactly this seed's workbooks and returns the roster's id for the chat's link. */
 function seedWorkbooks(repository: Authority["workbooks"], seed: Seed): string {
   const at = seed.now.toISOString(), current = new Map<string, string>();
   for (const [name, column, states, tags, pinned, hours] of books) {
     const values = [["Name", "EID", "Email", column], ...demoPeople.map((person, index) => [...person, bookState(states, index)])];
     const origin = name === lookupBook[0] ? lookupOrigin(seed) : { kind: "local" as const };
-    // A workbook's contents and source run are fixed once it is created, so the id names them and a changed one is a new workbook.
     const libraryId = demoId(name, sha256Hex(canonicalJsonStringify({ values, tags, pinned, origin })));
     current.set(name, libraryId);
     if (repository.read(libraryId) === undefined) {
@@ -66,7 +62,6 @@ function seedWorkbooks(repository: Authority["workbooks"], seed: Seed): string {
           rows: values.map((cells, index) => ({ id: `row-${index + 1}`, cells: cells.map(value => ({ value })) })) }] };
       repository.create(SavedWorkbookSchema.parse({ libraryId, version: 1, createdAt: savedAt, savedAt, workbook }), origin);
     }
-    // The repository replays an action it already holds, so a seed stopped between these writes finishes on the next run.
     const changes = [...(pinned ? [{ kind: "pin" as const }] : []), ...(tags.length === 0 ? [] : [{ kind: "set-tags" as const, tags: [...tags] }])];
     changes.forEach((change, index) => repository.libraryAction(libraryId,
       { operationId: demoId(libraryId, change.kind), expectedRevision: index + 1, expectedVersion: 1, change }, at));
@@ -84,12 +79,9 @@ function seedWorkbooks(repository: Authority["workbooks"], seed: Seed): string {
 const plain = (text: string) => ({ kind: "plain" as const, text });
 const usage = { state: "measured" as const, inputTokens: 0, outputTokens: 0, totalTokens: 0, callCount: 0 };
 
-/** One saved chat: an answer that reads the roster workbook, then a dry-run start waiting for the operator's yes. */
 function seedChat({ assistantHistory: history, assistantProposals: proposals }: Authority, { now, profileId }: Seed, roster: string): void {
-  // The chat links the roster, so its id follows the roster's.
   const at = now.toISOString(), conversationId = demoId("assistant-proposal", roster), id = (part: string) => deriveStableUuid(conversationId, part);
   history.reclaimExpired(at);
-  // The proposal is the last write, so a chat that has it is complete. Any other chat is an earlier seed's or one a stopped seed left half-written.
   const complete = proposals.read(id("proposal")) !== undefined;
   for (const chat of history.list(at).chats) {
     if (chat.id === conversationId && complete) continue;
@@ -132,7 +124,6 @@ function seedChat({ assistantHistory: history, assistantProposals: proposals }: 
   if (issued !== undefined) proposals.issue(issued);
 }
 
-/** The demo's workbooks and saved chat. A refresh replaces what an earlier seed left. */
 export function seedDemoContent(authority: Authority, seed: Seed): void {
   seedChat(authority, seed, seedWorkbooks(authority.workbooks, seed));
 }
@@ -140,7 +131,7 @@ export function seedDemoContent(authority: Authority, seed: Seed): void {
 export function everydayHistory(now: Date, profileId: string): CopyHistorySeed {
   return {
     fromDay: searchPartitionDay(new Date(now.getTime() - 89 * 86_400_000)),
-    build: existing => demoPlan(planCopySeed({ now, existing, modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities,
-      profileId, buildId: COPY_HISTORY_SEED_BUILD, inputFor: demoRunInput })),
+    build: existing => previewSeedPlan(demoPlan(planCopySeed({ now, existing, modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities,
+      profileId, buildId: COPY_HISTORY_SEED_BUILD, inputFor: demoRunInput }))),
   };
 }

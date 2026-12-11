@@ -55,6 +55,10 @@ function isSettingsCommandChange(change: ChangeEntry): boolean {
     : change.table === "commands" && change.op === "update" && settingsImages === 2;
 }
 
+export function runRowsChangeIntervalClear(connection: Pick<ChangePositionConnection, "prepare">, cursor: number, through: number): boolean {
+  return changeLogIntervalClear(connection, cursor, through, JSON.stringify(["runs"]));
+}
+
 export function calendarChangeIntervalClear(readChanges: ChangePositionConnection["readChanges"], from: number, through: number): boolean {
   const count = through - from;
   if (count === 0) return true;

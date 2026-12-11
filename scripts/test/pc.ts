@@ -6,6 +6,7 @@ import { stripVTControlCharacters } from "node:util";
 import { fileURLToPath } from "node:url";
 import type { Reporter, SerializedError, TestCase, TestModule, TestSuite } from "vitest/node";
 import { z } from "zod";
+import { nodeMeetsFloor } from "../../src/rules/preflight/node-floor.js";
 import { LINUX_NATIVE_FILES, NATIVE_FILES, readVitestListing, SERIAL_FILES, SERIAL_STORAGE_FILES } from "./ci-files.js";
 import { isDirectExecution } from "./scope-files.js";
 
@@ -14,6 +15,7 @@ const vitest = "node_modules/vitest/vitest.mjs";
 const hostFiles = new Set([...NATIVE_FILES, ...SERIAL_FILES, ...SERIAL_STORAGE_FILES].filter(file => !LINUX_NATIVE_FILES.includes(file)));
 const shaSchema = z.string().regex(/^[a-f0-9]{40}$/u);
 const count = z.number().int().nonnegative();
+const packageNodeFloorSchema = z.looseObject({ engines: z.looseObject({ node: z.string() }) });
 
 export const pcResultSchema = z.strictObject({
   sha: shaSchema,
@@ -25,10 +27,14 @@ export const pcResultSchema = z.strictObject({
 });
 type PcResult = z.infer<typeof pcResultSchema>;
 
-const reportSchema = z.strictObject({ testResults: z.array(z.discriminatedUnion("status", [
-  z.strictObject({ name: z.string().min(1), status: z.literal("passed"), error: z.null() }),
-  z.strictObject({ name: z.string().min(1), status: z.literal("failed"), error: z.string().min(1) }),
-])) });
+const reportSchema = z.strictObject({
+  testResults: z.array(z.discriminatedUnion("status", [
+    z.strictObject({ name: z.string().min(1), status: z.literal("passed"), error: z.null() }),
+    z.strictObject({ name: z.string().min(1), status: z.literal("failed"), error: z.string().min(1) }),
+  ])),
+  runErrors: z.array(z.string().min(1)),
+});
+const crashedFiles = /^Worker exited unexpectedly .* while running test files? (.+)$/u;
 type ReportRow = z.infer<typeof reportSchema>["testResults"][number];
 
 export type PcHost = {
@@ -78,7 +84,8 @@ function fileResult(path: string, row: ReportRow, temp: string, root: string): P
 }
 
 function readResult(report: string, files: readonly string[], context: { sha: string; root: string; temp: string }): PcResult {
-  const { testResults } = reportSchema.parse(JSON.parse(readFileSync(report, "utf8")));
+  const { testResults, runErrors } = reportSchema.parse(JSON.parse(readFileSync(report, "utf8")));
+  if (runErrors.length) throw new Error(`Vitest ended with ${runErrors.length} error(s) outside any test file:\n${runErrors.join("\n")}`);
   const selected = new Set(files);
   const rows = new Map<string, ReportRow>();
   for (const row of testResults) {
@@ -116,13 +123,47 @@ function taskError(task: TestModule | TestSuite | TestCase): string | undefined 
 }
 
 function reportRow(testModule: TestModule): ReportRow {
-  const state = testModule.state();
   const name = testModule.moduleId;
-  if (state === "passed" || state === "skipped") return { name, status: "passed", error: null };
-  if (state !== "failed") throw new Error(`Vitest did not finish ${name}: ${state}`);
+  if (testModule.state() !== "failed") return { name, status: "passed", error: null };
   const error = taskError(testModule);
   if (!error) throw new Error(`Vitest reported ${name} failed without an error`);
   return { name, status: "failed", error };
+}
+
+function causeChain(error: SerializedError): SerializedError[] {
+  return error.cause ? [error, ...causeChain(error.cause)] : [error];
+}
+
+function erroredFiles(error: SerializedError): string[] {
+  const path = error["VITEST_TEST_PATH"];
+  if (typeof path === "string") return [path];
+  const crash = causeChain(error).map(link => crashedFiles.exec(link.message)?.[1]).find(files => files !== undefined);
+  return crash?.split(", ") ?? [];
+}
+
+function unhandledText(error: SerializedError): string {
+  return causeChain(error).map(link => `${link.name ?? "Error"}: ${link.message}`).join("\nCaused by: ");
+}
+
+function runReport(testModules: readonly TestModule[], unhandledErrors: readonly SerializedError[]) {
+  const rows = new Map<string, ReportRow>();
+  const unfinished = new Map<string, string>();
+  for (const testModule of testModules) {
+    const state = testModule.state();
+    if (state === "passed" || state === "skipped" || state === "failed") rows.set(testModule.moduleId, reportRow(testModule));
+    else unfinished.set(testModule.moduleId, state);
+  }
+  const runErrors: string[] = [];
+  for (const error of unhandledErrors) {
+    const files = erroredFiles(error);
+    if (!files.length) runErrors.push(unhandledText(error));
+    for (const name of files) {
+      unfinished.delete(name);
+      if (rows.get(name)?.status !== "failed") rows.set(name, { name, status: "failed", error: unhandledText(error) });
+    }
+  }
+  for (const [name, state] of unfinished) runErrors.push(`Vitest did not finish ${name}: ${state}`);
+  return { testResults: [...rows.values()], runErrors };
 }
 
 async function writeVitestReport(args: readonly string[]) {
@@ -130,8 +171,8 @@ async function writeVitestReport(args: readonly string[]) {
   if (!report || files.length === 0) throw new Error("Vitest needs a report path and selected files");
   const reporter: Reporter = {
     onTestRunEnd(testModules, unhandledErrors, reason) {
-      if (reason === "interrupted" || unhandledErrors.length) return;
-      writeFileSync(report, JSON.stringify({ testResults: testModules.map(reportRow) }));
+      if (reason === "interrupted") return;
+      writeFileSync(report, JSON.stringify(runReport(testModules, unhandledErrors)));
     },
   };
   const { startVitest } = await import("vitest/node");
@@ -174,6 +215,9 @@ export async function runPc(argv: readonly string[], host: PcHost): Promise<numb
   try {
     if (!host.resultFile) throw new Error("Set FLEET_RESULT_FILE to the result path");
     rmSync(host.resultFile, { force: true });
+    const { engines } = packageNodeFloorSchema.parse(JSON.parse(readFileSync(join(host.root, "package.json"), "utf8")));
+    const version = process.versions.node;
+    if (!nodeMeetsFloor(version, engines.node)) throw new Error(`Node ${version} is below ${engines.node}`);
     const request = parsePcArgs(argv, host.manifestFile);
     const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: host.root, encoding: "utf8" }).trim();
     if (head !== request.sha) throw new Error(`HEAD is ${head}, not ${request.sha}`);

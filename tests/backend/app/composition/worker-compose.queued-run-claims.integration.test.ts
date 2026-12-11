@@ -11,6 +11,7 @@ import { createSettingsApplicationExecutor } from "../../../../src/backend/runs/
 import { readSettings } from "../../../../src/backend/runtime/settings/settings-runtime.js";
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import assert from "node:assert/strict";
+import { WorkerSignInHoldError } from "../../../../src/backend/runtime/workers/worker-sign-in-hold.js";
 import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import {existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -67,7 +68,7 @@ it("returns a blocked preflight refusal at drain boot without claiming or openin
     }) });
   assert.equal(report.stopped, "preflight-refused");
   assert.equal(report.preflightRefusal?.code, "PREFLIGHT_BLOCKED");
-  assert.equal(report.closure, "proved");
+  assert.equal(report.preflightRefusal?.reason, "blocked"); assert.equal(report.closure, "proved");
   assert.equal(sessions.opens("ucpath"), 0); assert.equal(sessions.opens("crm"), 0);
   assert.equal(reopen(stateRoot, clock).authority.runs.get(RUN_ID)?.lifecycle.state, "queued");
 });
@@ -347,7 +348,6 @@ describe("composed worker runtime", () => {
     let failure: unknown;
     void running.catch((error: unknown) => { failure = error; });
     try {
-      // Ten idle repolls while paused: the queued run stays unclaimed.
       await new Promise(resolve => setTimeout(resolve, 100));
       assert.equal(failure, undefined);
       assert.equal(claimAdmissions, 0);
@@ -500,7 +500,6 @@ describe("composed worker runtime", () => {
         assert.equal(typeof row?.payload_json, "string");
         assert.deepEqual(AppSettingsSchema.parse(JSON.parse(String(row?.payload_json))).saved, fixture.record);
         assert.equal(raw.prepare("SELECT state FROM runs WHERE id=?").get(RUN_ID)?.state, "queued");
-        // The pool admits the launched slot before boot; a refused boot adds or retires none.
         assert.deepEqual(raw.prepare("SELECT id FROM worker_slots WHERE retired_at IS NULL").all().map(row => row.id), ["person-lookup-worker-1"]);
       } finally { raw.close(); }
       assert.deepEqual(readFileSync(join(stateRoot, "state.db")), before);
@@ -548,17 +547,16 @@ describe("composed worker runtime", () => {
     }, 5_000);
 
     try {
-      const report = await composeWorkerRuntime(composeInput({
+      await assert.rejects(composeWorkerRuntime(composeInput({
         repoRoot,
         clock,
         sessions: neverOpeningSessions,
         poolIndex: POOL_INDEX_1,
         stopSignal: stop.signal,
-      }));
-      assert.deepEqual(report.outcomes.map(({ state }) => state), ["failed"]);
-      const failed = report.outcomes[0];
-      assert.ok(failed?.state === "failed");
-      const failure = reopen(stateRoot, clock).authority.failures.get(failed.failureId);
+      })), error => error instanceof WorkerSignInHoldError && error.code === "BROWSER_SESSION_ACQUISITION_TIMEOUT" && error.runId === RUN_ID);
+      const failed = reopen(stateRoot, clock).authority.runs.get(RUN_ID);
+      assert.ok(failed?.lifecycle.state === "terminal" && failed.lifecycle.outcome === "failed");
+      const failure = reopen(stateRoot, clock).authority.failures.get(failed.lifecycle.failureId ?? "");
       assert.match(failure?.summary ?? "", /exceeded its 1ms timeouts\.sessionAcquireMs bound/u);
       assert.equal(acquisitionStarts, 1);
       assert.equal(acquisitionAborts, 1);
@@ -615,7 +613,6 @@ describe("composed worker runtime", () => {
             clock,
             { browser: { headless: false } },
           );
-          // Nested settings application must roll back with failed claim admission.
           admissionSettingsRecord = readSettings(admissionDatabase.authority);
           admissionCurrentRecord = admissionDatabase.authority.settingsCurrent.get();
           journalWorkerSettings(admissionDatabase, persisted, stateRoot);

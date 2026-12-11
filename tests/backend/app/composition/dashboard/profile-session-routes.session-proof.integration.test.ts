@@ -543,7 +543,7 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
   using _profileFactory = vi.spyOn(storageCompose, "composeProfileRuntime").mockImplementation(input => {
     const composed = compose(input); profile = composed;
     return { ...composed,
-      storage: { ...composed.storage, selectedContext(selected) { const context = composed.storage.selectedContext(selected); token = selected; database = context.database; return context; } },
+      storage: { ...composed.storage, selectedContext(selected) { const context = composed.storage.selectedContext(selected); token = selected; database = context.database; return context; }, async prepareSelectedContext(selected) { const context = await composed.storage.prepareSelectedContext(selected); token = selected; database = context.database; return context; } },
       logout: { ...composed.logout, async drainForLogout(selected) {
         if (draining !== undefined) { entered.resolve(undefined); await draining.promise; }
         await composed.logout.drainForLogout(selected);
@@ -689,7 +689,7 @@ it("answers Cancel setup and log out from a second tab with typed waits while an
   const compose = storageCompose.composeProfileRuntime;
   using _profileFactory = vi.spyOn(storageCompose, "composeProfileRuntime").mockImplementation(input => {
     const composed = compose(input);
-    return { ...composed, storage: { ...composed.storage, selectedContext(selected) { const context = composed.storage.selectedContext(selected); database = context.database; return context; } } };
+    return { ...composed, storage: { ...composed.storage, selectedContext(selected) { const context = composed.storage.selectedContext(selected); database = context.database; return context; }, async prepareSelectedContext(selected) { const context = await composed.storage.prepareSelectedContext(selected); database = context.database; return context; } } };
   });
   try {
     runtime = await start(fixture, { onboardingDuo: { ...synthetic, async closeBrowser(browser) {
