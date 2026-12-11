@@ -13,7 +13,7 @@ function recordRunTimeout({ authority, log, taskNotes }: RefusalDiagnostics, ref
     const run = authority.authority.runs.get(refusedRunId);
     if (run?.lifecycle.state !== "queued" || run.pause !== undefined) return;
     const { runId, workflow, attempt, traceId } = run.envelope;
-    const check = PREFLIGHT_CHECKS.find(spec => spec.id === refusal.summary)?.id;
+    const check = PREFLIGHT_CHECKS.some(spec => spec.id === refusal.summary) ? refusal.summary : undefined;
     taskNotes.emitRunLog({ workflow, address: { runId, attempt, traceId, spanPath: traceId }, level: "warn",
       message: `${refusal.code}${check === undefined ? "" : ` (${check})`}. Check Settings › Preflight.`,
     }, run);

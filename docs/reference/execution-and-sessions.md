@@ -856,6 +856,12 @@ admits one Start at a time per workflow, in separate lanes. Other committed comm
 a runnable run, including gate and parked-write resolutions, request capacity in its authenticated
 home workflow.
 
+If the last worker retired while a gate was open, releasing the gate requests a cold worker for
+the queued continuation. Cold capacity repeats launch preflight once after a detector timeout.
+A second timeout names the check in the waiting run's Logs and points to Settings › Preflight.
+Add workers uses the same launch retry before increasing the roster. A preflight refusal returns
+the named error to the command caller and leaves the roster as it was.
+
 ## Not built yet
 
 - OnBase's concrete driver and login binding require live operator acceptance; fixture retrieval semantics do not establish live selector validity.
