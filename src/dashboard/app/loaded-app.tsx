@@ -13,6 +13,7 @@ import { useInboxWiring, type InboxWiring } from "../state/inbox-wiring-adapter.
 import { useLibrarySheets, useSearchWiring } from "../state/search-wiring-adapter.js";
 import { useQueueWiring } from "../state/queue-wiring-adapter.js";
 import { useApplicationLifecycle } from "../state/application-lifecycle-model.js";
+import { useStreamNotice } from "../state/stream-notice.js";
 import type { RunWiringConfirm } from "../state/run-wiring-adapter.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure, resolveErrorCatalogFailure } from "../../models/failures/error-catalog.js";
 import { dsLayer } from "../ds/theme/tokens.js";
@@ -230,6 +231,7 @@ export function LoadedApp({
   const inboxDayState = useDashboardDay(inboxDay, authorityEpoch, boot.actor.id);
   const dayResource = dayState.day;
   const streamDown = dayState.connection.state === "stopped" || dayState.connection.state === "reconnecting";
+  const streamNotice = useStreamNotice(streamDown);
   const dayFailureText = useMemo(() => {
     if (dayResource.state !== "failed") return undefined;
     const resolution = resolveErrorCatalogFailure(dayResource.error, "subscription");
@@ -967,14 +969,13 @@ export function LoadedApp({
         className="flex min-h-0 min-w-0 flex-1 flex-col"
       >
         <DashboardPageBoundary resetKey={JSON.stringify(route)} onRecover={() => setRoute({ start: false }, "replace")}>
-        {}
         <StorageNotice
           key={JSON.stringify([activeTakeover(route), route.settings, route.run, route.intake, route.explore])}
           storage={boot.storage}
         />
         {quitting && <Notice sticky tone="info" title="Relay quits after runs pause" />}
-        {dayResource.state !== "failed" && (streamDown || lifecycle.resource.state === "failed")
-          ? <Notice sticky tone="warning" title="Can't reach Relay" description="Reconnecting…" /> : null}
+        {dayResource.state !== "failed" && streamNotice === "down" ? <Notice sticky tone="warning" title="Can't reach Relay" description="Reconnecting…" /> : streamNotice === "reconnected" ? <Notice tone="success" title="Reconnected" /> : null}
+        {lifecycle.resource.state === "failed" ? <Notice sticky tone="warning" title="Pause and quit controls are unavailable" description="Relay is running; reopen the app to restore them." /> : null}
         {dayResource.state === "loaded" && stoppedWorkerToasts(dayResource.value, workflowLabelOf)
           .map(warning => <Notice key={warning.title} sticky tone={warning.tone} title={warning.title} />)}
 
@@ -989,7 +990,6 @@ export function LoadedApp({
             closeTakeoverTo={closeTakeoverTo}
             onSettingsExitGuardChange={onSettingsExitGuardChange} onSettingsSaved={notice => toast({ tone: "success", ...notice })} onSettingsSaveProblem={problem => toast(problem)} theme={theme} onToggleTheme={onToggleTheme}>
           <>
-          {}
           {shownRecovery.map(entry => <Notice key={entry.inFlightKey} tone="warning" sticky title={recoveryTitle(entry)} description={recoveryDetail(entry)} />)}
           <BulkCommandFeedback bulkOutcome={openedBulk ?? bulkOutcome} reviewing={bulkReview} onReviewed={() => { setBulkReview(false); if (openedBulk === null) setBulkOutcome(null); setOpenedBulk(null); }} onSelectRun={runId => {
             if (openedBulk === null) { selectRun(runId); return; }
@@ -1049,7 +1049,7 @@ export function LoadedApp({
               <Panel className="min-h-0"><PanelBody className="grid place-items-center p-[var(--ds-space-page)]"><EmptyState
                 icon={<PanelRight aria-hidden className={dsIcon.lg} />}
                 title={route.run === undefined || dayResource.state === "failed" ? "No run open" : "Run unavailable"}
-                description={route.run === undefined ? "Select a run from the queue to open its logs." : dateError ?? (dayResource.state === "failed" ? "Select a run once the queue loads." : `Run ${route.run} is not in the loaded queue for ${day}. Select a run from this day.`)}
+                description={route.run === undefined ? (dayWire !== undefined && queueRows.length === 0 ? undefined : "Select a run from the queue to open its logs.") : dateError ?? (dayResource.state === "failed" ? "Select a run once the queue loads." : `Run ${route.run} is not in the loaded queue for ${day}. Select a run from this day.`)}
               /></PanelBody></Panel>
             )}
             </PanelBoundary>
