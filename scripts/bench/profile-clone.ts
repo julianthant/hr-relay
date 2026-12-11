@@ -80,15 +80,18 @@ function reapDeadBenchRuns(root: string): void {
   for (const entry of readdirSync(root, { withFileTypes: true })) {
     if (!entry.isDirectory() || !entry.name.startsWith(RunCopyPrefix)) continue;
     const workspace = join(root, entry.name);
-    if (!isOwnedDirectory(workspace) || lstatSync(retainedOwnerPath(workspace), { throwIfNoEntry: false }) !== undefined) continue;
+    const retained = retainedOwnerPath(workspace);
+    if (!isOwnedDirectory(workspace) || lstatSync(retained, { throwIfNoEntry: false }) !== undefined) continue;
     const record = ownerPath(workspace);
     let dead: boolean;
     try { dead = benchOwnerIsDead(readBenchOwner(record)); }
     catch {
-      if (isOwnedDirectory(workspace)) process.stderr.write(`Benchmark clone owner unproved at ${workspace}\n`);
+      if (isOwnedDirectory(workspace) && lstatSync(retained, { throwIfNoEntry: false }) === undefined) {
+        process.stderr.write(`Benchmark clone owner unproved at ${workspace}\n`);
+      }
       continue;
     }
-    if (dead) removeBenchCopy(workspace, record);
+    if (dead && lstatSync(retained, { throwIfNoEntry: false }) === undefined) removeBenchCopy(workspace, record);
   }
 }
 
