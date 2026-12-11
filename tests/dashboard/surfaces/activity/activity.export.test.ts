@@ -21,9 +21,10 @@ it.each([
   const empty = createActivityReportFixtures().FILLED;
   const skeleton = buildActivityVolumeBoundarySkeleton(empty, "UTC");
   const report = { ...empty, volume: { state: "complete" as const, ...skeleton, coveredRuns: 3, buckets: skeleton.buckets.map((bucket, index) => ({ ...bucket, runs: index === 2 ? 3 : 0 })) } };
+  const population = [["done", true], ["failed", true], ["running", false]].map(([status, terminal], index) => ({ runId: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`, workflowId: "unavailable-workflow", title: `Person ${index + 1}`, attempt: 1, parentRunId: null, shape: "single" as const, day: "2026-08-03", status: status as "done" | "failed" | "running", terminal: terminal as boolean, durationMs: null, readback: null, receiptResult: null, warningCount: null }));
   const identity = { from: report.from, to: report.to, generatedAt: report.generatedAt,
     expiresAt: "2026-08-07T12:15:00.000Z", sourceIdentity: "a".repeat(64), authorityGeneration: 1, reportDigest: "b".repeat(64) };
-  const selected = ActivityPopulationSelectionSchema.parse({ report: { ...report, snapshot: { ...identity, token: "as1.fixture.signature" } }, population: [], successfulTiming: [],
+  const selected = ActivityPopulationSelectionSchema.parse({ report: { ...report, snapshot: { ...identity, token: "as1.fixture.signature" } }, population, successfulTiming: [],
     snapshot: { ...identity, reportToken: "as1.fixture.signature", populationDigest: "c".repeat(64), token: "ap1.fixture.signature" } });
   let download = Promise.withResolvers<Awaited<ReturnType<ActivityClient["exportActivityPopulationCsv"]>>>();
   const exportCsv = vi.fn<ActivityClient["exportActivityPopulationCsv"]>(() => download.promise);
