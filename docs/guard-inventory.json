@@ -145,6 +145,12 @@
   },
   "repositoryChecks": [
     {
+      "name": "docs-existence",
+      "command": "npx vitest run --project unit tests/scripts/ci/docs-existence.test.ts",
+      "owner": "docs/reference/guards-and-tests.md",
+      "invariant": "To catch stale documentation in task CI, reject missing npm scripts, unindexed docs pages, and missing codebase-map paths."
+    },
+    {
       "name": "span-task-namespace-parity",
       "command": "npx vitest run --project unit tests/models/events/types.test.ts",
       "owner": "docs/reference/task-contract.md",
