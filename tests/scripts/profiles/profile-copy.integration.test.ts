@@ -116,7 +116,7 @@ it.each(["timeline", "dashboard"])("refuses to refresh a copy whose %s sidecar i
   expect(readFileSync(historyPath)).toEqual(previousHistory);
 });
 
-it("imports into a signed-in staging copy whose key exists only under the staging account", async () => {
+it("binds the staging profile before runtime initialization and opens its staging-only credential key", async () => {
   const home = workspace();
   const data = process.platform === "win32" ? home : join(home, "Library", "Application Support");
   const sourceWorkspace = join(data, "Relay"), targetWorkspace = join(data, "Relay-staging");
@@ -130,7 +130,7 @@ it("imports into a signed-in staging copy whose key exists only under the stagin
   const env = credentialKeychainTestEnvironment({ ...process.env, HOME: home, USERPROFILE: home, LOCALAPPDATA: home });
   env.RELAY_TEST_KEYCHAIN = JSON.stringify(FakeKeyringEntry.snapshot()
     .map(([name, key]) => [name === account ? `Relay:staging:${installationId}:${profileId}` : name, key]));
-  delete env.RELAY_RUNTIME_PROFILE;
+  env.RELAY_RUNTIME_PROFILE = "production";
   await destination.closeController();
 
   const preload = join(home, "profile-copy-preload.mjs");
@@ -157,9 +157,8 @@ it("imports into a signed-in staging copy whose key exists only under the stagin
   expect(result.status, result.stderr).toBe(0);
   expect(result.stdout).toContain("workbooks: 0 created, 0 refreshed, 0 unchanged, 0 kept local");
   expect(result.stdout).toContain("backend 3941, frontend 5175");
-  expect(result.stdout).toContain("start: npm run dashboard");
+  expect(result.stdout).toContain(`start: npm run dashboard   (in ${join(home, "Projects", "hr-relay-staging")})\n`);
   expect(result.stdout).toContain("Relay-staging");
-  expect(result.stdout).not.toContain("dashboard:staging");
 });
 
 it("follows the two environment branches and fetches from origin", () => {

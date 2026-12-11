@@ -55,7 +55,7 @@ it.each(["older head", "missing ref"])("refuses a recorded branch with %s", refS
   assertProfileRefusal(path, "CheckoutBranchMismatchError", `staging does not contain HEAD in checkout ${path}`);
 });
 
-it("refuses a branch that has no profile", () => {
-  const path = checkout("main");
-  assertProfileRefusal(path, "CheckoutProfileMissingError", `main in checkout ${path} has no profile`);
+it.each(["main", "task/example/branch"])("refuses the copy launcher on %s", branch => {
+  const path = checkout(branch);
+  assertProfileRefusal(path, "CheckoutProfileMissingError", `${branch} in checkout ${path} has no profile`);
 });
