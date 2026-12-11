@@ -135,9 +135,17 @@ it("binds the staging profile before runtime initialization and opens its stagin
 
   const preload = join(home, "profile-copy-preload.mjs");
   writeFileSync(preload, `
+    import assert from "node:assert/strict";
     import childProcess from "node:child_process";
     import os from "node:os";
-    import { syncBuiltinESMExports } from "node:module";
+    import { registerHooks, syncBuiltinESMExports } from "node:module";
+    registerHooks({ load(url, context, nextLoad) {
+      if (url.endsWith("/src/backend/app/config/runtime-isolation.ts")) {
+        assert.equal(process.env.RELAY_RUNTIME_PROFILE, "staging", "profile when runtime isolation loads");
+        process.stdout.write("runtime isolation loaded with staging profile\\n");
+      }
+      return nextLoad(url, context);
+    } });
     const user = os.userInfo();
     os.userInfo = () => ({ ...user, homedir: process.env.HOME });
     childProcess.execSync = command => {
@@ -155,6 +163,7 @@ it("binds the staging profile before runtime initialization and opens its stagin
     source.admission.profileBinding.profileId], { env, encoding: "utf8", timeout: 20_000 });
   expect(result.error).toBeUndefined();
   expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout).toContain("runtime isolation loaded with staging profile\n");
   expect(result.stdout).toContain("workbooks: 0 created, 0 refreshed, 0 unchanged, 0 kept local");
   expect(result.stdout).toContain("backend 3941, frontend 5175");
   expect(result.stdout).toContain(`start: npm run dashboard   (in ${join(home, "Projects", "hr-relay-staging")})\n`);
