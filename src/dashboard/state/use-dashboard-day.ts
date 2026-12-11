@@ -14,7 +14,7 @@ export interface DashboardDayState {
   readonly request: object;
   readonly stream?: object;
   readonly day: AsyncResource<DashboardDayWire>;
-  readonly monthCounts?: MonthCountsState;
+  readonly monthCountsState?: MonthCountsState;
   readonly connection: SubscriptionState;
   readonly rows: RowStore;
   readonly subscribePublications: (listener: (arrival: NotificationArrival) => void) => () => void;
@@ -102,7 +102,7 @@ export function useDashboardDay(day: string | undefined, authorityEpoch?: object
             keptDays.keep(client, [authorityEpoch, actorId], day, { value: next, at: cursor });
             noteRunData(client, next, previous, monthCounts);
           }
-          value = { ...value, day: loaded(next), monthCounts };
+          value = { ...value, day: loaded(next), monthCountsState: monthCounts };
           if (owns()) queueRows.deliver(next);
         }
         publish();

@@ -11,7 +11,6 @@ const MONTH_COUNTS_MERGE = "src/dashboard/client/subscriptions/month-counts.ts";
 const DAY_READS = "src/backend/runs/projections/run-queue-projection/projection-day-reads.ts";
 const DAY_BUILDER = "src/backend/runs/projections/run-queue-projection/projection-day-builder.ts";
 
-
 const LEDGER_BLOCK_BUILDERS = [
   "src/models/dashboard/activity.ts",
   "src/backend/storage/sqlite/transaction-history.ts",
@@ -62,8 +61,6 @@ function countFieldConstructions(filePath: string, content = readFileSync(filePa
   );
   const found: { name: string; laneForwarding: boolean }[] = [];
   const visit = (node: ts.Node): void => {
-    // An object-literal property named monthCounts/workflowCounts/statusCounts
-    // is a count being BUILT; reading one off a parsed payload is fine.
     if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) {
       const name = node.name;
       if (ts.isIdentifier(name) && COUNT_FIELDS.has(name.text)) found.push({ name: name.text, laneForwarding: laneForwarding(node) });
@@ -102,8 +99,6 @@ describe("one-projection-counts", () => {
       "the client merge of deferred month counts owns exactly one monthCounts construction");
     assert.deepEqual(countFieldConstructions(`${REPO_ROOT}/${DAY_READS}`),
       [...COUNT_FIELDS].map(name => ({ name, laneForwarding: true })), "laneDayBody only forwards the builder's three count fields");
-    // The one legal constructor must actually exist — an empty scan proves
-    // nothing once files move.
     assert.ok(
       countFieldConstructions(`${REPO_ROOT}/${DAY_BUILDER}`).filter(entry => !entry.laneForwarding).length >= 3,
       "the run/queue projection must be the module that builds the count fields",
