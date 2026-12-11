@@ -24,6 +24,19 @@ What Relay does, in the operator's words.
 | --- | --- |
 | [Architecture](architecture.md) | Why Relay is designed this way, with links into the source. |
 
+## Decisions
+
+| Page | Its job |
+| --- | --- |
+| [Product and engineering decisions](decisions/README.md) | Which decision to read for the area you are planning or reviewing. |
+| [One-window dashboard performance](decisions/dashboard-one-window-performance.md) | The window count for performance acceptance and stress tests. |
+| [Desktop release signing](decisions/desktop-release-signing.md) | How Relay signs and verifies Mac releases. |
+| [Fresh-account testing](decisions/profiles-fresh-account-testing.md) | How to test a fresh Relay profile with the existing OS account. |
+| [Onboarding in operator requests](decisions/profiles-onboarding-terminology.md) | When onboarding means profile setup or the HR workflow. |
+| [Workflow spreadsheet output](decisions/spreadsheets-workflow-output.md) | Where workflows publish spreadsheets and how operators export them. |
+| [Operation-scoped storage proofs](decisions/storage-operation-scoped-proofs.md) | When storage verification can be shared within an operation. |
+| [Windows local launcher](decisions/windows-local-launcher.md) | How Relay runs on managed Windows devices. |
+
 ## Engineering
 
 How the code gets written, checked and merged.

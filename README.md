@@ -146,7 +146,7 @@ an older script, the sweep, starts the coders.
 ## Running it
 
 Relay is built around my team's systems and needs UC San Diego accounts to do anything real, so
-most people will read it instead of running it. It needs Node.js 26 or later.
+most people will read it instead of running it. It needs Node.js 26.14.0 or later.
 
 ```bash
 npm install

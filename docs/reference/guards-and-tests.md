@@ -18,11 +18,21 @@ hashes, the entry graph, and each task contract's id, effect and schema hashes. 
 derives a checkpoint's `implFingerprint` the same way. No file is generated and no source is read, so
 compilation stays browser-safe, and shared code edits never invalidate Retry, Recover or claims.
 
+The bundled backend does not hash at startup. `scripts/build/backend.ts` compiles every registered workflow while it
+builds and passes the `{ workflowId: fingerprint }` table to the bundle as the `RELAY_WORKFLOW_FINGERPRINTS` define.
+`composeRegisteredWorkflow` passes each entry to `compileWorkflow` as its precomputed identity, and refuses a
+registered workflow the table lacks. Source runs and the browser have no table and compute the fingerprint live.
+
 The app build id (`src/backend/runtime/build-id.ts`) hashes the worker-runnable source under `src/backend`,
 `src/workflow-kit`, `src/workflows`, `src/models`, `src/rules` and `src/cli.ts`, the `package-lock.json`
 entries those files load (ordinary, optional and peer dependencies with nested resolution, every recorded
 platform binary included) and the Node version. `src/dashboard` and frontend-only packages are excluded.
-A run from the prebuilt bundle hashes its own `dist/backend/` generation and the packages it imports instead, without tsx.
+A run from the prebuilt bundle reads no source and loads no tsx. Its id hashes the name of its `dist/backend/`
+generation, which is the content hash of every file in it, together with the generation's `build-id.json` and the Node
+version. The build writes `build-id.json` before naming the generation. It lists the packages the bundle imports, and
+the id resolves their `package-lock.json` entries at run time, so a changed module gives a new generation and an
+`npm ci` that changes one of those entries gives the same generation a new id.
+A computed `import()` or `require()` specifier in the bundle stops the build by name.
 `scripts/dev/secure-env-bootstrap.ts` captures it before loading the application graph; a worker refuses
 to start when its id differs from its parent's. A missing source root, an unresolved required dependency
 or an unclassifiable import specifier stops startup by name. The id is stamped on each run envelope and
@@ -90,6 +100,12 @@ answers remain independent of the producer under test. Tests never rewrite track
 in place. Generator behavior is exercised in scratch directories so parallel
 readers cannot observe temporary corruption or silently repaired inputs.
 
+The dashboard checkpoint (`scripts/bench/dashboard-checkpoint.ts`, described in `scripts/bench/README.md`)
+holds the backend memory budget: on the built backend bundle, backend RSS p95 over five timed launches is at most
+700 MiB at ready and at most 600 MiB added from ready to peak. A later checkpoint checks both. Checkpoint figures
+taken with `--tsx`, including the earlier ones on #2658, #2664, #2665 and #2669, are not comparable with bundle
+figures.
+
 Vitest fixtures and mock scenes use `America/Los_Angeles` explicitly. Mock browser contexts
 use the same zone, so reviewed local dates and times do not depend on the host's time zone.
 
@@ -156,8 +172,8 @@ Vitest, selects the job's files with that script, and passes the paths explicitl
 `NATIVE_FILES`, `SERIAL_FILES` and `SERIAL_STORAGE_FILES` entry unless `RELAY_TEST_NATIVE=1`.
 `ci-run.sh` sets that variable before it lists, so each slice still selects the same files. Naming
 an excluded file on the Vitest command line prints that the variable is required and does not run
-the file. `npm run test:pc` sets `RELAY_TEST_NATIVE=1` for its Vitest listing and for the remote
-Vitest run. Its native filter is unchanged. Selection refuses when a named file is no longer
+the file. `npm run test:pc` sets `RELAY_TEST_NATIVE=1` for its Vitest listing and run.
+Selection refuses when a named file is no longer
 listed. Files are packed longest first onto the least-loaded job using
 the preceding successful run's `ci-timings` artifact, seeded by `scripts/test/ci-durations.json`
 when none is retained; unmeasured files count as the positive median, or one second.
@@ -186,82 +202,48 @@ also refresh the committed seed from a successful run:
 `gh run download <run-id> -n ci-timings -D <dir>` then copy its generated `ci-durations.json` to
 `scripts/test/ci-durations.json`. Corrupt reports and download failures fail CI.
 A new test file requiring native platform proofs belongs in `NATIVE_FILES`, outside Ubuntu shards.
-`LINUX_NATIVE_FILES` names the `NATIVE_FILES` members that pass on Linux (27 files, never a serial or storage file; the READY-bound upgrade proof is four files that share `tests/support/helpers/storage/ready-bound-upgrade.ts`): Ubuntu shards run them because `ci-run.sh` sets `RELAY_TEST_NATIVE=1`, and the macOS native shards still run them. `npm run test:pc` sets that variable for its listing and remote run, so its unchanged filter still keeps them. `tests/scripts/test/ci-files.test.ts` pins the list.
+`LINUX_NATIVE_FILES` names the `NATIVE_FILES` members that pass on Linux (27 files, never a serial or storage file; the READY-bound upgrade proof is four files that share `tests/support/helpers/storage/ready-bound-upgrade.ts`): Ubuntu shards run them because `ci-run.sh` sets `RELAY_TEST_NATIVE=1`, and the macOS native shards still run them. The full-suite runner runs them too. `tests/scripts/test/ci-files.test.ts` pins the list.
 Both platforms select from this one list; platform refusals remain failures until their proof is implemented.
 
-### PC runner
+### Full-suite runner
 
-The optional PC runner can execute the portable architecture suite and the unit and integration tests affected by the diff against `origin/development` in WSL Ubuntu. The [root test instructions](../../AGENTS.md#testing-instructions) require agents to use GitHub Actions for tests, typecheck, and lint.
+The WSL host is a dedicated full-suite runner driven by the Fleet loop, so a failing test that no change selects shows up on `development`. It is not a GitHub runner or a required check and blocks nothing. The loop compares results, reruns newly red files and files Bugs. The [root test instructions](../../AGENTS.md#testing-instructions) still require agents to use GitHub Actions for tests, typecheck and lint.
 
-```sh
-export RELAY_TEST_HOST=user@your-wsl-tailnet-node
-npm run test:pc                            # all architecture + affected unit and integration
-npm run test:pc -- tests/scripts/test/pc.test.ts
-npm run test:pc -- 'tests/backend/runs/**/*.integration.test.ts'
-```
+[Fleet configuration](../../fleet.toml) enables the suite for development merges. Before enabling
+a runner checkout, verify a clean `npm ci`, Chromium's shared libraries and a parseable full-suite
+result at a `development` SHA on that checkout.
 
-The PC needs tailnet-only SSH (prefer Tailscale SSH with its systemd service enabled), Node
-satisfying `package.json`, Git, flock, and Chromium's libraries installed with
-`npx playwright install --with-deps chromium`. Keep its private host in local configuration.
-Normal SSH host verification applies.
-
-With no file arguments, Vitest lists the architecture project in full and lists unit and integration
-with `--changed=origin/development`. With file arguments, it lists all three projects without a changed
-filter and selects only the requested paths or globs. The runner subtracts `NATIVE_FILES`,
-`SERIAL_FILES` and `SERIAL_STORAGE_FILES`, except `LINUX_NATIVE_FILES`, with one skip note. Those files run in GitHub CI. Each leased slot fetches
-`origin/development`'s pinned commit directly from the public GitHub repository. The Mac verifies that
-base is advertised by origin before sending a binary Git patch of the allowed candidate tree.
-The patch includes committed-but-unpushed, staged, unstaged and untracked non-ignored files,
-deletions, renames, executable modes and binary bytes. Credentials, private inputs, runtime state,
-dependencies and build output remain excluded from the candidate and filtered base. Absolute,
-escaping and private-target symlinks are refused; safe relative links retain their targets.
-
-Before install or tests, the slot checks the applied Git tree and independently hashes the actual
-file set, paths, executable modes, symlink targets and raw contents against the Mac's candidate.
-Any mismatch fails the run. There is no full-source fallback. Each run has a private local object
-store/index; each slot retains its own Git object cache and `node_modules` under its lease.
-Git checkout filters and line-ending conversions are disabled for source materialization.
-Edits after candidate capture belong to the next run. Remote test Git metadata retains the Mac's
-index for inventory guards, without history; the transport cache is outside the test checkout.
-
-Three independent slots under `~/.cache/relay-test-pc/` retain separate `node_modules` while the
-lockfile hash is unchanged. A kernel lock holds the slot through sync and execution; a run takes
-a free slot or waits. After measuring integration load,
-capacity can be set in `~/.config/relay-test-pc/slots` (1..16; change only while idle). Integration
-runs build the dashboard as CI does. Test environment values come from `checks.yml`, temp files
-use `/dev/shm`, and each run uses at most two Vitest workers.
-
-Output streams and is saved with a final `result.json` under the main checkout's ignored
-`.work/test-pc/<run-id>/`. The printed result path records selected files, slot, exit code and
-elapsed time. Its `source` records `baseCommit`, candidate Git `tree`, raw tree `identity` (SHA-256)
-and `deltaBytes` (patch payload size). The command exits with the remote test result.
-
-The receipt also contains its `runId`, `timings` and `timingErrors`. Each timing records `phase`,
-`startedAt` (UTC), `durationMs` and `outcome` (`completed`, `failed` or `skipped`). Local phases are
-`listing`, `source-capture` (published base verification and candidate snapshot), `admission`
-(waiting for the slot marker), `source-sync` and `request-sync`. Remote phases are `source-prepare`
-(GitHub fetch, patch application and identity proof), `install` (npm plus Chromium installation,
-or a cache hit), `build`, `test`, `cleanup` (tmpfs)
-and `lease-release`. Skipped builds and cached installs are explicit; phases never reached after a
-failure are absent. All durations use Node's monotonic clock, including the shell's install/release
-timers. Compare durations rather than subtracting clocks across machines.
-
-Remote timing lines carry the invocation UUID and are validated before collection. Malformed or
-foreign timing events are reported on stderr and retained in `timingErrors`; they do not replace
-the command's exit code. A receipt with timing errors cannot establish complete phase measurements.
-Source membership, private exclusions, index binding and deadlines are unchanged. A failed source
-preparation releases its normally held lease without running install or tests; an interrupted
-connection still retains its lease for ownership verification.
-
-To run in the background:
+Run the command in the checkout whose HEAD is the commit under test:
 
 ```sh
-npm run test:pc -- tests/scripts/test/pc.test.ts > /tmp/relay-test-pc.log 2>&1 &
+npm run test:pc -- --sha <full-sha>
+npm run test:pc -- --sha <full-sha> --files tests/<path>.test.ts tests/<path>.integration.test.ts
 ```
 
-A dropped connection can retain a slot's `lease` directory. Verify that its sync, install, build
-and tests have stopped before removing that exact empty directory with `rmdir`. Never remove a
-live lease. GitHub CI remains the merge gate.
+`--sha` may come before or after `--files`. `FLEET_RESULT_FILE` names the result path. The command runs `npm ci`, installs Chromium, builds the dashboard and runs Vitest with three workers. It takes `RELAY_TEST_RAM_MB` and `RELAY_TEST_TIME_SCALE` from `checks.yml` and keeps test temp in `/dev/shm`. The host needs Node satisfying `package.json`, Git, one initial `npm ci` and Chromium's libraries (`npx playwright install --with-deps chromium`).
+
+The suite is every unit, integration and architecture file outside `NATIVE_FILES`, `SERIAL_FILES` and `SERIAL_STORAGE_FILES`. `LINUX_NATIVE_FILES` stay in, as on the Ubuntu shards. `--files` runs only the named suite files. For automatic confirmation, Fleet sets `FLEET_RERUN_FILES` to the path of a nonempty JSON array of suite paths and passes only `--sha`. Both selectors reject paths outside the suite, and the command accepts only one selector per invocation.
+
+| Exit | Meaning | Result file |
+| --- | --- | --- |
+| 0 | every file passed | written |
+| 1 | at least one file is red | written |
+| 2 | the run could not start or finish (arguments, HEAD mismatch, preparation, a missing or inconsistent report) | absent |
+
+The result is strict JSON (`pcResultSchema` in `scripts/test/pc.ts`):
+
+```json
+{
+  "sha": "<full-sha>",
+  "counts": { "files": 2, "passed": 1, "failed": 1 },
+  "files": [
+    { "path": "tests/a.test.ts", "status": "pass", "error": null, "fingerprint": null },
+    { "path": "tests/b.test.ts", "status": "fail", "error": "<first error>", "fingerprint": "<sha-256>" }
+  ]
+}
+```
+
+`error` is the first reported error in the file's task tree, including nested suites and tests, with checkout and temp paths replaced by `<root>` and `<tmp>`. `fingerprint` hashes the message without its stack, temp names, identifiers and numbers, so one cause keeps one value across runs and files. The runner requires exactly one result per selected file and clears any old result before validating the request. A Vitest unhandled error that names a file makes that file red with the error. Vitest names the file in a crashed worker's `while running test file` cause or in the error's `VITEST_TEST_PATH`. An unhandled error that names no file, or a file Vitest left unfinished, gives exit 2 with the errors on stderr.
 
 ### CI scheduling
 
@@ -292,7 +274,7 @@ dispatches bypass the draft limit.
 | Mock scene helpers, fixtures or entrypoints | Unit, integration and architecture; unit and integration also import these. |
 | Local or perf test files only | Architecture; local remains machine-only. Ready Staging/Production PRs also run perf and smoke. |
 
-Select the union for mixed changes. Development uses fast affected integration selection when integration applies. Drafts select only affected unit files among the test suites. Staging PRs from `development` execute the portable plan plus perf and smoke.
+Select the union for mixed changes. Development uses fast affected integration selection when integration applies. Affected selection follows runtime imports, string-literal paths and segmented `join`/`resolve(process.cwd(), ...)` paths to `tests/support/processes/` fixtures a test starts as child processes, and `new URL("<relative>", import.meta.url)` literals a fixture or helper in `tests/support/processes/` or `tests/support/helpers/` uses to start a sibling fixture; a path literal that names no tracked fixture fails the planner with that path. Drafts select only affected unit files among the test suites. Staging PRs from `development` execute the portable plan plus perf and smoke.
 Hotfix and manual releases also select native work. Production accepts `staging` and `hotfix/*` pull request heads. Operator manual releases select all routine
 native suites. Machine-readable docs count as configuration. Release authorization belongs to the
 root check rules. Protected branch pushes do not repeat CI, except that a push to `development` runs every eligible affected test of its first-parent merge delta.
@@ -453,6 +435,8 @@ its last frame under `tests/smoke/.output/states/`, the folder CI uploads.
 
 The SQLite authority boundary requires the dashboard runtime and boot import to hand debug
 appends to the log writer thread. The BFF repository refuses direct debug appends once bound.
+
+A schema version on `development` is frozen. Use a new migration for shape changes and append its entry with `npm run schema:record`.
 
 `names-check` (`tests/architecture/tooling/names-check.test.ts`) runs the shipped `names:check`
 command over the shared table in `tests/support/helpers/names-check-cases.ts`. A wrong name was

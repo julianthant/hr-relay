@@ -3,11 +3,11 @@ import { inspectPreservedRecoveryEvidenceReadOnly, inspectTimelineReadOnly } fro
 import { checkpointsFor } from "./startup-checkpoints.js";
 import { convertEvidenceSchemas } from "./evidence-schema-conversion.js";
 import { inspectEvidenceSchemaUpgrade } from "./evidence-schema-inspection.js";
-import { classifyStartupFailure, inspectRegisteredPersonAtStartup, repairMissingRunSearchProjection } from "./registered-person-startup.js";
+import { classifyStartupFailure, inspectRegisteredPersonAtStartup, issueShutdownStartupReceipt, removeShutdownStartupReceipt, registeredPersonEvidencePlans, takeShutdownEvidencePlan, repairMissingRunSearchProjection, sealRegisteredPersonEvidencePlan, startupRecoveryIdle } from "./registered-person-startup.js";
 import { compactStopped, consumeStartupLogoutConversion, inspectStoppedUpgrade, prepareStartupLogoutConversion, reclaimStoppedDiagnostics, upgradeStopped } from "./stopped-upgrades.js";
 import { readFlatArchiveInventory } from "./flat-archive-inventory.js";
 import { cancelQueuedRunsNative6, readFlatQueuedRunCancellation } from "./flat-queued-run-cancellation.js";
-import { readIncompleteOnboardingInventory, readProfileMaintenanceInventory, readProfileRestoreBrowserInventory,
+import { readIncompleteOnboardingInventory, readProfileMaintenanceInventory, readProfileRestoreBrowserInventory, readProfileSessionLeases,
   readRestoreCandidateInventory, readStoppedBrowserInventory,
 } from "./stopped-inventories.js";
 import type { TimelineAuthorityVisit } from "../authority-doctor-reads.js";
@@ -43,6 +43,10 @@ function stoppedReadIncompleteOnboardingInventory(admission: RuntimeAdmission) {
 
 function stoppedReadProfileMaintenanceInventory(admission: RuntimeAdmission) {
   return readProfileMaintenanceInventory(admission);
+}
+
+function stoppedReadProfileSessionLeases(admission: RuntimeAdmission) {
+  return readProfileSessionLeases(admission);
 }
 
 function stoppedReadProfileRestoreBrowserInventory(admission: RuntimeAdmission, processLockRoot: string, restore: OfflineMaintenanceOperation) {
@@ -86,8 +90,8 @@ function stoppedRepairMissingRunSearchProjection(admission: RuntimeAdmission, op
   repairMissingRunSearchProjection(admission, operation, clock);
 }
 
-function stoppedInspectRegisteredPersonAtStartup(machine: RuntimeAdmission, profileId: string) {
-  return inspectRegisteredPersonAtStartup(machine, profileId, () => checkpointsFor(machine));
+function stoppedInspectRegisteredPersonAtStartup(machine: RuntimeAdmission, profileId: string, startupBuild?: string) {
+  return inspectRegisteredPersonAtStartup(machine, profileId, () => checkpointsFor(machine), startupBuild);
 }
 
 async function prepareBoundStartupLogout(convertLogout: ConvertStartupLogout, admission: RuntimeAdmission, operation: LogoutOperation): Promise<StartupLogoutConversion | undefined> {
@@ -99,7 +103,7 @@ function consumeBoundStartupLogout(convertLogout: ConvertStartupLogout, conversi
 }
 
 function stoppedInspectEvidenceSchemaUpgrade(admission: RuntimeAdmission, descriptors: readonly AnyWorkflowDescriptor[]) {
-  return inspectEvidenceSchemaUpgrade(admission, descriptors);
+  return inspectEvidenceSchemaUpgrade(admission, descriptors, registeredPersonEvidencePlans(admission));
 }
 
 function stoppedConvertEvidenceSchemas(inspectEvidence: typeof inspectEvidenceSchemaUpgrade, ...args: [admission: RuntimeAdmission, descriptors: readonly AnyWorkflowDescriptor[], processLockRoot: string, clock: Clock, expectedFingerprint: string, backup: VerifiedBackup, verifyBackup: (admission: RuntimeAdmission, path: string) => VerifiedBackup]): void {
@@ -156,6 +160,7 @@ export function bindStoppedFacet(opened: OpenedStoppedAuthority) {
     withUpgradeInspections: stoppedWithUpgradeInspections,
     readIncompleteOnboardingInventory: stoppedReadIncompleteOnboardingInventory,
     readProfileMaintenanceInventory: stoppedReadProfileMaintenanceInventory,
+    readProfileSessionLeases: stoppedReadProfileSessionLeases,
     readProfileRestoreBrowserInventory: stoppedReadProfileRestoreBrowserInventory,
     readRestoreCandidateInventory: stoppedReadRestoreCandidateInventory,
     readStoppedBrowserInventory: stoppedReadStoppedBrowserInventory,
@@ -167,10 +172,15 @@ export function bindStoppedFacet(opened: OpenedStoppedAuthority) {
     classifyStartupFailure: stoppedClassifyStartupFailure,
     repairMissingRunSearchProjection: stoppedRepairMissingRunSearchProjection,
     inspectRegisteredPersonAtStartup: stoppedInspectRegisteredPersonAtStartup,
+    removeShutdownStartupReceipt,
+    issueShutdownStartupReceipt,
+    takeShutdownEvidencePlan,
     prepareStartupLogoutConversion: (...args: WithoutFirst<typeof prepareBoundStartupLogout>): ReturnType<typeof prepareBoundStartupLogout> => prepareBoundStartupLogout((...call) => stopped.convertStartupUpgradeLogout(...call), ...args),
     consumeStartupLogoutConversion: (...args: WithoutFirst<typeof consumeBoundStartupLogout>): ReturnType<typeof consumeBoundStartupLogout> => consumeBoundStartupLogout((...call) => stopped.convertStartupUpgradeLogout(...call), ...args),
     inspectEvidenceSchemaUpgrade: stoppedInspectEvidenceSchemaUpgrade,
-    convertEvidenceSchemas: (...args: WithoutFirst<typeof stoppedConvertEvidenceSchemas>): ReturnType<typeof stoppedConvertEvidenceSchemas> => stoppedConvertEvidenceSchemas((...call) => stopped.inspectEvidenceSchemaUpgrade(...call), ...args),
+    sealStartupEvidencePlan: sealRegisteredPersonEvidencePlan,
+    startupRecoveryIdle,
+    convertEvidenceSchemas: (...args: WithoutFirst<typeof stoppedConvertEvidenceSchemas>): ReturnType<typeof stoppedConvertEvidenceSchemas> => stoppedConvertEvidenceSchemas((admission, descriptors) => stopped.inspectEvidenceSchemaUpgrade(admission, descriptors), ...args),
     inspectStoppedUpgrade: inspectBoundStoppedUpgrade,
     upgradeStopped: (...args: WithoutFirst<typeof stoppedUpgradeStopped>): ReturnType<typeof stoppedUpgradeStopped> => stoppedUpgradeStopped((...call) => stopped.inspectStoppedUpgrade(...call), ...args),
     compactStopped: (...args: WithoutFirst<typeof stoppedCompactStopped>): ReturnType<typeof stoppedCompactStopped> => stoppedCompactStopped((...call) => stopped.inspectStoppedUpgrade(...call), ...args),

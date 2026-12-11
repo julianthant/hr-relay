@@ -5,16 +5,18 @@ import type { ArtifactRef } from "../../../../models/artifacts/artifacts.js";
 import { ConfigSnapshotRecordSchema } from "../../../../models/config/snapshot.js";
 import { WorkerIdSchema } from "../../../../rules/identity/ids.js";
 import { deriveCanonicalPerson } from "../../../../rules/runs/summary-derivation.js";
+import { deepFreeze } from "../../../../rules/validation/immutability.js";
 import { isDuoCeremonyLeaseLive, type DuoCeremonyLeaseRecord, DuoCeremonyLeaseRecordSchema } from "../../../../rules/sessions/duo-ceremony-lease.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
 import { RuntimeLifetimeLock } from "../../admission/lifetime-lock.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
+import { readIntPragma } from "../authority-connection.js";
 import { readAuthorityUpgradeRecords } from "../authority-upgrades.js";
 import { exclusiveSessionLeaseFromRow } from "../exclusive-session-leases.js";
 import { failedReadBackWriteAttempts, type ApplicationActivity } from "./activity-reads.js";
 import { sweepOrdinaryDiagnostics } from "./diagnostic-retention.js";
 import { withReadSnapshot } from "./read-snapshots.js";
-import { authorityWrite } from "./transaction-scope.js";
+import { authorityWrite, type TransactionState } from "./transaction-scope.js";
 import { DiagnosticBundleSchema } from "../../../../models/trust/diagnostic.js";
 import { readManagedArtifactReferencesFromDatabase } from "../authority-stopped-reads.js";
 import type { SessionReader } from "./session.js";
@@ -26,6 +28,7 @@ export type ProfileCustodyConnection = Readonly<{
   prepare: DatabaseSync["prepare"];
   assertOpen(): void;
   readSnapshot<T>(read: () => T): T;
+  unchangedStateKey(): CustodyStateKey | undefined;
   authorityReadSnapshot<T>(read: () => T): T;
   readActivity(): ApplicationActivity;
   failedReadBackAttempts(activity: ApplicationActivity): string[];
@@ -41,23 +44,44 @@ export type ProfileCustodyConnection = Readonly<{
   readResult: AuthorityRepositories["runResults"]["get"];
 }>;
 
-function readProfileResourceCustody(connection: Pick<ProfileCustodyConnection,
-  "assertOpen" | "readSnapshot" | "readActivity" | "failedReadBackAttempts" | "authorityGeneration" | "readUpgrades" | "listSlots" | "prepare" | "readManagedReferences" | "parseConfigSnapshot">) {
+type CustodyStateKey = Readonly<{ database: DatabaseSync; dataVersion: number; totalChanges: number }>;
+type CustodyFactsConnection = Pick<ProfileCustodyConnection,
+  "readActivity" | "failedReadBackAttempts" | "authorityGeneration" | "readUpgrades" | "listSlots" | "prepare" | "readManagedReferences" | "parseConfigSnapshot">;
+const custodyReadings = new WeakMap<DatabaseSync, Readonly<{ key: CustodyStateKey; facts: ReturnType<typeof readCustodyFacts> }>>();
+
+function custodyStateKey(database: DatabaseSync, mode: TransactionState["mode"]): CustodyStateKey | undefined {
+  if (mode !== "read") return undefined;
+  if (database.prepare("SELECT 1 FROM deleted_runs WHERE cleanup_state='pending' LIMIT 1").get() !== undefined) return undefined;
+  const totalChanges = z.strictObject({ count: z.number().int().nonnegative() }).parse(database.prepare("SELECT total_changes() AS count").get()).count;
+  return { database, dataVersion: readIntPragma(database, "data_version"), totalChanges };
+}
+
+function readCustodyFacts(connection: CustodyFactsConnection) {
+  const activity = connection.readActivity();
+  const failedReadBackWriteAttempts = connection.failedReadBackAttempts(activity);
+  return {
+    ...activity,
+    ...(failedReadBackWriteAttempts.length === 0 ? {} : { failedReadBackWriteAttempts }),
+    authorityGeneration: connection.authorityGeneration(),
+    upgrades: connection.readUpgrades(),
+    slots: connection.listSlots(),
+    exclusiveSessionLeases: connection.prepare("SELECT * FROM exclusive_session_leases ORDER BY id").all().map(exclusiveSessionLeaseFromRow),
+    artifactReferences: connection.readManagedReferences(),
+    configSnapshots: connection.prepare("SELECT * FROM settings_snapshots ORDER BY id").all()
+      .map(row => connection.parseConfigSnapshot(row)),
+  };
+}
+
+function readProfileResourceCustody(connection: CustodyFactsConnection & Pick<ProfileCustodyConnection, "assertOpen" | "readSnapshot" | "unchangedStateKey">) {
   connection.assertOpen();
   return connection.readSnapshot(() => {
-    const activity = connection.readActivity();
-    const failedReadBackWriteAttempts = connection.failedReadBackAttempts(activity);
-    return Object.freeze({
-      ...activity,
-      ...(failedReadBackWriteAttempts.length === 0 ? {} : { failedReadBackWriteAttempts }),
-      authorityGeneration: connection.authorityGeneration(),
-      upgrades: connection.readUpgrades(),
-      slots: connection.listSlots(),
-      exclusiveSessionLeases: connection.prepare("SELECT * FROM exclusive_session_leases ORDER BY id").all().map(exclusiveSessionLeaseFromRow),
-      artifactReferences: connection.readManagedReferences(),
-      configSnapshots: connection.prepare("SELECT * FROM settings_snapshots ORDER BY id").all()
-        .map(row => connection.parseConfigSnapshot(row)),
-    });
+    const key = connection.unchangedStateKey();
+    if (key === undefined) return Object.freeze(readCustodyFacts(connection));
+    const held = custodyReadings.get(key.database);
+    if (held?.key.dataVersion === key.dataVersion && held.key.totalChanges === key.totalChanges) return held.facts;
+    const facts = deepFreeze(readCustodyFacts(connection));
+    custodyReadings.set(key.database, { key, facts });
+    return facts;
   });
 }
 
@@ -130,6 +154,7 @@ export function bindProfileCustodyConnection(session: SessionReader<"activityRea
     prepare: sql => session().database.prepare(sql),
     assertOpen: () => session().assertOpen(),
     readSnapshot: read => withReadSnapshot(session().readSnapshotConnection, read),
+    unchangedStateKey: () => custodyStateKey(session().database, session().readSnapshotConnection.transactions.mode),
     authorityReadSnapshot: read => session().withAuthorityReadSnapshot(read),
     readActivity: () => session().readApplicationActivity(),
     failedReadBackAttempts: activity => failedReadBackWriteAttempts(session().activityReadConnection, activity),

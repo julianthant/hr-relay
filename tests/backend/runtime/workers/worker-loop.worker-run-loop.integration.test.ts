@@ -363,8 +363,6 @@ describe("worker run loop", () => {
     assert.equal(report.closure, "proved");
     assert.deepEqual(report.outcomes.map(({ state }) => state), ["done", "done"]);
 
-    // Warm reuse across sequential items: one session per system for BOTH
-    // runs, closed only at worker stop (ref execution-and-sessions ).
     assert.equal(harness.sessions.opens("ucpath"), 1);
     assert.equal(harness.sessions.opens("crm"), 1);
     assert.deepEqual(harness.sessions.closeReasons(), ["worker-stop", "worker-stop"]);
@@ -420,7 +418,6 @@ describe("worker run loop", () => {
   });
 
   for (const recover of [false, true]) it(`claims a cold delegated Person Lookup on an Emergency Contact worker (Duo recovery ${recover})`, async () => {
-    // The page-failure fixture pauses just before OCR admits Person Lookup for the surviving page.
     const f = await ocr.fixture({ coordinator: true, record: true, pageCount: 2, employeeIds: [EXECUTOR_EID, null],
       failManualPageOnce: 2, stopAfterPageFailure: true, dryRun: true });
     const signal = new AbortController().signal;
@@ -435,7 +432,7 @@ describe("worker run loop", () => {
     const discards: string[] = [];
     let claimed = false;
     const report = await runWorkerLoop({
-      ...f.harness.deps, workflowId: home.id, workerId: WorkerIdSchema.parse(owner.workerId), descriptor: home,
+      ...f.harness.deps, authority: f.database, workflowId: home.id, workerId: WorkerIdSchema.parse(owner.workerId), descriptor: home,
       lifecycle: f.canonical.lifecycle, stopSignal: signal, heartbeatIntervalMs: 500, idleRepollMs: 1000, exitWhenIdle: true,
       sessionAcquireMs: 30_000, duoCeremony: duoCeremonyGatesOver(f.database, f.clock),
       browserScreenshotCapture: { capture: async () => undefined },
@@ -679,8 +676,6 @@ describe("worker run loop", () => {
     const looping = runWorkerLoop(harness.deps);
     await driverStarted;
 
-    // The operator cancels the running tree: the run goes terminal without
-    // the worker's claim (exactly what the kernel's cancel arm does).
     const current = database.authority.runs.get(RUN_ID);
     assert.ok(current);
     const cancelled = database.authority.runs.transition({

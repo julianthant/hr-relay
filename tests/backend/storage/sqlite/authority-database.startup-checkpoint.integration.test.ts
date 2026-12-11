@@ -1,9 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { appendFileSync, copyFileSync, existsSync, readFileSync, renameSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { createHash, createHmac } from "node:crypto";
+import { appendFileSync, copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { composeProfileRuntime, composeSelectedProfileStorage } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
@@ -11,6 +13,7 @@ import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admi
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
+import { isStartupProfileHeld } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthoritySchemaVersionError } from "../../../../src/backend/storage/sqlite/authority-errors.js";
 import { authorityContentFingerprint, inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
@@ -18,6 +21,7 @@ import { withReadonlyAuthoritySnapshot, withReusableReadonlyAuthoritySnapshots }
 import { readStartupFile } from "../../../../src/backend/storage/sqlite/startup-file-proof.js";
 import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/workbook-library-service.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
+import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { testProcessImport } from "../../../support/compiled-process.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
@@ -28,6 +32,63 @@ const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
   vi.restoreAllMocks();
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+async function startWithFreshLifetime(workspace: string, profileId: string) {
+  const lifetime = await RuntimeLifetimeLock.acquire(0);
+  const inspect = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup;
+  const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+  const scans: number[] = [];
+  const startup = vi.spyOn(AuthorityDatabase.stopped, "inspectRegisteredPersonAtStartup").mockImplementation((...args) => {
+    const first = prepare.mock.calls.length;
+    try { return inspect(...args); }
+    finally { scans.push(prepare.mock.calls.slice(first).filter(([sql]) => sql === "PRAGMA quick_check(1)").length); }
+  });
+  try {
+    await initializeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null }, manualClock(new Date("2026-10-15T20:00:00.000Z")));
+    return { firstInspection: scans[0], held: isStartupProfileHeld(lifetime, profileId) };
+  } finally { startup.mockRestore(); prepare.mockRestore(); await lifetime.close(); }
+}
+
+it.each(["identical", "missing", "unreadable", "unknown-version", "foreign-build", "unknown-operation", "foreign-schema", "bad-seal", "changed-image"] as const)(
+  "uses a receipt only for the identical inspected startup image (%s)", async scenario => {
+    const f = await createBoundProfileFixture();
+    cleanups.push(() => f.close());
+    const { profileId } = f.admission.profileBinding;
+    const receipt = join(f.stateRoot, ".startup-inspection.json");
+    const pepperPath = join(f.machine.stateRoot, "machine", "profile-pepper");
+    await f.closeController();
+    expect(await startWithFreshLifetime(f.workspace, profileId)).toEqual({ firstInspection: 1, held: false });
+    expect(existsSync(receipt)).toBe(true);
+    if (scenario === "missing") unlinkSync(receipt);
+    else if (scenario === "unreadable") writeFileSync(receipt, Buffer.alloc(64 * 1024 + 1), { mode: 0o600 });
+    else if (scenario === "changed-image") {
+      const raw = new DatabaseSync(f.path);
+      try { raw.exec("CREATE TABLE transient_receipt_fixture(id); DROP TABLE transient_receipt_fixture"); }
+      finally { raw.close(); }
+    } else if (scenario !== "identical") {
+      const disk = z.strictObject({ receipt: z.object({ inspection: z.object({ schemaVersion: z.number() }).passthrough() }).passthrough(), mac: z.string() })
+        .parse(JSON.parse(readFileSync(receipt, "utf8")));
+      if (scenario === "unknown-version") disk.receipt.version = 3;
+      else if (scenario === "unknown-operation") disk.receipt.operationVersion = 2;
+      else if (scenario === "foreign-schema") disk.receipt.inspection.schemaVersion -= 1;
+      else if (scenario === "foreign-build") disk.receipt.build = "f".repeat(64);
+      const mac = scenario === "bad-seal" ? "f".repeat(64) : createHmac("sha256", readFileSync(pepperPath))
+        .update("relay:registered-person-startup-receipt\0").update(canonicalJsonStringify(disk.receipt)).digest("hex");
+      writeFileSync(receipt, JSON.stringify({ receipt: disk.receipt, mac }), { mode: 0o600 });
+    }
+    expect(await startWithFreshLifetime(f.workspace, profileId)).toEqual({ firstInspection: scenario === "identical" ? 0 : 1, held: false });
+  },
+);
+
+it("holds a corrupt store even with an authentic startup receipt for its previous image", async () => {
+  const f = await store();
+  const { profileId } = f.profile.admission.profileBinding;
+  await f.profile.closeController();
+  expect(await startWithFreshLifetime(f.profile.workspace, profileId)).toEqual({ firstInspection: 1, held: false });
+  expect(existsSync(join(f.profile.stateRoot, ".startup-inspection.json"))).toBe(true);
+  f.edit("UPDATE runs SET envelope_json=json_set(envelope_json,'$.unrecognizedFixtureField',1)");
+  expect(await startWithFreshLifetime(f.profile.workspace, profileId)).toEqual({ firstInspection: 1, held: true });
 });
 
 function scansRuns(work: () => void): boolean {
@@ -94,6 +155,47 @@ it("fully inspects a byte-identical replacement file", async () => {
   expect(scansRuns(f.reopen)).toBe(false);
   copyFileSync(f.profile.path, f.profile.path + ".copy");
   renameSync(f.profile.path + ".copy", f.profile.path);
+  expect(scansRuns(f.reopen)).toBe(true);
+});
+
+function replaceWithIdenticalBytes(f: Awaited<ReturnType<typeof store>>) {
+  f.edit("PRAGMA wal_checkpoint(TRUNCATE)");
+  copyFileSync(f.profile.path, f.profile.path + ".copy");
+  renameSync(f.profile.path + ".copy", f.profile.path);
+}
+
+it.each([
+  ["a schema cookie change", (f: Awaited<ReturnType<typeof store>>) => f.edit("CREATE TABLE transient_scope(id); DROP TABLE transient_scope")],
+  ["a byte-identical replacement", replaceWithIdenticalBytes],
+])("publishes no closing checkpoint after %s while the owner is open", async (_reason, change) => {
+  const f = await store();
+  f.reopen();
+  expect(scansRuns(f.reopen)).toBe(false);
+  const writer = f.open();
+  try { change(f); } finally { writer.close(); }
+  expect(scansRuns(f.reopen)).toBe(true);
+});
+
+it("publishes no closing checkpoint when the file is replaced between capture and publication", async () => {
+  const f = await store();
+  f.reopen();
+  expect(scansRuns(f.reopen)).toBe(false);
+  const writer = f.open();
+  const source = realpathSync(f.profile.path);
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- the spy calls the original close with the database receiver.
+  const close = DatabaseSync.prototype.close;
+  let replaced = false;
+  const closing = vi.spyOn(DatabaseSync.prototype, "close").mockImplementation(function closeAfterReplacement(this: DatabaseSync) {
+    const location = this.isOpen ? this.location() : null;
+    if (!replaced && location !== null && realpathSync(location) === source) {
+      replaced = true;
+      replaceWithIdenticalBytes(f);
+    }
+    close.call(this);
+  });
+  writer.close();
+  closing.mockRestore();
+  expect(replaced).toBe(true);
   expect(scansRuns(f.reopen)).toBe(true);
 });
 
@@ -168,7 +270,7 @@ it.each(["clean close", "crash before close"] as const)("starts a fresh validato
   expect(restart.status, restart.stderr).toBe(0);
 });
 
-it("carries the registered startup inspection through the second startup pass and first writable open", async () => {
+it.each(["first", "second"] as const)("carries the registered startup inspection and row proof through the %s writable open", async pass => {
   const f = await store();
   const { profileId } = f.profile.admission.profileBinding;
   await f.profile.closeController();
@@ -181,15 +283,28 @@ it("carries the registered startup inspection through the second startup pass an
   };
   const first = inspect();
   expect(scansRuns(() => expect(inspect()).toEqual(first))).toBe(false);
-  const machine = acquireEntrypointAdmission(f.profile.workspace, "exclusive", lifetime);
-  try {
-    const profile = machine.profiles.admitProfile(profileId);
+  const open = (verifyRows: boolean) => {
+    const machine = acquireEntrypointAdmission(f.profile.workspace, "exclusive", lifetime);
     try {
-      expect(scansRuns(() => AuthorityDatabase.open(profile, { path: f.profile.path, busyTimeoutMs: 250,
-        migrationOwner: "startup-resume" }).close())).toBe(false);
-      expect(scansRuns(() => AuthorityDatabase.stopped.inspectExistingReadOnly(profile, f.profile.path))).toBe(true);
-    } finally { profile.release(); }
-  } finally { machine.release(); }
+      const profile = machine.profiles.admitProfile(profileId);
+      try {
+        expect(scansRuns(() => {
+          using db = AuthorityDatabase.open(profile, { path: f.profile.path, busyTimeoutMs: 250, migrationOwner: "startup-resume" });
+          if (verifyRows) {
+            const directory = mkdtempSync(join(tmpdir(), "owner-image-"));
+            try {
+              const image = db.backup.writeCommittedImage(join(directory, "image.db"));
+              expect(image?.startupProof).toBeDefined();
+              expect(image?.startupRows).toBeDefined();
+            } finally { rmSync(directory, { recursive: true, force: true }); }
+          }
+        })).toBe(false);
+        expect(scansRuns(() => AuthorityDatabase.stopped.inspectExistingReadOnly(profile, f.profile.path))).toBe(true);
+      } finally { profile.release(); }
+    } finally { machine.release(); }
+  };
+  if (pass === "second") { open(false); inspect(); }
+  open(true);
 });
 
 it("reuses a verified stopped image across a fresh copy of the same source bytes", async () => {
@@ -352,11 +467,12 @@ it.each(["", "-wal"])("digests every byte of the physical file with suffix '%s'"
   writeFileSync(path, main, { mode: 0o600 });
   writeFileSync(path + "-wal", wal, { mode: 0o600 });
   const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
-  expect(readStartupFile(path)).toMatchObject({ state: "observed", file: { main: hash(main), wal: hash(wal) } });
+  const headerFree = (bytes: Buffer) => hash(Buffer.from(bytes).fill(0, 24, 28).fill(0, 40, 44).fill(0, 92, 100));
+  expect(readStartupFile(path)).toMatchObject({ state: "observed", file: { main: headerFree(main), wal: hash(wal) } });
   const bytes = suffix === "" ? main : wal;
   bytes[bytes.length - 1] ^= 1;
   writeFileSync(path + suffix, bytes);
-  expect(readStartupFile(path)).toMatchObject({ state: "observed", file: { main: hash(main), wal: hash(wal) } });
+  expect(readStartupFile(path)).toMatchObject({ state: "observed", file: { main: headerFree(main), wal: hash(wal) } });
 });
 
 it("accepts the committed SQLite WAL and rejects a damaged frame or index on a private copy", async () => {

@@ -20,7 +20,7 @@ export const STOPPED_AUTHORITY_SQL = {
   },
   [`${STOPPED}profile-custody.ts`]: {
     reason: "Reads admitted profile custody and its run, worker, and assistant evidence.",
-    tables: { auth_leases: 2, commands: 1, exclusive_session_leases: 1, settings_snapshots: 1 },
+    tables: { auth_leases: 2, commands: 1, deleted_runs: 1, exclusive_session_leases: 1, settings_snapshots: 1 },
   },
   [`${STOPPED}run-deletion-files.ts`]: {
     reason: "Proves, resumes, and settles file deletion against committed run deletion records.",
@@ -42,8 +42,8 @@ export const STOPPED_AUTHORITY_SQL = {
     tables: { database_upgrades: 1 },
   },
   [`${STOPPED}evidence-schema-inspection.ts`]: {
-    reason: "Inspects the retained run and write evidence for a stopped conversion plan.",
-    tables: { gate_results: 1, run_checkpoints: 1, run_delegations: 1, run_results: 1, runs: 1, write_intents: 1 },
+    reason: "Inspects the retained run and write evidence for a stopped conversion plan and fingerprints the plan's inputs for the startup receipt claim.",
+    tables: { database_upgrades: 1, gate_results: 2, run_checkpoints: 2, run_delegations: 2, run_results: 2, runs: 2, write_intents: 2 },
   },
   [`${STOPPED}fixed-layout-activation.ts`]: {
     reason: "Compares the verified pre-layout settings with the admitted live settings.",
@@ -54,8 +54,8 @@ export const STOPPED_AUTHORITY_SQL = {
     tables: { run_failures: 1 },
   },
   [`${STOPPED}registered-person-startup.ts`]: {
-    reason: "Invalidates the missing search projection before rebuilding it under stopped custody.",
-    tables: { database_states: 1 },
+    reason: "Invalidates the missing search projection before rebuilding it under stopped custody and reads pending work for the startup recovery idle read.",
+    tables: { auth_leases: 1, database_states: 1, exclusive_session_leases: 1, runs: 1 },
   },
   [`${STOPPED}flat-archive-inventory.ts`]: { reason: "Verifies the saved settings and fixed paths in a flat archive.", tables: { settings_snapshots: 1 } },
   [`${STOPPED}flat-queued-run-cancellation.ts`]: { reason: "Invalidates the stopped native6 search projection after cancellation.", tables: { database_states: 1 } },

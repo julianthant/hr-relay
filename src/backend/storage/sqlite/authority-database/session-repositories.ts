@@ -1,4 +1,4 @@
-import { rawChangeKey } from "./change-position.js";
+import { rawChangeKey, runRowsChangeIntervalClear } from "./change-position.js";
 import { assertCurrentExecution } from "./terminal-evidence-checks.js";
 import { readProjectionRecord, validateExternalQuerySources, withReadSnapshot } from "./read-snapshots.js";
 import { authorityWrite, publishLogAfterCommit } from "./transaction-scope.js";
@@ -106,6 +106,8 @@ export function finishRepositoryConnection(session: SessionReader<"admission" | 
         assertOpen: () => { session().assertOpen(); },
         rawChangeKey: () => rawChangeKey(session().changePositionConnection),
         countTemporaryChanges: changes => { session().readSnapshotState.temporaryProjectionChanges += changes; },
+        changeLogHighWater: () => session().changePositionConnection.highWater(),
+        runRowsUnchanged: (cursor, through) => runRowsChangeIntervalClear(session().changePositionConnection, cursor, through),
         afterDeleteStep: (runId, step) => session().lifecycleHooks?.afterDeleteStep?.({ runId, step }),
         purgeRunLogs: runId => { publishLogAfterCommit(session().transactionState, { kind: "purge-runs", runIds: [runId] }); },
       },

@@ -1,4 +1,3 @@
-/** The host's primary display, published once per process tree as ONE runtime-owned value, so every spawned worker resolves the identical default and config fingerprint. */
 import { z } from "zod";
 import { DEFAULT_DISPLAY, type Config } from "./schema.js";
 
@@ -6,7 +5,6 @@ export const HOST_PRIMARY_DISPLAY_ENV = "HRAUTO_HOST_PRIMARY_DISPLAY";
 
 const HostDisplayDimensionSchema = z.number().int().positive().max(65_535);
 
-/** Decoded host facts, never an environment-shaped override input. */
 export const HostConfigFactsSchema = z.strictObject({
   primaryDisplay: z.strictObject({
     screenWidth: HostDisplayDimensionSchema,
@@ -35,14 +33,10 @@ export const HostPrimaryDisplayObservationSchema = z.discriminatedUnion("state",
   }),
 ]);
 export type HostPrimaryDisplayObservation = z.infer<typeof HostPrimaryDisplayObservationSchema>;
-
-/** The exact published grammar: `WxH` for a detected display, `none` for a host without one. */
 const HostPrimaryDisplayValueSchema = z.union([
   z.literal("none"),
   z.string().regex(/^[1-9]\d{0,4}x[1-9]\d{0,4}$/u),
 ]);
-
-/** The injected probe seam: production hands `probePrimaryDisplay`, tests a fixed observation. */
 export const HostDisplayProbeSchema = z.custom<() => HostPrimaryDisplayObservation>(
   (value) => typeof value === "function",
 );
@@ -66,8 +60,6 @@ function readPublishedValue(env: NodeJS.ProcessEnv): string | undefined {
   }
   return result.data;
 }
-
-/** The `display` group default for one resolution: the published host display when the process tree established one, else the fixed schema default. */
 export function hostDisplayDefault(env: NodeJS.ProcessEnv): Config["display"] {
   const published = readPublishedValue(env);
   if (published === undefined || published === "none") return DEFAULT_DISPLAY;
@@ -77,8 +69,6 @@ export function hostDisplayDefault(env: NodeJS.ProcessEnv): Config["display"] {
     screenHeight: HostDisplayDimensionSchema.parse(Number(height)),
   };
 }
-
-/** Establish the host display for this process tree: keep a published value (validated, never re-probed), otherwise run the probe ONCE and publish it. */
 export function establishHostPrimaryDisplay(
   probe: HostDisplayProbe,
   env: NodeJS.ProcessEnv,
@@ -90,7 +80,15 @@ export function establishHostPrimaryDisplay(
   return value;
 }
 
-/** Only the host display leaf of an environment, so no other environment override can leak into the defaults column. */
+export async function establishHostPrimaryDisplayAsync(
+  probe: () => Promise<HostPrimaryDisplayObservation>,
+  env: NodeJS.ProcessEnv,
+): Promise<string> {
+  const published = readPublishedValue(env);
+  if (published !== undefined) return published;
+  const value = encodeHostPrimaryDisplay(await probe());
+  return readPublishedValue(env) ?? (env[HOST_PRIMARY_DISPLAY_ENV] = value);
+}
 export function hostPrimaryDisplayEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const published = readPublishedValue(env);
   return published === undefined ? {} : { [HOST_PRIMARY_DISPLAY_ENV]: published };

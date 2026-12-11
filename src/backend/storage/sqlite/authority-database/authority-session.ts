@@ -10,7 +10,7 @@ import { bindCrashRecoveryConnection, bindExecutionProofConnection, bindRunLifec
 import { bindHistory, bindHistoryLaneConnection } from "./history-lanes.js";
 import { assertNativeAdmissionLive, bindBackup, bindNativeClosure } from "./native-closure.js";
 import { bindLogout, type LogoutOpens } from "./pending-logout.js";
-import { assertOpenDatabaseBinding, completeNativeOpen, type ReadLaneImage } from "./native-open.js";
+import { assertOpenDatabaseBinding, completeNativeOpen } from "./native-open.js";
 import { createNativeRows } from "./native-rows.js";
 import { bindRunDeletionFileConnection } from "./run-deletion-files.js";
 import { getRunSummaries } from "./run-summary-reads.js";
@@ -102,12 +102,12 @@ export function bindAuthorityFacets(session: AuthoritySession, logout: LogoutOpe
   } as const;
 }
 
-export function completeAuthoritySession(session: AuthoritySession, opened: OpenedAuthority, laneImage?: ReadLaneImage): void {
+export function completeAuthoritySession(session: AuthoritySession, opened: OpenedAuthority, { laneImage, observed }: Pick<AuthorityOpenSettings, "laneImage" | "observed">): void {
   const proof = completeNativeOpen(opened, {
-    clock: session.clock, laneImage, holdCheckpointCustody: () => { session.holdCheckpointCustody(); },
+    clock: session.clock, laneImage, observed, holdCheckpointCustody: () => { session.holdCheckpointCustody(); },
   });
   session.openedFileIdentity = proof.fileIdentity;
-  session.historyLanes.readLaneImageDigest = proof.readLaneDigest;
+  session.historyLanes.readLanePosition = proof.readLanePosition;
   session.changePosition.reader = proof.reader;
   session.nativeClosureState.startupOwner = proof.startupOwner;
   session.readSnapshotState.validatedExternalDataVersion = proof.validatedExternalDataVersion;

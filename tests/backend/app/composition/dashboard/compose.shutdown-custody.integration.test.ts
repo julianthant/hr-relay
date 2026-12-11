@@ -24,10 +24,11 @@ it.each(["Pause all and quit", "SIGINT during logout"] as const)("%s closes and 
   const clock = manualClock(new Date("2026-11-14T12:00:00Z"));
   for (const file of ["package.json", "package-lock.json"]) copyFileSync(file, join(f.workspace, file));
   const laneSources = { retained: 0, released: 0 };
-  const open = AuthorityDatabase.open.bind(AuthorityDatabase);
+  const open = AuthorityDatabase.open.bind(AuthorityDatabase), openObserved = AuthorityDatabase.openObserved.bind(AuthorityDatabase);
   const observeReads = vi.fn();
-  using _opening = vi.spyOn(AuthorityDatabase, "open").mockImplementation((...args) => {
-    const database = open(...args);
+  const opened: ReturnType<typeof open>[] = [];
+  const instrument = (database: ReturnType<typeof open>) => {
+    opened.push(database);
     const retain = database.history.retainDashboardReadSource;
     vi.spyOn(database.history, "retainDashboardReadSource").mockImplementation((...input) => {
       const release = retain(...input);
@@ -40,7 +41,9 @@ it.each(["Pause all and quit", "SIGINT during logout"] as const)("%s closes and 
       return readReferences(...input);
     });
     return database;
-  });
+  };
+  using _opening = vi.spyOn(AuthorityDatabase, "open").mockImplementation((...args) => instrument(open(...args)));
+  using _observedOpening = vi.spyOn(AuthorityDatabase, "openObserved").mockImplementation(async (...args) => instrument(await openObserved(...args)));
   const app = await composeDashboardApplication({ admission: f.machine, lifetimeLock: f.lifetime, repoRoot: f.workspace,
     isolation: rebuildRuntimeIsolation, clock, backendPortOverride: 0, frontendPortOverride: 0, env: {},
     preflightRunnerFactory: healthyRuntimePreflightRunners });
@@ -95,6 +98,12 @@ it.each(["Pause all and quit", "SIGINT during logout"] as const)("%s closes and 
       const logout = fetch(`${origin}/api/v1/profile/logout`, { method: "POST", headers, body: "{}" });
       await Promise.race([enteredDrain.promise, logout.then(response => { throw new Error(`logout returned before drain: ${response.status}`); })]);
       const slow = slowReads();
+      const store = opened.at(-1);
+      assert.ok(store);
+      store.withAuthorityTransaction(({ workerPools }) => {
+        assert.equal(workerPools.plan({ workflow: "person-lookup", desiredWorkers: 0, expectedVersion: workerPools.get("person-lookup")?.version ?? 0,
+          requestedBy: "local-operator", now: clock.now().toISOString() }).state, "applied");
+      });
       interrupt("SIGINT");
       const [response] = await Promise.all([logout.catch((error: unknown) => {
         if (!(error instanceof TypeError && error.cause instanceof Error && "code" in error.cause && error.cause.code === "UND_ERR_SOCKET")) throw error;

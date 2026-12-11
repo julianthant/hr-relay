@@ -1,9 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { CHANGE_LOG_SCHEMA_VERSION } from "./authority-change-log.js";
+import { CHANGE_LOG_SCHEMA_VERSION, ORDERED_RUN_REFERENCES_SQL } from "./authority-change-log.js";
 import { AuthorityTableNameSchema, RETIRED_WORKBOOK_TABLES } from "../../../models/config/authority.js";
 import { validateNotificationMetadata } from "./notification-publications.js";
 import { readonlyAuthorityImage } from "./readonly-authority-snapshot.js";
@@ -11,48 +10,40 @@ import { execMigrationStatement } from "./worker-custody-migration.js";
 import { withoutNativeRecordReadMemo } from "./run-record-row.js";
 import { createRunSearchIndex } from "./run-search-index.js";
 import { RUN_STATE_FACTS_SCHEMA_VERSION } from "./run-state-facts.js";
-
-export function predecessorRunSearchSources(database: DatabaseSync, version: number) {
-  if (version >= RUN_STATE_FACTS_SCHEMA_VERSION) return undefined;
-  return (runId: string) => database.prepare("SELECT payload_json FROM timeline_events WHERE run_id=? AND kind='run.queued' ORDER BY cursor").all(runId);
-}
 import { RUN_SEARCH_FTS_MISMATCH_SQL, RUN_SEARCH_FTS_SCHEMA_VERSION } from "./run-search-fts.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { ASSISTANT_HISTORY_MIGRATION } from "./assistant-history.js";
 import { ASSISTANT_GRANT_RETIREMENT_VERSION, RETIRED_ASSISTANT_GRANT_TABLE } from "./assistant-grant-retirement.js";
-import { byteAwareRow } from "./assistant-attachments.js";
 import { RECOGNIZED_AUTHORITY_SCHEMA_VERSIONS, WORKBOOK_NO_VERSIONS_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, LOG_DATABASE_CUTOVER_VERSION, RETIRED_STATE_LOG_TABLES, WORKER_CUSTODY_DROPPED_TABLES, WORKER_CUSTODY_SCHEMA_VERSION, SQLITE_MIGRATIONS, isCurrentAuthoritySchemaVersion, isSupportedStoppedAuthoritySchemaVersion, migrationTableNames, tableClassification } from "./migrations.js";
 import { AuthorityCopyInspectionSchema, type AuthorityCopyInspection } from "./recovery-contracts.js";
 import { readIntPragma, CountRowSchema, readTextPragma, inspectionTableNames, readMetaRow, PageCountRowSchema } from "./authority-connection.js";
 import { AuthorityFormatUnsupportedError, authorityIntegrityError, inspectStoredData, AuthoritySchemaVersionError } from "./authority-errors.js";
 import { inspectionRunReader } from "./authority-run-evidence.js";
-import { nativeTableKey, validateAuthorityRecordSchemas, assertRunReferences, invariantViolations } from "./authority-stored-rows.js";
-import { readStartupFile, type StartupFile } from "./startup-file-proof.js";
-
+import { nativeTableKey, validateAuthorityRecordSchemas, assertRunReferences, invariantViolations, storedRowContext, validateStoredRow } from "./authority-stored-rows.js";
+import type { StartupFile } from "./startup-file-proof.js";
+import { observeReadonlyStartupFile, sameStartupFile, startupImageDigest } from "./authority-startup-image-proof.js";
+import { captureProvedReadinessRows, confirmReadinessProjections, createAuthorityFingerprint, inspectReadinessImage, validateReadinessRows, type ReadinessFingerprint } from "./authority-readiness-rows.js";
+export { observeReadonlyStartupFile, sameStartupFile, startupImageDigest } from "./authority-startup-image-proof.js";
 export const QuickCheckRowSchema = z.strictObject({ quick_check: z.literal("ok") });
-
-const FingerprintRowSchema = z.record(z.string(), z.union([z.string(), z.number(), z.null(), z.instanceof(Uint8Array)]));
-
-function createAuthorityFingerprint() {
-  const hash = createHash("sha256");
-  return {
-    table: (name: string) => { hash.update(canonicalJsonStringify(name)); },
-    row: (row: Record<string, unknown>) => { hash.update(canonicalJsonStringify(byteAwareRow(FingerprintRowSchema.parse(row)))); },
-    finish: () => hash.digest("hex"),
-  };
+export function predecessorRunSearchSources(database: DatabaseSync, version: number) {
+  if (version >= RUN_STATE_FACTS_SCHEMA_VERSION) return undefined;
+  return (runId: string) => database.prepare("SELECT payload_json FROM timeline_events WHERE run_id=? AND kind='run.queued' ORDER BY cursor").all(runId);
 }
-
-export function authorityContentFingerprint(database: DatabaseSync, excludedUpgradeRecord?: string): string {
-  const fingerprint = createAuthorityFingerprint();
+export function authorityContentFingerprint(database: DatabaseSync, excludedUpgradeRecord: undefined, observer: ReadinessFingerprint): void;
+export function authorityContentFingerprint(database: DatabaseSync, excludedUpgradeRecord?: string): string;
+export function authorityContentFingerprint(database: DatabaseSync, excludedUpgradeRecord?: string, observer?: ReadinessFingerprint): string | void {
+  const owned = createAuthorityFingerprint();
+  const fingerprint = observer ?? owned;
   for (const table of migrationTableNames(readIntPragma(database, "user_version"))) {
     fingerprint.table(table);
     for (const row of database.prepare(`SELECT * FROM ${table} ORDER BY ${nativeTableKey(table, database)}`).iterate()) {
       if (table === "database_upgrades" && row.id === excludedUpgradeRecord) continue;
+      if (observer !== undefined && table === "database_states") validateStoredRow(storedRowContext(database, CURRENT_AUTHORITY_SCHEMA_VERSION), table, row);
       fingerprint.row(row);
     }
   }
-  return fingerprint.finish();
+  if (observer === undefined) return owned.finish();
 }
 
 function pendingCounts(database: DatabaseSync) {
@@ -64,7 +55,6 @@ function pendingCounts(database: DatabaseSync) {
     artifactOutbox: count("SELECT count(*) AS count FROM artifacts f,json_each(f.payload_json,'$.updates') u WHERE f.kind='generated' AND json_extract(u.value,'$.record.state')='pending'"),
   };
 }
-
 const expectedNativeSchemas = new Map<string, string>();
 export function normalizedNativeSchema(database: DatabaseSync): string {
   const schema = z.strictObject({type:z.string(),name:z.string(),table:z.string(),sql:z.string()});
@@ -95,17 +85,16 @@ export function runSearchDefinitions(version: number): readonly string[] {
 }
 
 export function nonProjectionFingerprint(database: DatabaseSync): string {
-  const hash = createHash("sha256");
+  const fingerprint = createAuthorityFingerprint();
   for (const table of migrationTableNames(readIntPragma(database, "user_version"))) {
     if (table === "run_search") continue;
-    hash.update(canonicalJsonStringify(table));
+    fingerprint.table(table);
     for (const row of database.prepare(`SELECT * FROM ${table} ORDER BY ${nativeTableKey(table, database)}`).iterate()) {
-      const record = z.record(z.string(), z.union([z.string(), z.number(), z.null(), z.instanceof(Uint8Array)])).parse(row);
-      if (table === "database_states") { delete record.search_generation; delete record.search_state; }
-      hash.update(canonicalJsonStringify(byteAwareRow(record)));
+      if (table === "database_states") { delete row.search_generation; delete row.search_state; }
+      fingerprint.row(row);
     }
   }
-  return hash.digest("hex");
+  return fingerprint.finish();
 }
 
 export function assertPublishedAssistantNumbering(database: DatabaseSync): void {
@@ -137,7 +126,6 @@ export function inspectNativeAuthority(database: DatabaseSync, expectedSchemaVer
   missingRunSearch = false, workbookPayloads = true) {
   return withoutNativeRecordReadMemo(() => inspectNativeAuthorityImage(database, expectedSchemaVersion, requireOperationalPragmas, missingRunSearch, workbookPayloads));
 }
-
 export function inspectNativeBackupCopy(database: DatabaseSync, expectedSchemaVersion: number): NativeInspection {
   return withoutNativeRecordReadMemo(() => inspectNativeAuthorityImage(database, expectedSchemaVersion, false, false, true, true));
 }
@@ -226,6 +214,13 @@ export function commitVerifiedUpgrade(database: DatabaseSync, path: string, insp
   if (scope?.active && verified !== undefined) scope.images.set(path, { kind: "committed", ...verified });
 }
 
+function verifyReferenceProjection(database: DatabaseSync, version: number): boolean {
+  const unchanged = version === CURRENT_AUTHORITY_SCHEMA_VERSION && confirmReadinessProjections(() =>
+    database.prepare(ORDERED_RUN_REFERENCES_SQL).iterate());
+  if (version >= CHANGE_LOG_SCHEMA_VERSION && !unchanged) assertRunReferences(database);
+  return unchanged;
+}
+
 function checkNativeAuthority(database: DatabaseSync, expectedSchemaVersion: number, requireOperationalPragmas: boolean,
   missingRunSearch: boolean, workbookPayloads: boolean, fingerprint?: ReturnType<typeof createAuthorityFingerprint>) {
   const applicationId = readIntPragma(database, "application_id");
@@ -244,13 +239,18 @@ function checkNativeAuthority(database: DatabaseSync, expectedSchemaVersion: num
   }
   const meta = inspectStoredData(() => readMetaRow(database));
   if (meta.schema_version !== schemaVersion) throw authorityIntegrityError(`authority schema metadata ${String(meta.schema_version)} disagrees with user_version ${String(schemaVersion)}`);
-  inspectStoredData(() => validateAuthorityRecordSchemas(database, !missingRunSearch, expectedSchemaVersion, workbookPayloads, fingerprint));
-  if (schemaVersion >= CHANGE_LOG_SCHEMA_VERSION) assertRunReferences(database);
+  inspectStoredData(() => {
+    const full = (observer?: ReadinessFingerprint) => validateAuthorityRecordSchemas(database, !missingRunSearch, expectedSchemaVersion, workbookPayloads, observer);
+    const scan = (observer: ReadinessFingerprint) => authorityContentFingerprint(database, undefined, observer);
+    if (fingerprint !== undefined && validateReadinessRows(database, fingerprint, { full, scan, workbookPayloads })) return;
+    full(fingerprint);
+  });
+  const unchangedDependencies = verifyReferenceProjection(database, schemaVersion);
   inspectStoredData(() => validateNotificationMetadata(database));
-  const violations = invariantViolations(database);
+  const violations = unchangedDependencies ? [] : invariantViolations(database);
   if (violations.length > 0) throw authorityIntegrityError(`authority database invariant validation failed: ${violations.join("; ")}`);
   if (!missingRunSearch) inspectStoredData(() => {
-    createRunSearchIndex(database, predecessorRunSearchSources(database, expectedSchemaVersion)).validateCoverage(inspectionRunReader(expectedSchemaVersion));
+    if (!unchangedDependencies) createRunSearchIndex(database, predecessorRunSearchSources(database, expectedSchemaVersion)).validateCoverage(inspectionRunReader(expectedSchemaVersion));
     if (schemaVersion >= RUN_SEARCH_FTS_SCHEMA_VERSION) assertRunSearchFts(database);
   });
   checkInspectionPragmas(database, requireOperationalPragmas);
@@ -293,47 +293,15 @@ function verifyNativeAuthority(database: DatabaseSync, expectedSchemaVersion: nu
 }
 
 export function inspectOpenDatabase(database: DatabaseSync, requireOperationalPragmas: boolean, workbookPayloads = true, proof?: StartupInspectionProof): AuthorityCopyInspection {
-  if (proof?.inspection.schemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION && database.isTransaction) {
-    const observed = startupImageDigest(database);
-    if (observed.state === "observed" && observed.digest === proof.digest) {
-      checkInspectionPragmas(database, requireOperationalPragmas);
-      return AuthorityCopyInspectionSchema.parse(proof.inspection);
-    }
-  }
-  return AuthorityCopyInspectionSchema.parse(inspectNativeAuthority(database, CURRENT_AUTHORITY_SCHEMA_VERSION, requireOperationalPragmas, false, workbookPayloads));
+  const startup = proof?.inspection.schemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION ? proof : undefined;
+  return AuthorityCopyInspectionSchema.parse(inspectReadinessImage({ startup, digest: () => {
+    const observed = database.isTransaction ? startupImageDigest(database) : undefined;
+    return observed?.state === "observed" ? observed.digest : undefined;
+  }, verify: () => checkInspectionPragmas(database, requireOperationalPragmas),
+  inspect: () => AuthorityCopyInspectionSchema.parse(inspectNativeAuthority(database, CURRENT_AUTHORITY_SCHEMA_VERSION, requireOperationalPragmas, false, workbookPayloads)),
+  seed: () => { if (!workbookPayloads) captureProvedReadinessRows(database, observer => authorityContentFingerprint(database, undefined, observer)); },
+  }));
 }
-
-const startupCopyDigests = new WeakMap<object, string>();
-const startupCopySources = new WeakMap<object, StartupFile>();
-export function sameStartupFile(left: StartupFile, right: StartupFile): boolean {
-  return left.identity === right.identity && left.main === right.main && left.wal === right.wal;
-}
-
-export function observeReadonlyStartupFile(database: DatabaseSync, path: string): ReturnType<typeof readStartupFile> {
-  const image = readonlyAuthorityImage(database);
-  const copy = database.isTransaction && image?.path === path ? image.copy : undefined;
-  const prior = copy === undefined ? undefined : startupCopySources.get(copy);
-  if (prior !== undefined) return { state: "observed", file: prior };
-  const result = readStartupFile(path);
-  if (copy !== undefined && result.state === "observed") startupCopySources.set(copy, result.file);
-  return result;
-}
-
-export function startupImageDigest(database: DatabaseSync): { state: "observed"; digest: string } | { state: "unavailable" } {
-  const copy = database.isTransaction ? readonlyAuthorityImage(database)?.copy : undefined;
-  const prior = copy === undefined ? undefined : startupCopyDigests.get(copy);
-  if (prior !== undefined) return { state: "observed", digest: prior };
-  try {
-    // serialize reads this transaction's pages, including committed WAL frames. Bound its temporary allocation.
-    const pages = PageCountRowSchema.parse(database.prepare("PRAGMA page_count").get()).page_count;
-    const size = z.strictObject({ page_size: z.number().int().positive() }).parse(database.prepare("PRAGMA page_size").get()).page_size;
-    if (pages * size > 256 * 1024 * 1024) return { state: "unavailable" };
-    const digest = createHash("sha256").update(database.serialize()).digest("hex");
-    if (copy !== undefined) startupCopyDigests.set(copy, digest);
-    return { state: "observed", digest };
-  } catch { return { state: "unavailable" }; }
-}
-
 export function inspectNormalAuthority(database: DatabaseSync): AuthorityCopyInspection {
   if (!isCurrentAuthoritySchemaVersion(readIntPragma(database, "user_version"))) throw new Error("normal-authority-schema-mismatch");
   return inspectOpenDatabase(database, false);

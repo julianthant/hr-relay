@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { yieldToTimersAndRequests } from "./startup-turn.js";
 import { hostConfigFacts } from "../../../../models/config/host-display.js";
 import { assertNoMigratedEnvironmentKeys,hostAwareResolutionEnvironment } from "../../../../models/config/secrets.js";
 import { ASSISTANT_DEFAULT_EFFORT,ASSISTANT_DEFAULT_MODEL,AssistantModelPreferenceViewSchema,type AssistantModelPreferenceView } from '../../../../models/dashboard/assistant.js';
@@ -16,7 +17,7 @@ import { appendEmergencyFault, withEmergencyTimelineWriter } from "../../../logs
 import { importAvailableBootDiagnostics } from "../../../storage/events/local-debug-log.js";
 import { startLogWriter,type LogWriter } from "../../../storage/events/log-writer.js";
 import { runQueuedSpanEvent } from "../../../runs/commands/run-queued-span.js";
-import { resumeSystemPausedRuns, RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
+import { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import { reconcileStartupCrash } from "../../../runs/lifecycle/startup-crash-recovery.js";
 import { backendEntry } from "../../host/backend-entry.js";
 import { activeSettingsRuntimeIdentity,readBootSettings,startSettingsKeepAwake } from "../../../runtime/settings/settings-runtime.js";
@@ -40,6 +41,7 @@ import { createDashboardReadHost, ReadLaneStartError,type DashboardReadLanes } f
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { assertRetainedProfileBrowserRoot } from "../../../storage/maintenance/profile-custody.js";
 import { DashboardFrontendModeSchema } from "../../../../models/config/define-runtime-isolation.js";
+import { assertDisposableReplayWorkspace, prepareDashboardStartupQueue } from "./disposable-replay.js";
 export function createComposedDashboardReadHost(input: Omit<Parameters<typeof createDashboardReadHost>[0], "entry">) {
   return createDashboardReadHost({ ...input, entry: backendEntry(new URL("./read-lane-entry.js", import.meta.url)) });
 }
@@ -59,10 +61,9 @@ export function prepareDashboardEnvironment(input: DashboardComposeInput, custod
   const repoRoot = input.repoRoot ?? process.cwd();
   const machineAdmission = requireRuntimeAdmission(input.admission);
   if (machineAdmission.lifetime !== input.lifetimeLock) throw new Error("runtime-lifetime-admission-mismatch");
-  const installation = machineAdmission.readInstallationContext();
-  if (installation === undefined) throw new Error("profile-application-installation-required");
-  const profile = input.profile;
-  if (profile === undefined) throw new Error("PROFILE_AUTHORITY_UNAVAILABLE");
+  const installation = machineAdmission.readInstallationContext(); if (installation === undefined) throw new Error("profile-application-installation-required");
+  const replayWorkspace = input.copySignin?.skipQueuedRestore ? assertDisposableReplayWorkspace(installation.workspace) : undefined;
+  const profile = input.profile; if (profile === undefined) throw new Error("PROFILE_AUTHORITY_UNAVAILABLE");
   profile.runtime.storage.assertMachineOwner(machineAdmission);
   profile.runtime.storage.assertCurrent(profile.token);
   const assertCurrent = () => profile.runtime.storage.assertCurrent(profile.token);
@@ -75,7 +76,7 @@ export function prepareDashboardEnvironment(input: DashboardComposeInput, custod
     JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")),
   ).version;
   const frontend = DashboardFrontendModeSchema.default("vite-dev").parse(input.frontend);
-  return { requireProducerClosure, requiredClosure, env, clock, ids, repoRoot, machineAdmission, profile, assertCurrent, selected, stateRoot, artifactRoot, runtimeStoragePair, appVersion, frontend };
+  return { requireProducerClosure, requiredClosure, env, clock, ids, repoRoot, machineAdmission, profile, assertCurrent, selected, stateRoot, artifactRoot, runtimeStoragePair, appVersion, frontend, replayWorkspace };
 }
 
 type DashboardEnvironment = ReturnType<typeof prepareDashboardEnvironment>;
@@ -121,8 +122,8 @@ export interface DashboardRuntimeResources extends Pick<DashboardEnvironment,
   preflightAuthority: DashboardPreflight["authority"];
 }
 
-export function prepareDashboardRuntime(input: DashboardComposeInput, startupCleanups: StartupCleanup[], custody: StartupCustody, environment: ReturnType<typeof prepareDashboardEnvironment>, staticBundle: Awaited<ReturnType<typeof openStaticBundle>> | undefined, wakeForWork: (workflowId: string) => void): DashboardRuntimeResources {
-  const { requireProducerClosure, requiredClosure, env, clock, ids, repoRoot, machineAdmission, profile, assertCurrent, selected, stateRoot, artifactRoot, runtimeStoragePair, appVersion, frontend } = environment;
+export async function prepareDashboardRuntime(input: DashboardComposeInput, startupCleanups: StartupCleanup[], custody: StartupCustody, environment: ReturnType<typeof prepareDashboardEnvironment>, staticBundle: Awaited<ReturnType<typeof openStaticBundle>> | undefined, wakeForWork: (workflowId: string) => void): Promise<DashboardRuntimeResources> {
+  const { requireProducerClosure, requiredClosure, env, clock, ids, repoRoot, machineAdmission, profile, assertCurrent, selected, stateRoot, artifactRoot, runtimeStoragePair, appVersion, frontend, replayWorkspace } = environment;
   const hostFacts = hostConfigFacts(env);
   let databaseClosed = true;
   startupCleanups.push(() => {
@@ -131,8 +132,8 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
       throw new RuntimeCustodyUncertainError([new Error("dashboard authority closure is unproved")]);
     }
   });
-  const context = (() => {
-    try { return profile.runtime.storage.selectedContext(profile.token); }
+  const context = await (async () => {
+    try { return await profile.runtime.storage.prepareSelectedContext(profile.token); }
     catch (error) { if (error instanceof RuntimeCustodyUncertainError) databaseClosed = false; throw error; }
   })();
   const { database, admission, account: chatGptAccount } = context;
@@ -176,9 +177,11 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     await profile.runtime.logout.close();
     databaseClosed = true;
   });
+  await yieldToTimersAndRequests();
   const statePath = join(stateRoot, "state.db");
   admission.checks.assertAuthorityDatabase(statePath);
-  database.history.dashboardHistory();
+  await database.history.prepareDashboardHistory();
+  await yieldToTimersAndRequests();
   const logWriter = startLogWriter({ statePath, root: stateRoot, onFault: () => {
     try { appendEmergencyFault({ stateRoot, build: appVersion, now: clock.now(),
       code: "LOG_WRITER_FAILED", area: "log-writer", reason: "database-unavailable" }); }
@@ -215,7 +218,6 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     resolveSettings: settings => { assertCurrent(); const result = context.resolveSettings(settings); assertCurrent(); return result; }, assertCurrent,
     withReadProof: read => admission.machine.withDashboardReadProof(read),
     assertBrowserRoot: path => { assertRetainedProfileBrowserRoot(context.admission, path); } });
-
   const now = clock.now().toISOString();
   const configSnapshotId = ids.uuid();
   database.withAuthorityTransaction((repositories) => {
@@ -242,13 +244,11 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
       activatedAt: now,
     });
   });
-
   const backupDirectory = join(stateRoot, "backups", "authority");
   const backupServiceState: BackupServiceState = BackupServiceStateSchema.parse({
     state: "never-run",
     reason: "verified backups run hourly while the dashboard is open and after clean shutdown; one in-session backup and the last three shutdown backups are retained",
   });
-
   const loggingRepository = withEmergencyTimelineWriter(database.authority.timelineEvents, { stateRoot, clock, build: appVersion });
   const bootImport = (async () => {
     await Promise.all([importAvailableBootDiagnostics(stateRoot, logWriter.appendDebug), logWriter.flush()]);
@@ -281,7 +281,7 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
   });
   try {
     reconcileStartupCrash({ machine: machineAdmission, admission, database, lifecycle, lock: input.lifetimeLock, clock });
-    resumeSystemPausedRuns(database, lifecycle);
+    prepareDashboardStartupQueue(replayWorkspace, database, lifecycle);
   } catch (error) {
     if (error instanceof AuthoritySourceClosureUnprovedError) custody.failedClosures.push(error);
     throw error;

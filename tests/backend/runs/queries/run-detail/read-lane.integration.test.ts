@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import { it, vi } from "vitest";
+import { runDetailLane } from "../../../../../src/backend/app/composition/dashboard/run-detail.js";
+import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run-queued-span.js";
+import { RunRecordService } from "../../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
+import { openLogDatabases } from "../../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import { prepareReadLaneStart, readLaneLogSources } from "../../../../../src/backend/storage/sqlite/read-lane-admission.js";
+import { RunDetailWireSchema } from "../../../../../src/models/dashboard/run-detail.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.js";
+import { trustWorld } from "../../../../support/helpers/backend/trust-authority-fixture.js";
+import { captureLogs } from "../../../../support/helpers/storage/captured-logs.js";
+
+it("opens Run Detail using scoped timeline pages without listing all runs", async () => {
+  const fixture = await trustWorld();
+  const { database, profile, world: { clock } } = fixture;
+  const store = openLogDatabases(profile.path, profile.stateRoot);
+  const sources: { close(): void }[] = [];
+  const listing = vi.spyOn(RunRecordService.prototype, "list");
+  try {
+    const captured = captureLogs(database);
+    const original = fixture.create(830);
+    const peer = fixture.create(832);
+    const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock });
+    for (const run of [original, peer]) {
+      emitter.emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Fixture run" }));
+    }
+    store.apply(captured.mutations.splice(0));
+
+    const start = prepareReadLaneStart(profile.admission, database, "navigation");
+    const logSources = readLaneLogSources(start, 500, resource => sources.push(resource));
+    const timeline = logSources.timeline();
+    const requestedRuns: (string | undefined)[] = [];
+    const read = (runId: typeof original.envelope.runId) => runDetailLane.run({
+      start, native: database, history: database, nowMs: clock.nowMs(),
+      processFacts: { operatorName: "Fixture operator", workers: [] },
+      snapshotAt() {},
+      retain: resource => sources.push(resource),
+      logs: { ...logSources, timeline: () => ({ ...timeline, page: request => {
+        requestedRuns.push(request.runId);
+        return timeline.page(request);
+      } }) },
+    }, { kind: "detail", runId, captures: { state: "absent", reason: "no captures" } });
+    const { runId } = original.envelope;
+    listing.mockClear();
+    const reply = read(runId);
+
+    assert.equal(reply.state, "served");
+    if (reply.state !== "served") assert.fail("Run Detail refused");
+    assert.equal(RunDetailWireSchema.parse(JSON.parse(reply.body)).runId, runId);
+    assert.ok(requestedRuns.length > 0);
+    assert.deepEqual([...new Set(requestedRuns)], [runId]);
+    assert.equal(listing.mock.calls.length, 0);
+
+    requestedRuns.length = 0;
+    assert.equal(read(peer.envelope.runId).state, "served");
+    assert.equal(listing.mock.calls.length, 0);
+    assert.deepEqual([...new Set(requestedRuns)], [peer.envelope.runId]);
+  } finally {
+    listing.mockRestore();
+    for (const source of sources) source.close();
+    store.close();
+    await fixture.dispose();
+  }
+});

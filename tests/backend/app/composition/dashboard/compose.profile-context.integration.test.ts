@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { it,vi } from "vitest";
 import * as accounts from "../../../../../src/backend/accounts/chatgpt-account-service.js";
 import { composeDashboardRuntime } from "../../../../../src/backend/app/composition/dashboard/compose.js";
+import * as dashboardReads from "../../../../../src/backend/app/composition/dashboard/dashboard-reads.js";
 import * as explorerComposition from "../../../../../src/backend/app/composition/dashboard/explorer.js";
+import * as shellComposition from "../../../../../src/backend/app/composition/dashboard/shell.js";
+import * as timelineComposition from "../../../../../src/backend/app/composition/dashboard/timeline.js";
 import { composeProfileRuntime } from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { RuntimeCustodyUncertainError } from "../../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
@@ -14,6 +17,7 @@ import * as kernel from "../../../../../src/backend/runs/commands/command-kernel
 import { RuntimeAlreadyRunningError,RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
 import * as artifactReaders from "../../../../../src/backend/storage/artifacts/server-verified-artifact-reader.js";
 import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
+import * as readHosts from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import * as streams from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
@@ -41,7 +45,7 @@ it("refuses another profile controller before opening dashboard storage or chang
   const f = await fixture(), other = await fixture();
   const context = f.runtime.storage.selectedContext(f.active.token), generation = context.database.getMeta().authorityGeneration;
   const before = context.database.custody.readProfileResourceCustody();
-  const open = vi.spyOn(AuthorityDatabase, "open");
+  const open = vi.spyOn(AuthorityDatabase, "openObserved");
   try {
     await assert.rejects(composeDashboardRuntime({ ...f.input, lifetimeLock: other.lifetime }), /runtime-lifetime-admission-mismatch/u);
     assert.equal(open.mock.calls.length, 0);
@@ -74,6 +78,38 @@ it("starts the actual dashboard from the same token-owned context and proves res
   } finally { kernelFactory.mockRestore(); if (dashboard !== undefined) await dashboard.stop(); await f.close(); }
 });
 
+it("lets other requests run between the heavy dashboard composition steps after sign-in", async () => {
+  const f = await fixture(), order: string[] = [];
+  const mark = (step: string) => {
+    if (order.includes(step)) return;
+    order.push(step);
+    setImmediate(() => order.push(`turn after ${step}`));
+  };
+  const openObserved = AuthorityDatabase.openObserved.bind(AuthorityDatabase), { createDashboardReadHost } = readHosts, { composeDashboardReads } = dashboardReads;
+  const { composeDashboardTimeline } = timelineComposition, { composeShell } = shellComposition;
+  const spies = [
+    vi.spyOn(AuthorityDatabase, "openObserved").mockImplementation(async (...args) => { const database = await openObserved(...args); mark("authority open"); return database; }),
+    vi.spyOn(readHosts, "createDashboardReadHost").mockImplementation(input => { mark("read host"); return createDashboardReadHost(input); }),
+    vi.spyOn(dashboardReads, "composeDashboardReads").mockImplementation(input => { mark("reads"); return composeDashboardReads(input); }),
+    vi.spyOn(timelineComposition, "composeDashboardTimeline").mockImplementation(input => { mark("timeline"); return composeDashboardTimeline(input); }),
+    vi.spyOn(shellComposition, "composeShell").mockImplementation(input => { mark("shell"); return composeShell(input); }),
+  ];
+  let dashboard: Awaited<ReturnType<typeof composeDashboardRuntime>> | undefined;
+  try {
+    dashboard = await composeDashboardRuntime(f.input);
+    const steps = ["authority open", "read host", "reads", "timeline", "shell"];
+    for (const [index, step] of steps.slice(0, -1).entries()) {
+      const next = steps[index + 1] ?? "";
+      assert.ok(order.includes(next), `${next} did not run`);
+      assert.ok(order.indexOf(`turn after ${step}`) !== -1 && order.indexOf(`turn after ${step}`) < order.indexOf(next), `no event-loop turn between ${step} and ${next}: ${order.join(", ")}`);
+    }
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+    if (dashboard !== undefined) await dashboard.stop();
+    await f.close();
+  }
+});
+
 for (const problem of ["absent", "stale", "foreign", "logged-out"] as const) it(`refuses ${problem} dashboard context before ordinary database opening`, async () => {
   const f = await fixture();
   const other = problem === "foreign" ? await fixture() : undefined;
@@ -85,7 +121,7 @@ for (const problem of ["absent", "stale", "foreign", "logged-out"] as const) it(
       assert.equal(logout.state, "cancelling");
       await f.runtime.logout.awaitClosurePreparation(f.active.profileId);
     }
-    const open = vi.spyOn(AuthorityDatabase, "open");
+    const open = vi.spyOn(AuthorityDatabase, "openObserved");
     await assert.rejects(composeDashboardRuntime({ ...f.input,
       ...(problem === "absent" ? { profile: undefined } : problem === "foreign" ? { profile: other!.input.profile } : {}) }));
     assert.equal(open.mock.calls.length, 0);

@@ -7,6 +7,7 @@ import type { RunId } from "../../../../rules/identity/ids.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import { TargetNotFoundError } from "../../../runs/commands/refusals.js";
 import { errorText } from "../../../runs/lifecycle/support.js";
+import { traceRunReadPhases } from "../../../runs/queries/run-detail/read-lane.js";
 import type { failureStatus } from "../routes/failure-status.js";
 import type { RowRead, RunPanelRow, StreamOutbox as Subscriber, UnstampedChange } from "./stream-outbox.js";
 import { readFailed, recordReadFailure, type ReadFailureCause, type StreamReadDiagnostics } from "./stream-read-diagnostics.js";
@@ -152,6 +153,7 @@ export class StreamRunPanels {
     this.#keyTails.set(key, tail);
     void tail.then(() => { if (this.#keyTails.get(key) === tail) this.#keyTails.delete(key); });
     let cancelDeadline: () => void = () => undefined;
+    let phases: (() => string) | undefined;
     const failure = (error: unknown, fallback: ReadFailureCause): { row: RunPanelRow; retry: boolean } => {
       const { wire, retry } = describeRow(error, runPanels.describeRefusal);
       const outcome = wire.code;
@@ -181,13 +183,14 @@ export class StreamRunPanels {
     read.controller.signal.addEventListener("abort", () => finish(undefined, false), { once: true });
     const timedOut = (): void => {
       if (read.settled) return;
-      recordReadFailure(this.#context.readDiagnostics, { area: "run-panel", fallback: "ROW_READ_DEADLINE_EXCEEDED" });
+      recordReadFailure(this.#context.readDiagnostics, { area: "run-panel", fallback: "ROW_READ_DEADLINE_EXCEEDED", phases: phases?.() });
       finish(refusedRow(key, readFailed()), true);
       read.controller.abort();
     };
     const begin = (): void => {
       if (read.settled) return;
       const startedAt = this.#context.clock.monotonicMs();
+      phases = traceRunReadPhases(read.controller.signal, this.#context.clock);
       cancelDeadline = this.#schedule(ROW_READ_DEADLINE_MS, timedOut);
       const late = (): boolean => this.#context.clock.monotonicMs() - startedAt >= ROW_READ_DEADLINE_MS;
       new Promise<Extract<RunPanel, { state: "available" }>>(resolve => resolve(runPanels.read(key, read.controller.signal))).then(

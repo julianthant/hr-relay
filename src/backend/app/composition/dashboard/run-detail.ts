@@ -49,7 +49,6 @@ export function createOperatorRunDetail(input: Pick<RunDetailQueryDeps, "stateRo
       latestCheckpoint: (workflowId, itemId, nodeId, runId) =>
         database.authority.runCheckpoints.latest(workflowId, itemId, nodeId, runId),
       listCheckpoints: (workflowId, itemId, runId) => database.authority.runCheckpoints.listByItem(workflowId, itemId, runId),
-      // Ref write-safety: read straight off write-safety authority, per request.
       getWriteIntent: (writeIntentId) => database.authority.writeIntents.get(writeIntentId),
 
       listGateResults: (runId) => database.authority.gateResults.listByRun(runId),
@@ -57,8 +56,6 @@ export function createOperatorRunDetail(input: Pick<RunDetailQueryDeps, "stateRo
     descriptors,
 
     ...(trust === undefined ? {} : { trust }),
-    // the initial capability and lazy section both verify this exact
-    // run-indexed diagnostic authority before advertising capture artifacts.
     ...(captures === undefined ? {} : { captures }),
   };
 }
@@ -66,22 +63,31 @@ export function createOperatorRunDetail(input: Pick<RunDetailQueryDeps, "stateRo
 const resolveWorkflow = (id: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor;
 export const detailDescriptors = { resolve: (id: string) => resolveWorkflow(id) ?? stepProofDescriptorOf(id) };
 
-/** The lane pages timeline notes through its admitted log reader; the authority repository supplies the rest of the port. */
 function laneTimeline(events: RunDetailQueryDeps["timeline"], log: ReturnType<LaneReadContext["logs"]["timeline"]>) {
-  return { ...events, page: log.page, highWaterMark: log.highWaterMark, withReadSnapshot: log.withReadSnapshot, revision: log.revision };
+  return { ...events, page: log.page, highWaterMark: log.highWaterMark, withReadSnapshot: log.withReadSnapshot };
+}
+
+function replayRunLogs(projection: Pick<ReturnType<typeof createOperatorProjection>, "rebuildFromTimeline" | "logHealth" | "logPosition">, through: number | undefined): void {
+  projection.rebuildFromTimeline();
+  const health = projection.logHealth();
+  if (health.state === "degraded") throw new ProjectionDegradedError(health.lastError ?? "run read lane projection is degraded");
+  if (projection.logPosition() !== through) throw new ProjectionDegradedError("run read lane timeline position changed during replay");
 }
 
 export const runDetailLane = defineRunDetailLaneRead(import.meta.url, buildRunDetail, ({ native, history, start, logs }, initialFacts) => {
   let facts = initialFacts;
+  let through: number | undefined;
   const { stateRoot } = start;
   const reader = createRunReadLaneReader(history);
   const { authority } = history;
   const timeline = laneTimeline(authority.timelineEvents, logs.timeline());
+  let scope: string | undefined;
   const projection = createOperatorProjection({
-    stateRoot, clock: systemClock, timeline,
+    stateRoot, clock: systemClock,
+    timeline: { ...timeline, page: request => timeline.page({ ...request, runId: scope }) },
     appVersion: PackageVersionSchema.parse(JSON.parse(readFileSync(new URL("../../../../../package.json", import.meta.url), "utf8"))).version,
     descriptorSetHash: descriptorSetHash(DESCRIPTORS.map(descriptor => descriptor.contractFingerprint)),
-    ledger: createTransactionHistory(authority), database: history, descriptors: { resolve: resolveWorkflow }, reader,
+    ledger: createTransactionHistory(authority), database: history, descriptors: { resolve: resolveWorkflow }, reader, workerBaseline: "on-use",
   });
   const failureResolution = createFailureResolutionQuery(authority);
   const deps = createOperatorRunDetail({
@@ -98,25 +104,21 @@ export const runDetailLane = defineRunDetailLaneRead(import.meta.url, buildRunDe
         return receipt;
       },
     },
-    // The failure section validates capture metadata. Byte verification stays with the server reader.
     captures: { runReader: reader, authority: authority.diagnosticBundles, artifactReader: {
       verify() { throw new Error("run-read-lane-capture-verification-refused"); },
       prepare() { throw new Error("run-read-lane-capture-verification-refused"); },
     } },
   });
-  projection.rebuildFromTimeline();
-  let revision = timeline.revision();
   return {
     deps,
-    update(next, through) {
+    update(next, logsPosition) {
       facts = next;
-      const current = timeline.revision();
-      if (projection.logPosition() > through || projection.logHealth().state === "degraded" || revision.removals !== current.removals
-        || (projection.logPosition() === through && revision.dataVersion !== current.dataVersion)) projection.rebuildFromTimeline();
-      else if (projection.logPosition() < through) projection.ingestFromTimeline();
-      revision = current;
-      const health = projection.logHealth();
-      if (health.state === "degraded") throw new ProjectionDegradedError(health.lastError ?? "run read lane projection is degraded");
+      through = logsPosition;
+    },
+    forRun(runId) {
+      scope = runId;
+      replayRunLogs(projection, through);
+      return deps;
     },
   };
 });

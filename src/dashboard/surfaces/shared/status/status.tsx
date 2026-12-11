@@ -13,13 +13,8 @@ import {
 
 export type { OutcomeWire, ProposedStatus, QueueStatus, TerminalOutcomeResult };
 
-/** the wire types, the wire→ds maps and the naming functions live in `status-model.ts` */
+const RELAY_CANCELLATION = { logout: "RUN_LOGOUT_CANCELLED", "stale-queue": "RUN_STALE_QUEUE_CANCELLED", "sign-in-hold": "RUN_SIGN_IN_HOLD_CANCELLED" } as const;
 
-
-const RELAY_CANCELLATION = { logout: "RUN_LOGOUT_CANCELLED", "stale-queue": "RUN_STALE_QUEUE_CANCELLED" } as const;
-
-/** The row-level status chip. A thin wrapper over the one ratified
- * `StatusPill` so a status can never be rendered two ways */
 export function StatusBadge({
   status,
   label,
@@ -36,7 +31,6 @@ export function StatusBadge({
   cancelledBy?: QueueSurfaceWire["cancelledBy"];
   pauseControl?: QueueSurfaceWire["pauseControl"];
   interrupt?: StepInterruptWire;
-  /** The served reason for this exact status, overriding the general meaning. */
   meaning?: string;
   outcome?: QueueBusinessOutcome;
   label?: string;

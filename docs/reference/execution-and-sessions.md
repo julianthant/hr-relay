@@ -308,9 +308,33 @@ same verifier. There is one definition of authentication for login and reuse.
 ### 4.2 Duo refusal and extension credentials
 
 `waitForAuthenticatedLanding` in `src/backend/systems/browser-shared/ucsd-sso.ts` races landing
-against Duo's rendered terminal refusal. The canceled-or-timed-out screen throws
-`DuoTerminalRefusalError`; the runtime does not click Try again or wait for the acquisition envelope
-to expire before reporting that outcome.
+against Duo's rendered terminal refusal. The runtime does not click Try again or wait for the
+acquisition envelope to expire before reporting that outcome. With Fast Duo, the
+canceled-or-timed-out screen throws `DuoTerminalRefusalError`, which starts the
+[fresh-profile recovery](#105-one-fresh-profile-recovery). With `features.duoWebAuthn` off, the
+same screen fails the login with `DUO_TERMINAL_REFUSAL` and no recovery, because no browser
+credential is involved. `duo-landing-screens.ts` owns that choice. It also clicks
+"Yes, this is my device" when Duo asks after an approval whether to trust the browser.
+With `features.duoWebAuthn` off, Duo's prompt opens on the enrolled device factor, such as a
+security key, and sends no push. When that screen shows and no push is pending, the module presses
+Escape and chooses Other options, then Duo Push, once, so the operator can approve on the phone.
+With Fast Duo it leaves the method alone.
+When the landing stalls on a Duo page, the stall error carries a `DuoLandingScreen` cause. Its first line names the
+screen (`device trust`, `push sent`, `security-key prompt`, `method list` or `unrecognized`). The next
+lines are the first 12 distinct visible text lines of the page body with every digit masked, or
+`body: blank` when the body shows no text, followed by `frames: <n>` when the page holds child
+frames. It reaches the failure's
+authority-only debug causes, so a later stall shows which Duo screen was left open. The screen read
+shares the diagnosis deadline; when it fails, the diagnosis and its cause stay as they were.
+
+The Emergency Contact member registration opts in to Duo load diagnostics through worker
+composition. During its UCPath sign-in, `browser-diagnostics.ts` observes the page from before
+navigation through the end of authentication. On `DUO_PROMPT_STALLED`, the authority-only
+failure causes include the first failed script, fetch or XHR initiated by the top-level Duo frame.
+The summary records its HTTP status or transport failure and whether the page reported a script
+error while on Duo. It reports an unavailable observer separately from a completed observation
+with no resource failure. The summary contains only those categories and leaves the landing
+failure and screen capture in the original error chain.
 
 The operator sentence is the catalog text for `DUO_TERMINAL_REFUSAL`. A nonadvancing WebAuthn
 count is a cloned-key signal. Check the backend's durable reservation lineage before changing
@@ -454,6 +478,10 @@ Run recovery follows an observed child exit once the worker's shared-browser tab
 closed, even if log reconciliation fails. A tab closure failure holds the worker's runs and leases.
 Either failure still refuses custody. On uncertain dashboard shutdown, Relay reports the named refusal
 and exits nonzero. Each surviving worker keeps its inherited listener until it exits.
+Each quiet check and closure check reads the profile's resource custody twice and refuses a
+change between the two. The store hands back the same reading while its database is unchanged:
+no commit from this or another connection, no open write transaction and no run deletion
+pending cleanup. Any of those makes the next check read the custody again.
 Closing the supervisor cancels its timers and returns any remaining live-child evidence for the
 structured fault sink. The dashboard closes its database before releasing its process lock and
 runtime admission. After clean resource closure, the held lifetime owns verified person backups and last-three shutdown retention before it can release the listener. Failed closure or backup verification prevents a successful shutdown.
@@ -588,7 +616,7 @@ failure as its cause. These failures never report a released or successful cerem
 
 ### 10.5 One fresh-profile recovery
 
-On the first `DuoTerminalRefusalError`, the gate retains its lease. Outside operator browser
+On the first `DuoTerminalRefusalError`, which only Fast Duo sessions raise, the gate retains its lease. Outside operator browser
 controls, the session manager proves closure and calls the factory's `discardProfile` for the
 admitted profile. After discard, it releases the Duo lease, then the parent login mutex. The
 pinned reopen takes a new turn on the mutex and uses a new Duo gate for one authentication attempt
@@ -640,6 +668,21 @@ queued cancellation settles through the canonical transition before browser prep
 claim. That claim pass commits the cancellation alone, and the worker claims again at once. A
 member that faults before it reports ready and has no observed exit fails its start with
 `WORKER_EXIT_UNOBSERVED` when the observation window closes.
+
+#### Worker sign-in hold
+
+When a run fails with a sign-in code (`*_SIGN_IN_FAILED`, `DUO_PROMPT_STALLED`,
+`DUO_TERMINAL_REFUSAL` or `BROWSER_SESSION_ACQUISITION_TIMEOUT`), its worker claims nothing more.
+The loop closes its sessions and exits with `WorkerSignInHoldError`, and the worker reports the code
+before it exits. The supervisor holds that slot against automatic replacement, so the failure sends
+no further Duo push. Other workers of the workflow keep claiming. When no worker of the workflow is
+starting or running, the supervisor cancels the runnable queued runs admitted before the exit.
+Each cancellation uses the canonical queued-to-terminal transition with summary
+`RUN_SIGN_IN_HOLD_CANCELLED: <text> (<sign-in code>)` and adds one operator notification. The
+Queue shows the run as cancelled by `sign-in-hold`. Runs that are paused or hold a parked or
+attempting write stay queued. A run admitted after the exit lifts the hold for that slot, so an
+operator-started run gets one fresh worker.
+[Worker sign-in hold](../decisions/workers-sign-in-hold.md).
 
 A run waiting on a join or held by Pause does not keep a worker warm. The pool retires excess idle workers after 30 seconds
 and keeps one worker warm per workflow for up to five minutes after its last run. Retirement uses

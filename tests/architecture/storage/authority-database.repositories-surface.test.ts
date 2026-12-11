@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "vitest";
-import { createAuthorityAccountingTestWorld } from "../../../support/helpers/backend/authority-accounting-world.js";
-import { CONFIG_SNAPSHOT, LATER, NOTIFICATION, NOW, UUID_8 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { QUEUED_RUN, RUN_ID, RUN_SESSION, START_PLAN, WORKFLOW_ID } from "../../../support/fixtures/phase1f-run-fixtures.js";
+import type { AuthorityRepositories } from "../../../src/backend/storage/sqlite/authority-repositories.js";
+import { afterEach, describe, expect, it } from "vitest";
+import { createAuthorityAccountingTestWorld } from "../../support/helpers/backend/authority-accounting-world.js";
+import { CONFIG_SNAPSHOT, LATER, NOTIFICATION, NOW, UUID_8 } from "../../support/fixtures/phase1c-contract-fixtures.js";
+import { QUEUED_RUN, RUN_ID, RUN_SESSION, START_PLAN, WORKFLOW_ID } from "../../support/fixtures/phase1f-run-fixtures.js";
 
 const { cleanup, openDatabase, prepareRunning, claimedWorkerId, terminalizeForTrust, DIAGNOSTIC_BUNDLE } = createAuthorityAccountingTestWorld();
 
@@ -25,7 +26,21 @@ const SURFACES = {
   diagnosticBundles: [
     "findByArtifact", "get", "insert", "insertPrepared", "listAttachments", "listByRun", "listRetentionDue", "purge",
   ],
-} as const satisfies Record<string, readonly string[]>;
+} as const satisfies Partial<Record<keyof AuthorityRepositories, readonly string[]>>;
+
+type CheckedRepositories = Pick<AuthorityRepositories, keyof typeof SURFACES>;
+
+function assertSurfaces(repositories: CheckedRepositories): void {
+  const differences = Object.entries(SURFACES).flatMap(([name, expected]) => {
+    const actual = Object.keys(repositories[name as keyof CheckedRepositories]).sort();
+    const registered: readonly string[] = expected;
+    return [
+      ...actual.filter(method => !registered.includes(method)).map(method => `Unregistered repository method ${name}.${method}`),
+      ...registered.filter(method => !actual.includes(method)).map(method => `Stale repository surface entry ${name}.${method}`),
+    ];
+  });
+  assert.equal(differences.join("\n"), "");
+}
 
 const REVISED_PLAN = { ...START_PLAN, version: 2 };
 
@@ -43,10 +58,14 @@ const CONSUME = {
 describe("authority repositories reached through withAuthorityTransaction", () => {
   it("keep their exact method lists", async () => {
     const database = await openDatabase();
+    database.withAuthorityTransaction(assertSurfaces);
+  });
+
+  it("names a new repository method missing from SURFACES", async () => {
+    const database = await openDatabase();
     database.withAuthorityTransaction(repositories => {
-      for (const [name, expected] of Object.entries(SURFACES)) {
-        assert.deepEqual(Object.keys(repositories[name as keyof typeof SURFACES]).sort(), expected, name);
-      }
+      const runs = { ...repositories.runs, unregisteredMethod: () => undefined };
+      expect(() => assertSurfaces({ ...repositories, runs })).toThrow("Unregistered repository method runs.unregisteredMethod");
     });
   });
 

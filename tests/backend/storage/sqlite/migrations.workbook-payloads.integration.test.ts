@@ -8,7 +8,7 @@ import { applyAuthorityMigrationsAfter } from "../../../../src/backend/storage/s
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS, auditMigrationTableCoverage, migrationTableNames } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { createWorkbookLibraryRepository, validateWorkbookLibrary } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
-import { migrateWorkbookPayloads, WORKBOOK_PAYLOAD_CONVERSION_ID, WORKBOOK_PAYLOAD_MIGRATION } from "../../../../src/backend/storage/sqlite/workbook-migrations.js";
+import { migrateWorkbookPayloads, WORKBOOK_PAYLOAD_MIGRATION } from "../../../../src/backend/storage/sqlite/workbook-migrations.js";
 import { encodeSavedWorkbook, type SavedWorkbook } from "../../../../src/models/dashboard/workbooks.js";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
@@ -24,7 +24,6 @@ const ROWS = 600;
 const databases: DatabaseSync[] = [];
 afterEach(() => databases.splice(0).forEach(database => database.close()));
 
-/** A roster large enough that each stored copy is measurable in the file. */
 function roster(changed: string) {
   return { libraryId: "roster", name: "Roster.xlsx", themes: [], hasFormulas: false, sheets: [{ id: "people", name: "Sheet 1", hidden: [], width: 4,
     rows: [{ id: "header", cells: [{ value: "EID" }, { value: "Name" }, { value: "Department" }, { value: "Status" }] },
@@ -35,10 +34,6 @@ function roster(changed: string) {
 const repositoryOf = (database: DatabaseSync) => createWorkbookLibraryRepository({ database, read: work => work(), mutate: work => work().result });
 const present = (record: SavedWorkbook | undefined) => { assert.ok(record); return encodeSavedWorkbook(record); };
 
-/**
- * One spreadsheet with every kind of stored copy: its creation, a named version, a saved revision, and a return to the original,
- * whose snapshot holds the same workbook as the creation.
- */
 function seed(database: DatabaseSync): void {
   const repository = repositoryOf(database);
   repository.create({ libraryId: "roster", version: 1, createdAt: CREATED, savedAt: CREATED, workbook: roster("Active") });
@@ -64,7 +59,7 @@ function retainCopiesForSchema38(database: DatabaseSync) {
 function applySchema38(database: DatabaseSync) {
   for (const statement of WORKBOOK_PAYLOAD_MIGRATION.statements) {
     database.exec(statement);
-    if (statement === `SELECT '${WORKBOOK_PAYLOAD_CONVERSION_ID}'`) migrateWorkbookPayloads(database);
+    if (statement === `SELECT '${WORKBOOK_PAYLOAD_MIGRATION.conversionId}'`) migrateWorkbookPayloads(database);
   }
 }
 
@@ -76,10 +71,8 @@ function currentStore(): DatabaseSync {
   return database;
 }
 
-/** Each schema-37 row's payload, canonical, with its embedded workbook. */
 const embedded = (database: DatabaseSync) => TABLES.map(table => database.prepare(`SELECT payload_json FROM ${table} ORDER BY rowid`).all()
   .map(row => canonicalJsonStringify(JSON.parse(z.object({ payload_json: z.string() }).parse(row).payload_json))));
-/** Each schema-38 row's payload with its stored workbook put back in SQL, canonical. */
 const reassembled = (database: DatabaseSync) => TABLES.map(table => database.prepare(`SELECT json_set(json_remove(source.payload_json,'$.workbookDigest'),'$.workbook',json(stored.payload_json)) AS payload_json
     FROM ${table} AS source JOIN workbook_payloads AS stored ON stored.digest=json_extract(source.payload_json,'$.workbookDigest') ORDER BY source.rowid`).all()
   .map(row => canonicalJsonStringify(JSON.parse(z.object({ payload_json: z.string() }).parse(row).payload_json))));
@@ -89,7 +82,7 @@ const storedBytes = (database: DatabaseSync, tables: readonly string[]) => table
 describe("workbook payload migration 38", () => {
   it("is under the current schema 56 and adds only the payload table", () => {
     assert.equal(WORKBOOK_PAYLOAD_MIGRATION.version, 38);
-    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 59);
+    assert.equal(SQLITE_MIGRATIONS.at(-1)?.version, CURRENT_AUTHORITY_SCHEMA_VERSION);
     assert.deepEqual(migrationTableNames(38).filter(table => !migrationTableNames(37).includes(table)), ["workbook_payloads"]);
     assert.deepEqual(auditMigrationTableCoverage(), []);
   });
@@ -205,7 +198,6 @@ describe("workbook payload migration 38", () => {
         assert.equal(readback(upgraded), before);
         assert.deepEqual(upgraded.prepare("SELECT phase FROM database_upgrades").all().map(row => row.phase), ["settled"]);
       } finally { upgraded.close(); }
-      // An already-current store with free pages is never rewritten: compaction is attempted once, inside the upgrade.
       let vacuums = 0;
       const later = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (this: DatabaseSync, sql: string) {
         if (sql === "VACUUM") vacuums++;
@@ -253,7 +245,6 @@ describe("workbook payload migration 38", () => {
       try {
         assert.equal(inspectNativeAuthority(upgraded).schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
         assert.equal(readback(upgraded), before);
-        // The duplicated predecessor payloads shrink after the stopped upgrade.
         assert.ok(sizeBefore - sizeAfter > 3 * storedBytes(upgraded, ["workbook_payloads"]) / 2, `${String(sizeBefore)} -> ${String(sizeAfter)} bytes`);
       } finally { upgraded.close(); }
     } finally { await f.dispose(); }

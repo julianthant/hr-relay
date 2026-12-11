@@ -32,8 +32,9 @@ import { hasPendingShutdownBackupRetirement,resumeShutdownBackupRetirement } fro
 import { assertMaintenanceCustodyAvailable,maintenanceCustodyAvailable,StorageMaintenanceCustodyUnavailableError } from "./custody-availability.js";
 import { file as layoutFile,hash as layoutHash } from "./existing-data-backup-files.js";
 import { activateFixedLayoutProfiles,assertFixedLayoutSourceFence,createFixedLayoutDirectory,fixedLayoutEntries,FixedLayoutIntentSchema,FixedLayoutRefusedError,fixedLayoutOutputPaths,fixedLayoutUnfinished,readFixedLayoutIntent,type FixedLayoutActivation } from "./fixed-layout.js";
-import { prepareStoppedBackupClosure,probeRestoreProfileBrowsersClosed,ProfileRestoreBrowserCustodyUnprovedError,type ProfileBrowserClosure,type StoppedBackupClosure } from "./profile-inventory.js";
+import { prepareStoppedBackupClosure,ProfileRestoreBrowserCustodyUnprovedError,type ProfileBrowserClosure,type StoppedBackupClosure } from "./profile-inventory.js";
 import type { upgradeProtectedSettings } from "./protected-settings-upgrade.js";
+import { recoverRegisteredPersonCrash } from "./startup-person-crash-recovery.js";
 
 export class RegisteredPersonUpgradeRefusedError extends Error {
   readonly code: "STORAGE_PROFILE_UPGRADE_REFUSED" | "STORAGE_PROFILE_UPGRADE_UNRESOLVED_WRITES";
@@ -53,7 +54,6 @@ function causedByUnresolvedWrites(error: unknown): boolean {
 }
 
 export const buildVersion = () => z.object({ version: z.string() }).parse(JSON.parse(readFileSync(new URL("../../../../package.json", import.meta.url), "utf8"))).version;
-
 function machineWideStartupFailure(error: unknown, seen = new Set<unknown>()): boolean {
   if (seen.has(error)) return false;
   seen.add(error);
@@ -121,6 +121,7 @@ export class RuntimeCustodyUncertainError extends AggregateError {
 bindErrorOrigin(RuntimeCustodyUncertainError, "runtime-custody-uncertain");
 
 interface StartupPersonStoreDependencies {
+  readonly startupBuild: () => string;
   readonly withStoppedMachineStorage: <Result>(workspace: string, lifetime: RuntimeLifetimeLock,
     work: (machine: RuntimeAdmission, owned: RuntimeAdmission[]) => Promise<Result>) => Promise<Result>;
   readonly profileBrowserClosure: ProfileBrowserClosure;
@@ -249,22 +250,6 @@ async function restoreNewestPersonBackup(dependencies: StartupPersonStoreDepende
   return service.restoreNewest(operation);
 }
 
-async function recoverRegisteredPersonCrash(dependencies: StartupPersonStoreDependencies, workspace: string, lifetime: RuntimeLifetimeLock, profileId: string, clock: Clock): Promise<void> {
-  const { withStoppedMachineStorage, profileBrowserClosure, openStoppedStartupRecovery, reconcileStoppedStartupCrash, StartupCrashRecoveryRefusedError } = dependencies;
-  await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
-    const admission = machine.profiles.admitStoppedProfileRepair(profileId, machine.machine.maintenanceOperation()); owned.push(admission);
-    let database: AuthorityDatabase | undefined, primary: { error: unknown } | undefined;
-    try {
-      await probeRestoreProfileBrowsersClosed(admission, join(workspace, rebuildRuntimeIsolation.processLockRoot), machine.machine.maintenanceOperation(), clock, profileBrowserClosure);
-      database = openStoppedStartupRecovery(machine, admission, clock);
-      reconcileStoppedStartupCrash({ machine, admission, database, clock, lock: lifetime });
-    } catch (error) { primary = { error }; }
-    if (primary !== undefined && hasUnprovedSourceClosure(primary.error)) throw retainAuthoritySourceClosure([primary.error], { admission, ...(database === undefined ? {} : { database }) });
-    try { database?.close(); } catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error], { admission, ...(database === undefined ? {} : { database }) }); }
-    if (primary !== undefined) throw primary.error instanceof StartupCrashRecoveryRefusedError ? primary.error : new StartupCrashRecoveryRefusedError(primary.error);
-  });
-}
-
 async function upgradeRegisteredPersonStores(dependencies: StartupPersonStoreDependencies, workspace: string, lifetime: RuntimeLifetimeLock,
   hostFacts: HostConfigFacts, clock: Clock = systemClock): Promise<void> {
   return AuthorityDatabase.stopped.withUpgradeInspections(() => inspectAndUpgradeRegisteredPersonStores(dependencies, workspace, lifetime, hostFacts, clock));
@@ -341,7 +326,7 @@ async function prepareStartupUpgrades(dependencies: StartupPersonStoreDependenci
           throw new StorageMaintenanceCustodyUnavailableError("backup-retirement");
         }
         reconcileStages(machine, profileId);
-        AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId);
+        AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId, dependencies.startupBuild());
       });
     } catch (error) {
       if (hasUnprovedSourceClosure(error) || error instanceof StorageMaintenanceCustodyUnavailableError) throw error;
@@ -464,6 +449,7 @@ async function prepareRegisteredPersonStores(dependencies: StartupPersonStoreDep
             const admission = machine.profiles.admitStoppedProfileSettingsUpgrade(profileId, operation); owned.push(admission);
             await withReusableReadonlyAuthoritySnapshots(() => upgradeProtectedSettings(
               admission, profileBrowserClosure, operation, clock, processLockRoot, readableWorkflowDescriptors()));
+            AuthorityDatabase.stopped.sealStartupEvidencePlan(machine, profileId, dependencies.startupBuild());
           } catch (error) {
             if (hasUnprovedSourceClosure(error)) throw error;
             advanceStartupStanding(standings, profileId, { type: "step-failed", step: "settings-upgrade", code: heldStepCode(error), cause: error });
@@ -496,7 +482,7 @@ async function initializePersonStores(dependencies: StartupPersonStoreDependenci
   const registered = await prepareRegisteredPersonStores(dependencies, workspace, lifetime, hostFacts, clock);
   const standings = startupStandingsFor(lifetime);
   for (const profileId of registered) {
-    try { await recoverRegisteredPersonCrash(dependencies, workspace, lifetime, profileId, clock); }
+    try { await recoverRegisteredPersonCrash(dependencies, { workspace, lifetime, profileId, clock }); }
     catch (error) {
       if (machineWideStartupFailure(error)) throw error;
       advanceStartupStanding(standings, profileId, { type: "step-failed", step: "crash-recovery", code: heldStepCode(error), cause: error });

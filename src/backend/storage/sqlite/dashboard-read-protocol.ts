@@ -35,7 +35,7 @@ export interface LaneReadContext {
   retain(resource: Readonly<{ close(): void; inTransaction(): boolean }>): void;
 }
 
-export type LaneWarmContext = Pick<LaneReadContext, "start" | "native" | "history" | "nowMs" | "retain">;
+export type LaneWarmContext = Pick<LaneReadContext, "start" | "native" | "history" | "logs" | "nowMs" | "retain">;
 
 type AtomicLaneRead<Args, Result> = {
   readonly priority: "interactive" | "background";
@@ -113,7 +113,7 @@ export const RequestSchema = z.discriminatedUnion("kind", [
 ]);
 export type LaneRequest = z.infer<typeof RequestSchema>;
 export type LaneReadMessage = Extract<LaneRequest, { kind: "read" }>;
-export const LaneDataSchema = z.strictObject({ start: z.unknown(), gate: z.instanceof(Int32Array), clock: z.enum(["system", "host"]) });
+export const LaneDataSchema = z.strictObject({ start: z.unknown(), gate: z.instanceof(Int32Array), activity: z.instanceof(Uint8Array), clock: z.enum(["system", "host"]) });
 export const CheckpointRowSchema = z.strictObject({ busy: z.number().int(), log: z.number().int(), checkpointed: z.number().int() });
 const CheckpointSpanSchema = z.strictObject({ startedAtMs: z.number(), finishedAtMs: z.number() });
 export type LaneReadCheckpoint = z.infer<typeof CheckpointRowSchema> & z.infer<typeof CheckpointSpanSchema>;
