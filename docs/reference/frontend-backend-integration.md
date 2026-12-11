@@ -412,7 +412,10 @@ An overtaken snapshot 503 still reaches the reconnect handler. Overtaken snapsho
 Other stream transport reports name the `dashboard-day` and optional `run` topic kinds, with the HTTP status when one arrived.
 
 Every `snapshot` and `change` also carries `rows`: whole read-model values for the connection's
-topics, never patched. A `run:<runId>` topic adds that run's `run-panel` row: the run detail, the
+topics, never patched. A Settings or notification list read still pending when the first day
+snapshot is framed follows it in a rows-only `change`. A refused Settings read still delivers
+an unavailable row and retries while the connection is owed the value.
+A `run:<runId>` topic adds that run's `run-panel` row: the run detail, the
 whole log as one page, and the available captures, identity-gate, parked-write, failure and
 workbook-writes sections, read by the same queries the run routes serve, or `refused` with the wire
 error the route would have answered. The row rides every envelope that carries the run's queue row,
