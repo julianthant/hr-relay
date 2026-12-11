@@ -14,7 +14,7 @@ import { AuthorityFormatUnsupportedError, AuthoritySchemaVersionError, isSqliteD
 import { assertPublishedAssistantNumbering, assertReadLaneDatabase, checkInspectionPragmas, expectedNativeSchema, inspectNativeAuthority, nonProjectionFingerprint, normalizedNativeSchema,
   observeReadonlyStartupFile, predecessorRunSearchSources, runSearchDefinitions, startupImageDigest, upgradeInspections } from "../authority-inspection.js";
 import { inspectionRunReader } from "../authority-run-evidence.js";
-import { proveLocalizedRunDamage } from "../authority-run-damage.js";
+import { LocalizedRunDamageUnprovedError, proveLocalizedRunDamage } from "../authority-run-damage.js";
 import { readAuthorityUpgradeJournal } from "../authority-upgrades.js";
 import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, OPENABLE_AUTHORITY_SCHEMA_VERSIONS } from "../migrations.js";
 import { readonlyAuthorityImage, withAuthorityDatabaseReadOnly, withReadonlyAuthoritySnapshot } from "../readonly-authority-snapshot.js";
@@ -84,7 +84,7 @@ function assertSettingsPagesReadable(database: DatabaseSync): void {
 
 function localizedRunDamage(database: DatabaseSync, cause: unknown): boolean {
   try { proveLocalizedRunDamage(database, cause, () => assertReadLaneDatabase(database)); return true; }
-  catch (error) { if (hasUnprovedSourceClosure(error)) throw error; }
+  catch (error) { if (hasUnprovedSourceClosure(error) || error instanceof LocalizedRunDamageUnprovedError) throw error; }
   return false;
 }
 

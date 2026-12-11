@@ -381,11 +381,11 @@ export const REVIEWED_CATCH_DEFAULTS = [
   },
   {
     "path": "src/backend/storage/sqlite/authority-database/native-open.ts",
-    "reason": "A failed startup checkpoint admits the writable open only when proveLocalizedRunDamage proves SQLite damage is confined to one independent terminal run's checkpoints and every other check passes; it rethrows every other failure. The undefined result means no startup receipt was issued, the same result as an open without a checkpoint.",
+    "reason": "A failed startup checkpoint admits the writable open only when admitLocalizedRunDamage proves SQLite damage is confined to one independent terminal run's checkpoints and every other check passes; it rethrows every other failure. The undefined result means no startup receipt was issued, the same result as an open without a checkpoint.",
     "statements": [
       {
         "kind": "try",
-        "sha256": "1b674fb1827528fef96f7d8d9cb641aca5409955ea0b1ce8ba05fbd1033c2419",
+        "sha256": "8f33c934551f0b0cc1370a6c2ffc90f46b25305bc26bbe14a60065530cd9f1f6",
         "occurrences": 1
       }
     ]

@@ -31,6 +31,7 @@ import { authenticateDelegationRefresh } from "./delegation-refresh.js";
 import { BUILD_ID_ENVELOPE_SCHEMA_VERSION, CURRENT_AUTHORITY_SCHEMA_VERSION, RUN_PAUSE_ORIGIN_SCHEMA_VERSION, WORKER_CUSTODY_SCHEMA_VERSION } from "./migrations.js";
 import { FailureTerminalizationRequestSchema, SuccessTerminalizationRequestSchema } from "./run-terminal-contracts.js";
 import { authorityIntegrityError } from "./authority-errors.js";
+import { isDamagedCheckpointItem } from "./authority-run-damage.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 
 export function authenticateStoredParkedWriteRecheck(
@@ -218,15 +219,14 @@ export function assertTimelineOwner(database: DatabaseSync, record: TimelineAppe
       reconstructConfirmedOperation(timelineEvidenceRepositories(database, read), record);
     }
     if (record.payload.kind === "checkpoint-replayed" || record.payload.kind === "checkpoint-recorded") {
-      const reference = record.payload.checkpoint;
-      const checkpoint = timelineEvidenceRepositories(database, read).runCheckpoints.get(reference.workflowId, reference.itemId,
+      const reference = record.payload.checkpoint, damaged = isDamagedCheckpointItem(database, reference.workflowId, reference.itemId);
+      const checkpoint = damaged ? undefined : timelineEvidenceRepositories(database, read).runCheckpoints.get(reference.workflowId, reference.itemId,
         reference.nodeId, reference.attempt, reference.claimGeneration, reference.runId);
       if ((record.payload.kind === "checkpoint-recorded" && record.eventId !== deriveStableUuid("timeline-checkpoint-recorded", checkpointLookupKey(reference.workflowId, reference.itemId, reference.nodeId, reference.attempt, reference.claimGeneration)))
         || (appending ? record.payload.attempt !== run.envelope.attempt : record.payload.attempt > run.envelope.attempt)
         || (appending && record.payload.kind === "checkpoint-replayed" && Number(record.payload.claimGeneration) !== Number(run.claimGeneration))
         || reference.itemId !== run.envelope.itemId
-        || checkpoint === undefined
-        || canonicalJsonStringify(timelineCheckpointReference(checkpoint)) !== canonicalJsonStringify(reference)) {
+        || (!damaged && (checkpoint === undefined || canonicalJsonStringify(timelineCheckpointReference(checkpoint)) !== canonicalJsonStringify(reference)))) {
         throw refuse("timeline-checkpoint-reference-mismatch");
       }
     }

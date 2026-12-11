@@ -39,13 +39,25 @@ function identifyDamage(database: DatabaseSync): LocalizedDamage {
   return { rows, items };
 }
 
+export class LocalizedRunDamageUnprovedError extends Error {
+  constructor(cause: unknown) {
+    super("localized-run-damage-unproved", { cause });
+    this.name = "LocalizedRunDamageUnprovedError";
+  }
+}
+
 export function proveLocalizedRunDamage(database: DatabaseSync, cause: unknown, verify: () => void): void {
   const damage = identifyDamage(database);
   if (damage.rows.size === 0) throw cause;
   inspecting.set(database, damage);
   try { verify(); }
+  catch (error) { throw new LocalizedRunDamageUnprovedError(error); }
   finally { inspecting.delete(database); }
   admitted.set(database, damage);
+}
+
+export function isDamagedCheckpointItem(database: DatabaseSync, workflow: string, item: string): boolean {
+  return (inspecting.get(database) ?? admitted.get(database))?.items.has(itemKey(workflow, item)) === true;
 }
 
 export function assertCheckpointItemReadable(database: DatabaseSync, workflow: string, item: string): void {

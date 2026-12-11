@@ -16,13 +16,12 @@ import { CHANGE_LOG_SCHEMA_VERSION } from "../authority-change-log.js";
 import { AuthorityDatabaseOptionsSchema, configureWritableConnection, errorMessage, existingDatabaseLocation, readIntPragma } from "../authority-connection.js";
 import { AuthorityFormatUnsupportedError, AuthoritySchemaVersionError } from "../authority-errors.js";
 import { assertReadLaneDatabase, checkInspectionPragmas, inspectOpenDatabase } from "../authority-inspection.js";
-import { proveLocalizedRunDamage } from "../authority-run-damage.js";
 import { auditMigrationTableCoverage } from "../migrations.js";
 import { requireDatabaseSourcePath } from "../recovery-admission.js";
 import { createRunSearchIndex } from "../run-search-index.js";
 import { readAppSettings } from "../settings-storage.js";
 import { admitExistingSchema, runMigrations } from "./native-schema.js";
-import { liveOpenObservations, observeOpenImages, proveReadLaneChanges, startupPositionOf, validateStartupCheckpoint, type OpenObservations,
+import { admitLocalizedRunDamage, liveOpenObservations, observeOpenImages, proveReadLaneChanges, startupPositionOf, validateStartupCheckpoint, type OpenObservations,
   type StartupPosition } from "./startup-checkpoints.js";
 
 export type NativeOpenPurpose =
@@ -155,7 +154,7 @@ function validateReadOnlyDatabase(handle: NativeHandle, existingVersion: number 
   try {
     if (readLaneImageProved(database, laneImage, observe)) checkInspectionPragmas(database, false);
     else assertReadLaneDatabase(database);
-  } catch (error) { proveLocalizedRunDamage(database, error, () => assertReadLaneDatabase(database)); }
+  } catch (error) { admitLocalizedRunDamage(database, error); }
 }
 
 function checksStartupCheckpoint({ existed, purpose }: NativeHandle): boolean {
@@ -168,7 +167,7 @@ function inspectWritableOpen(handle: NativeHandle, dataVersion: number, observe:
   if (violations.length > 0) throw new Error(violations.join("; "));
   if (checksStartupCheckpoint(handle)) {
     try { return validateStartupCheckpoint(database, admission, { path: options.path, dataVersion }, observe); }
-    catch (error) { proveLocalizedRunDamage(database, error, () => assertReadLaneDatabase(database, true)); return undefined; }
+    catch (error) { admitLocalizedRunDamage(database, error, true); return undefined; }
   }
   inspectOpenDatabase(database, true);
   return undefined;

@@ -77,7 +77,7 @@
     "src/backend/storage/sqlite/authority-repositories.ts": 494,
     "src/backend/storage/sqlite/authority-run-evidence.ts": 425,
     "src/backend/storage/sqlite/authority-stopped-reads.ts": 392,
-    "src/backend/storage/sqlite/authority-stored-rows.ts": 485,
+    "src/backend/storage/sqlite/authority-stored-rows.ts": 472,
     "src/backend/storage/sqlite/backup-service.ts": 753,
     "src/backend/storage/sqlite/dashboard-read-host.ts": 444,
     "src/backend/storage/sqlite/delegation-authority.ts": 669,

@@ -31,7 +31,7 @@ import { ASSISTANT_EFFORT_SCALE_VERSION, convertAssistantEffortRow } from "./ass
 import { FAILURE_NOTE_REMOVAL_SCHEMA_VERSION, convertFailureNoteRow } from "./failure-note-removal-migration.js";
 import { ASSISTANT_GRANT_RETIREMENT_VERSION, RETIRED_ASSISTANT_GRANT_TABLE, assertAssistantHistoryRetirable } from "./assistant-grant-retirement.js";
 import { assistantAttachmentFromRow } from "./assistant-attachments.js";
-import { assertAssistantChainStepOwners } from "./assistant-chains.js";
+import { validateAssistantChainRow } from "./authority-assistant-chain-rows.js";
 import { ASSISTANT_RUN_WATCHES_SCHEMA_VERSION } from "./assistant-run-watches.js";
 import { assistantRunWatchPart } from "../../../models/dashboard/assistant.js";
 import { ASSISTANT_HISTORY_PAYLOAD_SCHEMA_VERSION, ASSISTANT_PHASE_ONE_SCHEMA_VERSION, COMMAND_ROW_STATE_SCHEMA_VERSION, CURRENT_AUTHORITY_SCHEMA_VERSION, type MigrationTableName, type RETIRED_STATE_LOG_TABLES, WORKER_CUSTODY_SCHEMA_VERSION, isWorkerCustodyDroppedTable, migrationTableNames } from "./migrations.js";
@@ -397,23 +397,7 @@ export function validateStoredRow(context: StoredRowContext, table: RowValidated
           const row = AUTHORITY_RECORD_SCHEMA_REGISTRY[table].parse(raw);
           if (row.claim_json.acceptedTurn.profileId !== readMetaRow(database).profile_id) throw authorityIntegrityError("assistant-session-claim-profile-mismatch");
         }
-        else if (table === "assistant_chains") {
-          const row = AUTHORITY_RECORD_SCHEMA_REGISTRY[table].parse(raw);
-          const profileId = readMetaRow(database).profile_id;
-          if (profileId === undefined) throw authorityIntegrityError("assistant-chain-profile-mismatch");
-          const owned = database.prepare("SELECT 1 FROM assistant_conversations WHERE id=? AND profile_id=?")
-            .get(row.conversation_id, profileId);
-          if (owned === undefined) throw authorityIntegrityError("assistant-chain-profile-mismatch");
-          const ordered = database.prepare("SELECT count(*) FROM assistant_chain_steps WHERE chain_id=? HAVING count(*)=max(ordinal)")
-            .get(row.id);
-          if (ordered === undefined) throw authorityIntegrityError("assistant-chain-step-order-invalid");
-        }
-        else if (table === "assistant_chain_steps") {
-          const row = AUTHORITY_RECORD_SCHEMA_REGISTRY[table].parse(raw);
-          const owner = z.strictObject({ conversation_id: z.uuid() }).parse(
-            database.prepare("SELECT conversation_id FROM assistant_chains WHERE id=?").get(row.chain_id));
-          assertAssistantChainStepOwners(database, owner.conversation_id, row);
-        }
+        else if (table === "assistant_chains" || table === "assistant_chain_steps") validateAssistantChainRow(database, table, raw);
         else if (table === "assistant_run_watches") {
           const row = AUTHORITY_RECORD_SCHEMA_REGISTRY[table].parse(raw);
           if (database.prepare("SELECT 1 FROM assistant_conversations WHERE id=? AND profile_id=?")
