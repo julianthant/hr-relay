@@ -274,8 +274,7 @@ export function startLogWriter(input: LogWriterOptions) {
     waitForPending: async () => {
       await ready.promise;
       if (failure !== undefined) throw failure;
-      if (through === sent) return;
-      await waitForLogCommit(waiters, sent);
+      if (through !== sent) await waitForLogCommit(waiters, sent);
     },
     waitForRunLogs: async (runIds: readonly string[], signal?: AbortSignal) => {
       if (failure !== undefined) throw failure;
