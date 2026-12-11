@@ -6,6 +6,7 @@ import { stripVTControlCharacters } from "node:util";
 import { fileURLToPath } from "node:url";
 import type { Reporter, SerializedError, TestCase, TestModule, TestSuite } from "vitest/node";
 import { z } from "zod";
+import { nodeMeetsFloor } from "../../src/rules/preflight/node-floor.js";
 import { LINUX_NATIVE_FILES, NATIVE_FILES, readVitestListing, SERIAL_FILES, SERIAL_STORAGE_FILES } from "./ci-files.js";
 import { isDirectExecution } from "./scope-files.js";
 
@@ -14,6 +15,7 @@ const vitest = "node_modules/vitest/vitest.mjs";
 const hostFiles = new Set([...NATIVE_FILES, ...SERIAL_FILES, ...SERIAL_STORAGE_FILES].filter(file => !LINUX_NATIVE_FILES.includes(file)));
 const shaSchema = z.string().regex(/^[a-f0-9]{40}$/u);
 const count = z.number().int().nonnegative();
+const packageNodeFloorSchema = z.looseObject({ engines: z.looseObject({ node: z.string() }) });
 
 export const pcResultSchema = z.strictObject({
   sha: shaSchema,
@@ -213,6 +215,9 @@ export async function runPc(argv: readonly string[], host: PcHost): Promise<numb
   try {
     if (!host.resultFile) throw new Error("Set FLEET_RESULT_FILE to the result path");
     rmSync(host.resultFile, { force: true });
+    const { engines } = packageNodeFloorSchema.parse(JSON.parse(readFileSync(join(host.root, "package.json"), "utf8")));
+    const version = process.versions.node;
+    if (!nodeMeetsFloor(version, engines.node)) throw new Error(`Node ${version} is below ${engines.node}`);
     const request = parsePcArgs(argv, host.manifestFile);
     const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: host.root, encoding: "utf8" }).trim();
     if (head !== request.sha) throw new Error(`HEAD is ${head}, not ${request.sha}`);
