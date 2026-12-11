@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { projectRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.js";
-import { projectDecision } from "../../../src/backend/runs/decisions/project-decision.js";
 import { mockQueueSurface } from "../../support/fixtures/dashboard/workflow-mocks/workflow-queue-model.js";
 import { initialMockDraft } from "../../support/fixtures/dashboard/workflow-mocks/workflow-mock-model.js";
 import { NativeRunEventWireSchema, NotePageSchema, RunDetailWireSchema } from "../../../src/models/dashboard/run-detail.js";

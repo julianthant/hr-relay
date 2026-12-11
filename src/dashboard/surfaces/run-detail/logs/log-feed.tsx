@@ -222,6 +222,7 @@ export function LogFeed({ onCancelRun, steps, label = "Run logs", embedded = fal
   return <ServedDraftsContext.Provider value={drafts}><div className={cn("ui-theme-scope flex min-h-0 min-w-0 flex-1 flex-col bg-ui-panel font-ui text-body text-ui-primary", embedded && "relative flex-none")}>
     {navigation?.(jump, tools)}
     <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", embedded && "flex-none")}>
+    {!embedded && !atEnd && visual.length > 0 && <div className="order-last flex flex-none justify-end border-t border-ui-stroke px-4 py-1.5"><Button size="sm" variant="ghost" icon={<ArrowDownToLine aria-hidden className="size-4" />} onClick={goLatest}>Jump to latest</Button></div>}
     <div className={cn("@container min-w-0 flex-1 px-4 pb-6 pt-5", !embedded && "overflow-y-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ui-info")} onScroll={embedded ? undefined : measureEnd} ref={attachScroller} role={embedded ? undefined : "region"} aria-label={embedded ? undefined : label} tabIndex={embedded ? undefined : 0} aria-busy={loading || undefined}>
       {beforeContent}
       {windowed
@@ -233,7 +234,6 @@ export function LogFeed({ onCancelRun, steps, label = "Run logs", embedded = fal
       {trailingContent}
       <div ref={end} />
     </div>
-    {!embedded && !atEnd && visual.length > 0 && <div className="flex flex-none justify-end border-t border-ui-stroke px-4 py-1.5"><Button size="sm" variant="ghost" icon={<ArrowDownToLine aria-hidden className="size-4" />} onClick={goLatest}>Jump to latest</Button></div>}
     </div>
   </div></ServedDraftsContext.Provider>;
 }
