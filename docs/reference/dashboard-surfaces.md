@@ -433,8 +433,9 @@ The mounted inbox reads the canonical notification snapshot and resolves targets
 `SessionPanel` mounts `SessionsView` with the served day and `createSessionPreviewPort`; a harness may replace both through `sessionsHarness`.
 Catalog IDs resolve worker labels. Unknown worker workflows throw. Loading, unavailable, ready
 with no workers, and ready workers are distinct states. The open panel holds one row of
-worker cards that scrolls sideways and is as tall as one card. Ended workers without a current
-run are collapsed under a single Show ended control and excluded from the header counts.
+worker cards that scrolls sideways and is as tall as one card. A failed worker without a current
+run (not started, or setup refused) is ended: it is collapsed under a single Show ended control, left out of the header counts, and keeps Restart there.
+A failed worker with a current run stays in the strip and the counts. Workers stopped by the operator, a shutdown or a crash with no run are not listed.
 Add workers is a dialog from the sidebar footer.
 The console docks under the queue and the log and is toggled by the sidebar footer's console icon. Opening it from the icon moves
 focus into the console, × returns focus to the icon, and the top border resizes it by drag or the arrow keys.

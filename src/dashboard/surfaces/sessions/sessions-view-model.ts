@@ -26,25 +26,21 @@ export type SessionWorker = Readonly<{
   elapsed?: string;
   timeline?: readonly SessionNode[];
   problem?: string;
+  ended?: true;
   note?: string;
-  /** Shown in the browser area when no session row applies; the default is "No browser sessions open". */
   browsersNote?: string;
-  /** `name` is the full system name when `label` is a nickname. */
   browsers: readonly Readonly<{ id: string; label: string; name?: string; state: SessionBrowserState; reason?: string }>[];
 }>;
-/** `stale` marks workers held from the last loaded day while another day loads: shown, but no command or idle refresh may use them. */
 export type SessionsViewState = Readonly<{ state: "ready"; workers: readonly SessionWorker[]; stale?: true }>
   | Readonly<{ state: "loading" }> | Readonly<{ state: "unavailable"; reason: string; diagnostic?: unknown }>;
 export function sessionsUnavailable(diagnostic?: unknown): SessionsViewState {
   return { state: "unavailable", reason: formatErrorCatalogFailure(createErrorCatalogFailure("SESSIONS_UNAVAILABLE", {})).text,
     ...(diagnostic === undefined ? {} : { diagnostic }) };
 }
-/** One plain sentence for why a worker is not running; a deliberate stop is not an error. */
 const SETTLED_LINE: Readonly<Record<NonNullable<WorkerCardWire["stopReason"]>, string>> = { operator: "You stopped this worker.", shutdown: "Relay shut down.", crashed: "Worker stopped unexpectedly.", "not-started": "Worker didn't start.", "setup-refused": "Worker setup stopped." };
 export const SESSION_STATE_LABELS: Readonly<Record<SessionWorkerState, string>> = {
   running: "Running", starting: "Starting", idle: "Idle", waiting: "Waiting", paused: "Paused", stopped: "Stopped", failed: "Failed", unavailable: "Unavailable",
 };
-/** Chips never wrap: a long system name gets a nickname. */
 const SYSTEM_NICKNAME: Readonly<Record<string, string>> = { servicenow: "SNow", sharepoint: "SP" };
 const systemLabel = (system: keyof typeof SYSTEM_NAME) => SYSTEM_NICKNAME[system] === undefined ? { label: SYSTEM_NAME[system] } : { label: SYSTEM_NICKNAME[system], name: SYSTEM_NAME[system] };
 const UNAVAILABLE_LINE: Readonly<Record<UnavailableWorkerCard["availability"]["reason"], string>> = {
@@ -52,7 +48,6 @@ const UNAVAILABLE_LINE: Readonly<Record<UnavailableWorkerCard["availability"]["r
   "worker-browser-closure-or-health-unavailable": "Relay can't confirm this worker's browsers.", "worker-current-run-authority-unavailable": "Relay can't read this worker's run.",
   "worker-lifetime-unavailable": "Relay can't read how long this worker ran.", "worker-current-phase-unavailable": "Relay can't read what this worker is doing.", "worker-card-unavailable": "Relay can't read this worker right now.",
 };
-/** The top line when no step or live message is served, so the step block always has one. */
 const RUNLESS_LINE: Readonly<Record<WorkerCardWire["state"], string>> = {
   idle: "Ready for the next run", starting: "Preparing worker", waiting: "Preparing worker", paused: "Paused between runs", running: "Run in progress", failed: "Last step unknown",
 };
@@ -70,7 +65,8 @@ export function sessionStateColor(state: SessionWorkerState): string {
 }
 export function sessionTallies(workers: readonly SessionWorker[]): readonly { state: SessionWorkerState; count: number }[] {
   const order: readonly SessionWorkerState[] = ["running", "starting", "idle", "waiting", "paused", "stopped", "failed", "unavailable"];
-  return order.map(state => ({ state, count: workers.filter(worker => worker.state === state).length }))
+  const live = workers.filter(worker => worker.ended !== true);
+  return order.map(state => ({ state, count: live.filter(worker => worker.state === state).length }))
     .filter(tally => tally.count > 0 || ["running", "starting", "idle"].includes(tally.state));
 }
 export function sessionWorkerLifetimeKey(card: WorkerCardWire): string {
@@ -109,13 +105,12 @@ export function sessionsFromDay(day: DashboardDayWire, catalog: readonly Workflo
     const failureLine = card.failureCode === undefined ? undefined : operatorFailureSentence(card.failureCode);
     const setupProblem = card.stopReason === "setup-refused" ? failureLine : undefined;
     const settledLine = card.stopReason === undefined ? undefined : failureLine ?? SETTLED_LINE[card.stopReason];
-    // A settled worker whose run left the day says what happened in the top line and why the step is unknown below the bar.
     const recordGone = settled && row === undefined;
     const problem = recordGone ? failureLine ?? "Its run is no longer on record." : settledLine ?? (card.state === "idle" && lastRun?.outcome !== undefined ? LAST_RUN_LINE[lastRun.outcome] : undefined);
     const state = card.state === "failed" && (card.stopReason === "operator" || card.stopReason === "shutdown") ? "stopped" : card.state;
     const note = workerDirectiveNote(card) ?? (card.waitingActivity === undefined ? undefined : WAITING_LINE[card.waitingActivity]);
     workers.push({ id: card.workerId, label: `Worker ${card.member.ordinal}`, workflowId: card.workflowId, workflow: registration.label,
-      authority: card, state,
+      authority: card, state, ...(settled && currentRun.state !== "present" ? { ended: true as const } : {}),
       ...(row === undefined ? {} : { subject: row.title }),
       action: recordGone ? card.stopReason === undefined ? RUNLESS_LINE.failed : SETTLED_LINE[card.stopReason] : settled ? stepLabel ?? "Last step unknown" : row?.liveMessage.state === "present" ? row.liveMessage.value : stepLabel
         ?? RUNLESS_LINE[card.state],
@@ -135,7 +130,6 @@ export function sessionsFromDay(day: DashboardDayWire, catalog: readonly Workflo
             : slot.browser.observation.health === "unknown" && card.state === "running" ? "active" : "unavailable" }),
     });
   }
-  // One card that could not be built never hides its siblings; it keeps its place in the member order.
   for (const card of day.unavailableWorkerCards ?? []) {
     const registration = catalog.find(entry => entry.id === card.member.workflowId);
     if (registration === undefined) return sessionsUnavailable({ code: "SESSION_WORKFLOW_UNREGISTERED", workflowId: card.member.workflowId });

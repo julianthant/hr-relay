@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Loader2, Monitor, Pause, Play, RotateCw, Square, Trash2 } from "lucide-react";
-import { Button, Tooltip, TooltipProvider } from "../../ds/ui.js";
+import { BareButton, Button, dsFocus, Tooltip, TooltipProvider } from "../../ds/ui.js";
 import { IconActionButton } from "../shared/actions/icon-action-button.js";
 import { cn } from "../../lib/utils.js";
 import { systemClock } from "../../../rules/time/clock.js";
@@ -16,14 +16,12 @@ const BROWSER_WORD: Record<WorkerBrowser["state"], string> = { ready: "Open", ac
 const BROWSER_TONE: Record<WorkerBrowser["state"], string> = { ready: "text-ui-positive", active: "text-ui-info", starting: "text-ui-warning", unopened: "text-ui-muted", closed: "text-ui-muted", unavailable: "text-ui-warning", failed: "text-ui-danger", "needs-duo": "text-ui-warning", "signed-out": "text-ui-warning" };
 const MAX_SYSTEMS = 4;
 
-/** Why a settled worker ended, a failed step, or a pending pause or stop: it rides on the status word, since the card has no progress block. */
 function cardNote(worker: SessionWorker): string | undefined {
   if (worker.state === "failed" || worker.state === "stopped" || worker.state === "idle" || worker.state === "unavailable") return worker.problem;
   if (worker.timeline?.some(node => node.state === "failed")) return "This step failed.";
   return worker.note;
 }
 
-/** A nickname or a served reason stays reachable: the focusable chip carries the full text as its name and shows it in the design-system tooltip. */
 function BrowserRow({ browser }: { browser: WorkerBrowser }) {
   const detail = [browser.name, browser.reason].filter(Boolean).join(" · ");
   const row = <>
@@ -36,13 +34,11 @@ function BrowserRow({ browser }: { browser: WorkerBrowser }) {
     : <Tooltip content={detail}><div tabIndex={0} role="group" aria-label={name} className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md px-2 py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ui-info">{row}</div></Tooltip>}</li>;
 }
 
-/** Browser sessions are always the chip grid, two per row; a workflow past four systems gets a wider card and three per row. */
 function Browsers({ worker, wide }: { worker: SessionWorker; wide: boolean }) {
   if (worker.browsers.length === 0) return <p className="m-0 min-h-[4.5rem] flex-1 py-3 text-caption text-ui-muted">{worker.browsersNote ?? "No browser sessions open"}</p>;
   return <TooltipProvider delayDuration={200}><ul aria-label={`${worker.label} systems`} className={cn("m-0 grid min-h-[4.5rem] flex-1 list-none content-start gap-1.5 py-3 pl-0", wide ? "grid-cols-3" : "grid-cols-2")}>{worker.browsers.map(browser => <BrowserRow key={browser.id} browser={browser} />)}</ul></TooltipProvider>;
 }
 
-/** The elapsed time ticks here, so the card around it does not re-render every second. */
 function WorkerElapsed({ worker }: { worker: SessionWorker }) {
   const card = worker.authority;
   const elapsed = useServedView("", now => card === undefined || card.state === "idle" || now === "" ? worker.elapsed : formatDuration(workerElapsedSeconds(card, now)));
@@ -69,7 +65,15 @@ export function WorkerCard({ worker, countdown, operation, disabled = false, onC
   </article>;
 }
 
-/** An add in flight: a card of the strip's own shape until the worker is served. */
+export function EndedWorkers({ ended, disabled, operations, onControl }: { ended: readonly SessionWorker[]; disabled: boolean; operations: Readonly<Record<string, SessionPreviewOperation>>; onControl: (id: string, control: SessionControl) => void }) {
+  const [shown, setShown] = useState(false);
+  if (ended.length === 0) return null;
+  return <>
+    <BareButton type="button" disabled={disabled} aria-expanded={shown} className={cn("shrink-0 self-center px-3 text-body text-ui-muted", dsFocus)} onClick={() => setShown(value => !value)}>{shown ? "Hide" : "Show"} {ended.length} ended</BareButton>
+    {shown && ended.map(worker => <WorkerCard key={worker.id} worker={worker} operation={operations[worker.id]} disabled={disabled} onControl={onControl} />)}
+  </>;
+}
+
 export function StartingCard({ workflow, count }: { workflow: string; count: number }) {
   return <ul aria-label="Workers being added" className="m-0 flex shrink-0 list-none p-0"><li aria-busy className="flex w-[25rem] flex-col rounded-xl border border-ui-stroke bg-[var(--ds-worker-card-bg)] px-3.5 pb-2.5 pt-3.5">
     <header className="flex items-start justify-between gap-3"><h3 className="m-0 min-w-0 truncate text-control font-semibold" title={workflow}>{workflow}{count > 1 && <span className="text-ui-muted"> × {count}</span>}</h3><span className={cn("inline-flex shrink-0 items-center gap-1.5 pt-0.5 text-caption", sessionStateColor("starting"))}><Loader2 aria-hidden className="size-3 animate-spin motion-reduce:animate-none" />{SESSION_STATE_LABELS.starting}</span></header>
@@ -79,7 +83,6 @@ export function StartingCard({ workflow, count }: { workflow: string; count: num
   </li></ul>;
 }
 
-/** The idle session's countdown to the next page refresh: a ring that drains with the remaining time (never spins), with the time in its Tooltip. */
 export function IdleRefreshRing({ countdown }: { countdown: IdleSessionCountdown }) {
   const [now, setNow] = useState(() => systemClock.nowMs());
   useEffect(() => { setNow(systemClock.nowMs()); const timer = setInterval(() => setNow(systemClock.nowMs()), 1000); return () => clearInterval(timer); }, [countdown.dueAt]);
