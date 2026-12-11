@@ -28,7 +28,6 @@ it("reopens the search palette with an empty query", async () => {
   assert.equal(input()?.value, "");
   await escape();
   assert.equal(input() === null, true);
-  // Radix returns focus in a timer after the dialog unmounts. A failing assert.equal on two jsdom nodes inspects them without bound.
   await vi.waitFor(() => assert.equal(document.activeElement === trigger(), true));
   await act(async () => trigger().click());
   assert.equal(input()?.value, "");

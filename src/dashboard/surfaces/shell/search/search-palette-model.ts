@@ -20,7 +20,6 @@ export type RunTone = "danger" | "warning" | "positive" | "info" | "neutral";
 const ACTIONS: readonly Extract<PaletteRow, { kind: "action" }>[] = [
   { kind: "action", id: "start", label: "Start a run" }, { kind: "action", id: "spreadsheets", label: "Spreadsheets" }, { kind: "action", id: "explorer", label: "Explorer" }, { kind: "action", id: "analytics", label: "Analytics" }, { kind: "action", id: "settings", label: "Settings" },
 ];
-/** Rows shown per section under the All chip; each other chip shows its full list. */
 const ALL_LIMIT = { actions: 5, runs: 5, workflows: 3, spreadsheets: 3 } as const;
 
 export function runTone(state: string): RunTone {
@@ -34,7 +33,6 @@ export function runTone(state: string): RunTone {
 
 const matches = (query: string, text: string) => query.split(/\s+/u).filter(Boolean).every(word => text.toLocaleLowerCase("en-US").includes(word));
 
-/** The sections that survive the query and the chip, each trimmed to a few rows while idle. */
 export function paletteSections(input: { query: string; filter: PaletteFilter; runs: readonly NavbarSearchResult[]; runsMatched?: boolean; workflows: readonly PaletteWorkflow[]; sheets: readonly PaletteSheet[] }): readonly PaletteSection[] {
   const query = input.query.toLocaleLowerCase("en-US").trim();
   const trim = <T,>(id: keyof typeof ALL_LIMIT, rows: readonly T[]) => input.filter === "all" ? rows.slice(0, ALL_LIMIT[id]) : rows;

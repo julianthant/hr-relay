@@ -21,10 +21,9 @@ function RowIcon({ row }: { row: PaletteRow }) {
   return <FileSpreadsheet aria-hidden />;
 }
 
-/** Search Relay: quick actions, runs, workflows and spreadsheets in one palette. The input is its first row. */
 export function SearchPalette({ open, onOpenChange, query, onQuery, runs, runsMatched, onMoreRuns, loading = false, workflows, sheets, startKey, onAction, onWorkflow, onRun, notice, onCloseAutoFocus }: {
   open: boolean; onOpenChange: (open: boolean) => void; query: string; onQuery: (query: string) => void;
-  runs: readonly NavbarSearchResult[]; /** The served search already matched the query. */ runsMatched?: boolean; /** Reads the next page of runs; absent when none remain. */ onMoreRuns?: () => void; /** The served search has not answered yet. */ loading?: boolean; workflows: readonly PaletteWorkflow[]; sheets: readonly PaletteSheet[]; startKey?: string;
+  runs: readonly NavbarSearchResult[]; runsMatched?: boolean; onMoreRuns?: () => void; loading?: boolean; workflows: readonly PaletteWorkflow[]; sheets: readonly PaletteSheet[]; startKey?: string;
   onAction: (action: PaletteAction) => void; onWorkflow: (id: string) => void; onRun: (result: NavbarSearchResult) => void; notice: string;
   onCloseAutoFocus: (event: Event) => void;
 }) {
@@ -33,9 +32,7 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, runs, runsMa
   useEffect(() => { if (!open) setFilter("all"); }, [open]);
   const list = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
-  // A Runs list that fits without scrolling can never fire a scroll, so it asks for the next page itself.
   useEffect(() => { const el = list.current; if (open && filter === "runs" && onMoreRuns && el && el.scrollHeight <= el.clientHeight) onMoreRuns(); }, [open, filter, onMoreRuns, sections]);
-  // cmdk leaves aria-activedescendant unset until the selection first moves
   const watchSelection = (root: HTMLElement | null) => {
     if (!root) return;
     const sync = () => {
