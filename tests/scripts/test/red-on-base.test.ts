@@ -312,6 +312,18 @@ describe("red-on-base workflow proof", () => {
     expect(result.summary).not.toContain("collect-failed");
   });
 
+  it("fails an edited uncollected test file whose case declarations are unchanged", () => {
+    const repo = workflowFixture();
+    const source = 'import { expect, it } from "vitest"; it("tsx case", () => expect(1).toBe(1));';
+    repo.write(uncollectedFile, source);
+    repo.git("update-ref", "refs/remotes/origin/development", repo.commit());
+    repo.write(uncollectedFile, `const helper = 1;\n${source}`);
+    repo.commit();
+    const result = runProof(repo.root);
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.summary).toContain(`"${uncollectedFile}": not collected by any Vitest project`);
+  });
+
   it("succeeds with an empty plan", () => {
     const repo = workflowFixture();
     const result = runProof(repo.root);
