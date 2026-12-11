@@ -11,13 +11,14 @@ export function workerPreflightRefusal(error: unknown, runId?: RunRecord["envelo
   if (timeout !== undefined) {
     return { state: "preflight-refused", code: "PREFLIGHT_TIMEOUT", summary: timeout.check, ...(runId === undefined ? {} : { runId }) };
   }
-  const code = error instanceof PreflightObservationChangedError || (error instanceof PreflightAdmissionRefusal && error.reason === "stale")
-    ? "PREFLIGHT_OBSERVATION_CHANGED"
-    : error instanceof PreflightAdmissionRefusal && (error.reason === "blocked" || error.reason === "unavailable" || error.reason === "scope-mismatch")
-      ? "PREFLIGHT_BLOCKED" : undefined;
+  if (!(error instanceof PreflightAdmissionRefusal)) return undefined;
+  const { reason, observationSummary: summary } = error;
+  const blocked = reason === "blocked" || reason === "unavailable" || reason === "scope-mismatch";
+  const code = blocked ? "PREFLIGHT_BLOCKED"
+    : error instanceof PreflightObservationChangedError || reason === "stale" ? "PREFLIGHT_OBSERVATION_CHANGED" : undefined;
   if (code === undefined) return undefined;
-  const summary = error instanceof PreflightAdmissionRefusal ? error.observationSummary : undefined;
-  return { state: "preflight-refused", code, ...(runId === undefined ? {} : { runId }), ...(summary === undefined || summary === "" ? {} : { summary }) };
+  return { state: "preflight-refused", code, ...(blocked ? { reason } : {}),
+    ...(runId === undefined ? {} : { runId }), ...(summary === undefined || summary === "" ? {} : { summary }) };
 }
 
 class PreparationRequired extends Error {
