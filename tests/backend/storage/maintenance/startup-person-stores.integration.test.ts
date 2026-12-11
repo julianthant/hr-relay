@@ -1,9 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, vi } from "vitest";
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
-import { randomUUID } from "node:crypto";
+import { withStoppedMachineStorage } from "../../../../src/backend/app/composition/storage-compose.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { startupStandingForProfile } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
@@ -16,7 +17,7 @@ import { boundProfileCredentials, createBoundProfileFixture } from "../../../sup
 import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 
 const clock = manualClock(new Date(NOW));
-const OPEN = { busyTimeoutMs: 250, migrationOwner: "localized-damage-fixture" };
+const OPEN = { busyTimeoutMs: 250, migrationOwner: "startup-damage-fixture" };
 
 async function backup(fixture: Awaited<ReturnType<typeof createBoundProfileFixture>>, db: AuthorityDatabase) {
   const directory = join(fixture.stateRoot, "backups", "authority");
@@ -83,6 +84,8 @@ it.each(["terminal", "non-terminal"] as const)("holds the person without restori
     await seedDamagedCheckpoint(fixture, state === "terminal");
     const inode = statSync(fixture.path).ino;
     const bytes = readFileSync(fixture.path);
+    await expect(withStoppedMachineStorage(fixture.workspace, fixture.lifetime, async machine =>
+      AuthorityDatabase.stopped.classifyStartupFailure(machine, profileId))).rejects.toThrow();
     expect(await bootAndCountRestores(fixture)).toBe(0);
     expect(startupStandingForProfile(fixture.lifetime, profileId)).toMatchObject({
       standing: "held", step: "repair", code: "STORAGE_AUTOMATIC_REPAIR_REFUSED",
