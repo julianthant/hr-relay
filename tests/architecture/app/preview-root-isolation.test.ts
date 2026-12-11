@@ -22,9 +22,9 @@ function planted(rootSuffix: string, modules: Readonly<Record<string, string>> =
 describe("preview root isolation", () => {
   it("constructs credential stores only from the preview section reads, and no browser or worker", () => {
     assert.deepEqual(previewStartupViolations(repositorySource), [
+      "src/backend/app/composition/dashboard/preview-section-reads.ts: createCanonicalCredentials",
       "src/backend/app/composition/dashboard/preview-section-reads.ts: createChatGptCredentialRepository",
       "src/backend/app/composition/dashboard/preview-section-reads.ts: createCredentialStore",
-      "src/backend/app/composition/dashboard/preview-section-reads.ts: createDuoCredentialStore",
     ]);
   });
 

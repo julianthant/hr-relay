@@ -509,8 +509,10 @@ The preview folds archived spans and retained timeline rows, and serves log sear
 process. It also serves profile state, shell bootstrap, the event stream, Preflight, Settings,
 Account, the workbook library, Explorer, the assistant, notification status and rerun values. It
 reads the seed profile's test keychain, so Account shows UCPath fields as Not set and an empty
-Duo list, and ChatGPT as signed out. SharePoint sync is refused. It mounts no route that writes
-the store, starts a browser or starts a run. Preflight reports sign-in as missing.
+Duo list, and ChatGPT as signed out. Pending Duo maintenance holds the Account read and stays
+pending on the seed. The preview refuses workbook imports before reading the request body.
+It mounts no route that writes the store, starts a browser or starts a run. Preflight reports
+sign-in as missing.
 
 The preview section reads construct credential stores for that keychain. They construct no browser
 or worker.

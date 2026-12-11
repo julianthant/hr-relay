@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "vitest";
 import { runDevDashboard } from "../../../../../scripts/dev/dashboard.js";
 import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
 import { ApplicationLifecycleSchema } from "../../../../../src/models/dashboard/application-lifecycle.js";
-import { AssistantHistoryWireSchema, AssistantM1ConversationWireSchema, AssistantModelPreferenceViewSchema } from "../../../../../src/models/dashboard/assistant.js";
+import { AssistantActivityWireSchema, AssistantHistoryWireSchema, AssistantM1ConversationWireSchema, AssistantModelPreferenceViewSchema } from "../../../../../src/models/dashboard/assistant.js";
 import { ChatGptAccountStatusSchema } from "../../../../../src/models/dashboard/chatgpt-account.js";
 import { DashboardEnvironmentSchema } from "../../../../../src/models/dashboard/environment.js";
 import { WorkflowExplorerWireSchema } from "../../../../../src/models/dashboard/explorer.js";
@@ -84,6 +84,25 @@ async function readEventStream(reader: ReadableStreamDefaultReader<Uint8Array>):
   return stream;
 }
 
+async function refusalCode(response: Response): Promise<string> {
+  const body: unknown = await response.json();
+  return typeof body === "object" && body !== null && "code" in body && typeof body.code === "string" ? body.code : "";
+}
+
+async function assertRerunWithUnknownBrowserMode(read: (path: string) => Promise<unknown>): Promise<void> {
+  for (let offset = 0; offset < 8; offset += 1) {
+    const day = searchPartitionDay(new Date(Date.now() - offset * 86_400_000));
+    const queue = DashboardDayWireSchema.parse(await read(`/api/v1/dashboard?day=${day}`));
+    for (const row of queue.queueSurfaces.filter(item => item.status === "cancelled")) {
+      const response = RerunValuesResponseSchema.parse(await read(`/api/v1/runs/${row.runId}/rerun-values?expectedVersion=${String(row.rowRevision)}`));
+      if (response.state !== "available") continue;
+      assert.equal(response.snapshot.source.browserMode, undefined);
+      return;
+    }
+  }
+  throw new Error("preview did not serve a cancelled run for rerun");
+}
+
 async function notificationStatus(base: string, day: string): Promise<string> {
   const controller = new AbortController();
   const timer = setTimeout(() => { controller.abort(); }, 8_000);
@@ -133,11 +152,25 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
     const conversation = AssistantM1ConversationWireSchema.parse(await read(`/api/v1/assistant/conversations/${chat.id}`));
     assert.equal(conversation.title, chat.title);
     assert.ok(conversation.messages.length > 0);
+    const activity = AssistantActivityWireSchema.parse(await read("/api/v1/assistant/activity"));
+    assert.equal(activity.day, searchPartitionDay(new Date()));
+    assert.ok(activity.rows.some(row => row.label.includes("Proposed")));
     const catalog = WorkbookLibraryCatalogSchema.parse(await read("/api/v1/workbooks/catalog"));
     assert.ok(catalog.some(entry => entry.name === "Sample Work Study Roster.xlsx"));
-    const refused = await fetch(`${base}/api/v1/workbooks/import`, { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ source: "sharepoint", url: "https://relay-audit-fixture-one-1.sharepoint.com/sites/hr/roster.xlsx", name: "Refused sync" }) });
-    assert.ok(refused.status >= 400);
+    for (const body of [
+      JSON.stringify({ source: "sharepoint", url: "https://relay-audit-fixture-one-1.sharepoint.com/sites/hr/roster.xlsx", name: "Refused sync" }),
+      "{",
+    ]) {
+      const refused = await fetch(`${base}/api/v1/workbooks/import`, { method: "POST", headers: { "content-type": "application/json" }, body });
+      assert.equal(refused.status, 409);
+      assert.equal(await refusalCode(refused), "WORKBOOK_SYNC_LINK_REQUIRED");
+    }
+    const save = await fetch(`${base}/api/v1/workbooks/00000000-0000-4000-8000-000000000099/save`, { method: "POST", body: "{" });
+    assert.equal(save.status, 404);
+    assert.equal(await refusalCode(save), "ROUTE_NOT_FOUND");
+    const picker = await fetch(`${base}/api/v1/settings/path-picker`, { method: "POST", headers: { "content-type": "application/json" }, body: "{" });
+    assert.equal(picker.status, 404);
+    assert.equal(await refusalCode(picker), "ROUTE_NOT_FOUND");
     const explorer = WorkflowExplorerWireSchema.parse(await read("/api/v1/explorer"));
     assert.ok(explorer.workflows.some(workflow => workflow.id === "person-lookup"));
     const day = searchPartitionDay(new Date());
@@ -150,10 +183,39 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
       assert.ok(rerun.snapshot.steps.length > 0);
       assert.equal(rerun.snapshot.source.browserMode, "headless");
     }
+    await assertRerunWithUnknownBrowserMode(read);
     const stream = await notificationStatus(base, day);
     assert.match(stream, /"model":"notification-status"/u);
     assert.match(stream, /"state":"ready"/u);
     assert.equal((await fetch(`${base}/api/v1/commands`, { method: "POST" })).status, 404);
+    assert.deepEqual(storeFiles(directory), before);
+    assert.equal(await stop(), 0);
+    stop = undefined;
+    assert.deepEqual(storeFiles(directory), before);
+  } finally {
+    await stop?.();
+    rmSync(directory, { recursive: true, force: true });
+  }
+}, 120_000);
+
+it("holds the Duo account read when a migration stage is pending and preserves the seed", async () => {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-duo-")));
+  let stop: (() => Promise<number>) | undefined;
+  try {
+    await seedStore("everyday", directory);
+    const keys = join(directory, ".tracker", "data", "machine", "credential-keys");
+    const head = readdirSync(keys).find(name => name.endsWith(".json"));
+    assert.ok(head);
+    const stage = join(keys, `.${head.slice(0, -5)}.00000000-0000-4000-8000-0000000000d0.reenrol-head.canonical.tmp`);
+    const pending = readFileSync(join(keys, head));
+    writeFileSync(stage, pending, { mode: 0o600 });
+    const preview = await startPreview(directory);
+    stop = preview.stop;
+    assert.deepEqual(readFileSync(stage), pending);
+    const before = storeFiles(directory);
+    const response = await fetch(`${preview.base}/api/v1/profile/account/duo-keys`);
+    assert.equal(response.status, 409);
+    assert.equal(await refusalCode(response), "CREDENTIAL_OPERATION_PENDING");
     assert.deepEqual(storeFiles(directory), before);
     assert.equal(await stop(), 0);
     stop = undefined;

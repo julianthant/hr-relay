@@ -44,24 +44,29 @@ function workbookPath<Value>(schema: z.ZodType<Value>, request: HonoRequest): Va
   return workbookRequest(schema, request.param());
 }
 
-export function registerWorkbookRoutes(app: DashboardApp, deps: WorkbooksRouteDeps): void {
-  const service = () => {
+function openWorkbookService(deps: WorkbooksRouteDeps) {
+  return () => {
     if (deps.workbooks === undefined) throw new WorkbookLibraryError("WORKBOOK_STORAGE_FAILED");
     return deps.workbooks;
   };
-  const workbookRead = <Wire extends object>(read: () => Wire, volatile = false) => {
-    const cacheControl = "private, no-cache";
-    const respond = createPositionedReadResponse<Wire>(cacheControl);
-    return (c: Pick<Context, "res" | "json">) => {
-      c.res.headers.append("Vary", "X-Relay-Session");
-      const serve = (position: number | undefined) => {
-        if (position !== undefined && !volatile) return respond(position, read);
-        return c.json(read(), 200, { "Cache-Control": cacheControl });
-      };
-      const { withReadPosition } = service();
-      return withReadPosition === undefined ? serve(undefined) : withReadPosition(serve);
+}
+
+function workbookRead<Wire extends object>(service: ReturnType<typeof openWorkbookService>, read: () => Wire, volatile = false) {
+  const cacheControl = "private, no-cache";
+  const respond = createPositionedReadResponse<Wire>(cacheControl);
+  return (c: Pick<Context, "res" | "json">) => {
+    c.res.headers.append("Vary", "X-Relay-Session");
+    const serve = (position: number | undefined) => {
+      if (position !== undefined && !volatile) return respond(position, read);
+      return c.json(read(), 200, { "Cache-Control": cacheControl });
     };
+    const { withReadPosition } = service();
+    return withReadPosition === undefined ? serve(undefined) : withReadPosition(serve);
   };
+}
+
+export function registerWorkbookReadRoutes(app: DashboardApp, deps: WorkbooksRouteDeps): void {
+  const service = openWorkbookService(deps);
   app.get("/api/v1/workbooks/list", c =>
     c.json(service().library.listWithType().map(({ record, typeId }) => WorkbookSummarySchema.parse({
       libraryId: record.libraryId, name: record.workbook.name, typeId,
@@ -72,8 +77,22 @@ export function registerWorkbookRoutes(app: DashboardApp, deps: WorkbooksRouteDe
         ...(sheet.columnBindings === undefined ? {} : { columnBindings: sheet.columnBindings }),
       })),
     }))));
-  app.get("/api/v1/workbooks/catalog", etag(), workbookRead(() => service().library.catalog(), true));
-  app.get("/api/v1/workbooks/compatibility", etag(), workbookRead(() => service().library.compatibility(service().workflows)));
+  app.get("/api/v1/workbooks/catalog", etag(), workbookRead(service, () => service().library.catalog(), true));
+  app.get("/api/v1/workbooks/compatibility", etag(), workbookRead(service, () => service().library.compatibility(service().workflows)));
+  app.get("/api/v1/workbooks/:libraryId/library-actions/:operationId", c => {
+    const { libraryId, operationId } = workbookPath(OperationPathSchema, c.req);
+    return c.json(service().library.libraryActionStatus(libraryId, operationId));
+  });
+  app.get("/api/v1/workbooks/types", etag(), workbookRead(service, () => service().library.types()));
+  app.get("/api/v1/workbooks/:libraryId", c => {
+    const { libraryId } = workbookPath(LibraryPathSchema, c.req);
+    return c.json(encodeSavedWorkbook(service().library.read(libraryId)));
+  });
+}
+
+export function registerWorkbookRoutes(app: DashboardApp, deps: WorkbooksRouteDeps): void {
+  registerWorkbookReadRoutes(app, deps);
+  const service = openWorkbookService(deps);
   app.post("/api/v1/workbooks/import", c => withWorkbookBody(c, WorkbookLibraryImportRequestSchema, async request =>
     c.json('source' in request ? await service().library.importSharePoint(request, c.req.raw.signal)
       : service().library.importWorkbook(request), 201)));
@@ -86,18 +105,9 @@ export function registerWorkbookRoutes(app: DashboardApp, deps: WorkbooksRouteDe
     return withWorkbookBody(c, WorkbookLibraryActionSchema, async request =>
       c.json(await service().library.libraryAction(libraryId, request, c.req.raw.signal)));
   });
-  app.get("/api/v1/workbooks/:libraryId/library-actions/:operationId", c => {
-    const { libraryId, operationId } = workbookPath(OperationPathSchema, c.req);
-    return c.json(service().library.libraryActionStatus(libraryId, operationId));
-  });
   app.post("/api/v1/workbooks", c => withWorkbookBody(c, WorkbookCreateRequestSchema, request =>
     c.json(encodeSavedWorkbook(service().library.create(decodeEditableWorkbook(request.workbook))), 201)));
-  app.get("/api/v1/workbooks/types", etag(), workbookRead(() => service().library.types()));
   app.post("/api/v1/workbooks/types", c => withWorkbookBody(c, WorkbookTypeSchema, request => c.json(service().library.putType(request))));
-  app.get("/api/v1/workbooks/:libraryId", c => {
-    const { libraryId } = workbookPath(LibraryPathSchema, c.req);
-    return c.json(encodeSavedWorkbook(service().library.read(libraryId)));
-  });
   app.post("/api/v1/workbooks/:libraryId/save", c => {
     const { libraryId } = workbookPath(LibraryPathSchema, c.req);
     return withWorkbookBody(c, WorkbookSaveRequestSchema, request =>

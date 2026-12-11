@@ -1,6 +1,7 @@
 import { ApplicationLifecycleSchema } from "../../../../models/dashboard/application-lifecycle.js";
 import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, AssistantHistoryWireSchema, AssistantM1RespondEnvelopeSchema, AssistantModelPreferenceViewSchema } from "../../../../models/dashboard/assistant.js";
 import { ChatGptAccountStatusSchema } from "../../../../models/dashboard/chatgpt-account.js";
+import { WireErrorSchema } from "../../../../models/dashboard/primitives.js";
 import { hostConfigFacts } from "../../../../models/config/host-display.js";
 import { workerBootstrapEnvironment } from "../../../../models/config/secrets.js";
 import { settingsRuntimeIdentity } from "../../../../models/config/settings.js";
@@ -8,17 +9,18 @@ import { ProfileDuoKeysReadSchema } from "../../../../models/profiles/public-pro
 import type { Clock } from "../../../../rules/time/clock.js";
 import type { Fingerprint } from "../../../../rules/identity/ids.js";
 import type { RunDetailQueryDeps } from "../../../runs/queries/run-detail-types.js";
+import { buildSettingsEditor } from "../../../runs/queries/settings-editor.js";
 import { createProtectedSettingsRuntimeReader, readSettings, settingsRuntimeStatusOf } from "../../../runtime/settings/settings-runtime.js";
 import { resolveConfigWithProvenance } from "../../config/resolve.js";
+import { createAssistantActivityQuery } from "../../../assistant/activity.js";
+import { CanonicalCredentialError, CredentialMaintenanceHold, createCanonicalCredentials } from "../../../storage/configuration/canonical-credential-store.js";
 import { createChatGptCredentialRepository } from "../../../storage/configuration/chatgpt-credential-repository.js";
 import { createCredentialStore } from "../../../storage/configuration/credential-store.js";
-import { createDuoCredentialStore } from "../../../storage/configuration/duo-credential-store.js";
 import type { DashboardApp } from "../../../transports/http/routes/api.js";
 import { registerAssistantRoutes } from "../../../transports/http/routes/assistant.js";
 import { registerDataRoutes } from "../../../transports/http/routes/data.js";
 import { registerExplorerRoutes } from "../../../transports/http/routes/explorer.js";
-import { registerSettingsRoutes } from "../../../transports/http/routes/settings.js";
-import { registerWorkbookRoutes } from "../../../transports/http/routes/workbooks.js";
+import { registerWorkbookReadRoutes } from "../../../transports/http/routes/workbooks.js";
 import { WorkbookLibraryError } from "../../../workbooks/workbook-library-error.js";
 import { createWorkbookLibraryService, type WorkbookLibraryRepository } from "../../../workbooks/workbook-library-service.js";
 import { DESCRIPTORS } from "../../registries/workflow-registry.js";
@@ -49,11 +51,16 @@ function chatGptStatus(store: PreviewStore) {
 }
 
 function previewAssistant(store: PreviewStore, clock: Clock) {
-  const { database, profile } = store;
+  const { admission, database, profile } = store;
   if (profile.state !== "active") throw new Error("preview-section-reads-profile-inactive");
   const owner = { profileId: profile.profileId, epoch: profile.epoch };
+  const activity = createAssistantActivityQuery({
+    database, clock, assertCurrent: () => admission.assertProfileRuntime(),
+    workflowLabel: workflowId => DESCRIPTORS.find(descriptor => descriptor.id === workflowId)?.label,
+  });
   return {
     respond: () => Promise.resolve(NO_REPLY),
+    activity: activity.read,
     modelPreference() {
       const record = database.withAuthorityReadSnapshot(() => database.authority.assistantModelPreference.get());
       return AssistantModelPreferenceViewSchema.parse({ ...owner, ...(record === undefined
@@ -76,14 +83,6 @@ function previewAssistant(store: PreviewStore, clock: Clock) {
       });
     },
   };
-}
-
-function previewRerunValues(store: PreviewStore, queries: ReturnType<typeof composeDataQueries>, request: unknown) {
-  const response = queries.rerunValues(request);
-  if (response.state !== "available" || response.snapshot.source.browserMode !== undefined) return response;
-  const headless = store.database.withAuthorityReadSnapshot(() => readSettings(store.database.authority).settings.browser?.headless !== false);
-  const source = { ...response.snapshot.source, browserMode: headless ? "headless" as const : "headed" as const };
-  return { ...response, snapshot: { ...response.snapshot, source } };
 }
 
 function settingsEditor(store: PreviewStore, clock: Clock) {
@@ -111,17 +110,27 @@ export function mountPreviewSectionReads(app: DashboardApp, store: PreviewStore,
   app.get("/api/v1/application-lifecycle", c => c.json(PREVIEW_LIFECYCLE));
   app.post("/api/v1/debug/errors", c => c.json({ state: "not-recorded", reason: "preview" }, 202));
   app.get("/api/v1/settings/chatgpt-account", c => c.json(chatGptStatus(store)));
-  app.get("/api/v1/profile/account/duo-keys", c => c.json(ProfileDuoKeysReadSchema.parse({
-    profileId: profile.profileId, epoch: profile.epoch, snapshot: createDuoCredentialStore(admission, input.clock).readSettings() })));
+  app.get("/api/v1/profile/account/duo-keys", c => {
+    try {
+      const snapshot = createCanonicalCredentials(admission, { clock: input.clock }).readDuoSettings();
+      return c.json(ProfileDuoKeysReadSchema.parse({ profileId: profile.profileId, epoch: profile.epoch, snapshot }));
+    } catch (error) {
+      if (!(error instanceof CanonicalCredentialError && error.cause instanceof CredentialMaintenanceHold)) throw error;
+      return c.json(WireErrorSchema.parse({
+        state: "error", code: error.cause.code, message: error.cause.message, retryable: false,
+      }), 409);
+    }
+  });
   registerAssistantRoutes(app, previewAssistant(store, input.clock));
   registerExplorerRoutes(app, composeExplorer({ clock: input.clock, descriptorSetHash: input.setHash }));
-  registerDataRoutes(app, () => {
-    const queries = composeDataQueries(input.runDetail);
-    return { ...queries, rerunValues: (request: unknown) => previewRerunValues(store, queries, request) };
-  });
-  const opened = createWorkbookLibraryService({ repository: readOnlyWorkbooks(database.authority.workbooks), clock: input.clock,
-    sync: { withDownload: () => Promise.reject(new WorkbookLibraryError("WORKBOOK_SYNC_LINK_REQUIRED")) } });
-  const library = { ...opened, importSharePoint: () => Promise.reject(new WorkbookLibraryError("WORKBOOK_SYNC_LINK_REQUIRED")) };
-  registerWorkbookRoutes(app, { workbooks: { library, workflows: DESCRIPTORS } });
-  registerSettingsRoutes(app, { settingsEditor: settingsEditor(store, input.clock) });
+  registerDataRoutes(app, () => composeDataQueries(input.runDetail));
+  const syncRefusal = new WorkbookLibraryError("WORKBOOK_SYNC_LINK_REQUIRED");
+  const library = createWorkbookLibraryService({ repository: readOnlyWorkbooks(database.authority.workbooks), clock: input.clock,
+    sync: { withDownload: () => Promise.reject(syncRefusal) } });
+  app.post("/api/v1/workbooks/import", c => c.json(WireErrorSchema.parse({
+    state: "error", code: syncRefusal.code, message: syncRefusal.message, retryable: false,
+  }), 409));
+  registerWorkbookReadRoutes(app, { workbooks: { library, workflows: DESCRIPTORS } });
+  const editor = settingsEditor(store, input.clock);
+  app.get("/api/v1/settings/editable", c => c.json(buildSettingsEditor(editor)));
 }
