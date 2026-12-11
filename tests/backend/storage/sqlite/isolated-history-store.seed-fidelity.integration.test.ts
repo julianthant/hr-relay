@@ -21,9 +21,9 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) awai
 type Plan = ReturnType<CopyHistorySeed["build"]>;
 type SeedRun = Plan["runs"][number];
 
-function writeSeed(local: DatabaseSync, root: string, binding: ProfileDatabaseBinding, name: string, seed: CopyHistorySeed) {
-  const path = join(root, "files", `${name}.sqlite`);
-  writeCopyHistorySeed(local, path, binding, false, seed);
+function writeSeed(input: { local: DatabaseSync; root: string; binding: ProfileDatabaseBinding; name: string; seed: CopyHistorySeed }) {
+  const path = join(input.root, "files", `${input.name}.sqlite`);
+  writeCopyHistorySeed(input.local, path, input.binding, false, input.seed);
   return path;
 }
 
@@ -61,11 +61,9 @@ function readRuns(path: string): RunRecord[] {
 function searchMorgan(path: string, local: DatabaseSync) {
   const archive = new DatabaseSync(path);
   try {
-    const live = z.record(z.string(), z.union([z.string(), z.number(), z.bigint(), z.null(), z.instanceof(Uint8Array)])).parse(local.prepare("SELECT * FROM database_states WHERE id=1").get());
-    const names = Object.keys(live);
-    archive.prepare(`INSERT INTO database_states (${names.join(",")}) VALUES (${names.map(() => "?").join(",")})`).run(...names.map(name => live[name]));
-    archive.prepare("UPDATE database_states SET search_state='ready', search_generation=authority_generation WHERE id=1").run();
-    const generation = z.object({ authority_generation: z.number() }).parse(archive.prepare("SELECT authority_generation FROM database_states WHERE id=1").get()).authority_generation;
+    archive.exec("CREATE TABLE database_states (id INTEGER PRIMARY KEY, authority_generation INTEGER NOT NULL, search_generation INTEGER, search_state TEXT NOT NULL)");
+    const generation = z.object({ authority_generation: z.number() }).parse(local.prepare("SELECT authority_generation FROM database_states WHERE id=1").get()).authority_generation;
+    archive.prepare("INSERT INTO database_states (id, authority_generation, search_generation, search_state) VALUES (1, ?, ?, 'ready')").run(generation, generation);
     return createRunSearchIndex(archive).search({ q: "Morgan", scope: "subject", facets: { workflow: "person-lookup" }, limit: 20 }, generation);
   } finally { archive.close(); }
 }
@@ -78,7 +76,7 @@ it("indexes Morgan, stores real headless write-free runs, and refuses the other 
   const local = new DatabaseSync(fixture.path, { readOnly: true });
   try {
     const history = everydayHistory(NOW, binding.profileId);
-    const stored = writeSeed(local, fixture.stateRoot, binding, "everyday", history);
+    const stored = writeSeed({ local, root: fixture.stateRoot, binding, name: "everyday", seed: history });
     const runs = readRuns(stored);
     const lookup = runs.filter(run => run.envelope.workflow === "person-lookup");
     expect(lookup.length).toBeGreaterThan(0);
@@ -90,12 +88,12 @@ it("indexes Morgan, stores real headless write-free runs, and refuses the other 
       && row.record.envelope.browserMode === "headless" && row.metadata.subject.state === "available" && row.metadata.subject.value.includes("Morgan"))).toBe(true);
     const realSeparations = edited(history, row => row.run.envelope.workflow === "separations" && row.write === undefined
       ? { ...row, run: RunRecordSchema.parse({ ...row.run, envelope: { ...row.run.envelope, dryRun: false } }) } : row);
-    expect(() => writeSeed(local, fixture.stateRoot, binding, "real-separations", realSeparations)).toThrow("copy-seed-run-invalid");
-    expect(() => writeSeed(local, fixture.stateRoot, binding, "bare-name", edited(history, row => row.run.displayName === "Synthetic Morgan"
-      ? { ...row, run: RunRecordSchema.parse({ ...row.run, displayName: "Morgan" }) } : row))).toThrow("copy-seed-run-invalid");
-    expect(() => writeSeed(local, fixture.stateRoot, binding, "dry-write", edited(history, row => row.write === undefined ? row
-      : { ...row, run: RunRecordSchema.parse({ ...row.run, envelope: { ...row.run.envelope, dryRun: true } }) }))).toThrow("copy-seed-run-invalid");
-    const checkpointPath = writeSeed(local, fixture.stateRoot, binding, "checkpoint", checkpointSeed(history, "owned"));
+    expect(() => writeSeed({ local, root: fixture.stateRoot, binding, name: "real-separations", seed: realSeparations })).toThrow("copy-seed-run-invalid");
+    expect(() => writeSeed({ local, root: fixture.stateRoot, binding, name: "bare-name", seed: edited(history, row => row.run.displayName === "Synthetic Morgan"
+      ? { ...row, run: RunRecordSchema.parse({ ...row.run, displayName: "Morgan" }) } : row) })).toThrow("copy-seed-run-invalid");
+    expect(() => writeSeed({ local, root: fixture.stateRoot, binding, name: "dry-write", seed: edited(history, row => row.write === undefined ? row
+      : { ...row, run: RunRecordSchema.parse({ ...row.run, envelope: { ...row.run.envelope, dryRun: true } }) }) })).toThrow("copy-seed-run-invalid");
+    const checkpointPath = writeSeed({ local, root: fixture.stateRoot, binding, name: "checkpoint", seed: checkpointSeed(history, "owned") });
     const checkpointDb = new DatabaseSync(checkpointPath, { readOnly: true });
     try {
       const storedCheckpoint = z.object({ payload_json: z.string() }).parse(checkpointDb.prepare("SELECT payload_json FROM run_checkpoints").get());
@@ -103,7 +101,7 @@ it("indexes Morgan, stores real headless write-free runs, and refuses the other 
       expect(checkpoint.workflowId).toBe("person-lookup");
       expect(lookup.some(run => run.envelope.runId === checkpoint.runId)).toBe(true);
     } finally { checkpointDb.close(); }
-    expect(() => writeSeed(local, fixture.stateRoot, binding, "malformed-checkpoint", checkpointSeed(history, "malformed"))).toThrow();
-    expect(() => writeSeed(local, fixture.stateRoot, binding, "foreign-checkpoint", checkpointSeed(history, "foreign"))).toThrow("copy-seed-checkpoint-owner-mismatch");
+    expect(() => writeSeed({ local, root: fixture.stateRoot, binding, name: "malformed-checkpoint", seed: checkpointSeed(history, "malformed") })).toThrow();
+    expect(() => writeSeed({ local, root: fixture.stateRoot, binding, name: "foreign-checkpoint", seed: checkpointSeed(history, "foreign") })).toThrow("copy-seed-checkpoint-owner-mismatch");
   } finally { local.close(); }
 }, 120_000);

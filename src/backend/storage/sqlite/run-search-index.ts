@@ -215,7 +215,6 @@ function ocrSubjectTermsFor(database: SearchQueries, runId: string, subject: z.i
   const terms = new Map<string, number>();
   for (const value of subjects) {
     for (let start = 0; start < value.length; start += 1) {
-      // Lowercasing can expand a query character to two code units.
       const limit = Math.min(value.length, start + 2 * CROSS_DATE_SEARCH_QUERY_LIMIT);
       for (let end = start + 1; end <= limit; end += 1) {
         const term = value.slice(start, end);
