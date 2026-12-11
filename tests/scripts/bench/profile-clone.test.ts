@@ -1,12 +1,14 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import { afterEach, expect, it, vi } from "vitest";
 import { assertBenchRunsParked, readBenchChildExit, withBenchProfileClone } from "../../../scripts/bench/profile-clone.js";
 import { copyDisposableProfile } from "../../../scripts/verify/prelogin-rehearsal.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../src/backend/storage/source-closure.js";
+import { testProcessImport } from "../../support/compiled-process.js";
 
 vi.mock("../../../src/backend/app/config/runtime-isolation.js", () => ({
   applicationDataWorkspace: () => realpathSync(tmpdir()),
@@ -33,6 +35,15 @@ function exitedPid(): number {
   const exited = spawnSync(process.execPath, ["-e", ""], { timeout: 5_000 });
   expect(exited.status).toBe(0);
   return exited.pid;
+}
+
+const benchEntry = new URL("../../../scripts/bench/profile-clone.ts", import.meta.url);
+
+function benchCli(args: string[], preload?: string) {
+  const imports = preload === undefined ? [] : ["--import", `data:text/javascript,${encodeURIComponent(preload)}`];
+  return spawnSync(process.execPath, ["--import", testProcessImport(), ...imports, fileURLToPath(benchEntry), ...args], {
+    encoding: "utf8", timeout: 10_000,
+  });
 }
 
 it.each(["returns", "throws", "copy fails"] as const)("records the owner before copying and removes the run when it %s", async outcome => {
@@ -96,6 +107,79 @@ it.each(["requested", "unproved source closure"] as const)("keeps a durable clon
   expect(JSON.parse(readFileSync(`${workspace}.retained.json`, "utf8"))).toEqual({ pid: process.pid });
   expect(stderr).toHaveBeenCalledWith(expect.stringContaining("node --import tsx scripts/bench/profile-clone.ts --release"));
   expect(stderr).toHaveBeenCalledWith(expect.stringContaining(workspace));
+});
+
+it("sweeps dead runs before snapshot copying and releases the resulting snapshot explicitly", () => {
+  using scratch = temporaryBenchRoot();
+  const orphan = join(scratch.path, "relay-bench-run-orphan");
+  mkdirSync(orphan);
+  writeFileSync(`${orphan}.owner.json`, JSON.stringify({ pid: exitedPid() }));
+  const preload = `
+    import { registerHooks } from "node:module";
+    const modules = {
+      "../../src/backend/app/config/runtime-isolation.js":
+        'import { tmpdir } from "node:os"; export const applicationDataWorkspace = tmpdir; export const disposableProfileWorkspace = undefined;',
+      "../../src/backend/storage/admission/lifetime-lock.js":
+        'export const acquireRuntimeLifetimeLock = async () => ({ close: async () => {} });',
+      "../verify/prelogin-rehearsal.js": \`
+        import assert from "node:assert/strict";
+        import { existsSync, readFileSync, readdirSync } from "node:fs";
+        export function copyDisposableProfile(_source, target) {
+          assert.deepEqual(readdirSync(target), []);
+          assert.deepEqual(JSON.parse(readFileSync(target + ".owner.json", "utf8")), { pid: process.pid });
+          assert.equal(existsSync(${JSON.stringify(orphan)}), false);
+        }
+        export function rebindControlWorkspace() {}
+      \`,
+    };
+    registerHooks({ resolve(specifier, context, nextResolve) {
+      if (context.parentURL !== ${JSON.stringify(benchEntry.href)} || !Object.hasOwn(modules, specifier)) return nextResolve(specifier, context);
+      return { url: "data:text/javascript," + encodeURIComponent(modules[specifier]), shortCircuit: true };
+    } });
+  `;
+  const snapshot = benchCli(["development", "--snapshot"], preload);
+  expect(snapshot.stderr).not.toContain("AssertionError");
+  expect(snapshot.status).toBe(0);
+  const workspace = snapshot.stdout.trim();
+  expect(workspace).toContain(join(scratch.path, "relay-bench-snapshot-"));
+  expect(existsSync(workspace)).toBe(true);
+  expect(JSON.parse(readFileSync(`${workspace}.owner.json`, "utf8"))).toEqual({ pid: snapshot.pid });
+  const release = benchCli(["--release", workspace]);
+  expect(release.status).toBe(0);
+  expect(existsSync(workspace)).toBe(false);
+  expect(existsSync(`${workspace}.owner.json`)).toBe(false);
+});
+
+it("releases a retained dead run but refuses a live owner", () => {
+  using scratch = temporaryBenchRoot();
+  const workspace = join(scratch.path, "relay-bench-run-retained");
+  mkdirSync(workspace);
+  const record = `${workspace}.retained.json`;
+  writeFileSync(record, JSON.stringify({ pid: process.pid }));
+  const live = benchCli(["--release", workspace]);
+  expect(live.status).toBe(1);
+  expect(live.stderr).toContain("bench-copy-owner-live");
+  expect(existsSync(workspace)).toBe(true);
+  writeFileSync(record, JSON.stringify({ pid: exitedPid() }));
+  const dead = benchCli(["--release", workspace]);
+  expect(dead.status).toBe(0);
+  expect(existsSync(workspace)).toBe(false);
+  expect(existsSync(record)).toBe(false);
+});
+
+it("refuses release through nested paths, unrelated names, and symlinks", () => {
+  using scratch = temporaryBenchRoot();
+  const other = join(scratch.path, "unrelated");
+  const nested = join(other, "relay-bench-snapshot-nested");
+  const symlink = join(scratch.path, "relay-bench-snapshot-link");
+  mkdirSync(nested, { recursive: true });
+  symlinkSync(other, symlink, "junction");
+  for (const path of [other, nested, symlink]) {
+    const release = benchCli(["--release", path]);
+    expect(release.status).toBe(1);
+    expect(release.stderr).toContain("bench-copy-release-path-refused");
+    expect(existsSync(path)).toBe(true);
+  }
 });
 
 it.each([
