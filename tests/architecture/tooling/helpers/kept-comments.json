@@ -1,5 +1,4 @@
 [
-  { "path": "src/backend/storage/sqlite/startup-file-proof.ts", "text": "// Closing a descriptor for a SQLite source inode can release the caller's locks. Read files in a child." },
   { "path": "tests/dashboard/app/dashboard-app.integration.test.ts", "text": "// @vitest-environment jsdom" },
   { "path": "tests/dashboard/app/dashboard-app.notifications.test.ts", "text": "// @vitest-environment jsdom" },
   { "path": "tests/dashboard/state/review-wiring-adapter.test.ts", "text": "// @vitest-environment jsdom" },

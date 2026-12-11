@@ -6,7 +6,6 @@ import type { RuntimeAdmission } from "../../admission/admission.js";
 import { fileStatus, sameDirectory, type DirectoryIdentity } from "../../file-identity.js";
 import { assertMaintenanceCustodyAvailable } from "../../maintenance/custody-availability.js";
 import { retainAuthoritySourceClosure } from "../../source-closure.js";
-import { windowsObserverPolicyPrelude } from "../../windows-observer-policy.js";
 import type { ChangeLogReader } from "../authority-change-admission.js";
 import { optimizeAuthorityPlanner } from "../authority-connection.js";
 import { authoritySourceDatabaseIdentity } from "../database-identity.js";
@@ -94,23 +93,41 @@ function getSourceDatabaseIdentity(connection: Pick<NativeClosure, "assertOpen" 
 
 const ownerImageScript = `
 const { DatabaseSync, backup } = require("node:sqlite");
-const { closeSync, openSync, statSync } = require("node:fs");
+const { closeSync, fstatSync, openSync, readdirSync, statSync } = require("node:fs");
 const [sourcePath, destinationPath, device, inode] = process.argv.slice(1);
-function requireOwnerFile() {
-  const status = statSync(sourcePath, { bigint: true });
+function requireOwnerFile(status) {
   if (String(status.dev) !== device || String(status.ino) !== inode) throw new Error("owner-image-source-mismatch");
+}
+function regularFileDescriptors() {
+  const descriptors = new Map();
+  const directory = process.platform === "darwin" ? "/dev/fd" : "/proc/self/fd";
+  for (const name of readdirSync(directory)) {
+    if (!/^[0-9]+$/.test(name)) continue;
+    const descriptor = Number(name);
+    try {
+      const status = fstatSync(descriptor, { bigint: true });
+      if (status.isFile()) descriptors.set(descriptor, status);
+    } catch (error) {
+      if (error.code !== "EBADF") throw error;
+    }
+  }
+  return descriptors;
 }
 function pinSourceCookie(source) {
   source.exec("BEGIN");
   return source.prepare("PRAGMA schema_version").get().schema_version;
 }
 async function copyOwnerImage() {
-  requireOwnerFile();
+  requireOwnerFile(statSync(sourcePath, { bigint: true }));
   process.umask(0o077);
-  closeSync(openSync(destinationPath, "wx", 0o600));
+  const before = regularFileDescriptors();
   const source = new DatabaseSync(sourcePath, { readOnly: true, timeout: 2000 });
+  const opened = [...regularFileDescriptors()].filter(([descriptor]) => !before.has(descriptor));
+  if (opened.length !== 1) throw new Error("owner-image-source-handle-unproved");
+  requireOwnerFile(opened[0][1]);
   const cookie = pinSourceCookie(source);
-  requireOwnerFile();
+  requireOwnerFile(statSync(sourcePath, { bigint: true }));
+  closeSync(openSync(destinationPath, "wx", 0o600));
   const pages = await backup(source, destinationPath, { rate: 2147483647 });
   source.exec("COMMIT");
   source.close();
@@ -130,8 +147,7 @@ copyOwnerImage().then(pages => { process.stdout.write(String(pages)); }, error =
 const OWNER_IMAGE_TIMEOUT_MS = 5_000;
 
 function backupOwnerImage(sourcePath: string, destination: string, owner: DirectoryIdentity): void {
-  const script = process.platform === "win32" ? windowsObserverPolicyPrelude("snapshot") + ownerImageScript : ownerImageScript;
-  const copy = spawnSync(process.execPath, ["--input-type=commonjs", "-e", script, sourcePath, destination, String(owner.device), String(owner.inode)],
+  const copy = spawnSync(process.execPath, ["--input-type=commonjs", "-e", ownerImageScript, sourcePath, destination, String(owner.device), String(owner.inode)],
     { encoding: "utf8", maxBuffer: 64 * 1024, env: workerBootstrapEnvironment(), timeout: OWNER_IMAGE_TIMEOUT_MS, killSignal: "SIGKILL" });
   if (copy.error !== undefined || copy.status !== 0 || !/^\d+$/u.test(copy.stdout)) {
     throw new Error("authority-image-backup-failed", { cause: copy.error ?? { status: copy.status, signal: copy.signal, output: copy.stdout } });
@@ -142,6 +158,7 @@ function writeCommittedImage(connection: Pick<NativeClosure, "assertOpen" | "dat
   connection.assertOpen();
   const database = connection.database();
   if (database.isTransaction) throw new Error("authority-image-inside-transaction");
+  if (process.platform !== "darwin" && process.platform !== "linux") return undefined;
   const identity = connection.fileIdentity();
   if (identity === undefined) return undefined;
   const proved = connection.state.startupOwner;
