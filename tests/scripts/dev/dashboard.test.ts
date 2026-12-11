@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
 import type { ChildProcess,SpawnOptions } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach,describe,it,vi } from "vitest";
+import { RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
+import { initGitCheckout } from "../../support/helpers/checkout-git.js";
 
 const viteRoot = fileURLToPath(new URL("../../../node_modules/vite", import.meta.url));
 const mocks = vi.hoisted(() => ({ spawn: vi.fn<(command: string, args: readonly string[], options: SpawnOptions) => ChildProcess>() }));
-vi.mock("node:child_process", () => ({ spawn: mocks.spawn }));
+vi.mock("node:child_process", async importOriginal => ({
+  ...await importOriginal<typeof import("node:child_process")>(), spawn: mocks.spawn,
+}));
 vi.mock("node:fs", async importOriginal => {
   const actual = await importOriginal<typeof import("node:fs")>();
   return {
@@ -28,7 +33,7 @@ class Child extends EventEmitter {
   close(code = 0): void { this.exitCode = code; this.emit("exit", code, null); this.emit("close", code, null); }
 }
 
-async function launch() {
+async function launch(checkout?: string) {
   vi.resetModules();
   const children: Child[] = [];
   mocks.spawn.mockReset().mockImplementation(() => {
@@ -37,7 +42,8 @@ async function launch() {
   const signals = new EventEmitter();
   const output: string[] = [];
   const module = await import("../../../scripts/dev/dashboard.js");
-  const done = module.runDevDashboard({ signals, writeError: message => output.push(message) });
+  const options = checkout === undefined ? {} : module.launchOptionsFromArguments([], checkout);
+  const done = module.runDevDashboard({ ...options, signals, writeError: message => output.push(message) });
   return { children, signals, output, done };
 }
 
@@ -59,6 +65,18 @@ describe("dashboard launcher", () => {
     assert.equal(mocks.spawn.mock.calls[0][2].env, mocks.spawn.mock.calls[1][2].env);
     signals.emit("SIGINT"); children.forEach(child => child.close());
     assert.equal(await done, 0);
+  });
+
+  it.each(["staging", "development"])("starts both children with the %s checkout profile", async branch => {
+    const checkout = initGitCheckout(branch);
+    try {
+      const { children, signals, done } = await launch(checkout);
+      children[0].emit("message", { type: "hrauto-dashboard-ready" });
+      assert.deepEqual(mocks.spawn.mock.calls.map(call => call[2].env?.[RUNTIME_PROFILE_ENV]), [branch, branch]);
+      signals.emit("SIGINT");
+      children.forEach(child => child.close());
+      assert.equal(await done, 0);
+    } finally { rmSync(checkout, { recursive: true, force: true }); }
   });
 
   it("refuses frontend launch when backend startup fails", async () => {
@@ -141,8 +159,6 @@ describe("dashboard launcher", () => {
   it.each([
     { title: "no profile", args: ["--store-directory", "/preview-store"] },
     { title: "no profile and every preview switch", args: ["--store-directory", "/preview-store", "--backend-port", "4101", "--lock-port", "4102", "--frontend-port", "4103"] },
-    { title: "the production profile", args: ["--profile", "production", "--backend-port", "4101"] },
-    { title: "the development profile", args: ["--profile=development", "--frontend-port=4103"] },
   ])("refuses preview-only switches with $title before starting a child", async ({ args }) => {
     vi.resetModules();
     mocks.spawn.mockReset();
@@ -150,6 +166,27 @@ describe("dashboard launcher", () => {
     assert.throws(() => module.runDevDashboard(module.launchOptionsFromArguments(args)),
       { name: "PreviewRuntimeRefusedError", message: /requires --profile preview/u });
     assert.equal(mocks.spawn.mock.calls.length, 0);
+  });
+
+  it.each(["production", "staging", "development"])("rejects --profile %s", async profile => {
+    vi.resetModules();
+    mocks.spawn.mockReset();
+    const module = await import("../../../scripts/dev/dashboard.js");
+    const args = profile === "development" ? ["--profile=development"] : ["--profile", profile];
+    assert.throws(() => module.launchOptionsFromArguments(args), /The checkout branch selects the profile/u);
+    assert.equal(mocks.spawn.mock.calls.length, 0);
+  });
+
+  it("accepts the preview launch", async () => {
+    vi.resetModules();
+    const module = await import("../../../scripts/dev/dashboard.js");
+    const options = module.launchOptionsFromArguments([
+      "--profile", "preview", "--backend-port", "45100", "--lock-port", "45101", "--frontend-port", "45102", "--store-directory", "/preview-store",
+    ]);
+    assert.equal(options.profile, undefined);
+    assert.equal(options.preview?.backendPort, 45100);
+    assert.equal(options.preview?.frontendPort, 45102);
+    assert.equal(options.preview?.storeDirectory, "/preview-store");
   });
 
   it("reports a spawn failure and waits for the owned backend", async () => {

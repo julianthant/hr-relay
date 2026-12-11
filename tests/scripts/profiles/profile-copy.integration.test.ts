@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterEach, it, expect } from "vitest";
+import { afterEach, it, expect, vi } from "vitest";
 import { acquireEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
 import { createCredentialStore } from "../../../src/backend/storage/configuration/credential-store.js";
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
@@ -12,6 +12,7 @@ import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../src/backend/storage/s
 import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { importProfileLibrary, resolveSourceRef, runProfileCopy, type Git } from "../../../scripts/profiles/profile-copy.js";
+import { gitInCheckout, initGitCheckout } from "../../support/helpers/checkout-git.js";
 import { createBackupFixtures } from "../../support/helpers/storage/backup-fixtures.js";
 import { createWorkbookLibraryService } from "../../../src/backend/workbooks/workbook-library-service.js";
 import { createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
@@ -144,7 +145,6 @@ it("imports into a signed-in staging copy whose key exists only under the stagin
     childProcess.execFileSync = (command, args) => {
       if (command === "npm" && args[0] === "ci") return;
       if (command !== "git") throw new Error("Unexpected command in profile copy fixture");
-      if (args[2] === "show") return JSON.stringify({ scripts: { "dashboard:staging": "fixture" } });
       return args[2] === "rev-parse" ? "0123abc" : "";
     };
     syncBuiltinESMExports();
@@ -155,6 +155,10 @@ it("imports into a signed-in staging copy whose key exists only under the stagin
   expect(result.error).toBeUndefined();
   expect(result.status, result.stderr).toBe(0);
   expect(result.stdout).toContain("workbooks: 0 created, 0 refreshed, 0 unchanged, 0 kept local");
+  expect(result.stdout).toContain("backend 3941, frontend 5175");
+  expect(result.stdout).toContain("start: npm run dashboard");
+  expect(result.stdout).toContain("Relay-staging");
+  expect(result.stdout).not.toContain("dashboard:staging");
 });
 
 it("follows the two environment branches and fetches from origin", () => {
@@ -175,24 +179,43 @@ it("refuses before touching Git while the copy dashboard holds its lifetime lock
   })).rejects.toThrow("profile-running");
 });
 
-it("prepares a new worktree for independent signup and reports the ref, SHA and profile ports", async () => {
-  const root = workspace(), copyPath = join(root, "copy");
-  const calls: string[][] = [];
-  const git: Git = args => {
-    calls.push([...args]);
-    if (args[0] === "worktree") mkdirSync(copyPath);
-    if (args[0] === "show") return JSON.stringify({ scripts: { "dashboard:staging": "tsx scripts/dev/dashboard.ts --profile=staging" } });
-    return args[0] === "rev-parse" ? "0123abc" : "";
-  };
-  const installed: string[] = [];
+it.each(["staging", "development"] as const)("records %s on the prepared worktree and reports the start command", async profile => {
+  const root = initGitCheckout(profile);
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  const copyPath = join(root, "copy");
+  const git: Git = args => args[0] === "fetch" ? "" : gitInCheckout(root, args);
+  mkdirSync(join(root, "scripts", "dev"), { recursive: true });
+  writeFileSync(join(root, "scripts", "dev", "checkout-profile.ts"), "export {};\n");
+  git(["add", "scripts"]);
+  git(["commit", "-m", "add branch launcher"]);
+  const sha = git(["rev-parse", "HEAD"]);
+  git(["update-ref", `refs/remotes/origin/${profile}`, sha]);
+  const install = vi.fn();
   const result = await runProfileCopy({
-    profile: "staging", repository: root, copyPath, sourceWorkspace: join(root, "prod"),
-    targetWorkspace: join(root, "staging"), git, gitFor: () => git, acquire: () => acquireRuntimeLifetimeLock(0),
-    install: path => { installed.push(path); },
+    profile, repository: root, copyPath, sourceWorkspace: join(root, "prod"),
+    targetWorkspace: join(root, profile), git, acquire: () => acquireRuntimeLifetimeLock(0), install,
   });
-  expect(result).toContain("profile: staging");
-  expect(result).toContain("origin/staging @ 0123abc");
-  expect(result).toContain("backend 3941, frontend 5175, lock 3942");
-  expect(calls).toContainEqual(["worktree", "add", "--detach", copyPath, "0123abc"]);
-  expect(installed).toEqual([copyPath]);
+  expect(gitInCheckout(copyPath, ["rev-parse", "HEAD"])).toBe(sha);
+  expect(gitInCheckout(copyPath, ["config", "--worktree", "--get", "relay.profileBranch"])).toBe(profile);
+  expect(existsSync(join(root, ".git", "config.worktree"))).toBe(false);
+  expect(install).toHaveBeenCalledExactlyOnceWith(copyPath);
+  expect(result).toContain(`origin/${profile} @ ${sha}`);
+  expect(result).toContain("start: npm run dashboard");
+});
+
+it("refuses a target ref without the branch launcher before creating its worktree", async () => {
+  const root = initGitCheckout("staging");
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  const git: Git = args => args[0] === "fetch" ? "" : gitInCheckout(root, args);
+  git(["update-ref", "refs/remotes/origin/staging", "HEAD"]);
+  const copyPath = join(root, "copy");
+  const install = vi.fn();
+  await expect(runProfileCopy({
+    profile: "staging", repository: root, copyPath, sourceWorkspace: join(root, "prod"),
+    targetWorkspace: join(root, "staging"), git, acquire: () => acquireRuntimeLifetimeLock(0), install,
+  })).rejects.toThrow(expect.objectContaining({
+    name: "ProfileCopyRefusedError", message: expect.stringContaining("branch-launcher-missing: origin/staging"),
+  }));
+  expect(existsSync(copyPath)).toBe(false);
+  expect(install).not.toHaveBeenCalled();
 });

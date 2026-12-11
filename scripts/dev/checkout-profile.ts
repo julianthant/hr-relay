@@ -1,0 +1,73 @@
+import { execFileSync } from "node:child_process";
+import { workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
+
+export const BRANCH_READING_LAUNCHER = "scripts/dev/checkout-profile.ts";
+const CHECKOUT_BRANCH_KEY = "relay.profileBranch";
+const CREATE_PROFILE = "Create the profile with npm run profile -- staging or npm run profile -- development.";
+
+type CheckoutGit = (args: readonly string[]) => string;
+
+class CheckoutBranchUnrecordedError extends Error {
+  constructor(checkout: string) {
+    super(`Checkout ${checkout} is detached and has no recorded branch. ${CREATE_PROFILE}`);
+    this.name = "CheckoutBranchUnrecordedError";
+  }
+}
+
+class CheckoutBranchMismatchError extends Error {
+  constructor(checkout: string, branch: string) {
+    super(`Recorded branch ${branch} does not contain HEAD in checkout ${checkout}. ${CREATE_PROFILE}`);
+    this.name = "CheckoutBranchMismatchError";
+  }
+}
+
+class CheckoutProfileMissingError extends Error {
+  constructor(checkout: string, branch: string) {
+    super(`Branch ${branch} in checkout ${checkout} has no profile. ${CREATE_PROFILE}`);
+    this.name = "CheckoutProfileMissingError";
+  }
+}
+
+function checkoutGit(checkout: string): CheckoutGit {
+  return args => execFileSync("git", ["-C", checkout, ...args], {
+    encoding: "utf8", env: workerBootstrapEnvironment(), stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+}
+
+function readOptional(git: CheckoutGit, args: readonly string[]): string | undefined {
+  try { return git(args); }
+  catch (error) {
+    if (error instanceof Error && "status" in error && error.status === 1) return undefined;
+    throw error;
+  }
+}
+
+function recordedBranch(git: CheckoutGit): string | undefined {
+  if (readOptional(git, ["config", "--local", "--bool", "--get", "extensions.worktreeConfig"]) !== "true") return undefined;
+  return readOptional(git, ["config", "--worktree", "--get", CHECKOUT_BRANCH_KEY]) || undefined;
+}
+
+function branchContainsHead(git: CheckoutGit, branch: string): boolean {
+  const ref = [`refs/remotes/origin/${branch}`, `refs/heads/${branch}`].find(candidate =>
+    readOptional(git, ["show-ref", "--verify", "--quiet", "--", candidate]) !== undefined);
+  return ref !== undefined && readOptional(git, ["merge-base", "--is-ancestor", "HEAD", ref]) !== undefined;
+}
+
+function detachedBranch(checkout: string, git: CheckoutGit): string {
+  const branch = recordedBranch(git);
+  if (branch === undefined) throw new CheckoutBranchUnrecordedError(checkout);
+  if (!branchContainsHead(git, branch)) throw new CheckoutBranchMismatchError(checkout, branch);
+  return branch;
+}
+
+export function resolveCheckoutProfile(checkout: string): "staging" | "development" {
+  const git = checkoutGit(checkout);
+  const branch = git(["branch", "--show-current"]) || detachedBranch(checkout, git);
+  if (branch !== "staging" && branch !== "development") throw new CheckoutProfileMissingError(checkout, branch);
+  return branch;
+}
+
+export function recordCheckoutBranch(git: CheckoutGit, branch: "staging" | "development"): void {
+  git(["config", "--local", "extensions.worktreeConfig", "true"]);
+  git(["config", "--worktree", CHECKOUT_BRANCH_KEY, branch]);
+}
