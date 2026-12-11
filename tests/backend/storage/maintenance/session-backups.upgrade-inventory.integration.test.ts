@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
 import { createSessionBackups } from "../../../../src/backend/storage/maintenance/session-backups.js";
@@ -55,6 +55,15 @@ describe("stopped upgrade admission with an in-session backup", () => {
     writeFileSync(path, bytes);
     await admit();
     await expect(verifyBackupManifestAtPath(bound.admission, manifestPath)).rejects.toThrow(/checksum does not match/u);
+  });
+
+  it("reads the store's maintenance facts once while admitting", async () => {
+    const { admit } = await retainedSessionBackup();
+    const reads = vi.spyOn(AuthorityDatabase.stopped, "readProfileMaintenanceInventory");
+    try {
+      await admit();
+      expect(reads).toHaveBeenCalledTimes(1);
+    } finally { reads.mockRestore(); }
   });
 
   it("refuses admission when a retained backup's size differs from its manifest", async () => {
