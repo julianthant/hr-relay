@@ -1,21 +1,22 @@
 import assert from "node:assert/strict";
 import { afterEach, it, vi } from "vitest";
 
-const { evaluated, pendingYields } = vi.hoisted(() => ({ evaluated: [] as string[], pendingYields: [] as (() => void)[] }));
-const stage = (name: string) => () => {
-  evaluated.push(name);
-  return {};
-};
-vi.mock("../../../src/models/config/settings.js", stage("settings"));
-vi.mock("../../../src/models/failures/error-catalog.js", stage("error-catalog"));
-vi.mock("../../../src/models/processing/workbooks/reference-fields.js", stage("reference-fields"));
-vi.mock("../../../src/models/ocr/review.js", stage("ocr-review"));
-vi.mock("../../../src/models/trust/evidence-classification.js", stage("evidence-classification"));
-vi.mock("../../../src/models/dashboard/run-detail.js", stage("run-detail"));
-vi.mock("../../../src/dashboard/client/index.js", stage("client"));
-vi.mock("react-dom/client", stage("react-dom"));
-vi.mock("../../../src/dashboard/ds/ui.js", stage("ds"));
-vi.mock("../../../src/dashboard/app/dashboard-app.js", stage("dashboard-app"));
+const { evaluated, pendingYields, stage } = vi.hoisted(() => {
+  const evaluated: string[] = [];
+  return {
+    evaluated,
+    pendingYields: [] as (() => void)[],
+    stage: (name: string, exportName?: string) => () => {
+      evaluated.push(name);
+      return exportName === undefined ? {} : { [exportName]: name };
+    },
+  };
+});
+vi.mock("../../../src/models/processing/workbooks/reference-fields.js", stage("reference-fields", "CompareReferenceFields"));
+vi.mock("../../../src/models/trust/evidence-classification.js", stage("evidence-classification", "EvidenceFieldClassificationSchema"));
+vi.mock("../../../src/models/dashboard/run-detail.js", stage("run-detail", "sectionsForPanelKind"));
+vi.mock("../../../src/dashboard/client/index.js", stage("client", "createDashboardClient"));
+vi.mock("../../../src/dashboard/app/dashboard-app.js", stage("dashboard-app", "DashboardApp"));
 vi.mock("../../../src/dashboard/app/boot.js", stage("boot"));
 
 class HeldMessageChannel {
@@ -29,11 +30,11 @@ it("evaluates the dashboard graph one stage per task and boots last", async () =
   vi.stubGlobal("MessageChannel", HeldMessageChannel);
   let loaded = false;
   const entry = import("../../../src/dashboard/app/main.js").then(() => { loaded = true; });
-  const order = ["settings", "error-catalog", "reference-fields", "ocr-review", "evidence-classification", "run-detail",
-    "client", "react-dom", "ds", "dashboard-app", "boot"];
+  const order = ["reference-fields", "evidence-classification", "run-detail", "client", "dashboard-app", "boot"];
   for (const [index, name] of order.entries()) {
     await vi.waitFor(() => assert.equal(pendingYields.length, 1));
     assert.deepEqual(evaluated, order.slice(0, index + 1), `task ${String(index + 1)} evaluates only ${name}`);
+    assert.equal(loaded, false);
     const release = pendingYields.shift();
     assert.ok(release);
     release();
