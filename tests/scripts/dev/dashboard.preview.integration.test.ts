@@ -77,8 +77,12 @@ function post(origin: string, path: string) {
 async function loadOptimizedModule(origin: string): Promise<string> {
   const entry = await fetch(`${origin}/app/main.tsx`);
   assert.equal(entry.status, 200);
-  const dependency = /"(\/[^"\s]*\/deps\/[^"\s]+)"/u.exec(await entry.text())?.[1];
-  assert.ok(dependency, "the dashboard entry imports an optimized dependency");
+  const bootPath = /"(\/app\/boot\.tsx)"/u.exec(await entry.text())?.[1];
+  assert.ok(bootPath, "the dashboard entry imports the boot module");
+  const boot = await fetch(new URL(bootPath, origin));
+  assert.equal(boot.status, 200);
+  const dependency = /"(\/[^"\s]*\/deps\/[^"\s]+)"/u.exec(await boot.text())?.[1];
+  assert.ok(dependency, "the dashboard boot module imports an optimized dependency");
   const url = new URL(dependency, origin);
   const response = await fetch(url);
   assert.equal(response.status, 200);
