@@ -293,15 +293,16 @@ including `${...}` placeholders, and the source text of other title expressions.
 ignores trailing commas. The plan reports native and
 serial exclusions by list name, with `SERIAL_STORAGE_FILES` taking precedence on overlap. It lists
 explicit `.skip` and `.todo` declarations as case deltas for the caller to handle. Invalid refs
-and syntax errors fail planning. The planner decides which test files it lists from the
-`REBUILD_*_TEST_INCLUDE` and `REBUILD_*_TEST_EXCLUDE` lists in `vitest.config.ts`. A changed test file
-that no project collects appears under `uncollected` with the reason `not collected by any Vitest
-project`, and the proof job fails on it. The command emits the plan without running any tests.
+and syntax errors fail planning. The command emits the plan without running any tests.
 
 On `task/**` pushes, the fast plan's `red-on-base` job takes the merge base with
 `origin/development`, overlays only the listed test files from the pushed tree and runs the
-listed declarations with the base's own `vitest.config.ts`, using the listed files as filters, on
-Ubuntu. A parameterized declaration must fail for every
+listed declarations on Ubuntu. The proof creates Vitest from the base's own `vitest.config.ts` and
+classifies every changed test path, including a path with no case change, with
+`project.matchesTestGlob`. A path that no base project matches fails the job with
+`not collected by any Vitest project`. It builds exactly one specification per listed file with the
+matching project's `createSpecification`, so no filter can load a sibling file whose path shares a
+prefix. A parameterized declaration must fail for every
 collected row. A passing, skipped or missing result fails the job unless an exception covers it.
 A case is red when Vitest records it as failed and no `beforeEach` or `afterEach` hook state is
 `fail` or unfinished. A failed hook is not proof, even when the callback also fails, and the summary

@@ -1,11 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { matchesGlob } from "node:path";
 import ts from "typescript";
 import { proveRedOnBase } from "./red-on-base-proof.js";
 import type { ProofCase, ProofFile } from "./red-on-base-proof.js";
 import { NATIVE_FILES, SERIAL_FILES, SERIAL_STORAGE_FILES } from "./ci-files.js";
 import { isDirectExecution } from "./scope-files.js";
-import { REBUILD_TEST_PROJECTS } from "../../vitest.config.js";
 
 const exclusions = [
   ["SERIAL_STORAGE_FILES", SERIAL_STORAGE_FILES],
@@ -20,7 +18,6 @@ type ExclusionReason = (typeof exclusions)[number][0];
 type RedOnBasePlan = {
   run: { file: string; cases: string[] }[];
   excluded: { file: string; reason: ExclusionReason }[];
-  uncollected: { file: string; reason: string }[];
 };
 type TestCase = ProofCase & { syntax: string };
 type CaseSyntax = [ts.SyntaxKind, string | CaseSyntax[]];
@@ -128,22 +125,6 @@ function changedPaths(git: Git, base: string, head: string): { file: string; pre
   return files.sort((left, right) => left.file.localeCompare(right.file, "en"));
 }
 
-function visiblePath(file: string): string {
-  return file.split("/").map(segment => (segment.startsWith(".") ? `_${segment.slice(1)}` : segment)).join("/");
-}
-
-function matchesProjectGlob(file: string, glob: string): boolean {
-  if (glob.split("/").some(segment => segment.startsWith("."))) {
-    throw new Error(`Project glob ${JSON.stringify(glob)} names a dot-prefixed segment, which the planner cannot match`);
-  }
-  return matchesGlob(visiblePath(file), glob);
-}
-
-function collectedByProject(file: string): boolean {
-  return REBUILD_TEST_PROJECTS.some(({ include, exclude }) =>
-    include.some(glob => matchesProjectGlob(file, glob)) && !exclude.some(glob => matchesProjectGlob(file, glob)));
-}
-
 function gitAt(root: string): Git {
   return (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
 }
@@ -151,13 +132,10 @@ function gitAt(root: string): Git {
 function proofPlan(git: Git, before: string, after: string) {
   const run: ProofFile[] = [];
   const excluded: RedOnBasePlan["excluded"] = [];
-  const uncollected: RedOnBasePlan["uncollected"] = [];
+  const changed: string[] = [];
   for (const { file, previous } of changedPaths(git, before, after)) {
     const reason = exclusions.find(([, files]) => files.includes(file))?.[0];
-    if (reason === undefined && !collectedByProject(file)) {
-      uncollected.push({ file, reason: "not collected by any Vitest project" });
-      continue;
-    }
+    if (reason === undefined) changed.push(file);
     const prior = previous === undefined ? [] : readCases(previous, git("show", `${before}:${previous}`)).cases;
     const current = readCases(file, git("show", `${after}:${file}`));
     const cases = changedCases(prior, current.cases);
@@ -165,13 +143,13 @@ function proofPlan(git: Git, before: string, after: string) {
     if (reason === undefined) run.push({ ...current, cases });
     else excluded.push({ file, reason });
   }
-  return { run, excluded, uncollected };
+  return { run, excluded, changed };
 }
 
 export function planRedOnBase(root: string, base: string, head: string): RedOnBasePlan {
   const git = gitAt(root);
-  const { run, excluded, uncollected } = proofPlan(git, resolveCommit(git, base), resolveCommit(git, head));
-  return { run: run.map(({ file, cases }) => ({ file, cases: cases.map(test => test.title) })), excluded, uncollected };
+  const { run, excluded } = proofPlan(git, resolveCommit(git, base), resolveCommit(git, head));
+  return { run: run.map(({ file, cases }) => ({ file, cases: cases.map(test => test.title) })), excluded };
 }
 
 if (isDirectExecution(import.meta.url)) {

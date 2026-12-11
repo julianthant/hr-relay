@@ -17,8 +17,9 @@ type ProofPlan = {
   after: string;
   run: ProofFile[];
   excluded: { file: string; reason: string }[];
-  uncollected: { file: string; reason: string }[];
+  changed: string[];
 };
+const uncollectedReason = "not collected by any Vitest project";
 type BaseOutcome = string;
 const hookStates = z.object({ result: z.object({ hooks: z.record(z.string(), z.string()).optional() }).optional() });
 const gradedHooks = ["beforeEach", "afterEach"] as const;
@@ -57,7 +58,7 @@ function parseException(value: string, sha: string) {
 
 function prepareBase(plan: ProofPlan, baseRoot: string): void {
   const paths = plan.run.map(file => file.file);
-  plan.git("-C", baseRoot, "--literal-pathspecs", "restore", `--source=${plan.after}`, "--worktree", "--", ...paths);
+  if (paths.length > 0) plan.git("-C", baseRoot, "--literal-pathspecs", "restore", `--source=${plan.after}`, "--worktree", "--", ...paths);
   const npm = (...args: string[]) => execFileSync("npm", args, { cwd: baseRoot, stdio: "inherit" });
   const changedPackages = plan.git("diff", "--name-only", plan.before, plan.after, "--", "package.json", "package-lock.json", ".npmrc");
   if (changedPackages) npm("ci");
@@ -140,13 +141,22 @@ async function loadBaseVitest(baseRoot: string) {
   }
 }
 
-async function runCases(baseRoot: string, run: ProofFile[], states: Map<ProofCase, BaseOutcome[]>): Promise<void> {
+async function runCases(baseRoot: string, plan: ProofPlan, states: Map<ProofCase, BaseOutcome[]>): Promise<string[]> {
   const { createVitest } = await loadBaseVitest(baseRoot);
   const runner = await createVitest({ root: baseRoot, run: true, watch: false, includeTaskLocation: true,
     maxWorkers: 3, reporters: [], update: false });
   try {
-    const files = new Map(run.map(file => [join(baseRoot, file.file), file]));
-    const planned = (await runner.globTestSpecifications([...files.keys()])).filter(spec => files.has(spec.moduleId));
+    const projectOf = (file: string) => runner.projects.find(project => project.matchesTestGlob(join(baseRoot, file)));
+    const uncollected = plan.changed.filter(file => !projectOf(file));
+    const files = new Map<string, ProofFile>();
+    const planned: TestSpecification[] = [];
+    for (const file of plan.run) {
+      const project = projectOf(file.file);
+      if (!project) continue;
+      files.set(join(baseRoot, file.file), file);
+      planned.push(project.createSpecification(join(baseRoot, file.file)));
+    }
+    if (planned.length === 0) return uncollected;
     const collected = await runner.collectTests(planned);
     const { specs, byId } = selectedSpecs(collected.testModules.filter(module => module.errors().length === 0), files);
     requireNoUnhandledErrors(collected);
@@ -157,6 +167,7 @@ async function runCases(baseRoot: string, run: ProofFile[], states: Map<ProofCas
       for (const test of file.cases) states.set(test, [...(states.get(test) ?? []), outcome]);
     }
     if (specs.length > 0) recordResults(await runner.runTestSpecifications(specs), byId, states);
+    return uncollected;
   } finally {
     await runner.close();
   }
@@ -166,10 +177,12 @@ function isRed(outcome: BaseOutcome): boolean {
   return outcome === "failed" || outcome.startsWith("collect-failed");
 }
 
-function report(plan: ProofPlan, exceptions: Map<ProofCase, string>, results: Map<ProofCase, BaseOutcome[]>): number {
+type ProofOutcome = { results: Map<ProofCase, BaseOutcome[]>; uncollected: string[] };
+
+function report(plan: ProofPlan, exceptions: Map<ProofCase, string>, { results, uncollected }: ProofOutcome): number {
   let failures = 0;
   const lines = [`## Red-on-base proof\n\nBase: ${plan.before}\n\n~~~text`];
-  for (const { file, cases } of plan.run) {
+  for (const { file, cases } of plan.run.filter(({ file }) => !uncollected.includes(file))) {
     for (const test of cases) {
       const statuses = results.get(test) ?? [];
       const exception = exceptions.get(test);
@@ -183,10 +196,10 @@ function report(plan: ProofPlan, exceptions: Map<ProofCase, string>, results: Ma
     }
   }
   if (plan.run.length === 0) lines.push("No runnable cases");
-  for (const { file, reason: uncollected } of plan.uncollected) {
+  for (const file of uncollected) {
     failures++;
-    lines.push(`${JSON.stringify(file)}: ${uncollected}`);
-    process.stderr.write(`Red-on-base cannot grade ${JSON.stringify(file)}: ${uncollected}.\n`);
+    lines.push(`${JSON.stringify(file)}: ${uncollectedReason}`);
+    process.stderr.write(`Red-on-base cannot grade ${JSON.stringify(file)}: ${uncollectedReason}.\n`);
   }
   for (const { file, reason: exclusion } of plan.excluded) lines.push(`${JSON.stringify(file)}: excluded (${exclusion})`);
   lines.push("~~~", "");
@@ -194,7 +207,7 @@ function report(plan: ProofPlan, exceptions: Map<ProofCase, string>, results: Ma
   return failures > 0 ? 1 : 0;
 }
 
-async function runOnBase(plan: ProofPlan, states: Map<ProofCase, BaseOutcome[]>): Promise<void> {
+async function runOnBase(plan: ProofPlan, states: Map<ProofCase, BaseOutcome[]>): Promise<string[]> {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "red-on-base-")));
   const baseRoot = join(directory, "tree");
   let added = false;
@@ -203,7 +216,7 @@ async function runOnBase(plan: ProofPlan, states: Map<ProofCase, BaseOutcome[]>)
     added = true;
     prepareBase(plan, baseRoot);
     process.chdir(baseRoot);
-    await runCases(baseRoot, plan.run, states);
+    return await runCases(baseRoot, plan, states);
   } finally {
     process.chdir(plan.root);
     if (added) plan.git("worktree", "remove", "--force", baseRoot);
@@ -212,14 +225,14 @@ async function runOnBase(plan: ProofPlan, states: Map<ProofCase, BaseOutcome[]>)
 }
 
 export async function proveRedOnBase(plan: ProofPlan): Promise<number> {
-  const states = new Map<ProofCase, BaseOutcome[]>();
+  const outcome: ProofOutcome = { results: new Map(), uncollected: [] };
   let exceptions = new Map<ProofCase, string>();
   let exitCode: number;
   try {
     exceptions = readExceptions(plan);
-    if (plan.run.length > 0) await runOnBase(plan, states);
+    if (plan.changed.length > 0) outcome.uncollected = await runOnBase(plan, outcome.results);
   } finally {
-    exitCode = report(plan, exceptions, states);
+    exitCode = report(plan, exceptions, outcome);
   }
   return exitCode;
 }
