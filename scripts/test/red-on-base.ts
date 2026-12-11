@@ -16,7 +16,7 @@ type RedOnBasePlan = {
   run: { file: string; cases: string[] }[];
   excluded: { file: string; reason: ExclusionReason }[];
 };
-type TestCase = { title: string | undefined; syntax: string };
+type TestCase = { title: string; syntax: string };
 type CaseSyntax = [ts.SyntaxKind, string | CaseSyntax[]];
 type Git = (...args: string[]) => string;
 
@@ -67,14 +67,20 @@ function caseSyntax(node: ts.Node, source: ts.SourceFile): CaseSyntax {
     : node.getText(source)];
 }
 
+function caseTitle(title: ts.Expression, source: ts.SourceFile): string {
+  if (ts.isStringLiteralLike(title)) return title.text;
+  const text = title.getText(source);
+  return ts.isTemplateExpression(title) ? text.slice(1, -1) : text;
+}
+
 function readCases(file: string, text: string): TestCase[] {
   const source = readSource(file, text);
   const cases: TestCase[] = [];
   function visit(node: ts.Node): void {
     if (ts.isCallExpression(node) && isTestCallee(node.expression)) {
       const title = node.arguments[0];
-      cases.push({
-        title: title && ts.isStringLiteralLike(title) ? title.text : undefined,
+      if (title) cases.push({
+        title: caseTitle(title, source),
         syntax: JSON.stringify(caseSyntax(node, source)),
       });
     }
@@ -84,7 +90,7 @@ function readCases(file: string, text: string): TestCase[] {
   return cases;
 }
 
-function changedCases(file: string, before: TestCase[], after: TestCase[]): string[] {
+function changedCases(before: TestCase[], after: TestCase[]): string[] {
   const remaining = new Map<string, number>();
   for (const { syntax } of before) remaining.set(syntax, (remaining.get(syntax) ?? 0) + 1);
   const changed: string[] = [];
@@ -93,7 +99,6 @@ function changedCases(file: string, before: TestCase[], after: TestCase[]): stri
     if (count > 0) {
       remaining.set(syntax, count - 1);
     } else {
-      if (title === undefined) throw new RedOnBaseParseError(`${file}: changed test case needs a string literal title`);
       changed.push(title);
     }
   }
@@ -120,7 +125,7 @@ export function planRedOnBase(root: string, base: string, head: string): RedOnBa
   const plan: RedOnBasePlan = { run: [], excluded: [] };
   for (const { file, previous } of changedPaths(git, before, after)) {
     const prior = previous === undefined ? [] : readCases(previous, git("show", `${before}:${previous}`));
-    const cases = changedCases(file, prior, readCases(file, git("show", `${after}:${file}`)));
+    const cases = changedCases(prior, readCases(file, git("show", `${after}:${file}`)));
     if (cases.length === 0) continue;
     const reason = exclusions.find(([, files]) => files.includes(file))?.[0];
     if (reason === undefined) plan.run.push({ file, cases });
