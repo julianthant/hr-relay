@@ -331,7 +331,7 @@ describe("canonical notification producers", () => {
     try {
       seedRun(f, RunRecordSchema.parse({ ...QUEUED_RUN, lifecycle: { state: "running", workerId: "person-lookup-worker-1", claimedAt: QUEUED_RUN.envelope.enqueuedAt,
         heartbeatAt: QUEUED_RUN.envelope.enqueuedAt, currentNodeId: "searching" }, claimGeneration: 1 }));
-      seedQueuedRuns(f, 25);
+      seedQueuedRuns(f, 5);
       f.clock.advanceWall(60_001);
       const list = vi.spyOn(f.reader, "list");
       const callsAtYield = yieldTurn().then(() => list.mock.calls.length);
@@ -339,15 +339,15 @@ describe("canonical notification producers", () => {
       const [calls, reading] = await Promise.all([callsAtYield, read]);
       expect(calls).toBe(1);
       expect(reading.leaseExpired).toBe(true);
-      expect(list.mock.calls.map(([request]) => [request.limit, request.cursor?.offset])).toEqual([[25, undefined], [25, 25]]);
+      expect(list.mock.calls.map(([request]) => [request.limit, request.cursor?.offset])).toEqual([[5, undefined], [5, 5]]);
     } finally { releaseSeededWriteOwners(f.db, f.clock.now().toISOString()); await f.close(); }
   });
   it("refuses a heartbeat walk overtaken by an authority write and reads afresh on retry", async () => {
     const f = await fixture();
     try {
-      seedQueuedRuns(f, 26);
+      seedQueuedRuns(f, 6);
       const read = () => readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock });
-      const write = yieldTurn().then(() => seedRun(f, runRecordOf({ seed: 27 })));
+      const write = yieldTurn().then(() => seedRun(f, runRecordOf({ seed: 7 })));
       await Promise.all([write, expect(read()).rejects.toThrow("canonical run list refused: cursor-stale")]);
       expect((await read()).leaseExpired).toBe(false);
     } finally { await f.close(); }

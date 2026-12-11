@@ -56,7 +56,7 @@ function readRunHeartbeats(database: AuthorityDatabase, reader: Pick<RunRecordSe
       if (page.state === "refused" || sameKey(start, database.changeKey())) return page;
       return { state: "refused", refusal: { reason: "cursor-stale" } };
     },
-  }, yieldTurn);
+  }, yieldTurn, 5);
   return rows instanceof Promise ? rows.then(heartbeatTimes) : heartbeatTimes(rows);
 }
 function ownWrite(database: AuthorityDatabase, write: () => void): Inspection | undefined {

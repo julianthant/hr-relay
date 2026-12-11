@@ -8,6 +8,7 @@ export type YieldTurn = () => Promise<void>;
 type RunListReader = Pick<RunRecordService, "list">;
 type ListedRunPage = Extract<ReturnType<RunListReader["list"]>, { state: "listed" }>;
 type RunListRows = readonly RunRecord[] | undefined;
+type RunListPageSize = 5 | typeof CANONICAL_RUN_TURN_PAGE;
 
 export function listCanonicalRuns(
   reader: RunListReader,
@@ -27,18 +28,19 @@ export function listCanonicalRuns(
 export function listCanonicalRunsInTurns(
   reader: RunListReader,
   turn: YieldTurn,
+  pageSize: RunListPageSize = CANONICAL_RUN_TURN_PAGE,
 ): RunListRows | Promise<RunListRows> {
-  const first = reader.list({ disposition: "live", limit: CANONICAL_RUN_TURN_PAGE });
+  const first = reader.list({ disposition: "live", limit: pageSize });
   if (first.state === "refused") return undefined;
-  return first.cursor === undefined ? first.rows : listRemainingCanonicalRuns(reader, turn, first);
+  return first.cursor === undefined ? first.rows : listRemainingCanonicalRuns(reader, turn, first, pageSize);
 }
 
-async function listRemainingCanonicalRuns(reader: RunListReader, turn: YieldTurn, first: ListedRunPage): Promise<RunListRows> {
+async function listRemainingCanonicalRuns(reader: RunListReader, turn: YieldTurn, first: ListedRunPage, pageSize: RunListPageSize): Promise<RunListRows> {
   const rows = [...first.rows];
   let cursor = first.cursor;
   while (cursor !== undefined) {
     await turn();
-    const page = reader.list({ disposition: "live", limit: CANONICAL_RUN_TURN_PAGE, cursor });
+    const page = reader.list({ disposition: "live", limit: pageSize, cursor });
     if (page.state === "refused") return undefined;
     rows.push(...page.rows);
     cursor = page.cursor;
