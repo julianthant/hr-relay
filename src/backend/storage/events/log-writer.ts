@@ -31,7 +31,7 @@ function createLogWriterThread(input: LogWriterOptions, maxWaitMs: number, throu
   const { createWorker } = input;
   const entry = backendEntry(new URL("./log-writer-thread.js", import.meta.url));
   const options = { name: "relay-log-writer", execArgv: workerExecArgv(), env: workerBootstrapEnvironment(),
-    workerData: { statePath: input.statePath, root: input.root, maxWaitMs, through } };
+    resourceLimits: { maxYoungGenerationSizeMb: 24 }, workerData: { statePath: input.statePath, root: input.root, maxWaitMs, through } };
   return createWorker === undefined ? new Worker(entry, options) : createWorker(entry, options);
 }
 
@@ -108,7 +108,7 @@ function observeWriterThread(worker: Worker, ports: {
     recordFault(error);
     if (interrupted) return;
     interrupted = true;
-    void worker.terminate().catch(() => {}); // Only the exit event proves closure.
+    void worker.terminate().catch(() => {});
   };
   const send: SendLogRequest = request => {
     try { worker.postMessage(request); }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it, vi } from "vitest";
-import { RETRIED_READ_DEADLINE_MS, readBack, readbackClient, withDeadline } from "../../../../src/dashboard/app/commands/command-readback.js";
+import { RETRIED_READ_DEADLINE_MS, readBack, readbackClient } from "../../../../src/dashboard/app/commands/command-readback.js";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { DashboardClientError } from "../../../../src/dashboard/client/errors.js";
 import { FIXTURE_DAY_WIRE } from "../../../support/fixtures/dashboard/fixture-queue.js";
@@ -68,8 +68,23 @@ it("rejects with the last lost read once every wait is spent", async () => {
   assert.equal(dashboardDay.mock.calls.length, NO_WAITS.length);
 });
 
-it("fails a read that has not answered by its deadline", async () => {
-  await assert.rejects(withDeadline(new Promise(() => undefined), 5), /READBACK_DEADLINE/u);
+it("aborts a stalled attempt at its deadline and returns the last served value", async () => {
+  vi.useFakeTimers();
+  try {
+    let requests = 0, aborts = 0;
+    const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (_url, init) => {
+      requests++;
+      if (requests === 1) return Response.json({ state: "unavailable" });
+      init?.signal?.addEventListener("abort", () => { aborts++; }, { once: true });
+      return new Promise<Response>(() => undefined);
+    } });
+    const result = readBack((signal?: AbortSignal) => client.workerCommandResult("command", signal)
+      .then(() => null), () => false, [0, 0]);
+    await vi.advanceTimersByTimeAsync(3100);
+    assert.equal(aborts, 1);
+    assert.equal(requests, 2);
+    assert.equal(await result, null);
+  } finally { vi.useRealTimers(); }
 });
 
 it("keeps the last good read when the state never settles and none when every read failed", async () => {
