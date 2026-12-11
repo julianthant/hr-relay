@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 import { chromium, type Browser } from "playwright";
 import { afterAll, beforeAll, it, vi } from "vitest";
 import { installNativeSsoGuard, withPinnedSsoPost } from "../../../../src/backend/systems/browser-shared/ucsd-sso-guard.js";
-import { submitPinnedUcsdSsoCredentials, submitSsoForm, waitForAuthenticatedLanding } from "../../../../src/backend/systems/browser-shared/ucsd-sso.js";
+import { submitPinnedUcsdSsoCredentials, submitSsoForm, waitForAuthenticatedLanding, waitForSsoForm } from "../../../../src/backend/systems/browser-shared/ucsd-sso.js";
 import { BrowserLandingStallError, BrowserLoginError, DuoTerminalRefusalError } from "../../../../src/backend/systems/browser-shared/login-contract.js";
 import { crmLoginRecipe } from "../../../../src/backend/systems/crm/session.js";
 import { i9LoginRecipe } from "../../../../src/backend/systems/i9/login.js";
@@ -555,5 +555,39 @@ it("refuses replacement, navigation and generation changes during acquisition an
     });
     await assert.rejects(submitPinnedUcsdSsoCredentials(page, async () => ({ userId: "synthetic-user", password: "synthetic-password" }), assertCurrent, 1000, "/tritON/profile/SAML2/Redirect/SSO"));
     assert.equal(await page.locator("#ssopassword").inputValue(), "");
+  } finally { await context.close(); }
+});
+
+it("waits through a client-side interstitial for the named proceed control, not a Login look-alike", async () => {
+  const browserContext = await guardedContext();
+  try {
+    await browserContext.route("**/*", route => route.fulfill({ contentType: "text/html", body: "<button>Login</button><p>Please wait</p>"
+      + `<script>setTimeout(() => { document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(form())}); }, 300);</script>` }));
+    const page = await browserContext.newPage();
+    await page.goto(SSO);
+    const { context } = await contextFor({ url: "about:blank" });
+    assert.equal(await page.locator("form").count(), 0);
+    const landing = await context.duoCeremony.withCeremony(token => waitForSsoForm("ucpath", { ...context, page }, token));
+    assert.equal(landing, "sso-form");
+  } finally { await browserContext.close(); }
+});
+
+it("fills the id-anchored username under a realm label and submits through the named proceed control", async () => {
+  const context = await guardedContext();
+  try {
+    const posted: URLSearchParams[] = [];
+    const named = '<button>Login</button>' + form().replace('<input id="ssousername"', '<label for="ssousername">Active Directory ID</label><input id="ssousername"');
+    await context.route("**/*", route => {
+      if (route.request().method() !== "POST") return route.fulfill({ contentType: "text/html", body: named });
+      posted.push(new URLSearchParams(route.request().postData() ?? ""));
+      return route.fulfill({ contentType: "text/html", body: "Awaiting native MFA" });
+    });
+    const page = await context.newPage();
+    await page.goto(SSO);
+    await submitPinnedUcsdSsoCredentials(page, async () => ({ userId: "synthetic-user", password: "synthetic-password" }),
+      () => undefined, 1000, "/tritON/profile/SAML2/Redirect/SSO");
+    assert.equal(posted.length, 1);
+    assert.equal(posted[0]?.get("username"), "synthetic-user");
+    assert.ok(posted[0]?.has("_eventId_proceed"));
   } finally { await context.close(); }
 });

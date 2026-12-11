@@ -3,6 +3,7 @@ import { afterEach, describe, it } from "vitest";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
 import { WorkerSessionManager, type WorkerBrowserSessionFactory, type WorkerSessionEvent } from "../../../../src/backend/runtime/workers/worker-sessions.js";
 import { BrowserLoginError, DuoTerminalRefusalError } from "../../../../src/backend/systems/browser-shared/login-contract.js";
+import { duoTerminalRefusal } from "../../../../src/backend/systems/browser-shared/duo-landing-screens.js";
 import { taskId } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import type { AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
@@ -14,6 +15,7 @@ import { testRunLifecycle } from "../../../support/fixtures/run-lifecycle-fixtur
 import { duoCeremonyGatesOver } from "../../../support/helpers/duo-ceremony-fixtures.js";
 import { ManualScheduler, recordingLogger } from "../../../support/helpers/phase1f-executor-harness.js";
 import { emergencyContactModule, personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
+import { createSystemSessionTestWorld } from "../../../support/helpers/backend/system-session-world.js";
 
 const writes = createWriteSequencerTestWorld();
 afterEach(writes.cleanup);
@@ -24,6 +26,7 @@ const need = { system: "ucpath", access: "read", session: "reuse-worker" } as co
 const clock = manualClock(new Date("2026-08-02T18:00:00.000Z"));
 const context = { runId: "00000000-0000-4000-8000-000000000099", descriptorFingerprint: world.RUN_FINGERPRINT };
 const emergencyContactDescriptor = emergencyContactModule.descriptor;
+const { CONFIG } = createSystemSessionTestWorld();
 
 function manager(factory: WorkerBrowserSessionFactory, events: WorkerSessionEvent[] = [], home: AnyWorkflowDescriptor = emergencyContactDescriptor, onParking?: () => void) {
   const sessions = new WorkerSessionManager({
@@ -121,6 +124,29 @@ describe("Emergency Contact worker claim authentication", () => {
       sessions.bindRunConfigFingerprint(world.RUN_FINGERPRINT, "headless", context);
       await sessions.withDriver(need, "prod", signal, async () => undefined);
       assert.equal(harness.opens(), 3);
+    } finally { sessions.releaseRunConfigFingerprint(); await sessions.closeAll("worker-stop"); }
+  });
+
+  it("fails a manual Duo refusal once without discarding the profile or opening a second ceremony", async () => {
+    const harness = world.sessionFactory();
+    const turns: string[] = [];
+    const manualDuo = { config: { ...CONFIG, features: { ...CONFIG.features, duoWebAuthn: false } } };
+    const refusal = duoTerminalRefusal("ucpath", manualDuo, "https://duosecurity.com/");
+    const sessions = manager({ ...harness.factory,
+      discardProfile: async () => { turns.push("discard"); return { profileDirectory: "/fixture/profile" }; },
+      open: async input => {
+        const resource = await harness.factory.open(input);
+        return { ...resource, authentication: { authenticate: async (): Promise<"logged-in"> => {
+          turns.push("authenticate");
+          throw refusal;
+        } } };
+      },
+    });
+    try {
+      await assert.rejects(sessions.withDriver(need, "prod", signal, async () => assert.fail("refused login cannot drive")),
+        error => error === refusal && !(error instanceof DuoTerminalRefusalError) && refusal.code === "DUO_TERMINAL_REFUSAL");
+      assert.deepEqual(turns, ["authenticate"]);
+      assert.equal(harness.opens(), 1);
     } finally { sessions.releaseRunConfigFingerprint(); await sessions.closeAll("worker-stop"); }
   });
 

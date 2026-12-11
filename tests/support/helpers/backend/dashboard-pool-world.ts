@@ -37,11 +37,8 @@ export interface ControlHarness {
   readonly children: ScriptedWorkerChild[];
   readonly spawnRequests: WorkerSpawnRequest[];
   readonly faults: Error[];
-  /** Worker startup failures a command reported after its reply. */
   readonly detachedStartupFailures: Error[];
-  /** Whether the fixture workflow's startup was pending, at each change the capacity republished. */
   readonly startupPending: boolean[];
-  /** With `holdPreflight`, each member start's preflight waits here until released or aborted by the pool's stop. */
   readonly preflight: Readonly<{ entered(): number; release(): void }>;
   readonly settled: string[];
   readonly changes: WorkerMemberView[];
@@ -49,7 +46,6 @@ export interface ControlHarness {
   readonly lifecycle: RunRecordService;
 }
 
-/** The composed pool over scripted children, the real kernel and real exit settlement against real SQLite. */
 export function createDashboardPoolTestWorld() {
   const NOW = "2026-08-26T09:00:00.000Z";
   const WORKFLOW = WorkflowIdSchema.parse("person-lookup");
@@ -57,7 +53,6 @@ export function createDashboardPoolTestWorld() {
   const MEMBER_1: WorkerPoolMember = WorkerPoolMemberSchema.parse({ workflowId: WORKFLOW, poolIndex: 1, ordinal: 1, workerId: WORKER_1 });
   const cleanups: (() => Promise<void> | void)[] = [];
 
-  /** `real` swaps the scripted children for real processes from the given launch and spawner. */
   async function openControlHarness(behavior: Partial<ScriptedWorkerBehavior> = {},
     real?: (lifetime: RuntimeLifetimeLock) => Readonly<{ launch: WorkerCliLaunchSpec; spawn: WorkerProcessSpawner }>,
     options: Readonly<{ holdPreflight?: boolean; maxWorkers?: number; onStopChannelClosed?: (error: Error) => void;
@@ -85,7 +80,6 @@ export function createDashboardPoolTestWorld() {
         return PreflightAdmissionScopeSchema.parse({ configSnapshotId: active.configSnapshotId, configFingerprint: active.configFingerprint,
           descriptorFingerprint: "a".repeat(64), requestedCapabilities: ["executor.run"] }); },
       admission: {
-        // Like a real detector, a held check gives up when the pool's stop aborts it.
         prepare: (_scope: unknown, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
           preflightsEntered += 1; heldPreflights.push(resolve);
           signal.addEventListener("abort", () => { reject(signal.reason instanceof Error ? signal.reason : new Error("preflight aborted")); }, { once: true });
@@ -95,7 +89,7 @@ export function createDashboardPoolTestWorld() {
     };
     const workers = composeWorkerPool({
       admission: profile.admission, sessionGeneration: 1, profileRoot: join(root, "browsers"), database, clock, scheduler, maxWorkers: options.maxWorkers ?? 4,
-      ids: sequentialIdFactory("a"),
+      ids: sequentialIdFactory("a"), lifecycle,
       launch: realProcess?.launch ?? { environment: {}, command: "/usr/bin/fake-worker-node", prefixArgs: Object.freeze(["--import", "tsx", "src/cli.ts"]), cwd: root },
       spawn: request => { spawnRequests.push(request); return realProcess === undefined ? spawnChild(request) : realProcess.spawn(request); },
       settleExit: member => {
@@ -136,7 +130,6 @@ export function createDashboardPoolTestWorld() {
     return { commandId, requestedAt: harness.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard", family: "worker-browser" } as const;
   }
 
-  /** Lets scripted children answer: spawn → ready, stop → exit and the settlement that follows. */
   const settleMicrotasks = async (turns = 4): Promise<void> => {
     for (let turn = 0; turn < turns; turn += 1) await new Promise(resolve => { setImmediate(resolve); });
   };
