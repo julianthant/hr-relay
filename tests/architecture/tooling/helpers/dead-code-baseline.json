@@ -68,7 +68,6 @@
     "src/backend/transports/http/http-server.ts": 1,
     "src/backend/transports/http/static-bundle.ts": 1,
     "src/dashboard/app/commands/command-outcome.ts": 2,
-    "src/dashboard/app/commands/command-readback.ts": 2,
     "src/dashboard/app/commands/command-result.ts": 1,
     "src/dashboard/client/commands.ts": 4,
     "src/dashboard/client/queries.ts": 8,

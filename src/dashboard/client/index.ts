@@ -14,6 +14,7 @@ import { subscribeDashboardDay, type DashboardDaySubscription, type DashboardDay
 import { withDayStreamPrestart } from "./subscriptions/day-stream-prestart.js";
 import { WIRE_ERROR_BODY, DashboardClientError, DashboardReportDeliveryError, dashboardErrorReported, schemaError } from "./errors.js";
 import { createDashboardTransport, type DashboardTransportFailure, type FetchLike } from "./transport.js";
+import { withUnslottedReads } from "./unslotted-reads.js";
 import { OcrSourceUploadSchema } from "../../models/ocr/review.js";
 import { RunIdSchema, PositiveIntSchema } from "../../rules/identity/ids.js";
 import { OcrCommandResultWireSchema } from "../../models/dashboard/run-detail.js";
@@ -117,7 +118,7 @@ export function createDashboardClient(input: Readonly<{
       message: DASHBOARD_REQUEST_REPORT_MESSAGE })
       .catch(() => { window.reportError(new DashboardReportDeliveryError()); });
   };
-  const transport = withDayStreamPrestart(createDashboardTransport({ ...input, profileHeaders(path) {
+  const transportInput = { ...input, profileHeaders(path: string) {
     const state = path === "/api/v1/profile/state";
     const credential = /^\/api\/v1\/profile\/onboarding\//u.test(path) ? draft() : session ?? (state ? draft() : null);
     const proof = state || path === "/api/v1/profile/resume" ? resumeProof() : null;
@@ -132,8 +133,8 @@ export function createDashboardClient(input: Readonly<{
       profileAuthority = undefined;
       for (const recipient of recipients) if (profileSessionListeners.has(recipient)) recipient.listener();
     };
-  },
-    ...(surface === undefined ? {} : { onFailure: reportFailure }) }), input.prestartDay);
+  }, ...(surface === undefined ? {} : { onFailure: reportFailure }) };
+  const transport = withDayStreamPrestart(createDashboardTransport(transportInput), input.prestartDay);
   const withProofLock = async <T>(run: () => T | Promise<T>): Promise<T> =>
     browser === undefined ? run() : await browser.navigator.locks.request(resumeKey, run);
   const activateProfile = async (path: string, init: RequestInit): Promise<PublicProfileState> => {
@@ -437,17 +438,14 @@ export function createDashboardClient(input: Readonly<{
       } });
     }
   }
-  return Object.freeze(client);
+  return withUnslottedReads(Object.freeze(client), transportInput);
 }
 
 export type { NotificationQueries } from "./queries/notification-queries.js";
-
 export type { RerunQueries } from "./queries/rerun-queries.js";
-
 export { StartPlanRefusalError } from "./commands/start-commands.js";
-
 export type { WorkbookLibraryQueries } from "./queries/workbook-library-queries.js";
-
+export { unslottedReads } from "./unslotted-reads.js";
 export type { AssistantQueries } from "./queries/assistant-queries.js";
 export type { AssistantModelPreferenceView, AssistantM1Request } from "../../models/dashboard/assistant.js";
 

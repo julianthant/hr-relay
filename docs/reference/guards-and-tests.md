@@ -415,7 +415,8 @@ executable enforcement.
 `touched-file-comments` scans the committed TypeScript files a task changes under `src/`,
 `scripts/`, `tests/`, and `electron/` against the development merge base. It reports each
 comment by path and line. Files changed only on import lines are exempt. The scanner allows
-shebangs, coverage directives, and lint and type suppressions with a reason. A kept comment
+shebangs, coverage directives, lint and type suppressions with a reason, and a first-line
+`// @vitest-environment <name>` directive. A kept comment
 must match the approved path and exact text in
 [`kept-comments.json`](../../tests/architecture/tooling/helpers/kept-comments.json).
 

@@ -55,7 +55,7 @@ export interface DashboardTransport {
 }
 
 export const DASHBOARD_TAB_HEADER = "x-relay-tab";
-
+const tabHeader = (tabId: string | null | undefined): Record<string, string> => tabId === null ? {} : { [DASHBOARD_TAB_HEADER]: tabId ?? globalThis.crypto.randomUUID() };
 export function isReadSuperseded(error: unknown): boolean {
   return error instanceof DashboardClientError && error.kind === "http" && error.status === 409 && error.code === "READ_SUPERSEDED";
 }
@@ -82,7 +82,7 @@ function dispatchSseBlock(block: string, onMessage: (message: SseMessage) => voi
 }
 export function createDashboardTransport(input: Readonly<{
   baseUrl: string;
-  tabId?: string;
+  tabId?: string | null;
   fetchImpl?: FetchLike;
   profileHeaders?: (path: string) => Record<string, string>;
   onFailure?: (failure: DashboardTransportFailure) => void;
@@ -90,13 +90,13 @@ export function createDashboardTransport(input: Readonly<{
 }>): DashboardTransport {
   const baseUrl = input.baseUrl.replace(/\/$/, "");
   const baseOrigin = new URL(baseUrl).origin;
-  const tabId = input.tabId ?? globalThis.crypto.randomUUID();
+  const tab = tabHeader(input.tabId);
   const sendRequest: FetchLike = input.fetchImpl ?? ((url, init) => fetch(url, init));
   const fetchImpl: FetchLike = (url, init) => {
     const destination = new URL(url);
     if (destination.origin !== baseOrigin || destination.username || destination.password) throw new Error("Dashboard request origin mismatch");
     return sendRequest(url, { ...init, credentials: "omit", redirect: "error", mode: "same-origin",
-      headers: { ...Object.fromEntries(new Headers(init?.headers)), ...input.profileHeaders?.(destination.pathname), [DASHBOARD_TAB_HEADER]: tabId } });
+      headers: { ...Object.fromEntries(new Headers(init?.headers)), ...input.profileHeaders?.(destination.pathname), ...tab } });
   };
   const observeProfileSession = (path: string, status: number, body: unknown, notify: (() => void) | undefined): void => {
     if (status !== 401 || /^\/api\/v1\/profile\//u.test(path) || path === "/api/v1/debug/errors") return;

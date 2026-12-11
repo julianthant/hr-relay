@@ -3,15 +3,22 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, it, vi } from "vitest";
+import { CommandExecutor } from "../../../src/dashboard/app/commands/command-executor.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
 import { readRunReview } from "../../../src/dashboard/state/review-read.js";
+import { verifyOcrReviewEffect } from "../../../src/dashboard/state/review-wiring-adapter.js";
 import { ROW_REVISION_WAIT_MS } from "../../../src/dashboard/state/row-wait.js";
 import { RunReview } from "../../../src/dashboard/surfaces/run-detail/review/review.js";
 import { QueueSurfaceWireSchema, type QueueSurfaceWire } from "../../../src/models/dashboard/projection.js";
 import { ocrReviewPageFixture } from "../../support/fixtures/dashboard/ocr-review.js";
 import { SOURCE_RUN_ID } from "../../support/fixtures/ocr/source-pages.js";
-import { RunIdSchema } from "../../../src/rules/identity/ids.js";
+import { ActorIdSchema, RunIdSchema } from "../../../src/rules/identity/ids.js";
+import { OcrApprovedSnapshotSchema, ocrSnapshotDigest } from "../../../src/models/ocr/review.js";
+import { OcrApprovalReferenceSchema } from "../../../src/models/workflows/ocr/result.js";
+import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
+import { CommandResultSchema } from "../../../src/rules/commands/commands.js";
+import { parseCommand } from "../../../src/rules/commands/parse-command.js";
 import { button, changeInput, detail, editorWorld, hostedReviewRow, mountEditorHost, parentRow, saveEdits, selection, stubEditorGlobals } from "../../support/helpers/dashboard/ocr-review-editor-world.js";
 
 let root: Root | undefined;
@@ -180,6 +187,25 @@ it("retains an uncertain save across remount and checks its original command wit
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.value, "Retained Edit");
 });
 
+it.each([
+  { recorded: "a server-stamped requestedAt", requestedBy: undefined, confirmed: true },
+  { recorded: "another operator's intent", requestedBy: ActorIdSchema.parse("another-operator"), confirmed: false },
+])("confirms a lost-reply save on Check result only when the recorded command carries $recorded with the same intent", async ({ requestedBy, confirmed }) => {
+  const h = editorWorld(true, false), host = await mountEditor(h);
+  await act(async () => changeInput(host, "contact.name", "Lost Reply Edit")); await saveEdits();
+  assert.ok(button(host, "Check result"));
+  h.recordedLookup("mismatched-request");
+  const lookup = h.client.ocrCommandResult.bind(h.client);
+  vi.spyOn(h.client, "ocrCommandResult").mockImplementation(async (...args) => {
+    const recorded = await lookup(...args);
+    return recorded.state === "recorded" && requestedBy !== undefined ? { ...recorded, request: { ...recorded.request, requestedBy } } : recorded;
+  });
+  await act(async () => button(host, "Check result").click()); await saveEdits();
+  assert.equal([...host.querySelectorAll("button")].some(button => button.textContent === "Check result"), !confirmed);
+  assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.disabled, !confirmed);
+  assert.equal(h.commands.length, 1);
+});
+
 it("recovers a superseded uncertain save through historical proof and explicit draft discard without redispatch", async () => {
   const h = editorWorld(true); let host = await mountEditor(h);
   await act(async () => changeInput(host, "contact.name", "Retained Original Edit")); await saveEdits();
@@ -213,7 +239,7 @@ it("recovers a superseded uncertain save through historical proof and explicit d
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.disabled, false);
 });
 
-it.each(["missing", "mismatched-request", "mismatched-result"] as const)("keeps a superseded save uncertain when its recorded command is %s", async mode => {
+it.each(["missing", "mismatched-result"] as const)("keeps a superseded save uncertain when its recorded command is %s", async mode => {
   const h = editorWorld(true), host = await mountEditor(h);
   await act(async () => changeInput(host, "contact.name", "Unproven Edit")); await saveEdits();
   await act(async () => h.externalChange({ "contact.name": "Later Native Edit" }));
@@ -316,4 +342,49 @@ it("keeps another client and person epoch separate from a retained uncertain edi
   assert.notEqual(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.value, "Earlier Session");
   assert.equal([...host.querySelectorAll("button")].some(button => button.textContent === "Check result"), false);
   assert.equal(first.commands.length, 1); assert.equal(next.commands.length, 0);
+});
+
+function approvalWorld(recorded: (request: ReturnType<typeof parseCommand>) => unknown, refreshHeld?: Promise<void>) {
+  const commandId = "00000000-0000-4000-8000-000000000701", page = ocrReviewPageFixture(), review = page.ocr; assert.ok(review);
+  const [first] = review.revision.records; assert.ok(first);
+  const ready = { ...first, assertedEid: "10800000", fields: { ...first.fields, blockingPaths: [] } };
+  const snapshot = OcrApprovedSnapshotSchema.parse({ snapshotId: commandId, sourceRunId: SOURCE_RUN_ID, revision: review.revision.revision, reviewDigest: review.digest,
+    selectedRecordIds: [ready.recordId], records: [ready], approvedBy: "local-operator", approvedAt: "2026-12-07T05:45:22.000Z" });
+  const request = parseCommand({ commandId, requestedAt: "2026-12-07T05:45:21.400Z", requestedBy: "local-operator", source: "dashboard", family: "gate", type: "resolve-gate",
+    target: { runId: SOURCE_RUN_ID, gateId: "approve-records", expectedVersion: 3 },
+    payload: { result: { schemaHash: deriveSchemaHash(OcrApprovalReferenceSchema, "output"), value: { snapshotId: commandId, sourceRunId: SOURCE_RUN_ID, revision: snapshot.revision, digest: ocrSnapshotDigest(snapshot) } },
+      ocrApproval: { expectedRevision: snapshot.revision, reviewDigest: review.digest, selectedRecordIds: snapshot.selectedRecordIds } } });
+  const result = CommandResultSchema.parse({ state: "applied", commandId, affectedTargets: [{ family: "gate", runId: SOURCE_RUN_ID, gateId: "approve-records" }, { family: "run", runId: SOURCE_RUN_ID }] });
+  const posts: string[] = [], reviewTabs: boolean[] = [];
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (input, init) => {
+    const path = new URL(String(input)).pathname, slotted = new Headers(init?.headers).get("x-relay-tab") !== null;
+    if (init?.method === "POST") { posts.push(path); return Response.json(result); }
+    if (!path.endsWith("/review")) return Response.json({ state: "recorded", request: recorded(request), result });
+    reviewTabs.push(slotted);
+    if (slotted) await refreshHeld;
+    return Response.json({ section: "review", payload: { ...page, ocr: { ...review, approvedSnapshots: [snapshot] } } });
+  } });
+  return { client, request, posts, reviewTabs };
+}
+const approvalReadback = (recorded: (request: ReturnType<typeof parseCommand>) => unknown) => { const world = approvalWorld(recorded); return verifyOcrReviewEffect(world.client, world.request); };
+
+it.each([
+  { recorded: "the BFF's own requestedAt", state: "matched", stamp: (request: ReturnType<typeof parseCommand>) => ({ ...request, requestedAt: "2026-12-07T05:45:22.000Z" }) },
+  { recorded: "a different gate target", state: "mismatch", stamp: (request: ReturnType<typeof parseCommand>) => ({ ...request, requestedAt: "2026-12-07T05:45:22.000Z",
+    target: { runId: SOURCE_RUN_ID, gateId: "approve-records", expectedVersion: 4 } }) },
+])("confirms an applied OCR approval whose recorded command carries $recorded only when every intent field matches", async ({ state, stamp }) => {
+  assert.equal((await approvalReadback(stamp)).state, state);
+});
+
+it("confirms an OCR approval with one POST while the review pane's refresh of the same section is still held", async () => {
+  let release = (): void => undefined;
+  const world = approvalWorld(request => ({ ...request, requestedAt: "2026-12-07T05:45:22.000Z" }), new Promise<void>(resolve => { release = resolve; }));
+  const scope = { actorId: world.request.requestedBy, client: world.client, authority: {}, dayRequest: {} };
+  const refresh = world.client.runSection(SOURCE_RUN_ID, "review");
+  const outcome = await new CommandExecutor(() => scope).execute(world.request, { scope, readback: input => verifyOcrReviewEffect(world.client, input) });
+  assert.equal(outcome.kind, "confirmed");
+  release();
+  assert.equal((await refresh).section, "review");
+  assert.equal(world.posts.length, 1);
+  assert.deepEqual(world.reviewTabs, [true, false]);
 });
