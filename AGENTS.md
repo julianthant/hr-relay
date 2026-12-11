@@ -153,7 +153,7 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
   - Carry a gate result (copy proof, live dry run, timing) to a later head that changes no migration, upgrade path or stored bytes. Name the head the gate ran on in the PR body.
 - When changing a catch you may re-pin its fingerprint and explanation in `reviewed-catch-defaults.ts`. Preserve its guard, reason and count.
 - Open the milestone's `development` to `staging` PR once its Features merge. The push to `staging` runs the full suite. Release only on the operator's go. Use the [release command](scripts/release/README.md) to merge `staging` into `main`, publish the release tag and open the `main` to `staging` sync PR.
-- At the operator's request, update isolated copies with `npm run profile:staging` and `npm run profile:development`.
+- At the operator's request, update isolated copies with `npm run profile -- staging` and `npm run profile -- development`.
 
 ## Security considerations
 
