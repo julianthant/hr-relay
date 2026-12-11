@@ -63,8 +63,9 @@ Use the stopped copy or a snapshot as described above, after `npm run web:build`
 node --import tsx scripts/bench/dashboard-checkpoint.ts development --runs 5 --warm 3
 ```
 
-The command first builds the backend bundle into `dist/backend` and its serve entry into `dist/dashboard-checkpoint`,
-then serves the bundle with plain Node, as `npm run dashboard:prod` does. Stop the installed copy first: the build
+The command first builds the backend bundle into `dist/backend` and its serve and finisher entries into
+`dist/dashboard-checkpoint`, then runs both entries with plain Node, as `npm run dashboard:prod` does.
+Stop the installed copy first: the build
 takes the profile launcher bind. `--tsx` runs the backend from source through tsx instead. Each thread then also
 compiles its TypeScript, so tsx figures, including the earlier ones on #2658, #2664, #2665 and #2669, are not
 comparable with bundle figures. The table header names the backend shape.
@@ -109,9 +110,11 @@ The report lists each thread's heap at ready and at peak RSS, then each profile'
 inclusive live bytes and top allocating functions. Chrome DevTools opens the files. The command exits 1 when a
 measure has no sample.
 
-The finisher runs through `dashboard-checkpoint-finish.ts`, the production `storage finish-shutdown-backup` command
-with keychain writes refused. Every launch and finisher of one command take the clone's lifetime lock on one shared
-port, so a launch cannot start while a finisher holds it. Each launch waits for its finisher to exit before the next launch starts, and the clone is kept when a finisher does not finish.
+The finisher runs the production `storage finish-shutdown-backup` command with keychain writes refused. It checks the
+serving backend's build id before opening the clone, so its quit-time receipt can be reused by that build. Every
+launch and finisher of one command take the clone's lifetime lock on one shared port, so a launch cannot start
+while a finisher holds it. Each launch waits for its finisher to exit before the next launch starts, and the clone
+is kept when a finisher does not finish.
 
 ## Idle dashboard benchmark
 
