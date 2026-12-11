@@ -152,13 +152,13 @@ export function planRedOnBase(root: string, base: string, head: string): RedOnBa
 if (isDirectExecution(import.meta.url)) {
   const [base, head, ...extra] = process.argv.slice(2);
   const root = process.cwd();
-  if (base === "--prove" && head === undefined) {
+  if (!base || !head || extra.length > 0) throw new Error("Usage: red-on-base <base-ref> <head-ref> | --prove <summary-path>");
+  if (base === "--prove") {
     const git = gitAt(root);
     const after = resolveCommit(git, "HEAD");
     const before = git("merge-base", "origin/development", after).trim();
-    process.exitCode = await proveRedOnBase({ root, git, before, after, ...proofPlan(git, before, after) });
+    process.exitCode = await proveRedOnBase({ root, summaryPath: head, git, before, after, ...proofPlan(git, before, after) });
   } else {
-    if (!base || !head || extra.length > 0) throw new Error("Usage: red-on-base <base-ref> <head-ref> | --prove");
     process.stdout.write(JSON.stringify(planRedOnBase(root, base, head)) + "\n");
   }
 }

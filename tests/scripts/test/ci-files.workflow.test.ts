@@ -373,12 +373,12 @@ describe("per-PR cancellation with complete FIFO pipelines", () => {
       const dependencies = job(callee, name).match(/^ {4}needs: \[(.+)\]$/mu)?.[1]?.split(", ") ?? [];
       return [name, ...dependencies.flatMap(dependency => closure(dependency, [...ancestors, name]))];
     };
-    expect([...new Set(closure("unit"))].sort()).toEqual([...covered].sort());
+    expect(job(callee, "red-on-base")).toContain("inputs.kind == 'fast'");
+    expect([...new Set(closure("unit"))].sort()).toEqual(covered.filter(name => name !== "red-on-base").sort());
     expect(callee).not.toContain("group: ci-runners");
     for (const name of ["macos", "unit-proofs", "perf", "smoke"]) expect(covered).toContain(name);
   });
 });
-
 describe("cancelled admitted source work", () => {
   it.each(["staging", "production"])("stops inner checkout work while the %s gate rejects cancellation", name => {
     const entry = name === "staging" ? staging : production;

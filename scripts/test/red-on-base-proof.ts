@@ -3,7 +3,6 @@ import { appendFileSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { pathToFileURL } from "node:url";
 import type { TestCase, TestModule, TestRunResult, TestSpecification } from "vitest/node";
 import { z } from "zod";
 
@@ -11,6 +10,7 @@ export type ProofCase = { title: string; start: number; end: number };
 export type ProofFile = { file: string; lines: readonly number[]; cases: ProofCase[] };
 type ProofPlan = {
   root: string;
+  summaryPath: string;
   git: (...args: string[]) => string;
   before: string;
   after: string;
@@ -111,7 +111,7 @@ function requireNoUnhandledErrors(result: TestRunResult): void {
 
 async function runCases(baseRoot: string, run: ProofFile[], states: Map<ProofCase, BaseStatus[]>): Promise<void> {
   const requireBase = createRequire(join(baseRoot, "package.json"));
-  const api: unknown = await import(pathToFileURL(requireBase.resolve("vitest/node")).href);
+  const api: unknown = requireBase("vitest/node");
   const { createVitest } = z.object({
     createVitest: z.custom<typeof import("vitest/node")["createVitest"]>(value => typeof value === "function"),
   }).parse(api);
@@ -131,36 +131,31 @@ async function runCases(baseRoot: string, run: ProofFile[], states: Map<ProofCas
   }
 }
 
-function summaryLine(line: string): void {
-  const path = process.env.GITHUB_STEP_SUMMARY;
-  if (path) appendFileSync(path, `${line}\n`);
-  else process.stdout.write(`${line}\n`);
-}
-
 function report(plan: ProofPlan, exceptions: Map<ProofCase, string>, results: Map<ProofCase, BaseStatus[]>): number {
   let failures = 0;
-  summaryLine(`## Red-on-base proof\n\nBase: ${plan.before}\n\n~~~text`);
+  const lines = [`## Red-on-base proof\n\nBase: ${plan.before}\n\n~~~text`];
   for (const { file, cases } of plan.run) {
     for (const test of cases) {
       const statuses = results.get(test) ?? [];
       const exception = exceptions.get(test);
       const label = `${JSON.stringify(file)} · ${JSON.stringify(test.title)}`;
       const outcome = statuses.join(", ") || "not run";
-      summaryLine(`${label}: ${outcome}${exception ? `; exception: ${JSON.stringify(exception)}` : ""}`);
+      lines.push(`${label}: ${outcome}${exception ? `; exception: ${JSON.stringify(exception)}` : ""}`);
       if (!exception && (statuses.length === 0 || statuses.some(status => status !== "failed"))) {
         failures++;
         process.stderr.write(`Red-on-base requires a failing base result for ${label}, got ${outcome}.\n`);
       }
     }
   }
-  if (plan.run.length === 0) summaryLine("No runnable cases");
-  for (const { file, reason: exclusion } of plan.excluded) summaryLine(`${JSON.stringify(file)}: excluded (${exclusion})`);
-  summaryLine("~~~");
+  if (plan.run.length === 0) lines.push("No runnable cases");
+  for (const { file, reason: exclusion } of plan.excluded) lines.push(`${JSON.stringify(file)}: excluded (${exclusion})`);
+  lines.push("~~~", "");
+  appendFileSync(plan.summaryPath, lines.join("\n"));
   return failures > 0 ? 1 : 0;
 }
 
 async function runOnBase(plan: ProofPlan, states: Map<ProofCase, BaseStatus[]>): Promise<void> {
-  const directory = realpathSync(mkdtempSync(join(process.env.RUNNER_TEMP ?? tmpdir(), "red-on-base-")));
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "red-on-base-")));
   const baseRoot = join(directory, "tree");
   let added = false;
   try {

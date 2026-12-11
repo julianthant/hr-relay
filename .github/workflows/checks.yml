@@ -259,7 +259,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Prove the changed cases fail on the base
-        run: node --import tsx scripts/test/red-on-base.ts --prove
+        run: node --import tsx scripts/test/red-on-base.ts --prove "$GITHUB_STEP_SUMMARY"
 
   ubuntu:
     needs: changes

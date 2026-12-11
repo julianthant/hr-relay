@@ -156,7 +156,7 @@ function workflowFixture() {
 
 function runProof(root: string) {
   const workflow = job(workflowSources.checks, "red-on-base");
-  const step = workflow.match(/^ {8}run: (node --import tsx scripts\/test\/red-on-base\.ts --prove)$/mu)?.[1];
+  const step = workflow.match(/^ {8}run: (node --import tsx scripts\/test\/red-on-base\.ts --prove "\$GITHUB_STEP_SUMMARY")$/mu)?.[1];
   if (!step) throw new Error("Missing red-on-base proof step");
   const summary = join(root, ".summary");
   const result = spawnSync("bash", ["-eo", "pipefail", "-c", step.replace(
@@ -164,7 +164,7 @@ function runProof(root: string) {
   )], {
     cwd: root, encoding: "utf8",
     env: { ...process.env, PROOF_NODE: process.execPath, PROOF_TSX: import.meta.resolve("tsx"), PROOF_COMMAND: command,
-      GITHUB_STEP_SUMMARY: summary, RUNNER_TEMP: root },
+      GITHUB_STEP_SUMMARY: summary },
   });
   return { status: result.status, stderr: result.stderr, summary: readFileSync(summary, "utf8") };
 }
