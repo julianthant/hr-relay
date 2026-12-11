@@ -21,7 +21,6 @@ export function ActivityView({ data, range, today, onRange, onExport, onRetry, n
   const [exporting, setExporting] = useState<object>();
   const [chosen, setWorkflow] = useState("all");
   const workflow = data.state !== "loaded" || chosen === "all" || data.report.analytics.workflows.some(row => row.id === chosen) ? chosen : "all";
-  /** The report on screen belongs to an earlier period while the chosen one loads: it keeps its own period and opens nothing. */
   const held = data.state === "loaded" && blocked && (data.report.range.from !== range.from || data.report.range.to !== range.to);
   const [exportError, setExportError] = useState<{ report: ActivityViewState; reason: string }>();
   const latest = useRef(data); latest.current = data;
@@ -39,11 +38,11 @@ export function ActivityView({ data, range, today, onRange, onExport, onRetry, n
     {selection && onSelection && data.state === 'loaded' && <ActivityBreadcrumbs report={data.report} selection={selection} onSelection={onSelection} browse={browse} />}
     {!browsing && <AnalyticsToolbar range={range} shown={held ? data.report.range : range} reading={reading} today={today} onRange={onRange}
       workflows={data.state === "loaded" ? data.report.analytics.workflows : []} workflow={workflow} onWorkflow={setWorkflow}
-      exportButton={<span className="flex items-center gap-2"><Button variant="secondary" aria-busy={!!exporting || undefined} disabled={data.state !== "loaded" || pending || blocked || !onExport || !!exporting} icon={exporting ? <span aria-hidden><Spinner /></span> : undefined} onClick={() => void exportCsv()}>Export</Button></span>} />}
+      exportButton={<span className="flex items-center gap-2"><Button variant="secondary" aria-busy={!!exporting || undefined} disabled={data.state !== "loaded" || noRuns(data.report.analytics) || pending || blocked || !onExport || !!exporting} icon={exporting ? <span aria-hidden><Spinner /></span> : undefined} onClick={() => void exportCsv()}>Export</Button></span>} />}
     {exportError?.report === data && <p role="alert" className="m-0 text-body text-ui-danger">{exportError.reason}</p>}
     {notice && data.state === "loaded" && !(browsing && browse?.state === "unavailable") && <p role="status" className="m-0 text-body text-ui-secondary">{notice}</p>}
     <div className="min-w-0" aria-busy={data.state === "loading" || pending || held || undefined}>
-      {data.state === "loaded" ? selection && onSelection ? <ActivityDrilldown report={data.report} selection={selection} onSelection={onSelection} browse={browse} pending={pending} blocked={blocked} onRetry={onRetry} /> : noRuns(data.report.analytics) ? <EmptyState icon={<BarChart3 aria-hidden className="size-6 text-ui-muted" />} title="No runs in this period" description={held ? analyticsPeriodLabel(data.report.range) : "Pick another period to see how your workflows are going."} />
+      {data.state === "loaded" ? selection && onSelection ? <ActivityDrilldown report={data.report} selection={selection} onSelection={onSelection} browse={browse} pending={pending} blocked={blocked} onRetry={onRetry} /> : noRuns(data.report.analytics) ? <EmptyState className="min-h-[60vh]" icon={<BarChart3 aria-hidden className="size-6 text-ui-muted" />} title="No runs in this period" description={held ? analyticsPeriodLabel(data.report.range) : "Pick another period to see how your workflows are going."} />
         : <AnalyticsSections data={data.report.analytics} range={held ? data.report.range : range} workflow={workflow} openRunsLocked={held} onOpenRuns={onSelection && data.report.runs ? (metric, id) => onSelection({ metric, ...(id === undefined ? {} : { workflow: id }), page: 0 }) : undefined} />
         : data.state === "loading" ? <ActivitySkeleton />
         : onRetry ? <FailureNotice sentence="Couldn't load Analytics." action={{ label: "Retry", onClick: onRetry }} />

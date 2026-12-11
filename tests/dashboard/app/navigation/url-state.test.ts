@@ -1,5 +1,5 @@
-import { vi } from "vitest";
 // @vitest-environment jsdom
+import { vi } from "vitest";
 import assert_m0 from 'node:assert/strict';
 import { afterEach as afterEach_m0,beforeEach as beforeEach_m0,describe as describe_m0,it as it_m0 } from 'vitest';
 import { parseRoute as parseRoute_m0,routeToSearch as routeToSearch_m0 } from '../../../../src/dashboard/app/navigation/url-state.js';
@@ -11,8 +11,7 @@ import { routeForCrossDateSearchResult as routeForCrossDateSearchResult_m1,route
 
 import assert_m2 from "node:assert/strict";
 import { describe as describe_m2,it as it_m2 } from "vitest";
-import { parseArchiveBrowse as parseArchiveBrowse_m2 } from "../../../../src/dashboard/app/navigation/archive-route-model.js";
-import { activeTakeover as activeTakeover_m2,parseRoute as parseRoute_m2,routeToSearch as routeToSearch_m2,shellViewOf as shellViewOf_m2,type ActiveTakeover as ActiveTakeover_m2 } from "../../../../src/dashboard/app/navigation/url-state.js";
+import { activeTakeover as activeTakeover_m2,shellViewOf as shellViewOf_m2,type ActiveTakeover as ActiveTakeover_m2 } from "../../../../src/dashboard/app/navigation/url-state.js";
 import { SHELL_VIEWS as SHELL_VIEWS_m2,type ShellViewSelection as ShellViewSelection_m2 } from "../../../../src/dashboard/surfaces/shell/top-bar-model.js";
 
 import assert_m3 from "node:assert/strict";
@@ -22,7 +21,6 @@ activeTakeover as activeTakeover_m3,
 parseRoute as parseRoute_m3,
 routeToSearch as routeToSearch_m3
 } from "../../../../src/dashboard/app/navigation/url-state.js";
-// @vitest-environment jsdom
 import { default as assert_m4,default as assert_m5,default as assert_m6 } from "node:assert/strict";
 import { act as act_m4 } from "react";
 import { type Root as Root_m4 } from "react-dom/client";
@@ -45,7 +43,6 @@ import type { DashboardClient as DashboardClient_m7 } from "../../../../src/dash
 import { DashboardClientProvider as DashboardClientProvider_m7 } from "../../../../src/dashboard/state/client-context.js";
 import { SETTINGS_KEYBOARD_SECTION_ID as SETTINGS_KEYBOARD_SECTION_ID_m7 } from "../../../../src/dashboard/surfaces/settings/settings-model.js";
 import { SettingsPage as SettingsPage_m7 } from "../../../../src/dashboard/surfaces/settings/settings.js";
-// @vitest-environment jsdom
 import assert_m8 from "node:assert/strict";
 import { act as act_m8,createElement as createElement_m8,useRef as useRef_m8,useState as useState_m8 } from "react";
 import { createRoot as createRoot_m8,type Root as Root_m8 } from "react-dom/client";
@@ -158,8 +155,6 @@ describe_m2("the Top Bar switcher's pressed segment", () => {
     ])[]) {
       assert_m2.equal(shellViewOf_m2(takeover), segment, `shellViewOf(${takeover}) pressed the wrong segment`);
       if (segment !== "none") {
-        // The other half: a segment the switcher draws no button for would
-        // press nothing on screen while reading as pressed here.
         assert_m2.ok(
           SHELL_VIEWS_m2.includes(segment),
           `${takeover} names ${segment}, which the switcher draws no button for`,
@@ -169,25 +164,11 @@ describe_m2("the Top Bar switcher's pressed segment", () => {
   });
 });
 
-it_m2("keeps clean Archive routes and marks corrupt, invalid and oversized browsing input", () => {
-  const browse = { filters: { workflow: "separations" }, columns: ["name"], section: 1 };
-  assert_m2.deepEqual(parseArchiveBrowse_m2(JSON.stringify(browse)), browse);
-  const route = { start: false, archive: "index", archiveBrowse: browse };
-  assert_m2.deepEqual(parseRoute_m2(routeToSearch_m2(route)).archiveBrowse, browse);
-  for (const encoded of ["{", JSON.stringify({ unexpected: true }), JSON.stringify({ filters: {}, columns: ["name", "name"] }), " ".repeat(24001)]) {
-    assert_m2.equal(parseArchiveBrowse_m2(encoded), null);
-    const parsed = parseRoute_m2(`?archive=index&archiveBrowse=${encodeURIComponent(encoded)}`);
-    assert_m2.equal(parsed.archiveBrowseInvalid, true);
-    assert_m2.equal(parsed.archiveBrowse, undefined);
-  }
-  assert_m2.throws(() => routeToSearch_m2({ ...route, archiveBrowse: { filters: {}, columns: ["x".repeat(24001)] } }), /Archive browsing state exceeds its route bounds/u);
-});
 }
 
 {
 
 
-/* ── route state ─────────────────────────────────────────────────────────── */
 
 describe_m3("the explorer and catalog route keys", () => {
   it_m3("round-trips both keys through the query string", () => {
@@ -201,37 +182,12 @@ describe_m3("the explorer and catalog route keys", () => {
     );
   });
 
-  it_m3("addresses Archive's real version registry as the Explorer's destination", () => {
-    const route = parseRoute_m3("?archive=&archiveView=versions");
-    assert_m3.equal(route.archive, "");
-    assert_m3.equal(route.archiveView, "versions");
-    assert_m3.equal(activeTakeover_m3(route), "archive");
-    assert_m3.equal(routeToSearch_m3(route), "?archive=&archiveView=versions");
-
-    // A view alone is not a second route. The Archive owns the actual
-    // takeover, and the view only selects a real panel inside that takeover.
-    assert_m3.deepEqual(parseRoute_m3("?archiveView=versions"), { start: false });
-  });
-
-  it_m3("round-trips a complete Archive folder context and drops a half-folder", () => {
-    const route = parseRoute_m3("?archive=&archiveView=runs&archiveDashboard=2.0&archiveWorkflow=person-lookup");
-
-    assert_m3.deepEqual(route, {
-      start: false,
-      archive: "",
-      archiveView: "runs",
-      archiveDashboard: "2.0",
-      archiveWorkflow: "person-lookup",
-    });
-    assert_m3.equal(
-      routeToSearch_m3(route),
-      "?archive=&archiveView=runs&archiveDashboard=2.0&archiveWorkflow=person-lookup",
-    );
-    assert_m3.deepEqual(parseRoute_m3("?archive=&archiveDashboard=2.0"), { start: false, archive: "" });
-    assert_m3.equal(
-      routeToSearch_m3({ start: false, archive: "", archiveDashboard: "2.0" }),
-      "?archive=",
-    );
+  it_m3("does not read the retired ?archive= address", () => {
+    for (const search of ["?archive=", "?archive=index&archiveView=versions", "?archive=&archiveDashboard=2.0&archiveWorkflow=person-lookup&archiveBrowse=%7B"]) {
+      const route = parseRoute_m3(search);
+      assert_m3.deepEqual(route, { start: false });
+      assert_m3.equal(activeTakeover_m3(route), "none");
+    }
   });
 
   it_m3("drops an empty explore value, because a workflow id is never blank", () => {
@@ -247,34 +203,6 @@ describe_m3("the explorer and catalog route keys", () => {
   });
 });
 
-it_m3("round-trips bounded public Archive browsing state and refuses malformed/private extras", () => {
-  const browse = { filters: { search: "Snow 雪", capturedFrom: "2026-08-01T00:00:00.000Z", outcome: "failed" },
-    after: { completedAt: "2026-08-02T00:00:00.000Z", runId: "00000000-0000-4000-8000-000000000081" },
-    columns: ["kept-column", "duplicate-label-context"], section: 3 };
-  const route = parseRoute_m3(`?archive=&archiveDashboard=2.0&archiveWorkflow=person-lookup&archiveBrowse=${encodeURIComponent(JSON.stringify(browse))}`);
-  assert_m3.deepEqual(route.archiveBrowse, browse);
-  assert_m3.deepEqual(parseRoute_m3(routeToSearch_m3(route)), route);
-  for (const invalid of ["{", JSON.stringify({ ...browse, filters: { from: "2026-08-02T00:00:00.000Z", to: "2026-08-01T00:00:00.000Z" } }), JSON.stringify({ ...browse, filters: { outcome: "invented" } }), JSON.stringify({ ...browse, privatePayload: "secret" }),
-    JSON.stringify({ ...browse, filters: { search: "x".repeat(121) } }),
-    JSON.stringify({ ...browse, columns: ["same", "same"] }), JSON.stringify({ ...browse, section: -1 }),
-    JSON.stringify({ ...browse, after: { completedAt: "bad-date", runId: "bad-id" } }), "x".repeat(24001)]) {
-    const rejected = parseRoute_m3(`?archive=&archiveBrowse=${encodeURIComponent(invalid)}`);
-    assert_m3.equal(rejected.archiveBrowse, undefined);
-    assert_m3.equal(rejected.archiveBrowseInvalid, true);
-  }
-  assert_m3.deepEqual(parseRoute_m3(`?archiveBrowse=${encodeURIComponent(JSON.stringify(browse))}`), { start: false });
-});
-
-it_m3("rejects oversized or malformed paired Archive folder route identities with a reset notice", () => {
-  for (const dashboard of ["not-version", "1".repeat(41)]) {
-    const parsed = parseRoute_m3(`?archive=&archiveDashboard=${dashboard}&archiveWorkflow=person-lookup`);
-    assert_m3.equal(parsed.archiveDashboard, undefined);
-    assert_m3.equal(parsed.archiveBrowseInvalid, true);
-  }
-  const parsed = parseRoute_m3(`?archive=&archiveDashboard=1.0&archiveWorkflow=${"x".repeat(161)}`);
-  assert_m3.equal(parsed.archiveWorkflow, undefined);
-  assert_m3.equal(parsed.archiveBrowseInvalid, true);
-});
 }
 
 {
@@ -359,7 +287,7 @@ it_m6("preserves raw invalid identities, refuses future links and accepts leap/e
 });
 
 it_m6("opens today's queue after a start, clearing an older run and takeover", () => {
-  const route = parseRoute_m6("?day=2026-09-28&run=older-run&section=logs&archive=older-run&start=1");
+  const route = parseRoute_m6("?day=2026-09-28&run=older-run&section=logs&start=1");
   const next = routeForStartedRun_m6(route);
   assert_m6.equal(next.day, undefined);
   assert_m6.equal(next.run, undefined);
@@ -379,8 +307,6 @@ describe_m7("the settings route", () => {
     const route = parseRoute_m7("?settings=");
     assert_m7.equal(route.settings, "");
     assert_m7.equal(activeTakeover_m7(route), "settings");
-    // The round trip is the half that makes Back work: `?settings=` has to come
-    // back out of `routeToSearch`, not be dropped as falsy.
     assert_m7.equal(routeToSearch_m7(route), "?settings=");
   });
 
@@ -409,7 +335,6 @@ describe_m7("the settings route", () => {
       catalog: "",
     };
     assert_m7.equal(activeTakeover_m7(layered), "settings");
-    // and the ranking below it is unchanged
     const { settings: _dropped, ...withoutSettings } = layered;
     assert_m7.equal(activeTakeover_m7(withoutSettings), "intake");
   });
@@ -454,8 +379,6 @@ describe_m7("the settings nav renders real navigation, not buttons (unit F4b fin
   }));
 
   it_m7("renders no plain <button> for a nav entry any more", () => {
-    // The defect this replaces: a `button` has no href, so middle-click,
-    // Cmd/Ctrl-click and "open in new tab" all silently did nothing.
     assert_m7.ok(!/<button[^>]*aria-current/u.test(markup), markup);
   });
 });
