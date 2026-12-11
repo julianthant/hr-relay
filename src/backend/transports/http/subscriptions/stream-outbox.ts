@@ -5,15 +5,14 @@ import {
   type DashboardStreamEnvelope,
   type StreamRow,
 } from "../../../../models/dashboard/subscription.js";
-import { DashboardDayWireSchema, type DashboardDayWire } from "../../../../models/dashboard/projection.js";
 import type { ProjectionCursorSchema, RunId } from "../../../../rules/identity/ids.js";
 import { queueRowBasis, type QueuePatchBasis, type RunQueueProjectionChange } from "../../../runs/projections/run-queue-projection.js";
+import { framedSnapshotEnvelope, type FramedDay, type SnapshotEnvelope } from "./stream-snapshot-envelope.js";
 
 const CURSOR_PATTERN = /^pc:([1-9]\d*)$/;
 
 export type ProjectionCursor = z.infer<typeof ProjectionCursorSchema>;
 export type ChangeEnvelope = Extract<DashboardStreamEnvelope, { type: "change" }>;
-type SnapshotEnvelope = Extract<DashboardStreamEnvelope, { type: "snapshot" }>;
 export type RunPanelRow = Extract<StreamRow, { model: "run-panel" }>;
 export type SyncRowModel = Exclude<StreamRow, { model: "run-panel" }>["model"];
 
@@ -21,19 +20,10 @@ export type PublicationEnvelope = Extract<DashboardStreamEnvelope, { type: "noti
 export type UnstampedPublication = Omit<PublicationEnvelope, "day">;
 export type UnstampedChange = Omit<ChangeEnvelope, "after" | "rows">;
 type StatusCandidate = NonNullable<Extract<RunQueueProjectionChange, { kind: "snapshot" }>["statusCandidate"]>;
-export interface FramedDay {
-  readonly cursor: ProjectionCursor;
-  readonly position: number;
-  readonly payloadJson: string;
-  readonly payload: DashboardDayWire | undefined;
-  readonly patchBasis: QueuePatchBasis | undefined;
-  readonly statusPatch: UnstampedChange | undefined;
-  bare?: SnapshotEnvelope;
-}
-
 export interface SnapshotRequest {
   readonly day: string;
   readonly origin: "handoff" | "change";
+  readonly omitMonthCounts?: true;
   recordsDay: boolean;
   statusCandidate: (StatusCandidate & { cursor: ProjectionCursor }) | undefined;
   readonly subscribers: Set<StreamOutbox>;
@@ -102,26 +92,6 @@ function provesStatusPatch(before: QueuePatchBasis, after: QueuePatchBasis, targ
   });
 }
 
-const FRAMED_TEXT = Symbol("dashboard-stream-framed-text");
-
-function framedSnapshotEnvelope(frame: FramedDay, rows: readonly StreamRow[]): SnapshotEnvelope {
-  let payload = frame.payload;
-  const envelope = {
-    type: "snapshot" as const, topic: "dashboard-day" as const, cursor: frame.cursor, position: frame.position,
-    get payload(): DashboardDayWire { return payload ??= DashboardDayWireSchema.parse(JSON.parse(frame.payloadJson)); },
-    rows: [...rows],
-  };
-  const text = `{"type":"snapshot","topic":"dashboard-day","cursor":${JSON.stringify(frame.cursor)},"position":${JSON.stringify(frame.position)},`
-    + `"payload":${frame.payloadJson},"rows":${JSON.stringify(envelope.rows)}}`;
-  Object.defineProperty(envelope, FRAMED_TEXT, { value: text });
-  return Object.freeze(envelope);
-}
-
-export function framedEnvelopeText(envelope: DashboardStreamEnvelope): string | undefined {
-  const text: unknown = Object.getOwnPropertyDescriptor(envelope, FRAMED_TEXT)?.value;
-  return typeof text === "string" ? text : undefined;
-}
-
 interface StreamOutboxDeps {
   readonly maxPending: number;
   readonly currentCursor: () => ProjectionCursor;
@@ -131,6 +101,7 @@ interface StreamOutboxDeps {
 export class StreamOutbox {
   readonly day: string;
   readonly run: RunId | undefined;
+  readonly monthCountRead = new AbortController();
   readonly #deps: StreamOutboxDeps;
   #phase: SubscriberQueue = { state: "open", outbox: [] };
   #handedCursor: ProjectionCursor;
@@ -173,6 +144,7 @@ export class StreamOutbox {
   close(): void {
     const phase = this.#phase;
     this.#phase = { state: "closed" };
+    this.monthCountRead.abort();
     this.#handedSyncRows.clear();
     if (phase.state === "open") {
       this.release(phase.outbox);
@@ -181,6 +153,7 @@ export class StreamOutbox {
   }
 
   reset(envelope: Extract<DashboardStreamEnvelope, { type: "reset-required" }>): void {
+    this.monthCountRead.abort();
     const entries = this.entries;
     if (entries === undefined) return;
     this.release(entries);
@@ -323,6 +296,7 @@ export class StreamOutbox {
   }
 
   #overflow(phase: Extract<SubscriberQueue, { state: "open" }>, outbox: readonly OutboxEntry[]): void {
+    this.monthCountRead.abort();
     this.release(outbox);
     this.#handedSyncRows.clear();
     this.#handedBasis = undefined;

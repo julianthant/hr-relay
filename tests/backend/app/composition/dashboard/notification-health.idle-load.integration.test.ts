@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
@@ -14,9 +14,9 @@ import { AuthorityBackupService, syntheticStateRoot } from "../../../../support/
 
 const { fixture, seedRun } = createNotificationCompositionTestWorld();
 const IDLE_MS = 10 * 60_000;
-const idle = (backups: number) => ({ backupCopies: backups, liveRunLists: 1 });
+const idle = { backupInspections: 0, liveRunLists: 1 };
 
-async function idleReads(backups: number, churn?: "debug" | "mixed"): Promise<ReturnType<typeof idle>> {
+async function idleReads(backups: number, churn?: "debug" | "mixed"): Promise<typeof idle> {
   const f = await fixture();
   try {
     using peer = churn === "mixed" ? new DatabaseSync(f.path) : undefined;
@@ -29,7 +29,8 @@ async function idleReads(backups: number, churn?: "debug" | "mixed"): Promise<Re
       await service.request({ trigger: "schema-migration", requiredGeneration: f.db.getMeta().authorityGeneration });
       f.clock.advanceWall(1_000);
     }
-    const backupCopies = vi.spyOn(backupInspectionWorker, "inspectAuthorityBackupOffThread");
+    expect(readdirSync(directory).filter(file => file.endsWith(".manifest.json"))).toHaveLength(backups);
+    const backupInspections = vi.spyOn(backupInspectionWorker, "inspectAuthorityBackupOffThread");
     const liveRunLists = vi.spyOn(f.reader, "list");
     const faults: Error[] = [];
     const writer = churn === undefined ? undefined : startLogWriter({ statePath: f.path, root: f.root, onFault: error => faults.push(error) });
@@ -62,24 +63,24 @@ async function idleReads(backups: number, churn?: "debug" | "mixed"): Promise<Re
       await observer.stop();
       expect(observer.status().state).toBe("stopped");
       expect(faults).toEqual([]);
-      return { backupCopies: backupCopies.mock.calls.length, liveRunLists: liveRunLists.mock.calls.length };
+      return { backupInspections: backupInspections.mock.calls.length, liveRunLists: liveRunLists.mock.calls.length };
     } finally {
-      backupCopies.mockRestore(); liveRunLists.mockRestore();
+      backupInspections.mockRestore(); liveRunLists.mockRestore();
       await writer?.close();
     }
   } finally { await f.close(); }
 }
 
 describe("dashboard idle load", () => {
-  it.each([1, 4])("samples heartbeats and verifies each of %i backup(s) once over an idle period", async backups => {
-    expect(await idleReads(backups)).toEqual(idle(backups));
+  it.each([1, 4])("samples heartbeats with %i sealed backup(s) and zero inspection workers over an idle period", async backups => {
+    expect(await idleReads(backups)).toEqual(idle);
   });
 
   it("reuses the heartbeat sample across its own event-loop stall lines", async () => {
-    expect(await idleReads(1, "debug")).toEqual(idle(1));
+    expect(await idleReads(1, "debug")).toEqual(idle);
   });
 
   it("refreshes heartbeats after an unrelated peer commit in the same interval as a queued debug batch", async () => {
-    expect(await idleReads(1, "mixed")).toEqual({ backupCopies: 1, liveRunLists: 2 });
+    expect(await idleReads(1, "mixed")).toEqual({ ...idle, liveRunLists: 2 });
   });
 });

@@ -4,7 +4,6 @@ import { DashboardSnapshotOvertakenError } from "../../../runs/commands/refusals
 import { queueRowBasis, type DashboardDayRead, type RunQueueProjection, type RunQueueProjectionChange } from "../../../runs/projections/run-queue-projection.js";
 import {
   cursorNumber,
-  type FramedDay,
   type OutboxEntry,
   type RowRead,
   type RowsOf,
@@ -13,11 +12,12 @@ import {
   type SyncRead,
   type UnstampedChange,
 } from "./stream-outbox.js";
+import type { FramedDay } from "./stream-snapshot-envelope.js";
 
 const SNAPSHOT_ATTEMPTS = 3;
 
 export type SnapshotProjection = Pick<RunQueueProjection,
-  "requestDashboardDay" | "stampDay" | "foldCursor" | "whenFolded" | "recordPublishedDay" | "position" | "takeCursor">;
+  "requestDashboardDay" | "stampDay" | "foldCursor" | "whenFolded" | "recordPublishedDay" | "position" | "takeCursor" | "generation">;
 
 interface SnapshotRows extends Pick<RowsOf, "rows" | "sync"> {
   readonly panelReads: (subscriber: Subscriber) => readonly RowRead[];
@@ -49,8 +49,8 @@ export class StreamSnapshots {
     this.#lastSnapshotChange = 0;
   }
 
-  handoff(subscriber: Subscriber): void {
-    this.#requestSnapshot(subscriber.day, "handoff", [subscriber]);
+  handoff(subscriber: Subscriber, omitMonthCounts?: true): void {
+    this.#requestSnapshot(subscriber.day, "handoff", [subscriber], omitMonthCounts === true ? { omitMonthCounts } : {});
   }
 
   publish(change: Extract<RunQueueProjectionChange, { kind: "snapshot" }>, cursor: number, subscribers: Iterable<Subscriber>): void {
@@ -64,12 +64,13 @@ export class StreamSnapshots {
     }
     for (const [day, owners] of byDay) {
       const candidate = change.statusCandidate;
-      this.#requestSnapshot(day, "change", owners, candidate?.day === day ? { ...candidate, cursor: change.cursor } : undefined);
+      this.#requestSnapshot(day, "change", owners, { statusCandidate: candidate?.day === day ? { ...candidate, cursor: change.cursor } : undefined });
     }
   }
 
-  #requestSnapshot(day: string, origin: SnapshotRequest["origin"], subscribers: readonly Subscriber[], statusCandidate?: SnapshotRequest["statusCandidate"]): void {
-    const request: SnapshotRequest = { day, origin, recordsDay: origin === "change", statusCandidate,
+  #requestSnapshot(day: string, origin: SnapshotRequest["origin"], subscribers: readonly Subscriber[],
+    options: Readonly<{ omitMonthCounts?: true; statusCandidate?: SnapshotRequest["statusCandidate"] }>): void {
+    const request: SnapshotRequest = { day, origin, recordsDay: origin === "change", statusCandidate: undefined, ...options,
       subscribers: new Set(), controller: new AbortController(), attempts: 0 };
     for (const subscriber of subscribers) {
       const entries = subscriber.entries;
@@ -94,7 +95,8 @@ export class StreamSnapshots {
     let read: DashboardDayRead | Promise<DashboardDayRead>;
     try {
       read = this.#projection.requestDashboardDay(request.day, { signal: request.controller.signal,
-        ...(request.origin === "handoff" ? { initialSnapshot: true } : {}) });
+        ...(request.origin === "handoff" ? { initialSnapshot: true } : {}),
+        ...(request.omitMonthCounts === true ? { omitMonthCounts: true } : {}) });
     } catch (error) {
       if (request.origin === "change") {
         this.#snapshotGap(request);
@@ -138,6 +140,9 @@ export class StreamSnapshots {
       const cursor = ProjectionCursorSchema.parse(`pc:${String(baseline)}`);
       const built = read.wire !== undefined && read.wire.snapshotCursor === cursor && read.wire.projectionGeneration === read.generation ? read.wire : undefined;
       const { patchBasis } = read.facts;
+      if (request.omitMonthCounts === true && patchBasis?.counts.monthCounts.length !== 0) {
+        throw new Error("dashboard stream pending snapshot must omit month counts");
+      }
       const candidate = request.statusCandidate;
       let statusPatch: UnstampedChange | undefined;
       if (candidate?.cursor === cursor && patchBasis !== undefined) {
@@ -148,7 +153,9 @@ export class StreamSnapshots {
             target: { runId, rowRevision }, replacement, counts: patchBasis.counts } });
         }
       }
-      frame = { cursor, position, payloadJson: this.#projection.stampDay(request.day, read, baseline), payload: built, patchBasis, statusPatch };
+      frame = { cursor, position, payloadJson: this.#projection.stampDay(request.day, read, baseline), payload: built,
+        patchBasis: request.omitMonthCounts === true ? undefined : patchBasis, statusPatch,
+        ...(request.omitMonthCounts === true ? { monthCountsPending: true } : {}) };
     } catch (error) {
       this.#snapshotFailed(request, error);
       return;
