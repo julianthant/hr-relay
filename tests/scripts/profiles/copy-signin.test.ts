@@ -76,10 +76,16 @@ it("derives the copy sign-in profile and rejects an explicit mismatch", () => {
 });
 
 it.each([
-  "development", "staging", "development --fixture-workspace fixture", "--owned-backend development",
-])("refuses replay mode outside a disposable Development clone (%s)", args => {
-  gitInCheckout(directory, ["init", "-b", args === "staging" ? "staging" : "development"]);
-  expect(() => parseCopySigninLaunch([...args.split(" "), "--skip-queued-restore"], directory)).toThrow("copy-signin-disposable-replay-required");
+  { launch: "branch-selected", branch: "development", args: [] },
+  { launch: "named Development", branch: "development", args: ["development"] },
+  { launch: "named Staging", branch: "staging", args: ["staging"] },
+  { launch: "fixture", branch: "development", args: ["development", "--fixture-workspace", "fixture"] },
+  { launch: "owned backend", branch: "development", args: ["--owned-backend", "development"] },
+])("admits $launch sign-in but refuses queued replay outside a disposable Development clone", ({ branch, args }) => {
+  gitInCheckout(directory, ["init", "-b", branch]);
+  expect(parseCopySigninLaunch(args, directory)).toMatchObject({ profile: branch, skipQueuedRestore: false });
+  expect(() => parseCopySigninLaunch([...args, "--skip-queued-restore"], directory))
+    .toThrow(/^copy-signin-disposable-replay-required$/u);
 });
 
 it("refuses a fixture under any live profile root even when the temporary root resolves there", () => {
