@@ -279,6 +279,13 @@ Hotfix and manual releases also select native work. Production accepts `staging`
 native suites. Machine-readable docs count as configuration. Release authorization belongs to the
 root check rules. Protected branch pushes do not repeat CI, except that a push to `development` runs every eligible affected test of its first-parent merge delta.
 
+The [red-on-base planner](../../scripts/test/red-on-base.ts) reads two committed trees with
+`node --import tsx scripts/test/red-on-base.ts <base> <head>`. Its JSON lists new or changed
+`it` and `test` declarations by file, using the title template for `it.each`. It reports
+native and serial exclusions by list name, with `SERIAL_STORAGE_FILES` taking precedence
+on overlap. Invalid refs, syntax errors and changed cases without a literal title fail
+planning. The command emits the plan without running any tests.
+
 All three event entries use per-PR/manual-branch workflow concurrency with cancellation enabled;
 Development metadata runs in a separate group from fast checks, so edits do not cancel fast checks. New pushes supersede older runs for the
 same key. Development has no shared admission lane. Staging admits one complete reusable call

@@ -1,0 +1,137 @@
+import { execFileSync } from "node:child_process";
+import ts from "typescript";
+import { NATIVE_FILES, SERIAL_FILES, SERIAL_STORAGE_FILES } from "./ci-files.js";
+import { isDirectExecution } from "./scope-files.js";
+
+const testFile = /^tests\/.*\.test\.tsx?$/u;
+const exclusions = [
+  ["SERIAL_STORAGE_FILES", SERIAL_STORAGE_FILES],
+  ["NATIVE_FILES", NATIVE_FILES],
+  ["SERIAL_FILES", SERIAL_FILES],
+] as const;
+const caseModifiers = new Set(["concurrent", "fails", "only", "sequential", "skip", "todo"]);
+const caseFactories = new Set(["each", "extend", "for", "runIf", "skipIf"]);
+
+type ExclusionReason = (typeof exclusions)[number][0];
+type RedOnBasePlan = {
+  run: { file: string; cases: string[] }[];
+  excluded: { file: string; reason: ExclusionReason }[];
+};
+type TestCase = { title: string | undefined; syntax: string };
+type CaseSyntax = [ts.SyntaxKind, string | CaseSyntax[]];
+type Git = (...args: string[]) => string;
+
+class RedOnBaseRefError extends Error {
+  override name = "RedOnBaseRefError";
+}
+
+class RedOnBaseParseError extends Error {
+  override name = "RedOnBaseParseError";
+}
+
+function resolveCommit(git: Git, ref: string): string {
+  try {
+    return git("rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`).trim();
+  } catch (cause) {
+    throw new RedOnBaseRefError(`Cannot resolve commit ref ${JSON.stringify(ref)}`, { cause });
+  }
+}
+
+function readSource(file: string, text: string): ts.SourceFile {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const options = { noLib: true, noResolve: true, types: [], jsx: ts.JsxEmit.Preserve };
+  const program = ts.createProgram([file], options, {
+    ...ts.createCompilerHost(options),
+    getSourceFile: name => name === file ? source : undefined,
+  });
+  const error = program.getSyntacticDiagnostics(source)[0];
+  if (error) throw new RedOnBaseParseError(`${file}: ${ts.flattenDiagnosticMessageText(error.messageText, "\n")}`);
+  return source;
+}
+
+function isTestCallee(expression: ts.Expression): boolean {
+  if (ts.isIdentifier(expression)) return expression.text === "it" || expression.text === "test";
+  if (ts.isPropertyAccessExpression(expression)) {
+    return caseModifiers.has(expression.name.text) && isTestCallee(expression.expression);
+  }
+  const factory = ts.isCallExpression(expression) ? expression.expression
+    : ts.isTaggedTemplateExpression(expression) ? expression.tag : undefined;
+  return factory !== undefined && ts.isPropertyAccessExpression(factory)
+    && caseFactories.has(factory.name.text) && isTestCallee(factory.expression);
+}
+
+function caseSyntax(node: ts.Node, source: ts.SourceFile): CaseSyntax {
+  if (ts.isStringLiteralLike(node)) return [node.kind, node.text];
+  const children = node.getChildren(source).filter(child => !ts.isJSDoc(child));
+  return [node.kind, children.length > 0
+    ? children.map(child => caseSyntax(child, source))
+    : node.getText(source)];
+}
+
+function readCases(file: string, text: string): TestCase[] {
+  const source = readSource(file, text);
+  const cases: TestCase[] = [];
+  function visit(node: ts.Node): void {
+    if (ts.isCallExpression(node) && isTestCallee(node.expression)) {
+      const title = node.arguments[0];
+      cases.push({
+        title: title && ts.isStringLiteralLike(title) ? title.text : undefined,
+        syntax: JSON.stringify(caseSyntax(node, source)),
+      });
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return cases;
+}
+
+function changedCases(file: string, before: TestCase[], after: TestCase[]): string[] {
+  const remaining = new Map<string, number>();
+  for (const { syntax } of before) remaining.set(syntax, (remaining.get(syntax) ?? 0) + 1);
+  const changed: string[] = [];
+  for (const { title, syntax } of after) {
+    const count = remaining.get(syntax) ?? 0;
+    if (count > 0) {
+      remaining.set(syntax, count - 1);
+    } else {
+      if (title === undefined) throw new RedOnBaseParseError(`${file}: changed test case needs a string literal title`);
+      changed.push(title);
+    }
+  }
+  return changed;
+}
+
+function changedPaths(git: Git, base: string, head: string): { file: string; previous: string | undefined }[] {
+  const fields = git("diff", "--no-ext-diff", "--no-textconv", "--find-renames", "--diff-filter=AMR",
+    "--name-status", "-z", base, head, "--").split("\0");
+  const files: { file: string; previous: string | undefined }[] = [];
+  for (let index = 0; index < fields.length - 1;) {
+    const status = fields[index++];
+    const from = fields[index++];
+    const file = status.startsWith("R") ? fields[index++] : from;
+    if (testFile.test(file)) files.push({ file, previous: status === "A" || !testFile.test(from) ? undefined : from });
+  }
+  return files.sort((left, right) => left.file.localeCompare(right.file, "en"));
+}
+
+export function planRedOnBase(root: string, base: string, head: string): RedOnBasePlan {
+  const git: Git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+  const before = resolveCommit(git, base);
+  const after = resolveCommit(git, head);
+  const plan: RedOnBasePlan = { run: [], excluded: [] };
+  for (const { file, previous } of changedPaths(git, before, after)) {
+    const prior = previous === undefined ? [] : readCases(previous, git("show", `${before}:${previous}`));
+    const cases = changedCases(file, prior, readCases(file, git("show", `${after}:${file}`)));
+    if (cases.length === 0) continue;
+    const reason = exclusions.find(([, files]) => files.includes(file))?.[0];
+    if (reason === undefined) plan.run.push({ file, cases });
+    else plan.excluded.push({ file, reason });
+  }
+  return plan;
+}
+
+if (isDirectExecution(import.meta.url)) {
+  const [base, head, ...extra] = process.argv.slice(2);
+  if (!base || !head || extra.length > 0) throw new Error("Usage: red-on-base <base-ref> <head-ref>");
+  process.stdout.write(JSON.stringify(planRedOnBase(process.cwd(), base, head)) + "\n");
+}
