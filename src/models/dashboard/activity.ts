@@ -1,4 +1,3 @@
-/** The Activity report wire: a rendering of the ONE run/queue projection over a date range, not a second counting path. */
 import { RunOutcomeSchema } from "../run/lifecycle-vocabulary.js";
 import { z } from "zod";
 import {
@@ -23,13 +22,10 @@ export { ActivityPopulationBrowseSchema } from "./activity-browse.js";
 
 export { ACTIVITY_VOLUME_MAX_YEAR_BUCKETS, ACTIVITY_VOLUME_WEEK_STARTS_ON, ActivityVolumeInstantSchema } from "../../rules/activity/activity-volume.js";
 
-/** How many exemplar run ids an aggregate row may carry; one bound for every sample on this wire, because two caps would be two promises. */
 export const ACTIVITY_SAMPLE_LIMIT = 5;
 
-/** The durable terminal outcomes ref workflow-model closes over. */
 export const ActivityOutcomeSchema = z.enum([...RunOutcomeSchema.options, "partial"]);
 
-/** Lower median of terminal durations. Absent uses the same sentence as `durations.medianMs`. */
 export const ACTIVITY_MEDIAN_ABSENT_REASON = "no terminal run in range carries both a start and an end instant";
 
 export const ActivityOutcomeSplitSchema = z.strictObject({
@@ -52,7 +48,6 @@ export const ActivityMedianDurationSchema = z.strictObject({
 });
 export type ActivityMedianDuration = z.infer<typeof ActivityMedianDurationSchema>;
 
-/** The step a run failed at. `nodeId` is only the key; `title` is the Logs panel step title. */
 export const ActivityFailureStepSchema = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("known"),
@@ -87,19 +82,16 @@ export type ActivityDayTotal = z.infer<typeof ActivityDayTotalSchema>;
 
 const CategoryIdSchema = z.string().regex(/^[a-z][a-z0-9-]*$/);
 
-/** A run whose workflow is no longer registered still happened and still counts: the report says the label and category are unavailable, rather than inventing a title. */
 export const ActivityWorkflowRegistrationSchema = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("registered"),
     label: z.string().min(1),
-        /* The workflow's SHORT CODE — the table's leading token; it sits INSIDE the registered arm because the code is resolved by the same registry lookup as the label. */
     code: WorkflowCodeSchema,
     categoryId: CategoryIdSchema,
   }),
   z.strictObject({ state: z.literal("unregistered"), reason: z.string().min(1) }),
 ]);
 
-/** The `done` runs, split by what their evidence receipt says, from the same source the queue row's `△ N` chip reads, so the table and the chip cannot disagree. */
 export const ActivityCompletionSchema = z.strictObject({
   readBack: z.number().int().nonnegative(),
   warnings: z.number().int().nonnegative(),
@@ -107,7 +99,6 @@ export const ActivityCompletionSchema = z.strictObject({
 });
 export type ActivityCompletion = z.infer<typeof ActivityCompletionSchema>;
 
-/** How many distinct people the range's runs touched, when authority can prove the axis without exporting an identifier; `present` carries only a COUNT. */
 export const ActivityPeopleTotalSchema = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("present"),
@@ -138,7 +129,6 @@ export const ActivityPeopleTotalSchema = z.discriminatedUnion("state", [
 ]);
 export type ActivityPeopleTotal = z.infer<typeof ActivityPeopleTotalSchema>;
 
-/** Arithmetic mean over measured successful root runs, with explicit measurement coverage. */
 export const ActivityTypicalTimeSchema = z.strictObject({
   measure: z.literal("successful-root-run-mean"),
   measuredRuns: z.number().int().nonnegative(),
@@ -152,7 +142,6 @@ export const ActivityTypicalTimeSchema = z.strictObject({
     context.addIssue({ code: "custom", path: ["meanMs"], message: "a successful-root mean requires measured runs" });
 });
 
-/** One workflow's status cross-tab, outcome split, failure steps, and timing. */
 export const ActivityWorkflowTotalSchema = z.strictObject({
   workflowId: WorkflowIdSchema,
   registration: ActivityWorkflowRegistrationSchema,
@@ -161,14 +150,12 @@ export const ActivityWorkflowTotalSchema = z.strictObject({
   failed: z.number().int().nonnegative(),
   needsAttention: z.number().int().nonnegative(),
   typicalTime: ActivityTypicalTimeSchema,
-  /** Median duration of this workflow's measured terminal runs in the selected period. */
   typicalMedian: ActivityMedianDurationSchema,
   outcomes: ActivityOutcomeSplitSchema,
   days: z.array(ActivityDayTotalSchema),
   failedAt: z.array(ActivityFailureStepSchema),
   cancelled: z.number().int().nonnegative(),
   partial: z.number().int().nonnegative(),
-  /** every non-terminal status — what this workflow still has open in range */
   open: z.number().int().nonnegative(),
 }).superRefine((workflow, context) => {
   if (workflow.needsAttention !== workflow.failed)
@@ -218,7 +205,6 @@ export const ActivityCategoryTotalSchema = z.strictObject({
   runs: z.number().int().nonnegative(),
 });
 
-/** One status bucket, with the exemplar runs behind an OPEN one; it carries run IDS and no display names on purpose. */
 export const ActivityStatusTotalSchema = z.strictObject({
   status: QueueStatusSchema,
   runs: z.number().int().nonnegative(),
@@ -246,7 +232,6 @@ export const ActivityOutcomeTotalSchema = z.strictObject({
   runs: z.number().int().nonnegative(),
 });
 
-/** Failures grouped by workflow and recorded code, with the catalog operator sentence. */
 export const ActivityFailureTotalSchema = z.strictObject({
   code: ErrorCodeSchema,
   sentence: z.string().min(1),
@@ -257,7 +242,6 @@ export const ActivityFailureTotalSchema = z.strictObject({
   sample: z.array(RunIdSchema).max(ACTIVITY_SAMPLE_LIMIT),
 });
 
-/** Duration statistics over exactly the runs that HAVE a duration; every quantile is present-or-absent with a reason, never a zero that reads as "instant". */
 export const ActivityDurationsSchema = z.strictObject({
   measuredRuns: z.number().int().nonnegative(),
   unmeasuredRuns: z.number().int().nonnegative(),
@@ -272,7 +256,6 @@ export const ActivityDurationsSchema = z.strictObject({
   totalMs: z.number().int().nonnegative(),
 });
 
-/** ONE system's row of the write-ledger block — what was actually FILED; `entries` partitions into `prod` + `test` and the refinement refuses any other reading. */
 export const ActivityLedgerSystemTotalSchema = z.strictObject({
   system: BrowserSystemIdSchema,
   entries: z.number().int().positive(),
@@ -290,9 +273,7 @@ export const ActivityLedgerSystemTotalSchema = z.strictObject({
 });
 export type ActivityLedgerSystemTotal = z.infer<typeof ActivityLedgerSystemTotalSchema>;
 
-/** Confirmed operations use retained evidence and may outlive the run/queue projection. */
 export const ActivityLedgerBlockSchema = z.strictObject({
-  /** highest entry count first; ties by system id, so the order is total */
   systems: z.array(ActivityLedgerSystemTotalSchema),
 });
 export type ActivityLedgerBlock = z.infer<typeof ActivityLedgerBlockSchema>;
@@ -374,19 +355,14 @@ export const ActivityReportWireSchema = z.strictObject({
   to: z.iso.date(),
   generatedAt: IsoInstantSchema,
   ...ActivityAssistantUsageSchema.shape,
-    /* Top-level runs in range — delegated members are contained in their operation exactly as they are in the Queue Panel, applied once, in the projection. */
   totalRuns: z.number().int().nonnegative(),
   terminalRuns: z.number().int().nonnegative(),
   inFlightRuns: z.number().int().nonnegative(),
   people: ActivityPeopleTotalSchema,
-    /* The whole-report split of the `done` status, summed in the same pass, so the headline tile and the per-workflow table read ONE number. */
   completion: ActivityCompletionSchema,
-  /** Done, failed, and attention for the selected period. Cancelled and still-open runs stay outside it. */
   outcomeSplit: ActivityOutcomeSplitSchema,
-  /** Median duration of every measured terminal run in the selected period. Same samples as `durations.medianMs`. */
   typicalMedian: ActivityMedianDurationSchema,
   days: z.array(ActivityDayTotalSchema),
-  /** New summary-backed report series; absent only on legacy in-memory projection compatibility paths. */
   volume: ActivityVolumeSchema.optional(),
   workflows: z.array(ActivityWorkflowTotalSchema),
   categories: z.array(ActivityCategoryTotalSchema),
@@ -394,7 +370,6 @@ export const ActivityReportWireSchema = z.strictObject({
   outcomes: z.array(ActivityOutcomeTotalSchema),
   failures: z.array(ActivityFailureTotalSchema),
   durations: ActivityDurationsSchema,
-    /* The one block that is NOT this projection's; nothing reconciles it against a run total, on purpose. */
   ledger: ActivityLedgerBlockSchema,
 }).superRefine((report, context) => {
   if (report.from > report.to) {
@@ -437,7 +412,6 @@ export const ActivityReportWireSchema = z.strictObject({
     .reduce((total, entry) => total + entry.runs, 0);
   const statusRuns = (status: z.infer<typeof QueueStatusSchema>): number =>
     report.statuses.find((entry) => entry.status === status)?.runs ?? 0;
-  // Queue uses "blocked" for both parked writes and terminal interruptions.
   const interruptedRuns = report.outcomes
     .filter((entry) => entry.outcome === "interrupted")
     .reduce((total, entry) => total + entry.runs, 0);
@@ -448,11 +422,11 @@ export const ActivityReportWireSchema = z.strictObject({
       message: "terminal and in-flight runs must partition the range's runs",
     });
   }
-  if (interruptedRuns > statusRuns("blocked")) {
-    context.addIssue({ code: "custom", path: ["outcomes"], message: "interrupted runs must have blocked status" });
+  if (interruptedRuns !== statusRuns("interrupted")) {
+    context.addIssue({ code: "custom", path: ["outcomes"], message: "interrupted runs must have interrupted status" });
   }
-  if (report.inFlightRuns !== openStatusRuns - interruptedRuns) {
-    context.addIssue({ code: "custom", path: ["inFlightRuns"], message: "in-flight runs must match open status totals after excluding interruptions" });
+  if (report.inFlightRuns !== openStatusRuns) {
+    context.addIssue({ code: "custom", path: ["inFlightRuns"], message: "in-flight runs must match open status totals" });
   }
   if (report.durations.measuredRuns + report.durations.unmeasuredRuns !== report.terminalRuns) {
     context.addIssue({
@@ -462,7 +436,6 @@ export const ActivityReportWireSchema = z.strictObject({
     });
   }
 
-    /* The workflow rows are a CROSS-TAB of two axes this payload also reports on their own, so every disagreement below is refused rather than reconciled. */
   const completed = (completion: ActivityCompletion): number =>
     completion.readBack + completion.warnings + completion.warningsUnknown;
 
@@ -504,7 +477,7 @@ export const ActivityReportWireSchema = z.strictObject({
     ["failed", statusRuns("failed"), "the failed status total"],
     ["cancelled", statusRuns("cancelled"), "the cancelled status total"],
     ["partial", statusRuns("partial"), "the partial status total"],
-    ["open", openStatusRuns, "the non-terminal status totals"],
+    ["open", openStatusRuns + statusRuns("interrupted"), "the non-terminal and interrupted status totals"],
   ];
   for (const [key, expected, what] of crossTab) {
     if (rowTotals[key] !== expected) {
@@ -516,7 +489,6 @@ export const ActivityReportWireSchema = z.strictObject({
     }
   }
 
-    /* The category axis is the workflow axis grouped by the registry fact on each registered row; every workflow row lands in exactly one registered category or in the one unregistered arm. */
   const categoryTotals = new Map<string, number>();
   for (const entry of report.categories) {
     const key = entry.category.state === "registered" ? entry.category.categoryId : "@unregistered";

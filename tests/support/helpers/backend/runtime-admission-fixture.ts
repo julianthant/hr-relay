@@ -43,7 +43,7 @@ export function createRuntimeAdmissionFixture() {
 export function assertBlockedRefusal(result: unknown, runId: string): void {
   assert.ok(typeof result === "object" && result !== null && "summary" in result && typeof result.summary === "string", JSON.stringify(result));
   const { summary, ...refusal } = result;
-  assert.deepEqual(refusal, { state: "preflight-refused", code: "PREFLIGHT_BLOCKED", runId });
+  assert.deepEqual(refusal, { state: "preflight-refused", code: "PREFLIGHT_BLOCKED", runId, reason: "blocked" });
   assert.match(summary, /^[a-z0-9-]+(?:\.[a-z0-9-]+)+: \S/u);
 }
 

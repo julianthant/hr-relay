@@ -1,6 +1,10 @@
 import { taskSpanPath } from "../../src/backend/logs/span-emitter.js";
 import { SpanEventWireSchema, type SpanEventWire } from "../../src/models/events/types.js";
 import { RunRecordSchema, type RunRecord } from "../../src/models/run/record.js";
+import { CompareReferenceFields, referenceComparisonForGate } from "../../src/models/processing/workbooks/reference-fields.js";
+import { deriveSchemaHash } from "../../src/models/validation/schema-bound-value.js";
+import { RunCheckpointRecordSchema } from "../../src/models/workflow/checkpoint.js";
+import { taskImplFingerprint } from "../../src/workflow-kit/fingerprints.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../src/workflow-kit/workflow.js";
 import type { planCopySeed } from "../profiles/seed-copy.js";
 
@@ -15,9 +19,10 @@ export const demoPeople = [
   ["Synthetic Terry", "00000008", "terry.synthetic@example.test"],
   ["Synthetic Ivy", "00000009", "ivy.synthetic@example.test"],
   ["Synthetic Max", "00000010", "max.synthetic@example.test"],
+  ["Synthetic Quinn", "00000011", "quinn.synthetic@example.test"],
 ] as const;
 
-const personByState = ["succeeded", "waiting", "cancelled", "queued", "running", "cancelling", "needs-duo", "paused", "failed", "needs-review"];
+const personByState = ["succeeded", "waiting", "cancelled", "queued", "running", "cancelling", "needs-duo", "paused", "failed", "needs-review", "interrupted"];
 
 function demoPerson(state: string) {
   const [name, eid, email] = demoPeople[Math.max(0, personByState.indexOf(state))];
@@ -62,7 +67,7 @@ function observedBy(run: RunRecord, workflow: AnyWorkflowDescriptor, ended: Task
 
 export function demoPlan(plan: ReturnType<typeof planCopySeed>): ReturnType<typeof planCopySeed> {
   const runs = plan.runs.map(row => {
-    const person = demoPerson(row.state);
+    const person = demoPerson(row.run.lifecycle.state === "terminal" && row.run.lifecycle.outcome === "interrupted" ? "interrupted" : row.state);
     const values = demoValues(person);
     const title = person.name;
     const events = row.events.flatMap((event): SpanEventWire[] => {
@@ -77,9 +82,28 @@ export function demoPlan(plan: ReturnType<typeof planCopySeed>): ReturnType<type
 
 type SeedRun = ReturnType<typeof planCopySeed>["runs"][number];
 
-function previewRun(row: SeedRun): SeedRun {
+function caseyReferenceCheckpoint(run: RunRecord) {
+  if (run.lifecycle.state !== "parked-gate") throw new Error("preview-casey-reference-gate-missing");
+  const nodeId = referenceComparisonForGate(run.lifecycle.gateId);
+  if (nodeId === undefined) throw new Error("preview-casey-reference-comparison-missing");
+  const { runId, itemId, workflow, attempt, descriptorVersion, contractFingerprint } = run.envelope;
+  const value = CompareReferenceFields.output.parse({ captured: null, matches: [], review: true, mismatches: [{
+    source: "Sample reference roster", sheet: "Spring 2026", row: 14,
+    field: "fullName", expected: "Synthetic Case", actual: demoPersonName("waiting"),
+  }] });
+  return RunCheckpointRecordSchema.parse({ runId, itemId, workflowId: workflow, nodeId, attempt,
+    claimGeneration: run.claimGeneration, descriptorVersion, contractFingerprint, provenance: [],
+    implFingerprint: taskImplFingerprint(CompareReferenceFields), writtenAt: run.lifecycle.parkedAt,
+    output: { schemaHash: deriveSchemaHash(CompareReferenceFields.output, "output"), value },
+  });
+}
+
+function previewRun(row: SeedRun) {
   const writeFree = row.write === undefined && !descriptorRuntimeNodes(row.workflow).some(node => node.kind === "transaction");
   const run = RunRecordSchema.parse({ ...row.run, envelope: { ...row.run.envelope, browserMode: "headless", ...(writeFree ? { dryRun: false } : {}) } });
+  if ("live" in row && row.workflow.id === "person-lookup" && row.state === "waiting") {
+    return { ...row, run, checkpoints: [caseyReferenceCheckpoint(run)] };
+  }
   return { ...row, run };
 }
 

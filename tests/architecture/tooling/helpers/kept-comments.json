@@ -7,6 +7,7 @@
   { "path": "tests/dashboard/surfaces/run-start/run-start.integration.test.ts", "text": "// @vitest-environment jsdom" },
   { "path": "tests/dashboard/surfaces/run-start/run-start.source-failure.test.ts", "text": "// @vitest-environment jsdom" },
   { "path": "tests/dashboard/state/review-wiring-adapter.test.ts", "text": "// @vitest-environment jsdom" },
+  { "path": "tests/dashboard/surfaces/run-detail/logs/log-decision.served-fields.test.ts", "text": "// @vitest-environment jsdom" },
   { "path": "tests/dashboard/surfaces/run-detail/review/review-progressive.test.ts", "text": "// @vitest-environment jsdom" },
   { "path": "tests/dashboard/app/dashboard-app.pause.test.ts", "text": "// @vitest-environment jsdom" },
   { "path": "tests/dashboard/state/application-lifecycle-model.test.ts", "text": "// @vitest-environment jsdom" },

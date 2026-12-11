@@ -27,14 +27,10 @@ async function cleanup(owner: typeof world) {
   finally { await owner.cleanup(); }
 }
 afterEach(() => cleanup(world));
-/** A person child's result; only the identity UCPath found is read here. */
 const ChildResultSchema = z.looseObject({ identity: I9IdentitySchema });
-/** A name no fixture carries, so finding it anywhere in a run proves a row value leaked. */
 const ROW_ONLY_NAME = "Zebedee Quillfeather";
-/** Holds both people; Blair's row carries another name. */
 const ROSTER = { name: "Fall roster", sheet: "Hires", fields: ["eid", "fullName", "dob"],
   rows: [["10000001", "Avery Example", "2001-02-03"], ["10000002", ROW_ONLY_NAME, "2001-02-03"]] };
-/** Holds Avery only and has no name column. */
 const BADGES = { name: "Badge list", sheet: "Issued", fields: ["eid"], rows: [["10000001"]] };
 
 async function fixture(options: Parameters<typeof world.fixture>[0] = {}, owner = world) {
@@ -61,15 +57,13 @@ async function fixture(options: Parameters<typeof world.fixture>[0] = {}, owner 
   const checkLines = (run: RunRecord) => referenceCheckLines(events(run));
   const nodeSpans = (run: RunRecord, nodeId: string) => events(run).flatMap(event => event.payload.kind === "span" && event.payload.event.t === "span.ended"
     && event.payload.event.spanPath.includes(`/${nodeId}#`) ? [[event.payload.event.outcome, "notRunReason" in event.payload.event ? event.payload.event.notRunReason : undefined]] : []);
-  /** Each person child's check lines, keyed by the Employee ID UCPath found. */
   const linesByPerson = () => Object.fromEntries(people().map(child => {
     const { identity } = ChildResultSchema.parse(f.database.authority.runResults.get(child.envelope.runId)?.result.value);
     assert.ok(identity.status === "found", JSON.stringify(identity));
     return [identity.eid, checkLines(child)] as const;
   }));
-  /** Results workbooks the run saved to the library. */
   const savedResults = () => f.database.authority.workbooks.list().filter(workbook => workbook.libraryId.startsWith("workflow:")).length;
-  const cardContext = async (run: RunRecord) => {
+  const card = async (run: RunRecord) => {
     const { stateRoot } = f.admission;
     const reader = testRunService(f.database, f.clock);
     const descriptors = { resolve: (id: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor };
@@ -79,9 +73,9 @@ async function fixture(options: Parameters<typeof world.fixture>[0] = {}, owner 
     const { gate } = await readRunDetail(createOperatorRunDetail({ database: f.database, timeline, stateRoot, projection, runReader: reader,
       canonical: { database: f.database, reader, descriptors } }), run.envelope.runId, new AbortController().signal);
     assert.ok(gate.state === "open" && gate.decision !== undefined);
-    return gate.decision.context;
+    return gate.decision;
   };
-  return { ...f, execute, approvePdf, checkPeople, runToEnd, people, events, checkLines, nodeSpans, linesByPerson, savedResults, cardContext };
+  return { ...f, execute, approvePdf, checkPeople, runToEnd, people, events, checkLines, nodeSpans, linesByPerson, savedResults, card };
 }
 
 describe("I-9 Check reference spreadsheet check", () => {
@@ -122,7 +116,12 @@ describe("I-9 Check reference spreadsheet check", () => {
       const parked = f.people().find(child => child.lifecycle.state === "parked-gate");
       assert.ok(parked?.lifecycle.state === "parked-gate");
       assert.equal(parked.lifecycle.gateId, "reference-field-review-reference-person-lookup");
-      assert.equal(await f.cardContext(parked), `Hires, row 3 · Legal name: spreadsheet “${ROW_ONLY_NAME}”, workflow “Example, Blair”`);
+      const { title, context, strip } = await f.card(parked);
+      assert.deepEqual(
+        { title, context, strip },
+        { title: "Legal name differs from the spreadsheet", context: "Fall roster › Hires, row 3",
+          strip: { label: "Legal name", value: "Example, Blair", outcome: `Spreadsheet: ${ROW_ONLY_NAME}` } },
+      );
       const lookups = f.database.authority.runs.listChildren(parked.envelope.runId);
       assert.equal(lookups.length, 1);
       assert.equal(lookups[0]?.envelope.workflow, "person-lookup");
@@ -163,7 +162,12 @@ describe("I-9 Check reference spreadsheet check", () => {
     const parked = f.people().find(child => child.lifecycle.state === "parked-gate");
     assert.ok(parked?.lifecycle.state === "parked-gate");
     assert.equal(parked.lifecycle.gateId, "reference-field-review-retention-row");
-    assert.equal(await f.cardContext(parked), "Hires, row 3 · Separation Date: spreadsheet “2024-01-02”, workflow “2024-01-01”");
+    const { title, context, strip } = await f.card(parked);
+    assert.deepEqual(
+      { title, context, strip },
+      { title: "Separation Date differs from the spreadsheet", context: "Fall roster › Hires, row 3",
+        strip: { label: "Separation Date", value: "2024-01-01", outcome: "Spreadsheet: 2024-01-02" } },
+    );
     assert.deepEqual(f.checkLines(parked), ["Hires, row 3: Date of Birth matches", "Hires, row 3: Employee ID matches", "Hires, row 3: Separation Date differs"]);
     assert.deepEqual(f.fieldReads.filter(read => read.runId === parked.envelope.runId), [{ runId: parked.envelope.runId, key: "10000002" }]);
     assert.equal(f.savedResults(), 0);

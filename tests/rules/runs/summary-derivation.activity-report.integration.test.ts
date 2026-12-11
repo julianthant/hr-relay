@@ -410,9 +410,9 @@ describe("the Activity report", () => {
     ]);
 
     assert.deepEqual(report.statuses, [
-      { status: "blocked", runs: 1, sample: [uuidOf(7)] },
       { status: "done", runs: 1, sample: [] },
       { status: "failed", runs: 3, sample: [] },
+      { status: "interrupted", runs: 1, sample: [] },
       { status: "queued", runs: 2, sample: [uuidOf(3), uuidOf(9)] },
       { status: "running", runs: 1, sample: [uuidOf(8)] },
     ]);
@@ -463,13 +463,13 @@ describe("the Activity report", () => {
     const report = w.projection.buildActivityReportWire(D0, D2);
 
 
-    assert.equal(report.durations.measuredRuns, 4);
-    assert.equal(report.durations.unmeasuredRuns, 1);
+    assert.equal(report.durations.measuredRuns, 5);
+    assert.equal(report.durations.unmeasuredRuns, 0);
     assert.equal(report.durations.measuredRuns + report.durations.unmeasuredRuns, report.terminalRuns);
 
-    assert.deepEqual(report.durations.medianMs, { state: "present", value: 10_000 });
+    assert.deepEqual(report.durations.medianMs, { state: "present", value: 20_000 });
     assert.deepEqual(report.durations.longestMs, { state: "present", value: 60_000, runId: uuidOf(4) });
-    assert.equal(report.durations.totalMs, 95_000);
+    assert.equal(report.durations.totalMs, 125_000);
   });
 
   it("names the absence rather than reporting a zero when nothing in range is measurable", async () => {
@@ -549,7 +549,7 @@ describe("the Activity report", () => {
       [
         "a row column that outruns its whole-report total",
         { ...report, workflows: report.workflows.map((row, index) => (index === 0 ? { ...row, open: 2, runs: 2 } : row)) },
-        /workflow rows sum to 5 open but the non-terminal status totals says 4/,
+        /workflow rows sum to 5 open but the non-terminal and interrupted status totals says 4/,
       ],
       [
         "a completion split that does not cover the done runs",
@@ -635,8 +635,8 @@ describe("the Activity report inherits the day's exclusions rather than re-decid
     assert.equal(after.totalRuns, 7);
     assert.equal(after.terminalRuns, 4);
     assert.deepEqual({ day: after.days[0]?.day, runs: after.days[0]?.runs }, { day: D0, runs: 2 });
-    assert.equal(after.durations.measuredRuns, 3);
-    assert.equal(after.durations.totalMs, 90_000);
+    assert.equal(after.durations.measuredRuns, 4);
+    assert.equal(after.durations.totalMs, 120_000);
     assert.equal(w.projection.buildDashboardDayWire(D0).queueSurfaces.length, 2);
   });
 

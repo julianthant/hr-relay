@@ -120,7 +120,8 @@ Logs read the timeline independently.
 
 The Queue displays selected workflow/day rows with title, status, outcome/warnings, timing,
 identity disclosure, and available actions. The focus toolbar sorts and filters the same row
-population. Focus mode and expanded wells are view coordinates; the queue has no bulk selection.
+population. In Options, the Status menu lists Interrupted under Finished with its own count.
+Focus mode and expanded wells are view coordinates; the queue has no bulk selection.
 Confirmed person titles read `Last, First · EID #`, including operation members. The title resolver
 joins only a declared same-checkpoint identity or verified same-run result fields; unresolved searches
 keep their known input title. Operator names remain separate from the system subject.
@@ -191,7 +192,8 @@ keeps its page-count Reading line while OCR reads pages. Once OCR offers its rev
 OCR's record lines, which open that review. After OCR
 releases its approved result, the parent exposes its record lines in source order within the existing
 status tiers. The native approved snapshot and member binding determine Saving, Saved, Not approved and failure states; dry-run members
-show Previewing or Previewed, and read-only completions remain Verified. Line clicks and the name button select the exact
+show Previewing or Previewed, and read-only completions remain Verified. Interrupted lookups and filings show Interrupted
+and link to the stopped run’s Logs. Line clicks and the name button select the exact
 record; keyboard traversal follows the rendered order. Person Lookup members use their served outcome
 words. A line has no Retry control: the failed child's own Logs header uses its served action and
 revision, preserving pending and uncertain command recovery. The canonical OCR Review opens at
@@ -273,6 +275,10 @@ Decision entries show their packet, choices, refusal/recovery state, and explici
 Machine-verified identity is not an approval ceremony. Operator approval binds the exact gate,
 record/source set, corrected values, and revision. A completed command requires a matching result;
 an optimistic click or navigation cannot certify it.
+
+A reference spreadsheet review names the differing field or the number of mismatches. The card
+shows the first mismatch's source, worksheet and row, then the run and spreadsheet values in the
+value strip. Continue anyway answers the review. Cancel run uses the served queue action.
 
 A served parked decision asks `Did the <record> save in <system>?` with the record, system and
 next step declared per write task in the decision catalog. Check again appears only when the held
@@ -663,7 +669,8 @@ Invalid ranges, loading, empty periods and read/refusal failures remain distinct
 
 The page provides period/range selection, status/workflow filtering, outcome/duration/volume/transaction/
 coverage/performance sections, and snapshot-bound browse. The server filters and sorts before
-20-row paging; the view consumes its authoritative rows and counts once. Pending filter reads retain
+20-row paging; the view consumes its authoritative rows and counts once. Interrupted runs count toward Needs attention
+and appear in its drilldown. Pending filter reads retain
 controls and settled rows, mark stale authority, and refuse row navigation/export until settlement.
 Successful root runs supply workflow averages; all terminal runs supply duration tiles. Measured
 zero, empty known zero and unavailable measurements remain distinct. Unknown readback evidence stays
