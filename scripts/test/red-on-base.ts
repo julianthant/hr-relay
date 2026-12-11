@@ -3,7 +3,6 @@ import ts from "typescript";
 import { NATIVE_FILES, SERIAL_FILES, SERIAL_STORAGE_FILES } from "./ci-files.js";
 import { isDirectExecution } from "./scope-files.js";
 
-const testFile = /^tests\/.*\.test\.tsx?$/u;
 const exclusions = [
   ["SERIAL_STORAGE_FILES", SERIAL_STORAGE_FILES],
   ["NATIVE_FILES", NATIVE_FILES],
@@ -103,13 +102,13 @@ function changedCases(file: string, before: TestCase[], after: TestCase[]): stri
 
 function changedPaths(git: Git, base: string, head: string): { file: string; previous: string | undefined }[] {
   const fields = git("diff", "--no-ext-diff", "--no-textconv", "--find-renames", "--diff-filter=AMR",
-    "--name-status", "-z", base, head, "--").split("\0");
+    "--name-status", "-z", base, head, "--", ":(glob)tests/**/*.test.ts", ":(glob)tests/**/*.test.tsx").split("\0");
   const files: { file: string; previous: string | undefined }[] = [];
   for (let index = 0; index < fields.length - 1;) {
     const status = fields[index++];
     const from = fields[index++];
     const file = status.startsWith("R") ? fields[index++] : from;
-    if (testFile.test(file)) files.push({ file, previous: status === "A" || !testFile.test(from) ? undefined : from });
+    files.push({ file, previous: status === "A" ? undefined : from });
   }
   return files.sort((left, right) => left.file.localeCompare(right.file, "en"));
 }
