@@ -49,6 +49,7 @@ import {
 import type { DuoCeremonyGateFactory } from "../gates/duo-ceremony-gate.js";
 import { decideIdleClaim } from "../policies/idle-claim.js";
 import { WorkerPoolError } from "./worker-pool.js";
+import { assertNoSignInHold, type SignInHoldFailures } from "./worker-sign-in-hold.js";
 import { lifecycleCommandId, requireLifecycleApplied, type WorkerRunLifecyclePort, type RunMutationOutcome } from "../../runs/lifecycle/run-record-service.js";
 
 type WorkerClaimRequest = Readonly<{
@@ -94,7 +95,7 @@ export interface WorkerLoopDependencies {
   readonly descriptor: AnyWorkflowDescriptor;
   readonly stores: TaskStoreRegistry;
   readonly resolveExecution?: (run: RunRecord) => Readonly<{ descriptor: AnyWorkflowDescriptor; stores: TaskStoreRegistry }> | undefined;
-  readonly authority: RunExecutionAuthority;
+  readonly authority: RunExecutionAuthority & SignInHoldFailures;
   readonly lifecycle: WorkerRunLifecyclePort;
   readonly sessionFactory: WorkerBrowserSessionFactory;
   readonly emitter: SpanEmitter;
@@ -487,7 +488,7 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
         );
         if (heartbeatFailure !== undefined) break;
         if (outcomes.length === WORKER_REPORT_OUTCOME_LIMIT) outcomes.shift();
-        outcomes.push(outcome);
+        outcomes.push(outcome); assertNoSignInHold(deps.authority.authority.failures, outcome);
       } finally {
         workPolling = false;
         workPoll.cancel();
@@ -541,6 +542,5 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
     closure: closureFailure === undefined ? "proved" : "unproved",
     ...(preflightRefusal === undefined ? {} : { preflightRefusal }) });
 }
-
 
 export const WORK_CONTROL_POLL_MS = 250;
