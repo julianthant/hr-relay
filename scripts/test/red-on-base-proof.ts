@@ -104,11 +104,14 @@ function unprovenReason(test: TestCase): string | undefined {
 }
 
 function observedState(test: TestCase): BaseStatus {
-  const state = test.result().state;
-  if (state !== "failed") return state;
+  const { state } = test.result();
+  if (state !== "failed") {
+    if (state !== "passed") process.stderr.write(`${JSON.stringify({ case: test.fullName, state, result: test.result() })}\n`);
+    return state;
+  }
   const reason = unprovenReason(test);
   if (!reason) return state;
-  process.stderr.write(`${JSON.stringify({ case: test.fullName, reason, meta: test.meta() })}\n`);
+  process.stderr.write(`${JSON.stringify({ case: test.fullName, reason, meta: test.meta(), errors: test.result().errors?.map(error => error.message) })}\n`);
   return "pending";
 }
 
@@ -116,6 +119,9 @@ function recordResults(result: TestRunResult, byId: Map<string, ProofCase>, stat
   const observed = new Map<string, BaseStatus>();
   for (const module of result.testModules) {
     for (const test of module.children.allTests()) {
+      if (module.errors().length > 0) {
+        process.stderr.write(`${JSON.stringify({ module: module.moduleId, errors: module.errors().map(error => error.message) })}\n`);
+      }
       observed.set(test.id, module.errors().length > 0 ? "pending" : observedState(test));
     }
   }
