@@ -16,6 +16,7 @@ import { CloneDashboardReadySchema } from "./clone-dashboard.js";
 import { assertBenchRunsParked, withBenchProfileClone } from "./profile-clone.js";
 import { bindSeededStore, runReadBench, SEEDED_OPTIONS, seededProfile } from "./seeded-store.js";
 import { armG4QueueClick, readG4QueueClick } from "./read-lanes-queue-ready.js";
+import { readG4QueueRows, requireG4QueueRows } from "./read-lanes-queue-rows.js";
 import { ADDED_RSS_LIMIT_BYTES, collectFirstReads, G2_LIMITS, g2Limiters, measureLaneFirstReads, READY_LIMIT_MS, summarizeFirstReads } from "./read-lanes-first-read.js";
 
 const SETTLE_MS = 500;
@@ -202,13 +203,13 @@ async function measureG4(shape: Shape, profile: CopyProfile, workspace: string,
   const [
     { chromium }, { createDashboardClient }, { operatorCredentials, resumeKey }, { CrossDateSearchPageSchema },
     { CalendarWireSchema }, { DashboardStreamEnvelopeSchema }, { CommandResultSchema, SettingsCommandRequestSchema }, { deriveSettingsPatchFingerprint, SettingsPatchSchema },
-    { FrontendBootstrapWireSchema }, { DashboardDayWireSchema }, { SHUTDOWN_BACKUP_WAIT_MS },
+    { FrontendBootstrapWireSchema }, { SHUTDOWN_BACKUP_WAIT_MS },
   ] = await Promise.all([
     import("playwright"), import("../../src/dashboard/client/index.js"), import("../profiles/copy-signin.js"),
     import("../../src/models/dashboard/search.js"), import("../../src/models/dashboard/calendar.js"),
     import("../../src/models/dashboard/subscription.js"), import("../../src/rules/commands/commands.js"),
     import("../../src/models/config/settings.js"),
-    import("../../src/models/dashboard/bootstrap.js"), import("../../src/models/dashboard/projection.js"),
+    import("../../src/models/dashboard/bootstrap.js"),
     import("../../src/backend/app/bootstrap/secure-env-bootstrap.js"),
   ]);
   const startLoad = loadavg();
@@ -258,6 +259,7 @@ async function measureG4(shape: Shape, profile: CopyProfile, workspace: string,
     if (active.profileId !== input.profileId) throw new Error("read-lanes-g4-sign-in-profile-mismatch");
     if (active.duoState !== "ready") throw new Error("read-lanes-g4-sign-in-duo-unavailable");
     if (proof === undefined || session === undefined) throw new Error("read-lanes-g4-sign-in-headers-missing");
+    requireG4QueueRows(await readG4QueueRows({ origin, session, days: input.days, workflow: input.workflow, timeoutMs: G4_TIMEOUT_MS }), input.workflow);
     const browser = await chromium.launch({ headless: true });
     return await withG4Cleanup(async () => {
       const context = await browser.newContext({ locale: "en-US", serviceWorkers: "block", viewport: { width: 1280, height: 800 } });
@@ -279,12 +281,7 @@ async function measureG4(shape: Shape, profile: CopyProfile, workspace: string,
       const sound = "preferences.notifications.sound";
       try { await queue.locator(readyQueueRow).first().waitFor(); }
       catch (cause) {
-        const evidence = await Promise.all(input.days.map(async day => {
-          const response = await fetch(`${origin}/api/v1/dashboard?day=${day}`, { headers: { "x-relay-session": session }, signal: AbortSignal.timeout(G4_TIMEOUT_MS) });
-          if (!response.ok) return { day, status: response.status };
-          const { queueSurfaces } = DashboardDayWireSchema.parse(await response.json());
-          return { day, status: response.status, rows: queueSurfaces.length, selected: queueSurfaces.filter(row => row.workflowId === input.workflow).length };
-        }));
+        const evidence = await readG4QueueRows({ origin, session, days: input.days, workflow: input.workflow, timeoutMs: G4_TIMEOUT_MS });
         const loadFailed = await queue.getByText("Couldn't load the queue.", { exact: true }).isVisible();
         throw new Error(`read-lanes-g4-initial-queue-unavailable ${JSON.stringify({ loadFailed, evidence })}`, { cause });
       }
