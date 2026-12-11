@@ -45,32 +45,35 @@ async function sampleAt(database: AuthorityDatabase, key: ChangeKey, sample: Log
 }
 const HEARTBEAT_WALK_ATTEMPTS = 3;
 type RunRows = readonly RunRecord[] | undefined;
-function heartbeatTimes(rows: RunRows): readonly number[] {
+type HeartbeatWalk = { key: ChangeKey; heartbeats: readonly number[] };
+type WalkAttempt = { key: ChangeKey; rows: RunRows };
+function heartbeatWalk({ key, rows }: WalkAttempt): HeartbeatWalk {
   if (rows === undefined) throw new ProjectionDegradedError("canonical run list refused: cursor-stale");
-  return rows.flatMap(run => "heartbeatAt" in run.lifecycle ? [Date.parse(run.lifecycle.heartbeatAt)] : []);
+  return { key, heartbeats: rows.flatMap(run => "heartbeatAt" in run.lifecycle ? [Date.parse(run.lifecycle.heartbeatAt)] : []) };
 }
-function walkRuns(database: AuthorityDatabase, reader: Pick<RunRecordService, "list">, signal?: AbortSignal): RunRows | Promise<RunRows> {
-  const start = database.changeKey();
-  return listCanonicalRunsInTurns({
+function walkRuns(database: AuthorityDatabase, reader: Pick<RunRecordService, "list">, signal?: AbortSignal): WalkAttempt | Promise<WalkAttempt> {
+  const key = database.changeKey();
+  const rows = listCanonicalRunsInTurns({
     list(request) {
       signal?.throwIfAborted();
       const page = reader.list(request);
-      if (page.state === "refused" || sameKey(start, database.changeKey())) return page;
+      if (page.state === "refused" || sameKey(key, database.changeKey())) return page;
       return { state: "refused", refusal: { reason: "cursor-stale" } };
     },
   }, yieldTurn, 5);
+  return rows instanceof Promise ? rows.then(listed => ({ key, rows: listed })) : { key, rows };
 }
-async function rewalkRuns(database: AuthorityDatabase, reader: Pick<RunRecordService, "list">, signal: AbortSignal | undefined, first: RunRows | Promise<RunRows>): Promise<readonly number[]> {
-  let rows = await first;
-  for (let attempt = 1; rows === undefined && attempt < HEARTBEAT_WALK_ATTEMPTS; attempt += 1) {
+async function rewalkRuns(database: AuthorityDatabase, reader: Pick<RunRecordService, "list">, signal: AbortSignal | undefined, first: WalkAttempt | Promise<WalkAttempt>): Promise<HeartbeatWalk> {
+  let attempt = await first;
+  for (let count = 1; attempt.rows === undefined && count < HEARTBEAT_WALK_ATTEMPTS; count += 1) {
     await yieldTurn();
-    rows = await walkRuns(database, reader, signal);
+    attempt = await walkRuns(database, reader, signal);
   }
-  return heartbeatTimes(rows);
+  return heartbeatWalk(attempt);
 }
-function readRunHeartbeats(database: AuthorityDatabase, reader: Pick<RunRecordService, "list">, signal?: AbortSignal): readonly number[] | Promise<readonly number[]> {
-  const rows = walkRuns(database, reader, signal);
-  return rows === undefined || rows instanceof Promise ? rewalkRuns(database, reader, signal, rows) : heartbeatTimes(rows);
+function readRunHeartbeats(database: AuthorityDatabase, reader: Pick<RunRecordService, "list">, signal?: AbortSignal): HeartbeatWalk | Promise<HeartbeatWalk> {
+  const attempt = walkRuns(database, reader, signal);
+  return attempt instanceof Promise || attempt.rows === undefined ? rewalkRuns(database, reader, signal, attempt) : heartbeatWalk(attempt);
 }
 function ownWrite(database: AuthorityDatabase, write: () => void): Inspection | undefined {
   const before = database.changeKey();
@@ -111,14 +114,15 @@ export async function readNotificationHealth(input: { admission: RuntimeAdmissio
       inspected.set(database, { ...prior, key: opening });
     } else {
       const reading = readRunHeartbeats(database, input.reader, input.signal);
-      heartbeats = reading instanceof Promise ? await reading : reading;
-      const flight = { key: opening };
+      const walked = reading instanceof Promise ? await reading : reading;
+      heartbeats = walked.heartbeats;
+      const flight = { key: walked.key };
       inFlight.set(database, flight);
       let verdict: InspectionVerdict;
       try { verdict = await inspectStore(input.admission, join(stateRoot, "state.db"), input.signal); }
       finally { if (inFlight.get(database) === flight) inFlight.delete(database); }
       integrityFailed = verdict === "overtaken" ? prior?.integrityFailed ?? database.authority.notificationHealth.get("integrity-check")?.active === true : verdict === "failed";
-      if (verdict !== "overtaken") inspected.set(database, { key: flight.key, writerVersion: flight.key === opening ? writerVersion : undefined, integrityFailed, heartbeats });
+      if (verdict !== "overtaken") inspected.set(database, { key: flight.key, writerVersion: flight.key === walked.key && sameKey(walked.key, opening) ? writerVersion : undefined, integrityFailed, heartbeats });
     }
   }
   const leaseExpired = heartbeats.some(heartbeatAt => clock.nowMs() - heartbeatAt > 60_000);
