@@ -116,7 +116,7 @@
     "src/dashboard/app/commands/command-executor.ts": 317,
     "src/dashboard/app/loaded-app.tsx": 1123,
     "src/dashboard/app/navigation/url-state.ts": 243,
-    "src/dashboard/client/index.ts": 480,
+    "src/dashboard/client/index.ts": 478,
     "src/dashboard/client/subscriptions/subscription.ts": 423,
     "src/dashboard/client/transport.ts": 302,
     "src/dashboard/ds/primitives/base-toast.tsx": 217,
