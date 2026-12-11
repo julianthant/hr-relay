@@ -68,9 +68,11 @@ function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, review
   const setupProblem = startup !== undefined && WorkerSetupRefusalCodeSchema.safeParse(startup.code).success ? startup.summary : undefined;
   const duoWait = setupProblem === undefined && selection.row.operatorWait.state === "present" ? selection.row.operatorWait : undefined;
   const claimed = selection.row.status === "running" || selection.row.status === "awaiting-approval";
-  const shown = useMemo((): ClaimedLogView => resource.snapshot === undefined || !claimed && duoWait === undefined ? projection
-    : claimedLogView(projection, { time: formatTimeWithSeconds(selection.row.updatedAt), ...(duoWait === undefined ? {} : { duoSystem: SYSTEM_NAME[duoWait.system] }) }),
-  [resource.snapshot, claimed, duoWait, projection, selection.row.updatedAt]);
+  const shown = useMemo((): ClaimedLogView => {
+    if (resource.snapshot === undefined || !claimed && duoWait === undefined) return projection;
+    const view = claimedLogView(projection, { time: formatTimeWithSeconds(selection.row.updatedAt), ...(duoWait === undefined ? {} : { duoSystem: SYSTEM_NAME[duoWait.system] }) });
+    return { ...view, timeline: runStatusTimeline(view.timeline, selection.row.status, undefined) };
+  }, [resource.snapshot, claimed, duoWait, projection, selection.row.updatedAt, selection.row.status]);
   const timeNote = useCallback((id: string) => duoWait !== undefined && id === shown.waitStepId ? <DuoWaitTime since={duoWait.since} nowIso={selection.row.updatedAt} /> : undefined, [duoWait, shown.waitStepId, selection.row.updatedAt]);
   const failureMissing = resource.snapshot !== undefined && initialStepId !== undefined && !projection.steps.some(step => step.id === initialStepId);
   const preview = resource.snapshot?.logs.dryRunPreview;
