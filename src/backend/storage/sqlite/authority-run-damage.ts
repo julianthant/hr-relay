@@ -70,9 +70,7 @@ export function localizedIntegrityCheck(database: DatabaseSync): boolean {
   return true;
 }
 
-export function* readableCheckpointRows(database: DatabaseSync, sql: string, order: "id" | "run_id,node_id"): Iterable<NativeRow> {
-  const damage = inspecting.get(database) ?? admitted.get(database);
-  if (damage === undefined) { yield* database.prepare(sql).iterate(); return; }
+function* undamagedCheckpointRows(database: DatabaseSync, damage: LocalizedDamage, order: "id" | "run_id,node_id"): Iterable<NativeRow> {
   const read = database.prepare("SELECT * FROM run_checkpoints WHERE rowid=?");
   for (const { rowid } of database.prepare(`SELECT rowid FROM run_checkpoints ORDER BY ${order}`).iterate()) {
     if (typeof rowid !== "number") throw new Error("localized-run-damage-checkpoint-row-id-invalid");
@@ -81,4 +79,9 @@ export function* readableCheckpointRows(database: DatabaseSync, sql: string, ord
     if (row === undefined) throw new Error("localized-run-damage-checkpoint-row-missing");
     yield row;
   }
+}
+
+export function localizedCheckpointRows(database: DatabaseSync, order: "id" | "run_id,node_id"): Iterable<NativeRow> | undefined {
+  const damage = inspecting.get(database) ?? admitted.get(database);
+  return damage === undefined ? undefined : undamagedCheckpointRows(database, damage, order);
 }

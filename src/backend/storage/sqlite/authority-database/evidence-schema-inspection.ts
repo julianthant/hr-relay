@@ -12,7 +12,7 @@ import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js
 import type { RuntimeAdmission } from "../../admission/admission.js";
 import { readIntPragma } from "../authority-connection.js";
 import { assertLocalizedRuntimeAuthority, inspectNativeAuthority } from "../authority-inspection.js";
-import { readableCheckpointRows } from "../authority-run-damage.js";
+import { localizedCheckpointRows } from "../authority-run-damage.js";
 import { verifiedEvidenceSchemaRecords } from "../authority-upgrades.js";
 import { collectEvidenceSchemaAdmissions } from "../evidence-schema-upgrade.js";
 import { nativeOrdinaryRecordFromRow } from "../native-record-row.js";
@@ -68,7 +68,7 @@ export function inspectEvidenceSchemaUpgrade(admission: RuntimeAdmission, descri
       results: database.prepare("SELECT * FROM run_results ORDER BY run_id").all().map(row => RunResultRecordSchema.parse(nativeOrdinaryRecordFromRow("run_results", row))),
       gates: database.prepare("SELECT * FROM gate_results ORDER BY run_id,node_id").all().map(row => GateResultRecordSchema.parse(nativeOrdinaryRecordFromRow("gate_results", row))),
       delegations: database.prepare("SELECT * FROM run_delegations ORDER BY id").all().map(row => DelegationManifestSchema.parse(nativeOrdinaryRecordFromRow("run_delegations", row))),
-      checkpoints: Array.from(readableCheckpointRows(database, "SELECT * FROM run_checkpoints ORDER BY run_id,node_id", "run_id,node_id"),
+      checkpoints: Array.from(localizedCheckpointRows(database, "run_id,node_id") ?? database.prepare("SELECT * FROM run_checkpoints ORDER BY run_id,node_id").iterate(),
         row => RunCheckpointRecordSchema.parse(nativeOrdinaryRecordFromRow("run_checkpoints", row))) });
     const pending: EvidenceSchemaConversion[] = [];
     const binding = admission.profileBinding;
