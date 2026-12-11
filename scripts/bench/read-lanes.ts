@@ -3,9 +3,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { availableParallelism, loadavg } from "node:os";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { isDeepStrictEqual, parseArgs } from "node:util";
+import { parseArgs } from "node:util";
 import { z } from "zod";
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { WorkflowIdSchema } from "../../src/rules/identity/ids.js";
@@ -17,81 +16,18 @@ import { assertBenchRunsParked, withBenchProfileClone } from "./profile-clone.js
 import { bindSeededStore, runReadBench } from "./seeded-store.js";
 import { SEEDED_OPTIONS, seededProfile } from "./seeded-store-options.js";
 import { armG4QueueClick, readG4QueueClick } from "./read-lanes-queue-ready.js";
-import { ADDED_RSS_LIMIT_BYTES, collectFirstReads, G2_LIMITS, g2Limiters, measureLaneFirstReads, READY_LIMIT_MS, summarizeFirstReads } from "./read-lanes-first-read.js";
+import { ADDED_RSS_LIMIT_BYTES, collectFirstReads, G2_LIMITS, g2Limiters, READY_LIMIT_MS, summarizeFirstReads } from "./read-lanes-first-read.js";
 
-const SETTLE_MS = 500;
+import { LANES, measure, RunSchema, ShapeSchema, type Run, type Shape } from "./read-lanes-measure.js";
+
 const G4_READ_HOST_URL = new URL("../../src/backend/storage/sqlite/dashboard-read-host.ts", import.meta.url).href;
-
-const ShapeSchema = z.enum(["A", "B"]);
-type Shape = z.infer<typeof ShapeSchema>;
 const CopyProfileSchema = z.enum(["staging", "development"]);
 type CopyProfile = z.infer<typeof CopyProfileSchema>;
-const LANES = Object.freeze({ A: ["navigation"], B: ["navigation", "search"] } as const);
-
-const RunSchema = z.strictObject({ shape: ShapeSchema, readyMs: z.number().nonnegative(), firstReads: z.record(z.string(), z.number().nonnegative()),
-  rssBeforeBytes: z.int().positive(), rssReadyBytes: z.int().positive(), rssAfterReadBytes: z.int().positive(), addedRssBytes: z.int(),
-  historyArchive: z.boolean(), cursorOffset: z.int().nonnegative(), timelineHighWater: z.int().nonnegative() });
-type Run = z.infer<typeof RunSchema>;
-
-async function measure(shape: Shape, workspace: string): Promise<Run> {
-  const [{ acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { createCredentialStore }, { AuthorityDatabase },
-    { createDashboardReadHost }, { createDashboardBackgroundReader }] = await Promise.all([
-    import("../../src/backend/storage/admission/lifetime-lock.js"),
-    import("../../src/backend/storage/admission/bootstrap-admission.js"),
-    import("../../src/backend/storage/configuration/credential-store.js"),
-    import("../../src/backend/storage/sqlite/authority-database.js"),
-    import("../../src/backend/storage/sqlite/dashboard-read-host.js"),
-    import("../../src/backend/storage/sqlite/dashboard-background-read-worker.js"),
-  ]);
-  const lock = await acquireRuntimeLifetimeLock(0);
-  try {
-    const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
-    try {
-      const { activeProfileId } = machine.readProfileRegistry();
-      if (activeProfileId === null) throw new Error("read-lanes-bench-sign-in-required: sign in to the copy and quit without signing out");
-      const admission = machine.profiles.admitProfile(activeProfileId);
-      try {
-        const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
-        const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000,
-          migrationOwner: "read-lanes-bench" }, systemClock, undefined, undefined, undefined, credentials);
-        try {
-          const history = database.history.dashboardHistory();
-          if (history === database) throw new Error("read-lanes-bench-history-required: import history with the profile copy command first");
-          const cursorOffset = history.history.timelineCursorOffset(), timelineHighWater = history.authority.timelineEvents.highWaterMark();
-          await delay(SETTLE_MS);
-          const rssBeforeBytes = process.memoryUsage.rss();
-          const started = performance.now();
-          const openHost = () => createDashboardReadHost({ admission, database, clock: systemClock, lanes: LANES[shape], entry: new URL("../../src/backend/app/composition/dashboard/read-lane-entry.js", import.meta.url) });
-          const lanes = openHost();
-          try {
-            await lanes.ready;
-            const readyMs = performance.now() - started;
-            const rssReadyBytes = process.memoryUsage.rss();
-            const reader = createDashboardBackgroundReader(lanes);
-            const page = await reader.read({ after: 0, limit: 100, nowMs: systemClock.nowMs() });
-            if (page.through !== timelineHighWater) throw new Error("read-lanes-bench-history-mismatch");
-            await delay(SETTLE_MS);
-            const rssAfterReadBytes = process.memoryUsage.rss();
-            const boundary = { after: Math.max(0, cursorOffset - 3), through: timelineHighWater, limit: 100 };
-            const mixed = await reader.read({ ...boundary, nowMs: systemClock.nowMs() });
-            if (!isDeepStrictEqual(page.records, history.authority.timelineEvents.page({ ...boundary, after: 0 }))
-              || !isDeepStrictEqual(mixed.records, history.authority.timelineEvents.page(boundary))) {
-              throw new Error("read-lanes-bench-timeline-records-mismatch");
-            }
-            await lanes.close();
-            const firstReads = await measureLaneFirstReads({ openHost, shape, history });
-            return RunSchema.parse({ shape, readyMs, firstReads, rssBeforeBytes, rssReadyBytes, rssAfterReadBytes,
-              addedRssBytes: Math.max(rssReadyBytes, rssAfterReadBytes) - rssBeforeBytes, historyArchive: true, cursorOffset, timelineHighWater });
-          } finally { await lanes.close(); }
-        } finally { database.close(); }
-      } finally { admission.release(); }
-    } finally { machine.release(); }
-  } finally { await lock.close(); }
-}
 
 export function summarizeShape(shape: Shape, runs: readonly Run[]) {
   const range = (select: (run: Run) => number) => [Math.min(...runs.map(select)), Math.max(...runs.map(select))];
   const limiters = g2Limiters(runs);
+  if (runs.some(run => run.model !== undefined && (run.model.coldStalls.peakMs > 20 || run.model.rebuild.peakMs > 20))) limiters.push("model-stall");
   return { shape, lanes: LANES[shape], runCount: runs.length, verdict: limiters.length === 0 ? "pass" : "fail", limiters,
     ranges: { readyMs: range(run => run.readyMs), addedRssMiB: range(run => run.addedRssBytes / 1024 / 1024) }, limits: G2_LIMITS };
 }
@@ -525,13 +461,15 @@ async function runG4(profile: CopyProfile, args: { days: string | undefined; wor
 const entryPath = process.argv[1];
 if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
   const { positionals, values } = parseArgs({ allowPositionals: true, options: {
-    runs: { type: "string" }, shape: { type: "string" }, "cloned-workspace": { type: "string" },
+    "model-counts": { type: "boolean" }, runs: { type: "string" }, shape: { type: "string" }, "cloned-workspace": { type: "string" },
     g4: { type: "boolean" }, "g4-backend": { type: "string" }, days: { type: "string" }, workflow: { type: "string" }, query: { type: "string" }, g2: { type: "string" },
     "log-push": { type: "string" }, "g4-log-push-backend": { type: "boolean" }, "g2-output-dir": { type: "string", default: process.cwd() }, ...SEEDED_OPTIONS,
   } });
   const profile = values.seeded === true ? seededProfile(positionals, values) : z.tuple([CopyProfileSchema]).parse(positionals)[0];
   process.env[RUNTIME_PROFILE_ENV] = profile;
   const clonedWorkspace = values["cloned-workspace"];
+  if (values["model-counts"] && values.seeded !== true) throw new Error("read-lanes-model-counts-requires-seed");
+  const measureMode = values["model-counts"] ? "counts" : values.seeded ? "model" : "lanes";
   const g4Backend = values["g4-backend"];
   if (values["log-push"] !== undefined && values.g4 !== true) throw new Error("read-lanes-log-push-requires-g4");
   if (g4Backend !== undefined) {
@@ -543,9 +481,10 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   } else if (values.shape !== undefined) {
     const { disposableProfileWorkspace } = await import("../../src/backend/app/config/runtime-isolation.js");
     if (clonedWorkspace === undefined || (await bindSeededStore(values) ?? disposableProfileWorkspace) !== clonedWorkspace) throw new Error("read-lanes-bench-clone-refused");
-    process.stdout.write(`${JSON.stringify(await measure(ShapeSchema.parse(values.shape), clonedWorkspace))}\n`);
+    process.stdout.write(`${JSON.stringify(await measure(ShapeSchema.parse(values.shape), clonedWorkspace, measureMode))}\n`);
   } else {
     await runReadBench({ profile, entry: entryPath, values, run: async workspace => {
+      if (measureMode === "counts") { process.stdout.write(`${JSON.stringify(await measure("A", workspace, "counts"))}\n`); return; }
       const runs = z.coerce.number().int().min(1).max(10).parse(values.runs ?? "3");
       const env = { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: profile }, fixtureArgs = values.seeded === true ? ["--seeded", "--seeded-workspace", workspace] : [];
       const results: Record<Shape, Run[]> = { A: [], B: [] };
@@ -556,7 +495,8 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
           results[shape].push(RunSchema.parse(JSON.parse(output.trim().split("\n").at(-1) ?? "")));
         }
       }
-      const shapes = ShapeSchema.options.map(shape => summarizeShape(shape, results[shape]));
+      const shapes = ShapeSchema.options.map(shape => ({ ...summarizeShape(shape, results[shape]),
+        lanes: values.seeded ? [...LANES[shape], "model"] : LANES[shape] }));
       const firstRead = summarizeFirstReads({ firstReads: collectFirstReads(results) });
       const limiters = [...new Set(shapes.flatMap(shape => shape.limiters))];
       const report = { gate: "G2", runtime: "tsx (the dashboard:prod backend loader; no packaged build exists)", node: process.version, profile,

@@ -1,0 +1,92 @@
+import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
+import { systemClock } from "../../src/rules/time/clock.js";
+import type { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
+import type { ReadModel } from "../../src/backend/storage/sqlite/read-model/read-model.js";
+import type { DashboardReadLanes } from "../../src/backend/storage/sqlite/dashboard-read-host.js";
+import { KEYLESS_MODEL_TABLES } from "../../src/backend/storage/sqlite/read-model/model-entities.js";
+import { initializeKeylessWorkload, writeKeylessWorkload } from "./read-lanes-keyless-workload.js";
+import { StorageHealthConcernSchema } from "../../src/rules/notifications/notification-triggers.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../src/rules/identity/ids.js";
+
+function keylessInvalidations(database: AuthorityDatabase, after: number) {
+  return database.withAuthorityReadSnapshot(() => {
+    const { authority } = database;
+    const size = {
+      notifications: authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID).length,
+      notification_states: StorageHealthConcernSchema.options.filter(concern => authority.notificationHealth.get(concern) !== undefined).length,
+      worker_pools: authority.workerPools.list().length,
+      worker_slots: authority.workerSlots.list().length,
+      auth_leases: database.dashboard.readApplicationActivity("non-terminal").duoLeases.length,
+    };
+    const targets = KEYLESS_MODEL_TABLES.map(table => ({ table, size: size[table], changedEntries: 0, invalidatedPages: 0, changedRowsAcrossPages: 0 }));
+    let entries = 0, cursor = after, pages = 0;
+    for (let page = database.changes.readChangePage(cursor); page.length > 0; page = database.changes.readChangePage(cursor)) {
+      for (const target of targets) {
+        const hits = page.filter(entry => entry.table === target.table);
+        if (hits.length === 0) continue;
+        target.changedEntries += hits.length;
+        target.invalidatedPages += 1;
+        target.changedRowsAcrossPages += new Set(hits.map(entry => JSON.stringify(entry.rowKey))).size;
+      }
+      entries += page.length;
+      pages += 1;
+      cursor = page.at(-1)?.seq ?? cursor;
+    }
+    return { entries, pages, through: cursor, targets };
+  });
+}
+
+export async function measureKeylessInvalidations(database: AuthorityDatabase, model: ReadModel) {
+  const seed = keylessInvalidations(database, 0);
+  const workload = initializeKeylessWorkload(database);
+  const after = database.changes.capturedChangeKey().changeLogSeq;
+  const signal = AbortSignal.timeout(120_000);
+  await model.whenAt(after, signal);
+  writeKeylessWorkload(database, workload);
+  const changed = keylessInvalidations(database, after);
+  await model.whenAt(changed.through, signal);
+  return { seed, changed, modelSequence: model.position().seq };
+}
+
+export function startModelStallSeries() {
+  const stalls: { atMs: number; delayMs: number }[] = [];
+  const zero = systemClock.monotonicMs();
+  let previous = zero, peakMs = 0;
+  const step = 2;
+  const timer = setInterval(() => {
+    const now = systemClock.monotonicMs();
+    const delayMs = now - previous - step;
+    previous = now;
+    peakMs = Math.max(peakMs, delayMs);
+    if (delayMs > 20) stalls.push({ atMs: now - zero, delayMs });
+  }, step);
+  return { stop() { clearInterval(timer); }, result() { return { peakMs, stalls }; } };
+}
+
+function moveSchemaCookie(path: string) {
+  using peer = new DatabaseSync(path, { timeout: 5_000 });
+  const cookie = peer.prepare("PRAGMA schema_version").get()?.schema_version;
+  if (typeof cookie !== "number") throw new Error("read-lanes-model-schema-cookie-unavailable");
+  peer.exec(`PRAGMA schema_version=${String(cookie + 1)}`);
+}
+
+export async function measureModelRebuild(lanes: DashboardReadLanes, path: string) {
+  const { model } = lanes;
+  if (model === undefined) throw new Error("read-lanes-model-missing");
+  const baseline = model.position(), started = systemClock.monotonicMs();
+  const probe = startModelStallSeries(), signal = AbortSignal.timeout(120_000);
+  try {
+    moveSchemaCookie(path);
+    lanes.refreshModel?.();
+    while (model.position().generation === baseline.generation) {
+      await delay(5, undefined, { signal });
+      if (model.position().state === "degraded") throw new Error("read-lanes-model-rebuild-degraded");
+    }
+    await model.whenAt(baseline.seq, signal);
+    if (model.position().state !== "live") throw new Error("read-lanes-model-rebuild-unproved");
+    const rebuildMs = systemClock.monotonicMs() - started;
+    await delay(5, undefined, { signal });
+    return { rebuildMs, rssAfterRebuildBytes: process.memoryUsage.rss(), ...probe.result() };
+  } finally { probe.stop(); }
+}
