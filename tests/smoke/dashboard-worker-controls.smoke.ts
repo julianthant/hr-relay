@@ -17,7 +17,7 @@ test("worker add and remove settle after delayed or refused replies and clear on
   const card = WorkerCardWireSchema.parse({
     workerId: slot.workerId, member: workerPoolMember(slot), workflowId: slot.workflow, state: "idle",
     controls: { basis: { state: "present", value: { lifetimeId: "00000000-0000-4000-8000-000000000099", version: 1 } } },
-    directive: "run", startedAt: SEEDED_NOW, currentRun: { state: "absent", reason: "no current run" }, browsers: [], revision: 1,
+    directive: "run", startedAt: SEEDED_NOW, currentRun: { state: "absent", reason: "no current run" }, browsers: [{ sessionId: "00000000-0000-4000-8000-0000000000b1", system: "ucpath", openedAt: SEEDED_NOW }], revision: 1,
   });
   let added = false;
   let version = 0;

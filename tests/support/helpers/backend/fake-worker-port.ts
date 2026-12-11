@@ -1,4 +1,5 @@
 import type { WorkerMemberView, WorkerProcessPort } from "../../../../src/backend/runtime/workers/worker-pool.js";
+import { WorkerBrowserObservationSchema, type WorkerBrowserObservation } from "../../../../src/models/run/worker-control.js";
 import { workerPoolMember, type WorkerSlotRecord } from "../../../../src/models/run/worker-slot.js";
 import type { WorkerControlRequest, WorkerParentMessage, WorkerReplyOutcome } from "../../../../src/backend/runtime/workers/worker-messages.js";
 import type { WorkerSpawnRequest } from "../../../../src/backend/app/composition/dashboard/worker-process.js";
@@ -89,4 +90,10 @@ export function scriptedWorkerSpawner(children: ScriptedWorkerChild[], behavior:
 export function runningWorkerView(slot: WorkerSlotRecord, input: Partial<WorkerMemberView> = {}): WorkerMemberView {
   return { member: workerPoolMember(slot), lifetimeId: "aaaaaaaa-0001-4000-8000-000100000000", version: 0, state: "running", directive: slot.paused ? "pause" : "run",
     pid: process.pid, startedAt: slot.createdAt, activity: { state: "idle" }, browsers: [], exit: undefined, held: undefined, ...input };
+}
+
+export function openWorkerBrowser(slot: WorkerSlotRecord): WorkerBrowserObservation {
+  return WorkerBrowserObservationSchema.parse({ workerId: slot.workerId, sessionId: "00000000-0000-4000-8000-0000000000b1", system: "ucpath",
+    configFingerprint: "a".repeat(64), signInFingerprint: "b".repeat(64), browserMode: "headless", acceptDownloads: false, exclusive: true,
+    health: "authenticated", observedAt: slot.createdAt, openedAt: slot.createdAt, profileRevision: 1 });
 }
