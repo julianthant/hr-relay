@@ -2,7 +2,6 @@ import { RunDetailSectionSchema } from "../../../models/dashboard/primitives.js"
 import { PROFILE_ONBOARDING_ROUTE_KEY } from "../../../models/profiles/public-profile.js";
 import { parseViewRoute, ViewRouteCoordinatesSchema, type ViewRoute } from "./view-route-model.js";
 import { parseArchiveFolderRoute, parseArchiveBrowse, type ArchiveBrowseState } from "./archive-route-model.js";
-/** The app's visible state lives in the query string. */
 
 export type ArchiveView = "runs" | "versions";
 import type { ShellViewSelection } from "../../surfaces/shell/top-bar-model.js";
@@ -18,40 +17,22 @@ export interface AppRouteState {
   readonly start: boolean;
   readonly onboardingSetup?: "fast" | "duo";
   readonly onboarding?: "login" | "signup" | "duo" | "ready";
-  /** The intake workspace — ALWAYS an intake session id, so a durable session an
- * operator half-mapped is a link they can come back to, which is the whole */
   readonly intake?: string;
-  /** The read-only Workflow Explorer, addressed by workflow id.
- * It is its own key rather than a value of `intake` because the two takeovers */
   readonly explore?: string;
-  /** The generated UI catalog's search term, SUBORDINATE to `settings`.
- * The catalog is a Settings section, so `?settings=ui-catalog` is what opens */
   readonly catalog?: string;
-  /** The catalog's visible view. It travels with `catalog` for
- * the same reason `archiveView` travels with `archive` */
   readonly catalogView?: CatalogView;
-  /** The read-only Archive. An empty value opens the index */
   readonly archive?: string;
-  /** The Archive's visible view. */
   readonly archiveView?: ArchiveView;
-  /** The open Archive folder. Both identities travel together so a reload
- * history traversal, or route-addressable bump can retain the exact saved */
   readonly archiveDashboard?: string;
   readonly archiveWorkflow?: string;
   readonly archiveBrowse?: ArchiveBrowseState;
   readonly archiveBrowseInvalid?: boolean;
-  /** The Activity report as `from..to`. The RANGE is in the URL because a report
- * is a thing people cite: "the numbers I was looking at" has to survive being */
   readonly activity?: string;
-  /** Settings: the FULL-PAGE takeover. The value is the open section's id, so
- * `?settings=keyboard` is the Help → Keyboard destination; an EMPTY value */
   readonly settings?: string;
   readonly settingsTarget?: string;
-  /** Settings opened by a Run dialog Fix button; the dialog waits hidden behind it and Settings offers the Close settings X. */
   readonly settingsFrom?: "run";
 }
 
-/** Preserve the raw date identity so the date boundary can explain and recover invalid links. */
 export function parseRoute(search: string): AppRouteState {
   const params = new URLSearchParams(search);
   const onboarding = params.get(PROFILE_ONBOARDING_ROUTE_KEY);
@@ -63,10 +44,6 @@ export function parseRoute(search: string): AppRouteState {
   const explore = params.get("explore");
   const catalog = params.get("catalog");
   const catalogView = params.get("catalogView");
-  const archive = params.get("archive");
-  const archiveView = params.get("archiveView");
-  const archiveDashboard = params.get("archiveDashboard");
-  const archiveWorkflow = params.get("archiveWorkflow");
   const activity = params.get("activity");
   const settings = params.get("settings");
   const route: { -readonly [Key in keyof AppRouteState]: AppRouteState[Key] } = { start: params.get("start") === "1" };
@@ -88,37 +65,12 @@ export function parseRoute(search: string): AppRouteState {
   if (section !== null && RunDetailSectionSchema.safeParse(section).success) route.section = section;
   if (intake !== null && intake.length > 0) route.intake = intake;
   if (explore !== null && explore.length > 0) route.explore = explore;
-  // The catalog keys are subordinate to `settings`: an empty VALUE still reads as an open section.
-  // the section open with no term, but presence does not open anything.
   if (catalog !== null && settings === SETTINGS_UI_CATALOG_SECTION_ID) {
     route.catalog = catalog;
-        // Follows `archiveView`: an unrecognised view is DROPPED rather than carried,
-    // so a mistyped link lands on the catalog's default panel.
     const parsedCatalogView = parseCatalogView(catalogView);
     if (parsedCatalogView !== undefined) route.catalogView = parsedCatalogView;
   }
-    // An EMPTY value is meaningful for both of these (the index, and the default
-  // range), so presence is what opens the surface.
-  if (archive !== null) {
-    route.archive = archive;
-    const browse = params.get("archiveBrowse");
-    if (browse !== null) {
-      const parsed = parseArchiveBrowse(browse);
-      if (parsed === null) route.archiveBrowseInvalid = true;
-      else route.archiveBrowse = parsed;
-    }
-    if (archiveView === "runs" || archiveView === "versions") route.archiveView = archiveView;
-        // A half-folder cannot describe a screen. Drop it rather than falling back
-    // to a different registered workflow.
-    if (archiveDashboard !== null && archiveDashboard.length > 0 && archiveWorkflow !== null && archiveWorkflow.length > 0) {
-      const folder = parseArchiveFolderRoute(archiveDashboard, archiveWorkflow);
-      if (folder === null) route.archiveBrowseInvalid = true;
-      else { route.archiveDashboard = folder.dashboardKey; route.archiveWorkflow = folder.workflow; }
-    }
-  }
   if (activity !== null) route.activity = activity;
-    // Follows `archive` and `activity`: an EMPTY value is meaningful (the page's
-  // first section), so presence opens the takeover; an unknown section id is NOT dropped.
   if (settings !== null) {
     route.settings = settings;
     const target = params.get("settingsTarget");
@@ -138,8 +90,6 @@ export function routeToSearch(route: AppRouteState): string {
   if (route.start) params.set("start", "1");
   if (route.intake !== undefined) params.set("intake", route.intake);
   if (route.explore !== undefined) params.set("explore", route.explore);
-    // The other half of the catalog gate above, so the pair round-trips: a catalog
-  // term is written only while the section that reads it is open.
   if (route.catalog !== undefined && route.settings === SETTINGS_UI_CATALOG_SECTION_ID) {
     params.set("catalog", route.catalog);
     if (route.catalogView !== undefined) params.set("catalogView", route.catalogView);
@@ -173,7 +123,6 @@ export function routeToSearch(route: AppRouteState): string {
   return query.length === 0 ? "" : `?${query}`;
 }
 
-/** Open corpus results in their exact day and workflow; clear takeovers hiding the queue. */
 export function routeForCrossDateSearchResult(
   route: AppRouteState,
   result: { readonly runId: string; readonly partitionDay: string },
@@ -197,12 +146,10 @@ export function routeForCrossDateSearchResult(
   };
 }
 
-/** Do not push identical routes; Back must leave the screen on its first press. */
 export function routeAdvancesHistory(next: AppRouteState, currentSearch: string): boolean {
   return routeToSearch(next) !== currentSearch;
 }
 
-/** Resolve route precedence once; active work outranks reference views. */
 export type ActiveTakeover =
   | "settings"
   | "intake"
@@ -212,30 +159,25 @@ export type ActiveTakeover =
   | "none";
 
 export function activeTakeover(route: AppRouteState): ActiveTakeover {
-  // Settings must outrank takeovers so the global Storage checks door always changes views.
   if (route.settings !== undefined) return "settings";
   if (route.intake !== undefined) return "intake";
-  // Destination pages outrank Explorer lookups; intake work still outranks reference pages.
   if (route.archive !== undefined) return "archive";
   if (route.activity !== undefined) return "activity";
   if (route.explore !== undefined) return "explore";
   return "none";
 }
 
-/** Switcher state follows the resolved view; unnamed takeovers must not falsely select Queue. */
 export function shellViewOf(takeover: ActiveTakeover): ShellViewSelection {
   switch (takeover) {
     case "explore": return "explorer";
     case "activity": return "activity";
     case "none": return "queue";
-    // The Archive removal route shows only its removal notice; the switcher has no segment for it.
     case "archive":
     case "settings":
     case "intake": return "none";
   }
 }
 
-/** A close leaves one queue surface, including links containing competing keys. */
 export function routeWithoutTakeovers(route: AppRouteState): AppRouteState {
   return { ...route, intake: undefined, explore: undefined, archive: undefined, archiveView: undefined,
     archiveDashboard: undefined, archiveWorkflow: undefined, archiveBrowse: undefined, archiveBrowseInvalid: undefined,

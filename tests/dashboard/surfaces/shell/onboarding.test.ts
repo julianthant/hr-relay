@@ -1,8 +1,8 @@
+// @vitest-environment jsdom
 import { DashboardClientError } from "../../../../src/dashboard/client/errors.js";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { operatorFailureSentence } from "../../../../src/models/failures/error-catalog.js";
 import { OnboardingSetup } from "../../../../src/dashboard/surfaces/shell/onboarding-setup.js";
-// @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -11,7 +11,6 @@ import { Onboarding } from "../../../../src/dashboard/surfaces/shell/onboarding.
 import { createServedOnboardingPort, signInProblems, usePublicProfileSession, validateOnboarding, type ServedOnboardingPort, type OnboardingStep } from "../../../../src/dashboard/surfaces/shell/onboarding-model.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
-/** Types the details, presses Continue, then types the UCPath login: sign-up spans two steps. */
 async function typeSignup(host: HTMLElement, fields: string[][]) {
   for (const [name, value] of fields) {
     if (name === "ucpathUsername") await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
@@ -41,6 +40,7 @@ it("explains an existing profile on duplicate sign-up and offers Log in", async 
     assert.ok(!host.querySelector(".progress"));
     await act(async () => login.click());
     assert.equal(host.querySelector("h1")?.textContent, "Log in to Relay");
+    assert.equal(host.querySelector("h1")?.classList.contains("outline-none"), true);
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
