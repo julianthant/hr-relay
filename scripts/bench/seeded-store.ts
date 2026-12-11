@@ -133,6 +133,19 @@ function insertNativeRuns(statePath: string, size: SeededStoreSize, now: Date): 
   } finally { database.close(); }
 }
 
+type ComposeProfileRuntime = typeof import("../../src/backend/app/composition/profile-runtime.js").composeProfileRuntime;
+type StoreAdmission = ReturnType<typeof import("../../src/backend/storage/admission/bootstrap-admission.js").acquireEntrypointAdmission>;
+
+async function selectSeededProfile(compose: ComposeProfileRuntime, admission: StoreAdmission, signinDirectory: string | undefined): Promise<void> {
+  const owner = compose({ admission, clock: systemClock, hostFacts: { primaryDisplay: null } });
+  try {
+    const selected = owner.storage.session.resumeSignedInProfile({ at: systemClock.now().toISOString() });
+    assert(selected.state === "active", "seeded-store-sign-in-failed");
+    owner.storage.selectedContext(selected.token);
+    if (signinDirectory !== undefined) setSeededSignin({ directory: signinDirectory, machineRoot: admission.stateRoot, profileId: selected.profileId });
+  } finally { await owner.logout.close(); }
+}
+
 async function initializeSettingsSnapshot(directory: string, signin: boolean): Promise<void> {
   const [{ composeProfileRuntime }, { acquireEntrypointAdmission }, { acquireRuntimeLifetimeLock }] = await Promise.all([
     import("../../src/backend/app/composition/profile-runtime.js"),
@@ -143,13 +156,7 @@ async function initializeSettingsSnapshot(directory: string, signin: boolean): P
   try {
     const admission = acquireEntrypointAdmission(directory, "exclusive", lock);
     try {
-      const owner = composeProfileRuntime({ admission, clock: systemClock, hostFacts: { primaryDisplay: null } });
-      try {
-        const selected = owner.storage.session.resumeSignedInProfile({ at: systemClock.now().toISOString() });
-        assert(selected.state === "active", "seeded-store-sign-in-failed");
-        owner.storage.selectedContext(selected.token);
-        if (signin) setSeededSignin({ directory, machineRoot: admission.stateRoot, profileId: selected.profileId });
-      } finally { await owner.logout.close(); }
+      await selectSeededProfile(composeProfileRuntime, admission, signin ? directory : undefined);
     } finally { admission.release(); }
   } finally { await lock.close(); }
 }
