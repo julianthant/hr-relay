@@ -33,6 +33,7 @@ import { type Clock, systemClock } from "../../../rules/time/clock.js";
 import { assertBackupLogFiles, assertSnapshotBytes, inspectOpenDatabase, inspectVerifiedBackupCopyReadOnly, inspectWhileSealing, withVerifiedBackupTimeline, type AuthorityBackupSourceReadOnly, type BackupCopyInspection } from "./backup-inspection.js";
 import { backupThreadIdle, copyLiveLogsOffThread, inspectAuthorityBackupOffThread, sealBackupLogsOffThread } from "./backup-inspection-worker.js";
 import { validateFile as validateLogFile } from "./profile-local-databases.js";
+import { assertExpectedBackupSource, expectedBackupLogs, parseCurrentBackupManifest, sqliteCompanions } from "./backup-manifests.js";
 import { activeLogWriter } from "../events/log-writer.js";
 import { LOG_DATABASE_NAMES, PROFILE_LOG_FILES } from "../events/log-mutations.js";
 import { LOG_DATABASE_CUTOVER_VERSION } from "./migrations.js";
@@ -129,8 +130,6 @@ export function verifiedBackupLogs({ backupPath, manifest }: VerifiedBackup) {
 }
 export const verifiedBackupFiles = (backup: VerifiedBackup) => [backup.backupPath, ...verifiedBackupLogs(backup).map(log => log.path)];
 
-const sqliteCompanions = ["-wal", "-shm", "-journal"] as const;
-
 export async function backupLogFileMatches(path: string, expected: Readonly<{ byteSize: number; sha256: string }>): Promise<boolean> {
   const metadata = fileStatus(path, true);
   if (metadata === undefined || !metadata.isFile() || BigInt(metadata.nlink) !== 1n
@@ -148,24 +147,12 @@ export async function verifyBackupLogFile(path: string, expected: Readonly<{ byt
   if (!await backupLogFileMatches(path, expected)) throw new Error("backup-log-file-unverified");
 }
 
-function expectedBackupLogs(manifest: Pick<AuthorityBackupManifest, "schemaVersion" | "logFiles">) {
-  if (manifest.logFiles === undefined && manifest.schemaVersion >= LOG_DATABASE_CUTOVER_VERSION) throw new Error("backup-log-files-required");
-  return manifest.logFiles;
-}
-
 export async function verifyBackupLogFiles(backupPath: string, manifest: Pick<AuthorityBackupManifest, "schemaVersion" | "logFiles">): Promise<void> {
   const logs = expectedBackupLogs(manifest);
   if (logs === undefined) return;
   for (const name of LOG_DATABASE_NAMES) {
     await verifyBackupLogFile(`${backupPath}.${name}.db`, logs[name]);
   }
-}
-
-function parseCurrentBackupManifest(value: unknown): AuthorityBackupManifest {
-  const manifest = StoppedAuthorityBackupManifestSchema.parse(value);
-  if (manifest.manifestVersion !== 4) throw new Error("backup-profile-binding-required");
-  expectedBackupLogs(manifest);
-  return manifest;
 }
 
 export function parseBackupManifestFile(manifestPath: string): AuthorityBackupManifest {
@@ -247,18 +234,6 @@ async function verifyManifest(
   removeReadOnlyInspectionCompanions(backupPath);
   assertBackupInspection(manifest, inspection, expected);
   return Object.freeze({ manifestPath, backupPath, manifest });
-}
-
-function assertExpectedBackupSource(expected: AuthorityBackupExpectedSource,
-  observed: Pick<StoppedAuthorityBackupManifest, "schemaVersion" | "installationId" | "profileId" | "authorityContentFingerprint">): void {
-  if (expected.kind === "profile") {
-    if (observed.installationId !== expected.binding.installationId || observed.profileId !== expected.binding.profileId) {
-      throw new Error("backup-profile-binding-mismatch");
-    }
-  } else if (observed.schemaVersion !== expected.schemaVersion || observed.installationId !== undefined
-    || observed.profileId !== undefined || observed.authorityContentFingerprint !== expected.authorityContentFingerprint) {
-    throw new Error("backup-predecessor-source-mismatch");
-  }
 }
 
 function assertBackupInspection(manifest: StoppedAuthorityBackupManifest, inspection: BackupCopyInspection,

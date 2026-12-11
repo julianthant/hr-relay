@@ -840,6 +840,10 @@ purpose from that same exclusive machine and registered runtime claim. Issuance 
 source binding, anchored key/erasure-head evidence, fixed control and physical ancestry, and the
 shared all-stopped process/resource/copy inventory. The READY-only issuer defers its two exact
 storage readers and revalidates custody after each await; the setup issuer remains synchronous.
+The inventory proves retained backups by manifest membership: each manifest parses and binds this
+profile and source, and its backup and log files are private, single-link and of the recorded size.
+It does not re-read retained backup content. The new pre-migration backup and its readback are fully
+verified, and automatic repair verifies each candidate's content and restores the newest one that verifies.
 This purpose admits original-source inspection, its own verified authority backups, and the finite
 upgrade from that exact source to the current schema only. It cannot initialize a profile, read credentials, open ordinary runtime storage,
 grant generic writes/exclusive authority, delegate nested copies, or admit an in-memory database.
