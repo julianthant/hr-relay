@@ -16,6 +16,7 @@ import type { DebugEventEmitter } from "../../../logs/debug-events.js";
 import type { RuntimeAdmission } from "../../../storage/admission/admission.js";
 import { inspectArtifactDeletionFile } from "../../../storage/artifacts/content-addressed-artifact-writer.js";
 import { startStartupObservation } from "./startup-observation.js";
+import { initializeDashboardReadModel } from "./read-model.js";
 import { yieldToTimersAndRequests } from "./startup-turn.js";
 
 const TIMELINE_POLL_MS = 250;
@@ -79,15 +80,17 @@ export async function composeDashboardTimeline(input: { database: AuthorityDatab
   let lastWall = clock.nowMs(), leaseExpiry = Infinity;
   let safetyAt = clock.monotonicMs() + 60_000;
 
+  const lanes = readLanes ?? createDashboardReadHost({ admission, database, clock, lanes: ["navigation", "model"] });
+  if (readLanes === undefined) startupCleanups.push(() => lanes.close());
   const fold = startStartupObservation("timeline-fold");
-  await projection.rebuildFromAuthority(yieldToTimersAndRequests);
+  if (lanes.model === undefined) await projection.rebuildFromAuthority(yieldToTimersAndRequests);
+  else await initializeDashboardReadModel(lanes.model, projection);
   const initialHealth = projection.health();
   fold?.(initialHealth.state === "degraded" ? "failed" : "completed");
   if (initialHealth.state === "degraded") {
     throw new Error(`dashboard refused to start over a degraded projection: ${initialHealth.lastError ?? "unknown"}`);
   }
   projection.rebuildFromTimeline();
-  const lanes = readLanes ?? createDashboardReadHost({ admission, database, clock, lanes: ["navigation"] });
   const reader = createDashboardBackgroundReader(lanes);
   const stopping = new AbortController();
   let pending: Promise<void> | undefined, stopped = false, checkAfterRead = false, initialRead = true;
@@ -131,6 +134,7 @@ export async function composeDashboardTimeline(input: { database: AuthorityDatab
     clearImmediate(scheduledCheck);
     scheduledCheck = undefined;
     if (stopped) return;
+    lanes.refreshModel?.();
     try {
       const now = clock.nowMs(), elapsed = clock.monotonicMs();
       const safety = elapsed >= safetyAt;

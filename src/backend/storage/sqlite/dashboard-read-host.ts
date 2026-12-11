@@ -1,5 +1,3 @@
-import { watch, type FSWatcher } from "node:fs";
-import { basename, dirname } from "node:path";
 import { Worker } from "node:worker_threads";
 import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
@@ -7,12 +5,15 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { withOperationProof } from "../configuration/credential-safe-file.js";
-import { fileStatus, sameDirectory } from "../file-identity.js";
+import { sameDirectory } from "../file-identity.js";
 import { AuthoritySnapshotChangedError } from "./authority-errors.js";
 import type { AuthorityDatabase } from "./authority-database.js";
 import { backendEntry, workerExecArgv } from "../../app/host/backend-entry.js";
 import { definitions, laneGate, ReadLaneClosedError, ReadLaneReadError, ReadLaneRestartedError, ReadLaneStartError, ReadSupersededError, ReplySchema,
-  type LaneReadCheckpoint, type LaneReadDefinition, type LaneReadMessage, type LaneReply, type LaneRequest, type ReadPosition } from "./dashboard-read-protocol.js";
+  type LaneReadDefinition, type LaneReadMessage, type LaneReply, type LaneRequest, type ReadPosition } from "./dashboard-read-protocol.js";
+import { DashboardCheckpointHost, type WAL_CHECKPOINT_DEFAULTS, type WalCheckpointAttempt } from "./dashboard-read-checkpoint-host.js";
+import { createModelConnection } from "./read-model/model-connection.js";
+import type { ReadModel } from "./read-model/read-model.js";
 import { closeReadLane, createLaneActivity } from "./dashboard-read-lane-close.js";
 import { prepareReadLaneStart, readLaneSourceIdentity, type ReadLaneName, type ReadLaneStart } from "./read-lane-admission.js";
 
@@ -21,7 +22,8 @@ export type { LaneReadContext, LaneReadDefinition, LaneWarmContext, ReadPosition
 
 const { GATE_FLAG, GATE_LENGTH, laneIndex, readingAt } = laneGate;
 const LANE_RESTART_LIMIT = 3;
-export const WAL_CHECKPOINT_DEFAULTS: Readonly<{ thresholdBytes: number; minRetryMs: number; maxRetryMs: number }> = Object.freeze({ thresholdBytes: 4 * 1024 * 1024, minRetryMs: 250, maxRetryMs: 2_000 });
+export { WAL_CHECKPOINT_DEFAULTS } from "./dashboard-read-checkpoint-host.js";
+export type { WalCheckpointAttempt } from "./dashboard-read-checkpoint-host.js";
 
 export interface DashboardReadReply {
   readonly body: string;
@@ -37,18 +39,10 @@ export interface DashboardReadOptions {
   readonly initialSnapshot?: true;
 }
 
-export interface WalCheckpointAttempt {
-  readonly atMs: number;
-  readonly busy: number;
-  readonly log: number;
-  readonly checkpointed: number;
-  readonly walBytesAfter: number;
-  readonly startedAtMs: number;
-  readonly finishedAtMs: number;
-}
-
 export interface DashboardReadLanes {
   readonly ready: Promise<void>;
+  readonly model?: ReadModel;
+  refreshModel?(): void;
   read<Args>(definition: LaneReadDefinition<Args, unknown>, args: Args, options?: DashboardReadOptions): Promise<DashboardReadReply>;
   status(): Readonly<{ walPeakBytes: number; checkpoints: readonly WalCheckpointAttempt[]; restarts: number; retryPending: boolean; bootMs: readonly number[] }>;
   close(onForcedExit?: (error: Error) => void): Promise<void>;
@@ -92,24 +86,26 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
   start?: "staggered" | "parallel" }>): DashboardReadLanes {
   const owner = requireRuntimeAdmission(input.admission);
   const { database, clock } = input;
-  const policy = { ...WAL_CHECKPOINT_DEFAULTS, ...input.checkpoint };
   const entry = input.entry ?? backendEntry(new URL("./dashboard-read-lane.js", import.meta.url));
   const names = [...new Set<ReadLaneName>(input.lanes ?? ["navigation"])];
   const starts = new Map(names.map(name => [name, prepareReadLaneStart(owner, database, name)] as const));
   const navigationStart = starts.get("navigation");
   if (navigationStart === undefined) throw new Error("read-lane-navigation-required");
-  const walPath = `${navigationStart.path}-wal`;
-  const walName = basename(walPath);
-  const gate = new Int32Array(new SharedArrayBuffer(GATE_LENGTH * Int32Array.BYTES_PER_ELEMENT));
+  const model = names.includes("model") ? createModelConnection() : undefined;
+  const gate = new Int32Array(new SharedArrayBuffer((GATE_LENGTH - Number(model === undefined)) * Int32Array.BYTES_PER_ELEMENT));
   const slots = new Map<string, LaneReadRequest>();
   const lanes = new Map<ReadLaneName, Lane>();
-  const checkpoints: WalCheckpointAttempt[] = [];
-  let dispatchSeq = 0, messageId = 0, restarts = 0, walPeakBytes = 0;
+  let dispatchSeq = 0, messageId = 0, restarts = 0;
   const bootMs: number[] = [];
-  let closing = false, checkpointing = false;
+  let closing = false;
   let closure: Promise<void> | undefined;
-  let retryTimer: ReturnType<typeof setTimeout> | undefined, retryDelayMs = policy.minRetryMs;
-  let releaseCustody: (() => void) | undefined, walWatch: FSWatcher | undefined;
+  const checkpoint = new DashboardCheckpointHost({ path: navigationStart.path, database, clock, onWal: () => model?.tick(),
+    ...(input.checkpoint === undefined ? {} : { checkpoint: input.checkpoint }), reserve: () => {
+      const lane = lanes.get("navigation");
+      if (lane?.worker === undefined || !lane.ready) return undefined;
+      const worker = lane.worker, id = ++messageId;
+      return () => { worker.postMessage({ kind: "checkpoint", id } satisfies LaneRequest); lane.checkpoint = id; };
+    } });
   const deferred = new Set<Lane>();
 
   const admit = (start: ReadLaneStart) => withOperationProof(() => {
@@ -117,12 +113,6 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
     owner.checks.assertReadOnlyAuthorityDatabase(start.path);
     if (!sameDirectory(readLaneSourceIdentity(start.path), start.identity)) throw new Error("profile-database-open-source-changed");
   });
-  const walBytes = () => {
-    const size = Number(fileStatus(walPath, true)?.size ?? 0);
-    walPeakBytes = Math.max(walPeakBytes, size);
-    return size;
-  };
-
   const settleRequest = (request: LaneReadRequest, outcome: { reply: DashboardReadReply } | { error: Error }) => {
     if (!request.waiting) return;
     request.waiting = false;
@@ -169,68 +159,26 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
     }
   };
 
-  const beginCheckpoint = () => {
-    if (checkpointing || closing) return;
-    const lane = lanes.get("navigation");
-    if (lane?.worker === undefined || !lane.ready) { scheduleRetry(); return; }
-    checkpointing = true;
-    const id = ++messageId;
-    const message: LaneRequest = { kind: "checkpoint", id };
-    try { lane.worker.postMessage(message); }
-    catch { finishCheckpoint(undefined); return; }
-    lane.checkpoint = id;
-  };
-  function scheduleRetry() {
-    if (closing || retryTimer !== undefined) return;
-    retryTimer = setTimeout(() => {
-      retryTimer = undefined;
-      if (closing) return;
-      if (walBytes() === 0) { retryDelayMs = policy.minRetryMs; return; }
-      beginCheckpoint();
-    }, retryDelayMs);
-    retryTimer.unref();
-    retryDelayMs = Math.min(retryDelayMs * 2, policy.maxRetryMs);
-  }
-  const observeWal = () => {
-    if (!checkpointing && retryTimer === undefined && walBytes() > policy.thresholdBytes) beginCheckpoint();
-  };
-  function finishCheckpoint(row: LaneReadCheckpoint | undefined) {
-    checkpointing = false;
-    const after = walBytes();
-    if (row !== undefined) checkpoints.push(Object.freeze({ atMs: clock.nowMs(), ...row, walBytesAfter: after }));
-    if (row === undefined || row.busy !== 0 || after > 0) scheduleRetry();
-    else retryDelayMs = policy.minRetryMs;
-  }
-
-  const takeCheckpointCustody = (fail: (error: unknown) => void) => {
-    if (releaseCustody !== undefined || closing) return;
-    releaseCustody = database.history.holdCheckpointCustody();
-    walWatch = watch(dirname(walPath), { persistent: false }, (_event, name) => {
-      if (name !== walName && name !== null) return;
-      try { observeWal(); } catch (error) { fail(error); }
-    });
-    walWatch.on("error", fail);
-    observeWal();
-  };
-  const returnCheckpointCustody = () => {
-    walWatch?.close();
-    walWatch = undefined;
-    releaseCustody?.();
-    releaseCustody = undefined;
-  };
-
   const onReply = (lane: Lane, proveCustody: () => void, fail: (error: unknown) => void, message: unknown) => {
     const reply: LaneReply = ReplySchema.parse(message);
     if (reply.kind === "ready") {
       lane.ready = true;
-      if (lane.name === "navigation") { takeCheckpointCustody(fail); startDeferredLanes(); }
+      if (lane.name === "navigation") { checkpoint.take(fail); startDeferredLanes(); }
+      if (lane.name === "model") model?.attach(lane.worker);
       flush(lane);
+      return;
+    }
+    if (reply.kind === "model") {
+      if (lane.name !== "model" || model === undefined) throw new Error("read-lane-reply-unexpected");
+      proveCustody();
+      lane.consecutiveFailures = 0;
+      model.publish(reply.frame);
       return;
     }
     if (reply.kind === "checkpoint" || reply.kind === "checkpoint-failed") {
       if (lane.checkpoint !== reply.id) throw new Error("read-lane-reply-unexpected");
       lane.checkpoint = undefined;
-      finishCheckpoint(reply.kind === "checkpoint" ? { busy: reply.busy, log: reply.log, checkpointed: reply.checkpointed,
+      checkpoint.finish(reply.kind === "checkpoint" ? { busy: reply.busy, log: reply.log, checkpointed: reply.checkpointed,
         startedAtMs: reply.startedAtMs, finishedAtMs: reply.finishedAtMs } : undefined);
       return;
     }
@@ -281,20 +229,22 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
   }
   const failLane = (lane: Lane, failure: Error) => {
     lane.failure = failure;
+    if (lane.name === "model") model?.detach("degraded");
     lane.initialReady.reject(failure);
-    if (lane.name === "navigation") { returnCheckpointCustody(); failDeferredLanes(failure); }
+    if (lane.name === "navigation") { checkpoint.release(); failDeferredLanes(failure); }
     for (const request of lane.held.splice(0)) settleRequest(request, { error: failure });
   };
 
   const recoverExited = (lane: Lane, cause: Error) => {
+    if (lane.name === "model") model?.detach(closing ? "degraded" : "rebuilding");
     Atomics.store(gate, readingAt(lane.index), 0);
     Atomics.notify(gate, readingAt(lane.index));
     if (lane.name === "navigation") {
-      returnCheckpointCustody();
+      checkpoint.release();
       Atomics.store(gate, GATE_FLAG, 0);
       Atomics.notify(gate, GATE_FLAG);
     }
-    if (lane.checkpoint !== undefined) { lane.checkpoint = undefined; finishCheckpoint(undefined); }
+    if (lane.checkpoint !== undefined) { lane.checkpoint = undefined; checkpoint.finish(undefined); }
     const sent = [...lane.sent.values()];
     lane.sent.clear();
     for (const request of sent) settleRequest(request, { error: closing ? new ReadLaneClosedError() : new ReadLaneRestartedError(cause) });
@@ -388,6 +338,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
   ready.catch(() => {});
   return Object.freeze({
     ready,
+    ...(model === undefined ? {} : { model: model.readModel, refreshModel: model.tick }),
     read<Args>(definition: LaneReadDefinition<Args, unknown>, args: Args, options: DashboardReadOptions = {}): Promise<DashboardReadReply> {
       if (closing) return Promise.reject(new ReadLaneClosedError());
       const registered = definitions.get(definition.id);
@@ -419,16 +370,14 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
       else lane.held.push(request);
       return request.settle.promise;
     },
-    status: () => Object.freeze({ walPeakBytes, checkpoints: Object.freeze([...checkpoints]), restarts, retryPending: retryTimer !== undefined,
+    status: () => Object.freeze({ ...checkpoint.status(), restarts,
       bootMs: Object.freeze([...bootMs]) }),
     close(onForcedExit?: (error: Error) => void): Promise<void> {
       return closure ??= (async () => {
         closing = true;
         for (const lane of lanes.values()) lane.initialReady.reject(new ReadLaneClosedError());
-        returnCheckpointCustody();
+        checkpoint.close();
         deferred.clear();
-        if (retryTimer !== undefined) clearTimeout(retryTimer);
-        retryTimer = undefined;
         const exits = await Promise.allSettled([...lanes.values()].map(async lane => {
           for (const request of lane.held.splice(0)) settleRequest(request, { error: new ReadLaneClosedError() });
           const worker = lane.worker;
