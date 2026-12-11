@@ -2,6 +2,13 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
 import { createDashboardReadHost } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { systemClock } from "../../../../../src/rules/time/clock.js";
+import { runClaim } from "../../../../../src/models/run/record.js";
+import { AuthoritySnapshotChangedError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
+import type { AuthorityDatabase as Database } from "../../../../../src/backend/storage/sqlite/authority-database.js";
+import type { ModelFrame } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
+import { createModelReplica } from "../../../../../src/backend/storage/sqlite/read-model/model-replica.js";
+import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
+import { admitFixtureSlot } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { openBoundDatabaseFixture } from "../../../../support/helpers/admission-fixture.js";
 import { CONFIG_SNAPSHOT } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -36,18 +43,20 @@ it("applies peer commits and resolves the writer's barrier after the commit call
   expect(JSON.parse(model.body(key)?.body ?? "null")).toMatchObject({ run: { envelope: { runId: run.envelope.runId } } });
 
   const own = runRecordOf({ seed: 22 });
-  const next = Promise.withResolvers<number>();
+  const order: string[] = [];
+  let waiting: Promise<void> | undefined, ownSeq = 0;
   database.withAuthorityTransaction(repositories => {
     repositories.runs.enqueue(own);
-    const seq = database.changes.capturedChangeKey().changeLogSeq;
-    expect(model.position().seq).toBeLessThan(seq);
+    ownSeq = database.changes.capturedChangeKey().changeLogSeq;
+    expect(model.position().seq).toBeLessThan(ownSeq);
+    waiting = model.whenAt(ownSeq, signal).then(() => { order.push("model"); });
     database.afterAuthorityCommit(() => {
       expect(database.hasOpenTransaction()).toBe(false);
-      next.resolve(seq);
+      order.push("commit");
     });
   });
-  const ownSeq = await next.promise;
-  await model.whenAt(ownSeq, signal);
+  await waiting;
+  expect(order).toEqual(["commit", "model"]);
   expect(model.position().seq).toBeGreaterThanOrEqual(ownSeq);
   expect(JSON.parse(await model.open(`run-detail:${own.envelope.runId}`, signal))).toMatchObject({ run: { envelope: { runId: own.envelope.runId } } });
 });
@@ -64,7 +73,7 @@ it("advances the model generation when a committed schema cookie moves", async (
   await vi.waitFor(() => expect(model.position()).toMatchObject({ state: "live", generation: generation + 1 }));
 });
 
-it.each(["gap", "pruned"])("rebuilds every body after a %s change-log interval", async kind => {
+it.each(["gap", "pruned"])("rebuilds every body after a %s change-log cursor", async kind => {
   const { model, path, pulse } = await start();
   const before = model.position();
   const read = AbortSignal.timeout(5_000);
@@ -75,7 +84,8 @@ it.each(["gap", "pruned"])("rebuilds every body after a %s change-log interval",
   entry.run();
   entry.run();
   entry.run();
-  raw.prepare("DELETE FROM authority_changes WHERE seq=?").run(before.seq + (kind === "gap" ? 2 : 1));
+  raw.prepare(kind === "gap" ? "DELETE FROM authority_changes WHERE seq=?" : "DELETE FROM authority_changes WHERE seq<=?").run(before.seq + (kind === "gap" ? 2 : 1));
+  if (kind === "pruned") expect(raw.prepare("SELECT MIN(seq) AS floor FROM authority_changes").get()?.floor).toBe(before.seq + 2);
   raw.exec("COMMIT");
   pulse();
   await vi.waitFor(() => expect(model.position()).toMatchObject({ state: "live", generation: before.generation + 1, seq: before.seq + 3 }));
@@ -104,15 +114,39 @@ it("advances the model generation after the authority generation resets", async 
   await vi.waitFor(() => expect(model.position()).toMatchObject({ generation: before.generation + 1, state: "live", seq: before.seq }));
 });
 
-it("evicts unpinned bodies in the lane while keeping an open run body", async () => {
-  const f = await openBoundDatabaseFixture("read-model-lru");
+function lane(database: Database, options: { history?: Database; limit?: number } = {}) {
+  const frames: ModelFrame[] = [];
+  const host = createReadModel(request => { replica.request(request); }, options.limit);
+  const replica = createModelReplica({ database, history: options.history ?? database, limit: options.limit,
+    emit: frame => { frames.push(frame); host.publish(frame); } });
+  const settle = () => {
+    for (let index = 0; index < 50; index += 1) if (!replica.step()) return;
+    throw new Error("fixture model did not settle");
+  };
+  return { frames, host, replica, settle };
+}
+
+function databaseOf(database: Database, replace: { before?: () => void; dashboard?: unknown }) {
+  return new Proxy(database, { get(target, property) {
+    const { before } = replace;
+    if (before !== undefined && property === "withAuthorityReadSnapshot") return <Result>(read: () => Result): Result => { before(); return target.withAuthorityReadSnapshot(read); };
+    if (replace.dashboard !== undefined && property === "dashboard") return replace.dashboard;
+    const value: unknown = Reflect.get(target, property, target);
+    return typeof value === "function" ? value.bind(target) : value;
+  } });
+}
+
+async function fixture(name: string) {
+  const f = await openBoundDatabaseFixture(name);
   cleanups.push(() => f.close());
-  const { createModelReplica } = await import("../../../../../src/backend/storage/sqlite/read-model/model-replica.js");
-  const { createReadModel } = await import("../../../../../src/backend/storage/sqlite/read-model/read-model.js");
-  const host = createReadModel(request => { replica.request(request); });
-  const replica = createModelReplica(f.database, f.database, host.publish, 100);
-  expect(replica.step()).toBe(true);
-  expect(replica.step()).toBe(false);
+  f.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+  return f;
+}
+
+it("evicts unpinned bodies in the lane while keeping an open run body", async () => {
+  const f = await fixture("read-model-lru");
+  const { host, replica, settle } = lane(f.database, { limit: 100 });
+  settle();
   const pinned = "run-detail:pinned";
   const signal = AbortSignal.timeout(5_000);
   const body = host.readModel.open(pinned, signal);
@@ -129,4 +163,89 @@ it("evicts unpinned bodies in the lane while keeping an open run body", async ()
   }
   expect(host.readModel.body(first)).toBeUndefined();
   expect(host.readModel.body(pinned)?.body).toBe("null");
+});
+
+it("keeps a claimed run's body pinned in the lane and on main without an open", async () => {
+  const f = await fixture("read-model-claimed");
+  const now = new Date().toISOString(), run = runRecordOf({ seed: 31 });
+  const claimed = f.database.withAuthorityTransaction(repositories => {
+    const { workerId } = admitFixtureSlot(repositories, run.envelope.workflow, 1, now);
+    expect(repositories.runs.enqueue(run).state).toBe("inserted");
+    return repositories.runs.claimNext({ workflow: run.envelope.workflow, workerId, now });
+  });
+  if (claimed.state !== "claimed") throw new Error("fixture run was not claimed");
+  expect(runClaim(claimed.run)).toBeDefined();
+  const key = `run-detail:${run.envelope.runId}` as const;
+  const measured = lane(f.database);
+  measured.settle();
+  const held = measured.host.readModel.body(key);
+  const { host, replica, settle } = lane(f.database, { limit: Buffer.byteLength(held?.body ?? "") + 100 });
+  settle();
+  expect(host.readModel.body(key)?.body).toBe(held?.body);
+  expect(JSON.parse(held?.body ?? "null")).toMatchObject({ run: { envelope: { runId: run.envelope.runId } } });
+  for (let index = 0; index < 60; index += 1) {
+    const owner = new AbortController();
+    const reading = host.readModel.open(`queue-day:example-${String(index)}`, owner.signal);
+    replica.step();
+    await reading;
+    owner.abort();
+    replica.step();
+  }
+  expect(host.readModel.body("queue-day:example-0")).toBeUndefined();
+  expect(host.readModel.body(key)?.body).toBe(held?.body);
+});
+
+it("reports degraded when the rebuild's first publication cannot hold its pinned bodies", async () => {
+  const f = await fixture("read-model-first-publication");
+  const { frames, host, replica } = lane(f.database, { limit: 8 });
+  const opened = host.readModel.open("lifecycle", AbortSignal.timeout(5_000));
+  let steps = 0;
+  while (replica.step() && steps < 50) steps += 1;
+  expect(frames.at(-1)).toEqual({ state: "degraded" });
+  expect(frames.filter(({ state }) => state === "rebuilding")).toHaveLength(0);
+  await expect(opened).rejects.toMatchObject({ code: "DASHBOARD_READ_MODEL_UNAVAILABLE" });
+});
+
+it("retries a history snapshot that moved during the rebuild instead of degrading", async () => {
+  const f = await fixture("read-model-snapshot-moved");
+  let moves = 2;
+  const history = databaseOf(f.database, { before: () => { if (moves > 0) { moves -= 1; throw new AuthoritySnapshotChangedError(); } } });
+  const { frames, host, settle } = lane(f.database, { history });
+  settle();
+  expect(moves).toBe(0);
+  expect(frames.map(({ state }) => state)).not.toContain("degraded");
+  expect(host.readModel.position().state).toBe("live");
+});
+
+it("publishes a history view after an ordinary commit moves the source without a cold reload", async () => {
+  const f = await fixture("read-model-history-moved");
+  let commit: (() => void) | undefined;
+  const history = databaseOf(f.database, { before: () => { const write = commit; commit = undefined; write?.(); } });
+  const { frames, host, replica, settle } = lane(f.database, { history });
+  settle();
+  const live = frames.length, run = runRecordOf({ seed: 41 });
+  commit = () => { f.database.authority.runs.enqueue(run); };
+  const opened = host.readModel.open("startup:0", AbortSignal.timeout(5_000));
+  settle();
+  expect(commit).toBeUndefined();
+  expect(frames.slice(live).map(({ state }) => state)).not.toContain("rebuilding");
+  expect(JSON.parse(await opened)).toMatchObject({ runs: [{ envelope: { runId: run.envelope.runId } }] });
+  expect(replica.step()).toBe(false);
+});
+
+it("refreshes a keyless lease change from the lease table alone", async () => {
+  const f = await fixture("read-model-lease-refresh");
+  const refusing = databaseOf(f.database, { dashboard: { readApplicationActivity: () => { throw new Error("fixture-broad-activity-read"); } } });
+  const { frames, host, settle } = lane(refusing);
+  const lifecycle = host.readModel.open("lifecycle", AbortSignal.timeout(5_000));
+  settle();
+  await lifecycle;
+  const now = new Date().toISOString();
+  f.database.withAuthorityTransaction(repositories => {
+    const { workerId } = admitFixtureSlot(repositories, "person-lookup", 1, now);
+    expect(repositories.duoCeremonyLeases.acquire({ credentialKey: "a".repeat(64), workerId, system: "ucpath", now, ttlMs: 5_000 }).state).toBe("acquired");
+  });
+  settle();
+  expect(frames.map(({ state }) => state)).not.toContain("degraded");
+  expect(JSON.parse(host.readModel.body("lifecycle")?.body ?? "null")).toMatchObject({ leases: [{ credentialKey: "a".repeat(64) }] });
 });

@@ -12,26 +12,43 @@ function host(maxBodyBytes?: number) {
 describe("ReadModel", () => {
   it("releases a commit waiter only after the body at its sequence is available", async () => {
     const { readModel, publish } = host();
-    publish({ state: "live", seq: 3, views: [row], removed: [] });
+    publish({ state: "live", seq: 3, views: [row], removed: [], acknowledged: 0 });
     const settled = vi.fn();
     const wait = readModel.whenAt(4, AbortSignal.timeout(1_000)).then(settled);
     await Promise.resolve();
     expect(settled).not.toHaveBeenCalled();
-    publish({ state: "live", seq: 4, views: [{ ...row, body: '{"version":2}' }], removed: [] });
+    publish({ state: "live", seq: 4, views: [{ ...row, body: '{"version":2}' }], removed: [], acknowledged: 0 });
     await wait;
     expect(readModel.body(key)).toEqual({ generation: 1, seq: 4, body: '{"version":2}' });
   });
 
   it("invalidates the generation immediately and waits for a new body during rebuild", async () => {
     const { readModel, publish, request } = host();
-    publish({ state: "live", seq: 3, views: [row], removed: [] });
+    publish({ state: "live", seq: 3, views: [row], removed: [], acknowledged: 0 });
     publish({ state: "rebuilding" });
     const opened = readModel.open(key, AbortSignal.timeout(1_000));
     expect(readModel.position()).toEqual({ generation: 2, seq: 3, state: "rebuilding" });
     expect(readModel.body(key)).toBeUndefined();
-    expect(request).toHaveBeenCalledWith({ kind: "model-open", key });
-    publish({ state: "live", seq: 5, views: [{ ...row, body: '{"version":3}' }], removed: [] });
+    expect(request).toHaveBeenCalledWith({ kind: "model-open", key, request: 1 });
+    publish({ state: "live", seq: 5, views: [{ ...row, body: '{"version":3}' }], removed: [], acknowledged: 1 });
     await expect(opened).resolves.toBe('{"version":3}');
+  });
+
+  it("holds a reopened cached body until the lane acknowledges its pin across an eviction in flight", async () => {
+    const { readModel, publish, request } = host(40);
+    publish({ state: "live", seq: 3, views: [{ ...row, pinned: false }], removed: [], acknowledged: 0 });
+    const settled = vi.fn();
+    const opened = readModel.open(key, AbortSignal.timeout(1_000)).then(body => { settled(); return body; });
+    expect(request).toHaveBeenLastCalledWith({ kind: "model-open", key, request: 1 });
+    await Promise.resolve();
+    expect(settled).not.toHaveBeenCalled();
+    publish({ state: "live", seq: 3, views: [], removed: [key], acknowledged: 0 });
+    publish({ state: "live", seq: 4, views: [{ ...row, body: '{"version":2}' }], removed: [], acknowledged: 1 });
+    await expect(opened).resolves.toBe('{"version":2}');
+    const filler = (index: number) => ({ key: `run-detail:filler-${String(index)}` as const, body: '"filler-body"', pinned: false });
+    publish({ state: "live", seq: 5, views: [filler(1), filler(2), filler(3)], removed: [], acknowledged: 1 });
+    expect(readModel.body(filler(1).key)).toBeUndefined();
+    expect(readModel.body(key)?.body).toBe('{"version":2}');
   });
 
   it.each(["deadline", "degraded"])("fails an open by name on %s", async reason => {
@@ -50,9 +67,9 @@ describe("ReadModel", () => {
     const first = { key: "run-detail:first", body: '"é"', pinned: false } as const;
     const second = { key: "run-detail:second", body: '"é"', pinned: false } as const;
     const third = { key: "run-detail:third", body: '"é"', pinned: false } as const;
-    publish({ state: "live", seq: 5, views: [active, first, second], removed: [] });
+    publish({ state: "live", seq: 5, views: [active, first, second], removed: [], acknowledged: 0 });
     expect(readModel.body(first.key)).toBeDefined();
-    publish({ state: "live", seq: 6, views: [third], removed: [] });
+    publish({ state: "live", seq: 6, views: [third], removed: [], acknowledged: 0 });
     expect(readModel.body(active.key)).toBeDefined();
     expect(readModel.body(first.key)).toBeDefined();
     expect(readModel.body(second.key)).toBeUndefined();
