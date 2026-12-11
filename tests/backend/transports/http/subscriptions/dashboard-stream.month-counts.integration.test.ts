@@ -9,12 +9,14 @@ import type { DashboardApp } from "../../../../../src/backend/transports/http/ro
 import { registerShellEventRoute } from "../../../../../src/backend/transports/http/routes/shell-reads.js";
 import { createDashboardStreamHub } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { DashboardStreamEnvelopeSchema } from "../../../../../src/models/dashboard/subscription.js";
+import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
+import { composedQueueLane } from "../../../../support/helpers/backend/composed-queue-lane.js";
 import { APP_VERSION, DAY, DESCRIPTOR_SET_HASH, makeWorld, queuedEventOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
-async function openDayStream() {
+async function openDayStream(refuseCounts = false) {
   const world = await makeWorld();
   cleanups.push(() => world.dispose());
   const selected = queuedEventOf(world, { seed: 1 });
@@ -30,6 +32,7 @@ async function openDayStream() {
     reader: { read: reader.read.bind(reader), list: reader.list.bind(reader), withRunTreeSnapshot: reader.withRunTreeSnapshot.bind(reader),
       summaries: { ...summaries, activity: unexpected, dayCounts(from, to) {
         monthReads.push([from, to]);
+        if (refuseCounts) throw new Error("synthetic month-count proof refusal");
         return summaries.dayCounts(from, to);
       } },
     },
@@ -39,11 +42,16 @@ async function openDayStream() {
   cleanups.push(() => hub.close());
   const app: DashboardApp = new Hono();
   registerShellEventRoute(app, { hub });
-  const response = await app.request(`/events/v1?topics=dashboard-day:${DAY}&deferMonthCounts=true`);
+  return { selected, monthReads, open: (options?: RequestInit) => readSseDay(app, DAY, options) };
+}
+
+async function readSseDay(app: DashboardApp, day: string, options?: RequestInit) {
+  const response = await app.request(`/events/v1?topics=dashboard-day:${day}&deferMonthCounts=true`, options);
   assert.equal(response.status, 200);
   assert.ok(response.body);
   const body = response.body.getReader();
-  cleanups.push(() => body.cancel());
+  const close = () => body.cancel();
+  cleanups.push(close);
   const next = async () => {
     const { value } = await body.read();
     assert.ok(value, "the event stream ended before delivering the frame");
@@ -51,11 +59,12 @@ async function openDayStream() {
     assert.ok(data, "the SSE frame contains an envelope");
     return DashboardStreamEnvelopeSchema.parse(JSON.parse(data.slice(6)));
   };
-  return { next, monthReads, selected };
+  return { next, close };
 }
 
 it("frames the day without a month-count read, then sends the proved month counts on the same stream", async () => {
-  const { next, monthReads, selected } = await openDayStream();
+  const { open, monthReads, selected } = await openDayStream();
+  const { next } = await open();
   assert.equal((await next()).type, "hello");
   const snapshot = await next();
   assert.ok(snapshot.type === "snapshot");
@@ -73,4 +82,67 @@ it("frames the day without a month-count read, then sends the proved month count
     { day: DAY, count: 1 }, { day: "2026-08-04", count: 1 },
   ] } });
   assert.deepEqual(monthReads, [["2026-08-01", "2026-08-31"]]);
+});
+
+it("reports a refused proof after serving the day snapshot", async () => {
+  const { open, monthReads } = await openDayStream(true);
+  const { next } = await open();
+  assert.equal((await next()).type, "hello");
+  const snapshot = await next();
+  assert.ok(snapshot.type === "snapshot");
+  assert.deepEqual(monthReads, []);
+  const nextFrame = await next();
+  const refusal = nextFrame.type === "health" ? await next() : nextFrame;
+  assert.ok(refusal.type === "change");
+  assert.equal(refusal.after, snapshot.cursor);
+  assert.deepEqual(refusal, { ...refusal, monthCounts: { state: "unavailable", error: {
+    state: "error", code: "DASHBOARD_READ_FAILED", message: "This could not load. Try again.", retryable: true,
+  } } });
+  assert.deepEqual(monthReads, [["2026-08-01", "2026-08-31"]]);
+});
+
+it("delivers counts on a resumed connection that closed after its pending snapshot", async () => {
+  const { open, monthReads } = await openDayStream();
+  const { next, close } = await open();
+  assert.equal((await next()).type, "hello");
+  const snapshot = await next();
+  assert.ok(snapshot.type === "snapshot");
+  await close();
+  assert.deepEqual(monthReads, []);
+
+  const { next: resumed } = await open({ headers: {
+    "Last-Event-ID": snapshot.cursor,
+    "Dashboard-Projection-Generation": String(snapshot.payload.projectionGeneration),
+  } });
+  assert.equal((await resumed()).type, "hello");
+  assert.equal((await resumed()).type, "health");
+  const handoff = await resumed();
+  assert.ok(handoff.type === "change");
+  assert.equal(handoff.after, snapshot.cursor);
+  const counts = await resumed();
+  assert.ok(counts.type === "change");
+  assert.equal(counts.after, handoff.cursor);
+  assert.deepEqual(counts, { ...counts, monthCounts: { state: "available", value: [
+    { day: DAY, count: 1 }, { day: "2026-08-04", count: 1 },
+  ] } });
+  assert.deepEqual(monthReads, [["2026-08-01", "2026-08-31"]]);
+});
+
+it("uses the same proved counts as the full day on the composed navigation lane", async () => {
+  const { f, main } = await composedQueueLane(cleanups);
+  const day = searchPartitionDay(new Date(f.run.envelope.enqueuedAt));
+  const hub = createDashboardStreamHub({ projection: main, backfillGaps: { detected: () => assert.fail("unexpected backfill gap") } });
+  cleanups.push(() => hub.close());
+  const app: DashboardApp = new Hono();
+  registerShellEventRoute(app, { hub });
+  const { next } = await readSseDay(app, day);
+  assert.equal((await next()).type, "hello");
+  const snapshot = await next();
+  assert.ok(snapshot.type === "snapshot");
+  assert.deepEqual(snapshot, { ...snapshot, monthCountsPending: true });
+  assert.deepEqual(snapshot.payload.monthCounts, []);
+  const nextFrame = await next();
+  const counts = nextFrame.type === "health" ? await next() : nextFrame;
+  assert.ok(counts.type === "change");
+  assert.deepEqual(counts, { ...counts, monthCounts: { state: "available", value: [{ day, count: 1 }] } });
 });
