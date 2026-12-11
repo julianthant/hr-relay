@@ -28,13 +28,16 @@ import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.
 import { createBackupFixtures } from "../../../support/helpers/storage/backup-fixtures.js";
 import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-logs.js";
 
-const probe = vi.hoisted(() => ({ protocol: undefined as string | undefined, exits: [] as number[] }));
+const probe = vi.hoisted(() => ({ protocol: undefined as string | undefined, exits: [] as number[], workers: [] as Worker[] }));
 vi.mock("node:worker_threads", async importOriginal => {
   const actual = await importOriginal<typeof import("node:worker_threads")>();
   class Worker extends actual.Worker {
     constructor(...args: ConstructorParameters<typeof actual.Worker>) {
       super(...args);
-      if (args[1]?.name?.startsWith("relay-dashboard-read-") === true) this.once("exit", code => { probe.exits.push(code); });
+      if (args[1]?.name?.startsWith("relay-dashboard-read-") === true) {
+        probe.workers.push(this);
+        this.once("exit", code => { probe.exits.push(code); });
+      }
     }
   }
   return { ...actual, Worker, default: { ...actual, Worker } };
@@ -49,6 +52,7 @@ const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
   probe.protocol = undefined;
   probe.exits.length = 0;
+  probe.workers.length = 0;
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
@@ -95,6 +99,13 @@ it.each(ENTRIES)("refuses a start on the wrong protocol by name through %s, and 
   const { lanes, reader } = await laneWorld(entry);
   await assert.rejects(lanes.ready, /read-lane-protocol-mismatch/u);
   await assert.rejects(reader.read(page()), /read-lane-protocol-mismatch/u);
+});
+
+it("serves navigation reads from a worker with a 24 MiB young generation", async () => {
+  const { lanes, reader } = await laneWorld(COMPOSED_ENTRY);
+  await lanes.ready;
+  assert.deepEqual((await reader.read(page())).records, []);
+  assert.deepEqual(probe.workers.map(worker => worker.resourceLimits.maxYoungGenerationSizeMb), [24]);
 });
 
 it.each(ENTRIES)("serves reads through %s without changing the store's files while another connection holds the write lock", async (_name, entry) => {

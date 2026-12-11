@@ -193,10 +193,12 @@ it.each(["unacknowledged", "acknowledged"])("retains custody when %s shutdown ha
 it("accepts BFF debug events while state is locked and drains exact rows in emission order", async () => {
   const { database, path, stateRoot, profile, clock, dispose } = await openAuthorityHarness();
   const faults: Error[] = [];
+  const workers: Worker[] = [];
   const firstReply = Promise.withResolvers<unknown>();
   const writer = startLogWriter({ statePath: path, root: stateRoot, onFault: error => faults.push(error),
     createWorker(entry, options) {
       const thread = new Worker(entry, options);
+      workers.push(thread);
       thread.once("message", firstReply.resolve);
       return thread;
     },
@@ -205,6 +207,7 @@ it("accepts BFF debug events while state is locked and drains exact rows in emis
   try {
     await writer.ready;
     assert.deepEqual(await firstReply.promise, { kind: "reconciling" });
+    assert.deepEqual(workers.map(worker => worker.resourceLimits.maxYoungGenerationSizeMb), [24]);
     using unbound = AuthorityDatabase.open(profile.admission, { path, busyTimeoutMs: 250, migrationOwner: "unbound-log-test" },
       clock, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
     assert.throws(() => unbound.authority.timelineEvents.append(events[0]), /log-publisher-unavailable/u);
