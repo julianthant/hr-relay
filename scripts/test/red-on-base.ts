@@ -128,9 +128,20 @@ function changedPaths(git: Git, base: string, head: string): { file: string; pre
   return files.sort((left, right) => left.file.localeCompare(right.file, "en"));
 }
 
+function visiblePath(file: string): string {
+  return file.split("/").map(segment => (segment.startsWith(".") ? `_${segment.slice(1)}` : segment)).join("/");
+}
+
+function matchesProjectGlob(file: string, glob: string): boolean {
+  if (glob.split("/").some(segment => segment.startsWith("."))) {
+    throw new Error(`Project glob ${JSON.stringify(glob)} names a dot-prefixed segment, which the planner cannot match`);
+  }
+  return matchesGlob(visiblePath(file), glob);
+}
+
 function collectedByProject(file: string): boolean {
   return REBUILD_TEST_PROJECTS.some(({ include, exclude }) =>
-    include.some(glob => matchesGlob(file, glob)) && !exclude.some(glob => matchesGlob(file, glob)));
+    include.some(glob => matchesProjectGlob(file, glob)) && !exclude.some(glob => matchesProjectGlob(file, glob)));
 }
 
 function gitAt(root: string): Git {

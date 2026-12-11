@@ -146,7 +146,8 @@ async function runCases(baseRoot: string, run: ProofFile[], states: Map<ProofCas
     maxWorkers: 3, reporters: [], update: false });
   try {
     const files = new Map(run.map(file => [join(baseRoot, file.file), file]));
-    const collected = await runner.collect([...files.keys()], { staticParse: false });
+    const planned = (await runner.globTestSpecifications([...files.keys()])).filter(spec => files.has(spec.moduleId));
+    const collected = await runner.collectTests(planned);
     const { specs, byId } = selectedSpecs(collected.testModules.filter(module => module.errors().length === 0), files);
     requireNoUnhandledErrors(collected);
     for (const module of collected.testModules) {
