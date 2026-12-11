@@ -792,7 +792,8 @@ worker and a run other than a preview waits, the warning says so and points to A
 This notice is how a Start learns its worker failed to start, since Start replies before startup; while
 that startup is still pending the worker card reads Starting and no notice shows. Queue rows serve `cancelledBy` for a cancelled run:
 the Cancelled pill credits the operator only for their own cancel and otherwise shows Relay's reason
-(the profile logged out, or a never-claimed run from a previous day was cancelled at startup). Command-Q opens
+(the profile logged out, a never-claimed run from a previous day was cancelled at startup, or a
+member's sign-in failed and no worker was left). Command-Q opens
 “Pause all and quit?” with Keep working and confirmation, without a run list. A pending quit shows a
 banner until the runtime settles; no submit is interrupted. Unavailable authority disables controls,
 and unknown closure never becomes a completed pause or clean shutdown. Exact command recovery keeps
