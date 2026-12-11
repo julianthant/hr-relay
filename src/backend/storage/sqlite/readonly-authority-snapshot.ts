@@ -130,12 +130,11 @@ export function createReadonlyAuthoritySnapshot(sourcePath: string): ReadonlySna
   if (owned !== undefined) return owned;
   const scope = activeObservation.getStore();
   if (scope?.owner !== undefined && existsSync(sourcePath) && realpathSync(sourcePath) === scope.statePath) {
-    scope.snapshot ??= copyReadonlyAuthoritySnapshot(sourcePath, scope.owner);
+    const owner = scope.owner; scope.owner = undefined; scope.snapshot ??= copyReadonlyAuthoritySnapshot(sourcePath, owner);
     if (scope.snapshot !== undefined) {
-      scope.snapshot.assertUnchanged();
+      scope.owner = owner; scope.snapshot.assertUnchanged();
       return scope.view ??= Object.freeze({ path: scope.snapshot.path, assertUnchanged: scope.snapshot.assertUnchanged, dispose() {}, pointInTime: true, startupProof: scope.snapshot.startupProof, startupRows: scope.snapshot.startupRows });
     }
-    scope.owner = undefined;
   }
   const marker = snapshotMarker(sourcePath);
   const reuse = reusableSnapshots.getStore();
@@ -261,7 +260,7 @@ function captureOwnerImage({ snapshot, fileIdentity, holdOwnerImage }: ReturnTyp
     const before = fileIdentity();
     image = owner.writeCommittedImage(path);
     if (image !== undefined && !(sameDirectory(before, image.identity) && sameDirectory(fileIdentity(), image.identity))) image = undefined;
-  } catch (error) { const scope = activeObservation.getStore(); if (scope !== undefined) scope.owner = undefined; throw new Error("authority-readonly-owner-image-failed", { cause: error }); }
+  } catch (error) { throw new Error("authority-readonly-owner-image-failed", { cause: error }); }
   if (image === undefined) { snapshot.dispose(); return undefined; }
   holdOwnerImage(image.identity);
   return Object.freeze({ ...snapshot, startupProof: image.startupProof, startupRows: image.startupRows });
