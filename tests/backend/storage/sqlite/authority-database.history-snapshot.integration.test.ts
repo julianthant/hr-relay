@@ -15,7 +15,7 @@ import { searchPartitionDay } from "../../../../src/models/dashboard/search-cale
 import { ConfigSnapshotIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { DESCRIPTOR_SET_HASH, runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
+import { DESCRIPTOR_SET_HASH, runRecordOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { createBackupFixtures } from "../../../support/helpers/storage/backup-fixtures.js";
 
@@ -60,6 +60,24 @@ it("checks new settings snapshot identities without scanning unchanged history t
   sql.mockRestore();
   insertSnapshot(archivedSnapshotId);
   expect(read).toThrow("isolated-history-local-id-collision: settings_snapshots");
+});
+
+it("looks up only the ordered page IDs in each run table when history is attached", async () => {
+  const { history, archivedId, commit } = await importedCopy();
+  commit();
+  const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+  const page = (offset: number) => history.withAuthorityReadSnapshot(() => history.authority.runs.listPage({ offset, limit: 1 }));
+  expect([page(0)[0]?.envelope.runId, page(1)[0]?.envelope.runId]).toEqual([archivedId, uuidOf(885)]);
+
+  const index = prepare.mock.calls.findIndex(([sql]) => sql.includes("SELECT r.*") && sql.includes("canonical_run_page"));
+  const connection = prepare.mock.contexts[index];
+  const statement = prepare.mock.calls[index]?.[0];
+  if (!(connection instanceof DatabaseSync) || statement === undefined) throw new Error("canonical page statement was not captured");
+  const plan = connection.prepare(`EXPLAIN QUERY PLAN ${statement}`).all(0, 1).map(row => row.detail);
+  expect(plan).toEqual(expect.arrayContaining([
+    expect.stringMatching(/^SEARCH main\.runs .*\(id=\?\)/u),
+    expect.stringMatching(/^SEARCH history\.runs .*\(id=\?\)/u),
+  ]));
 });
 
 it("opens the queue stream while a worker commits during its day read", async () => {
