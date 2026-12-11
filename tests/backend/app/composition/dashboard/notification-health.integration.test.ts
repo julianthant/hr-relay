@@ -130,9 +130,17 @@ describe("canonical notification producers", () => {
     } finally { rmSync(root, { recursive: true, force: true }); await f.close(); }
   });
 
-  it("reads actual backup verification, accepts stale generations, and never creates a backup", async () => {
+  it("publishes no notice for a damaged authority and still verifies actual backups without creating any", async () => {
     const f = await fixture();
+    const damagedRoot = mkdtempSync(join(tmpdir(), "relay-health-damaged-"));
     try {
+      writeFileSync(join(damagedRoot, "state.db"), Buffer.alloc(4096, 1), { mode: 0o600 });
+      const { observer, inbox } = createTrustNotifications({ admission: syntheticStateRoot(damagedRoot),
+        database: f.db, clock: f.clock, ids: sequentialIdFactory("b"), reader: f.reader, stateRoot: damagedRoot });
+      await observer.observe();
+      expect(observer.status()).toEqual({ state: "ready", pending: 0 });
+      expect(inbox.list("local-operator")).toEqual([]);
+
       const read = () => readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock });
       expect((await read()).failedBackups).toHaveLength(0);
       const directory = join(f.root, "backups", "authority"); mkdirSync(directory, { recursive: true });
@@ -163,7 +171,7 @@ describe("canonical notification producers", () => {
       expect((await read()).failedBackups).toHaveLength(0);
       writeFileSync(join(directory, "corrupt.manifest.json"), "not a manifest");
       expect((await read()).failedBackups).toHaveLength(1);
-    } finally { await f.close(); }
+    } finally { rmSync(damagedRoot, { recursive: true, force: true }); await f.close(); }
   });
 
   it("records one notice occurrence for each failing backup across health passes", async () => {
