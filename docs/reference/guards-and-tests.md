@@ -94,6 +94,13 @@ credential, provider, database, and browser effects occur only through admitted 
 `tests/architecture/tooling/test-runtime-root-isolation.test.ts` rejects test filesystem mutations
 rooted in real runtime paths and requires browser factories to use isolated profile roots.
 
+Use `tests/support/helpers/interleaving-harness.ts` when close can overlap an async open. Wrap the
+open's injected async dependencies and give each replay fresh state. The harness discovers the
+dependency calls on a successful open, holds each call's result in a separate replay, and starts
+close before letting the open finish. After both settle it checks for retained resources and names
+the failing dependency and call position. If the contract requires a resource to be gone at the
+instant close resolves, capture that state in the close callback.
+
 Retain each test that uniquely protects a failure mode. Consolidation requires the same failure
 mode, seam, and oracle, with a mapped surviving test that still fails for the defect. Expected
 answers remain independent of the producer under test. Tests never rewrite tracked generated files
@@ -278,6 +285,15 @@ Select the union for mixed changes. Development uses fast affected integration s
 Hotfix and manual releases also select native work. Production accepts `staging` and `hotfix/*` pull request heads. Operator manual releases select all routine
 native suites. Machine-readable docs count as configuration. Release authorization belongs to the
 root check rules. Protected branch pushes do not repeat CI, except that a push to `development` runs every eligible affected test of its first-parent merge delta.
+
+The [red-on-base planner](../../scripts/test/red-on-base.ts) reads two committed trees with
+`node --import tsx scripts/test/red-on-base.ts <base> <head>`. Its JSON lists new or changed
+`it` and `test` declarations by file. The plan uses literal title values, title templates
+including `${...}` placeholders, and the source text of other title expressions. Case comparison
+ignores trailing commas. The plan reports native and
+serial exclusions by list name, with `SERIAL_STORAGE_FILES` taking precedence on overlap. It lists
+explicit `.skip` and `.todo` declarations as case deltas for the caller to handle. Invalid refs
+and syntax errors fail planning. The command emits the plan without running any tests.
 
 All three event entries use per-PR/manual-branch workflow concurrency with cancellation enabled;
 Development metadata runs in a separate group from fast checks, so edits do not cancel fast checks. New pushes supersede older runs for the
