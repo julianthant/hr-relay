@@ -1193,7 +1193,6 @@
     "src/backend/transports/http/routes/chatgpt-account.ts": 1,
     "src/backend/transports/http/routes/failure-status.ts": 1,
     "src/backend/transports/http/routes/trust.ts": 1,
-    "src/backend/transports/http/routes/workbooks.ts": 1,
     "src/backend/transports/http/subscriptions/stream-outbox.ts": 1,
     "src/backend/transports/http/subscriptions/stream-run-panel.ts": 1,
     "src/backend/transports/http/subscriptions/stream-snapshot.ts": 1,
