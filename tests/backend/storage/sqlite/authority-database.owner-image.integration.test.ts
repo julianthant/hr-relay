@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import childProcesses, { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { tmpdir } from "node:os";
+import os, { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
@@ -66,8 +66,10 @@ it("uses an independent file copy when the owner cannot provide a Windows image"
   const { path, database } = await openOwner("owner-image-windows-copy");
   const owner = {
     writeCommittedImage(destination: string) {
-      const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
-      try { return database.backup.writeCommittedImage(destination); } finally { platform.mockRestore(); }
+      const platform = vi.spyOn(os, "platform").mockReturnValue("win32");
+      syncBuiltinESMExports();
+      try { return database.backup.writeCommittedImage(destination); }
+      finally { platform.mockRestore(); syncBuiltinESMExports(); }
     },
   };
   await withActiveAuthorityObservation(path, owner, async () => {

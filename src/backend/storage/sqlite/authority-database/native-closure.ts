@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { platform } from "node:os";
 import { backup as sqliteBackup, type DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { workerBootstrapEnvironment } from "../../../../models/config/secrets.js";
@@ -158,7 +159,8 @@ function writeCommittedImage(connection: Pick<NativeClosure, "assertOpen" | "dat
   connection.assertOpen();
   const database = connection.database();
   if (database.isTransaction) throw new Error("authority-image-inside-transaction");
-  if (process.platform !== "darwin" && process.platform !== "linux") return undefined;
+  const host = platform();
+  if (host !== "darwin" && host !== "linux") return undefined;
   const identity = connection.fileIdentity();
   if (identity === undefined) return undefined;
   const proved = connection.state.startupOwner;
