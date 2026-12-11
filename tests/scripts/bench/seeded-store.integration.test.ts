@@ -14,6 +14,24 @@ const STORE_PREFIX = "relay-bench-seeded-";
 const SIZE = { runs: 12, pausedRuns: 2, timelineEntries: 8, notifications: 5 };
 const SIZE_ARGS = ["--seed-runs", "12", "--seed-paused", "2", "--seed-timeline", "8", "--seed-notifications", "5"];
 const CountSchema = z.strictObject({ count: z.number() });
+const archiveProbe = `data:text/javascript,${encodeURIComponent(`
+  import { DatabaseSync } from "node:sqlite";
+  const prepare = DatabaseSync.prototype.prepare;
+  let probes = 0;
+  function mark(phase) {
+    process.stderr.write(JSON.stringify({ phase, elapsedMs: Math.round(performance.now()), probes }) + "\\n");
+  }
+  DatabaseSync.prototype.prepare = function (sql) {
+    if (sql === "SELECT * FROM runs WHERE local_day>=?" && probes === 0) mark("archive-plan");
+    if (sql === "SELECT 1 FROM timeline_events WHERE id=?") {
+      probes++;
+      if (probes === 1 || probes % 20_000 === 0) mark("archive-event");
+    }
+    if (sql === "SELECT id FROM settings_snapshots ORDER BY id LIMIT 1") mark("native-insert");
+    return prepare.call(this, sql);
+  };
+  process.on("exit", () => mark("child-exit"));
+`)}`;
 
 const tmp = () => realpathSync(tmpdir());
 const seededStores = () => readdirSync(tmp()).filter(name => name.startsWith(STORE_PREFIX)).sort();
@@ -43,8 +61,9 @@ it.each([
 ])("builds a store at the current schema with $runs runs", async (size) => {
   const directory = mkdtempSync(join(tmp(), STORE_PREFIX));
   try {
-    await run(process.execPath, ["--import", "tsx", entry("seeded-store.ts"), directory, JSON.stringify(size)],
+    const { stderr } = await run(process.execPath, ["--import", "tsx", "--import", archiveProbe, entry("seeded-store.ts"), directory, JSON.stringify(size)],
       { env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, timeout: 120_000 });
+    process.stderr.write(stderr);
     const archive = findFile(directory, "imported-history.sqlite");
     const state = findFile(directory, "state.db");
     expect(count(archive, "SELECT count(*) AS count FROM runs")).toBe(size.runs);
