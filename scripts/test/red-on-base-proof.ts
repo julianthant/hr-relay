@@ -92,15 +92,24 @@ function selectedSpecs(modules: TestModule[], files: Map<string, ProofFile>) {
   return { specs, byId };
 }
 
+function unprovenReason(test: TestCase): string | undefined {
+  const parsed = phaseRecord.safeParse(Reflect.get(test.meta(), phaseKey));
+  if (!parsed.success) return "no phase record";
+  const phases = parsed.data;
+  if (phases.concurrent) return "concurrent case";
+  if (!phases.ran.includes("callback")) return "callback did not run";
+  if (phases.failed.includes("setup")) return "setup failed";
+  if (!phases.failed.includes("callback") && phases.failed.includes("teardown")) return "teardown failed after a passing callback";
+  return undefined;
+}
+
 function observedState(test: TestCase): BaseStatus {
   const state = test.result().state;
   if (state !== "failed") return state;
-  const parsed = phaseRecord.safeParse(Reflect.get(test.meta(), phaseKey));
-  if (!parsed.success) return "pending";
-  const phases = parsed.data;
-  if (phases.concurrent || !phases.ran.includes("callback") || phases.failed.includes("setup")) return "pending";
-  if (!phases.failed.includes("callback") && phases.failed.includes("teardown")) return "pending";
-  return state;
+  const reason = unprovenReason(test);
+  if (!reason) return state;
+  process.stderr.write(`${JSON.stringify({ case: test.fullName, reason, meta: test.meta() })}\n`);
+  return "pending";
 }
 
 function recordResults(result: TestRunResult, byId: Map<string, ProofCase>, states: Map<ProofCase, BaseStatus[]>): void {
