@@ -1,4 +1,4 @@
-
+// @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";

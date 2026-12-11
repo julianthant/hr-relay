@@ -341,9 +341,9 @@ describe("selected Analytics population", () => {
     expect(counted.outcomeSplit()).toEqual({ done: 0, failed: 0, attention: 1 });
     counted.observe({ workflowId: "person-lookup", day: "2026-10-01", status: "interrupted", lifecycleState: "terminal", durationMs: null });
     expect(counted.outcomeSplit()).toEqual({ done: 0, failed: 0, attention: 2 });
-    expect(counted.workflow("person-lookup").outcomes).toEqual({ done: 0, failed: 0, attention: 1 });
-    expect(counted.workflow("person-lookup").days).toEqual([expect.objectContaining({ day: "2026-10-01", runs: 2, outcomes: { done: 0, failed: 0, attention: 1 } })]);
-    expect(counted.days()).toEqual([expect.objectContaining({ day: "2026-10-01", runs: 2, outcomes: { done: 0, failed: 0, attention: 1 } })]);
+    expect(counted.workflow("person-lookup").outcomes).toEqual({ done: 0, failed: 0, attention: 2 });
+    expect(counted.workflow("person-lookup").days).toEqual([expect.objectContaining({ day: "2026-10-01", runs: 3, outcomes: { done: 0, failed: 0, attention: 2 } })]);
+    expect(counted.days()).toEqual([expect.objectContaining({ day: "2026-10-01", runs: 3, outcomes: { done: 0, failed: 0, attention: 2 } })]);
   });
 
   it("keeps unregistered failure steps unavailable even when old log spans name them", async () => {
@@ -448,9 +448,9 @@ describe("selected Analytics population", () => {
     expect(selected.population).toHaveLength(510);
     expect(selected.report.statuses.find(row => row.status === "queued")?.sample.length).toBeLessThan(506);
     const outstanding = f.service.readSelected(range, selected.snapshot.token, { metric: "outstanding", page: 25 }).browse;
-    expect(outstanding).toMatchObject({ total: 507, totalMatches: 507, start: 500 });
-    expect(outstanding?.rows).toHaveLength(7);
-    expect(outstanding?.rows.at(-1)?.status).toBe("blocked");
+    expect(outstanding).toMatchObject({ total: 506, totalMatches: 506, start: 500 });
+    expect(outstanding?.rows).toHaveLength(6);
+    expect(outstanding?.rows.at(-1)?.status).toBe("queued");
     const request = { metric: "completed", page: 0, query: "  ZEBRA  ", sort: { column: "name", direction: "ascending" }, run: uuidOf(508) };
     const browse = f.service.readSelected(range, selected.snapshot.token, request).browse;
     expect(browse?.rows.map(row => row.title)).toEqual(["Zebra 1", "Zebra 2", "Zebra 10"]);

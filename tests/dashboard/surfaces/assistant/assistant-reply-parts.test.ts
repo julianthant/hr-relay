@@ -1,4 +1,4 @@
-
+// @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { act, createElement } from "react";

@@ -137,6 +137,7 @@ function lookupMock({ row, workflowLabel }: LogSelection): SelectedLogMock {
 const STATUS_SAMPLE: Record<QueueSurfaceWire["status"], string> = {
   queued: "empty", running: "reading", cancelling: "empty", done: "separation", failed: "failure-prepared",
   "awaiting-approval": "review-identity", blocked: "parked", cancelled: "cancelled", partial: "warning",
+  interrupted: "cancelled",
 };
 function separationMock({ row }: LogSelection): SelectedLogMock {
   const id = STATUS_SAMPLE[row.status];
