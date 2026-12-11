@@ -12,23 +12,43 @@ import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { isAuthenticatedUcpathAppUrl, isUcpathPostSsoLanding, ucpathLoginRecipe, verifyUcpathAuthenticatedApplication } from "../../../../src/backend/systems/ucpath/session.js";
 import { NEVER_SETTLES, type FakeCookie, type FakePageScript } from "../../../support/helpers/browser/fake-login-page.js";
 
-const { CONFIG, CREDENTIALS, SSO, NO_SIGN_IN_FORMS, contextFor } = createSystemSessionTestWorld();
+const { CONFIG, CREDENTIALS, SSO, NO_SIGN_IN_FORMS, contextFor: fixtureContextFor } = createSystemSessionTestWorld();
 
 const UCPATH_APP = "https://ucphrprdpub.universityofcalifornia.edu/psc/ucphrprd/EMPLOYEE/HRMS/c/app";
 const UCPATH_ENTRY = CONFIG.urls.ucpath.prod.smartHr;
 const UCPATH_PORTAL = CONFIG.urls.ucpath.prod.login;
-/** The page that produced the false pass: public, unauthenticated, same host. */
 const UCPATH_PUBLIC_PORTAL = "https://ucpath.universityofcalifornia.edu/";
 
 const DUO_PROMPT = "https://api-ce13a1a7.duosecurity.com/prompt/DA6QL3UFNF54WTIT1EQC";
 const DISCOVERY = "https://ucpath.universityofcalifornia.edu/ucpathdiscovery/disco?entity=ucsd";
 
-/** PeopleSoft's single-signon token, issued only after a completed sign-in. */
 const PS_TOKEN: FakeCookie = {
   name: "PS_TOKEN",
   domain: "ucphrprdpub.universityofcalifornia.edu",
   value: "opaque",
 };
+
+async function contextFor(script: FakePageScript, signal?: AbortSignal, portalHref: string | null = null) {
+  const fixture = await fixtureContextFor(script, signal);
+  const { page } = fixture.context;
+  const getByRole = page.getByRole.bind(page);
+  vi.spyOn(page, "getByRole").mockImplementation((role, options) => {
+    const locator = getByRole(role, options);
+    if (role === "button" && options?.name instanceof RegExp && options.name.test("Log in to UCPath")) {
+      Reflect.set(locator, "getAttribute", async () => portalHref);
+    }
+    if (role === "link" && options?.name === "University of California, San Diego") {
+      const activate = locator.click.bind(locator);
+      Reflect.set(locator, "press", async (key: string) => {
+        assert.equal(key, "Enter");
+        await activate();
+      });
+      if (portalHref !== null) vi.spyOn(locator, "click").mockRejectedValue(new Error("backgrounded campus link cannot be clicked"));
+    }
+    return locator;
+  });
+  return fixture;
+}
 
 describe("ucpath landing verification", () => {
   it("requires a PeopleSoft application route, not just the UC host", () => {
@@ -41,14 +61,12 @@ describe("ucpath landing verification", () => {
       true,
     );
     for (const rejected of [
-
       UCPATH_PUBLIC_PORTAL,
       "https://ucpath.universityofcalifornia.edu/dashboard",
       DISCOVERY,
       SSO,
       "https://duosecurity.com/frame/prompt",
       "https://ucpath.ucsd.edu/login",
-      // PeopleSoft classic-PIA expiry lands on the SAME host as a real page.
       "https://ucphrprdpub.universityofcalifornia.edu/psp/ucphrprd/?cmd=login",
       "https://ucphrprdpub.universityofcalifornia.edu/psp/ucphrprd/?cmd=expire",
       "https://ucphrprdpub.universityofcalifornia.edu/Shibboleth.sso/SAML2/POST",
@@ -59,8 +77,6 @@ describe("ucpath landing verification", () => {
   });
 
   it("keeps the post-SSO WAIT predicate deliberately wider than the proof", () => {
-    // The portal IS a legitimate place for the SSO chain to come back to; it is
-    // simply not the application. Conflating the two is the defect.
     assert.equal(isUcpathPostSsoLanding(UCPATH_PUBLIC_PORTAL), true);
     assert.equal(isAuthenticatedUcpathAppUrl(UCPATH_PUBLIC_PORTAL), false);
     assert.equal(isUcpathPostSsoLanding(DISCOVERY), false);
@@ -82,10 +98,8 @@ describe("authenticated-application proof", () => {
     assert.match(probe.evidence.positive, /PS_TOKEN session cookie/);
     assert.match(probe.evidence.negative, /TritON SSO form is absent/);
     assert.match(probe.evidence.negative, /PeopleSoft signon form is absent/);
-    // A probe is not an assertion: nothing is recorded until something asserts.
     assert.deepEqual(evidence(), []);
   });
-
   it("refuses the public portal even when a session cookie exists", async () => {
     const { context } = await contextFor({
       url: UCPATH_PUBLIC_PORTAL,
@@ -96,19 +110,14 @@ describe("authenticated-application proof", () => {
     assert.ok(!probe.authenticated);
     assert.match(probe.reason, /not a UCPath PeopleSoft application route/);
   });
-
   it("refuses the PeopleSoft signon page, which shares the application's URL shape", async () => {
-
     const { context } = await contextFor({
       url: UCPATH_ENTRY,
       elements: { ...NO_SIGN_IN_FORMS, "peoplesoft-signon": { count: 1 } },
     });
     const probe = await verifyUcpathAuthenticatedApplication(context);
     assert.ok(!probe.authenticated);
-    // The cookie is checked first, so THAT is what indicts the page; the form
-    // is the backstop for a session that exists but has dropped to signon.
     assert.match(probe.reason, /never issued its PS_TOKEN session cookie/);
-
     const withStaleSession = await contextFor({
       url: UCPATH_ENTRY,
       elements: { ...NO_SIGN_IN_FORMS, "peoplesoft-signon": { count: 1 } },
@@ -118,7 +127,6 @@ describe("authenticated-application proof", () => {
     assert.ok(!second.authenticated);
     assert.match(second.reason, /PeopleSoft signon form is still present/);
   });
-
   it("refuses a page still showing the UCSD SSO form", async () => {
     const { context } = await contextFor({
       url: UCPATH_APP,
@@ -129,7 +137,6 @@ describe("authenticated-application proof", () => {
     assert.ok(!probe.authenticated);
     assert.match(probe.reason, /TritON SSO form is still present/);
   });
-
   it("does not accept PS_TOKENEXPIRE, a blank token, or a foreign domain", async () => {
     for (const issued of [
       { ...PS_TOKEN, name: "PS_TOKENEXPIRE" },
@@ -146,7 +153,6 @@ describe("authenticated-application proof", () => {
       assert.match(probe.reason, /never issued its PS_TOKEN session cookie/);
     }
   });
-
   it("treats an unreadable cookie store as unproven, never as proven", async () => {
     const { context } = await contextFor({
       url: UCPATH_APP,
@@ -174,7 +180,6 @@ describe("ucpath login recipe", () => {
   });
 
   it("REGRESSION: the public portal never short-circuits the login", async () => {
-
     const { context, harness } = await contextFor({
       url: "about:blank",
       navigation: { [UCPATH_PORTAL]: UCPATH_PUBLIC_PORTAL },
@@ -183,7 +188,6 @@ describe("ucpath login recipe", () => {
         "campus-link": { count: 0 },
         "sso-submit": { count: 0 },
       },
-
       cookies: [PS_TOKEN],
     });
     await assert.rejects(ucpathLoginRecipe(context), (error: unknown) => {
@@ -216,12 +220,17 @@ describe("ucpath login recipe", () => {
     });
   });
 
-  it("walks portal → campus discovery → SSO → verified landing", async () => {
+  it.each([
+    { portal: "a portal control", backgrounded: false },
+    { portal: "the backgrounded campus portal", backgrounded: true },
+  ])("walks from $portal through campus discovery and SSO to the verified landing", async ({ backgrounded }) => {
     const { context, harness, evidence } = await contextFor({
       url: "about:blank",
-      navigation: { [UCPATH_PORTAL]: UCPATH_PORTAL },
+      navigation: { [UCPATH_PUBLIC_PORTAL]: DISCOVERY },
       elements: {
-        "portal-login": { navigatesTo: DISCOVERY },
+        "portal-login": backgrounded
+          ? { failWith: "locator.click: Timeout waiting for element to be stable" }
+          : { navigatesTo: DISCOVERY },
         "campus-link": { navigatesTo: SSO },
         "sso-submit": {},
         "sso-username": {},
@@ -230,11 +239,11 @@ describe("ucpath login recipe", () => {
       elementsByUrl: { [UCPATH_APP]: NO_SIGN_IN_FORMS },
       settlesTo: [UCPATH_APP],
       cookiesByUrl: { [UCPATH_APP]: [PS_TOKEN] },
-    });
+    }, undefined, backgrounded ? UCPATH_PUBLIC_PORTAL : null);
     assert.equal(await ucpathLoginRecipe(context), "logged-in");
     assert.deepEqual(harness.actions(), [
       `goto:${UCPATH_PORTAL}`,
-      "click:portal-login",
+      backgrounded ? `goto:${UCPATH_PUBLIC_PORTAL}` : "click:portal-login",
       "click:campus-link",
       "click:sso-submit",
     ]);
@@ -245,7 +254,6 @@ describe("ucpath login recipe", () => {
     assert.equal(harness.url(), UCPATH_APP);
     assert.equal(evidence().length, 1);
   });
-
   it("enters the application when SSO returns to the portal instead", async () => {
     const { context, harness } = await contextFor({
       url: "about:blank",
@@ -265,8 +273,6 @@ describe("ucpath login recipe", () => {
     assert.equal(harness.actions().includes(`goto:${UCPATH_ENTRY}`), true);
     assert.equal(harness.url(), UCPATH_APP);
   });
-
-  // UCPath BuildPage redirects can interrupt goto before the requested application route settles.
   const buildPage = new URL(
     "/psp/ucphrprd/EMPLOYEE/HRMS/s/WEBLIB_IS_PB.ISCRIPT1.FieldFormula.IScript_BuildPage",
     UCPATH_ENTRY,
@@ -290,7 +296,6 @@ describe("ucpath login recipe", () => {
       ...overrides,
     });
   }
-
   it("observes the exact entry after the known BuildPage interruption and proves authentication", async () => {
     const { context, harness, evidence } = await interruptedLanding();
     assert.equal(await ucpathLoginRecipe(context), "logged-in");
@@ -339,7 +344,6 @@ describe("ucpath login recipe", () => {
       return true;
     });
   });
-
   it("fails loud, naming the step, when the SSO form never renders", async () => {
     const { context } = await contextFor({
       url: "about:blank",
@@ -359,7 +363,6 @@ describe("ucpath login recipe", () => {
   });
 
   it("fails loud, naming the stale chain, when the username field matches nothing", async () => {
-
     const { context, harness } = await contextFor({
       url: "about:blank",
       elements: {
@@ -402,7 +405,6 @@ describe("ucpath login recipe", () => {
   });
 
   it("refuses the moment Duo renders its terminal refusal, without waiting out the landing", async () => {
-
     const { context } = await contextFor({
       url: "about:blank",
       elements: {
@@ -427,7 +429,6 @@ describe("ucpath login recipe", () => {
   });
 
   it("still reports a plain Duo stall as a stall — the refusal probe is not a catch-all", async () => {
-
     const { context } = await contextFor({
       url: "about:blank",
       elements: {
@@ -599,7 +600,6 @@ describe("ucpath login recipe", () => {
       return true;
     });
   });
-
   it("stops on cancellation instead of finishing the ceremony", async () => {
     const controller = new AbortController();
     controller.abort();

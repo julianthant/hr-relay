@@ -51,6 +51,12 @@ it("reuses the closing checkpoint through the observed open and turns the event 
   expect(timerFired).toBe(true);
 });
 
+it("reuses the inspection across an unchanged observed open, synchronous close and observed reopen", async () => {
+  const store = await checkpointedStore();
+  expect(await observedOpenScans(store.openObserved)).toBe(false);
+  expect(await observedOpenScans(store.openObserved)).toBe(false);
+});
+
 it("fully inspects through the observed open when the startup file changed after the checkpoint", async () => {
   const store = await checkpointedStore();
   store.edit("UPDATE runs SET id=id");
