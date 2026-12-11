@@ -1,10 +1,10 @@
-import { DashboardDayWireSchema, type QueueSurfaceWire } from "../../src/models/dashboard/projection.js";
-import { isQueueTopLevel } from "../../src/models/dashboard/queue-parent.js";
+import { DashboardDayWireSchema } from "../../src/models/dashboard/projection.js";
+import { isQueueTopLevel, type QueueParent } from "../../src/models/dashboard/queue-parent.js";
 
 export type G4QueueDayRefused = Readonly<{ day: string; status: number }>;
 export type G4QueueDayRows = Readonly<{ day: string; rows: number; selected: number; topLevel: number }>;
 
-export function g4QueueDayRows(day: string, rows: readonly Pick<QueueSurfaceWire, "workflowId" | "parent">[], workflow: string): G4QueueDayRows {
+export function g4QueueDayRows(day: string, rows: readonly { readonly workflowId: string; readonly parent: QueueParent | null }[], workflow: string): G4QueueDayRows {
   const selected = rows.filter(row => row.workflowId === workflow);
   return { day, rows: rows.length, selected: selected.length, topLevel: selected.filter(isQueueTopLevel).length };
 }

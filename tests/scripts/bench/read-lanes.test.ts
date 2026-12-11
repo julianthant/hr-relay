@@ -6,6 +6,7 @@ import { bindG4WorkerExitDiagnostics, g4WorkerLogFailure, withG4WorkerDiagnostic
 import { firstReadLaneIds, measureLaneFirstReads, summarizeFirstReads } from "../../../scripts/bench/read-lanes-first-read.js";
 import { g4QueueDayRows, requireG4QueueRows } from "../../../scripts/bench/read-lanes-queue-rows.js";
 import { admitG2Evidence, summarizeG4, summarizeShape } from "../../../scripts/bench/read-lanes.js";
+import { RunIdSchema } from "../../../src/rules/identity/ids.js";
 import { WorkerLogChannelError } from "../../../src/backend/storage/events/log-mutations.js";
 
 const commit = "a".repeat(40);
@@ -213,7 +214,7 @@ it("admits G2 eligibility only for the current commit and a fresh copy of the se
   expect(() => admitG2Evidence({ ...receipt, freshCopy: false }, commit, "development")).toThrow(/freshCopy/u);
 });
 
-const parentId = "00000000-0000-4000-8000-000000000001";
+const parentId = RunIdSchema.parse("00000000-0000-4000-8000-000000000001");
 const queueRow = (workflowId: string, visibility?: "inline" | "linked" | "hidden-unless-failed") =>
   ({ workflowId, parent: visibility === undefined ? null : { runId: parentId, visibility } });
 
