@@ -368,8 +368,8 @@ describe("canonical notification producers", () => {
   });
   it("restarts and reuses a heartbeat walk while database damage produces no integrity notice", async () => {
     const f = await fixture();
+    const stateRoot = mkdtempSync(join(tmpdir(), "relay-health-damaged-"));
     try {
-      const stateRoot = mkdtempSync(join(f.root, "damaged-health-"));
       writeFileSync(join(stateRoot, "state.db"), Buffer.alloc(4096, 1), { mode: 0o600 });
       const admission = syntheticStateRoot(stateRoot);
       seedQueuedRuns(f, 6);
@@ -389,7 +389,11 @@ describe("canonical notification producers", () => {
       const notices = f.inbox.list("local-operator");
       expect(notices.filter(row => row.title.includes("lease-stalled"))).toHaveLength(1);
       expect(notices.filter(row => row.title.includes("integrity-check"))).toEqual([]);
-    } finally { releaseSeededWriteOwners(f.db, f.clock.now().toISOString()); await f.close(); }
+    } finally {
+      rmSync(stateRoot, { recursive: true, force: true });
+      releaseSeededWriteOwners(f.db, f.clock.now().toISOString());
+      await f.close();
+    }
   });
   it("refuses a heartbeat walk only after every bounded restart is overtaken", async () => {
     const f = await fixture();
