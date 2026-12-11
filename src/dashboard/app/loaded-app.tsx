@@ -13,7 +13,7 @@ import { useInboxWiring, type InboxWiring } from "../state/inbox-wiring-adapter.
 import { useLibrarySheets, useSearchWiring } from "../state/search-wiring-adapter.js";
 import { useQueueWiring } from "../state/queue-wiring-adapter.js";
 import { useApplicationLifecycle } from "../state/application-lifecycle-model.js";
-import { useStreamNotice } from "../state/stream-notice.js";
+import { ConnectionNotices } from "./connection-notices.js";
 import type { RunWiringConfirm } from "../state/run-wiring-adapter.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure, resolveErrorCatalogFailure } from "../../models/failures/error-catalog.js";
 import { dsLayer } from "../ds/theme/tokens.js";
@@ -231,7 +231,6 @@ export function LoadedApp({
   const inboxDayState = useDashboardDay(inboxDay, authorityEpoch, boot.actor.id);
   const dayResource = dayState.day;
   const streamDown = dayState.connection.state === "stopped" || dayState.connection.state === "reconnecting";
-  const streamNotice = useStreamNotice(streamDown);
   const dayFailureText = useMemo(() => {
     if (dayResource.state !== "failed") return undefined;
     const resolution = resolveErrorCatalogFailure(dayResource.error, "subscription");
@@ -974,8 +973,7 @@ export function LoadedApp({
           storage={boot.storage}
         />
         {quitting && <Notice sticky tone="info" title="Relay quits after runs pause" />}
-        {dayResource.state !== "failed" && streamNotice === "down" ? <Notice sticky tone="warning" title="Can't reach Relay" description="Reconnecting…" /> : streamNotice === "reconnected" ? <Notice tone="success" title="Reconnected" /> : null}
-        {lifecycle.resource.state === "failed" ? <Notice sticky tone="warning" title="Pause and quit controls are unavailable" description="Relay is running; reopen the app to restore them." /> : null}
+        <ConnectionNotices streamDown={streamDown} dayFailed={dayResource.state === "failed"} lifecycleFailed={lifecycle.resource.state === "failed"} />
         {dayResource.state === "loaded" && stoppedWorkerToasts(dayResource.value, workflowLabelOf)
           .map(warning => <Notice key={warning.title} sticky tone={warning.tone} title={warning.title} />)}
 
