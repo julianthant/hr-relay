@@ -23,7 +23,8 @@ import { readPrivateFile, withOperationProof } from "../configuration/credential
 import { privatePathRejects } from "../private-path.js";
 import { AuthoritySourceClosureUnprovedError,hasUnprovedSourceClosure,retainAuthoritySourceClosure,retainUnprovedSourceOwners } from "../source-closure.js";
 import { AuthorityDatabase } from "../sqlite/authority-database.js";
-import { verifiedBackupFiles, verifyStoppedBackupManifestAtPath } from "../sqlite/backup-service.js";
+import { readStoppedBackupMembership } from "../sqlite/backup-manifests.js";
+import { readProbedMaintenanceFacts, takeMaintenanceFacts } from "./maintenance-facts.js";
 import { PROFILE_LOG_FILES } from "../events/log-mutations.js";
 import { countProfileCredentialLoginRows } from "../sqlite/profile-local-databases.js";
 import { proveProfileRootsUnused } from "./process-closure.js";
@@ -65,7 +66,7 @@ export async function probeFlatBrowserInventoryClosed(owner: InstallationLease, 
 
 function stoppedBrowserFacts(admission: RuntimeAdmission, clock: Clock, processLockRoot?: string) {
   admission.assertLive();
-  const custody = processLockRoot === undefined ? AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission)
+  const custody = processLockRoot === undefined ? readProbedMaintenanceFacts(admission)
     : AuthorityDatabase.stopped.readStoppedBrowserInventory(admission,processLockRoot,clock);
   const settings = custody.settingsAuthority.state === "never-initialized" ? initialSettingsFileRecord().settings
     : custody.settingsAuthority.record.saved?.settings ?? custody.settingsAuthority.record.initialization.settings.settings;
@@ -552,7 +553,7 @@ function readStoppedProfileInventory(input: Parameters<typeof readStoppedProfile
   const context = machine.readInstallationContext();
   if (context === undefined) throw new Error("profile-stopped-upgrade-installation-required");
   assertOfflineMaintenanceForProcessRoot(operation, resolve(context.workspace, rebuildRuntimeIsolation.processLockRoot));
-  const facts = AuthorityDatabase.stopped.readProfileMaintenanceInventory(admission);
+  const facts = takeMaintenanceFacts(admission);
   if (purpose === "manual") assertCredentialCopyResourcesClosed(facts);
   if (facts.settingsAuthority.state !== "initialized" && purpose === "manual") throw new Error("profile-stopped-upgrade-settings-required");
   const settings = facts.settingsAuthority.state === "never-initialized" ? initialSettingsFileRecord().settings
@@ -562,11 +563,10 @@ function readStoppedProfileInventory(input: Parameters<typeof readStoppedProfile
   const savedBrowserRoot = probeConfig.paths.browserProfileRoot;
   const membership = enumerateProfileCredentialMembership(admission, facts, savedBrowserRoot, input.browserClosure);
   if (purpose === "manual" && membership.unsupported.length !== 0) throw new Error("profile-stopped-upgrade-copy-custody-unproved");
-  const backups = membership.manifests.map(path => verifyStoppedBackupManifestAtPath(admission, path));
-  const expectedBackupFiles = new Set(backups.flatMap(verifiedBackupFiles));
-  if (membership.backupPaths.length !== expectedBackupFiles.size || membership.backupPaths.some(path => !expectedBackupFiles.has(path))
-    || backups.some(backup => backup.manifest.installationId !== admission.profileBinding.installationId
-      || backup.manifest.profileId !== admission.profileBinding.profileId)) throw new Error("profile-stopped-upgrade-backup-membership-unproved");
+  const backups = membership.manifests.map(path => readStoppedBackupMembership(admission, path));
+  const expectedBackupFiles = new Set(backups.flatMap(backup => backup.files));
+  if (membership.backupPaths.length !== expectedBackupFiles.size
+    || membership.backupPaths.some(path => !expectedBackupFiles.has(path))) throw new Error("profile-stopped-upgrade-backup-membership-unproved");
   const login = countProfileCredentialLoginRows(membership.loginDataPaths);
   if (login === "unreadable" || typeof login === "number" && login > 0) throw new Error("profile-stopped-upgrade-login-copy-present");
   assertOwner();
