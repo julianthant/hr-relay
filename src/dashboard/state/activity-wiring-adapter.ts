@@ -19,7 +19,7 @@ import { projectRunLogs } from "./run-wiring-adapter.js";
 import type { AnalyticsData } from "../surfaces/activity/analytics-model.js";
 
 export type ActivityClient = Pick<DashboardClient, "activityPopulation" | "readActivityPopulation" | "exportActivityPopulationCsv" | "dashboardDay" | "runDetail" | "runSection" | "artifactUrl">;
-const outstanding = new Set(["queued", "running", "cancelling", "blocked", "awaiting-approval"]);
+const outstanding = new Set(["queued", "running", "cancelling", "blocked", "awaiting-approval", "interrupted"]);
 export function activityFailureText(error: unknown): string {
   const code = ErrorCatalogCodeSchema.safeParse(error instanceof DashboardClientError ? error.code : undefined);
   return ERROR_CATALOG[code.success ? code.data : "DASHBOARD_READ_FAILED"].text;
@@ -121,7 +121,6 @@ export function useActivityWiring(client: ActivityClient | undefined, range: Act
   const version = useSyncExternalStore(subscribe, snapshot, snapshot);
   const settledReport = useRef<{ authority: object | undefined; selection: ActivityPopulationSelection } | undefined>(undefined);
   if (selection !== undefined) settledReport.current = { authority, selection };
-  /** The last settled report, shown while another range loads; a cold read, a refusal or new authority shows none. */
   const held = enabled && client !== undefined && selection === undefined && base.state !== "failed" && settledReport.current !== undefined && settledReport.current.authority === authority ? settledReport.current.selection : undefined;
   const browseKey = canonicalJsonStringify(browse === null ? null : JSON.parse(JSON.stringify(browse)));
   const browseInput = useMemo(() => enabled && browseKey !== "null" ? ActivityPopulationBrowseSchema.safeParse(JSON.parse(browseKey)) : undefined, [enabled, browseKey]);
@@ -141,7 +140,6 @@ export function useActivityWiring(client: ActivityClient | undefined, range: Act
     if (kept !== undefined && kept.readVersion === version && systemClock.monotonicMs() - kept.readAt < kept.lifetimeMs) return;
     const controller = new AbortController();
     queueMicrotask(() => {
-      // Strict Mode releases its probe mount before the request can start.
       if (controller.signal.aborted) return;
       const readAt = systemClock.monotonicMs();
       void resource.read(signal => client.activityPopulation(request.from, request.to, signal), "DASHBOARD_READ_FAILED", undefined, controller.signal).then(next => {

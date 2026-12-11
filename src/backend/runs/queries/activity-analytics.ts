@@ -24,7 +24,6 @@ import { storedWorkflowView } from "./stored-run-read.js";
 
 type QueueStatus = z.infer<typeof QueueStatusSchema>;
 
-/** The Logs panel groups a node under its timeline category label, then the node label, then the span's recorded name. */
 const NO_FAILED_SPAN = "the failed run has no task span that records the step where it failed";
 const NO_NODE = "the failed task span does not name a workflow node";
 const NO_TITLE = "the failed task span has no readable step title";
@@ -44,7 +43,6 @@ function readableStepTitle(title: string, nodeId: string, spanPath: string): boo
   return title.length > 0 && title !== nodeId && title !== spanPath && !ErrorCodeSchema.safeParse(title).success;
 }
 
-/** A missing end sorts before every recorded instant. An offset and a `Z` instant compare as the same timeline. */
 function endedInstant(span: ActivityTaskSpan): number {
   if (span.endedAt === undefined) return Number.NEGATIVE_INFINITY;
   const instant = Date.parse(span.endedAt);
@@ -59,7 +57,6 @@ function compareEndedAt(left: ActivityTaskSpan, right: ActivityTaskSpan): number
   return left.spanPath.localeCompare(right.spanPath);
 }
 
-/** One failed run's step. The title is the one the Logs panel shows; the node id is only a key. */
 export function failureStepOfTaskSpans(spans: readonly ActivityTaskSpan[], timeline: StepTimeline | undefined): { state: "known"; nodeId: NodeId; title: string } | { state: "unavailable"; reason: string } {
   const failed = spans.filter(span => span.outcome === "failed").sort(compareEndedAt);
   const span = failed.at(-1);
@@ -103,7 +100,6 @@ export type ActivityAnalyticsWorkflow = {
   typicalMedian: ActivityMedianDuration;
 };
 
-/** Counts the Analytics fields from the same runs the activity report already visits. */
 export function createActivityAnalytics() {
   const outcomeSplit = emptySplit();
   const days = new Map<string, DayBucket>();
@@ -130,7 +126,7 @@ export function createActivityAnalytics() {
       reportDay.runs += 1;
       workflow.runs += 1;
       workflowDay.runs += 1;
-      const outcome = activityOutcomeClass(input.status, input.lifecycleState);
+      const outcome = input.status === "interrupted" ? "attention" : activityOutcomeClass(input.status, input.lifecycleState);
       if (outcome !== undefined) {
         outcomeSplit[outcome] += 1;
         reportDay.outcomes[outcome] += 1;
@@ -193,8 +189,10 @@ function emptyActivityWorkflowCounts(): ActivityWorkflowCounts {
   return { runs: 0, completion: { readBack: 0, warnings: 0, warningsUnknown: 0 }, failed: 0, cancelled: 0, partial: 0, open: 0 };
 }
 
-const ACTIVITY_STATUS_BUCKET = { partial: "partial", done: "completion", failed: "failed", cancelled: "cancelled",
-  blocked: "open", queued: "open", running: "open", cancelling: "open", "awaiting-approval": "open" } as const;
+const ACTIVITY_STATUS_BUCKET = {
+  partial: "partial", done: "completion", failed: "failed", interrupted: "open", cancelled: "cancelled",
+  blocked: "open", queued: "open", running: "open", cancelling: "open", "awaiting-approval": "open",
+} as const satisfies Record<QueueStatus, "partial" | "completion" | "failed" | "cancelled" | "open">;
 
 function bucketForInstant(buckets: readonly { start: string; endExclusive: string }[], instant: number): number {
   let low = 0;

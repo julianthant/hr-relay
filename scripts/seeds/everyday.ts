@@ -14,7 +14,7 @@ import { demoPeople, demoPersonName, demoPlan, previewSeedPlan } from "./everyda
 import { planCopySeed } from "../profiles/seed-copy.js";
 
 export function demoRunInput(workflowId: string, state: string): unknown {
-  if (workflowId === "person-lookup") return { name: demoPersonName(state) };
+  if (workflowId === "person-lookup") return { name: demoPersonName(state === "needs-review" ? "interrupted" : state) };
   if (workflowId !== "onboarding") return undefined;
   const email = demoPeople[1][2];
   const { row } = ONBOARDING_INPUT_EXAMPLE.roster;

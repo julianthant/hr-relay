@@ -58,8 +58,13 @@ function listPage(connection: RunQueryConnection, input: Readonly<{ workflow?: s
   if (!canonicalPageFresh(connection, state, page, workflow)) rebuildCanonicalPage(connection, page, workflow);
   else if (state?.change_seq !== page.through) connection.prepare("UPDATE canonical_run_page_state SET change_seq=? WHERE id=1").run(page.through);
   connection.runQueries.countTemporaryChanges(connection.runQueries.rawChangeKey().totalChanges - key.totalChanges);
-  return Object.freeze(connection.prepare(`SELECT r.* FROM canonical_run_page p CROSS JOIN runs r ON r.id=p.run_id
-    WHERE p.position>? AND p.position<=? ORDER BY p.position`).all(offset,offset+limit).map(runRecordFromRow));
+  const sql = connection.runQueries.historyOwned()
+    ? `SELECT r.* FROM runs r
+      WHERE r.id IN (SELECT p.run_id FROM canonical_run_page p WHERE p.position>? AND p.position<=?)
+      ORDER BY (SELECT p.position FROM canonical_run_page p WHERE p.run_id=r.id)`
+    : `SELECT r.* FROM canonical_run_page p CROSS JOIN runs r ON r.id=p.run_id
+      WHERE p.position>? AND p.position<=? ORDER BY p.position`;
+  return records(connection.prepare(sql).all(offset, offset + limit));
 }
 
 function listNotificationSourcePage(connection: RunQueryConnection, input: Readonly<{ offset: number; limit: number }>): readonly RunRecord[] {

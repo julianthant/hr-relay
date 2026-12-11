@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync, StatementSync, type SQLTagStore } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
+import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
+import { testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { readOcrQueueMembers } from "../../../../src/backend/runs/queries/ocr-record-members.js";
 import { authenticateDelegationGroup } from "../../../../src/backend/storage/sqlite/delegation-authority.js";
 import { authenticateRootRun } from "../../../../src/backend/storage/sqlite/delegation-root-authority.js";
@@ -34,7 +37,6 @@ function readMembers(f: Fixture) {
   return readOcrQueueMembers(f.database.authority, f.canonical.lifecycle, f.run.envelope.runId, f.resolve);
 }
 
-/** Counts the reads of each given command row while `read` runs. */
 function countCommandReads<Result>(
   tagStores: readonly SQLTagStore[], ids: readonly string[], read: () => Result,
 ): { result: Result; reads: number[] } {
@@ -72,7 +74,6 @@ it("authenticates each delegation group and the root run once in one read of an 
   const repositories = f.database.authority;
   const groups = repositories.dependencies.groups(f.run.envelope.runId, "retained").filter(({ group }) => group.children.length > 0);
   assert.deepEqual(groups.map(({ group }) => group.invocation.nodeId).toSorted(), ["lookup-identities", "read-pages"]);
-  // Each group authentication reads its first member's creation command once; the root authentication reads its creation command once.
   const proofs = [...groups.map(({ group }) => lifecycleCommandId("delegation-child-create", { invocationCommandId: group.invocation.commandId, index: 0 })),
     authenticateRootRun(repositories, f.run).create.commandId];
   const { result, reads } = countCommandReads(f.tagStores, proofs, () => f.database.withAuthorityReadSnapshot(() => readMembers(f)));
@@ -111,6 +112,30 @@ it("shows a lookup that settles between two reads in the second read", async () 
   assert.equal(settled.run.envelope.workflow, "person-lookup");
   assert.equal(settled.outcome.state, "done");
   assert.deepEqual(labels(), ["Verified", "Looking up", "Verified"]);
+});
+
+it("keeps an interrupted lookup on the records that share it and opens its Logs", async () => {
+  const f = await lookupFixture();
+  const { lifecycle } = f.canonical;
+  const workflow = f.run.envelope.workflow;
+  const worker = testWorkerLifetime(f.database, workflow, 1);
+  const claimed = requireLifecycleApplied(lifecycle.claimNext({
+    commandId: randomUUID(), workflow, workerId: worker.workerId, runtimeConfig: selectRunRuntime(f.database.authority),
+  }));
+  assert.equal(claimed.envelope.workflow, "person-lookup");
+  const runId = claimed.envelope.runId;
+  const now = f.clock.now().toISOString();
+  const terminal = f.database.authority.runs.transition({ runId, expectedVersion: claimed.version, now,
+    claim: { workerId: worker.workerId, claimGeneration: claimed.claimGeneration },
+    lifecycle: { state: "terminal", outcome: "interrupted", endedAt: now } });
+  assert.equal(terminal.state, "applied");
+
+  const members = readMembers(f)?.members;
+  assert.ok(members);
+  assert.deepEqual(members.map(member => member.statusLabel), ["Interrupted", "Looking up", "Interrupted"]);
+  assert.deepEqual([members[0], members[2]].map(({ status, target }) => [status, target.section, target.runId]), [
+    ["interrupted", "logs", runId], ["interrupted", "logs", runId],
+  ]);
 });
 
 it("keeps the read snapshot's authentications out of write transactions and repository copies, and hands out copies", async () => {

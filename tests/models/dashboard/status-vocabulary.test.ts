@@ -18,6 +18,7 @@ describe("the Activity report's CSV export", () => {
     assert.ok(caveat);
     assert.equal(DISPLAY_STATUS_LABELS[displayStatusOf("blocked")], PROPOSED_STATUS[dsStatusOf("blocked")].label);
     assert.equal(DISPLAY_STATUS_LABELS.parked, "Write parked");
+    assert.equal(DISPLAY_STATUS_LABELS.interrupted, "Interrupted");
     assert.equal(
       caveat,
       "Error rate counts only runs that reached a terminal state. Anything queued, running, waiting on you "
@@ -34,6 +35,7 @@ describe("the Activity report's CSV export", () => {
       ["failed", "failed"],
       ["cancelled", "cancelled"],
       ["partial", "done with warnings"],
+      ["interrupted", "interrupted"],
     ] as const;
     for (const [status, expected] of proseLabels) {
       assert.equal(displayStatusProseLabelOf(status), expected);

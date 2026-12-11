@@ -25,7 +25,6 @@ function captureLines(value: string): readonly string[] {
   return [...lines, value];
 }
 
-/** Authored sample images contain the same fictional values as their associated log rows. */
 function capture(system: string, label: string, time: string, kind: NonNullable<LogScreenshot["kind"]>, rows: readonly CaptureRow[], height = 300): LogScreenshot {
   const groups = rows.map(([name, value]) => ({ name, lines: captureLines(value) }));
   height = Math.max(height, 145 + groups.reduce((total, row) => total + 44 + (row.lines.length - 1) * 18, 0) + (kind === "form" ? 90 : 0));
@@ -137,6 +136,7 @@ function lookupMock({ row, workflowLabel }: LogSelection): SelectedLogMock {
 const STATUS_SAMPLE: Record<QueueSurfaceWire["status"], string> = {
   queued: "empty", running: "reading", cancelling: "empty", done: "separation", failed: "failure-prepared",
   "awaiting-approval": "review-identity", blocked: "parked", cancelled: "cancelled", partial: "warning",
+  interrupted: "cancelled",
 };
 function separationMock({ row }: LogSelection): SelectedLogMock {
   const id = STATUS_SAMPLE[row.status];
@@ -158,7 +158,6 @@ function separationMock({ row }: LogSelection): SelectedLogMock {
   return { ...sample, subject, workflowLabel: "Separations sample", steps, timeline, ...(initialStepId ? { initialStepId } : {}) };
 }
 
-/** Queue status chooses a fictional history; it never projects or records browser execution. */
 export function selectedLogSample(selection: LogSelection): SelectedLogMock {
   const lookup = LOOKUP_STAGES.every(stage => selection.row.pipeline.some(node => node.id === stage.id));
   return lookup && selection.row.status !== "blocked" ? lookupMock(selection) : separationMock(selection);
@@ -184,7 +183,6 @@ const PIPELINE_STATE: Record<QueueSurfaceWire["pipeline"][number]["state"], LogT
   done: "completed", active: "active", blocked: "waiting", failed: "failed", pending: "pending", skipped: "skipped", cancelled: "cancelled",
 };
 
-/** Queue facts provide selection context, never invented browser action history. */
 export function selectedLogPresentation({ row }: LogSelection) {
   const status = PROPOSED_STATUS[dsStatusOf(row.status)].label;
   const time = formatTimeWithSeconds(row.updatedAt);

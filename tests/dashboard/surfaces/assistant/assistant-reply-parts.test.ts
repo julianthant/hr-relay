@@ -1,16 +1,19 @@
-// @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, it } from "vitest";
+import type { Root } from "react-dom/client";
+import { afterAll, afterEach, it } from "vitest";
+import { builtinEnvironments } from "vitest/runtime";
 import { AssistantReplyParts } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
 import { SESSION_CHIP_STATE } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
 import { AssistantReplyPartsSchema, AssistantSessionViewSchema, type AssistantDataTarget, type AssistantInline, type AssistantReplyPart, type AssistantSessionView } from "../../../../src/models/dashboard/assistant.js";
 
+const environment = await builtinEnvironments.jsdom.setup(globalThis, {});
+const { createRoot } = await import("react-dom/client");
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 let root: Root | undefined;
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); });
+afterAll(async () => environment.teardown(globalThis));
 
 const ID = "00000000-0000-4000-8000-000000000001";
 const AT = "2026-11-26T09:31:00.000Z";
@@ -78,7 +81,7 @@ it.each(Object.entries(SESSION_CHIP_STATE))("draws a %s run without Stop unless 
   assert.equal(view.host.querySelector("button") === null, true);
 });
 
-it.each([{ state: "done", label: "Done" }, { state: "failed", label: "Failed" }, { state: "cancelled", label: "Stopped" }] as const)("names a terminal run $label", async ({ state, label }) => {
+it.each([{ state: "done", label: "Done" }, { state: "failed", label: "Failed" }, { state: "cancelled", label: "Stopped" }, { state: "interrupted", label: "Interrupted" }] as const)("names a terminal run $label", async ({ state, label }) => {
   const view = await draw([SESSION], { state, meta: state });
   assert.equal(view.host.querySelector(".reply-session small")?.textContent, label);
   assert.ok(view.host.querySelector(".reply-spinner, button") === null);
