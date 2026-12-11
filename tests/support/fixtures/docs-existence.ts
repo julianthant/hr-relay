@@ -31,7 +31,7 @@ export const scriptNames: readonly string[] = ["docs:check", "profile:staging", 
 
 const BACKEND = ["### Backend", "", "Paths in this table are relative to `src/backend/`.", "", "| Path | Ownership |", "| --- | --- |"];
 
-export function backendRow(first: string, second: string): string {
+function backendRow(first: string, second: string): string {
   return [...BACKEND, `| ${first} | ${second} |`].join("\n");
 }
 
@@ -41,7 +41,7 @@ export const passingMaps = [
   { label: "a bare name owned elsewhere", text: backendRow("`app/`", "`upgrade.ts` runs the upgrade.") },
   { label: "a path under src/", text: backendRow("`app/`", "`models/dashboard/account.ts` holds schemas.") },
   { label: "braces and placeholders", text: "See `tests/support/compiled-process{,-setup}.ts` and `tests/support/fixtures/ui/<system>/`." },
-  { label: "untracked outputs", text: "See `dist/backend/current/`, `.work/` and `config/test-data.local.json`." },
+  { label: "untracked outputs", text: "See `dist/backend/current/`, `.work/` and `config/example.local.json`." },
 ];
 
 export const failingMaps = [
