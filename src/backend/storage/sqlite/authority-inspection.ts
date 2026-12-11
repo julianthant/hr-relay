@@ -19,7 +19,7 @@ import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, LOG_DATABAS
 import { AuthorityCopyInspectionSchema, type AuthorityCopyInspection } from "./recovery-contracts.js";
 import { readIntPragma, CountRowSchema, readTextPragma, inspectionTableNames, readMetaRow, PageCountRowSchema } from "./authority-connection.js";
 import { AuthorityFormatUnsupportedError, authorityIntegrityError, inspectStoredData, AuthoritySchemaVersionError } from "./authority-errors.js";
-import { localizedIntegrityCheck, markFailedQuickCheck, proveLocalizedRunDamage } from "./authority-run-damage.js";
+import { localizedIntegrityCheck } from "./authority-run-damage.js";
 import { inspectionRunReader } from "./authority-run-evidence.js";
 import { nativeTableKey, validateAuthorityRecordSchemas, assertRunReferences, invariantViolations, storedRowContext, validateStoredRow } from "./authority-stored-rows.js";
 import type { StartupFile } from "./startup-file-proof.js";
@@ -132,12 +132,7 @@ export function inspectNativeBackupCopy(database: DatabaseSync, expectedSchemaVe
 }
 
 export function checkSqliteIntegrity(database: DatabaseSync): void {
-  if (!localizedIntegrityCheck(database)) inspectStoredData(() => {
-    const result = QuickCheckRowSchema.safeParse(database.prepare("PRAGMA quick_check(1)").get());
-    if (result.success) return;
-    markFailedQuickCheck(result.error);
-    throw result.error;
-  });
+  if (!localizedIntegrityCheck(database)) inspectStoredData(() => QuickCheckRowSchema.parse(database.prepare("PRAGMA quick_check(1)").get()));
   const foreignKeyFailures = database.prepare("PRAGMA foreign_key_check").all();
   if (foreignKeyFailures.length > 0) throw authorityIntegrityError(`authority database foreign-key validation failed for ${String(foreignKeyFailures.length)} row(s)`);
 }
@@ -262,14 +257,8 @@ function checkNativeAuthority(database: DatabaseSync, expectedSchemaVersion: num
   return { applicationId, schemaVersion, meta, names };
 }
 
-export function assertReadLaneDatabase(database: DatabaseSync): void {
-  withoutNativeRecordReadMemo(() => checkNativeAuthority(database, CURRENT_AUTHORITY_SCHEMA_VERSION, false, false, true));
-}
-
-export function assertLocalizedRuntimeAuthority(database: DatabaseSync, cause: unknown, writable = false): void {
-  proveLocalizedRunDamage(database, cause, () => withoutNativeRecordReadMemo(() => {
-    checkNativeAuthority(database, CURRENT_AUTHORITY_SCHEMA_VERSION, writable, false, true);
-  }));
+export function assertReadLaneDatabase(database: DatabaseSync, requireOperationalPragmas = false): void {
+  withoutNativeRecordReadMemo(() => checkNativeAuthority(database, CURRENT_AUTHORITY_SCHEMA_VERSION, requireOperationalPragmas, false, true));
 }
 
 function verifyNativeAuthority(database: DatabaseSync, expectedSchemaVersion: number = CURRENT_AUTHORITY_SCHEMA_VERSION, requireOperationalPragmas = false,

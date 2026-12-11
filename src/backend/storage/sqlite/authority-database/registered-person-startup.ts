@@ -11,9 +11,10 @@ import type { OfflineMaintenanceOperation } from "../../admission/lifetime-lock.
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../../source-closure.js";
 import { readIntPragma, readMetaRow } from "../authority-connection.js";
 import { AuthorityFormatUnsupportedError, AuthoritySchemaVersionError, isSqliteDamage, type StartupFailureClassification } from "../authority-errors.js";
-import { assertLocalizedRuntimeAuthority, assertPublishedAssistantNumbering, checkInspectionPragmas, expectedNativeSchema, inspectNativeAuthority, nonProjectionFingerprint, normalizedNativeSchema,
+import { assertPublishedAssistantNumbering, assertReadLaneDatabase, checkInspectionPragmas, expectedNativeSchema, inspectNativeAuthority, nonProjectionFingerprint, normalizedNativeSchema,
   observeReadonlyStartupFile, predecessorRunSearchSources, runSearchDefinitions, startupImageDigest, upgradeInspections } from "../authority-inspection.js";
 import { inspectionRunReader } from "../authority-run-evidence.js";
+import { proveLocalizedRunDamage } from "../authority-run-damage.js";
 import { readAuthorityUpgradeJournal } from "../authority-upgrades.js";
 import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, OPENABLE_AUTHORITY_SCHEMA_VERSIONS } from "../migrations.js";
 import { readonlyAuthorityImage, withAuthorityDatabaseReadOnly, withReadonlyAuthoritySnapshot } from "../readonly-authority-snapshot.js";
@@ -76,19 +77,24 @@ function sqliteIntegrityOk(database: DatabaseSync): boolean {
   return integrity.length === 1 && integrity[0]?.integrity_check === "ok";
 }
 
+function assertSettingsPagesReadable(database: DatabaseSync): void {
+  try { readAppSettings(database); }
+  catch (error) { if (isSqliteDamage(error)) throw error; }
+}
+
+function localizedRunDamage(database: DatabaseSync, cause: unknown): boolean {
+  try { proveLocalizedRunDamage(database, cause, () => assertReadLaneDatabase(database)); return true; }
+  catch (error) { if (hasUnprovedSourceClosure(error)) throw error; }
+  return false;
+}
+
 function classifyOpenedAuthority(database: DatabaseSync, version: number, missingRunSearch: boolean, requiresContinuation: () => boolean): StartupFailureClassification {
   try { inspectNativeAuthority(database, version, false, missingRunSearch); }
   catch (error) {
     if (hasUnprovedSourceClosure(error)) throw error;
-    if (!missingRunSearch) {
-      try { readAppSettings(database); }
-      catch (settingsError) { if (isSqliteDamage(settingsError)) throw settingsError; }
-    }
-    if (version === CURRENT_AUTHORITY_SCHEMA_VERSION && !missingRunSearch) {
-      try {
-        assertLocalizedRuntimeAuthority(database, error);
-        if (!requiresContinuation()) return { kind: "localized-run-damage" };
-      } catch (localError) { if (hasUnprovedSourceClosure(localError)) throw localError; }
+    if (!missingRunSearch) assertSettingsPagesReadable(database);
+    if (version === CURRENT_AUTHORITY_SCHEMA_VERSION && !missingRunSearch && localizedRunDamage(database, error) && !requiresContinuation()) {
+      return { kind: "localized-run-damage" };
     }
     if (!sqliteIntegrityOk(database)) return { kind: "damaged" };
     return { kind: "version-skew", error: new AuthorityFormatUnsupportedError("STORAGE_PROFILE_FORMAT_UNSUPPORTED", { cause: error }) };
@@ -204,7 +210,7 @@ export function startupRecoveryIdle(admission: RuntimeAdmission, clock: Clock): 
   const path = join(admission.stateRoot, "state.db");
   return withAuthorityDatabaseReadOnly(admission, path, database => {
     try { inspectNativeAuthority(database); }
-    catch (error) { assertLocalizedRuntimeAuthority(database, error); return false; }
+    catch (error) { proveLocalizedRunDamage(database, error, () => assertReadLaneDatabase(database)); return false; }
     const digest = inspectedImageDigest(database);
     return digest !== undefined && startupReceiptAccepted(admission.lifetime, path, digest)
       && !startupRecoveryPending(database, searchPartitionDay(clock.now()));

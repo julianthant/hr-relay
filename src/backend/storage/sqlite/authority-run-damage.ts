@@ -10,12 +10,6 @@ type LocalizedDamage = Readonly<{ rows: ReadonlySet<number>; items: ReadonlySet<
 
 const inspecting = new WeakMap<DatabaseSync, LocalizedDamage>();
 const admitted = new WeakMap<DatabaseSync, LocalizedDamage>();
-const failedQuickChecks = new WeakSet<object>();
-
-export function markFailedQuickCheck(error: object): void {
-  failedQuickChecks.add(error);
-}
-
 function itemKey(workflow: string, item: string): string {
   return JSON.stringify([workflow, item]);
 }
@@ -46,7 +40,6 @@ function identifyDamage(database: DatabaseSync): LocalizedDamage {
 }
 
 export function proveLocalizedRunDamage(database: DatabaseSync, cause: unknown, verify: () => void): void {
-  if (!isSqliteDamage(cause) && !(cause instanceof Error && failedQuickChecks.has(cause))) throw cause;
   const damage = identifyDamage(database);
   if (damage.rows.size === 0) throw cause;
   inspecting.set(database, damage);

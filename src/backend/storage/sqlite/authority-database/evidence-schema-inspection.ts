@@ -11,8 +11,8 @@ import { WriteIntentRecordSchema } from "../../../../rules/write-safety/write-sa
 import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
 import { readIntPragma } from "../authority-connection.js";
-import { assertLocalizedRuntimeAuthority, inspectNativeAuthority } from "../authority-inspection.js";
-import { localizedCheckpointRows } from "../authority-run-damage.js";
+import { assertReadLaneDatabase, inspectNativeAuthority } from "../authority-inspection.js";
+import { localizedCheckpointRows, proveLocalizedRunDamage } from "../authority-run-damage.js";
 import { verifiedEvidenceSchemaRecords } from "../authority-upgrades.js";
 import { collectEvidenceSchemaAdmissions } from "../evidence-schema-upgrade.js";
 import { nativeOrdinaryRecordFromRow } from "../native-record-row.js";
@@ -49,7 +49,7 @@ export function evidencePlanInputs(database: ReadDatabase): string {
 
 function inspectEvidenceSource(database: ReadDatabase) {
   try { return inspectNativeAuthority(database); }
-  catch (error) { assertLocalizedRuntimeAuthority(database, error); return undefined; }
+  catch (error) { proveLocalizedRunDamage(database, error, () => assertReadLaneDatabase(database)); return undefined; }
 }
 
 export function inspectEvidenceSchemaUpgrade(admission: RuntimeAdmission, descriptors: readonly AnyWorkflowDescriptor[], plans?: ProvedPlans) {

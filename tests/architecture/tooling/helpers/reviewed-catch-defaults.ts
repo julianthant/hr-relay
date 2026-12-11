@@ -381,33 +381,33 @@ export const REVIEWED_CATCH_DEFAULTS = [
   },
   {
     "path": "src/backend/storage/sqlite/authority-database/native-open.ts",
-    "reason": "A failed startup checkpoint admits the writable open only when assertLocalizedRuntimeAuthority proves SQLite damage is confined to one independent terminal run's checkpoints and every other check passes; it rethrows every other failure. The undefined result means no startup receipt was issued, the same result as an open without a checkpoint.",
+    "reason": "A failed startup checkpoint admits the writable open only when proveLocalizedRunDamage proves SQLite damage is confined to one independent terminal run's checkpoints and every other check passes; it rethrows every other failure. The undefined result means no startup receipt was issued, the same result as an open without a checkpoint.",
     "statements": [
       {
         "kind": "try",
-        "sha256": "4065d37a983eea41304ec915e9ebe7d3eea36c1dfce01c829cff4bc637b8021d",
+        "sha256": "1b674fb1827528fef96f7d8d9cb641aca5409955ea0b1ce8ba05fbd1033c2419",
         "occurrences": 1
       }
     ]
   },
   {
     "path": "src/backend/storage/sqlite/authority-database/evidence-schema-inspection.ts",
-    "reason": "A failed whole-store inspection yields an undefined inspection only after assertLocalizedRuntimeAuthority proves localized run damage; it rethrows every other failure. Callers treat undefined as incomplete authority: conversion refuses, and no proved plan is noted.",
+    "reason": "A failed whole-store inspection yields an undefined inspection only after proveLocalizedRunDamage proves localized run damage; it rethrows every other failure. Callers treat undefined as incomplete authority: conversion refuses, and no proved plan is noted.",
     "statements": [
       {
         "kind": "try",
-        "sha256": "9bd464723bc4942299fa2e2875574106193ca364f34e2fa814be0b6bd6921367",
+        "sha256": "d4d755b69cd8cc8ec453ee0a43d1237c16a8b5c9a2c899228d9adab342a59eed",
         "occurrences": 1
       }
     ]
   },
   {
     "path": "src/backend/storage/sqlite/authority-database/registered-person-startup.ts",
-    "reason": "Startup recovery reports not idle only after assertLocalizedRuntimeAuthority proves localized run damage; it rethrows every other failure. Not idle runs the full stopped recovery instead of the receipt fast path, so the default grants no authority.",
+    "reason": "Startup recovery reports not idle only after proveLocalizedRunDamage proves localized run damage; it rethrows every other failure. Not idle runs the full stopped recovery instead of the receipt fast path, so the default grants no authority.",
     "statements": [
       {
         "kind": "try",
-        "sha256": "d2ae6a88bd9d142c5462ad182edb4147c0495db4194bc345591e7162379da52b",
+        "sha256": "795467713a3d9a88a017b1a596fdeb85071758e496468dfa33fcf17461c4fc4a",
         "occurrences": 1
       }
     ]

@@ -12,6 +12,8 @@ import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/p
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { isStartupProfileHeld } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { assertReadLaneDatabase, inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
+import { proveLocalizedRunDamage } from "../../../../src/backend/storage/sqlite/authority-run-damage.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/sqlite/offline-restore.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
@@ -48,6 +50,14 @@ function corruptCheckpointOverflow(path: string) {
   );
 }
 
+function expectLocalizedDamageProof(path: string) {
+  using database = new DatabaseSync(path, { readOnly: true });
+  let cause: unknown;
+  try { inspectNativeAuthority(database); } catch (error) { cause = error; }
+  expect(cause).toBeInstanceOf(Error);
+  expect(() => { proveLocalizedRunDamage(database, cause, () => { assertReadLaneDatabase(database); }); }).not.toThrow();
+}
+
 async function bootWithoutRestore(fixture: Awaited<ReturnType<typeof createBoundProfileFixture>>) {
   const closed = vi.spyOn(profileBrowserClosure, "probeClosed").mockResolvedValue(undefined);
   const restore = vi.spyOn(OfflineAuthorityRestoreService.prototype, "restoreNewest");
@@ -82,6 +92,7 @@ it("keeps a damaged run on the live database and still reads a healthy run added
     fixture.admission.release();
     fixture.machine.release();
     corruptCheckpointOverflow(fixture.path);
+    expectLocalizedDamageProof(fixture.path);
     const inode = statSync(fixture.path).ino;
     expect(await bootWithoutRestore(fixture)).toBe(0);
     expect(isStartupProfileHeld(fixture.lifetime, profileId)).toBe(false);
