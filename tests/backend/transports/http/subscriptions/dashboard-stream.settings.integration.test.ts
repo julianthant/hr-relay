@@ -1,16 +1,21 @@
 import assert from "node:assert/strict";
+import { Hono } from "hono";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
+import { composeSettings } from "../../../../../src/backend/app/composition/dashboard/settings.js";
 import { resolveConfigWithProvenance } from "../../../../../src/backend/app/config/resolve.js";
 import { buildSettingsEditor } from "../../../../../src/backend/runs/queries/settings-editor.js";
-import { createProtectedSettingsRuntimeReader } from "../../../../../src/backend/runtime/settings/settings-runtime.js";
+import { activeSettingsRuntimeIdentity, createProtectedSettingsRuntimeReader } from "../../../../../src/backend/runtime/settings/settings-runtime.js";
+import type { DashboardApp } from "../../../../../src/backend/transports/http/routes/api-types.js";
+import { registerShellEventRoute } from "../../../../../src/backend/transports/http/routes/shell-reads.js";
 import { createDashboardStreamHub, type DashboardStreamHub } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { hostConfigFacts } from "../../../../../src/models/config/host-display.js";
 import { initialProtectedStoreRecord } from "../../../../../src/models/config/protected-settings.js";
 import { initialSettingsFileRecord, settingsRuntimeIdentity } from "../../../../../src/models/config/settings.js";
 import { EditableSettingsWireSchema, type EditableSettingsWire } from "../../../../../src/models/dashboard/settings-editor.js";
-import type { DashboardStreamEnvelope, StreamRow } from "../../../../../src/models/dashboard/subscription.js";
+import { DashboardStreamEnvelopeSchema, type DashboardStreamEnvelope, type StreamRow } from "../../../../../src/models/dashboard/subscription.js";
 import { DAY, makeWorld, type DashboardWorld } from "../../../../support/helpers/backend/dashboard-harness.js";
+import { createCredentialStore } from "../../../../support/helpers/synthetic-storage-admission.js";
 
 const worlds: DashboardWorld[] = [], hubs: DashboardStreamHub[] = [];
 afterEach(async () => { for (const hub of hubs.splice(0)) hub.close(); for (const world of worlds.splice(0)) await world.dispose(); });
@@ -59,6 +64,57 @@ const revisionOf = (envelope: DashboardStreamEnvelope | undefined): number | und
   const value = settingsOf(envelope);
   return value?.state === "available" ? value.value.revision : undefined;
 };
+
+async function readEvent(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<DashboardStreamEnvelope> {
+  const { value } = await reader.read();
+  assert.ok(value, "the connection ended before the event");
+  const data = new TextDecoder().decode(value).split("\n").find(line => line.startsWith("data: "));
+  assert.ok(data, "the event carries SSE data");
+  return DashboardStreamEnvelopeSchema.parse(JSON.parse(data.slice(6)));
+}
+
+it("serves the first day snapshot while the composed Settings lane is blocked, then delivers its refusal", async () => {
+  const world = await makeWorld(); worlds.push(world);
+  const lane = Promise.withResolvers<never>();
+  const requested = Promise.withResolvers<void>();
+  let readCount = 0;
+  const { editable, onChange } = composeSettings({ database: world.database, clock: world.clock,
+    environment: {}, hostFacts: hostConfigFacts({}), active: activeSettingsRuntimeIdentity,
+    credentials: createCredentialStore({ stateRoot: world.stateRoot }),
+    readLanes: { read: () => { readCount++; requested.resolve(); return lane.promise; } } });
+  const hub = createDashboardStreamHub({ projection: world.projection, clock: world.clock,
+    backfillGaps: { detected: () => assert.fail("unexpected backfill gap") }, settings: { read: editable, onChange } });
+  hubs.push(hub);
+  const app: DashboardApp = new Hono();
+  registerShellEventRoute(app, { hub });
+  const response = await app.request(`/events/v1?topics=dashboard-day:${DAY}`);
+  assert.equal(response.status, 200);
+  assert.ok(response.body);
+  const reader = response.body.getReader();
+  const refusal = Object.assign(new Error("lane read refused"), { code: "STORAGE_PROFILE_NEWER_VERSION" });
+  try {
+    assert.equal((await readEvent(reader)).type, "hello");
+    await requested.promise;
+    const snapshot = await Promise.race([readEvent(reader), new Promise<undefined>(resolve => setImmediate(() => resolve(undefined)))]);
+    assert.ok(snapshot?.type === "snapshot", "the day arrives before the Settings lane answers");
+    assert.equal(settingsOf(snapshot), undefined);
+    assert.equal(readCount, 1);
+
+    lane.reject(refusal);
+    const next = await readEvent(reader);
+    const change = next.type === "health" ? await readEvent(reader) : next;
+    assert.ok(change.type === "change");
+    assert.equal(change.after, snapshot.cursor);
+    assert.equal(change.day, undefined);
+    const settings = settingsOf(change);
+    assert.ok(settings?.state === "unavailable");
+    assert.equal(settings.error.code, "DASHBOARD_READ_FAILED");
+    assert.equal(settings.error.retryable, true);
+  } finally {
+    lane.reject(refusal);
+    await reader.cancel();
+  }
+});
 
 it("carries the settings row in the snapshot and one rows-only change per commit", async () => {
   const { hub, initial, commit } = await setup();
@@ -115,7 +171,8 @@ it.each([
   failReads(true);
   const connection = await hub.connect({ day: DAY });
   const snapshot = connection.initial.find(envelope => envelope.type === "snapshot") ?? await connection.next();
-  const row = settingsOf(snapshot);
+  assert.ok(snapshot?.type === "snapshot");
+  const row = settingsOf(snapshot) ?? settingsOf(await connection.next());
   assert.ok(row?.state === "unavailable");
   assert.equal(row.error.code, "DASHBOARD_READ_FAILED");
   const [outcome] = diagnostics;
