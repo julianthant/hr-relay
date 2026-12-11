@@ -145,7 +145,7 @@ describe("Settings > Account details rows", () => {
     const reads: string[] = [];
     await mount(async () => { throw new Error("offline"); }, async () => { reads.push("read"); return account({ name: "Sam Rivera" }); });
     await settle();
-    reads.length = 0; // the page's own read when it opens is not the read-back
+    reads.length = 0;
     await click("Edit name");
     await typeInto("Name", "Sam Rivera");
     await press("Save");

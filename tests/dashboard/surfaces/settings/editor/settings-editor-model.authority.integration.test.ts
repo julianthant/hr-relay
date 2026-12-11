@@ -15,7 +15,6 @@ import { createDashboardClient, createRowStore, type RowStoreWriter } from "../.
 import { StreamRowSchema } from "../../../../../src/models/dashboard/subscription.js";
 import { syntheticSettingsAuthority } from "../../../../support/helpers/dashboard/settings-harness.js";
 
-/** What the server's hub sends after an ordinary settings commit: the editable document as the settings row. */
 function deliverSettingsRow(rows: RowStoreWriter, document: EditableSettingsWire): void {
   rows.apply([StreamRowSchema.parse({ model: "settings", key: "editable", value: { state: "available", value: document } })]);
 }

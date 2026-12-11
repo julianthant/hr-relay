@@ -20,7 +20,6 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-/** Waits for the hook's own read-back of an unknown save to finish (at most about 2.5 s). */
 async function unlocked(h: Awaited<ReturnType<typeof mountRecovery>>) {
   await vi.waitFor(async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); }); assert.equal(h.controller().locked, false); }, { timeout: 5000, interval: 50 });
 }
@@ -84,9 +83,7 @@ async function mountRecovery(read?: (signal?: AbortSignal) => Promise<never> | u
     });
   };
   return { authority, sent, render, host, action, problems,
-    /** A new editor instance, as when Settings is closed and opened again. */
     remount: async () => { key += 1; await render(); },
-    /** Runs before the fixture store applies a POST; throwing drops the request before any effect. */
     beforeEffect(next: typeof beforeEffect) { beforeEffect = next; },
     controller: () => { assert.ok(controller); return controller; },
     binding: () => { assert.ok(binding); return binding; },
