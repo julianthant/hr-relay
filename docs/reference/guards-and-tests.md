@@ -489,6 +489,19 @@ The approved paths under `.github/workflows/` are `checks.yml`, `development.yml
 the pull request and a reviewed update to the exact workflow layout assertion. Applying or
 removing a label reruns the metadata check on development PRs.
 
+`docs-existence` (`scripts/ci/docs-existence.ts`, tested by `tests/scripts/ci/docs-existence.test.ts`) is the second
+half of `docs:check`. Documents were naming scripts, pages and files that did not exist. It prints one line per problem
+and fails on:
+
+- `npm run <name>` in a tracked Markdown file or under `scripts/` with no matching script in `package.json`. A
+  placeholder such as `npm run profile:<staging|development>` matches any script with that prefix.
+- a page under `docs/` linked from neither `docs/README.md` nor its folder's `README.md`.
+- a path in [the codebase map](codebase-structure.md) that is not tracked. A path is a backticked folder ending in `/`
+  or a file with a known extension. In a table's first column it resolves from the repository root, from the section's
+  "relative to" folder or beside an earlier path in the cell. In other cells a path with a folder resolves from the
+  row's folder or its parents, that section folder, the root or `src/`. A bare name, and every path in prose, matches
+  the end of any tracked path. `dist/`, `node_modules/`, `.work/` and `*.local.json` are not checked.
+
 Removal names where the invariant goes and updates its inventory entry and consumers in the same
 change. The manifest protects against accidental removal or glob orphaning. It cannot prevent a
 coordinated edit to both a guard and its inventory row. Review and operator authorization remain
