@@ -5,9 +5,12 @@ import { ProjectionDegradedError } from "../commands/refusals.js";
 const CANONICAL_RUN_TURN_PAGE = 25;
 
 export type YieldTurn = () => Promise<void>;
+type RunListReader = Pick<RunRecordService, "list">;
+type ListedRunPage = Extract<ReturnType<RunListReader["list"]>, { state: "listed" }>;
+type RunListRows = readonly RunRecord[] | undefined;
 
 export function listCanonicalRuns(
-  reader: Pick<RunRecordService, "list">,
+  reader: RunListReader,
   disposition: "live",
 ): readonly RunRecord[] {
   const rows: RunRecord[] = [];
@@ -21,19 +24,25 @@ export function listCanonicalRuns(
   return rows;
 }
 
-export async function listCanonicalRunsInTurns(
-  reader: Pick<RunRecordService, "list">,
+export function listCanonicalRunsInTurns(
+  reader: RunListReader,
   turn: YieldTurn,
-): Promise<readonly RunRecord[] | undefined> {
-  const rows: RunRecord[] = [];
-  let cursor: Parameters<RunRecordService["list"]>[0]["cursor"];
-  do {
-    if (cursor !== undefined) await turn();
-    const page = reader.list({ disposition: "live", limit: CANONICAL_RUN_TURN_PAGE, ...(cursor === undefined ? {} : { cursor }) });
+): RunListRows | Promise<RunListRows> {
+  const first = reader.list({ disposition: "live", limit: CANONICAL_RUN_TURN_PAGE });
+  if (first.state === "refused") return undefined;
+  return first.cursor === undefined ? first.rows : listRemainingCanonicalRuns(reader, turn, first);
+}
+
+async function listRemainingCanonicalRuns(reader: RunListReader, turn: YieldTurn, first: ListedRunPage): Promise<RunListRows> {
+  const rows = [...first.rows];
+  let cursor = first.cursor;
+  while (cursor !== undefined) {
+    await turn();
+    const page = reader.list({ disposition: "live", limit: CANONICAL_RUN_TURN_PAGE, cursor });
     if (page.state === "refused") return undefined;
     rows.push(...page.rows);
     cursor = page.cursor;
-  } while (cursor !== undefined);
+  }
   return rows;
 }
 

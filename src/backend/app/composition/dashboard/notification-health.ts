@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readdirSync, statSync, statfsSync } from "node:f
 import { join } from "node:path";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import type { z } from "zod";
+import type { RunRecord } from "../../../../models/run/record.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { inspectAuthorityOffThread } from "../../../storage/sqlite/authority-inspection-off-thread.js";
@@ -42,9 +43,13 @@ async function sampleAt(database: AuthorityDatabase, key: ChangeKey, sample: Log
   const writerVersion = await sample();
   return sameKey(key, database.changeKey()) ? writerVersion : undefined;
 }
-async function readRunHeartbeats(database: AuthorityDatabase, reader: Pick<RunRecordService, "list">, signal?: AbortSignal): Promise<readonly number[]> {
+function heartbeatTimes(rows: readonly RunRecord[] | undefined): readonly number[] {
+  if (rows === undefined) throw new ProjectionDegradedError("canonical run list refused: cursor-stale");
+  return rows.flatMap(run => "heartbeatAt" in run.lifecycle ? [Date.parse(run.lifecycle.heartbeatAt)] : []);
+}
+function readRunHeartbeats(database: AuthorityDatabase, reader: Pick<RunRecordService, "list">, signal?: AbortSignal) {
   const start = database.changeKey();
-  const rows = await listCanonicalRunsInTurns({
+  const rows = listCanonicalRunsInTurns({
     list(request) {
       signal?.throwIfAborted();
       const page = reader.list(request);
@@ -52,8 +57,7 @@ async function readRunHeartbeats(database: AuthorityDatabase, reader: Pick<RunRe
       return { state: "refused", refusal: { reason: "cursor-stale" } };
     },
   }, yieldTurn);
-  if (rows === undefined) throw new ProjectionDegradedError("canonical run list refused: cursor-stale");
-  return rows.flatMap(run => "heartbeatAt" in run.lifecycle ? [Date.parse(run.lifecycle.heartbeatAt)] : []);
+  return rows instanceof Promise ? rows.then(heartbeatTimes) : heartbeatTimes(rows);
 }
 function ownWrite(database: AuthorityDatabase, write: () => void): Inspection | undefined {
   const before = database.changeKey();
@@ -93,7 +97,8 @@ export async function readNotificationHealth(input: { admission: RuntimeAdmissio
       ({ integrityFailed, heartbeats } = prior);
       inspected.set(database, { ...prior, key: opening });
     } else {
-      heartbeats = await readRunHeartbeats(database, input.reader, input.signal);
+      const reading = readRunHeartbeats(database, input.reader, input.signal);
+      heartbeats = reading instanceof Promise ? await reading : reading;
       const flight = { key: opening };
       inFlight.set(database, flight);
       let verdict: InspectionVerdict;
