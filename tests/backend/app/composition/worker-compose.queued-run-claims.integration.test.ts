@@ -68,7 +68,7 @@ it("returns a blocked preflight refusal at drain boot without claiming or openin
     }) });
   assert.equal(report.stopped, "preflight-refused");
   assert.equal(report.preflightRefusal?.code, "PREFLIGHT_BLOCKED");
-  assert.equal(report.closure, "proved");
+  assert.equal(report.preflightRefusal?.reason, "blocked"); assert.equal(report.closure, "proved");
   assert.equal(sessions.opens("ucpath"), 0); assert.equal(sessions.opens("crm"), 0);
   assert.equal(reopen(stateRoot, clock).authority.runs.get(RUN_ID)?.lifecycle.state, "queued");
 });
