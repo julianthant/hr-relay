@@ -116,7 +116,7 @@ async function runCases(baseRoot: string, run: ProofFile[], states: Map<ProofCas
     createVitest: z.custom<typeof import("vitest/node")["createVitest"]>(value => typeof value === "function"),
   }).parse(api);
   const runner = await createVitest({ root: baseRoot, run: true, watch: false, includeTaskLocation: true,
-    maxWorkers: 3, reporters: ["dot"], update: false });
+    maxWorkers: 3, reporters: [], update: false });
   try {
     const files = new Map(run.map(file => [join(baseRoot, file.file), file]));
     const collected = await runner.collect([...files.keys()], { staticParse: false });
@@ -145,10 +145,11 @@ function report(plan: ProofPlan, exceptions: Map<ProofCase, string>, results: Ma
       const statuses = results.get(test) ?? [];
       const exception = exceptions.get(test);
       const label = `${JSON.stringify(file)} · ${JSON.stringify(test.title)}`;
-      summaryLine(`${label}: ${statuses.join(", ") || "not run"}${exception ? `; exception: ${JSON.stringify(exception)}` : ""}`);
+      const outcome = statuses.join(", ") || "not run";
+      summaryLine(`${label}: ${outcome}${exception ? `; exception: ${JSON.stringify(exception)}` : ""}`);
       if (!exception && (statuses.length === 0 || statuses.some(status => status !== "failed"))) {
         failures++;
-        process.stderr.write(`Red-on-base requires a failing base result for ${label}.\n`);
+        process.stderr.write(`Red-on-base requires a failing base result for ${label}, got ${outcome}.\n`);
       }
     }
   }
