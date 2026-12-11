@@ -91,11 +91,7 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
 
 ## Testing instructions
 
-- Run tests, typecheck and lint in GitHub Actions only. Skip per-ticket timing and leave dashboard
-  speed measurements to the operator. Run timing measurements on Mac2. Before measuring, run
-  `fleet custody take timing-window-mac2` and end the turn if queued. Build, install, clone, and
-  capture screenshots without taking a timing window. Run `fleet custody release timing-window-mac2`
-  when done. Post Take and Release notes with results on #2512.
+- Run tests, typecheck and lint in GitHub Actions only. Skip per-ticket timing and leave dashboard speed measurements to the operator. Run timing measurements on Mac2. Before measuring, run `fleet custody take timing-window-mac2` and end the turn if queued. Build, install, clone, and capture screenshots without taking a timing window. Run `fleet custody release timing-window-mac2` when done. Post Take and Release notes with results on #2512.
 - Diagnose timeouts and regressions with profiles, timings or call counts from the authorized runner before changing the measured hot path.
 - Fix the cost of timed-out tests. Preserve deadlines, time scales and total budgets across test splits unless the operator grants a named exception.
 - Push the task branch and end the round with `fleet done --pushed <sha>`. Fleet watches task CI on the pushed `task/**` SHA and starts the reviewer on green.
