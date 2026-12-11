@@ -50,13 +50,14 @@ async function seedAndRead(name: string) {
 }
 
 it.each(Object.keys(seedScenarios))("seeds the %s scenario and reads it through the dashboard backend", async name => {
-  expect(Object.keys(seedScenarios).sort()).toEqual(["empty", "everyday", "needs-you"]);
+  expect(Object.keys(seedScenarios).sort()).toEqual(["empty", "everyday", "needs-you", "signed-out"]);
   const { rows, workbooks, messageKinds, notices, search, marker, environment, referenceGate } = await seedAndRead(name);
   expect(marker).toBe(name);
   expect(environment).toEqual({ kind: "installed", profile: "development" });
   expect(NotificationWireSchema.array().parse(notices)).not.toContainEqual(expect.objectContaining({ trigger: "verified-done" }));
-  if (name === "empty") {
+  if (name === "empty" || name === "signed-out") {
     expect({ rows, workbooks, messageKinds, notices }).toEqual({ rows: [], workbooks: [], messageKinds: [], notices: [] });
+    expect({ search, referenceGate }).toEqual({ search: [], referenceGate: null });
   } else if (name === "everyday") {
     for (const workflowId of servedWorkflows) {
       const workflowRows = rows.filter(row => row.workflowId === workflowId);

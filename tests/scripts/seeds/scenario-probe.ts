@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { seedScenarios } from "../../../scripts/seeds/scenarios.js";
@@ -45,13 +45,18 @@ async function readProfile(origin: string, proof: string) {
   return { rows, workbooks, messages, notices, environment, search, referenceGate };
 }
 
+const emptyReadback = { rows: [], workbooks: [], messages: [], notices: [], search: [], referenceGate: null,
+  environment: { kind: "installed" as const, profile: "development" as const } };
+
 async function readDashboard(directory: string) {
+  if (lstatSync(join(directory, ".tracker"), { throwIfNoEntry: false }) === undefined) return emptyReadback;
   const clock = manualClock(now);
   const lifetime = await acquireRuntimeLifetimeLock(0);
   try {
     const machine = acquireEntrypointAdmission(directory, "exclusive", lifetime);
     try {
       const { activeProfileId: profileId, installationId, sessionGeneration: epoch, profiles } = machine.readProfileRegistry();
+      if (profiles.length === 0 && profileId === null) return emptyReadback;
       if (profiles.length !== 1 || profileId === null) throw new Error("scenario did not complete sign-up");
       const app = await composeDashboardApplication({ admission: machine, lifetimeLock: lifetime, isolation: rebuildRuntimeIsolation,
         backendPortOverride: 0, frontendPortOverride: 0, env: {}, clock, loopDelay: false,

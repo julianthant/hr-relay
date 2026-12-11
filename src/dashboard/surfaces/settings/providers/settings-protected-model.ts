@@ -15,8 +15,6 @@ type ProtectedDraft = Partial<Record<ProtectedSettingsName, ProtectedDraftOperat
 function protectedValue(name: ProtectedSettingsName, raw: string): unknown {
   return ProtectedValueSchemas[name].parse(raw);
 }
-/** Whether the served credentials hold exactly what this save asked for: each set value served as sent, each cleared one absent.
- * A marked attempt holds no values to compare, so it never counts as landed. */
 type ProtectedReadbackAttempt = Pick<ProtectedSettingsAttempt, "commandId" | "target"> & { readonly payload: { readonly entries: Readonly<Record<string, { readonly set: unknown } | { readonly clear: true } | undefined>> } };
 export function protectedSaveLanded(attempt: ProtectedReadbackAttempt, document: EditableSettingsWire | undefined): boolean {
   const served = document?.protectedSettings.state === "available" ? document.protectedSettings : undefined;
@@ -29,7 +27,7 @@ export function protectedSaveLanded(attempt: ProtectedReadbackAttempt, document:
   });
 }
 export function useProtectedSettings(input: {
-  actorId: string; readReady: boolean; editable: boolean; document: EditableSettingsWire | undefined; refresh: () => Promise<EditableSettingsWire>; readCurrent: () => Promise<EditableSettingsWire>; acceptReadback: (document: EditableSettingsWire) => void; onSaved?: SettingsSaveListener; onSaveProblem?: SettingsSaveProblemListener;
+  actorId: string; readReady: boolean; editable: boolean; document: EditableSettingsWire | undefined; refresh: () => Promise<EditableSettingsWire>; readCurrent: (signal?: AbortSignal) => Promise<EditableSettingsWire>; acceptReadback: (document: EditableSettingsWire) => void; onSaved?: SettingsSaveListener; onSaveProblem?: SettingsSaveProblemListener;
 }) {
   const binding = useDashboardCommandBinding();
   const live = useRef(true);
@@ -71,10 +69,8 @@ export function useProtectedSettings(input: {
     if (busy.current) return;
     pending.current = undefined; setDraft({}); setErrors({}); setFailedNames([]); setSave({ state: "idle" });
   };
-  /** Credentials whose last submission failed: their draft waits for an explicit Save, never an autosave, and the row shows the served value. */
   const [failedNames, setFailedNames] = useState<readonly string[]>([]);
   const forgive = (name: string): void => setFailedNames(previous => previous.filter(candidate => candidate !== name));
-  /** The credentials of the command in flight: only their rows show a spinner. */
   const [savingNames, setSavingNames] = useState<readonly string[]>([]);
   const perform = async (command: ProtectedSettingsAttempt): Promise<void> => {
     if (busy.current || binding === undefined) return;
@@ -135,7 +131,6 @@ export function useProtectedSettings(input: {
     return () => window.clearTimeout(timer);
   }, [available, draft, errors, explicitSave, failedNames, input.readReady, save.state]);
   const shown = pending.current !== undefined && attemptScope.current !== binding?.scope ? settingsScopeRecoveryState() : save;
-  // An unknown save is read back, never resent: the served credentials show silently, or one failure toast.
   function settleUnknown(attempt: ProtectedReadbackAttempt): void {
     if (readingBack.current === attempt.commandId) return;
     readingBack.current = attempt.commandId;
@@ -151,8 +146,6 @@ export function useProtectedSettings(input: {
       if (!landed) input.onSaveProblem?.({ ...settingsSaveFailure(), title: "Credentials weren't saved" });
     });
   }
-  // A save another mount left unknown is read back here once, instead of being adopted and resent;
-  // one still in flight is followed to its end so the editor never stays locked behind it.
   const adopted = useEffectEvent(() => {
     const attempt = retained?.request;
     if (binding === undefined || (busy.current && attemptScope.current === binding.scope)

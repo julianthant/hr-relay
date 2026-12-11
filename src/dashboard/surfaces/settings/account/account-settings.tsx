@@ -12,19 +12,16 @@ import { useSavedDialog, type Save } from "./account-settings-model.js";
 import type { DuoKeyChangeResult, DuoKeysSnapshot } from "../../../../models/profiles/public-profile.js";
 
 export interface AccountValues {
-  /** The stored UCPath sign-in email, separate from the Relay username. */
   readonly ucpathUsername?: string;
   readonly name: string;
   readonly initials: string;
   readonly timekeeper: string;
   readonly timekeeperInitials: string;
   readonly lastSignedInAt: string;
-  /** Absent until the next sign-in rewrites a stale registry email. */
   readonly username?: string | undefined;
 }
-export interface AccountPage { readonly values: AccountValues; readonly duoKeys?: DuoKeysPort; /** Opens the served Duo re-enrolment; resolves to the backend's failure sentence when it could not open. */ readonly onDuoSetup?: () => Promise<string | undefined>; readonly details: (request: ProfileDetailsChangeRequest) => Promise<ProfileDetailsChangeResult>; /** The served account now, read back after a details change whose reply was lost. */ readonly readAccount?: () => Promise<AccountValues | undefined>; readonly login: Omit<RelayLogin, "username"> }
+export interface AccountPage { readonly values: AccountValues; readonly duoKeys?: DuoKeysPort; readonly onDuoSetup?: () => Promise<string | undefined>; readonly details: (request: ProfileDetailsChangeRequest) => Promise<ProfileDetailsChangeResult>; readonly readAccount?: (signal?: AbortSignal) => Promise<AccountValues | undefined>; readonly login: Omit<RelayLogin, "username"> }
 
-/** Whether the served account shows every value the change asked for. */
 function showsChange(request: ProfileDetailsChangeRequest, account: AccountValues | undefined): account is AccountValues {
   return account !== undefined && (request.name === undefined || account.name === `${request.name.firstName} ${request.name.lastName}`)
     && (request.initials === undefined || account.initials === request.initials)
@@ -36,15 +33,12 @@ function Group({ label, description, notice, children }: { label: string; descri
   return <BodySection title={label} description={description}>{notice !== undefined && <div className="my-[var(--ds-space-section)]">{notice}</div>}<FormGroup label={label}>{children}</FormGroup></BodySection>;
 }
 
-/** Account page: read-only profile facts, the changeable Relay username and password, the editable UCPath sign-in, Duo status, and Delete account. */
 export function AccountSettings({ page, username, ucpath, credentialsNotice, deleteAccount }: { page: AccountPage; username: string | undefined; ucpath: ReactNode; credentialsNotice?: ReactNode; deleteAccount: ReactNode }) {
   const { duoKeys, onDuoSetup, login } = page;
   const [saved, setSaved] = useState<{ readonly base: string; readonly values: AccountValues } | undefined>();
   const base = JSON.stringify(page.values);
-  // A saved result overrides the served values only until the served account itself changes.
   const values = saved?.base === base ? saved.values : page.values;
   const { toast } = useToasts();
-  // The session's account is read at sign-in, so a username changed earlier shows again only once re-read here; a read account with no username shows none.
   const [read, setRead] = useState<AccountValues | undefined>();
   const readAccount = useRef(page.readAccount);
   useEffect(() => {
@@ -52,13 +46,11 @@ export function AccountSettings({ page, username, ucpath, credentialsNotice, del
     void readAccount.current?.().then(account => { if (live) setRead(account); }, () => undefined);
     return () => { live = false; };
   }, []);
-  /** Resolves to the refusal sentence to show in the open dialog, or undefined once the dialog may close. */
   const save = async (request: ProfileDetailsChangeRequest, title: string): Promise<string | undefined> => {
     let result: ProfileDetailsChangeResult;
     try { result = await page.details(request); } catch { result = { state: "refused", code: "PROFILE_DETAILS_CHANGE_UNKNOWN" }; }
     if (result.state === "changed") { setSaved({ base, values: { ...values, ...result.account } }); return undefined; }
     if (result.code !== "PROFILE_DETAILS_CHANGE_UNKNOWN") return operatorFailureSentence(result.code);
-    // A lost reply is read back: the served value shows silently, or one failure toast.
     const read = page.readAccount;
     const served = read === undefined ? undefined : await readBack(read, account => showsChange(request, account));
     if (showsChange(request, served)) { setSaved({ base, values: { ...values, ...served } }); return undefined; }
@@ -94,7 +86,6 @@ export function AccountSettings({ page, username, ucpath, credentialsNotice, del
 export type ProfileDetailsChangeRequest = z.infer<typeof ProfileDetailsChangeRequestSchema>;
 export type ProfileDetailsChangeResult = z.infer<typeof ProfileDetailsChangeResultSchema>;
 
-/** A value row whose pencil opens a dialog; Cancel and Escape close it and return focus to the pencil. */
 export function PencilRow({ label, description, shown, pencilLabel, title, dialog }: {
   label: string; description?: string; shown: string; pencilLabel: string; title: string;
   dialog: (close: () => void) => ReactNode;
@@ -115,7 +106,6 @@ export function PencilRow({ label, description, shown, pencilLabel, title, dialo
   </>;
 }
 
-/** One text field in a dialog: Save stays off until the value is non-empty and changed; a refusal stays under the field with the typed value, and the dialog closes only once the change is saved. */
 function EditTextDialog({ label, value, close, onSave }: { label: string; value: string; close: () => void; onSave: (next: string) => Promise<string | undefined> }) {
   const [draft, setDraft] = useState(value);
   const [problem, setProblem] = useState<string | undefined>();
@@ -141,23 +131,19 @@ function EditTextDialog({ label, value, close, onSave }: { label: string; value:
 
 export type ProfileLoginChangeResult = z.infer<typeof ProfileLoginChangeResultSchema>;
 export interface RelayLogin {
-  /** The served Relay username, or undefined until the next sign-in. */
   readonly username: string | undefined;
   readonly changePassword: (request: { currentPassword: string; newPassword: string }) => Promise<ProfileLoginChangeResult>;
   readonly changeUsername: (request: { currentPassword: string; newUsername: string }) => Promise<ProfileLoginChangeResult>;
-  /** The served Relay username now, read back after a username change whose reply was lost. */
-  readonly readUsername?: () => Promise<string | undefined>;
+  readonly readUsername?: (signal?: AbortSignal) => Promise<string | undefined>;
 }
 
 type Kind = "username" | "password";
 const LABEL: Record<Kind, string> = { username: "Relay username", password: "Relay password" };
 
-/** Username and Password rows of the Relay account; each pencil opens a dialog that proves the current password. Typed values live only in the open dialog. */
 export function RelayLoginRows({ login }: { login: RelayLogin }) {
   const { toast } = useToasts();
   const [changedUsername, setChangedUsername] = useState<string | undefined>();
   const username = changedUsername ?? login.username;
-  /** Resolves to the refused code to show in the open dialog, or undefined once the dialog may close. */
   const apply = async (kind: Kind, currentPassword: string, next: string): Promise<ErrorCatalogCode | undefined> => {
     let result: ProfileLoginChangeResult;
     try {
@@ -171,15 +157,12 @@ export function RelayLoginRows({ login }: { login: RelayLogin }) {
     }
     if (result.state === "refused") return result.code;
     if (kind === "username" && login.readUsername !== undefined) {
-      // A lost username reply is read back: the served username shows silently, or one failure toast.
       const read = login.readUsername;
       const served = await readBack(read, now => now === next);
       if (served === next) { setChangedUsername(next); return undefined; }
-      // An absent served username means the change may have landed: it is not confirmed either way.
       toast({ key, tone: "danger", title: served === undefined ? `${LABEL[kind]} change not confirmed` : `${LABEL[kind]} not changed` });
       return undefined;
     }
-    // A password can't be read back, so a lost reply ends in one short line and no instructions.
     toast({ key, tone: "danger", title: `${LABEL[kind]} change not confirmed` });
     return undefined;
   };
@@ -213,7 +196,6 @@ function UsernameDialog({ close, onSave }: { close: () => void; onSave: Save }) 
   </form>;
 }
 
-/** The Relay password asks for the current one, then the new one twice; Save stays off until all three are filled and the new ones match. */
 function PasswordDialog({ close, onSave }: { close: () => void; onSave: Save }) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -238,7 +220,7 @@ function PasswordDialog({ close, onSave }: { close: () => void; onSave: Save }) 
 }
 
 interface DuoKeysPort {
-  read(): Promise<DuoKeysSnapshot>;
+  read(signal?: AbortSignal): Promise<DuoKeysSnapshot>;
   change(change: DuoKeyChange): Promise<DuoKeyChangeResult>;
 }
 
@@ -248,7 +230,6 @@ type KeyList = { readonly owner: DuoKeysPort; readonly state: "ready"; readonly 
   | { readonly owner: DuoKeysPort; readonly state: "failed" };
 type PendingKey = { readonly owner: DuoKeysPort; readonly kind: DuoKeyChange["kind"]; readonly keyId: string; readonly name: string };
 
-/** The served keys as they will read once the changes still being saved land. */
 function withPending(keys: readonly SecurityKey[], pending: readonly PendingKey[]): readonly SecurityKey[] {
   return pending.reduce((shown, change) => change.kind === "remove" ? shown.filter(key => key.id !== change.keyId)
     : shown.map(key => key.id === change.keyId ? { ...key, name: change.name } : key), keys);
@@ -280,9 +261,7 @@ function DuoSecurityKeys({ port, onSetup }: { port?: DuoKeysPort; onSetup?: () =
   const keys = withPending(snapshot?.keys ?? [], saving);
   const ready = keys.length > 0;
   const refresh = () => { setList(undefined); retry(value => value + 1); };
-  /** The revision the latest queued change leaves behind: changes are sent one at a time, so a second one never conflicts with the first. */
   const queued = useRef<Promise<number>>(Promise.resolve(0));
-  /** Sends one change and resolves to the revision the next queued change must expect. */
   const send = async (change: PendingKey, revision: number): Promise<number> => {
     const { owner, kind, keyId, name } = change;
     if (currentOwner.current !== owner) return revision;
@@ -306,7 +285,7 @@ function DuoSecurityKeys({ port, onSetup }: { port?: DuoKeysPort; onSetup?: () =
         const row = snapshot.keys.find(key => key.id === keyId);
         return snapshot.revision > revision && (kind === "remove" ? row === undefined : row?.name === name);
       };
-      const served = await readBack(() => owner.read(), settled);
+      const served = await readBack(signal => owner.read(signal), settled);
       if (currentOwner.current !== owner) return revision;
       if (served === undefined) refresh();
       else setList({ owner, state: "ready", snapshot: served });
@@ -315,7 +294,6 @@ function DuoSecurityKeys({ port, onSetup }: { port?: DuoKeysPort; onSetup?: () =
       return revision;
     }
   };
-  /** Shows the change at once; a failed one drops back to the served keys with a toast. */
   const change = (next: PendingKey, shownRevision: number): void => {
     const before = saving.length > 0 ? queued.current : Promise.resolve(shownRevision);
     setPending(current => [...current, next]);
