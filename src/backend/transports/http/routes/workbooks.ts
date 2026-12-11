@@ -1,30 +1,20 @@
-import { z } from "zod";
-import type { Context, HonoRequest } from "hono";
-import { etag } from "hono/etag";
-import { WorkbookSummarySchema, WorkbookIdSchema, WorkbookTypeSchema, WorkbookCreateRequestSchema, WorkbookSaveRequestSchema, WorkbookCopyMappingRequestSchema, decodeEditableWorkbook, encodeSavedWorkbook } from "../../../../models/dashboard/workbooks.js";
-import { cellText } from "../../../../rules/spreadsheets/workbook-io.js";
-import { WorkbookLibraryError } from "../../../workbooks/workbook-library-error.js";
-import { type WorkbookLibraryService } from "../../../workbooks/workbook-library-service.js";
-import type { DashboardApp } from "./api-types.js";
+import type { z } from "zod";
+import type { Context } from "hono";
+import { WorkbookTypeSchema, WorkbookCreateRequestSchema, WorkbookSaveRequestSchema, WorkbookCopyMappingRequestSchema, decodeEditableWorkbook, encodeSavedWorkbook } from "../../../../models/dashboard/workbooks.js";
 import { WorkbookCloneRequestSchema, WorkbookLibraryActionSchema, WorkbookLibraryImportRequestSchema } from "../../../../models/dashboard/workbook-library.js";
-import type { WorkbookReferenceWorkflow } from "../../../workbooks/workbook-library-service.js";
-import { createPositionedReadResponse } from "../read-reuse.js";
+import type { WorkbookLibraryService, WorkbookReferenceWorkflow } from "../../../workbooks/workbook-library-service.js";
+import type { DashboardApp } from "./api-types.js";
 import { readBoundedUpload } from "./bounded-upload.js";
 import { wireError } from "./failure-status.js";
+import { LibraryPathSchema, openWorkbookService, registerWorkbookReadRoutes, workbookPath, workbookRequest } from "./workbook-reads.js";
 
 const WORKBOOK_REQUEST_MAX_BYTES = 64 * 1024 * 1024;
-const LibraryPathSchema = z.strictObject({ libraryId: WorkbookIdSchema });
-const OperationPathSchema = LibraryPathSchema.extend({ operationId: WorkbookIdSchema });
 
 export interface WorkbooksRouteDeps {
   readonly workbooks?: Readonly<{ library: WorkbookLibraryService; workflows: readonly WorkbookReferenceWorkflow[];
     withReadPosition?: (read: (position: number | undefined) => Response) => Response }>;
 }
-function workbookRequest<Value>(schema: z.ZodType<Value>, value: unknown): Value {
-  const parsed = schema.safeParse(value);
-  if (!parsed.success) throw new WorkbookLibraryError("WORKBOOK_INVALID", { cause: parsed.error });
-  return parsed.data;
-}
+
 async function withWorkbookBody<Value>(
   c: Pick<Context, "req" | "json">,
   schema: z.ZodType<Value>,
@@ -36,58 +26,6 @@ async function withWorkbookBody<Value>(
   if (bytes === undefined) return c.json(wireError("WORKBOOK_INVALID", "Workbook requests are limited to 64 MiB.", false), 413);
   const input: unknown = JSON.parse(new TextDecoder().decode(bytes));
   return respond(workbookRequest(schema, input));
-}
-function workbookPath<Value>(schema: z.ZodType<Value>, request: HonoRequest): Value {
-  // Hono leaves malformed escapes in path params, where opaque IDs would accept them.
-  try { decodeURIComponent(new URL(request.url).pathname); }
-  catch (cause) { throw new WorkbookLibraryError("WORKBOOK_INVALID", { cause }); }
-  return workbookRequest(schema, request.param());
-}
-
-function openWorkbookService(deps: WorkbooksRouteDeps) {
-  return () => {
-    if (deps.workbooks === undefined) throw new WorkbookLibraryError("WORKBOOK_STORAGE_FAILED");
-    return deps.workbooks;
-  };
-}
-
-function workbookRead<Wire extends object>(service: ReturnType<typeof openWorkbookService>, read: () => Wire, volatile = false) {
-  const cacheControl = "private, no-cache";
-  const respond = createPositionedReadResponse<Wire>(cacheControl);
-  return (c: Pick<Context, "res" | "json">) => {
-    c.res.headers.append("Vary", "X-Relay-Session");
-    const serve = (position: number | undefined) => {
-      if (position !== undefined && !volatile) return respond(position, read);
-      return c.json(read(), 200, { "Cache-Control": cacheControl });
-    };
-    const { withReadPosition } = service();
-    return withReadPosition === undefined ? serve(undefined) : withReadPosition(serve);
-  };
-}
-
-export function registerWorkbookReadRoutes(app: DashboardApp, deps: WorkbooksRouteDeps): void {
-  const service = openWorkbookService(deps);
-  app.get("/api/v1/workbooks/list", c =>
-    c.json(service().library.listWithType().map(({ record, typeId }) => WorkbookSummarySchema.parse({
-      libraryId: record.libraryId, name: record.workbook.name, typeId,
-      version: record.version, createdAt: record.createdAt, savedAt: record.savedAt,
-      rowCount: record.workbook.sheets.reduce((count, sheet) => count + sheet.rows.length - (sheet.headerRow ?? 1), 0),
-      sheets: record.workbook.sheets.map(sheet => ({ name: sheet.name, headerRow: sheet.sourceHeaderRow ?? sheet.headerRow ?? 1,
-        columns: sheet.rows[(sheet.headerRow ?? 1) - 1].cells.map(cellText),
-        ...(sheet.columnBindings === undefined ? {} : { columnBindings: sheet.columnBindings }),
-      })),
-    }))));
-  app.get("/api/v1/workbooks/catalog", etag(), workbookRead(service, () => service().library.catalog(), true));
-  app.get("/api/v1/workbooks/compatibility", etag(), workbookRead(service, () => service().library.compatibility(service().workflows)));
-  app.get("/api/v1/workbooks/:libraryId/library-actions/:operationId", c => {
-    const { libraryId, operationId } = workbookPath(OperationPathSchema, c.req);
-    return c.json(service().library.libraryActionStatus(libraryId, operationId));
-  });
-  app.get("/api/v1/workbooks/types", etag(), workbookRead(service, () => service().library.types()));
-  app.get("/api/v1/workbooks/:libraryId", c => {
-    const { libraryId } = workbookPath(LibraryPathSchema, c.req);
-    return c.json(encodeSavedWorkbook(service().library.read(libraryId)));
-  });
 }
 
 export function registerWorkbookRoutes(app: DashboardApp, deps: WorkbooksRouteDeps): void {

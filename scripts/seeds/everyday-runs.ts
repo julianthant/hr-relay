@@ -17,7 +17,6 @@ export const demoPeople = [
   ["Synthetic Max", "00000010", "max.synthetic@example.test"],
 ] as const;
 
-// The saved Assistant chat names the waiting run's person, so `waiting` keeps Casey.
 const personByState = ["succeeded", "waiting", "cancelled", "queued", "running", "cancelling", "needs-duo", "paused", "failed", "needs-review"];
 
 function demoPerson(state: string) {

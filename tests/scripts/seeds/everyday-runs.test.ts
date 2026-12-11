@@ -23,6 +23,7 @@ it("names every demo run after a made-up person and records the values its finis
   for (const row of demo.runs) {
     expect(names).toContain(row.run.displayName);
     expect(row.run.displayName).toMatch(/^Synthetic [A-Z][a-z]+$/u);
+    if (row.state === "waiting") expect(row.run.displayName).toBe("Synthetic Casey");
     expect(row.events.find(event => event.t === "run.queued")).toMatchObject({ title: row.run.displayName });
     expect(row.events.map(event => SpanEventWireSchema.parse(event))).toEqual(row.events);
   }

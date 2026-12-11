@@ -60,7 +60,7 @@ async function startPreview(directory: string) {
   const base = `http://127.0.0.1:${String(ports.backendPort)}`;
   const read = async (path: string) => {
     const response = await fetch(base + path);
-    assert.equal(response.status, 200, path);
+    if (response.status !== 200) assert.fail(`${path}: HTTP ${String(response.status)} ${await response.text()}`);
     return await response.json() as unknown;
   };
   const deadline = Date.now() + 30_000;
@@ -90,17 +90,17 @@ async function refusalCode(response: Response): Promise<string> {
 }
 
 async function assertRerunWithUnknownBrowserMode(read: (path: string) => Promise<unknown>): Promise<void> {
-  for (let offset = 0; offset < 8; offset += 1) {
+  for (let offset = 1; offset <= 6; offset += 1) {
     const day = searchPartitionDay(new Date(Date.now() - offset * 86_400_000));
     const queue = DashboardDayWireSchema.parse(await read(`/api/v1/dashboard?day=${day}`));
-    for (const row of queue.queueSurfaces.filter(item => item.status === "cancelled")) {
-      const response = RerunValuesResponseSchema.parse(await read(`/api/v1/runs/${row.runId}/rerun-values?expectedVersion=${String(row.rowRevision)}`));
-      if (response.state !== "available") continue;
-      assert.equal(response.snapshot.source.browserMode, undefined);
-      return;
-    }
+    const source = queue.queueSurfaces.find(row => row.status === "cancelled" && row.workflowId === "person-lookup");
+    if (source === undefined) continue;
+    const response = RerunValuesResponseSchema.parse(await read(`/api/v1/runs/${source.runId}/rerun-values?expectedVersion=${String(source.rowRevision)}`));
+    assert.ok(response.state === "available");
+    assert.equal(response.snapshot.source.browserMode, undefined);
+    return;
   }
-  throw new Error("preview did not serve a cancelled run for rerun");
+  throw new Error("preview did not serve the historical cancelled Person Lookup run");
 }
 
 async function notificationStatus(base: string, day: string): Promise<string> {

@@ -20,7 +20,7 @@ import type { DashboardApp } from "../../../transports/http/routes/api.js";
 import { registerAssistantRoutes } from "../../../transports/http/routes/assistant.js";
 import { registerDataRoutes } from "../../../transports/http/routes/data.js";
 import { registerExplorerRoutes } from "../../../transports/http/routes/explorer.js";
-import { registerWorkbookReadRoutes } from "../../../transports/http/routes/workbooks.js";
+import { registerWorkbookReadRoutes } from "../../../transports/http/routes/workbook-reads.js";
 import { WorkbookLibraryError } from "../../../workbooks/workbook-library-error.js";
 import { createWorkbookLibraryService, type WorkbookLibraryRepository } from "../../../workbooks/workbook-library-service.js";
 import { DESCRIPTORS } from "../../registries/workflow-registry.js";
