@@ -11,7 +11,6 @@ afterEach(async () => { for (const hub of hubs.splice(0)) hub.close(); for (cons
 const READY: NotificationObservationStatus = { state: "ready", pending: 0 };
 const FAILED: NotificationObservationStatus = { state: "failed", code: "NOTIFICATION_OBSERVATION_FAILED", pending: 1 };
 
-/** An observer whose status the test sets, and whose read the test can make throw. */
 async function setup() {
   const world = await makeWorld(); worlds.push(world);
   let status: NotificationObservationStatus = READY, throws = false;
@@ -30,7 +29,6 @@ async function setup() {
     world, hub,
     move: (next: NotificationObservationStatus) => { status = next; for (const listener of [...listeners]) listener(); },
     failReads: (value: boolean) => { throws = value; },
-    /** Runs every live timer once and answers how many ran. */
     fire: () => { const due = timers.splice(0).filter(timer => !timer.cancelled); for (const timer of due) timer.task(); return due; },
     listeners,
   };
