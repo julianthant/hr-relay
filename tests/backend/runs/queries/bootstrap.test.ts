@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { describe, it, vi } from "vitest";
-import { buildBootstrap, laneAuthorityMeta, type BootstrapQueryDeps } from "../../../../src/backend/runs/queries/bootstrap.js";
+import { buildBootstrap, laneAuthorityMeta, laneWorkbookCompatibility, type BootstrapQueryDeps } from "../../../../src/backend/runs/queries/bootstrap.js";
 import { StorageAuthoritySummarySchema } from "../../../../src/models/storage/storage-status.js";
 import { projectWorkbookCompatibility } from "../../../../src/models/dashboard/workbook-library.js";
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
@@ -72,5 +72,27 @@ describe("bootstrap storage authority contract", () => {
     } finally {
       if (prior === undefined) delete process.env.TZ; else process.env.TZ = prior;
     }
+  });
+
+  it("builds the bootstrap from an awaited workbook compatibility read", async () => {
+    const clock = manualClock(new Date("2026-11-06T13:00:00.000Z"));
+    const workbookCompatibility = vi.fn(async (workflows: Parameters<BootstrapQueryDeps["workbookCompatibility"]>[0]) => projectWorkbookCompatibility(workflows, []));
+    const deps = {
+      appVersion: "0.1.0", actorLabel: () => "Fixture Operator", clock, modules: [],
+      descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), settingsSchemaHash: FingerprintSchema.parse("b".repeat(64)),
+      projection: { generation: () => 1 }, authorityMeta: () => ({ schemaVersion: 27, authorityGeneration: 41 }),
+      workbookCompatibility, preflightReport: () => healthyDashboardPreflightReport(clock),
+    } satisfies BootstrapQueryDeps;
+    assert.equal((await buildBootstrap(deps)).wireVersion, 1);
+    assert.equal(workbookCompatibility.mock.calls.length, 1);
+  });
+
+  it("reads workbook compatibility on one read lane instead of the main thread", async () => {
+    const workflows = [{ id: "fixture-workflow", label: "Fixture", requiredWorkbookFields: ["employee-id"] }];
+    const read = vi.fn(async () => ({ body: JSON.stringify(projectWorkbookCompatibility(workflows, [])) }));
+    const compatibility = await laneWorkbookCompatibility({ read } as never)(workflows);
+    assert.deepEqual(compatibility, projectWorkbookCompatibility(workflows, []));
+    assert.equal(read.mock.calls.length, 1);
+    assert.deepEqual((read.mock.calls[0] as unknown[])[1], { workflows });
   });
 });
