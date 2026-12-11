@@ -94,6 +94,14 @@ credential, provider, database, and browser effects occur only through admitted 
 `tests/architecture/tooling/test-runtime-root-isolation.test.ts` rejects test filesystem mutations
 rooted in real runtime paths and requires browser factories to use isolated profile roots.
 
+Add an interleaving case for every new or changed async open, close, or teardown path. Use
+`tests/support/helpers/interleaving-harness.ts` and wrap the injected async dependencies at the
+path under test. Give each replay fresh state. The harness discovers the dependency calls on a
+successful open, holds each call's result in a separate replay, and starts close before letting
+the open finish. After both settle it checks for retained resources and names
+the failing dependency and call position. If the contract requires a resource to be gone at the
+instant close resolves, capture that state in the close callback.
+
 Retain each test that uniquely protects a failure mode. Consolidation requires the same failure
 mode, seam, and oracle, with a mapped surviving test that still fails for the defect. Expected
 answers remain independent of the producer under test. Tests never rewrite tracked generated files
@@ -105,6 +113,9 @@ holds the backend memory budget: on the built backend bundle, backend RSS p95 ov
 700 MiB at ready and at most 600 MiB added from ready to peak. A later checkpoint checks both. Checkpoint figures
 taken with `--tsx`, including the earlier ones on #2658, #2664, #2665 and #2669, are not comparable with bundle
 figures.
+
+Dashboard read, storage doctor and timeline log writer workers use a 24 MiB V8 young-generation
+limit. Process RSS also includes the old generation and native allocations.
 
 Vitest fixtures and mock scenes use `America/Los_Angeles` explicitly. Mock browser contexts
 use the same zone, so reviewed local dates and times do not depend on the host's time zone.
@@ -220,7 +231,7 @@ npm run test:pc -- --sha <full-sha>
 npm run test:pc -- --sha <full-sha> --files tests/<path>.test.ts tests/<path>.integration.test.ts
 ```
 
-`--sha` may come before or after `--files`. `FLEET_RESULT_FILE` names the result path. The command runs `npm ci`, installs Chromium, builds the dashboard and runs Vitest with three workers. It takes `RELAY_TEST_RAM_MB` and `RELAY_TEST_TIME_SCALE` from `checks.yml` and keeps test temp in `/dev/shm`. The host needs Node satisfying `package.json`, Git, one initial `npm ci` and Chromium's libraries (`npx playwright install --with-deps chromium`).
+`--sha` may come before or after `--files`. `FLEET_RESULT_FILE` names the result path. Before preparation, `test:pc` refuses a Node version below the `engines.node` floor in `package.json`, prints both versions and exits with code 2. The command runs `npm ci`, installs Chromium, builds the dashboard and runs Vitest with three workers. It takes `RELAY_TEST_RAM_MB` and `RELAY_TEST_TIME_SCALE` from `checks.yml` and keeps test temp in `/dev/shm`. The host also needs Git, one initial `npm ci` and Chromium's libraries (`npx playwright install --with-deps chromium`).
 
 The suite is every unit, integration and architecture file outside `NATIVE_FILES`, `SERIAL_FILES` and `SERIAL_STORAGE_FILES`. `LINUX_NATIVE_FILES` stay in, as on the Ubuntu shards. `--files` runs only the named suite files. For automatic confirmation, Fleet sets `FLEET_RERUN_FILES` to the path of a nonempty JSON array of suite paths and passes only `--sha`. Both selectors reject paths outside the suite, and the command accepts only one selector per invocation.
 
@@ -278,6 +289,15 @@ Select the union for mixed changes. Development uses fast affected integration s
 Hotfix and manual releases also select native work. Production accepts `staging` and `hotfix/*` pull request heads. Operator manual releases select all routine
 native suites. Machine-readable docs count as configuration. Release authorization belongs to the
 root check rules. Protected branch pushes do not repeat CI, except that a push to `development` runs every eligible affected test of its first-parent merge delta.
+
+The [red-on-base planner](../../scripts/test/red-on-base.ts) reads two committed trees with
+`node --import tsx scripts/test/red-on-base.ts <base> <head>`. Its JSON lists new or changed
+`it` and `test` declarations by file. The plan uses literal title values, title templates
+including `${...}` placeholders, and the source text of other title expressions. Case comparison
+ignores trailing commas. The plan reports native and
+serial exclusions by list name, with `SERIAL_STORAGE_FILES` taking precedence on overlap. It lists
+explicit `.skip` and `.todo` declarations as case deltas for the caller to handle. Invalid refs
+and syntax errors fail planning. The command emits the plan without running any tests.
 
 All three event entries use per-PR/manual-branch workflow concurrency with cancellation enabled;
 Development metadata runs in a separate group from fast checks, so edits do not cancel fast checks. New pushes supersede older runs for the
@@ -412,12 +432,29 @@ case; a negative control establishes that the actual guard rejects the defect. A
 must resolve a nonempty production file set. A literal name, comment, or unused function is not
 executable enforcement.
 
+The [dashboard deadline guard](../../tests/architecture/dashboard/dashboard-deadline.test.ts)
+restricts `Promise.race` to the [client deadline module](../../src/dashboard/client/read-deadline.ts).
+Read deadlines abort the underlying request.
+
 `touched-file-comments` scans the committed TypeScript files a task changes under `src/`,
 `scripts/`, `tests/`, and `electron/` against the development merge base. It reports each
 comment by path and line. Files changed only on import lines are exempt. The scanner allows
-shebangs, coverage directives, and lint and type suppressions with a reason. A kept comment
+shebangs, coverage directives, lint and type suppressions with a reason, and a first-line
+`// @vitest-environment <name>` directive. A kept comment
 must match the approved path and exact text in
 [`kept-comments.json`](../../tests/architecture/tooling/helpers/kept-comments.json).
+
+`loosened-assertions` compares changed TypeScript test files against the development ratchet base.
+It matches literal test titles within their suites and reports the original file, line and test title
+when a kept case loses a direct `expect` assertion, uses a weaker matcher, or gains `.skip` or `.todo`.
+Deleting a case or moving it to a different file is outside this comparison. The check is heuristic.
+Review still checks changes to assertion helpers, computed titles and expected values.
+
+Record an operator-approved exception in
+[`loosened-assertion-rulings.json`](../../tests/architecture/tooling/helpers/loosened-assertion-rulings.json)
+using the reported `path`, `title`, the trimmed original source `line` and the issue-comment URL as
+`ruling`. Each entry applies to one violation in the current comparison. Remove an entry once its
+violation leaves the comparison, because unused entries fail the check.
 
 `one-home-enums` scans literal Zod enum sets across source modules, including options declared
 as module-level constant arrays. Share the owning schema
@@ -456,6 +493,19 @@ The approved paths under `.github/workflows/` are `checks.yml`, `development.yml
 `pr.yml`, `staging.yml` and `production.yml`. Adding another workflow requires `needs-human` on
 the pull request and a reviewed update to the exact workflow layout assertion. Applying or
 removing a label reruns the metadata check on development PRs.
+
+`docs-existence` (`scripts/ci/docs-existence.ts`, tested by `tests/scripts/ci/docs-existence.test.ts`) is the second
+half of `docs:check`. Documents were naming scripts, pages and files that did not exist. It prints one line per problem
+and fails on:
+
+- `npm run <name>` in a tracked Markdown file or under `scripts/` with no matching script in `package.json`. A
+  placeholder such as `npm run profile:<staging|development>` matches any script with that prefix.
+- a page under `docs/` linked from neither `docs/README.md` nor its folder's `README.md`.
+- a path in [the codebase map](codebase-structure.md) that is not tracked. A path is a backticked folder ending in `/`
+  or a file with a known extension. In a table's first column it resolves from the repository root, from the section's
+  "relative to" folder or beside an earlier path in the cell. In other cells a path with a folder resolves from the
+  row's folder or its parents, that section folder, the root or `src/`. A bare name, and every path in prose, matches
+  the end of any tracked path. `dist/`, `node_modules/`, `.work/` and `*.local.json` are not checked.
 
 Removal names where the invariant goes and updates its inventory entry and consumers in the same
 change. The manifest protects against accidental removal or glob orphaning. It cannot prevent a

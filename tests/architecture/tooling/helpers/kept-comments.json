@@ -7,11 +7,20 @@
   { "path": "tests/dashboard/surfaces/run-start/run-start.integration.test.ts", "text": "// @vitest-environment jsdom" },
   { "path": "tests/dashboard/surfaces/run-start/run-start.source-failure.test.ts", "text": "// @vitest-environment jsdom" },
   { "path": "tests/dashboard/state/review-wiring-adapter.test.ts", "text": "// @vitest-environment jsdom" },
+  { "path": "tests/dashboard/surfaces/run-detail/logs/log-decision.served-fields.test.ts", "text": "// @vitest-environment jsdom" },
   { "path": "tests/dashboard/surfaces/run-detail/review/review-progressive.test.ts", "text": "// @vitest-environment jsdom" },
   { "path": "tests/dashboard/app/dashboard-app.pause.test.ts", "text": "// @vitest-environment jsdom" },
   { "path": "tests/dashboard/state/application-lifecycle-model.test.ts", "text": "// @vitest-environment jsdom" },
   { "path": "tests/dashboard/surfaces/queue/queue-toolbar.bulk-feedback.test.ts", "text": "// @vitest-environment jsdom" },
   { "path": "tests/dashboard/surfaces/shell/workflow-navigation.shell-polish.integration.test.ts", "text": "// @vitest-environment jsdom" },
   { "path": "tests/dashboard/app/dashboard-app.shell-notices.test.ts", "text": "// @vitest-environment jsdom" },
-  { "path": "tests/dashboard/state/stream-notice.test.ts", "text": "// @vitest-environment jsdom" }
+  { "path": "tests/dashboard/state/stream-notice.test.ts", "text": "// @vitest-environment jsdom" },
+  { "path": "tests/dashboard/app/dashboard-app.run-panel.test.ts", "text": "// @vitest-environment jsdom" },
+  { "path": "tests/dashboard/surfaces/run-detail/log-panel.test.ts", "text": "// @vitest-environment jsdom" },
+  { "path": "tests/dashboard/surfaces/run-detail/logs/log-sample.waiting-run.test.ts", "text": "// @vitest-environment jsdom" },
+  { "path": "tests/dashboard/state/run-wiring-adapter.gate-lifecycle.test.ts", "text": "// @vitest-environment jsdom" },
+  { "path": "tests/dashboard/state/run-wiring-adapter.parked-logs.test.ts", "text": "// @vitest-environment jsdom" },
+  { "path": "tests/dashboard/surfaces/queue/queue.row-presentation.test.ts", "text": "// @vitest-environment jsdom" },
+  { "path": "tests/dashboard/surfaces/queue/queue.test.ts", "text": "// @vitest-environment jsdom" },
+  { "path": "tests/dashboard/surfaces/shell/search/search-palette.test.ts", "text": "// @vitest-environment jsdom" }
 ]

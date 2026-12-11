@@ -9,6 +9,7 @@ import sources from "../../../config/dashboard-workflow-sources.json" with { typ
 import { seedScenarios } from "../../../scripts/seeds/scenarios.js";
 import { inboxProjection } from "../../../src/dashboard/state/inbox-wiring-adapter.js";
 import { NotificationWireSchema } from "../../../src/models/dashboard/notification-wire.js";
+import { GateDecisionWireSchema } from "../../../src/models/dashboard/run-detail.js";
 import { WORKFLOW_MODULES } from "../../../src/backend/app/registries/workflow-registry.js";
 import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../src/models/config/dashboard-workflow-sources.js";
 import { DashboardEnvironmentSchema } from "../../../src/models/dashboard/environment.js";
@@ -26,7 +27,7 @@ const ReadbackSchema = z.strictObject({
   rows: z.array(z.strictObject({ runId: z.string(), workflowId: z.string(), status: z.string(), displayName: DisplayNameSchema })),
   workbooks: z.array(z.string()), messageKinds: z.array(z.string()), notices: z.array(z.unknown()),
   search: z.array(z.strictObject({ runId: z.string(), workflowId: z.string(), dryRun: z.boolean(), subject: z.string() })),
-  marker: z.string(), environment: DashboardEnvironmentSchema,
+  marker: z.string(), environment: DashboardEnvironmentSchema, referenceGate: GateDecisionWireSchema.nullable(),
 });
 
 function needsYouSentences(notices: readonly unknown[]) {
@@ -49,13 +50,14 @@ async function seedAndRead(name: string) {
 }
 
 it.each(Object.keys(seedScenarios))("seeds the %s scenario and reads it through the dashboard backend", async name => {
-  expect(Object.keys(seedScenarios).sort()).toEqual(["empty", "everyday", "needs-you"]);
-  const { rows, workbooks, messageKinds, notices, search, marker, environment } = await seedAndRead(name);
+  expect(Object.keys(seedScenarios).sort()).toEqual(["empty", "everyday", "needs-you", "signed-out"]);
+  const { rows, workbooks, messageKinds, notices, search, marker, environment, referenceGate } = await seedAndRead(name);
   expect(marker).toBe(name);
   expect(environment).toEqual({ kind: "installed", profile: "development" });
   expect(NotificationWireSchema.array().parse(notices)).not.toContainEqual(expect.objectContaining({ trigger: "verified-done" }));
-  if (name === "empty") {
+  if (name === "empty" || name === "signed-out") {
     expect({ rows, workbooks, messageKinds, notices }).toEqual({ rows: [], workbooks: [], messageKinds: [], notices: [] });
+    expect({ search, referenceGate }).toEqual({ search: [], referenceGate: null });
   } else if (name === "everyday") {
     for (const workflowId of servedWorkflows) {
       const workflowRows = rows.filter(row => row.workflowId === workflowId);
@@ -70,6 +72,12 @@ it.each(Object.keys(seedScenarios))("seeds the %s scenario and reads it through 
       }
     }
     expect(workbooks).toHaveLength(7);
+    expect(referenceGate).toMatchObject({ state: "open", decision: {
+      title: "Legal name differs from the spreadsheet",
+      context: "Sample reference roster › Spring 2026, row 14",
+      strip: { label: "Legal name", value: "Synthetic Casey", outcome: "Spreadsheet: Synthetic Case" },
+      options: [expect.objectContaining({ label: "Continue anyway" }), expect.objectContaining({ label: "Cancel run" })],
+    } });
     expect(messageKinds).toEqual(["turn", "answer", "turn", "proposal"]);
     expect(search.length).toBeGreaterThan(0);
     expect(search.every(row => row.workflowId === "person-lookup" && row.dryRun === false && row.subject.includes("Morgan"))).toBe(true);

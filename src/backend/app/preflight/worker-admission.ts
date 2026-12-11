@@ -7,24 +7,24 @@ import type { WorkerPreflightRefusal } from "../../../models/preflight/preflight
 import type { RuntimePreflight } from "./runtime-admission.js";
 
 export function workerPreflightRefusal(error: unknown, runId?: RunRecord["envelope"]["runId"]): WorkerPreflightRefusal | undefined {
-  if (preflightRunnerTimeout(error) !== undefined) {
-    return { state: "preflight-refused", code: "PREFLIGHT_TIMEOUT", ...(runId === undefined ? {} : { runId }) };
+  const timeout = preflightRunnerTimeout(error);
+  if (timeout !== undefined) {
+    return { state: "preflight-refused", code: "PREFLIGHT_TIMEOUT", summary: timeout.check, ...(runId === undefined ? {} : { runId }) };
   }
-  const code = error instanceof PreflightObservationChangedError || (error instanceof PreflightAdmissionRefusal && error.reason === "stale")
-    ? "PREFLIGHT_OBSERVATION_CHANGED"
-    : error instanceof PreflightAdmissionRefusal && (error.reason === "blocked" || error.reason === "unavailable" || error.reason === "scope-mismatch")
-      ? "PREFLIGHT_BLOCKED" : undefined;
+  if (!(error instanceof PreflightAdmissionRefusal)) return undefined;
+  const { reason, observationSummary: summary } = error;
+  const blocked = reason === "blocked" || reason === "unavailable" || reason === "scope-mismatch";
+  const code = blocked ? "PREFLIGHT_BLOCKED"
+    : error instanceof PreflightObservationChangedError || reason === "stale" ? "PREFLIGHT_OBSERVATION_CHANGED" : undefined;
   if (code === undefined) return undefined;
-  const summary = error instanceof PreflightAdmissionRefusal ? error.observationSummary : undefined;
-  return { state: "preflight-refused", code, ...(runId === undefined ? {} : { runId }), ...(summary === undefined || summary === "" ? {} : { summary }) };
+  return { state: "preflight-refused", code, ...(blocked ? { reason } : {}),
+    ...(runId === undefined ? {} : { runId }), ...(summary === undefined || summary === "" ? {} : { summary }) };
 }
 
 class PreparationRequired extends Error {
   constructor(readonly scope: PreflightAdmissionScope, readonly run: RunRecord) { super("Selected run needs preflight preparation."); }
 }
 const CLAIM_ATTEMPTS = 4;
-/** Selection and assertion are atomic. A thrown preparation request rolls back before the claim write. Preparations stop at the attempt bound; a preparation that succeeds still claims.
- * A preparation that fails because another worker changed the candidate re-selects; lost races alone end as an idle re-poll. */
 export async function claimWithPreflight(input: Readonly<{
   preflight: RuntimePreflight; signal: AbortSignal;
   prepareRun(run: RunRecord, signal: AbortSignal): Promise<void>;
@@ -101,7 +101,6 @@ export function preflightSessionFactory(factory: WorkerBrowserSessionFactory, pr
       return factory.probeProfile(request);
     },
     ...(factory.discardProfile === undefined ? {} : { discardProfile: factory.discardProfile.bind(factory) }),
-    // Close proofs are judged by this flag; a wrapper that drops it fails every shared-tab close.
     ...(factory.sharedBrowserHost === undefined ? {} : { sharedBrowserHost: factory.sharedBrowserHost }),
   });
 }

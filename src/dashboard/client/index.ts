@@ -14,6 +14,7 @@ import { subscribeDashboardDay, type DashboardDaySubscription, type DashboardDay
 import { withDayStreamPrestart } from "./subscriptions/day-stream-prestart.js";
 import { WIRE_ERROR_BODY, DashboardClientError, DashboardReportDeliveryError, dashboardErrorReported, schemaError } from "./errors.js";
 import { createDashboardTransport, type DashboardTransportFailure, type FetchLike } from "./transport.js";
+import { withUnslottedReads } from "./unslotted-reads.js";
 import { OcrSourceUploadSchema } from "../../models/ocr/review.js";
 import { RunIdSchema, PositiveIntSchema } from "../../rules/identity/ids.js";
 import { OcrCommandResultWireSchema } from "../../models/dashboard/run-detail.js";
@@ -45,7 +46,7 @@ export interface DashboardClient extends DashboardQueries, DashboardCommands {
   ocrSourcePageUrl(runId: string, revision: number, sourcePage: number): string;
   ocrCommandResult(runId: string, commandId: string, signal?: AbortSignal): Promise<ReturnType<typeof OcrCommandResultWireSchema.parse>>;
   workerCommandResult(commandId: string, signal?: AbortSignal): Promise<WorkerCommandResultWire>;
-  readProfileSession(): Promise<PublicProfileState>;
+  readProfileSession(signal?: AbortSignal): Promise<PublicProfileState>;
   subscribeProfileSessionStale(listener: () => void): () => void;
   signInProfile(request: ProfileLoginRequest): Promise<PublicProfileState>;
   resumeProfile(): Promise<PublicProfileState>;
@@ -54,7 +55,7 @@ export interface DashboardClient extends DashboardQueries, DashboardCommands {
   changeProfilePassword(request: ProfilePasswordChangeRequest): Promise<ProfileLoginChangeResult>;
   changeProfileUsername(request: ProfileUsernameChangeRequest): Promise<ProfileLoginChangeResult>;
   changeProfileDetails(request: ProfileDetailsChangeRequest): Promise<ProfileDetailsChangeResult>;
-  readProfileDuoKeys(scope: DuoKeysScope): Promise<DuoKeysSnapshot>;
+  readProfileDuoKeys(scope: DuoKeysScope, signal?: AbortSignal): Promise<DuoKeysSnapshot>;
   changeProfileDuoKey(request: DuoKeyChangeRequest): Promise<DuoKeyChangeResult>;
   deleteProfileAccount(request: DeleteProfileAccountRequest): Promise<PublicProfileState>;
   completeProfileOnboarding(request: CompleteProfileOnboardingRequest): Promise<PublicProfileState>;
@@ -117,7 +118,7 @@ export function createDashboardClient(input: Readonly<{
       message: DASHBOARD_REQUEST_REPORT_MESSAGE })
       .catch(() => { window.reportError(new DashboardReportDeliveryError()); });
   };
-  const transport = withDayStreamPrestart(createDashboardTransport({ ...input, profileHeaders(path) {
+  const transportInput = { ...input, profileHeaders(path: string) {
     const state = path === "/api/v1/profile/state";
     const credential = /^\/api\/v1\/profile\/onboarding\//u.test(path) ? draft() : session ?? (state ? draft() : null);
     const proof = state || path === "/api/v1/profile/resume" ? resumeProof() : null;
@@ -132,10 +133,10 @@ export function createDashboardClient(input: Readonly<{
       profileAuthority = undefined;
       for (const recipient of recipients) if (profileSessionListeners.has(recipient)) recipient.listener();
     };
-  },
-    ...(surface === undefined ? {} : { onFailure: reportFailure }) }), input.prestartDay);
-  const withProofLock = async <T>(run: () => T | Promise<T>): Promise<T> =>
-    browser === undefined ? run() : await browser.navigator.locks.request(resumeKey, run);
+  }, ...(surface === undefined ? {} : { onFailure: reportFailure }) };
+  const transport = withDayStreamPrestart(createDashboardTransport(transportInput), input.prestartDay);
+  const withProofLock = async <T>(run: () => T | Promise<T>, signal?: AbortSignal): Promise<T> =>
+    browser === undefined ? run() : await (signal === undefined ? browser.navigator.locks.request(resumeKey, run) : browser.navigator.locks.request(resumeKey, { signal }, run));
   const activateProfile = async (path: string, init: RequestInit): Promise<PublicProfileState> => {
     const rotating = path === "/api/v1/profile/resume";
     const request = { pending: true }; activation = request;
@@ -243,9 +244,9 @@ export function createDashboardClient(input: Readonly<{
     ocrSourcePageUrl(runId, revision, sourcePage) {
       return transport.resolveUrl(`/api/v1/runs/${encodeURIComponent(RunIdSchema.parse(runId))}/ocr/pages/${PositiveIntSchema.parse(sourcePage)}?revision=${PositiveIntSchema.parse(revision)}`);
     },
-    async readProfileSession() {
+    async readProfileSession(signal) {
       const dispatchedAuthority = profileAuthority, requestedActivation = activation;
-      const response = await withProofLock(() => transport.requestJsonResponse("/api/v1/profile/state"));
+      const response = await withProofLock(() => transport.requestJsonResponse("/api/v1/profile/state", signal === undefined ? undefined : { signal }), signal);
       const state = parseProfileState(response.body);
       if (dispatchedAuthority === profileAuthority && requestedActivation === activation && !activation.pending) {
         if (state.state !== "active") profileAuthority = undefined;
@@ -287,9 +288,9 @@ export function createDashboardClient(input: Readonly<{
         method: "POST", body: JSON.stringify(ProfileDetailsChangeRequestSchema.parse(request)),
       })).body);
     },
-    async readProfileDuoKeys(scope) {
+    async readProfileDuoKeys(scope, signal) {
       const assertOwner = duoKeysAuthority(ProfileDuoKeysScopeSchema.parse(scope));
-      const result = parseOrThrow(ProfileDuoKeysReadSchema, DUO_KEYS_PATH, await transport.requestJson(DUO_KEYS_PATH));
+      const result = parseOrThrow(ProfileDuoKeysReadSchema, DUO_KEYS_PATH, await transport.requestJson(DUO_KEYS_PATH, signal === undefined ? undefined : { signal }));
       assertOwner(result);
       return result.snapshot;
     },
@@ -437,17 +438,14 @@ export function createDashboardClient(input: Readonly<{
       } });
     }
   }
-  return Object.freeze(client);
+  return withUnslottedReads(Object.freeze(client), transportInput);
 }
 
 export type { NotificationQueries } from "./queries/notification-queries.js";
-
 export type { RerunQueries } from "./queries/rerun-queries.js";
-
 export { StartPlanRefusalError } from "./commands/start-commands.js";
-
 export type { WorkbookLibraryQueries } from "./queries/workbook-library-queries.js";
-
+export { unslottedReads } from "./unslotted-reads.js";
 export type { AssistantQueries } from "./queries/assistant-queries.js";
 export type { AssistantModelPreferenceView, AssistantM1Request } from "../../models/dashboard/assistant.js";
 

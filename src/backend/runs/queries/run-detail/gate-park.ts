@@ -4,7 +4,7 @@ import { isFailedReadBack } from "../../../../rules/write-safety/write-authority
 import { evaluateWriteResolutionBinding } from "../../../runtime/writes/write-resolution-binding.js";
 import { acceptsRecheckTransactionId } from "../../../../rules/write-safety/parked-resolution.js";
 import { retainedUcpathFindings } from "./ucpath-findings.js";
-import { LogIdentityRefusedError } from "../../commands/refusals.js";
+import { LogIdentityRefusedError, SectionUnavailableError } from "../../commands/refusals.js";
 import type { IdentityGateAnswerResolution } from "../../commands/operator-command-ingress.js";
 import { ParkedWriteCheckTargetSchema, type CommandRequest, type GateArmAnswerRequest, type IdentityGateAnswerRequest, type ParkedWriteCheckTarget } from "../../../../rules/commands/commands.js";
 import { parseCommand } from "../../../../rules/commands/parse-command.js";
@@ -23,18 +23,14 @@ import { z } from "zod";
 import { HirePlanSchema } from "../../../../models/workflows/onboarding/read-hire-plan.js";
 import { SearchPersonMatchOutputSchema } from "../../../../models/systems/ucpath/search-person-match.js";
 import { ONBOARDING_WRITE_REVIEW_GATE, OnboardingWriteApprovalSchema } from "../../../../models/workflows/onboarding/read-write-plan.js";
-import { CompareReferenceFields, REFERENCE_CHECK_ID, ReferenceReviewSchema, referenceComparisonForGate } from "../../../../models/processing/workbooks/reference-fields.js";
+import { CompareReferenceFields, REFERENCE_CHECK_ID, ReferenceReviewSchema, referenceComparisonForGate, type ReferenceMismatch } from "../../../../models/processing/workbooks/reference-fields.js";
 import { spreadsheetField } from "../../../../models/fields/workbook-fields.js";
 import { OnboardingInput } from "../../../../models/workflows/onboarding/input.js";
 import { hireReviewChoices, type HireReviewChoices } from "../../../../rules/onboarding/match-hire-subject.js";
 import { MatchIdentityOutputSchema } from "../../../../models/workflows/separations/match-identity.js";
 import type { IdentityEvidencePacket } from "../../../../rules/separations/identity-evidence.js";
-import {
-  IdentityGateDetailWireSchema,
-  ParkedWriteDetailWireSchema,
-  RunDetailSectionResponseSchema,
-  type RunDetailSectionResponse,
-} from "../../../../models/dashboard/run-detail.js";
+import { IdentityGateDetailWireSchema, ParkedWriteDetailWireSchema, RunDetailSectionResponseSchema,
+  type RunDetailSectionResponse } from "../../../../models/dashboard/run-detail.js";
 import type { WriteBindingProof, WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import type { GateResultRecord } from "../../../../models/workflow/gates.js";
 import { evidenceLeaves } from "../../../../models/trust/evidence-classification.js";
@@ -43,7 +39,6 @@ import type { RunRecord } from "../../../../models/run/record.js";
 import type { RunFoldRecord } from "../../projections/run-queue-projection.js";
 import { deterministicUuid } from "../../lifecycle/support.js";
 import { directIdentifierDisplay, idempotencyKeyDigestReference, maskedEid } from "../../../../rules/redaction/redaction.js";
-import { SectionUnavailableError } from "../../commands/refusals.js";
 import type { RunDetailQueryDeps } from "../run-detail-types.js";
 import { correctionStartRequest } from "./receipts-failures.js";
 import { requireTrustRun } from "../../trust/run-reader.js";
@@ -62,6 +57,13 @@ import { projectDecision, rowActionOption, type ServedOption } from "../../decis
 import { decisionAnswerer, type DecisionAnswerer } from "../../decisions/decision-answer.js";
 import { hasProtectedWorkbookReference } from "../../start/protected-input.js";
 import { runCanaryValueTest } from "../../projections/served-run-projection.js";
+import { references } from "../../workbook-references.js";
+import { parseCurrentRunWorkbookReference } from "../../../../models/dashboard/workbooks.js";
+import { historicalWorkbookSelection } from "../../../../models/dashboard/workbooks-historical.js";
+import { currentWorkbookAtRevision } from "../../../workbooks/workbook-library-service.js";
+import { WorkbookLibraryError } from "../../../workbooks/workbook-library-error.js";
+
+const absentGate = (reason: string) => ({ state: "absent", reason });
 
 function settledGateWire(
   runId: string,
@@ -71,53 +73,34 @@ function settledGateWire(
   answer: DecisionAnswerer | undefined,
 ): unknown {
   if (stored === undefined) {
-    return folded === undefined
-      ? { state: "absent", reason: "this run declares no operator gate" }
-      : {
-        state: "absent",
-        reason: `this run's span stream recorded gate ${folded.gate} resolved at ${folded.resolvedAt}, `
-          + "and authority holds no gate result row for it — the decision cannot be attributed to anyone",
-    };
+    return absentGate(folded === undefined ? "this run declares no operator gate"
+      : `this run's span stream recorded gate ${folded.gate} resolved at ${folded.resolvedAt}, `
+        + "and authority holds no gate result row for it — the decision cannot be attributed to anyone");
   }
   if ("source" in stored) {
-    return {
-      state: "absent",
-      reason: `gate ${stored.gateId} was settled by ${stored.source.kind} source `
-        + `${stored.source.sourceId} event ${stored.source.eventId} at ${stored.resolvedAt}; `
-        + "this is a source result, not a human decision, so the operator verdict is absent",
-    };
+    return absentGate(`gate ${stored.gateId} was settled by ${stored.source.kind} source `
+      + `${stored.source.sourceId} event ${stored.source.eventId} at ${stored.resolvedAt}; `
+      + "this is a source result, not a human decision, so the operator verdict is absent");
   }
   const gateId = String(stored.gateId);
   const declaration = findGateDecision(workflowId, gateId);
   if (declaration === undefined) {
-    return {
-      state: "absent",
-      reason: `gate ${gateId} of ${workflowId} has no declared decision in `
-        + "src/domain/trust/gate-decisions.ts, so this build cannot say what its stored answer means",
-    };
+    return absentGate(`gate ${gateId} of ${workflowId} has no declared decision in `
+      + "src/domain/trust/gate-decisions.ts, so this build cannot say what its stored answer means");
   }
   const leaves = evidenceLeaves(stored.result.value);
   const decided = leaves.find((leaf) => leaf.path === declaration.decisionPath);
   if (decided === undefined) {
-    return {
-      state: "absent",
-      reason: `gate ${gateId} stored no leaf at its declared decision path "${declaration.decisionPath}" `
-        + `(it stored: ${leaves.map((leaf) => leaf.path).join(", ")})`,
-    };
+    return absentGate(`gate ${gateId} stored no leaf at its declared decision path "${declaration.decisionPath}" `
+      + `(it stored: ${leaves.map((leaf) => leaf.path).join(", ")})`);
   }
   const arm = declaration.arms.find((candidate) => candidate.value === decided.value);
   if (arm === undefined) {
-    return {
-      state: "absent",
-      reason: `gate ${gateId} stored ${JSON.stringify(decided.value)} at "${declaration.decisionPath}" and no `
-        + `declared arm matches it (declared: ${declaration.arms.map((candidate) => candidate.value).join(", ")})`,
-    };
+    return absentGate(`gate ${gateId} stored ${JSON.stringify(decided.value)} at "${declaration.decisionPath}" and no `
+      + `declared arm matches it (declared: ${declaration.arms.map((candidate) => candidate.value).join(", ")})`);
   }
   if (arm.outcome !== "approved" && arm.outcome !== "rejected") {
-    return {
-      state: "absent",
-      reason: `gate ${gateId} resolved as ${arm.outcome}, which is not an approve/reject verdict`,
-    };
+    return absentGate(`gate ${gateId} resolved as ${arm.outcome}, which is not an approve/reject verdict`);
   }
   return {
     state: "resolved",
@@ -132,7 +115,6 @@ function settledGateWire(
   };
 }
 
-/** Builds hire and spreadsheet reviews from the parked run's retained observations. */
 function reviewBeforeWriteDecision(deps: RunDetailQueryDeps, authority: RunRecord, gateId: string): RunDecisionWire | undefined {
   const arms = findGateDecision(authority.envelope.workflow, gateId)?.arms;
   const comparison = referenceComparisonForGate(gateId);
@@ -140,17 +122,22 @@ function reviewBeforeWriteDecision(deps: RunDetailQueryDeps, authority: RunRecor
     const check = hireReviewCheckpoint(deps, authority, comparison, CompareReferenceFields.output, true);
     const privateValue = runCanaryValueTest(authority, id => deps.authority.getRun(id));
     const show = (value: string) => privateValue(value) ? "Protected value" : value;
-    const lines = check?.mismatches.map(item =>
-      `${show(item.sheet)}, row ${item.row} · ${spreadsheetField(item.field).label}: spreadsheet “${show(item.expected)}”, workflow “${show(item.actual)}”`) ?? [];
-    for (const sheet of check?.missingRows ?? []) lines.push(`Not in ${show(sheet)}`);
-    if (check?.missingKey !== undefined) {
+    if (check === undefined) return undefined;
+    const mismatch = check.mismatches[0];
+    if (mismatch !== undefined) {
+      const source = referenceWorkbookName(deps, authority, mismatch.source);
+      return referenceReviewDecision(deps, authority, arms, { gateId, ...referenceMismatchDetail({ ...mismatch, source }, check.mismatches.length, show) });
+    }
+    const lines = (check.missingRows ?? []).map(sheet => `Not in ${show(sheet)}`);
+    if (check.missingKey !== undefined) {
       lines.push(`${spreadsheetField(check.missingKey).label} is unavailable. The selected worksheets could not be checked.`);
     }
-    if (check?.captured === null && check.review === true && lines.length === 0) {
+    if (check.captured === null && check.review === true && lines.length === 0) {
       const typed = authority.envelope.stepOmissions?.find(entry => entry.workflow === undefined && entry.step === REFERENCE_CHECK_ID)?.facts.referenceResult;
       if (typed === "Unconfirmed" || typed === "Not checked") lines.push(`Reference spreadsheet result: ${typed}`);
     }
-    return referenceReviewDecision(deps, authority, arms, gateId, lines);
+    if (lines.length === 0) return undefined;
+    return referenceReviewDecision(deps, authority, arms, { gateId, title: REFERENCE_CHECK_REVIEW_TEXT.title, context: lines.join("\n") });
   }
   if (gateId !== ONBOARDING_WRITE_REVIEW_GATE || arms === undefined) return undefined;
   const review = hireReviewFacts(deps, authority);
@@ -159,17 +146,38 @@ function reviewBeforeWriteDecision(deps: RunDetailQueryDeps, authority: RunRecor
       hasProtectedWorkbookReference(retainedRunProtectedBindings(authority)));
 }
 
+function referenceMismatchDetail(mismatch: ReferenceMismatch, count: number, show: (value: string) => string) {
+  const label = spreadsheetField(mismatch.field).label;
+  return {
+    title: count === 1 ? `${label} differs from the spreadsheet` : `${String(count)} values differ from the spreadsheet`,
+    context: `${show(mismatch.source)} › ${show(mismatch.sheet)}, row ${String(mismatch.row)}`,
+    strip: { label, value: show(mismatch.actual), outcome: `Spreadsheet: ${show(mismatch.expected) || "Blank"}` },
+  };
+}
+
+function referenceWorkbookName(deps: RunDetailQueryDeps, run: RunRecord, source: string): string {
+  if (!/^[0-9a-f]{64}\//u.test(source)) return source;
+  const binding = references(run).find(({ digest, value }) =>
+    value.snapshot.worksheets.some(({ sheetId }) => source === `${digest}/${sheetId}`));
+  const workbooks = deps.canonical?.database.authority.workbooks;
+  if (binding === undefined || workbooks === undefined) throw new WorkbookLibraryError("WORKBOOK_NOT_FOUND");
+  const { libraryId, version } = binding.value.snapshot;
+  if (parseCurrentRunWorkbookReference(binding.bound) !== undefined) return currentWorkbookAtRevision(workbooks, libraryId, version).workbook.name;
+  const versionId = historicalWorkbookSelection(binding.bound);
+  const name = versionId === undefined ? undefined : workbooks.runVersion(libraryId, versionId)?.workbook.name;
+  if (name === undefined) throw new WorkbookLibraryError("WORKBOOK_NOT_FOUND");
+  return name;
+}
+
 function referenceReviewDecision(deps: RunDetailQueryDeps, authority: RunRecord, arms: readonly Readonly<{ value: string; label: string; hint?: string }>[],
-  gateId: string, lines: readonly string[]): RunDecisionWire | undefined {
-  if (lines.length === 0) return undefined;
+  { gateId, ...detail }: Readonly<{ gateId: string } & Pick<RunDecisionWire, "title" | "context" | "strip">>): RunDecisionWire {
   const send = (arm: string) => ({ via: "gate-arm" as const, gateNodeId: gateId, expectedVersion: authority.version, arm });
   return projectDecision("review-before-write", [
     ...arms.map(arm => ({ id: arm.value, label: arm.label, hint: arm.hint, send: send(arm.value) })),
     ...rowActionOption("cancel-run", "cancel", deps.projection.queueSurface(authority.envelope.runId)?.actions),
-  ], { title: REFERENCE_CHECK_REVIEW_TEXT.title, context: lines.join("\n") });
+  ], detail);
 }
 
-/** The reference review's one stored answer is "continue"; a stale version or another arm is refused. */
 function resolveReferenceReviewAnswer(deps: RunDetailQueryDeps, answer: GateArmAnswerRequest, journaled: CommandRequest | undefined): IdentityGateAnswerResolution {
   const refused = (code: "invalid-state" | "command-divergent", message: string) => ({ state: "refused" as const, code, message });
   if (journaled !== undefined) {
@@ -189,7 +197,6 @@ function resolveReferenceReviewAnswer(deps: RunDetailQueryDeps, answer: GateArmA
 
 const RunModeSchema = z.object({ mode: OnboardingInput.shape.mode });
 
-/** The run's mode, UCPath match and hire plan, or undefined when any is unreadable for this run. */
 function hireReviewFacts(deps: RunDetailQueryDeps, authority: RunRecord) {
   const mode = RunModeSchema.safeParse(authority.input.parsed.value);
   const match = hireReviewCheckpoint(deps, authority, "ucpath-source", SearchPersonMatchOutputSchema);
@@ -197,7 +204,6 @@ function hireReviewFacts(deps: RunDetailQueryDeps, authority: RunRecord) {
   return !mode.success || match === undefined || plan === undefined ? undefined : { mode: mode.data.mode, match, plan };
 }
 
-/** Structural failure from `assertClassifiedMatch`: the hit is not a hire-review decision. */
 const UNCLASSIFIED_HIRE_MATCH = { state: "unclassified" } as const;
 const UNCLASSIFIED_MATCH_ERRORS = new Set([
   "UCPath match confirmation has no originating hit",
@@ -206,7 +212,6 @@ const UNCLASSIFIED_MATCH_ERRORS = new Set([
   "UCPath confirmation did not classify every person exactly once",
 ]);
 
-/** `hireReviewChoices`, or undefined for a match that fails its structural checks. */
 function safeHireReviewChoices(mode: "new-hire" | "rehire", match: z.infer<typeof SearchPersonMatchOutputSchema>,
   hire: Readonly<{ firstName: string; middleName: string; lastName: string }>): HireReviewChoices | undefined {
   const choices = classifyHireReviewChoices(mode, match, hire);
@@ -257,7 +262,6 @@ export function hireReviewDecision(mode: "new-hire" | "rehire", match: z.infer<t
         confirmLabel: "Use this employee", tone: "destructive" as const } } : {} }];
     return [];
   });
-  // The confirmable existing-person arm opens first, so the matches are on screen when the card opens.
   const ordered = [...served.filter(option => option.id === "existing-person"), ...served.filter(option => option.id !== "existing-person")];
   const legal = nameParts(names.firstName, names.middleName, names.lastName);
   const preferred = nameParts(names.preferredFirstName, names.preferredMiddleName, names.preferredLastName);
@@ -268,13 +272,11 @@ export function hireReviewDecision(mode: "new-hire" | "rehire", match: z.infer<t
       : `Other name: ${hit.name} (${directIdentifierDisplay(maskedEid(hit.emplId))}, ${hit.reason})`),
     ...unpickable.length === 0 ? [] : ["If one is this person, cancel and file the rehire by hand in UCPath"],
   ].join(" · ");
-  // With no eligible arm (a concurrent hire whose hits are all under another name) the card still explains the manual rehire.
   return ordered.length === 0 && unpickable.length === 0 ? undefined : projectDecision("review-before-write", ordered, { context });
 }
 
 const STALE_HIRE_REVIEW = "This review changed. Reload it before answering.";
 
-/** Resolve the dashboard's gate-arm answer to the kernel's `resolve-gate`, composing the hire-review result from the UCPath match this run holds now. */
 export function resolveGateArmAnswer(deps: RunDetailQueryDeps, answer: GateArmAnswerRequest, journaled: CommandRequest | undefined): IdentityGateAnswerResolution {
   if (referenceComparisonForGate(answer.target.gateId) !== undefined)
     return resolveReferenceReviewAnswer(deps, answer, journaled);
@@ -303,7 +305,6 @@ export function resolveGateArmAnswer(deps: RunDetailQueryDeps, answer: GateArmAn
     target, payload: { result: { schemaHash: deriveSchemaHash(OnboardingWriteApprovalSchema, "output"), value: OnboardingWriteApprovalSchema.parse(value) } } }) };
 }
 
-/** The run's own checkpoint for `nodeId`, or undefined when it cannot be read for this run's bound descriptor. */
 function hireReviewCheckpoint<S extends z.ZodType>(deps: RunDetailQueryDeps, authority: RunRecord, nodeId: string, schema: S, ownAttempt = false): z.infer<S> | undefined {
   const canonical = deps.canonical;
   if (canonical === undefined) return undefined;
@@ -362,9 +363,6 @@ export function buildRunGate(
   return settledGateWire(runId, run.envelope.workflow, stored.at(-1), row?.resolvedGates.at(-1), answer);
 }
 
-/* ── the parked-write section (ref write-safety ) ──────────────────────────────── */
-
-// Serve current data only through exact registered origin declarations; uncertain evidence stays distinct.
 function parkedWriteSubject(proof: WriteBindingProof): unknown {
   return proof.kind === "unscoped"
     ? {
@@ -500,11 +498,9 @@ type IdentityGateFacts = Readonly<{
   options: readonly IdentityOption[]; arms: readonly IdentityArm[]; rejected: IdentityArm | undefined;
 }>;
 
-/** Opaque: binds an answer to this run version's exact evidence without serving the digest. */
 function identityGateRef(runId: string, gateId: string, version: number, evidenceDigest: string): string {
   return deriveStableUuid("identity-gate-ref", canonicalJsonStringify([runId, gateId, version, evidenceDigest]));
 }
-/** Keyed by the unserved evidence digest: a served ref plus the served last four digits must not recover the Employee ID. */
 const identityOptionRef = (evidenceDigest: string, eid: string): string => deriveStableUuid("identity-gate-option", canonicalJsonStringify([evidenceDigest, eid]));
 
 function readIdentityGate(
@@ -547,7 +543,6 @@ function readIdentityGate(
         || stored.attempt > authority.envelope.attempt || stored.descriptorVersion !== authority.envelope.descriptorVersion
         || stored.contractFingerprint !== authority.envelope.contractFingerprint
         || stored.output.schemaHash !== expectedOutputHash) return [];
-      // `stored.output` is the schema-BOUND envelope; the packet is its value.
       const parsed = MatchIdentityOutputSchema.safeParse(stored.output.value);
       if (!parsed.success || deriveIdentityEvidenceDigest(parsed.data.packet) !== parsed.data.evidenceDigest) return [];
       const runtimeNode = descriptorRuntimeNodes(runtimeDescriptor)
@@ -651,7 +646,6 @@ function buildIdentityGatePayload(deps: RunDetailQueryDeps, authority: RunRecord
   };
 }
 
-/** The fill row's lookup: a typed value restarts this run's lookup for that person, served only where the workflow declares it for this gate. */
 function identityGateCorrection(deps: RunDetailQueryDeps, authority: RunRecord, gateId: string) {
   const canonical = deps.canonical;
   const descriptor = canonical?.descriptors.resolve(authority.envelope.workflow);
@@ -662,7 +656,6 @@ function identityGateCorrection(deps: RunDetailQueryDeps, authority: RunRecord, 
     pattern: declared.pattern, expectedVersion: authority.version, confirm: { ...IDENTITY_REVIEW_TEXT.lookup, tone: "neutral" as const }, request };
 }
 
-/** Why Relay asks: several matches, else the first disagreement in the packet's disagreements-first order. */
 function identityReviewReason(packet: IdentityEvidencePacket, candidates: number): string {
   const { reason } = IDENTITY_REVIEW_TEXT;
   if (candidates > 1) return reason["several-people"];
@@ -673,7 +666,6 @@ function identityReviewReason(packet: IdentityEvidencePacket, candidates: number
   return reason[first.field];
 }
 
-/** The Request and UCPath table, with display labels and masked Employee IDs in place of the packet's keys, notes and full IDs. */
 function identityComparisons(packet: IdentityEvidencePacket): readonly Readonly<{ label: string; request: string; ucpath: string; agrees: boolean }>[] {
   const { label, value } = IDENTITY_REVIEW_TEXT;
   const { jobs, nameSearch } = packet;
@@ -697,7 +689,6 @@ function identityComparisons(packet: IdentityEvidencePacket): readonly Readonly<
   });
 }
 
-/** D1 (one candidate): approve or, where the gate declares it, reject. D2 (several): pick a served candidate, or cancel the run. */
 export function identityGateDecision(
   options: readonly Pick<IdentityOption, "ref" | "displayName" | "maskedEid" | "origin">[],
   actions: readonly ActionDescriptorWire[],
@@ -708,7 +699,6 @@ export function identityGateDecision(
 ): RunDecisionWire {
   const find = (resolution: "approved" | "rejected") => actions.find(action => action.kind === "command" && action.resolution === resolution);
   const approved = find("approved"), approve = approved?.key, reject = find("rejected")?.key;
-  // The approve option carries the served approval's confirm; the rejection descriptor has none.
   const approveConfirm = approved?.kind === "command" && approved.confirm !== undefined ? { confirm: approved.confirm } : {};
   const text = (outcome: string) => { const arm = arms.find(candidate => candidate.outcome === outcome); return arm === undefined ? {} : { label: arm.label, hint: arm.hint }; };
   if (options.length === 1) {
@@ -769,7 +759,6 @@ function identityGateActions(facts: IdentityGateFacts): unknown[] {
 
 const STALE_IDENTITY_ANSWER = "This identity review changed. Reload it before answering.";
 
-/** Resolve the dashboard's opaque identity answer to the kernel's `resolve-gate`, against the evidence this run holds now. */
 export function resolveIdentityGateAnswer(
   deps: RunDetailQueryDeps,
   answer: IdentityGateAnswerRequest,
@@ -802,7 +791,6 @@ export function resolveIdentityGateAnswer(
     target, payload: { result: { schemaHash: facts.resultSchemaHash, value } } }) };
 }
 
-/** A replayed answer is the journaled command only when its refs re-derive from that command's own evidence and choice. */
 function journaledAnswerMatches(journaled: Extract<CommandRequest, { family: "gate" }>, answer: IdentityGateAnswerRequest): boolean {
   const { target } = journaled;
   if (canonicalJsonStringify(target) !== canonicalJsonStringify(answer.target)) return false;
@@ -882,7 +870,6 @@ function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord)
     = { state: "unavailable", code: "PARKED_CHECK_UNAVAILABLE" };
   if (descriptor !== undefined && repositories !== undefined && deps.authorityIdentity !== undefined && native !== undefined
     && intent.bindingProof.kind === "subject-match" && ["ucpath/create-termination", "ucpath/delete-pending-terminations", "kuali/save-separation-finalization"].includes(intent.taskId)) {
-    // The check runs on an idle running member of the run's workflow; its card fence is the pool's lifetime and version.
     const worker = repositories.workerSlots.list(authority.envelope.workflow).filter(slot => slot.retiredAt === null)
       .map(slot => ({ slot, view: deps.workerMembers?.().find(view => view.member.workerId === slot.workerId) }))
       .find(({ slot, view }) => view?.state === "running" && (view.activity === undefined || view.activity.state === "idle")
@@ -947,7 +934,6 @@ function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord)
   });
 }
 
-/** D5/D6: "Did the <record> save in <system>?" — Check again (held check only), Saved (read-back), Not saved (read before retry). */
 export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCode: string; readBack: boolean; acceptsTransactionId: boolean; recordId?: string; system?: string }>,
   actions: readonly ActionDescriptorWire[]): RunDecisionWire {
   const find = (command: string) => actions.find(action => action.kind === "command" && action.command === command);
@@ -976,7 +962,6 @@ export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCod
   ], record === undefined ? {} : parkedWriteText(record, false, parked.recordId));
 }
 
-/** The question and its context line; a park after the saved-effect read failed says the system accepted the write but its status could not be read. */
 function parkedWriteText(record: ParkedWriteRecord, readBack: boolean, recordId: string | undefined) {
   const where = recordId === undefined || record.id === undefined ? `${record.check} in ${record.system}` : record.id.where(recordId);
   return readBack

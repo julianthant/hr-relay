@@ -8,7 +8,7 @@ This map names the current source, test, and documentation owners. Relay runs lo
 | Path | Contents |
 | --- | --- |
 | `AGENTS.md` | Repository instructions. Nearer instructions own backend, registry, system, and dashboard constraints. |
-| `.agents/` | Project agent data: skill entrypoints in `skills/`, with each skill's references in its own `references/`. |
+| `.agents/` | Project skills live in `skills/`. The `verify/` skill keeps its workflow procedures in `features/`. |
 | `config/` | Runtime isolation and test-data configuration. |
 | `docs/README.md` | Index of every docs page. `docs/style-guide.md` owns how pages are written and linted. |
 | `docs/product/` | What Relay does, one page per feature. |
@@ -27,13 +27,13 @@ This map names the current source, test, and documentation owners. Relay runs lo
 | `scripts/bench/` | Local performance probes use `queue-day.ts`, `read-lanes.ts`, and the other entry scripts listed in `README.md`. |
 | `scripts/build/` | Source-tool preparation and independent checks. `backend.ts` bundles every process and thread entry into `dist/backend/`. |
 | `scripts/dev/` | Dashboard launch and secure environment bootstrap. `preview.ts` builds and serves a seeded dashboard in temporary storage and owns cleanup of its optional ref worktree. `relay-start.ts` is the plain-Node start that holds the profile bind and builds under it; `relay.ts` owns the Windows production launcher and private loopback stop broker; `relay-backend.ts` reports shutdown only after bootstrap releases its lifetime. Root `relay.cmd` selects portable Node. `tests/support/processes/relay-drain-child.ts` supplies the controlled write-drain proof. |
-| `scripts/seeds/` | `scenarios.ts` seeds `empty`, `everyday`, and `needs-you` in a fresh temporary store. Everyday and needs-you record write-free workflows, including Person Lookup, as real headless runs, index each run's display name, and record notifications through the inbox. `seed-profile.ts` creates the synthetic sign-up. Run samples live in a read-only history archive. |
+| `scripts/seeds/` | `scenarios.ts` seeds `empty`, `everyday`, `needs-you`, and `signed-out` in a fresh temporary store. `signed-out` creates no person. Everyday and needs-you record write-free workflows, including Person Lookup, as real headless runs, index each run's display name, and record notifications through the inbox. `seed-profile.ts` creates the synthetic sign-up. Run samples live in a read-only history archive. |
 | `scripts/test/` | Shared typed CI selection/proof/timing-history policy (`ci-plan.ts`), duration-balanced CI file selection, child-process fixture path references (`path-references.ts`), shared full-Chromium installation preflight (`chromium-preflight.ts`), direct-execution detection, suite policy, and artifact policy; `pc.ts` owns the full-suite runner command and its result schema. |
 | `.github/workflows/` | `checks.yml` owns the shared fast, portable, release and full plans. `development.yml` posts the `development` result for Task pushes and runs the past-cap affected tests on each push to `development`. `pr.yml` posts `PR metadata` for development PRs and the `development` result for non-Task heads. `full.yml` runs the full plan on each push to `staging` or operator dispatch. `staging.yml` and `production.yml` run the portable plan; staging releases require a green staging full run through `scripts/ci/full-run.ts`. Hotfix and manual releases add macOS native proofs. |
 | `scripts/verify/` | Repository privacy and test-target verification, and disposable profile clones: `prelogin-rehearsal.ts` copies and rebinds one, and `disposable-clone-settings.ts` rebases its settings paths so it can be signed in. |
 | `src/` | Application source enters through `cli.ts` and `dashboard/app/main.tsx`. |
 | `src/backend/` | Backend services and runtime composition enter through `app/composition/runtime-composition.ts`. |
-| `src/dashboard/` | The browser entry renders the operator app from `app/main.tsx`. |
+| `src/dashboard/` | The browser entry `app/main.tsx` evaluates the module graph one stage per task, then `app/boot.tsx` renders the operator app. |
 | `tests/` | Tests, fixtures, helpers, and process entrypoints. |
 | `tests/support/processes/` | The credential source retention worker validates the fake keychain and IPC before loading its private case modules. Logout cases delegate to fixture seeding, fault injection, and restart readback. The nested logout process reuses the guarded worker entry. |
 
@@ -99,6 +99,8 @@ Trust models use `action-write-proof.ts` for durable action proofs and
 `assistant-history-import.ts` validates the older tab history before import. Under SQLite,
 `authority-artifact-row.ts` validates stored artifact rows, and `storage-doctor-span-health.ts`
 summarizes span and authority reconciliation.
+The dashboard runtime compatibility check and the full-suite runner share the Node floor comparison
+in `src/rules/preflight/node-floor.ts`.
 
 ```text
 src/
@@ -194,7 +196,8 @@ Paths in this table are relative to `src/backend/`.
 | `transports/` | CLI commands bind through files such as `cli/transactions.ts`, and dashboard HTTP binds through `http/http-server.ts`. |
 | `transports/cli/` | CLI dispatch and command handling. `storage-command.ts` handles storage doctor, upgrade, and span-root repair and formats their output. |
 | `transports/http/` | `http-server.ts` mounts dashboard HTTP routes and SSE subscriptions. `routes/operator-mutation-ingress.ts` owns same-origin loopback Host and Origin admission for browser mutations, including Preflight reruns. `routes/queue-reads.ts`, `routes/shell-reads.ts` and `routes/preflight-reads.ts` register the read routes shared by the installed and preview dashboards. |
-| `transports/http/subscriptions/` | `dashboard-stream.ts` admits subscriptions and routes projection changes and notification arrivals. `stream-outbox.ts` owns the bounded subscriber queue, envelope delivery, overflow reset, and shared replay retention. `stream-snapshot.ts` owns day snapshot requests, framing, retry, and settlement at the folded baseline; a notification list read still pending when the day is framed follows the snapshot as a later change. `stream-sync-rows.ts` reads and publishes notification status, notification list, and Settings rows. `stream-run-panel.ts` owns serialized panel reads, retries, and committed-note delivery. |
+| `transports/http/routes/` | Route registrations and request validation. `workbook-reads.ts` registers workbook GET handlers for both dashboards. The installed dashboard also registers mutations through `workbooks.ts`. |
+| `transports/http/subscriptions/` | `dashboard-stream.ts` admits subscriptions and routes projection changes and notification arrivals. `stream-outbox.ts` owns the bounded subscriber queue, envelope delivery, overflow reset, and shared replay retention. `stream-snapshot.ts` owns day snapshot requests, framing, retry, settlement at the folded baseline, and admission of deferred rows through the outbox. `stream-sync-rows.ts` reads and publishes notification status, notification list, and Settings rows. `stream-run-panel.ts` owns serialized panel reads, retries, and committed-note delivery. |
 | `workbooks/` | Typed workbook library: current content, ordered durable keyed writes, cell ownership, operation receipts, immutable creation proofs and run reference snapshots. `sharepoint-sync.ts` binds manual Sync to a fresh profile/settings/credential command and the authenticated SharePoint download. |
 | `systems/sharepoint/driver/interpreter.ts` | Canonical workbook URLs, account authentication and GUID-pinned workbook reads through an owned command browser. The workbook composition injects its bounded browser transport. |
 | `systems/browser-shared/command-session.ts` | Command input, browser scope and callback contracts shared by runtime acquisition and workbook composition. The runtime retains native custody and private Duo cleanup handles. |

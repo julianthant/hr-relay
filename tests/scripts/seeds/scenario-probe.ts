@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { seedScenarios } from "../../../scripts/seeds/scenarios.js";
@@ -38,16 +38,25 @@ async function readProfile(origin: string, proof: string) {
     runId: result.runId, workflowId: result.workflowId, dryRun: result.dryRun,
     subject: result.metadata.subject.state === "available" ? result.metadata.subject.value : "",
   }));
-  return { rows: day.queueSurfaces, workbooks, messages, notices, environment, search };
+  const rows = day.queueSurfaces;
+  const casey = rows.find(row => row.workflowId === "person-lookup" && row.status === "awaiting-approval"
+    && row.displayName.state === "present" && row.displayName.value === "Synthetic Casey");
+  const referenceGate = casey === undefined ? null : (await client.runDetail(casey.runId)).gate;
+  return { rows, workbooks, messages, notices, environment, search, referenceGate };
 }
 
+const emptyReadback = { rows: [], workbooks: [], messages: [], notices: [], search: [], referenceGate: null,
+  environment: { kind: "installed" as const, profile: "development" as const } };
+
 async function readDashboard(directory: string) {
+  if (lstatSync(join(directory, ".tracker"), { throwIfNoEntry: false }) === undefined) return emptyReadback;
   const clock = manualClock(now);
   const lifetime = await acquireRuntimeLifetimeLock(0);
   try {
     const machine = acquireEntrypointAdmission(directory, "exclusive", lifetime);
     try {
       const { activeProfileId: profileId, installationId, sessionGeneration: epoch, profiles } = machine.readProfileRegistry();
+      if (profiles.length === 0 && profileId === null) return emptyReadback;
       if (profiles.length !== 1 || profileId === null) throw new Error("scenario did not complete sign-up");
       const app = await composeDashboardApplication({ admission: machine, lifetimeLock: lifetime, isolation: rebuildRuntimeIsolation,
         backendPortOverride: 0, frontendPortOverride: 0, env: {}, clock, loopDelay: false,
@@ -69,11 +78,11 @@ if (isDirectExecution(import.meta.url)) {
   if (seed === undefined || directory === undefined) throw new Error("scenario probe requires a scenario and directory");
   await seed(name, directory, now);
   const marker = readFileSync(join(directory, PREVIEW_FOLDER_MARKERS.store), "utf8");
-  const { rows, workbooks, messages, notices, environment, search } = await readDashboard(directory);
+  const { rows, workbooks, messages, notices, environment, search, referenceGate } = await readDashboard(directory);
   process.stdout.write(`scenario-result ${JSON.stringify({
     rows: rows.map(({ runId, workflowId, status, displayName }) => ({ runId, workflowId, status, displayName })),
     workbooks: workbooks.map(book => book.name),
     messageKinds: messages.map(row => row.kind),
-    notices, marker, environment, search,
+    notices, marker, environment, search, referenceGate,
   })}\n`);
 }

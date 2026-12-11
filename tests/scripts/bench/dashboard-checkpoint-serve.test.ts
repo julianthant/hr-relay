@@ -49,11 +49,17 @@ it("names a profile file for a read lane worker only", () => {
 
 it("launches the finisher through the checkpoint entry and profiles it only on the profiled launch", () => {
   const profiled = directory("relay-checkpoint-profiled-"), timed = directory("relay-checkpoint-timed-");
-  const launch = checkpointFinisherLaunch(profiled, { RELAY_RUNTIME_PROFILE: "development" });
-  expect(launch.prefixArgs.slice(0, 5)).toEqual(["--cpu-prof", "--cpu-prof-dir", profiled, "--cpu-prof-name", "finisher.cpuprofile"]);
-  expect(launch.prefixArgs.at(-2)).toMatch(/scripts\/bench\/dashboard-checkpoint-finish\.ts$/u);
-  expect(launch.prefixArgs.at(-1)).toBe(profiled);
-  expect(checkpointFinisherLaunch(timed, {}).prefixArgs.slice(0, 2)).toEqual(["--import", "tsx"]);
+  const bundle = { path: join(timed, "generation", "dashboard-checkpoint-serve.js"), bundled: true };
+  const source = { path: join(timed, "scripts", "bench", "dashboard-checkpoint-serve.ts"), bundled: false };
+  const environment = { RELAY_RUNTIME_PROFILE: "development" };
+  const finisher = join(timed, "generation", "dashboard-checkpoint-finish.js");
+  expect(checkpointFinisherLaunch(profiled, environment, bundle).prefixArgs).toEqual([
+    "--cpu-prof", "--cpu-prof-dir", profiled, "--cpu-prof-name", "finisher.cpuprofile", finisher, profiled,
+  ]);
+  expect(checkpointFinisherLaunch(timed, environment, bundle).prefixArgs).toEqual([finisher, timed]);
+  expect(checkpointFinisherLaunch(timed, environment, source).prefixArgs).toEqual([
+    "--import", "tsx", join(timed, "scripts", "bench", "dashboard-checkpoint-finish.ts"), timed,
+  ]);
 });
 
 it("shares one lifetime lock port between a launch and its finisher through the probe directory", () => {
