@@ -209,7 +209,7 @@ it("with an owner open, a doctor pass leaves live authority names and bytes unch
   const ownerImage = /ownerImageScript = `([\s\S]*?)`;/u.exec(readFileSync(
     new URL("../../../../src/backend/storage/sqlite/authority-database/native-closure.ts", import.meta.url), "utf8"))?.[1] ?? "";
   assert.deepEqual([...ownerImage.matchAll(/new DatabaseSync\(sourcePath[^)]*\)/gu)].map(match => match[0]),
-    ["new DatabaseSync(sourcePath, { readOnly: true, timeout: 5000 })"]);
+    ["new DatabaseSync(sourcePath, { readOnly: true, timeout: 2000 })"]);
   const fixture = await createBoundProfileFixture(), { workspace, path, admission } = fixture;
   const credentials = boundProfileCredentials(admission);
   const failures: unknown[] = [];
@@ -235,88 +235,7 @@ it("with an owner open, a doctor pass leaves live authority names and bytes unch
   if (failures.length) throw new AggregateError(failures, "owner image byte fixture failed");
 });
 
-it("captures at least 50 owner images while another process commits paired updates", async () => {
-  const directory = mkdtempSync(join(realpathSync(tmpdir()), "owner-image-pair-"));
-  const path = join(directory, "state.db");
-  const owner = new DatabaseSync(path);
-  owner.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=2000; CREATE TABLE a(g INTEGER); CREATE TABLE b(g INTEGER); INSERT INTO a VALUES(0); INSERT INTO b VALUES(0)");
-  const writer = childProcesses.spawn(process.execPath, ["--import", testProcessImport(), "--input-type=module", "-e", `
-    import { writeSync } from "node:fs";
-    import { DatabaseSync } from "node:sqlite";
-    const db = new DatabaseSync(process.argv[1]);
-    db.exec("PRAGMA busy_timeout=2000");
-    let stop = false;
-    process.stdin.on("end", () => { stop = true; });
-    process.stdin.resume();
-    let n = 0;
-    while (!stop) {
-      try {
-        db.exec("BEGIN IMMEDIATE; UPDATE a SET g=g+1; UPDATE b SET g=g+1; COMMIT");
-        n += 1;
-        writeSync(1, String(n) + String.fromCharCode(10));
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "";
-        if (!/busy|locked/i.test(message)) throw error;
-      }
-      await new Promise(resolve => setImmediate(resolve));
-    }
-    db.close();
-  `, path], { cwd: process.cwd(), stdio: ["pipe", "pipe", "pipe"] });
-  let pending = "";
-  let commits = 0;
-  writer.stdout?.setEncoding("utf8");
-  writer.stdout?.on("data", chunk => {
-    pending += chunk;
-    const lines = pending.split("\n");
-    pending = lines.pop() ?? "";
-    for (const line of lines) {
-      const value = Number(line);
-      if (Number.isInteger(value)) commits = value;
-    }
-  });
-  let stderr = "";
-  writer.stderr?.setEncoding("utf8");
-  writer.stderr?.on("data", chunk => { stderr += chunk; });
-  const waitForCommits = async (atLeast: number) => {
-    const deadline = Date.now() + 20_000;
-    while (commits < atLeast) {
-      if (writer.exitCode !== null) throw new Error(`paired writer exited ${String(writer.exitCode)} at ${String(commits)} commits: ${stderr}`);
-      if (Date.now() > deadline) throw new Error(`paired writer stalled at ${String(commits)} commits: ${stderr}`);
-      await new Promise(resolve => { setTimeout(resolve, 20); });
-    }
-  };
-  try {
-    const stats = fileStatus(path);
-    const imageOwner = imageOwnerOf(owner, stats);
-    await waitForCommits(1);
-    let last = -1;
-    const captures = 50;
-    for (let index = 0; index < captures; index += 1) {
-      await withActiveAuthorityObservation(path, imageOwner, async () => {
-        const snapshot = createReadonlyAuthoritySnapshot(path);
-        const pair = readPair(snapshot.path);
-        assert.equal(pair.a, pair.b);
-        assert.equal(pair.quick, "ok");
-        assert.ok(pair.a >= last);
-        last = pair.a;
-      });
-      await waitForCommits(index + 2);
-    }
-    writer.stdin?.end();
-    const exitCode = await new Promise<number | null>((resolve, reject) => {
-      writer.once("error", reject);
-      writer.once("exit", code => resolve(code));
-    });
-    assert.equal(exitCode, 0, stderr);
-    assert.ok(commits > captures, `writer commits ${String(commits)} did not exceed ${String(captures)} captures`);
-  } finally {
-    if (writer.exitCode === null) writer.kill();
-    try { owner.close(); } catch (error) { void error; }
-    rmSync(directory, { recursive: true, force: true });
-  }
-});
-
-it("refuses an owner image inside a transaction and the doctor reports a copy failure", async () => {
+it("refuses an owner image inside a transaction and the doctor reports an owner image failure", async () => {
   const fixture = await createBoundProfileFixture(), { workspace, path, admission } = fixture;
   const credentials = boundProfileCredentials(admission);
   const failures: unknown[] = [];
@@ -331,7 +250,7 @@ it("refuses an owner image inside a transaction and the doctor reports a copy fa
       const report = await doctorAuthorityStorage(admission, { stateRootTrustAnchor: workspace, stateRoot: admission.stateRoot,
         authorityPath: path, backupDirectory: join(admission.stateRoot, "backups", "authority"), busyTimeoutMs: 250 }, undefined, credentials, database.backup);
       if (report.authority.state !== "degraded") throw new Error("owner-image-copy-failure-unreported");
-      assert.match(report.authority.cause.summary, /authority-readonly-snapshot-copy-failed/u);
+      assert.match(report.authority.cause.summary, /authority-readonly-owner-image-failed/u);
     } finally { database.close(); }
   } catch (error) { failures.push(error); } finally {
     vi.restoreAllMocks();

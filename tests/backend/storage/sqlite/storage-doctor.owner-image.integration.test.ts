@@ -223,3 +223,18 @@ it("rejects the pass as changed when another database is renamed onto the path d
     (error: unknown) => error instanceof StorageDoctorObservationChangedError);
   assert.equal(race.fired, true);
 });
+
+it("reports an owner image failure in readiness without taking a second image", async () => {
+  const f = await fixture();
+  let ownerChildren = 0;
+  vi.spyOn(childProcesses, "spawnSync").mockImplementation((command, args, options) => {
+    if (!Array.isArray(args) || typeof args[2] !== "string" || !args[2].includes("PRAGMA schema_version")) return actualSpawn(command, args, options);
+    ownerChildren += 1;
+    return actualSpawn(command, ["-e", "process.exit(1)"], options);
+  });
+  syncBuiltinESMExports();
+  const report = await doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore, f.database.backup, true);
+  if (report.authority.state !== "degraded") throw new Error("owner-image-failure-unreported");
+  assert.equal(report.authority.cause.summary, "authority-readonly-owner-image-failed");
+  assert.equal(ownerChildren, 1);
+});

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import childProcesses, { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
+import { PREFLIGHT_CHECKS } from "../../../../src/models/runtime/runtime-dependencies.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { createReadonlyAuthoritySnapshot, withActiveAuthorityObservation } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -15,6 +16,7 @@ import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.
 const cleanups: (() => void | Promise<void>)[] = [];
 
 const actualSpawn = childProcesses.spawnSync;
+const AUTHORITY_HEALTH_BUDGET_MS = PREFLIGHT_CHECKS.find(check => check.id === "authority.health")?.timeoutMs ?? 0;
 
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -65,16 +67,38 @@ it("kills a stalled owner image child at its bound and removes the snapshot dire
   let destination: string | undefined;
   vi.spyOn(childProcesses, "spawnSync").mockImplementation((command, args, options) => {
     if (!Array.isArray(args) || typeof args[2] !== "string" || !args[2].includes("PRAGMA schema_version")) return actualSpawn(command, args, options);
-    assert.ok(typeof options?.timeout === "number" && options.timeout > 0);
+    assert.ok(typeof options?.timeout === "number" && options.timeout > 0 && options.timeout < AUTHORITY_HEALTH_BUDGET_MS);
     assert.equal(options.killSignal, "SIGKILL");
     destination = typeof args[4] === "string" ? args[4] : undefined;
     return actualSpawn(command, ["-e", "setInterval(() => {}, 1000)"], { ...options, timeout: 300 });
   });
   syncBuiltinESMExports();
   await assert.rejects(withActiveAuthorityObservation(path, database.backup, async () => { createReadonlyAuthoritySnapshot(path); }),
-    /authority-readonly-snapshot-copy-failed/u);
+    /authority-readonly-owner-image-failed/u);
   assert.ok(destination);
   assert.equal(existsSync(dirname(destination)), false);
+});
+
+it("declines the owner image when the path no longer names the owner's file", async () => {
+  const { path, database, destination } = await openOwner("owner-image-replaced");
+  const moved = `${path}.owner`;
+  renameSync(path, moved);
+  copyFileSync(moved, path);
+  try { assert.equal(database.backup.writeCommittedImage(destination), undefined); }
+  finally { renameSync(moved, path); }
+  assert.equal(existsSync(destination), false);
+});
+
+it("refuses in the child with a named error when the source it opens is not the owner's file", async () => {
+  const { database, destination } = await openOwner("owner-image-child-mismatch");
+  vi.spyOn(childProcesses, "spawnSync").mockImplementation((command, args, options) => {
+    if (!Array.isArray(args) || typeof args[2] !== "string" || !args[2].includes("PRAGMA schema_version")) return actualSpawn(command, args, options);
+    return actualSpawn(command, [...args.slice(0, 6), "0"], options);
+  });
+  syncBuiltinESMExports();
+  assert.throws(() => database.backup.writeCommittedImage(destination),
+    (error: unknown) => error instanceof Error && JSON.stringify(error.cause).includes("owner-image-source-mismatch"));
+  assert.equal(existsSync(destination), false);
 });
 
 const peerWriter = `
@@ -82,32 +106,54 @@ const { DatabaseSync } = require("node:sqlite");
 const database = new DatabaseSync(process.argv[1], { timeout: 2000 });
 let commits = 0;
 const timer = setInterval(() => {
-  database.exec("BEGIN IMMEDIATE; UPDATE runs SET id=id; UPDATE runs SET id=id; COMMIT");
-  if (++commits % 5 === 0) database.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  const next = commits + 1;
+  database.exec("BEGIN IMMEDIATE; UPDATE runs SET envelope_json=json_set(envelope_json, '$.pairFixture', " + String(next) + "); COMMIT");
+  commits = next;
+  process.stdout.write(String(commits) + "\\n");
+  if (commits % 5 === 0) database.exec("PRAGMA wal_checkpoint(TRUNCATE)");
 }, 5);
-process.stdin.on("end", () => { clearInterval(timer); database.close(); process.stdout.write(String(commits)); });
+process.stdin.on("end", () => { clearInterval(timer); database.close(); });
 process.stdin.resume();
 `;
 
-it("writes point-in-time owner images while a peer process commits and checkpoints", async () => {
+function readPair(path: string) {
+  const database = new DatabaseSync(path, { readOnly: true });
+  try {
+    return database.prepare("SELECT json_extract(envelope_json, '$.pairFixture') AS value FROM runs ORDER BY id").all().map(row => row.value);
+  } finally { database.close(); }
+}
+
+it("writes coherent owner images that advance while a peer process commits paired updates and checkpoints", async () => {
   const { path, database, destination } = await openOwner("owner-image-peer");
   database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   database.authority.runs.enqueue(runRecordOf({ seed: 1, workflow: "person-lookup" }));
+  database.authority.runs.enqueue(runRecordOf({ seed: 2, workflow: "person-lookup" }));
   const writer = spawn(process.execPath, ["--input-type=commonjs", "-e", peerWriter, path], { stdio: ["pipe", "pipe", "pipe"] });
-  let output = "", errors = "";
-  writer.stdout.on("data", chunk => { output += String(chunk); });
+  let acknowledged = 0, errors = "";
+  writer.stdout.setEncoding("utf8");
+  writer.stdout.on("data", (chunk: string) => {
+    const last = chunk.trim().split("\n").at(-1);
+    if (last !== undefined && /^\d+$/u.test(last)) acknowledged = Number(last);
+  });
   writer.stderr.on("data", chunk => { errors += String(chunk); });
   const exited = new Promise<number | null>(resolve => { writer.once("exit", resolve); });
   cleanups.push(() => { if (writer.exitCode === null) writer.kill(); });
-  await new Promise(resolve => { setTimeout(resolve, 100); });
   const owner = readImage(path).cookie;
+  let previous = 0;
   for (let index = 0; index < 10; index += 1) {
-    const target = `${destination}.${String(index)}`;
+    const deadline = Date.now() + 10_000;
+    while (acknowledged <= previous) {
+      assert.ok(writer.exitCode === null && Date.now() < deadline, `peer writer stalled at ${String(acknowledged)}: ${errors}`);
+      await new Promise(resolve => { setTimeout(resolve, 5); });
+    }
+    const seen = acknowledged, target = `${destination}.${String(index)}`;
     assert.ok(database.backup.writeCommittedImage(target));
     assert.deepEqual(readImage(target), { cookie: owner, quick: "ok" });
-    await new Promise(resolve => { setTimeout(resolve, 20); });
+    const [first, second] = readPair(target);
+    assert.equal(first, second);
+    assert.ok(typeof first === "number" && first >= seen && first > previous, `image pair ${String(first)} after acknowledged ${String(seen)}`);
+    previous = first;
   }
   writer.stdin.end();
   assert.equal(await exited, 0, errors);
-  assert.ok(Number(output) > 10, `peer writer committed only ${output}`);
 });
