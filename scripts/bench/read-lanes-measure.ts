@@ -7,6 +7,7 @@ import type { RuntimeAdmission } from "../../src/backend/storage/admission/admis
 import type { AuthorityDatabase as StorageDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
 import { measureLaneFirstReads } from "./read-lanes-first-read.js";
 import { measureKeylessInvalidations, measureModelRebuild, startModelStallSeries } from "./read-lanes-model.js";
+import { runModelStartupHandoff } from "./read-lanes-startup.js";
 
 const SETTLE_MS = 500;
 
@@ -38,6 +39,7 @@ async function measureReads(database: StorageDatabase, admission: RuntimeAdmissi
   try {
     await lanes.ready;
     await lanes.model?.whenAt(0, AbortSignal.timeout(120_000));
+    const startup = model ? await runModelStartupHandoff({ history, lanes, stateRoot: admission.stateRoot }) : undefined;
     const readyMs = systemClock.monotonicMs() - started;
     await delay(5);
     cold.stop();
@@ -47,6 +49,7 @@ async function measureReads(database: StorageDatabase, admission: RuntimeAdmissi
     if (page.through !== timelineHighWater) throw new Error("read-lanes-bench-history-mismatch");
     await delay(SETTLE_MS);
     const rssAfterReadBytes = process.memoryUsage.rss();
+    if (startup?.health().state === "degraded") throw new Error("read-lanes-model-startup-degraded");
     const boundary = { after: Math.max(0, cursorOffset - 3), through: timelineHighWater, limit: 100 };
     const mixed = await reader.read({ ...boundary, nowMs: systemClock.nowMs() });
     if (!isDeepStrictEqual(page.records, history.authority.timelineEvents.page({ ...boundary, after: 0 }))

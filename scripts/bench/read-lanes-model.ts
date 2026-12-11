@@ -4,22 +4,13 @@ import { systemClock } from "../../src/rules/time/clock.js";
 import type { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
 import type { ReadModel } from "../../src/backend/storage/sqlite/read-model/read-model.js";
 import type { DashboardReadLanes } from "../../src/backend/storage/sqlite/dashboard-read-host.js";
-import { KEYLESS_MODEL_TABLES } from "../../src/backend/storage/sqlite/read-model/model-entities.js";
+import { KEYLESS_MODEL_TABLES, readKeylessRows } from "../../src/backend/storage/sqlite/read-model/model-entities.js";
 import { initializeKeylessWorkload, writeKeylessWorkload } from "./read-lanes-keyless-workload.js";
-import { StorageHealthConcernSchema } from "../../src/rules/notifications/notification-triggers.js";
-import { LOCAL_OPERATOR_ACTOR_ID } from "../../src/rules/identity/ids.js";
 
 function keylessInvalidations(database: AuthorityDatabase, after: number) {
   return database.withAuthorityReadSnapshot(() => {
-    const { authority } = database;
-    const size = {
-      notifications: authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID).length,
-      notification_states: StorageHealthConcernSchema.options.filter(concern => authority.notificationHealth.get(concern) !== undefined).length,
-      worker_pools: authority.workerPools.list().length,
-      worker_slots: authority.workerSlots.list().length,
-      auth_leases: database.dashboard.readApplicationActivity("non-terminal").duoLeases.length,
-    };
-    const targets = KEYLESS_MODEL_TABLES.map(table => ({ table, size: size[table], changedEntries: 0, invalidatedPages: 0, changedRowsAcrossPages: 0 }));
+    const targets = KEYLESS_MODEL_TABLES.map(table => ({ table, rowsReadPerRefresh: readKeylessRows(database.authority, table).length,
+      changedEntries: 0, invalidatedPages: 0, changedRowsAcrossPages: 0 }));
     let entries = 0, cursor = after, pages = 0;
     for (let page = database.changes.readChangePage(cursor); page.length > 0; page = database.changes.readChangePage(cursor)) {
       for (const target of targets) {
