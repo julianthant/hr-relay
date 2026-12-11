@@ -175,7 +175,10 @@ lookup child Retry remain separate.
 Lookup status filters admit a batch when one of its attempts matches and retain its canonical
 selected-day cohort. The well labels its population as people on this day: the wire does not claim
 complete cross-day session membership. Group status and end time derive from current member facts;
-a missing terminal end stays duration unknown. Selection and well expansion use stable session keys.
+a missing terminal end stays duration unknown. A finished batch with done and cancelled members
+shows Done and counts only completed members in its count chip, such as "1 of 2 done". A member
+with warnings still makes the finished batch count under "with warnings". Selection and well expansion
+use stable session keys.
 The focus toolbar adds no selection toggle. The batch footer keeps stable session identity and timing.
 Its single footer also uses `FooterActions` for the explicitly selected person's exact attempt and
 served revision. An accessible person/attempt name and tooltip identify the action scope. With no
