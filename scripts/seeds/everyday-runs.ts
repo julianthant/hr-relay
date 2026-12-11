@@ -15,9 +15,10 @@ export const demoPeople = [
   ["Synthetic Terry", "00000008", "terry.synthetic@example.test"],
   ["Synthetic Ivy", "00000009", "ivy.synthetic@example.test"],
   ["Synthetic Max", "00000010", "max.synthetic@example.test"],
+  ["Synthetic Quinn", "00000011", "quinn.synthetic@example.test"],
 ] as const;
 
-const personByState = ["succeeded", "waiting", "cancelled", "queued", "running", "cancelling", "needs-duo", "paused", "failed", "needs-review"];
+const personByState = ["succeeded", "waiting", "cancelled", "queued", "running", "cancelling", "needs-duo", "paused", "failed", "needs-review", "interrupted"];
 
 function demoPerson(state: string) {
   const [name, eid, email] = demoPeople[Math.max(0, personByState.indexOf(state))];
@@ -62,7 +63,7 @@ function observedBy(run: RunRecord, workflow: AnyWorkflowDescriptor, ended: Task
 
 export function demoPlan(plan: ReturnType<typeof planCopySeed>): ReturnType<typeof planCopySeed> {
   const runs = plan.runs.map(row => {
-    const person = demoPerson(row.state);
+    const person = demoPerson(row.run.lifecycle.state === "terminal" && row.run.lifecycle.outcome === "interrupted" ? "interrupted" : row.state);
     const values = demoValues(person);
     const title = person.name;
     const events = row.events.flatMap((event): SpanEventWire[] => {

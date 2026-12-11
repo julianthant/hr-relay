@@ -1,8 +1,8 @@
-// @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, it } from "vitest";
+import type { Root } from "react-dom/client";
+import { afterAll, afterEach, it } from "vitest";
+import { builtinEnvironments } from "vitest/runtime";
 import { WorkbookLibraryEntrySchema } from "../../../src/models/dashboard/workbook-library.js";
 import { SEARCH_PAUSE_MS, paletteSheets, readMoreSearch, readSearchSnapshot, searchResults, withQueueSubjects, useLibrarySheets, useSearchWiring, searchMessage, workspaceSearchQuery } from "../../../src/dashboard/state/search-wiring-adapter.js";
 import { CrossDateSearchPageSchema, type CrossDateSearchQueryInput } from "../../../src/models/dashboard/search.js";
@@ -12,9 +12,12 @@ import { zeroMatchSearchPage } from "../../support/helpers/dashboard/search-page
 import { WorkflowIdSchema } from "../../../src/rules/identity/ids.js";
 import type { NavbarData } from "../../../src/dashboard/surfaces/shell/search/navbar-view-model.js";
 
+const environment = await builtinEnvironments.jsdom.setup(globalThis, {});
+const { createRoot } = await import("react-dom/client");
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 let root: Root | undefined;
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); });
+afterAll(async () => environment.teardown(globalThis));
 const cursor = `sc1.e30.${"a".repeat(64)}`;
 function result(n: number) { return { runId: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`, traceId: "pl-120000-0099", workflowId: "person-lookup", partitionDay: "2026-08-03",
   registration: { state: "registered", label: "Person Lookup", code: "pl", categoryId: "people" }, state: "done", shape: "single", dryRun: true, priority: "bulk", systems: [],
@@ -50,7 +53,7 @@ it("shows the queue's display label for a raw run state", async () => {
   const states = ["parked-gate", "parked-write", "done", "failed", "queued", "interrupted"] as const;
   const labelled = CrossDateSearchPageSchema.parse({ ...zeroMatchSearchPage(), totalMatches: states.length, results: states.map((state, n) => ({ ...result(n), state })) });
   const snapshot = await readSearchSnapshot({ searchRuns: async () => labelled }, { q: "x" }, new AbortController().signal);
-  assert.deepEqual(searchResults(snapshot).map(row => row.state), ["Review", "Write parked", "Done", "Failed", "Queued", "Write parked"]);
+  assert.deepEqual(searchResults(snapshot).map(row => row.state), ["Review", "Write parked", "Done", "Failed", "Queued", "Interrupted"]);
 });
 const entry = (libraryId: string, name: string, version: number, updatedAt: string) => WorkbookLibraryEntrySchema.parse({
   libraryId, version, name, updatedAt, rowCount: 1,

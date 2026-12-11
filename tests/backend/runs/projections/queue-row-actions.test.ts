@@ -1,4 +1,3 @@
-
 import assert from "node:assert/strict";
 import { queueParentFixture } from "../../../support/helpers/dashboard/queue-parent-fixture.js";
 import { describe,it } from "vitest";
@@ -89,7 +88,6 @@ it("offers one failed-run Rerun through the dialog and keeps Delete", () => {
   assert.deepEqual(rerun.navigate, { kind: "rerun", expectedVersion: 7 });
 });
 
-/** The whole row, so the wire's own CAS/uniqueness refinement is the assertion. */
 function surfaceFor(status: Status, over: Partial<QueueRowActionFacts> = {}): unknown {
   const facts = factsFor(status, over);
   const terminal = ["done", "failed", "cancelled", "partial"].includes(status);
@@ -137,7 +135,6 @@ function surfaceFor(status: Status, over: Partial<QueueRowActionFacts> = {}): un
 }
 
 describe("queue-row action descriptors — the per-status set", () => {
-  // The explicit status table is an independent contract, not a derivation from the implementation.
   const EXPECTED: Readonly<Record<Status, readonly string[]>> = {
 
     queued: ["bump", "cancel", "rename"],
@@ -150,10 +147,10 @@ describe("queue-row action descriptors — the per-status set", () => {
     failed: ["rerun", "rename", "delete"],
     cancelled: ["rename", "delete"],
     partial: ["rerun", "rename", "delete"],
+    interrupted: ["rename", "delete"],
   };
 
   it("serves exactly the declared set for every queue status", () => {
-    // The sweep is only evidence if it covered the whole enum.
     assert.deepEqual(
       Object.keys(EXPECTED).sort(),
       [...QueueStatusSchema.options].sort(),
@@ -173,8 +170,6 @@ describe("queue-row action descriptors — the per-status set", () => {
     assert.deepEqual(placements("queued"), {
       bump: ["footer", "menu"],
       cancel: ["footer", "menu"],
-      // Menu-only in both states, and in the demo: the footer is the FREQUENT
-      // subset, and naming a run is something an operator does once.
       rename: ["menu"],
     });
     assert.deepEqual(placements("done"), {
@@ -216,7 +211,6 @@ describe("queue-row action descriptors — the per-status set", () => {
     assert.deepEqual(keysFor("running", { isChild: true }), ["cancel", "rename"]);
   });
 
-  /** The label states which act this is; the server knows whether a name exists. */
   it("names an unnamed run and renames a named one", () => {
     const labelFor = (named: boolean): string | undefined =>
       queueRowActions(STANDARD_WORKFLOW_ACTIONS, factsFor("done", { named }))
@@ -235,7 +229,7 @@ describe("queue-row action descriptors — the per-status set", () => {
   });
 
   it("serves delete on every terminal row and on no other, never for a delegated child", () => {
-    const TERMINAL: readonly Status[] = ["done", "failed", "cancelled", "partial"];
+    const TERMINAL: readonly Status[] = ["done", "failed", "cancelled", "partial", "interrupted"];
     for (const status of QueueStatusSchema.options) {
       const keys = keysFor(status);
       if (TERMINAL.includes(status)) {
@@ -243,8 +237,6 @@ describe("queue-row action descriptors — the per-status set", () => {
       } else {
         assert.ok(!keys.includes("delete"), `${status} is not terminal but served delete`);
       }
-      // Neither shape of delegated child may draw it: the kernel takes the
-      // whole tree from its anchor, leaves-first.
       assert.ok(
         !keysFor(status, { isChild: true }).includes("delete"),
         `${status}/child served delete, which executeDelete refuses by name`,
@@ -276,7 +268,6 @@ describe("queue-row action descriptors — the per-status set", () => {
     assert.equal(group.confirm?.body, undefined);
   });
 
-  /** The demo's group row: one key `FooterActions` titles with the blast radius. */
   it("names the cancel of an operation `cancel-tree` and counts its members", () => {
     const [cancel] = queueRowActions(
       STANDARD_WORKFLOW_ACTIONS,
@@ -311,7 +302,6 @@ describe("queue-row action descriptors — the per-status set", () => {
     assert.deepEqual(queueRowActions(undefined, factsFor("queued")), []);
   });
 
-  /** Ref dashboard-surfaces's closed condition rules narrow a policy; they never widen it. */
   it("honours a descriptor condition that narrows an enabled action", () => {
     const policy = WorkflowActionPolicySchema.parse({
       enabled: ["retry", "cancel", "bump", "rename"],
@@ -347,8 +337,6 @@ describe("queue-row action descriptors — the CAS binding", () => {
           } else { assert.ok(action.kind === "command"); assert.equal(action.expectedVersion, revision, `${status}/${action.key}`); }
         }
       }
-      // And the wire itself refuses any other binding — the surface below is
-      // built by the SAME projection call the projector makes.
       assert.doesNotThrow(() => surfaceFor(status));
     }
   });

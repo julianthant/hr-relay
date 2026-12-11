@@ -36,7 +36,7 @@ function* browseSelection(selection: ActivityPopulationSelection, input: unknown
     workflowAvailable = true;
     const included = browse.metric === "completed" ? row.status === "done" : browse.metric === "failed" ? row.status === "failed"
       : browse.metric === "timed" ? row.status === "done" && row.parentRunId === null && row.durationMs !== null
-        : ["queued", "running", "cancelling", "blocked", "awaiting-approval"].includes(row.status);
+        : ["queued", "running", "cancelling", "blocked", "awaiting-approval", "interrupted"].includes(row.status);
     if (!included) continue;
     total++;
     const text = `${row.title} ${row.runId}`.toLocaleLowerCase("en");

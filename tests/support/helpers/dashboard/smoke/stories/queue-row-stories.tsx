@@ -1,4 +1,3 @@
-/** Queue row stories: one per run status and per outcome tone the row can render, plus group and member rows. */
 import type { z } from "zod";
 import type { QueueBusinessOutcome, QueueStatusSchema, QueueSurfaceWireSchema } from "../../../../../../src/models/dashboard/projection.js";
 import { QueuePanel } from "../../../../../../src/dashboard/surfaces/queue/queue.js";
@@ -15,7 +14,6 @@ type OutcomeTone = QueueBusinessOutcome["tone"];
 const NO_WELLS: ReadonlySet<string> = new Set();
 const select = () => undefined;
 
-/** The queue column as the dashboard lays it out, beside an empty logs column. */
 function QueueStory({ surfaces, selectedRunId }: { surfaces: readonly QueueSurfaceWire[]; selectedRunId?: string }) {
   const outcomes = new Map(surfaces.flatMap(surface => surface.outcome === undefined ? [] : [[String(surface.runId), surface.outcome] as const]));
   return <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
@@ -41,6 +39,7 @@ const STATUS = {
   failed: row("A failed run", queueStoryRow("failed", 7)),
   cancelled: row("A cancelled run", queueStoryRow("cancelled", 8, { cancelledBy: "operator" })),
   partial: row("A run finished with warnings", queueStoryRow("partial", 9)),
+  interrupted: row("A run stopped from outside Relay", queueStoryRow("interrupted", 10)),
 } satisfies Record<QueueStatus, Story>;
 
 const OUTCOME = {
