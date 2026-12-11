@@ -69,7 +69,7 @@ if (isDirectExecution(import.meta.url)) {
   if (seed === undefined || directory === undefined) throw new Error("scenario probe requires a scenario and directory");
   await seed(name, directory, now);
   const marker = readFileSync(join(directory, PREVIEW_FOLDER_MARKERS.store), "utf8");
-  const { rows, workbooks, messages, notices, environment } = await readDashboard(directory);
+  const { rows, workbooks, messages, notices, environment, search } = await readDashboard(directory);
   process.stdout.write(`scenario-result ${JSON.stringify({
     rows: rows.map(({ runId, workflowId, status, displayName }) => ({ runId, workflowId, status, displayName })),
     workbooks: workbooks.map(book => book.name),

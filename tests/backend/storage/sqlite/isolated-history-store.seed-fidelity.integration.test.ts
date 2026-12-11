@@ -37,7 +37,7 @@ function edited(seed: CopyHistorySeed, edit: (row: SeedRun) => SeedRun): CopyHis
 function checkpointSeed(seed: CopyHistorySeed, mode: "owned" | "foreign" | "malformed"): CopyHistorySeed {
   return { fromDay: seed.fromDay, build(existing) {
     const plan = seed.build(existing);
-    const index = plan.runs.findIndex(row => row.workflow.id === "person-lookup" && row.run.claimGeneration > 0);
+    const index = plan.runs.findIndex(row => row.run.envelope.workflow === "person-lookup" && row.run.claimGeneration > 0);
     const host = plan.runs[index];
     if (host === undefined) throw new Error("checkpoint host missing");
     const owned = {
@@ -88,7 +88,7 @@ it("indexes Morgan, stores real headless write-free runs, and refuses the other 
     expect(page.totalMatches).toBeGreaterThan(0);
     expect(page.rows.every(row => row.record.envelope.workflow === "person-lookup" && row.record.envelope.dryRun === false
       && row.record.envelope.browserMode === "headless" && row.metadata.subject.state === "available" && row.metadata.subject.value.includes("Morgan"))).toBe(true);
-    const realSeparations = edited(history, row => row.workflow.id === "separations" && row.write === undefined
+    const realSeparations = edited(history, row => row.run.envelope.workflow === "separations" && row.write === undefined
       ? { ...row, run: RunRecordSchema.parse({ ...row.run, envelope: { ...row.run.envelope, dryRun: false } }) } : row);
     expect(() => writeSeed(local, fixture.stateRoot, binding, "real-separations", realSeparations)).toThrow("copy-seed-run-invalid");
     expect(() => writeSeed(local, fixture.stateRoot, binding, "bare-name", edited(history, row => row.run.displayName === "Synthetic Morgan"

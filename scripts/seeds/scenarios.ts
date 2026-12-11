@@ -10,8 +10,9 @@ import { statDirectory, withOperationProof } from "../../src/backend/storage/con
 import { seedPreviewHistory } from "../../src/backend/storage/maintenance/isolated-history-import.js";
 import { hasUnprovedSourceClosure } from "../../src/backend/storage/source-closure.js";
 import { systemIdFactory } from "../../src/rules/identity/identifiers.js";
-import { LOCAL_OPERATOR_ACTOR_ID } from "../../src/rules/identity/ids.js";
+import { LOCAL_OPERATOR_ACTOR_ID, RunIdSchema } from "../../src/rules/identity/ids.js";
 import { capturedInstantClock, systemClock } from "../../src/rules/time/clock.js";
+import type { RunExistence } from "../../src/models/config/authority.js";
 import { sha256Hex } from "../../src/rules/validation/sha256.js";
 import type { SeedScenario } from "../../src/models/dashboard/environment.js";
 import { isDirectExecution } from "../test/scope-files.js";
@@ -49,9 +50,10 @@ function needsYouHistory(now: Date, profileId: string): ReturnType<typeof everyd
 function seedLiveNotifications(database: Parameters<Populate>[0], { now, profileId }: Readonly<{ now: Date; profileId: string }>,
   kinds: readonly string[] = ["gate-opened", "run-failed", "write-parked", "verified-done"]): void {
   const { runs } = everydayHistory(now, profileId).build([]);
-  const runReader = { read: (runId: string) => {
-    const found = runs.find(row => row.run.envelope.runId === runId);
-    return found === undefined ? { state: "absent" as const, runId } : { state: "present" as const, disposition: "live" as const, run: found.run };
+  const runReader = { read(runId: string): RunExistence {
+    const id = RunIdSchema.parse(runId);
+    const found = runs.find(row => row.run.envelope.runId === id);
+    return found === undefined ? { state: "absent", runId: id } : { state: "present", disposition: "live", run: found.run };
   } };
   const inbox = createNotificationInbox({ authority: database, actorId: LOCAL_OPERATOR_ACTOR_ID, runReader,
     ids: systemIdFactory, clock: capturedInstantClock(now.toISOString()) });
