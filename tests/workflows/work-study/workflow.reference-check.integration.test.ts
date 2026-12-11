@@ -16,7 +16,6 @@ afterEach(world.cleanup);
 const { descriptor } = compileWorkflow(workStudyWorkflow);
 const REFERENCE_GATE = "reference-field-review-paypath-position";
 const INPUT = { emplId: "10000001", effectiveDate: "08/03/2026" };
-/** A name no fixture's PayPath read carries, so finding it anywhere in the run proves a row value leaked. */
 const ROW_ONLY_NAME = "Zebedee Quillfeather";
 const read = UcpathPayPathReadSchema.parse({
   pageStateId: "ucpath.paypath.position-data-ready", observedAt: "2026-08-01T12:00:00.000Z", emplId: "10000001", displayedName: "Lee, Jordan",
@@ -76,7 +75,12 @@ describe("Work-Study reference spreadsheet check", () => {
     const decision = f.card(started);
     assert.equal(decision.type, "review-before-write");
     assert.deepEqual(decision.options.map(option => [option.id, option.label, option.send.via]), [["continue", "Continue anyway", "gate-arm"], ["cancel-run", "Cancel run", "row-action"]]);
-    assert.equal(decision.context, `Hires, row 2 · Legal name: spreadsheet “${ROW_ONLY_NAME}”, workflow “Lee, Jordan”`);
+    const { title, context, strip } = decision;
+    assert.deepEqual(
+      { title, context, strip },
+      { title: "Legal name differs from the spreadsheet", context: "Fall roster › Hires, row 2",
+        strip: { label: "Legal name", value: "Lee, Jordan", outcome: `Spreadsheet: ${ROW_ONLY_NAME}` } },
+    );
     assert.equal(JSON.stringify(f.events(started)).includes(ROW_ONLY_NAME), false);
 
     assert.equal(f.cancel(started).state, "applied");
@@ -117,7 +121,6 @@ describe("Work-Study reference spreadsheet check", () => {
   });
 
   it("keeps the answer across a restart; a Retry is a new run that asks again, and the person is filed once", async () => {
-    /** PayPath drops the pool on the first staging only, so the run fails after the answer and its Retry can file. */
     const dropped: { positionPool?: string } = { positionPool: "" };
     const f = await fixture({ stagedValues: dropped }), started = f.start(INPUT, [f.renamed()]);
     assert.equal((await f.execute(started)).lifecycle.state, "parked-gate");

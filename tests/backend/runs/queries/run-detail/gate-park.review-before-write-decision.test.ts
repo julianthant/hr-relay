@@ -51,6 +51,15 @@ it.each([
   ]);
 });
 
+it("refuses a stored workbook source with no retained name", () => {
+  const gateId = "reference-field-review-crm-source";
+  const { descriptor } = onboardingModule;
+  const run = runRecordOf({ seed: 1, workflow: descriptor.id, descriptor, claimGeneration: 1, version: 3,
+    lifecycle: { state: "parked-gate", gateId, resumeAt: gateId, parkedAt: "2026-11-24T20:00:00.000Z" } });
+  const mismatch = { ...dateMismatch, source: `${"a".repeat(64)}/sheet` };
+  assert.throws(() => readGate(run, descriptor, [mismatch]), { name: "WorkbookLibraryError", code: "WORKBOOK_NOT_FOUND" });
+});
+
 it("withholds bound values in both the spreadsheet location and value strip", () => {
   const referenceGate = descriptorRuntimeNodes(personLookupDescriptor).find(node =>
     node.kind === "gate" && referenceComparisonForGate(node.id) !== undefined);

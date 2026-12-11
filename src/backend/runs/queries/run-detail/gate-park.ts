@@ -4,7 +4,7 @@ import { isFailedReadBack } from "../../../../rules/write-safety/write-authority
 import { evaluateWriteResolutionBinding } from "../../../runtime/writes/write-resolution-binding.js";
 import { acceptsRecheckTransactionId } from "../../../../rules/write-safety/parked-resolution.js";
 import { retainedUcpathFindings } from "./ucpath-findings.js";
-import { LogIdentityRefusedError } from "../../commands/refusals.js";
+import { LogIdentityRefusedError, SectionUnavailableError } from "../../commands/refusals.js";
 import type { IdentityGateAnswerResolution } from "../../commands/operator-command-ingress.js";
 import { ParkedWriteCheckTargetSchema, type CommandRequest, type GateArmAnswerRequest, type IdentityGateAnswerRequest, type ParkedWriteCheckTarget } from "../../../../rules/commands/commands.js";
 import { parseCommand } from "../../../../rules/commands/parse-command.js";
@@ -29,12 +29,8 @@ import { OnboardingInput } from "../../../../models/workflows/onboarding/input.j
 import { hireReviewChoices, type HireReviewChoices } from "../../../../rules/onboarding/match-hire-subject.js";
 import { MatchIdentityOutputSchema } from "../../../../models/workflows/separations/match-identity.js";
 import type { IdentityEvidencePacket } from "../../../../rules/separations/identity-evidence.js";
-import {
-  IdentityGateDetailWireSchema,
-  ParkedWriteDetailWireSchema,
-  RunDetailSectionResponseSchema,
-  type RunDetailSectionResponse,
-} from "../../../../models/dashboard/run-detail.js";
+import { IdentityGateDetailWireSchema, ParkedWriteDetailWireSchema, RunDetailSectionResponseSchema,
+  type RunDetailSectionResponse } from "../../../../models/dashboard/run-detail.js";
 import type { WriteBindingProof, WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import type { GateResultRecord } from "../../../../models/workflow/gates.js";
 import { evidenceLeaves } from "../../../../models/trust/evidence-classification.js";
@@ -43,7 +39,6 @@ import type { RunRecord } from "../../../../models/run/record.js";
 import type { RunFoldRecord } from "../../projections/run-queue-projection.js";
 import { deterministicUuid } from "../../lifecycle/support.js";
 import { directIdentifierDisplay, idempotencyKeyDigestReference, maskedEid } from "../../../../rules/redaction/redaction.js";
-import { SectionUnavailableError } from "../../commands/refusals.js";
 import type { RunDetailQueryDeps } from "../run-detail-types.js";
 import { correctionStartRequest } from "./receipts-failures.js";
 import { requireTrustRun } from "../../trust/run-reader.js";
@@ -62,6 +57,13 @@ import { projectDecision, rowActionOption, type ServedOption } from "../../decis
 import { decisionAnswerer, type DecisionAnswerer } from "../../decisions/decision-answer.js";
 import { hasProtectedWorkbookReference } from "../../start/protected-input.js";
 import { runCanaryValueTest } from "../../projections/served-run-projection.js";
+import { references } from "../../workbook-references.js";
+import { parseCurrentRunWorkbookReference } from "../../../../models/dashboard/workbooks.js";
+import { historicalWorkbookSelection } from "../../../../models/dashboard/workbooks-historical.js";
+import { currentWorkbookAtRevision } from "../../../workbooks/workbook-library-service.js";
+import { WorkbookLibraryError } from "../../../workbooks/workbook-library-error.js";
+
+const absentGate = (reason: string) => ({ state: "absent", reason });
 
 function settledGateWire(
   runId: string,
@@ -71,53 +73,34 @@ function settledGateWire(
   answer: DecisionAnswerer | undefined,
 ): unknown {
   if (stored === undefined) {
-    return folded === undefined
-      ? { state: "absent", reason: "this run declares no operator gate" }
-      : {
-        state: "absent",
-        reason: `this run's span stream recorded gate ${folded.gate} resolved at ${folded.resolvedAt}, `
-          + "and authority holds no gate result row for it — the decision cannot be attributed to anyone",
-    };
+    return absentGate(folded === undefined ? "this run declares no operator gate"
+      : `this run's span stream recorded gate ${folded.gate} resolved at ${folded.resolvedAt}, `
+        + "and authority holds no gate result row for it — the decision cannot be attributed to anyone");
   }
   if ("source" in stored) {
-    return {
-      state: "absent",
-      reason: `gate ${stored.gateId} was settled by ${stored.source.kind} source `
-        + `${stored.source.sourceId} event ${stored.source.eventId} at ${stored.resolvedAt}; `
-        + "this is a source result, not a human decision, so the operator verdict is absent",
-    };
+    return absentGate(`gate ${stored.gateId} was settled by ${stored.source.kind} source `
+      + `${stored.source.sourceId} event ${stored.source.eventId} at ${stored.resolvedAt}; `
+      + "this is a source result, not a human decision, so the operator verdict is absent");
   }
   const gateId = String(stored.gateId);
   const declaration = findGateDecision(workflowId, gateId);
   if (declaration === undefined) {
-    return {
-      state: "absent",
-      reason: `gate ${gateId} of ${workflowId} has no declared decision in `
-        + "src/domain/trust/gate-decisions.ts, so this build cannot say what its stored answer means",
-    };
+    return absentGate(`gate ${gateId} of ${workflowId} has no declared decision in `
+      + "src/domain/trust/gate-decisions.ts, so this build cannot say what its stored answer means");
   }
   const leaves = evidenceLeaves(stored.result.value);
   const decided = leaves.find((leaf) => leaf.path === declaration.decisionPath);
   if (decided === undefined) {
-    return {
-      state: "absent",
-      reason: `gate ${gateId} stored no leaf at its declared decision path "${declaration.decisionPath}" `
-        + `(it stored: ${leaves.map((leaf) => leaf.path).join(", ")})`,
-    };
+    return absentGate(`gate ${gateId} stored no leaf at its declared decision path "${declaration.decisionPath}" `
+      + `(it stored: ${leaves.map((leaf) => leaf.path).join(", ")})`);
   }
   const arm = declaration.arms.find((candidate) => candidate.value === decided.value);
   if (arm === undefined) {
-    return {
-      state: "absent",
-      reason: `gate ${gateId} stored ${JSON.stringify(decided.value)} at "${declaration.decisionPath}" and no `
-        + `declared arm matches it (declared: ${declaration.arms.map((candidate) => candidate.value).join(", ")})`,
-    };
+    return absentGate(`gate ${gateId} stored ${JSON.stringify(decided.value)} at "${declaration.decisionPath}" and no `
+      + `declared arm matches it (declared: ${declaration.arms.map((candidate) => candidate.value).join(", ")})`);
   }
   if (arm.outcome !== "approved" && arm.outcome !== "rejected") {
-    return {
-      state: "absent",
-      reason: `gate ${gateId} resolved as ${arm.outcome}, which is not an approve/reject verdict`,
-    };
+    return absentGate(`gate ${gateId} resolved as ${arm.outcome}, which is not an approve/reject verdict`);
   }
   return {
     state: "resolved",
@@ -141,8 +124,10 @@ function reviewBeforeWriteDecision(deps: RunDetailQueryDeps, authority: RunRecor
     const show = (value: string) => privateValue(value) ? "Protected value" : value;
     if (check === undefined) return undefined;
     const mismatch = check.mismatches[0];
-    if (mismatch !== undefined) return referenceReviewDecision(deps, authority, arms,
-      { gateId, ...referenceMismatchDetail(mismatch, check.mismatches.length, show) });
+    if (mismatch !== undefined) {
+      const source = referenceWorkbookName(deps, authority, mismatch.source);
+      return referenceReviewDecision(deps, authority, arms, { gateId, ...referenceMismatchDetail({ ...mismatch, source }, check.mismatches.length, show) });
+    }
     const lines = (check.missingRows ?? []).map(sheet => `Not in ${show(sheet)}`);
     if (check.missingKey !== undefined) {
       lines.push(`${spreadsheetField(check.missingKey).label} is unavailable. The selected worksheets could not be checked.`);
@@ -168,6 +153,20 @@ function referenceMismatchDetail(mismatch: ReferenceMismatch, count: number, sho
     context: `${show(mismatch.source)} › ${show(mismatch.sheet)}, row ${String(mismatch.row)}`,
     strip: { label, value: show(mismatch.actual), outcome: `Spreadsheet: ${show(mismatch.expected) || "Blank"}` },
   };
+}
+
+function referenceWorkbookName(deps: RunDetailQueryDeps, run: RunRecord, source: string): string {
+  if (!/^[0-9a-f]{64}\//u.test(source)) return source;
+  const binding = references(run).find(({ digest, value }) =>
+    value.snapshot.worksheets.some(({ sheetId }) => source === `${digest}/${sheetId}`));
+  const workbooks = deps.canonical?.database.authority.workbooks;
+  if (binding === undefined || workbooks === undefined) throw new WorkbookLibraryError("WORKBOOK_NOT_FOUND");
+  const { libraryId, version } = binding.value.snapshot;
+  if (parseCurrentRunWorkbookReference(binding.bound) !== undefined) return currentWorkbookAtRevision(workbooks, libraryId, version).workbook.name;
+  const versionId = historicalWorkbookSelection(binding.bound);
+  const name = versionId === undefined ? undefined : workbooks.runVersion(libraryId, versionId)?.workbook.name;
+  if (name === undefined) throw new WorkbookLibraryError("WORKBOOK_NOT_FOUND");
+  return name;
 }
 
 function referenceReviewDecision(deps: RunDetailQueryDeps, authority: RunRecord, arms: readonly Readonly<{ value: string; label: string; hint?: string }>[],
