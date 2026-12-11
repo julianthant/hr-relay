@@ -108,11 +108,14 @@ function workerEffectRefusal(request: WorkerBrowserCommand, error: unknown): Com
   return { result: CommandResultSchema.parse({ state: "rejected", commandId: request.commandId, code: "invalid-state", message }), versionChanges: [], affectedDependencyIds: [] };
 }
 
-async function canStartPlannedWorkers(pool: WorkerPoolRuntimeSeam, request: WorkerBrowserCommand): Promise<boolean> {
-  try { await pool.admit(request.commandId, { preflight: true }); return true; }
-  catch (error) {
-    if (workerEffectRefusal(request, error) === undefined) throw error;
-    return false;
+async function plannedWorkerStartRefusal(pool: WorkerPoolRuntimeSeam, request: WorkerBrowserCommand): Promise<CommandApplication | undefined> {
+  try {
+    await pool.admit(request.commandId, { preflight: true });
+    return undefined;
+  } catch (error) {
+    const refusal = workerEffectRefusal(request, error);
+    if (refusal === undefined) throw error;
+    return refusal;
   }
 }
 
@@ -182,7 +185,7 @@ export async function executeWorkerPoolCommand(
         }
       });
       if (planOnly) return result;
-      if (addingWorkers || await canStartPlannedWorkers(pool, request)) await Promise.allSettled(members.map(member => pool.ensure(member)));
+      if (addingWorkers || await plannedWorkerStartRefusal(pool, request) === undefined) await Promise.allSettled(members.map(member => pool.ensure(member)));
       return result;
     }
     case "spawn-worker": {

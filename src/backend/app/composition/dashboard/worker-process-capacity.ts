@@ -6,10 +6,10 @@ import { workerPoolMember } from "../../../../models/run/worker-slot.js";
 import { PlannedWorkerCountSchema } from "../../../../rules/commands/commands.js";
 import { PreflightAdmissionRefusal } from "../../../../rules/preflight/preflight-admission.js";
 import type { WorkerPoolRuntimeSeam } from "../../../runs/commands/worker-pool-commands.js";
+import { recordWorkerLaunchTimeout } from "../../../runtime/workers/worker-admission-refusal.js";
 import { WorkerPoolError, WorkerSetupRefusedError, type WorkerMemberView, type WorkerPool } from "../../../runtime/workers/worker-pool.js";
 import { isSignInHoldCode } from "../../../runtime/workers/worker-sign-in-hold.js";
 import { cancelSignInHeldRuns, type SignInHoldCancellationInput } from "../../../runs/lifecycle/sign-in-hold-cancellation.js";
-import { createNoteTimelineWriter } from "../../../storage/events/note-timeline-writer.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { authenticateDescendantHome } from "../../../storage/sqlite/delegation-authority.js";
 import type { WorkerPoolCompositionInput } from "./worker-process.js";
@@ -120,16 +120,9 @@ function setupRefusal(input: DemandInput, workflowId: string): WorkerSetupRefusa
 async function prepareColdCapacity(input: DemandInput, workflowId: string): Promise<void> {
   try { await input.preflight(); }
   catch (error) {
-    if (!(error instanceof WorkerLaunchTimeoutRefusal) || running(input, workflowId)) throw error;
-    const notes = createNoteTimelineWriter({ clock: input.clock, repository: input.database.authority.timelineEvents });
-    const failures: unknown[] = [];
-    for (const run of runnableRuns(input, workflowId)) {
-      const { runId, workflow, attempt, traceId } = run.envelope;
-      try {
-        notes.emitRunLog({ workflow, address: { runId, attempt, traceId, spanPath: traceId }, level: "warn", message: error.message }, run);
-      } catch (publicationError) { failures.push(publicationError); }
+    if (error instanceof WorkerLaunchTimeoutRefusal && !running(input, workflowId)) {
+      recordWorkerLaunchTimeout(input, runnableRuns(input, workflowId), error);
     }
-    if (failures.length > 0) throw new AggregateError([error, ...failures], error.message, { cause: error });
     throw error;
   }
 }
