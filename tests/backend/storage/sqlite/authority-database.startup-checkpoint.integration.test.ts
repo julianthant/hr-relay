@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash, createHmac } from "node:crypto";
-import { appendFileSync, copyFileSync, existsSync, readFileSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
@@ -157,6 +158,47 @@ it("fully inspects a byte-identical replacement file", async () => {
   expect(scansRuns(f.reopen)).toBe(true);
 });
 
+function replaceWithIdenticalBytes(f: Awaited<ReturnType<typeof store>>) {
+  f.edit("PRAGMA wal_checkpoint(TRUNCATE)");
+  copyFileSync(f.profile.path, f.profile.path + ".copy");
+  renameSync(f.profile.path + ".copy", f.profile.path);
+}
+
+it.each([
+  ["a schema cookie change", (f: Awaited<ReturnType<typeof store>>) => f.edit("CREATE TABLE transient_scope(id); DROP TABLE transient_scope")],
+  ["a byte-identical replacement", replaceWithIdenticalBytes],
+])("publishes no closing checkpoint after %s while the owner is open", async (_reason, change) => {
+  const f = await store();
+  f.reopen();
+  expect(scansRuns(f.reopen)).toBe(false);
+  const writer = f.open();
+  try { change(f); } finally { writer.close(); }
+  expect(scansRuns(f.reopen)).toBe(true);
+});
+
+it("publishes no closing checkpoint when the file is replaced between capture and publication", async () => {
+  const f = await store();
+  f.reopen();
+  expect(scansRuns(f.reopen)).toBe(false);
+  const writer = f.open();
+  const source = realpathSync(f.profile.path);
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- the spy calls the original close with the database receiver.
+  const close = DatabaseSync.prototype.close;
+  let replaced = false;
+  const closing = vi.spyOn(DatabaseSync.prototype, "close").mockImplementation(function closeAfterReplacement(this: DatabaseSync) {
+    const location = this.isOpen ? this.location() : null;
+    if (!replaced && location !== null && realpathSync(location) === source) {
+      replaced = true;
+      replaceWithIdenticalBytes(f);
+    }
+    close.call(this);
+  });
+  writer.close();
+  closing.mockRestore();
+  expect(replaced).toBe(true);
+  expect(scansRuns(f.reopen)).toBe(true);
+});
+
 it("requires full inspection while the previous writer has not proved close", async () => {
   const f = await store();
   f.reopen();
@@ -249,9 +291,12 @@ it.each(["first", "second"] as const)("carries the registered startup inspection
         expect(scansRuns(() => {
           using db = AuthorityDatabase.open(profile, { path: f.profile.path, busyTimeoutMs: 250, migrationOwner: "startup-resume" });
           if (verifyRows) {
-            const image = db.backup.serializeCommittedImage();
-            expect(image?.startupProof).toBeDefined();
-            expect(image?.startupRows).toBeDefined();
+            const directory = mkdtempSync(join(tmpdir(), "owner-image-"));
+            try {
+              const image = db.backup.writeCommittedImage(join(directory, "image.db"));
+              expect(image?.startupProof).toBeDefined();
+              expect(image?.startupRows).toBeDefined();
+            } finally { rmSync(directory, { recursive: true, force: true }); }
           }
         })).toBe(false);
         expect(scansRuns(() => AuthorityDatabase.stopped.inspectExistingReadOnly(profile, f.profile.path))).toBe(true);
@@ -422,11 +467,12 @@ it.each(["", "-wal"])("digests every byte of the physical file with suffix '%s'"
   writeFileSync(path, main, { mode: 0o600 });
   writeFileSync(path + "-wal", wal, { mode: 0o600 });
   const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
-  expect(readStartupFile(path)).toMatchObject({ state: "observed", file: { main: hash(main), wal: hash(wal) } });
+  const headerFree = (bytes: Buffer) => hash(Buffer.from(bytes).fill(0, 24, 28).fill(0, 40, 44).fill(0, 92, 100));
+  expect(readStartupFile(path)).toMatchObject({ state: "observed", file: { main: headerFree(main), wal: hash(wal) } });
   const bytes = suffix === "" ? main : wal;
   bytes[bytes.length - 1] ^= 1;
   writeFileSync(path + suffix, bytes);
-  expect(readStartupFile(path)).toMatchObject({ state: "observed", file: { main: hash(main), wal: hash(wal) } });
+  expect(readStartupFile(path)).toMatchObject({ state: "observed", file: { main: headerFree(main), wal: hash(wal) } });
 });
 
 it("accepts the committed SQLite WAL and rejects a damaged frame or index on a private copy", async () => {

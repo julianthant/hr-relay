@@ -7,7 +7,7 @@ import type { RuntimeAdmission } from "../admission/admission.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { outermostOperationProof, withOperationProof } from "../configuration/credential-safe-file.js";
-import { existsSync, statSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync, type BigIntStats } from "node:fs";
+import { existsSync, statSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync, type BigIntStats } from "node:fs";
 import { copyAuthorityFiles, copyAuthorityFilesSync, type AuthorityFileCopyResult } from "./readonly-authority-copy.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { fileStatus, sameDirectory, type DirectoryIdentity } from "../file-identity.js";
@@ -22,8 +22,8 @@ export function isAuthoritySourceChanged(error: unknown): boolean {
   return error instanceof AuthoritySourceChangedError || error instanceof Error && error.cause !== undefined && isAuthoritySourceChanged(error.cause);
 }
 
-function identity(stats: BigIntStats, includeTimes = true): string {
-  return [stats.dev, stats.ino, stats.mode, stats.size, ...(includeTimes ? [stats.mtimeNs, stats.ctimeNs] : [])].join(":");
+function identity(stats: BigIntStats | undefined, includeTimes = true): string {
+  return stats === undefined ? "absent" : [stats.dev, stats.ino, stats.mode, stats.size, ...(includeTimes ? [stats.mtimeNs, stats.ctimeNs] : [])].join(":");
 }
 
 function inspect(path: string): BigIntStats | undefined {
@@ -37,7 +37,7 @@ function inspect(path: string): BigIntStats | undefined {
   }
 }
 
-export interface AuthorityImageOwner { serializeCommittedImage(): { readonly identity: DirectoryIdentity; readonly image: Uint8Array; readonly startupProof?: StartupInspectionProof; readonly startupRows?: ReadinessRows } | undefined }
+export interface AuthorityImageOwner { writeCommittedImage(destination: string, companions?: readonly BigIntStats[]): { readonly identity: DirectoryIdentity; readonly startupProof?: StartupInspectionProof; readonly startupRows?: ReadinessRows } | undefined }
 type SnapshotMarkers = Readonly<{ files: string; authority: string; copiedBytes: bigint }>;
 type ReadonlySnapshot = Readonly<{ path: string; assertUnchanged: () => void; dispose: () => void; pointInTime?: true; markers?: SnapshotMarkers; startupProof?: StartupInspectionProof; startupRows?: ReadinessRows }>;
 type ReadonlyAuthorityImage = Readonly<{ path: string; marker: string; copy: SnapshotMarkers }>;
@@ -119,10 +119,7 @@ function releaseObservation({ view, snapshot }: ActiveObservation): void {
 }
 
 function snapshotMarker(sourcePath: string): string {
-  return ["", "-wal", "-shm", "-journal"].map(suffix => {
-    const stats = inspect(`${sourcePath}${suffix}`);
-    return stats === undefined ? "absent" : identity(stats);
-  }).join("|");
+  return ["", "-wal", "-shm", "-journal"].map(suffix => identity(inspect(`${sourcePath}${suffix}`))).join("|");
 }
 
 export function createReadonlyAuthoritySnapshot(sourcePath: string): ReadonlySnapshot {
@@ -130,12 +127,11 @@ export function createReadonlyAuthoritySnapshot(sourcePath: string): ReadonlySna
   if (owned !== undefined) return owned;
   const scope = activeObservation.getStore();
   if (scope?.owner !== undefined && existsSync(sourcePath) && realpathSync(sourcePath) === scope.statePath) {
-    scope.snapshot ??= copyReadonlyAuthoritySnapshot(sourcePath, scope.owner);
+    const owner = scope.owner; scope.owner = undefined; scope.snapshot ??= copyReadonlyAuthoritySnapshot(sourcePath, owner);
     if (scope.snapshot !== undefined) {
-      scope.snapshot.assertUnchanged();
+      scope.owner = owner; scope.snapshot.assertUnchanged();
       return scope.view ??= Object.freeze({ path: scope.snapshot.path, assertUnchanged: scope.snapshot.assertUnchanged, dispose() {}, pointInTime: true, startupProof: scope.snapshot.startupProof, startupRows: scope.snapshot.startupRows });
     }
-    scope.owner = undefined;
   }
   const marker = snapshotMarker(sourcePath);
   const reuse = reusableSnapshots.getStore();
@@ -213,6 +209,10 @@ function snapshotSources(sourcePath: string) {
   return sources;
 }
 
+function ownerSourceChanged(suffix: string, initial: BigIntStats | undefined, current: BigIntStats | undefined): boolean {
+  return suffix === "-journal" ? (current?.size ?? 0n) > 0n : current?.dev !== initial?.dev || current?.ino !== initial?.ino;
+}
+
 function prepareSnapshot(sourcePath: string) {
   const sources = snapshotSources(sourcePath);
   const directory = process.platform === "win32"
@@ -236,33 +236,28 @@ function prepareSnapshot(sourcePath: string) {
     if (disposed) throw new Error("authority-readonly-snapshot-closed");
     if (ownerImage !== undefined) {
       if (!existsSync(sourcePath) || !sameDirectory(fileIdentity(), ownerImage)) throw new AuthoritySourceChangedError();
-      for (const suffix of ["", "-wal", "-shm", "-journal"]) {
-        const file = inspect(`${sourcePath}${suffix}`);
-        if (suffix === "-journal" && file !== undefined && file.size > 0n) throw new AuthoritySourceChangedError();
+      for (const { path, suffix, stats } of sources) {
+        if (ownerSourceChanged(suffix, stats, inspect(path))) throw new AuthoritySourceChangedError();
       }
       return;
     }
-    for (const source of sources) {
-      const current = inspect(source.path);
-      if ((current === undefined) !== (source.stats === undefined)
-        || current !== undefined && source.stats !== undefined && identity(current) !== identity(source.stats)) {
-        throw new AuthoritySourceChangedError();
-      }
+    for (const { path, stats } of sources) {
+      if (identity(inspect(path)) !== identity(stats)) throw new AuthoritySourceChangedError();
     }
   };
   const snapshot = Object.freeze({ path, assertUnchanged, dispose });
   return { snapshot, sources, fileIdentity, holdOwnerImage: (identity: DirectoryIdentity) => { ownerImage = identity; } };
 }
 
-function captureOwnerImage({ snapshot, fileIdentity, holdOwnerImage }: ReturnType<typeof prepareSnapshot>, owner: AuthorityImageOwner) {
+function captureOwnerImage({ snapshot, sources, fileIdentity, holdOwnerImage }: ReturnType<typeof prepareSnapshot>, owner: AuthorityImageOwner) {
   const { path } = snapshot;
-  let image: ReturnType<AuthorityImageOwner["serializeCommittedImage"]>;
+  let image: ReturnType<AuthorityImageOwner["writeCommittedImage"]>;
   try {
     const before = fileIdentity();
-    image = owner.serializeCommittedImage();
+    const companions = sources.filter(({ suffix }) => suffix === "-wal" || suffix === "-shm").flatMap(({ stats }) => stats === undefined ? [] : [stats]);
+    image = owner.writeCommittedImage(path, companions);
     if (image !== undefined && !(sameDirectory(before, image.identity) && sameDirectory(fileIdentity(), image.identity))) image = undefined;
-    if (image !== undefined) writeFileSync(path, image.image, { flag: "wx", mode: 0o600 });
-  } catch (error) { throw new Error("authority-readonly-snapshot-copy-failed", { cause: error }); }
+  } catch (error) { throw new Error("authority-readonly-owner-image-failed", { cause: error }); }
   if (image === undefined) { snapshot.dispose(); return undefined; }
   holdOwnerImage(image.identity);
   return Object.freeze({ ...snapshot, startupProof: image.startupProof, startupRows: image.startupRows });
