@@ -71,7 +71,7 @@ describe("retired integrity notice", () => {
     const clock = manualClock(new Date(AT));
     const opened = await openBoundDatabaseFixture("integrity-notice-removal", clock);
     try {
-      const kept = createNotificationInbox({ authority: opened.database, clock, ids: sequentialIdFactory("integrity"), actorId: LOCAL_OPERATOR_ACTOR_ID })
+      const kept = createNotificationInbox({ authority: opened.database, clock, ids: sequentialIdFactory("a"), actorId: LOCAL_OPERATOR_ACTOR_ID })
         .record({ kind: "storage-degraded", concern: "disk-space", state: "degraded", diagnosticFingerprint: FINGERPRINT });
       opened.database.withAuthorityTransaction(repos => repos.notificationHealth.put({
         concern: "disk-space", active: false, occurrence: 0, observedAt: AT, createdAt: AT, samples: [],
