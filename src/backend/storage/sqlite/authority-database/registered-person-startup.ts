@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
@@ -10,11 +10,10 @@ import type { RuntimeAdmission } from "../../admission/admission.js";
 import type { OfflineMaintenanceOperation } from "../../admission/lifetime-lock.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../../source-closure.js";
 import { readIntPragma, readMetaRow } from "../authority-connection.js";
-import { AuthorityFormatUnsupportedError, AuthoritySchemaVersionError } from "../authority-errors.js";
-import { assertPublishedAssistantNumbering, assertReadLaneDatabase, checkInspectionPragmas, expectedNativeSchema, inspectNativeAuthority, nonProjectionFingerprint, normalizedNativeSchema,
+import { AuthorityFormatUnsupportedError, AuthoritySchemaVersionError, isSqliteDamage } from "../authority-errors.js";
+import { assertPublishedAssistantNumbering, checkInspectionPragmas, expectedNativeSchema, inspectNativeAuthority, nonProjectionFingerprint, normalizedNativeSchema,
   observeReadonlyStartupFile, predecessorRunSearchSources, runSearchDefinitions, startupImageDigest, upgradeInspections } from "../authority-inspection.js";
 import { inspectionRunReader } from "../authority-run-evidence.js";
-import { inspectAdmittingRunDamage } from "../authority-run-damage.js";
 import { readAuthorityUpgradeJournal } from "../authority-upgrades.js";
 import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, OPENABLE_AUTHORITY_SCHEMA_VERSIONS } from "../migrations.js";
 import { readonlyAuthorityImage, withAuthorityDatabaseReadOnly, withReadonlyAuthoritySnapshot } from "../readonly-authority-snapshot.js";
@@ -24,11 +23,12 @@ import { admitStartupReceipt, hasStartupLogoutContinuation, noteStartupEvidenceP
   startupReceiptAccepted, writeStartupReceipt } from "./registered-person-startup-receipt.js";
 export { issueShutdownStartupReceipt, removeShutdownStartupReceipt, takeShutdownEvidencePlan } from "./registered-person-startup-receipt.js";
 import { evidencePlanInputs } from "./evidence-schema-inspection.js";
-import { captureStartupReadiness, matchesStartupCheckpoint, type StartupInspectionCheckpoint } from "./startup-checkpoints.js";
+import { captureStartupReadiness, inspectAdmittingCheckpointDamage, matchesStartupCheckpoint, readOpenedStartupFailure, type StartupFailureEvidence,
+  type StartupInspectionCheckpoint } from "./startup-checkpoints.js";
 
 type StartupCheckpoints = Pick<Map<string, StartupInspectionCheckpoint>, "get" | "set">;
 
-export function registeredPersonPath(machine: RuntimeAdmission, profileId: string): string {
+function registeredPersonPath(machine: RuntimeAdmission, profileId: string): string {
   machine.checks.assertExclusive(); machine.machine.assertOfflineMaintenance(machine.machine.maintenanceOperation());
   const id = z.uuid().parse(profileId);
   if (!machine.machine.readStartupProfileIds().includes(id)) throw new Error("profile-startup-registration-required");
@@ -37,7 +37,7 @@ export function registeredPersonPath(machine: RuntimeAdmission, profileId: strin
   return path;
 }
 
-export function withRegisteredPersonSnapshot<T>(machine: RuntimeAdmission, path: string, work: (database: DatabaseSync, version: number) => T): T {
+function withRegisteredPersonSnapshot<T>(machine: RuntimeAdmission, path: string, work: (database: DatabaseSync, version: number) => T): T {
   try {
     return withReadonlyAuthoritySnapshot(path, database => {
       const version = readIntPragma(database, "user_version");
@@ -52,6 +52,18 @@ export function withRegisteredPersonSnapshot<T>(machine: RuntimeAdmission, path:
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) { machine.retainSourceClosure(error); throw retainAuthoritySourceClosure([error], { admission: machine }); }
     throw error;
+  }
+}
+
+export function readStartupFailureEvidence(machine: RuntimeAdmission, profileId: string): StartupFailureEvidence {
+  const path = registeredPersonPath(machine, profileId);
+  if (lstatSync(path, { throwIfNoEntry: false }) === undefined) return { kind: "missing" };
+  try {
+    return withRegisteredPersonSnapshot(machine, path, (database, version) => readOpenedStartupFailure({ database, version,
+      installationId: machine.locator.installationId, profileId, requiresContinuation: () => stoppedStartupNeedsContinuation(database, machine, profileId) }));
+  } catch (error) {
+    if (!isSqliteDamage(error)) throw error;
+    return { kind: "shared-damage" };
   }
 }
 
@@ -109,7 +121,7 @@ function reuseStartupReceipt(database: DatabaseSync, owner: Parameters<typeof re
   return { inspection: receipt, evidencePlan: result.evidencePlan };
 }
 
-export function stoppedStartupNeedsContinuation(database: DatabaseSync, machine: RuntimeAdmission, id: string): boolean {
+function stoppedStartupNeedsContinuation(database: DatabaseSync, machine: RuntimeAdmission, id: string): boolean {
   const journal = readAuthorityUpgradeJournal(database);
   return hasStartupLogoutContinuation(machine, id, journal.journal === "settled" ? journal.latestForward?.startupLogout?.operation : undefined);
 }
@@ -162,7 +174,7 @@ function startupRecoveryPending(database: DatabaseSync, today: string): boolean 
 export function startupRecoveryIdle(admission: RuntimeAdmission, clock: Clock): boolean {
   const path = join(admission.stateRoot, "state.db");
   return withAuthorityDatabaseReadOnly(admission, path, database => {
-    const inspected = inspectAdmittingRunDamage(database, () => inspectNativeAuthority(database), () => assertReadLaneDatabase(database));
+    const inspected = inspectAdmittingCheckpointDamage(database, () => inspectNativeAuthority(database));
     if (inspected.state === "localized-run-damage") return false;
     const digest = inspectedImageDigest(database);
     return digest !== undefined && startupReceiptAccepted(admission.lifetime, path, digest)

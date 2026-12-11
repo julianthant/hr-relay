@@ -24,7 +24,7 @@ function independentTerminalRun(database: DatabaseSync, checkpoint: CheckpointOw
     .get(checkpoint.run_id, checkpoint.workflow, checkpoint.item_id) !== undefined;
 }
 
-type LocalizedRunDamageHold = "run-not-independent" | "verify-failed" | "continuation-pending" | "not-localized";
+export type LocalizedRunDamageHold = "run-not-independent" | "verify-failed" | "continuation-pending" | "not-localized";
 
 export class LocalizedRunDamageUnprovedError extends Error {
   readonly reason: LocalizedRunDamageHold;

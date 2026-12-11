@@ -1,15 +1,18 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { RuntimeAdmission } from "../../admission/admission.js";
+import { hasUnprovedSourceClosure } from "../../source-closure.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../migrations.js";
 import { readAuthorityChanges, changeLogHighWater, CHANGE_LOG_RETAINED_ENTRIES, changeLogBaseline,
   validateAuthorityChanges, readSingletonImage, type ChangeLogReader } from "../authority-change-admission.js";
 import { singletonChangeKeys, type ChangeEntry } from "../authority-change-log.js";
-import { readIntPragma, AUTHORITY_WAL_SIZE_LIMIT_BYTES } from "../authority-connection.js";
-import { inspectStoredData } from "../authority-errors.js";
-import { inspectAdmittingRunDamage, type RunDamageInspection } from "../authority-run-damage.js";
-import { assertNativeSchema, assertReadLaneDatabase, authorityContentFingerprint, checkSqliteIntegrity, checkInspectionPragmas, inspectStoppedTransaction, sameStartupFile,
-  startupImageDigest } from "../authority-inspection.js";
+import { readIntPragma, readMetaRow, AUTHORITY_WAL_SIZE_LIMIT_BYTES } from "../authority-connection.js";
+import { inspectStoredData, isSqliteDamage } from "../authority-errors.js";
+import { inspectAdmittingRunDamage, localizedRunDamage, LocalizedRunDamageUnprovedError, storeIntegrityOk, type LocalizedRunDamageHold,
+  type RunDamageInspection } from "../authority-run-damage.js";
+import { assertNativeSchema, assertReadLaneDatabase, authorityContentFingerprint, checkSqliteIntegrity, checkInspectionPragmas, expectedNativeSchema, inspectNativeAuthority,
+  inspectStoppedTransaction, normalizedNativeSchema, sameStartupFile, startupImageDigest } from "../authority-inspection.js";
 import { validateNotificationMetadata } from "../notification-publications.js";
+import { readAppSettings } from "../settings-storage.js";
 import { AuthorityCopyInspectionSchema, type AuthorityCopyInspection } from "../recovery-contracts.js";
 import { observeStartupFile, readStartupFile, type StartupFile } from "../startup-file-proof.js";
 import { observeStartupImageDigest } from "../authority-startup-image-proof.js";
@@ -166,4 +169,47 @@ export function publishClosingCheckpoint(owner: StartupOwner, checkpoint: Startu
 
 export function inspectAdmittingCheckpointDamage<T>(database: DatabaseSync, inspect: () => T, requireOperationalPragmas = false): RunDamageInspection<T> {
   return inspectAdmittingRunDamage(database, inspect, () => { assertReadLaneDatabase(database, requireOperationalPragmas); });
+}
+
+export type StartupFailureEvidence = Readonly<{ kind: "missing" | "shared-damage" | "localized" }> | Readonly<{ kind: "intact"; missingRunSearch: boolean }>
+  | Readonly<{ kind: "unproved"; reason: LocalizedRunDamageHold; cause: unknown }> | Readonly<{ kind: "version-skew"; cause: unknown }>;
+
+type OpenedStartupFailure = Readonly<{ database: DatabaseSync; version: number; installationId: string; profileId: string; requiresContinuation: () => boolean }>;
+
+export function readOpenedStartupFailure(opened: OpenedStartupFailure): StartupFailureEvidence {
+  const missingRunSearch = readSharedAuthority(opened);
+  try { return inspectOpenedStartupFailure(opened, missingRunSearch); }
+  catch (error) {
+    if (hasUnprovedSourceClosure(error)) throw error;
+    if (error instanceof LocalizedRunDamageUnprovedError) return { kind: "unproved", reason: error.reason, cause: error.cause };
+    return { kind: "unproved", reason: "not-localized", cause: error };
+  }
+}
+
+function readSharedAuthority({ database, version, installationId, profileId }: OpenedStartupFailure): boolean {
+  const meta = readMetaRow(database);
+  if (meta.installation_id !== installationId || meta.profile_id !== profileId) throw new Error("profile-startup-foreign-binding");
+  const missingRunSearch = normalizedNativeSchema(database) === expectedNativeSchema(version, true);
+  if (!missingRunSearch) assertSettingsPagesReadable(database);
+  return missingRunSearch;
+}
+
+function assertSettingsPagesReadable(database: DatabaseSync): void {
+  try { readAppSettings(database); }
+  catch (error) { if (isSqliteDamage(error)) throw error; }
+}
+
+function inspectOpenedStartupFailure(opened: OpenedStartupFailure, missingRunSearch: boolean): StartupFailureEvidence {
+  try { inspectNativeAuthority(opened.database, opened.version, false, missingRunSearch); }
+  catch (error) { return inspectionFailureEvidence(opened, missingRunSearch, error); }
+  return { kind: "intact", missingRunSearch };
+}
+
+function inspectionFailureEvidence(opened: OpenedStartupFailure, missingRunSearch: boolean, failure: unknown): StartupFailureEvidence {
+  const { database, version, requiresContinuation } = opened;
+  if (hasUnprovedSourceClosure(failure)) throw failure;
+  if (version === CURRENT_AUTHORITY_SCHEMA_VERSION && !missingRunSearch && localizedRunDamage(database, () => assertReadLaneDatabase(database))) {
+    return requiresContinuation() ? { kind: "unproved", reason: "continuation-pending", cause: failure } : { kind: "localized" };
+  }
+  return storeIntegrityOk(database) ? { kind: "version-skew", cause: failure } : { kind: "unproved", reason: "not-localized", cause: failure };
 }

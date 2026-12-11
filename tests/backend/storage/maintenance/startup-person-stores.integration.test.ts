@@ -50,8 +50,7 @@ function corruptCheckpointOverflow(path: string) {
   );
 }
 
-function classifyStartup(fixture: Awaited<ReturnType<typeof createBoundProfileFixture>>) {
-  const { profileId } = fixture.admission.profileBinding;
+function classifyStartup(fixture: Awaited<ReturnType<typeof createBoundProfileFixture>>, profileId: string) {
   return withStoppedMachineStorage(fixture.workspace, fixture.lifetime, async machine => AuthorityDatabase.stopped.classifyStartupFailure(machine, profileId));
 }
 
@@ -96,7 +95,7 @@ it("keeps a damaged run on the live database and still reads a healthy run added
   const { profileId } = fixture.admission.profileBinding;
   try {
     const { damaged, healthy } = await seedDamagedCheckpoint(fixture, true);
-    expect(await classifyStartup(fixture)).toEqual({ kind: "localized-run-damage" });
+    expect(await classifyStartup(fixture, profileId)).toEqual({ kind: "localized-run-damage" });
     const inode = statSync(fixture.path).ino;
     expect(await bootWithoutRestore(fixture)).toBe(0);
     expect(isStartupProfileHeld(fixture.lifetime, profileId)).toBe(false);
@@ -123,7 +122,7 @@ it("holds a person whose damaged checkpoint belongs to a run that is not indepen
   const { profileId } = fixture.admission.profileBinding;
   try {
     await seedDamagedCheckpoint(fixture, false);
-    await expect(classifyStartup(fixture)).rejects.toBeInstanceOf(LocalizedRunDamageUnprovedError);
+    await expect(classifyStartup(fixture, profileId)).rejects.toBeInstanceOf(LocalizedRunDamageUnprovedError);
     const inode = statSync(fixture.path).ino;
     expect(await bootWithoutRestore(fixture)).toBe(0);
     expect(isStartupProfileHeld(fixture.lifetime, profileId)).toBe(true);
