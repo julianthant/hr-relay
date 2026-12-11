@@ -94,15 +94,6 @@ function getSourceDatabaseIdentity(connection: Pick<NativeClosure, "assertOpen" 
   return authoritySourceDatabaseIdentity(connection.admission().upgrade.authorityBackupExpectedSource());
 }
 
-const ownerImagePrelude = `
-const { DatabaseSync, backup } = require("node:sqlite");
-const { closeSync, fstatSync, openSync, readdirSync, statSync } = require("node:fs");
-const [sourcePath, destinationPath, device, inode, expectedCompanions] = process.argv.slice(1);
-function requireOwnerFile(status) {
-  if (status === undefined || String(status.dev) !== device || String(status.ino) !== inode) throw new Error("owner-image-source-mismatch");
-}
-`;
-
 const posixFileDescriptors = `
 function regularFileDescriptors() {
   const descriptors = new Map();
@@ -122,6 +113,12 @@ function regularFileDescriptors() {
 `;
 
 const ownerImageScript = `
+const { DatabaseSync, backup } = require("node:sqlite");
+const { closeSync, fstatSync, openSync, readdirSync, statSync } = require("node:fs");
+const [sourcePath, destinationPath, device, inode, expectedCompanions] = process.argv.slice(1);
+function requireOwnerFile(status) {
+  if (status === undefined || String(status.dev) !== device || String(status.ino) !== inode) throw new Error("owner-image-source-mismatch");
+}
 function pinSourceCookie(source) {
   source.exec("BEGIN");
   return source.prepare("PRAGMA schema_version").get().schema_version;
@@ -177,7 +174,7 @@ type OwnerImageRequest = Readonly<{ child: OwnerImageChild; sourcePath: string; 
 function backupOwnerImage({ child, sourcePath, destination, owner, companions }: OwnerImageRequest): void {
   const expectedCompanions = companions.map(({ dev, ino }) => `${dev}:${ino}`).sort();
   if (new Set(expectedCompanions).size !== expectedCompanions.length) throw new Error("owner-image-companion-mismatch");
-  const args = ["--input-type=commonjs", "-e", ownerImagePrelude + child.script + ownerImageScript,
+  const args = ["--input-type=commonjs", "-e", child.script + ownerImageScript,
     sourcePath, destination, String(owner.device), String(owner.inode), JSON.stringify(expectedCompanions), ...child.args];
   const copy = spawnSync(process.execPath, args,
     { encoding: "utf8", maxBuffer: 64 * 1024, env: workerBootstrapEnvironment(), timeout: OWNER_IMAGE_TIMEOUT_MS, killSignal: "SIGKILL" });

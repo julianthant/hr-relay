@@ -16,8 +16,10 @@ export function parseProcessHandleSnapshot(snapshot: Buffer): { handle: bigint; 
 const windowsHandleListing = `
 function loadWindowsHandleProof() {
   const failed = () => new Error("owner-image-handle-proof-failed");
+  const require = module.require("node:module").createRequire(process.argv[6]);
   const { closeSync, lstatSync, openSync, realpathSync } = require("node:fs");
-  const koffi = require(process.argv[6]);
+  if (require.resolve("koffi") !== process.argv[6]) throw failed();
+  const koffi = require("koffi");
   if (koffi.version !== ${JSON.stringify(NATIVE_BRIDGE_VERSION)}) throw failed();
   const system = "C:\\\\Windows\\\\System32";
   for (const path of ["C:\\\\", "C:\\\\Windows", system]) {

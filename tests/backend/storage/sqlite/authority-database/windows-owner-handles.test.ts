@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { isAbsolute } from "node:path";
+import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { describe, it } from "vitest";
+import { bundleBuildManifest } from "../../../../../src/backend/runtime/build-id.js";
 import { parseProcessHandleSnapshot, windowsOwnerHandleListing } from "../../../../../src/backend/storage/sqlite/authority-database/windows-owner-handles.js";
 
 function handleSnapshot(entries: readonly { handle: bigint; typeIndex: number }[], declared = entries.length) {
@@ -41,9 +43,17 @@ describe("Windows process handle snapshot", () => {
 
 describe("Windows owner handle listing", () => {
   it("passes the pinned Koffi entry point to the child", () => {
-    const { args } = windowsOwnerHandleListing();
-    assert.deepEqual(args, [createRequire(import.meta.url).resolve("koffi")]);
-    assert.ok(isAbsolute(args[0] ?? ""));
+    const entry = createRequire(import.meta.url).resolve("koffi");
+    assert.deepEqual(windowsOwnerHandleListing().args, [entry]);
+    assert.ok(isAbsolute(entry));
+    assert.equal(createRequire(entry).resolve("koffi"), entry);
+  });
+
+  it("includes Koffi in the build manifest for the generated child", () => {
+    const { script } = windowsOwnerHandleListing();
+    const root = fileURLToPath(new URL("../../../../../", import.meta.url));
+    const manifest = bundleBuildManifest(root, new Map([["owner-image.js", Buffer.from(script)]]));
+    assert.match(manifest, /"packages":\["koffi"\]/u);
   });
 
   it("defines a self-contained parser and the descriptor listing without loading native code", () => {
