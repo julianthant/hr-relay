@@ -47,15 +47,19 @@ async function launchSides(sides: Readonly<Record<CompareSide, Side>>, input: Pa
   } finally { stopLoad(); }
 }
 
+async function openSide(input: PairInput, checkout: string, directory: string, serve: ServeEntry): Promise<Side> {
+  return { checkout, serve, store: await openSeededStore(directory, input.size), lockPort: await freeLockPort() };
+}
+
+function runOnCheckouts(input: PairInput, checkouts: Readonly<Record<CompareSide, string>>): Promise<PairResult> {
+  const serves = { base: buildServe(checkouts.base, input.shape), head: buildServe(checkouts.head, input.shape) };
+  return withSeededStore(input.size, baseStore => withSeededStore(input.size, async headStore => await launchSides({
+    base: await openSide(input, checkouts.base, baseStore, serves.base), head: await openSide(input, checkouts.head, headStore, serves.head),
+  }, input), checkouts.head), checkouts.base);
+}
+
 export async function runCheckpointPairs(input: PairInput): Promise<PairResult> {
   assertSeededHarness(input.base);
   assertSeededHarness(input.head);
-  return await withBenchmarkCheckout(input.base, baseCheckout => withBenchmarkCheckout(input.head, async headCheckout => {
-    const serves = { base: buildServe(baseCheckout, input.shape), head: buildServe(headCheckout, input.shape) };
-    return await withSeededStore(input.size, baseStore => withSeededStore(input.size, async headStore => {
-      const side = async (checkout: string, serve: ServeEntry, directory: string): Promise<Side> =>
-        ({ checkout, serve, store: await openSeededStore(directory, input.size), lockPort: await freeLockPort() });
-      return await launchSides({ base: await side(baseCheckout, serves.base, baseStore), head: await side(headCheckout, serves.head, headStore) }, input);
-    }, headCheckout), baseCheckout);
-  }));
+  return await withBenchmarkCheckout(input.base, base => withBenchmarkCheckout(input.head, head => runOnCheckouts(input, { base, head })));
 }
