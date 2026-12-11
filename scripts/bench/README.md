@@ -60,6 +60,8 @@ reads native runs, so the store also holds that many native runs: the paused one
 at a gate. Native runs use templates that require no artifact files. The bench checks those counts
 before timing, so an empty scan cannot pass as fast. Native failures and receipts are not seeded.
 
+`dashboard-checkpoint.ts` also takes `--seeded`; see [Dashboard checkpoint](#dashboard-checkpoint).
+
 Use `--seeded` for speed tickets: it is not blocked by a schema change, a busy Development copy or
 the Mac custody queue. Use `staging` or `development` for final acceptance (#2531): only a copy
 carries real history, and a seeded G2 report records `freshCopy: false`, so G4 refuses it as G2
@@ -126,6 +128,57 @@ serving backend's build id before opening the clone, so its quit-time receipt ca
 launch and finisher of one command take the clone's lifetime lock on one shared port, so a launch cannot start
 while a finisher holds it. Each launch waits for its finisher to exit before the next launch starts, and the clone
 is kept when a finisher does not finish.
+
+### Seeded checkpoint and comparison
+
+Per-ticket speed timings run the checkpoint on a seeded store. It builds a disposable Development store at the current
+schema, serves it on its own ports, ignores any exported copy snapshot and reads no installed profile. After success or
+failure, it removes the store and probe files once it can prove the processes have exited. If closure remains unproved,
+the command prints the retained store, probe and comparison checkout paths for verification.
+The timing window on the Mac still applies; Development-copy custody does not. The real-data checkpoint on a copy stays
+for final acceptance (#2531).
+
+```sh
+node --import tsx scripts/bench/dashboard-checkpoint.ts --seeded --runs 5 --warm 3
+```
+
+The seeded run prints the same table, with the same measures and targets, and writes the same report, profiles and
+traces. A seeded bundle run also holds backend RSS to 700 MiB at ready and 600 MiB added at p95; a copy run's RSS rows
+keep no target. A seeded bundle build takes a private build lock, so an installed Relay holding its launcher port does
+not stop it; a copy run builds under its profile's own launcher lock. Only the checkpoint gives its store a per-run
+sign-in; the read-lane, Run Detail lane and notification-scan stores are built without one. The table header and `report.json` name the data mode (`seeded store, <runs> runs, <paused> paused` or
+`<profile> clone`), so a seeded report cannot stand in for real-data acceptance evidence. Before timing, the command
+checks the store's run and paused counts and the run that Run Detail opens, and throws a named error when one is
+missing. The seeded store holds no OCR review run until #2712, so the seeded checkpoint skips the OCR review screen and
+reports its rows as `not seeded (#2712)`; a copy run still throws `checkpoint-review-run-missing` without one.
+Seeded runs carry no page-read cards or screenshots, so on a seeded store the Run Detail with Logs read ends at the
+first log row; on a copy it ends at the first labelled log entry. The table header and `report.json`
+(`runDetailReady`) name the endpoint, and figures with different endpoints are not comparable. `--seed-runs` and `--seed-paused` set the
+scale, and the other `--seed-*` options are refused without `--seeded`. The #2531 seeded modes are 1x, 5x and 20x the
+Development copy's run count, each with 0, 5 and 25 paused runs. Seeding the 20x store takes a few minutes:
+
+```sh
+for runs in 913 4565 18260; do
+  for paused in 0 5 25; do
+    node --import tsx scripts/bench/dashboard-checkpoint.ts --seeded --seed-runs "$runs" --seed-paused "$paused"
+  done
+done
+```
+
+`--base` and `--head` take two full 40-character SHAs and compare them:
+
+```sh
+node --import tsx scripts/bench/dashboard-checkpoint.ts --seeded --base <base-sha> --head <head-sha> --runs 5
+```
+
+Each SHA is checked out in its own temporary worktree, installed and built, as `idle-three-tab.ts --base` does, and gets
+its own store seeded at the same size by its own code. After one untimed first-use launch per SHA, `--runs` pairs of
+timed launches interleave on one host, alternating which SHA goes first. The command prints one table with base and head
+p50, p95, range and sample count per measure and the host load at start and peak, and reports no measurable difference
+where the two ranges overlap. Before creating either worktree, the command checks that both SHAs contain the comparison's
+private build entry, `scripts/bench/dashboard-checkpoint-build.ts`. An older SHA without that entry fails with
+`checkpoint-compare-sha-unsupported`. `--seeded` with `staging`, and `--base` or `--head` without `--seeded`, throw
+named errors.
 
 ## Idle dashboard benchmark
 
