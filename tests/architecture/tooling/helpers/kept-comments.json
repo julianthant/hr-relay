@@ -21,5 +21,6 @@
   { "path": "tests/dashboard/state/run-wiring-adapter.gate-lifecycle.test.ts", "text": "// @vitest-environment jsdom" },
   { "path": "tests/dashboard/state/run-wiring-adapter.parked-logs.test.ts", "text": "// @vitest-environment jsdom" },
   { "path": "tests/dashboard/surfaces/queue/queue.row-presentation.test.ts", "text": "// @vitest-environment jsdom" },
-  { "path": "tests/dashboard/surfaces/queue/queue.test.ts", "text": "// @vitest-environment jsdom" }
+  { "path": "tests/dashboard/surfaces/queue/queue.test.ts", "text": "// @vitest-environment jsdom" },
+  { "path": "tests/dashboard/surfaces/shell/search/search-palette.test.ts", "text": "// @vitest-environment jsdom" }
 ]
