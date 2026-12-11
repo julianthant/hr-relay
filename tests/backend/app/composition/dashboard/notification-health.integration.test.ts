@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
+import { setImmediate as yieldTurn } from "node:timers/promises";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { QUEUED_RUN, sequentialIdFactory } from "../../../../support/fixtures/phase1f-run-fixtures.js";
 import { createTrustNotifications } from "../../../../../src/backend/app/composition/dashboard/notifications.js";
@@ -15,10 +16,15 @@ import { withReadonlyAuthoritySnapshot } from "../../../../../src/backend/storag
 import * as backupInspectionWorker from "../../../../../src/backend/storage/sqlite/backup-inspection-worker.js";
 import { parseBackupManifestFile } from "../../../../../src/backend/storage/sqlite/backup-service.js";
 import { AuthorityBackupService, syntheticStateRoot } from "../../../../support/helpers/synthetic-storage-admission.js";
+import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { createNotificationCompositionTestWorld } from "../../../../support/helpers/backend/notification-composition-world.js";
 import { releaseSeededWriteOwners } from "../../../../support/helpers/timeline-write-fixture.js";
 
 const { fixture, seedRun } = createNotificationCompositionTestWorld();
+
+function seedQueuedRuns(f: Awaited<ReturnType<typeof fixture>>, count: number): void {
+  for (let seed = 1; seed <= count; seed++) seedRun(f, runRecordOf({ seed }));
+}
 
 describe("canonical notification producers", () => {
   it("reports a scratch failure without raising an integrity alert and retries the unchanged store", async () => {
@@ -319,6 +325,32 @@ describe("canonical notification producers", () => {
       f.clock.advanceWall(60_000); expect((await read()).leaseExpired).toBe(false);
       f.clock.advanceWall(1); expect((await read()).leaseExpired).toBe(true);
     } finally { releaseSeededWriteOwners(f.db, f.clock.now().toISOString()); await f.close(); }
+  });
+  it("yields between bounded pages and detects an expired heartbeat on a later page", async () => {
+    const f = await fixture();
+    try {
+      seedRun(f, RunRecordSchema.parse({ ...QUEUED_RUN, lifecycle: { state: "running", workerId: "person-lookup-worker-1", claimedAt: QUEUED_RUN.envelope.enqueuedAt,
+        heartbeatAt: QUEUED_RUN.envelope.enqueuedAt, currentNodeId: "searching" }, claimGeneration: 1 }));
+      seedQueuedRuns(f, 25);
+      f.clock.advanceWall(60_001);
+      const list = vi.spyOn(f.reader, "list");
+      const callsAtYield = yieldTurn().then(() => list.mock.calls.length);
+      const read = readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock });
+      const [calls, reading] = await Promise.all([callsAtYield, read]);
+      expect(calls).toBe(1);
+      expect(reading.leaseExpired).toBe(true);
+      expect(list.mock.calls.map(([request]) => [request.limit, request.cursor?.offset])).toEqual([[25, undefined], [25, 25]]);
+    } finally { releaseSeededWriteOwners(f.db, f.clock.now().toISOString()); await f.close(); }
+  });
+  it("refuses a heartbeat walk overtaken by an authority write and reads afresh on retry", async () => {
+    const f = await fixture();
+    try {
+      seedQueuedRuns(f, 26);
+      const read = () => readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock });
+      const write = yieldTurn().then(() => seedRun(f, runRecordOf({ seed: 27 })));
+      await Promise.all([write, expect(read()).rejects.toThrow("canonical run list refused: cursor-stale")]);
+      expect((await read()).leaseExpired).toBe(false);
+    } finally { await f.close(); }
   });
   it("persists health thresholds and clear/re-enter without treating absent backups or retired outbox as failures", async () => {
     const f = await fixture();

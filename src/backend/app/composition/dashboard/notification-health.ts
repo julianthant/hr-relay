@@ -1,5 +1,6 @@
 import { existsSync, lstatSync, readdirSync, statSync, statfsSync } from "node:fs";
 import { join } from "node:path";
+import { setImmediate as yieldTurn } from "node:timers/promises";
 import type { z } from "zod";
 import type { Clock } from "../../../../rules/time/clock.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
@@ -10,7 +11,8 @@ import type { NotificationHealthSchema } from "../../../storage/sqlite/notificat
 import { sha256Hex } from "../../../../rules/validation/sha256.js";
 import type { NotificationInbox } from "../../../runs/notifications/inbox.js";
 import { StorageHealthConcernSchema } from "../../../../rules/notifications/notification-triggers.js";
-import { listCanonicalRuns } from "../../../runs/queries/canonical-runs.js";
+import { ProjectionDegradedError } from "../../../runs/commands/refusals.js";
+import { listCanonicalRunsInTurns } from "../../../runs/queries/canonical-runs.js";
 import type { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import type { RuntimeAdmission } from "../../../storage/admission/admission.js";
 import { isAuthoritySourceChanged } from "../../../storage/sqlite/readonly-authority-snapshot.js";
@@ -39,6 +41,19 @@ const sameKey = (a: ChangeKey, b: ChangeKey) => sameOwner(a, b) && a.dataVersion
 async function sampleAt(database: AuthorityDatabase, key: ChangeKey, sample: LogWriterSample): Promise<string | undefined> {
   const writerVersion = await sample();
   return sameKey(key, database.changeKey()) ? writerVersion : undefined;
+}
+async function readRunHeartbeats(database: AuthorityDatabase, reader: Pick<RunRecordService, "list">, signal?: AbortSignal): Promise<readonly number[]> {
+  const start = database.changeKey();
+  const rows = await listCanonicalRunsInTurns({
+    list(request) {
+      signal?.throwIfAborted();
+      const page = reader.list(request);
+      if (page.state === "refused" || sameKey(start, database.changeKey())) return page;
+      return { state: "refused", refusal: { reason: "cursor-stale" } };
+    },
+  }, yieldTurn);
+  if (rows === undefined) throw new ProjectionDegradedError("canonical run list refused: cursor-stale");
+  return rows.flatMap(run => "heartbeatAt" in run.lifecycle ? [Date.parse(run.lifecycle.heartbeatAt)] : []);
 }
 function ownWrite(database: AuthorityDatabase, write: () => void): Inspection | undefined {
   const before = database.changeKey();
@@ -78,7 +93,7 @@ export async function readNotificationHealth(input: { admission: RuntimeAdmissio
       ({ integrityFailed, heartbeats } = prior);
       inspected.set(database, { ...prior, key: opening });
     } else {
-      heartbeats = listCanonicalRuns(input.reader, "live").flatMap(run => "heartbeatAt" in run.lifecycle ? [Date.parse(run.lifecycle.heartbeatAt)] : []);
+      heartbeats = await readRunHeartbeats(database, input.reader, input.signal);
       const flight = { key: opening };
       inFlight.set(database, flight);
       let verdict: InspectionVerdict;
