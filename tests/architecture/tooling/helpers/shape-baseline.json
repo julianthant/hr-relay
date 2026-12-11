@@ -25,7 +25,7 @@
     "src/backend/app/composition/dashboard/assistant.ts": 1,
     "src/backend/app/composition/dashboard/canary-start.ts": 1,
     "src/backend/app/composition/dashboard/dashboard-wiring.ts": 1,
-    "src/backend/app/composition/dashboard/notification-health.ts": 2,
+    "src/backend/app/composition/dashboard/notification-health.ts": 1,
     "src/backend/app/composition/dashboard/notification-sources.ts": 1,
     "src/backend/app/composition/dashboard/profile-session-routes.ts": 4,
     "src/backend/app/composition/dashboard/shutdown-custody.ts": 1,

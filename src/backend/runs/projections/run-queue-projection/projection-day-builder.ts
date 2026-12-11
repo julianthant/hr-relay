@@ -16,6 +16,7 @@ type DayBuildInput = Readonly<{
   patch: QueueDayPatch | undefined;
   deps: QueueProjectionReadDeps;
   stamp: () => DayStamp;
+  omitMonthCounts?: true;
 }>;
 type DayBuild = {
   wire: DashboardDayWire;
@@ -41,7 +42,6 @@ function appendSummaryRows(read: QueueRowRead, page: SummaryPage, input: DayBuil
     const run = read.readRun(summary.runId);
     const children = summary.children.map(child => read.readRun(child.runId));
     const { surface } = projectQueueRow({ run, children, read, deps: input.deps });
-    // A running run whose worker holds a Duo lease reads awaiting-approval; the stored summary cannot see the lease.
     const duoWait = summary.status === "running" && surface.status === "awaiting-approval" && surface.operatorWait.state === "present";
     if (surface.status !== summary.status && !duoWait) throw new ProjectionDegradedError("run-summary-status-stale");
     surfaces.push(surface);
@@ -63,7 +63,6 @@ function incrementalRows(read: QueueRowRead, day: string, patch: QueueDayPatch) 
     selected.push({ runId: surface.runId, workflowId: storedWorkflowId(read, surface, patch) });
     if (patch.previous.reusable.has(surface.runId)) reusable.set(surface.runId, surface);
   }
-  // The summary merger uses locale order and SQLite seeks in binary order.
   selected.sort((a, b) => a.runId.localeCompare(b.runId));
   return { selected, reusable };
 }
@@ -141,7 +140,6 @@ function summaryMonthCounts(
 
 function fixtureDayRows(input: DayBuildInput, monthPrefix: string) {
   const { day, deps } = input;
-  // Production composition always supplies summaries; fixtures may read canonical runs directly.
   const fixtureRuns = listCanonicalRuns(deps.reader, "live");
   const read = openQueueRowRead(deps, { runs: fixtureRuns });
   const children = canonicalRunChildren(fixtureRuns);
@@ -149,7 +147,7 @@ function fixtureDayRows(input: DayBuildInput, monthPrefix: string) {
   const monthCounts = new Map<string, number>();
   for (const run of fixtureRuns) {
     const rowDay = searchPartitionDay(new Date(run.envelope.enqueuedAt));
-    if (rowDay.startsWith(monthPrefix) && isQueueTopLevel({ parent: read.parentFact(run) })) {
+    if (input.omitMonthCounts !== true && rowDay.startsWith(monthPrefix) && isQueueTopLevel({ parent: read.parentFact(run) })) {
       monthCounts.set(rowDay, (monthCounts.get(rowDay) ?? 0) + 1);
     }
     if (rowDay !== day) continue;
@@ -163,7 +161,8 @@ function readDayRows(input: DayBuildInput, month: ReturnType<typeof monthWindow>
   if (summaries === undefined) return fixtureDayRows(input, month.prefix);
   const read = openQueueRowRead(deps, { cacheReview: true });
   const surfaces = selectedDaySurfaces(input, summaries, read);
-  return { read, fixtureRuns: undefined, surfaces, monthCounts: summaryMonthCounts(input, summaries, month, surfaces) };
+  const monthCounts = input.omitMonthCounts === true ? new Map<string, number>() : summaryMonthCounts(input, summaries, month, surfaces);
+  return { read, fixtureRuns: undefined, surfaces, monthCounts };
 }
 
 function appendRelatedMembers(deps: QueueProjectionReadDeps, read: QueueRowRead, surfaces: QueueSurfaceWire[]) {
@@ -245,6 +244,15 @@ function sortedCounts(counts: ReadonlyMap<string, number>) {
   return [...counts].sort(([a], [b]) => a.localeCompare(b));
 }
 
+function monthCountRows(counts: ReadonlyMap<string, number>): { day: string; count: number }[] {
+  return sortedCounts(counts).map(([day, count]) => ({ day, count }));
+}
+
+export function completeQueueDay(wire: DashboardDayWire, summaries: ServedSummaryQueries): DashboardDayWire {
+  const { from, to } = monthWindow(wire.day);
+  return DashboardDayWireSchema.parse({ ...wire, monthCounts: monthCountRows(summaries.dayCounts(from, to)) });
+}
+
 function dayWire(input: DayBuildInput, parts: Readonly<{
   rows: ReturnType<typeof readDayRows>;
   attemptHistory: ReturnType<typeof readAttemptHistory>;
@@ -258,7 +266,7 @@ function dayWire(input: DayBuildInput, parts: Readonly<{
   return DashboardDayWireSchema.parse({
     day: input.day,
     ...input.stamp(),
-    monthCounts: sortedCounts(monthCounts).map(([day, count]) => ({ day, count })),
+    monthCounts: monthCountRows(monthCounts),
     workflowCounts: sortedCounts(workflowCounts).map(([workflowId, count]) => ({
       workflowId,
       count,
@@ -298,7 +306,6 @@ function relationshipSources(read: QueueRowRead, patch: QueueDayPatch | undefine
 function isReusable(input: DayBuildInput, read: QueueRowRead, surface: QueueSurfaceWire): boolean {
   const run = read.knownRun(surface.runId);
   if (run === undefined) return input.patch?.previous.reusable.has(surface.runId) === true;
-  // Review and continuation rows can read retained evidence outside their run tree.
   return !(input.deps.descriptors.resolve(surface.workflowId)?.capabilities?.review === true
     || run.envelope.continuation !== undefined || surface.surfaceKind === "operation" && surface.recordMembers !== undefined);
 }

@@ -64,7 +64,7 @@ it("serves a Queue day when the cold replica cannot read its timeline", async ()
   assert.ok(result.d.queueSurfaces.some(row => row.runId === f.run.envelope.runId));
 });
 
-it("builds today's Queue day in the lane's prebuild so the first read reuses it", async () => {
+it("prebuilds today's Queue rows, reuses them in both day reads, and proves counts only for the full day", async () => {
   const f = await foundationFixture();
   cleanups.push(() => f.dispose());
   const lane = admitReadLane(prepareReadLaneStart(f.profile.admission, f.db, "navigation"));
@@ -77,15 +77,27 @@ it("builds today's Queue day in the lane's prebuild so the first read reuses it"
     processFacts: { workers: [], startupPending: [] }, retain() {}, snapshotAt() {} };
   const { dashboard } = opened.history;
   let counted = 0;
+  let selectedPages = 0;
   const original = dashboard.readQueueDayCounts.bind(dashboard);
+  const originalSummaries = dashboard.queryRunSummaries.bind(dashboard);
   Object.defineProperty(dashboard, "readQueueDayCounts", { configurable: true,
     value: (...range: Parameters<typeof original>) => { counted += 1; return original(...range); } });
+  Object.defineProperty(dashboard, "queryRunSummaries", { configurable: true,
+    value: (...query: Parameters<typeof originalSummaries>) => { selectedPages += 1; return originalSummaries(...query); } });
   assert.ok(queueDayRead.prebuild !== undefined, "queue-day declares a prebuild");
   opened.history.withAuthorityReadSnapshot(() => { queueDayRead.prebuild?.(context); });
-  const prebuilt = counted;
-  assert.ok(prebuilt > 0, "the prebuild built the day");
+  const prebuilt = selectedPages;
+  assert.ok(prebuilt > 0, "the prebuild built the selected-day rows");
+  assert.equal(counted, 0, "prebuild leaves the month proof for the full day");
   const day = searchPartitionDay(new Date(nowMs));
+  const partial = opened.history.withAuthorityReadSnapshot(() => queueDayRead.run(context, queueDayRead.args.parse({ day, omitMonthCounts: true })));
+  assert.equal(selectedPages, prebuilt, "the first snapshot reused the prebuilt rows");
+  assert.equal(counted, 0, "the first snapshot does no month proof");
+  assert.deepEqual(partial.d.monthCounts, []);
+  assert.ok(partial.d.queueSurfaces.some(row => row.runId === f.run.envelope.runId));
   const result = opened.history.withAuthorityReadSnapshot(() => queueDayRead.run(context, queueDayRead.args.parse({ day })));
-  assert.equal(counted, prebuilt, "the first read reused the prebuilt day");
+  assert.equal(selectedPages, prebuilt, "the full read reused the prebuilt rows");
+  assert.equal(counted, 1, "the full read proved the month once");
+  assert.deepEqual(result.d.monthCounts, [{ day, count: 1 }]);
   assert.ok(result.d.queueSurfaces.some(row => row.runId === f.run.envelope.runId));
 });

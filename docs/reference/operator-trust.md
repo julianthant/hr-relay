@@ -411,8 +411,10 @@ distinct failure crosses the threshold; later distinct failures fold it. The rea
 archived source generations or infer evidence for a receipt that is missing.
 
 `notification-health.ts` in that composition folder owns durable health observations and threshold
-sampling. `src/backend/runs/notifications/backfill-gap.ts` publishes explicit server-resume gaps;
-a disconnect or timeout alone does not establish a gap.
+sampling. Its backup concern checks retained manifests against the admitted profile and confirms that
+their database and log files have the required ownership, link count, and size. Backup selection
+and restore verify file contents on use. `src/backend/runs/notifications/backfill-gap.ts` publishes
+explicit server-resume gaps. A disconnect or timeout alone does not establish a gap.
 
 `createNotificationObserver` in `src/backend/runs/notifications/observation.ts` serializes reads
 and publications, retains failed pending occurrences, exposes closed observation diagnostics, and
