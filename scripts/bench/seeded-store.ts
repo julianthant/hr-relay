@@ -1,23 +1,24 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { z } from "zod";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../src/backend/app/registries/workflow-registry.js";
 import { artifactReferencesIn } from "../../src/backend/storage/sqlite/artifact-references.js";
+import { readMetaRow } from "../../src/backend/storage/sqlite/authority-connection.js";
 import { COPY_HISTORY_SEED_BUILD, type CopyHistorySeed } from "../../src/backend/storage/sqlite/isolated-history-store.js";
 import { RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
 import { SpanEventWireSchema } from "../../src/models/events/types.js";
 import { NotificationRecordSchema } from "../../src/models/notifications/notifications.js";
-import { ConfigSnapshotIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../src/rules/identity/ids.js";
-import { deriveStableUuid } from "../../src/rules/identity/identifiers.js";
-import { systemClock } from "../../src/rules/time/clock.js";
+import { CommandIdSchema, ConfigSnapshotIdSchema, ItemIdSchema, LOCAL_OPERATOR_ACTOR_ID, RunIdSchema } from "../../src/rules/identity/ids.js";
+import { deriveStableUuid, deriveTraceId } from "../../src/rules/identity/identifiers.js";
+import { capturedInstantClock, systemClock } from "../../src/rules/time/clock.js";
 import { sha256Hex } from "../../src/rules/validation/sha256.js";
 import { appendRunStateFact } from "../../src/backend/storage/sqlite/run-state-facts.js";
-import { copySeedSearchColumns } from "../../src/backend/storage/sqlite/run-search-index.js";
+import { createRunSearchIndex } from "../../src/backend/storage/sqlite/run-search-index.js";
 import { runRecordColumns } from "../../src/backend/storage/sqlite/run-record-row.js";
 import type { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
 import { isDirectExecution } from "../test/scope-files.js";
@@ -70,7 +71,7 @@ function padTimeline(row: Row, entries: number): Row {
   return { ...row, events: [...row.events.slice(0, at), ...extra, ...row.events.slice(at)] };
 }
 
-function historyRows(size: SeededStoreSize, input: Parameters<typeof planCopySeed>[0], restState?: Row["state"]) {
+function historyRows(size: SeededStoreSize, input: Parameters<typeof planCopySeed>[0]) {
   const paused: Row[] = [], rest: Row[] = [];
   const wanted = (pool: Row[], count: number) => pool.length >= count;
   const restWanted = size.runs - size.pausedRuns;
@@ -79,10 +80,10 @@ function historyRows(size: SeededStoreSize, input: Parameters<typeof planCopySee
     const plan = planCopySeed({ ...input, profileId: `${input.profileId}/bench-${String(copy)}` });
     if (copy === 0) notifications = plan.notifications;
     for (const row of plan.runs) {
-      if ("live" in row || restState !== undefined && artifactReferencesIn(row.run).length > 0) continue;
+      if ("live" in row) continue;
       if (!timelineCanPad(row.events, size.timelineEntries)) continue;
       if (row.state === "paused") paused.push(row);
-      else if (restState === undefined || row.state === restState) rest.push(row);
+      else rest.push(row);
     }
   }
   if (!wanted(paused, size.pausedRuns) || !wanted(rest, restWanted)) throw new Error("seeded-store-size-unreachable");
@@ -114,25 +115,54 @@ function nativeStatePath(directory: string): string {
   return join(directory, path);
 }
 
+function nativeTemplates(now: Date, profileId: string, size: SeededStoreSize) {
+  const { runs } = planCopySeed({ now, existing: [], modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities,
+    profileId, buildId: COPY_HISTORY_SEED_BUILD });
+  const eligible = runs.filter(row => !("live" in row) && artifactReferencesIn(row.run).length === 0);
+  const paused = eligible.filter(row => row.state === "paused"), waiting = eligible.filter(row => row.state === "waiting");
+  return Array.from({ length: size.runs }, (_, index) => {
+    const pool = index < size.pausedRuns ? paused : waiting;
+    const row = pool[index % pool.length];
+    if (row === undefined) throw new Error(`seeded-store-native-template-missing: ${index < size.pausedRuns ? "paused" : "waiting"}`);
+    return row;
+  });
+}
+
+function nativeRun(row: Row, key: string, configSnapshotId: z.infer<typeof ConfigSnapshotIdSchema>) {
+  const id = (kind: string) => deriveStableUuid("relay-bench-native", `${key}/${kind}`);
+  const runId = RunIdSchema.parse(id("run"));
+  const { run } = row;
+  return { ...run, envelope: { ...run.envelope, configSnapshotId, runId, itemId: ItemIdSchema.parse(id("item")),
+    traceId: deriveTraceId(row.workflow.code, runId, capturedInstantClock(run.envelope.enqueuedAt)) },
+    ...(run.pause?.state === "paused" ? { pause: { ...run.pause, commandId: CommandIdSchema.parse(id("pause")) } } : {}) };
+}
+
+function rebuildNativeSearch(database: DatabaseSync, now: string): void {
+  const { authority_generation: generation } = readMetaRow(database);
+  const search = createRunSearchIndex(database);
+  search.installTracking();
+  let result = search.rebuild({ restart: true, limit: 500 }, generation, now);
+  while (result.state === "building") result = search.rebuild({ limit: 500 }, generation, now);
+}
+
 function insertNativeRuns(statePath: string, size: SeededStoreSize, now: Date): void {
   const profileId = basename(join(statePath, ".."));
-  const { runs } = historyRows({ ...size, timelineEntries: 2 }, { now, existing: [], modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities,
-    profileId: `${profileId}/native`, buildId: COPY_HISTORY_SEED_BUILD }, "waiting");
+  const templates = nativeTemplates(now, profileId, size);
   const database = new DatabaseSync(statePath);
-  const insert = (table: "runs" | "run_search", columns: Record<string, SQLInputValue>) => {
-    const keys = Object.keys(columns);
-    database.prepare(`INSERT INTO ${table} (${keys.join(",")}) VALUES (${keys.map(() => "?").join(",")})`).run(...Object.values(columns));
-  };
   try {
     database.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
     const snapshot = z.strictObject({ id: ConfigSnapshotIdSchema }).parse(database.prepare("SELECT id FROM settings_snapshots ORDER BY id LIMIT 1").get());
-    for (const row of runs) {
-      const run = { ...row.run, envelope: { ...row.run.envelope, configSnapshotId: snapshot.id } };
+    let insert: ReturnType<DatabaseSync["prepare"]> | undefined;
+    for (const [index, row] of templates.entries()) {
+      const run = nativeRun(row, `${profileId}/${String(index)}`, snapshot.id);
       const admission = { kind: "admitted", actorId: LOCAL_OPERATOR_ACTOR_ID, title: run.displayName ?? null, subtitle: null } as const;
-      insert("runs", runRecordColumns(run));
+      const columns = runRecordColumns(run);
+      const keys = Object.keys(columns);
+      insert ??= database.prepare(`INSERT INTO runs (${keys.join(",")}) VALUES (${keys.map(() => "?").join(",")})`);
+      insert.run(...Object.values(columns));
       appendRunStateFact(database, run.envelope.runId, admission);
-      insert("run_search", copySeedSearchColumns(run, admission, null));
     }
+    rebuildNativeSearch(database, now.toISOString());
     database.exec("COMMIT");
   } finally { database.close(); }
 }
