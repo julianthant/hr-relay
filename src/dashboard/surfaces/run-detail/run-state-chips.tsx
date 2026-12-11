@@ -3,14 +3,13 @@ import { dsStatusOf } from "../shared/status/status-model.js";
 import { NEEDS_DUO_LABEL, NEEDS_DUO_MEANING, STARTING_LABEL, isNeedsDuo, isStarting, type QueueSurfaceWire } from "../queue/queue-model.js";
 import { useContext } from "react";
 import { OperatorLabelContext } from "../../state/operator-label.js";
-import { FlaskConical } from "lucide-react";
 import { cn } from "../../lib/utils.js";
-import { dsIcon, dsText } from "../../ds/ui.js";
+import { dsText } from "../../ds/ui.js";
 
 export function DryRunMark({ className, title = "Dry run — this rehearsal reads the systems and writes nothing." }: { className?: string; title?: string }) {
   return <span title={title}
-    className={cn(dsText.meta, "inline-flex shrink-0 items-center gap-[var(--ds-space-tight)] text-[color:var(--ds-rehearsal-fg)]", className)}>
-    <FlaskConical aria-hidden className={dsIcon.sm} />Dry run</span>;
+    className={cn("inline-flex h-5 shrink-0 items-center rounded-md border border-[color:var(--ds-rehearsal-fg)] px-1.5 text-[11px] font-semibold uppercase leading-none tracking-[var(--ds-tracking-caps)] text-[color:var(--ds-rehearsal-fg)]", className)}>
+    Dry run</span>;
 }
 
 export function StartedByLine({ surface, className, wrap = false }: { surface: Pick<QueueSurfaceWire, "startedBy">; className?: string; wrap?: boolean }) {
