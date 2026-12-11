@@ -15,6 +15,7 @@ import { RunRecordSchema } from "../../../src/models/run/record.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { QUEUED_RUN } from "../../support/fixtures/phase1f-run-fixtures.js";
 import { BOUND_FIXTURE_SIGN_IN, createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
+import { runCloseInterleavings } from "../../support/helpers/interleaving-harness.js";
 
 const signIn = { ...BOUND_FIXTURE_SIGN_IN, at: "2026-11-04T12:00:00.000Z" };
 
@@ -258,27 +259,42 @@ it("commits shutdown holds and drains commands before proving closure and closin
 });
 
 it("waits for an in-flight selected authority open so shutdown leaves no authority handle open", async () => {
-  const profile = await createBoundProfileFixture({ sharedMachine: true }), effects: string[] = [];
-  const runtime = runtimeFor(profile.machine, effects), active = runtime.storage.session.signIn(signIn);
-  assert.equal(active.state, "active");
-  const openObserved = AuthorityDatabase.openObserved.bind(AuthorityDatabase), held = Promise.withResolvers<void>();
-  vi.spyOn(AuthorityDatabase, "openObserved").mockImplementation(async (...args) => {
-    const database = await openObserved(...args), close = database.close.bind(database);
-    effects.push("authority opened");
-    vi.spyOn(database, "close").mockImplementation(() => { close(); effects.push("authority closed"); });
-    await held.promise;
-    return database;
+  await runCloseInterleavings(async hold => {
+    const profile = await createBoundProfileFixture({ sharedMachine: true }), effects: string[] = [];
+    const runtime = runtimeFor(profile.machine, effects), active = runtime.storage.session.signIn(signIn);
+    assert.equal(active.state, "active");
+    let opened: AuthorityDatabase | undefined, heldAtShutdown = false, shutdownStarted = false;
+    const openObserved = AuthorityDatabase.openObserved.bind(AuthorityDatabase);
+    const spy = vi.spyOn(AuthorityDatabase, "openObserved").mockImplementation(hold("openObserved", async (...args) => {
+      const database = await openObserved(...args), close = database.close.bind(database);
+      opened = database;
+      effects.push("authority opened");
+      vi.spyOn(database, "close").mockImplementation(() => { close(); effects.push("authority closed"); });
+      return database;
+    }));
+    return {
+      open: () => runtime.storage.prepareSelectedContext(active.token),
+      async close() {
+        shutdownStarted = true;
+        await runtime.logout.close("shutdown");
+        heldAtShutdown = opened !== undefined && !effects.includes("authority closed");
+        effects.push("shutdown closed");
+      },
+      async stillHeld(opening) {
+        if (heldAtShutdown || !effects.includes("authority closed")) return ["selected authority handle"];
+        const preparing = opening.then(() => "composed", () => "refused");
+        assert.equal(await preparing, "refused");
+        assert.deepEqual(effects, ["authority opened", "authority closed", "shutdown closed"]);
+        return [];
+      },
+      async dispose() {
+        spy.mockRestore();
+        try { if (!shutdownStarted) await runtime.logout.close("shutdown"); }
+        finally {
+          try { if (!effects.includes("authority closed")) opened?.close(); }
+          finally { await profile.close(); }
+        }
+      },
+    };
   });
-  try {
-    const preparing = runtime.storage.prepareSelectedContext(active.token).then(() => "composed", () => "refused");
-    const closing = runtime.logout.close("shutdown").then(() => { effects.push("shutdown closed"); });
-    await new Promise(resolve => setImmediate(resolve));
-    held.resolve();
-    await closing;
-    assert.equal(await preparing, "refused");
-    assert.deepEqual(effects, ["authority opened", "authority closed", "shutdown closed"]);
-  } finally {
-    held.resolve();
-    await profile.close();
-  }
 });
