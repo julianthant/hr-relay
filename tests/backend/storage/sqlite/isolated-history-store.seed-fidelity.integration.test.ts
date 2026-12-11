@@ -10,6 +10,7 @@ import { runRecordFromRow } from "../../../../src/backend/storage/sqlite/run-rec
 import type { ProfileDatabaseBinding } from "../../../../src/models/profiles/profile.js";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
+import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT, HASH_A } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -141,7 +142,7 @@ it("replaces and removes seed checkpoints while preserving imported checkpoints"
   const imported = recordArchivedCheckpoint(fixture.database);
   const path = join(fixture.stateRoot, "checkpoint-refresh.sqlite");
   using local = new DatabaseSync(fixture.path, { readOnly: true });
-  writeHistoryArchive(local, path, binding, { at: NOW.toISOString() });
+  writeHistoryArchive(local, path, binding, { at: IsoInstantSchema.parse(NOW.toISOString()) });
 
   const history = everydayHistory(NOW, binding.profileId);
   writeCopyHistorySeed(local, path, binding, true, checkpointSeed(history, "owned"));
@@ -150,10 +151,10 @@ it("replaces and removes seed checkpoints while preserving imported checkpoints"
   expect(readRuns(path).some(run => run.envelope.runId === seeded?.runId)).toBe(true);
 
   writeCopyHistorySeed(local, path, binding, true, checkpointSeed(history, "replacement"));
-  expect(readCheckpoints(path)).toEqual(expect.arrayContaining([
-    imported, expect.objectContaining({ runId: seeded?.runId, output: expect.objectContaining({ value: { reviewed: false } }) }),
-  ]));
-  expect(readCheckpoints(path)).toHaveLength(2);
+  const refreshed = readCheckpoints(path);
+  expect(refreshed).toHaveLength(2);
+  expect(refreshed).toContainEqual(imported);
+  expect(refreshed.find(checkpoint => checkpoint.runId === seeded?.runId)?.output.value).toEqual({ reviewed: false });
 
   writeCopyHistorySeed(local, path, binding, true, history);
   expect(readRuns(path).some(run => run.envelope.runId === seeded?.runId)).toBe(true);
