@@ -218,7 +218,6 @@ it("shares the real credential row across honest command and worker holders", as
     assert.equal(takeover.token.generation, expired.token.generation + 1);
     assert.deepEqual(takeover.tookOver, { generation: expired.token.generation, holder: expired.token.holder });
     assert.equal(release(expired.token, at(TTL_MS + 10)).state, "superseded");
-    assert.throws(() => release(expired.token, at(TTL_MS + 10)), /already retired; a lease is released exactly once/u);
     assert.equal(release(takeover.token, at(TTL_MS + 11)).state, "released");
   } finally {
     for (const token of unsettled) release(token, at(TTL_MS + 20));

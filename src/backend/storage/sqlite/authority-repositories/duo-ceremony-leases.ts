@@ -8,7 +8,7 @@ import type { AuthorityConnection } from "./connection.js";
 
 type DuoCeremonyLeaseConnection = Pick<
   AuthorityConnection,
-  "authorityWrite" | "mintCeremonyToken" | "parseNativeRow" | "prepare" | "readRecord" | "retireCeremonyToken" | "withAuthorityTransaction"
+  "authorityWrite" | "mintCeremonyToken" | "prepare" | "readRecord" | "retireCeremonyToken" | "withAuthorityTransaction"
 >;
 type DuoCeremonyLeaseWriterConnection = Pick<AuthorityConnection, "authorityWrite" | "prepare">;
 
@@ -91,6 +91,8 @@ export function createDuoCeremonyLeaseRepository(connection: DuoCeremonyLeaseCon
       const token = input.token;
       const now = IsoInstantSchema.parse(input.now);
       return connection.withAuthorityTransaction(() => {
+        // Retire FIRST: a token whose release is attempted twice, or whose
+        // row has moved on, must refuse at the next helper either way.
         connection.retireCeremonyToken(token);
         const current = readDuoCeremonyLease(token.credentialKey);
         if (current === undefined) {
@@ -111,7 +113,5 @@ export function createDuoCeremonyLeaseRepository(connection: DuoCeremonyLeaseCon
       });
     },
     get: (credentialKey: string) => readDuoCeremonyLease(FingerprintSchema.parse(credentialKey)),
-    list: () => connection.prepare("SELECT * FROM auth_leases ORDER BY credential_key").all()
-      .map(row => connection.parseNativeRow("auth_leases", row, DuoCeremonyLeaseRecordSchema)),
   });
 }

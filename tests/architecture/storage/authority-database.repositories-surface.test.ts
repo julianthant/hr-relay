@@ -19,7 +19,7 @@ const SURFACES = {
     "requestCancellation", "requeue", "resume", "search", "setPause", "transition", "updatePresentation",
   ],
   startPlans: ["consume", "create", "get"],
-  duoCeremonyLeases: ["acquire", "get", "list", "release"],
+  duoCeremonyLeases: ["acquire", "get", "release"],
   workerPools: ["get", "list", "plan", "retireMember"],
   runSessions: ["get", "insert", "list", "listByWorkflow", "setGrouping"],
   notifications: ["collection", "create", "findByDedupe", "fold", "get", "listByActor", "updateState"],
@@ -129,7 +129,6 @@ describe("authority repositories reached through withAuthorityTransaction", () =
     const released = database.authority.duoCeremonyLeases.get(credentialKey);
     assert.equal(released?.state, "released");
     assert.equal(released?.version, 2);
-    assert.deepEqual(database.authority.duoCeremonyLeases.list(), [released]);
   });
 
   it("workerPools: plan reads back and a stale-version plan is refused", async () => {

@@ -38,26 +38,25 @@ function notificationHealth(authority: AuthorityRepositories) {
 }
 
 const keylessReads = {
-  notifications: (authority: AuthorityRepositories) => authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID),
-  notification_states: notificationHealth,
-  worker_pools: (authority: AuthorityRepositories) => authority.workerPools.list(),
-  worker_slots: (authority: AuthorityRepositories) => authority.workerSlots.list(),
-  auth_leases: (authority: AuthorityRepositories) => authority.duoCeremonyLeases.list(),
+  notifications: (database: AuthorityDatabase) => database.authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID),
+  notification_states: (database: AuthorityDatabase) => notificationHealth(database.authority),
+  worker_pools: (database: AuthorityDatabase) => database.authority.workerPools.list(),
+  worker_slots: (database: AuthorityDatabase) => database.authority.workerSlots.list(),
+  auth_leases: (database: AuthorityDatabase) => database.dashboard.readApplicationActivity("duo-leases"),
 } as const;
 
-export function readKeylessRows(authority: AuthorityRepositories, table: typeof KEYLESS_MODEL_TABLES[number]): readonly unknown[] {
-  return keylessReads[table](authority);
+export function readKeylessRows(database: AuthorityDatabase, table: typeof KEYLESS_MODEL_TABLES[number]): readonly unknown[] {
+  return keylessReads[table](database);
 }
 
 function readGlobals(database: AuthorityDatabase) {
-  const { authority } = database;
   return {
-    notices: keylessReads.notifications(authority),
-    health: keylessReads.notification_states(authority),
-    pools: keylessReads.worker_pools(authority),
-    slots: keylessReads.worker_slots(authority),
-    batches: authority.runSessions.list(),
-    leases: keylessReads.auth_leases(authority),
+    notices: keylessReads.notifications(database),
+    health: keylessReads.notification_states(database),
+    pools: keylessReads.worker_pools(database),
+    slots: keylessReads.worker_slots(database),
+    batches: database.authority.runSessions.list(),
+    leases: keylessReads.auth_leases(database),
   };
 }
 
@@ -127,11 +126,11 @@ export function readModelChanges(database: AuthorityDatabase, entities: ModelEnt
     changed.set(id, run === undefined ? undefined : runEvidence(authority, run));
   }
   const globals = { ...entities.globals };
-  if (tables.has("notifications")) globals.notices = keylessReads.notifications(authority);
-  if (tables.has("notification_states")) globals.health = keylessReads.notification_states(authority);
-  if (tables.has("worker_pools")) globals.pools = keylessReads.worker_pools(authority);
-  if (tables.has("worker_slots")) globals.slots = keylessReads.worker_slots(authority);
+  if (tables.has("notifications")) globals.notices = keylessReads.notifications(database);
+  if (tables.has("notification_states")) globals.health = keylessReads.notification_states(database);
+  if (tables.has("worker_pools")) globals.pools = keylessReads.worker_pools(database);
+  if (tables.has("worker_slots")) globals.slots = keylessReads.worker_slots(database);
   if (tables.has("run_batches")) globals.batches = authority.runSessions.list();
-  if (tables.has("auth_leases")) globals.leases = keylessReads.auth_leases(authority);
+  if (tables.has("auth_leases")) globals.leases = keylessReads.auth_leases(database);
   return { changed, globals, tables };
 }
