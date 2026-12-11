@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { developmentRatchetBase } from "../support/helpers/guard-files.js";
 import {
   caseSource,
   countAssertion,
@@ -8,11 +10,54 @@ import {
   testFile,
   testTitle,
 } from "./fixtures/loosened-assertion-cases.js";
+import { developmentRatchetTarget, git } from "./helpers/development-ratchet.js";
 import { findLoosenedAssertions } from "./helpers/loosened-assertions.js";
+import { changedTypeScriptFiles } from "./helpers/touched-file-comments.js";
+
+const ledgerPath = "tests/architecture/tooling/helpers/loosened-assertion-rulings.json";
+const rulingLedger = z.array(z.strictObject({
+  path: z.string().regex(/^tests\/.+\.test\.tsx?$/u),
+  title: z.string().min(1),
+  line: z.string().min(1),
+  ruling: z.string().regex(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[1-9]\d*#issuecomment-[1-9]\d*$/u),
+}));
+
+type Violation = ReturnType<typeof findLoosenedAssertions>[number];
+
+function formatViolation({ path, title, line, lineNumber }: Violation): string {
+  return `${path}:${lineNumber} [${title}] removed or weakened: ${line}`;
+}
+
+function applyRulingLedger(violations: readonly Violation[], text: string): string[] {
+  const ledger = rulingLedger.safeParse(JSON.parse(text));
+  if (!ledger.success) throw new Error(`Invalid loosened-assertion ruling ledger: ${ledger.error.message}`);
+  const remaining = [...violations];
+  const problems: string[] = [];
+  for (const { path, title, line, ruling } of ledger.data) {
+    const index = remaining.findIndex(violation =>
+      violation.path === path && violation.title === title && violation.line === line);
+    if (index === -1) problems.push(`Unused assertion ruling for ${path} [${title}] ${line} (${ruling})`);
+    else remaining.splice(index, 1);
+  }
+  return [...problems, ...remaining.map(formatViolation)];
+}
 
 const removed = { path: testFile, title: testTitle, line: countAssertion, lineNumber: 3 };
 
 describe("loosened assertions", () => {
+  it.skipIf(developmentRatchetTarget() !== "development")("preserves assertions in changed test cases", () => {
+    const base = developmentRatchetBase(git);
+    const violations = changedTypeScriptFiles(git, base)
+      .filter(({ path, status }) => status !== "A" && /^tests\/.+\.test\.tsx?$/u.test(path))
+      .flatMap(({ path }) => findLoosenedAssertions(
+        path,
+        git(["show", `${base}:${path}`]).toString("utf8"),
+        git(["show", `HEAD:${path}`]).toString("utf8"),
+      ));
+    const ledgerText = git(["show", `HEAD:${ledgerPath}`]).toString("utf8");
+    expect(applyRulingLedger(violations, ledgerText)).toEqual([]);
+  });
+
   it("reports the deleted assertion and its original location in a kept case", () => {
     const before = caseSource([exactAssertion, countAssertion]);
     expect(findLoosenedAssertions(testFile, before, caseSource([exactAssertion]))).toEqual([removed]);
@@ -48,6 +93,15 @@ describe("loosened assertions", () => {
     const after = declaration === "it.todo" ? `it.todo("${testTitle}");` : caseSource([exactAssertion], declaration);
     expect(findLoosenedAssertions(testFile, before, after)).toEqual([
       { path: testFile, title: testTitle, line: `it("${testTitle}", () => {`, lineNumber: 1 },
+    ]);
+  });
+
+  it("points to the changed matcher on a multiline assertion", () => {
+    const line = ".toEqual(expected);";
+    const before = caseSource([`expect(result)\n    ${line}`]);
+    const after = before.replace("toEqual", "toMatchObject");
+    expect(findLoosenedAssertions(testFile, before, after)).toEqual([
+      { path: testFile, title: testTitle, line, lineNumber: 3 },
     ]);
   });
 
