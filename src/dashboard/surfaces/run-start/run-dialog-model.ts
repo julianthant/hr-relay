@@ -8,6 +8,7 @@ import type { CommandResult, RunWorkerStartupFailure } from "../../../rules/comm
 import type { CommandOutcome } from "../../app/commands/command-executor.js";
 import { commandAttemptView, type CommandAttemptView } from "../../app/commands/command-outcome.js";
 import type { StartPlanResponse } from "../../client/commands/start-commands.js";
+import { sourceFailure } from "./run-source-failure.js";
 import { failedCheckSentence, type RunChecksState } from "./run-checks-model.js";
 import type { LaunchFinalCommand, LaunchVerificationPlan } from "./run-launch-recovery.js";
 import type { RerunLaunchSource } from "./run-launch-model.js";
@@ -18,25 +19,18 @@ import { rerunsInOneClick } from "./run-start-rerun-model.js";
 import type { RunStartSteps } from "./run-start-steps.js";
 import type { RunStartWorkflow } from "./run-start.js";
 
-/** The Run and Rerun dialog stages: a run walks Input then Start (then Steps when it customizes them), a rerun Steps then Start. The last stage plans and submits. */
 export type RunStartStage = "Input" | "Steps" | "Start";
 
 export type RunDialogState = Readonly<{
   nextRequest: number;
-  /** Mirror of the routed stage, never stored apart from it. */
   stage: RunStartStage;
   source: LaunchSource;
   recovery: LaunchRecovery;
-  /** The plan on screen; drawn only while `for` is the current fingerprint. */
   shown?: Planned;
   problem?: string;
-  /** The fingerprint whose repeat warnings were read and cleared or confirmed; Start skips the read while it is current. */
   warningsFor?: string;
-  /** The last prepared or sent final command; decides expiry re-planning. */
   prepared?: LaunchFinalCommand;
-  /** A one-click rerun, which is not drawn: waiting for its source and checks, then started. It is gone as soon as it needs the operator. */
   unattended?: "waiting" | "started";
-  /** Requests running without owning busy. */
   detached: readonly DetachedRequest[];
   activity: LaunchActivity;
 }>;
@@ -46,21 +40,18 @@ export type LaunchSource =
   | { readonly kind: "rerun"; readonly request: RerunLaunchSource; readonly load: RerunLoad };
 export type RerunLoad =
   | { readonly state: "loading"; readonly request: number }
-  | { readonly state: "failed"; readonly message: string }
+  | { readonly state: "failed"; readonly message: string; readonly retryable: boolean }
   | { readonly state: "ready"; readonly snapshot: RerunValuesSnapshot;
       readonly warning?: RerunWarningWire;
-      /** The fingerprint `warning` was read for. */
       readonly warningFor?: string; readonly acknowledgment?: string };
 
 export type LaunchAnswer = Exclude<CommandResult, { state: "pending" }>;
 export type LaunchRecovery =
   | { readonly state: "none" }
   | { readonly state: "unreadable"; readonly message: string }
-  /** `answer.for` is the fingerprint the server answered for; another fingerprint hides it. */
   | { readonly state: "retained"; readonly command: LaunchFinalCommand;
       readonly answer?: Readonly<{ reply: LaunchAnswer; for: string }> };
 
-/** What is in flight. `request` is the request's number; `for` the fingerprint it serves. */
 export type LaunchActivity =
   | { readonly kind: "idle" }
   | { readonly kind: "planning"; readonly request: number; readonly for: string }
@@ -76,36 +67,30 @@ export type Planned = Readonly<{
   for: string;
   plan: StartPlanResponse;
   request: StartPlanRequest;
-  /** Display only: the plan replaced an expired one. */
   expired: boolean;
 }>;
 
-/** What the draft allows this render; `next` is the adjacent stage, null on the last stage. */
 export type LaunchGates = Readonly<{
   next: RunStartStage | null;
   inputBlocked: boolean;
   stepsBlocked: boolean;
-  /** A required launch pick (a PDF workflow's File to OnBase) is still unmade; it blocks Start. */
   optionsBlocked: boolean;
   rerunInputBlocked: boolean;
-  /** A readiness check failed or has not been read yet; Start stays off until every check passes or only warns. */
   checksBlocked: boolean;
   referencesUnavailable: boolean;
   omissionMismatch: boolean;
   plannedCount: number;
-  /** The stages on screen, in order. */
   path?: readonly RunStartStage[];
-  /** Undefined when the workflow has no dry run; otherwise the draft's choice. */
   dryRun?: boolean;
 }>;
 
 export type AuthorityCheck = { readonly state: "ok" } | { readonly state: "replaced" };
 export type RunDialogEvent =
   | { type: "open"; recovery: LaunchRecovery; rerun?: RerunLaunchSource; unattended?: boolean }
-  /** A one-click rerun that could not go on by itself is drawn for the operator. */
   | { type: "attend" }
   | { type: "source-loaded"; request: number; snapshot: RerunValuesSnapshot }
-  | { type: "source-failed"; request: number; message: string }
+  | { type: "source-failed"; request: number; message: string; retryable: boolean }
+  | { type: "retry-source" }
   | { type: "pick-workflow" }
   | { type: "draft-changed" }
   | { type: "go-to"; stage: RunStartStage; path?: readonly RunStartStage[] }
@@ -135,7 +120,6 @@ export type RunDialogEffect =
   | { kind: "feedback" }
   | { kind: "applied"; workflowId: string; count?: number; runId?: string; workerStartup?: RunWorkerStartupFailure }
   | { kind: "close-dialog" } | { kind: "refusal-toast" }
-  /** A clean plan from Start: the runner sends `start` again with fresh authority and gates. */
   | { kind: "check-warnings"; request: number }
   | { kind: "auto-start" };
 
@@ -144,7 +128,6 @@ const NONE: LaunchRecovery = { state: "none" };
 const catalogText = (code: "DASHBOARD_AUTHORITY_REPLACED" | "COMMAND_DISPATCH_FAILED" | "BOUNDARY_VALIDATION_FAILED") =>
   formatErrorCatalogFailure(createErrorCatalogFailure(code, code === "BOUNDARY_VALIDATION_FAILED" ? { source: "http-response" } : {})).text;
 export const REFERENCES_UNAVAILABLE = "Reference data is unavailable. Refresh it first.";
-
 export const initialRunDialogState: RunDialogState = { nextRequest: 1, stage: "Input", source: { kind: "start" }, recovery: NONE, detached: [], activity: IDLE };
 
 function stageOrder(source: LaunchSource): readonly RunStartStage[] {
@@ -153,7 +136,6 @@ function stageOrder(source: LaunchSource): readonly RunStartStage[] {
 const requests = (state: RunDialogState): readonly DetachedRequest[] =>
   state.activity.kind === "idle" ? state.detached : [state.activity, ...state.detached];
 const sendingExists = (state: RunDialogState) => requests(state).some(r => r.kind === "submitting" || r.kind === "replanning");
-/** The fingerprint the dialog acts on. A held command keeps its own, so a catalog refresh under it cannot orphan its reply. */
 export function heldFingerprint(state: RunDialogState, fingerprint: string): string {
   return requests(state).find(r => r.kind === "submitting" || r.kind === "replanning")?.for ?? fingerprint;
 }
@@ -163,7 +145,6 @@ const currentShown = (state: RunDialogState, fingerprint: string) => state.shown
 const warningNeedsAcknowledgment = (plan: StartPlanResponse) =>
   plan.rerun !== undefined && plan.rerun.warnings.length > 0 && plan.rerun.acknowledgment !== plan.rerun.warningDigest;
 
-/** The repeat warning Start shows: read for this fingerprint and not yet consented to. Pressing Start under it is the consent. */
 export function shownRepeatWarning(state: RunDialogState, fingerprint: string): RerunWarningWire | undefined {
   if (state.source.kind !== "rerun" || state.source.load.state !== "ready") return undefined;
   const { warning, warningFor, acknowledgment } = state.source.load;
@@ -174,7 +155,6 @@ function sameStepKeys(left: readonly string[], right: readonly string[]): boolea
   const a = [...left].sort(); const b = [...right].sort();
   return a.length === b.length && a.every((key, index) => key === b[index]);
 }
-/** A plan Start can submit without a second look: nothing refused, a matching omission set and at least one run. */
 function cleanPlan(plan: StartPlanResponse, request: StartPlanRequest): boolean {
   return plan.refused.length === 0 && plan.planned.length > 0
     && sameStepKeys(plan.omittedSteps ?? [], (request.stepOmissions ?? []).map(({ step }) => step));
@@ -187,7 +167,6 @@ function cleared(state: RunDialogState, keys: readonly ("shown" | "problem" | "p
   return next;
 }
 
-/** Closing drops every request; an answered submission is dismissed, otherwise only its answer goes. */
 function closeState(state: RunDialogState): { next: RunDialogState; effects: RunDialogEffect[] } {
   const answered = state.recovery.state === "retained" && state.recovery.answer !== undefined;
   const base = { ...cleared(state, answered ? ["shown", "problem", "prepared", "unattended"] : ["shown", "problem", "unattended"]),
@@ -217,7 +196,6 @@ function continueRefusal(state: RunDialogState, gates: LaunchGates): RunDialogRe
   if (state.source.kind === "rerun" && state.source.load.state !== "ready") return "blocked";
   if (state.stage === "Input" && gates.inputBlocked) return "blocked";
   if (state.stage === "Steps" && (gates.rerunInputBlocked || gates.stepsBlocked)) return "blocked";
-  // Start comes before Steps in a customized start; its picks and checks are settled before leaving it.
   if (state.stage === "Start" && (gates.optionsBlocked || gates.checksBlocked)) return "blocked";
   return undefined;
 }
@@ -227,7 +205,6 @@ function replayRefusal(state: RunDialogState): RunDialogRefusal | undefined {
   return state.activity.kind !== "idle" || sendingExists(state) ? "busy" : undefined;
 }
 
-/** Writes a rerun warning into a loaded source; a source that is not loaded has nowhere to hold it. */
 function withWarning(source: LaunchSource, warning: RerunWarningWire, warningFor: string, acknowledgment?: string): LaunchSource {
   if (source.kind !== "rerun" || source.load.state !== "ready") return source;
   return { ...source, load: { ...source.load, warning, warningFor, ...(acknowledgment === undefined ? {} : { acknowledgment }) } };
@@ -239,7 +216,6 @@ function findOwner(state: RunDialogState, request: number, kinds: readonly Detac
   const found = state.detached.find(entry => entry.request === request);
   return found !== undefined && kinds.includes(found.kind) ? { request: found, detached: true } : undefined;
 }
-/** Completes the owner. A detached completion releases busy again, so the running activity moves into `detached`. */
 function release(state: RunDialogState, owner: Owner): RunDialogState {
   if (!owner.detached) return { ...state, activity: IDLE };
   const rest = state.detached.filter(entry => entry !== owner.request);
@@ -249,7 +225,6 @@ function replaceOwner(state: RunDialogState, owner: Owner, next: DetachedRequest
   return owner.detached ? { ...state, detached: state.detached.map(entry => entry === owner.request ? next : entry) } : { ...state, activity: next };
 }
 
-/** Terminal settlement: ownership, then currency; the payload runs only for a request made for the current fingerprint. */
 function settle<K extends DetachedRequest["kind"]>(state: RunDialogState, request: number, kinds: readonly K[], fingerprint: string,
   payload: (released: RunDialogState, owner: Extract<DetachedRequest, { kind: K }>) => RunDialogStep): RunDialogStep {
   const owner = findOwner(state, request, kinds);
@@ -306,7 +281,6 @@ function submitSettled(state: RunDialogState, event: Extract<RunDialogEvent, { t
   });
 }
 
-/** A one-click rerun that stops for any reason is drawn: it goes on only while a request is out or its own next press is due. */
 export function runDialogTransition(state: RunDialogState, event: RunDialogEvent, fingerprint: string): RunDialogStep {
   const result = dialogTransition(state, event, fingerprint);
   if ("refused" in result || result.next.unattended !== "started") return result;
@@ -326,13 +300,19 @@ function dialogTransition(state: RunDialogState, event: RunDialogEvent, fingerpr
     case "source-loaded": case "source-failed": {
       const source = state.source;
       if (source.kind !== "rerun" || source.load.state !== "loading" || source.load.request !== event.request) return { refused: "superseded" };
-      if (event.type === "source-failed") return step({ ...cleared(state, ["unattended"]), stage: state.unattended === undefined ? state.stage : "Steps", source: { ...source, load: { state: "failed", message: event.message } } });
+      if (event.type === "source-failed") return step({ ...cleared(state, ["unattended"]), stage: state.unattended === undefined ? state.stage : "Steps", source: { ...source, load: { state: "failed", message: event.message, retryable: event.retryable } } });
       const identity = event.snapshot.source;
       const load: RerunLoad = identity.runId === source.request.runId && identity.version === source.request.expectedVersion
-        ? { state: "ready", snapshot: event.snapshot } : { state: "failed", message: catalogText("BOUNDARY_VALIDATION_FAILED") };
+        ? { state: "ready", snapshot: event.snapshot } : { state: "failed", message: catalogText("BOUNDARY_VALIDATION_FAILED"), retryable: false };
       const next = { ...state, source: { ...source, load } };
       if (state.unattended === undefined || load.state === "ready" && rerunsInOneClick(load.snapshot)) return step(next);
       return step({ ...cleared(next, ["unattended"]), stage: "Steps" });
+    }
+    case "retry-source": {
+      const source = state.source;
+      if (source.kind !== "rerun" || source.load.state !== "failed" || !source.load.retryable) return { refused: "superseded" };
+      const request = state.nextRequest;
+      return step({ ...state, nextRequest: request + 1, source: { ...source, load: { state: "loading", request } } }, [{ kind: "load-source", request }]);
     }
     case "attend":
       if (state.unattended === undefined) return { refused: "not-here" };
@@ -441,7 +421,6 @@ function dialogTransition(state: RunDialogState, event: RunDialogEvent, fingerpr
   }
 }
 
-/** The state the dialog draws: a plan or an answer made for another fingerprint is dropped. */
 export function visibleRunDialog(state: RunDialogState, fingerprint: string): RunDialogState {
   const staleShown = state.shown !== undefined && state.shown.for !== fingerprint;
   const staleAnswer = state.recovery.state === "retained" && state.recovery.answer !== undefined && state.recovery.answer.for !== fingerprint;
@@ -457,7 +436,6 @@ export type RunDialogControls = Readonly<{
   primary: Readonly<{ label: string; enabled: boolean; loading: boolean; event: (input: RunDialogPrimaryInput) => RunDialogEvent }>;
 }>;
 
-/** The footer, once: the button and the Enter handler both read `primary`. `view` comes from `visibleRunDialog`. */
 export function runDialogControls(view: RunDialogState, gates: LaunchGates, fingerprint: string): RunDialogControls {
   const loading = view.activity.kind !== "idle";
   if (gates.next !== null) {
@@ -501,7 +479,6 @@ type RunDialogViewInput = Readonly<{
 
 export type RunDialogView = ReturnType<typeof runDialogView>;
 
-/** Projects the visible machine state and the current form together for the body and footer. */
 export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerprint: string, {
   blockedReason, stepsBlockedReason, optionsBlockedReason, ...display
 }: RunDialogViewInput) {
@@ -529,13 +506,10 @@ export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerpr
   };
 }
 
-/** The dialog's side effects. Each async result becomes the settled event for the effect's request number. */
 export type RunDialogEffects = Readonly<{
   loadSource: (source: RerunLaunchSource) => Promise<RerunValuesSnapshot>;
-  /** Restores the draft from a matching snapshot; a throw settles the load as failed. */
   restoreSource: (snapshot: RerunValuesSnapshot) => void;
   requestPlan: (planRequest: StartPlanRequest) => Promise<StartPlanResponse>;
-  /** Retains the command (retainLaunchFinal) and reads its verification plan. */
   retain: (command: LaunchFinalCommand, plan: StartPlanResponse | undefined) => LaunchVerificationPlan | undefined;
   submit: (command: LaunchFinalCommand, verification: LaunchVerificationPlan | undefined) => Promise<CommandOutcome>;
   dismissRecovery: (command: LaunchFinalCommand) => void;
@@ -544,7 +518,6 @@ export type RunDialogEffects = Readonly<{
   closeDialog: () => void;
   refusalToast: () => void;
   checkWarnings: () => Promise<RerunWarningWire>;
-  /** Runs after the clean plan or warning read has rendered, so the component sends `start` with fresh gates and authority. */
   autoStart: () => void;
 }>;
 
@@ -558,7 +531,6 @@ export function useRunDialogMachine(input: Readonly<{ stage: RunStartStage; setS
   const outcome = useRef<CommandOutcome | undefined>(undefined);
   const autoStart = useRef(false);
   latest.current = input;
-  // The routed stage is the truth; adopt it when something outside the machine moved it.
   if (live.current.stage !== input.stage) live.current = { ...live.current, stage: input.stage };
 
   const send = useCallback((event: RunDialogEvent): RunDialogStep => {
@@ -578,10 +550,10 @@ export function useRunDialogMachine(input: Readonly<{ stage: RunStartStage; setS
             const now = live.current.source;
             if (now.kind !== "rerun" || now.load.state !== "loading" || now.load.request !== request) return;
             if (snapshot.source.runId === now.request.runId && snapshot.source.version === now.request.expectedVersion) {
-              try { latest.current.effects.restoreSource(snapshot); } catch (caught) { send({ type: "source-failed", request, message: messageOf(caught) }); return; }
+              try { latest.current.effects.restoreSource(snapshot); } catch (caught) { send({ type: "source-failed", request, ...sourceFailure(caught) }); return; }
             }
             send({ type: "source-loaded", request, snapshot });
-          }, (caught: unknown) => send({ type: "source-failed", request, message: messageOf(caught) }));
+          }, (caught: unknown) => send({ type: "source-failed", request, ...sourceFailure(caught) }));
           break;
         }
         case "request-plan": {

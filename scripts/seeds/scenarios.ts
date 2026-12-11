@@ -18,7 +18,6 @@ import { capturedInstantClock, systemClock } from "../../src/rules/time/clock.js
 import { sha256Hex } from "../../src/rules/validation/sha256.js";
 import type { RunExistence } from "../../src/models/config/authority.js";
 import type { SeedScenario } from "../../src/models/dashboard/environment.js";
-import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
 import { isDirectExecution } from "../test/scope-files.js";
 import { everydayHistory, seedDemoContent } from "./everyday.js";
 import { signUpSeedProfile, withSeedDatabase } from "./seed-profile.js";
@@ -48,38 +47,31 @@ function needsYouHistory(now: Date, profileId: string): ReturnType<typeof everyd
     const plan = everyday.build(existing);
     const runs = plan.runs.filter(row => row.failure !== undefined || row.write !== undefined);
     const sessions = new Set(runs.map(row => row.run.sessionId));
-    const parked = runs.find(row => row.write !== undefined);
-    if (parked === undefined) throw new Error("preview-needs-you-parked-write-missing");
-    const notifications = plan.notifications.flatMap(row => {
-      if (row.trigger === "write-parked") return [{ ...row, links: [{ kind: "run" as const, runId: parked.run.envelope.runId }] }];
-      return row.trigger === "failed" || row.trigger === "repeating" ? [row] : [];
-    });
-    return { runs, notifications, batches: plan.batches.filter(batch => sessions.has(batch.sessionId)), sessions: [] };
+    if (runs.every(row => row.write === undefined)) throw new Error("preview-needs-you-parked-write-missing");
+    return { runs, notifications: [], batches: plan.batches.filter(batch => sessions.has(batch.sessionId)), sessions: [], readOnlyWorkflows: plan.readOnlyWorkflows };
   } };
 }
 
 function seedLiveNotifications(database: Parameters<Populate>[0], { now, profileId }: Readonly<{ now: Date; profileId: string }>,
-  kinds: readonly string[] = ["gate-opened", "run-failed", "write-parked", "verified-done"]): void {
+  kinds: readonly string[] = ["gate-opened", "run-failed", "write-parked"]): void {
   const { runs } = everydayHistory(now, profileId).build([]);
-  const runReader: { read(runId: string): RunExistence } = { read(runId) {
-    const found = runs.find(row => row.run.envelope.runId === runId);
-    return found === undefined ? { state: "absent", runId: RunIdSchema.parse(runId) } : { state: "present", disposition: "live", run: found.run };
+  const runReader = { read(runId: string): RunExistence {
+    const id = RunIdSchema.parse(runId);
+    const found = runs.find(row => row.run.envelope.runId === id);
+    return found === undefined ? { state: "absent", runId: id } : { state: "present", disposition: "live", run: found.run };
   } };
   const inbox = createNotificationInbox({ authority: database, actorId: LOCAL_OPERATOR_ACTOR_ID, runReader,
     ids: systemIdFactory, clock: capturedInstantClock(now.toISOString()) });
   const record = (event: NotificationTriggerEvent) => { if (kinds.includes(event.kind)) inbox.record(event); };
-  const day = searchPartitionDay(now);
-  const today = runs.filter(row => searchPartitionDay(new Date(row.run.envelope.enqueuedAt)) === day);
+  const today = runs.filter(row => "live" in row);
   const ref = (row: (typeof runs)[number]) => ({ runId: row.run.envelope.runId, workflowId: row.run.envelope.workflow });
   const waiting = today.find(row => row.run.lifecycle.state === "parked-gate");
-  if (waiting !== undefined && waiting.run.lifecycle.state === "parked-gate") record({ kind: "gate-opened", ...ref(waiting), gateId: waiting.run.lifecycle.gateId });
+  if (waiting?.run.lifecycle.state === "parked-gate") record({ kind: "gate-opened", ...ref(waiting), gateId: waiting.run.lifecycle.gateId });
   const failed = today.find(row => row.failure !== undefined);
   if (failed?.failure !== undefined) record({ kind: "run-failed", ...ref(failed), failureId: failed.failure.failureId,
     failureFingerprint: failed.failure.fingerprint, code: failed.failure.code });
   const parked = runs.find(row => row.write !== undefined);
   if (parked?.write !== undefined) record({ kind: "write-parked", ...ref(parked), writeIntentId: parked.write.intent.writeIntentId });
-  const done = today.find(row => row.run.lifecycle.state === "terminal" && row.run.lifecycle.outcome === "done");
-  if (done !== undefined) record({ kind: "verified-done", ...ref(done) });
 }
 
 function clearSeedCeremonyKeys(admission: RuntimeAdmission): void {

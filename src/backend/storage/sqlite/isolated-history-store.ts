@@ -29,7 +29,7 @@ import { readIntPragma } from "./authority-connection.js";
 import type { RunAdmissionFact, RunStateFact } from "./run-state-facts.js";
 import { checkHistoryIdentities } from "./isolated-history-identities.js";
 import { archiveFormat, ArchiveHeaderSchema, assertArchiveFile, readArchiveVersion } from "./history-archive-admission.js";
-
+import { copySeedCheckpointRow } from "./copy-history-seed-checkpoints.js";
 export { historyArchivePath, readPreviewArchive } from "./history-archive-admission.js";
 
 const commandFamilies = "family IN ('run-lifecycle','run','start','bulk-parent','bulk-child','failure-resolution','ocr-review','gate','workflow-batch') OR (family='worker-browser' AND json_extract(request_json,'$.type')='check-parked-write')";
@@ -153,8 +153,8 @@ export type CopyHistorySeed = Readonly<{
   fromDay: string;
   build(runs: readonly RunRecord[]): Readonly<{
     runs: readonly Readonly<{ run: RunRecord; failure?: FailureRecord; events: readonly SpanEventWire[];
-      write?: Readonly<{ intent: WriteIntentRecord; attempt: WriteAttemptRecord; nodeId: NodeId }> }>[];
-    notifications: readonly NotificationRecord[];
+      write?: Readonly<{ intent: WriteIntentRecord; attempt: WriteAttemptRecord; nodeId: NodeId }>; checkpoints?: readonly unknown[] }>[];
+    notifications: readonly NotificationRecord[]; readOnlyWorkflows?: readonly string[];
     batches: readonly RunSessionRecord[];
     sessions: readonly Readonly<{ workerId: string; payload: unknown }>[];
   }>;
@@ -189,7 +189,7 @@ function removePreviousSeed(archive: DatabaseSync): void {
       if (!NotificationRecordSchema.parse(JSON.parse(row.payload_json)).title.startsWith("Synthetic ")) throw new Error("copy-seed-notification-membership-mismatch");
     }
   }
-  for (const table of ["write_attempts", "write_intents", "run_search", "run_evidence", "timeline_events", "run_state_facts", "run_failures", "runs"] as const) {
+  for (const table of ["write_attempts", "write_intents", "run_search", "run_evidence", "timeline_events", "run_state_facts", "run_failures", "run_checkpoints", "runs"] as const) {
     archive.exec(`DELETE FROM ${table} WHERE ${table === "runs" ? "id" : "run_id"} IN (SELECT id FROM copy_seed_members WHERE kind='run')`);
   }
   const foreignMember = archive.prepare("SELECT 1 FROM runs WHERE batch_id=? LIMIT 1");
@@ -200,7 +200,6 @@ function removePreviousSeed(archive: DatabaseSync): void {
     DELETE FROM run_batches WHERE id IN (SELECT id FROM copy_seed_batches); DELETE FROM copy_seed_batches`);
   archive.exec("CREATE TABLE IF NOT EXISTS copy_seed_sessions(worker_id TEXT PRIMARY KEY, payload_json TEXT NOT NULL) STRICT; DELETE FROM copy_seed_sessions");
 }
-
 export function writeCopyHistorySeed(local: DatabaseSync, path: string, binding: ProfileDatabaseBinding, cloned: boolean, seed: CopyHistorySeed) {
   if (!cloned) materializeHistoryArchive(local, path, binding, {});
   const archive = new DatabaseSync(path);
@@ -214,7 +213,7 @@ export function writeCopyHistorySeed(local: DatabaseSync, path: string, binding:
       `SELECT max(coalesce((SELECT max(cursor) FROM timeline_events),0),coalesce((SELECT max(cursor) FROM run_evidence),0),
         coalesce((SELECT max(cursor) FROM run_state_facts),0)) AS cursor`).get());
     const membership = archive.prepare("INSERT INTO copy_seed_members(kind,id) VALUES(?,?)");
-    const insert = (table: "runs" | "run_search" | "run_failures" | "write_intents" | "write_attempts" | "run_evidence" | "timeline_events" | "notifications", columns: Record<string, SQLInputValue>) => {
+    const insert = (table: "runs" | "run_search" | "run_failures" | "write_intents" | "write_attempts" | "run_evidence" | "timeline_events" | "notifications" | "run_checkpoints", columns: Record<string, SQLInputValue>) => {
       const key = table === "run_search" ? "run_id" : "id";
       if (archive.prepare(`SELECT 1 FROM ${table} WHERE ${key}=? LIMIT 1`).get(columns[key]) !== undefined) throw new Error(`copy-seed-id-collision: ${table}`);
       const keys = Object.keys(columns);
@@ -230,7 +229,7 @@ export function writeCopyHistorySeed(local: DatabaseSync, path: string, binding:
     const byWorkflow: Record<string, number> = {};
     for (const row of population.runs) {
       const run = RunRecordSchema.parse(row.run), { runId, workflow } = run.envelope;
-      if (run.envelope.buildId !== COPY_HISTORY_SEED_BUILD || run.envelope.dryRun === (row.write !== undefined) || run.displayName?.startsWith("Synthetic ") !== true || run.envelope.parent !== undefined
+      if (run.envelope.buildId !== COPY_HISTORY_SEED_BUILD || (row.write !== undefined ? run.envelope.dryRun : !run.envelope.dryRun && population.readOnlyWorkflows?.includes(workflow) !== true) || run.displayName?.startsWith("Synthetic ") !== true || run.envelope.parent !== undefined
         || run.sessionId !== undefined && batches.get(run.sessionId)?.workflow !== workflow) throw new Error("copy-seed-run-invalid");
       const failure = row.failure === undefined ? undefined : FailureRecordSchema.parse(row.failure);
       if (failure !== undefined && (failure.runId !== runId || run.lifecycle.state !== "terminal" || run.lifecycle.failureId !== failure.failureId)) throw new Error("copy-seed-failure-owner-mismatch");
@@ -275,6 +274,7 @@ export function writeCopyHistorySeed(local: DatabaseSync, path: string, binding:
             nodeId: row.write.nodeId, writeIntentId: intent.writeIntentId, generation: intent.generation } });
       }
       if (admission === undefined) throw new Error("copy-seed-admission-missing");
+      for (const input of row.checkpoints ?? []) insert("run_checkpoints", copySeedCheckpointRow(input, run.envelope));
       insert("run_search", copySeedSearchColumns(run, admission, failure?.code ?? null));
       membership.run("run", runId);
       byWorkflow[workflow] = (byWorkflow[workflow] ?? 0) + 1;

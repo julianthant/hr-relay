@@ -395,7 +395,7 @@ Built in `surfaces/shell/`.
 the last item is passive text. Wizard Back changes stages, while dismissal closes the layer.
 `DsBodyScope` supplies a shared content width and body rhythm. Tables hold dense records, grids
 hold aligned peer facts, and short chips carry facts that tolerate truncation.
-The workflow rail is a flat list: one row per served workflow, each with its own lucide icon and no category labels. Collapsed, each workflow shows its icon with a tooltip, never letters.
+The workflow rail groups workflows under category headings, each with its own icon, and keeps a heading even over a single workflow of the same name. A row is plain text. Each row's start button is named "Start run: <workflow>", matching its tooltip. Collapsed, each workflow shows its initials with its full name as accessible name.
 The Baton mark appears only in the sign-up and login title: the 24 px accent symbol, then "Relay" at 23 px medium. Larger sign-up headers scale that pair together. The sidebar header is the Relay wordmark alone, at 23 px medium, beside the notifications bell and search. `favicon.svg` and the desktop icon sources come from `surfaces/shell/app-logo.ts`.
 
 ### Settings and sign-up

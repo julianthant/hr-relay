@@ -1,6 +1,6 @@
 import { taskSpanPath } from "../../src/backend/logs/span-emitter.js";
 import { SpanEventWireSchema, type SpanEventWire } from "../../src/models/events/types.js";
-import type { RunRecord } from "../../src/models/run/record.js";
+import { RunRecordSchema, type RunRecord } from "../../src/models/run/record.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../src/workflow-kit/workflow.js";
 import type { planCopySeed } from "../profiles/seed-copy.js";
 
@@ -65,13 +65,28 @@ export function demoPlan(plan: ReturnType<typeof planCopySeed>): ReturnType<type
     const person = demoPerson(row.state);
     const values = demoValues(person);
     const title = person.name;
-    const envelope: RunRecord["envelope"] = row.state === "cancelled" ? row.run.envelope : { ...row.run.envelope, browserMode: "headless" };
     const events = row.events.flatMap((event): SpanEventWire[] => {
       if (event.t === "run.queued") return [{ ...event, title }];
       if (event.t !== "span.ended" || event.kind !== "task" || event.outcome !== "done") return [event];
       return [...observedBy(row.run, row.workflow, event, values), event];
     });
-    return { ...row, run: { ...row.run, displayName: title, envelope }, events };
+    return { ...row, run: { ...row.run, displayName: title }, events };
   });
   return { ...plan, runs };
+}
+
+type SeedRun = ReturnType<typeof planCopySeed>["runs"][number];
+
+function previewRun(row: SeedRun): SeedRun {
+  const writeFree = row.write === undefined && !descriptorRuntimeNodes(row.workflow).some(node => node.kind === "transaction");
+  const historicalCancelledLookup = row.workflow.id === "person-lookup" && row.state === "cancelled" && !("live" in row);
+  const run = RunRecordSchema.parse({ ...row.run, envelope: { ...row.run.envelope,
+    ...(historicalCancelledLookup ? {} : { browserMode: "headless" }), ...(writeFree ? { dryRun: false } : {}) } });
+  return { ...row, run };
+}
+
+export function previewSeedPlan(plan: ReturnType<typeof planCopySeed>) {
+  const runs = plan.runs.map(previewRun);
+  const readOnlyWorkflows = [...new Set(runs.flatMap(row => descriptorRuntimeNodes(row.workflow).some(node => node.kind === "transaction") ? [] : [row.workflow.id]))];
+  return { ...plan, runs, notifications: [], readOnlyWorkflows };
 }
