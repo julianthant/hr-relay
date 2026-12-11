@@ -506,11 +506,16 @@ state. For an admitted stopped seed, the backend copies the databases and their 
 private temporary directory. It opens the copies read-only and removes them on orderly shutdown.
 Queue, Run Detail, Notifications, Search, Calendar and Activity include the bound history archive when present.
 The preview folds archived spans and retained timeline rows, and serves log search in its own
-process. It also serves profile state, shell bootstrap, the event stream and Preflight. It
-mounts no write route, so it cannot write the store, read a credential, start a browser or start a
-run. Preflight reports sign-in as missing.
+process. It also serves profile state, shell bootstrap, the event stream, Preflight, Settings,
+Account, the workbook library, Explorer, the assistant, notification status and rerun values. It
+reads the seed profile's test keychain, so Account shows UCPath fields as Not set and an empty
+Duo list, and ChatGPT as signed out. Pending Duo maintenance holds the Account read and stays
+pending on the seed. The preview refuses workbook imports before reading the request body.
+It mounts no route that writes the store, starts a browser or starts a run. Preflight reports
+sign-in as missing.
 
-The preview constructs no credential store, browser or worker.
+The preview section reads construct credential stores for that keychain. They construct no browser
+or worker.
 `tests/architecture/app/preview-root-isolation.test.ts` checks for construction in the root and in
 code reached during startup. A plain call reaches the function in its own module, or the export of
 the module it imports. A method call `x.m()` reaches members named `m` in the calling module and the

@@ -11,13 +11,21 @@ const LAUNCH_READERS: Readonly<Record<string, readonly string[]>> = {
 const at = (name: string): string => `src/backend/app/bootstrap/${name}.ts`;
 const workerMember = (owner: string, member: string): string => `import { Worker } from "node:worker_threads";\nexport class ${owner} {\n  ${member}() { return new Worker("./job.js"); }\n}`;
 
+const SECTION_READS = "src/backend/app/composition/dashboard/preview-section-reads.ts";
+
 function planted(rootSuffix: string, modules: Readonly<Record<string, string>> = {}): ReadSource {
-  return path => path === PREVIEW_ROOT ? `${repositorySource(path) ?? ""}\n${rootSuffix}` : modules[path] ?? repositorySource(path);
+  return path => path === PREVIEW_ROOT ? `${repositorySource(path) ?? ""}\n${rootSuffix}`
+    : path === SECTION_READS && modules[path] === undefined ? "export function mountPreviewSectionReads(): void {}\n"
+    : modules[path] ?? repositorySource(path);
 }
 
 describe("preview root isolation", () => {
-  it("constructs no credential store, browser or worker when the preview backend starts", () => {
-    assert.deepEqual(previewStartupViolations(repositorySource), []);
+  it("constructs credential stores only from the preview section reads, and no browser or worker", () => {
+    assert.deepEqual(previewStartupViolations(repositorySource), [
+      "src/backend/app/composition/dashboard/preview-section-reads.ts: createCanonicalCredentials",
+      "src/backend/app/composition/dashboard/preview-section-reads.ts: createChatGptCredentialRepository",
+      "src/backend/app/composition/dashboard/preview-section-reads.ts: createCredentialStore",
+    ]);
   });
 
   it("rejects a constructor in the root and one reached through a startup dynamic import", () => {

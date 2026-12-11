@@ -170,7 +170,6 @@
     "src/models/dashboard/xlsx-export.ts": 1,
     "src/models/events/confirmed-action.ts": 3,
     "src/models/events/data-observation-origin.ts": 1,
-    "src/models/events/debug-report.ts": 1,
     "src/models/events/timeline.ts": 1,
     "src/models/fields/cell-coercion.ts": 1,
     "src/models/fields/registry.ts": 7,
