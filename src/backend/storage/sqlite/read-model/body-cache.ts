@@ -1,6 +1,6 @@
 import type { ViewKey } from "./model-protocol.js";
 
-export const MODEL_BODY_LIMIT = 64 * 1024 * 1024;
+const MODEL_BODY_LIMIT = 64 * 1024 * 1024;
 
 export function createModelBodyCache<Value extends { readonly body: string }>(limit = MODEL_BODY_LIMIT) {
   const entries = new Map<ViewKey, { readonly value: Value; readonly size: number; readonly pinned: boolean }>();
