@@ -18,6 +18,7 @@ import { operatorFailureSentence } from "../../models/failures/error-catalog.js"
 import { NotificationRecordSchema, NotificationTriggerSchema, type NotificationPark, type NotificationStandingSources } from "../../models/notifications/notifications.js";
 import type { RunLifecycle } from "../../models/run/record.js";
 import { sha256Hex } from "../validation/sha256.js";
+export const StorageHealthStateSchema = z.enum(["degraded", "failed"]);
 
 export const StorageHealthConcernSchema = z.enum([
   "disk-space",
@@ -26,7 +27,6 @@ export const StorageHealthConcernSchema = z.enum([
   "outbox-stalled",
   "lease-stalled",
 ]);
-
 export const BackfillGapTriggerEventSchema = z.strictObject({
   kind: z.literal("backfill-gap"),
   detector: z.literal("server-resume"),
@@ -87,7 +87,7 @@ export const NotificationTriggerEventSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("storage-degraded"),
     concern: StorageHealthConcernSchema,
-    state: z.enum(["degraded", "failed"]),
+    state: StorageHealthStateSchema,
     diagnosticFingerprint: FingerprintSchema,
   }),
   z.strictObject({

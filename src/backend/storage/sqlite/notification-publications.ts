@@ -5,7 +5,7 @@ import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { ActorIdSchema, FingerprintSchema, IsoInstantSchema, NotificationIdSchema, NonNegativeIntSchema } from "../../../rules/identity/ids.js";
 import { NotificationRecordSchema } from "../../../models/notifications/notifications.js";
-import { projectNotificationTrigger, NotificationTriggerEventSchema, StorageHealthConcernSchema } from "../../../rules/notifications/notification-triggers.js";
+import { projectNotificationTrigger, NotificationTriggerEventSchema, StorageHealthConcernSchema, StorageHealthStateSchema } from "../../../rules/notifications/notification-triggers.js";
 
 export const NotificationPublicationSchema = z.strictObject({
   sourceId: FingerprintSchema,
@@ -30,7 +30,7 @@ const PublicationsSchema = z.array(NotificationPublicationSchema);
 const RetiredIntegrityEventSchema = z.strictObject({
   kind: z.literal("storage-degraded"),
   concern: z.literal("integrity-check"),
-  state: z.enum(["degraded", "failed"]),
+  state: StorageHealthStateSchema,
   diagnosticFingerprint: FingerprintSchema,
 });
 const PredecessorPublicationsSchema = z.array(NotificationPublicationSchema.extend({
