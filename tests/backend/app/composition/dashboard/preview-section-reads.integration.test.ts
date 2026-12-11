@@ -21,6 +21,7 @@ import { WorkbookLibraryCatalogSchema } from "../../../../../src/models/dashboar
 import { DASHBOARD_UNHANDLED_ERROR } from "../../../../../src/models/events/debug-report.js";
 import { ProfileDuoKeysReadSchema, PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { RUNTIME_PROFILE_ENV } from "../../../../../src/models/config/secrets.js";
+import { previewRerunSeedPath } from "./preview-rerun-seed.js";
 
 function thrown(value: unknown): Error {
   return value instanceof Error ? value : new Error("preview did not become ready", { cause: value });
@@ -43,9 +44,9 @@ async function previewPorts() {
   } finally { await Promise.all(locks.map(lock => lock.close())); }
 }
 
-function seedStore(scenario: string, directory: string): Promise<void> {
+function seedStore(scenario: string, directory: string, seedScript = "scripts/seeds/scenarios.ts"): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["--conditions=development", "--import", "tsx", "scripts/seeds/scenarios.ts", scenario, directory], {
+    const child = spawn(process.execPath, ["--conditions=development", "--import", "tsx", seedScript, scenario, directory], {
       env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, stdio: ["ignore", "inherit", "inherit"] });
     child.once("error", reject);
     child.once("close", code => { if (code === 0) resolve(); else reject(new Error(`preview seed ${scenario} exited ${String(code)}`)); });
@@ -183,7 +184,6 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
       assert.ok(rerun.snapshot.steps.length > 0);
       assert.equal(rerun.snapshot.source.browserMode, "headless");
     }
-    await assertRerunWithUnknownBrowserMode(read);
     const stream = await notificationStatus(base, day);
     assert.match(stream, /"model":"notification-status"/u);
     assert.match(stream, /"state":"ready"/u);
@@ -192,6 +192,22 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
     assert.equal(await stop(), 0);
     stop = undefined;
     assert.deepEqual(storeFiles(directory), before);
+  } finally {
+    await stop?.();
+    rmSync(directory, { recursive: true, force: true });
+  }
+}, 120_000);
+
+it("serves unknown browser mode for a historical run without recorded mode", async () => {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-rerun-")));
+  let stop: (() => Promise<number>) | undefined;
+  try {
+    await seedStore("everyday", directory, previewRerunSeedPath);
+    const preview = await startPreview(directory);
+    stop = preview.stop;
+    await assertRerunWithUnknownBrowserMode(preview.read);
+    assert.equal(await stop(), 0);
+    stop = undefined;
   } finally {
     await stop?.();
     rmSync(directory, { recursive: true, force: true });

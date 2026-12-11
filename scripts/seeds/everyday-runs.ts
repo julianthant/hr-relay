@@ -79,9 +79,7 @@ type SeedRun = ReturnType<typeof planCopySeed>["runs"][number];
 
 function previewRun(row: SeedRun): SeedRun {
   const writeFree = row.write === undefined && !descriptorRuntimeNodes(row.workflow).some(node => node.kind === "transaction");
-  const historicalCancelledLookup = row.workflow.id === "person-lookup" && row.state === "cancelled" && !("live" in row);
-  const run = RunRecordSchema.parse({ ...row.run, envelope: { ...row.run.envelope,
-    ...(historicalCancelledLookup ? {} : { browserMode: "headless" }), ...(writeFree ? { dryRun: false } : {}) } });
+  const run = RunRecordSchema.parse({ ...row.run, envelope: { ...row.run.envelope, browserMode: "headless", ...(writeFree ? { dryRun: false } : {}) } });
   return { ...row, run };
 }
 

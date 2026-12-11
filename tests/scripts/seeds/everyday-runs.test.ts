@@ -34,12 +34,11 @@ it("names every demo run after a made-up person and records the values its finis
   expect(demoPersonName("waiting")).toBe("Synthetic Casey");
 });
 
-it("records write-free preview runs and preserves unknown browser mode in historical rerun fixtures", () => {
+it("records write-free preview runs as real headless runs and leaves notifications for the inbox", () => {
   const preview = previewSeedPlan(demoPlan(planCopySeed({ ...seed, inputFor: demoRunInput })));
   const lookup = preview.runs.filter(row => row.workflow.id === "person-lookup");
   expect(lookup.length).toBeGreaterThan(0);
-  expect(lookup.every(row => row.run.envelope.dryRun === false)).toBe(true);
-  expect(lookup.some(row => row.state === "cancelled" && !("live" in row))).toBe(true);
+  expect(lookup.every(row => row.run.envelope.dryRun === false && row.run.envelope.browserMode === "headless")).toBe(true);
   expect(lookup.find(row => row.state === "needs-duo")?.run.displayName).toBe("Synthetic Morgan");
   expect(preview.readOnlyWorkflows).toContain("person-lookup");
   expect(preview.readOnlyWorkflows).not.toContain("separations");
@@ -47,9 +46,5 @@ it("records write-free preview runs and preserves unknown browser mode in histor
   const separations = preview.runs.filter(row => row.workflow.id === "separations");
   expect(separations.some(row => row.write !== undefined && row.run.envelope.dryRun === false)).toBe(true);
   expect(separations.filter(row => row.write === undefined).every(row => row.run.envelope.dryRun === true)).toBe(true);
-  for (const row of preview.runs) {
-    const historicalCancelledLookup = row.workflow.id === "person-lookup" && row.state === "cancelled" && !("live" in row);
-    expect(row.run.envelope.browserMode).toBe(historicalCancelledLookup ? undefined : "headless");
-    expect(row.run.displayName).toMatch(/^Synthetic /u);
-  }
+  expect(preview.runs.every(row => row.run.envelope.browserMode === "headless" && row.run.displayName?.startsWith("Synthetic ") === true)).toBe(true);
 });
