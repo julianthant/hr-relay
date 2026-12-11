@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { z } from "zod";
-import { nativeTemplates, seededHistory, seededSizeFromOptions } from "../../../scripts/bench/seeded-store.js";
+import { nativeTemplates, seededHistory } from "../../../scripts/bench/seeded-store.js";
+import { seededSizeFromOptions } from "../../../scripts/bench/seeded-store-options.js";
 import { RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
 
 const run = promisify(execFile);
@@ -53,6 +54,7 @@ it.each([
     expect(count(archive, `SELECT count(*) AS count FROM (SELECT run_id FROM timeline_events GROUP BY run_id HAVING count(*) < ${String(size.timelineEntries)})`)).toBe(0);
     expect(count(state, "SELECT count(*) AS count FROM runs")).toBe(size.runs);
     expect(count(state, "SELECT count(*) AS count FROM runs WHERE pause_state='paused'")).toBe(size.pausedRuns);
+    expect(existsSync(join(directory, ".relay-bench-signin"))).toBe(false);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }, 180_000);
 

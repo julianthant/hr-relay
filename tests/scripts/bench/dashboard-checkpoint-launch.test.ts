@@ -1,0 +1,138 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:net";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { afterEach, expect, it, vi } from "vitest";
+import { runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
+import { walkLaunch, type LaunchInput } from "../../../scripts/bench/dashboard-checkpoint-launch.js";
+import { CHECKPOINT_FINISHER_FILE } from "../../../scripts/bench/dashboard-checkpoint-serve.js";
+
+const builds = vi.hoisted(() => [] as { pins?: readonly number[]; lockPort?: number }[]);
+const failedWalk = vi.hoisted(() => vi.fn<(input: { probeSocket: string }) => Promise<never>>());
+
+vi.mock("../../../scripts/bench/clone-browser.js", () => ({ withBenchBrowser: failedWalk }));
+vi.mock("../../../src/backend/storage/maintenance/shutdown-backup-launch.js", () => ({ hasPendingShutdownBackup: () => false }));
+
+vi.mock("../../../scripts/build/backend.js", () => ({
+  buildRelay: (options: { pins?: readonly number[]; lockPort?: number }) => { builds.push(options); return Promise.resolve("generation"); },
+  buildBackend: () => Promise.resolve("serve-generation"),
+}));
+
+const held: Server[] = [];
+afterEach(async () => {
+  builds.length = 0;
+  await Promise.all(held.splice(0).map(server => new Promise(resolve => { server.close(resolve); })));
+});
+
+async function occupy(port: number): Promise<void> {
+  const server = createServer();
+  await new Promise<void>(resolve => {
+    server.once("error", () => { resolve(); });
+    server.listen({ port, host: "127.0.0.1", exclusive: true }, () => { held.push(server); resolve(); });
+  });
+}
+
+it.each([
+  ["the pid it is given", 4242, [4242]],
+  ["its own pid by default", undefined, [process.pid]],
+])("pins the built serve bundle to %s", async (_title, pin, expected) => {
+  const { checkpointServe } = await import("../../../scripts/bench/dashboard-checkpoint-launch.js");
+  await (pin === undefined ? checkpointServe("bundle", "private") : checkpointServe("bundle", "private", pin));
+  expect(builds.map(build => build.pins)).toEqual([expected]);
+});
+
+it("refuses a pin that names no process", async () => {
+  const { checkpointServe } = await import("../../../scripts/bench/dashboard-checkpoint-launch.js");
+  await expect(checkpointServe("bundle", "private", Number.NaN)).rejects.toThrow();
+});
+
+it("builds a seeded bundle under a private lock while an installed Relay holds its launcher port", async () => {
+  const installed = Object.values(runtimeProfiles).map(profile => profile.launcherLockPort);
+  for (const port of installed) await occupy(port);
+  const { checkpointServe } = await import("../../../scripts/bench/dashboard-checkpoint-launch.js");
+  await checkpointServe("bundle", "private");
+  const [build] = builds;
+  expect(build?.lockPort).toBeTypeOf("number");
+  expect(installed).not.toContain(build?.lockPort);
+});
+
+it.each(["development", "staging"] as const)("builds a %s copy bundle under that profile's own launcher lock", async profile => {
+  const { checkpointServe } = await import("../../../scripts/bench/dashboard-checkpoint-launch.js");
+  await checkpointServe("bundle", profile);
+  expect(builds.map(build => build.lockPort)).toEqual([runtimeProfiles[profile].launcherLockPort]);
+});
+
+it("needs no build for a source run", async () => {
+  const { checkpointServe } = await import("../../../scripts/bench/dashboard-checkpoint-launch.js");
+  expect(await checkpointServe("tsx", "private")).toEqual({ entry: "dashboard-checkpoint-serve.ts", execArgv: ["--import", "tsx"] });
+  expect(builds).toEqual([]);
+});
+
+const launchInput = {
+  kind: "timed", serve: { entry: "serve", execArgv: [] }, workspace: "/tmp/seeded-store", profileId: "seeded",
+  targets: { data: "seeded", logs: { runId: "run", day: "2026-12-10" } },
+  signin: { email: "seed@example.test", password: "test-only" }, warmReads: 1, output: "/tmp", lockPort: 41234,
+} satisfies Omit<LaunchInput, "signal" | "retainClone">;
+
+it("removes the probe and reports the walk error promptly when no finisher started", async () => {
+  let directory: string | undefined;
+  const walkError = new Error("screen-walk-failed");
+  const retainClone = vi.fn();
+  failedWalk.mockImplementationOnce(({ probeSocket }) => {
+    directory = probeSocket;
+    return Promise.reject(walkError);
+  });
+  try {
+    await expect(walkLaunch({ ...launchInput, signal: AbortSignal.timeout(5_000), retainClone })).rejects.toBe(walkError);
+    expect(directory).toBeDefined();
+    expect(existsSync(directory ?? "")).toBe(false);
+    expect(retainClone).not.toHaveBeenCalled();
+  } finally { if (directory !== undefined) rmSync(directory, { recursive: true, force: true }); }
+});
+
+it("waits for an outstanding finisher before removing a failed launch's probe", async () => {
+  const child = spawn(process.execPath, ["-e", "process.stdin.resume()"], { stdio: ["pipe", "ignore", "ignore"] });
+  const closed = once(child, "close");
+  const probe = Promise.withResolvers<string>();
+  const retainClone = vi.fn();
+  failedWalk.mockImplementationOnce(({ probeSocket }) => {
+    writeFileSync(join(probeSocket, "finisher.pid"), String(child.pid));
+    writeFileSync(join(probeSocket, CHECKPOINT_FINISHER_FILE), JSON.stringify({ pid: child.pid, endEpochMs: 1, code: 0 }));
+    probe.resolve(probeSocket);
+    return Promise.reject(new Error("screen-walk-failed"));
+  });
+  const failed = walkLaunch({ ...launchInput, signal: AbortSignal.timeout(5_000), retainClone }).catch((error: unknown) => error);
+  const directory = await probe.promise;
+  try {
+    expect(await Promise.race([failed, delay(200, "waiting")])).toBe("waiting");
+    expect(existsSync(directory)).toBe(true);
+  } finally {
+    child.stdin.end();
+    await closed;
+    await failed;
+    const left = existsSync(directory);
+    rmSync(directory, { recursive: true, force: true });
+    expect(left).toBe(false);
+  }
+  expect(await failed).toEqual(new Error("screen-walk-failed"));
+  expect(retainClone).not.toHaveBeenCalled();
+});
+
+it("retains the seed and probe when abort interrupts closure verification after a screen failure", async () => {
+  const stop = new AbortController();
+  const probe = Promise.withResolvers<string>();
+  const retainClone = vi.fn();
+  failedWalk.mockImplementationOnce(({ probeSocket }) => {
+    stop.abort(new Error("checkpoint-interrupted"));
+    probe.resolve(probeSocket);
+    return Promise.reject(new Error("screen-walk-failed"));
+  });
+  await expect(walkLaunch({ ...launchInput, signal: stop.signal, retainClone })).rejects.toThrow("screen-walk-failed");
+  const directory = await probe.promise;
+  try {
+    expect(retainClone).toHaveBeenCalledOnce();
+    expect(readdirSync(directory)).toEqual(["lock-port"]);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
