@@ -16,6 +16,7 @@ export const CHECKPOINT_PROFILE_FILE = "backend.cpuprofile";
 export const CHECKPOINT_LANE_PROFILE = /^lane-([a-z]+)-\d+\.cpuprofile$/u;
 const LaneReplySchema = z.object({ id: z.int(), result: z.object({ profile: z.unknown() }).optional() });
 export const CHECKPOINT_FINISHER_FILE = "finisher.json";
+export const CHECKPOINT_FINISHER_PID_FILE = "finisher.pid";
 export const CHECKPOINT_FINISHER_PROFILE_FILE = "finisher.cpuprofile";
 export const CHECKPOINT_SERVE_ENTRY = "dashboard-checkpoint-serve";
 export const CHECKPOINT_FINISHER_ENTRY = "dashboard-checkpoint-finish";

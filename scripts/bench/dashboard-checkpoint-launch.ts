@@ -1,4 +1,4 @@
-import { copyFileSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { copyFileSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { availableParallelism, loadavg, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +12,7 @@ import { heapProfileFile } from "./dashboard-checkpoint-heap.js";
 import type { CheckpointLaunch } from "./dashboard-checkpoint-report.js";
 import { walkCheckpointScreens, type CheckpointTargets } from "./dashboard-checkpoint-screens.js";
 import {
-  awaitCheckpointFinisher, CHECKPOINT_FINISHER_ENTRY, CHECKPOINT_FINISHER_PROFILE_FILE, CHECKPOINT_LANE_PROFILE, CHECKPOINT_PROBE_FILE, CHECKPOINT_PROFILE_FILE, CHECKPOINT_SERVE_ENTRY, CheckpointProbeSchema,
+  awaitCheckpointFinisher, CHECKPOINT_FINISHER_ENTRY, CHECKPOINT_FINISHER_PID_FILE, CHECKPOINT_FINISHER_PROFILE_FILE, CHECKPOINT_LANE_PROFILE, CHECKPOINT_PROBE_FILE, CHECKPOINT_PROFILE_FILE, CHECKPOINT_SERVE_ENTRY, CheckpointProbeSchema,
   writeCheckpointLockPort,
 } from "./dashboard-checkpoint-serve.js";
 import type { SeededSignin } from "./seeded-store-signin.js";
@@ -60,6 +60,7 @@ export async function walkLaunch(input: LaunchInput): Promise<PendingLaunch> {
     return { launch, finish: async () => {
       try {
         const finisher = await waitForFinisher();
+        if (finisher === undefined) throw new Error("checkpoint-finisher-missing");
         if (kind === "profiled") collectProfiles(directory, output);
         return { ...launch, finisherMs: finisher.endEpochMs - probe.quitEpochMs };
       } finally { cleanup(); }
@@ -80,7 +81,12 @@ async function closeLaunchFinisher({ directory, workspace, signal, retain }: {
 }) {
   try {
     const { hasPendingShutdownBackup } = await import("../../src/backend/storage/maintenance/shutdown-backup-launch.js");
-    return await awaitCheckpointFinisher(directory, () => hasPendingShutdownBackup(workspace), signal);
+    const pendingBackup = () => hasPendingShutdownBackup(workspace);
+    if (!pendingBackup() && lstatSync(join(directory, CHECKPOINT_FINISHER_PID_FILE), { throwIfNoEntry: false }) === undefined) {
+      signal.throwIfAborted();
+      return undefined;
+    }
+    return await awaitCheckpointFinisher(directory, pendingBackup, signal);
   } catch (error) {
     retain();
     throw error;
