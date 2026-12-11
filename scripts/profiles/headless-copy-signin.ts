@@ -27,7 +27,7 @@ export function checkoutGit(checkout: string, args: readonly string[]): string {
   return execFileSync("git", ["-C", checkout, ...args], { env: workerBootstrapEnvironment(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
-function developmentCopyCheckout(): string {
+function developmentCopyCheckout(namedProfile: string | undefined) {
   const checkout = join(userInfo().homedir, "Projects", "hr-relay-dev");
   const commonDir = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
   if (realpathSync(checkout) !== checkout || !lstatSync(join(checkout, ".git")).isFile()
@@ -36,7 +36,11 @@ function developmentCopyCheckout(): string {
     || checkoutGit(checkout, ["status", "--porcelain"]) !== "") {
     throw new CopySigninError("copy-signin-headless-worktree-refused");
   }
-  return checkout;
+  const branchProfile = resolveCheckoutProfile(checkout);
+  if (branchProfile !== profile || namedProfile !== undefined && namedProfile !== branchProfile) {
+    throw new CopySigninError(`copy-signin-profile-mismatch: ${checkout} is ${branchProfile}`);
+  }
+  return { checkout, branchProfile };
 }
 
 async function enrolledProfile(workspace: string, beforeStart?: (profile: CopyProfile) => void) {
@@ -85,11 +89,7 @@ export async function withHeadlessCopySignin<T>(use: (session: HeadlessCopySessi
   readonly backendPreload?: URL;
 } = {}, namedProfile?: string): Promise<T> {
   options.signal?.throwIfAborted();
-  const checkout = developmentCopyCheckout();
-  const branchProfile = resolveCheckoutProfile(checkout);
-  if (branchProfile !== profile || namedProfile !== undefined && namedProfile !== branchProfile) {
-    throw new CopySigninError(`copy-signin-profile-mismatch: ${checkout} is ${branchProfile}`);
-  }
+  const { checkout, branchProfile } = developmentCopyCheckout(namedProfile);
   const workspace = applicationDataWorkspace(undefined, branchProfile);
   const selected = await enrolledProfile(workspace, options.beforeStart);
   const head = checkoutGit(checkout, ["rev-parse", "HEAD"]);

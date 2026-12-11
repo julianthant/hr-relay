@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -210,12 +211,10 @@ it("refuses a target ref without the branch launcher before creating its worktre
   git(["update-ref", "refs/remotes/origin/staging", "HEAD"]);
   const copyPath = join(root, "copy");
   const install = vi.fn();
-  await expect(runProfileCopy({
+  await assert.rejects(runProfileCopy({
     profile: "staging", repository: root, copyPath, sourceWorkspace: join(root, "prod"),
     targetWorkspace: join(root, "staging"), git, acquire: () => acquireRuntimeLifetimeLock(0), install,
-  })).rejects.toThrow(expect.objectContaining({
-    name: "ProfileCopyRefusedError", message: expect.stringContaining("branch-launcher-missing: origin/staging"),
-  }));
+  }), { name: "ProfileCopyRefusedError", message: /branch-launcher-missing: origin\/staging/u });
   expect(existsSync(copyPath)).toBe(false);
   expect(install).not.toHaveBeenCalled();
 });

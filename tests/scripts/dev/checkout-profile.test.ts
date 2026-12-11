@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { afterEach, expect, it } from "vitest";
 import { launchOptionsFromArguments } from "../../../scripts/dev/dashboard.js";
@@ -11,6 +12,16 @@ function checkout(branch: string): string {
   const path = initGitCheckout(branch);
   roots.push(path);
   return path;
+}
+
+function assertProfileRefusal(path: string, name: string, detail: string): void {
+  assert.throws(() => launchOptionsFromArguments([], path), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.equal(error.name, name);
+    assert.ok(error.message.includes(detail));
+    assert.ok(error.message.includes("npm run profile -- staging"));
+    return true;
+  });
 }
 
 it.each(["staging", "development"] as const)("selects %s from an attached checkout", branch => {
@@ -31,9 +42,7 @@ it("refuses a detached checkout with no worktree branch even if there is a share
   const path = checkout("staging");
   gitInCheckout(path, ["checkout", "--detach"]);
   gitInCheckout(path, ["config", "--local", "relay.profileBranch", "staging"]);
-  expect(() => launchOptionsFromArguments([], path)).toThrow(expect.objectContaining({
-    name: "CheckoutBranchUnrecordedError", message: expect.stringContaining(path),
-  }));
+  assertProfileRefusal(path, "CheckoutBranchUnrecordedError", `Checkout ${path} is detached`);
 });
 
 it.each(["older head", "missing ref"])("refuses a recorded branch with %s", refState => {
@@ -43,16 +52,10 @@ it.each(["older head", "missing ref"])("refuses a recorded branch with %s", refS
   git(["commit", "--allow-empty", "-m", "move"]);
   if (refState === "missing ref") git(["branch", "-D", "staging"]);
   recordCheckoutBranch(git, "staging");
-  expect(() => launchOptionsFromArguments([], path)).toThrow(expect.objectContaining({
-    name: "CheckoutBranchMismatchError",
-    message: expect.stringContaining(`staging does not contain HEAD in checkout ${path}`),
-  }));
+  assertProfileRefusal(path, "CheckoutBranchMismatchError", `staging does not contain HEAD in checkout ${path}`);
 });
 
 it("refuses a branch that has no profile", () => {
   const path = checkout("main");
-  expect(() => launchOptionsFromArguments([], path)).toThrow(expect.objectContaining({
-    name: "CheckoutProfileMissingError",
-    message: expect.stringContaining(`main in checkout ${path} has no profile. Create the profile with npm run profile -- staging`),
-  }));
+  assertProfileRefusal(path, "CheckoutProfileMissingError", `main in checkout ${path} has no profile`);
 });
