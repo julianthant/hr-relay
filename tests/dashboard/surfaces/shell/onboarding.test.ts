@@ -41,6 +41,7 @@ it("explains an existing profile on duplicate sign-up and offers Log in", async 
     assert.ok(!host.querySelector(".progress"));
     await act(async () => login.click());
     assert.equal(host.querySelector("h1")?.textContent, "Log in to Relay");
+    assert.equal(host.querySelector("h1")?.classList.contains("outline-none"), true);
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 

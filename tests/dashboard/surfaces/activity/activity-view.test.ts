@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { dsStatusAccessibleName } from '../../../../src/dashboard/ds/primitives/primitives-status.js';
 import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -67,12 +68,12 @@ it('resets the workflow filter to All when the selected workflow leaves the peri
 /** The number of one figure in the Runs card. */
 const figure = (label: string) => Number([...document.querySelectorAll('section[aria-label="Runs"] dl dt')].find(item => item.textContent?.endsWith(label))?.nextElementSibling?.querySelector('span')?.textContent);
 
-it('counts the chart\'s runs in the header and labels open runs as a separate count', async () => {
+it('counts the chart\'s runs in the header and does not announce open runs', async () => {
   if (data.state !== 'loaded') throw new Error('sample not loaded');
   const [first] = data.report.analytics.workflows; assert(first);
   await render({ ...data, report: { ...data.report, analytics: { ...data.report.analytics, running: 1, workflows: [{ ...first, done: 0, failed: 0, attention: 1 }] } } });
   assert.equal(figure('Runs'), 1);
-  assert.match(document.querySelector('section[aria-label="Runs"] dl')?.textContent ?? '', /1 open now/);
+  assert.doesNotMatch(document.querySelector('section[aria-label="Runs"] dl')?.textContent ?? '', /open now/);
 });
 
 const days = (count: number) => Array.from({ length: count }, (_, index) => `2026-09-${String(20 + index)}`);
@@ -131,6 +132,17 @@ it('says one plain sentence for an empty period and keeps the period control', a
   assert.match(document.body.textContent, /No runs in this period/);
   assert.doesNotMatch(document.body.textContent, /0 runs in this period|Open a row to see what went wrong/);
   assert([...document.querySelectorAll('fieldset legend')].some(item => item.textContent === 'Report period'));
+  assert(button().disabled);
+  assert.match(document.querySelector('[class*="min-h-[60vh]"]')?.textContent ?? '', /No runs in this period/);
+});
+
+it('says typical run time in the Analytics description and shows Needs attention in amber', async () => {
+  await render();
+  assert.match(document.body.textContent, /Run results and typical run time over a period\./);
+  assert.doesNotMatch(document.body.textContent, /time saved/);
+  const attention = [...document.querySelectorAll('section[aria-label="Runs"] dl dt')].find(item => item.textContent?.endsWith('Needs attention'));
+  assert(attention);
+  assert.equal(attention.querySelector('[role="img"]')?.getAttribute('aria-label'), dsStatusAccessibleName('parked'));
 });
 
 it('a bad range keeps the period control and never echoes the raw value', async () => {
