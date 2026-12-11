@@ -1,0 +1,99 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { Worker } from "node:worker_threads";
+import { afterEach, it, vi } from "vitest";
+import { activityLaneRead } from "../../../../src/backend/app/composition/dashboard/activity.js";
+import { workerExecArgv } from "../../../../src/backend/app/host/backend-entry.js";
+import { createLaneActivity } from "../../../../src/backend/storage/sqlite/dashboard-read-lane-close.js";
+import { createDashboardReadHost } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
+import { prepareReadLaneStart } from "../../../../src/backend/storage/sqlite/read-lane-admission.js";
+import { workerBootstrapEnvironment } from "../../../../src/models/config/secrets.js";
+import { systemClock } from "../../../../src/rules/time/clock.js";
+import { LANE_IMPORT_BARRIER_SUFFIX, LANE_LAZY_ENTRY } from "../../../support/fixtures/backend/dashboard-lane-lazy-entry.js";
+import { LANE_LOAD_ORDER_ENTRY, LANE_LOAD_ORDER_SUFFIX, LANE_STARTUP_READ_SUFFIX } from "../../../support/fixtures/backend/dashboard-lane-load-order.js";
+import { LANE_READS_ENTRY, laneSleep } from "../../../support/fixtures/backend/dashboard-lane-reads.js";
+import { openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
+import { commitFixtureHealthObservation } from "../../../support/helpers/backend/dashboard-harness.js";
+
+const cleanups: (() => unknown)[] = [];
+afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
+
+async function navigationLane(name: string, entry: URL) {
+  const fixture = await openBoundDatabaseFixture(name);
+  cleanups.push(() => fixture.close());
+  const lanes = createDashboardReadHost({ admission: fixture.profile.admission, database: fixture.database, clock: systemClock, entry });
+  cleanups.push(() => lanes.close());
+  await lanes.ready;
+  return { fixture, lanes };
+}
+
+it("names the lane and the work that outlived its graceful shutdown deadline", async () => {
+  const { lanes } = await navigationLane("read-lane-close-named", LANE_READS_ENTRY);
+  const outcome = lanes.read(laneSleep, { tag: "outlives", ms: 4_000 }).then(() => "answered", () => "refused");
+  await delay(500);
+  const forced: string[] = [];
+  await lanes.close(error => { forced.push(error.message); });
+  assert.equal(await outcome, "refused");
+  assert.deepEqual(forced, ["dashboard read lane exceeded its graceful shutdown deadline: navigation (asked to close while read lane-sleep; at the deadline read lane-sleep)"]);
+});
+
+it("turns its event loop between loading the task registry and the activity module, so a close is not held behind both", async () => {
+  const { fixture } = await navigationLane("read-lane-load-order", LANE_LOAD_ORDER_ENTRY);
+  const log = fixture.path + LANE_LOAD_ORDER_SUFFIX;
+  cleanups.push(() => { rmSync(log, { force: true }); });
+  const loads = () => existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map(line => line.split(" ")) : [];
+  for (let attempt = 0; attempt < 600 && loads().length < 2; attempt++) await delay(25);
+  const [first, second] = loads();
+  assert.deepEqual([first?.[0], second?.[0]], ["task-registry", "activity"]);
+  assert.ok(Number(second?.[1]) > Number(first?.[1]), "the registry and the activity module loaded in one event-loop turn");
+}, 60_000);
+
+it("yields between the registry and Activity modules when a read is queued at startup", async () => {
+  const fixture = await openBoundDatabaseFixture("read-lane-startup-activity");
+  cleanups.push(() => fixture.close());
+  const log = fixture.path + LANE_LOAD_ORDER_SUFFIX;
+  cleanups.push(() => { rmSync(log, { force: true }); });
+  const startupRead = { kind: "read", id: 1, beginSeq: 1, module: activityLaneRead.module, name: activityLaneRead.name, key: "activity",
+    priority: activityLaneRead.priority, nowMs: systemClock.nowMs(), processRevision: null, processFacts: null,
+    args: { signingKey: "a".repeat(64), request: { kind: "report", from: "2026-01-01", to: "2026-01-02" } } };
+  writeFileSync(fixture.path + LANE_STARTUP_READ_SUFFIX, JSON.stringify(startupRead));
+  cleanups.push(() => { rmSync(fixture.path + LANE_STARTUP_READ_SUFFIX, { force: true }); });
+  const worker = new Worker(LANE_LOAD_ORDER_ENTRY, { workerData: {
+    start: prepareReadLaneStart(fixture.profile.admission, fixture.database, "navigation"),
+    activity: createLaneActivity(), gate: new Int32Array(new SharedArrayBuffer(12)), clock: "host",
+  }, execArgv: workerExecArgv(), env: workerBootstrapEnvironment() });
+  cleanups.push(() => worker.terminate());
+  const replies: { kind: string }[] = [];
+  worker.on("message", (reply: { kind: string }) => { replies.push(reply); });
+  await vi.waitFor(() => assert.ok(replies.some(reply => reply.kind === "read" || reply.kind === "read-failed")), { timeout: 15_000 });
+  const [first, second] = readFileSync(log, "utf8").trim().split("\n").map(line => line.split(" "));
+  assert.deepEqual([first?.[0], second?.[0]], ["task-registry", "activity"]);
+  assert.ok(Number(second?.[1]) > Number(first?.[1]), "the registry and the activity module loaded in one event-loop turn");
+  assert.equal(replies.at(-1)?.kind, "read");
+}, 60_000);
+
+it("names a blocked module load after a checkpoint interrupted the pending import", async () => {
+  const fixture = await openBoundDatabaseFixture("read-lane-checkpoint-import");
+  cleanups.push(() => fixture.close());
+  const barrier = fixture.path + LANE_IMPORT_BARRIER_SUFFIX;
+  mkdirSync(barrier);
+  cleanups.push(() => { rmSync(barrier, { recursive: true, force: true }); });
+  const lanes = createDashboardReadHost({ admission: fixture.profile.admission, database: fixture.database, clock: systemClock,
+    entry: LANE_LAZY_ENTRY, checkpoint: { thresholdBytes: 0 } });
+  cleanups.push(() => lanes.close());
+  await lanes.ready;
+  await vi.waitFor(() => assert.ok(existsSync(join(barrier, "pending"))), { timeout: 5_000 });
+  const before = lanes.status().checkpoints.length;
+  commitFixtureHealthObservation(fixture.database, systemClock.now().toISOString());
+  await vi.waitFor(() => assert.ok(lanes.status().checkpoints.length > before), { timeout: 5_000 });
+  assert.equal(lanes.status().checkpoints.at(-1)?.busy, 0);
+  writeFileSync(join(barrier, "release"), "");
+  await vi.waitFor(() => assert.ok(existsSync(join(barrier, "blocked"))), { timeout: 5_000 });
+  const forced: string[] = [];
+  const closing = performance.now();
+  await lanes.close(error => { forced.push(error.message); });
+  assert.ok(performance.now() - closing < 2_000, "the loading lane outlived its graceful shutdown deadline");
+  assert.deepEqual(forced, []);
+}, 60_000);

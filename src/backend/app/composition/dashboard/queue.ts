@@ -95,7 +95,7 @@ interface LaneReplica {
   readonly state: {
     at: Clock;
     facts: ProcessFacts;
-    factsKey: string | undefined;
+    factsKey: string;
   };
 }
 const replicas = new WeakMap<AuthorityDatabase, LaneReplica>();
@@ -105,7 +105,7 @@ function laneReplica(context: LaneWarmContext): LaneReplica {
   if (held !== undefined) return held;
   const { history } = context;
   const noFacts: ProcessFacts = { workers: [], startupPending: [] };
-  const state: LaneReplica["state"] = { at: capturedInstantClock(new Date(context.nowMs).toISOString()), facts: noFacts, factsKey: undefined };
+  const state: LaneReplica["state"] = { at: capturedInstantClock(new Date(context.nowMs).toISOString()), facts: noFacts, factsKey: QUIET_FACTS_KEY };
   const clock: Clock = Object.freeze({
     now: () => state.at.now(), nowMs: () => state.at.nowMs(), monotonicMs: () => systemClock.monotonicMs(), todayLocal: () => state.at.todayLocal(),
     timeOfDayCode: (at?: Date) => state.at.timeOfDayCode(at), fiscalYear: (at?: Date) => state.at.fiscalYear(at),
@@ -135,11 +135,16 @@ const QueueDayArgsSchema = z.strictObject({
   day: LocalDateSchema,
 });
 
+const QUIET_FACTS_KEY = "quiet";
+const factsKeyOf = (facts: ProcessFacts): string => facts.workers.length === 0 && facts.startupPending.length === 0
+  && (facts.sampleSessions?.length ?? 0) === 0 ? QUIET_FACTS_KEY : JSON.stringify(facts);
+
 function replicaForRead(context: LaneReadContext): LaneReplica {
   const replica = laneReplica(context);
   replica.state.at = capturedInstantClock(new Date(context.nowMs).toISOString());
-  const factsKey = JSON.stringify(context.processFacts);
-  replica.state.facts = admitProcessFacts(context.processFacts);
+  const facts = admitProcessFacts(context.processFacts);
+  const factsKey = factsKeyOf(facts);
+  replica.state.facts = facts;
   if (factsKey !== replica.state.factsKey) {
     replica.state.factsKey = factsKey;
     replica.projection.processFactsChanged();
@@ -149,6 +154,13 @@ function replicaForRead(context: LaneReadContext): LaneReplica {
 
 export const queueDayRead = defineLaneRead(import.meta.url, "dashboard-queue-day", {
   lane: "navigation", priority: "interactive", processFacts: true, args: QueueDayArgsSchema, sourceProof: "per-read",
+  prebuild(context) {
+    const { projection, state } = laneReplica(context);
+    context.history.dashboard.withDashboardQueueRead(() => {
+      projection.ingestAuthority();
+      projection.buildLaneDay(state.at.todayLocal());
+    });
+  },
   run(context, { day }) {
     const { projection } = replicaForRead(context);
     return context.history.dashboard.withDashboardQueueRead(() => {
@@ -227,5 +239,6 @@ export function createOperatorProjection(input: Omit<ProjectionInput, "authority
       ...(input.samples === undefined ? {} : { samples: input.samples }) }),
     descriptors,
     ...(dayLane === undefined ? {} : { dayLane }),
+    ...(input.workerBaseline === undefined ? {} : { workerBaseline: input.workerBaseline }),
   });
 }

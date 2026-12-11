@@ -63,3 +63,21 @@ it("inventories files inside retained workflow host profiles and refuses an unow
     assert.throws(enumerate, /profile-inventory-browser-membership-unavailable/u);
   } finally { await fixture.close(); }
 });
+
+it("tracks the private startup receipt and stage while refusing a stray neighboring file", async () => {
+  const f = await createBoundProfileFixture();
+  const receipt = join(f.stateRoot, ".startup-inspection.json"), stage = join(f.stateRoot, `.startup-inspection-${randomUUID()}.tmp`);
+  const custody = { slots: [], configSnapshots: [], artifactReferences: [], upgrades: [] };
+  const enumerate = () => enumerateProfileCredentialMembership(f.admission, custody, join(f.stateRoot, "browsers"), { workerDirectory: workerProfileDirectory });
+  try {
+    for (const path of [receipt, stage]) writeFileSync(path, "{}", { mode: 0o600 });
+    const inventory = enumerate();
+    for (const path of [receipt, stage]) {
+      assert.ok(inventory.identities.some(entry => entry.path === path));
+      assert.equal(inventory.copies.includes(path), false);
+      assert.equal(inventory.backupPaths.includes(path), false);
+    }
+    writeFileSync(`${receipt}.stray`, "{}", { mode: 0o600 });
+    assert.throws(enumerate, /profile-inventory-unowned-entry/u);
+  } finally { await f.close(); }
+});

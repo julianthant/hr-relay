@@ -798,6 +798,14 @@ codes in `src/models/storage/storage-status.ts`: `authority-empty`, `authority-n
 `authority-migration-locked`, `authority-foreign-key`, `authority-invariant`, `authority-locked`,
 `authority-corrupt`, and `authority-unavailable`.
 
+Registered-person dashboard startup can reuse a full inspection recorded in a private authenticated
+receipt. It verifies the live stopped operation and the exact pinned SQLite image, then matches the
+receipt's build, installation, person, schema and operation versions. An absent, unreadable or
+mismatched receipt triggers full inspection. Current control evidence still decides whether startup
+must continue an operation, and readiness-row proof comes from the admitted image. Two places issue
+the receipt: a startup full inspection, and the quit-time backup after its single full source inspection.
+Explicit upgrades and backup verification use their own proofs.
+
 `storage upgrade --plan` requires exclusive installation admission and stopped runtime locks. A plan inspects an existing authority without creating a backup or applying a migration.
 `upgradeStorage` reports `planned`, `initialized`, `upgraded`, or `already-upgraded`, with
 `credentials: "unchanged"`. It initializes absent current authority, verifies existing current authority,
@@ -998,8 +1006,12 @@ Delegation join spans use the matching step facts written under that claim. Othe
 after the refresh stay flagged. The next run end must match the next retained settlement,
 including its worker and failure, and a run end without a claim needs the applied cancellation
 audit. Start readiness reads refresh evidence only when a native event follows a terminal
-span. On the live path, the worker reads the writer's private image and eligible preserved copies
-without copying them again. It authenticates the file and directory identity and keeps the
+span. On macOS and Linux the writer's image comes from a SQLite online backup that verifies the
+device and inode of the main database, WAL and shared-memory descriptors used by the pinned read.
+The custody check allows peer writes and checkpoints to change WAL size and timestamps.
+Windows uses the independent, descriptor-verified file copy. On the live path the worker
+reads the resulting private image and eligible preserved
+copies without copying them again. It authenticates the file and directory identity and keeps the
 independent copy path for a preserved database with a nonempty WAL. The main process checks
 live source custody and releases the images after the worker settles. The worker matches the current image against a verified byte digest
 from the writer or the last accepted readiness inspection. For changed images it compares content
@@ -1234,11 +1246,19 @@ then uses current registry readers and sign-up creates a fresh private profile. 
 artifact-root identity and the empty fixed process-lock directory stay in place. Ordinary document
 and report roots outside the erased state are preserved.
 
-Backups are automatic. After clean application resource closure, the `dashboard` command spawns a detached `storage finish-shutdown-backup <workspace> <profileId>...` finisher and exits; the finisher takes the lifetime lock the dashboard released, obtains stopped exclusive custody and verifies a SQLite backup for each handed READY saved person. Before spawning, the dashboard adds the handed people to `.tracker/data/shutdown-backup.pending.json`; whoever next holds the lifetime lock completes it, and only people backed up leave the record. The finisher backs up only recorded people and removes the record afterwards, and a starting dashboard that finds the record backs those people up before serving, keeping it if that fails, so an unfinished backup is never lost or counted. Its output goes to `.tracker/data/logs/shutdown-backup.log`. Other compositions take the backup in process before stop resolves. A new backup is inspected once, its final bytes are hashed once against that inspection, and its manifest is published last, so a backup counts only once its manifest exists. Shutdown backups use the `.shutdown.sqlite` filename class. Retention checks each manifest's binding and its copy's bytes and keeps this quit's verified backup. A shutdown pair can be retired only when this quit's backup and at least three verified backups in total are provably newer. A newer copy must have a creation time and authority generation at least as high as the older copy's, with at least one strictly higher. Ties and conflicting order can leave more than three retained copies. Restore inspects a backup fully before using it. Pre-upgrade backups and the pre-erase flat archive stay protected. Retirement first durably renames the obsolete manifest to `.retiring`. Startup and shutdown finish that exact same-person record before full backup inventory: three provably newer verified shutdown backups must remain even if their timestamps are ahead of the current clock. Replay refuses changed bytes and accepts an already removed copy as a valid prefix. The record disappears only after copy deletion and directory sync.
+Backups are automatic. After clean application resource closure, the `dashboard` command spawns a detached `storage finish-shutdown-backup <workspace> <profileId>...` finisher and exits; the finisher takes the lifetime lock the dashboard released, obtains stopped exclusive custody and verifies a SQLite backup for each handed READY saved person. Before spawning, the dashboard adds the handed people to `.tracker/data/shutdown-backup.pending.json`; whoever next holds the lifetime lock completes it, and only people backed up leave the record. The finisher backs up only recorded people and removes the record afterwards, and a starting dashboard that finds the record backs those people up before serving, keeping it if that fails, so an unfinished backup is never lost or counted. Its output goes to `.tracker/data/logs/shutdown-backup.log`. Other compositions take the backup in process before stop resolves. A new backup is inspected once, its final bytes are hashed once against that inspection, and its manifest is published last, so a backup counts only once its manifest exists. Shutdown backups use the `.shutdown.sqlite` filename class. Each person's backup first removes that person's startup receipt. Its last step, after retention, issues a new receipt for the exact source image it fully inspected. The new receipt keeps the removed receipt's evidence-plan claim only when that receipt was authentic for the same build and the claim's input fingerprint matches the inspected source image. The pinned source witness is checked before and after that write, so a crash, kill or failed check leaves no receipt. Retention checks each manifest's binding and its copy's bytes and keeps this quit's verified backup. A shutdown pair can be retired only when this quit's backup and at least three verified backups in total are provably newer. A newer copy must have a creation time and authority generation at least as high as the older copy's, with at least one strictly higher. Ties and conflicting order can leave more than three retained copies. Restore inspects a backup fully before using it. Pre-upgrade backups and the pre-erase flat archive stay protected. Retirement first durably renames the obsolete manifest to `.retiring`. Startup and shutdown finish that exact same-person record before full backup inventory: three provably newer verified shutdown backups must remain even if their timestamps are ahead of the current clock. Replay refuses changed bytes and accepts an already removed copy as a valid prefix. The record disappears only after copy deletion and directory sync.
 
 Shutdown admits each current profile through the sign-in-independent backup purpose under the held stopped machine owner, verifies worker, browser, Duo and control custody closed before and after backup, and repeats native browser closure against the exact source. Never-initialized settings and retained ordinary files keep their meaning; parked write evidence is copied without resubmission.
 
-The actual native browser closure step precedes source capture. A private in-memory closure observation binds the exact operation, admitted source, browser census and directory identities. Backup revalidates that observation and read-only OS closure at IO boundaries; copied, foreign, expired or changed observations refuse. Unproved closure retains actual owners and the lifetime listener. Manual backup, restore and recovery commands do not exist. Automatic repairs retain their records and logging on disk without publishing a dashboard notice.
+Shutdown pins the source database and its WAL, SHM and journal before the first custody read.
+Each person’s backup reuses one full inspection of that source while repeating browser and resource
+checks. A changed source refuses the backup. The written copy receives its own full inspection.
+Native browser closure precedes copying the source. A private in-memory closure observation binds
+the exact operation, admitted source, browser census and directory identities. Backup revalidates
+that observation and read-only OS closure at IO boundaries. Copied, foreign, expired or changed
+observations refuse. Unproved closure retains actual owners and the lifetime listener. Manual backup,
+restore and recovery commands do not exist. Automatic repairs retain their records and logging on
+disk without publishing a dashboard notice.
 
 The flat archive copies the original SQLite database and every present sidecar unchanged, along
 with recognized HR-managed files. Its schema2 source intent records files, directories and absent

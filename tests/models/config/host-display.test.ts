@@ -7,6 +7,7 @@ import {
 HOST_PRIMARY_DISPLAY_ENV,
 encodeHostPrimaryDisplay,
 establishHostPrimaryDisplay,
+establishHostPrimaryDisplayAsync,
 hostDisplayDefault,
 hostPrimaryDisplayEnvironment,
 type HostPrimaryDisplayObservation,
@@ -26,7 +27,6 @@ describe("host display default", () => {
     assert.deepEqual(resolveConfigWithProvenance({}, hostConfigFacts({}), CLOCK).config.display, DEFAULT_DISPLAY);
     for (const bad of ["1512", "1512 x 982", "0x982", "1512x982x60", "auto", ""]) {
       if (bad === "") {
-        // An empty publication is still a publication, and a malformed one.
         assert.throws(() => hostDisplayDefault({ [HOST_PRIMARY_DISPLAY_ENV]: bad }), /HRAUTO_HOST_PRIMARY_DISPLAY is not a host display value/u);
         continue;
       }
@@ -57,6 +57,27 @@ describe("host display default", () => {
       () => establishHostPrimaryDisplay(probe, { [HOST_PRIMARY_DISPLAY_ENV]: "wide" }),
       /HRAUTO_HOST_PRIMARY_DISPLAY is not a host display value/u,
     );
+  });
+
+  it("establishes asynchronously with the same once-and-publish rules", async () => {
+    let probes = 0;
+    const probe = async () => { probes += 1; return DETECTED; };
+    const env: NodeJS.ProcessEnv = {};
+    assert.equal(await establishHostPrimaryDisplayAsync(probe, env), "1512x982");
+    assert.equal(env[HOST_PRIMARY_DISPLAY_ENV], "1512x982");
+    assert.equal(await establishHostPrimaryDisplayAsync(probe, env), "1512x982");
+    assert.equal(probes, 1);
+
+    const inherited: NodeJS.ProcessEnv = { [HOST_PRIMARY_DISPLAY_ENV]: "2560x1440" };
+    assert.equal(await establishHostPrimaryDisplayAsync(async () => { throw new Error("a child must not re-probe"); }, inherited), "2560x1440");
+
+    const racing: NodeJS.ProcessEnv = {};
+    const published = establishHostPrimaryDisplayAsync(async () => { establishHostPrimaryDisplay(() => NONE, racing); return DETECTED; }, racing);
+    assert.equal(await published, "none");
+    assert.equal(racing[HOST_PRIMARY_DISPLAY_ENV], "none");
+
+    await assert.rejects(establishHostPrimaryDisplayAsync(probe, { [HOST_PRIMARY_DISPLAY_ENV]: "wide" }), /HRAUTO_HOST_PRIMARY_DISPLAY is not a host display value/u);
+    await assert.rejects(establishHostPrimaryDisplayAsync(async () => { throw new Error("fixture-probe-failed"); }, {}), /fixture-probe-failed/u);
   });
 
   it("narrows an environment to the host display leaf for a defaults-only resolution", () => {

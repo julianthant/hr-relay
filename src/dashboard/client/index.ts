@@ -10,11 +10,8 @@ import { parseOrThrow } from "./queries/query-parse.js";
 import { invalidatePreflightReadiness } from "./queries/preflight-state.js";
 import { createDashboardCommands, type DashboardCommands } from "./commands.js";
 import { createDashboardQueries, type DashboardQueries } from "./queries.js";
-import {
-  subscribeDashboardDay,
-  type DashboardDaySubscription,
-  type DashboardDaySubscriptionDeps,
-} from "./subscriptions/subscription.js";
+import { subscribeDashboardDay, type DashboardDaySubscription, type DashboardDaySubscriptionDeps } from "./subscriptions/subscription.js";
+import { withDayStreamPrestart } from "./subscriptions/day-stream-prestart.js";
 import { WIRE_ERROR_BODY, DashboardClientError, DashboardReportDeliveryError, dashboardErrorReported, schemaError } from "./errors.js";
 import { createDashboardTransport, type DashboardTransportFailure, type FetchLike } from "./transport.js";
 import { withUnslottedReads } from "./unslotted-reads.js";
@@ -90,6 +87,7 @@ export function createDashboardClient(input: Readonly<{
   fetchImpl?: FetchLike;
   surface?: () => string;
   runId?: () => DashboardErrorReport["runId"];
+  prestartDay?: () => string | undefined;
 }>): DashboardClient {
   const surface = input.surface;
   const origin = new URL(input.baseUrl).origin;
@@ -135,9 +133,8 @@ export function createDashboardClient(input: Readonly<{
       profileAuthority = undefined;
       for (const recipient of recipients) if (profileSessionListeners.has(recipient)) recipient.listener();
     };
-  },
-    ...(surface === undefined ? {} : { onFailure: reportFailure }) };
-  const transport = createDashboardTransport(transportInput);
+  }, ...(surface === undefined ? {} : { onFailure: reportFailure }) };
+  const transport = withDayStreamPrestart(createDashboardTransport(transportInput), input.prestartDay);
   const withProofLock = async <T>(run: () => T | Promise<T>): Promise<T> =>
     browser === undefined ? run() : await browser.navigator.locks.request(resumeKey, run);
   const activateProfile = async (path: string, init: RequestInit): Promise<PublicProfileState> => {

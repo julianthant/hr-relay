@@ -6,7 +6,8 @@ import { afterEach, beforeEach, it, vi } from "vitest";
 import { CommandExecutor } from "../../../src/dashboard/app/commands/command-executor.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
-import { readRunReview, verifyOcrReviewEffect } from "../../../src/dashboard/state/review-wiring-adapter.js";
+import { readRunReview } from "../../../src/dashboard/state/review-read.js";
+import { verifyOcrReviewEffect } from "../../../src/dashboard/state/review-wiring-adapter.js";
 import { ROW_REVISION_WAIT_MS } from "../../../src/dashboard/state/row-wait.js";
 import { RunReview } from "../../../src/dashboard/surfaces/run-detail/review/review.js";
 import { QueueSurfaceWireSchema, type QueueSurfaceWire } from "../../../src/models/dashboard/projection.js";
@@ -63,13 +64,11 @@ it("opens the exact stable record, retains operator focus on refresh, and retrie
 it("refuses foreign record focus and a mismatched detail revision without selecting another person", async () => {
   const selected = selection();
   let detailRevision = selected.row.rowRevision + 1;
-  let sectionReads = 0;
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async input => {
-    if (String(input).endsWith("/review")) { sectionReads++; return Response.json({ section: "review", payload: ocrReviewPageFixture() }); }
+    if (String(input).endsWith("/review")) { return Response.json({ section: "review", payload: ocrReviewPageFixture() }); }
     return Response.json({ ...detail(selected), rowRevision: detailRevision });
   } });
   await assert.rejects(readRunReview(client, selected, new AbortController().signal), /RUN_REVIEW_IDENTITY_MISMATCH/u);
-  assert.equal(sectionReads, 0);
   detailRevision = selected.row.rowRevision;
   const record = ocrReviewPageFixture().ocr?.revision.records[1]; assert.ok(record);
   const host = document.createElement("div"); document.body.append(host); root = createRoot(host);

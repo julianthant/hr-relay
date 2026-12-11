@@ -1,0 +1,142 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { CDPSession, Page } from "playwright";
+import { z } from "zod";
+import { systemClock } from "../../src/rules/time/clock.js";
+import type { BenchBrowserSession } from "./clone-browser.js";
+
+export const CHECKPOINT_SCREENS = ["Queue", "Run Detail with Logs", "Assistant", "OCR review", "Settings"] as const;
+type CheckpointScreen = typeof CHECKPOINT_SCREENS[number];
+export type CheckpointTargets = { logs: { runId: string; day: string }; review: { runId: string; day: string } };
+type ScreenOpen = { open: { url: string } | { click: string }; ready: string; absent?: string; timeout: number };
+export type DayStreamTiming = { requestEpochMs: number; responseEpochMs: number };
+export type ScreenRead = { screen: CheckpointScreen; read: "first" | "warm"; ms: number; startEpochMs: number; endEpochMs: number };
+
+const LongTasksSchema = z.array(z.strictObject({ atEpochMs: z.number(), ms: z.number() }));
+const longTaskKey = "relayCheckpointLongTasks";
+const readyTimeoutMs = 60_000;
+const traceCategories = ["devtools.timeline", "v8.execute", "disabled-by-default-devtools.timeline", "disabled-by-default-v8.cpu_profiler"];
+
+export function timeScreenOpen({ open, ready, absent, timeout }: ScreenOpen): Promise<number> {
+  const started = performance.now();
+  if ("url" in open) {
+    const state: unknown = history.state;
+    history.pushState(state, "", open.url);
+    dispatchEvent(new PopStateEvent("popstate", { state }));
+  } else {
+    const control = document.querySelector<HTMLElement>(open.click);
+    if (control === null) return Promise.reject(new Error("checkpoint-screen-control-missing"));
+    control.click();
+  }
+  return new Promise<number>((resolve, reject) => {
+    const probe = {
+      visible(this: void, selector: string) {
+        return Array.from(document.querySelectorAll(selector)).some(node => node.getBoundingClientRect().width > 0 && node.getBoundingClientRect().height > 0);
+      },
+      check(this: void) {
+        if (probe.visible(ready) && (absent === undefined || !probe.visible(absent))) requestAnimationFrame(() => { resolve(performance.now() - started); });
+        else if (performance.now() - started > timeout) reject(new Error("checkpoint-screen-ready-timeout"));
+        else requestAnimationFrame(probe.check);
+      },
+    };
+    requestAnimationFrame(probe.check);
+  });
+}
+
+export function checkpointSteps({ logs, review }: CheckpointTargets): readonly { screen: CheckpointScreen; step: Omit<ScreenOpen, "timeout"> }[] {
+  const query = (values: Record<string, string>) => `/?${new URLSearchParams(values).toString()}`;
+  return [
+    { screen: "Run Detail with Logs", step: { open: { url: query({ day: logs.day, run: logs.runId }) },
+      ready: '[aria-label="Selected run logs"] [aria-label="Run logs"] [aria-label]' } },
+    { screen: "Assistant", step: { open: { click: "[data-assistant-launcher]" },
+      ready: '[aria-label="Assistant conversation"]', absent: '[aria-label="Loading chat"]' } },
+    { screen: "OCR review", step: { open: { url: query({ day: review.day, run: review.runId, section: "review" }) },
+      ready: '[aria-label="OCR records"] [aria-label^="Record "]' } },
+    { screen: "Settings", step: { open: { url: query({ day: logs.day, settings: "" }) }, ready: "#dashboard-settings-content [data-settings-path]", absent: "[data-settings-loading]" } },
+    { screen: "Queue", step: { open: { url: "/" }, ready: '[aria-label="Queue"] [data-queue-scroll]' } },
+  ];
+}
+
+async function traced(cdp: CDPSession, path: string, run: () => Promise<number>): Promise<number> {
+  const events: unknown[] = [];
+  const collect = (chunk: { value: unknown[] }) => { events.push(...chunk.value); };
+  cdp.on("Tracing.dataCollected", collect);
+  await cdp.send("Tracing.start", { transferMode: "ReportEvents", traceConfig: { includedCategories: traceCategories } });
+  try { return await run(); } finally {
+    const complete = new Promise<void>(resolve => { cdp.once("Tracing.tracingComplete", () => { resolve(); }); });
+    await cdp.send("Tracing.end");
+    await complete;
+    cdp.off("Tracing.dataCollected", collect);
+    writeFileSync(path, JSON.stringify({ traceEvents: events }), { mode: 0o600 });
+  }
+}
+
+export const checkpointTraceFile = (screen: CheckpointScreen) => `trace-${screen.toLowerCase().replaceAll(" ", "-")}.json`;
+
+async function loadQueue(page: Page, url: string, ready: string): Promise<number> {
+  const started = systemClock.monotonicMs();
+  await page.goto(url, { waitUntil: "commit" });
+  await page.locator(ready).first().waitFor();
+  return systemClock.monotonicMs() - started;
+}
+
+type StreamEvent = "request" | "response";
+export function watchFirstDayStream(subscribe: (event: StreamEvent, listener: (url: string) => void) => void, nowMs: () => number): () => DayStreamTiming | undefined {
+  const seen: Partial<Record<StreamEvent, number>> = {};
+  for (const event of ["request", "response"] as const) {
+    subscribe(event, url => { if (new URL(url).pathname === "/events/v1") seen[event] ??= nowMs(); });
+  }
+  return () => seen.request === undefined || seen.response === undefined ? undefined : { requestEpochMs: seen.request, responseEpochMs: seen.response };
+}
+
+async function closeAssistant(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Close assistant", exact: true }).click();
+  await page.locator('[aria-label="Assistant conversation"]').waitFor({ state: "hidden" });
+}
+
+export async function walkCheckpointScreens(session: BenchBrowserSession, targets: CheckpointTargets, options: {
+  warmReads: number; traceDirectory?: string;
+}) {
+  const { page, context, origin } = session;
+  page.setDefaultTimeout(readyTimeoutMs);
+  let failures = 0;
+  page.on("pageerror", () => { failures++; });
+  page.on("crash", () => { failures++; });
+  await context.addInitScript(key => {
+    const tasks: { atEpochMs: number; ms: number }[] = [];
+    Reflect.set(window, key, tasks);
+    new PerformanceObserver(list => {
+      for (const entry of list.getEntries()) tasks.push({ atEpochMs: performance.timeOrigin + entry.startTime, ms: entry.duration });
+    }).observe({ type: "longtask", buffered: true });
+  }, longTaskKey);
+  const cdp = options.traceDirectory === undefined ? undefined : await context.newCDPSession(page);
+  const reads: ScreenRead[] = [];
+  const record = async (screen: CheckpointScreen, run: () => Promise<number>) => {
+    const read = reads.some(entry => entry.screen === screen) ? "warm" : "first";
+    const startEpochMs = systemClock.nowMs();
+    const ms = cdp !== undefined && options.traceDirectory !== undefined && read === "first"
+      ? await traced(cdp, join(options.traceDirectory, checkpointTraceFile(screen)), run) : await run();
+    reads.push({ screen, read, ms, startEpochMs, endEpochMs: systemClock.nowMs() });
+  };
+  const steps = checkpointSteps(targets);
+  const queue = steps.find(entry => entry.screen === "Queue");
+  if (queue === undefined || !("url" in queue.step.open)) throw new Error("checkpoint-queue-step-missing");
+  const queueUrl = origin + queue.step.open.url;
+  const dayStream = watchFirstDayStream((event, listener) => {
+    if (event === "request") page.on("request", request => { listener(request.url()); });
+    else page.on("response", response => { listener(response.url()); });
+  }, () => systemClock.nowMs());
+  await record("Queue", () => loadQueue(page, queueUrl, queue.step.ready));
+  for (let pass = 0; pass <= options.warmReads; pass++) {
+    for (const { screen, step } of steps) {
+      session.signal.throwIfAborted();
+      await record(screen, () => page.evaluate(timeScreenOpen, { ...step, timeout: readyTimeoutMs }).catch((error: unknown) => {
+        throw new Error(`checkpoint-screen-open-failed: ${screen}`, { cause: error });
+      }));
+      if (screen === "Assistant") await closeAssistant(page);
+    }
+  }
+  const longTasks = LongTasksSchema.parse(await page.evaluate(key => Reflect.get(window, key) as unknown, longTaskKey));
+  if (failures > 0) throw new Error("checkpoint-screen-page-error");
+  return { reads, longTasks, dayStream: dayStream() };
+}

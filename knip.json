@@ -14,7 +14,7 @@
     "tests/electron/bundle/{electron-binding-probe,relay-backend}.ts",
     "tests/support/helpers/geocode/nominatim-{client,parent}.ts",
     "tests/support/processes/{dashboard-signal-child,fixture-pool-worker,onboarding-native-orphan-owner,worker-composition-child,worker-stub-cli}.ts",
-    "scripts/bench/{footprint-bench,idle-three-tab,logs-window,notification-scan,queue-day,read-lanes,run-detail-lane,search-lane,settings-editor}.ts",
+    "scripts/bench/{dashboard-checkpoint,dashboard-checkpoint-finish,dashboard-checkpoint-serve,footprint-bench,idle-three-tab,logs-window,notification-scan,queue-day,read-lanes,run-detail-lane,search-lane,settings-editor}.ts",
     "scripts/build/generate-assistant-knowledge.ts",
     "scripts/ci/full-coverage.ts",
     "scripts/profiles/{copy-signin,disposable-upgrade,headless-copy-signin,seed-copy}.ts",

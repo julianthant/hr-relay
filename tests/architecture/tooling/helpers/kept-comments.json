@@ -1,1 +1,3 @@
-[]
+[
+  { "path": "tests/dashboard/app/dashboard-app.integration.test.ts", "text": "// @vitest-environment jsdom" }
+]

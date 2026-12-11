@@ -844,6 +844,20 @@
     {
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/dashboard-read-host.ts"],
+      "private": ["src/backend/storage/sqlite/dashboard-read-lane-close.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/dashboard-read-host.ts",
+        "src/backend/storage/sqlite/dashboard-read-lane-worker.ts",
+        "tests/backend/storage/sqlite/dashboard-read-host.admission.integration.test.ts",
+        "tests/backend/storage/sqlite/dashboard-read-host.ordering.integration.test.ts",
+        "tests/backend/storage/sqlite/dashboard-read-host.worker-protocol.integration.test.ts",
+        "tests/backend/storage/sqlite/dashboard-read-lane-close.integration.test.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/dashboard-read-host.ts"],
       "private": ["src/backend/storage/sqlite/dashboard-read-protocol.ts"],
       "privateImporters": [
         "src/backend/storage/sqlite/dashboard-read-host.ts",
@@ -946,6 +960,8 @@
       "private": ["src/backend/storage/sqlite/authority-database/evidence-schema-inspection.ts"],
       "privateImporters": [
         "src/backend/storage/sqlite/authority-database/evidence-schema-conversion.ts",
+        "src/backend/storage/sqlite/authority-database/registered-person-startup-receipt.ts",
+        "src/backend/storage/sqlite/authority-database/registered-person-startup.ts",
         "src/backend/storage/sqlite/authority-database/stopped-facet.ts"
       ],
       "frozenImports": []
@@ -986,6 +1002,13 @@
         "src/backend/storage/sqlite/authority-database/stopped-inventories.ts"
       ],
       "privateImporters": ["src/backend/storage/sqlite/authority-database/stopped-facet.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/registered-person-startup-receipt.ts"],
+      "privateImporters": ["src/backend/storage/sqlite/authority-database/registered-person-startup.ts"],
       "frozenImports": []
     },
     {
@@ -1362,7 +1385,7 @@
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/authority-inspection.ts"],
       "private": ["src/backend/storage/sqlite/authority-startup-image-proof.ts"],
-      "privateImporters": ["src/backend/storage/sqlite/authority-inspection.ts"],
+      "privateImporters": ["src/backend/storage/sqlite/authority-inspection.ts", "src/backend/storage/sqlite/authority-database/startup-checkpoints.ts"],
       "frozenImports": []
     },
     {

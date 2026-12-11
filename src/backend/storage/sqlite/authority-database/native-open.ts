@@ -15,13 +15,14 @@ import { changeLogBaseline } from "../authority-change-admission.js";
 import { CHANGE_LOG_SCHEMA_VERSION } from "../authority-change-log.js";
 import { AuthorityDatabaseOptionsSchema, configureWritableConnection, errorMessage, existingDatabaseLocation, readIntPragma } from "../authority-connection.js";
 import { AuthorityFormatUnsupportedError, AuthoritySchemaVersionError } from "../authority-errors.js";
-import { assertReadLaneDatabase, checkInspectionPragmas, inspectOpenDatabase, startupImageDigest } from "../authority-inspection.js";
+import { assertReadLaneDatabase, checkInspectionPragmas, inspectOpenDatabase } from "../authority-inspection.js";
 import { auditMigrationTableCoverage } from "../migrations.js";
 import { requireDatabaseSourcePath } from "../recovery-admission.js";
 import { createRunSearchIndex } from "../run-search-index.js";
 import { readAppSettings } from "../settings-storage.js";
 import { admitExistingSchema, runMigrations } from "./native-schema.js";
-import { validateStartupCheckpoint } from "./startup-checkpoints.js";
+import { liveOpenObservations, observeOpenImages, proveReadLaneChanges, startupPositionOf, validateStartupCheckpoint, type OpenObservations,
+  type StartupPosition } from "./startup-checkpoints.js";
 
 export type NativeOpenPurpose =
   | "stopped-startup-recovery"
@@ -34,7 +35,7 @@ export type NativeOpenPurpose =
   | "stopped-span-root-repair"
   | "stopped-logout-settlement"
   | "stopped-logout-inspection";
-export type ReadLaneImage = Readonly<{ digest?: string; capture?: boolean }>;
+export type ReadLaneImage = Readonly<{ digest?: string; position?: StartupPosition; capture?: boolean }>;
 type OpenOptions = z.infer<typeof AuthorityDatabaseOptionsSchema>;
 
 function mutationAdmission(admission: RuntimeAdmission, purpose: NativeOpenPurpose, path: string): () => void {
@@ -134,28 +135,31 @@ function configureReadOnlyConnection(database: DatabaseSync, options: OpenOption
   }
 }
 
-function validateReadOnlyDatabase(database: DatabaseSync, openMode: OpenOptions["openMode"], existingVersion: number | undefined): void {
+function readLaneImageProved(database: DatabaseSync, laneImage: ReadLaneImage | undefined, observe: OpenObservations): boolean {
+  if (laneImage?.position !== undefined) return proveReadLaneChanges(database, laneImage.position) === "proved";
+  if (laneImage?.digest === undefined) return false;
+  const observed = observe.image(database);
+  return observed.state === "observed" && observed.digest === laneImage.digest;
+}
+
+function validateReadOnlyDatabase(handle: NativeHandle, existingVersion: number | undefined, laneImage: ReadLaneImage | undefined,
+  observe: OpenObservations): void {
+  const { database, options } = handle;
   if (existingVersion === undefined) throw new Error("read-only admission requires an existing native authority");
-  if (openMode === "dashboard-read-worker-read-only-no-migrate") assertReadLaneDatabase(database);
+  if (readLaneImageProved(database, laneImage, observe)) checkInspectionPragmas(database, false);
+  else if (options.openMode === "dashboard-read-worker-read-only-no-migrate") assertReadLaneDatabase(database);
   else inspectOpenDatabase(database, false);
 }
 
-function captureReadLaneImage(handle: NativeHandle, existingVersion: number | undefined, laneImage?: ReadLaneImage): string | undefined {
-  const { database, options } = handle;
-  const observed = laneImage === undefined ? undefined : startupImageDigest(database);
-  const digest = observed?.state === "observed" ? observed.digest : undefined;
-  if (digest === undefined || digest !== laneImage?.digest) validateReadOnlyDatabase(database, options.openMode, existingVersion);
-  else checkInspectionPragmas(database, false);
-  return laneImage?.capture === true ? digest : undefined;
+function checksStartupCheckpoint({ existed, purpose }: NativeHandle): boolean {
+  return existed && (purpose === "ordinary" || purpose === "stopped-startup-recovery");
 }
 
-function inspectWritableOpen(handle: NativeHandle, dataVersion: number) {
-  const { database, admission, options, purpose, existed } = handle;
+function inspectWritableOpen(handle: NativeHandle, dataVersion: number, observe: OpenObservations) {
+  const { database, admission, options } = handle;
   const violations = auditMigrationTableCoverage();
   if (violations.length > 0) throw new Error(violations.join("; "));
-  if (existed && (purpose === "ordinary" || purpose === "stopped-startup-recovery")) {
-    return validateStartupCheckpoint(database, admission, options.path, dataVersion);
-  }
+  if (checksStartupCheckpoint(handle)) return validateStartupCheckpoint(database, admission, { path: options.path, dataVersion }, observe);
   inspectOpenDatabase(database, true);
   return undefined;
 }
@@ -177,40 +181,74 @@ function configureConnection(handle: NativeHandle,
   if (options.checkpointOwner === "dashboard-navigation") holdCheckpointCustody();
 }
 
-type FinishOpenOptions = { clock: Clock; laneImage?: ReadLaneImage; holdCheckpointCustody: () => void };
+type FinishOpenOptions = { clock: Clock; laneImage?: ReadLaneImage; holdCheckpointCustody: () => void; observed?: ObservedOpen };
+type PreparedOpen = Readonly<{ dataVersion: number; fileIdentity: DirectoryIdentity | undefined }>;
+export type ObservedOpen = Readonly<{ handle: NativeHandle; prepared: PreparedOpen; observe: OpenObservations }>;
 
-function inspectOpenedDatabase(handle: NativeHandle, { clock, laneImage, holdCheckpointCustody }: FinishOpenOptions, dataVersion: number) {
-  const { database, options } = handle;
+function prepareOpenedDatabase(handle: NativeHandle, options: Pick<FinishOpenOptions, "clock" | "holdCheckpointCustody">, dataVersion: number): PreparedOpen {
   const fileIdentity = verifyOpenedFile(handle);
-  if (options.openMode === "read-write") admitOpenedSchema(handle);
-  configureConnection(handle, { clock, holdCheckpointCustody });
-  database.exec("BEGIN");
-  let readLaneDigest: string | undefined;
+  if (handle.options.openMode === "read-write") admitOpenedSchema(handle);
+  configureConnection(handle, options);
+  handle.database.exec("BEGIN");
+  return { dataVersion, fileIdentity };
+}
+
+function finishOpenedDatabase(handle: NativeHandle, { laneImage }: FinishOpenOptions, prepared: PreparedOpen, observe: OpenObservations) {
+  const { database, options } = handle;
   let checkpoint: ReturnType<typeof validateStartupCheckpoint> = undefined;
-  if (options.openMode !== "read-write") readLaneDigest = captureReadLaneImage(handle, admitOpenedSchema(handle), laneImage);
-  else checkpoint = inspectWritableOpen(handle, dataVersion);
+  if (options.openMode !== "read-write") validateReadOnlyDatabase(handle, admitOpenedSchema(handle), laneImage, observe);
+  else checkpoint = inspectWritableOpen(handle, prepared.dataVersion, observe);
   readAppSettings(database);
   const canTrackChanges = readIntPragma(database, "user_version") >= CHANGE_LOG_SCHEMA_VERSION;
   const reader = checkpoint?.reader ?? (canTrackChanges ? changeLogBaseline(database) : undefined);
   database.exec("COMMIT");
-  return { fileIdentity, readLaneDigest, reader, startupOwner: checkpoint?.owner };
+  const readLanePosition = laneImage?.capture === true && reader !== undefined ? startupPositionOf(reader) : undefined;
+  return { fileIdentity: prepared.fileIdentity, readLanePosition, reader, startupOwner: checkpoint?.owner };
 }
 
-function inspectOrClose(handle: NativeHandle, options: FinishOpenOptions, dataVersion: number) {
-  const { database, admission } = handle;
-  try { return inspectOpenedDatabase(handle, options, dataVersion); }
-  catch (error) {
-    try { database.close(); }
-    catch (closeError) { throw retainAuthoritySourceClosure([error, closeError], { database, admission }); }
-    if (error instanceof AuthoritySchemaVersionError || error instanceof AuthorityFormatUnsupportedError) throw error;
-    throw new Error(`failed to open authority database ${handle.options.path}: ${errorMessage(error)}`, { cause: error });
-  }
+function closeAfter({ database, admission }: NativeHandle, error: unknown): void {
+  try { database.close(); }
+  catch (closeError) { throw retainAuthoritySourceClosure([error, closeError], { database, admission }); }
+}
+
+function closeRefusedOpen(handle: NativeHandle, error: unknown): never {
+  closeAfter(handle, error);
+  if (error instanceof AuthoritySchemaVersionError || error instanceof AuthorityFormatUnsupportedError) throw error;
+  throw new Error(`failed to open authority database ${handle.options.path}: ${errorMessage(error)}`, { cause: error });
+}
+
+function inspectOrClose<Result>(handle: NativeHandle, inspect: () => Result): Result {
+  try { return inspect(); }
+  catch (error) { return closeRefusedOpen(handle, error); }
+}
+
+function observeOpenedImage(handle: NativeHandle, laneImage: ReadLaneImage | undefined): Promise<OpenObservations> {
+  const writable = handle.options.openMode === "read-write";
+  return observeOpenImages(handle.database, handle.options.path, { file: writable && checksStartupCheckpoint(handle),
+    laneDigest: !writable && laneImage?.position === undefined && laneImage?.digest !== undefined });
+}
+
+export async function observeNativeOpen(handle: NativeHandle, clock: Clock, laneImage?: ReadLaneImage): Promise<ObservedOpen> {
+  const dataVersion = readIntPragma(handle.database, "data_version");
+  try {
+    const refuseCheckpointCustody = () => { throw new Error("authority-observed-open-checkpoint-owner-unsupported"); };
+    const prepared = prepareOpenedDatabase(handle, { clock, holdCheckpointCustody: refuseCheckpointCustody }, dataVersion);
+    return { handle, prepared, observe: await observeOpenedImage(handle, laneImage) };
+  } catch (error) { return closeRefusedOpen(handle, error); }
+}
+
+export function abandonObservedOpen(observed: ObservedOpen, error: unknown): never {
+  closeAfter(observed.handle, error);
+  throw error;
 }
 
 export function completeNativeOpen(handle: NativeHandle, options: FinishOpenOptions) {
   const { database } = handle;
-  const admittedDataVersion = readIntPragma(database, "data_version");
-  const inspected = inspectOrClose(handle, options, admittedDataVersion);
+  const { observed } = options;
+  const admittedDataVersion = observed?.prepared.dataVersion ?? readIntPragma(database, "data_version");
+  const inspected = inspectOrClose(handle, () => observed === undefined
+    ? finishOpenedDatabase(handle, options, prepareOpenedDatabase(handle, options, admittedDataVersion), liveOpenObservations)
+    : finishOpenedDatabase(handle, options, observed.prepared, observed.observe));
   if (handle.options.openMode === "read-write") createRunSearchIndex(database).installTracking();
   return { ...inspected,
     validatedExternalDataVersion: readIntPragma(database, "data_version") === admittedDataVersion ? admittedDataVersion : undefined };

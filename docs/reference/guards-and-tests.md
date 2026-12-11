@@ -18,11 +18,21 @@ hashes, the entry graph, and each task contract's id, effect and schema hashes. 
 derives a checkpoint's `implFingerprint` the same way. No file is generated and no source is read, so
 compilation stays browser-safe, and shared code edits never invalidate Retry, Recover or claims.
 
+The bundled backend does not hash at startup. `scripts/build/backend.ts` compiles every registered workflow while it
+builds and passes the `{ workflowId: fingerprint }` table to the bundle as the `RELAY_WORKFLOW_FINGERPRINTS` define.
+`composeRegisteredWorkflow` passes each entry to `compileWorkflow` as its precomputed identity, and refuses a
+registered workflow the table lacks. Source runs and the browser have no table and compute the fingerprint live.
+
 The app build id (`src/backend/runtime/build-id.ts`) hashes the worker-runnable source under `src/backend`,
 `src/workflow-kit`, `src/workflows`, `src/models`, `src/rules` and `src/cli.ts`, the `package-lock.json`
 entries those files load (ordinary, optional and peer dependencies with nested resolution, every recorded
 platform binary included) and the Node version. `src/dashboard` and frontend-only packages are excluded.
-A run from the prebuilt bundle hashes its own `dist/backend/` generation and the packages it imports instead, without tsx.
+A run from the prebuilt bundle reads no source and loads no tsx. Its id hashes the name of its `dist/backend/`
+generation, which is the content hash of every file in it, together with the generation's `build-id.json` and the Node
+version. The build writes `build-id.json` before naming the generation. It lists the packages the bundle imports, and
+the id resolves their `package-lock.json` entries at run time, so a changed module gives a new generation and an
+`npm ci` that changes one of those entries gives the same generation a new id.
+A computed `import()` or `require()` specifier in the bundle stops the build by name.
 `scripts/dev/secure-env-bootstrap.ts` captures it before loading the application graph; a worker refuses
 to start when its id differs from its parent's. A missing source root, an unresolved required dependency
 or an unclassifiable import specifier stops startup by name. The id is stamped on each run envelope and
@@ -89,6 +99,12 @@ mode, seam, and oracle, with a mapped surviving test that still fails for the de
 answers remain independent of the producer under test. Tests never rewrite tracked generated files
 in place. Generator behavior is exercised in scratch directories so parallel
 readers cannot observe temporary corruption or silently repaired inputs.
+
+The dashboard checkpoint (`scripts/bench/dashboard-checkpoint.ts`, described in `scripts/bench/README.md`)
+holds the backend memory budget: on the built backend bundle, backend RSS p95 over five timed launches is at most
+700 MiB at ready and at most 600 MiB added from ready to peak. A later checkpoint checks both. Checkpoint figures
+taken with `--tsx`, including the earlier ones on #2658, #2664, #2665 and #2669, are not comparable with bundle
+figures.
 
 Vitest fixtures and mock scenes use `America/Los_Angeles` explicitly. Mock browser contexts
 use the same zone, so reviewed local dates and times do not depend on the host's time zone.
@@ -227,7 +243,7 @@ The result is strict JSON (`pcResultSchema` in `scripts/test/pc.ts`):
 }
 ```
 
-`error` is the first reported error in the file's task tree, including nested suites and tests, with checkout and temp paths replaced by `<root>` and `<tmp>`. `fingerprint` hashes the message without its stack, temp names, identifiers and numbers, so one cause keeps one value across runs and files. The runner requires exactly one result per selected file and clears any old result before validating the request.
+`error` is the first reported error in the file's task tree, including nested suites and tests, with checkout and temp paths replaced by `<root>` and `<tmp>`. `fingerprint` hashes the message without its stack, temp names, identifiers and numbers, so one cause keeps one value across runs and files. The runner requires exactly one result per selected file and clears any old result before validating the request. A Vitest unhandled error that names a file makes that file red with the error. Vitest names the file in a crashed worker's `while running test file` cause or in the error's `VITEST_TEST_PATH`. An unhandled error that names no file, or a file Vitest left unfinished, gives exit 2 with the errors on stderr.
 
 ### CI scheduling
 
@@ -258,7 +274,7 @@ dispatches bypass the draft limit.
 | Mock scene helpers, fixtures or entrypoints | Unit, integration and architecture; unit and integration also import these. |
 | Local or perf test files only | Architecture; local remains machine-only. Ready Staging/Production PRs also run perf and smoke. |
 
-Select the union for mixed changes. Development uses fast affected integration selection when integration applies. Drafts select only affected unit files among the test suites. Staging PRs from `development` execute the portable plan plus perf and smoke.
+Select the union for mixed changes. Development uses fast affected integration selection when integration applies. Affected selection follows runtime imports, string-literal paths and segmented `join`/`resolve(process.cwd(), ...)` paths to `tests/support/processes/` fixtures a test starts as child processes, and `new URL("<relative>", import.meta.url)` literals a fixture or helper in `tests/support/processes/` or `tests/support/helpers/` uses to start a sibling fixture; a path literal that names no tracked fixture fails the planner with that path. Drafts select only affected unit files among the test suites. Staging PRs from `development` execute the portable plan plus perf and smoke.
 Hotfix and manual releases also select native work. Production accepts `staging` and `hotfix/*` pull request heads. Operator manual releases select all routine
 native suites. Machine-readable docs count as configuration. Release authorization belongs to the
 root check rules. Protected branch pushes do not repeat CI, except that a push to `development` runs every eligible affected test of its first-parent merge delta.

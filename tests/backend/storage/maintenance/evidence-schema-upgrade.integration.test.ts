@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
@@ -143,6 +143,33 @@ for (const interrupted of [false, true]) it(`upgrades real retained predecessor 
       } finally { database.close(); admission.release(); }
     } finally { await runtime.logout.close(); machine.release(); }
   } finally { restoreFault?.(); await lifetime.close(); await f.cleanup(); }
+});
+
+it("still refuses a changed conversion backup when the startup receipt proves the evidence plan", async () => {
+  if (process.platform === "win32") return;
+  const f = await predecessorSeparationsRerun();
+  const { RuntimeLifetimeLock } = await import("../../../../src/backend/storage/admission/lifetime-lock.js");
+  const { initializeRegisteredPersonStores } = await import("../../../../src/backend/app/composition/startup-person-stores.js");
+  const { isStartupProfileHeld } = await import("../../../../src/backend/storage/maintenance/startup-person-stores.js");
+  const { profileBrowserClosure } = await import("../../../../src/backend/runtime/browser/profile-browser-closure.js");
+  const evidenceScan = "SELECT * FROM run_checkpoints ORDER BY run_id,node_id";
+  const start = async () => {
+    const lifetime = await RuntimeLifetimeLock.acquire(0), sql = vi.spyOn(DatabaseSync.prototype, "prepare");
+    const probe = vi.spyOn(profileBrowserClosure, "probeClosed").mockResolvedValue(undefined);
+    try {
+      await initializeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, CLOCK);
+      return { scanned: sql.mock.calls.some(([query]) => query === evidenceScan), held: isStartupProfileHeld(lifetime, f.profileId) };
+    } finally { sql.mockRestore(); probe.mockRestore(); await lifetime.close(); }
+  };
+  try {
+    assert.deepEqual(await start(), { scanned: true, held: false });
+    assert.equal(conversions(f.path).length, 1);
+    assert.deepEqual(await start(), { scanned: true, held: false });
+    assert.deepEqual(await start(), { scanned: false, held: false });
+    const backups = join(f.stateRoot, "backups", "authority");
+    for (const name of readdirSync(backups)) if (name.endsWith(".sqlite.manifest.json")) rmSync(join(backups, name));
+    assert.deepEqual(await start(), { scanned: false, held: true });
+  } finally { await f.cleanup(); }
 });
 
 it("opens certified predecessor Separations Rerun after backed startup and derives fresh admitted identity", async () => {

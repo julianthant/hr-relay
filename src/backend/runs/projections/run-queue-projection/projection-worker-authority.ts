@@ -11,6 +11,8 @@ export interface BackgroundWorkerFacts {
   leases: Map<string, { system: BrowserSystemId; since: IsoInstant }[]>;
 }
 
+export type WorkerBaseline = "eager" | "on-use" | "rebuild";
+
 interface WorkerTables { readonly json: string; readonly batchVersions: ReadonlyMap<string, number> }
 
 export interface LiveRunFacts { readonly sum: bigint; readonly claimedIds: readonly string[] }
@@ -49,6 +51,11 @@ function cachedRunFacts(deps: QueueProjectionReadDeps, cache: StoredCache): Live
   return facts;
 }
 
+function storeRunFacts(deps: QueueProjectionReadDeps, cache: StoredCache, facts: LiveRunFacts): void {
+  const key = deps.authority.changeKey?.();
+  if (key !== undefined) cache.runs = { key, facts };
+}
+
 function cachedWorkerTables(authority: QueueProjectionReadDeps["authority"], cache: StoredCache): WorkerTables {
   const key = authority.workerTablesKey?.();
   if (key !== undefined && cache.tables?.key === key) return cache.tables;
@@ -69,20 +76,24 @@ function liveFacts(authority: QueueProjectionReadDeps["authority"], claimedIds: 
 
 export class QueueWorkerAuthority {
   readonly #deps: QueueProjectionReadDeps;
-  #fingerprint: string;
+  #fingerprint: string | undefined;
   #background?: BackgroundWorkerFacts;
   #foreground?: { fingerprint: string };
   #publishedBatchVersions: ReadonlyMap<string, number> = new Map();
   readonly #stored: StoredCache = {};
+  readonly #baselineAtRebuild: boolean;
 
-  constructor(deps: QueueProjectionReadDeps) {
+  constructor(deps: QueueProjectionReadDeps, baseline: WorkerBaseline = "eager") {
     this.#deps = deps;
-    this.#fingerprint = this.#capture();
+    this.#baselineAtRebuild = baseline === "rebuild";
+    if (baseline === "eager") this.#fingerprint = this.#capture();
   }
 
   changed(): boolean {
+    if (this.#fingerprint === undefined && this.#baselineAtRebuild) return false;
+    const baseline = this.#fingerprint ??= this.#capture();
     const fingerprint = this.#capture();
-    if (fingerprint === this.#fingerprint) return false;
+    if (fingerprint === baseline) return false;
     this.#fingerprint = fingerprint;
     return true;
   }
@@ -101,6 +112,7 @@ export class QueueWorkerAuthority {
   }
 
   rebaseline(runs?: LiveRunFacts): void {
+    if (runs !== undefined) storeRunFacts(this.#deps, this.#stored, runs);
     this.#fingerprint = this.#capture(runs);
   }
 
@@ -131,8 +143,10 @@ export class QueueWorkerAuthority {
     const foreground = this.#foreground;
     this.#foreground = undefined;
     if (foreground === undefined) return;
+    if (this.#fingerprint === undefined && this.#baselineAtRebuild) return;
+    const baseline = this.#fingerprint ??= this.#capture();
     const fingerprint = this.#capture();
-    if (fingerprint === this.#fingerprint) return;
+    if (fingerprint === baseline) return;
     const current = this.#deps.reader.withRunTreeSnapshot([], () => {
       const facts = currentRunFacts();
       return facts === undefined ? undefined : this.#captureStored(facts, false);

@@ -9,14 +9,13 @@ import {
   EXPLORER_SOURCE_ROOT,
   buildWorkflowExplorer,
   registerExplorerCatalog,
+  type ExplorerQueryDeps,
   type ExplorerQueryInput,
 } from "../../../src/backend/runs/queries/explorer.js";
 import { buildUiTaskLinks } from "../../../src/backend/systems/ui-task-links.js";
 
-/** The same anchor production uses, so a harness cannot read a different tree. */
 const REPO_ROOT = EXPLORER_SOURCE_ROOT;
 
-/** Test-only scenario text for registered definitions; no executable corpus is implied. */
 export function registeredScenarioFixtureSources(): readonly Readonly<{ path: string; text: string }>[] {
   return [];
 }
@@ -35,8 +34,9 @@ export function explorerQueryDeps(
   };
 }
 
-export function registeredExplorerQueryDeps(clock: Clock, descriptorSetHash: Fingerprint) {
-  return registerExplorerCatalog(explorerQueryDeps(clock, descriptorSetHash));
+export function registeredExplorerQueryDeps(clock: Clock, descriptorSetHash: Fingerprint): ExplorerQueryDeps {
+  let catalog: ReturnType<ExplorerQueryDeps["read"]> | undefined;
+  return { read: () => catalog ??= registerExplorerCatalog(explorerQueryDeps(clock, descriptorSetHash), async () => {}) };
 }
 
 export function readFixtureExplorer(input: ExplorerQueryInput) {

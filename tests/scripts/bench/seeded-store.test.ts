@@ -1,5 +1,14 @@
 import { expect, it } from "vitest";
-import { SeededStoreSizeSchema, seededProfile, seededSizeFromOptions } from "../../../scripts/bench/seeded-store.js";
+import { SeededStoreSizeSchema, seededProfile, seededSizeFromOptions, timelineCanPad } from "../../../scripts/bench/seeded-store.js";
+
+it.each([
+  [[{ t: "span.started", kind: "task" }], 14, false],
+  [[{ t: "span.started", kind: "task" }, { t: "span.ended", kind: "run" }], 14, false],
+  [[{ t: "span.started", kind: "task" }, { t: "span.ended", kind: "task" }], 14, true],
+  [Array.from({ length: 14 }, () => ({ t: "run.queued" })), 14, true],
+])("keeps a history row for padding only when it meets the target or has a closed task span", (events, entries, accepted) => {
+  expect(timelineCanPad(events, entries)).toBe(accepted);
+});
 
 it("defaults to the Development copy's 913 runs", () => {
   expect(SeededStoreSizeSchema.parse({})).toEqual({ runs: 913, pausedRuns: 20, timelineEntries: 14, notifications: 100 });
