@@ -55,10 +55,11 @@ it("applies peer commits and resolves the writer's barrier after the commit call
 it("advances the model generation when a committed schema cookie moves", async () => {
   const { path, model, pulse } = await start();
   const generation = model.position().generation;
-  using raw = new DatabaseSync(path);
+  using raw = new DatabaseSync(path, { defensive: false });
   const cookie = raw.prepare("PRAGMA schema_version").get()?.schema_version;
   if (typeof cookie !== "number") throw new Error("fixture missing schema cookie");
   raw.exec(`PRAGMA schema_version=${String(cookie + 1)}`);
+  expect(raw.prepare("PRAGMA schema_version").get()?.schema_version).toBe(cookie + 1);
   pulse();
   await vi.waitFor(() => expect(model.position()).toMatchObject({ state: "live", generation: generation + 1 }));
 });

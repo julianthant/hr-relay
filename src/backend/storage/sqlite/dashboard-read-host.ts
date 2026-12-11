@@ -338,7 +338,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
   ready.catch(() => {});
   return Object.freeze({
     ready,
-    ...(model === undefined ? {} : { model: model.readModel, refreshModel: model.tick }),
+    ...(model === undefined ? {} : { model: model.readModel, refreshModel: () => model.tick() }),
     read<Args>(definition: LaneReadDefinition<Args, unknown>, args: Args, options: DashboardReadOptions = {}): Promise<DashboardReadReply> {
       if (closing) return Promise.reject(new ReadLaneClosedError());
       const registered = definitions.get(definition.id);

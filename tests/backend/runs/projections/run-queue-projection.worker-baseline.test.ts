@@ -116,5 +116,5 @@ it.each([
 
 it("adopts the model lane's baseline before rebuilding the timeline", () => {
   const timeline = readFileSync(new URL("../../../../src/backend/app/composition/dashboard/timeline.ts", import.meta.url), "utf8");
-  assert.match(timeline, /await initializeDashboardReadModel\(lanes\.model, projection\)[\s\S]*?projection\.rebuildFromTimeline\(\)/u);
+  assert.match(timeline, /await initializeDashboardReadModel\(readLanes\.model, projection\)[\s\S]*?projection\.rebuildFromTimeline\(\)/u);
 });

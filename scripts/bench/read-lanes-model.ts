@@ -65,10 +65,11 @@ export function startModelStallSeries() {
 }
 
 function moveSchemaCookie(path: string) {
-  using peer = new DatabaseSync(path, { timeout: 5_000 });
+  using peer = new DatabaseSync(path, { timeout: 5_000, defensive: false });
   const cookie = peer.prepare("PRAGMA schema_version").get()?.schema_version;
   if (typeof cookie !== "number") throw new Error("read-lanes-model-schema-cookie-unavailable");
   peer.exec(`PRAGMA schema_version=${String(cookie + 1)}`);
+  if (peer.prepare("PRAGMA schema_version").get()?.schema_version !== cookie + 1) throw new Error("read-lanes-model-schema-cookie-unchanged");
 }
 
 export async function measureModelRebuild(lanes: DashboardReadLanes, path: string) {

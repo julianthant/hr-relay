@@ -80,17 +80,16 @@ export async function composeDashboardTimeline(input: { database: AuthorityDatab
   let lastWall = clock.nowMs(), leaseExpiry = Infinity;
   let safetyAt = clock.monotonicMs() + 60_000;
 
-  const lanes = readLanes ?? createDashboardReadHost({ admission, database, clock, lanes: ["navigation", "model"] });
-  if (readLanes === undefined) startupCleanups.push(() => lanes.close());
   const fold = startStartupObservation("timeline-fold");
-  if (lanes.model === undefined) await projection.rebuildFromAuthority(yieldToTimersAndRequests);
-  else await initializeDashboardReadModel(lanes.model, projection);
+  if (readLanes?.model === undefined) await projection.rebuildFromAuthority(yieldToTimersAndRequests);
+  else await initializeDashboardReadModel(readLanes.model, projection);
   const initialHealth = projection.health();
   fold?.(initialHealth.state === "degraded" ? "failed" : "completed");
   if (initialHealth.state === "degraded") {
     throw new Error(`dashboard refused to start over a degraded projection: ${initialHealth.lastError ?? "unknown"}`);
   }
   projection.rebuildFromTimeline();
+  const lanes = readLanes ?? createDashboardReadHost({ admission, database, clock, lanes: ["navigation"] });
   const reader = createDashboardBackgroundReader(lanes);
   const stopping = new AbortController();
   let pending: Promise<void> | undefined, stopped = false, checkAfterRead = false, initialRead = true;

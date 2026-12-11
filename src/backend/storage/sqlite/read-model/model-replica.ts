@@ -168,11 +168,12 @@ function follow(replica: Replica, model: ModelEntities, after: SourcePosition): 
   if (changed !== undefined) {
     for (const key of observed) if (invalidated(key, changed, model)) dirty.add(key);
     for (const [id, entity] of changed.changed) {
-      if (entity === undefined) model.runs.delete(id);
-      else {
-        model.runs.set(id, entity);
-        if (runClaim(entity.run) !== undefined) addActiveViews(dirty, id);
+      if (entity === undefined) {
+        model.runs.delete(id);
+        continue;
       }
+      model.runs.set(id, entity);
+      if (runClaim(entity.run) !== undefined) addActiveViews(dirty, id);
     }
     model.globals = changed.globals;
   }
@@ -183,22 +184,24 @@ function follow(replica: Replica, model: ModelEntities, after: SourcePosition): 
   return false;
 }
 
+function invalidate(replica: Replica, degraded: boolean): boolean {
+  replica.entities = undefined;
+  replica.cursor = undefined;
+  replica.offset = undefined;
+  replica.bodies.clear();
+  replica.observed.clear();
+  replica.dirty.clear();
+  replica.degraded = degraded;
+  replica.emit({ state: degraded ? "degraded" : "rebuilding" });
+  return !degraded;
+}
+
 function step(replica: Replica): boolean {
   if (replica.degraded) return false;
   const { entities, cursor, offset } = replica;
   const cold = offset !== undefined || entities === undefined || cursor === undefined;
   try { return cold ? coldLoad(replica) : follow(replica, entities, cursor); }
-  catch (error) {
-    replica.entities = undefined;
-    replica.cursor = undefined;
-    replica.offset = undefined;
-    replica.bodies.clear();
-    replica.observed.clear();
-    replica.dirty.clear();
-    replica.degraded = cold && !(error instanceof ColdScanMovedError);
-    replica.emit({ state: replica.degraded ? "degraded" : "rebuilding" });
-    return !replica.degraded;
-  }
+  catch (error) { return invalidate(replica, cold && !(error instanceof ColdScanMovedError)); }
 }
 
 export function createModelReplica(database: AuthorityDatabase, history: AuthorityDatabase, emit: Replica["emit"], limit?: number) {

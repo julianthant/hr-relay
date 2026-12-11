@@ -73,6 +73,18 @@ export function readColdModelPage(database: AuthorityDatabase, history: Authorit
   });
 }
 
+function dependencyParents(entities: ModelEntities, authority: AuthorityRepositories, entry: ChangeEntry): readonly string[] {
+  const [id] = entry.rowKey;
+  if (typeof id !== "string") throw new Error("dashboard-model-dependency-key-invalid");
+  const dependency = authority.dependencies.get(id);
+  if (dependency !== undefined) return [dependency.parentRunId];
+  const parents = [];
+  for (const [runId, entity] of entities.runs) {
+    if (entity.edges.some(edge => edge.dependencyId === id)) parents.push(runId);
+  }
+  return parents;
+}
+
 function modelDependencies(entries: readonly ChangeEntry[], entities: ModelEntities, authority: AuthorityRepositories) {
   const runs = new Set<string>(), items = new Set<string>();
   const tables = new Set<ChangeEntry["table"]>();
@@ -84,11 +96,7 @@ function modelDependencies(entries: readonly ChangeEntry[], entities: ModelEntit
       if (key.startsWith("item:")) items.add(key.slice(5));
     }
     if (entry.table !== "delegation_dependencies") continue;
-    const [key] = entry.rowKey;
-    if (typeof key !== "string") throw new Error("dashboard-model-dependency-key-invalid");
-    const dependency = authority.dependencies.get(key);
-    if (dependency !== undefined) runs.add(dependency.parentRunId);
-    else for (const [id, entity] of entities.runs) if (entity.edges.some(edge => edge.dependencyId === key)) runs.add(id);
+    for (const parent of dependencyParents(entities, authority, entry)) runs.add(parent);
   }
   if (items.size > 0) {
     for (const [id, { run: { envelope } }] of entities.runs) {
