@@ -126,16 +126,47 @@ function lane(database: Database, options: { history?: Database; limit?: number 
   return { frames, host, replica, settle };
 }
 
-function databaseOf(database: Database, replace: { before?: () => void; dashboard?: unknown }) {
+function databaseOf(database: Database, replace: { before?: () => void; dashboard?: unknown; authority?: unknown }) {
   return new Proxy(database, { get(target, property) {
     const { before } = replace;
     if (before !== undefined && property === "withAuthorityReadSnapshot") return <Result>(read: () => Result): Result => { before(); return target.withAuthorityReadSnapshot(read); };
     if (replace.dashboard !== undefined && property === "dashboard") return replace.dashboard;
+    if (replace.authority !== undefined && property === "authority") return replace.authority;
     const value: unknown = Reflect.get(target, property, target);
     if (typeof value !== "function") return value;
     return (...args: unknown[]): unknown => { const result: unknown = Reflect.apply(value, target, args); return result; };
   } });
 }
+
+function countingAuthority(authority: Database["authority"], reads: string[]) {
+  return new Proxy(authority, { get(target, family) {
+    const repository: unknown = Reflect.get(target, family, target);
+    if (typeof repository !== "object" || repository === null) return repository;
+    return new Proxy(repository, { get(inner, method) {
+      const value: unknown = Reflect.get(inner, method, inner);
+      if (typeof value !== "function") return value;
+      return (...args: unknown[]): unknown => {
+        reads.push(`${String(family)}.${String(method)}`);
+        const result: unknown = Reflect.apply(value, inner, args);
+        return result;
+      };
+    } });
+  } });
+}
+
+function claimRun(database: Database, run: ReturnType<typeof runRecordOf>, now: string) {
+  const claimed = database.withAuthorityTransaction(repositories => {
+    const { workerId } = admitFixtureSlot(repositories, run.envelope.workflow, 1, now);
+    expect(repositories.runs.enqueue(run).state).toBe("inserted");
+    return repositories.runs.claimNext({ workflow: run.envelope.workflow, workerId, now });
+  });
+  if (claimed.state !== "claimed") throw new Error("fixture run was not claimed");
+  const claim = runClaim(claimed.run);
+  if (claim === undefined) throw new Error("fixture run has no claim");
+  return claim;
+}
+
+const nextTurn = () => new Promise<void>(resolve => { setImmediate(resolve); });
 
 async function fixture(name: string) {
   const f = await openBoundDatabaseFixture(name);
@@ -168,14 +199,8 @@ it("evicts unpinned bodies in the lane while keeping an open run body", async ()
 
 it("keeps a claimed run's body pinned in the lane and on main without an open", async () => {
   const f = await fixture("read-model-claimed");
-  const now = new Date().toISOString(), run = runRecordOf({ seed: 31 });
-  const claimed = f.database.withAuthorityTransaction(repositories => {
-    const { workerId } = admitFixtureSlot(repositories, run.envelope.workflow, 1, now);
-    expect(repositories.runs.enqueue(run).state).toBe("inserted");
-    return repositories.runs.claimNext({ workflow: run.envelope.workflow, workerId, now });
-  });
-  if (claimed.state !== "claimed") throw new Error("fixture run was not claimed");
-  expect(runClaim(claimed.run)).toBeDefined();
+  const run = runRecordOf({ seed: 31 });
+  expect(claimRun(f.database, run, new Date().toISOString())).toBeDefined();
   const key = `run-detail:${run.envelope.runId}` as const;
   const measured = lane(f.database);
   measured.settle();
@@ -253,4 +278,78 @@ it("refreshes a keyless lease change from the lease table alone", async () => {
   settle();
   expect(frames.map(({ state }) => state)).not.toContain("degraded");
   expect(JSON.parse(host.readModel.body("lifecycle")?.body ?? "null")).toMatchObject({ leases: [{ credentialKey: "a".repeat(64) }] });
+});
+
+it("withholds a cached history view whose source moves under a second open until the retry publishes", async () => {
+  const f = await fixture("read-model-history-cached");
+  let commit: (() => void) | undefined;
+  const history = databaseOf(f.database, { before: () => { const write = commit; commit = undefined; write?.(); } });
+  const { host, replica, settle } = lane(f.database, { history });
+  settle();
+  const held = new AbortController();
+  const first = host.readModel.open("startup:0", held.signal);
+  settle();
+  await first;
+  const earlier = runRecordOf({ seed: 51 }), later = runRecordOf({ seed: 52 });
+  f.database.authority.runs.enqueue(earlier);
+  settle();
+  expect(JSON.parse(host.readModel.body("startup:0")?.body ?? "null")).toMatchObject({ runs: [{ envelope: { runId: earlier.envelope.runId } }] });
+  commit = () => { f.database.authority.runs.enqueue(later); };
+  const settled = vi.fn();
+  const second = host.readModel.open("startup:0", AbortSignal.timeout(5_000)).then(body => { settled(); return body; });
+  replica.step();
+  await nextTurn();
+  expect(commit).toBeUndefined();
+  expect(settled).not.toHaveBeenCalled();
+  expect(host.readModel.body("startup:0")).toBeUndefined();
+  settle();
+  expect(JSON.parse(await second)).toMatchObject({ runs: expect.arrayContaining([expect.objectContaining({ envelope: expect.objectContaining({ runId: later.envelope.runId }) })]) });
+  held.abort();
+});
+
+it("releases an old pin before charging a new one near the byte ceiling", async () => {
+  const f = await fixture("read-model-pin-order");
+  const runs = [runRecordOf({ seed: 61 }), runRecordOf({ seed: 62 })];
+  for (const run of runs) f.database.authority.runs.enqueue(run);
+  const [keyA, keyB] = runs.map(run => `run-detail:${run.envelope.runId}` as const);
+  if (keyA === undefined || keyB === undefined) throw new Error("fixture runs missing");
+  const measured = lane(f.database);
+  measured.settle();
+  const sizes: number[] = [];
+  for (const key of [keyA, keyB]) {
+    const owner = new AbortController(), opened = measured.host.readModel.open(key, owner.signal);
+    measured.settle();
+    sizes.push(Buffer.byteLength(await opened));
+    owner.abort();
+  }
+  const [sizeA = 0, sizeB = 0] = sizes;
+  const { frames, host, settle } = lane(f.database, { limit: sizeA + sizeB - 1 });
+  settle();
+  const ownerA = new AbortController(), openedA = host.readModel.open(keyA, ownerA.signal);
+  settle();
+  await openedA;
+  const live = frames.length;
+  const openedB = host.readModel.open(keyB, AbortSignal.timeout(5_000));
+  ownerA.abort();
+  settle();
+  expect(JSON.parse(await openedB)).toMatchObject({ run: { envelope: { runId: runs[1]?.envelope.runId } } });
+  expect(frames.slice(live).map(({ state }) => state)).not.toContain("rebuilding");
+  expect(frames.slice(live).map(({ state }) => state)).not.toContain("degraded");
+});
+
+it("rereads only the run row for a heartbeat-only update", async () => {
+  const f = await fixture("read-model-heartbeat");
+  const run = runRecordOf({ seed: 71 });
+  const claim = claimRun(f.database, run, new Date().toISOString());
+  const reads: string[] = [];
+  const { host, settle } = lane(databaseOf(f.database, { authority: countingAuthority(f.database.authority, reads) }));
+  settle();
+  expect(host.readModel.body(`run-detail:${run.envelope.runId}`)).toBeDefined();
+  reads.length = 0;
+  const renewed = f.database.authority.runs.renewClaim({ runId: run.envelope.runId,
+    claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration }, now: new Date(Date.now() + 1_000).toISOString() });
+  expect(renewed.state).toBe("renewed");
+  settle();
+  expect(reads).toEqual(["runs.get"]);
+  expect(JSON.parse(host.readModel.body(`run-detail:${run.envelope.runId}`)?.body ?? "null")).toMatchObject({ run: { version: renewed.state === "renewed" ? renewed.run.version : -1 } });
 });
