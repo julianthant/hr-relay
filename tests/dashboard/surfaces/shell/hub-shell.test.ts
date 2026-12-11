@@ -14,6 +14,8 @@ import { createDashboardClient } from "../../../../src/dashboard/client/index.js
 import { createFixtureBff } from "../../../support/helpers/dashboard/fixture-bff.js";
 import { ChatGptAccountContext, createPreviewChatGptAccountPort } from "../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
 import { ASSISTANT_DEFAULT_MODEL } from "../../../../src/models/dashboard/assistant.js";
+import { PersonPreferencesContext } from "../../../../src/dashboard/lib/person-preferences.js";
+import { createPersonPreferences } from "../../../../src/dashboard/state/person-preferences-model.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
@@ -64,6 +66,36 @@ it("displays the total from unread priority notifications and open assistant pro
     assistantNeeds.report(0);
     assistantNeeds.reportProposals(0);
   }
+});
+
+it("opens the assistant with the saved shortcut and stops opening it after removal", async () => {
+  const { app } = createFixtureBff();
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
+  const preferences = createPersonPreferences("preview");
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const press = (key: string) => act(async () => {
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key, metaKey: true, bubbles: true, cancelable: true }));
+  });
+  const expanded = () => host.querySelector("[data-assistant-launcher]")?.getAttribute("aria-expanded");
+  try {
+    await act(async () => root.render(createElement(PersonPreferencesContext.Provider, { value: preferences },
+      createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, {
+        settingsOpen: false, logoutOpen: false, onLogoutOpenChange() {}, onLogout() {},
+      })) }))));
+    await press("j");
+    assert.equal(expanded(), "true");
+    await press("j");
+    await act(async () => assert.equal(await preferences.change({ "preferences.shortcuts.bindings.assistant": { set: ["Meta+o"] } }), true));
+    await press("j");
+    assert.equal(expanded(), "false");
+    await press("o");
+    assert.equal(expanded(), "true");
+    await press("o");
+    await act(async () => assert.equal(await preferences.change({ "preferences.shortcuts.bindings.assistant": { set: [] } }), true));
+    await press("o");
+    assert.equal(expanded(), "false");
+  } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
 it("reads an existing chat history and the model preference at load, and the model catalog only on the first open", async () => {

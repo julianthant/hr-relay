@@ -9,6 +9,18 @@ import { canonicalJsonStringify } from "../../../../src/rules/validation/canonic
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 
+it("loads a predecessor snapshot with Command-J for Open assistant and keeps its other shortcut choices", () => {
+  const preferences = { ...NEUTRAL_PERSON_PREFERENCES, shortcuts: { numberMode: "workflows", bindings: {
+    search: ["Ctrl+f"], start: [], next: ["j"], previous: ["k"], attention: ["n"],
+  } } };
+  const payload = canonicalJsonStringify({ ...CONFIG_SNAPSHOT, preferences, preferencesFingerprint: sha256Hex(canonicalJsonStringify(preferences)) });
+  const row = convertSettingsRecordRow("settings_snapshots", { payload_json: payload });
+  assert.ok(typeof row.payload_json === "string");
+  const upgraded = ConfigSnapshotRecordSchema.parse(JSON.parse(row.payload_json));
+  assert.deepEqual(upgraded.preferences.shortcuts, { ...preferences.shortcuts, bindings: { ...preferences.shortcuts.bindings, assistant: ["Meta+j"] } });
+  assert.equal(upgraded.fingerprint, CONFIG_SNAPSHOT.fingerprint);
+});
+
 it("retires a saved panel mode from a predecessor snapshot and authenticates the remaining preferences", () => {
   const historicalDefaults = SETTINGS_RECORD_CONVERSIONS[0]?.adds ?? {};
   const modeKey = Object.keys(historicalDefaults).find(key => historicalDefaults[key] === "floating");
