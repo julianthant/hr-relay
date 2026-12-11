@@ -1,4 +1,5 @@
 import { workerSlotFromRow } from "./worker-slots.js";
+import { readableCheckpointRows } from "./authority-run-damage.js";
 import { validateStoredArtifactRow } from "./authority-artifact-row.js";
 import { CURRENT_RUN_SETTLEMENT_SQL, runSettlementContext } from "./run-settlement-row.js";
 import { SETTINGS_RECORD_CONVERSION_VERSION } from "./settings-record-conversion.js";
@@ -320,7 +321,9 @@ export function validateAuthorityRecordSchemas(database: DatabaseSync, validateS
       fingerprint?.table(table);
       const retained = expectedSchemaVersion >= 10 ? "" : table === "commands" ? " WHERE family<>'explorer'"
         : table === "command_audits" ? " WHERE command_id NOT IN (SELECT id FROM commands WHERE family='explorer')" : "";
-      for (const raw of database.prepare(`SELECT * FROM ${table}${retained} ORDER BY ${nativeTableKey(table, database)}`).iterate()) {
+      const sql = `SELECT * FROM ${table}${retained} ORDER BY ${nativeTableKey(table, database)}`;
+      const rows = table === "run_checkpoints" ? readableCheckpointRows(database, sql, "id") : database.prepare(sql).iterate();
+      for (const raw of rows) {
         if (validate) { validateStoredRow(context, table, raw); validated++; }
         fingerprint?.row(raw);
       }

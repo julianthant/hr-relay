@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
@@ -11,7 +11,7 @@ import type { OfflineMaintenanceOperation } from "../../admission/lifetime-lock.
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../../source-closure.js";
 import { readIntPragma, readMetaRow } from "../authority-connection.js";
 import { AuthorityFormatUnsupportedError, AuthoritySchemaVersionError, isSqliteDamage, type StartupFailureClassification } from "../authority-errors.js";
-import { assertPublishedAssistantNumbering, checkInspectionPragmas, expectedNativeSchema, inspectNativeAuthority, nonProjectionFingerprint, normalizedNativeSchema,
+import { assertLocalizedRuntimeAuthority, assertPublishedAssistantNumbering, checkInspectionPragmas, expectedNativeSchema, inspectNativeAuthority, nonProjectionFingerprint, normalizedNativeSchema,
   observeReadonlyStartupFile, predecessorRunSearchSources, runSearchDefinitions, startupImageDigest, upgradeInspections } from "../authority-inspection.js";
 import { inspectionRunReader } from "../authority-run-evidence.js";
 import { readAuthorityUpgradeJournal } from "../authority-upgrades.js";
@@ -19,6 +19,7 @@ import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, OPENABLE_AU
 import { readonlyAuthorityImage, withAuthorityDatabaseReadOnly, withReadonlyAuthoritySnapshot } from "../readonly-authority-snapshot.js";
 import { requireDatabaseSourcePath } from "../recovery-admission.js";
 import { createRunSearchIndex } from "../run-search-index.js";
+import { readAppSettings } from "../settings-storage.js";
 import { admitStartupReceipt, hasStartupLogoutContinuation, noteStartupEvidencePlan, readStartupReceipt, sealStartupEvidencePlan, startupEvidencePlanProved,
   startupReceiptAccepted, writeStartupReceipt } from "./registered-person-startup-receipt.js";
 export { issueShutdownStartupReceipt, removeShutdownStartupReceipt, takeShutdownEvidencePlan } from "./registered-person-startup-receipt.js";
@@ -56,25 +57,43 @@ function withRegisteredPersonSnapshot<T>(machine: RuntimeAdmission, path: string
 
 export function classifyStartupFailure(machine: RuntimeAdmission, profileId: string): StartupFailureClassification {
   const path = registeredPersonPath(machine, profileId);
-  if (!existsSync(path)) throw new Error("profile-startup-database-missing");
+  if (lstatSync(path, { throwIfNoEntry: false }) === undefined) return { kind: "missing" };
   try {
-    return withRegisteredPersonSnapshot(machine, path, (database, version): StartupFailureClassification => {
-      const integrity = z.array(z.strictObject({ integrity_check: z.string() })).parse(database.prepare("PRAGMA integrity_check").all());
-      if (integrity.length !== 1 || integrity[0]?.integrity_check !== "ok") return { kind: "damaged" };
+    return withRegisteredPersonSnapshot(machine, path, (database, version) => {
       const meta = readMetaRow(database);
       if (meta.installation_id !== machine.locator.installationId || meta.profile_id !== profileId) throw new Error("profile-startup-foreign-binding");
       const missingRunSearch = normalizedNativeSchema(database) === expectedNativeSchema(version, true);
-      try { inspectNativeAuthority(database, version, false, missingRunSearch); }
-      catch (error) {
-        if (hasUnprovedSourceClosure(error)) throw error;
-        return { kind: "version-skew", error: new AuthorityFormatUnsupportedError("STORAGE_PROFILE_FORMAT_UNSUPPORTED", { cause: error }) };
-      }
-      return missingRunSearch ? { kind: "missing-run-search-projection" } : { kind: "intact" };
+      return classifyOpenedAuthority(database, version, missingRunSearch, () => stoppedStartupNeedsContinuation(database, machine, profileId));
     });
   } catch (error) {
     if (isSqliteDamage(error)) return { kind: "damaged" };
     throw error;
   }
+}
+
+function sqliteIntegrityOk(database: DatabaseSync): boolean {
+  const integrity = z.array(z.strictObject({ integrity_check: z.string() })).parse(database.prepare("PRAGMA integrity_check").all());
+  return integrity.length === 1 && integrity[0]?.integrity_check === "ok";
+}
+
+function classifyOpenedAuthority(database: DatabaseSync, version: number, missingRunSearch: boolean, requiresContinuation: () => boolean): StartupFailureClassification {
+  try { inspectNativeAuthority(database, version, false, missingRunSearch); }
+  catch (error) {
+    if (hasUnprovedSourceClosure(error)) throw error;
+    if (!missingRunSearch) {
+      try { readAppSettings(database); }
+      catch (settingsError) { if (isSqliteDamage(settingsError)) throw settingsError; }
+    }
+    if (version === CURRENT_AUTHORITY_SCHEMA_VERSION && !missingRunSearch) {
+      try {
+        assertLocalizedRuntimeAuthority(database, error);
+        if (!requiresContinuation()) return { kind: "localized-run-damage" };
+      } catch (localError) { if (hasUnprovedSourceClosure(localError)) throw localError; }
+    }
+    if (!sqliteIntegrityOk(database)) return { kind: "damaged" };
+    return { kind: "version-skew", error: new AuthorityFormatUnsupportedError("STORAGE_PROFILE_FORMAT_UNSUPPORTED", { cause: error }) };
+  }
+  return missingRunSearch ? { kind: "missing-run-search-projection" } : { kind: "intact" };
 }
 
 export function repairMissingRunSearchProjection(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation, clock: Clock): void {
@@ -184,7 +203,8 @@ function startupRecoveryPending(database: DatabaseSync, today: string): boolean 
 export function startupRecoveryIdle(admission: RuntimeAdmission, clock: Clock): boolean {
   const path = join(admission.stateRoot, "state.db");
   return withAuthorityDatabaseReadOnly(admission, path, database => {
-    inspectNativeAuthority(database);
+    try { inspectNativeAuthority(database); }
+    catch (error) { assertLocalizedRuntimeAuthority(database, error); return false; }
     const digest = inspectedImageDigest(database);
     return digest !== undefined && startupReceiptAccepted(admission.lifetime, path, digest)
       && !startupRecoveryPending(database, searchPartitionDay(clock.now()));

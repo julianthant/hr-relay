@@ -42,9 +42,8 @@ export function convertEvidenceSchemas(input: ConversionInput): void {
   const path = join(admission.stateRoot, "state.db");
   requireStoppedUpgradeSource(admission, path, processLockRoot, clock);
   const plan = input.inspect(admission, descriptors);
-  // One record per backed source: the journal keys a settled upgrade by its source fingerprint.
   const conversion = plan.pending[0];
-  if (conversion === undefined || plan.inspection.authorityContentFingerprint !== expectedFingerprint)
+  if (conversion === undefined || plan.inspection?.authorityContentFingerprint !== expectedFingerprint)
     throw new Error("evidence-schema-conversion-source-changed");
   assertConversionBackup(input, plan.inspection);
   const statement = AuthorityEvidenceSchemaUpgradeRecordSchema.omit({ evidenceSchemaMac: true }).parse({ recordKey: randomUUID(), upgradeId: expectedFingerprint, phase: "settled",

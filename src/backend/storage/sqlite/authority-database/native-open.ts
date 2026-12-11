@@ -15,7 +15,7 @@ import { changeLogBaseline } from "../authority-change-admission.js";
 import { CHANGE_LOG_SCHEMA_VERSION } from "../authority-change-log.js";
 import { AuthorityDatabaseOptionsSchema, configureWritableConnection, errorMessage, existingDatabaseLocation, readIntPragma } from "../authority-connection.js";
 import { AuthorityFormatUnsupportedError, AuthoritySchemaVersionError } from "../authority-errors.js";
-import { assertReadLaneDatabase, checkInspectionPragmas, inspectOpenDatabase } from "../authority-inspection.js";
+import { assertLocalizedRuntimeAuthority, assertReadLaneDatabase, checkInspectionPragmas, inspectOpenDatabase } from "../authority-inspection.js";
 import { auditMigrationTableCoverage } from "../migrations.js";
 import { requireDatabaseSourcePath } from "../recovery-admission.js";
 import { createRunSearchIndex } from "../run-search-index.js";
@@ -146,9 +146,15 @@ function validateReadOnlyDatabase(handle: NativeHandle, existingVersion: number 
   observe: OpenObservations): void {
   const { database, options } = handle;
   if (existingVersion === undefined) throw new Error("read-only admission requires an existing native authority");
-  if (readLaneImageProved(database, laneImage, observe)) checkInspectionPragmas(database, false);
-  else if (options.openMode === "dashboard-read-worker-read-only-no-migrate") assertReadLaneDatabase(database);
-  else inspectOpenDatabase(database, false);
+  if (options.openMode !== "dashboard-read-worker-read-only-no-migrate") {
+    if (readLaneImageProved(database, laneImage, observe)) checkInspectionPragmas(database, false);
+    else inspectOpenDatabase(database, false);
+    return;
+  }
+  try {
+    if (readLaneImageProved(database, laneImage, observe)) checkInspectionPragmas(database, false);
+    else assertReadLaneDatabase(database);
+  } catch (error) { assertLocalizedRuntimeAuthority(database, error); }
 }
 
 function checksStartupCheckpoint({ existed, purpose }: NativeHandle): boolean {
@@ -159,7 +165,10 @@ function inspectWritableOpen(handle: NativeHandle, dataVersion: number, observe:
   const { database, admission, options } = handle;
   const violations = auditMigrationTableCoverage();
   if (violations.length > 0) throw new Error(violations.join("; "));
-  if (checksStartupCheckpoint(handle)) return validateStartupCheckpoint(database, admission, { path: options.path, dataVersion }, observe);
+  if (checksStartupCheckpoint(handle)) {
+    try { return validateStartupCheckpoint(database, admission, { path: options.path, dataVersion }, observe); }
+    catch (error) { assertLocalizedRuntimeAuthority(database, error, true); return undefined; }
+  }
   inspectOpenDatabase(database, true);
   return undefined;
 }

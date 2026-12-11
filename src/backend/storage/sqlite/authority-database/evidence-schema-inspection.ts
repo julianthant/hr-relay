@@ -11,7 +11,8 @@ import { WriteIntentRecordSchema } from "../../../../rules/write-safety/write-sa
 import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
 import { readIntPragma } from "../authority-connection.js";
-import { inspectNativeAuthority } from "../authority-inspection.js";
+import { assertLocalizedRuntimeAuthority, inspectNativeAuthority } from "../authority-inspection.js";
+import { readableCheckpointRows } from "../authority-run-damage.js";
 import { verifiedEvidenceSchemaRecords } from "../authority-upgrades.js";
 import { collectEvidenceSchemaAdmissions } from "../evidence-schema-upgrade.js";
 import { nativeOrdinaryRecordFromRow } from "../native-record-row.js";
@@ -46,12 +47,17 @@ export function evidencePlanInputs(database: ReadDatabase): string {
   return digest.digest("hex");
 }
 
+function inspectEvidenceSource(database: ReadDatabase) {
+  try { return inspectNativeAuthority(database); }
+  catch (error) { assertLocalizedRuntimeAuthority(database, error); return undefined; }
+}
+
 export function inspectEvidenceSchemaUpgrade(admission: RuntimeAdmission, descriptors: readonly AnyWorkflowDescriptor[], plans?: ProvedPlans) {
   admission.upgrade.assertStoppedProtectedSettingsUpgrade();
   return withAuthorityDatabaseReadOnly(admission, join(admission.stateRoot, "state.db"), database => {
-    const inspection = inspectNativeAuthority(database);
+    const inspection = inspectEvidenceSource(database);
     const descriptorSet = sha256Hex(canonicalJsonStringify(descriptors.map(descriptor => [descriptor.id, descriptor.contractFingerprint]).toSorted()));
-    if (plans?.proved(database, descriptorSet) === true) {
+    if (inspection !== undefined && plans?.proved(database, descriptorSet) === true) {
       const proved = verifiedEvidenceSchemaRecords(database, admission, { installationId: inspection.installationId, profileId: inspection.profileId });
       const none: EvidenceSchemaConversion[] = [];
       return { inspection, records: [...proved.values()], pending: none };
@@ -62,9 +68,11 @@ export function inspectEvidenceSchemaUpgrade(admission: RuntimeAdmission, descri
       results: database.prepare("SELECT * FROM run_results ORDER BY run_id").all().map(row => RunResultRecordSchema.parse(nativeOrdinaryRecordFromRow("run_results", row))),
       gates: database.prepare("SELECT * FROM gate_results ORDER BY run_id,node_id").all().map(row => GateResultRecordSchema.parse(nativeOrdinaryRecordFromRow("gate_results", row))),
       delegations: database.prepare("SELECT * FROM run_delegations ORDER BY id").all().map(row => DelegationManifestSchema.parse(nativeOrdinaryRecordFromRow("run_delegations", row))),
-      checkpoints: database.prepare("SELECT * FROM run_checkpoints ORDER BY run_id,node_id").all().map(row => RunCheckpointRecordSchema.parse(nativeOrdinaryRecordFromRow("run_checkpoints", row))) });
-    const records = verifiedEvidenceSchemaRecords(database, admission, { installationId: inspection.installationId, profileId: inspection.profileId });
+      checkpoints: Array.from(readableCheckpointRows(database, "SELECT * FROM run_checkpoints ORDER BY run_id,node_id", "run_id,node_id"),
+        row => RunCheckpointRecordSchema.parse(nativeOrdinaryRecordFromRow("run_checkpoints", row))) });
     const pending: EvidenceSchemaConversion[] = [];
+    const binding = admission.profileBinding;
+    const records = verifiedEvidenceSchemaRecords(database, admission, binding);
     const recorded = (id: EvidenceSchemaConversion["id"], fresh: readonly unknown[], entries: (conversion: EvidenceSchemaConversion) => readonly unknown[]) => {
       const record = records.get(id);
       if (record === undefined) return fresh.length === 0;
@@ -72,12 +80,12 @@ export function inspectEvidenceSchemaUpgrade(admission: RuntimeAdmission, descri
       if (fresh.some(entry => !existing.includes(canonicalJsonStringify(entry)))) throw new Error("evidence-schema-conversion-source-changed");
       return true;
     };
-    const binding = { installationId: admission.profileBinding.installationId, profileId: admission.profileBinding.profileId };
     if (!recorded("profile-name-domain", plan.admissions, conversion => conversion.id === "profile-name-domain" ? conversion.admissions : []))
       pending.push({ id: "profile-name-domain", ...binding, admissions: [...plan.admissions] });
     if (!recorded("retired-input-generation", plan.retirements, conversion => conversion.id === "retired-input-generation" ? conversion.retirements : []))
       pending.push({ id: "retired-input-generation", ...binding, retirements: [...plan.retirements] });
-    if (pending.length === 0) plans?.note(database, descriptorSet);
+    if (pending.length !== 0 && inspection === undefined) throw new Error("evidence-schema-upgrade-requires-complete-authority");
+    if (pending.length === 0 && inspection !== undefined) plans?.note(database, descriptorSet);
     return { inspection, records: [...records.values()], pending };
   });
 }

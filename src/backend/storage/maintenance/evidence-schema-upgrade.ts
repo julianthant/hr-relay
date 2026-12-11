@@ -35,6 +35,7 @@ export async function upgradeEvidenceSchemas(admission: RuntimeAdmission, descri
     }
     const conversion = plan.pending[0];
     if (conversion === undefined) return result;
+    if (plan.inspection === undefined) throw new Error("evidence-schema-upgrade-requires-complete-authority");
     const closure = await prepareStoppedBackupClosure(browserClosure, admission, operation, clock, processLockRoot);
     const backed = await backupStoppedAuthority(closure, admission, admission.stateRoot, clock, processLockRoot, operation, "schema-migration");
     const manifest = backed.manifests.at(-1);

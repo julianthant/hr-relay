@@ -209,13 +209,14 @@ async function resumePendingAutomaticRestore(dependencies: StartupPersonStoreDep
   operation.release(); admission.release();
 }
 
-async function repairRegisteredPerson(dependencies: StartupPersonStoreDependencies, workspace: string, lifetime: RuntimeLifetimeLock, profileId: string, clock: Clock, inspection: unknown): Promise<void> {
+async function repairRegisteredPerson(dependencies: StartupPersonStoreDependencies, workspace: string, lifetime: RuntimeLifetimeLock, profileId: string, clock: Clock, inspection: unknown): Promise<"repaired" | "localized-run-damage"> {
   const { withStoppedMachineStorage } = dependencies;
   lifetime.assertHeld();
-  assertMaintenanceCustodyAvailable("restore");
   const classification = await withStoppedMachineStorage(workspace, lifetime, async machine => AuthorityDatabase.stopped.classifyStartupFailure(machine, profileId));
   if (classification.kind === "version-skew") throw classification.error;
-  if (classification.kind === "intact") throw inspection;
+  if (classification.kind === "intact" || classification.kind === "missing") throw inspection;
+  if (classification.kind === "localized-run-damage") return classification.kind;
+  assertMaintenanceCustodyAvailable("restore");
   if (classification.kind === "missing-run-search-projection") {
     try {
       await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
@@ -228,13 +229,14 @@ async function repairRegisteredPerson(dependencies: StartupPersonStoreDependenci
       if (hasUnprovedSourceClosure(error)) throw error;
       throw new StartupProjectionRepairError(error);
     }
-    return;
+    return "repaired";
   }
   await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
     const operation = machine.machine.maintenanceOperation(), admission = machine.profiles.admitStoppedProfileRepair(profileId, operation);
     owned.push(admission);
     await restoreNewestPersonBackup(dependencies, admission, operation, clock);
   });
+  return "repaired";
 }
 
 async function restoreNewestPersonBackup(dependencies: StartupPersonStoreDependencies, admission: RuntimeAdmission, operation: OfflineMaintenanceOperation, clock: Clock) {
@@ -262,7 +264,7 @@ function logStartupUpgradeStage(workspace: string, clock: Clock, stage: string):
   } catch { return; }
 }
 
-async function inspectAndUpgradeRegisteredPersonStores(dependencies: StartupPersonStoreDependencies, workspace: string, lifetime: RuntimeLifetimeLock, hostFacts: HostConfigFacts, clock: Clock): Promise<void> {
+async function inspectAndUpgradeRegisteredPersonStores(dependencies: StartupPersonStoreDependencies, workspace: string, lifetime: RuntimeLifetimeLock, hostFacts: HostConfigFacts, clock: Clock, localized: ReadonlySet<string>): Promise<void> {
   const { withStoppedMachineStorage, profileBrowserClosure } = dependencies;
   lifetime.assertHeld();
   if (!existsSync(join(workspace, ".tracker", "control", "installation.json"))) return;
@@ -279,6 +281,7 @@ async function inspectAndUpgradeRegisteredPersonStores(dependencies: StartupPers
     const profiles = await withStoppedMachineStorage(workspace, lifetime, async machine => {
       if (machine.machine.requiresFlatStoreMigration()) return [];
       return machine.machine.readStartupProfileIds().flatMap(profileId => {
+        if (localized.has(profileId)) return [];
         let inspection: ReturnType<typeof AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup> | undefined;
         try { inspection = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId); }
         catch (error) { hold(profileId, error, "upgrade-inspection"); }
@@ -313,6 +316,7 @@ async function prepareStartupUpgrades(dependencies: StartupPersonStoreDependenci
   const { stateRoot, profiles } = await withStoppedMachineStorage(workspace, lifetime, async machine => ({ stateRoot: machine.stateRoot,
     profiles: machine.machine.requiresFlatStoreMigration() ? [] : machine.readProfileRegistry().profiles.filter(row => row.lifecycle === "ready").map(row => row.profileId) }));
   let repaired = takeCanonicalCredentialStartupStageRepairs(lifetime);
+  const localized = new Set<string>();
   const reconcileStages = (machine: RuntimeAdmission, profileId: string) => {
     const operation = machine.machine.maintenanceOperation();
     repaired += reclaimStartupArtifactStages(machine, profileId, operation);
@@ -331,8 +335,9 @@ async function prepareStartupUpgrades(dependencies: StartupPersonStoreDependenci
     } catch (error) {
       if (hasUnprovedSourceClosure(error) || error instanceof StorageMaintenanceCustodyUnavailableError) throw error;
       try {
-        await repairRegisteredPerson(dependencies, workspace, lifetime, profileId, clock, error);
+        const repair = await repairRegisteredPerson(dependencies, workspace, lifetime, profileId, clock, error);
         await withStoppedMachineStorage(workspace, lifetime, async machine => { reconcileStages(machine, profileId); });
+        if (repair === "localized-run-damage") localized.add(profileId);
       }
       catch (repair) {
         if (machineWideStartupFailure(repair)) throw new AggregateError([error, repair], "startup-inspection-and-repair-failed", { cause: repair });
@@ -342,7 +347,7 @@ async function prepareStartupUpgrades(dependencies: StartupPersonStoreDependenci
         logHeldPerson(dependencies, workspace, refusal, "profile-startup-repair", clock);
         continue;
       }
-      advanceStartupStanding(standings, profileId, { type: "repaired" });
+      advanceStartupStanding(standings, profileId, { type: localized.has(profileId) ? "inspected" : "repaired" });
       continue;
     }
     advanceStartupStanding(standings, profileId, { type: "inspected" });
@@ -363,7 +368,7 @@ async function prepareStartupUpgrades(dependencies: StartupPersonStoreDependenci
     }
     return machine.machine.requiresFlatStoreMigration() ? [] : machine.profiles.readPendingLogoutProfileIds();
   });
-  await inspectAndUpgradeRegisteredPersonStores(dependencies, workspace, lifetime, hostFacts, clock);
+  await inspectAndUpgradeRegisteredPersonStores(dependencies, workspace, lifetime, hostFacts, clock, localized);
   return pendingLogouts;
 }
 
