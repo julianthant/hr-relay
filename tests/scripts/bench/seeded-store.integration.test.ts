@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -14,6 +14,11 @@ const STORE_PREFIX = "relay-bench-seeded-";
 const SIZE = { runs: 12, pausedRuns: 2, timelineEntries: 8, notifications: 5 };
 const SIZE_ARGS = ["--seed-runs", "12", "--seed-paused", "2", "--seed-timeline", "8", "--seed-notifications", "5"];
 const CountSchema = z.strictObject({ count: z.number() });
+const CpuProfileSchema = z.object({
+  nodes: z.array(z.object({ id: z.number(), callFrame: z.object({ functionName: z.string(), url: z.string() }) })),
+  samples: z.array(z.number()),
+  timeDeltas: z.array(z.number()),
+});
 const archiveProbe = `data:text/javascript,${encodeURIComponent(`
   import { DatabaseSync } from "node:sqlite";
   const prepare = DatabaseSync.prototype.prepare;
@@ -53,15 +58,40 @@ function findFile(directory: string, name: string): string {
   return join(directory, found);
 }
 
+function reportCpuProfile(directory: string): void {
+  const path = readdirSync(directory).find(name => name.endsWith(".0.001.cpuprofile"));
+  assert(path !== undefined, "expected a main-thread CPU profile");
+  const { nodes, samples, timeDeltas } = CpuProfileSchema.parse(JSON.parse(readFileSync(join(directory, path), "utf8")));
+  const frames = new Map(nodes.map(node => [node.id, node.callFrame]));
+  const self = new Map<string, number>();
+  const categories = { zod: 0, canonicalJson: 0, hash: 0, sqlite: 0, other: 0 };
+  for (const [index, id] of samples.entries()) {
+    const frame = frames.get(id);
+    assert(frame !== undefined);
+    const ms = timeDeltas[index] / 1_000;
+    const label = `${frame.functionName} ${basename(frame.url)}`.trim();
+    self.set(label, (self.get(label) ?? 0) + ms);
+    const category = frame.url.includes("/zod/") ? "zod"
+      : frame.url.includes("canonical-json") ? "canonicalJson"
+        : /crypto|sha256|stable-uuid/u.test(frame.url) ? "hash" : frame.url.includes("sqlite") ? "sqlite" : "other";
+    categories[category] += ms;
+  }
+  const top = [...self].sort((a, b) => b[1] - a[1]).slice(0, 25);
+  process.stderr.write(`${JSON.stringify({ seeded5xCpuSelfMs: { categories, top } })}\n`);
+}
+
 it.each([
   SIZE,
   { ...SIZE, runs: 4_565, pausedRuns: 25, timelineEntries: 14 },
   { ...SIZE, runs: 18_260, pausedRuns: 25, timelineEntries: 14 },
 ])("builds a store at the current schema with $runs runs", async (size) => {
   const directory = mkdtempSync(join(tmp(), STORE_PREFIX));
+  const profile = size.runs === 4_565 ? mkdtempSync(join(tmp(), "relay-seed-cpu-")) : undefined;
   try {
-    const { stdout } = await run(process.execPath, ["--import", "tsx", "--import", archiveProbe, entry("seeded-store.ts"), directory, JSON.stringify(size)],
+    const cpu = profile === undefined ? [] : ["--cpu-prof", "--cpu-prof-dir", profile];
+    const { stdout } = await run(process.execPath, [...cpu, "--import", "tsx", "--import", archiveProbe, entry("seeded-store.ts"), directory, JSON.stringify(size)],
       { env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, timeout: 120_000 });
+    if (profile !== undefined) reportCpuProfile(profile);
     expect(JSON.parse(stdout)).toEqual([1, 1, 1, 1]);
     const archive = findFile(directory, "imported-history.sqlite");
     const state = findFile(directory, "state.db");
@@ -71,7 +101,10 @@ it.each([
     expect(count(archive, `SELECT count(*) AS count FROM (SELECT run_id FROM timeline_events GROUP BY run_id HAVING count(*) < ${String(size.timelineEntries)})`)).toBe(0);
     expect(count(state, "SELECT count(*) AS count FROM runs")).toBe(size.runs);
     expect(count(state, "SELECT count(*) AS count FROM runs WHERE pause_state='paused'")).toBe(size.pausedRuns);
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+  } finally {
+    if (profile !== undefined) rmSync(profile, { recursive: true, force: true });
+    rmSync(directory, { recursive: true, force: true });
+  }
 }, 180_000);
 
 it.each([
