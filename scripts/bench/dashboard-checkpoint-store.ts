@@ -11,16 +11,14 @@ export type CheckpointStore = Readonly<{
   workspace: string; profileId: string; targets: CheckpointTargets; retainClone: () => void; signin?: SeededSignin;
 }>;
 
-const keepNothing = () => undefined;
-
-export async function openSeededStore(directory: string, size: SeededStoreSize): Promise<CheckpointStore> {
+export async function openSeededStore(directory: string, size: SeededStoreSize, retainClone: () => void): Promise<CheckpointStore> {
   const stateRoot = dirname(nativeStatePath(directory));
   const targets = await readCheckpointTargets(stateRoot, size);
-  return { workspace: directory, profileId: basename(stateRoot), targets, retainClone: keepNothing, signin: readSeededSignin(directory) };
+  return { workspace: directory, profileId: basename(stateRoot), targets, retainClone, signin: readSeededSignin(directory) };
 }
 
 export function withCheckpointStore<T>(mode: Exclude<CheckpointMode, { kind: "compare" }>, use: (store: CheckpointStore) => Promise<T>): Promise<T> {
-  if (mode.kind === "seeded") return withSeededStore(mode.size, async directory => await use(await openSeededStore(directory, mode.size)), { signin: true });
+  if (mode.kind === "seeded") return withSeededStore(mode.size, async (directory, retain) => await use(await openSeededStore(directory, mode.size, retain)), { signin: true });
   return withBenchProfileClone(mode.profile, async (workspace, retainClone) => {
     const { stateRoot, activeProfileId } = await prepareBenchProfile(workspace);
     return await use({ workspace, profileId: activeProfileId, targets: await readCheckpointTargets(stateRoot), retainClone });

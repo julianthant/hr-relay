@@ -36,33 +36,62 @@ export function trackLoad(): () => HostLoad {
 
 export async function walkLaunch(input: LaunchInput): Promise<PendingLaunch> {
   const { kind, serve, workspace, profileId, targets, warmReads, output, signal, retainClone, lockPort, checkout = process.cwd(), signin } = input;
+  signal.throwIfAborted();
   const directory = mkdtempSync(join(realpathSync(tmpdir()), `relay-checkpoint-${kind === "profiled" ? "profiled" : "timed"}-`));
-  const cleanup = () => { rmSync(directory, { recursive: true, force: true }); };
+  let retained = false, started = false;
+  const retain = () => {
+    if (retained) return;
+    retained = true;
+    process.stderr.write(`Checkpoint probe retained for closure verification at ${directory}\n`);
+    retainClone();
+  };
+  const cleanup = () => { if (!retained) rmSync(directory, { recursive: true, force: true }); };
+  const waitForFinisher = () => closeLaunchFinisher({ directory, workspace, signal, retain });
   try {
     writeCheckpointLockPort(directory, lockPort);
     const launchEpochMs = systemClock.nowMs();
-    const walk = await withBenchBrowser({ workspace, checkout, profileId, signal, retainClone,
+    started = true;
+    const walk = await withBenchBrowser({ workspace, checkout, profileId, signal, retainClone: retain,
       probeSocket: directory, serveEntry: serve.entry, serveExecArgv: serve.execArgv, ...(signin === undefined ? {} : { seeded: signin }) },
     session => walkCheckpointScreens(session, targets, { warmReads, traceDirectory: kind === "profiled" ? output : undefined }));
     const probe = CheckpointProbeSchema.parse(JSON.parse(readFileSync(join(directory, CHECKPOINT_PROBE_FILE), "utf8")));
     const launch = { kind, launchEpochMs, backendReadyMs: probe.readyEpochMs - launchEpochMs, probe, ...walk };
     process.stderr.write(`Checkpoint launch finished: ${kind}, backend ready in ${launch.backendReadyMs.toFixed(0)} ms\n`);
-    return { launch, finish: () => finishLaunch(launch, { directory, workspace, output, signal, retainClone }).finally(cleanup) };
-  } catch (error) { cleanup(); throw error; }
+    return { launch, finish: async () => {
+      try {
+        const finisher = await waitForFinisher();
+        if (kind === "profiled") collectProfiles(directory, output);
+        return { ...launch, finisherMs: finisher.endEpochMs - probe.quitEpochMs };
+      } finally { cleanup(); }
+    } };
+  } catch (error) {
+    try {
+      if (started && !retained) await waitForFinisher();
+    } catch (closureError) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new AggregateError([error, closureError], `checkpoint-launch-closure-unproved: ${message}`, { cause: error });
+    } finally { cleanup(); }
+    throw error;
+  }
 }
 
-async function finishLaunch(launch: PendingLaunch["launch"], input: Pick<LaunchInput, "workspace" | "output" | "signal" | "retainClone"> & { directory: string }) {
-  const { directory, workspace, output, signal, retainClone } = input;
-  const { hasPendingShutdownBackup } = await import("../../src/backend/storage/maintenance/shutdown-backup-launch.js");
-  const finisher = await awaitCheckpointFinisher(directory, () => hasPendingShutdownBackup(workspace), signal)
-    .catch((error: unknown) => { retainClone(); throw error; });
-  if (launch.kind === "profiled") {
-    const lanes = readdirSync(directory).filter(file => CHECKPOINT_LANE_PROFILE.test(file));
-    if (lanes.length === 0) throw new Error("checkpoint-lane-profile-missing");
-    for (const file of [CHECKPOINT_PROFILE_FILE, CHECKPOINT_FINISHER_PROFILE_FILE, ...lanes]) copyFileSync(join(directory, file), join(output, file));
-    for (const name of readdirSync(directory).filter(file => heapProfileFile(file) !== undefined)) copyFileSync(join(directory, name), join(output, name));
+async function closeLaunchFinisher({ directory, workspace, signal, retain }: {
+  directory: string; workspace: string; signal: AbortSignal; retain: () => void;
+}) {
+  try {
+    const { hasPendingShutdownBackup } = await import("../../src/backend/storage/maintenance/shutdown-backup-launch.js");
+    return await awaitCheckpointFinisher(directory, () => hasPendingShutdownBackup(workspace), signal);
+  } catch (error) {
+    retain();
+    throw error;
   }
-  return { ...launch, finisherMs: finisher.endEpochMs - launch.probe.quitEpochMs };
+}
+
+function collectProfiles(directory: string, output: string): void {
+  const lanes = readdirSync(directory).filter(file => CHECKPOINT_LANE_PROFILE.test(file));
+  if (lanes.length === 0) throw new Error("checkpoint-lane-profile-missing");
+  for (const file of [CHECKPOINT_PROFILE_FILE, CHECKPOINT_FINISHER_PROFILE_FILE, ...lanes]) copyFileSync(join(directory, file), join(output, file));
+  for (const name of readdirSync(directory).filter(file => heapProfileFile(file) !== undefined)) copyFileSync(join(directory, name), join(output, name));
 }
 
 export async function freeLockPort(): Promise<number> {

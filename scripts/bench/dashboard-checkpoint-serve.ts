@@ -212,8 +212,8 @@ const entryPath = process.argv[1];
 if (entryPath !== undefined && (BACKEND_BUNDLE ? basename(entryPath) === `${CHECKPOINT_SERVE_ENTRY}.js` : pathToFileURL(entryPath).href === import.meta.url)) {
   try {
     const [, workspace, directory] = z.tuple([z.literal("--serve-clone"), z.string(), z.string()]).parse(process.argv.slice(2));
-    if (isSeededStoreWorkspace(workspace)) await bindSeededWorkspace(workspace);
     startCheckpointProbe(directory);
+    if (isSeededStoreWorkspace(workspace)) await bindSeededWorkspace(workspace);
     const [{ serveCloneDashboard }, { detachedShutdownBackup }, { workerBootstrapEnvironment }, { currentBuildId, PARENT_BUILD_ID_ENV }] = await Promise.all([import("./clone-dashboard.js"),
       import("../../src/backend/app/composition/shutdown-backup.js"), import("../../src/models/config/secrets.js"), import("../../src/backend/runtime/build-id.js")]);
     const environment = { ...workerBootstrapEnvironment(), [PARENT_BUILD_ID_ENV]: currentBuildId() };

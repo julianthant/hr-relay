@@ -27,6 +27,7 @@ vi.mock("node:child_process", async importOriginal => ({
 }));
 
 vi.mock("../../../scripts/bench/dashboard-checkpoint-launch.js", () => ({
+  checkpointServe: vi.fn(),
   freeLockPort: () => Promise.resolve(41234),
   trackLoad: () => () => ({}),
   walkLaunch: calls.walk,
@@ -51,7 +52,7 @@ afterEach(() => {
   for (const checkout of calls.starts.filter(path => !removed.includes(path))) rmdirSync(dirname(checkout));
 });
 
-it("hands the comparison's own pid to the serve build child, which outlives the build", async () => {
+it("hands the comparison's own pid to the serve build child, which outlives the build", () => {
   expect(buildServe("/checkout", "bundle")).toEqual({ entry: "/checkout/dist/dashboard-checkpoint/serve.js", execArgv: [] });
   const [call] = calls.exec;
   expect(call?.args).toEqual(["--import", "tsx", buildEntry, "bundle", String(process.pid)]);
@@ -63,9 +64,11 @@ it.each(["bundle", "tsx"] as const)("checks both commits' build entry before any
   expect(calls.exec.filter(call => call.command === "npm").map(call => call.args)).toEqual([["ci"], ["run", "web:build"], ["ci"], ["run", "web:build"]]);
 });
 
-it.each(["base", "head"] as const)("refuses the old %s build contract before creating either checkout", async side => {
+it.each([
+  ["base", "bundle"], ["head", "bundle"], ["base", "tsx"], ["head", "tsx"],
+] as const)("refuses the old %s build contract in %s mode before creating either checkout", async (side, shape) => {
   calls.refused.add(`${legacy}:${buildEntry}`);
-  await expect(runCheckpointPairs({ ...comparison, shape: "bundle", [side]: legacy })).rejects.toThrow("checkpoint-compare-sha-unsupported");
+  await expect(runCheckpointPairs({ ...comparison, shape, [side]: legacy })).rejects.toThrow("checkpoint-compare-sha-unsupported");
   expect(calls.starts).toEqual([]);
   expect(calls.exec.every(call => call.command === "git" && call.args.includes("cat-file"))).toBe(true);
 });

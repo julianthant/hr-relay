@@ -1,5 +1,5 @@
 import { bindSeededWorkspace, isSeededStoreWorkspace } from "./seeded-store-binding.js";
-import { writeFileSync } from "node:fs";
+import { renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
@@ -12,9 +12,12 @@ if (entryPath !== undefined && (BACKEND_BUNDLE ? basename(entryPath) === `${CHEC
   const [directory, ...args] = z.tuple([z.string(), z.literal("storage"), z.literal("finish-shutdown-backup"), z.string()], z.uuid())
     .parse(process.argv.slice(2));
   const lockPort = checkpointLockPort(directory);
+  writeFileSync(join(directory, "finisher.pid"), String(process.pid), { mode: 0o600, flag: "wx" });
   process.on("exit", code => {
-    writeFileSync(join(directory, CHECKPOINT_FINISHER_FILE), JSON.stringify(CheckpointFinisherSchema.parse({
+    const receipt = join(directory, CHECKPOINT_FINISHER_FILE), stage = `${receipt}.stage`;
+    writeFileSync(stage, JSON.stringify(CheckpointFinisherSchema.parse({
       pid: process.pid, endEpochMs: systemClock.nowMs(), code })), { mode: 0o600 });
+    renameSync(stage, receipt);
   });
   const { captureBuildId } = await import("../../src/backend/runtime/build-id.js");
   captureBuildId();

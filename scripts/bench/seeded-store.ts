@@ -213,13 +213,17 @@ export function seededStoreBuilderArgs(directory: string, size: SeededStoreSize,
   return ["--import", "tsx", builder, directory, JSON.stringify(size), ...build.signin === true ? [CHECKPOINT_SIGNIN_FLAG] : []];
 }
 
-export async function withSeededStore<T>(size: SeededStoreSize, run: (directory: string) => Promise<T>, build: SeededStoreBuild = {}): Promise<T> {
+export async function withSeededStore<T>(size: SeededStoreSize, run: (directory: string, retainStore: () => void) => Promise<T>, build: SeededStoreBuild = {}): Promise<T> {
   const directory = mkdtempSync(join(realpathSync(tmpdir()), SEEDED_STORE_PREFIX));
+  let retained = false;
   try {
     execFileSync(process.execPath, seededStoreBuilderArgs(directory, size, build),
       { cwd: build.checkout, env: seededStoreBuilderEnvironment(), stdio: ["ignore", "inherit", "inherit"] });
-    return await run(directory);
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+    return await run(directory, () => { retained = true; });
+  } finally {
+    if (retained) process.stderr.write(`Seeded store retained for closure verification at ${directory}\n`);
+    else rmSync(directory, { recursive: true, force: true });
+  }
 }
 
 export async function runReadBench(input: Readonly<{ profile: "staging" | "development"; entry: string; values: SeededValues;
