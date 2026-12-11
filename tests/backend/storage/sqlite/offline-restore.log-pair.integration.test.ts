@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { chmodSync, copyFileSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { it } from "vitest";
+import { it, vi } from "vitest";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { acquireRecoveryRuntimeRestore } from "../../../../src/backend/storage/admission/admission.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { readAuthorityRestoreJournal } from "../../../../src/backend/storage/admission/installation.js";
+import * as browserInventory from "../../../../src/backend/storage/maintenance/profile-inventory.js";
 import { upgradeProfileAtStartup } from "../../../../src/backend/storage/maintenance/upgrade.js";
 import { backupLogPaths, verifyBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
@@ -41,6 +42,8 @@ async function replayRestore(profile: Profile, processLockRoot: string, clock: R
   let recovery: ReturnType<typeof acquireRecoveryRuntimeRestore> | undefined;
   try {
     recovery = acquireRecoveryRuntimeRestore(profile.workspace, profile.lifetime, operationId, operation);
+    using _nativeBrowserProof = process.platform === "linux"
+      ? vi.spyOn(browserInventory, "probeAutomaticRestoreBrowsersClosed").mockResolvedValueOnce(undefined) : undefined;
     const report = await resumeAutomaticAuthorityRestore({ admission: recovery.admission, operationId, processLockRoot,
       restoreAdmission: operation, browserClosure: profileBrowserClosure, clock });
     assert.equal(report.state, "settled");
