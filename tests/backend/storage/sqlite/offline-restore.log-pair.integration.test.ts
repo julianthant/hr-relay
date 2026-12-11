@@ -38,14 +38,16 @@ async function replayRestore(profile: Profile, processLockRoot: string, clock: R
   const operationId = pending.restore.operationId;
   profile.machine.release();
   const operation = profile.lifetime.beginOfflineMaintenance(profile.workspace);
+  let recovery: ReturnType<typeof acquireRecoveryRuntimeRestore> | undefined;
   try {
-    const { admission } = acquireRecoveryRuntimeRestore(profile.workspace, profile.lifetime, operationId, operation);
-    try {
-      const report = await resumeAutomaticAuthorityRestore({ admission, operationId, processLockRoot,
-        restoreAdmission: operation, browserClosure: profileBrowserClosure, clock });
-      assert.equal(report.state, "settled");
-    } finally { admission.release(); }
-  } finally { operation.release(); }
+    recovery = acquireRecoveryRuntimeRestore(profile.workspace, profile.lifetime, operationId, operation);
+    const report = await resumeAutomaticAuthorityRestore({ admission: recovery.admission, operationId, processLockRoot,
+      restoreAdmission: operation, browserClosure: profileBrowserClosure, clock });
+    assert.equal(report.state, "settled");
+  } finally {
+    operation.release();
+    recovery?.admission.release();
+  }
 }
 
 it.each(["direct restore", "interrupted replay"] as const)("upgrades a schema-60 backup with its original log pair after %s", async mode => {
