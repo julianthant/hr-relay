@@ -146,10 +146,6 @@ function workflowFixture() {
   const repo = fixture();
   repo.write(".gitignore", "node_modules\n");
   repo.write("value.ts", "export const value = 1;\n");
-  repo.write("vitest.config.ts", [
-    'import { defineConfig } from "vitest/config";',
-    'export default defineConfig({ test: { projects: [{ extends: false, test: { name: "unit", include: ["tests/**/*.test.{ts,tsx}"] } }] } });',
-  ].join("\n"));
   repo.write(changedFile, 'import { it } from "vitest"; it("unchanged", () => { process.exit(42); });');
   const base = repo.commit();
   repo.git("update-ref", "refs/remotes/origin/development", base);
@@ -249,10 +245,10 @@ describe("red-on-base workflow proof", () => {
   });
 
   it.each([
-    { hook: "beforeEach", callback: "expect(1).toBe(1)", status: 1 },
-    { hook: "afterEach", callback: "expect(1).toBe(1)", status: 1 },
-    { hook: "afterEach", callback: "expect(1).toBe(2)", status: 0 },
-  ])("grades a failing $hook with callback $callback as exit $status", ({ hook, callback, status }) => {
+    { hook: "beforeEach", callback: "expect(1).toBe(1)" },
+    { hook: "afterEach", callback: "expect(1).toBe(1)" },
+    { hook: "afterEach", callback: "expect(1).toBe(2)" },
+  ])("rejects a failing $hook with callback $callback and names the hook", ({ hook, callback }) => {
     const repo = workflowFixture();
     repo.write(newFile, [
       'import { expect, it, beforeEach, afterEach } from "vitest";',
@@ -261,8 +257,31 @@ describe("red-on-base workflow proof", () => {
     ].join("\n"));
     repo.commit();
     const result = runProof(repo.root);
-    expect(result.status, result.stderr).toBe(status);
-    expect(result.summary).toContain(status === 0 ? "hooked\": failed" : "hooked\": pending");
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.summary).toContain(`hook-failed (${hook})`);
+  });
+
+  it("counts a file that cannot import on the base as red with collect-failed", () => {
+    const repo = workflowFixture();
+    repo.write(newFile, [
+      'import { expect, it } from "vitest";',
+      'import { missing } from "../missing-module.js";',
+      'it("needs new code", () => expect(missing).toBe(1));',
+    ].join("\n"));
+    repo.commit();
+    const result = runProof(repo.root);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.summary).toContain('"needs new code": collect-failed:');
+    expect(result.summary).toContain("missing-module");
+  });
+
+  it("fails the job for a planned skipped case and names the reason", () => {
+    const repo = workflowFixture();
+    repo.write(newFile, 'import { expect, it } from "vitest"; it.skip("parked", () => expect(1).toBe(2));');
+    repo.commit();
+    const result = runProof(repo.root);
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.summary).toContain('"parked": skipped');
   });
 
   it("succeeds with an empty plan", () => {
