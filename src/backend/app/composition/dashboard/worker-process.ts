@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { ConfigSchema } from "../../../../models/config/schema.js";
 import { DEVELOPMENT_DEBUG_MIRROR_ENV, workerBootstrapEnvironment } from "../../../../models/config/secrets.js";
 import { WorkerControlRefusal, type WorkerSetupRefusalCode } from "../../../../models/run/worker-control.js";
-import { PreflightAdmissionRefusal, type PreflightAdmission, type PreflightAdmissionScope } from "../../../../rules/preflight/preflight-admission.js";
+import type { PreflightAdmission, PreflightAdmissionScope } from "../../../../rules/preflight/preflight-admission.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import { BrowserSessionIdSchema } from "../../../../rules/identity/ids.js";
 import { JsonValueSchema } from "../../../../rules/validation/canonical-json.js";
@@ -28,7 +28,7 @@ import { RuntimeLifetimeLock } from "../../../storage/admission/lifetime-lock.js
 import { assertPrivateProfilePath, createBrowserRoots } from "../../../storage/browser-roots.js";
 import { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { attachWorkerOcrMode } from "../worker/ocr-access.js";
-import { claimFailure, createWorkerDemand, openWorkerSlots, type SignInHoldCancellationInput } from "./worker-process-capacity.js";
+import { claimFailure, createWorkerDemand, openWorkerSlots, prepareWorkerLaunch, type SignInHoldCancellationInput } from "./worker-process-capacity.js";
 export const WORKER_REQUEST_DEADLINE_MS = 120_000;
 
 export interface WorkerCliLaunchSpec {
@@ -170,21 +170,12 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
     if (lstatSync(directory, { throwIfNoEntry: false }) !== undefined) rmdirSync(directory);
     children.delete(member.workerId);
   };
-  const preflight = async (): Promise<void> => {
-    if (input.preflight === undefined) return;
-    try {
-      await input.preflight.admission.prepare(input.preflight.currentScope(), starts.signal);
-      input.preflight.admission.assertReady(input.preflight.currentScope());
-    } catch (error) {
-      if (error instanceof PreflightAdmissionRefusal) throw new WorkerControlRefusal(error.message, { cause: error });
-      throw error;
-    }
-  };
   const seam: WorkerPoolRuntimeSeam = {
-    async admit(commandId: string, options: Readonly<{ preflight: boolean }>): Promise<void> {
+    async admit(commandId, options) {
       let preflightFailure: { readonly error: unknown } | undefined;
       if (options.preflight) {
-        try { await preflight(); } catch (error) { preflightFailure = { error }; }
+        try { await prepareWorkerLaunch(input.preflight, starts.signal, options.retryLaunchTimeout === true); }
+        catch (error) { preflightFailure = { error }; }
       }
       input.assertAssistantEffect?.(commandId);
       if (preflightFailure !== undefined) throw preflightFailure.error;
@@ -228,7 +219,8 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
         { type: "check-parked-write", command: JsonValueSchema.parse(command) }, WORKER_REQUEST_DEADLINE_MS));
     },
   };
-  const demand = createWorkerDemand({ database: input.database, lifecycle: input.lifecycle, clock: input.clock, maxWorkers: input.maxWorkers, pool, waiting, preflight, ensure: member => seam.ensure(member) });
+  const demand = createWorkerDemand({ database: input.database, lifecycle: input.lifecycle, clock: input.clock, maxWorkers: input.maxWorkers, pool, waiting,
+    preflight: () => prepareWorkerLaunch(input.preflight, starts.signal, true), ensure: member => seam.ensure(member) });
   const own = (work: Promise<void>): void => {
     owned.add(work);
     void work.then(() => { owned.delete(work); }, (error: unknown) => { owned.delete(work); ownedFailures.push(error); });

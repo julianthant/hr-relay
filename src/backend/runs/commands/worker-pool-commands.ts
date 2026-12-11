@@ -24,7 +24,7 @@ import { executeCancel, type RunBasicCommand, workerPauseCommandId } from "./run
 export type WorkerMemberState = "absent" | "starting" | "running" | "stopping" | "exited";
 
 export interface WorkerPoolRuntimeSeam {
-  admit(commandId: string, options: Readonly<{ preflight: boolean }>): Promise<void>;
+  admit(commandId: string, options: Readonly<{ preflight: boolean; retryLaunchTimeout?: true }>): Promise<void>;
   assertMember(target: Readonly<{ workerId: string; lifetimeId: string | null; expectedVersion: number }>): WorkerMemberState;
   start(member: WorkerPoolMember): Promise<void>;
   ensure(member: WorkerPoolMember): Promise<void>;
@@ -108,6 +108,17 @@ function workerEffectRefusal(request: WorkerBrowserCommand, error: unknown): Com
   return { result: CommandResultSchema.parse({ state: "rejected", commandId: request.commandId, code: "invalid-state", message }), versionChanges: [], affectedDependencyIds: [] };
 }
 
+async function plannedWorkerStartRefusal(pool: WorkerPoolRuntimeSeam, request: WorkerBrowserCommand): Promise<CommandApplication | undefined> {
+  try {
+    await pool.admit(request.commandId, { preflight: true });
+    return undefined;
+  } catch (error) {
+    const refusal = workerEffectRefusal(request, error);
+    if (refusal === undefined) throw error;
+    return refusal;
+  }
+}
+
 export async function executeWorkerPoolCommand(
   dependencies: CommandKernelDependencies,
   pool: WorkerPoolRuntimeSeam,
@@ -120,7 +131,7 @@ export async function executeWorkerPoolCommand(
     return repositories.commandAudits.findByCommand(request.commandId) === undefined ? undefined : replay(dependencies, repositories, request, now);
   });
   if (prior !== undefined) return prior;
-  transact(repositories => {
+  const addingWorkers = transact(repositories => {
     if (request.type === "plan-worker-count" || request.type === "spawn-worker" || request.type === "retry-worker"
       || request.type === "stop-worker" || request.type === "resume-worker") repositories.runtimeConfig.requireSettingsCurrent();
     if (request.type === "plan-worker-count" || request.type === "spawn-worker" || request.type === "retry-worker"
@@ -131,9 +142,11 @@ export async function executeWorkerPoolCommand(
       checkWorkerPoolVersion(repositories, request, request.target.workflowId, request.target.expectedVersion);
       if (request.type === "spawn-worker") requireActiveSlot(repositories, request, request.payload.workerId, request.target.workflowId);
     } else requireActiveSlot(repositories, request, request.target.workerId, "workflowId" in request.target ? request.target.workflowId : undefined);
+    return !planOnly && request.type === "plan-worker-count"
+      && request.payload.desiredWorkers > (repositories.workerPools.get(request.target.workflowId)?.desiredWorkers ?? 0);
   });
   const preflight = request.type === "spawn-worker" || request.type === "retry-worker" || request.type === "stop-worker";
-  try { await pool.admit(request.commandId, { preflight }); }
+  try { await pool.admit(request.commandId, addingWorkers ? { preflight: true, retryLaunchTimeout: true } : { preflight }); }
   catch (error) {
     const refusal = workerEffectRefusal(request, error);
     if (refusal === undefined) throw error;
@@ -172,11 +185,7 @@ export async function executeWorkerPoolCommand(
         }
       });
       if (planOnly) return result;
-      const startable = await pool.admit(request.commandId, { preflight: true }).then(() => true, (error: unknown) => {
-        if (workerEffectRefusal(request, error) === undefined) throw error;
-        return false;
-      });
-      if (startable) await Promise.allSettled(members.map(member => pool.ensure(member)));
+      if (addingWorkers || await plannedWorkerStartRefusal(pool, request) === undefined) await Promise.allSettled(members.map(member => pool.ensure(member)));
       return result;
     }
     case "spawn-worker": {
