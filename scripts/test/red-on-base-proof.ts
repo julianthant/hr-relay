@@ -6,7 +6,7 @@ import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { TestCase, TestModule, TestRunResult, TestSpecification } from "vitest/node";
 import { z } from "zod";
-import { phaseKey, runnerFile, runnerSource } from "./red-on-base-runner-source.js";
+import { configFile, configSource, phaseKey, runnerFile, runnerSource } from "./red-on-base-runner-source.js";
 
 export type ProofCase = { title: string; start: number; end: number };
 export type ProofFile = { file: string; lines: readonly number[]; cases: ProofCase[] };
@@ -142,7 +142,7 @@ async function loadBaseVitest(baseRoot: string) {
 async function runCases(baseRoot: string, run: ProofFile[], states: Map<ProofCase, BaseStatus[]>): Promise<void> {
   const { createVitest } = await loadBaseVitest(baseRoot);
   const runner = await createVitest({ root: baseRoot, run: true, watch: false, includeTaskLocation: true,
-    maxWorkers: 3, reporters: [], update: false, runner: join(baseRoot, runnerFile) });
+    maxWorkers: 3, reporters: [], update: false, config: join(baseRoot, configFile) });
   try {
     const files = new Map(run.map(file => [join(baseRoot, file.file), file]));
     const collected = await runner.collect([...files.keys()], { staticParse: false });
@@ -189,6 +189,7 @@ async function runOnBase(plan: ProofPlan, states: Map<ProofCase, BaseStatus[]>):
     added = true;
     prepareBase(plan, baseRoot);
     writeFileSync(join(baseRoot, runnerFile), runnerSource);
+    writeFileSync(join(baseRoot, configFile), configSource(join(baseRoot, runnerFile)));
     process.chdir(baseRoot);
     await runCases(baseRoot, plan.run, states);
   } finally {

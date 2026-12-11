@@ -1,4 +1,5 @@
 export const runnerFile = "red-on-base-runner.mjs";
+export const configFile = "red-on-base.vitest.config.mjs";
 export const phaseKey = "redOnBasePhase";
 
 export const runnerSource = `
@@ -35,3 +36,22 @@ export default class RedOnBaseRunner extends TestRunner {
   }
 }
 `;
+
+export function configSource(runnerPath: string): string {
+  return `
+import base from "./vitest.config.ts";
+
+if (!Array.isArray(base.test?.projects)) throw new Error("The base Vitest config defines no projects");
+
+export default {
+  ...base,
+  test: {
+    ...base.test,
+    projects: base.test.projects.map(project => ({
+      ...project,
+      test: { ...project.test, runner: ${JSON.stringify(runnerPath)} },
+    })),
+  },
+};
+`;
+}
