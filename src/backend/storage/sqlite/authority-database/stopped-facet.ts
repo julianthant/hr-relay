@@ -30,9 +30,9 @@ type ConvertStartupLogout = OpenedStoppedAuthority["convertStartupUpgradeLogout"
 type OpenedStoppedAuthority = ReturnType<typeof bindStoppedOpens>["stopped"];
 type WithoutFirst<F extends (...args: never[]) => unknown> = Parameters<F> extends [unknown, ...infer Rest] ? Rest : never;
 
-async function stoppedWithUpgradeInspections<T>(work: () => Promise<T>): Promise<T> {
-  if (upgradeInspections.getStore()?.active) return work();
-  const scope = { active: true, images: new Map<string, VerifiedUpgradeImage>(), backupCopies: new Map<string, NativeInspection>() };
+async function stoppedWithUpgradeInspections<T>(work: () => Promise<T>, shutdownBackupSourcePath?: string): Promise<T> {
+  if (shutdownBackupSourcePath === undefined && upgradeInspections.getStore()?.active) return work();
+  const scope = { active: true, images: new Map<string, VerifiedUpgradeImage>(), backupCopies: new Map<string, NativeInspection>(), shutdownBackupSourcePath };
   try { return await upgradeInspections.run(scope, work); }
   finally { scope.active = false; scope.images.clear(); scope.backupCopies.clear(); }
 }
