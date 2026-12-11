@@ -62,7 +62,6 @@ describe("red-on-base plan", () => {
         { file: newFile, cases: ["new file"] },
       ],
       excluded: [],
-      uncollected: [],
     };
     expect(planRedOnBase(root, base, head)).toEqual(expected);
     const result = runCommand(root, base, head);
@@ -77,18 +76,7 @@ describe("red-on-base plan", () => {
     write(file, redOnBaseCases.newCase);
     const head = commit();
 
-    expect(planRedOnBase(root, base, head)).toEqual({ run: [{ file, cases: ["new file"] }], excluded: [], uncollected: [] });
-  });
-
-  it("lists a changed test file outside every project include as uncollected", () => {
-    const { root, write, commit } = fixture();
-    const base = commit();
-    write(uncollectedFile, redOnBaseCases.newCase);
-    const head = commit();
-
-    expect(planRedOnBase(root, base, head)).toEqual({
-      run: [], excluded: [], uncollected: [{ file: uncollectedFile, reason: "not collected by any Vitest project" }],
-    });
+    expect(planRedOnBase(root, base, head)).toEqual({ run: [{ file, cases: ["new file"] }], excluded: [] });
   });
 
   it("reports the CI exclusion reason for each changed excluded file", () => {
@@ -102,7 +90,7 @@ describe("red-on-base plan", () => {
     for (const { file } of excluded) write(file, redOnBaseCases.newCase);
     const head = commit();
 
-    expect(planRedOnBase(root, base, head)).toEqual({ run: [], excluded, uncollected: [] });
+    expect(planRedOnBase(root, base, head)).toEqual({ run: [], excluded });
   });
 
   it("omits deleted tests, unchanged renames, non-test changes and files with no case delta", () => {
@@ -118,7 +106,7 @@ describe("red-on-base plan", () => {
     write(changedFile, `const helper = 1;\n${redOnBaseCases.before}`);
     const head = commit();
 
-    expect(planRedOnBase(root, base, head)).toEqual({ run: [], excluded: [], uncollected: [] });
+    expect(planRedOnBase(root, base, head)).toEqual({ run: [], excluded: [] });
   });
 
   it.each(["base", "head"])("reports the missing %s ref from the command", invalid => {
@@ -147,7 +135,6 @@ describe("red-on-base plan", () => {
         { file: newFile, cases: ["new file"] },
       ],
       excluded: [],
-      uncollected: [],
     });
   });
 
