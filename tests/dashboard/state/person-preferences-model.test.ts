@@ -20,12 +20,12 @@ function world() {
   const people = new Map<string, { settings: SettingsOverride; revision: number }>();
   let person = "A";
   let currentScope: CommandExecutionScope | undefined;
-  let readOverride: (() => Promise<ReturnType<typeof fixtureSettingsDocument>>) | undefined;
+  let readOverride: ((signal?: AbortSignal | null) => Promise<ReturnType<typeof fixtureSettingsDocument>>) | undefined;
   let writeOverride: (() => Promise<void>) | undefined;
   let writes = 0;
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     const saved = people.get(person) ?? { settings: {}, revision: 1 };
-    if (url.endsWith("/settings/editable")) return Response.json(await (readOverride?.() ?? Promise.resolve(fixtureSettingsDocument(saved.settings, saved.revision))));
+    if (url.endsWith("/settings/editable")) return Response.json(await (readOverride?.(init?.signal) ?? Promise.resolve(fixtureSettingsDocument(saved.settings, saved.revision))));
     if (url.endsWith("/commands")) {
       writes++;
       assert.ok(typeof init?.body === "string");
@@ -190,4 +190,23 @@ it("keeps a newer protected snapshot when a delayed settings row carries an olde
   assert.equal(await saving, true);
   assert.equal(a.owner.snapshot().value.animations, false);
   assert.deepEqual(a.editor.snapshot().value, { ...row, protectedSettings: newer }, "the ordinary row never moves protected settings back"); a.close();
+});
+
+it("cancels a stalled settings read before trying to recover a lost preference save again", async () => {
+  const w = world(); const selected = w.select("A"); await ready(selected.owner);
+  vi.useFakeTimers();
+  try {
+    let attempts = 0, aborts = 0;
+    w.read(signal => {
+      if (++attempts > 1) return Promise.resolve(fixtureSettingsDocument({ preferences: { animations: false } }, 2));
+      signal?.addEventListener("abort", () => { aborts++; }, { once: true });
+      return new Promise(() => undefined);
+    });
+    w.write(() => Promise.reject(new Error("connection lost after dispatch")));
+    const changed = selected.owner.change({ "preferences.animations": { set: false } });
+    await vi.advanceTimersByTimeAsync(3400);
+    assert.equal(await changed, "recovered");
+    assert.equal(aborts, 1);
+    assert.equal(w.writes(), 1);
+  } finally { vi.useRealTimers(); selected.close(); }
 });

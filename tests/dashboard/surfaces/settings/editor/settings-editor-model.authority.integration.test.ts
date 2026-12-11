@@ -1,6 +1,6 @@
+// @vitest-environment jsdom
 import { afterAll,afterEach,it,vi } from "vitest";
 import { createProfileFixtureSet } from "../../../../support/helpers/admission-fixture.js";
-// @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act,createElement,StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -291,17 +291,24 @@ it("closing Settings mid-read retires that visit's read: a reopen reads again an
 
 it.each([
   { navigation: "switching sections", closed: false, requestKey: 0 },
+  { navigation: "a stalled readback", closed: false, requestKey: 0, stall: true },
   { navigation: "closing Settings", closed: true, requestKey: 0 },
   { navigation: "closing Settings and changing the dashboard day", closed: true, requestKey: 1 },
-])("reads back an unknown save reply after $navigation and frees the command lock", async ({ closed, requestKey }) => {
+])("reads back an unknown save reply after $navigation and frees the command lock", async ({ closed, requestKey, stall }) => {
   const authority = await syntheticSettingsAuthority(profileFixtures.create); cleanups.push(authority.close);
   const commands: unknown[] = [];
   const rows = createRowStore();
-  let reads = 0;
+  let reads = 0, aborts = 0;
+  let stallNext = false;
   let reply: (request: unknown) => Promise<unknown> = request => Promise.resolve(authority.execute(request));
   const client = createDashboardClient({ baseUrl: "http://127.0.0.1:43210", fetchImpl: async (url, init) => {
     if (url.endsWith("/settings/editable")) {
       reads += 1;
+      if (stallNext) {
+        stallNext = false;
+        init?.signal?.addEventListener("abort", () => { aborts++; }, { once: true });
+        return new Promise<Response>(() => undefined);
+      }
       return new Response(JSON.stringify(authority.read()), { status: 200 });
     }
     if (url.endsWith("/commands") && typeof init?.body === "string") {
@@ -331,7 +338,15 @@ it.each([
   await vi.waitFor(() => assert.equal(commands.length, 1));
   await render(closed ? undefined : "paths", requestKey);
   const readsBeforeReply = reads;
-  await act(async () => { lose(); });
+  if (stall) {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      stallNext = true;
+      await act(async () => { lose(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(3400); });
+      assert.equal(aborts, 1);
+    } finally { vi.useRealTimers(); }
+  } else await act(async () => { lose(); });
   if (closed) {
     await vi.waitFor(() => assert.equal(reads, readsBeforeReply + 1, "the unknown reply started a readback while Settings was closed"), { timeout: 5000, interval: 50 });
     assert.equal(feedback.mock.calls.length, 0);

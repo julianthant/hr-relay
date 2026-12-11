@@ -125,10 +125,13 @@ it("a worker audit that never answers ends at its deadline, and the next click o
     const request: SessionPreviewRequest = { id: uuidOf(8950), target: card.workerId, action: "pause" };
     h.effect(command => ({ state: "pending", commandId: command.commandId }));
     assert.equal((await h.port.send(request)).state, "uncertain");
-    h.auditBy(() => new Promise(() => undefined));
+    let readSignal: AbortSignal | null | undefined;
+    const stalledRead = (signal?: AbortSignal | null): Promise<never> => { readSignal = signal; return new Promise(() => undefined); };
+    h.auditBy((_id, signal) => stalledRead(signal));
     const checked = h.port.check(request);
     await vi.advanceTimersByTimeAsync(3000);
     assert.equal((await checked).state, "uncertain");
+    assert.equal(readSignal?.aborted, true);
     await h.port.abandon?.(request);
     h.effect(command => applied(command));
     await h.port.send({ id: uuidOf(8951), target: card.workerId, action: "pause" });
@@ -141,10 +144,13 @@ it("an applied worker command whose Day read stalls ends at its deadline, and th
   try {
     const h = harness(); const card = h.day().workerCards[0];
     const request: SessionPreviewRequest = { id: uuidOf(8960), target: card.workerId, action: "pause" };
-    h.setRead(() => new Promise(() => undefined));
+    let readSignal: AbortSignal | null | undefined;
+    const stalledRead = (signal?: AbortSignal | null): Promise<never> => { readSignal = signal; return new Promise(() => undefined); };
+    h.setRead((_day, signal) => stalledRead(signal));
     const sent = h.port.send(request);
     await vi.advanceTimersByTimeAsync(3000);
     assert.equal((await sent).state, "uncertain");
+    assert.equal(readSignal?.aborted, true);
     await h.port.abandon?.(request);
     h.setRead(snapshot => snapshot);
     await h.port.send({ id: uuidOf(8961), target: card.workerId, action: "pause" });

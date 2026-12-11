@@ -156,6 +156,27 @@ describe("Settings > Account details rows", () => {
     assert.doesNotMatch(text(), /not saved|not confirmed/u);
   });
 
+  it("cancels the stalled account read and recovers the lost details reply", async () => {
+    let reads = 0, aborts = 0;
+    await mount(async () => { throw new Error("offline"); }, async (signal?: AbortSignal) => {
+      reads++;
+      if (reads === 1) return account();
+      if (reads > 2) return account({ name: "Sam Rivera" });
+      signal?.addEventListener("abort", () => { aborts++; }, { once: true });
+      return new Promise(() => undefined);
+    });
+    await click("Edit name");
+    await typeInto("Name", "Sam Rivera");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await press("Save");
+      await act(async () => { await vi.advanceTimersByTimeAsync(3400); });
+      assert.equal(aborts, 1);
+      assert.match(text(), /NameSam Rivera/u);
+      assert.equal(dialog(), null);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("reads a lost reply back and keeps the old name with one failure toast when the change did not land", async () => {
     await mount(async () => { throw new Error("offline"); }, async () => account());
     await click("Edit name");
